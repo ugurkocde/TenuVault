@@ -117,7 +117,8 @@ describe("Sign-in banner", () => {
     act(() => state.listener!({ tenantId: TENANT.toUpperCase(), clientId: TENUVAULT_CLIENT_ID.toUpperCase(), message: "You are not signed in to this tenant. Sign in to continue.", scope: "graph" }))
     const link = [...container.querySelectorAll("a")].find(anchor => anchor.textContent === "Sign in")!
     expect(link.getAttribute("href")).toBe(`/portal/settings?section=signin#sign-in-${TENANT}`)
-    expect(link.getAttribute("title")).toBe("Sign in again in Settings > Sign-in.")
+    expect(link.hasAttribute("title")).toBe(false)
+    expect(link.closest("div")!.textContent).toContain("Sign in again in Settings > Sign-in.")
     await act(async () => { link.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 })) })
     expect(state.reauthenticate).not.toHaveBeenCalled()
     expect(container.querySelector("[data-where]")!.textContent).toBe(`/portal/settings?section=signin#sign-in-${TENANT}`)

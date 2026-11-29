@@ -64,6 +64,7 @@ export function SignInBanner({ hidden = false }: { hidden?: boolean }) {
       <p className="flex-1">
         <span className="font-medium">{tenant?.name ?? pending.tenantId}: </span>
         {pending.message}
+        {inSettings && <span className="block text-xs text-amber-800">Sign in again in Settings &gt; Sign-in.</span>}
         {others > 0 && <span className="block text-xs text-amber-800">{others === 1 ? "1 more sign-in is waiting." : `${others} more sign-ins are waiting.`}</span>}
         {suggestsBackupReader(pending.message) && (
           <span className="block text-xs text-amber-800">
@@ -73,7 +74,7 @@ export function SignInBanner({ hidden = false }: { hidden?: boolean }) {
       </p>
       {inSettings ? (
         <Button size="sm" asChild>
-          <Link to={settingsHref("signin", `sign-in-${pending.tenantId.toLowerCase()}`)} title="Sign in again in Settings > Sign-in.">Sign in</Link>
+          <Link to={settingsHref("signin", `sign-in-${pending.tenantId.toLowerCase()}`)}>Sign in</Link>
         </Button>
       ) : (
         <Button size="sm" onClick={() => void signIn()} disabled={busy}>
