@@ -255,7 +255,7 @@ function DashboardContent() {
     : null
   const nowDate = new Date(relativeNow)
   const historySummary = useMemo(() => stats && backupSummary(stats.backupHistory, stats.failedAttempts, { since: new Date(0), live: stats.scopedLiveRuns }), [stats])
-  const hero = useFirstBackupHero(tenantGuid, stats?.backupsError || stats?.unresolvedBackups ? 0 : historySummary?.successful ?? 0)
+  const hero = useFirstBackupHero(tenantGuid, stats?.backupsError || stats?.unresolvedBackups ? null : historySummary)
   const earlyRate = !!historySummary && historySummary.finished < 3 && relativeNow - historySummary.firstFinishedAt < 7 * 86400_000
   // Null when no backup finished in the period, or the backups could not be read, which the tile shows as "No data".
   const successRateValue = stats?.backupsError ? null : backupStats?.successRate ?? null

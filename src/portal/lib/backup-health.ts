@@ -40,7 +40,8 @@ export function backupHealth(backups: Backup[], now: Date, unavailable = false):
  * or for six hours after it started, since another device may
  * be running it or the app restarted mid run; after that it is incomplete. Running counts the live
  * jobs and the other running folders, once per run, and `latestStatus` (the Last backup chip) is
- * running whenever that count is above zero, so the two always agree.
+ * running whenever that count is above zero, so the two always agree. `completed` counts the backups
+ * that finished with their data saved, with or without warnings, whichever version made them.
  */
 export interface BackupRun { runId?: string | null; tenantId?: string | number }
 export type LiveBackupRun = string | (BackupRun & { runId: string })
@@ -64,6 +65,7 @@ export function backupSummary(backups: Array<Backup & BackupRun>, failedAttempts
   const unsuccessful = (item: Backup & BackupRun) => ['failed', 'partial', 'incomplete'].includes(statusOf(item))
   const unsaved = failedAttempts.filter((attempt) => !attempt.runId || !stored.has(runKey(attempt)))
   const successful = recent.filter((item) => statusOf(item) === 'success').length
+  const completed = recent.filter((item) => ['success', 'partial'].includes(statusOf(item))).length
   const unsavedInPeriod = unsaved.filter(inPeriod)
   const failed = recent.filter(unsuccessful).length + unsavedInPeriod.length
   const firstFinishedAt = [...recent.filter(item => statusOf(item) === 'success' || unsuccessful(item)), ...unsavedInPeriod]
@@ -72,7 +74,7 @@ export function backupSummary(backups: Array<Backup & BackupRun>, failedAttempts
   const elsewhere = runBackups.filter((item) => statusOf(item) === 'running' && !(item.runId && live.has(runKey(item)!))).length
   const inProgress = live.size + elsewhere
   const newest = runBackups.reduce<(typeof backups)[number] | null>((best, item) => !best || item.timestamp > best.timestamp ? item : best, null)
-  return { stored: backups.length, successful, failed, finished, firstFinishedAt, inProgress,
+  return { stored: backups.length, successful, completed, failed, finished, firstFinishedAt, inProgress,
     successRate: finished ? successful / finished * 100 : null,
     latestStatus: inProgress > 0 ? 'running' as const : newest ? statusOf(newest) : null }
 }
