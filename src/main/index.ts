@@ -2184,6 +2184,7 @@ async function bootstrap(): Promise<void> {
       await health.check(connection.tenantId, "again")
     },
     waiting: tenantId => mainWindow?.webContents.send("services:additionWaiting", tenantId),
+    checkHealth: async connection => { await health.check(connection.tenantId, "again") },
   })
   handleTrusted("services:previewAddition", (_event, tenantId: unknown, missing: unknown, restoring: unknown) => permissionAdditions.preview(tenantId, missing, restoring === true))
   handleTrusted("services:confirmAddition", (_event, tenantId: unknown, id: unknown) => permissionAdditions.confirm(tenantId, id))

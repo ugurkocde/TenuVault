@@ -87,7 +87,7 @@ it("waits for Microsoft and reports added when the scopes appear in the second f
 it("says Microsoft may still be applying the change when fresh tokens lack the scopes after the window, and Check again only reads", async () => {
   vi.useFakeTimers()
   let active = false
-  const { flow, auth, writes } = connectedFlow({ accessToken: token({ scp: "User.Read" }), scopes: ["User.Read", "Policy.Read.All"] },
+  const { flow, auth, health, writes } = connectedFlow({ accessToken: token({ scp: "User.Read" }), scopes: ["User.Read", "Policy.Read.All"] },
     () => ({ accessToken: token({ scp: active ? "User.Read Policy.Read.All" : "User.Read" }), scopes: [] }))
   const preview = await flow.preview(tenant, ["Policy.Read.All"])
   const started = Date.now()
@@ -97,6 +97,8 @@ it("says Microsoft may still be applying the change when fresh tokens lack the s
   const result = await pending
   const fresh = () => auth.getAccessToken.mock.calls.filter(([, , , force]) => force === true).length
   expect(fresh()).toBe(7)
+  // The token never had the scopes, so health ran only once, at the timeout, to bring the Services card up to date.
+  expect(health.check).toHaveBeenCalledExactlyOnceWith(tenant, "again")
   expect(finished - started).toBeGreaterThan(50_000)
   expect(finished - started).toBeLessThanOrEqual(60_000)
   expect(result.state).toBe("partial")
@@ -117,6 +119,48 @@ it("says Microsoft may still be applying the change when fresh tokens lack the s
   expect(fresh()).toBe(9)
   expect(writes).toHaveLength(2)
   await expect(flow.recheck(tenant)).rejects.toThrow("expired")
+})
+it("stops waiting and issues no further token requests once the dialog is closed, and keeps the change for Check again", async () => {
+  vi.useFakeTimers()
+  const { flow, auth, health, mainWindow, writes } = connectedFlow({ accessToken: token({ scp: "User.Read" }), scopes: [] },
+    () => ({ accessToken: token({ scp: "User.Read" }), scopes: [] }))
+  const fresh = () => auth.getAccessToken.mock.calls.filter(([, , , force]) => force === true).length
+  const preview = await flow.preview(tenant, ["Policy.Read.All"])
+  const pending = flow.confirm(tenant, preview.id)
+  await vi.advanceTimersByTimeAsync(0)
+  expect(mainWindow.webContents.send).toHaveBeenCalledExactlyOnceWith("services:additionWaiting", tenant)
+  expect(fresh()).toBe(1)
+  flow.cancel(tenant.toUpperCase())
+  const result = await pending
+  // Only the expiry of the unverified change is left: the retry timer was cleared.
+  expect(vi.getTimerCount()).toBe(1)
+  await vi.advanceTimersByTimeAsync(120_000)
+  expect(fresh()).toBe(1)
+  expect(health.check).not.toHaveBeenCalled()
+  expect(writes).toHaveLength(2)
+  expect(result.notActive).toEqual(["Policy.Read.All"])
+  vi.useRealTimers()
+  expect((await flow.recheck(tenant)).notActive).toEqual(["Policy.Read.All"])
+  expect(fresh()).toBe(2)
+})
+it("says Check again could not check access on a network failure, and keeps the last known missing scopes", async () => {
+  vi.useFakeTimers()
+  let mode: "missing" | "offline" | "active" = "missing"
+  const { flow, writes } = connectedFlow({ accessToken: token({ scp: "User.Read" }), scopes: [] }, () => {
+    if (mode === "offline") throw new Error("fetch failed")
+    return { accessToken: token({ scp: mode === "active" ? "User.Read Policy.Read.All" : "User.Read" }), scopes: [] }
+  })
+  const preview = await flow.preview(tenant, ["Policy.Read.All"])
+  const pending = flow.confirm(tenant, preview.id)
+  await vi.advanceTimersByTimeAsync(120_000)
+  expect((await pending).notActive).toEqual(["Policy.Read.All"])
+  mode = "offline"
+  await expect(flow.recheck(tenant)).rejects.toThrow("Could not check access: fetch failed. Try Check again.")
+  mode = "active"
+  const again = await flow.recheck(tenant)
+  expect(again.state).toBe("complete")
+  expect(again.notActive).toBeUndefined()
+  expect(writes).toHaveLength(2)
 })
 it("reports a failed write as partly added without waiting for Microsoft", async () => {
   vi.useFakeTimers()

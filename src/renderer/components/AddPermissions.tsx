@@ -19,7 +19,8 @@ export function AddPermissions({ tenantId, clientId, missing, restoring = false 
   useEffect(() => () => { generation.current++; void bridge.services.cancelAddition?.(tenantId).catch(() => {}) }, [tenantId, clientId])
   // The main process says when both writes are saved and it waits for Microsoft to apply them.
   useEffect(() => bridge.services.onAdditionWaiting?.(id => { if (id.toLowerCase() === tenantId.toLowerCase()) setBusy(current => current === "applying" ? "waiting" : current) }), [tenantId])
-  const locked = busy === "applying" || busy === "waiting" || busy === "checking"
+  // Close stays available while waiting: the writes are saved, and closing stops only the verification.
+  const locked = busy === "applying" || busy === "checking"
   const close = () => {
     if (locked) return
     generation.current++
@@ -55,7 +56,7 @@ export function AddPermissions({ tenantId, clientId, missing, restoring = false 
     <p className="text-xs">Sign in to review the exact changes before approving them.</p>
     <Dialog open={open} onOpenChange={value => { if (!value) close() }}>
       <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto" hideClose={locked} onEscapeKeyDown={event => { if (locked) event.preventDefault() }} onInteractOutside={event => event.preventDefault()}>
-        <DialogHeader><DialogTitle>{busy === "waiting" ? "Waiting for Microsoft to apply the change" : result?.state === "changed" ? "Changed since the preview" : result?.notActive?.length ? "Permissions added, not active yet" : result?.state === "partial" ? "Permissions partly added" : result ? "Permission result" : preview ? "Review permission additions" : "Add permissions in the app"}</DialogTitle>
+        <DialogHeader><DialogTitle>{busy === "waiting" ? "Waiting for Microsoft to apply the change" : error && result?.notActive?.length ? "Could not check access" : result?.state === "changed" ? "Changed since the preview" : result?.notActive?.length ? "Permissions added, not active yet" : result?.state === "partial" ? "Permissions partly added" : result ? "Permission result" : preview ? "Review permission additions" : "Add permissions in the app"}</DialogTitle>
           <DialogDescription>Change only the app registration this tenant is connected with. Adds only the permissions you approve. The Backup Reader has its own permissions.</DialogDescription>
         </DialogHeader>
         <div className="space-y-4 text-sm text-gray-700">
@@ -74,7 +75,7 @@ export function AddPermissions({ tenantId, clientId, missing, restoring = false 
             <p className="text-xs">Microsoft Graph replaces these values as a whole and offers no documented conditional update. A change by someone else in the same second can be lost. TenuVault reads again right before writing to make this unlikely.</p>
             {!result && !error && <Button disabled={!!busy} onClick={() => void run(true)}>Add approved permissions</Button>}
           </>}
-          {busy && <p role="status">{busy === "signingIn" ? "Finish the Microsoft sign-in in your browser. Reading the registration for your preview..." : busy === "waiting" ? "Both changes were saved. Waiting for Microsoft to apply the change, which can take up to a minute. TenuVault requests a new sign-in token to verify access..." : busy === "checking" ? "Requesting a new sign-in token to verify access..." : "Checking for changes, adding approved permissions and verifying access..."}</p>}
+          {busy && <p role="status">{busy === "signingIn" ? "Finish the Microsoft sign-in in your browser. Reading the registration for your preview..." : busy === "waiting" ? "Both changes were saved. Waiting for Microsoft to apply the change, which can take up to a minute. TenuVault requests a new sign-in token to verify access... Closing this dialog stops only this check. The change stays saved." : busy === "checking" ? "Requesting a new sign-in token to verify access..." : "Checking for changes, adding approved permissions and verifying access..."}</p>}
           {result && <section role="status" className="space-y-3 rounded-xl bg-muted p-3">
             <p>{result.message}</p>
             {result.state === "changed" ? <><Names title="Verified declaration additions" names={result.declared} /><details open><summary>Current registration and consent</summary><Names title="Current declarations (API / type / permission ID)" names={result.preview.declared} /><Names title="Current tenant-wide Graph consent" names={result.preview.consented} /></details></> : <>

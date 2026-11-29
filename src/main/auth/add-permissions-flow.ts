@@ -29,7 +29,15 @@ export function verifyPermissionAdditionToken(result: { accessToken: string }, a
 /** Waits between fresh token requests after both writes succeeded: about a minute in total. */
 export const VERIFY_RETRY_DELAYS_MS = [2_000, 4_000, 8_000, 15_000, 15_000, 15_000] as const
 export const VERIFY_WINDOW_MS = 60_000
-const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms))
+/** Resolves after `ms`, or rejects as soon as `signal` aborts and clears its timer. */
+function sleep(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    if (signal.aborted) { reject(signal.reason); return }
+    const stop = () => { clearTimeout(timer); reject(signal.reason) }
+    const timer = setTimeout(() => { signal.removeEventListener("abort", stop); resolve() }, ms)
+    signal.addEventListener("abort", stop, { once: true })
+  })
+}
 
 function notActiveResult(result: PermissionAdditionResult, missing: string[]): PermissionAdditionResult {
   return { ...result, state: "partial", notActive: missing, message: `Both changes were saved: the approved permissions are declared and consented. Microsoft may still be applying the change, because a new sign-in token does not include ${missing.join(", ")} yet. Nothing failed. Wait a minute, then select Check again.` }
@@ -59,6 +67,8 @@ interface Host {
   refresh: (connection: AdditionConnection, approved: readonly string[]) => Promise<void>
   /** Called once when verification starts waiting for Microsoft to apply the change. */
   waiting?: (tenantId: string) => void
+  /** Refreshes the tenant's connection health when verification times out, so Services matches the token. Never writes. */
+  checkHealth?: (connection: AdditionConnection) => Promise<void>
 }
 
 /** One short-lived preview at a time. Its token and approved difference stay in the main process. */
@@ -66,10 +76,14 @@ export class AddPermissionsFlow {
   private pending?: { tenantId: string; controller: AbortController }
   private session?: { run: RegistrationAdditions; connection: AdditionConnection; restoring: boolean; expires: ReturnType<typeof setTimeout> }
   private applying = false
-  /** A change whose writes succeeded but whose scopes were not in a fresh token yet. Check again only reads. */
-  private unverified?: { connection: AdditionConnection; restoring: boolean; approved: string[]; result: PermissionAdditionResult; expires: ReturnType<typeof setTimeout> }
+  /** Aborts only the post-write verification of the running confirmation. The writes themselves are never interrupted. */
+  private verifying?: { tenantId: string; controller: AbortController }
+  /** A change whose writes succeeded but whose scopes were not in a fresh token yet. Check again only reads. `missing` is the list from the last issued token. */
+  private unverified?: { connection: AdditionConnection; restoring: boolean; approved: string[]; missing: string[]; result: PermissionAdditionResult; expires: ReturnType<typeof setTimeout> }
   constructor(private host: Host) {}
   cancel(tenantId: string): void {
+    // Closing while Microsoft applies the change stops waiting and further token requests. The saved change stays unverified for Check again.
+    if (this.verifying?.tenantId.toLowerCase() === tenantId.toLowerCase()) this.verifying.controller.abort()
     if (this.applying) return
     if (this.pending?.tenantId.toLowerCase() === tenantId.toLowerCase()) this.pending.controller.abort()
     if (this.session?.connection.tenantId.toLowerCase() === tenantId.toLowerCase()) { clearTimeout(this.session.expires); this.session = undefined }
@@ -103,6 +117,9 @@ export class AddPermissionsFlow {
     clearTimeout(session.expires)
     if (this.unverified) { clearTimeout(this.unverified.expires); this.unverified = undefined }
     this.applying = true
+    const verifying = { tenantId: session.connection.tenantId, controller: new AbortController() }
+    this.verifying = verifying
+    const signal = verifying.controller.signal
     const assertConnection = this.connectionCheck(session.connection, session.restoring)
     try {
       await assertConnection()
@@ -110,21 +127,22 @@ export class AddPermissionsFlow {
       const approved = [...new Set([...session.run.preview.declare, ...session.run.preview.consent])]
       if (result.state === "complete") {
         // Both writes succeeded and were read back. Only the new token can lag behind, so wait for Microsoft before deciding.
-        const missing = await this.verify(session.connection, approved, assertConnection, true)
+        const missing = await this.verify(session.connection, approved, assertConnection, true, signal)
         if (!missing) return result
-        if (typeof missing === "string") return { ...result, state: "partial", message: `${result.message} ${missing}` }
+        if (!Array.isArray(missing)) return { ...result, state: "partial", message: `${result.message} ${refreshIssue(missing.failure)}` }
+        // Timed out: the health check still runs once, so the Services card matches what the token says. Access stays unverified.
+        if (!signal.aborted) await this.host.checkHealth?.(session.connection).catch(() => {})
         const expires = setTimeout(() => { this.unverified = undefined }, 10 * 60_000)
         expires.unref()
-        const pending = notActiveResult(result, missing)
-        this.unverified = { connection: session.connection, restoring: session.restoring, approved, result, expires }
-        return pending
+        this.unverified = { connection: session.connection, restoring: session.restoring, approved, missing, result, expires }
+        return notActiveResult(result, missing)
       }
       if (result.declared.length || result.consented.length || result.state !== "changed") {
-        const issue = await this.verify(session.connection, approved, assertConnection, false)
-        if (issue) { result.state = "partial"; result.message += ` ${typeof issue === "string" ? issue : refreshIssue(new PermissionsNotActiveError(issue))}` }
+        const issue = await this.verify(session.connection, approved, assertConnection, false, signal)
+        if (issue) { result.state = "partial"; result.message += ` ${refreshIssue(Array.isArray(issue) ? new PermissionsNotActiveError(issue) : issue.failure)}` }
       }
       return result
-    } finally { this.applying = false }
+    } finally { this.applying = false; if (this.verifying === verifying) this.verifying = undefined }
   }
   /** Check again after a change Microsoft had not applied yet: one fresh token request, no writes. */
   async recheck(tenantId: unknown): Promise<PermissionAdditionResult> {
@@ -134,7 +152,9 @@ export class AddPermissionsFlow {
     try {
       const missing = await this.verify(pending.connection, pending.approved, this.connectionCheck(pending.connection, pending.restoring), false)
       if (!missing) { clearTimeout(pending.expires); if (this.unverified === pending) this.unverified = undefined; return pending.result }
-      if (typeof missing === "string") return { ...pending.result, state: "partial", notActive: pending.approved, message: `Both changes were saved. ${missing}` }
+      // Only scopes missing from an issued token are "not active yet". Any other failure keeps the last known list and says what failed.
+      if (!Array.isArray(missing)) throw new Error(checkIssue(missing.failure))
+      pending.missing = missing
       return notActiveResult(pending.result, missing)
     } finally { this.applying = false }
   }
@@ -145,23 +165,35 @@ export class AddPermissionsFlow {
   }
   /**
    * Requests fresh tokens until the approved scopes appear. Returns nothing when verified, the scopes still missing
-   * after the window, or a message for any other failure, which is never retried.
+   * after the window, or any other failure, which is never retried. Once `signal` aborts it issues no
+   * further token request and returns the last known missing scopes.
    */
-  private async verify(connection: AdditionConnection, approved: readonly string[], assertConnection: () => Promise<void>, retry: boolean): Promise<string[] | string | undefined> {
+  private async verify(connection: AdditionConnection, approved: readonly string[], assertConnection: () => Promise<void>, retry: boolean, signal?: AbortSignal): Promise<string[] | { failure: unknown } | undefined> {
     const started = Date.now()
+    let missing = [...approved]
     for (let attempt = 0; ; attempt++) {
+      if (signal?.aborted) return missing
       try { await assertConnection(); await this.host.refresh(connection, approved); return undefined }
       catch (error) {
-        if (!(error instanceof PermissionsNotActiveError)) return refreshIssue(error)
+        if (error instanceof PermissionsNotActiveError) missing = error.missing
+        if (signal?.aborted) return missing
+        if (!(error instanceof PermissionsNotActiveError)) return { failure: error }
         const delay = VERIFY_RETRY_DELAYS_MS[attempt]
-        if (!retry || delay === undefined || Date.now() - started + delay > VERIFY_WINDOW_MS) return error.missing
+        if (!retry || delay === undefined || Date.now() - started + delay > VERIFY_WINDOW_MS) return missing
         if (attempt === 0) this.host.waiting?.(connection.tenantId)
-        await sleep(delay)
+        try { await sleep(delay, signal ?? new AbortController().signal) } catch { return missing }
       }
     }
   }
 }
 
 function refreshIssue(error: unknown): string {
-  return `The tenant token refresh or health check did not complete: ${error instanceof Error ? error.message : String(error)} Select Check again, or sign in again, to verify access.`
+  return `The tenant token refresh or health check did not complete: ${errorText(error)} Select Check again, or sign in again, to verify access.`
 }
+
+/** What Check again shows when no token could be checked, for example after a network or health check failure. */
+function checkIssue(error: unknown): string {
+  return `Could not check access: ${errorText(error).replace(/[.\s]+$/, "")}. Try Check again.`
+}
+
+function errorText(error: unknown): string { return error instanceof Error ? error.message : String(error) }
