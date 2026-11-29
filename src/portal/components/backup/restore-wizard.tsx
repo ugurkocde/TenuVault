@@ -52,7 +52,7 @@ import { GatedButton } from "@desktop/components/PlanGate"
 import type { Plan as LicensePlan } from "../../../shared/plans"
 import type { ReplacementAccess } from "../../../shared/replacement"
 import type { ReplacementTenants } from "../../../shared/ipc"
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "~/components/ui/dialog"
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "~/components/ui/dialog"
 import { formatDate, formatSize, statusKind, statusLabel, type BackupSummary, type BackupTenant } from "./types"
 import { LinkedMessage } from "~/components/linked-message"
 
@@ -1440,36 +1440,68 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
         </div>
       )}
       <Dialog open={claimFor !== null} onOpenChange={(open) => { if (!open && !claiming) setClaimFor(null) }}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Set the replacement tenant</DialogTitle>
-            <DialogDescription>
-              {claimFor && (replacement?.access[claimFor.tenantId.toLowerCase()] as { canClaim?: boolean } | undefined)?.canClaim === false
-                ? `The license key holder must set the replacement tenant of this Pro license from their computer before backups of ${tenant.name} can be copied into ${claimFor.name}.`
-                : claimFor && `${claimFor.name} becomes the replacement tenant for this Pro license. Backups of ${tenant.name} can then be copied into it as often as you need. You cannot pick another replacement tenant later without contacting support.`}
-            </DialogDescription>
-          </DialogHeader>
-          {claimError && <p role="alert" className="text-sm text-red-700">{claimError}</p>}
-          <DialogFooter>
-            <Button variant="outline" disabled={claiming} onClick={() => setClaimFor(null)}>Cancel</Button>
-            {claimFor && (replacement?.access[claimFor.tenantId.toLowerCase()] as { canClaim?: boolean } | undefined)?.canClaim !== false && (
-              <Button
-                className="bg-coral-600 text-white hover:bg-coral-700"
-                disabled={claiming}
-                onClick={() => {
-                  if (!claimFor || !replacement) return
-                  setClaiming(true)
-                  setClaimError("")
-                  void replacement.claim(claimFor.tenantId)
-                    .then(() => { setClaimFor(null); void run(actionable) })
-                    .catch((error: unknown) => setClaimError(error instanceof Error ? error.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, "") : String(error)))
-                    .finally(() => setClaiming(false))
-                }}
-              >
-                {claiming && <Loader2 className="h-4 w-4 animate-spin" />} Set replacement tenant and copy
-              </Button>
-            )}
-          </DialogFooter>
+        <DialogContent className="max-w-xl gap-0 px-8 pb-6 pt-7 sm:px-12">
+          {claimFor && (() => {
+            const canClaim = (replacement?.access[claimFor.tenantId.toLowerCase()] as { canClaim?: boolean } | undefined)?.canClaim !== false
+            const steps = [
+              { label: "Set replacement tenant", state: claiming ? "active" : "current" },
+              { label: `Copy ${actionable.length} item${actionable.length === 1 ? "" : "s"}`, state: "next" },
+            ] as const
+            return (
+              <>
+                <p className="text-center text-xs text-gray-500">Pro license, one replacement tenant</p>
+                <div className="mt-8 flex items-center justify-center gap-3" aria-hidden="true">
+                  <span className="max-w-[45%] truncate rounded-full border border-gray-200 px-4 py-2 text-sm text-gray-700">{tenant.name}</span>
+                  <ArrowRight className="h-4 w-4 shrink-0 text-gray-400" />
+                  <span className="max-w-[45%] truncate rounded-full border-2 border-coral-500 px-4 py-2 text-sm font-medium text-gray-900">{claimFor.name}</span>
+                </div>
+                <DialogHeader className="mt-8 space-y-3 text-center sm:text-center">
+                  <DialogTitle className="text-balance text-2xl font-medium tracking-[-0.02em]">
+                    {canClaim ? `Make ${claimFor.name} your replacement tenant?` : "The license key holder sets the replacement tenant"}
+                  </DialogTitle>
+                  <DialogDescription className="mx-auto max-w-md text-pretty text-sm text-gray-500">
+                    {canClaim
+                      ? `${claimFor.name} becomes the replacement tenant for this Pro license. Backups of ${tenant.name} can then be copied into it as often as you need. You cannot pick another replacement tenant later without contacting support.`
+                      : `The license key holder must set the replacement tenant of this Pro license from their computer before backups of ${tenant.name} can be copied into ${claimFor.name}.`}
+                  </DialogDescription>
+                </DialogHeader>
+                {claimError && <p role="alert" className="mx-auto mt-4 max-w-md text-center text-sm text-red-700">{claimError}</p>}
+                <div className="mt-8 flex flex-col-reverse items-center justify-center gap-3 sm:flex-row">
+                  <Button variant="ghost" className="rounded-full px-5" disabled={claiming} onClick={() => setClaimFor(null)}>Cancel</Button>
+                  {canClaim && (
+                    <Button
+                      className="h-11 rounded-full bg-coral-600 px-6 text-white hover:bg-coral-700"
+                      disabled={claiming}
+                      onClick={() => {
+                        if (!replacement) return
+                        setClaiming(true)
+                        setClaimError("")
+                        void replacement.claim(claimFor.tenantId)
+                          .then(() => { setClaimFor(null); void run(actionable) })
+                          .catch((error: unknown) => setClaimError(error instanceof Error ? error.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, "") : String(error)))
+                          .finally(() => setClaiming(false))
+                      }}
+                    >
+                      Set replacement tenant and copy
+                      {claiming ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowRight className="h-4 w-4" />}
+                    </Button>
+                  )}
+                </div>
+                {canClaim && (
+                  <ol className="mt-10 flex items-center justify-center gap-6 text-xs" aria-label="Steps">
+                    {steps.map((step, index) => (
+                      <li key={step.label} className={cn("flex items-center gap-2", step.state === "next" ? "text-gray-400" : "text-gray-800")}>
+                        <span className={cn("flex size-4 items-center justify-center rounded-full border", step.state === "next" ? "border-gray-300" : "border-coral-500")}>
+                          {step.state === "active" ? <Loader2 className="h-3 w-3 animate-spin text-coral-600" /> : <span className={cn("text-[10px]", step.state === "next" ? "text-gray-400" : "text-coral-600")}>{index + 1}</span>}
+                        </span>
+                        {step.label}
+                      </li>
+                    ))}
+                  </ol>
+                )}
+              </>
+            )
+          })()}
         </DialogContent>
       </Dialog>
     </div>

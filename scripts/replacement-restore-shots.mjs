@@ -248,7 +248,7 @@ try {
     await clickOrFail("Review")
     await assertText("Restore 7 items")
     await clickOrFail("Restore 7 items")
-    await assertText("Set the replacement tenant")
+    await assertText("your replacement tenant?")
     await screenshot("after-confirm-dialog")
     // 3. Confirm: the pair is set and the copy runs.
     await clickOrFail("Set replacement tenant and copy", `document.querySelector('[role="dialog"]')`)
