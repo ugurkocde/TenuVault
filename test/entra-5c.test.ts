@@ -191,8 +191,10 @@ describe("Governance completeness, ordering and exclusions", () => {
 })
 
 describe("Governance per-type budgets", () => {
+  // The bound is real time (performance.now is not faked), so a loaded CI machine gets the same wait.
   async function until(predicate: () => boolean) {
-    for (let i = 0; i < 10_000 && !predicate(); i++) await new Promise(resolve => setImmediate(resolve))
+    const deadline = performance.now() + 15_000
+    while (!predicate() && performance.now() < deadline) await new Promise(resolve => setImmediate(resolve))
     expect(predicate()).toBe(true)
   }
   const intune = {
