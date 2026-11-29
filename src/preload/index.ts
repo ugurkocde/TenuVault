@@ -113,7 +113,7 @@ const bridge: TenuVaultPreloadBridge = {
     onFinished: (listener) => subscribe("backups:finished", listener),
   },
   services: {
-    previewAddition: (tenantId, missing) => invoke("services:previewAddition", tenantId, missing),
+    previewAddition: (tenantId, missing, restoring) => invoke("services:previewAddition", tenantId, missing, restoring === true),
     confirmAddition: (tenantId, previewId) => invoke("services:confirmAddition", tenantId, previewId),
     cancelAddition: (tenantId) => invoke("services:cancelAddition", tenantId),
     status: (tenantId, clientId, refresh) => invoke("services:status", tenantId, clientId, refresh === true),

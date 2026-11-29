@@ -2161,7 +2161,7 @@ async function bootstrap(): Promise<void> {
   }
   const permissionAdditions = new AddPermissionsFlow({
     fetch: bridgedFetch,
-    connection: async tenantId => {
+    connection: async (tenantId, restoring) => {
       connectedTenant(tenantId)
       if (connections.get(tenantId)?.method === "tenuvaultApp") throw new Error("Review the TenuVault app permissions in Settings > Sign-in.")
       capabilities.requireWrite([tenantId])
@@ -2170,7 +2170,7 @@ async function bootstrap(): Promise<void> {
       if (!account || !profile || account.clientId.toLowerCase() !== profile.clientId.toLowerCase()) throw new Error("Sign in to the connected registration first.")
       const settings = moduleSettings.get(tenantId)
       const token = await auth.getAccessToken(tenantId, account.clientId, RESOURCE_SCOPES.graph)
-      return { tenantId, clientId: account.clientId, username: account.username, homeAccountId: account.homeAccountId, scopes: permissionAdditionScopes(token), allowed: additionPermissions(settings) }
+      return { tenantId, clientId: account.clientId, username: account.username, homeAccountId: account.homeAccountId, scopes: permissionAdditionScopes(token), allowed: additionPermissions(settings, restoring) }
     },
     signIn: (connection, signal) => signInForPermissionAddition(connection, chromiumFetch, url => shell.openExternal(url), signal),
     refresh: async (connection, approved) => {
@@ -2179,7 +2179,7 @@ async function bootstrap(): Promise<void> {
       verifyPermissionAdditionToken(token, approved)
     },
   })
-  handleTrusted("services:previewAddition", (_event, tenantId: unknown, missing: unknown) => permissionAdditions.preview(tenantId, missing))
+  handleTrusted("services:previewAddition", (_event, tenantId: unknown, missing: unknown, restoring: unknown) => permissionAdditions.preview(tenantId, missing, restoring === true))
   handleTrusted("services:confirmAddition", (_event, tenantId: unknown, id: unknown) => permissionAdditions.confirm(tenantId, id))
   handleTrusted("services:cancelAddition", (_event, tenantId: unknown) => { if (typeof tenantId === "string") permissionAdditions.cancel(tenantId) })
   handleTrusted("services:setAccess", (_event, tenantId: unknown, id: unknown, access: unknown) => {

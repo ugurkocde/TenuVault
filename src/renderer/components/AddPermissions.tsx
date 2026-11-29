@@ -9,7 +9,7 @@ function Names({ title, names }: { title: string; names: string[] }) {
 }
 
 /** This dialog owns a single tenant's preview, and discards late answers when it is closed. */
-export function AddPermissions({ tenantId, clientId, missing }: { tenantId: string; clientId: string; missing: readonly string[] }) {
+export function AddPermissions({ tenantId, clientId, missing, restoring = false }: { tenantId: string; clientId: string; missing: readonly string[]; restoring?: boolean }) {
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState<"signingIn" | "applying" | null>(null)
   const [preview, setPreview] = useState<PermissionAdditionPreview | null>(null)
@@ -31,7 +31,8 @@ export function AddPermissions({ tenantId, clientId, missing }: { tenantId: stri
         const next = await bridge.services.confirmAddition(tenantId, preview.id)
         if (sent === generation.current) { setResult(next); setPreview(next.preview) }
       } else {
-        const next = await bridge.services.previewAddition(tenantId, missing)
+        // A restore may add restore permissions before the admin chooses Backup and restore in Services.
+        const next = await (restoring ? bridge.services.previewAddition(tenantId, missing, true) : bridge.services.previewAddition(tenantId, missing))
         if (sent === generation.current && next.tenantId.toLowerCase() === tenantId.toLowerCase() && next.clientId.toLowerCase() === clientId.toLowerCase()) setPreview(next)
       }
     } catch (failure) { if (sent === generation.current) setError(failure instanceof Error ? failure.message : String(failure)) }

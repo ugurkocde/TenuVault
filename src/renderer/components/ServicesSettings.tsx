@@ -70,7 +70,7 @@ export function PermissionRoutes({ report, missing, inApp = false, restoring = f
         <p className="my-2 break-words text-xs">{fix.request}</p>
         <Button variant="outline" size="sm" onClick={() => void copy(fix.request, "the request for your administrator")}>Copy text for administrator</Button>
       </details>
-      {inApp && <AddPermissions tenantId={report.tenantId} clientId={report.clientId} missing={fix.names} />}
+      {inApp && <AddPermissions tenantId={report.tenantId} clientId={report.clientId} missing={fix.names} restoring={restoring} />}
       <p className="text-xs">{restoring ? "Then select Check again to verify restore access." : "Then select Check again and run a backup to verify access."}</p>
       </div>} />
   </div>

@@ -16,7 +16,7 @@ beforeEach(() => { vi.clearAllMocks(); mock.signIn.mockResolvedValue({ accessTok
 afterEach(() => { for (const flow of controllers.splice(0)) flow.cancel(tenant); vi.useRealTimers() })
 function fixture() {
   const fake = additionGraph()
-  const host = { fetch: fake.request, connection: vi.fn(async () => structuredClone(additionConnection)), signIn: vi.fn(async () => "ephemeral"), refresh: vi.fn(async () => {}) }
+  const host = { fetch: fake.request, connection: vi.fn(async (_tenant: string, _restoring?: boolean) => structuredClone(additionConnection)), signIn: vi.fn(async () => "ephemeral"), refresh: vi.fn(async () => {}) }
   const flow = new AddPermissionsFlow(host); controllers.push(flow)
   return { flow, host, ...fake }
 }
@@ -29,6 +29,7 @@ function connectedFlow(original: { accessToken: string; scopes: string[] }, refr
   const health = { check: vi.fn(async () => {}) }
   const auth = { getAccessToken: vi.fn(async (_tenant: string, _client: string, _scope: string, force?: boolean) => force ? refreshed : original) }
   const signIn = vi.fn(async () => "ephemeral")
+  const additionPermissions = vi.fn((_settings: unknown, _restoring?: boolean) => additionConnection.allowed)
   const caps = new ConnectionCapabilities(() => ({ version: 1, origin: "wizard", method: "ownApp", clientId: additionConnection.clientId, createdAt: "", updatedAt: "" }))
   const bridgedFetch = createBridgedFetch({
     dispatch: vi.fn(), getDelegatedToken: vi.fn(), fetch: fake.request,
@@ -36,11 +37,11 @@ function connectedFlow(original: { accessToken: string; scopes: string[] }, refr
   })
   const context = { AddPermissionsFlow, permissionAdditionScopes, verifyPermissionAdditionToken, bridgedFetch, chromiumFetch: vi.fn(),
     connections: { get: () => ({ method }) }, capabilities: { requireWrite: () => undefined }, connectedTenant: () => tenant, accounts: new Map([[tenant, additionConnection]]), tenantProfile: () => additionConnection,
-    moduleSettings: { get: () => ({}) }, additionPermissions: () => additionConnection.allowed, auth,
+    moduleSettings: { get: () => ({}) }, additionPermissions, auth,
     RESOURCE_SCOPES: { graph: "https://graph.microsoft.com/.default" }, signInForPermissionAddition: signIn, shell: {}, health }
   const flow: AddPermissionsFlow = new Function(...Object.keys(context), `${transformSync(source, { loader: "ts" }).code}\nreturn permissionAdditions`)(...Object.values(context))
   controllers.push(flow)
-  return { flow, auth, health, signIn, ...fake }
+  return { flow, auth, health, signIn, additionPermissions, ...fake }
 }
 it("directs shared sign-in to its own consent flow before acquiring any setup token", async () => {
   const { flow, writes, auth, signIn } = connectedFlow({ accessToken: token({ scp: "User.Read" }), scopes: [] }, undefined, "tenuvaultApp")
@@ -181,4 +182,25 @@ it("refreshes after declarations were saved but a later consent change stopped t
   expect(result.message).toContain("Declarations were written")
   expect(writes).toHaveLength(1)
   expect(host.refresh).toHaveBeenCalledWith(additionConnection, ["Policy.Read.All"])
+})
+it("lets a request from a restore name restore permissions, for its preview and its confirmation", async () => {
+  const { flow, host, writes } = fixture()
+  // A registration at backup access: Policy.Read.All stands in for a restore permission it may add only from a restore.
+  host.connection.mockImplementation(async (_tenant: string, restoring?: boolean) => ({ ...structuredClone(additionConnection), allowed: restoring ? ["Policy.Read.All", "Group.Read.All"] : ["Group.Read.All"] }))
+  await expect(flow.preview(tenant, ["Policy.Read.All"])).rejects.toThrow("Choose permissions from the current services and access levels.")
+  expect(host.signIn).not.toHaveBeenCalled()
+  const preview = await flow.preview(tenant, ["Policy.Read.All"], true)
+  expect(preview.consent).toEqual(["Policy.Read.All"])
+  expect((await flow.confirm(tenant, preview.id)).state).toBe("complete")
+  expect(host.connection.mock.calls.slice(1).every(([, restoring]) => restoring === true)).toBe(true)
+  expect(writes).toHaveLength(2)
+})
+it("asks the main process for the restore permissions only when the request comes from a restore", async () => {
+  const { flow, additionPermissions } = connectedFlow({ accessToken: token({ scp: "User.Read" }), scopes: [] })
+  await flow.preview(tenant, ["Policy.Read.All"])
+  expect(additionPermissions.mock.calls.map(([, restoring]) => restoring)).toEqual([false, false])
+  flow.cancel(tenant)
+  additionPermissions.mockClear()
+  await flow.preview(tenant, ["Policy.Read.All"], true)
+  expect(additionPermissions.mock.calls.map(([, restoring]) => restoring)).toEqual([true, true])
 })

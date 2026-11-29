@@ -38,7 +38,8 @@ export async function signInForPermissionAddition(connection: AdditionConnection
 
 interface Host {
   fetch: typeof fetch
-  connection: (tenantId: string) => Promise<AdditionConnection>
+  /** `restoring` is true when the request comes from a restore, which may also add restore permissions. */
+  connection: (tenantId: string, restoring: boolean) => Promise<AdditionConnection>
   signIn: (connection: AdditionConnection, signal: AbortSignal) => Promise<string>
   refresh: (connection: AdditionConnection, approved: readonly string[]) => Promise<void>
 }
@@ -46,7 +47,7 @@ interface Host {
 /** One short-lived preview at a time. Its token and approved difference stay in the main process. */
 export class AddPermissionsFlow {
   private pending?: { tenantId: string; controller: AbortController }
-  private session?: { run: RegistrationAdditions; connection: AdditionConnection; expires: ReturnType<typeof setTimeout> }
+  private session?: { run: RegistrationAdditions; connection: AdditionConnection; restoring: boolean; expires: ReturnType<typeof setTimeout> }
   private applying = false
   constructor(private host: Host) {}
   cancel(tenantId: string): void {
@@ -54,7 +55,7 @@ export class AddPermissionsFlow {
     if (this.pending?.tenantId.toLowerCase() === tenantId.toLowerCase()) this.pending.controller.abort()
     if (this.session?.connection.tenantId.toLowerCase() === tenantId.toLowerCase()) { clearTimeout(this.session.expires); this.session = undefined }
   }
-  async preview(tenantId: unknown, names: unknown): Promise<PermissionAdditionPreview> {
+  async preview(tenantId: unknown, names: unknown, restoring = false): Promise<PermissionAdditionPreview> {
     if (!isGuid(tenantId) || !Array.isArray(names) || !names.length || names.some(n => typeof n !== "string")) throw new Error("Choose a connected tenant and its missing permissions.")
     if (this.pending || this.applying) throw new Error("A permission change is already running.")
     if (this.session) this.cancel(this.session.connection.tenantId)
@@ -62,16 +63,16 @@ export class AddPermissionsFlow {
     const timer = setTimeout(() => controller.abort(), SIGN_IN_TIMEOUT_MS)
     this.pending = { tenantId, controller }
     try {
-      const connection = await this.host.connection(tenantId)
+      const connection = await this.host.connection(tenantId, restoring)
       if (names.some(n => !connection.allowed.includes(n))) throw new Error("Choose permissions from the current services and access levels.")
       const token = await this.host.signIn(connection, controller.signal)
       controller.signal.throwIfAborted()
       const run = await RegistrationAdditions.prepare({ fetch: this.host.fetch, token, connection, additions: names })
       controller.signal.throwIfAborted()
-      if (!sameAdditionConnection(connection, await this.host.connection(tenantId))) throw new Error("The connection or service choice changed. Start a new preview. Nothing was changed.")
+      if (!sameAdditionConnection(connection, await this.host.connection(tenantId, restoring))) throw new Error("The connection or service choice changed. Start a new preview. Nothing was changed.")
       const expires = setTimeout(() => { this.session = undefined }, 10 * 60_000)
       expires.unref()
-      this.session = { run, connection, expires }
+      this.session = { run, connection, restoring, expires }
       return run.preview
     } finally { clearTimeout(timer); this.pending = undefined }
   }
@@ -82,7 +83,7 @@ export class AddPermissionsFlow {
     clearTimeout(session.expires)
     this.applying = true
     const assertConnection = async () => {
-      if (!sameAdditionConnection(session.connection, await this.host.connection(tenantId))) throw new Error("The connection or service choice changed. Start a new preview.")
+      if (!sameAdditionConnection(session.connection, await this.host.connection(tenantId, session.restoring))) throw new Error("The connection or service choice changed. Start a new preview.")
     }
     try {
       await assertConnection()

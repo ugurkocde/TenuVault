@@ -26,3 +26,15 @@ it("limits additions to enabled services and selected opt-in areas, with no unsu
   store.set("tenant", "entra", false)
   expect(additionPermissions(store.get("tenant"))).toEqual(["User.Read", "Organization.Read.All", "GroupMember.Read.All"])
 })
+it("lets the first restore add restore permissions for a service at backup access, and nothing else", () => {
+  const store = settings()
+  store.setChoice("tenant", { intune: { access: "backup" } })
+  const backup = additionPermissions(store.get("tenant"))
+  const restoring = additionPermissions(store.get("tenant"), true)
+  expect(backup).not.toContain("DeviceManagementConfiguration.ReadWrite.All")
+  expect(restoring).toEqual(graphPermissions({ intune: { access: "restore" } }, "delegated"))
+  // Services that are off and their restore permissions stay out, from a restore too.
+  expect(restoring.some(name => name.startsWith("Policy.ReadWrite"))).toBe(false)
+  store.set("tenant", "intune", false)
+  expect(additionPermissions(store.get("tenant"), true).some(name => name.includes("ReadWrite"))).toBe(false)
+})

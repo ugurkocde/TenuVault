@@ -71,3 +71,9 @@ it("keeps a write result on screen until verification finishes", async () => {
   await act(async () => finish(result))
   expect(document.body.textContent).toContain("Permission result")
 })
+it("marks a preview from a restore, so restore permissions can be added before the access level changes", async () => {
+  await act(async () => root.render(createElement(AddPermissions, { tenantId: "tenant", clientId: "client", missing: ["DeviceManagementConfiguration.ReadWrite.All"], restoring: true })))
+  await click("Add in the app")
+  await click("Sign in to preview")
+  expect(mock.preview).toHaveBeenCalledExactlyOnceWith("tenant", ["DeviceManagementConfiguration.ReadWrite.All"], true)
+})

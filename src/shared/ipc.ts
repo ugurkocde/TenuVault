@@ -581,7 +581,8 @@ export interface TenuVaultBridge {
     onFinished: (listener: (run: { tenantId: string; storageAccountName: string }) => void) => () => void
   }
   services: {
-    previewAddition: (tenantId: string, missing: readonly string[]) => Promise<PermissionAdditionPreview>
+    /** `restoring` marks a request from a restore, which may also add the restore permissions of the enabled services. */
+    previewAddition: (tenantId: string, missing: readonly string[], restoring?: boolean) => Promise<PermissionAdditionPreview>
     confirmAddition: (tenantId: string, previewId: string) => Promise<PermissionAdditionResult>
     cancelAddition: (tenantId: string) => Promise<void>
     /** The tenant's service modules that have types to back up, and what its app registration may do with each. `refresh` gets a new token, so recent consent changes show. */
