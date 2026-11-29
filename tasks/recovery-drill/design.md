@@ -55,7 +55,7 @@ Public plan or pricing text for the feature goes in the PR description as a prop
 ## As built (2026-11-29)
 
 - Route: `POST /api/recovery-drill` with `run`, `delete-copies`, `get-status`, `get-drill`, `get-pdf` (`src/main/features/drills`). The run goes through the app's own `/api/restore-backup`, so the restore gates, disclaimer and audit events apply unchanged.
-- `delete-copies` is a recovery action like a rollback: deleting a drill's own copies stays possible after a downgrade. Starting a drill needs `recoveryDrill` (Pro), and a drill into another tenant also needs `bulkActions` (MSP). Open for Ugur: confirm that cleanup should stay free.
+- `delete-copies` is a recovery action like a rollback: deleting a drill's own copies stays possible after a downgrade. Starting a drill needs `recoveryDrill` (Pro), and a drill into another tenant also needs `bulkActions` (MSP). Open for Ugur: confirm that cleanup should stay free. Limit: when the target tenant has no active license at all (for example after an MSP license expired for a lab tenant), the app cannot sign in to it for the cleanup and refuses with a clear message; the copy IDs are in the PDF log. Making that work needs the licensing recovery authorization extended to drills.
 - The record is created before anything is read. Copy IDs are stored as soon as the restore reports them, and a drill still marked running at app start is closed as failed so its copies can be deleted.
 - Partial results and results that stop at an approval step keep their copy ID. An approval at the create step is reported with a warning that the copy may appear later outside the drill.
 - Encrypted OMA-URI values are never compared or stored. Stored error texts are redacted.

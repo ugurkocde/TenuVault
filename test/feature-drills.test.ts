@@ -210,13 +210,17 @@ describe("running a drill", () => {
     const [during] = context.deps.records.list<DrillRecord>(DOMAINS.recoveryDrills, TENANT_A)
     expect(during).toMatchObject({ status: "running" })
     expect(during!.items[0]!.newId).toBe(COPY_A)
-    // The app closed here: on the next start the drill is closed and its copy is deletable.
+    // A drill running in this process is never closed as interrupted.
+    expect(recoverInterrupted(context.deps)).toBe(0)
+    release()
+    await pending
+    // A record left "running" by a closed app is closed on the next start, keeping its copy deletable.
+    context.deps.records.update<DrillRecord>(DOMAINS.recoveryDrills, TENANT_A, during!.id, (current) => ({ ...current, status: "running" }), { actor: null, reason: "Simulated crash" })
     expect(recoverInterrupted(context.deps)).toBe(1)
     const [closed] = context.deps.records.list<DrillRecord>(DOMAINS.recoveryDrills, TENANT_A)
     expect(closed).toMatchObject({ status: "failed" })
     expect(closed!.error).toMatch(/app closed/)
-    release()
-    await pending
+    expect(closed!.items[0]!.newId).toBe(COPY_A)
   })
 
   it("refuses items outside Intune configuration, too many items and foreign paths", async () => {
@@ -293,6 +297,15 @@ describe("deleting drill copies", () => {
     expect(live.requests.filter((entry) => entry.method === "DELETE")).toHaveLength(2)
     // A new drill stays a Pro feature.
     expect((await run(api)).status).toBe(402)
+  })
+
+  it("deletes nothing and explains why when the tenant can no longer be used", async () => {
+    const { api, drill, deps, live } = await ran()
+    deps.graph = async () => { throw new Error("This tenant is not licensed.") }
+    const answer = await call(api, "/api/recovery-drill", { tenantId: TENANT_A, action: "delete-copies", drillId: drill.id, confirm: drill.id })
+    expect(answer.status).toBe(403)
+    expect(answer.body.error).toMatch(/nothing was deleted/)
+    expect(live.requests.filter((entry) => entry.method === "DELETE")).toHaveLength(0)
   })
 
   it("does not find another tenant's drill", async () => {

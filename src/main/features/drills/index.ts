@@ -202,7 +202,8 @@ export async function runDrill(context: ActionContext): Promise<Stored<DrillReco
           const item = items.find((entry) => entry.path === result.path)
           if (item) found = applyOutcome(item, result) || found
         }
-        if (found) save({ items }, "Recovery drill copy created")
+        // A failed save must not become an uncaught timer error; the final save stores the IDs too.
+        if (found) try { save({ items }, "Recovery drill copy created") } catch { /* retried by the next save */ }
       }, PROGRESS_POLL_MS)
       let answer: Record<string, unknown>
       try {
@@ -313,7 +314,13 @@ export async function deleteCopies(context: ActionContext): Promise<Stored<Drill
 
   return exclusive([tenantId, target], async () => {
     const items = structuredClone(record.items)
-    const graph = await deps.graph(target, { journal: true })
+    let graph: GraphCall
+    try {
+      graph = await deps.graph(target, { journal: true })
+    } catch {
+      // Fails closed: without a usable license or sign-in for the tenant nothing is deleted.
+      throw new FeatureError("TenuVault cannot sign in to the tenant this drill restored into, or the tenant has no active license, so nothing was deleted. Sign in again, or delete the copies listed in the drill's PDF log in Intune.", 403)
+    }
     for (const item of pendingCopies(items)) {
       const stamp = () => deps.now().toISOString()
       const type = drillType(item.path)
@@ -381,8 +388,10 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
 export function recoverInterrupted(deps: FeatureDeps): number {
   let closed = 0
   for (const tenantId of deps.tenants()) {
+    // A drill running in this process right now is never closed.
+    if (busy.has(tenantId.toLowerCase())) continue
     for (const record of deps.records.current<DrillRecord>(DOMAINS.recoveryDrills, tenantId, (entry) => entry.status === "running")) {
-      deps.records.update<DrillRecord>(DOMAINS.recoveryDrills, tenantId, record.id, (current) => ({
+      deps.records.update<DrillRecord>(DOMAINS.recoveryDrills, tenantId, record.id, (current) => current.status !== "running" ? current : ({
         ...current, status: "failed", finishedAt: current.finishedAt ?? deps.now().toISOString(),
         error: "The app closed before the drill finished. Copies recorded before that can be deleted.",
       }), { actor: null, reason: "Interrupted recovery drill closed" })
