@@ -43,6 +43,27 @@ export interface ConnectionKey {
 
 const sameId = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
 const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value)
+
+/** The store key of a tenant's connection health value. */
+export const healthKey = (tenantId: string) => KEY + tenantId.toLowerCase()
+
+/**
+ * The stored value without the records of one client, for a sign-in method that was removed.
+ * Other records stay exactly as stored. Undefined means nothing to change, null that nothing is left.
+ */
+export function healthWithoutClient(raw: string | null, clientId: string): string | null | undefined {
+  if (raw === null) return undefined
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    return undefined
+  }
+  if (!isRecord(parsed) || !Array.isArray(parsed.connections)) return undefined
+  const kept = parsed.connections.filter((record) => !(isRecord(record) && typeof record.clientId === "string" && sameId(record.clientId, clientId)))
+  if (kept.length === parsed.connections.length) return undefined
+  return kept.length ? JSON.stringify({ ...parsed, connections: kept }) : null
+}
 const text = (value: unknown, max = 200): string | undefined => (typeof value === "string" && value.length > 0 && value.length <= max ? value : undefined)
 const texts = (value: unknown): string[] => (Array.isArray(value) ? value.flatMap((entry) => text(entry) ?? []).slice(0, MAX_ENTRIES) : [])
 const time = (value: unknown): string | undefined => {

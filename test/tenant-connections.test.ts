@@ -17,6 +17,7 @@ import { executionMetadata } from "../src/main/api/execution-metadata"
 import { ApiHost } from "../src/main/api/host"
 import { createArmCaller } from "../src/main/azure/arm"
 import { withRouteTenant } from "../src/main/storage/blob-emulator"
+import { HealthStore } from "../src/main/connection-health/store"
 
 const TENANT = "aaaaaaaa-1111-1111-1111-111111111111"
 const OTHER = "aaaaaaaa-1111-1111-1111-111111111112"
@@ -750,5 +751,50 @@ describe("Migrated Start now profiles", () => {
     expect(switched.connection).toMatchObject({ method: "tenuvaultApp", clientId: TENUVAULT_CLIENT_ID, ownClientId: OWN })
     expect(switched.connection.needsSignInMethod).toBeUndefined()
     expect(migrated.connections.needsSignInMethod(TENANT)).toBe(false)
+  })
+
+  const READER = "dddddddd-1111-1111-1111-111111111111"
+  const observe = (store: SecureStore, clientId: string, mode: "delegated" | "app-only") =>
+    new HealthStore(store, () => new Date(NOW)).recordToken({ tenantId: TENANT, clientId, mode }, "graph", { at: NOW, permissions: ["DeviceManagementConfiguration.Read.All"] })
+  const healthOf = (store: SecureStore) => new HealthStore(store, () => new Date(NOW)).connections(TENANT)
+
+  it("drops the connection health of the removed Start now client and keeps the other connections", () => {
+    const f = fixture()
+    f.store.setMany({
+      [TENANT_LIST_KEY]: JSON.stringify([{ id: 1, name: "Contoso", resources: { storageAccountName: storage }, credentials: { tenantId: TENANT, appId: SETUP_HELPER_CLIENT_ID, clientSecret: "" } }]),
+      [`auth.connection.${TENANT}`]: JSON.stringify({ version: 1, method: "graphCli", clientId: SETUP_HELPER_CLIENT_ID, ownClientId: OWN, origin: "wizard", createdAt: NOW, updatedAt: NOW }),
+    })
+    observe(f.store, SETUP_HELPER_CLIENT_ID.toUpperCase(), "delegated")
+    observe(f.store, READER, "app-only")
+    observe(f.store, OWN, "delegated")
+    const kept = healthOf(f.store).filter(record => record.clientId !== SETUP_HELPER_CLIENT_ID)
+    expect(kept.map(record => record.clientId).sort()).toEqual([OWN, READER].sort())
+
+    const migrated = f.restart()
+    expect(migrated.connections.needsSignInMethod(TENANT)).toBe(true)
+    expect(healthOf(migrated.store)).toEqual(kept)
+    const entriesOf = (store: SecureStore) => Object.fromEntries(store.keys().map(key => [key, store.get(key)]))
+    const settled = entriesOf(migrated.store)
+    f.restart()
+    expect(entriesOf(f.reopen())).toEqual(settled)
+  })
+
+  it("removes the health value of a Start now profile when nothing else was observed", () => {
+    const f = fixture()
+    f.store.setMany({ [TENANT_LIST_KEY]: JSON.stringify([{ id: 1, name: "Contoso", resources: { storageAccountName: storage }, credentials: { tenantId: TENANT, appId: SETUP_HELPER_CLIENT_ID, clientSecret: "" } }]) })
+    observe(f.store, SETUP_HELPER_CLIENT_ID, "delegated")
+    const migrated = f.restart()
+    expect(migrated.connections.needsSignInMethod(TENANT)).toBe(true)
+    expect(migrated.store.get(`connectionHealth.${TENANT}`)).toBeNull()
+    f.restart()
+    expect(f.reopen().get(`connectionHealth.${TENANT}`)).toBeNull()
+  })
+
+  it("keeps the connection health of tenants that do not need a sign-in method", () => {
+    const f = fixture(); f.enroll()
+    observe(f.store, SETUP_HELPER_CLIENT_ID, "delegated")
+    observe(f.store, OWN, "delegated")
+    const before = f.store.get(`connectionHealth.${TENANT}`)
+    expect(f.restart().store.get(`connectionHealth.${TENANT}`)).toBe(before)
   })
 })

@@ -12,6 +12,7 @@ import {
 } from "../../shared/tenant-connection"
 import { DELEGATED_CLIENT_SECRET } from "../../shared/constants"
 import type { SecureStore } from "../storage/secure-store"
+import { healthKey, healthWithoutClient } from "../connection-health/store"
 import { parseStoredAccount, publicAccountKey, storedAccountKey, type StoredAccount } from "./stores"
 import { ConnectionSwitchError } from "./switch-failure"
 
@@ -131,6 +132,7 @@ export class TenantConnections {
       if (!rawRecord && isGuid(profileClient) && normalizeGuid(profileClient) === SETUP_HELPER_CLIENT_ID) {
         if (this.host.store.get(legacyKey) !== null) removed.push(legacyKey)
         if (this.host.store.get(sharedKey) !== null) removed.push(sharedKey)
+        this.dropStartNowHealth(tenant, entries, removed)
         continue
       }
 
@@ -146,6 +148,7 @@ export class TenantConnections {
         if (serialized !== this.host.store.get(PREFIX + tenant)) entries[PREFIX + tenant] = serialized
         if (this.host.store.get(sharedKey) !== null) removed.push(sharedKey)
         if (this.host.store.get(legacyKey) !== null) removed.push(legacyKey)
+        this.dropStartNowHealth(tenant, entries, removed)
         continue
       }
 
@@ -187,6 +190,14 @@ export class TenantConnections {
       if (aligned !== raw) entries[TENANT_LIST_KEY] = aligned
     }
     this.host.store.setMany(entries, removed)
+  }
+
+  /** Connection health observed for the removed Start now client names a sign-in that no longer exists. */
+  private dropStartNowHealth(tenant: string, entries: Record<string, string>, removed: string[]): void {
+    const key = healthKey(tenant)
+    const next = healthWithoutClient(this.host.store.get(key), SETUP_HELPER_CLIENT_ID)
+    if (next === null) removed.push(key)
+    else if (next !== undefined) entries[key] = next
   }
 
   private legacyCacheFingerprint(record: TenantConnection): string | null {
