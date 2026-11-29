@@ -1,0 +1,93 @@
+import { describe, expect, it } from "vitest"
+import { INTUNE_TYPES, typeForFolder } from "../src/shared/intune/registry"
+import { carriesDrillPrefix, comparableCopy, drillBlocker, drillCopyName, drillSummary, drillType, formatSeconds, pendingCopies, type DrillItem, type DrillRecord } from "../src/shared/intune/drill"
+import { drillFileName, generateDrillPdf } from "../src/shared/intune/drill-pdf"
+import { expectInsideGrid, pdfText } from "./pdf-text"
+
+const item = (overrides: Partial<DrillItem> = {}): DrillItem => ({
+  path: "backup-2026-11-28-080000/DeviceConfigurations/Wifi.json", folder: "DeviceConfigurations", typeLabel: "device configuration profiles", name: "Wifi",
+  sourceId: "src", newId: "new", copyName: "[Drill] Wifi", restoreOutcome: "created", restoreError: null, restoredAt: "2026-11-29T10:00:05Z",
+  verifyOutcome: "match", verifyError: null, differences: [], moreDifferences: 0, deleteOutcome: null, deleteMessage: null, deletedAt: null, ...overrides,
+})
+
+const record = (items: DrillItem[]): DrillRecord & { id: string } => ({
+  id: "00000000-0000-4000-8000-000000000001", status: "completed", error: null, startedAt: "2026-11-29T10:00:00.000Z",
+  restoreStartedAt: "2026-11-29T10:00:01.000Z", restoreFinishedAt: "2026-11-29T10:01:01.000Z", verifyFinishedAt: "2026-11-29T10:01:11.000Z", finishedAt: "2026-11-29T10:01:11.000Z",
+  restoreSeconds: 60, restoreReportedSeconds: 59, verifySeconds: 10, totalSeconds: 70, backupId: "backup-2026-11-28-080000", backupTakenAt: "2026-11-28T10:00:00.000Z",
+  sourceTenantId: "11111111-1111-1111-1111-111111111111", targetTenantId: "11111111-1111-1111-1111-111111111111", appVersion: "0.6.0", plan: "pro", operator: "Admin", prefix: "[Drill]", items,
+})
+
+describe("drill scope", () => {
+  it("covers Intune configuration that restores as a copy and nothing else", () => {
+    const allowed = INTUNE_TYPES.filter((type) => !drillBlocker(type.folder)).map((type) => type.folder)
+    expect(allowed).toContain("DeviceConfigurations")
+    expect(allowed).toContain("ConfigurationPolicies")
+    expect(allowed).toContain("CompliancePolicies")
+    for (const folder of ["ConditionalAccessPolicies", "NamedLocations", "Groups", "AuthenticationMethodsPolicy", "AutopilotDevices", "CompliancePolicySettings", "AppleAutomatedEnrollment", "MultiAdminApprovalPolicies", "DeviceCleanupRules"]) {
+      expect(allowed, folder).not.toContain(folder)
+    }
+    expect(drillBlocker("Unknown")).toMatch(/not an Intune type/)
+    expect(drillBlocker("DeviceCompliancePolicies")).toBeNull()
+    expect(drillType("b/DeviceCompliancePolicies/x.json")?.folder).toBe("CompliancePolicies")
+    expect(drillType("b/ConditionalAccessPolicies/x.json")).toBeUndefined()
+  })
+
+  it("deletes only objects that still carry the drill prefix", () => {
+    const type = typeForFolder("ConfigurationPolicies")!
+    expect(drillCopyName("Baseline")).toBe("[Drill] Baseline")
+    expect(carriesDrillPrefix(type, { name: "[Drill] Baseline" })).toBe(true)
+    expect(carriesDrillPrefix(type, { name: "Baseline" })).toBe(false)
+    expect(carriesDrillPrefix(type, { name: "[Drill]Baseline" })).toBe(false)
+    expect(carriesDrillPrefix(type, {})).toBe(false)
+  })
+})
+
+describe("drill comparison shape", () => {
+  it("drops assignments, Graph managed properties and the prefix, and reads other-tenant scope tags as Default", () => {
+    const type = typeForFolder("ConfigurationPolicies")!
+    const snapshot = { id: "a", name: "Baseline", roleScopeTagIds: ["7"], assignments: [{}], createdDateTime: "x", settingCount: 4, "settings@odata.context": "ctx", settings: [] }
+    const live = { id: "b", name: "[Drill] Baseline", roleScopeTagIds: ["0"], assignments: [], createdDateTime: "y", settingCount: 4, settings: [] }
+    expect(comparableCopy(type, snapshot, live, true)).toEqual({ backup: { name: "Baseline", roleScopeTagIds: ["0"], settings: [] }, copy: { name: "Baseline", roleScopeTagIds: ["0"], settings: [] } })
+    expect(comparableCopy(type, snapshot, live, false).backup.roleScopeTagIds).toEqual(["7"])
+  })
+})
+
+describe("drill summary", () => {
+  it("counts outcomes, rates and the backup age", () => {
+    const items = [item(), item({ verifyOutcome: "differs" }), item({ restoreOutcome: "failed", newId: null, verifyOutcome: "notRestored" }), item({ verifyOutcome: "missing", deleteOutcome: "gone" })]
+    expect(drillSummary(record(items))).toEqual({ items: 4, created: 3, failed: 1, matched: 1, differs: 1, unverified: 1, deleted: 1, pendingCopies: 2, itemsPerMinute: 3, backupAgeHours: 24 })
+    expect(pendingCopies(items)).toHaveLength(2)
+    expect(drillSummary({ ...record([]), restoreSeconds: null, backupTakenAt: null })).toMatchObject({ itemsPerMinute: null, backupAgeHours: null })
+  })
+
+  it("formats durations for people", () => {
+    expect(formatSeconds(null)).toBe("Not measured")
+    expect(formatSeconds(4.4)).toBe("4 s")
+    expect(formatSeconds(120)).toBe("2 min")
+    expect(formatSeconds(185)).toBe("3 min 5 s")
+  })
+})
+
+describe("drill PDF log", () => {
+  it("prints IDs, times, findings and limits inside the page grid", () => {
+    const items = [
+      item(),
+      item({ name: "Compliance", newId: null, copyName: null, restoreOutcome: "failed", restoreError: "Graph refused the copy", verifyOutcome: "notRestored" }),
+      item({ name: "Differs", newId: "new-2", verifyOutcome: "differs", differences: [{ field: "passwordRequired", backup: "true", copy: "false" }], moreDifferences: 3, deleteOutcome: "deleted", deletedAt: "2026-11-29T11:00:00Z" }),
+    ]
+    const drill = record(items)
+    const bytes = generateDrillPdf(drill, { exportedAt: "2026-11-29T12:00:00.000Z", sourceName: "Contoso", targetName: "Contoso" })
+    const text = pdfText(bytes)
+    for (const expected of [drill.id, drill.backupId, "new-2", "1 min", "10 s", "Graph refused the copy", "passwordRequired", "3 more differences", "What this drill does not prove", "Deleted", "Still in the tenant"]) expect(text).toContain(expected)
+    expectInsideGrid(bytes, { header: ["Recovery drill log", "Contoso"], footer: "TenuVault | Recovery drill log", coverFooter: ["TenuVault | Recovery drill log", "Drill evidence, not a recovery guarantee"] })
+    expect(drillFileName(drill)).toBe("recovery-drill-2026-11-29-10-00-00")
+    // The same record exported at the same time yields the same bytes.
+    expect(Buffer.from(generateDrillPdf(drill, { exportedAt: "2026-11-29T12:00:00.000Z", sourceName: "Contoso", targetName: "Contoso" })).equals(Buffer.from(bytes))).toBe(true)
+  })
+
+  it("reports a drill that did not finish", () => {
+    const text = pdfText(generateDrillPdf({ ...record([]), status: "failed", error: "Storage unavailable" }, { exportedAt: "2026-11-29T12:00:00.000Z" }))
+    expect(text).toContain("Storage unavailable")
+    expect(text).toContain("This drill created no copies.")
+  })
+})

@@ -36,6 +36,7 @@ export type Feature =
   | "changeReports"
   | "sync"
   | "appRestoreOtherTenant"
+  | "recoveryDrill"
 
 /** The lowest plan that includes a feature. */
 export const FEATURE_PLAN: Record<Feature, Exclude<Plan, "community">> = {
@@ -66,6 +67,7 @@ export const FEATURE_PLAN: Record<Feature, Exclude<Plan, "community">> = {
   changeReports: "pro",
   sync: "pro",
   appRestoreOtherTenant: "pro",
+  recoveryDrill: "pro",
 }
 
 const FEATURE_NAMES: Record<Feature, string> = {
@@ -96,6 +98,7 @@ const FEATURE_NAMES: Record<Feature, string> = {
   changeReports: "Change reports with who changed what, as PDF, Markdown or email after every scheduled backup",
   sync: "Copy to Tenants",
   appRestoreOtherTenant: "Restoring an App Backup installer into another tenant",
+  recoveryDrill: "Recovery drills with a timed restore, a comparison with the backup and a PDF log",
 }
 
 /** Licensed CIS content: its assessments and reports need baselineAllPlatforms; other frameworks are free. */

@@ -31,4 +31,5 @@ export const DOMAINS = {
   changeReportSettings: "change-report-settings",
   syncRuns: "sync-runs",
   syncLinks: "sync-links",
+  recoveryDrills: "recovery-drills",
 } as const

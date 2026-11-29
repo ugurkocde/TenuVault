@@ -85,6 +85,12 @@ export function requiredFeatures(pathname: string, body: Record<string, unknown>
       if (features.length && Array.isArray(body.targetTenants) && body.targetTenants.length > 1) features.push("bulkActions")
       return features
     }
+    case "/api/recovery-drill": {
+      // A drill into another tenant is a copy to another tenant, an MSP action on both.
+      const features = typeof body.action === "string" ? featureRouteFeatures(pathname, body.action) : []
+      if (features.length && body.targetTenants !== undefined) features.push("bulkActions")
+      return features
+    }
     default:
       return isFeatureRoute(pathname) && typeof body.action === "string" ? featureRouteFeatures(pathname, body.action) : []
   }
