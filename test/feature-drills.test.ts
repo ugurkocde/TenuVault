@@ -76,7 +76,11 @@ describe("recovery drill plan gate", () => {
     expect(allows("pro", "recoveryDrill")).toBe(true)
     expect(requiredFeatures("/api/recovery-drill", { action: "run" })).toEqual(["recoveryDrill"])
     expect(requiredFeatures("/api/recovery-drill", { action: "run", targetTenants: [{ tenantId: TENANT_B }] })).toEqual(["recoveryDrill", "bulkActions"])
-    expect(requiredFeatures("/api/recovery-drill", { action: "delete-copies" })).toEqual(["recoveryDrill"])
+    // Deleting a drill's own copies stays possible after a downgrade, also for another tenant.
+    expect(requiredFeatures("/api/recovery-drill", { action: "delete-copies" })).toEqual([])
+    expect(requiredFeatures("/api/recovery-drill", { action: "delete-copies", targetTenants: [{ tenantId: TENANT_B }] })).toEqual([])
+    // Only a drill may name its copies with a prefix.
+    expect(requiredFeatures("/api/restore-backup", { restoreType: "selective", selectedPolicies: [{}], prefix: "[Drill]" })).toEqual(["recoveryDrill"])
     // Stored evidence stays readable after a downgrade.
     expect(requiredFeatures("/api/recovery-drill", { action: "get-pdf" })).toEqual([])
   })
@@ -149,13 +153,70 @@ describe("running a drill", () => {
     expect(drill.items[1]).toMatchObject({ restoreOutcome: "failed", restoreError: "Graph refused the copy", verifyOutcome: "notRestored", newId: null })
   })
 
-  it("keeps a failed run as evidence", async () => {
+  it("keeps a failed run as evidence and shows it", async () => {
     const { api, deps } = setup({ restore: () => Response.json({ error: "Storage unavailable" }, { status: 500 }) })
     const answer = await run(api)
-    expect(answer.status).toBe(502)
+    expect(answer.status).toBe(200)
+    expect(answer.body.drill).toMatchObject({ status: "failed" })
     const [stored] = deps.records.list<DrillRecord>(DOMAINS.recoveryDrills, TENANT_A)
     expect(stored).toMatchObject({ status: "failed" })
     expect(stored!.error).toMatch(/Storage unavailable/)
+  })
+
+  it("records a drill whose backup cannot be read", async () => {
+    const context = setup()
+    const api = context.deps.api
+    context.deps.api = async (path, tenant, body) => (path === "/api/list-backups" ? Response.json({ backups: [] }) : api(path, tenant, body))
+    const answer = await run(context.api)
+    expect(answer.body.drill).toMatchObject({ status: "failed", error: expect.stringMatching(/not found/) })
+    expect(context.apiCalls.filter((entry) => entry.path === "/api/restore-backup")).toHaveLength(0)
+  })
+
+  it("keeps the copy of a partial restore and of an approval after the create, so both can be deleted", async () => {
+    const { api } = setup({
+      restore: () => Response.json({ details: { duration: 2, results: [
+        { success: false, partial: true, path: PATH_A, policyId: COPY_A, error: "The settings step failed" },
+        { success: false, path: PATH_B, policyId: COPY_B, approval: { kind: "pending", code: "x" }, error: "Approval required" },
+      ] } }),
+    })
+    const drill = (await run(api)).body.drill
+    expect(drill.items[0]).toMatchObject({ newId: COPY_A, restoreOutcome: "partial", verifyOutcome: "match" })
+    expect(drill.items[1]).toMatchObject({ newId: COPY_B, restoreOutcome: "approval" })
+    expect(drill.summary.pendingCopies).toBe(2)
+  })
+
+  it("warns that an approval at the create can add a copy outside the drill", async () => {
+    const { api } = setup({ restore: () => Response.json({ details: { results: [{ success: false, path: PATH_A, approval: { kind: "pending", code: "x" }, error: "Approval required" }] } }) })
+    const drill = (await run(api, { paths: [PATH_A] })).body.drill
+    expect(drill.items[0]).toMatchObject({ newId: null, restoreOutcome: "approval" })
+    expect(drill.items[0].restoreError).toMatch(/outside this drill/)
+  })
+
+  it("stores each copy ID while the restore runs and closes an interrupted drill", async () => {
+    const { startProgress } = await import("../src/portal/lib/policies/restore-progress")
+    const { recoverInterrupted } = await import("../src/main/features/drills")
+    let release!: () => void
+    const context = setup({ restore: () => Response.json({ details: { results: [] } }) })
+    const api = context.deps.api
+    context.deps.api = async (path, tenant, body) => {
+      if (path !== "/api/restore-backup") return api(path, tenant, body)
+      const progress = startProgress(String(body!.progressId), 2)
+      progress.results.push({ success: true, path: PATH_A, action: "created", policyId: COPY_A })
+      await new Promise<void>((resolve) => { release = resolve })
+      return Response.json({ details: { results: [] } })
+    }
+    const pending = run(context.api, { progressId: "drill-progress-0001" })
+    await new Promise((resolve) => setTimeout(resolve, 600))
+    const [during] = context.deps.records.list<DrillRecord>(DOMAINS.recoveryDrills, TENANT_A)
+    expect(during).toMatchObject({ status: "running" })
+    expect(during!.items[0]!.newId).toBe(COPY_A)
+    // The app closed here: on the next start the drill is closed and its copy is deletable.
+    expect(recoverInterrupted(context.deps)).toBe(1)
+    const [closed] = context.deps.records.list<DrillRecord>(DOMAINS.recoveryDrills, TENANT_A)
+    expect(closed).toMatchObject({ status: "failed" })
+    expect(closed!.error).toMatch(/app closed/)
+    release()
+    await pending
   })
 
   it("refuses items outside Intune configuration, too many items and foreign paths", async () => {
@@ -222,6 +283,16 @@ describe("deleting drill copies", () => {
     const answer = await call(api, "/api/recovery-drill", { tenantId: TENANT_A, action: "delete-copies", drillId: drill.id, confirm: drill.id, targetTenants: [{ tenantId: TENANT_B }] })
     expect(answer.status).toBe(400)
     expect(live.requests.filter((entry) => entry.method === "DELETE")).toHaveLength(0)
+  })
+
+  it("lets a tenant on Community delete the copies of an earlier drill", async () => {
+    const { api, drill, deps, live } = await ran()
+    deps.plan = async () => "community"
+    const answer = await call(api, "/api/recovery-drill", { tenantId: TENANT_A, action: "delete-copies", drillId: drill.id, confirm: drill.id })
+    expect(answer.status).toBe(200)
+    expect(live.requests.filter((entry) => entry.method === "DELETE")).toHaveLength(2)
+    // A new drill stays a Pro feature.
+    expect((await run(api)).status).toBe(402)
   })
 
   it("does not find another tenant's drill", async () => {

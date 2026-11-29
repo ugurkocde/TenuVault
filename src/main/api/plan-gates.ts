@@ -41,6 +41,8 @@ export function requiredFeatures(pathname: string, body: Record<string, unknown>
       if (body.restoreType !== "selective" || selected > 1) features.push("fullRestore")
       if (body.mode === "replace") features.push("replaceRestore")
       if (body.assignments === true) features.push("restoreAssignments")
+      // Only a recovery drill names its copies with a prefix.
+      if (body.prefix !== undefined) features.push("recoveryDrill")
       return features
     }
     case "/api/restore-configuration":

@@ -82,6 +82,7 @@ export function comparableCopy(type: IntuneType, snapshot: Item, live: Item, oth
   }
   const backup = strip(snapshot)
   const copy = strip(live)
+  maskEncryptedSettings(backup, copy)
   if (otherTenant && Array.isArray(backup.roleScopeTagIds)) backup.roleScopeTagIds = ["0"]
   const key = type.nameKey in copy ? type.nameKey : "displayName"
   const name = copy[key]
@@ -89,7 +90,29 @@ export function comparableCopy(type: IntuneType, snapshot: Item, live: Item, oth
   return { backup, copy }
 }
 
-export type DrillRestoreOutcome = "created" | "failed" | "skipped"
+/**
+ * Encrypted OMA-URI values are never compared: the restore sends the plain value and drops the
+ * isEncrypted flag, so one side may read back without it. A setting either side marks encrypted
+ * loses its value on both sides, and the flags Intune manages for encryption are left out.
+ */
+function maskEncryptedSettings(backup: Item, copy: Item): void {
+  const settings = (item: Item): Item[] => (Array.isArray(item.omaSettings) ? (item.omaSettings as Item[]).filter((entry) => entry && typeof entry === "object") : [])
+  const ours = settings(backup)
+  const theirs = settings(copy)
+  const key = (entry: Item, index: number) => (typeof entry.omaUri === "string" ? `uri:${entry.omaUri}` : `index:${index}`)
+  const flagged = (list: Item[]) => list.flatMap((entry, index) => (entry.isEncrypted === true ? [key(entry, index)] : []))
+  const encrypted = new Set([...flagged(ours), ...flagged(theirs)])
+  for (const list of [ours, theirs]) {
+    list.forEach((entry, index) => {
+      if (entry.isEncrypted === true || encrypted.has(key(entry, index))) entry.value = "[encrypted value not compared]"
+      delete entry.isEncrypted
+      delete entry.secretReferenceValueId
+    })
+  }
+}
+
+/** created: the copy exists. partial: the copy exists but a later step failed. approval: Multi Admin Approval stopped the create, so a copy may appear later outside this drill. */
+export type DrillRestoreOutcome = "created" | "partial" | "approval" | "failed" | "skipped"
 /** match: the copy holds the backup's configuration. differs: some settings read back differently. missing: the copy could not be found. unreadable: the copy could not be read. notRestored: no copy was created. */
 export type DrillVerifyOutcome = "match" | "differs" | "missing" | "unreadable" | "notRestored"
 export type DrillDeleteOutcome = "deleted" | "gone" | "skipped" | "failed" | "approval"
@@ -165,7 +188,7 @@ export interface DrillSummary {
 /** Counts and rates of a drill for the result view and the PDF log. */
 export function drillSummary(record: Pick<DrillRecord, "items" | "restoreSeconds" | "backupTakenAt" | "startedAt">): DrillSummary {
   const items = record.items
-  const created = items.filter((item) => item.restoreOutcome === "created").length
+  const created = items.filter((item) => !!item.newId).length
   const deleted = items.filter((item) => item.deleteOutcome === "deleted" || item.deleteOutcome === "gone").length
   const taken = record.backupTakenAt ? Date.parse(record.backupTakenAt) : NaN
   const started = Date.parse(record.startedAt)
@@ -185,7 +208,7 @@ export function drillSummary(record: Pick<DrillRecord, "items" | "restoreSeconds
 
 /** Copies the drill created that are still in the tenant as far as the drill knows. */
 export function pendingCopies(items: DrillItem[]): DrillItem[] {
-  return items.filter((item) => item.restoreOutcome === "created" && item.newId && item.deleteOutcome !== "deleted" && item.deleteOutcome !== "gone")
+  return items.filter((item) => item.newId && item.deleteOutcome !== "deleted" && item.deleteOutcome !== "gone")
 }
 
 /** A duration for people: "42 s", "3 min 5 s". */
@@ -198,6 +221,19 @@ export function formatSeconds(seconds: number | null): string {
   return rest ? `${minutes} min ${rest} s` : `${minutes} min`
 }
 
+/** The age of the backup a drill used: "25 min", "9.5 h" or "Unknown". */
+export function formatAge(hours: number | null): string {
+  if (hours === null || !Number.isFinite(hours)) return "Unknown"
+  return hours < 1 ? `${Math.round(hours * 60)} min` : `${hours} h`
+}
+
+/** A timestamp to the second for evidence: "2026-11-29 15:08:12 UTC". */
+export function formatStamp(value: string | null): string {
+  if (!value) return "Not recorded"
+  const time = Date.parse(value)
+  return Number.isFinite(time) ? `${new Date(time).toISOString().slice(0, 19).replace("T", " ")} UTC` : value
+}
+
 export const VERIFY_LABELS: Record<DrillVerifyOutcome, string> = {
   match: "Matches backup",
   differs: "Differs",
@@ -208,6 +244,8 @@ export const VERIFY_LABELS: Record<DrillVerifyOutcome, string> = {
 
 export const RESTORE_LABELS: Record<DrillRestoreOutcome, string> = {
   created: "Copy created",
+  partial: "Copy incomplete",
+  approval: "Needs approval",
   failed: "Failed",
   skipped: "Skipped",
 }

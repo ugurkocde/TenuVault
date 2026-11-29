@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
-import { INTUNE_TYPES, typeForFolder } from "../src/shared/intune/registry"
-import { carriesDrillPrefix, comparableCopy, drillBlocker, drillCopyName, drillSummary, drillType, formatSeconds, pendingCopies, type DrillItem, type DrillRecord } from "../src/shared/intune/drill"
+import { INTUNE_TYPES, typeForFolder, type Item } from "../src/shared/intune/registry"
+import { carriesDrillPrefix, comparableCopy, drillBlocker, drillCopyName, drillSummary, drillType, formatAge, formatSeconds, formatStamp, pendingCopies, type DrillItem, type DrillRecord } from "../src/shared/intune/drill"
 import { drillFileName, generateDrillPdf } from "../src/shared/intune/drill-pdf"
 import { expectInsideGrid, pdfText } from "./pdf-text"
 
@@ -32,6 +32,13 @@ describe("drill scope", () => {
     expect(drillType("b/ConditionalAccessPolicies/x.json")).toBeUndefined()
   })
 
+  it("keeps the reviewed list of drillable types", () => {
+    // A new type becomes drillable only after review: update this list on purpose.
+    expect(INTUNE_TYPES.filter((type) => !drillBlocker(type.folder)).map((type) => type.folder).sort()).toEqual([
+      "AndroidEnrollmentProfiles", "AppCategories", "AppConfigurationPolicies", "AppProtectionAndroid", "AppProtectionIOS", "AppProtectionWindows", "AppleEnrollmentProfiles", "Apps", "AssignmentFilters", "AutopilotProfiles", "Branding", "CompliancePolicies", "ComplianceScripts", "ComplianceSettingsPolicies", "ConfigurationPolicies", "CustomAttributeScripts", "DeviceCategories", "DeviceConfigurations", "DriverUpdateProfiles", "EndpointSecurityIntents", "EnrollmentConfigurations", "FeatureUpdateProfiles", "GroupPolicyConfigurations", "HardwareConfigurations", "ManagedAppConfigurations", "NotificationTemplates", "PolicySets", "PowerShellScripts", "QualityUpdatePolicies", "QualityUpdateProfiles", "Remediations", "ReusablePolicySettings", "RoleDefinitions", "ScopeTags", "ShellScripts", "TermsAndConditions",
+    ])
+  })
+
   it("deletes only objects that still carry the drill prefix", () => {
     const type = typeForFolder("ConfigurationPolicies")!
     expect(drillCopyName("Baseline")).toBe("[Drill] Baseline")
@@ -52,6 +59,18 @@ describe("drill comparison shape", () => {
   })
 })
 
+describe("encrypted settings", () => {
+  it("never compares or keeps an encrypted OMA-URI value, whichever side flags it", () => {
+    const type = typeForFolder("DeviceConfigurations")!
+    const snapshot: Item = { displayName: "Wifi", omaSettings: [{ omaUri: "./a", value: "backup-secret", isEncrypted: true, secretReferenceValueId: "ref" }, { omaUri: "./b", value: "plain" }] }
+    const live: Item = { displayName: "[Drill] Wifi", omaSettings: [{ omaUri: "./a", value: "copy-secret" }, { omaUri: "./b", value: "plain" }] }
+    const { backup, copy } = comparableCopy(type, snapshot, live, false)
+    expect(JSON.stringify([backup, copy])).not.toMatch(/backup-secret|copy-secret|isEncrypted|secretReferenceValueId/)
+    expect(backup).toEqual(copy)
+    expect((snapshot.omaSettings as Item[])[0]!.value).toBe("backup-secret")
+  })
+})
+
 describe("drill summary", () => {
   it("counts outcomes, rates and the backup age", () => {
     const items = [item(), item({ verifyOutcome: "differs" }), item({ restoreOutcome: "failed", newId: null, verifyOutcome: "notRestored" }), item({ verifyOutcome: "missing", deleteOutcome: "gone" })]
@@ -65,6 +84,11 @@ describe("drill summary", () => {
     expect(formatSeconds(4.4)).toBe("4 s")
     expect(formatSeconds(120)).toBe("2 min")
     expect(formatSeconds(185)).toBe("3 min 5 s")
+    expect(formatAge(null)).toBe("Unknown")
+    expect(formatAge(0.4)).toBe("24 min")
+    expect(formatAge(26)).toBe("26 h")
+    expect(formatStamp("2026-11-29T15:08:12.345Z")).toBe("2026-11-29 15:08:12 UTC")
+    expect(formatStamp(null)).toBe("Not recorded")
   })
 })
 

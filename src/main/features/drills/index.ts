@@ -23,6 +23,7 @@ import { readProgress } from "../../../portal/lib/policies/restore-progress"
 import { validPolicyPath } from "../../../portal/lib/policies/restore"
 import { redactedChanges } from "../../../portal/app/api/detect-drifts/route"
 import { graphMessage } from "../change-sets/graph"
+import { redactText } from "../../../shared/compliance/export"
 import type { FeatureDeps } from "../deps"
 import { DOMAINS } from "../domains"
 import type { Stored } from "../records"
@@ -155,17 +156,14 @@ export async function runDrill(context: ActionContext): Promise<Stored<DrillReco
   const otherTenant = target !== tenantId
   const targetProfile = deps.tenant(target)
   if (!targetProfile) throw new FeatureError("The target tenant is not connected to this app.", 403)
-
   return exclusive([tenantId, target], async () => {
-    const backupTakenAt = await backupTime(deps, tenantId, backupId)
-    const snapshots = await readItems(deps, tenantId, backupId, paths)
     const started = deps.now()
-    const items: DrillItem[] = snapshots.map((entry) => {
-      const type = drillType(entry.path)!
+    // The record exists before anything is read or written, so every attempt leaves evidence.
+    const items: DrillItem[] = paths.map((path) => {
+      const type = drillType(path)!
       return {
-        path: entry.path, folder: type.folder, typeLabel: type.label, name: entry.name,
-        sourceId: typeof entry.snapshot?.id === "string" ? entry.snapshot.id : null,
-        newId: null, copyName: null, restoreOutcome: "skipped", restoreError: null, restoredAt: null,
+        path, folder: type.folder, typeLabel: type.label, name: (path.split("/")[2] ?? "").replace(/\.json$/, ""),
+        sourceId: null, newId: null, copyName: null, restoreOutcome: "skipped", restoreError: null, restoredAt: null,
         verifyOutcome: "notRestored", verifyError: null, differences: [], moreDifferences: 0,
         deleteOutcome: null, deleteMessage: null, deletedAt: null,
       }
@@ -174,19 +172,37 @@ export async function runDrill(context: ActionContext): Promise<Stored<DrillReco
       status: "running", error: null, startedAt: started.toISOString(),
       restoreStartedAt: null, restoreFinishedAt: null, verifyFinishedAt: null, finishedAt: null,
       restoreSeconds: null, restoreReportedSeconds: null, verifySeconds: null, totalSeconds: null,
-      backupId, backupTakenAt, sourceTenantId: tenantId, targetTenantId: target,
+      backupId, backupTakenAt: null, sourceTenantId: tenantId, targetTenantId: target,
       appVersion: deps.appVersion?.() ?? null, plan, operator: actor, prefix: DRILL_PREFIX, items,
     }, { actor, reason: "Recovery drill started" })
     const save = (change: Partial<DrillRecord>, reason: string) =>
       deps.records.update<DrillRecord>(DOMAINS.recoveryDrills, tenantId, record.id, (current) => ({ ...current, ...change }), { actor, reason })!
 
     try {
+      const backupTakenAt = await backupTime(deps, tenantId, backupId)
+      const snapshots = await readItems(deps, tenantId, backupId, paths)
+      for (const item of items) {
+        const entry = snapshots.find((snapshot) => snapshot.path === item.path)
+        if (entry?.name) item.name = entry.name
+        item.sourceId = typeof entry?.snapshot?.id === "string" ? entry.snapshot.id : null
+      }
+      save({ items, backupTakenAt }, "Recovery drill backup read")
+
       const progressId = typeof body.progressId === "string" && /^[a-zA-Z0-9-]{8,64}$/.test(body.progressId) ? body.progressId : randomUUID()
       const finishedAt = new Map<string, string>()
       const restoreStart = deps.now()
-      // The restore route records each item in the shared progress as it finishes; polling it gives per item times.
+      // The restore route records each item in the shared progress as it finishes. Polling it gives
+      // per item times, and every copy ID is stored as soon as it exists, so an interrupted drill
+      // still knows which copies it created.
       const poll = setInterval(() => {
-        for (const result of readProgress(progressId)?.results ?? []) if (!finishedAt.has(result.path)) finishedAt.set(result.path, deps.now().toISOString())
+        let found = false
+        for (const result of readProgress(progressId)?.results ?? []) {
+          if (finishedAt.has(result.path)) continue
+          finishedAt.set(result.path, deps.now().toISOString())
+          const item = items.find((entry) => entry.path === result.path)
+          if (item) found = applyOutcome(item, result) || found
+        }
+        if (found) save({ items }, "Recovery drill copy created")
       }, PROGRESS_POLL_MS)
       let answer: Record<string, unknown>
       try {
@@ -204,14 +220,8 @@ export async function runDrill(context: ActionContext): Promise<Stored<DrillReco
       for (const item of items) {
         const result = results.find((entry) => entry.path === item.path)
         item.restoredAt = finishedAt.get(item.path) ?? restoreEnd.toISOString()
-        if (result?.success && result.action === "created" && typeof result.policyId === "string") {
-          item.restoreOutcome = "created"
-          item.newId = result.policyId
-          item.copyName = result.policyName ?? null
-        } else {
-          item.restoreOutcome = result?.action === "skipped" ? "skipped" : "failed"
-          item.restoreError = result?.error ?? (result ? "The copy was not created." : "The restore returned no result for this item.")
-        }
+        if (result) applyOutcome(item, result)
+        else if (!item.newId) Object.assign(item, { restoreOutcome: "failed", restoreError: "The restore returned no result for this item." })
       }
       save({
         items, restoreStartedAt: restoreStart.toISOString(), restoreFinishedAt: restoreEnd.toISOString(),
@@ -221,7 +231,7 @@ export async function runDrill(context: ActionContext): Promise<Stored<DrillReco
 
       const graph = await deps.graph(target)
       for (const item of items) {
-        if (item.restoreOutcome !== "created" || !item.newId) continue
+        if (!item.newId) continue
         const snapshot = snapshots.find((entry) => entry.path === item.path)?.snapshot
         await verifyItem(graph, item, snapshot, otherTenant)
       }
@@ -232,12 +242,34 @@ export async function runDrill(context: ActionContext): Promise<Stored<DrillReco
         totalSeconds: seconds(restoreStart.getTime(), verifyEnd.getTime()),
       }, "Recovery drill finished")
     } catch (error) {
-      save({ items, status: "failed", error: error instanceof Error ? error.message : String(error), finishedAt: deps.now().toISOString() }, "Recovery drill failed")
-      throw error
+      const failed = save({ items, status: "failed", error: redactText(error instanceof Error ? error.message : String(error)), finishedAt: deps.now().toISOString() }, "Recovery drill failed")
+      if (error instanceof PlanRequired) throw error
+      // A failed drill is evidence too, and may hold copies to delete: it is shown, not only reported.
+      return failed
     } finally {
       deps.records.prune<DrillRecord>(DOMAINS.recoveryDrills, tenantId, MAX_DRILLS, (stored) => stored.status !== "running" && pendingCopies(stored.items).length === 0)
     }
   })
+}
+
+/**
+ * Records what the restore did with one item. Any outcome that names an object ID means a copy
+ * exists in the tenant: a partial result (a later step failed) or an approval after the create.
+ * Returns whether a copy ID was newly recorded.
+ */
+function applyOutcome(item: DrillItem, result: RestoreOutcome): boolean {
+  const known = !!item.newId
+  const id = typeof result.policyId === "string" && result.policyId ? result.policyId : null
+  if (id) {
+    item.newId = id
+    item.copyName = result.policyName ?? item.copyName
+  }
+  const error = result.error ? redactText(result.error) : null
+  if (result.success && result.action === "created" && id) Object.assign(item, { restoreOutcome: "created", restoreError: null })
+  else if (result.approval) Object.assign(item, { restoreOutcome: "approval", restoreError: id ? error : `${error ?? "Multi Admin Approval stopped the copy."} If the request is approved later, the copy is created outside this drill and is not deleted by it.` })
+  else if (id) Object.assign(item, { restoreOutcome: "partial", restoreError: error ?? "The copy was created but a later step failed." })
+  else Object.assign(item, { restoreOutcome: result.action === "skipped" ? "skipped" : "failed", restoreError: error ?? "The copy was not created." })
+  return !known && !!item.newId
 }
 
 async function verifyItem(graph: GraphCall, item: DrillItem, snapshot: Item | undefined, otherTenant: boolean): Promise<void> {
@@ -261,7 +293,7 @@ async function verifyItem(graph: GraphCall, item: DrillItem, snapshot: Item | un
     item.verifyOutcome = differences.length ? "differs" : "match"
   } catch (error) {
     item.verifyOutcome = "unreadable"
-    item.verifyError = `The copy could not be read back: ${error instanceof Error ? error.message : String(error)}`
+    item.verifyError = redactText(`The copy could not be read back: ${error instanceof Error ? error.message : String(error)}`)
   }
 }
 
@@ -275,7 +307,7 @@ export async function deleteCopies(context: ActionContext): Promise<Stored<Drill
   const { deps, tenantId, body, actor } = context
   const record = drillOf(deps, tenantId, body)
   if (body.confirm !== record.id) throw new FeatureError("Confirm the deletion of this drill's copies first. Nothing was deleted.")
-  if (record.status === "running") throw new FeatureError("This drill is still running.", 409)
+  if (record.status === "running" && busy.has(tenantId.toLowerCase())) throw new FeatureError("This drill is still running.", 409)
   const target = targetOf(context)
   if (target !== record.targetTenantId) throw new FeatureError("Name the tenant this drill restored into. Nothing was deleted.")
 
@@ -283,9 +315,12 @@ export async function deleteCopies(context: ActionContext): Promise<Stored<Drill
     const items = structuredClone(record.items)
     const graph = await deps.graph(target, { journal: true })
     for (const item of pendingCopies(items)) {
-      const type = drillType(item.path)
-      if (!type) continue
       const stamp = () => deps.now().toISOString()
+      const type = drillType(item.path)
+      if (!type) {
+        Object.assign(item, { deleteOutcome: "failed", deleteMessage: "This type is no longer part of recovery drills. Delete the copy in Intune.", deletedAt: null })
+        continue
+      }
       try {
         const live = await readLive(graph, type, item.newId!)
         if (!live) {
@@ -304,9 +339,9 @@ export async function deleteCopies(context: ActionContext): Promise<Stored<Drill
         if (response.status < 300) Object.assign(item, { deleteOutcome: "deleted", deleteMessage: null, deletedAt: stamp() })
         else if (response.approval) Object.assign(item, { deleteOutcome: "approval", deleteMessage: "Multi Admin Approval requires an approved request to delete this copy. Delete it in Intune.", deletedAt: null })
         else if (response.status === 404) Object.assign(item, { deleteOutcome: "gone", deleteMessage: "The copy no longer exists.", deletedAt: stamp() })
-        else Object.assign(item, { deleteOutcome: "failed", deleteMessage: graphMessage(response.body, response.status), deletedAt: null })
+        else Object.assign(item, { deleteOutcome: "failed", deleteMessage: redactText(graphMessage(response.body, response.status)), deletedAt: null })
       } catch (error) {
-        Object.assign(item, { deleteOutcome: "failed", deleteMessage: error instanceof Error ? error.message : String(error), deletedAt: null })
+        Object.assign(item, { deleteOutcome: "failed", deleteMessage: redactText(error instanceof Error ? error.message : String(error)), deletedAt: null })
       }
     }
     return deps.records.update<DrillRecord>(DOMAINS.recoveryDrills, tenantId, record.id, (current) => ({ ...current, items }), { actor, reason: "Drill copies deleted" })!
@@ -339,6 +374,29 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
   })
 }
 
-export function start(_deps: FeatureDeps): () => void {
+/**
+ * A drill still marked running when the app starts was interrupted (the app closed or crashed).
+ * It is closed as failed, so its recorded copies can be deleted and it no longer shows as running.
+ */
+export function recoverInterrupted(deps: FeatureDeps): number {
+  let closed = 0
+  for (const tenantId of deps.tenants()) {
+    for (const record of deps.records.current<DrillRecord>(DOMAINS.recoveryDrills, tenantId, (entry) => entry.status === "running")) {
+      deps.records.update<DrillRecord>(DOMAINS.recoveryDrills, tenantId, record.id, (current) => ({
+        ...current, status: "failed", finishedAt: current.finishedAt ?? deps.now().toISOString(),
+        error: "The app closed before the drill finished. Copies recorded before that can be deleted.",
+      }), { actor: null, reason: "Interrupted recovery drill closed" })
+      closed++
+    }
+  }
+  return closed
+}
+
+export function start(deps: FeatureDeps): () => void {
+  try {
+    recoverInterrupted(deps)
+  } catch {
+    // Records stay as they are; the next start tries again.
+  }
   return () => undefined
 }

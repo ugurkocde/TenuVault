@@ -4,7 +4,8 @@ import { callout, drawCover, facts, kpiRow, tableSection, type StatusCell } from
 import { PALETTE, TONES, ascii } from "../pdf/kit"
 import { createLayout } from "../pdf/layout"
 import { brandName, resolveBrandTheme, type PdfBranding } from "../pdf/theme"
-import { DELETE_LABELS, DRILL_LIMITS, RESTORE_LABELS, VERIFY_LABELS, drillSummary, formatSeconds, type DrillItem, type DrillRecord, type DrillVerifyOutcome } from "./drill"
+import { planLabel, type Plan } from "../plans"
+import { DELETE_LABELS, DRILL_LIMITS, RESTORE_LABELS, VERIFY_LABELS, drillSummary, formatAge, formatSeconds, formatStamp, type DrillItem, type DrillRecord, type DrillVerifyOutcome } from "./drill"
 
 const GOOD = TONES.good.text
 const WARN = TONES.warn.text
@@ -18,7 +19,7 @@ const VERIFY_STYLE: Record<DrillVerifyOutcome, StatusCell> = {
   notRestored: { label: VERIFY_LABELS.notRestored, tone: "bad", marker: "triangle" },
 }
 
-const at = (value: string | null) => (value ? formatReportDate(value) : "Not recorded")
+const at = formatStamp
 const tenantLabel = (id: string, name?: string) => (name ? `${name} (${id})` : id)
 
 /** The drill's file name, without extension: tenant-neutral and sortable. */
@@ -85,7 +86,7 @@ export function generateDrillPdf(
       { label: "Backup taken", value: at(record.backupTakenAt) },
       { label: "Operator", value: record.operator ?? "Not recorded" },
       { label: "App version", value: record.appVersion ?? "Not recorded" },
-      { label: "Plan", value: record.plan },
+      { label: "Plan", value: planLabel(record.plan as Plan) },
       { label: "Status", value: record.status },
     ],
     footerRight: "Drill evidence, not a recovery guarantee",
@@ -96,7 +97,7 @@ export function generateDrillPdf(
     { label: "Restore time", value: formatSeconds(record.restoreSeconds), caption: summary.itemsPerMinute ? `${summary.itemsPerMinute} copies per minute` : "no copies created", marker: "filled", markerColor: theme.accentText, valueColor: theme.strong },
     { label: "Check time", value: formatSeconds(record.verifySeconds), caption: "reading every copy back", marker: "outline", markerColor: PALETTE.muted, valueColor: theme.strong },
     { label: "Total", value: formatSeconds(record.totalSeconds), caption: "start of restore to end of check", marker: "outline", markerColor: PALETTE.muted, valueColor: theme.strong },
-    { label: "Backup age", value: summary.backupAgeHours === null ? "Unknown" : `${summary.backupAgeHours} h`, caption: "at drill start: the recovery point used", marker: "outline", markerColor: PALETTE.muted, valueColor: theme.strong },
+    { label: "Backup age", value: formatAge(summary.backupAgeHours), caption: "at drill start: the recovery point used", marker: "outline", markerColor: PALETTE.muted, valueColor: theme.strong },
   ])
   kpiRow(layout, [
     { label: "Items", value: String(summary.items), caption: "selected for the drill", marker: "outline", markerColor: PALETTE.muted, valueColor: theme.strong },
@@ -125,7 +126,7 @@ export function generateDrillPdf(
     rows: record.items.map((item) => [
       `${item.name}\n${item.typeLabel}`,
       `${item.sourceId ?? "No ID in backup"}\n${item.newId ?? "No copy"}`,
-      `${RESTORE_LABELS[item.restoreOutcome]}\n${item.restoredAt ? formatReportDate(item.restoredAt) : ""}`,
+      `${RESTORE_LABELS[item.restoreOutcome]}\n${item.restoredAt ? formatStamp(item.restoredAt) : ""}`,
     ]),
     status: { header: "Check", width: 30, cell: (index) => VERIFY_STYLE[record.items[index]!.verifyOutcome] },
     caption: "Restored items",
@@ -149,7 +150,7 @@ export function generateDrillPdf(
     rows: record.items.filter((item) => item.newId).map((item) => [
       item.copyName ?? `${record.prefix} ${item.name}`,
       item.newId!,
-      item.deleteOutcome ? `${DELETE_LABELS[item.deleteOutcome]}${item.deletedAt ? `\n${formatReportDate(item.deletedAt)}` : ""}${item.deleteMessage ? `\n${item.deleteMessage}` : ""}` : "Still in the tenant",
+      item.deleteOutcome ? `${DELETE_LABELS[item.deleteOutcome]}${item.deletedAt ? `\n${formatStamp(item.deletedAt)}` : ""}${item.deleteMessage ? `\n${item.deleteMessage}` : ""}` : "Still in the tenant",
     ]),
     caption: "Drill copies",
   })
