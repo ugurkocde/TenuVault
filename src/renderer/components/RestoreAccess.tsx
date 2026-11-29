@@ -68,7 +68,8 @@ export function useRestoreAccess(credentials: Credentials | undefined, active: b
       const areas = service.areas.filter(area => area.optIn && area.enabled).map(area => area.id)
       const pack = servicePack(id, "restore", areas)
       const missing = missingPackScopes(pack.scopes, sharedScopes)
-      if (service.access !== "restore" || !service.enabled || missing.length) return { id, label, missing, method, enabled: service.enabled, areas }
+      // A restore pack the TenuVault app already holds restores at any stored level, as the main process admits it.
+      if (!service.enabled || missing.length) return { id, label, missing, method, enabled: service.enabled, areas }
     }
     if (method !== "ownApp" || !granted || entry.part.restore.delegated === "unsupported") return
     const missing = entry.part.restore.delegated.filter(group => !group.some(scope => granted.has(scope))).map(group => group[0]!)

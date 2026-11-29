@@ -110,6 +110,23 @@ export function tenantPermissionPacks(choice: PermissionChoice, features: { azur
   ]
 }
 
+/**
+ * The tenant's packs, plus the restore pack of each chosen service whose scopes the TenuVault app
+ * already holds. A tenant that consented to them before restore access was requested at the first
+ * restore, for example on an earlier 0.6 build, keeps restoring without a new prompt, whatever level
+ * is stored. A pack with a scope that is not held is left out, so nothing is requested here.
+ */
+export function admittedPermissionPacks(choice: PermissionChoice, features: { azure: boolean; audit: boolean }, graphScopes: readonly string[] | undefined): PermissionPack[] {
+  const granted = new Set(graphScopes ?? [])
+  const held = SERVICES.flatMap(id => {
+    const picked = choice[id]
+    if (!picked || picked.access === "restore") return []
+    const pack = servicePack(id, "restore", picked.areas)
+    return pack.scopes.some(isPackWriteScope) && !missingPackScopes(pack.scopes, granted).length ? [pack] : []
+  })
+  return [...tenantPermissionPacks(choice, features), ...held]
+}
+
 export function resourcePackScopes(packs: readonly PermissionPack[], resource: PackResource): string[] {
   return unique(packs.filter(pack => pack.resource === resource).flatMap(pack => pack.scopes))
 }

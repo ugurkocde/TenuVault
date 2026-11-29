@@ -290,7 +290,7 @@ export function checksRestorePermission(folder: string): boolean {
 }
 
 export function restoreAccessGuidance(clientId?: string): string {
-  if (isTenuVaultApp(clientId)) return "Review the restore permissions for this service in Settings > Sign-in."
+  if (isTenuVaultApp(clientId)) return "This tenant has no restore access for this service yet. Choose Add access in the restore or deployment review, then try again."
   if (!clientId) return `Review the restore permissions for this service. ${SERVICES_PAGE} shows how to add them.`
   return `Add it to your app registration. ${SERVICES_PAGE} shows how to add it.`
 }

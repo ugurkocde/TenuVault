@@ -1,4 +1,5 @@
 import { ASSIGNMENT_ACCESS_CONTEXT, GroupAccessCard, useGroupAccessMissing } from "../GroupAccess"
+import { RestoreAccess, useRestoreAccess } from "../RestoreAccess"
 import { useEffect, useRef, useState } from "react"
 import { AlertTriangle, ArrowRight, CheckCircle2, RefreshCw, Users, XCircle } from "lucide-react"
 import { cn } from "~/lib/utils"
@@ -126,7 +127,8 @@ export function ManageAssignments({ selections }: { selections: Selections }) {
 /** What the last assignment change of a tenant was started with, so a failed backup can be retried. */
 const attempts = new Map<string, { batches: DeployBatch[]; choice: BackupRequest["mode"]; assignment: AssignmentData; mode: OibAssignMode }>()
 
-function ReviewAssign({ batches: given, onBack, onFinished, next }: { batches: DeployBatch[]; onBack: () => void; onFinished: () => void; next: Array<{ label: string; onClick: () => void; primary?: boolean }> }) {
+/** The review and run of an assignment change; exported for its tests. */
+export function ReviewAssign({ batches: given, onBack, onFinished, next }: { batches: DeployBatch[]; onBack: () => void; onFinished: () => void; next: Array<{ label: string; onClick: () => void; primary?: boolean }> }) {
   const { tenant } = useOibTenant()
   const job = useOibJob<DeployOutcome[]>(tenant?.tenantId, { kind: "assign", flow: "assign" })
   const blocking = useBlockingJob(tenant?.tenantId, "assign")
@@ -146,6 +148,10 @@ function ReviewAssign({ batches: given, onBack, onFinished, next }: { batches: D
   const view = job ? job.finishedAt ? "result" : "running" : phase
   const headingRef = useFocusOnChange<HTMLHeadingElement>(view)
   useJobFinished(job, onFinished)
+  // Changing assignments writes policies like a restore, so missing restore access is added here, as at the first restore.
+  const credentials = tenant ? { tenantId: tenant.tenantId, appId: tenant.appId } : undefined
+  const access = useRestoreAccess(credentials, !job && folders.length > 0)
+  const accessIssues = access.issuesFor(folders)
   const selectionKey = batches.map(b => `${b.platform}:${b.items.map(i => i.targetId).join(",")}`).join("|")
 
   // The current assignments of the selection, read once per selection; a newer selection drops an older answer.
@@ -180,7 +186,8 @@ function ReviewAssign({ batches: given, onBack, onFinished, next }: { batches: D
   const names = { ...known?.groupNames, ...assignment.names }
   const filterNames = { ...known?.filterNames, ...Object.fromEntries(Object.values(spec.filters).flatMap(f => f?.name ? [[f.id, f.name]] : [])) }
   const removeAll = mode === "replace" && !assignsAnything(spec)
-  const blockedReason = accessMissing ? "Group access is needed first."
+  const blockedReason = accessIssues.length ? "Add restore access first."
+    : accessMissing ? "Group access is needed first."
     : assignment.checking ? `Checking groups in ${tenant.name}…`
     : unknownGroups(assignment, targets).length ? "Remove the groups that were not found."
     : mode === "add" && !assignsAnything(spec) ? "Add at least one device or user group." : ""
@@ -299,6 +306,7 @@ function ReviewAssign({ batches: given, onBack, onFinished, next }: { batches: D
       {known && !known.groupsReadable && <p className="mt-2 text-xs text-gray-500">Group names cannot be read with this app's permissions, so object IDs are shown.</p>}
       {unreadable.length > 0 && <p className="mt-2 text-xs text-amber-800">{plural(unreadable.length, "policy", "policies")} could not be read and will not be changed.</p>}
     </section>
+    {credentials && accessIssues.length > 0 && <div className="mt-5"><RestoreAccess credentials={credentials} issues={accessIssues} checking={access.checking} error={access.error} onCheck={() => access.refresh(true)} /></div>}
     <div className="mt-5"><BackupChoice storage={storage} backup={backup} mode={backupMode} onChoose={setChoice} noun="run" skip="Undo puts back the previous assignments, saved in the run on this device only." /></div>
     <ActionBar summary={blockedReason || `${plural(items.length, "policy", "policies")}${known ? `, ${changing} would change` : ""}${removeAll ? ", every direct assignment removed" : ""}`} status={backup.loading ? "Checking the latest backup" : null} error={error}
       back={{ label: "Change selection", onClick: () => { setRetry(null); onBack() } }}>

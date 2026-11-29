@@ -4,7 +4,7 @@ import { START_NOW_REMOVED_REASON, TENUVAULT_APP_UNAVAILABLE, TENUVAULT_CLIENT_I
 import { WizardSignIn, wizardChoice, wizardFailure } from "./auth/wizard-sign-in"
 import { PackConsentFlow } from "./auth/pack-consent"
 import { ConnectionSwitchError } from "./auth/switch-failure"
-import { APPLICATION_METADATA_RESTORE_PACK, AZURE_STORAGE_PACKS, tenantPermissionPacks, resourcePackScopes, resourceScopes, servicePack, isPackWriteScope } from "../shared/services/permission-packs"
+import { admittedPermissionPacks, APPLICATION_METADATA_RESTORE_PACK, AZURE_STORAGE_PACKS, tenantPermissionPacks, resourcePackScopes, resourceScopes, servicePack, isPackWriteScope } from "../shared/services/permission-packs"
 import type { AuditWatchRecord } from "./features/notifications/model"
 import { DOMAINS } from "./features/domains"
 import { backupStoragePath } from "../shared/backup-storage"
@@ -355,7 +355,7 @@ async function bootstrap(): Promise<void> {
     return !!record && record.method === "tenuvaultApp"
   })
   const capabilities = new ConnectionCapabilities(
-    tenant => connections.get(tenant), tenant => currentPacks(tenant),
+    tenant => connections.get(tenant), tenant => admittedPacks(tenant),
     fresh => license.tenuvaultAppEnabled(fresh), () => license.connectMethodEnabledNow("tenuvaultApp"),
   )
   const auth: AuthManager = new AuthManager({
@@ -368,7 +368,7 @@ async function bootstrap(): Promise<void> {
       if (connection?.method !== "tenuvaultApp") throw new Error("Choose TenuVault app for this tenant first.")
       const resource = scope === RESOURCE_SCOPES.graph ? "graph" : scope === RESOURCE_SCOPES.storage ? "storage" : scope === RESOURCE_SCOPES.management ? "management" : null
       if (!resource) throw new Error("This Microsoft resource has no TenuVault permission pack.")
-      const selected = resourcePackScopes(currentPacks(tenant), resource)
+      const selected = resourcePackScopes(admittedPacks(tenant), resource)
       const scopes = resource === "graph" ? selected.filter(scope => connection.graphScopes?.includes(scope)) : selected
       if (!scopes.length) throw new Error("Review the permissions in Settings > Sign-in.")
       return resourceScopes(resource, scopes)
@@ -961,14 +961,18 @@ async function bootstrap(): Promise<void> {
     }
   }
 
-  const currentPacks = (tenant: string) => {
+  const packFeatures = (tenant: string) => {
     const profile = tenantProfile(tenant)
     const watch = records.list<AuditWatchRecord>(DOMAINS.notificationAuditWatch, tenant)[0]
-    return tenantPermissionPacks(connectionChoice(moduleSettings.get(tenant)), {
+    return {
       azure: Boolean(profile?.storageAccountName && !profile.storageAccountName.startsWith(LOCAL_STORAGE_PREFIX)),
       audit: Boolean(watch?.conditionalAccess?.enabled && !watch.externalWatcher),
-    })
+    }
   }
+  /** The packs the tenant's sign-in asks for: backup, and restore only at the level the admin chose. */
+  const currentPacks = (tenant: string) => tenantPermissionPacks(connectionChoice(moduleSettings.get(tenant)), packFeatures(tenant))
+  /** The packs its tokens and writes may use: also the restore packs the TenuVault app already holds. */
+  const admittedPacks = (tenant: string) => admittedPermissionPacks(connectionChoice(moduleSettings.get(tenant)), packFeatures(tenant), connections.get(tenant)?.graphScopes)
   const consentPlan = async (tenant: string) => {
     // Tenants connected before 0.6 can switch too: the switch adopts them first.
     if (!isGuid(tenant) || !tenantProfile(tenant) || !connections.get(tenant) || !await license.tenuvaultAppEnabled(true)) return null
@@ -995,7 +999,7 @@ async function bootstrap(): Promise<void> {
       const account = accounts.get(tenant)
       const connection = connections.get(tenant)
       if (!account || account.clientId !== TENUVAULT_CLIENT_ID || connection?.method !== "tenuvaultApp") throw new Error("Sign in to the TenuVault app in this tenant.")
-      const ordinary = forRestore ? resourcePackScopes(currentPacks(tenant), "graph").filter(scope => connection.graphScopes?.includes(scope)) : []
+      const ordinary = forRestore ? resourcePackScopes(admittedPacks(tenant), "graph").filter(scope => connection.graphScopes?.includes(scope)) : []
       const token = await auth.temporaryGraphToken(tenant, stageConnectionCache(cache, TENUVAULT_CLIENT_ID).plugin, [...new Set([...ordinary, ...requested])])
       const identity = restoreSignIn(tenant, account, token)
       capabilities.requireIssuedToken(tenant, account.clientId, RESOURCE_SCOPES.graph, token.accessToken, token)
