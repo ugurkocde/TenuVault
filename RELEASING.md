@@ -275,8 +275,10 @@ Backups that only skip types for missing access count as successful and still sh
 
 - Comparisons of pre-0.6 backups continue to show deletions for types with no recorded failure. An older backup with an unassigned read failure adds a warning about those deletions. Backups that record per-type outcomes need a complete read for each compared type.
 
-- **Tenant sign-in.** After a downgrade to 0.5.x, a tenant connected through the new wizard
-  uses its own app registration if it has one. Signing in again in 0.5.x may require a fresh
+- **Tenant sign-in.** Any tenant can switch sign-in method under Settings > Sign-in, including
+  a tenant connected before 0.6. Its first switch starts from the own app registration in its
+  profile and keeps the profile, schedules, backups, Backup Reader, retention and license.
+  After a downgrade to 0.5.x, a tenant uses its own app registration if it has one. Signing in again in 0.5.x may require a fresh
   sign-in when you return to 0.6. New TenuVault app and in-app registration setups use the tenant
   from Microsoft sign-in by default. Use the tenant ID or domain option for a guest tenant.
   Existing app registrations still require their IDs.
