@@ -42,9 +42,9 @@ describe("What a setup asks for by default", () => {
     ])
   })
 
-  it("follows the access each service has for a tenant that made no choice: Intune restores, Conditional Access is read", () => {
-    expect(DEFAULT_SETUP_CHOICE).toEqual({ intune: { access: MODULE_BY_ID.get("intune")!.defaultAccess }, conditionalAccess: { access: MODULE_BY_ID.get("conditionalAccess")!.defaultAccess } })
-    expect(MODULES.map((module) => module.defaultAccess)).toEqual(["restore", "backup", "backup"])
+  it("keeps the setup script's Intune write access, while a tenant that made no choice has backup access for every service", () => {
+    expect(DEFAULT_SETUP_CHOICE).toEqual({ intune: { access: "restore" }, conditionalAccess: { access: "backup" } })
+    expect(MODULES.map((module) => module.defaultAccess)).toEqual(["backup", "backup", "backup"])
   })
 
   it("is the five Intune read permissions for a Backup Reader, and nothing but Microsoft Graph", () => {

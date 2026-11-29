@@ -345,6 +345,7 @@ async function bootstrap(): Promise<void> {
       },
     },
     coverage: (tenant, method, accessToken, graphScopes, grantedScopes) => connectionCoverage(moduleSettings.get(tenant), method, accessToken, graphScopes, grantedScopes),
+    backupCoverage: (tenant, method, accessToken, graphScopes, grantedScopes) => connectionCoverage(moduleSettings.get(tenant), method, accessToken, graphScopes, grantedScopes, true),
     beforeSwitch: (tenant, clientId) => license.rememberOrganizationClient(tenant, clientId),
     available: method => method === "tenuvaultApp" ? license.tenuvaultAppEnabled(true) : Promise.resolve(true),
   })

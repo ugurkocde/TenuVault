@@ -152,11 +152,11 @@ describe("Settings stored by the 0.5 release", () => {
     describe(fixture.name, () => {
       const tenantId = fixture.readAs ?? TENANT
 
-      it("keeps Intune on, Conditional Access as it was, and Entra ID off", () => {
+      it("keeps Intune on, Conditional Access as it was, and Entra ID off, each with backup access since 0.5 stored no level", () => {
         const settings = new ModuleSettings(storeWith(fixture.stored))
         expect(settings.selection(tenantId).services).toEqual(["intune", ...(fixture.conditionalAccess ? ["conditionalAccess"] : [])])
         expect(settings.get(tenantId)).toEqual({
-          intune: { enabled: true, connection: "default", access: "restore", areas: {} },
+          intune: { enabled: true, connection: "default", access: "backup", areas: {} },
           conditionalAccess: { enabled: fixture.conditionalAccess, connection: "default", access: "backup", areas: {} },
           entra: { enabled: false, connection: "default", access: "backup", areas: { groups: false, usersAndDevices: false } },
         })
@@ -335,9 +335,12 @@ describe("Access level and opt-in areas per tenant", () => {
     for (const [id, access] of [["intune", "write"], ["intune", undefined], ["exchange", "backup"], [7, "backup"]] as const) {
       expect(() => settings.setAccess(TENANT, id, access)).toThrow("Choose a service, and backup or restore as its access.")
     }
-    // An unreadable stored level falls back to the service's default.
+    // An unreadable stored level falls back to the service's default, which is backup.
     const stored = new ModuleSettings(storeWith(JSON.stringify({ [TENANT]: { intune: { enabled: true, access: "admin" } } })))
-    expect(stored.get(TENANT).intune.access).toBe("restore")
+    expect(stored.get(TENANT).intune.access).toBe("backup")
+    // A stored restore level is kept.
+    const restore = new ModuleSettings(storeWith(JSON.stringify({ [TENANT]: { intune: { enabled: true, access: "restore" } } })))
+    expect(restore.get(TENANT).intune.access).toBe("restore")
   })
 
   it("turns opt-in areas on and off, and refuses an area that is not opt-in", () => {

@@ -57,7 +57,13 @@ export interface ServiceModule {
    * read means the sign-in or its role is gone, which fails every read after it.
    */
   isolated: boolean
-  /** The access level a tenant has for the service until the admin chooses another. */
+  /**
+   * The access level a tenant has for the service until the admin chooses another. Backup for every
+   * service: setup asks for backup access only, and restore permissions are requested at the first
+   * restore. It is also the level of a tenant connected before 0.6, which stored none, so its
+   * sign-in, switch and check never ask for or require write permissions. A registration that
+   * already holds them still restores, since the token decides what runs.
+   */
   defaultAccess: AccessLevel
   areas: readonly PermissionArea[]
   /** Admin roles that can use the module. Shown as guidance: tokens do not reliably list roles. */
@@ -97,7 +103,7 @@ export const MODULES: readonly ServiceModule[] = [
     defaultOn: true,
     precheck: false,
     isolated: false,
-    defaultAccess: "restore",
+    defaultAccess: "backup",
     roles: "Intune Administrator, or an Intune role that covers the policies you back up and restore.",
     accessProbe: "deviceManagement/deviceCategories?$top=1&$select=id",
     readerProbe: { path: "deviceManagement/deviceCompliancePolicies?$top=1&$select=id", role: "DeviceManagementConfiguration.Read.All" },

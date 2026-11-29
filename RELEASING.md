@@ -288,6 +288,12 @@ Backups that only skip types for missing access count as successful and still sh
   registration (its profile keeps that client ID), or return to 0.6 to recover the connection.
   Removing the tenant in 0.5.x deletes its backup schedule.
 
+  A tenant connected before 0.6 has backup access for every service, because 0.5.x stored no
+  access level. Signing in, switching and the Check step ask for and require backup permissions
+  only. A registration from the 0.5.x setup script keeps restoring with the write permissions it
+  already has, without a new prompt. A switch is refused only when backup permissions are
+  missing; restore permissions are requested at the first restore.
+
 - **TenuVault app.** 0.6 offers two sign-in methods: the TenuVault app (recommended) and your
   own app registration. If the TenuVault app is temporarily unavailable, choose your own app
   registration. Earlier 0.6 lab or nightly profiles that used Start now prompt you to choose

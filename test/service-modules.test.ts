@@ -120,7 +120,7 @@ describe("Folder names across services", () => {
 describe("Module settings", () => {
   it("keeps Intune on until the admin turns it off, and refuses a service it does not know", () => {
     const settings = new ModuleSettings(memoryStore())
-    expect(settings.get("Tenant").intune).toEqual({ enabled: true, connection: "default", access: "restore", areas: {} })
+    expect(settings.get("Tenant").intune).toEqual({ enabled: true, connection: "default", access: "backup", areas: {} })
     expect(settings.set("tenant", "intune", false).intune.enabled).toBe(false)
     expect(() => settings.set("tenant", "unknown", true)).toThrow(/turned on or off/)
     expect(() => settings.set("tenant", "intune", "no")).toThrow(/turned on or off/)

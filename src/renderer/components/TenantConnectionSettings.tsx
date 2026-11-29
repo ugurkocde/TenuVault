@@ -7,6 +7,7 @@ import {
   SIGN_IN_METHODS,
   TENUVAULT_APP_UNAVAILABLE,
   connectionNeedsMethod,
+  ownAppSwitchMessage,
   type TenantConnection,
 } from "../../shared/tenant-connection"
 import { bridge } from "../lib/bridge"
@@ -110,9 +111,7 @@ export function TenantConnectionSettings({ tenantId, clientId, initialPack, onCh
         onSwitched={result => {
           setConnection(result.connection)
           onChanged(result.connection.clientId)
-          toast(result.missing.length
-            ? "App registration updated. Review missing permissions under Services and permissions."
-            : "App registration updated.", "success")
+          toast(ownAppSwitchMessage(result), "success")
         }}
       />
     </div>

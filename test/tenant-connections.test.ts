@@ -86,7 +86,7 @@ describe("tenant connection migration", () => {
         ownClientId: credentials.appId, createdAt: createdAt ?? NOW, updatedAt: NOW,
       })
       expect(f.modules.get(credentials.tenantId)).toEqual(choices[i])
-      expect(choices[i]?.intune).toMatchObject({ enabled: true, connection: "default", access: "restore" })
+      expect(choices[i]?.intune).toMatchObject({ enabled: true, connection: "default", access: "backup" })
       expect(choices[i]?.conditionalAccess.enabled).toBe(i === 0)
       expect(choices[i]?.entra.enabled).toBe(false)
     }

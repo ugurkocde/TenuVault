@@ -31,7 +31,7 @@ export function healthFixture(): ConnectionHealthReport {
 export function restoreGapFixture(): ConnectionHealthReport {
   return evaluateHealth({
     tenantId: HEALTH_TENANT, clientId: HEALTH_CLIENT, reader: null, storage: "local",
-    settings: Object.fromEntries(MODULES.map(module => [module.id, { enabled: module.id === "intune", access: module.defaultAccess, areas: {} }])) as Parameters<typeof evaluateHealth>[0]["settings"],
+    settings: Object.fromEntries(MODULES.map(module => [module.id, { enabled: module.id === "intune", access: module.id === "intune" ? "restore" : module.defaultAccess, areas: {} }])) as Parameters<typeof evaluateHealth>[0]["settings"],
     connections: [{ clientId: HEALTH_CLIENT, mode: "delegated", account: "fixture-account", graph: { at: AT, permissions: permissions.filter(name => name !== "DeviceManagementConfiguration.ReadWrite.All") }, runs: [], verified: {}, refused: {}, updatedAt: AT }],
   }, new Date(AT)).report
 }

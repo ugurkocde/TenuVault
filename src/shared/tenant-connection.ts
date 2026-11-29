@@ -62,7 +62,15 @@ export interface BackupScopeCoverage {
 export interface ConnectionSwitchResult {
   connection: TenantConnection
   missing: string[]
+  /** Only restore permissions are missing. The switch went ahead, and they are requested at the first restore. */
+  restoreLater?: boolean
   coverage?: BackupScopeCoverage[]
+}
+
+/** What the app says after a switch to an own app registration. */
+export function ownAppSwitchMessage(result: Pick<ConnectionSwitchResult, "missing" | "restoreLater">): string {
+  if (result.restoreLater) return "App registration updated. Restore permissions are requested at the first restore."
+  return result.missing.length ? "App registration updated. Review missing permissions under Services and permissions." : "App registration updated."
 }
 
 export type ConnectionSwitchResponse = { result: ConnectionSwitchResult } | { error: { code: string; message: string } }

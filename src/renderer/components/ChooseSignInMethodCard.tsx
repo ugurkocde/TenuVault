@@ -11,6 +11,7 @@ import {
   START_NOW_REMOVED_REASON,
   TENUVAULT_APP_UNAVAILABLE,
   connectionNeedsMethod,
+  ownAppSwitchMessage,
   type ConnectionSwitchResult,
   type TenantConnection,
 } from "../../shared/tenant-connection"
@@ -230,9 +231,7 @@ export function ChooseSignInMethodCard({
         description="Sign in with your own app registration for this tenant. Your backups and schedules stay with the tenant."
         onSwitched={result => {
           onChanged(result)
-          toast(result.missing.length
-            ? "App registration updated. Review missing permissions under Services and permissions."
-            : "App registration updated.", "success")
+          toast(ownAppSwitchMessage(result), "success")
         }}
       />
     </NoticeCard>

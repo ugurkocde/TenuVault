@@ -42,7 +42,7 @@ const INTUNE_WRITE = "DeviceManagementConfiguration.ReadWrite.All DeviceManageme
 describe("The three services and their facts", () => {
   it("keeps today's behaviour for Intune and Conditional Access, and starts the new services off", () => {
     expect(MODULES.map((module) => [module.id, module.switchable, module.defaultOn, module.precheck, module.defaultAccess])).toEqual([
-      ["intune", true, true, false, "restore"],
+      ["intune", true, true, false, "backup"],
       ["conditionalAccess", true, false, true, "backup"],
       ["entra", true, false, true, "backup"],
     ])

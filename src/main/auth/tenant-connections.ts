@@ -90,6 +90,11 @@ interface ConnectionHost {
   legacyCache?: Pick<SecureStore, "get"> & { delete?: (key: string) => void }
   signIn: Partial<Record<SignInMethod, (tenantId: string, clientId: string) => Promise<StagedSignIn>>>
   coverage: (tenantId: string, method: SignInMethod, accessToken: string, graphScopes?: string[], grantedScopes?: readonly string[]) => string[]
+  /**
+   * What the sign-in lacks for backups alone. A switch is refused only for these: restore permissions
+   * are requested at the first restore. Without it, every permission `coverage` names is required.
+   */
+  backupCoverage?: (tenantId: string, method: SignInMethod, accessToken: string, graphScopes?: string[], grantedScopes?: readonly string[]) => string[]
   now?: () => Date
   beforeSwitch?: (tenantId: string, currentClientId: string) => void
   /** Whether a sign-in method can be chosen now, asked before a tenant connected before 0.6 is adopted. */
@@ -364,10 +369,15 @@ export class TenantConnections {
         throw new ConnectionSwitchError("conflict", "The tenant's connection changed during sign-in. Try again.")
       }
       const missing = this.host.coverage(tenant, selected.method, staged.accessToken, staged.graphScopes, staged.grantedScopes)
+      const required = missing.length && this.host.backupCoverage
+        ? this.host.backupCoverage(tenant, selected.method, staged.accessToken, staged.graphScopes, staged.grantedScopes)
+        : missing
       const changesOwnRegistration = record.method === "ownApp" && selected.method === "ownApp"
-      if (missing.length && !changesOwnRegistration) {
-        throw new ConnectionSwitchError("switch_failed", `The new sign-in is missing required permissions (${missing.join(", ")}). Grant the permissions and sign in again.`)
+      if (required.length && !changesOwnRegistration) {
+        throw new ConnectionSwitchError("switch_failed", `The new sign-in is missing required permissions (${required.join(", ")}). Grant the permissions and sign in again.`)
       }
+      // Backups are covered and only restore permissions are missing: they are requested at the first restore.
+      const restoreLater = missing.length > 0 && required.length === 0
       const { needsSignInMethod: _resolved, ...base } = record
       const connection: TenantConnection = {
         ...base, ...selected, graphScopes: staged.graphScopes, updatedAt: this.now().toISOString(),
@@ -376,7 +386,7 @@ export class TenantConnections {
       if (record.clientId) this.host.beforeSwitch?.(tenant, record.clientId)
       this.commit(tenant, raw, connection, staged)
       const { homeAccountId: _homeAccountId, ...account } = staged.account
-      return { connection, missing, account }
+      return { connection, missing, ...(restoreLater ? { restoreLater } : {}), account }
     } finally {
       this.switching.delete(tenant)
     }
