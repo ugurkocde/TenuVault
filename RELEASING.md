@@ -284,7 +284,8 @@ Backups that only skip types for missing access count as successful and still sh
   Existing app registrations still require their IDs.
 
   Before downgrading to 0.5.x, switch to your own app registration in 0.6 if the tenant uses
-  the TenuVault app. If you already downgraded, return to 0.6 to recover the connection.
+  the TenuVault app. If you already downgraded, sign in again in 0.5.x with the tenant's own app
+  registration (its profile keeps that client ID), or return to 0.6 to recover the connection.
   Removing the tenant in 0.5.x deletes its backup schedule.
 
 - **TenuVault app.** 0.6 offers two sign-in methods: the TenuVault app (recommended) and your
