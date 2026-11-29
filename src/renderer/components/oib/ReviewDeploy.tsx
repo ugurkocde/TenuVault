@@ -2,7 +2,7 @@ import { useQueries } from "@tanstack/react-query"
 import { groupAccessMissing } from "../GroupAccess"
 import { RestoreAccess, RestoreTargetAccess, useRestoreAccess } from "../RestoreAccess"
 import { servicesStatusOptions } from "../../features/notifications/optional-permissions"
-import { useEffect, useState, type ReactNode } from "react"
+import { useCallback, useEffect, useState, type ReactNode } from "react"
 import { Link } from "react-router-dom"
 import { AlertTriangle, CheckCircle2, Rocket, RotateCcw, XCircle } from "lucide-react"
 import { useTenants } from "~/contexts/TenantContext"
@@ -111,6 +111,10 @@ export function ReviewDeploy({ batches: given, flow, kind = "deploy", onBack, ba
   // Groups exist per tenant, so each tenant of Also deploy to gets its own choices.
   const [extraAssignments, setExtraAssignments] = useState<Record<string, AssignmentData>>({})
   const [alsoDeploy, setAlsoDeploy] = useState<string[]>([])
+  // Other tenants of Also deploy to that still lack restore access or are still being checked.
+  const [blockedExtras, setBlockedExtras] = useState<Record<string, boolean>>({})
+  const reportExtraBlocked = useCallback((tenantId: string) => (blocked: boolean) =>
+    setBlockedExtras(prev => (prev[tenantId] ?? false) === blocked ? prev : { ...prev, [tenantId]: blocked }), [])
   const [choice, setChoice] = useState<BackupRequest["mode"] | null>(null)
   const [acknowledged, setAcknowledged] = useState(false)
   const [error, setError] = useState("")
@@ -126,6 +130,7 @@ export function ReviewDeploy({ batches: given, flow, kind = "deploy", onBack, ba
   const credentials = tenant ? { tenantId: tenant.tenantId, appId: tenant.appId } : undefined
   const access = useRestoreAccess(credentials, !job && folders.length > 0)
   const accessIssues = access.issuesFor(folders)
+  const accessPending = folders.length > 0 && access.checking
 
   const items = batches.flatMap(b => b.items)
   const creates = items.filter(i => i.mode === "create"), updates = items.filter(i => i.mode === "update")
@@ -134,6 +139,7 @@ export function ReviewDeploy({ batches: given, flow, kind = "deploy", onBack, ba
   // Updates point at policies of this tenant, so only new policies can go to other tenants.
   const others = kind === "fix" || updates.length ? [] : tenants.filter(t => t.credentials?.tenantId && t.credentials.appId && t.credentials.tenantId !== tenant?.tenantId)
   const extras: OibTenant[] = bulk ? others.filter(t => alsoDeploy.includes(t.credentials!.tenantId)).map(t => ({ tenantId: t.credentials!.tenantId, appId: t.credentials!.appId, name: t.name, storageAccountName: t.resources?.storageAccountName })) : []
+  const extrasBlocked = extras.some(t => blockedExtras[t.tenantId])
   const targets = assignmentTargets(batches.flatMap(b => b.items.filter(i => i.mode === "create").map(i => ({ platform: b.platform, folder: i.folder, scope: i.scope }))))
   const extraAssignment = (tenantId: string) => extraAssignments[tenantId] ?? newAssignment()
   const updateExtra = (tenantId: string) => (change: (data: AssignmentData) => AssignmentData) => setExtraAssignments(current => ({ ...current, [tenantId]: change(current[tenantId] ?? newAssignment()) }))
@@ -243,7 +249,7 @@ export function ReviewDeploy({ batches: given, flow, kind = "deploy", onBack, ba
         Settings added or changed in Intune since the policy was deployed are replaced.
       </Toggle></div>}
       <ActionBar summary={blocking ? `${blocking.label} is still running. Wait for it to finish first.` : undefined} error={error} back={{ label: "Back to the review", onClick: () => setPhase("review") }}>
-        <button type="button" className={primary} disabled={!!blocking || !assignmentsReady || accessIssues.length > 0 || (updates.length > 0 && !acknowledged)} onClick={deploy}>
+        <button type="button" className={primary} disabled={!!blocking || !assignmentsReady || accessIssues.length > 0 || accessPending || extrasBlocked || (updates.length > 0 && !acknowledged)} onClick={deploy}>
           {kind === "fix" ? <RotateCcw className="h-4 w-4" aria-hidden="true" /> : <Rocket className="h-4 w-4" aria-hidden="true" />}
           {mode === "new" ? `Back up and ${kind === "fix" ? "reset" : "deploy"}` : kind === "fix" ? "Reset the policy" : "Deploy"}{extras.length ? ` to ${extras.length + 1} tenants` : ""}
         </button>
@@ -287,12 +293,12 @@ export function ReviewDeploy({ batches: given, flow, kind = "deploy", onBack, ba
             <div className="mt-4"><AssignmentEditor state={{ tenant: t, data, update: updateExtra(t.tenantId) }} targets={targets} accessMissing={missing} accessContext={`Policies in ${t.name} are created unassigned.`} /></div>
           </details>
         })}
-        {extras.map(t => <div key={`access-${t.tenantId}`} className="mt-4"><RestoreTargetAccess credentials={{ tenantId: t.tenantId, appId: t.appId }} folders={folders} name={t.name} /></div>)}
+        {extras.map(t => <div key={`access-${t.tenantId}`} className="mt-4"><RestoreTargetAccess credentials={{ tenantId: t.tenantId, appId: t.appId }} folders={folders} name={t.name} onBlockedChange={reportExtraBlocked(t.tenantId)} /></div>)}
       </div>}
     </div>
-    <ActionBar summary={accessIssues.length ? "Add restore access first." : [creates.length && plural(creates.length, "new policy", "new policies"), updates.length && plural(updates.length, "update in place", "updates in place")].filter(Boolean).join(", ")} status={backup.loading ? "Checking the latest backup" : null} error={error}
+    <ActionBar summary={accessIssues.length || extrasBlocked ? "Add restore access first." : [creates.length && plural(creates.length, "new policy", "new policies"), updates.length && plural(updates.length, "update in place", "updates in place")].filter(Boolean).join(", ")} status={backup.loading ? "Checking the latest backup" : null} error={error}
       back={onBack ? { label: backLabel, onClick: () => { setRetry(null); onBack() } } : undefined}>
-      <button type="button" className={primary} disabled={!items.length || !assignmentsReady || backup.loading || accessIssues.length > 0} onClick={() => { setAcknowledged(false); setPhase("confirm") }}>Continue</button>
+      <button type="button" className={primary} disabled={!items.length || !assignmentsReady || backup.loading || accessIssues.length > 0 || accessPending || extrasBlocked} onClick={() => { setAcknowledged(false); setPhase("confirm") }}>Continue</button>
     </ActionBar>
   </div>
 }

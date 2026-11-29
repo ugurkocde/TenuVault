@@ -130,9 +130,12 @@ export function RestoreAccess({ credentials, issues, checking, error, onCheck }:
   </div>
 }
 
-export function RestoreTargetAccess({ credentials, folders, name }: { credentials: Credentials; folders: readonly string[]; name?: string }) {
+export function RestoreTargetAccess({ credentials, folders, name, onBlockedChange }: { credentials: Credentials; folders: readonly string[]; name?: string; onBlockedChange?: (blocked: boolean) => void }) {
   const access = useRestoreAccess(credentials, folders.length > 0)
   const issues = access.issuesFor(folders)
+  // Lets a review keep its action disabled while this target is still checked or lacks restore access.
+  const blocked = folders.length > 0 && (access.checking || issues.length > 0)
+  useEffect(() => { onBlockedChange?.(blocked) }, [blocked, onBlockedChange])
   if (!issues.length) return null
   return <div className="space-y-2">
     {name && <p className="text-sm font-medium text-gray-900">{name}</p>}

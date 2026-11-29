@@ -134,3 +134,27 @@ it("asks for restore access before an OIB assignment change, as the first restor
     vi.unstubAllGlobals()
   }
 })
+
+it("reports another deployment target as blocked until it has restore access, so the review keeps its action disabled", async () => {
+  const { RestoreTargetAccess } = await import("../../src/renderer/components/RestoreAccess")
+  state.appId = OWN
+  const target = async () => {
+    const onBlockedChange = vi.fn()
+    await act(async () => root.render(createElement(MemoryRouter, null, createElement(QueryClientProvider, { client },
+      createElement(RestoreTargetAccess, { credentials: { tenantId: TENANT, appId: OWN }, folders: ["ConfigurationPolicies"], name: "Fabrikam Inc", onBlockedChange })))))
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+    return onBlockedChange
+  }
+  state.granted = BACKUP
+  const blocked = await target()
+  expect(container.textContent).toContain("Needs restore access for Intune.")
+  expect(blocked).toHaveBeenLastCalledWith(true)
+
+  act(() => root.unmount())
+  root = createRoot(container)
+  client.clear()
+  state.granted = RESTORE
+  const ready = await target()
+  expect(container.textContent).not.toContain("Needs restore access")
+  expect(ready).toHaveBeenLastCalledWith(false)
+})
