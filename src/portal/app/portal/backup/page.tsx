@@ -9,7 +9,7 @@ import { ServiceBackupNotice } from "../../../../renderer/components/ServiceBack
 
 import { useEffect, useMemo, useRef, useState } from "react"
 import { Link, useSearchParams } from "react-router-dom"
-import { AlertCircle, AlertTriangle, Calendar, CheckCircle, Download, GitBranch, Loader2, Play, RefreshCw, Upload } from "lucide-react"
+import { AlertCircle, AlertTriangle, Calendar, CheckCircle, Download, GitBranch, Loader2, Play, RefreshCw, Timer, Upload } from "lucide-react"
 import { useSelectedTenant, useTenantOperations, useTenants, type Tenant } from "~/contexts/TenantContext"
 import { cn } from "~/lib/utils"
 import { Button } from "~/components/ui/button"
@@ -20,6 +20,7 @@ import { BackupChangesDialog } from "~/components/backup/backup-changes-dialog"
 import { NO_CHANGES_IN_COMPARED_TYPES, typesNotCompared } from "~/components/backup/unknown-comparison-types"
 import { DirectoryRestore } from "~/components/backup/directory-restore"
 import { RestoreWizard } from "~/components/backup/restore-wizard"
+import { RecoveryDrill } from "~/components/backup/recovery-drill"
 import { formatDate, formatDuration, formatSize, statusKind, statusLabel, TRIGGER_LABEL, unresolvedNotice, type BackupSummary, type BackupTenant, type StatusKind } from "~/components/backup/types"
 import { BackupSchedulePanel } from "@desktop/components/BackupSchedulePanel"
 import { RunBackupDialog } from "@desktop/components/RunBackupDialog"
@@ -44,7 +45,7 @@ import { settingsHref } from "@desktop/lib/settings-section"
 import { BACKUP_SERVICES, BACKUP_SERVICE_AREAS, matchesBackupService, parseBackupService, type BackupServiceFilter } from "@desktop/lib/backup-service"
 import { LEGACY_FOLDERS } from "../../../../shared/intune/scope"
 
-type Tab = "backup" | "restore" | "schedule"
+type Tab = "backup" | "restore" | "drill" | "schedule"
 
 const NO_BACKUPS: BackupSummary[] = []
 
@@ -91,7 +92,7 @@ function ChangesText({ backup, first }: { backup: BackupSummary; first: boolean 
 export default function BackupRestorePage() {
   const [searchParams, setSearchParams] = useSearchParams()
   const requested = searchParams.get("tab")
-  const activeTab: Tab = requested === "restore" || requested === "schedule" ? requested : "backup"
+  const activeTab: Tab = requested === "restore" || requested === "drill" || requested === "schedule" ? requested : "backup"
   const service = parseBackupService(searchParams.get("service"))
   const [restoreRunning, setRestoreRunning] = useState(false)
   const setActiveTab = (tab: Tab) => setSearchParams(current => { const next = new URLSearchParams(current); next.set("tab", tab); return next })
@@ -341,6 +342,7 @@ export default function BackupRestorePage() {
         {[
           { id: "backup" as const, label: "Backup History", icon: Download },
           { id: "restore" as const, label: "Restore", icon: Upload },
+          { id: "drill" as const, label: "Recovery drill", icon: Timer },
           { id: "schedule" as const, label: "Schedule", icon: Calendar },
         ].map((tab) => (
           <button
@@ -532,6 +534,10 @@ export default function BackupRestorePage() {
             copyCandidates={copyCandidates}
           />
         </div>
+      )}
+
+      {tenant && !isLoading && !blockingError && activeTab === "drill" && (
+        <RecoveryDrill key={tenant.credentials.tenantId} tenant={tenant} backups={backups} plan={plan} active={activeTab === "drill"} copyTargets={copyCandidates.map(({ tenantId, appId, name }) => ({ tenantId, appId, name }))} />
       )}
 
       {activeTab === "schedule" && selectedTenant?.credentials && <BackupSchedulePanel tenantId={selectedTenant.credentials.tenantId} tenantName={selectedTenant.name} tenant={selectedTenant} onStorageChange={changeStorage} />}
