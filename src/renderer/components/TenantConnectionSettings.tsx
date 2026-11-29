@@ -34,7 +34,8 @@ export function TenantConnectionSettings({ tenantId, clientId, initialPack, onCh
     void bridge.auth.connection(tenantId).then(async value => {
       if (!current) return
       setConnection(value)
-      if (value?.origin === "wizard") {
+      // Tenants connected before 0.6 have a legacy record and switch the same way: the switch adopts them.
+      if (value) {
         const [available, plan] = await Promise.all([
           bridge.auth.tenuvaultAppAvailable?.().catch(() => false) ?? Promise.resolve(false),
           bridge.auth.packConsentPlan?.(tenantId).catch(() => null) ?? Promise.resolve(null),
@@ -50,7 +51,7 @@ export function TenantConnectionSettings({ tenantId, clientId, initialPack, onCh
 
   const tenantLicense = status?.tenants.find(tenant => tenant.tenantId === tenantId.toLowerCase())
 
-  if (connection?.origin !== "wizard") return null
+  if (!connection) return null
 
   if (connectionNeedsMethod(connection)) {
     return (
@@ -69,6 +70,8 @@ export function TenantConnectionSettings({ tenantId, clientId, initialPack, onCh
     )
   }
 
+  // A legacy record keeps the client ID from the upgrade; the profile has the registration in use.
+  const currentClientId = connection.origin === "legacy" ? clientId : connection.clientId
   const tenuvaultReady = tenuvaultAvailable === true && Boolean(consent?.packs.length)
   const tenuvaultUnavailable = tenuvaultAvailable === false || (tenuvaultAvailable === true && consent !== null && !consent.packs.length)
 
@@ -101,7 +104,7 @@ export function TenantConnectionSettings({ tenantId, clientId, initialPack, onCh
         open={open}
         onOpenChange={setOpen}
         tenantId={tenantId}
-        currentClientId={connection.clientId}
+        currentClientId={currentClientId}
         title={connection.method === "tenuvaultApp" ? OWN_APP_UPGRADE : "Change app registration"}
         description="Sign in with your own app registration for this tenant. Your backups and schedules stay with the tenant."
         onSwitched={result => {

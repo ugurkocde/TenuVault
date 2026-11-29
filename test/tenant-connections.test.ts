@@ -88,7 +88,6 @@ describe("tenant connection migration", () => {
       expect(choices[i]?.intune).toMatchObject({ enabled: true, connection: "default", access: "restore" })
       expect(choices[i]?.conditionalAccess.enabled).toBe(i === 0)
       expect(choices[i]?.entra.enabled).toBe(false)
-      await expect(f.connections.switch(credentials.tenantId, { method: "tenuvaultApp" })).rejects.toThrow("new wizard")
     }
     expect(readFileSync(f.file).includes(Buffer.from("auth.connection"))).toBe(false)
     f.connections.migrate()
@@ -117,7 +116,8 @@ describe("tenant connection migration", () => {
     expect(upgraded.accounts.get(TENANT)?.clientId).toBe(clientId)
     expect(upgraded.store.get(publicAccountKey(TENANT))).toBeNull()
     expect(upgraded.store.get(TENANT_LIST_KEY)).toBe(profile)
-    await expect(upgraded.connections.switch(TENANT, { method: "ownApp", clientId: NEXT })).rejects.toThrow("new wizard")
+    await expect(upgraded.connections.switch(TENANT, { method: "tenuvaultApp" })).resolves.toMatchObject({ connection: { origin: "wizard", method: "tenuvaultApp", ownClientId: clientId } })
+    expect(JSON.parse(upgraded.store.get(TENANT_LIST_KEY)!)[0].credentials.appId).toBe(clientId)
     expect(f.restart().connections.get(TENANT)).toEqual(upgraded.connections.get(TENANT))
   })
 

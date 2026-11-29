@@ -107,3 +107,43 @@ it("shows own registration as the working path when the TenuVault app kill switc
     environment.IS_REACT_ACT_ENVIRONMENT = previous
   }
 })
+
+it.each([true, false])("offers both sign-in options to a tenant connected before 0.6 (TenuVault app available: %s)", async available => {
+  const stale = "eeeeeeee-1111-1111-1111-111111111111"
+  auth.connection.mockResolvedValue({ version: 1, origin: "legacy", method: "ownApp", clientId: stale, ownClientId: stale, createdAt: "", updatedAt: "" })
+  auth.tenuvaultAppAvailable.mockResolvedValue(available)
+  auth.packConsentPlan.mockReset().mockResolvedValue(available ? { packs: tenantPermissionPacks({ intune: { access: "backup" } }, { azure: false, audit: false }) } : null)
+  useLicense.mockReturnValue({ status: { tenants: [] } })
+  const environment = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }
+  const previous = environment.IS_REACT_ACT_ENVIRONMENT
+  environment.IS_REACT_ACT_ENVIRONMENT = true
+  const container = document.body.appendChild(document.createElement("div"))
+  const root = createRoot(container)
+  const button = (label: string) => [...document.querySelectorAll("button")].find(item => item.textContent?.trim() === label)
+  try {
+    await act(async () => root.render(createElement(TenantConnectionSettings, { tenantId, clientId, onChanged: vi.fn() })))
+    expect(container.textContent).toContain("Sign-in method: Your own app registration")
+    expect(auth.packConsentPlan).toHaveBeenCalledWith(tenantId)
+    expect(Boolean(button("Use TenuVault app (Recommended)"))).toBe(available)
+    expect(container.textContent?.includes(TENUVAULT_APP_UNAVAILABLE)).toBe(!available)
+    await act(async () => button("Change app registration")!.click())
+    const dialog = document.querySelector('[role="dialog"]')!
+    expect(dialog.querySelector("h2")?.textContent).toBe("Change app registration")
+    // The registration in use is the profile's, not the one recorded at upgrade.
+    const input = dialog.querySelector("input")!
+    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!
+    const enter = (value: string) => act(async () => {
+      setValue.call(input, value)
+      input.dispatchEvent(new Event("input", { bubbles: true }))
+    })
+    const signIn = () => [...dialog.querySelectorAll("button")].find(item => item.textContent === "Sign in")!
+    await enter(clientId)
+    expect(signIn().disabled).toBe(true)
+    await enter(stale)
+    expect(signIn().disabled).toBe(false)
+  } finally {
+    act(() => root.unmount())
+    container.remove()
+    environment.IS_REACT_ACT_ENVIRONMENT = previous
+  }
+})

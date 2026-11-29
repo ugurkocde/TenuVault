@@ -346,6 +346,7 @@ async function bootstrap(): Promise<void> {
     },
     coverage: (tenant, method, accessToken, graphScopes, grantedScopes) => connectionCoverage(moduleSettings.get(tenant), method, accessToken, graphScopes, grantedScopes),
     beforeSwitch: (tenant, clientId) => license.rememberOrganizationClient(tenant, clientId),
+    available: method => method === "tenuvaultApp" ? license.tenuvaultAppEnabled(true) : Promise.resolve(true),
   })
   connections.migrate()
   const accounts = accountStore(appStore, notifyAccountChange, tenant => {
@@ -968,7 +969,8 @@ async function bootstrap(): Promise<void> {
     })
   }
   const consentPlan = async (tenant: string) => {
-    if (!isGuid(tenant) || !tenantProfile(tenant) || connections.get(tenant)?.origin !== "wizard" || !await license.tenuvaultAppEnabled(true)) return null
+    // Tenants connected before 0.6 can switch too: the switch adopts them first.
+    if (!isGuid(tenant) || !tenantProfile(tenant) || !connections.get(tenant) || !await license.tenuvaultAppEnabled(true)) return null
     return currentPacks(tenant)
   }
   const packConsent = new PackConsentFlow({

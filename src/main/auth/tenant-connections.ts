@@ -3,6 +3,7 @@ import type { SignedInAccount } from "../../shared/ipc"
 import { isGuid, normalizeGuid } from "../../shared/security"
 import {
   SETUP_HELPER_CLIENT_ID,
+  TENUVAULT_APP_UNAVAILABLE,
   TENUVAULT_CLIENT_ID,
   connectionNeedsMethod,
   type ConnectionSwitchResult,
@@ -90,6 +91,8 @@ interface ConnectionHost {
   coverage: (tenantId: string, method: SignInMethod, accessToken: string, graphScopes?: string[], grantedScopes?: readonly string[]) => string[]
   now?: () => Date
   beforeSwitch?: (tenantId: string, currentClientId: string) => void
+  /** Whether a sign-in method can be chosen now, asked before a tenant connected before 0.6 is adopted. */
+  available?: (method: SignInMethod) => Promise<boolean>
 }
 
 function legacyClientId(connection: TenantConnection): string {
@@ -329,16 +332,17 @@ export class TenantConnections {
     const tenant = normalizeGuid(tenantId)
     const selected = targetOf(input)
     if (this.switching.has(tenant)) throw new ConnectionSwitchError("conflict", "A sign-in method change is already in progress for this tenant.")
-    const record = this.get(tenant)
-    const profile = this.profile(tenant, this.host.store.get(TENANT_LIST_KEY))
-    if (!profile || record?.origin !== "wizard") throw new ConnectionSwitchError("unavailable", "Only tenants connected through the new wizard can change sign-in method.")
-    if (selected.method === "ownApp" && selected.method === record.method && selected.clientId === normalizeGuid(record.clientId)) throw new ConnectionSwitchError("invalid_request", "Choose a different sign-in method or app registration.")
-    const signIn = this.host.signIn[selected.method]
-    if (!signIn) throw new ConnectionSwitchError("unavailable", "Sign-in with this method is unavailable in this version.")
-    const accountKey = record.method === "ownApp" ? storedAccountKey(tenant) : publicAccountKey(tenant)
-    const originalAccount = this.host.store.get(accountKey)
     this.switching.add(tenant)
     try {
+      await this.adoptForSwitch(tenant, selected)
+      const record = this.get(tenant)
+      const profile = this.profile(tenant, this.host.store.get(TENANT_LIST_KEY))
+      if (!profile || record?.origin !== "wizard") throw new ConnectionSwitchError("unavailable", "Choose a connected tenant.")
+      if (selected.method === "ownApp" && selected.method === record.method && selected.clientId === normalizeGuid(record.clientId)) throw new ConnectionSwitchError("invalid_request", "Choose a different sign-in method or app registration.")
+      const signIn = this.host.signIn[selected.method]
+      if (!signIn) throw new ConnectionSwitchError("unavailable", "Sign-in with this method is unavailable in this version.")
+      const accountKey = record.method === "ownApp" ? storedAccountKey(tenant) : publicAccountKey(tenant)
+      const originalAccount = this.host.store.get(accountKey)
       const staged = await signIn(tenant, selected.clientId)
       this.validateAccount(tenant, selected.clientId, staged.account)
       const raw = this.host.store.get(TENANT_LIST_KEY)
@@ -365,6 +369,44 @@ export class TenantConnections {
     } finally {
       this.switching.delete(tenant)
     }
+  }
+
+  /**
+   * A tenant connected before 0.6 signs in with the own app registration in its profile, which 0.5.x
+   * reads. Before its first switch it becomes a wizard record that starts on that registration. Only
+   * the record is written: the profile, account, token caches, schedules, backups and licenses stay
+   * as they are, so an interrupted switch leaves a working own registration connection. Idempotent.
+   */
+  private async adoptForSwitch(tenant: string, selected: { method: SignInMethod; clientId: string }): Promise<void> {
+    if (this.get(tenant)?.origin !== "legacy") return
+    const before = this.adoptable(tenant)
+    if (selected.method === "ownApp" && selected.clientId === normalizeGuid(before.clientId)) {
+      throw new ConnectionSwitchError("invalid_request", "Choose a different sign-in method or app registration.")
+    }
+    if (!this.host.signIn[selected.method] || (this.host.available && !await this.host.available(selected.method))) {
+      throw new ConnectionSwitchError("unavailable", selected.method === "tenuvaultApp" ? TENUVAULT_APP_UNAVAILABLE : "Sign-in with this method is unavailable in this version.")
+    }
+    const record = this.get(tenant)
+    if (record?.origin !== "legacy") return
+    const { profile, clientId } = this.adoptable(tenant)
+    const adopted: TenantConnection = {
+      version: 1, method: "ownApp", origin: "wizard", clientId, ownClientId: clientId,
+      createdAt: record.createdAt, updatedAt: this.now().toISOString(),
+      profileCreatedAt: validTime(profile.createdAt) ? profile.createdAt : null,
+    }
+    this.host.store.setMany({
+      [PREFIX + tenant]: JSON.stringify(this.host.legacyCache ? { ...adopted, legacyCacheFingerprint: this.legacyCacheFingerprint(adopted) } : adopted),
+    })
+  }
+
+  /** The own registration a tenant connected before 0.6 uses now, from its profile rather than the record made at upgrade. */
+  private adoptable(tenant: string): { profile: SavedTenant; clientId: string } {
+    const profile = this.profile(tenant, this.host.store.get(TENANT_LIST_KEY))
+    const clientId = profile?.credentials?.appId
+    if (!profile || !isGuid(clientId) || [SETUP_HELPER_CLIENT_ID, TENUVAULT_CLIENT_ID].includes(normalizeGuid(clientId))) {
+      throw new ConnectionSwitchError("unavailable", "Choose a connected tenant.")
+    }
+    return { profile, clientId }
   }
 
   private validateAccount(tenant: string, clientId: string, account: StoredAccount): void {
