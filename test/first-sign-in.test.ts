@@ -94,7 +94,7 @@ describe("AuthManager sign-in", () => {
   it("refuses generic reauthentication with the TenuVault app or setup helper client", async () => {
     const auth = manager()
     const attempts = msal.interactive.mock.calls.length
-    await expect(auth.reauthenticate(TENANT, TENUVAULT_CLIENT_ID.toUpperCase())).rejects.toThrow("Choose TenuVault app in the sign-in method settings.")
+    await expect(auth.reauthenticate(TENANT, TENUVAULT_CLIENT_ID.toUpperCase())).rejects.toThrow("Sign in again in Settings > Sign-in.")
     await expect(auth.reauthenticate(TENANT, SETUP_HELPER_CLIENT_ID.toUpperCase())).rejects.toThrow("setup helper")
     expect(msal.interactive).toHaveBeenCalledTimes(attempts)
     expect(auth.accounts()).toEqual([])

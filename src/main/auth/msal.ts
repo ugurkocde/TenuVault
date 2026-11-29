@@ -114,7 +114,7 @@ export function isResourceScope(scope: unknown): scope is string {
 
 export function requireOwnReauthenticationClient(clientId: string): void {
   if (normalizeGuid(clientId) === SETUP_HELPER_CLIENT_ID) throw new Error("Microsoft Graph Command Line Tools is only used by the setup helper and cannot be used to sign in.")
-  if (normalizeGuid(clientId) === TENUVAULT_CLIENT_ID) throw new Error("Choose TenuVault app in the sign-in method settings.")
+  if (normalizeGuid(clientId) === TENUVAULT_CLIENT_ID) throw new Error("Sign in again in Settings > Sign-in.")
 }
 
 function resourceName(scope: string): string {
@@ -283,7 +283,7 @@ export class AuthManager {
     stage?: (clientId: string) => { cache: ICachePlugin; beforeSave: (tenantId: string) => void }
   }): Promise<SignedInAccount> {
     if (normalizeGuid(clientId) === SETUP_HELPER_CLIENT_ID) throw new Error("Microsoft Graph Command Line Tools is only used by the setup helper and cannot be used to sign in.")
-    if (normalizeGuid(clientId) === TENUVAULT_CLIENT_ID) throw new Error("Choose TenuVault app in the sign-in method settings.")
+    if (normalizeGuid(clientId) === TENUVAULT_CLIENT_ID) throw new Error("Sign in again in Settings > Sign-in.")
     this.host.authorizeInteractive?.(tenant)
     if (options?.stage) clientId = normalizeGuid(clientId)
     const staged = options?.stage?.(clientId)
