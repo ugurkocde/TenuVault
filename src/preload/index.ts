@@ -139,6 +139,7 @@ const bridge: TenuVaultPreloadBridge = {
     replaceKey: (key) => invoke("license:replaceKey", key),
     retry: (tenantId) => invoke("license:retry", tenantId ?? null),
     setShared: (tenantId, shared) => invoke("license:setShared", tenantId, shared),
+    claimReplacement: (sourceTenantId, targetTenantId) => invoke("license:claimReplacement", sourceTenantId, targetTenantId),
     deactivate: () => invoke("license:deactivate"),
     checkNewTenant: (tenantId) => invoke("license:checkNewTenant", tenantId),
     releaseTenant: (tenantId) => invoke("license:releaseTenant", tenantId),

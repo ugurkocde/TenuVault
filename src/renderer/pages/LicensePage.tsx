@@ -385,6 +385,8 @@ export default function LicensePage() {
     )
   }
 
+  // A Pro license's one replacement tenant pair, from the newest token that carries it.
+  const replacementPair = status?.tenants.find((tenant) => tenant.entitled && tenant.plan === "pro" && tenant.replacement)?.replacement
   const nameOf = (tenantId: string) =>
     tenants.find((t) => t.credentials?.tenantId?.toLowerCase() === tenantId)?.name
   const tenantRows: TenantLicenseStatus[] = [...status.tenants]
@@ -648,6 +650,11 @@ export default function LicensePage() {
                 />
               ))}
             </div>
+            {replacementPair && (
+              <p className="mt-4 rounded-xl bg-gray-50 p-4 text-sm text-gray-700" data-testid="replacement-tenant">
+                Replacement tenant: {nameOf(replacementPair.source)} to {nameOf(replacementPair.target)}, set on {formatDate(new Date(replacementPair.at * 1000).toISOString())}. Email support@tenuvault.com to change it.
+              </p>
+            )}
           </CardContent>
         </Card>
       )}

@@ -50,6 +50,9 @@ import { PlanBadge, UpgradeNote } from "@desktop/components/UpgradeNote"
 import { RestoreAccess, RestoreTargetAccess, useRestoreAccess } from "@desktop/components/RestoreAccess"
 import { GatedButton } from "@desktop/components/PlanGate"
 import type { Plan as LicensePlan } from "../../../shared/plans"
+import type { ReplacementAccess } from "../../../shared/replacement"
+import type { ReplacementTenants } from "../../../shared/ipc"
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "~/components/ui/dialog"
 import { formatDate, formatSize, statusKind, statusLabel, type BackupSummary, type BackupTenant } from "./types"
 import { LinkedMessage } from "~/components/linked-message"
 
@@ -80,6 +83,16 @@ interface RestoreWizardProps {
   community: boolean
   canCopyToTenants: boolean
   copyCandidates: CopyTarget[]
+  /**
+   * Pro: copies into another tenant go only to the license's one replacement tenant. copyCandidates
+   * then holds the tenants it may copy into; access says whether the pair still has to be set.
+   */
+  replacement?: {
+    access: Record<string, ReplacementAccess>
+    recorded?: ReplacementTenants
+    tenantName: (tenantId: string) => string
+    claim: (targetTenantId: string) => Promise<void>
+  }
 }
 
 type Step = "backup" | "items" | "options" | "review" | "run"
@@ -258,11 +271,16 @@ async function post<T>(path: string, body: unknown, signal?: AbortSignal): Promi
  * Restores items from a backup in five steps: choose the backup, the items and how to restore them,
  * review what will happen to each item in the tenant as it is now, then watch the restore run.
  */
-export function RestoreWizard({ tenant, backups, initialBackupId, plan, community, canCopyToTenants, copyCandidates, service = "all", onRunningChange, active = true }: RestoreWizardProps) {
+export function RestoreWizard({ tenant, backups, initialBackupId, plan, community, canCopyToTenants, copyCandidates, replacement, service = "all", onRunningChange, active = true }: RestoreWizardProps) {
   const effectivePlan: LicensePlan | null = plan !== undefined ? plan : community ? "community" : "pro"
   const showPlanError = (error: unknown) => showFeaturePlanError(error, community
-    ? ["fullRestore", "replaceRestore", "restoreAssignments", "directoryRestore", "bulkActions"]
-    : !canCopyToTenants ? ["bulkActions"] : [])
+    ? ["fullRestore", "replaceRestore", "restoreAssignments", "directoryRestore", "bulkActions", "replacementRestore"]
+    : !canCopyToTenants ? ["bulkActions", "replacementRestore"] : [])
+  // Pro copies a backup into its one replacement tenant; MSP into any connected tenant.
+  const replacementMode = !canCopyToTenants && !community && replacement !== undefined
+  const [claimFor, setClaimFor] = useState<CopyTarget | null>(null)
+  const [claiming, setClaiming] = useState(false)
+  const [claimError, setClaimError] = useState("")
   // A backup that stopped early still holds complete snapshots of the items it saved.
   const restorable = backups.filter((backup) => statusKind(backup.status) !== "running" && backup.totalPolicies > 0)
   const [step, setStep] = useState<Step>(initialBackupId ? "items" : "backup")
@@ -1055,6 +1073,38 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
           </div>
 
           <h3 className="mb-3 mt-6 text-sm font-medium text-gray-900">Where</h3>
+          {replacementMode && replacement ? (
+            <div className={cn("rounded-2xl border p-5", copying ? "border-blue-200 bg-blue-50" : "border-gray-200")} data-testid="replacement-target">
+              <p className="font-medium text-gray-900">Copy to your replacement tenant</p>
+              <p className="mt-1 text-sm text-gray-500">Leave unchecked to restore to {tenant.name}. TenuVault Pro copies backups into one replacement tenant, for example to rebuild a tenant you lost. Copies keep their original names, get the Default scope tag and no assignments.</p>
+              {copyCandidates.length > 0 && (
+                <div className="mt-4 space-y-2" role="group" aria-label="Replacement tenant">
+                  {copyCandidates.map((target) => (
+                    <label key={target.tenantId} className="flex cursor-pointer items-center gap-3 text-sm text-gray-800">
+                      <input
+                        type="checkbox"
+                        checked={copyTargets.includes(target.tenantId)}
+                        onChange={(event) => setCopyTargets(event.target.checked ? [target.tenantId] : [])}
+                      />
+                      <span>
+                        {target.name}
+                        {target.domain && <span className="ml-2 text-xs text-gray-500">{target.domain}</span>}
+                        {replacement.access[target.tenantId.toLowerCase()]?.state === "required" && <span className="ml-2 text-xs text-gray-500">(not set yet)</span>}
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              )}
+              {replacement.recorded ? (
+                <p className="mt-3 text-sm text-gray-600">
+                  Replacement tenant: {replacement.tenantName(replacement.recorded.source)} to {replacement.tenantName(replacement.recorded.target)}, set on {new Date(replacement.recorded.at * 1000).toLocaleDateString(undefined, { dateStyle: "medium" })}.
+                  {!copyCandidates.length && " Backups of other tenants can only be copied with MSP."} Email support@tenuvault.com to change it.
+                </p>
+              ) : !copyCandidates.length && (
+                <p className="mt-3 text-sm text-gray-500">Connect the second tenant of your Pro license to copy this backup into it.</p>
+              )}
+            </div>
+          ) : (
           <div className={cn("rounded-2xl border p-5", copying ? "border-blue-200 bg-blue-50" : "border-gray-200", !canCopyToTenants && "opacity-60")}>
             <p className="flex items-center gap-2 font-medium text-gray-900">
               Copy to other tenants instead{!canCopyToTenants && <PlanBadge feature="bulkActions" />}
@@ -1081,16 +1131,19 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
                 <p className="mt-3 text-sm text-gray-500">Connect another tenant to copy items to it.</p>
               ))}
           </div>
+          )}
 
           {/* One note per screen explains every badged option above (see PlanGate.tsx). */}
           {community ? (
             <UpgradeNote
               feature="fullRestore"
-              message="Community restores one item at a time as an unassigned copy. Restoring many items at once, replace in place and restoring assignments are included in TenuVault Pro and MSP; copying to other tenants is included in MSP."
+              message="Community restores one item at a time as an unassigned copy. Restoring many items at once, replace in place, restoring assignments and copying a backup into one replacement tenant are included in TenuVault Pro and MSP; copying to any number of tenants is included in MSP."
               className="mt-6"
             />
           ) : !canCopyToTenants && (
-            <UpgradeNote feature="bulkActions" message="Copying to other tenants is included in TenuVault MSP. Upgrade on the License page." className="mt-6" />
+            <UpgradeNote feature="bulkActions" message={replacementMode
+              ? "TenuVault Pro copies backups into one replacement tenant per license. Copying to any number of tenants is included in MSP. Upgrade on the License page."
+              : "Copying to other tenants is included in TenuVault MSP. Upgrade on the License page."} className="mt-6" />
           )}
 
           <div className="mt-6 flex justify-between gap-3">
@@ -1265,7 +1318,15 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
               <Button
                 className="bg-coral-600 text-white hover:bg-coral-700"
                 disabled={!review || actionable.length === 0 || (changesTenant && !confirmed) || (usesApproval && !justification.trim())}
-                onClick={() => void run(actionable)}
+                onClick={() => {
+                  const target = replacementMode && copying ? copyCandidates.find((candidate) => copyTargets.includes(candidate.tenantId)) : undefined
+                  if (target && replacement?.access[target.tenantId.toLowerCase()]?.state === "required") {
+                    setClaimError("")
+                    setClaimFor(target)
+                    return
+                  }
+                  void run(actionable)
+                }}
               >
                 <RefreshCw className="h-4 w-4" /> Restore {actionable.length} item{actionable.length === 1 ? "" : "s"}
               </Button>
@@ -1378,6 +1439,39 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
           )}
         </div>
       )}
+      <Dialog open={claimFor !== null} onOpenChange={(open) => { if (!open && !claiming) setClaimFor(null) }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Set the replacement tenant</DialogTitle>
+            <DialogDescription>
+              {claimFor && (replacement?.access[claimFor.tenantId.toLowerCase()] as { canClaim?: boolean } | undefined)?.canClaim === false
+                ? `The license key holder must set the replacement tenant of this Pro license from their computer before backups of ${tenant.name} can be copied into ${claimFor.name}.`
+                : claimFor && `${claimFor.name} becomes the replacement tenant for this Pro license. Backups of ${tenant.name} can then be copied into it as often as you need. You cannot pick another replacement tenant later without contacting support.`}
+            </DialogDescription>
+          </DialogHeader>
+          {claimError && <p role="alert" className="text-sm text-red-700">{claimError}</p>}
+          <DialogFooter>
+            <Button variant="outline" disabled={claiming} onClick={() => setClaimFor(null)}>Cancel</Button>
+            {claimFor && (replacement?.access[claimFor.tenantId.toLowerCase()] as { canClaim?: boolean } | undefined)?.canClaim !== false && (
+              <Button
+                className="bg-coral-600 text-white hover:bg-coral-700"
+                disabled={claiming}
+                onClick={() => {
+                  if (!claimFor || !replacement) return
+                  setClaiming(true)
+                  setClaimError("")
+                  void replacement.claim(claimFor.tenantId)
+                    .then(() => { setClaimFor(null); void run(actionable) })
+                    .catch((error: unknown) => setClaimError(error instanceof Error ? error.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, "") : String(error)))
+                    .finally(() => setClaiming(false))
+                }}
+              >
+                {claiming && <Loader2 className="h-4 w-4 animate-spin" />} Set replacement tenant and copy
+              </Button>
+            )}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

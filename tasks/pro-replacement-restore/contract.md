@@ -52,14 +52,16 @@ Request:
 }
 ```
 
+Errors use the service's usual shape `{ error: <message>, reason: <code> }`; the codes below are the `reason`.
+
 Checks, in order:
 
 1. The key validates (`checkKey`): granted, not expired, Pro or MSP benefit.
-2. MSP key: `400 { error: "not_needed" }` (MSP copies to other tenants without a claim).
+2. MSP key: `400 { reason: "not_needed" }` (MSP copies to other tenants without a claim).
 3. source.tenantId <> target.tenantId, both GUIDs: else `400 invalid_request`.
-4. Both activations exist on this key, are bound to their tenant and to this installId (same checks refresh uses). Else `403 { error: "activation_mismatch" }`.
-5. Storage not configured or unreachable: `503 { error: "unavailable" }`.
-6. Insert if absent, read back. Row equals the requested pair: `200`. Row names another pair: `409 { error: "replacement_used", replacement: { source, target, at } }`.
+4. Both activations exist on this key, are bound to their tenant and to this installId (same checks refresh uses). Else `403 { reason: "activation_mismatch" }` (or `tenant_limit` for a tenant outside the allowance).
+5. Storage not configured or unreachable: `503 { reason: "storage_unavailable" }`.
+6. Insert if absent, read back. Row equals the requested pair: `200`. Row names another pair: `409 { reason: "replacement_used", replacement: { source, target, at } }`.
 
 200 response:
 

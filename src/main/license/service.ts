@@ -3,7 +3,7 @@ import { organizationClientIds } from "./client-ids"
 import { readTenantTrials, TENANT_TRIAL_STATE_KEY, type StoredTenantTrial, type TrialTally } from "./tenant-trial-state"
 import { CommunityChoicePendingError, CommunityLimitError } from "../../shared/plan-errors"
 import { createHash, createPublicKey, randomUUID, verify, type KeyObject } from "node:crypto"
-import type { LicenseStatus, TenantLicenseStatus } from "../../shared/ipc"
+import type { LicenseStatus, ReplacementTenants, TenantLicenseStatus } from "../../shared/ipc"
 import { TRIAL_USED_MESSAGE } from "../../shared/constants"
 import { FEATURE_PLAN, type Feature, type Plan } from "../../shared/plans"
 import { networkFailure } from "../api/network-error"
@@ -41,6 +41,8 @@ interface Entitlement {
   trial?: true
   /** Server-issued internal CIS claim for a validated internal license on an allowlisted installation. It enables Build Kit import only. */
   cis?: "internal"
+  /** Version 2, Pro keys: the one tenant pair the key may copy backups between. */
+  replacement?: ReplacementTenants
 }
 
 // An activation either comes from this machine's license key, or, with source "tenant",
@@ -175,6 +177,18 @@ const TRIAL_REASONS: Record<string, string> = {
   not_starter: "Only the installation that started this trial can end it.",
 }
 
+/** A replacement tenant claim the licensing service did not record. */
+export class ReplacementClaimError extends Error {
+  constructor(
+    message: string,
+    readonly reason: "replacement_used" | "not_needed" | "not_eligible" | "activation_mismatch" | "unavailable",
+    readonly replacement?: ReplacementTenants,
+  ) {
+    super(message)
+    this.name = "ReplacementClaimError"
+  }
+}
+
 const REASONS: Record<string, string> = {
   invalid_key: "This license key is not valid for TenuVault.",
   trial_used: TRIAL_USED_MESSAGE,
@@ -261,6 +275,18 @@ export function entitlementCurrent(
   )
 }
 
+function validReplacement(value: unknown): value is ReplacementTenants {
+  if (!value || typeof value !== "object") return false
+  const { source, target, at } = value as Record<string, unknown>
+  return typeof source === "string" && typeof target === "string" && guidPattern.test(source) && guidPattern.test(target) &&
+    source !== target && typeof at === "number" && Number.isFinite(at)
+}
+
+/** Equal for tenants licensed by the same key, without revealing the key or its id. */
+function licenseGroupOf(sub: string): string {
+  return createHash("sha256").update(`tenuvault-license-group:${sub}`).digest("hex").slice(0, 16)
+}
+
 function decodeToken(token: string, publicKeys: readonly KeyObject[]): Entitlement | null {
   try {
     // Stored state is only shape-checked on load, so a token can in principle be a non-string
@@ -281,6 +307,9 @@ function decodeToken(token: string, publicKeys: readonly KeyObject[]): Entitleme
     if (payload.v === 2 && payload.trial !== undefined && payload.trial !== true) return null
     if (payload.v === 1) delete payload.trial
     if (payload.cis !== undefined && payload.cis !== "internal") return null
+    // The replacement pair is only honoured as the service defines it; anything else is dropped,
+    // never the token, so a malformed claim can only cost the claim.
+    if (payload.replacement !== undefined && !(payload.v === 2 && payload.plan === "pro" && validReplacement(payload.replacement))) delete payload.replacement
     return payload
   } catch {
     return null
@@ -1404,6 +1433,85 @@ export class LicenseService {
     }
   }
 
+  /**
+   * Makes `target` the replacement tenant of this machine's Pro key for backups of `source`. The
+   * licensing service records the pair once per key, for good; a repeat of the same pair succeeds
+   * and any other pair is refused with the recorded one. Both tenants must be activated from this
+   * machine's key. The answer carries fresh tokens for both tenants with the pair.
+   */
+  async claimReplacement(sourceTenantId: string, targetTenantId: string): Promise<ReplacementTenants> {
+    this.load()
+    const source = sourceTenantId.toLowerCase()
+    const target = targetTenantId.toLowerCase()
+    const key = this.state?.key
+    const from = this.state?.activations[source]
+    const to = this.state?.activations[target]
+    const fromToken = this.valid(source)
+    const toToken = this.valid(target)
+    if (!key || !from || !to || from.source || to.source || !fromToken || !toToken || source === target ||
+      fromToken.sub !== toToken.sub || fromToken.plan !== "pro" || toToken.plan !== "pro") {
+      throw new ReplacementClaimError("Only the license key holder can set the replacement tenant, with both tenants licensed by the same Pro key on this computer.", "not_eligible")
+    }
+    const current = (() => {
+      const a = this.requestGuard(source)
+      const b = this.requestGuard(target)
+      return () => a() && b()
+    })()
+    let response: Response
+    try {
+      response = await this.fetchImpl(`${this.options.apiBase}/api/desktop-license/replacement`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          key,
+          installId: this.installId,
+          appVersion: this.options.appVersion,
+          source: { tenantId: source, activationId: from.activationId },
+          target: { tenantId: target, activationId: to.activationId },
+        }),
+        // The body carries the license key: never replay it to another origin.
+        redirect: "error",
+        signal: AbortSignal.timeout(LICENSE_REQUEST_TIMEOUT_MS),
+      })
+    } catch (error) {
+      this.assertCurrent(current)
+      const { code, guidance } = networkFailure(error, new URL(this.options.apiBase).host)
+      throw new ReplacementClaimError(`The licensing service could not be reached. ${guidance}${code ? ` (${code})` : ""}`, "unavailable")
+    }
+    this.assertCurrent(current)
+    const contentType = response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase()
+    const data: unknown = contentType === "application/json" ? await response.json().catch(() => null) : null
+    this.assertCurrent(current)
+    const result = data && typeof data === "object" && !Array.isArray(data) ? (data as Record<string, unknown>) : null
+    const reason = typeof result?.reason === "string" ? result.reason : ""
+    if (response.status === 409 && reason === "replacement_used" && validReplacement(result?.replacement)) {
+      const recorded = result.replacement
+      throw new ReplacementClaimError("This Pro license already has a replacement tenant. Email support@tenuvault.com to change it.", "replacement_used", recorded)
+    }
+    if (response.status === 400 && reason === "not_needed") {
+      throw new ReplacementClaimError("This license copies backups to other tenants without a replacement tenant.", "not_needed")
+    }
+    if (response.status === 403 && (reason === "activation_mismatch" || reason === "tenant_limit" || reason === "install_limit")) {
+      throw new ReplacementClaimError("The licensing service could not confirm both tenants for this license. Retry the license on the License page, then try again.", "activation_mismatch")
+    }
+    const entitlements = result?.entitlements
+    const replacement = result?.replacement
+    if (!response.ok || !validReplacement(replacement) || replacement.source !== source || replacement.target !== target ||
+      !entitlements || typeof entitlements !== "object") {
+      if (response.ok || response.status >= 500 || response.status === 429) console.warn(`[license] replacement answered ${response.status}${reason ? ` (${reason.slice(0, 40)})` : ""}`)
+      throw new ReplacementClaimError("The replacement tenant could not be set right now. Please try again later.", "unavailable")
+    }
+    const issued = entitlements as Record<string, unknown>
+    for (const tenant of [source, target]) {
+      const entry = issued[tenant]
+      if (!entry || typeof entry !== "object") throw new ReplacementClaimError("The licensing service returned an invalid response.", "unavailable")
+      this.accept(tenant, entry as Record<string, unknown>, "key", false)
+      if (this.valid(tenant)?.replacement?.target !== target) throw new ReplacementClaimError("The licensing service returned an invalid response.", "unavailable")
+    }
+    this.save()
+    return { source, target, at: replacement.at }
+  }
+
   /** Refreshes every cached activation. Network failures keep the cached token until it expires; a confirmed refusal drops it. */
   async refreshAll(): Promise<void> {
     this.load()
@@ -2216,6 +2324,8 @@ export class LicenseService {
         shared: source === "key" ? (entry?.shared ?? null) : null,
         shareNeedsSignIn: source === "key" && Boolean(entry?.shareNeedsSignIn),
         displayKey: source === "tenant" ? (entry?.displayKey ?? null) : null,
+        ...(payload && source !== "trial" ? { licenseGroup: licenseGroupOf(payload.sub) } : {}),
+        ...(payload?.replacement && source !== "trial" ? { replacement: { ...payload.replacement } } : {}),
         ...(this.organizationRenewalPending(tenantId) ? { organizationRenewalPending: true } : {}),
         message: payload ? null : (this.messages.get(tenantId) ?? null),
       }

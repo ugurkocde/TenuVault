@@ -13,7 +13,7 @@ vi.mock("~/contexts/TenantContext", () => ({
   useTenantOperations: () => ({ updateTenant: vi.fn() }),
 }))
 vi.mock("@desktop/lib/bridge", () => ({ bridge: { license: { open: vi.fn() } } }))
-vi.mock("@desktop/lib/license", () => ({ useTenantPlan: () => "pro" }))
+vi.mock("@desktop/lib/license", () => ({ useTenantPlan: () => "pro", useLicense: () => ({ status: null, signedInTenantIds: new Set(), error: null, refresh: async () => {} }) }))
 vi.mock("@desktop/lib/backup-list", () => ({ useBackupList: () => ({ backups: [{
   id: "backup", timestamp: "2026-11-15T02:00:00Z", status: "Completed", totalPolicies: 2, counts: { DeviceConfigurations: 2 },
   scope: null, size: 2048, duration: 30,

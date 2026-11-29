@@ -3,6 +3,7 @@ import { isLocalAccount } from "../storage/blob-emulator"
 import { allows, CIS_FRAMEWORKS, upgradeMessage, type Feature, type Plan } from "../../shared/plans"
 import { featureRouteFeatures, isFeatureRoute } from "../../shared/feature-routes"
 import { isGuid } from "../../shared/security"
+import type { ReplacementAccess } from "../../shared/replacement"
 
 // Framework report exports: native comparisons and saved policy pack assessments.
 const FRAMEWORK_EXPORTS = new Set(["native-pdf", "native-csv", "native-json", "workspace-pdf", "workspace-csv", "workspace-json", "workspace-cis-pdf"])
@@ -96,12 +97,27 @@ export function requiredFeature(pathname: string, body: Record<string, unknown>)
 }
 
 /**
+ * A restore that copies a backup into exactly one other tenant, as unassigned copies: the only
+ * cross-tenant restore a Pro license may make, into its replacement tenant.
+ */
+function replacementCopyTarget(pathname: string, body: Record<string, unknown>): string | null {
+  if (pathname !== "/api/restore-backup" || body.approvalAction !== undefined) return null
+  if (!Array.isArray(body.targetTenants) || body.targetTenants.length !== 1 || body.bulk === true) return null
+  if ((body.mode ?? "copy") !== "copy" || body.assignments === true) return null
+  const target = (body.targetTenants[0] as { tenantId?: unknown } | null)?.tenantId
+  return typeof target === "string" && isGuid(target) ? target : null
+}
+
+const REPLACEMENT_USED = "This Pro license already has a replacement tenant, so backups can only be copied into that tenant. Email support@tenuvault.com to change it."
+
+/**
  * An ApiHost guard that answers 402 with an upgrade message when the tenant's plan does
  * not include the feature a request uses. planOf resolves the plan (claiming Community for
  * a first unlicensed tenant); null means the tenant cannot be used, which the request
- * itself then reports.
+ * itself then reports. replacementOf, when given, lets a Pro license copy a backup into its
+ * one replacement tenant (see shared/replacement.ts) instead of needing MSP.
  */
-export function planGuard(planOf: (tenantId: string) => Promise<Plan | null>) {
+export function planGuard(planOf: (tenantId: string) => Promise<Plan | null>, replacementOf?: (source: string, target: string) => ReplacementAccess) {
   return async (request: Request): Promise<Response | null> => {
     if (request.method !== "POST") return null
     const pathname = new URL(request.url).pathname.replace(/\/$/, "")
@@ -115,8 +131,28 @@ export function planGuard(planOf: (tenantId: string) => Promise<Plan | null>) {
     if (isFeatureRoute(pathname) && (typeof body?.tenantId !== "string" || typeof body.action !== "string")) {
       return Response.json({ error: "tenantId and action are required" }, { status: 400 })
     }
-    const features = requiredFeatures(pathname, body ?? {})
+    let features = requiredFeatures(pathname, body ?? {})
     if (!features.length) return null
+    // A Pro license copies a backup into its one replacement tenant without MSP. Both tenants'
+    // plans are still checked below for every other feature the restore uses.
+    const replacementTarget = replacementOf && typeof body.tenantId === "string" && isGuid(body.tenantId) ? replacementCopyTarget(pathname, body) : null
+    if (replacementTarget && replacementOf) {
+      const access = replacementOf(body.tenantId as string, replacementTarget)
+      // The copy still needs a Pro plan on both tenants, checked below like every other feature.
+      if (access.state === "allowed") features = [...features.filter((feature) => feature !== "bulkActions"), "replacementRestore"]
+      else if (access.state === "required") {
+        return Response.json({
+          error: access.canClaim
+            ? "Set this tenant as the replacement tenant of your Pro license to copy this backup into it."
+            : "The license key holder must set the replacement tenant of this Pro license from their computer first.",
+          upgrade: "replacementRestore",
+          replacementClaim: "required",
+          canClaim: access.canClaim,
+        }, { status: 402 })
+      } else if (access.state === "used") {
+        return Response.json({ error: REPLACEMENT_USED, upgrade: "replacementRestore", replacementClaim: "used", replacement: access.replacement }, { status: 402 })
+      }
+    }
     // A malformed bulk target must not be quietly dropped from the plan check.
     if ((pathname === "/api/backup/start" || pathname === "/api/detect-drifts") && body.targetTenants !== undefined) {
       const malformed = !Array.isArray(body.targetTenants) || body.targetTenants.some((target: { tenantId?: unknown }) => typeof target?.tenantId !== "string")

@@ -176,8 +176,19 @@ export interface TenantLicenseStatus {
   shareNeedsSignIn: boolean
   /** Organization licenses: the masked key, such as ****ABCDEF. */
   displayKey: string | null
+  /** Pro licenses: the one tenant pair this license may copy backups between, from the licensing service. */
+  replacement?: ReplacementTenants
+  /** An opaque value equal for tenants licensed by the same license key; never the key or its id. */
+  licenseGroup?: string
   /** Why the last activation or refresh for this tenant failed. */
   message: string | null
+}
+
+/** The source tenant and the replacement tenant of a Pro license, lowercase tenant IDs; at is Unix seconds. */
+export interface ReplacementTenants {
+  source: string
+  target: string
+  at: number
 }
 
 export interface LicenseStatus {
@@ -637,6 +648,8 @@ export interface TenuVaultBridge {
     retry: (tenantId?: string) => Promise<LicenseStatus>
     /** The key holder lets other admins of the tenant use the license, or stops. */
     setShared: (tenantId: string, shared: boolean) => Promise<LicenseStatus>
+    /** Makes target the replacement tenant of this machine's Pro key for backups of source. Once per key, for good. */
+    claimReplacement: (sourceTenantId: string, targetTenantId: string) => Promise<LicenseStatus>
     /** Releases every activation of this machine and forgets the key. */
     deactivate: () => Promise<LicenseStatus>
     /**
