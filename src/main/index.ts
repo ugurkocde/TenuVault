@@ -2177,14 +2177,17 @@ async function bootstrap(): Promise<void> {
       return { tenantId, clientId: account.clientId, username: account.username, homeAccountId: account.homeAccountId, scopes: permissionAdditionScopes(token), allowed: additionPermissions(settings, restoring) }
     },
     signIn: (connection, signal) => signInForPermissionAddition(connection, chromiumFetch, url => shell.openExternal(url), signal),
+    // A token from Microsoft, not the cache. The health check runs once the new scopes are in it.
     refresh: async (connection, approved) => {
       const token = await auth.getAccessToken(connection.tenantId, connection.clientId, RESOURCE_SCOPES.graph, true)
-      await health.check(connection.tenantId, "again")
       verifyPermissionAdditionToken(token, approved)
+      await health.check(connection.tenantId, "again")
     },
+    waiting: tenantId => mainWindow?.webContents.send("services:additionWaiting", tenantId),
   })
   handleTrusted("services:previewAddition", (_event, tenantId: unknown, missing: unknown, restoring: unknown) => permissionAdditions.preview(tenantId, missing, restoring === true))
   handleTrusted("services:confirmAddition", (_event, tenantId: unknown, id: unknown) => permissionAdditions.confirm(tenantId, id))
+  handleTrusted("services:recheckAddition", (_event, tenantId: unknown) => permissionAdditions.recheck(tenantId))
   handleTrusted("services:cancelAddition", (_event, tenantId: unknown) => { if (typeof tenantId === "string") permissionAdditions.cancel(tenantId) })
   handleTrusted("services:setAccess", (_event, tenantId: unknown, id: unknown, access: unknown) => {
     const tenant = connectedTenant(tenantId)

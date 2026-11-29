@@ -11,17 +11,29 @@ function Names({ title, names }: { title: string; names: string[] }) {
 /** This dialog owns a single tenant's preview, and discards late answers when it is closed. */
 export function AddPermissions({ tenantId, clientId, missing, restoring = false }: { tenantId: string; clientId: string; missing: readonly string[]; restoring?: boolean }) {
   const [open, setOpen] = useState(false)
-  const [busy, setBusy] = useState<"signingIn" | "applying" | null>(null)
+  const [busy, setBusy] = useState<"signingIn" | "applying" | "waiting" | "checking" | null>(null)
   const [preview, setPreview] = useState<PermissionAdditionPreview | null>(null)
   const [result, setResult] = useState<PermissionAdditionResult | null>(null)
   const [error, setError] = useState<string | null>(null)
   const generation = useRef(0)
   useEffect(() => () => { generation.current++; void bridge.services.cancelAddition?.(tenantId).catch(() => {}) }, [tenantId, clientId])
+  // The main process says when both writes are saved and it waits for Microsoft to apply them.
+  useEffect(() => bridge.services.onAdditionWaiting?.(id => { if (id.toLowerCase() === tenantId.toLowerCase()) setBusy(current => current === "applying" ? "waiting" : current) }), [tenantId])
+  const locked = busy === "applying" || busy === "waiting" || busy === "checking"
   const close = () => {
-    if (busy === "applying") return
+    if (locked) return
     generation.current++
     setOpen(false); setBusy(null); setPreview(null); setResult(null); setError(null)
     void bridge.services.cancelAddition(tenantId).catch(() => {})
+  }
+  const checkAgain = async () => {
+    const sent = ++generation.current
+    setBusy("checking"); setError(null)
+    try {
+      const next = await bridge.services.recheckAddition(tenantId)
+      if (sent === generation.current) { setResult(next); setPreview(next.preview) }
+    } catch (failure) { if (sent === generation.current) setError(failure instanceof Error ? failure.message : String(failure)) }
+    finally { if (sent === generation.current) setBusy(null) }
   }
   const run = async (apply: boolean) => {
     const sent = ++generation.current
@@ -42,8 +54,8 @@ export function AddPermissions({ tenantId, clientId, missing, restoring = false 
     <Button variant="outline" size="sm" onClick={() => setOpen(true)}>Add in the app</Button>
     <p className="text-xs">Sign in to review the exact changes before approving them.</p>
     <Dialog open={open} onOpenChange={value => { if (!value) close() }}>
-      <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto" hideClose={busy === "applying"} onEscapeKeyDown={event => { if (busy === "applying") event.preventDefault() }} onInteractOutside={event => event.preventDefault()}>
-        <DialogHeader><DialogTitle>{result?.state === "changed" ? "Changed since the preview" : result?.state === "partial" ? "Permissions partly added" : result ? "Permission result" : preview ? "Review permission additions" : "Add permissions in the app"}</DialogTitle>
+      <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto" hideClose={locked} onEscapeKeyDown={event => { if (locked) event.preventDefault() }} onInteractOutside={event => event.preventDefault()}>
+        <DialogHeader><DialogTitle>{busy === "waiting" ? "Waiting for Microsoft to apply the change" : result?.state === "changed" ? "Changed since the preview" : result?.notActive?.length ? "Permissions added, not active yet" : result?.state === "partial" ? "Permissions partly added" : result ? "Permission result" : preview ? "Review permission additions" : "Add permissions in the app"}</DialogTitle>
           <DialogDescription>Change only the app registration this tenant is connected with. Adds only the permissions you approve. The Backup Reader has its own permissions.</DialogDescription>
         </DialogHeader>
         <div className="space-y-4 text-sm text-gray-700">
@@ -62,7 +74,7 @@ export function AddPermissions({ tenantId, clientId, missing, restoring = false 
             <p className="text-xs">Microsoft Graph replaces these values as a whole and offers no documented conditional update. A change by someone else in the same second can be lost. TenuVault reads again right before writing to make this unlikely.</p>
             {!result && !error && <Button disabled={!!busy} onClick={() => void run(true)}>Add approved permissions</Button>}
           </>}
-          {busy && <p role="status">{busy === "signingIn" ? "Finish the Microsoft sign-in in your browser. Reading the registration for your preview..." : "Checking for changes, adding approved permissions and verifying access..."}</p>}
+          {busy && <p role="status">{busy === "signingIn" ? "Finish the Microsoft sign-in in your browser. Reading the registration for your preview..." : busy === "waiting" ? "Both changes were saved. Waiting for Microsoft to apply the change, which can take up to a minute. TenuVault requests a new sign-in token to verify access..." : busy === "checking" ? "Requesting a new sign-in token to verify access..." : "Checking for changes, adding approved permissions and verifying access..."}</p>}
           {result && <section role="status" className="space-y-3 rounded-xl bg-muted p-3">
             <p>{result.message}</p>
             {result.state === "changed" ? <><Names title="Verified declaration additions" names={result.declared} /><details open><summary>Current registration and consent</summary><Names title="Current declarations (API / type / permission ID)" names={result.preview.declared} /><Names title="Current tenant-wide Graph consent" names={result.preview.consented} /></details></> : <>
@@ -70,11 +82,15 @@ export function AddPermissions({ tenantId, clientId, missing, restoring = false 
               <Names title="Verified consent additions" names={result.consented} />
               <Names title="Declarations still missing or unverified" names={result.missingDeclarations} />
               <Names title="Consent still missing or unverified" names={result.missingConsent} />
+              {!!result.notActive?.length && <Names title="Saved, not in a new sign-in token yet" names={result.notActive} />}
             </>}
           </section>}
           {error && <p role="alert" className="rounded-xl bg-muted p-3">{error}</p>}
-          {(error || result) && <p>Close this result to use Azure CLI commands, open the registration in Entra or copy the text for your administrator. Select Check again to see current access. Start Add in the app again for a fresh preview.</p>}
-          <Button variant="outline" disabled={busy === "applying"} onClick={close}>{busy === "signingIn" ? "Cancel" : "Close"}</Button>
+          {result?.notActive?.length && !error ? <p>You do not need to add these permissions again. Select Check again in a minute, or close this dialog and select Check again on the page later.</p> : (error || result) && <p>Close this result to use Azure CLI commands, open the registration in Entra or copy the text for your administrator. Select Check again to see current access. Start Add in the app again for a fresh preview.</p>}
+          <div className="flex flex-wrap gap-2">
+            {!!result?.notActive?.length && <Button disabled={!!busy} onClick={() => void checkAgain()}>Check again</Button>}
+            <Button variant="outline" disabled={locked} onClick={close}>{busy === "signingIn" ? "Cancel" : "Close"}</Button>
+          </div>
         </div>
       </DialogContent>
     </Dialog>
