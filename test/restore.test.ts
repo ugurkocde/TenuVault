@@ -91,6 +91,16 @@ describe('Restore results', () => {
     expect(result).toMatchObject({ success: false, status: mixed ? 'PartiallyCompleted' : 'AwaitingApproval', details: { failedCount: 0, approvalCount: mixed ? 1 : 2 } })
     expect(result.details.results.filter((item: { approval?: unknown }) => item.approval).every((item: { retryable?: boolean }) => item.retryable === false)).toBe(true)
   })
+  it('names recovery drill copies with the [Drill] prefix and accepts no other prefix', async () => {
+    mock(false)
+    const data = await (await POST(request({ ...body, prefix: '[Drill]' }))).json()
+    expect(data.message).toBe('Created 2 unassigned [Drill] copies; 0 failed')
+    expect(data.details.results.map((result: { policyId: string }) => result.policyId)).toEqual(['[Drill] One', '[Drill] Two'])
+    for (const refused of [{ prefix: '' }, { prefix: '[Restored]' }, { prefix: 'Prod' }, { prefix: '[Drill]', mode: 'replace' }, { prefix: '[Drill]', assignments: true }]) {
+      const response = await POST(request({ ...body, ...refused }))
+      expect(response.status).toBe(400)
+    }
+  })
   it('follows all storage pages and reports complete success', async () => {
     mock(false)
     const result = await (await POST(request(body))).json()
