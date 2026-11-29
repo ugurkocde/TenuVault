@@ -113,8 +113,11 @@ describe("claimReplacement", () => {
     twoTenants()
     const other = { source: A, target: C, at: 1 }
     answer = () => Response.json({ error: "x", reason: "replacement_used", replacement: other }, { status: 409 })
-    const error = await service().claimReplacement(A, B).catch((e: unknown) => e)
+    const license = service()
+    const error = await license.claimReplacement(A, B).catch((e: unknown) => e)
     expect(error).toBeInstanceOf(ReplacementClaimError)
+    // Both tenants were refreshed so their tokens can carry the recorded pair.
+    expect(calls.map((call) => call.url.split("/").pop())).toEqual(["replacement", "refresh", "refresh"])
     expect(error).toMatchObject({ reason: "replacement_used", replacement: other })
     expect((error as Error).message).toMatch(/support@tenuvault\.com/)
   })
@@ -123,6 +126,8 @@ describe("claimReplacement", () => {
     for (const [response, reason] of [
       [Response.json({ reason: "not_needed" }, { status: 400 }), "not_needed"],
       [Response.json({ reason: "activation_mismatch" }, { status: 403 }), "activation_mismatch"],
+      [Response.json({ reason: "expired" }, { status: 403 }), "activation_mismatch"],
+      [Response.json({ reason: "rate_limited" }, { status: 429 }), "unavailable"],
       [Response.json({ reason: "storage_unavailable" }, { status: 503 }), "unavailable"],
       [new Response("<html>", { status: 200, headers: { "content-type": "text/html" } }), "unavailable"],
       [Response.json({ replacement: { source: A, target: C, at: 1 }, entitlements: {} }), "unavailable"],

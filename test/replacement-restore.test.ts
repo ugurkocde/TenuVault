@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import { planGuard } from "../src/main/api/plan-gates"
 import { replacementAccess } from "../src/shared/replacement"
 import type { TenantLicenseStatus } from "../src/shared/ipc"
@@ -99,5 +99,24 @@ describe("planGuard for a Pro replacement tenant copy", () => {
 
   it("needs MSP without a replacement hook, as before", async () => {
     expect((await planGuard(plans("pro"))(request({})))?.status).toBe(402)
+  })
+})
+
+describe("replacement pair freshness", () => {
+  it("prefers the most recently recorded pair when the two tokens differ", () => {
+    const older = { source: A, target: B, at: 100 }
+    const newer = { source: A, target: C, at: 200 }
+    expect(replacementAccess([pro(A, { replacement: older }), pro(B, { replacement: newer })], A, B)).toEqual({ state: "used", replacement: newer })
+    expect(replacementAccess([pro(A, { replacement: older }), pro(C, { replacement: newer })], A, C)).toEqual({ state: "allowed", replacement: newer })
+  })
+
+  it("resolves both plans before reading the pair, so an expired token is refreshed first", async () => {
+    let fresh = false
+    const planOf = vi.fn(async () => { fresh = true; return "pro" as Plan })
+    const guard = planGuard(planOf, (source, target) => replacementAccess(fresh ? [pro(A, { replacement: PAIR }), pro(B, { replacement: PAIR })] : [], source, target))
+    const response = await guard(new Request("http://tenuvault.internal/api/restore-backup", { method: "POST", body: JSON.stringify({ tenantId: A, restoreType: "selective", selectedPolicies: [{}], targetTenants: [{ tenantId: B, appId: B }] }) }))
+    expect(response).toBeNull()
+    expect(planOf).toHaveBeenCalledWith(A)
+    expect(planOf).toHaveBeenCalledWith(B)
   })
 })

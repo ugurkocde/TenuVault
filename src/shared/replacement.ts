@@ -27,8 +27,11 @@ export function replacementAccess(tenants: readonly TenantView[], source: string
   if (source.toLowerCase() === target.toLowerCase() || !from || !to) return { state: "not-eligible" }
   const pro = (tenant: TenantView) => tenant.entitled && tenant.plan === "pro" && (tenant.source === "key" || tenant.source === "tenant")
   if (!pro(from) || !pro(to) || !from.licenseGroup || from.licenseGroup !== to.licenseGroup) return { state: "not-eligible" }
-  // Both tokens come from the same key; the newer one may already carry a claim the other does not.
-  const replacement = from.replacement ?? to.replacement
+  // Both tokens come from the same key. One may be older than the other: the most recently
+  // recorded pair wins (after a support reset the key records a new pair with a later date).
+  const replacement = [from.replacement, to.replacement]
+    .filter((pair): pair is ReplacementTenants => pair !== undefined)
+    .sort((a, b) => b.at - a.at)[0]
   if (!replacement) return { state: "required", canClaim: from.source === "key" && to.source === "key" }
   if (replacement.source === source.toLowerCase() && replacement.target === target.toLowerCase()) return { state: "allowed", replacement }
   return { state: "used", replacement }

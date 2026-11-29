@@ -137,6 +137,10 @@ export function planGuard(planOf: (tenantId: string) => Promise<Plan | null>, re
     // plans are still checked below for every other feature the restore uses.
     const replacementTarget = replacementOf && typeof body.tenantId === "string" && isGuid(body.tenantId) ? replacementCopyTarget(pathname, body) : null
     if (replacementTarget && replacementOf) {
+      // Resolving both plans first refreshes a token that expired, so the pair below is read
+      // from current tokens; the loop further down then reuses the fresh entitlements.
+      await planOf(body.tenantId as string)
+      await planOf(replacementTarget)
       const access = replacementOf(body.tenantId as string, replacementTarget)
       // The copy still needs a Pro plan on both tenants, checked below like every other feature.
       if (access.state === "allowed") features = [...features.filter((feature) => feature !== "bulkActions"), "replacementRestore"]

@@ -1486,6 +1486,9 @@ export class LicenseService {
     const reason = typeof result?.reason === "string" ? result.reason : ""
     if (response.status === 409 && reason === "replacement_used" && validReplacement(result?.replacement)) {
       const recorded = result.replacement
+      // The pair was set elsewhere, for example on another computer: refresh both tenants so
+      // their tokens, the wizard and the License page show it.
+      for (const tenant of [source, target]) await this.refreshCurrent(tenant).catch(() => undefined)
       throw new ReplacementClaimError("This Pro license already has a replacement tenant. Email support@tenuvault.com to change it.", "replacement_used", recorded)
     }
     if (response.status === 400 && reason === "not_needed") {
@@ -1493,6 +1496,12 @@ export class LicenseService {
     }
     if (response.status === 403 && (reason === "activation_mismatch" || reason === "tenant_limit" || reason === "install_limit")) {
       throw new ReplacementClaimError("The licensing service could not confirm both tenants for this license. Retry the license on the License page, then try again.", "activation_mismatch")
+    }
+    if (response.status === 403 && Object.hasOwn(REASONS, reason)) {
+      throw new ReplacementClaimError(REASONS[reason]!, "activation_mismatch")
+    }
+    if (response.status === 429) {
+      throw new ReplacementClaimError("The licensing service is busy with many requests from your network. Try again in a minute.", "unavailable")
     }
     const entitlements = result?.entitlements
     const replacement = result?.replacement

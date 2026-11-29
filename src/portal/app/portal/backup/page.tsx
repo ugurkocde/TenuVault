@@ -184,8 +184,10 @@ export default function BackupRestorePage() {
       recorded: pairs[0] ?? own,
       tenantName: (tenantId: string) => names.get(tenantId.toLowerCase()) ?? tenantId,
       claim: async (targetTenantId: string) => {
-        await bridge.license.claimReplacement(sourceTenantId, targetTenantId)
-        await license.refresh()
+        // A refused claim may have refreshed the tokens (a pair set elsewhere), so the status is
+        // read again either way.
+        try { await bridge.license.claimReplacement(sourceTenantId, targetTenantId) }
+        finally { await license.refresh().catch(() => undefined) }
       },
     }
   }, [plan, sourceTenantId, license.status, tenants, connectedCandidates.map((entry) => entry.tenantId).join(",")])
