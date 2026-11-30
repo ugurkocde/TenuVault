@@ -12,6 +12,8 @@ import { withTenantConnection, type FeatureDeps } from "../deps"
 import { DOMAINS } from "../domains"
 import type { Stored } from "../records"
 import { retryable } from "../health-review/rules"
+import { buildSyslogMessage } from "../../../shared/notifications/syslog"
+import { sendSyslog, syslogHostname } from "./syslog"
 import {
   MAX_DELIVERY_LOG,
   MAX_RULES,
@@ -276,7 +278,7 @@ export async function flushOutbox(deps: FeatureDeps, tenantId: string, _options:
       if (result.ok) {
         deps.records.update<OutboxRecord>(DOMAINS.notificationOutbox, tenant, entry.id, (value) => ({ ...value, ...sentAs, state: "sent", attempts, lastError: null, lastStatus: result.status, sentAt: deps.now().toISOString() }), { actor: null, reason: `Delivered to ${channel.title}` })
         sent++
-      } else if (attempts >= MAX_ATTEMPTS || !retryable(result.status)) {
+      } else if (attempts >= MAX_ATTEMPTS || result.permanent || !retryable(result.status)) {
         deps.records.update<OutboxRecord>(DOMAINS.notificationOutbox, tenant, entry.id, (value) => ({ ...value, ...sentAs, state: "failed", attempts, lastError: result.error, lastStatus: result.status }), { actor: null, reason: `Delivery to ${channel.title} gave up: ${result.error ?? "unknown error"}` })
         failed++
       } else {
@@ -363,6 +365,7 @@ export async function deliverToChannel(deps: FeatureDeps, tenantId: string, chan
       return { ...base, ok: true, attempts: 1, status: null, error: null }
     }
     if (channel.kind === "email") return await deliverEmail(deps, tenantId, channel, envelope, base)
+    if (channel.kind === "syslog") return await deliverSyslog(deps, channel, envelope, base)
     if (!channel.url || !channel.url.startsWith("https://")) return { ...base, ok: false, attempts: 0, status: null, error: "The channel has no valid https URL." }
     let body: string
     let headers: Record<string, string>
@@ -379,6 +382,25 @@ export async function deliverToChannel(deps: FeatureDeps, tenantId: string, chan
   } catch (error) {
     return { ...base, ok: false, attempts: 1, status: null, error: brief(error instanceof Error ? error.message : String(error)) || "The destination could not be reached." }
   }
+}
+
+/** The syslog message a channel sends for an event, as the Deliveries view and the preview show it. */
+export function syslogMessageOf(deps: FeatureDeps, channel: ChannelRecord, envelope: NotificationEnvelope) {
+  if (!channel.syslog) return null
+  return buildSyslogMessage(envelope, channel.syslog, { hostname: (deps.syslog?.hostname ?? syslogHostname)(), deviceVersion: deps.appVersion ?? "0" })
+}
+
+/**
+ * One syslog frame over TLS. There is no HTTP status: a failure the transport calls permanent
+ * (certificate, address rule, no TLS) fails the delivery at once instead of using up retries.
+ */
+async function deliverSyslog(deps: FeatureDeps, channel: ChannelRecord, envelope: NotificationEnvelope, base: { at: string; test: boolean }): Promise<DeliveryResult> {
+  const built = syslogMessageOf(deps, channel, envelope)
+  if (!built || !channel.syslog) return { ...base, ok: false, attempts: 0, status: null, error: "The channel has no collector settings. Edit it and enter the collector.", permanent: true }
+  const send = deps.syslog?.send ?? ((target, frame) => sendSyslog(target, frame, { lookup: deps.syslog?.lookup }))
+  const result = await send(channel.syslog, built.frame)
+  if (result.ok) return { ...base, ok: true, attempts: 1, status: null, error: null }
+  return { ...base, ok: false, attempts: 1, status: null, error: result.error.replace(/\s+/g, " ").trim().slice(0, 400), ...(result.retryable ? {} : { permanent: true }) }
 }
 
 type GraphItem = Record<string, unknown>
@@ -712,23 +734,44 @@ export async function checkWatcher(deps: FeatureDeps, tenantId: string, options:
 }
 
 export type WatcherPushResult =
-  | { ok: true; hash: string; pushedAt: string; alerts: number; skipped: string[]; uncovered: string[] }
+  | { ok: true; hash: string; pushedAt: string; alerts: number; skipped: string[]; uncovered: string[]; desktopOnlySyslog: string[] }
   | { ok: false; error: string; status: number }
 
 const WATCHER_DESTINATIONS: WatcherDestination[] = ["webhook", "teams", "mail"]
 
-/** The enabled alerts as the Azure watcher reads them, and the alerts left out for having no remote channel. */
-export function watcherAlertsDocument(deps: FeatureDeps, tenantId: string): { document: WatcherAlerts; skipped: string[] } {
+/**
+ * Where the Azure watcher sends for one desktop channel kind. This computer and syslog channels
+ * have no watcher destination: a system notification needs this computer, and a syslog collector
+ * sits inside the network, where a runbook in Azure cannot reach it.
+ */
+function watcherDestinationOf(kind: ChannelRecord["kind"]): WatcherDestination | null {
+  switch (kind) {
+    case "email": return "mail"
+    case "teams": return "teams"
+    case "webhook": return "webhook"
+    case "local": return null
+    case "syslog": return null
+  }
+}
+
+/**
+ * The enabled alerts as the Azure watcher reads them, the alerts left out for having no remote
+ * channel, and the alerts that also (or only) send to a syslog channel, which stays on this computer.
+ */
+export function watcherAlertsDocument(deps: FeatureDeps, tenantId: string): { document: WatcherAlerts; skipped: string[]; desktopOnlySyslog: string[] } {
   const channels = channelsOf(deps, tenantId)
   const alerts: WatcherAlert[] = []
   const skipped: string[] = []
+  const desktopOnlySyslog: string[] = []
   for (const rule of rulesOf(deps, tenantId)) {
     if (!rule.enabled) continue
-    const destinations = [...new Set(channels.filter((channel) => channel.enabled && rule.channelIds.includes(channel.id)).flatMap((channel): WatcherDestination[] => (channel.kind === "email" ? ["mail"] : channel.kind === "teams" ? ["teams"] : channel.kind === "webhook" ? ["webhook"] : [])))]
+    const used = channels.filter((channel) => channel.enabled && rule.channelIds.includes(channel.id))
+    if (used.some((channel) => channel.kind === "syslog")) desktopOnlySyslog.push(rule.title)
+    const destinations = [...new Set(used.map((channel) => watcherDestinationOf(channel.kind)).filter((entry): entry is WatcherDestination => entry !== null))]
     if (!destinations.length) { skipped.push(rule.title); continue }
     alerts.push({ id: rule.id, title: rule.title, eventTypes: rule.eventTypes.filter((type) => type !== "test"), minSeverity: rule.minSeverity, destinations: WATCHER_DESTINATIONS.filter((entry) => destinations.includes(entry)), delivery: parseDelivery(rule.delivery), conditions: parseConditions(rule.conditions) })
   }
-  return { document: { schema: WATCHER_ALERTS_SCHEMA, alerts }, skipped }
+  return { document: { schema: WATCHER_ALERTS_SCHEMA, alerts }, skipped, desktopOnlySyslog }
 }
 
 /** The event types the Azure watcher produces. */
@@ -774,7 +817,7 @@ async function writeWatcherAlertsNow(deps: FeatureDeps, tenantId: string, actor:
   }
   if (requireOwnership && !auditWatchOf(deps, tenantId)?.externalWatcher) return { ok: false, error: "No Azure watcher owns change alerts for this tenant. Turn on \"An Azure watcher handles change alerts\" in the Watching tab first.", status: 409 }
   if (!deps.watcherAlertsWrite) return fail("This version of TenuVault cannot write to the watcher's storage.", 501)
-  const { document, skipped } = watcherAlertsDocument(deps, tenantId)
+  const { document, skipped, desktopOnlySyslog } = watcherAlertsDocument(deps, tenantId)
   if (document.alerts.length === 0) return fail("No alert sends to a webhook, Teams or email channel, so there is nothing for the watcher to run. Add such a channel to an alert first.")
   const json = JSON.stringify(document, null, 2)
   if (json.length > MAX_WATCHER_ALERTS_LENGTH) return fail("The alerts are larger than 500 KB. Shorten their conditions.")
@@ -788,7 +831,7 @@ async function writeWatcherAlertsNow(deps: FeatureDeps, tenantId: string, actor:
   const hash = watcherAlertsHash(document)
   const pushedAt = deps.now().toISOString()
   saveWatcherSync(deps, tenantId, { pushedAt, pushedHash: hash, error: null, errorAt: null }, actor, `Watcher alerts updated: ${document.alerts.length} alert${document.alerts.length === 1 ? "" : "s"}`)
-  return { ok: true, hash, pushedAt, alerts: document.alerts.length, skipped, uncovered: uncoveredWatcherEvents(document) }
+  return { ok: true, hash, pushedAt, alerts: document.alerts.length, skipped, uncovered: uncoveredWatcherEvents(document), desktopOnlySyslog }
 }
 
 /**

@@ -57,7 +57,7 @@ export function normalizeWatcherDeployPlan(deps: FeatureDeps, tenantId: string, 
   }
 }
 
-function localFindings(deps: FeatureDeps, tenantId: string, plan: WatcherDeployPlan): WatcherFinding[] {
+export function localFindings(deps: FeatureDeps, tenantId: string, plan: WatcherDeployPlan): WatcherFinding[] {
   const findings: WatcherFinding[] = []
   const profile = deps.tenant(tenantId)
   if (!profile) findings.push({ severity: "block", code: "tenant", message: "Sign in to this tenant first." })
@@ -68,7 +68,10 @@ function localFindings(deps: FeatureDeps, tenantId: string, plan: WatcherDeployP
   if (!/^[-\w._()]{1,90}$/.test(plan.resourceGroupName) || plan.resourceGroupName.endsWith(".")) findings.push({ severity: "block", code: "missing-resource-group", message: "The resource group of the watcher is not known. Add it above." })
   if (!/^[A-Za-z0-9][A-Za-z0-9-]{2,79}$/.test(plan.automationAccountName)) findings.push({ severity: "block", code: "automation-name", message: "That is not an Automation account name." })
 
-  const { document } = watcherAlertsDocument(deps, tenantId)
+  const { document, desktopOnlySyslog } = watcherAlertsDocument(deps, tenantId)
+  if (desktopOnlySyslog.length) {
+    findings.push({ severity: "info", code: "syslog-desktop-only", message: `Syslog channels stay on this computer: a watcher in Azure cannot reach a collector inside your network. ${desktopOnlySyslog.length === 1 ? `The alert ${desktopOnlySyslog[0]} sends` : `The alerts ${desktopOnlySyslog.join(", ")} send`} to syslog only while this computer is on and TenuVault runs.` })
+  }
   if (document.alerts.length === 0 && plan.destinationKinds.length === 0) {
     findings.push({ severity: "block", code: "no-alerts", message: "No alert sends to a Teams, email or webhook channel, so a watcher would have nothing to run." })
   }
