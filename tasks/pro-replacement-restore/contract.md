@@ -1,86 +1,35 @@
-# Pro replacement-tenant restore: contract between the desktop app and the licensing service
+# Pro restore into the other tenant of its license: contract
 
-Decided by Ugur on 2026-11-29:
+Decided by Ugur on 2026-11-30, after a customer call: "Add Pro restore into the license's other tenant to 0.6 and rework #405 around it." This replaces the 2026-11-29 "one replacement tenant for the life of the key" design.
 
-1. Enforcement lives in the licensing service: one record per license key, carried in the entitlement token.
-2. One tenant pair (source, replacement) for the life of the key. Unlimited restore runs within the pair. Only support can reset it (delete the row).
-3. The source tenant must still be connected and signed in (restoring without a source sign-in is a follow-up).
-4. Same restore scope as MSP copies: Create copies only, never assigned, Default scope tag, no Replace in place, no Restore assignments.
+Use cases: a Pro license covers two tenants, production and a dev or test tenant. Restore a production backup into dev for a representative test environment, or rebuild a lost tenant in a replacement tenant licensed by the same key.
 
-MSP behaviour does not change. Tenant trials (reverse trial, source "trial", no key) cannot claim. No-card trial keys are keys and may claim; the record binds that trial key id only.
+## Rule
 
-## Data (licensing service, Supabase)
+A Pro tenant may restore items from its own backups into the other tenant of the same license:
 
-Table `desktop_replacement_tenants`, RLS enabled, no policies (service role only):
+- both tenants are entitled Pro tenants licensed by the same key (this computer's key, an organization license of that key, or one of each), compared by `licenseGroup`, an opaque hash of the token's `sub` (the Polar license key id, never the key or the id itself); or
+- both tenants run a Pro trial on this computer (source `trial`).
 
-| column | type | notes |
-| --- | --- | --- |
-| license_key_id | text primary key | Polar license key id (never the key string) |
-| source_tenant_id | uuid not null | lowercase |
-| target_tenant_id | uuid not null | lowercase, check source_tenant_id <> target_tenant_id |
-| claimed_at | timestamptz not null default now() | |
-| claimed_by_install_id | text not null | the installation that made the claim |
+Refused, and left to MSP: a third tenant, a tenant of another key, a Pro tenant with a trial tenant, Community, MSP-to-Pro, missing or unreadable license data.
 
-Insert is "insert if absent" (on conflict do nothing, then read back), so two racing claims settle on one row. Support reset is a manual `delete` of the row (runbook line in the PR).
+Scope, as MSP copies today: Create copies only, unassigned, Default scope tag, one target per run, dependencies restored first and referenced. Bulk runs (`bulk`, two or more targets), Replace in place and Restore assignments stay MSP.
 
-## Token claim
+MSP keeps restoring into any number of connected MSP tenants.
 
-Entitlement payload, version 2 only, new optional field:
+## Where it is enforced
 
-```ts
-replacement?: { source: string; target: string; at: number } // lowercase tenant GUIDs, at = claimed_at in Unix seconds
-```
+- `src/shared/other-tenant-restore.ts`: `otherTenantOfLicense(tenants, source, target)`, the rule on license status.
+- `src/main/api/plan-gates.ts`: `planGuard(planOf, otherTenantOf)`. For `/api/restore-backup` with exactly one target, copy mode, no assignments, no `bulk` and no approval step, both plans are resolved first (refreshing expired tokens), then the rule is read. A match swaps `bulkActions` for `otherTenantRestore` (Pro); every other feature the restore uses is still checked on both tenants. No match, no hook, or a hook that throws keeps `bulkActions` (MSP) and answers 402 with `OTHER_TENANT_RESTORE_NOTE`.
+- `src/main/index.ts`: wires the hook to `license.status([]).tenants`.
+- The restore wizard and the License page read the same rule for what they show; they enforce nothing.
 
-- Issued on every entitlement the service signs for a **Pro** key (benefit = Pro benefit) whose key id has a row: activate, refresh, the key path and the organization path alike, for every tenant of that key.
-- A token that carries `replacement` is version 2 whenever the app accepts version 2 (`acceptsVersion2`), even for renewing keys without `keyExp`. Apps that do not accept version 2 get version 1 without the claim.
-- Never issued for MSP keys.
-- Desktop 0.5.x already ignores unknown version 2 fields, so old apps are unaffected.
+## Licensing service and tokens
 
-## Claim endpoint
+No change. No new claim, endpoint or table; no token version or shape change (RELEASING.md licensing invariants). `licenseGroup` is computed in the app from the existing `sub` and appears only in the in-app license status.
 
-`POST /api/desktop-license/replacement`, same handler style, limits and error shape as `refresh`.
+The licensing service half of the earlier design, ugurkocde/TenuVault-Website#187, is no longer needed. It stays open for Ugur to close.
 
-Request:
+## Relation to Copy to Tenants
 
-```json
-{
-  "key": "<license key>",
-  "installId": "<installation id>",
-  "appVersion": "0.6.0",
-  "source": { "tenantId": "<guid>", "activationId": "<polar activation id>" },
-  "target": { "tenantId": "<guid>", "activationId": "<polar activation id>" }
-}
-```
-
-Errors use the service's usual shape `{ error: <message>, reason: <code> }`; the codes below are the `reason`.
-
-Checks, in order:
-
-1. The key validates (`checkKey`): granted, not expired, Pro or MSP benefit.
-2. MSP key: `400 { reason: "not_needed" }` (MSP copies to other tenants without a claim).
-3. source.tenantId <> target.tenantId, both GUIDs: else `400 invalid_request`.
-4. Both activations exist on this key, are bound to their tenant and to this installId (same checks refresh uses). Else `403 { reason: "activation_mismatch" }` (or `tenant_limit` for a tenant outside the allowance).
-5. Storage not configured or unreachable: `503 { reason: "storage_unavailable" }`.
-6. Insert if absent, read back. Row equals the requested pair: `200`. Row names another pair: `409 { reason: "replacement_used", replacement: { source, target, at } }`.
-
-200 response:
-
-```json
-{
-  "replacement": { "source": "<guid>", "target": "<guid>", "at": 1764000000 },
-  "entitlements": {
-    "<source guid>": { "token": "...", "activationId": "..." },
-    "<target guid>": { "token": "...", "activationId": "..." }
-  }
-}
-```
-
-Both tokens are freshly issued exactly like refresh issues them, with the claim. The service never logs the key.
-
-## Desktop rules
-
-- The replacement path applies to `/api/restore-backup` with `targetTenants` of length 1, `mode` "copy", `assignments` false, when the source and the target are both entitled **Pro** from the **same key** (`sub` equal, source "key" or "tenant") and neither is MSP.
-- Allowed when both tenants' tokens carry the same `replacement` claim whose `source` is the restore's source tenant and whose `target` is the single target. A copy in the other direction (target back to source) is not covered.
-- No claim yet: the gate answers 402 with `upgrade: "replacementRestore"` and `replacementClaim: "required"`; the wizard then shows a one-time confirmation and calls the claim IPC (source "key" only; with an organization license the message says the license key holder must set it). After a successful claim the wizard retries the run.
-- A claim for another pair: 402 with `replacementClaim: "used"` and the recorded pair, which the wizard and the License page show with "Email support@tenuvault.com to change it."
-- Everything else across tenants stays MSP (`bulkActions`).
+Copy to Tenants (`src/main/license/same-license.ts`, `proPair`) accepts, since #399, any two entitled tenants with Pro, a Pro trial or MSP, each with its own license. This restore rule is the stricter same-license rule the 2026-11-30 decision names, so the two differ for tenants of different keys and for a Pro tenant paired with a trial tenant. See the PR body.
