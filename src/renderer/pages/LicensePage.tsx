@@ -34,6 +34,7 @@ import { openCheckout } from "../lib/purchase"
 import { bridge } from "../lib/bridge"
 import { useConfirm } from "~/components/ConfirmDialog"
 import { formatDate, formatDateTime, hasPaidLicense, isUnlicensed, licensePageTitle, planName, savedKeyNotNeededHere, statusForTenant, tenantPlanName, trialDaysLeft, trialUsedUp, useLicense } from "../lib/license"
+import { otherTenantOfLicense } from "../../shared/other-tenant-restore"
 
 type Busy = "activate" | "replace" | "deactivate" | `retry:${string}` | `share:${string}` | null
 
@@ -96,8 +97,8 @@ function TrialCallToAction({ emailRef, onSent }: { emailRef: Ref<HTMLInputElemen
         </p>
         <p className="mt-2 text-sm text-gray-600">
           Community covers one tenant with manual and weekly backups. Pro covers two tenants and adds daily backups, full
-          restore, replace in place, drift revert, Azure storage, the audit log and white-label PDF reports. New MSP subscriptions include 5
-          tenants and add cross tenant views and bulk actions.
+          restore, replace in place, drift revert, restoring a backup into the other tenant of your license, Azure storage, the audit log and
+          white-label PDF reports. New MSP subscriptions include 5 tenants and add cross tenant views, bulk actions and restoring into any number of tenants.
         </p>
       </div>
       <div className="w-full space-y-3">
@@ -385,6 +386,10 @@ export default function LicensePage() {
     )
   }
 
+  // Pro restores a backup into the other tenant of its license (shared/other-tenant-restore.ts).
+  const proTenants = status?.tenants.filter((tenant) => tenant.entitled && tenant.plan === "pro") ?? []
+  const licensePair = proTenants.flatMap((a, index) => proTenants.slice(index + 1)
+    .filter((b) => otherTenantOfLicense(proTenants, a.tenantId, b.tenantId)).map((b) => [a.tenantId, b.tenantId] as const))[0]
   const nameOf = (tenantId: string) =>
     tenants.find((t) => t.credentials?.tenantId?.toLowerCase() === tenantId)?.name
   const tenantRows: TenantLicenseStatus[] = [...status.tenants]
@@ -648,6 +653,13 @@ export default function LicensePage() {
                 />
               ))}
             </div>
+            {proTenants.length > 0 && (
+              <p className="mt-4 rounded-xl bg-gray-50 p-4 text-sm text-gray-700" data-testid="other-tenant-restore">
+                {licensePair
+                  ? `Backups of ${nameOf(licensePair[0]) ?? licensePair[0]} can be restored into ${nameOf(licensePair[1]) ?? licensePair[1]}, and the other way round, as unassigned copies. Restoring into any number of tenants is included in MSP.`
+                  : "Pro restores a backup into the other tenant of your Pro license, as unassigned copies, once both tenants are licensed here. Restoring into any number of tenants is included in MSP."}
+              </p>
+            )}
           </CardContent>
         </Card>
       )}

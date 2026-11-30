@@ -79,6 +79,8 @@ export interface FeatureDeps {
   printPdf?: (html: string, options: OibPrintOptions) => Promise<Uint8Array>
   /** The PDF branding the tenant's plan allows. */
   pdfBranding?: (tenantId: string) => Promise<PdfBranding | undefined>
+  /** The running app's version, for evidence records. */
+  appVersion?: () => string
   now: () => Date
 }
 

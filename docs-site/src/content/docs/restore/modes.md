@@ -161,7 +161,7 @@ On the **Review** step, **Overwrite the current version** lists each property th
 
 ## Where restored items go
 
-By default, items are restored to the tenant selected at the top of **Backup & Restore**. On MSP, **Copy to other tenants instead** sends copies to other connected tenants. Copies to other tenants always use **Create copies**, keep their original names, get the Default scope tag and are never assigned. See [Restore to another tenant](/restore/cross-tenant/).
+By default, items are restored to the tenant selected at the top of **Backup & Restore**. On Pro, **Copy to** *the other tenant of your license* sends copies there. On MSP, **Copy to other tenants instead** sends copies to any connected tenants. Copies to other tenants always use **Create copies**, keep their original names, get the Default scope tag and are never assigned. See [Restore to another tenant](/restore/cross-tenant/).
 
 ## Related pages
 

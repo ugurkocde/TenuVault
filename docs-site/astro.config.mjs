@@ -174,6 +174,7 @@ export default defineConfig({
 								{ label: 'Intune', slug: 'restore/intune' },
 								{ label: 'Multi Admin Approval', slug: 'restore/multi-admin-approval' },
 								{ label: 'Disaster recovery', slug: 'restore/disaster-recovery' },
+								{ label: 'Run a recovery drill', slug: 'restore/recovery-drill' },
 							],
 						},
 						{ label: 'Drift detection', slug: 'drift' },

@@ -36,6 +36,8 @@ export type Feature =
   | "changeReports"
   | "sync"
   | "appRestoreOtherTenant"
+  | "otherTenantRestore"
+  | "recoveryDrill"
 
 /** The lowest plan that includes a feature. */
 export const FEATURE_PLAN: Record<Feature, Exclude<Plan, "community">> = {
@@ -66,6 +68,8 @@ export const FEATURE_PLAN: Record<Feature, Exclude<Plan, "community">> = {
   changeReports: "pro",
   sync: "pro",
   appRestoreOtherTenant: "pro",
+  otherTenantRestore: "pro",
+  recoveryDrill: "pro",
 }
 
 const FEATURE_NAMES: Record<Feature, string> = {
@@ -96,6 +100,8 @@ const FEATURE_NAMES: Record<Feature, string> = {
   changeReports: "Change reports with who changed what, as PDF, Markdown or email after every scheduled backup",
   sync: "Copy to Tenants",
   appRestoreOtherTenant: "Restoring an App Backup installer into another tenant",
+  otherTenantRestore: "Restore a backup into the other tenant of your Pro license",
+  recoveryDrill: "Recovery drills with a timed restore, a comparison with the backup and a PDF log",
 }
 
 /** Licensed CIS content: its assessments and reports need baselineAllPlatforms; other frameworks are free. */
@@ -119,8 +125,15 @@ export function featureName(feature: Feature): string {
   return FEATURE_NAMES[feature]
 }
 
+/**
+ * How restoring a backup into another tenant is licensed: Pro restores into the other tenant of
+ * its license (shared/other-tenant-restore.ts), MSP into any number of tenants.
+ */
+export const OTHER_TENANT_RESTORE_NOTE = "TenuVault Pro restores a backup into the other tenant of your Pro license, one target per run, as unassigned copies. MSP restores into any number of tenants. Upgrade on the License page."
+
 /** The message shown when a plan does not include a feature. */
 export function upgradeMessage(feature: Feature): string {
+  if (feature === "otherTenantRestore") return OTHER_TENANT_RESTORE_NOTE
   const plan = FEATURE_PLAN[feature]
   return `${FEATURE_NAMES[feature]}: included in TenuVault ${plan === "msp" ? "MSP" : "Pro and MSP"}. Upgrade on the License page.`
 }

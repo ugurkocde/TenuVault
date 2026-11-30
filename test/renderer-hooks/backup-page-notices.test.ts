@@ -23,7 +23,7 @@ vi.mock("~/contexts/TenantContext", () => ({
   },
   useTenantOperations: () => ({ updateTenant: vi.fn() }),
 }))
-vi.mock("@desktop/lib/license", () => ({ useTenantPlan: () => null }))
+vi.mock("@desktop/lib/license", () => ({ useTenantPlan: () => null, useLicense: () => ({ status: null, signedInTenantIds: new Set(), error: null, refresh: async () => {} }) }))
 vi.mock("@desktop/lib/bridge", () => ({ bridge: { license: { open: vi.fn() }, backups } }))
 vi.mock("@desktop/lib/backup-list", () => ({
   useBackupList: () => ({ warnings: state.warnings, backups: downloadState.rows, loading: false, error: "", unresolved: 0, sealed: state.sealed, damagedFiles: state.damagedFiles, damagedFileNames: [], damagedKinds: { counts: { key: state.damagedFiles, os: 0, duplicate: 0, damaged: 0 }, codes: [], names: { key: [], os: [], duplicate: [], damaged: [] } }, refresh: () => state.refresh() }),

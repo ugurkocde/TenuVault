@@ -1,22 +1,38 @@
 ---
 title: "Restore to another tenant"
-description: Copy items from one tenant's backup into other connected tenants (MSP).
+description: Copy items from one tenant's backup into the other tenant of your Pro license, or into any number of connected tenants with MSP.
 ---
 
 This workflow applies to supported [Intune policies](/restore/intune/) and [Conditional Access policies](/backups/conditional-access/). Other [Entra ID types](/restore/identity/) are unavailable for cross-tenant copy.
 
-With TenuVault MSP you can copy items from a backup of one tenant into one or more other tenants you have connected. Use it to roll a known good configuration out to customer tenants, or to rebuild configuration in a replacement tenant.
+You can copy items from a backup of one tenant into another tenant you have connected. Use it to build a representative test tenant from a production backup, to rebuild configuration in a replacement tenant, or, with MSP, to roll a known good configuration out to customer tenants.
 
 For the planning steps around the copy itself, see the [Intune tenant to tenant migration](https://www.tenuvault.com/guides/intune-tenant-to-tenant-migration) guide.
 
 
+## What your plan includes
+
+| | Community | Pro | MSP |
+| --- | --- | --- | --- |
+| Restore a backup into another tenant | | Into the other tenant of your Pro license, one target per run | Into any number of tenants |
+
+* **Pro** restores a backup into the other tenant of the same license: both tenants are Pro tenants licensed by the same key, or both run a Pro trial on this computer. A Pro license covers two tenants, for example production and a dev or test tenant, so a production backup can be copied into the test tenant and the other way round. A tenant licensed by another key, a third tenant, and a Pro tenant paired with a trial tenant cannot be chosen.
+* **MSP** copies into any number of connected tenants with MSP in one run.
+* **Community** restores into the same tenant only.
+
+On every plan the copies are created unassigned, with the Default scope tag, as described below. TenuVault checks the plan of the source tenant and of every target tenant before anything is written, and stops with an upgrade message if a target is not covered. **Replace in place**, **Restore assignments** and copies to more than one tenant at once are not available for copies to another tenant on Pro.
+
+This rule is stricter than [Copy to Tenants](/copy-to-tenants/#what-your-plan-includes), which on Pro accepts any two tenants with Pro, a Pro trial or MSP, each with its own license.
+
 ## Requirements
 
-* **MSP plan on every tenant involved.** Copying to other tenants is an MSP feature. TenuVault checks the plan of the source tenant and of every target tenant before anything is written, and stops with an upgrade message if one of them is not covered.
+* **A plan that includes the copy** on the source tenant and on the target, see above.
 * **Every target tenant is connected and signed in.** Targets are the other tenants listed in TenuVault. Each target is written with its own sign-in and its own app registration. See [Manage tenants](/tenants/).
 * **An Intune role in each target tenant** that can create the item types you copy.
 
-If the source tenant's plan does not include MSP features, **Copy to other tenants instead** is greyed out with a plan badge. If you have no other connected tenants, the wizard shows "Connect another tenant to copy items to it."
+On Pro, **Where** offers **Copy to** the other tenant of your license, by name, with the line "The copies are created unassigned, with the Default scope tag." Every other connected tenant is listed under **Other tenants** with an **MSP** badge and cannot be chosen. When the other tenant of your license is not connected yet, the wizard shows "Connect the other tenant of your Pro license to restore this backup into it."
+
+On Community, **Copy to other tenants instead** is greyed out with a plan badge. On MSP, if you have no other connected tenants, the wizard shows "Connect another tenant to copy items to it."
 
 ## How copies to other tenants work
 
@@ -34,7 +50,9 @@ Items copied to another tenant are handled differently from restores in the same
 
 1. Go to **Backup & Restore**, select the source tenant and open the **Restore** tab.
 2. **Choose a backup**, then select the items to copy on **Choose what to restore**.
-3. Click **Next**. On **How to restore**, under **Where**, tick each target tenant under **Copy to other tenants instead**. Each tenant shows its name and domain.
+3. Click **Next**. On **How to restore**, under **Where**:
+   * On **Pro**, tick **Copy to** *the other tenant of your license*.
+   * On **MSP**, tick each target tenant under **Copy to other tenants instead**. Each tenant shows its name and domain.
 4. Optional, for one target tenant only: go back to **Items** to enter reviewed dependency mappings. See [Map dependencies](#map-dependencies).
 5. Click **Review**. Each item is labelled **Copy to the chosen tenants**, or **Cannot be restored** with a reason.
 6. Click **Restore N items**. The progress bar counts one step per item per target tenant.

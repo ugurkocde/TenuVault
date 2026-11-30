@@ -261,6 +261,16 @@ export function entitlementCurrent(
   )
 }
 
+/**
+ * Equal for tenants licensed by the same license key, without revealing the key or its id. Pro
+ * restores a backup into the other tenant of its license only when both tenants share it.
+ */
+function licenseGroupOf(sub: unknown): string | undefined {
+  // No group without a usable key id: a tenant without one never pairs with another.
+  if (typeof sub !== "string" || !sub) return undefined
+  return createHash("sha256").update(`tenuvault-license-group:${sub}`).digest("hex").slice(0, 32)
+}
+
 function decodeToken(token: string, publicKeys: readonly KeyObject[]): Entitlement | null {
   try {
     // Stored state is only shape-checked on load, so a token can in principle be a non-string
@@ -2216,6 +2226,7 @@ export class LicenseService {
         shared: source === "key" ? (entry?.shared ?? null) : null,
         shareNeedsSignIn: source === "key" && Boolean(entry?.shareNeedsSignIn),
         displayKey: source === "tenant" ? (entry?.displayKey ?? null) : null,
+        ...(payload && source !== "trial" && payload.trial !== true && licenseGroupOf(payload.sub) ? { licenseGroup: licenseGroupOf(payload.sub) } : {}),
         ...(this.organizationRenewalPending(tenantId) ? { organizationRenewalPending: true } : {}),
         message: payload ? null : (this.messages.get(tenantId) ?? null),
       }

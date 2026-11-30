@@ -115,6 +115,23 @@ export async function captureDocs({ main, send, evaluate, go, click, assertText,
   await click('Review')
   await assertText('Restore 1 item')
   await screenshot('restore-review')
+  // Recovery drill: fictional Contoso items and a timed run from the drill demo; nothing is restored or deleted.
+  await main.evaluate(`(() => { const M = globalThis.__marketingMock; M.drillDemo = true; M.stepMs = 200; return true })()`)
+  await go('#/portal/backup?tab=drill', 'Backup and target')
+  await click('Choose items')
+  await assertText('Conditional Access policies')
+  for (const name of ['WIN - Defender Antivirus - Baseline', 'WIN - BitLocker - Baseline', 'WIN - Windows Hello for Business', 'WIN - Compliance - Device Health', 'WIN - Compliance - Password', 'WIN - Wi-Fi - Contoso Corp', 'WIN - Update Ring - Broad', 'IOS - Restrictions']) {
+    await evaluate(`[...document.querySelectorAll('label')].find(l => l.innerText.includes(${JSON.stringify(name)}))?.querySelector('[role="checkbox"]')?.click()`)
+  }
+  const scrollTo = (text) => evaluate(`[...document.querySelectorAll('h2, h3')].find(e => e.innerText.trim() === ${JSON.stringify(text)})?.scrollIntoView({block:'start'})`)
+  await scrollTo('Recovery drill')
+  await screenshot('recovery-drill-items')
+  await click('Start timed drill')
+  await assertText('What this drill does not prove', 30000)
+  await evaluate(`[...document.querySelectorAll('button[aria-expanded]')].find(b => b.innerText.includes('WIN - Wi-Fi - Contoso Corp'))?.click()`)
+  await scrollTo('Timed restore')
+  await screenshot('recovery-drill-result')
+  await main.evaluate(`globalThis.__marketingMock.drillDemo = false`)
   await capture('drift-results', '#/portal/drift', 'WIN - Defender Antivirus - Baseline')
   await capture('audit-log', '#/portal/audit', 'Audit Log')
   // The 0.6 wizard has four steps: Connect, Check, Storage and First backup. Connect starts with the

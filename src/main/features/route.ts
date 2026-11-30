@@ -93,6 +93,11 @@ async function checkTargets(deps: FeatureDeps, tenantId: string, value: unknown,
     const lower = id.toLowerCase()
     if (lower === tenantId.toLowerCase() || targets.includes(lower)) continue
     if (!connected.has(lower)) throw new FeatureError("A target tenant is not connected to this app.", 403)
+    // Reads and recovery actions need no feature, so an unlicensed target does not refuse them here.
+    if (!features.length) {
+      targets.push(lower)
+      continue
+    }
     const plan = await deps.plan(lower)
     const missing = features.find((feature) => !allows(plan, feature))
     if (missing) throw new PlanRequired(missing)

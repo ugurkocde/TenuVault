@@ -49,7 +49,7 @@ import { showFeaturePlanError } from "@desktop/lib/plan-dialog"
 import { PlanBadge, UpgradeNote } from "@desktop/components/UpgradeNote"
 import { RestoreAccess, RestoreTargetAccess, useRestoreAccess } from "@desktop/components/RestoreAccess"
 import { GatedButton } from "@desktop/components/PlanGate"
-import type { Plan as LicensePlan } from "../../../shared/plans"
+import { OTHER_TENANT_RESTORE_NOTE, type Plan as LicensePlan } from "../../../shared/plans"
 import { formatDate, formatSize, statusKind, statusLabel, type BackupSummary, type BackupTenant } from "./types"
 import { LinkedMessage } from "~/components/linked-message"
 
@@ -80,6 +80,11 @@ interface RestoreWizardProps {
   community: boolean
   canCopyToTenants: boolean
   copyCandidates: CopyTarget[]
+  /**
+   * Pro: the other tenant of this license, the only tenant Pro restores into (null when it is not
+   * connected). Undefined on other plans. The main process enforces the same rule.
+   */
+  otherTenant?: CopyTarget | null
 }
 
 type Step = "backup" | "items" | "options" | "review" | "run"
@@ -258,11 +263,14 @@ async function post<T>(path: string, body: unknown, signal?: AbortSignal): Promi
  * Restores items from a backup in five steps: choose the backup, the items and how to restore them,
  * review what will happen to each item in the tenant as it is now, then watch the restore run.
  */
-export function RestoreWizard({ tenant, backups, initialBackupId, plan, community, canCopyToTenants, copyCandidates, service = "all", onRunningChange, active = true }: RestoreWizardProps) {
+export function RestoreWizard({ tenant, backups, initialBackupId, plan, community, canCopyToTenants, copyCandidates, otherTenant, service = "all", onRunningChange, active = true }: RestoreWizardProps) {
   const effectivePlan: LicensePlan | null = plan !== undefined ? plan : community ? "community" : "pro"
   const showPlanError = (error: unknown) => showFeaturePlanError(error, community
-    ? ["fullRestore", "replaceRestore", "restoreAssignments", "directoryRestore", "bulkActions"]
+    ? ["fullRestore", "replaceRestore", "restoreAssignments", "directoryRestore", "bulkActions", "otherTenantRestore"]
     : !canCopyToTenants ? ["bulkActions"] : [])
+  // Pro restores into the other tenant of its license only; MSP into any connected tenant.
+  const proCopy = !canCopyToTenants && !community && otherTenant !== undefined
+  const mspOnlyTenants = proCopy ? copyCandidates.filter((target) => target.tenantId.toLowerCase() !== otherTenant?.tenantId.toLowerCase()) : []
   // A backup that stopped early still holds complete snapshots of the items it saved.
   const restorable = backups.filter((backup) => statusKind(backup.status) !== "running" && backup.totalPolicies > 0)
   const [step, setStep] = useState<Step>(initialBackupId ? "items" : "backup")
@@ -1056,6 +1064,43 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
           </div>
 
           <h3 className="mb-3 mt-6 text-sm font-medium text-gray-900">Where</h3>
+          {proCopy ? (
+            <div className="divide-y divide-gray-200 overflow-hidden rounded-2xl border border-gray-200" data-testid="restore-destinations">
+              {otherTenant ? (
+                <label className={cn("flex cursor-pointer items-start gap-3 p-5 transition-colors", copying && "bg-blue-50")}>
+                  <input
+                    type="checkbox"
+                    className="mt-1"
+                    checked={copyTargets.includes(otherTenant.tenantId)}
+                    onChange={(event) => setCopyTargets(event.target.checked ? [otherTenant.tenantId] : [])}
+                  />
+                  <span className="min-w-0">
+                    <span className="flex flex-wrap items-baseline gap-x-2 font-medium text-gray-900">
+                      Copy to {otherTenant.name}
+                      {otherTenant.domain && <span className="truncate text-xs font-normal text-gray-500">{otherTenant.domain}</span>}
+                    </span>
+                    <span className="mt-1 block text-sm text-gray-500">The copies are created unassigned, with the Default scope tag. Leave unchecked to restore to {tenant.name}.</span>
+                  </span>
+                </label>
+              ) : (
+                <p className="p-5 text-sm text-gray-500">Connect the other tenant of your Pro license to restore this backup into it.</p>
+              )}
+              {mspOnlyTenants.length > 0 && (
+                <div className="p-5" data-testid="msp-destinations">
+                  <p className="flex items-center gap-2 font-medium text-gray-500">Other tenants<PlanBadge feature="bulkActions" /></p>
+                  <p className="mt-1 text-sm text-gray-500">Restoring into any number of tenants is included in MSP.</p>
+                  <ul className="mt-3 max-h-40 space-y-1 overflow-auto text-sm text-gray-400" aria-label="Tenants included in MSP">
+                    {mspOnlyTenants.map((target) => (
+                      <li key={target.tenantId} className="truncate">
+                        {target.name}
+                        {target.domain && <span className="ml-2 text-xs">{target.domain}</span>}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+          ) : (
           <div className={cn("rounded-2xl border p-5", copying ? "border-blue-200 bg-blue-50" : "border-gray-200", !canCopyToTenants && "opacity-60")}>
             <p className="flex items-center gap-2 font-medium text-gray-900">
               Copy to other tenants instead{!canCopyToTenants && <PlanBadge feature="bulkActions" />}
@@ -1082,16 +1127,17 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
                 <p className="mt-3 text-sm text-gray-500">Connect another tenant to copy items to it.</p>
               ))}
           </div>
+          )}
 
           {/* One note per screen explains every badged option above (see PlanGate.tsx). */}
           {community ? (
             <UpgradeNote
               feature="fullRestore"
-              message="Community restores one item at a time as an unassigned copy. Restoring many items at once, replace in place and restoring assignments are included in TenuVault Pro and MSP; copying to other tenants is included in MSP."
+              message="Community restores one item at a time as an unassigned copy. Restoring many items at once, replace in place, restoring assignments and restoring into the other tenant of your license are included in TenuVault Pro and MSP; restoring into any number of tenants is included in MSP."
               className="mt-6"
             />
           ) : !canCopyToTenants && (
-            <UpgradeNote feature="bulkActions" message="Copying to other tenants is included in TenuVault MSP. Upgrade on the License page." className="mt-6" />
+            <UpgradeNote feature="bulkActions" message={proCopy ? OTHER_TENANT_RESTORE_NOTE : "Copying to other tenants is included in TenuVault MSP. Upgrade on the License page."} className="mt-6" />
           )}
 
           <div className="mt-6 flex justify-between gap-3">

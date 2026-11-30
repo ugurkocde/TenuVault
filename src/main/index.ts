@@ -50,6 +50,7 @@ import { cachedTrialUsage, trialWorkflowsConfigured } from "./license/usage"
 import { notifyTenantTrial, runTrialNotificationCheck } from "./license/notifications"
 import { licenseStatusHandler } from "./license/status"
 import { proPair } from "./license/same-license"
+import { otherTenantOfLicense } from "../shared/other-tenant-restore"
 import { CommunityChoicePendingError, CommunityLimitError, withPlanError } from "../shared/plan-errors"
 import { licenseBuyUrl, licenseCheckoutUrl, trialCheckoutUrl } from "./license/buy-url"
 import { requestTrialKey } from "./license/trial"
@@ -753,6 +754,7 @@ async function bootstrap(): Promise<void> {
     externalFetch: withNetworkErrors(chromiumFetch),
     printPdf: (html, options) => printHtmlToPdf(html, options, (window) => new BrowserWindow(window)),
     pdfBranding: (tenantId) => pdfBrandingFor(tenantId),
+    appVersion: () => app.getVersion(),
     notify: (title, body) => {
       if (Notification.isSupported()) new Notification({ title, body }).show()
     },
@@ -839,7 +841,12 @@ async function bootstrap(): Promise<void> {
   setCisContentEnvOverrideAllowed(!app.isPackaged)
   const checkCis = cisGuard((tenantId) => license.entitlementToken(tenantId))
   // The pre-change backup of a rollback in progress is recovery and needs no plan (features/recovery.ts).
-  const planGate = withRecoveryBackups(planGuard((tenantId) => license.requireEntitlement(tenantId).catch(() => null)))
+  // Pro restores a backup into the other tenant of its license; the rule reads the same license
+  // status the restore wizard shows (shared/other-tenant-restore.ts).
+  const planGate = withRecoveryBackups(planGuard(
+    (tenantId) => license.requireEntitlement(tenantId).catch(() => null),
+    (source, target) => otherTenantOfLicense(license.status([]).tenants, source, target),
+  ))
   // Progress polls of an assessment the plan guard admitted at start read only that job, bound to
   // its tenant, so they do not stall behind a slow license refresh.
   const checkPlan = async (request: Request) => (await isAdmittedAssessStatus(request)) ? null : planGate(request)

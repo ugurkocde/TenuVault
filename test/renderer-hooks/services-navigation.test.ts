@@ -18,7 +18,7 @@ vi.mock("@desktop/lib/bridge", () => ({ bridge: {
   services: { status: mocks.status }, health: { onChanged: (listener: typeof mocks.changed) => { mocks.changed = listener; return () => { mocks.changed = undefined } } },
   license: { open: vi.fn() }, backups: {},
 } }))
-vi.mock("@desktop/lib/license", () => ({ useTenantPlan: () => "pro" }))
+vi.mock("@desktop/lib/license", () => ({ useTenantPlan: () => "pro", useLicense: () => ({ status: null, signedInTenantIds: new Set(), error: null, refresh: async () => {} }) }))
 vi.mock("@desktop/lib/backup-list", () => ({ useBackupList: () => ({ backups: [{
   id: "backup", timestamp: "2026-11-15T02:00:00Z", status: "Completed", totalPolicies: 10, counts: { DeviceConfigurations: 2, ConditionalAccessPolicies: 3, DeviceRegistrationPolicy: 4, AuthenticationContexts: 1 },
   scope: { excluded: [], description: "Everything" }, size: 2048, duration: 30,

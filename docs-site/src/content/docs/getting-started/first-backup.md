@@ -93,7 +93,7 @@ TenuVault is set up. Next:
 * Keep TenuVault running in the menu bar on macOS or the tray on Windows so schedules run. See [Settings reference](/settings/#background-runner).
 * Learn how to [restore supported configuration](/restore/) and [detect drift](/drift/).
 
-Once you have a successful backup, [practice an Intune restore](https://www.tenuvault.com/guides/intune-restore-drill) before you need one in an incident.
+Once you have a successful backup, practice a restore before you need one in an incident: [run a recovery drill](/restore/recovery-drill/) (Pro and MSP), or restore an item as a copy.
 
 ## Related pages
 

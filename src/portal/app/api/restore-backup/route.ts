@@ -12,6 +12,7 @@ import { graphCaller, Restorer, ApprovalCompletionRefused, DependencyMappingErro
 import { PROGRESS_ID, startProgress } from "~/lib/policies/restore-progress"
 import { backupOnlyRestoreMessage } from "../../../../shared/intune/restore-availability"
 import { restoreOrder, type Item } from "../../../../shared/intune/registry"
+import { DRILL_PREFIX } from "../../../../shared/intune/drill"
 import { grantedPermissions } from "../../../../shared/services/token"
 import { type NextRequest, NextResponse } from "next/server"
 export async function getAccessToken(tenantId: string, appId: string, clientSecret: string, scope: string, forceRefresh = false) {
@@ -79,6 +80,7 @@ export async function POST(request: NextRequest) {
       assignments = false,
       targetTenants,
       progressId,
+      prefix,
     } = body
 
     if (!tenantId || !appId || !clientSecret || !storageAccountName || !backupId) {
@@ -90,6 +92,10 @@ export async function POST(request: NextRequest) {
 
     if (!/^[a-zA-Z0-9_-]+$/.test(backupId) || !['full', 'selective'].includes(restoreType ?? 'full') || !['copy', 'replace'].includes(mode) || typeof assignments !== 'boolean') {
       return NextResponse.json({ error: 'Invalid backup or restore type' }, { status: 400 })
+    }
+    // Only a recovery drill names a prefix, and only for unassigned copies.
+    if (prefix !== undefined && (prefix !== DRILL_PREFIX || mode !== 'copy' || assignments)) {
+      return NextResponse.json({ error: 'Invalid copy name prefix' }, { status: 400 })
     }
     if (progressId !== undefined && (typeof progressId !== 'string' || !PROGRESS_ID.test(progressId))) {
       return NextResponse.json({ error: 'Invalid progress ID' }, { status: 400 })
@@ -130,7 +136,7 @@ export async function POST(request: NextRequest) {
       const done = targetTenants
         ? `Copied ${restoredCount} item${restoredCount === 1 ? '' : 's'} to ${targetTenants.length} tenant${targetTenants.length === 1 ? '' : 's'}`
         : mode === 'copy'
-        ? `Created ${restoredCount} ${assignments ? '' : 'unassigned '}[Restored] cop${restoredCount === 1 ? 'y' : 'ies'}`
+        ? `Created ${restoredCount} ${assignments ? '' : 'unassigned '}${prefix ?? '[Restored]'} cop${restoredCount === 1 ? 'y' : 'ies'}`
         : `Restored ${restoredCount} item${restoredCount === 1 ? '' : 's'} in place`
       // Replace in place leaves items that already match the backup alone; they count as done.
       const handled = restoredCount + unchangedCount
@@ -254,10 +260,10 @@ export async function POST(request: NextRequest) {
           return {
             targetTenantId: target.tenantId.toLowerCase(), graphToken: targetToken,
             restorer: new Restorer(graphCaller(targetToken, fetch, { tenant: target.tenantId, refreshToken: () => getAccessToken(target.tenantId, target.appId, clientSecret, "https://graph.microsoft.com/.default", true) }),
-              { mode: 'copy', assignments: false, prefix: '', crossTenant: true, repairScope: repairScope(target.tenantId), granted: grantedPermissions(targetToken), clientId: target.appId, operationId: correlated, auditProgress: onProgress, auditSubmitted: onSubmitted }),
+              { mode: 'copy', assignments: false, prefix: prefix ?? '', crossTenant: true, repairScope: repairScope(target.tenantId), granted: grantedPermissions(targetToken), clientId: target.appId, operationId: correlated, auditProgress: onProgress, auditSubmitted: onSubmitted }),
           }
         }))
-      : [{ graphToken, restorer: new Restorer(graphCaller(graphToken, fetch, { tenant: tenantId, refreshToken: () => getAccessToken(tenantId, appId, clientSecret, "https://graph.microsoft.com/.default", true) }), { mode, assignments, guardedRunId: typeof body.guardedRunId === "string" ? body.guardedRunId : undefined, approvalContext: requesterContext(graphToken, tenantId, body.justification), repairScope: repairScope(tenantId), granted: grantedPermissions(graphToken), clientId: appId, operationId: correlated, auditProgress: onProgress, auditSubmitted: onSubmitted }) }]
+      : [{ graphToken, restorer: new Restorer(graphCaller(graphToken, fetch, { tenant: tenantId, refreshToken: () => getAccessToken(tenantId, appId, clientSecret, "https://graph.microsoft.com/.default", true) }), { mode, assignments, ...(prefix ? { prefix } : {}), guardedRunId: typeof body.guardedRunId === "string" ? body.guardedRunId : undefined, approvalContext: requesterContext(graphToken, tenantId, body.justification), repairScope: repairScope(tenantId), granted: grantedPermissions(graphToken), clientId: appId, operationId: correlated, auditProgress: onProgress, auditSubmitted: onSubmitted }) }]
     try {
       if (dependencyMappings.length) for (const { restorer } of targets) await restorer.mapDependencies(dependencyMappings)
     } catch (error) {
@@ -287,7 +293,12 @@ export async function POST(request: NextRequest) {
             if (progress) progress.current = path
             const sourceId = manifest?.get(path)?.id
             audit?.started(index)
-            auditProgress.save = result => audit?.item(index, restoreAuditItem(path, result, sourceId))
+            auditProgress.save = result => {
+              audit?.item(index, restoreAuditItem(path, result, sourceId))
+              if (progress && result.action === 'created' && result.policyId && !progress.created.some(entry => entry.path === path && entry.targetTenantId === targetTenantId)) {
+                progress.created.push({ path, policyId: result.policyId, policyName: result.policyName, ...(targetTenantId ? { targetTenantId } : {}) })
+              }
+            }
             auditProgress.submitted = result => {
               const item: AuditJobItem = restoreAuditItem(path, result, sourceId)
               audit?.item(index, item, true)

@@ -176,6 +176,8 @@ export interface TenantLicenseStatus {
   shareNeedsSignIn: boolean
   /** Organization licenses: the masked key, such as ****ABCDEF. */
   displayKey: string | null
+  /** Key and organization licenses: an opaque value equal for tenants licensed by the same key; never the key or its id. */
+  licenseGroup?: string
   /** Why the last activation or refresh for this tenant failed. */
   message: string | null
 }
