@@ -319,7 +319,7 @@ export function RecoveryDrill({ tenant, backups, plan, active, copyTargets }: {
                         <label className="text-sm font-medium text-gray-700">Backup
                           <select value={backupId} onChange={(event) => setBackupId(event.target.value)} className="mt-1.5 h-11 w-full rounded-xl border border-border bg-background px-3 text-sm font-normal">
                             {usable.length === 0 && <option value="">No usable backup yet</option>}
-                            {usable.map((entry) => <option key={entry.id} value={entry.id}>{formatDate(entry.timestamp)} ({entry.totalPolicies} items{drillBackupState(entry.status) === "warnings" ? ", completed with warnings" : ""})</option>)}
+                            {usable.map((entry) => <option key={entry.id} value={entry.id}>{formatDate(entry.timestamp)} ({drillBackupState(entry.status) === "warnings" ? "warnings, " : ""}{entry.totalPolicies} items)</option>)}
                           </select>
                         </label>
                         <label className="text-sm font-medium text-gray-700">Restore into

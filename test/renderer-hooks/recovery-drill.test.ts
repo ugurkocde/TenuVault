@@ -141,7 +141,7 @@ it("offers a backup that completed with warnings, with the neutral note, and lea
   const container = await render("pro", ["CompletedWithWarnings", "Cancelled", "Failed", "Running", "Completed"])
   const options = [...container.querySelectorAll("option")].map((option) => option.textContent ?? "").filter((text) => text.includes("items"))
   expect(options).toHaveLength(2)
-  expect(options.filter((text) => text.includes("completed with warnings"))).toHaveLength(1)
+  expect(options.filter((text) => text.includes("(warnings, "))).toHaveLength(1)
   expect(container.textContent).toContain("This backup completed with warnings. Some items may be missing.")
   const select = container.querySelector("select")!
   await act(async () => {
