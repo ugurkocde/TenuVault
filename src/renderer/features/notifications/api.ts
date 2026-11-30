@@ -2,6 +2,8 @@ import type { Tenant } from "~/contexts/TenantContext"
 import { featureCall } from "../../lib/feature-api"
 import type { NotificationEnvelope, NotificationEventType, NotificationSeverity } from "../../../shared/notifications/envelope"
 import type { CardLayout } from "../../../shared/notifications/layout"
+import type { WebhookFormat } from "../../../shared/notifications/formats"
+import type { WebhookPreset } from "../../../shared/notifications/webhook-presets"
 import type { AlertConditions, AlertDelivery, WatcherAlerts } from "../../../shared/notifications/alerts"
 import type { WatcherDeployAck, WatcherDeployPlanInput, WatcherDeployView, WatcherPreflight } from "../../../shared/notifications/watcher-deploy"
 
@@ -32,8 +34,22 @@ export interface PublicChannel {
   headerName: string | null
   hasSecret: boolean
   signRequests: boolean
+  /** Webhooks only: body format and preset. Missing reads as Standard JSON, generic. */
+  format?: WebhookFormat
+  preset?: WebhookPreset
   recipients: EmailRecipient[]
   lastDelivery: DeliveryResult | null
+}
+
+/** A webhook delivery as built: the exact body, secrets and the address path hidden. */
+export interface WebhookRequestView {
+  method: string
+  url: string | null
+  format: WebhookFormat
+  preset: WebhookPreset
+  contentType: string
+  headers: Array<{ name: string; value: string }>
+  body: string
 }
 
 export interface NotificationRule {
@@ -136,6 +152,7 @@ export interface DeliveryDetail {
   channelTitle: string
   channelKind: ChannelKind | null
   envelope: NotificationEnvelope
+  request?: WebhookRequestView | null
 }
 
 export interface CopyRulesResult {
@@ -160,6 +177,8 @@ export interface AddChannelBody {
   headerName?: string
   headerValue?: string
   signRequests?: boolean
+  format?: WebhookFormat
+  preset?: WebhookPreset
   recipients?: EmailRecipient[]
 }
 
@@ -173,6 +192,8 @@ export interface UpdateChannelBody {
   headerName?: string
   headerValue?: string
   signRequests?: boolean
+  format?: WebhookFormat
+  preset?: WebhookPreset
   recipients?: EmailRecipient[]
 }
 
@@ -213,7 +234,7 @@ export const notificationsApi = {
   saveCardLayout: (tenant: Tenant, layout: CardLayout) => featureCall<{ layout: CardLayout; updatedAt: string | null }>(PATH, tenant, "save-card-layout", { layout }),
   /** Back to the standard card; free on every plan. */
   resetCardLayout: (tenant: Tenant) => featureCall<{ layout: CardLayout; updatedAt: null }>(PATH, tenant, "revoke-card-layout"),
-  previewEvent: (tenant: Tenant, channelId?: string) => featureCall<{ body: string; envelope: NotificationEnvelope }>(PATH, tenant, "preview-event", channelId ? { channelId } : {}),
+  previewEvent: (tenant: Tenant, channelId?: string) => featureCall<{ body: string; envelope: NotificationEnvelope; format?: WebhookFormat }>(PATH, tenant, "preview-event", channelId ? { channelId } : {}),
   addRule: (tenant: Tenant, body: RuleBody) => featureCall<{ rule: NotificationRule }>(PATH, tenant, "add-rule", { ...body }),
   updateRule: (tenant: Tenant, ruleId: string, body: RuleBody) => featureCall<{ rule: NotificationRule }>(PATH, tenant, "update-rule", { ruleId, ...body }),
   revokeRule: (tenant: Tenant, ruleId: string) => featureCall<{ removed: string }>(PATH, tenant, "revoke-rule", { ruleId }),

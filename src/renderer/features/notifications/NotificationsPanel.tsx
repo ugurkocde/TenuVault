@@ -7,6 +7,8 @@ import { useTenants } from "~/contexts/TenantContext"
 import type { Plan } from "../../../shared/plans"
 import { emailHtml, cardOf, teamsWorkflowsPayload } from "../../../shared/notifications/render"
 import { DEFAULT_CARD_LAYOUT, styleFor } from "../../../shared/notifications/layout"
+import type { WebhookFormat } from "../../../shared/notifications/formats"
+import { channelFormat, WEBHOOK_FORMAT_INFO, WEBHOOK_PRESET_INFO, WEBHOOK_PRESETS, type WebhookPreset } from "../../../shared/notifications/webhook-presets"
 import { canUse } from "../../components/PlanGate"
 import { PlanBadge, UpgradeNote } from "../../components/UpgradeNote"
 import { settingsHref } from "../../lib/settings-section"
@@ -38,6 +40,7 @@ import {
   type NotificationRule,
   type NotificationsStatus,
   type AlertPreview,
+  type DeliveryDetail,
   type PublicChannel,
   type UpdateChannelBody,
 } from "./api"
@@ -248,17 +251,43 @@ function DeliveryDialog({ tenant, deliveryId, onClose }: { tenant: Tenant; deliv
           <div className="space-y-3">
             <div className="flex flex-wrap gap-2" role="group" aria-label="Show as">
               {(["message", "teams", "json"] as const).map((entry) => (
-                <button key={entry} type="button" className={pillClass(view === entry)} aria-pressed={view === entry} onClick={() => setView(entry)}>{entry === "message" ? "Email" : entry === "teams" ? "Teams card" : "Webhook JSON"}</button>
+                <button key={entry} type="button" className={pillClass(view === entry)} aria-pressed={view === entry} onClick={() => setView(entry)}>{entry === "message" ? "Email" : entry === "teams" ? "Teams card" : detail.data?.request ? "Webhook request" : "Webhook JSON"}</button>
               ))}
             </div>
             {view === "message" && <iframe title="Email as sent" sandbox="" className="h-[520px] w-full rounded-2xl border border-gray-200 bg-white" srcDoc={`<!doctype html><meta charset="utf-8">${emailHtml(envelope)}`} />}
             {view === "teams" && <div className="rounded-2xl bg-gray-50 p-4 dark:bg-gray-900"><CardPreview card={cardOf(teamsWorkflowsPayload(envelope, styleFor(layout.data?.layout ?? DEFAULT_CARD_LAYOUT, envelope.type)))} theme="light" /></div>}
-            {view === "json" && <pre className="max-h-[520px] overflow-auto rounded-2xl bg-gray-50 p-4 text-xs text-gray-800 dark:bg-gray-900 dark:text-gray-100" tabIndex={0}>{JSON.stringify(envelope, null, 2)}</pre>}
+            {view === "json" && detail.data?.request && <WebhookRequestPanel request={detail.data.request} />}
+            {view === "json" && !detail.data?.request && <pre className="max-h-[520px] overflow-auto rounded-2xl bg-gray-50 p-4 text-xs text-gray-800 dark:bg-gray-900 dark:text-gray-100" tabIndex={0}>{JSON.stringify(envelope, null, 2)}</pre>}
             <p className="text-xs text-gray-500">Built again from the stored event with today's design, so a card layout changed since may look different from what arrived.</p>
           </div>
         )}
       </DialogContent>
     </Dialog>
+  )
+}
+
+/** A webhook delivery as built: the body byte for byte, the headers with every secret hidden. */
+function WebhookRequestPanel({ request }: { request: NonNullable<DeliveryDetail["request"]> }) {
+  return (
+    <div className="space-y-2">
+      <p className="text-sm text-gray-700">
+        <span className="font-mono text-xs">{request.method} {request.url ?? ""}</span>
+        <span className="ml-2 inline-flex gap-1 align-middle">
+          <Chip tone="neutral">{WEBHOOK_FORMAT_INFO[request.format].label}</Chip>
+          {request.preset !== "generic" && <Chip tone="neutral">{WEBHOOK_PRESET_INFO[request.preset].label}</Chip>}
+        </span>
+      </p>
+      <dl className="grid grid-cols-[minmax(0,auto)_minmax(0,1fr)] gap-x-3 gap-y-1 rounded-2xl bg-gray-50 p-3 font-mono text-xs text-gray-800 dark:bg-gray-900 dark:text-gray-100" aria-label="Request headers">
+        {request.headers.map((header) => (
+          <div key={header.name} className="contents">
+            <dt className="text-gray-500">{header.name}</dt>
+            <dd className="break-all">{header.value}</dd>
+          </div>
+        ))}
+      </dl>
+      <pre className="max-h-[420px] overflow-auto whitespace-pre-wrap break-all rounded-2xl bg-gray-50 p-4 text-xs text-gray-800 dark:bg-gray-900 dark:text-gray-100" tabIndex={0} aria-label="Request body as sent">{request.body}</pre>
+      <p className="text-xs text-gray-500">The body exactly as it was sent. Secrets and the path of the address are hidden.</p>
+    </div>
   )
 }
 
@@ -314,9 +343,9 @@ function ChannelsTile({ tenant, channels, rules, licensed, active, onChanged }: 
         <DialogContent className="max-w-2xl">
           <DialogHeader>
             <DialogTitle>Event preview</DialogTitle>
-            <DialogDescription>This is the test event envelope for this channel. Webhooks receive it as JSON, Teams as an Adaptive Card, email as a formatted message, built from these same fields.</DialogDescription>
+            <DialogDescription>This is the test event for this channel. Webhooks receive it in their body format (shown here for a webhook channel), Teams as an Adaptive Card, email as a formatted message, built from these same fields.</DialogDescription>
           </DialogHeader>
-          <pre className="max-h-96 overflow-auto rounded-2xl bg-gray-50 p-4 text-xs text-gray-800 dark:bg-gray-900 dark:text-gray-100" tabIndex={0}>{preview}</pre>
+          <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-all rounded-2xl bg-gray-50 p-4 text-xs text-gray-800 dark:bg-gray-900 dark:text-gray-100" tabIndex={0}>{preview}</pre>
         </DialogContent>
       </Dialog>
     </Tile>
@@ -327,6 +356,13 @@ function channelTarget(channel: PublicChannel): string {
   if (channel.kind === "local") return "System notification on this computer"
   if (channel.kind === "email") return channel.recipients.map((recipient) => (recipient.type === "address" ? recipient.address : recipient.displayName ?? `Group ${recipient.groupId}`)).join(", ")
   return channel.urlHost ?? CHANNEL_KIND_LABELS[channel.kind]
+}
+
+/** The preset and body format of a webhook channel; nothing for a generic Standard JSON one. */
+function WebhookFormatChip({ channel }: { channel: PublicChannel }) {
+  const { format, preset } = channelFormat(channel)
+  if (preset === "generic" && format === "envelope-v1") return null
+  return <Chip tone="neutral">{preset === "generic" ? WEBHOOK_FORMAT_INFO[format].label : `${WEBHOOK_PRESET_INFO[preset].label}, ${WEBHOOK_FORMAT_INFO[format].label}`}</Chip>
 }
 
 function ChannelRow({ tenant, channel, licensed, ruleCount, onChanged, onEdit, onRemove, onPreview }: { tenant: Tenant; channel: PublicChannel; licensed: boolean; ruleCount: number; onChanged: () => void; onEdit: () => void; onRemove: () => void; onPreview: () => void }) {
@@ -360,6 +396,7 @@ function ChannelRow({ tenant, channel, licensed, ruleCount, onChanged, onEdit, o
         <span className="font-medium text-gray-900">{channel.title}</span>
         <Chip tone="neutral">{CHANNEL_KIND_LABELS[channel.kind]}</Chip>
         <span className="text-sm text-gray-500">{channelTarget(channel)}</span>
+        {channel.kind === "webhook" && <WebhookFormatChip channel={channel} />}
         {channel.hasSecret && <Chip tone="neutral">{channel.signRequests ? "Signing secret set" : `Secret header ${channel.headerName ?? ""} set`}</Chip>}
         <span className="text-sm text-gray-500">{ruleCount === 0 ? "Used by no alert" : `Used by ${ruleCount} alert${ruleCount === 1 ? "" : "s"}`}</span>
       </div>
@@ -482,6 +519,34 @@ function useGroupRecipientPermissionWarning(tenant: Tenant): string | null {
   return missing.length ? `Group recipients need ${missing.join(", ")} to resolve member email addresses. Check Settings > Services and permissions.` : null
 }
 
+/** Where a webhook posts: a generic endpoint or a log platform preset, one line each. */
+function WebhookPresetPicker({ value, onChange }: { value: WebhookPreset; onChange: (preset: WebhookPreset) => void }) {
+  return (
+    <fieldset className="space-y-1.5">
+      <legend className="text-sm text-gray-700">Send to</legend>
+      <div className="grid gap-2 sm:grid-cols-2">
+        {WEBHOOK_PRESETS.map((id) => {
+          const info = WEBHOOK_PRESET_INFO[id]
+          const selected = value === id
+          return (
+            <label
+              key={id}
+              data-webhook-preset={id}
+              className={`flex cursor-pointer items-start gap-2 rounded-2xl border p-3 text-sm transition-colors focus-within:ring-2 focus-within:ring-coral-500 ${selected ? "border-coral-500 bg-coral-50 dark:bg-coral-900/30" : "border-gray-200 hover:bg-gray-50 dark:hover:bg-gray-900"}`}
+            >
+              <input type="radio" name="webhook-preset" value={id} checked={selected} onChange={() => onChange(id)} className="mt-0.5 size-4 accent-coral-600" aria-describedby={`webhook-preset-${id}`} />
+              <span className="min-w-0">
+                <span className="block font-medium text-gray-900">{info.label}</span>
+                <span id={`webhook-preset-${id}`} className="block text-xs text-gray-500">{info.description}</span>
+              </span>
+            </label>
+          )
+        })}
+      </div>
+    </fieldset>
+  )
+}
+
 function ChannelDialog({ tenant, channel, open, onClose, onSaved }: { tenant: Tenant; channel?: PublicChannel; open: boolean; onClose: () => void; onSaved: (channel?: PublicChannel) => void }) {
   const mailPermission = useOptionalPermission(tenant, "notificationEmail")
   const groupWarning = useGroupRecipientPermissionWarning(tenant)
@@ -493,6 +558,20 @@ function ChannelDialog({ tenant, channel, open, onClose, onSaved }: { tenant: Te
   const [headerValue, setHeaderValue] = useState("")
   const [clearSecret, setClearSecret] = useState(false)
   const [signRequests, setSignRequests] = useState(channel?.signRequests ?? false)
+  const stored = channelFormat(channel ?? {})
+  const [preset, setPreset] = useState<WebhookPreset>(stored.preset)
+  const [format, setFormat] = useState<WebhookFormat>(stored.format)
+  const presetInfo = WEBHOOK_PRESET_INFO[preset]
+  const fixedHeader = Boolean(presetInfo.headerName) && !presetInfo.headerEditable
+  const usesSecret = kind !== "webhook" || presetInfo.usesSecret
+  // A preset brings its own header name and default format; the stored secret is never shown.
+  const choosePreset = (next: WebhookPreset) => {
+    const info = WEBHOOK_PRESET_INFO[next]
+    setPreset(next)
+    setFormat(next === stored.preset ? stored.format : next === "generic" ? "envelope-v1" : info.formats[0]!)
+    setHeaderName(info.headerName ?? (next === stored.preset ? channel?.headerName ?? "" : ""))
+    if (!info.usesSecret) setSignRequests(false)
+  }
   const [rows, setRows] = useState<RecipientRow[]>(
     channel?.recipients.length
       ? channel.recipients.map((recipient) => (recipient.type === "address" ? { type: "address", value: recipient.address } : { type: "group", value: recipient.groupId, displayName: recipient.displayName ?? null }))
@@ -502,11 +581,18 @@ function ChannelDialog({ tenant, channel, open, onClose, onSaved }: { tenant: Te
   // On edit, a stored secret counts unless it is being removed; the value itself is never shown.
   const keptSecret = Boolean(channel?.hasSecret) && !clearSecret
   const hasSecretValue = Boolean(headerValue) || keptSecret
-  const headerPairIncomplete = kind === "webhook" && !clearSecret && !signRequests && Boolean(headerName.trim()) !== hasSecretValue
+  const needsPresetSecret = kind === "webhook" && fixedHeader && !hasSecretValue
+  const headerPairIncomplete = kind === "webhook" && usesSecret && !clearSecret && !signRequests && Boolean(headerName.trim()) !== hasSecretValue
   const secretHint =
-    kind !== "webhook" || clearSecret
+    kind !== "webhook" || !usesSecret
       ? null
-      : signRequests && !hasSecretValue
+      : needsPresetSecret
+        ? `${presetInfo.label} needs the ${presetInfo.secretLabel}.`
+        : clearSecret
+          ? null
+          : keptSecret && preset !== stored.preset && fixedHeader && !headerValue
+            ? `The stored secret is sent as the ${presetInfo.secretLabel}. Enter the ${presetInfo.secretLabel} to replace it.`
+            : signRequests && !hasSecretValue
         ? "Request signing needs a secret value."
         : !signRequests && hasSecretValue && !headerName.trim()
           ? "Add a header name for this secret, or turn on request signing to use the value as the signing secret."
@@ -514,7 +600,7 @@ function ChannelDialog({ tenant, channel, open, onClose, onSaved }: { tenant: Te
             ? "Add the secret value for this header, or clear the header name."
             : null
   const needsUrl = (kind === "webhook" || kind === "teams") && !editing
-  const valid = kind === "email" ? recipients.length > 0 : kind === "local" ? true : (!needsUrl || Boolean(url.trim())) && (!signRequests || hasSecretValue) && !headerPairIncomplete
+  const valid = kind === "email" ? recipients.length > 0 : kind === "local" ? true : (!needsUrl || Boolean(url.trim())) && (!signRequests || hasSecretValue) && !headerPairIncomplete && !needsPresetSecret
   const save = useMutation({
     mutationFn: () => {
       if (!channel) {
@@ -525,7 +611,11 @@ function ChannelDialog({ tenant, channel, open, onClose, onSaved }: { tenant: Te
             ? { recipients }
             : {
                 url: url.trim(),
-                ...(kind === "webhook" ? { headerName: headerName.trim() || undefined, headerValue: headerValue || undefined, signRequests } : {}),
+                ...(kind === "webhook"
+                  ? usesSecret
+                    ? { preset, format, headerName: headerName.trim() || undefined, headerValue: headerValue || undefined, signRequests }
+                    : { preset, format }
+                  : {}),
               }),
         })
       }
@@ -533,9 +623,13 @@ function ChannelDialog({ tenant, channel, open, onClose, onSaved }: { tenant: Te
       if (title.trim() && title.trim() !== channel.title) body.title = title.trim()
       if (url.trim()) body.url = url.trim()
       if (kind === "webhook") {
-        if (clearSecret) body.clearSecret = true
+        if (preset !== stored.preset) body.preset = preset
+        if (format !== stored.format) body.format = format
+        if (!usesSecret) {
+          // Sumo Logic takes no secret; the server removes a stored one.
+        } else if (clearSecret) body.clearSecret = true
         else {
-          if (headerName.trim() !== (channel.headerName ?? "")) body.headerName = headerName.trim()
+          if (!fixedHeader && headerName.trim() !== (channel.headerName ?? "")) body.headerName = headerName.trim()
           if (headerValue) body.headerValue = headerValue
           if (signRequests !== channel.signRequests) body.signRequests = signRequests
         }
@@ -548,7 +642,7 @@ function ChannelDialog({ tenant, channel, open, onClose, onSaved }: { tenant: Te
   })
   return (
     <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
-      <DialogContent className="max-w-2xl">
+      <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto">
         <DialogHeader>
           <DialogTitle>{editing ? `Edit ${channel!.title}` : "Add a channel"}</DialogTitle>
           <DialogDescription>
@@ -582,19 +676,40 @@ function ChannelDialog({ tenant, channel, open, onClose, onSaved }: { tenant: Te
               </ol>
             </div>
           )}
+          {kind === "webhook" && <WebhookPresetPicker value={preset} onChange={choosePreset} />}
           {(kind === "webhook" || kind === "teams") && (
             <label className="block text-sm text-gray-700">
               {kind === "teams" ? "Workflows URL" : "https URL"}
-              <Input className="mt-1" type="url" required={!editing} maxLength={2000} placeholder={editing ? `Leave empty to keep the current URL (${channel?.urlHost ?? "stored"})` : "https://"} value={url} onChange={(event) => setUrl(event.target.value)} />
+              <Input className="mt-1" type="url" required={!editing} maxLength={2000} placeholder={editing ? `Leave empty to keep the current URL (${channel?.urlHost ?? "stored"})` : kind === "webhook" ? presetInfo.urlPlaceholder : "https://"} value={url} aria-describedby={kind === "webhook" ? "webhook-url-hint" : undefined} onChange={(event) => setUrl(event.target.value)} />
               {editing && kind === "teams" && <span className="mt-1 block text-xs text-gray-500">Paste a new Workflows URL when the old workflow was deleted or its owner left.</span>}
+              {kind === "webhook" && <span id="webhook-url-hint" className="mt-1 block text-xs text-gray-500">{presetInfo.urlHint}</span>}
             </label>
           )}
           {kind === "webhook" && (
+            <label className="block text-sm text-gray-700">
+              Body format
+              <select name="format" className={`${selectClass} mt-1 block w-full`} value={format} aria-describedby="webhook-format-hint" onChange={(event) => setFormat(event.target.value as WebhookFormat)}>
+                {presetInfo.formats.map((entry) => <option key={entry} value={entry}>{WEBHOOK_FORMAT_INFO[entry].label}</option>)}
+              </select>
+              <span id="webhook-format-hint" className="mt-1 block text-xs text-gray-500">{WEBHOOK_FORMAT_INFO[format].description}</span>
+            </label>
+          )}
+          {kind === "webhook" && !usesSecret && (
+            <p className="rounded-2xl bg-gray-50 p-3 text-sm text-gray-700 dark:bg-gray-900">
+              {presetInfo.label} needs no secret: the source address is the credential. Anyone with it can send data to your source, so keep it private.
+              {channel?.hasSecret && " Saving removes the secret stored for this channel."}
+            </p>
+          )}
+          {kind === "webhook" && usesSecret && (
             <>
               <div className="grid gap-3 sm:grid-cols-2">
-                <label className="block text-sm text-gray-700">Secret header name (optional)<Input className="mt-1" maxLength={64} value={headerName} disabled={clearSecret} onChange={(event) => setHeaderName(event.target.value)} /></label>
-                <label className="block text-sm text-gray-700">Secret value<Input className="mt-1" type="password" autoComplete="off" maxLength={2000} value={headerValue} disabled={clearSecret} placeholder={channel?.hasSecret ? "Leave empty to keep the current secret" : undefined} onChange={(event) => setHeaderValue(event.target.value)} /></label>
+                <label className="block text-sm text-gray-700">
+                  {fixedHeader ? "Secret header" : preset === "generic" ? "Secret header name (optional)" : "Secret header name"}
+                  <Input className="mt-1" maxLength={64} value={fixedHeader ? presetInfo.headerName ?? "" : headerName} readOnly={fixedHeader} aria-readonly={fixedHeader || undefined} disabled={clearSecret} onChange={(event) => setHeaderName(event.target.value)} />
+                </label>
+                <label className="block text-sm text-gray-700">{presetInfo.secretLabel}<Input className="mt-1" type="password" autoComplete="off" maxLength={2000} value={headerValue} disabled={clearSecret} placeholder={channel?.hasSecret ? "Leave empty to keep the current secret" : undefined} onChange={(event) => setHeaderValue(event.target.value)} /></label>
               </div>
+              {presetInfo.secretHelp && <p className="text-xs text-gray-500">{presetInfo.secretHelp}</p>}
               {channel?.hasSecret && (
                 <label className="flex items-center gap-2 text-sm text-gray-700">
                   <input type="checkbox" className="size-4 accent-coral-600" checked={clearSecret} onChange={(event) => { setClearSecret(event.target.checked); if (event.target.checked) setSignRequests(false) }} />

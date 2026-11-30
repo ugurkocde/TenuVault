@@ -33,6 +33,8 @@ export interface WebhookPresetInfo {
   secretPrefix: string
   /** Label of the secret field. */
   secretLabel: string
+  /** One line under the secret field, when the preset needs one. */
+  secretHelp?: string
   /** Whether the preset takes a secret at all. */
   usesSecret: boolean
   /** Body formats the destination accepts, the first is the default. */
@@ -43,7 +45,7 @@ export const WEBHOOK_PRESET_INFO: Record<WebhookPreset, WebhookPresetInfo> = {
   generic: {
     id: "generic",
     label: "Generic webhook",
-    description: "Any https endpoint. Optional secret header and HMAC signing.",
+    description: "Any https endpoint, with an optional secret header or HMAC signing.",
     urlHint: "Any public https address that accepts a POST.",
     urlPlaceholder: "https://example.com/hooks/tenuvault",
     headerName: null,
@@ -56,20 +58,21 @@ export const WEBHOOK_PRESET_INFO: Record<WebhookPreset, WebhookPresetInfo> = {
   "splunk-raw": {
     id: "splunk-raw",
     label: "Splunk HEC (raw)",
-    description: "HTTP Event Collector raw endpoint. Paste the bare HEC token; TenuVault adds \"Splunk \" in front.",
+    description: "HTTP Event Collector, raw endpoint. Paste the bare HEC token.",
     urlHint: "https://<host>:8088/services/collector/raw, or on Splunk Cloud https://http-inputs-<stack>.splunkcloud.com/services/collector/raw. With a JSON format, add ?sourcetype=_json so Splunk extracts the fields. Turn indexer acknowledgment off for this token.",
     urlPlaceholder: "https://splunk.example.com:8088/services/collector/raw",
     headerName: "Authorization",
     headerEditable: false,
     secretPrefix: "Splunk ",
     secretLabel: "HEC token",
+    secretHelp: "Paste the token alone. TenuVault sends it as \"Splunk <token>\".",
     usesSecret: true,
     formats: ["flat-json", "cef", "envelope-v1"],
   },
   datadog: {
     id: "datadog",
     label: "Datadog",
-    description: "Logs intake API v2. Each event becomes one log with source and service tenuvault.",
+    description: "Logs intake API v2, one log per event, source tenuvault.",
     urlHint: "https://http-intake.logs.<site>/api/v2/logs, where <site> is your Datadog site, for example datadoghq.com, us3.datadoghq.com or datadoghq.eu.",
     urlPlaceholder: "https://http-intake.logs.datadoghq.com/api/v2/logs",
     headerName: "DD-API-KEY",
@@ -82,7 +85,7 @@ export const WEBHOOK_PRESET_INFO: Record<WebhookPreset, WebhookPresetInfo> = {
   sumo: {
     id: "sumo",
     label: "Sumo Logic",
-    description: "HTTP Logs and Metrics Source. The source address is the credential, so no secret is needed.",
+    description: "HTTP Logs and Metrics Source. The address is the credential.",
     urlHint: "The address of an HTTP Logs and Metrics Source. Anyone with this address can send data to it: treat it like a password.",
     urlPlaceholder: "https://endpoint1.collection.sumologic.com/receiver/v1/http/...",
     headerName: null,
@@ -95,13 +98,14 @@ export const WEBHOOK_PRESET_INFO: Record<WebhookPreset, WebhookPresetInfo> = {
   "elastic-agent": {
     id: "elastic-agent",
     label: "Elastic Agent",
-    description: "Custom HTTP Endpoint Logs integration. Set the same secret header name and value in the integration.",
+    description: "Custom HTTP Endpoint Logs integration with a secret header.",
     urlHint: "The public https address in front of the Elastic Agent that runs the Custom HTTP Endpoint Logs integration, including its URL path.",
     urlPlaceholder: "https://elastic-agent.example.com/tenuvault",
     headerName: "X-Elastic-Secret",
     headerEditable: true,
     secretPrefix: "",
     secretLabel: "Secret value",
+    secretHelp: "Enter the same header name and value in the integration's secret settings.",
     usesSecret: true,
     formats: ["flat-json", "envelope-v1"],
   },
