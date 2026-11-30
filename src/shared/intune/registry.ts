@@ -425,8 +425,9 @@ const patch = (body: Item): Step => ({ method: "PATCH", path: "{collection}/{id}
  * restoring it without its AppLocker rules would change which apps may open protected data.
  */
 const APP_LOCKER_LISTS = ["protectedAppLockerFiles", "exemptAppLockerFiles"] as const
-const WIP_APP_LOCKER = "This policy uses AppLocker files. Microsoft Graph does not return their content, so restoring the policy would leave out its AppLocker rules. Recreate the policy in Intune with the original AppLocker files."
-const usesAppLocker = (item: Item) => APP_LOCKER_LISTS.some((list) => collection(item[list]).length > 0)
+const WIP_APP_LOCKER = "This policy uses AppLocker files, or its backup does not record whether it does. Microsoft Graph does not return their content, so restoring the policy could leave out its AppLocker rules. Recreate the policy in Intune with the original AppLocker files."
+/** A snapshot that does not record both lists, such as an imported or edited one, counts as using AppLocker files. */
+const usesAppLocker = (item: Item) => APP_LOCKER_LISTS.some((list) => !Array.isArray(item[list]) || collection(item[list]).length > 0)
 
 const DERIVED_CREDENTIAL_TYPE = "#microsoft.graph.deviceManagementDerivedCredentialSettings"
 const DERIVED_CREDENTIAL_LIMIT = "Intune keeps one derived credential setting per tenant and does not let it be changed. To restore it, delete the current setting in Intune first, then restore this one as new."
@@ -964,6 +965,9 @@ export const INTUNE_TYPES: IntuneType[] = [
     path: "deviceAppManagement/mdmWindowsInformationProtectionPolicies",
     nameKey: "displayName",
     expand: "assignments,protectedAppLockerFiles,exemptAppLockerFiles",
+    // Graph answers the AppLocker file lists only through $expand, with an empty ID on every entry, so they are
+    // stored as returned. Completing them like other collections would reject the whole policy for those IDs.
+    expandedCollections: ["assignments"],
     restore: "create",
     assign: { key: "assignments" },
     readOnly: ["protectedAppLockerFiles", "exemptAppLockerFiles", "isAssigned"],

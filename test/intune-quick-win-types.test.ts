@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs"
 import { describe, expect, it } from "vitest"
 import { readObject } from "../src/shared/intune/read"
 import { typeForFolder, type Item } from "../src/shared/intune/registry"
@@ -88,6 +89,34 @@ describe("Windows Information Protection policies for enrolled devices", () => {
     expect(buildUpdatePlan(type, live, ID, { current: live })).toEqual([
       expect.objectContaining({ method: "PATCH", path: `deviceAppManagement/mdmWindowsInformationProtectionPolicies/${ID}` }),
     ])
+  })
+
+  it("is backed up even when it uses AppLocker files, whose entries Graph returns with an empty ID", async () => {
+    const withFiles = { ...live, protectedAppLockerFiles: [{ displayName: "tv07-protected.xml", fileHash: "FsiI1pu7", file: null, id: "", version: null }] }
+    // Like the backup engine's reader: every collection it completes must have an ID on each entry, as GraphSession checks.
+    const completed: string[] = []
+    const snapshot = await readObject(type, ID, {
+      detailVersion: "beta",
+      get: async () => structuredClone(withFiles),
+      list: async (path) => { throw new Error(`unexpected list ${path}`) },
+      completeList: async (path, page) => {
+        completed.push(path)
+        const entries = ((page as { value?: Item[] })?.value ?? []) as Item[]
+        if (entries.some((entry) => typeof entry.id !== "string" || !entry.id)) throw new Error("Microsoft Graph returned a collection entry without id")
+        return entries
+      },
+    })
+    expect(completed).toEqual([`deviceAppManagement/mdmWindowsInformationProtectionPolicies/${ID}/assignments`])
+    expect(snapshot.protectedAppLockerFiles).toEqual(withFiles.protectedAppLockerFiles)
+    // The cloud runbook completes only the assignments too.
+    const runbook = readFileSync(new URL("../resources/runbooks/Invoke-TenuVaultBackup.ps1", import.meta.url), "utf8")
+    expect(runbook.split("\n").find((line) => line.includes("Folder = 'WindowsInformationProtectionMdm'"))).toContain("ExpandedCollections = @('assignments')")
+  })
+
+  it("is not restored from a snapshot that does not record its AppLocker file lists", () => {
+    const { protectedAppLockerFiles: _protected, ...withoutLists } = live
+    expect(() => buildRestorePlan(type, withoutLists)).toThrow(/does not record whether it does/)
+    expect(() => buildUpdatePlan(type, live, ID, { current: withoutLists })).toThrow(/AppLocker files/)
   })
 
   it("is never restored when it uses AppLocker files, whose content Graph does not return", () => {
