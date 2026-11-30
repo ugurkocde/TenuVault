@@ -86,14 +86,13 @@ describe("planGuard for a restore into another tenant", () => {
     expect((await refused(response, "otherTenantRestore")).error).toBe(OTHER_TENANT_RESTORE_NOTE)
   })
 
-  it("refuses bulk runs, replace in place and restoring assignments on Pro", async () => {
-    const tenants = [pro(A), pro(B), pro(C)]
-    for (const body of [
-      { targetTenants: [{ tenantId: B, appId: B }, { tenantId: C, appId: C }] },
-      { bulk: true },
-      { mode: "replace" },
-      { assignments: true },
-    ]) await refused(await guard(proPlans, tenants)(request(body)))
+  it.each([
+    ["two targets", { targetTenants: [{ tenantId: B, appId: B }, { tenantId: C, appId: C }] }],
+    ["a bulk run", { bulk: true }],
+    ["replace in place", { mode: "replace" }],
+    ["restoring assignments", { assignments: true }],
+  ])("refuses %s on Pro", async (_name, body) => {
+    await refused(await guard(proPlans, [pro(A), pro(B), pro(C)])(request(body)))
   })
 
   it("fails closed when the license data is missing or cannot be read", async () => {
