@@ -1,3 +1,4 @@
+import { backupCompleteness } from "./drift"
 import { COMMON_READ_ONLY, restoreCapability, typeForFolder, type Area, type IntuneType, type Item } from "./registry"
 
 /**
@@ -30,6 +31,24 @@ const DRILL_AREAS: ReadonlySet<Area> = new Set<Area>([
  * requires approvals at once, and a device cleanup rule deletes stale devices on its own.
  */
 const ACTIVE_WITHOUT_ASSIGNMENT: ReadonlySet<string> = new Set(["multiadminapprovalpolicies", "devicecleanuprules"])
+
+/** The note a drill shows and logs for a backup that completed with warnings. Same wording as the restore wizard. */
+export const BACKUP_WARNINGS_NOTE = "This backup completed with warnings. Some items may be missing."
+
+/**
+ * Whether a backup can be the source of a drill: a complete one, or one that completed with
+ * warnings (items it lost are simply not offered). Cancelled, failed, running, incomplete and
+ * unknown backups are refused. The main process and the renderer both decide with this.
+ */
+export function drillBackupState(status: unknown): "complete" | "warnings" | "refused" {
+  const state = backupCompleteness(status)
+  return state === "incomplete" ? "refused" : state
+}
+
+/** Why a backup cannot be the source of a drill, or null when it can. */
+export function drillBackupBlocker(status: unknown): string | null {
+  return drillBackupState(status) === "refused" ? "A drill needs a backup that finished. Choose a complete backup or one that completed with warnings." : null
+}
 
 /** Why a backup folder cannot be part of a drill, or null when it can. */
 export function drillBlocker(folder: string): string | null {
@@ -162,6 +181,8 @@ export interface DrillRecord {
   totalSeconds: number | null
   backupId: string
   backupTakenAt: string | null
+  /** True when the source backup completed with warnings. Absent on drills recorded before this was kept. */
+  backupHadWarnings?: boolean
   sourceTenantId: string
   targetTenantId: string
   appVersion: string | null

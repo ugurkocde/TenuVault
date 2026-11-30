@@ -7,6 +7,8 @@ import {
   DRILL_PREFIX,
   MAX_DRILL_ITEMS,
   carriesDrillPrefix,
+  drillBackupBlocker,
+  drillBackupState,
   comparableCopy,
   drillBlocker,
   drillSummary,
@@ -123,12 +125,14 @@ async function readItems(deps: FeatureDeps, tenantId: string, backupId: string, 
   return paths.map((path) => items.find((item) => item?.path === path) ?? { path, folder: path.split("/")[1] ?? "", name: (path.split("/")[2] ?? "").replace(/\.json$/, ""), error: "The backup file could not be read." })
 }
 
-async function backupTime(deps: FeatureDeps, tenantId: string, backupId: string): Promise<string | null> {
+async function backupInfo(deps: FeatureDeps, tenantId: string, backupId: string): Promise<{ takenAt: string | null; warnings: boolean }> {
   const listing = await json(await deps.api("/api/list-backups", tenantId), "The backup list is unavailable")
-  const backups = (Array.isArray(listing.backups) ? listing.backups : []) as Array<{ id?: unknown; timestamp?: unknown }>
+  const backups = (Array.isArray(listing.backups) ? listing.backups : []) as Array<{ id?: unknown; timestamp?: unknown; status?: unknown }>
   const found = backups.find((backup) => backup.id === backupId)
   if (!found) throw new FeatureError("That backup was not found for this tenant.", 404)
-  return typeof found.timestamp === "string" ? found.timestamp : null
+  const blocker = drillBackupBlocker(found.status)
+  if (blocker) throw new FeatureError(blocker)
+  return { takenAt: typeof found.timestamp === "string" ? found.timestamp : null, warnings: drillBackupState(found.status) === "warnings" }
 }
 
 function parsePaths(body: Body, backupId: string): string[] {
@@ -180,14 +184,14 @@ export async function runDrill(context: ActionContext): Promise<Stored<DrillReco
       deps.records.update<DrillRecord>(DOMAINS.recoveryDrills, tenantId, record.id, (current) => ({ ...current, ...change }), { actor, reason })!
 
     try {
-      const backupTakenAt = await backupTime(deps, tenantId, backupId)
+      const { takenAt: backupTakenAt, warnings: backupHadWarnings } = await backupInfo(deps, tenantId, backupId)
       const snapshots = await readItems(deps, tenantId, backupId, paths)
       for (const item of items) {
         const entry = snapshots.find((snapshot) => snapshot.path === item.path)
         if (entry?.name) item.name = entry.name
         item.sourceId = typeof entry?.snapshot?.id === "string" ? entry.snapshot.id : null
       }
-      save({ items, backupTakenAt }, "Recovery drill backup read")
+      save({ items, backupTakenAt, backupHadWarnings }, "Recovery drill backup read")
 
       const progressId = typeof body.progressId === "string" && /^[a-zA-Z0-9-]{8,64}$/.test(body.progressId) ? body.progressId : randomUUID()
       const finishedAt = new Map<string, string>()

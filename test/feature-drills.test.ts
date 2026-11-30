@@ -38,7 +38,7 @@ function fakeGraph(objects: Record<string, Item>, options: { deleteStatus?: numb
   return { graph, requests, objects }
 }
 
-function setup(options: { plans?: Record<string, "community" | "pro" | "msp">; live?: Record<string, Item>; restore?: (body: Record<string, unknown>) => Response } = {}) {
+function setup(options: { plans?: Record<string, "community" | "pro" | "msp">; live?: Record<string, Item>; restore?: (body: Record<string, unknown>) => Response; backupStatus?: string } = {}) {
   const live = fakeGraph(options.live ?? {
     [`deviceManagement/deviceConfigurations/${COPY_A}`]: { ...snapshotA, id: COPY_A, displayName: "[Drill] Wifi", roleScopeTagIds: ["5"], assignments: [], createdDateTime: "2026-11-29T10:00:00Z" },
     [`deviceManagement/deviceCompliancePolicies/${COPY_B}`]: { ...snapshotB, id: COPY_B, displayName: "[Drill] Windows", passwordRequired: false, password: "other-secret" },
@@ -52,7 +52,7 @@ function setup(options: { plans?: Record<string, "community" | "pro" | "msp">; l
     appVersion: () => "0.6.0",
     api: async (path, tenant, body = {}) => {
       apiCalls.push({ path, tenant, body })
-      if (path === "/api/list-backups") return Response.json({ backups: [{ id: BACKUP, timestamp: "2026-11-28T08:00:00Z", status: "Success" }] })
+      if (path === "/api/list-backups") return Response.json({ backups: [{ id: BACKUP, timestamp: "2026-11-28T08:00:00Z", status: options.backupStatus ?? "Success" }] })
       if (path === "/api/restore-preview") return Response.json({ items: [
         { path: PATH_A, folder: "DeviceConfigurations", name: "Wifi", snapshot: snapshotA },
         { path: PATH_B, folder: "CompliancePolicies", name: "Windows", snapshot: snapshotB },
@@ -174,6 +174,21 @@ describe("running a drill", () => {
     const answer = await run(context.api)
     expect(answer.body.drill).toMatchObject({ status: "failed", error: expect.stringMatching(/not found/) })
     expect(context.apiCalls.filter((entry) => entry.path === "/api/restore-backup")).toHaveLength(0)
+  })
+
+  it("accepts a backup that completed with warnings and records that it had warnings", async () => {
+    const { api, apiCalls } = setup({ backupStatus: "CompletedWithWarnings" })
+    const answer = await run(api)
+    expect(answer.body.drill).toMatchObject({ status: "completed", backupHadWarnings: true })
+    expect(apiCalls.filter((entry) => entry.path === "/api/restore-backup")).toHaveLength(1)
+    expect(((await run(setup().api)).body.drill as DrillRecord).backupHadWarnings).toBe(false)
+  })
+
+  it.each(["Cancelled", "Failed", "Running", "incomplete", "unknown", ""])("refuses a %j backup before anything is restored", async (backupStatus) => {
+    const { api, apiCalls } = setup({ backupStatus })
+    const answer = await run(api)
+    expect(answer.body.drill).toMatchObject({ status: "failed", error: expect.stringMatching(/needs a backup that finished/) })
+    expect(apiCalls.filter((entry) => entry.path === "/api/restore-backup")).toHaveLength(0)
   })
 
   it("keeps the copy of a partial restore and of an approval after the create, so both can be deleted", async () => {

@@ -28,7 +28,8 @@ A drill restores up to 50 policies at a time.
 ## Run a drill
 
 1. Go to **Backup & Restore** > **Recovery drill**.
-2. On **Backup and target**, choose a complete backup. Under **Restore into**, keep your tenant, or with MSP choose another connected tenant. Click **Choose items**.
+2. On **Backup and target**, choose a complete backup or one that completed with warnings. Under **Restore into**, keep your tenant, or with MSP choose another connected tenant. Click **Choose items**.
+   A backup that completed with warnings may be missing items. When you choose one, the drill says "This backup completed with warnings. Some items may be missing." Items the backup lacks are not offered, and the PDF log records that the source backup completed with warnings. Cancelled, failed, running and incomplete backups cannot be used.
 3. On **Items**, select up to 50 policies. Types that cannot be drilled are greyed out with the reason. If the tenant the copies go to lacks restore access for a service, a notice shows what to add.
 4. Click **Start timed drill**. A timer and a progress bar run while the copies are created. Then each copy is read back and compared with the backup.
 5. Review the result:

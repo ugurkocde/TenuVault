@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { INTUNE_TYPES, typeForFolder, type Item } from "../src/shared/intune/registry"
-import { carriesDrillPrefix, comparableCopy, drillBlocker, drillCopyName, drillSummary, drillType, formatAge, formatSeconds, formatStamp, pendingCopies, type DrillItem, type DrillRecord } from "../src/shared/intune/drill"
+import { BACKUP_WARNINGS_NOTE, drillBackupBlocker, drillBackupState, carriesDrillPrefix, comparableCopy, drillBlocker, drillCopyName, drillSummary, drillType, formatAge, formatSeconds, formatStamp, pendingCopies, type DrillItem, type DrillRecord } from "../src/shared/intune/drill"
 import { drillFileName, generateDrillPdf } from "../src/shared/intune/drill-pdf"
 import { expectInsideGrid, pdfText } from "./pdf-text"
 
@@ -109,9 +109,29 @@ describe("drill PDF log", () => {
     expect(Buffer.from(generateDrillPdf(drill, { exportedAt: "2026-11-29T12:00:00.000Z", sourceName: "Contoso", targetName: "Contoso" })).equals(Buffer.from(bytes))).toBe(true)
   })
 
+  it("records in the PDF log that the source backup had warnings", () => {
+    const options = { exportedAt: "2026-11-29T12:00:00.000Z", sourceName: "Contoso", targetName: "Contoso" }
+    expect(pdfText(generateDrillPdf({ ...record([item()]), backupHadWarnings: true }, options))).toContain("Completed with warnings")
+    expect(pdfText(generateDrillPdf({ ...record([item()]), backupHadWarnings: true }, options))).toContain("This backup completed with warnings.")
+    expect(pdfText(generateDrillPdf(record([item()]), options))).not.toContain("completed with warnings")
+  })
+
   it("reports a drill that did not finish", () => {
     const text = pdfText(generateDrillPdf({ ...record([]), status: "failed", error: "Storage unavailable" }, { exportedAt: "2026-11-29T12:00:00.000Z" }))
     expect(text).toContain("Storage unavailable")
     expect(text).toContain("This drill created no copies.")
+  })
+})
+
+describe("drill source backup", () => {
+  it("accepts complete backups and backups that completed with warnings, and nothing else", () => {
+    for (const status of ["Success", "success", "Completed"]) expect(drillBackupState(status)).toBe("complete")
+    for (const status of ["CompletedWithWarnings", "completedwithwarnings"]) expect(drillBackupState(status)).toBe("warnings")
+    for (const status of ["Cancelled", "Failed", "Running", "incomplete", "unknown", "unavailable", "", undefined, null]) {
+      expect(drillBackupState(status), String(status)).toBe("refused")
+      expect(drillBackupBlocker(status), String(status)).toMatch(/needs a backup that finished/)
+    }
+    expect(drillBackupBlocker("CompletedWithWarnings")).toBeNull()
+    expect(BACKUP_WARNINGS_NOTE).toBe("This backup completed with warnings. Some items may be missing.")
   })
 })

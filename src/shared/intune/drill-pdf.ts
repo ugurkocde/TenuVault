@@ -5,7 +5,7 @@ import { PALETTE, TONES, ascii } from "../pdf/kit"
 import { createLayout } from "../pdf/layout"
 import { brandName, resolveBrandTheme, type PdfBranding } from "../pdf/theme"
 import { planLabel, type Plan } from "../plans"
-import { DELETE_LABELS, DRILL_LIMITS, RESTORE_LABELS, VERIFY_LABELS, drillSummary, formatAge, formatSeconds, formatStamp, type DrillItem, type DrillRecord, type DrillVerifyOutcome } from "./drill"
+import { BACKUP_WARNINGS_NOTE, DELETE_LABELS, DRILL_LIMITS, RESTORE_LABELS, VERIFY_LABELS, drillSummary, formatAge, formatSeconds, formatStamp, type DrillItem, type DrillRecord, type DrillVerifyOutcome } from "./drill"
 
 const GOOD = TONES.good.text
 const WARN = TONES.warn.text
@@ -84,6 +84,7 @@ export function generateDrillPdf(
       { label: "Drill ID", value: record.id, span: 2 },
       { label: "Backup", value: record.backupId },
       { label: "Backup taken", value: at(record.backupTakenAt) },
+      ...(record.backupHadWarnings ? [{ label: "Source backup", value: "Completed with warnings", span: 2 as const }] : []),
       { label: "Operator", value: record.operator ?? "Not recorded" },
       { label: "App version", value: record.appVersion ?? "Not recorded" },
       { label: "Plan", value: planLabel(record.plan as Plan) },
@@ -110,6 +111,7 @@ export function generateDrillPdf(
     { label: "Target tenant", value: sameTenant ? `${target}, the same tenant` : target, technical: true, wide: true },
     { label: "Backup", value: record.backupId, technical: true },
     { label: "Backup taken", value: at(record.backupTakenAt) },
+    ...(record.backupHadWarnings ? [{ label: "Source backup", value: BACKUP_WARNINGS_NOTE, wide: true }] : []),
     { label: "Mode", value: `Unassigned copies, "${record.prefix}" name prefix`, wide: true },
     { label: "Restore started", value: at(record.restoreStartedAt) },
     { label: "Restore finished", value: at(record.restoreFinishedAt) },

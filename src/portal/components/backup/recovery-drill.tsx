@@ -11,15 +11,18 @@ import { showFeaturePlanError } from "@desktop/lib/plan-dialog"
 import { LockedPreview } from "@desktop/components/PlanGate"
 import { UpgradeNote } from "@desktop/components/UpgradeNote"
 import { RestoreAccess, RestoreTargetAccess, useRestoreAccess } from "@desktop/components/RestoreAccess"
+import { NoticeCard } from "@desktop/components/NoticeCard"
 import { saveFile } from "@desktop/components/oib/notices"
 import { allows, type Feature, type Plan } from "../../../shared/plans"
 import {
+  BACKUP_WARNINGS_NOTE,
   DELETE_LABELS,
   DRILL_LIMITS,
   DRILL_PREFIX,
   MAX_DRILL_ITEMS,
   RESTORE_LABELS,
   VERIFY_LABELS,
+  drillBackupState,
   drillBlocker,
   formatAge,
   formatSeconds,
@@ -29,7 +32,7 @@ import {
   type DrillSummary,
   type DrillVerifyOutcome,
 } from "../../../shared/intune/drill"
-import { formatDate, statusKind, type BackupSummary, type BackupTenant } from "./types"
+import { formatDate, type BackupSummary, type BackupTenant } from "./types"
 
 type Drill = DrillRecord & { id: string; summary: DrillSummary }
 type Listed = Pick<Drill, "id" | "status" | "startedAt" | "backupId" | "targetTenantId" | "sourceTenantId" | "restoreSeconds" | "verifySeconds" | "totalSeconds" | "error" | "summary">
@@ -85,7 +88,7 @@ export function RecoveryDrill({ tenant, backups, plan, active, copyTargets }: {
   const [drills, setDrills] = useState<Listed[] | null>(null)
   const [listError, setListError] = useState("")
   const [step, setStep] = useState<Step>("setup")
-  const usable = useMemo(() => backups.filter((backup) => statusKind(backup.status) === "success" && !backup.largeInventory), [backups])
+  const usable = useMemo(() => backups.filter((backup) => drillBackupState(backup.status) !== "refused" && !backup.largeInventory), [backups])
   const [backupId, setBackupId] = useState<string>("")
   const [target, setTarget] = useState<string>(tenantId)
   const [candidates, setCandidates] = useState<Candidate[] | null>(null)
@@ -315,8 +318,8 @@ export function RecoveryDrill({ tenant, backups, plan, active, copyTargets }: {
                       <div className="mt-4 grid max-w-2xl gap-4 sm:grid-cols-2">
                         <label className="text-sm font-medium text-gray-700">Backup
                           <select value={backupId} onChange={(event) => setBackupId(event.target.value)} className="mt-1.5 h-11 w-full rounded-xl border border-border bg-background px-3 text-sm font-normal">
-                            {usable.length === 0 && <option value="">No complete backup yet</option>}
-                            {usable.map((entry) => <option key={entry.id} value={entry.id}>{formatDate(entry.timestamp)} ({entry.totalPolicies} items)</option>)}
+                            {usable.length === 0 && <option value="">No usable backup yet</option>}
+                            {usable.map((entry) => <option key={entry.id} value={entry.id}>{formatDate(entry.timestamp)} ({entry.totalPolicies} items{drillBackupState(entry.status) === "warnings" ? ", completed with warnings" : ""})</option>)}
                           </select>
                         </label>
                         <label className="text-sm font-medium text-gray-700">Restore into
@@ -325,6 +328,7 @@ export function RecoveryDrill({ tenant, backups, plan, active, copyTargets }: {
                             {otherTenants && copyTargets.map((entry) => <option key={entry.tenantId} value={entry.tenantId}>{entry.name}</option>)}
                           </select>
                         </label>
+                        {backup && drillBackupState(backup.status) === "warnings" && <NoticeCard className="sm:col-span-2" tone="neutral" summary={BACKUP_WARNINGS_NOTE} />}
                         {!otherTenants && copyTargets.length > 0 && <UpgradeNote className="sm:col-span-2" feature="bulkActions" message="A drill into another tenant, such as a lab tenant, is included in TenuVault MSP. Pro drills run in the same tenant." tenantId={tenantId} />}
                         <div className="sm:col-span-2"><Button disabled={!backupId} onClick={() => { setStep("items"); void loadItems() }}>Choose items</Button></div>
                       </div>
@@ -430,6 +434,7 @@ function Result({ drill, targetName, onPdf, onDelete }: { drill: Drill; targetNa
         <Kpi label="Total" value={formatSeconds(drill.totalSeconds)} caption="measured in this drill" />
         <Kpi label="Backup age" value={formatAge(summary.backupAgeHours)} caption="the recovery point used" />
       </div>
+      {drill.backupHadWarnings && <NoticeCard tone="neutral" summary={BACKUP_WARNINGS_NOTE} />}
       <p className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-gray-700">
         <span className="inline-flex items-center gap-1.5"><CheckCircle className="h-4 w-4 text-green-700" />{summary.matched} of {summary.items} match the backup</span>
         {summary.differs > 0 && <span className="inline-flex items-center gap-1.5"><AlertTriangle className="h-4 w-4 text-amber-700" />{summary.differs} differ</span>}

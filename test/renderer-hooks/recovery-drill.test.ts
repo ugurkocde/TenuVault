@@ -57,13 +57,13 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-async function render(plan: Plan) {
+async function render(plan: Plan, statuses: string[] = ["Completed"]) {
   const container = document.body.appendChild(document.createElement("div"))
   const root = createRoot(container)
   roots.push(root)
   await act(async () => root.render(createElement(MemoryRouter, null, createElement(RecoveryDrill, {
     tenant: { name: "Contoso", credentials: { tenantId: TENANT, appId: "app", clientSecret: "" }, storageAccountName: "tvlocal-tenant" },
-    backups: [{ id: BACKUP, timestamp: "2026-11-28T08:00:00Z", type: "manual", status: "Completed", totalPolicies: 2, scope: null, size: 1, duration: 4, changes: null, comparedWith: null }],
+    backups: statuses.map((status, position) => ({ id: position === 0 ? BACKUP : `${BACKUP}-${position}`, timestamp: `2026-11-28T0${8 - position}:00:00Z`, type: "manual" as const, status, totalPolicies: 2, scope: null, size: 1, duration: 4, changes: null, comparedWith: null })),
     plan, active: true, copyTargets: [{ tenantId: "22222222-2222-2222-2222-222222222222", appId: "app", name: "Fabrikam Lab" }],
   }))))
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
@@ -135,4 +135,24 @@ it("offers other connected tenants on MSP and checks restore access in the tenan
   expect(checked).toContain("22222222-2222-2222-2222-222222222222")
   expect(checked).not.toContain(TENANT)
   expect(container.textContent).toContain("Creates 1 unassigned copy in Fabrikam Lab.")
+})
+
+it("offers a backup that completed with warnings, with the neutral note, and leaves out cancelled, failed and running ones", async () => {
+  const container = await render("pro", ["CompletedWithWarnings", "Cancelled", "Failed", "Running", "Completed"])
+  const options = [...container.querySelectorAll("option")].map((option) => option.textContent ?? "").filter((text) => text.includes("items"))
+  expect(options).toHaveLength(2)
+  expect(options.filter((text) => text.includes("completed with warnings"))).toHaveLength(1)
+  expect(container.textContent).toContain("This backup completed with warnings. Some items may be missing.")
+  const select = container.querySelector("select")!
+  await act(async () => {
+    select.value = `${BACKUP}-4`
+    select.dispatchEvent(new Event("change", { bubbles: true }))
+  })
+  expect(container.textContent).not.toContain("This backup completed with warnings. Some items may be missing.")
+})
+
+it("says there is no usable backup when only unfinished ones exist", async () => {
+  const container = await render("pro", ["Cancelled", "Failed"])
+  expect(container.textContent).toContain("No usable backup yet")
+  expect(button("Choose items")!.disabled).toBe(true)
 })
