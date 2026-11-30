@@ -72,7 +72,7 @@ async function read(folder: string, answer: Item) {
 }
 
 describe("connectors and tokens", () => {
-  it("are records only: no restore, no write permission asked for at setup beyond what Intune already uses", () => {
+  it("are records only and never restored; the permission families are ones Intune already asks for", () => {
     for (const folder of FOLDERS) {
       const type = typeForFolder(folder)!
       expect(type.restore, folder).toBe("metadata")

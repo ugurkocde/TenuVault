@@ -1319,7 +1319,8 @@ export const INTUNE_TYPES: IntuneType[] = [
     ...connectorCollection("DeviceManagementPartners", "device management partners", "deviceManagement/deviceManagementPartners", "A device management partner"),
     nameKey: "displayName",
     skip: (item) => (unusedPartner(item) ? "Partner not set up" : undefined),
-    keep: ["displayName", "partnerAppType", "singleTenantAppId", "isConfigured", "groupsRequiringPartnerEnrollment", "whenPartnerDevicesWillBeMarkedAsNonCompliantDateTime", "whenPartnerDevicesWillBeRemovedDateTime"],
+    // Not the dates devices are marked noncompliant or removed: Graph moves them with every partner heartbeat.
+    keep: ["displayName", "partnerAppType", "singleTenantAppId", "isConfigured", "groupsRequiringPartnerEnrollment"],
   },
   {
     ...connectorCollection("ComplianceManagementPartners", "compliance partners", "deviceManagement/complianceManagementPartners", "A compliance partner"),

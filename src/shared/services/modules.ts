@@ -128,7 +128,8 @@ export const MODULES: readonly ServiceModule[] = [
       area({ id: "scripts", label: "Scripts and remediations" }, [
         intune("DeviceManagementScripts", ["PowerShellScripts", "ShellScripts", "CustomAttributeScripts", "Remediations", "ComplianceScripts"]),
       ]),
-      // Backed up as a record only and never written; the families are the ones the other Intune areas already use.
+      // Backed up as a record only and never written. The write permission declared with the family is the one the other
+      // Intune areas already ask for, so these types add no permission to any setup.
       area({ id: "connectors", label: "Connectors and tokens" }, [
         intune("DeviceManagementServiceConfig", [
           "ApplePushCertificate", "VppTokens", "MobileThreatDefenseConnectors", "DeviceManagementPartners", "ComplianceManagementPartners", "RemoteAssistancePartners",

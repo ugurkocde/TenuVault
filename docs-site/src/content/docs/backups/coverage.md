@@ -153,14 +153,14 @@ Devices are counted as items of the backup, not as policies, and hygiene checks 
 | Compliance notification templates | No | With their messages in every language |
 | Company Portal branding | Yes | With the logos and images |
 | Device clean-up rules | No | In a scheduled backup made by the [Backup Reader](/backups/backup-reader/), only with its optional device inventory permission; otherwise left out |
-| Apple MDM push certificate | No | A record only: the Apple ID, topic, serial number and expiry date. The certificate is not stored. Restore never writes it; renew or upload it in Intune with the same Apple ID. An alert warns 30 days and 7 days before it expires and when it has expired (see [Notifications](/notifications/)). |
-| Apple VPP tokens | No | A record only: name, organization, Apple ID, account type, location and expiry date. The token is not stored. Alerts warn before each token expires. |
+| Apple MDM push certificate | No | A record only: the Apple ID (the email address of the Apple account that created it, which renewing it needs), topic, serial number and expiry date. The certificate is not stored. Restore never writes it; renew or upload it in Intune with the same Apple ID. An alert warns 30 days and 7 days before it expires and when it has expired (see [Notifications](/notifications/)). |
+| Apple VPP tokens | No | A record only: name, organization, Apple ID (an email address), account type, location and expiry date. The token is not stored. Alerts warn before each token expires. |
 | Certificate connectors | No | A record only: name, server and enrollment date. |
 | Mobile Threat Defense connectors | No | A record only: the platforms and compliance settings of each connector, including Microsoft Defender for Endpoint. Heartbeat and partner state are left out because they change on their own. |
 | Device management partners | No | A record only, for partners that were set up. |
 | Compliance partners | No | A record only, for partners that were set up. |
 | Remote assistance partners | No | A record only, for partners that were onboarded, such as TeamViewer. |
-| Managed Google Play | No | A record only, when the tenant is connected: binding status, account owner and enrollment settings. Enrollment company codes are not stored, because they hold enrollment tokens. |
+| Managed Google Play | No | A record only, when the tenant is connected: binding status, the account owner (the user principal name of the admin who connected it, and the organization) and enrollment settings. Enrollment company codes are not stored, because they hold enrollment tokens. |
 | Multi admin approval policies | No | Restoring them always needs a second administrator's approval. In a tenant that has no access policy yet, the restore marks them **Approval required**; send them from **Waiting for approval** with a justification. See [Multi Admin Approval and TenuVault](/restore/multi-admin-approval/). |
 
 Entra ID configuration stores people by ID, excluding subject descriptions and returned personal profiles. Configured notification recipient email addresses remain stored as policy settings. Runtime state, including workflow next-run times, is excluded so it does not appear as configuration drift. See the [per-type Entra ID table](/backups/entra/) for stored data and exclusions.
