@@ -15,7 +15,7 @@ import { PlanBadge } from "../UpgradeNote"
 import { button, errorText, listJoin, minutesAgo, oibRequest, primary, Toggle, useOibTenant, versionsLabel, type OibTenant } from "./common"
 import { batchFolders, deployItem, deployToTenant, type BackupRequest, type BatchOutcome, type DeployBatch } from "./deploy-sequence"
 import { ActionBar, useFocusOnChange } from "./FlowShell"
-import { approvalText, JustificationField, useMultiAdminApproval } from "./approvals"
+import { approvalText, JustificationField, useMultiAdminApprovalIn } from "./approvals"
 import { clearJob, jobProgress, startJob, useBlockingJob, useJobFinished, useOibJob, type OibFlow, type OibJob } from "./jobs"
 
 export interface DeployOutcome extends BatchOutcome {
@@ -133,8 +133,6 @@ export function ReviewDeploy({ batches: given, flow, kind = "deploy", onBack, ba
   const access = useRestoreAccess(credentials, !job && folders.length > 0)
   const accessIssues = access.issuesFor(folders)
   const accessPending = folders.length > 0 && access.checking
-  // Multi Admin Approval: protected changes go to Intune with this justification.
-  const approval = useMultiAdminApproval(tenant?.tenantId, !job)
   const [justification, setJustification] = useState("")
 
   const items = batches.flatMap(b => b.items)
@@ -145,6 +143,8 @@ export function ReviewDeploy({ batches: given, flow, kind = "deploy", onBack, ba
   const others = kind === "fix" || updates.length ? [] : tenants.filter(t => t.credentials?.tenantId && t.credentials.appId && t.credentials.tenantId !== tenant?.tenantId)
   const extras: OibTenant[] = bulk ? others.filter(t => alsoDeploy.includes(t.credentials!.tenantId)).map(t => ({ tenantId: t.credentials!.tenantId, appId: t.credentials!.appId, name: t.name, storageAccountName: t.resources?.storageAccountName })) : []
   const extrasBlocked = extras.some(t => blockedExtras[t.tenantId])
+  // Multi Admin Approval: protected changes go to Intune with this justification, in every tenant the run writes to.
+  const approval = useMultiAdminApprovalIn(tenant ? [tenant.tenantId, ...extras.map(t => t.tenantId)] : [], !job)
   const targets = assignmentTargets(batches.flatMap(b => b.items.filter(i => i.mode === "create").map(i => ({ platform: b.platform, folder: i.folder, scope: i.scope }))))
   const extraAssignment = (tenantId: string) => extraAssignments[tenantId] ?? newAssignment()
   const updateExtra = (tenantId: string) => (change: (data: AssignmentData) => AssignmentData) => setExtraAssignments(current => ({ ...current, [tenantId]: change(current[tenantId] ?? newAssignment()) }))

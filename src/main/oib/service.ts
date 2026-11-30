@@ -87,6 +87,10 @@ function justificationOf(value: unknown): string | undefined {
  */
 function awaiting(run: OibRun, outcome: Pick<RestoreOutcome, "approvalId" | "approvalState">, link: OibApprovalLink): boolean {
   if (!outcome.approvalId || !outcome.approvalState) return false
+  // Only a request that is still open and belongs to this change: Intune may answer with a request
+  // another run (or a restore) already holds, and a quick status read may already show it rejected.
+  const record = restoreApprovals(run.tenantId).find((entry) => entry.id === outcome.approvalId)
+  if (!record || record.oib?.key !== link.key || ["completed", "rejected", "cancelled", "expired", "stale"].includes(record.status)) return false
   run.approvals = [...(run.approvals ?? []).filter((entry) => entry.key !== link.key), { key: link.key, name: link.name, action: link.action, state: outcome.approvalState }]
   return true
 }
@@ -99,6 +103,11 @@ function approverFor(graph: GraphCall, token: string, tenant: string, justificat
   const approvalContext: ApprovalContext | undefined = requesterContext(token, tenant, justification)
   return approvalContext ? new Restorer(graph, { mode: "replace", assignments: true, approvalContext }) : undefined
 }
+
+/** Why a change answered with an approval request that this run does not hold was not made. */
+const heldElsewhere = (outcome: Pick<RestoreOutcome, "approvalId">) => outcome.approvalId
+  ? "Intune already has an approval request for this change, or it was closed right away. Nothing was changed by this run; check Waiting for approval."
+  : undefined
 
 /** The message a change that waits for approval shows in a run's results. */
 export function approvalNote(state: OibApproval["state"]): string {
@@ -175,6 +184,10 @@ onApprovalSettled({
     // Another request for the same change (a later step) may still be open.
     const open = restoreApprovals(record.tenantId).some((entry) => entry.id !== record.id && entry.oib?.key === link.key && !["completed", "rejected", "cancelled", "expired"].includes(entry.status))
     if (!open) updateRun(record.tenantId, link.runId, (run) => { run.approvals = run.approvals?.filter((entry) => entry.key !== link.key) }, true)
+  },
+  submitted(record) {
+    const link = record.oib
+    if (link) updateRun(record.tenantId, link.runId, (run) => { run.approvals = run.approvals?.map((entry) => entry.key === link.key ? { ...entry, state: "submitted" } : entry) }, true)
   },
 })
 
@@ -651,7 +664,7 @@ async function deploy(body: RecordJson, kind: OibRun["kind"]): Promise<OibRun> {
             saveRun(run)
           }
           if (awaiting(run, outcome, link)) saveRun(run)
-          else if (!outcome.success) run.failed.push({ name: policy.name, error: failure(policy.folder, outcome.error ?? "Creation failed; check Intune before retrying.") })
+          else if (!outcome.success) run.failed.push({ name: policy.name, error: heldElsewhere(outcome) ?? failure(policy.folder, outcome.error ?? "Creation failed; check Intune before retrying.") })
         } else {
           const type = typeForFolder(policy.folder)!
           let before: Item | undefined
@@ -682,7 +695,7 @@ async function deploy(body: RecordJson, kind: OibRun["kind"]): Promise<OibRun> {
           }
           if (awaiting(run, outcome, link)) saveRun(run)
           else if (outcome.missing) run.failed.push({ name: policy.name, error: "The tenant policy no longer exists. Compare again." })
-          else if (!outcome.success) run.failed.push({ name: policy.name, error: outcome.error ?? "The update failed; check Intune before retrying." })
+          else if (!outcome.success) run.failed.push({ name: policy.name, error: heldElsewhere(outcome) ?? outcome.error ?? "The update failed; check Intune before retrying." })
         }
       }
       saveRun(run)
@@ -926,7 +939,7 @@ async function assign(body: RecordJson): Promise<OibRun> {
             if (awaiting(run, outcome, link)) { saveRun(run); continue }
             // Intune let the justified request through without waiting.
             if (outcome.success) { run.reassigned!.push(applied); saveRun(run); continue }
-            run.failed.push({ name, error: outcome.error ?? approvalMessage(response.approval, type.label) })
+            run.failed.push({ name, error: heldElsewhere(outcome) ?? outcome.error ?? approvalMessage(response.approval, type.label) })
             saveRun(run)
             continue
           }
@@ -1006,7 +1019,7 @@ async function undo(body: RecordJson): Promise<UndoResult> {
             step: { method: "DELETE", path: `${type.path}/${item.id}`, body: {}, kind: "content" } })
           if (outcome.success) results.push({ name: item.name, id: item.id, action: "removed", done: true })
           else {
-            if (!held(outcome, link, { name: item.name, id: item.id, action: "removed" })) results.push({ name: item.name, id: item.id, action: "removed", done: false, error: outcome.error ?? approvalMessage(response.approval, type.label) })
+            if (!held(outcome, link, { name: item.name, id: item.id, action: "removed" })) results.push({ name: item.name, id: item.id, action: "removed", done: false, error: heldElsewhere(outcome) ?? outcome.error ?? approvalMessage(response.approval, type.label) })
             created.push(item)
           }
         } else {
@@ -1028,6 +1041,10 @@ async function undo(body: RecordJson): Promise<UndoResult> {
         const outcome = await restorer.restore(`oib/${item.folder}/${item.id}.json`, item.before, link)
         if (outcome.success) results.push({ name: item.previousName, id: item.id, action: "restored", done: true })
         else if (held(outcome, link, { name: item.previousName, id: item.id, action: "restored" })) updated.push(item)
+        else if (heldElsewhere(outcome)) {
+          results.push({ name: item.previousName, id: item.id, action: "restored", done: false, error: heldElsewhere(outcome) })
+          updated.push(item)
+        }
         else if (outcome.missing) results.push({ name: item.previousName, id: item.id, action: "restored", done: true, note: "already deleted in Intune, so the previous version was not recreated" })
         else {
           results.push({ name: item.previousName, id: item.id, action: "restored", done: false, error: outcome.error ?? "The previous version could not be put back." })
@@ -1105,7 +1122,7 @@ async function undo(body: RecordJson): Promise<UndoResult> {
             step: { method: "POST", path: `${type.path}/${encodeURIComponent(item.id)}/assign`, body: { [type.assign.key]: item.previous }, kind: "assignments" } })
           if (outcome.success) results.push({ ...result, done: true })
           else {
-            if (!held(outcome, link, result)) results.push({ ...result, done: false, error: outcome.error ?? approvalMessage(response.approval, type.label) })
+            if (!held(outcome, link, result)) results.push({ ...result, done: false, error: heldElsewhere(outcome) ?? outcome.error ?? approvalMessage(response.approval, type.label) })
             reassigned.push(item)
           }
         } else {
@@ -1116,7 +1133,7 @@ async function undo(body: RecordJson): Promise<UndoResult> {
       }
       const remaining = { ...run, created, updated, ...(run.reassigned ? { reassigned } : {}) }
       saveRun(remaining)
-      return { run: created.length || updated.length || reassigned.length ? publicRun(remaining) : null, results }
+      return { run: created.length || updated.length || reassigned.length || remaining.approvals?.length ? publicRun(remaining) : null, results }
     } finally {
       activeRuns.delete(run.runId)
       progress.delete(tenant)

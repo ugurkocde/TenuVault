@@ -23,18 +23,30 @@ function useApprovalTenant(tenantId: string | undefined): BackupTenant | null {
 
 /** Whether Multi Admin Approval policies exist in the tenant; false until known or when it cannot be read. */
 export function useMultiAdminApproval(tenantId: string | undefined, active = true): boolean {
-  const tenant = useApprovalTenant(tenantId)
+  return useMultiAdminApprovalIn(tenantId ? [tenantId] : [], active)
+}
+
+/** Whether any of the tenants has Multi Admin Approval policies, for runs that write to several tenants. */
+export function useMultiAdminApprovalIn(tenantIds: string[], active = true): boolean {
+  const all = useTenants()
+  const targets = tenantIds.flatMap(id => {
+    const credentials = all.find(t => t.credentials?.tenantId === id)?.credentials
+    return credentials?.tenantId && credentials.appId ? [{ tenantId: credentials.tenantId, appId: credentials.appId, clientSecret: credentials.clientSecret ?? "" }] : []
+  })
+  const key = targets.map(t => t.tenantId).join("|")
   const [enabled, setEnabled] = useState(false)
   useEffect(() => {
     setEnabled(false)
-    if (!tenant || !active) return
+    if (!targets.length || !active) return
     const controller = new AbortController()
-    fetch("/api/restore-backup", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...tenant.credentials, approvalAction: "detect" }), signal: controller.signal })
-      .then(response => response.ok ? response.json() as Promise<{ enabled?: boolean }> : { enabled: false })
-      .then(data => { if (!controller.signal.aborted) setEnabled(data.enabled === true) })
-      .catch(() => {})
+    for (const credentials of targets) {
+      fetch("/api/restore-backup", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...credentials, approvalAction: "detect" }), signal: controller.signal })
+        .then(response => response.ok ? response.json() as Promise<{ enabled?: boolean }> : { enabled: false })
+        .then(data => { if (!controller.signal.aborted && data.enabled === true) setEnabled(true) })
+        .catch(() => {})
+    }
     return () => controller.abort()
-  }, [tenant?.credentials.tenantId, active])
+  }, [key, active])
   return enabled
 }
 

@@ -200,6 +200,45 @@ describe("OIB deployment with Multi Admin Approval", () => {
   })
 })
 
+describe("OIB approval requests after review", () => {
+  beforeEach(async () => { await handleOib({ action: "oib-source" }) })
+  const restorer = () => new Restorer(graphCaller(token(), fetch, { tenant: tenantId }), { mode: "copy", assignments: false, approvalContext: { tenantId, requesterId } })
+
+  it("marks the run entry submitted once the held change is sent from the list", async () => {
+    await handleOib({ ...base, action: "oib-deploy", items: [{ source: SC, mode: "create" }] })
+    await restorer().submitApproval(only(), "Sent later")
+    expect(await runs()).toMatchObject([{ approvals: [{ state: "submitted" }] }])
+  })
+
+  it("moves a held update to the later run that holds the same request, so the first run is not kept forever", async () => {
+    state.policies.push({ id: EXISTING, name: "Win - OIB - SC - Test - v3.1", value: 7, assignments: [] })
+    const first = await handleOib({ ...base, action: "oib-deploy", items: [{ source: SC, mode: "update", targetId: EXISTING }] }) as OibRun
+    const second = await handleOib({ ...base, action: "oib-deploy", items: [{ source: SC, mode: "update", targetId: EXISTING }] }) as OibRun
+    expect(second.approvals).toMatchObject([{ state: "required" }])
+    expect(only().oib?.runId).toBe(second.runId)
+    expect((await runs()).map(run => run.runId)).toEqual([second.runId])
+    expect(first.approvals).toHaveLength(1)
+  })
+
+  it("refuses to send a held assignment change once the policy changed in Intune", async () => {
+    state.policies.push({ id: EXISTING, name: NAME, value: 1, assignments: [] })
+    const after = [{ target: { "@odata.type": "#microsoft.graph.groupAssignmentTarget", groupId: GROUP } }]
+    await handleOib({ ...base, action: "oib-assign", mode: "add", assignments: { deviceGroups: [{ id: GROUP }], userGroups: [], excludeGroups: [], filters: {} },
+      items: [{ source: SC, targetId: EXISTING, expected: [], after }] })
+    state.policies[0]!.assignments = [{ target: { "@odata.type": "#microsoft.graph.allDevicesAssignmentTarget" } }]
+    await expect(restorer().submitApproval(only(), "Pilot")).rejects.toThrow("changed after submission")
+    expect(state.requests.size).toBe(0)
+    expect(restoreApprovals(tenantId)[0]?.status).toBe("stale")
+  })
+
+  it("keeps the run in the undo result while a removal waits for approval", async () => {
+    state.policies.push({ id: CREATED, name: NAME, value: 1, assignments: [] })
+    store.set(`oib:runs:${tenantId}`, JSON.stringify([{ runId: "run-1", tenantId, createdAt: "2026-11-01T00:00:00Z", kind: "deploy", platform: "windows", reference: "r", failed: [], updated: [], created: [{ folder: "ConfigurationPolicies", id: CREATED, name: NAME }] }]))
+    const result = await handleOib({ action: "oib-undo", tenantId, appId, runId: "run-1", justification: "Roll back" }) as UndoResult
+    expect(result.run).not.toBeNull()
+  })
+})
+
 describe("OIB assignments and undo with Multi Admin Approval", () => {
   beforeEach(async () => { await handleOib({ action: "oib-source" }) })
 

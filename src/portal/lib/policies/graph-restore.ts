@@ -702,7 +702,8 @@ export class Restorer {
       if (response?.approval) {
         if (stepResults) stepResults[index + 1]!.outcome = "pending"
         let live = index === 0 ? baseline : undefined
-        if (action === "updated" && !live && this.options.approvalContext && response.approval.kind !== "locked-by-other") {
+        // A later step of a new object is fingerprinted too, so completion sees changes made to it meanwhile.
+        if (!live && this.options.approvalContext && response.approval.kind !== "locked-by-other") {
           try { live = await this.current(type, id) } catch { /* Retain the pending code even if the read fails. */ }
         }
         return { ...await this.pauseApproval(type, path, step, resolved.slice(index + 1), body, action, response.approval, id, live, undefined, priorSteps > 0 || index > 0, priorSteps + index + 1, priorSteps + resolved.length, plannedByStep[index], operationId), auditPlanned: base.auditPlanned, auditApplied: applied, auditSteps: stepResults }
@@ -780,6 +781,8 @@ export class Restorer {
     this.checkApprovalOwner(record)
     if (record.status !== "justification-required") throw new Error("This item was already submitted")
     if (!justification.trim() || justification.length > 700) throw new Error("Enter a justification of 1 to 700 characters")
+    // Intune may let a justified write through without waiting, so the object is checked as before a completion.
+    await this.requireUnchanged(record, approvalType(record))
     const response = await this.write(approvalType(record), approvalOperation(record), record.step.method, record.step.path, record.step.body ? JSON.parse(record.step.body) as Item : undefined, { exactBody: record.step.body, justification })
     if (response.approval?.kind === "pending") {
       const draftId = record.id
@@ -800,6 +803,16 @@ export class Restorer {
     return { success: false, path: record.backupPath, policyId: record.objectId, retryable: false, approval: response.approval, error: response.approval ? approvalMessage(response.approval, typeForFolder(record.folder)!.label, record.stepNumber > 1 ? "Earlier restore steps were written." : undefined) : errorMessage(response.body, response.status) }
   }
 
+  /** Refuses (and marks stale) a request whose object changed since the request was recorded. */
+  private async requireUnchanged(record: RestoreApproval, type: IntuneType): Promise<void> {
+    if (!record.fingerprint || !record.objectId) return
+    const live = await this.current(type, record.objectId)
+    if (!live || approvalFingerprint(live, record.assignments) !== record.fingerprint) {
+      saveRestoreApproval({ ...record, status: "stale" })
+      throw new Error("The live object changed after submission. Review it and start a fresh restore.")
+    }
+  }
+
   async completeApproval(record: RestoreApproval): Promise<RestoreOutcome> {
     this.checkApprovalOwner(record)
     if (record.continuationPending && record.objectId) return this.resumeApproval(record, { id: record.objectId })
@@ -808,13 +821,7 @@ export class Restorer {
     const type = approvalType(record)
     // Without a baseline from submission time, a live read now cannot show whether someone changed the object meanwhile.
     if (record.action === "updated" && record.objectId && !record.fingerprint) throw new Error("TenuVault could not read this object when the request was sent, so it cannot check whether it changed since. Review it in Intune, then withdraw this request and restore again.")
-    if (record.fingerprint && record.objectId) {
-      const live = await this.current(type, record.objectId)
-      if (!live || approvalFingerprint(live, record.assignments) !== record.fingerprint) {
-        saveRestoreApproval({ ...record, status: "stale" })
-        throw new Error("The live object changed after submission. Review it and start a fresh restore.")
-      }
-    }
+    await this.requireUnchanged(record, type)
     const bodies = [record.step, ...record.remaining].flatMap(step => step.body ? [JSON.parse(step.body) as Item] : [])
     const unresolved = await this.unresolved(bodies.flatMap(body => dependencyReferences(body)))
     if (unresolved.length) throw new Error(`Unresolved dependencies (${unresolved.join(", ")}). Restore them before completing this request.`)

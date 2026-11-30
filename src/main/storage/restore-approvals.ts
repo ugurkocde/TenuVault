@@ -60,6 +60,8 @@ interface ApprovalListener {
   completed?(record: RestoreApproval, outcome: ApprovalCompletion): void
   /** The request ended without the change: rejected, withdrawn, expired or dismissed. */
   closed?(record: RestoreApproval): void
+  /** The request was sent to Intune and now waits for a second admin. */
+  submitted?(record: RestoreApproval): void
 }
 const listeners: ApprovalListener[] = []
 /** Registers a workflow's handler for requests it started; listener errors never change the request. */
@@ -69,6 +71,9 @@ export function approvalCompleted(record: RestoreApproval, outcome: ApprovalComp
 }
 function approvalClosed(record: RestoreApproval): void {
   for (const listener of listeners) try { listener.closed?.(record) } catch (error) { console.error("[approvals] close handler failed", error) }
+}
+function approvalSubmitted(record: RestoreApproval): void {
+  for (const listener of listeners) try { listener.submitted?.(record) } catch (error) { console.error("[approvals] submit handler failed", error) }
 }
 const CLOSED = ["rejected", "cancelled", "expired"]
 
@@ -105,6 +110,9 @@ export function saveRestoreApproval(record: RestoreApproval): void {
   }
   if (JSON.stringify(original) !== JSON.stringify(entries)) store!.set(KEY, JSON.stringify(entries))
   if (CLOSED.includes(record.status) && !record.continuationPending && previous?.status !== record.status) approvalClosed(record)
+  if (record.status === "needsApproval" && previous?.status !== "needsApproval") approvalSubmitted(record)
+  // A draft replaced by an identical one from another run no longer belongs to the first run.
+  if (previous && previous.id !== record.id && previous.oib && previous.oib.key !== record.oib?.key) approvalClosed(previous)
 }
 function terminal(record: RestoreApproval): boolean { return !record.continuationPending && ["completed", "rejected", "cancelled", "expired"].includes(record.status) }
 export function removeRestoreApproval(tenantId: string, id: string): void {

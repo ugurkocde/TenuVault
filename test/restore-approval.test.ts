@@ -84,6 +84,18 @@ it.each([false, true])("restores with two exact-byte approval rounds, update=%s"
   expect(server.completed).toEqual([code, second])
   expect(writeRecords().every(record => record.state === "complete")).toBe(true)
 })
+it("checks a new object for changes before completing its held assignments step", async () => {
+  const server = lab(false)
+  const restorer = new Restorer(server.graph, { mode: "copy", assignments: true, approvalContext: context })
+  await restorer.restore(path, snapshot)
+  server.approve()
+  await restorer.completeApproval(restoreApprovals(tenant).find(record => record.id === code)!)
+  const next = restoreApprovals(tenant).find(record => record.id === second)!
+  expect(next.fingerprint).toBeDefined()
+  server.drift()
+  await expect(restorer.completeApproval(next)).rejects.toThrow("live object changed")
+  expect(server.completed).toEqual([code])
+})
 it("blocks stale completion without a write", async () => {
   const server = lab(true)
   const restorer = new Restorer(server.graph, { mode: "replace", assignments: true, approvalContext: context })
