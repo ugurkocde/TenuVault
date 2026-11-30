@@ -1,16 +1,32 @@
 import { request } from "node:http"
-import { readFileSync } from "node:fs"
+import type { Configuration } from "@azure/msal-node"
+import { stageConnectionCache } from "../src/main/auth/stores"
 import { describe, expect, it, vi } from "vitest"
 import { confirmedScopes, NOT_ACTIVE_ISSUE, PackConsentFlow, RECEIPT_TTL_MS } from "../src/main/auth/pack-consent"
 import { grantNotActive, PermissionsNotActiveError, waitForGrant } from "../src/main/auth/grant-wait"
 import { TENUVAULT_CLIENT_ID } from "../src/shared/tenant-connection"
 import { servicePack, type PermissionPack } from "../src/shared/services/permission-packs"
 
-const msal = vi.hoisted(() => ({ accounts: [] as unknown[], acquire: vi.fn() }))
+const msal = vi.hoisted(() => ({ accounts: [] as unknown[], acquire: vi.fn(), redeem: vi.fn() }))
 vi.mock("@azure/msal-node", async importOriginal => ({
   ...await importOriginal<typeof import("@azure/msal-node")>(),
   PublicClientApplication: class {
-    getAllAccounts = async () => msal.accounts
+    constructor(private readonly config: Configuration) {}
+    getAllAccounts = async () => {
+      if (!msal.redeem.getMockImplementation()) return msal.accounts
+      let serialized = ""
+      const tokenCache = { deserialize: (value: string) => { serialized = value } }
+      await this.config.cache?.cachePlugin?.beforeCacheAccess({ tokenCache, cacheHasChanged: false } as never)
+      return serialized ? JSON.parse(serialized) : []
+    }
+    getAuthCodeUrl = async ({ redirectUri, state }: { redirectUri: string; state: string }) =>
+      `https://login.microsoftonline.com/organizations/oauth2/v2.0/authorize?${new URLSearchParams({ redirect_uri: redirectUri, state })}`
+    acquireTokenByCode = async () => {
+      const result = await msal.redeem()
+      const tokenCache = { serialize: () => JSON.stringify([result.account]) }
+      await this.config.cache?.cachePlugin?.afterCacheAccess({ tokenCache, cacheHasChanged: true } as never)
+      return result
+    }
     acquireTokenSilent = msal.acquire
   },
 }))
@@ -188,12 +204,37 @@ describe("onboarding Check again", () => {
     } finally { vi.useRealTimers() }
   })
 
-  it("passes a silent recheck for the account its own check signed in", () => {
-    const main = readFileSync(new URL("../src/main/index.ts", import.meta.url), "utf8")
-    const start = main.indexOf('handleTrusted("auth:wizardPackConsent"'), end = main.indexOf('handleTrusted("setup:enrollOwnApp"', start)
-    const handler = main.slice(start, end)
-    expect(handler).not.toContain("recheck: null")
-    expect(handler).toMatch(/auth\.signInForPack\(id, staged\.plugin, selectedPack, checkOnly, undefined, homeAccountId =>/)
-    expect(handler).toMatch(/recheck: async[\s\S]*auth\.silentPackCheck\(\{ tenantId: id, homeAccountId: signedIn\.homeAccountId \}, staged\.plugin, selectedPack\)/)
+  it("silently rechecks the account its sign-in staged before the scopes were granted", async () => {
+    const account = { homeAccountId: "home", tenantId: TENANT, username: "admin@contoso.com", environment: "login.microsoftonline.com", localAccountId: "oid" }
+    const token = (scopes: readonly string[]) => `header.${Buffer.from(JSON.stringify({
+      tid: TENANT, azp: TENUVAULT_CLIENT_ID, oid: account.localAccountId, scp: scopes.join(" "),
+    })).toString("base64url")}.signature`
+    const store = { get: () => null }
+    const staged = stageConnectionCache(store, TENUVAULT_CLIENT_ID)
+    const auth = new AuthManager({
+      fetch: async () => { throw new Error("Unexpected network request") },
+      cachePlugin: () => { throw new Error("Expected the staged cache") },
+      openBrowser: async url => {
+        const params = new URL(url).searchParams
+        const redirect = new URL(params.get("redirect_uri")!)
+        const body = new URLSearchParams({ state: params.get("state")!, code: "authorization-code" }).toString()
+        await new Promise<void>((resolve, reject) => {
+          request({ hostname: "127.0.0.1", port: redirect.port, method: "POST", headers: {
+            Host: redirect.host, "Content-Type": "application/x-www-form-urlencoded", "Content-Length": Buffer.byteLength(body),
+          } }, response => { response.resume(); resolve() }).on("error", reject).end(body)
+        })
+      },
+      accountStore: { get: () => null, set: () => { throw new Error("Account was committed") }, delete: () => undefined, list: () => [] },
+    })
+    let homeAccountId: string | undefined
+    msal.redeem.mockResolvedValue({ account, accessToken: token(["User.Read"]) })
+    msal.acquire.mockResolvedValue({ account, accessToken: token(onboarding.scopes) })
+    try {
+      await expect(auth.signInForPack(TENANT, staged.plugin, onboarding, true, undefined, id => { homeAccountId = id }))
+        .rejects.toMatchObject({ code: "AADSTS65001" })
+      await expect(auth.silentPackCheck({ tenantId: TENANT, homeAccountId: homeAccountId ?? "" }, staged.plugin, onboarding))
+        .resolves.toBeUndefined()
+      expect(msal.acquire).toHaveBeenLastCalledWith(expect.objectContaining({ account, forceRefresh: true }))
+    } finally { msal.redeem.mockReset(); msal.acquire.mockReset() }
   })
 })
