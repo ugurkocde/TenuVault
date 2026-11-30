@@ -135,7 +135,7 @@ describe("first-run Dashboard", () => {
 
   it("waits for three finished backups or seven days before showing a percentage", async () => {
     const container = await mount(prepare(), "one")
-    const rate = () => container.querySelector('[aria-label="Success Rate"]')?.textContent
+    const rate = () => container.querySelector('[aria-label="Completed without warnings"]')?.textContent
     expect(rate()).toContain("Not enough data yet")
     const failed = { ...first, id: "backup-failed", status: "failed" } as const
     mocks.stats = { ...stats, backupHistory: [first, failed, { ...failed, id: "another-failure", status: "cancelled" }] }

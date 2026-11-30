@@ -41,7 +41,7 @@ function heroVisible(history: ReturnType<typeof backupSummary> | null): boolean 
 describe("first backup card and success rate across 0.5.x and 0.6 runs", () => {
   it("counts every run, including those 0.5.4 made and the attempt it recorded", () => {
     const history = backupSummary(L1, refused, { since: new Date(0) })
-    // Completed with warnings is not a success on the Success Rate tile: one of five runs had none.
+    // Completed with warnings is not a success on the Completed without warnings tile: one of five runs had none.
     expect(history).toMatchObject({ stored: 4, successful: 1, completed: 4, failed: 4, finished: 5 })
   })
 
