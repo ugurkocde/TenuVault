@@ -119,11 +119,15 @@ export const MODULES: readonly ServiceModule[] = [
         ]),
       ]),
       area({ id: "apps", label: "Apps and app protection" }, [
-        intune("DeviceManagementApps", ["AppCategories", "Apps", "AppConfigurationPolicies", "ManagedAppConfigurations", "AppProtectionIOS", "AppProtectionAndroid", "AppProtectionWindows"]),
+        intune("DeviceManagementApps", [
+          "AppCategories", "Apps", "IosProvisioningProfiles", "AppConfigurationPolicies", "ManagedAppConfigurations",
+          "AppProtectionIOS", "AppProtectionAndroid", "AppProtectionWindows", "WindowsInformationProtectionMdm",
+        ]),
         intune("DeviceManagementConfiguration", ["PolicySets"], { backupPrecheck: true, restorePrecheck: true }),
       ]),
       area({ id: "enrollment", label: "Enrollment and branding" }, [
-        intune("DeviceManagementServiceConfig", ["EnrollmentConfigurations", "AutopilotProfiles", "AutopilotDevices", "AppleEnrollmentProfiles", "AppleAutomatedEnrollment", "AndroidEnrollmentProfiles", "TermsAndConditions", "Branding"]),
+        // Derived credential settings share the family: Microsoft documents DeviceManagementServiceConfig for them.
+        intune("DeviceManagementServiceConfig", ["EnrollmentConfigurations", "AutopilotProfiles", "AutopilotDevices", "AppleEnrollmentProfiles", "AppleAutomatedEnrollment", "AndroidEnrollmentProfiles", "TermsAndConditions", "Branding", "DerivedCredentials"]),
       ]),
       area({ id: "scripts", label: "Scripts and remediations" }, [
         intune("DeviceManagementScripts", ["PowerShellScripts", "ShellScripts", "CustomAttributeScripts", "Remediations", "ComplianceScripts"]),

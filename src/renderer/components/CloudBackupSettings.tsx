@@ -236,7 +236,7 @@ export function CloudBackupSettings({ tenant, community, cloud, scopeVersion = 0
                 {storageMoved && <p>The runner writes to {config.storageAccount}, but this tenant uses {storageAccount}. Run setup again for the new account or change storage back in step 1.</p>}
                 {oldRunbook && audit && (cloudRunbookNeedsUpgrade(audit.runbookVersion, PLAIN_CLOUD_RUNBOOK)
                   ? <p>The runner uses runbook {audit.runbookVersion}, which encrypts backups with the recovery key from Key Vault. Run setup again with the same values. Keep the Key Vault while any TenuVault setup still has a TenuVaultKeyVault variable. Use the recovery key to read older backups.</p>
-                  : <p>The runner uses runbook {audit.runbookVersion}. Run the setup script again with the same values to update the runbook and get accurate change reports for backups with partial coverage.</p>)}
+                  : <p>The runner uses runbook {audit.runbookVersion}. Run the setup script again with the same values to update the runbook and include the latest Intune types in scheduled backups.</p>)}
                 {!config.linked && <p>A Global Administrator must assign the missing roles to the managed identity. Then run setup again to link the schedule. The cloud backup guide has the request text.</p>}
               </>} />}
             {auditNeedsReview && <NoticeCard

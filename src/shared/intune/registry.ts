@@ -419,6 +419,19 @@ const sortedJson = (value: Json | undefined): string =>
   )
 const patch = (body: Item): Step => ({ method: "PATCH", path: "{collection}/{id}", body, kind: "content" })
 
+/**
+ * The AppLocker file lists of an MDM Windows Information Protection policy. Graph returns only their names and
+ * hashes (the file itself as null), so a policy that uses them is backed up for reference but never restored:
+ * restoring it without its AppLocker rules would change which apps may open protected data.
+ */
+const APP_LOCKER_LISTS = ["protectedAppLockerFiles", "exemptAppLockerFiles"] as const
+const WIP_APP_LOCKER = "This policy uses AppLocker files, or its backup does not record whether it does. Microsoft Graph does not return their content, so restoring the policy could leave out its AppLocker rules. Recreate the policy in Intune with the original AppLocker files."
+/** A snapshot that does not record both lists, such as an imported or edited one, counts as using AppLocker files. */
+const usesAppLocker = (item: Item) => APP_LOCKER_LISTS.some((list) => !Array.isArray(item[list]) || collection(item[list]).length > 0)
+
+const DERIVED_CREDENTIAL_TYPE = "#microsoft.graph.deviceManagementDerivedCredentialSettings"
+const DERIVED_CREDENTIAL_LIMIT = "Intune keeps one derived credential setting per tenant and does not let it be changed. To restore it, delete the current setting in Intune first, then restore this one as new."
+
 export const INTUNE_TYPES: IntuneType[] = [
   // Device configuration
   {
@@ -862,6 +875,18 @@ export const INTUNE_TYPES: IntuneType[] = [
     },
   },
   {
+    folder: "IosProvisioningProfiles",
+    detailEnvelope: { beta: "valueObject" },
+    label: "iOS app provisioning profiles",
+    area: "Apps",
+    path: "deviceAppManagement/iosLobAppProvisioningConfigurations",
+    nameKey: "displayName",
+    expand: "assignments",
+    restore: "create",
+    assign: { key: "iOSLobAppProvisioningConfigAssignments" },
+    readOnly: ["groupAssignments", "deviceStatuses", "userStatuses"],
+  },
+  {
     folder: "AppConfigurationPolicies",
     detailEnvelope: { beta: "valueObject" },
     label: "app configuration policies for managed devices",
@@ -930,6 +955,26 @@ export const INTUNE_TYPES: IntuneType[] = [
     update: (payload, snapshot) => {
       if (payload.appActionIfUnableToAuthenticateUser === null) delete payload.appActionIfUnableToAuthenticateUser
       return MANAGED_APP_UPDATE(payload, snapshot)
+    },
+  },
+  {
+    folder: "WindowsInformationProtectionMdm",
+    detailEnvelope: { beta: "valueObject" },
+    label: "Windows Information Protection policies for enrolled devices",
+    area: "App protection and configuration",
+    path: "deviceAppManagement/mdmWindowsInformationProtectionPolicies",
+    nameKey: "displayName",
+    expand: "assignments,protectedAppLockerFiles,exemptAppLockerFiles",
+    // Graph answers the AppLocker file lists only through $expand, with an empty ID on every entry, so they are
+    // stored as returned. Completing them like other collections would reject the whole policy for those IDs.
+    expandedCollections: ["assignments"],
+    restore: "create",
+    assign: { key: "assignments" },
+    readOnly: ["protectedAppLockerFiles", "exemptAppLockerFiles", "isAssigned"],
+    restorable: (item) => (usesAppLocker(item) ? WIP_APP_LOCKER : undefined),
+    update: (payload, snapshot, current) => {
+      if (usesAppLocker(snapshot) || usesAppLocker(current)) throw new Error(WIP_APP_LOCKER)
+      return [patch(payload)]
     },
   },
   {
@@ -1252,6 +1297,23 @@ export const INTUNE_TYPES: IntuneType[] = [
     path: "deviceManagement/operationApprovalPolicies",
     nameKey: "displayName",
     restore: "create",
+  },
+  {
+    folder: "DerivedCredentials",
+    detailEnvelope: { beta: "valueObject" },
+    label: "derived credential settings",
+    area: "Tenant administration",
+    path: "deviceManagement/derivedCredentials",
+    nameKey: "displayName",
+    restore: "create",
+    // Intune keeps one derived credential setting per tenant and refuses any change to it (403 on PATCH, 500 on a second create).
+    limitation: DERIVED_CREDENTIAL_LIMIT,
+    // Graph leaves the type out of reads but refuses a create without it.
+    prepare: (payload) => ({ "@odata.type": DERIVED_CREDENTIAL_TYPE, ...payload }),
+    update: () => {
+      throw new Error(DERIVED_CREDENTIAL_LIMIT)
+    },
+    warnings: () => ["Profiles that use derived credentials refer to this setting by its ID. When the restore creates a new copy, point those profiles to it. Changing the issuer can require users to enroll for a derived credential again."],
   },
   // Conditional Access (Entra ID). An opt-in service module: see shared/services/modules.
   {
