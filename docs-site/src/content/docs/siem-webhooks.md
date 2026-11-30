@@ -8,22 +8,22 @@ The [webhook channel](/notifications/#webhook) posts one JSON event for every al
 TenuVault never sends policy content, setting values or credentials in these events. See the field list under [Webhook fields for changes](/notifications/#webhook-fields-for-changes).
 
 :::note
-These recipes were checked against each product's documentation and against the request TenuVault sends. They have not been run against every deployment type. Send a test from the channel and look for the event on the SIEM side before you rely on it.
+These recipes were checked against each product's documentation and against the request TenuVault sends. They have not been run against a live Splunk, Sumo Logic or Elastic deployment. Send a test from the channel and look for the event on the SIEM side before you rely on it.
 :::
 
 ## Before you start
 
 * Webhooks are part of [Alerts](/notifications/), which is a Pro feature.
-* The address must be a public https address. Localhost and private network addresses are refused, so a SIEM that only listens inside your network cannot be reached by this channel. Put a receiver on a public address in front of it, or use a SIEM service that is reachable from the internet.
-* The desktop app sends alerts only while TenuVault runs. For alerts while the computer is off, use the [Azure watcher](/notifications/#alerts-while-this-computer-is-off-the-azure-watcher) with the same URL and `-WebhookSecret`.
-* In TenuVault, open **Alerts** > **Channels** > **Add channel** > **Webhook**. The three fields used below are **https URL**, **Secret header name (optional)** and **Secret value**. Select **Send test**, then choose the channel on the alerts you want to route.
+* The address must be a public https address. Localhost and private network addresses are refused, so a SIEM that only listens inside your network is not reachable by this channel. Only the address as written is checked; a public name that resolves to a private address is not detected. Put a receiver on a public address in front of your SIEM, or use a SIEM service that is reachable from the internet.
+* The desktop app sends alerts only while TenuVault runs. The [Azure watcher](/notifications/#alerts-while-this-computer-is-off-the-azure-watcher) sends alerts while the computer is off, but it cannot send a fixed secret header: with `-WebhookSecret` it only signs requests (HMAC). So only the Sumo Logic recipe, which needs no header, works from the watcher. The Splunk and Elastic recipes below send alerts only while TenuVault runs.
+* In TenuVault, open **Alerts** > **Channels** > **Add channel** and choose **Webhook (https POST)**. The three fields used below are **https URL**, **Secret header name (optional)** and **Secret value**. Select **Send test**, then choose the channel on the alerts you want to route.
 
 ## Splunk HTTP Event Collector
 
 Use the raw endpoint, which takes the whole body as one event. The default JSON endpoint expects a different wrapper and does not fit this body.
 
 1. In Splunk, create an HTTP Event Collector token. Note the URL Splunk shows for your deployment.
-2. In TenuVault, set **https URL** to the collector URL, ending in `/services/collector/raw`. To get JSON field extraction, add `?sourcetype=_json` to the end.
+2. In TenuVault, set **https URL** to the collector URL, ending in `/services/collector/raw`. To have Splunk extract the JSON fields at search time, add `?sourcetype=_json` to the end.
 3. Set **Secret header name** to `Authorization` and **Secret value** to `Splunk ` followed by the token, for example `Splunk 12345678-1234-1234-1234-123456789012`.
 4. Leave **Sign requests with the secret value (HMAC)** off. Splunk checks the token, not a signature.
 
@@ -42,15 +42,15 @@ Remove duplicates by `eventId` in your searches.
 
 ## Elastic Agent
 
-The Elastic Agent **Custom HTTP Endpoint Logs** integration accepts a JSON post and stores it as a document.
+The Elastic Agent **Custom HTTP Endpoint Log** integration accepts a JSON post and stores it as a document.
 
 1. Add the integration to an agent policy. Choose a listen address and port that the internet can reach, and turn on TLS with a certificate that publicly trusted authorities issued, so TenuVault can verify it.
 2. Set the integration's secret header and secret value, for example `X-Elastic-Secret` and a long random value.
 3. In TenuVault, set **https URL** to the integration's address. Set **Secret header name** and **Secret value** to the same two values.
 
-Do not turn on the integration's own HMAC option. Its signature scheme is not documented to match the one TenuVault uses.
+Do not turn on the integration's own HMAC option. TenuVault signs the timestamp and the body together into fixed header names, so the signature does not match what the integration checks.
 
-Remove duplicates by `eventId` in your queries, for example with a transform that keeps the latest document for each value.
+Remove duplicates by `eventId` in your queries.
 
 ## What each event contains
 
@@ -71,11 +71,11 @@ Every post is one JSON object on a single line.
 | `source` | `desktop` or `azure-watcher` |
 | `test` | `true` only on a test delivery |
 
-An event holds at most 20 items and 20 details, with limited text lengths, so one request stays far below the size limits SIEM ingestion points document.
+An event holds at most 20 items and 20 details, with limited text lengths, so one request stays well under 1 MB.
 
 ## If a delivery fails
 
-Open the **Deliveries** tab. It shows the answer the destination gave and the number of attempts. TenuVault retries up to five times with growing pauses, and gives up at once on a client error such as `401` or `403`, which means the token or header is wrong. Select **Retry** after you fix the channel.
+Open the **Deliveries** tab. It shows the HTTP status the destination answered with and, after a retry, the number of attempts. TenuVault tries up to five times in total with growing pauses, and gives up at once on a client error such as `401` or `403`, which means the token or header is wrong. Select **Retry** after you fix the channel.
 
 * `401` or `403` from Splunk: the token is wrong, disabled, or the **Secret value** is missing the `Splunk ` prefix.
 * `404` from Splunk: the path is wrong. It must end in `/services/collector/raw`.

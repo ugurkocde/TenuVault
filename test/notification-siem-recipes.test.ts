@@ -42,7 +42,7 @@ async function sendTest(extra: Record<string, unknown>) {
 
 describe("SIEM recipes on the existing webhook channel", () => {
   it("Splunk HEC raw endpoint: Authorization header, one-line JSON body, token and query string kept", async () => {
-    const url = "https://http-inputs-example.splunkcloud.com/services/collector/raw?sourcetype=tenuvault%3Anotification"
+    const url = "https://http-inputs-example.splunkcloud.com/services/collector/raw?sourcetype=_json"
     const { post, headers, body, channel } = await sendTest({ url, headerName: "Authorization", headerValue: "Splunk 00000000-0000-4000-8000-000000000000" })
     expect(post.url).toBe(url)
     expect(post.init.method).toBe("POST")
@@ -54,6 +54,9 @@ describe("SIEM recipes on the existing webhook channel", () => {
     expect(JSON.parse(body)).toMatchObject({ schema: "tenuvault.notification/v1", type: "test", test: true, source: "desktop" })
     expect(JSON.stringify(channel)).not.toContain("00000000-0000-4000-8000-000000000000")
     expect(JSON.stringify(channel)).not.toContain("sourcetype")
+    // The recipe says to leave signing off: Splunk gets the token header and no signature headers.
+    expect(headers["x-tenuvault-signature"]).toBeUndefined()
+    expect(headers["x-tenuvault-timestamp"]).toBeUndefined()
   })
 
   it("Sumo Logic HTTP source: the URL is the credential and no header is needed", async () => {
@@ -78,11 +81,22 @@ describe("SIEM recipes on the existing webhook channel", () => {
     expect(Object.values(signed.headers)).not.toContain("shared-secret")
     const timestamp = Number(signed.headers["x-tenuvault-timestamp"])
     expect(signed.headers["x-tenuvault-signature"]).toBe(signBody("shared-secret", timestamp, signed.body))
+
+    // With a header name and signing both on, the static header and the signature travel together.
+    const both = await sendTest({ url, headerName: "X-Elastic-Secret", headerValue: "shared-secret", signRequests: true })
+    expect(both.headers["X-Elastic-Secret"]).toBe("shared-secret")
+    expect(both.headers["x-tenuvault-signature"]).toMatch(/^[0-9a-f]{64}$/)
   })
 
-  it("keeps the event id header and a stable id for receiver-side deduplication", async () => {
+  it("signs the timestamp, a dot and the raw body with HMAC-SHA256 (known vector)", () => {
+    expect(signBody("shared-secret", 1796000000, '{"a":1}')).toBe("592f26f069439c3b57d5d60b766aad889ddfa6d3830f19f8bc1039968c1a7cb5")
+  })
+
+  it("sends the event id header matching the body, and the id is stable for the same event", async () => {
     const one = await sendTest({ url: "https://hooks.example.test/a", headerName: "Authorization", headerValue: "Splunk x" })
     expect(one.headers["x-tenuvault-event-id"]).toBe(JSON.parse(one.body).eventId)
+    const make = () => buildEnvelope({ type: "backup.failed", severity: "critical", tenantId: TENANT_A, occurredAt: NOW.toISOString(), naturalKey: "backup-2026-11-30", title: "t", summary: "s", source: "desktop" })
+    expect(make().eventId).toBe(make().eventId)
   })
 
   it("accepts the header names and values the recipes need and refuses unsafe ones", () => {
@@ -97,7 +111,7 @@ describe("SIEM recipes on the existing webhook channel", () => {
 
   it("accepts public vendor URLs with ports, paths and query strings, and refuses private targets", () => {
     for (const url of [
-      "https://http-inputs-example.splunkcloud.com/services/collector/raw?sourcetype=tenuvault%3Anotification",
+      "https://http-inputs-example.splunkcloud.com/services/collector/raw?sourcetype=_json",
       "https://splunk-hec.example.test:8088/services/collector/raw",
       "https://collectors.us2.sumologic.com/receiver/v1/http/EXAMPLETOKEN",
       "https://agent.example.test:8080/tenuvault",
@@ -107,7 +121,7 @@ describe("SIEM recipes on the existing webhook channel", () => {
     }
   })
 
-  it("keeps the largest possible event far below every vendor's per-request limit", () => {
+  it("keeps a worst-case event under 1 MB", () => {
     const long = (n: number) => "é".repeat(n)
     const envelope = buildEnvelope({
       type: "intune.change",
@@ -129,7 +143,8 @@ describe("SIEM recipes on the existing webhook channel", () => {
       source: "desktop",
     })
     const bytes = Buffer.byteLength(canonicalJson(envelope))
-    // Documented limits: Splunk Cloud publishes none (keep under 1 MB), Sumo recommends up to 1 MB.
+    // Splunk Cloud publishes no limit (keep batches under 1 MB); Sumo recommends 100 KB to 1 MB per request.
+    // The caps in envelope.ts count characters, so 3-byte characters could add about half again; still far below 1 MB.
     expect(bytes).toBeLessThan(1_000_000)
     expect(envelope.items).toHaveLength(20)
     expect(envelope.details).toHaveLength(20)

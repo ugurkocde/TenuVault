@@ -1,6 +1,6 @@
 # SIEM and vendor connectors: decision and plan
 
-Research and decision record, 2026-11-30. Several customers and one enterprise prospect asked for outbound connectors to SIEM and other vendors. This page records what TenuVault already sends, what the vendors need, what Ugur decided and how the work is split.
+Research and decision record, 2026-11-30. Customers and an enterprise prospect asked for outbound connectors to SIEM and other vendors. This page records what TenuVault already sends, what the vendors need, what Ugur decided and how the work is split.
 
 ## Decision
 
@@ -25,7 +25,7 @@ Every phase is one draft pull request against `release/0.6`. Phase 2 reuses the 
 * The same event from the Azure watcher while the computer is off.
 * Audit log (TenuVault's own history), drift results, JSON and CSV exports, Teams cards and email.
 
-Limits that stay: webhook addresses must be public https, the desktop app only sends while it runs, and the event never carries policy content or setting values.
+Limits that stay: webhook addresses must be public https, the desktop app only sends while it runs, and the event never carries policy content or setting values. The Azure watcher signs requests with HMAC but cannot send a fixed secret header, so header-based recipes (Splunk, Elastic Agent) work from the desktop only.
 
 ## What the vendors need
 
@@ -38,14 +38,14 @@ Effort sizes are estimates.
 | Datadog logs intake | S | `DD-API-KEY` header, body is an array of log items | Yes, needs a body format (Phase 1) |
 | Elastic Agent HTTP endpoint | S | Static secret header | Yes for a public address |
 | Elastic `_bulk` | S to M | API key, ndjson body | Needs a body format, not planned |
-| QRadar | M | Syslog with LEEF | Only on the LAN or VPN |
-| ArcSight | M | CEF over syslog to a Syslog SmartConnector | Only on the LAN or VPN |
+| QRadar | M | Syslog with LEEF | Typically on the LAN or VPN |
+| ArcSight | M | CEF over syslog to a Syslog SmartConnector | Typically on the LAN or VPN |
 | Sentinel | M | Entra token with a role on the data collection rule | No: use the webhook with a Logic App relay |
 
 Notes that drive the design:
 
-* QRadar cuts events at 8,192 bytes by default, so formatted events stay well below that.
-* ArcSight has no native HTTP push receiver, so CEF over syslog is the path.
+* QRadar enforces a maximum payload length per log source protocol (the HTTP Receiver default is 8,192 bytes, and a review of the IBM documentation puts the syslog default at 4,096 bytes). Formatted events stay under 4,096 bytes.
+* No documented ArcSight HTTP push receiver fits this channel, so CEF over syslog is the path.
 * The legacy Azure HTTP Data Collector API is retired, so anything for Sentinel uses a data collection rule.
 * Microsoft's own diagnostic settings already cover raw Intune audit logs. The gap TenuVault fills is its own events: backup, restore, drift and alerts.
 
@@ -57,9 +57,9 @@ What the lab tenant shows (Microsoft Graph, read only):
 
 * The audience `https://monitor.azure.com` belongs to the "Azure Monitor Control Service" enterprise application.
 * It publishes exactly one delegated permission, `AMA.Ingest`, described as letting Azure Monitor Agents reach Azure Monitor on behalf of the client device. It publishes no application roles and no `user_impersonation` style scope.
-* Authorization for ingestion is an Azure role (Monitoring Metrics Publisher) on the data collection rule, as Microsoft documents. The documented credentials are a managed identity, workload identity federation or an app registration credential. A developer sign-in is mentioned as valid for development only.
+* Authorization for ingestion is an Azure role (Monitoring Metrics Publisher) on the data collection rule, as Microsoft documents. The documented credentials are a managed identity, workload identity federation or an app registration credential. No delegated user sign-in flow is documented for this API.
 
-What this means: a token for the audience with the `AMA.Ingest` scope is the only delegated option an app registration can ask for. It is intended for agents, not for third party apps. Whether the ingestion endpoint accepts it for a signed-in admin who holds the role is not documented.
+What this means: a token for the audience with the `AMA.Ingest` scope is the only delegated option an app registration can ask for. Its description points at agents, not at third party apps. Whether the ingestion endpoint accepts it for a signed-in admin who holds the role is not documented.
 
 Not done: the end to end token test. It needs a data collection rule and a role assignment in a lab subscription and an interactive admin sign-in through a public client, which cannot run unattended. The lab has a Log Analytics workspace but no data collection rule. Until that test passes, treat direct desktop delivery to Sentinel as unproven and keep the relay recipe as the supported path.
 
@@ -67,4 +67,4 @@ Not done: the end to end token test. It needs a data collection rule and a role 
 
 * Real ArcSight and QRadar interoperability is unverified until a customer or a stand-in collector tests it.
 * CEF escaping rules are to be checked against the CEF Implementation Standard in Phase 1, because the spec PDF was not reachable during research.
-* Datadog accepts an array of log items; whether it accepts the single object TenuVault sends is not documented, so the Datadog preset belongs to Phase 1.
+* Datadog's log fields (`message`, `ddsource`, `ddtags`) do not map onto the TenuVault event as sent today, so a useful Datadog preset belongs to Phase 1. Whether the intake takes a single object or needs an array was not settled in research.
