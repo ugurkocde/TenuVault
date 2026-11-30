@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { appendFileSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs"
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { randomBytes } from "node:crypto"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -16,6 +16,7 @@ import { INTERNAL_API_ORIGIN, DELEGATED_CLIENT_SECRET, localStorageAccountName }
 import { INTUNE_TYPES, typeForFolder } from "../src/shared/intune/registry"
 import { sameSnapshot } from "../src/shared/intune/compare"
 import { pendingCopies, type DrillRecord } from "../src/shared/intune/drill"
+import { DOMAINS } from "../src/main/features/domains"
 import { call, fakeDeps } from "./feature-helpers"
 
 /**
@@ -104,12 +105,19 @@ describe.skipIf(!approved)("recovery drill in the lab tenant", () => {
   })
 
   afterAll(async () => {
-    // Guaranteed cleanup attempt: any copy this drill created and still holds is deleted.
-    if (drill && pendingCopies(drill.items).length) await call(api, "/api/recovery-drill", { tenantId: env.tenantId, action: "delete-copies", drillId: drill.id, confirm: drill.id }).catch(() => undefined)
+    // Guaranteed cleanup attempt: every stored drill with copies left, also one a timeout cut short
+    // before the run returned (its copy IDs are stored while it runs).
+    const stored = deps ? deps.records.list<DrillRecord>(DOMAINS.recoveryDrills, env.tenantId) : []
+    for (const record of stored) {
+      if (pendingCopies(record.items).length) await call(api, "/api/recovery-drill", { tenantId: env.tenantId, action: "delete-copies", drillId: record.id, confirm: record.id }).catch(() => undefined)
+    }
     globalThis.fetch = originalFetch
   })
 
   it("backs up, drills, compares, logs and cleans up", async () => {
+    const ledgerLines = () => (existsSync(ledger) ? readFileSync(ledger, "utf8").split("\n").filter(Boolean) : [])
+    // The ledger may hold earlier runs; this run checks only its own lines.
+    const ledgerStart = ledgerLines().length
     const local = { tenantId: env.tenantId, appId: env.clientId, clientSecret: DELEGATED_CLIENT_SECRET, subscriptionId: "local", resourceGroupName: "local", storageAccountName: localAccount }
     const post = async (path: string, body: Record<string, unknown>) => (await host.dispatch(new Request(`${INTERNAL_API_ORIGIN}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...local, ...body }) }))).json() as Promise<any>
 
@@ -151,7 +159,21 @@ describe.skipIf(!approved)("recovery drill in the lab tenant", () => {
     const pdfAfter = await call(api, "/api/recovery-drill", { tenantId: env.tenantId, action: "get-pdf", drillId: drill!.id })
     writeFileSync(join(out, pdfAfter.body.fileName.replace(/\.pdf$/, "-after-cleanup.pdf")), Buffer.from(pdfAfter.body.data, "base64"), { mode: 0o600 })
 
-    // 4. Every copy is gone and every source is unchanged.
+    // 4. The ledger holds only the drill's own writes: creates of new copies, steps on those copies and
+    // their deletes. Reads sent as a batch are not writes and are left out.
+    const copyIds = cleaned.items.flatMap((item) => (item.newId ? [item.newId.toLowerCase()] : []))
+    const collections = new Set(FOLDERS.map((folder) => `/beta/${typeForFolder(folder)!.path}`.toLowerCase()))
+    const writes = ledgerLines().slice(ledgerStart).map((line) => JSON.parse(line) as { method: string; path: string })
+    const own = (entry: { method: string; path: string }) => {
+      const path = entry.path.toLowerCase()
+      if (path.endsWith("/$batch")) return true
+      if (entry.method === "POST" && collections.has(path)) return true
+      return copyIds.some((id) => path.includes(id))
+    }
+    expect(writes.filter((entry) => !own(entry))).toEqual([])
+    expect(writes.filter((entry) => entry.method === "DELETE")).toHaveLength(cleaned.items.filter((item) => item.deleteOutcome === "deleted").length)
+
+    // 5. Every copy is gone and every source is unchanged.
     for (const item of cleaned.items.filter((entry) => entry.newId)) expect(await readLive(client, typeForFolder(item.folder)!, item.newId!), item.name).toBeUndefined()
     const after = await Promise.all(sources.map(async (source) => readLive(client, typeForFolder(source.path.split("/")[1]!)!, source.id)))
     after.forEach((object, index) => expect(sameSnapshot(object as never, before[index] as never), sources[index]!.path).toBe(true))
