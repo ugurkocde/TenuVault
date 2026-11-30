@@ -2216,22 +2216,307 @@ function Get-TvOutboxTerminalState {
     return "dead"
 }
 
-function Send-TvWebhook {
-    param([object]$Envelope, [string]$Url, [string]$Secret)
-    if (-not $Url) { return }
-    $body = ConvertTo-TenuVaultCanonicalJson $Envelope
-    $headers = @{ "X-TenuVault-Event-Id" = [string](Get-TvProp $Envelope "eventId") }
-    if ($Secret) {
-        $timestamp = [string][DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+# ---------------------------------------------------------------------------
+# Library: webhook body formats (mirrors src/shared/notifications/formats.ts)
+# ---------------------------------------------------------------------------
+# Flat JSON, the Datadog log and one ArcSight CEF line per envelope, built from the
+# same fields in the same order as the desktop app. test/fixtures/notifications/
+# formats.json holds the golden bodies both runtimes must produce byte for byte.
+
+$script:TvFlatSchema = "tenuvault.notification.flat/v1"
+$script:TvMaxFlatItemsText = 2000
+$script:TvCefSeverity = @{ info = 3; warning = 6; critical = 9 }
+# Formats each preset accepts, the first is its default. Unknown presets read as generic.
+$script:TvWebhookPresetFormats = [ordered]@{
+    "generic" = @("envelope-v1", "flat-json", "cef")
+    "splunk-raw" = @("flat-json", "cef", "envelope-v1")
+    "datadog" = @("flat-json")
+    "sumo" = @("flat-json", "cef", "envelope-v1")
+    "elastic-agent" = @("flat-json", "envelope-v1")
+}
+
+function Get-TvWebhookFormat {
+    param([string]$Format, [string]$Preset)
+    $presetName = if ($Preset -and $script:TvWebhookPresetFormats.Contains($Preset)) { $Preset } else { "generic" }
+    $allowed = $script:TvWebhookPresetFormats[$presetName]
+    $formatName = if ($Format -and $allowed -ccontains $Format) { $Format } elseif ($presetName -eq "generic") { "envelope-v1" } else { $allowed[0] }
+    return [pscustomobject]@{ format = $formatName; preset = $presetName }
+}
+
+function Get-TvIsoTime {
+    param([object]$Value)
+    $iso = ConvertTo-TvIso $Value
+    if ($iso) { return $iso }
+    return [string]$Value
+}
+
+function Get-TvEpochMilliseconds {
+    param([object]$Value)
+    $iso = ConvertTo-TvIso $Value
+    if (-not $iso) { return $null }
+    $parsed = [DateTimeOffset]::Parse($iso, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AssumeUniversal)
+    return $parsed.ToUnixTimeMilliseconds()
+}
+
+function Get-TvDetailSlug {
+    param([string]$Label)
+    $slug = ($Label.ToLowerInvariant() -creplace "[^a-z0-9]+", "_").Trim("_")
+    if ($slug.Length -gt 40) { $slug = $slug.Substring(0, 40) }
+    $slug = $slug.TrimEnd("_")
+    if (-not $slug) { return "value" }
+    return $slug
+}
+
+function Get-TvCutText {
+    param([AllowEmptyString()][string]$Value, [int]$Max)
+    if ($Value.Length -le $Max) { return $Value }
+    if ($Max -le 0) { return "" }
+    $cut = $Value.Substring(0, $Max)
+    if ([char]::IsHighSurrogate($cut[$cut.Length - 1])) { $cut = $cut.Substring(0, $cut.Length - 1) }
+    return $cut
+}
+
+function Get-TvFlatItemLine {
+    param([object]$Item)
+    $line = [string](Get-TvProp $Item "title")
+    $detail = [string](Get-TvProp $Item "detail")
+    $actor = [string](Get-TvProp $Item "actor")
+    if ($detail) { $line += ": $detail" }
+    if ($actor) { $line += " (by $actor)" }
+    return $line
+}
+
+function Get-TvItemsText {
+    param([object[]]$Items, [int]$MoreCount, [int]$Max)
+    $lines = @($Items | Where-Object { $null -ne $_ } | ForEach-Object { Get-TvFlatItemLine $_ })
+    $total = $lines.Count + [Math]::Max(0, $MoreCount)
+    $text = ""
+    $kept = 0
+    foreach ($line in $lines) {
+        $next = if ($kept -eq 0) { $line } else { "$text; $line" }
+        $rest = $total - $kept - 1
+        $suffix = if ($rest -gt 0) { " (+$rest more)" } else { "" }
+        if ($next.Length + $suffix.Length -gt $Max) { break }
+        $text = $next
+        $kept++
+    }
+    $rest = $total - $kept
+    if ($kept -eq 0 -and $lines.Count -gt 0) {
+        $suffix = if ($rest - 1 -gt 0) { " (+$($rest - 1) more)" } else { "" }
+        return "$(Get-TvCutText $lines[0] ([Math]::Max(0, $Max - $suffix.Length)))$suffix"
+    }
+    if ($rest -le 0) { return $text }
+    if ($text) { return "$text (+$rest more)" }
+    return "(+$rest more)"
+}
+
+function ConvertTo-TvFlatEvent {
+    param([Parameter(Mandatory)][object]$Envelope)
+    $tenant = Get-TvProp $Envelope "tenant"
+    $tenantName = Get-TvProp $tenant "name"
+    $items = @(Get-TvProp $Envelope "items" | Where-Object { $null -ne $_ })
+    $moreCount = [int](Get-TvProp $Envelope "moreCount")
+    $flat = [ordered]@{
+        schema = $script:TvFlatSchema
+        eventId = [string](Get-TvProp $Envelope "eventId")
+        eventType = [string](Get-TvProp $Envelope "type")
+        severity = [string](Get-TvProp $Envelope "severity")
+        tenantId = [string](Get-TvProp $tenant "id")
+        tenantName = if ($tenantName) { [string]$tenantName } else { $null }
+        occurredAt = Get-TvIsoTime (Get-TvProp $Envelope "occurredAt")
+        title = [string](Get-TvProp $Envelope "title")
+        summary = [string](Get-TvProp $Envelope "summary")
+        source = [string](Get-TvProp $Envelope "source")
+        test = ((Get-TvProp $Envelope "test") -eq $true)
+        itemCount = $items.Count
+        moreCount = $moreCount
+        items = Get-TvItemsText -Items $items -MoreCount $moreCount -Max $script:TvMaxFlatItemsText
+    }
+    $used = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($detail in @(Get-TvProp $Envelope "details")) {
+        if ($null -eq $detail) { continue }
+        $base = "detail_$(Get-TvDetailSlug ([string](Get-TvProp $detail 'label')))"
+        $key = $base
+        $n = 2
+        while ($used.Contains($key)) { $key = "${base}_$n"; $n++ }
+        [void]$used.Add($key)
+        $flat[$key] = [string](Get-TvProp $detail "value")
+    }
+    return $flat
+}
+
+function ConvertTo-TvDatadogLog {
+    param([Parameter(Mandatory)][object]$Envelope)
+    $log = ConvertTo-TvFlatEvent $Envelope
+    $log["ddsource"] = "tenuvault"
+    $log["service"] = "tenuvault"
+    $log["ddtags"] = "tenant_id:$($log['tenantId']),event_type:$($log['eventType'])"
+    $log["message"] = $log["title"]
+    return $log
+}
+
+# CEF escaping, from "Common Event Format: Event Interoperability Standard" (ArcSight)
+# and later revisions of "Implementing ArcSight CEF": UTF-8; \| in header fields; \\ in
+# header fields and extension values; \= in extension values; line breaks only in
+# extension values, as \n or \r. Other control characters become spaces.
+function Remove-TvCefControls {
+    param([AllowEmptyString()][string]$Value)
+    return $Value -creplace "[\x00-\x09\x0B\x0C\x0E-\x1F\x7F]", " "
+}
+
+function ConvertTo-TvCefHeader {
+    param([AllowEmptyString()][string]$Value)
+    $text = (Remove-TvCefControls $Value) -creplace "\r\n|\r|\n", " "
+    return $text.Replace('\', '\\').Replace('|', '\|')
+}
+
+function ConvertTo-TvCefValue {
+    param([AllowEmptyString()][string]$Value)
+    $text = (Remove-TvCefControls $Value).Replace('\', '\\').Replace('=', '\=')
+    $text = $text -creplace "\r\n|\n", '\n'
+    return $text.Replace("`r", '\r')
+}
+
+function Get-TvCefLine {
+    param([object]$Envelope, [string]$DeviceVersion, [string]$Title, [string]$Summary, [int]$Details, [int]$Items, [bool]$Truncated)
+    $type = [string](Get-TvProp $Envelope "type")
+    $header = "CEF:0|" + ((@("UgurLabs", "TenuVault", $DeviceVersion, $type, $Title) | ForEach-Object { ConvertTo-TvCefHeader $_ }) -join "|")
+    $tenant = Get-TvProp $Envelope "tenant"
+    $tenantName = [string](Get-TvProp $tenant "name")
+    $allItems = @(Get-TvProp $Envelope "items" | Where-Object { $null -ne $_ })
+    $allDetails = @(Get-TvProp $Envelope "details" | Where-Object { $null -ne $_ })
+    $moreCount = [int](Get-TvProp $Envelope "moreCount")
+    $extension = [System.Collections.Generic.List[object]]::new()
+    $rt = Get-TvEpochMilliseconds (Get-TvProp $Envelope "occurredAt")
+    if ($null -ne $rt) { $extension.Add(@("rt", [string]$rt)) }
+    $extension.Add(@("externalId", [string](Get-TvProp $Envelope "eventId")))
+    $extension.Add(@("cat", $type.Split(".")[0]))
+    $extension.Add(@("msg", $Summary))
+    $count = $allItems.Count + $moreCount
+    if ($count -gt 0) { $extension.Add(@("cnt", [string]$count)) }
+    $extension.Add(@("cs1Label", "Tenant ID")); $extension.Add(@("cs1", [string](Get-TvProp $tenant "id")))
+    if ($tenantName) { $extension.Add(@("cs2Label", "Tenant name")); $extension.Add(@("cs2", $tenantName)) }
+    $extension.Add(@("cs3Label", "Source")); $extension.Add(@("cs3", [string](Get-TvProp $Envelope "source")))
+    if ($Details -gt 0 -and $allDetails.Count -gt 0) {
+        $kept = @($allDetails | Select-Object -First $Details | ForEach-Object { "$([string](Get-TvProp $_ 'label')): $([string](Get-TvProp $_ 'value'))" })
+        $extension.Add(@("cs4Label", "Details")); $extension.Add(@("cs4", ($kept -join "; ")))
+    }
+    if ($allItems.Count -gt 0) {
+        $keptItems = if ($Items -gt 0) { @($allItems | Select-Object -First $Items) } else { @() }
+        $omitted = $allItems.Count - $Items
+        $extension.Add(@("cs5Label", "Items")); $extension.Add(@("cs5", (Get-TvItemsText -Items $keptItems -MoreCount ($moreCount + $omitted) -Max $script:TvMaxFlatItemsText)))
+    }
+    $flags = [System.Collections.Generic.List[string]]::new()
+    if ((Get-TvProp $Envelope "test") -eq $true) { $flags.Add("test") }
+    if ($Truncated) { $flags.Add("truncated") }
+    if ($flags.Count -gt 0) { $extension.Add(@("cs6Label", "Flags")); $extension.Add(@("cs6", ($flags -join ","))) }
+    $pairs = foreach ($pair in $extension) { "$($pair[0])=$(ConvertTo-TvCefValue $pair[1])" }
+    return "$header|$($script:TvCefSeverity[(Get-TvProp $Envelope 'severity')])|$($pairs -join ' ')"
+}
+
+function Get-TvUtf8Length {
+    param([AllowEmptyString()][string]$Value)
+    return [Text.Encoding]::UTF8.GetByteCount($Value)
+}
+
+function Get-TvCutWithEllipsis {
+    param([AllowEmptyString()][string]$Value, [int]$Keep)
+    if ($Keep -ge $Value.Length) { return $Value }
+    return "$(Get-TvCutText $Value $Keep)..."
+}
+
+# One CEF line, capped in UTF-8 bytes (default 4096, clamped to 1024..8000). Shrinks
+# items, then details, then the summary, then the title, like toCef in formats.ts.
+function ConvertTo-TvCef {
+    param([Parameter(Mandatory)][object]$Envelope, [Parameter(Mandatory)][string]$DeviceVersion, [int]$MaxBytes = 4096)
+    $max = [Math]::Min(8000, [Math]::Max(1024, $MaxBytes))
+    $state = @{
+        Title = [string](Get-TvProp $Envelope "title")
+        Summary = [string](Get-TvProp $Envelope "summary")
+        Details = @(Get-TvProp $Envelope "details" | Where-Object { $null -ne $_ }).Count
+        Items = @(Get-TvProp $Envelope "items" | Where-Object { $null -ne $_ }).Count
+        Truncated = $false
+    }
+    $build = {
+        param($Title, $Summary)
+        Get-TvCefLine -Envelope $Envelope -DeviceVersion $DeviceVersion -Title $Title -Summary $Summary -Details $state.Details -Items $state.Items -Truncated $state.Truncated
+    }
+    $fits = { param($Title, $Summary) (Get-TvUtf8Length (& $build $Title $Summary)) -le $max }
+    if (& $fits $state.Title $state.Summary) { return & $build $state.Title $state.Summary }
+    $state.Truncated = $true
+    while (-not (& $fits $state.Title $state.Summary) -and $state.Items -gt 0) { $state.Items-- }
+    while (-not (& $fits $state.Title $state.Summary) -and $state.Details -gt 0) { $state.Details-- }
+    foreach ($field in @("Summary", "Title")) {
+        if (& $fits $state.Title $state.Summary) { break }
+        $value = $state[$field]
+        $low = 0
+        $high = $value.Length - 1
+        $best = -1
+        while ($low -le $high) {
+            $mid = [int][Math]::Floor(($low + $high) / 2)
+            $candidate = Get-TvCutWithEllipsis $value $mid
+            $ok = if ($field -eq "Summary") { & $fits $state.Title $candidate } else { & $fits $candidate $state.Summary }
+            if ($ok) { $best = $mid; $low = $mid + 1 } else { $high = $mid - 1 }
+        }
+        $state[$field] = if ($best -lt 0) { "" } else { Get-TvCutWithEllipsis $value $best }
+    }
+    return & $build $state.Title $state.Summary
+}
+
+# The exact body and content type of one webhook post. Standard JSON keeps the content
+# type this runbook always sent.
+function Get-TvWebhookBody {
+    param([Parameter(Mandatory)][object]$Envelope, [string]$Format, [string]$Preset, [string]$DeviceVersion)
+    $chosen = Get-TvWebhookFormat -Format $Format -Preset $Preset
+    switch ($chosen.format) {
+        "cef" { return [pscustomobject]@{ body = ConvertTo-TvCef -Envelope $Envelope -DeviceVersion $DeviceVersion; contentType = "text/plain; charset=utf-8" } }
+        "flat-json" {
+            if ($chosen.preset -eq "datadog") { return [pscustomobject]@{ body = "[$(ConvertTo-TenuVaultCanonicalJson (ConvertTo-TvDatadogLog $Envelope))]"; contentType = "application/json; charset=utf-8" } }
+            return [pscustomobject]@{ body = ConvertTo-TenuVaultCanonicalJson (ConvertTo-TvFlatEvent $Envelope); contentType = "application/json; charset=utf-8" }
+        }
+        default { return [pscustomobject]@{ body = ConvertTo-TenuVaultCanonicalJson $Envelope; contentType = "application/json; charset=utf-8" } }
+    }
+}
+
+# The value a secret header carries: Splunk takes its scheme in front of the bare token.
+function Get-TvSecretHeaderValue {
+    param([string]$Preset, [string]$Secret)
+    if ($Preset -eq "splunk-raw" -and -not $Secret.StartsWith("Splunk ", [StringComparison]::Ordinal)) { return "Splunk $Secret" }
+    return $Secret
+}
+
+# Headers of one webhook post. Without a header name the secret is the HMAC signing key,
+# as before formats existed. With one (copied from a TenuVault channel), the secret is
+# sent in that header and requests are signed only when signing is on. Sumo Logic takes
+# no secret: its address is the credential.
+function Get-TvWebhookHeaders {
+    param([object]$Envelope, [string]$Body, [string]$Secret, [string]$Preset, [string]$HeaderName, [bool]$SignRequests, [long]$Timestamp)
+    $headers = [ordered]@{ "X-TenuVault-Event-Id" = [string](Get-TvProp $Envelope "eventId") }
+    if ($Preset -eq "sumo" -or -not $Secret) { return $headers }
+    $sign = $true
+    if ($HeaderName) {
+        $headers[$HeaderName] = Get-TvSecretHeaderValue -Preset $Preset -Secret $Secret
+        $sign = $SignRequests
+    }
+    if ($sign) {
         $hmac = [Security.Cryptography.HMACSHA256]::new([Text.Encoding]::UTF8.GetBytes($Secret))
-        try { $signatureBytes = $hmac.ComputeHash([Text.Encoding]::UTF8.GetBytes("$timestamp.$body")) } finally { $hmac.Dispose() }
-        $headers["X-TenuVault-Timestamp"] = $timestamp
+        try { $signatureBytes = $hmac.ComputeHash([Text.Encoding]::UTF8.GetBytes("$Timestamp.$Body")) } finally { $hmac.Dispose() }
+        $headers["X-TenuVault-Timestamp"] = [string]$Timestamp
         $headers["X-TenuVault-Signature"] = [BitConverter]::ToString($signatureBytes).Replace("-", "").ToLowerInvariant()
     }
+    return $headers
+}
+
+function Send-TvWebhook {
+    param([object]$Envelope, [string]$Url, [string]$Secret, [string]$Format, [string]$Preset, [string]$HeaderName, [bool]$SignRequests, [string]$DeviceVersion)
+    if (-not $Url) { return }
+    $built = Get-TvWebhookBody -Envelope $Envelope -Format $Format -Preset $Preset -DeviceVersion $DeviceVersion
+    $headers = Get-TvWebhookHeaders -Envelope $Envelope -Body $built.body -Secret $Secret -Preset (Get-TvWebhookFormat -Format $Format -Preset $Preset).preset `
+        -HeaderName $HeaderName -SignRequests $SignRequests -Timestamp ([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())
     # Redirects are not followed for signed deliveries. A redirect answer therefore
     # counts as a delivery failure and the event stays unsent for the next run.
     $response = Invoke-WebRequest -Uri $Url -Method Post -Headers $headers -MaximumRedirection 0 `
-        -Body ([Text.Encoding]::UTF8.GetBytes($body)) -ContentType "application/json; charset=utf-8" `
+        -Body ([Text.Encoding]::UTF8.GetBytes($built.body)) -ContentType $built.contentType `
         -UseBasicParsing -TimeoutSec 30
     if ([int]$response.StatusCode -lt 200 -or [int]$response.StatusCode -ge 300) {
         throw "Webhook delivery failed with HTTP $([int]$response.StatusCode)."
@@ -2816,7 +3101,7 @@ if ($LibraryOnly) { return }
 # ---------------------------------------------------------------------------
 
 $ErrorActionPreference = "Stop"
-$runbookVersion = "1.5.0"
+$runbookVersion = "1.6.0"
 $runAt = [DateTime]::UtcNow
 $runAtIso = ConvertTo-TvIso $runAt
 $eventsSent = 0
@@ -2840,6 +3125,12 @@ try {
     $storageAccount = Get-TvAutomationVariable "TenuVaultStorageAccount"
     $webhookUrl = Get-TvAutomationVariable "TenuVaultWebhookUrl"
     $webhookSecret = Get-TvAutomationVariable "TenuVaultWebhookSecret"
+    # Body format, preset and secret header copied from a TenuVault webhook channel. All
+    # optional: without them the webhook gets Standard JSON signed with the secret.
+    $webhookFormat = Get-TvAutomationVariable "TenuVaultWebhookFormat"
+    $webhookPreset = Get-TvAutomationVariable "TenuVaultWebhookPreset"
+    $webhookHeaderName = Get-TvAutomationVariable "TenuVaultWebhookHeaderName"
+    $webhookSignRequests = (Get-TvAutomationVariable "TenuVaultWebhookSignRequests") -match "^(true|1|yes)$"
     $teamsWebhookUrl = Get-TvAutomationVariable "TenuVaultTeamsWebhookUrl"
     $mailSender = Get-TvAutomationVariable "TenuVaultMailSender"
     $mailRecipients = Get-TvAutomationVariable "TenuVaultMailRecipients"
@@ -2958,6 +3249,10 @@ try {
         "configVersion=$configVersion"
         "webhookUrl=$(if ($webhookUrl) { 'present' } else { 'absent' })"
         "webhookSecret=$(if ($webhookSecret) { 'present' } else { 'absent' })"
+        "webhookFormat=$webhookFormat"
+        "webhookPreset=$webhookPreset"
+        "webhookHeaderName=$webhookHeaderName"
+        "webhookSignRequests=$($webhookSignRequests.ToString().ToLowerInvariant())"
         "teamsWebhookUrl=$(if ($teamsWebhookUrl) { 'present' } else { 'absent' })"
     ) -join "|"
     $configHash = Get-TvSha256Hex $configFingerprint
@@ -3436,7 +3731,10 @@ try {
                 $sendError = $null
                 try {
                     switch ($destination) {
-                        "webhook" { Send-TvWebhook -Envelope $envelope -Url $webhookUrl -Secret $webhookSecret }
+                        "webhook" {
+                            Send-TvWebhook -Envelope $envelope -Url $webhookUrl -Secret $webhookSecret -Format $webhookFormat -Preset $webhookPreset `
+                                -HeaderName $webhookHeaderName -SignRequests $webhookSignRequests -DeviceVersion $runbookVersion
+                        }
                         "teams" { Send-TvTeams -Envelope $envelope -Url $teamsWebhookUrl -Layout $teamsCardLayout }
                         "mail" { Send-TvMail -Envelope $envelope -MailSender $mailSender -Recipients $mailRecipients -GraphToken $graphToken }
                     }

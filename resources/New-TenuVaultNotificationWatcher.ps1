@@ -89,9 +89,31 @@
     as an encrypted Automation variable.
 
 .PARAMETER WebhookSecret
-    Optional shared secret. When set, deliveries carry an HMAC SHA256 signature in
-    the X-TenuVault-Signature header with the signing time in
-    X-TenuVault-Timestamp. Stored as an encrypted Automation variable.
+    Optional shared secret. Without -WebhookHeaderName, deliveries carry an HMAC
+    SHA256 signature in the X-TenuVault-Signature header with the signing time in
+    X-TenuVault-Timestamp. With -WebhookHeaderName, the secret is sent in that
+    header instead (a Splunk HEC token or a Datadog API key). Stored as an
+    encrypted Automation variable.
+
+.PARAMETER WebhookFormat
+    Optional webhook body format: envelope-v1 (Standard JSON, the default),
+    flat-json (one flat object per event) or cef (one ArcSight CEF line). Use the
+    format of the TenuVault webhook channel. Written only when passed; "" clears it.
+
+.PARAMETER WebhookPreset
+    Optional destination preset of the TenuVault webhook channel: generic,
+    splunk-raw, datadog, sumo or elastic-agent. splunk-raw puts "Splunk " in front
+    of the secret, datadog sends the Datadog log array, sumo sends no secret.
+    Written only when passed; "" clears it.
+
+.PARAMETER WebhookHeaderName
+    Optional header that carries -WebhookSecret, for example Authorization for
+    Splunk HEC raw or DD-API-KEY for Datadog. Written only when passed; "" clears
+    it, so the secret is the signing key again.
+
+.PARAMETER WebhookSignRequests
+    With -WebhookHeaderName: also sign each delivery with HMAC, using the secret as
+    the key. Written whenever -WebhookHeaderName is passed.
 
 .PARAMETER TeamsWebhookUrl
     Optional Teams Workflows webhook URL that receives an Adaptive Card per event.
@@ -196,6 +218,10 @@ param(
     [ValidateSet(15, 20, 30, 60)][int]$ScheduleIntervalMinutes = 60,
     [string]$WebhookUrl,
     [string]$WebhookSecret,
+    [ValidateSet("", "envelope-v1", "flat-json", "cef")][string]$WebhookFormat,
+    [ValidateSet("", "generic", "splunk-raw", "datadog", "sumo", "elastic-agent")][string]$WebhookPreset,
+    [string]$WebhookHeaderName,
+    [switch]$WebhookSignRequests,
     [string]$TeamsWebhookUrl,
     [string]$MailSender,
     [string[]]$MailRecipients,
@@ -233,6 +259,7 @@ $runbookPath = Join-Path $PSScriptRoot "runbooks/Invoke-TenuVaultNotificationChe
 $automationVariableNames = @(
     "TenuVaultTenantId", "TenuVaultTenantName", "TenuVaultStorageAccount",
     "TenuVaultWebhookUrl", "TenuVaultWebhookSecret", "TenuVaultTeamsWebhookUrl",
+    "TenuVaultWebhookFormat", "TenuVaultWebhookPreset", "TenuVaultWebhookHeaderName", "TenuVaultWebhookSignRequests",
     "TenuVaultMailSender", "TenuVaultMailRecipients", "TenuVaultReportRecipients", "TenuVaultMailProbeMailbox",
     "TenuVaultMissedBackupHours", "TenuVaultIncludeActor", "TenuVaultConfigVersion",
     "TenuVaultWatchConditionalAccess", "TenuVaultTeamsCardLayout", "TenuVaultAlertRules"
@@ -254,6 +281,15 @@ foreach ($pair in @(@("WebhookUrl", $WebhookUrl), @("TeamsWebhookUrl", $TeamsWeb
     if ($pair[1] -and $pair[1] -notmatch "^https://") {
         throw "-$($pair[0]) must use https. Notification deliveries carry tenant names and change summaries."
     }
+}
+if ($WebhookHeaderName -and ($WebhookHeaderName -notmatch '^[A-Za-z0-9-]{1,64}$' -or
+        @("host", "content-length", "content-type", "connection", "transfer-encoding", "cookie", "origin", "referer", "user-agent", "te", "upgrade", "expect") -contains $WebhookHeaderName.ToLowerInvariant())) {
+    throw "-WebhookHeaderName '$WebhookHeaderName' is not an allowed header name."
+}
+# The formats each preset accepts, as in the desktop app.
+$presetFormats = @{ "splunk-raw" = @("flat-json", "cef", "envelope-v1"); "datadog" = @("flat-json"); "sumo" = @("flat-json", "cef", "envelope-v1"); "elastic-agent" = @("flat-json", "envelope-v1") }
+if ($WebhookPreset -and $WebhookFormat -and $presetFormats.ContainsKey($WebhookPreset) -and $presetFormats[$WebhookPreset] -notcontains $WebhookFormat) {
+    throw "-WebhookPreset $WebhookPreset takes -WebhookFormat $($presetFormats[$WebhookPreset] -join ', ')."
 }
 if ($MailSender -and $MailSender -notmatch "^[^@\s]+@[^@\s]+$") {
     throw "-MailSender '$MailSender' is not an email address or user principal name."
@@ -614,6 +650,14 @@ Set-TenuVaultAutomationVariable -Name "TenuVaultStorageAccount" -Value $StorageA
 if ($WebhookUrl) { Set-TenuVaultAutomationVariable -Name "TenuVaultWebhookUrl" -Value $WebhookUrl -Encrypted $true }
 if ($WebhookSecret) { Set-TenuVaultAutomationVariable -Name "TenuVaultWebhookSecret" -Value $WebhookSecret -Encrypted $true }
 if ($TeamsWebhookUrl) { Set-TenuVaultAutomationVariable -Name "TenuVaultTeamsWebhookUrl" -Value $TeamsWebhookUrl -Encrypted $true }
+# Format, preset and header name are not secrets. Each is written only when passed, and ""
+# clears it, so a rerun without them keeps what the watcher sends today.
+if ($PSBoundParameters.ContainsKey("WebhookFormat")) { Set-TenuVaultAutomationVariable -Name "TenuVaultWebhookFormat" -Value $WebhookFormat }
+if ($PSBoundParameters.ContainsKey("WebhookPreset")) { Set-TenuVaultAutomationVariable -Name "TenuVaultWebhookPreset" -Value $WebhookPreset }
+if ($PSBoundParameters.ContainsKey("WebhookHeaderName")) {
+    Set-TenuVaultAutomationVariable -Name "TenuVaultWebhookHeaderName" -Value $WebhookHeaderName
+    Set-TenuVaultAutomationVariable -Name "TenuVaultWebhookSignRequests" -Value $(if ($WebhookSignRequests) { "true" } else { "false" })
+}
 if ($MailSender) { Set-TenuVaultAutomationVariable -Name "TenuVaultMailSender" -Value $MailSender }
 if ($MailRecipients) { Set-TenuVaultAutomationVariable -Name "TenuVaultMailRecipients" -Value ($MailRecipients -join ",") }
 if ($ReportRecipients) { Set-TenuVaultAutomationVariable -Name "TenuVaultReportRecipients" -Value ($ReportRecipients -join ",") }

@@ -532,6 +532,26 @@ describe("watcher deployment engine", () => {
     expect(JSON.stringify(w.deps.records.list(DOMAINS.notificationWatcherDeploy, TENANT_A))).not.toContain("secret-sentinel")
   })
 
+  it("copies a webhook channel's secret header, preset and format into the deployment", async () => {
+    const w = await world({ accountExists: false, graph: graphVerified() })
+    const webhook = (await call(w.api, PATH, { tenantId: TENANT_A, action: "add-channel", kind: "webhook", url: "https://splunk.example.test:8088/services/collector/raw", preset: "splunk-raw", format: "cef", headerValue: "hec-token-sentinel" })).body.channel
+    await call(w.api, PATH, { tenantId: TENANT_A, action: "add-rule", title: "To Splunk", eventTypes: ["backup.failed"], channelIds: [webhook.id] })
+    const preflight = (await call(w.api, PATH, { tenantId: TENANT_A, action: "watcher-preflight", ...planBody, destinationKinds: ["teams", "webhook"] })).body
+    expect(preflight.findings).toContainEqual(expect.objectContaining({ code: "webhook-header", severity: "warn" }))
+    await startDeploy(w, { destinationConfirmed: false, copyDestinationKinds: ["teams", "webhook"], grantRoles: false, rolesConfirmed: false }, { destinationKinds: ["teams", "webhook"] })
+    for (let attempt = 0; attempt < 10 && w.arm.deploymentPuts === 0; attempt++) await advanceWatcherDeploy(w.deps, TENANT_A, "Admin")
+    expect(w.arm.deploymentPuts).toBe(1)
+    const put = w.arm.calls.find((entry) => entry.method === "PUT" && entry.path.includes("/deployments/"))!
+    const parameters = (put.body as { properties: { parameters: Record<string, { value: unknown }> } }).properties.parameters
+    expect(parameters.webhookUrl?.value).toBe("https://splunk.example.test:8088/services/collector/raw")
+    expect(parameters.webhookSecret?.value).toBe("hec-token-sentinel")
+    expect(parameters.webhookHeaderName?.value).toBe("Authorization")
+    expect(parameters.webhookPreset?.value).toBe("splunk-raw")
+    expect(parameters.webhookFormat?.value).toBe("cef")
+    expect(parameters.webhookSignRequests?.value).toBe(false)
+    expect(JSON.stringify(w.deps.records.list(DOMAINS.notificationWatcherDeploy, TENANT_A))).not.toContain("hec-token-sentinel")
+  })
+
   it("reconciles ambiguous 5xx deployment and job submissions instead of submitting twice", async () => {
     const create = await world({ accountExists: false, graph: graphVerified() })
     create.arm.deploymentPutStatus = 503
