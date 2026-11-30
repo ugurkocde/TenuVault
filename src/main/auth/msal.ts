@@ -376,7 +376,8 @@ export class AuthManager {
   }
 
   /** Check a fresh delegated token for just the selected pack, without saving the account. */
-  async signInForPack(tenant: string, cache: ICachePlugin, pack: PermissionPack, checkOnly: boolean, homeAccountId?: string): Promise<void> {
+  /** `signedIn` receives the verified account before the pack's scopes are checked, so a later silent check can use it. */
+  async signInForPack(tenant: string, cache: ICachePlugin, pack: PermissionPack, checkOnly: boolean, homeAccountId?: string, signedIn?: (homeAccountId: string) => void): Promise<void> {
     const app = this.createApp(TENUVAULT_CLIENT_ID, cache, true)
     try {
       const result = await this.acquireInteractive(TENUVAULT_CLIENT_ID, tenant, resourceScopes(pack.resource, pack.scopes),
@@ -389,6 +390,7 @@ export class AuthManager {
       if (identity.decoded && (identity.tenantId !== normalizeGuid(tenant) || identity.clientId !== TENUVAULT_CLIENT_ID)) {
         throw new ConnectionSwitchError("switch_failed", "Microsoft returned an access token that could not be verified for this tenant and app. Sign in again.")
       }
+      signedIn?.(result.account.homeAccountId)
       const scopes = sharedTokenScopes(result.accessToken, result.grantedScopes)
       if (missingPackScopes(pack.scopes, scopes).length) throw new ConnectionSwitchError("AADSTS65001", `${pack.label} approval is still needed. (AADSTS65001)`)
     } catch (error) {
@@ -451,10 +453,11 @@ export class AuthManager {
     const result = await app.acquireTokenSilent({ account, scopes: resourceScopes("graph", scopes), authority: authority(tenant), forceRefresh: true })
     if (!result || this.host.accountStore.get(tenant)?.homeAccountId !== stored.homeAccountId) throw new Error("The signed-in account changed.")
     const acquisition = { ...result, ...this.tokenGrants.get(app)?.forResult(result) }
-    const missing = missingPackScopes(scopes, sharedTokenScopes(result.accessToken, acquisition.grantedScopes))
-    if (missing.length) throw new PermissionsNotActiveError(missing)
+    // The tenant comes first: a wrong tenant is never reported as permissions that are not active yet.
     const cachedAccount = accountForTenant(account, tenant)
     if (!cachedAccount) throw new Error("The signed-in account does not belong to this tenant.")
+    const missing = missingPackScopes(scopes, sharedTokenScopes(result.accessToken, acquisition.grantedScopes))
+    if (missing.length) throw new PermissionsNotActiveError(missing)
     return { ...acquisition, cachedAccount }
   }
 
