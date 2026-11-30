@@ -4,7 +4,7 @@ import { isGuid } from "../../shared/security"
 import { TENUVAULT_CLIENT_ID } from "../../shared/tenant-connection"
 import { NOT_ACTIVE_ISSUE, PACK_CONSENT_ERRORS, type PackConsentCode, type PackConsentIssue, type PackConsentResult } from "../../shared/pack-consent"
 import { privilegedRestoreEnabled, DEFERRED_RESTORE_MESSAGE } from "../../shared/intune/directory-review-folders"
-import { PRIVILEGED_WRITES, resourceScopes, type PermissionPack } from "../../shared/services/permission-packs"
+import { missingPackScopes, PRIVILEGED_WRITES, resourceScopes, type PermissionPack } from "../../shared/services/permission-packs"
 import { openLoopback, sameState } from "./loopback-sign-in"
 import { CONSENT_WAIT, grantNotActive, waitForGrant } from "./grant-wait"
 
@@ -54,7 +54,18 @@ export function parseConsentCallback(query: URLSearchParams, tenant: string, sta
 
 const page = (message: string) => `<!doctype html><html lang="en"><meta charset="utf-8"><title>TenuVault</title><p>${message}</p></html>`
 
-export async function openPackConsent(tenant: string, pack: PermissionPack, openBrowser: (url: string) => Promise<void>, signal: AbortSignal): Promise<PackConsentResult> {
+/** Microsoft confirmed an admin consent: the tenant it names and the requested scopes it lists. */
+export type ConsentReceipt = { status: "received"; tenant: string; scopes: string[] }
+
+/** The requested pack scopes that Microsoft's reply lists, bare or qualified by the pack's resource. A reply that lists none confirms the whole request. */
+export function confirmedScopes(pack: PermissionPack, returned: readonly string[]): string[] {
+  if (!returned.length) return [...pack.scopes]
+  const listed = new Set(returned.map(scope => scope.toLowerCase()))
+  const qualified = resourceScopes(pack.resource, pack.scopes)
+  return pack.scopes.filter((scope, index) => listed.has(scope.toLowerCase()) || listed.has(qualified[index]?.toLowerCase() ?? ""))
+}
+
+export async function openPackConsent(tenant: string, pack: PermissionPack, openBrowser: (url: string) => Promise<void>, signal: AbortSignal): Promise<ConsentReceipt | Extract<PackConsentResult, { status: "error" }>> {
   signal.throwIfAborted()
   const state = randomBytes(32).toString("base64url")
   const listener = await openLoopback({
@@ -69,8 +80,10 @@ export async function openPackConsent(tenant: string, pack: PermissionPack, open
   })
   try {
     await Promise.race([stopped, openBrowser(buildConsentUrl(tenant, pack, `http://localhost:${listener.port}`, state))])
-    const reply = parseConsentCallback(await Promise.race([listener.answer, stopped]), tenant, state)
-    return reply.status === "received" ? { status: "received" } : reply
+    const query = await Promise.race([listener.answer, stopped])
+    const reply = parseConsentCallback(query, tenant, state)
+    // A consent for a new tenant names the tenant only in Microsoft's reply.
+    return reply.status === "received" ? { status: "received", tenant: (tenant === ORGANIZATIONS ? query.get("tenant")! : tenant).toLowerCase(), scopes: confirmedScopes(pack, reply.scopes) } : reply
   } finally {
     signal.removeEventListener("abort", abort)
     listener.close()
@@ -97,8 +110,8 @@ export const RECEIPT_TTL_MS = 30 * 60_000
 
 export class PackConsentFlow {
   private readonly pending = new Map<string, AbortController>()
-  /** When Microsoft last confirmed an admin consent, by tenant and pack. */
-  private readonly received = new Map<string, number>()
+  /** When Microsoft last confirmed an admin consent and for which scopes, by tenant and pack. */
+  private readonly received = new Map<string, { at: number; resource: PermissionPack["resource"]; scopes: ReadonlySet<string> }>()
   private browserLink: string | null = null
 
   signInLink(): string | null { return this.browserLink }
@@ -113,15 +126,18 @@ export class PackConsentFlow {
 
   private receiptKey(tenant: string, pack: PermissionPack) { return `${tenant.toLowerCase()}|${pack.id}` }
 
+  /** Whether Microsoft confirmed a consent for every scope the pack asks for now, recently enough to wait for it. */
   private recentlyReceived(tenant: string, pack: PermissionPack): boolean {
-    const at = this.received.get(this.receiptKey(tenant, pack))
-    return at !== undefined && (this.host.now ?? Date.now)() - at < RECEIPT_TTL_MS
+    const receipt = this.received.get(this.receiptKey(tenant, pack))
+    return receipt !== undefined && (this.host.now ?? Date.now)() - receipt.at < RECEIPT_TTL_MS &&
+      receipt.resource === pack.resource && !missingPackScopes(pack.scopes, receipt.scopes).length
   }
 
   /**
    * Runs `first`, and right after a confirmed consent for this pack keeps running `again` while the grant
    * is not active yet, for up to {@link CONSENT_WAIT}. Throws {@link GrantNotActiveError} when that wait
-   * ends or is cancelled, and any other failure as it is. Without a recent consent `first` runs once.
+   * ends or is cancelled, and any other failure as it is. Without a recent consent that covers the pack's
+   * current scopes `first` runs once, so a pack that gained scopes since reports them as needing consent.
    */
   private async confirmGrant(tenant: string, pack: PermissionPack, first: () => Promise<void>, again: (() => Promise<void>) | null, signal: AbortSignal): Promise<void> {
     if (!again || !this.recentlyReceived(tenant, pack)) return first()
@@ -141,7 +157,8 @@ export class PackConsentFlow {
     this.pending.set(tenant, controller)
     try {
       await this.confirmGrant(tenant, pack, check, check, controller.signal)
-      return { status: "verified" }
+      // A cancelled check is never verified, so its caller writes nothing.
+      return controller.signal.aborted ? failed(controller.signal.reason) : { status: "verified" }
     } catch (error) {
       return error instanceof GrantNotActiveError ? { status: "waiting", issue: NOT_ACTIVE_ISSUE } : failed(error)
     } finally {
@@ -175,8 +192,11 @@ export class PackConsentFlow {
         this.browserLink = url
         return this.host.openBrowser(url)
       }, AbortSignal.any([controller.signal, AbortSignal.timeout(180_000), ...(options?.signal ? [options.signal] : [])]))
-      if (result.status === "received") this.received.set(this.receiptKey(tenant, pack), (this.host.now ?? Date.now)())
-      return result.status === "error" && result.issue.code === "AADSTS90095" ? { status: "waiting", issue: result.issue } : result
+      if (result.status === "received") {
+        this.received.set(this.receiptKey(result.tenant, pack), { at: (this.host.now ?? Date.now)(), resource: pack.resource, scopes: new Set(result.scopes) })
+        return { status: "received" }
+      }
+      return result.issue.code === "AADSTS90095" ? { status: "waiting", issue: result.issue } : result
     } catch (error) {
       if (error instanceof GrantNotActiveError) return { status: "waiting", issue: NOT_ACTIVE_ISSUE }
       const issue = consentIssue(error instanceof Error ? error.message : "")

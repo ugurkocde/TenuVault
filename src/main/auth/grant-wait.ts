@@ -42,7 +42,8 @@ export type GrantWaitResult =
 
 /**
  * Repeats `attempt` (given its index) until it succeeds, fails for any reason `notActive` rejects, the
- * window ends or `signal` aborts. Once `signal` aborts no further attempt starts. `waiting` runs once,
+ * window ends or `signal` aborts. Once `signal` aborts no further attempt starts and a success that ends
+ * after it is `notActive`, while any other failure is still `failed`. `waiting` runs once,
  * before the first pause. Attempts only read: they request tokens and never write.
  */
 export async function waitForGrant(attempt: (index: number) => Promise<void>, options: {
@@ -59,16 +60,18 @@ export async function waitForGrant(attempt: (index: number) => Promise<void>, op
     if (options.signal?.aborted) return { status: "notActive", error: last }
     try {
       await attempt(index)
-      return { status: "active" }
     } catch (error) {
-      const retryable = options.notActive(error)
-      if (retryable) last = error
+      // A real failure wins over Cancel: it is reported even when the check was cancelled meanwhile.
+      if (!options.notActive(error)) return { status: "failed", error }
+      last = error
       if (options.signal?.aborted) return { status: "notActive", error: last }
-      if (!retryable) return { status: "failed", error }
       const delay = options.schedule.delays[index]
       if (delay === undefined || now() - started + delay > options.schedule.windowMs) return { status: "notActive", error }
       if (index === 0) options.waiting?.()
       try { await sleep(delay, options.signal ?? new AbortController().signal) } catch { return { status: "notActive", error } }
+      continue
     }
+    // An attempt that succeeds after Cancel does not count, so a cancelled check writes nothing.
+    return options.signal?.aborted ? { status: "notActive", error: last } : { status: "active" }
   }
 }
