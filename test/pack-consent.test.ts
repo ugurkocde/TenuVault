@@ -1,7 +1,8 @@
 import { request } from "node:http"
 import { randomBytes } from "node:crypto"
 import { describe, expect, it, vi } from "vitest"
-import { buildConsentUrl, consentIssue, HANDOFF_REDIRECT, PackConsentFlow, parseConsentCallback } from "../src/main/auth/pack-consent"
+import { buildConsentUrl, consentIssue, HANDOFF_REDIRECT, NOT_ACTIVE_ISSUE, PackConsentFlow, parseConsentCallback } from "../src/main/auth/pack-consent"
+import { CONSENT_WAIT, grantNotActive, PermissionsNotActiveError, waitForGrant } from "../src/main/auth/grant-wait"
 import { PACK_CONSENT_ERRORS } from "../src/shared/pack-consent"
 import { TENUVAULT_CLIENT_ID } from "../src/shared/tenant-connection"
 import { servicePack, tenantPermissionPacks, type PermissionPack } from "../src/shared/services/permission-packs"
@@ -101,5 +102,125 @@ describe("admin consent", () => {
     await expect(flow.act(TENANT, pack.id, "check")).resolves.toMatchObject({ status: "waiting", issue: { code: "AADSTS65001" } })
     await expect(flow.act(TENANT, pack.id, "check")).resolves.toEqual({ status: "verified" })
     expect(signInForPack.mock.calls).toEqual([[TENANT, pack, false], [TENANT, pack, true], [TENANT, pack, true]])
+  })
+})
+
+describe("check again after a confirmed consent", () => {
+  /** Answers Microsoft's admin consent page with a confirmation, like the browser does. */
+  const approve = async (url: string) => {
+    const params = new URL(url).searchParams
+    const redirect = new URL(params.get("redirect_uri")!)
+    await new Promise<void>((resolve, reject) => {
+      request({ hostname: "127.0.0.1", port: redirect.port, path: `/?${reply({ state: params.get("state")! })}`, headers: { Host: redirect.host } }, response => {
+        response.resume()
+        resolve()
+      }).on("error", reject).end()
+    })
+  }
+  const notActive = () => Object.assign(new Error("Intune restore approval is still needed. (AADSTS65001)"), { code: "AADSTS65001" })
+  const flowWith = (signInForPack: (tenant: string, pack: PermissionPack, check: boolean) => Promise<void>, recheck: (tenant: string, pack: PermissionPack) => Promise<void>) => {
+    let now = 0
+    const flow = new PackConsentFlow({ plan: async () => [pack], openBrowser: approve, signInForPack, recheck, now: () => now })
+    return { flow, advance: async (ms: number) => { now += ms; await vi.advanceTimersByTimeAsync(ms) } }
+  }
+
+  it("keeps checking silently until Microsoft applies the new grant", async () => {
+    const signInForPack = vi.fn(async () => { throw notActive() })
+    const recheck = vi.fn<(tenant: string, pack: PermissionPack) => Promise<void>>().mockRejectedValueOnce(notActive()).mockRejectedValueOnce(notActive()).mockResolvedValueOnce(undefined)
+    const { flow, advance } = flowWith(signInForPack, recheck)
+    await expect(flow.act(TENANT, pack.id, "open")).resolves.toEqual({ status: "received" })
+    vi.useFakeTimers()
+    try {
+      const check = flow.act(TENANT, pack.id, "check")
+      await advance(2_000)
+      await advance(4_000)
+      await advance(8_000)
+      await expect(check).resolves.toEqual({ status: "verified" })
+      // One prompt-free sign-in, then token requests only: no further browser tabs.
+      expect(signInForPack).toHaveBeenCalledTimes(1)
+      expect(recheck).toHaveBeenCalledTimes(3)
+      expect(recheck).toHaveBeenCalledWith(TENANT, pack)
+    } finally { vi.useRealTimers() }
+  })
+
+  it("covers about 3 minutes, then says the permissions are added but not active yet", async () => {
+    const recheck = vi.fn(async () => { throw notActive() })
+    const { flow, advance } = flowWith(async () => { throw notActive() }, recheck)
+    await flow.act(TENANT, pack.id, "open")
+    vi.useFakeTimers()
+    try {
+      const check = flow.act(TENANT, pack.id, "check")
+      for (let second = 0; second < 200; second++) await advance(1_000)
+      await expect(check).resolves.toEqual({ status: "waiting", issue: NOT_ACTIVE_ISSUE })
+      // The last request starts after the 2.5 minutes the lab needed.
+      expect(recheck).toHaveBeenCalledTimes(9)
+      expect(CONSENT_WAIT.delays.slice(0, 9).reduce((a, b) => a + b, 0)).toBeGreaterThan(150_000)
+    } finally { vi.useRealTimers() }
+  })
+
+  it("stops at Cancel and keeps the not active yet state", async () => {
+    const recheck = vi.fn(async () => { throw notActive() })
+    const { flow, advance } = flowWith(async () => { throw notActive() }, recheck)
+    await flow.act(TENANT, pack.id, "open")
+    vi.useFakeTimers()
+    try {
+      const check = flow.act(TENANT, pack.id, "check")
+      await advance(2_000)
+      expect(flow.cancel()).toBe(true)
+      await expect(check).resolves.toEqual({ status: "waiting", issue: NOT_ACTIVE_ISSUE })
+      await advance(60_000)
+      expect(recheck).toHaveBeenCalledTimes(1)
+    } finally { vi.useRealTimers() }
+  })
+
+  it("checks once without a confirmed consent and never retries other failures", async () => {
+    const recheck = vi.fn(async () => undefined)
+    const { flow } = flowWith(async () => { throw notActive() }, recheck)
+    await expect(flow.act(TENANT, pack.id, "check")).resolves.toMatchObject({ status: "waiting", issue: { code: "AADSTS65001" } })
+    expect(recheck).not.toHaveBeenCalled()
+    const failing = flowWith(async () => { throw notActive() }, async () => { throw Object.assign(new Error("Sign in again."), { code: "sign_in_required" }) })
+    await failing.flow.act(TENANT, pack.id, "open")
+    await expect(failing.flow.act(TENANT, pack.id, "check")).resolves.toMatchObject({ status: "waiting", issue: { code: "sign_in_required" } })
+  })
+
+  it("waits the same way for restore access, which checks with silent tokens only", async () => {
+    const restore = servicePack("intune", "restore")
+    const flow = new PackConsentFlow({ plan: async () => [restore], openBrowser: approve, signInForPack: async () => undefined })
+    await expect(flow.act(TENANT, restore.id, "open", async () => [restore])).resolves.toEqual({ status: "received" })
+    const failed = () => ({ status: "waiting" as const, issue: { code: "approval_pending", message: "Restore permissions could not be verified." } })
+    const check = vi.fn<() => Promise<void>>().mockRejectedValueOnce(new PermissionsNotActiveError(restore.scopes)).mockResolvedValueOnce(undefined)
+    vi.useFakeTimers()
+    try {
+      const result = flow.checkGrant(TENANT, restore, check, failed)
+      await vi.advanceTimersByTimeAsync(2_000)
+      await expect(result).resolves.toEqual({ status: "verified" })
+      expect(check).toHaveBeenCalledTimes(2)
+    } finally { vi.useRealTimers() }
+    // The grant is verified, so a later check is a single request again, and any other failure is not retried.
+    const other = vi.fn(async () => { throw new Error("The signed-in account changed.") })
+    await expect(flow.checkGrant(TENANT, restore, other, failed)).resolves.toMatchObject({ issue: { code: "approval_pending" } })
+    expect(other).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe("waitForGrant", () => {
+  it("retries only not-active failures and stops at the window", async () => {
+    vi.useFakeTimers()
+    try {
+      const attempt = vi.fn(async () => { throw new PermissionsNotActiveError(["A"]) })
+      const result = waitForGrant(attempt, { schedule: { delays: [1_000, 1_000, 1_000], windowMs: 2_500 }, notActive: grantNotActive })
+      await vi.advanceTimersByTimeAsync(5_000)
+      await expect(result).resolves.toMatchObject({ status: "notActive" })
+      expect(attempt).toHaveBeenCalledTimes(3)
+      const failure = new Error("network")
+      await expect(waitForGrant(async () => { throw failure }, { schedule: CONSENT_WAIT, notActive: grantNotActive })).resolves.toEqual({ status: "failed", error: failure })
+    } finally { vi.useRealTimers() }
+  })
+
+  it("recognises a grant Microsoft has not applied yet", () => {
+    expect(grantNotActive(new PermissionsNotActiveError(["A"]))).toBe(true)
+    expect(grantNotActive(Object.assign(new Error("x"), { code: "AADSTS65001" }))).toBe(true)
+    expect(grantNotActive(new Error("invalid_grant: AADSTS65001: The user or administrator has not consented"))).toBe(true)
+    expect(grantNotActive(new Error("AADSTS50076 MFA required"))).toBe(false)
   })
 })

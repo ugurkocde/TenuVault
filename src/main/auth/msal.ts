@@ -22,6 +22,7 @@ import { SETUP_HELPER_CLIENT_ID, TENUVAULT_CLIENT_ID } from "../../shared/tenant
 import { accessTokenClaims, sharedTokenScopes, tokenIdentity } from "./token-identity"
 import { AZURE_STORAGE_PACKS, missingPackScopes, resourcePackScopes, resourceScopes, type PermissionPack } from "../../shared/services/permission-packs"
 import { consentIssue } from "./pack-consent"
+import { PermissionsNotActiveError } from "./grant-wait"
 import type { PackConsentCode } from "../../shared/pack-consent"
 import type { StoredAccount } from "./stores"
 import type { StagedSignIn } from "./tenant-connections"
@@ -395,6 +396,30 @@ export class AuthManager {
     }
   }
 
+  /**
+   * Check a pack again with a fresh silent token for an account already in `cache`, while Microsoft applies a
+   * consent it confirmed. Never opens a browser. Throws AADSTS65001 while the pack's scopes are missing.
+   */
+  async silentPackCheck(stored: Pick<StoredAccount, "tenantId" | "homeAccountId">, cache: ICachePlugin, pack: PermissionPack): Promise<void> {
+    const tenant = normalizeGuid(stored.tenantId)
+    const app = this.createApp(TENUVAULT_CLIENT_ID, cache, true)
+    const cached = await this.findAccount(app, stored.homeAccountId)
+    const account = cached && accountForTenant(cached, tenant)
+    if (!cached || !account) throw new ConnectionSwitchError("sign_in_required", "Microsoft needs you to sign in. Select Sign in to continue.")
+    try {
+      const result = await app.acquireTokenSilent({ account: cached, scopes: resourceScopes(pack.resource, pack.scopes), authority: authority(tenant), forceRefresh: true })
+      const identity = tokenIdentity(result?.accessToken ?? "")
+      if (!result?.accessToken || !matchesSelectedAccount(account, result) || (identity.decoded && (identity.tenantId !== tenant || identity.clientId !== TENUVAULT_CLIENT_ID))) {
+        throw new ConnectionSwitchError("switch_failed", "Microsoft returned an access token that could not be verified for this tenant and app. Sign in again.")
+      }
+      if (missingPackScopes(pack.scopes, sharedTokenScopes(result.accessToken, this.tokenGrants.get(app)?.forResult(result).grantedScopes)).length) {
+        throw new ConnectionSwitchError("AADSTS65001", `${pack.label} approval is still needed. (AADSTS65001)`)
+      }
+    } catch (error) {
+      throw sharedSignInFailure(error, true)
+    }
+  }
+
   /** Use only the named Azure pack and the account already selected for this connection. */
   async azureStorageToken(stored: StoredAccount, cache: ICachePlugin, resource: "management" | "storage"): Promise<string> {
     const pack = AZURE_STORAGE_PACKS.find(pack => pack.resource === resource)!
@@ -426,7 +451,8 @@ export class AuthManager {
     const result = await app.acquireTokenSilent({ account, scopes: resourceScopes("graph", scopes), authority: authority(tenant), forceRefresh: true })
     if (!result || this.host.accountStore.get(tenant)?.homeAccountId !== stored.homeAccountId) throw new Error("The signed-in account changed.")
     const acquisition = { ...result, ...this.tokenGrants.get(app)?.forResult(result) }
-    if (missingPackScopes(scopes, sharedTokenScopes(result.accessToken, acquisition.grantedScopes)).length) throw new Error("Microsoft has not issued the temporary permissions.")
+    const missing = missingPackScopes(scopes, sharedTokenScopes(result.accessToken, acquisition.grantedScopes))
+    if (missing.length) throw new PermissionsNotActiveError(missing)
     const cachedAccount = accountForTenant(account, tenant)
     if (!cachedAccount) throw new Error("The signed-in account does not belong to this tenant.")
     return { ...acquisition, cachedAccount }
