@@ -1,4 +1,4 @@
-import { restoreApprovals } from "../storage/restore-approvals"
+import { restoreApprovals, type OibApprovalLink } from "../storage/restore-approvals"
 import { isLocalAccount } from "../storage/blob-emulator"
 import { allows, CIS_FRAMEWORKS, OTHER_TENANT_RESTORE_NOTE, upgradeMessage, type Feature, type Plan } from "../../shared/plans"
 import { featureRouteFeatures, isFeatureRoute } from "../../shared/feature-routes"
@@ -10,6 +10,16 @@ const FRAMEWORK_EXPORTS = new Set(["native-pdf", "native-csv", "native-json", "w
 /** A bulk run names every tenant it touches in targetTenants, like a restore copy, or marks itself bulk, like an OIB deploy to a further tenant. Single tenant calls carry neither. */
 function isBulk(body: Record<string, unknown>): boolean {
   return body.bulk === true || body.targetTenants !== undefined
+}
+
+/**
+ * An approval request an OpenIntuneBaseline run started is gated like the OIB action itself
+ * (see /api/oib below): creating and undoing are open to every plan, updating in place and
+ * changing assignments are paid, and a drift fix needs drift revert.
+ */
+function oibApprovalFeatures(link: OibApprovalLink): Feature[] {
+  if (link.kind === "undo" || link.action === "create") return []
+  return [link.kind === "fix" ? "driftRevert" : "replaceRestore"]
 }
 
 /**
@@ -33,6 +43,7 @@ export function requiredFeatures(pathname: string, body: Record<string, unknown>
       if (body.approvalAction) {
         if (!["submit", "complete"].includes(String(body.approvalAction))) return []
         const record = typeof body.tenantId === "string" ? restoreApprovals(body.tenantId).find(entry => entry.id === body.approvalId) : undefined
+        if (record?.oib) return oibApprovalFeatures(record.oib)
         return record ? [...(record.mode === "replace" ? ["replaceRestore" as const] : []), ...(record.assignments ? ["restoreAssignments" as const] : [])] : []
       }
       const features: Feature[] = []
