@@ -278,10 +278,12 @@ Backups that only skip types for missing access count as successful and still sh
 - **Tenant sign-in.** Any tenant can switch sign-in method under Settings > Sign-in, including
   a tenant connected before 0.6. Its first switch starts from the own app registration in its
   profile and keeps the profile, schedules, backups, Backup Reader, retention and license.
-  After a downgrade to 0.5.x, a tenant uses its own app registration if it has one. Signing in again in 0.5.x may require a fresh
-  sign-in when you return to 0.6. New TenuVault app and in-app registration setups use the tenant
-  from Microsoft sign-in by default. Use the tenant ID or domain option for a guest tenant.
-  Existing app registrations still require their IDs.
+  After a downgrade to 0.5.x, a tenant uses its own app registration if it has one. When you return
+  to 0.6, a tenant on its own app registration stays signed in unless 0.5.x signed in with a
+  different account or signed out. A tenant on the TenuVault app needs a fresh sign-in if you signed
+  in to it again in 0.5.x. Token refreshes and restarts in 0.6 keep the sign-in. New TenuVault app
+  and in-app registration setups use the tenant from Microsoft sign-in by default. Use the tenant
+  ID or domain option for a guest tenant. Existing app registrations still require their IDs.
 
   Before downgrading to 0.5.x, switch to your own app registration in 0.6 if the tenant uses
   the TenuVault app. If you already downgraded, sign in again in 0.5.x with the tenant's own app
