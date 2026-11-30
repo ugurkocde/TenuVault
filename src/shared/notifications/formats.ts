@@ -311,6 +311,122 @@ export function toCef(envelope: NotificationEnvelope, options: CefOptions): stri
 }
 
 // ---------------------------------------------------------------------------
+// LEEF
+// ---------------------------------------------------------------------------
+
+/*
+ * LEEF (Log Event Extended Format) for QRadar, from IBM's LEEF Format Guide, read 2026-11-30:
+ * https://www.ibm.com/docs/SS42VS_DSM/com.ibm.dsm.doc/c_LEEF_Format_Guide_LEEFeventcomps.html
+ * with its pages on predefined attributes, custom keys, date formats and best practices.
+ * - LEEF 1.0 header: LEEF:1.0|Vendor|Product|Version|EventID| then key=value attributes, each
+ *   separated by a horizontal tab.
+ * - LEEF 2.0 header: LEEF:2.0|Vendor|Product|Version|EventID|DelimiterCharacter| where the
+ *   delimiter is one character or its hex value (x5E or 0x5E). Here: the caret, IBM's example.
+ * - "LEEF events must use UTF-8 character encoding." EventID is at most 255 characters.
+ * - devTime needs devTimeFormat (Java SimpleDateFormat) unless it is a 10 or 13 digit epoch.
+ *   Here devTimeFormat is IBM's own example pattern "MMM dd yyyy HH:mm:ss.SSS z" in GMT.
+ * - sev is 1 (lowest) to 10 (highest). cat extends the EventID. usrName is the user name.
+ *   msg, title and the other keys below are custom keys, which IBM allows (single words, letters
+ *   and digits, no predefined name reused, each key once).
+ * - IBM gives no escaping rule for the header or for values. Its best practices say to avoid
+ *   tab, pipe and caret in keys and values, so they are replaced instead of escaped: a pipe
+ *   becomes a broken bar (U+00A6), the delimiter and line breaks become spaces. An equal sign
+ *   in a value stays as it is: IBM names no rule for it, and the key ends at the first one.
+ * - identSrc (an IP address tied to a user identity) is never sent: events carry no addresses.
+ */
+
+export const LEEF_VERSIONS = ["1.0", "2.0"] as const
+export type LeefVersion = (typeof LEEF_VERSIONS)[number]
+
+/** LEEF sev per envelope severity, on IBM's 1 to 10 scale: the same steps as CEF. */
+export const LEEF_SEVERITY: Record<NotificationSeverity, number> = { info: 3, warning: 6, critical: 9 }
+
+/** The LEEF 2.0 attribute delimiter. LEEF 1.0 always uses a tab. */
+export const LEEF2_DELIMITER = "^"
+
+export const LEEF_DEFAULT_MAX_BYTES = 4096
+export const LEEF_MIN_MAX_BYTES = 1024
+export const LEEF_MAX_MAX_BYTES = 8000
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+/** devTime in the pattern "MMM dd yyyy HH:mm:ss.SSS z", in GMT; null for a time that does not parse. */
+export function leefTime(value: string): string | null {
+  const parsed = Date.parse(value)
+  if (Number.isNaN(parsed)) return null
+  const date = new Date(parsed)
+  const two = (n: number) => String(n).padStart(2, "0")
+  return `${MONTHS[date.getUTCMonth()]} ${two(date.getUTCDate())} ${date.getUTCFullYear()} ${two(date.getUTCHours())}:${two(date.getUTCMinutes())}:${two(date.getUTCSeconds())}.${String(date.getUTCMilliseconds()).padStart(3, "0")} GMT`
+}
+
+/** A header field: no pipe, no control characters. */
+export function escapeLeefHeader(value: string): string {
+  return stripControls(value).replace(/[\r\n]+/g, " ").replace(/\|/g, "\u00a6")
+}
+
+/** An attribute value: no delimiter, pipe or line break. */
+export function escapeLeefValue(value: string, delimiter: string): string {
+  return stripControls(value).replace(/[\r\n\t]+/g, " ").split(delimiter).join(" ").replace(/\|/g, "\u00a6")
+}
+
+export interface LeefOptions {
+  version: LeefVersion
+  /** The Version header field: the app version, or the runbook version in the watcher. */
+  deviceVersion: string
+  /** UTF-8 byte cap of the whole event. Clamped to 1024 to 8000; default 4096. */
+  maxBytes?: number
+}
+
+/** The actor of the event when every listed item names the same one, else null. Actors are in an envelope only when the admin opted in. */
+function singleActor(items: NotificationItem[]): string | null {
+  const actors = new Set(items.map((item) => item.actor).filter((actor): actor is string => Boolean(actor)))
+  return actors.size === 1 && items.every((item) => item.actor) ? [...actors][0]! : null
+}
+
+function leefLine(envelope: NotificationEnvelope, options: LeefOptions, parts: CefParts): string {
+  const delimiter = options.version === "2.0" ? LEEF2_DELIMITER : "\t"
+  const header = ["LEEF:" + options.version, CEF_VENDOR, CEF_PRODUCT, options.deviceVersion, cutText(envelope.type, 255)].map((field, index) => (index === 0 ? field : escapeLeefHeader(field)))
+  if (options.version === "2.0") header.push(LEEF2_DELIMITER)
+  const attributes: Array<[string, string]> = []
+  const time = leefTime(envelope.occurredAt)
+  if (time) attributes.push(["devTime", time], ["devTimeFormat", "MMM dd yyyy HH:mm:ss.SSS z"])
+  attributes.push(["sev", String(LEEF_SEVERITY[envelope.severity])])
+  attributes.push(["cat", envelope.type.split(".")[0] ?? envelope.type])
+  const actor = singleActor(envelope.items)
+  if (actor) attributes.push(["usrName", cutText(actor, 255)])
+  attributes.push(["title", parts.title], ["msg", parts.summary], ["eventId", envelope.eventId], ["tenantId", envelope.tenant.id])
+  if (envelope.tenant.name) attributes.push(["tenantName", envelope.tenant.name])
+  attributes.push(["source", envelope.source])
+  const count = envelope.items.length + envelope.moreCount
+  if (count > 0) attributes.push(["count", String(count)])
+  const details = envelope.details.slice(0, parts.details)
+  if (details.length) attributes.push(["details", detailsText(details)])
+  const omittedItems = envelope.items.length - parts.items
+  if (envelope.items.length) attributes.push(["items", itemsText(envelope.items.slice(0, parts.items), envelope.moreCount + omittedItems, MAX_FLAT_ITEMS_TEXT)])
+  if (envelope.test) attributes.push(["test", "true"])
+  if (parts.truncated) attributes.push(["truncated", "true"])
+  return `${header.join("|")}|${attributes.map(([key, value]) => `${key}=${escapeLeefValue(value, delimiter)}`).join(delimiter)}`
+}
+
+/**
+ * One LEEF event (1.0 or 2.0) for the envelope. Longer than the cap, it shrinks in the same
+ * order as toCef: items from the end, then details, then msg, then title, each cut with "...",
+ * and the attribute truncated=true is added.
+ */
+export function toLeef(envelope: NotificationEnvelope, options: LeefOptions): string {
+  const maxBytes = Math.min(LEEF_MAX_MAX_BYTES, Math.max(LEEF_MIN_MAX_BYTES, Math.floor(options.maxBytes ?? LEEF_DEFAULT_MAX_BYTES)))
+  const parts: CefParts = { title: envelope.title, summary: envelope.summary, details: envelope.details.length, items: envelope.items.length, truncated: false }
+  const fits = (candidate: CefParts = parts) => utf8Length(leefLine(envelope, options, candidate)) <= maxBytes
+  if (fits()) return leefLine(envelope, options, parts)
+  parts.truncated = true
+  while (!fits() && parts.items > 0) parts.items--
+  while (!fits() && parts.details > 0) parts.details--
+  if (!fits()) parts.summary = fitField(parts.summary, (candidate) => fits({ ...parts, summary: candidate }))
+  if (!fits()) parts.title = fitField(parts.title, (candidate) => fits({ ...parts, title: candidate }))
+  return leefLine(envelope, options, parts)
+}
+
+// ---------------------------------------------------------------------------
 // One body per format
 // ---------------------------------------------------------------------------
 
