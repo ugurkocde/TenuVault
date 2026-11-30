@@ -178,7 +178,11 @@ export const CEF_PRODUCT = "TenuVault"
  */
 export const CEF_SEVERITY: Record<NotificationSeverity, number> = { info: 3, warning: 6, critical: 9 }
 
-/** Default cap of one CEF line in UTF-8 bytes. QRadar cuts events at 8192 bytes by default. */
+/**
+ * Default cap of one CEF line in UTF-8 bytes. It matches the default QRadar payload limit of
+ * 4,096 bytes, so a line at the cap still arrives whole there. A transport that adds its own
+ * header in front of the line (syslog) needs a lower cap to stay within that limit.
+ */
 export const CEF_DEFAULT_MAX_BYTES = 4096
 /** The cap a caller may choose is clamped to this range. */
 export const CEF_MIN_MAX_BYTES = 1024

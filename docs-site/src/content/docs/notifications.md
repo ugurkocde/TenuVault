@@ -106,7 +106,7 @@ The header is `CEF:0|UgurLabs|TenuVault|<version>|<event type>|<title>|<severity
 | `cs5` (`cs5Label=Items`) | The listed lines, as in flat JSON |
 | `cs6` (`cs6Label=Flags`) | `test` for a test send, `truncated` when the line was shortened, or `test,truncated` |
 
-In header fields, `\` is sent as `\\` and `|` as `\|`. In extension values, `\` is sent as `\\`, `=` as `\=` and a line break as `\n`. One line is at most 4,096 bytes in UTF-8, well under the 8,192 byte event size many SIEMs cut at. When an event is longer, TenuVault leaves out lines from the end first, then detail lines, then shortens the summary and finally the title, and sets `cs6` to `truncated`.
+In header fields, `\` is sent as `\\` and `|` as `\|`. In extension values, `\` is sent as `\\`, `=` as `\=` and a line break as `\n`. One line is at most 4,096 bytes in UTF-8, the default payload limit of QRadar. When an event is longer, TenuVault leaves out lines from the end first, then detail lines, then shortens the summary and finally the title, and sets `cs6` to `truncated`.
 
 ### Teams channel (Workflows)
 
