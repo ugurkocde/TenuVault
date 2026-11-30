@@ -564,7 +564,7 @@ async function bootstrap(): Promise<void> {
     // The same plan resolution as the route gate.
     const plan = await license.requireEntitlement(tenant).catch(() => null)
     if (!plan || !allows(plan, "replaceRestore")) throw new PlanRequired("replaceRestore")
-  })
+  }, tenant => moduleSettings.selection(tenant))
   const directoryStore = new DirectoryRestoreStore(join(userData, "directory-restore"), cipher)
   setIdentityRestorePreviews(identityRestore)
   setIdentityRestoreDispatch((tenant, request) => identityRestore.restore(tenant, request))

@@ -14,7 +14,7 @@ import { PermissionRoutes } from "./ServicesSettings"
 import { TenuVaultConsent } from "./TenuVaultConsent"
 
 type Credentials = { tenantId: string; appId: string }
-type AccessIssue = { id: ModuleId; label: string; missing: string[]; method: "tenuvaultApp" | "ownApp"; enabled?: boolean; areas?: string[] }
+type AccessIssue = { id: ModuleId; label: string; missing: string[]; method: "tenuvaultApp" | "ownApp"; enabled?: boolean; areas?: string[]; disabledArea?: string }
 
 export function useRestoreAccess(credentials: Credentials | undefined, active: boolean) {
   const tenantId = credentials?.tenantId.toLowerCase()
@@ -66,6 +66,9 @@ export function useRestoreAccess(credentials: Credentials | undefined, active: b
       const service = current.services.find(service => service.id === id)
       if (!service) return
       const areas = service.areas.filter(area => area.optIn && area.enabled).map(area => area.id)
+      if (entry.area.id === "windows365" && !areas.includes(entry.area.id) && entry.part.restore.delegated.some(group => group.every(scope => !sharedScopes.has(scope)))) {
+        return { id, label, missing: [], method, enabled: service.enabled, disabledArea: entry.area.label }
+      }
       const pack = servicePack(id, "restore", areas)
       const missing = missingPackScopes(pack.scopes, sharedScopes)
       // A restore pack the TenuVault app already holds restores at any stored level, as the main process admits it.
@@ -82,7 +85,7 @@ export function useRestoreAccess(credentials: Credentials | undefined, active: b
       const issue = issueFor(folder)
       if (!issue) continue
       const previous = issues.get(issue.id)
-      issues.set(issue.id, previous ? { ...issue, missing: [...new Set([...previous.missing, ...issue.missing])] } : issue)
+      issues.set(issue.id, previous ? { ...issue, disabledArea: previous.disabledArea ?? issue.disabledArea, missing: [...new Set([...previous.missing, ...issue.missing])] } : issue)
     }
     return [...issues.values()]
   }
@@ -99,7 +102,7 @@ export function RestoreAccess({ credentials, issues, checking, error, onCheck }:
 }) {
   const { tenantId, appId: clientId } = credentials
   const services = [...new Set(issues.map(issue => issue.label))]
-  const accessLink = issues.every(issue => issue.method === "tenuvaultApp" && issue.enabled)
+  const accessLink = issues.every(issue => issue.method === "tenuvaultApp" && issue.enabled && !issue.disabledArea)
     ? settingsHref("signin", `sign-in-${tenantId.toLowerCase()}`)
     : `${settingsHref("services")}&tenant=${encodeURIComponent(tenantId)}`
   return <div className="space-y-2" data-no-select>
@@ -115,7 +118,9 @@ export function RestoreAccess({ credentials, issues, checking, error, onCheck }:
             {related.map(issue => {
               const module = MODULE_BY_ID.get(issue.id)!
               return issue.method === "tenuvaultApp"
-                ? issue.enabled
+                ? issue.disabledArea
+                  ? <p key={issue.id}>Turn on {issue.disabledArea} in Services and permissions.</p>
+                  : issue.enabled
                   ? <TenuVaultConsent key={issue.id} tenantId={tenantId} plan={{ packs: [servicePack(issue.id, "restore", issue.areas)] }} active
                     restore={{ id: issue.id, label: module.label }} onRestoreVerified={() => void onCheck()} />
                   : <p key={issue.id}>Turn on {module.label} in Services and permissions.</p>

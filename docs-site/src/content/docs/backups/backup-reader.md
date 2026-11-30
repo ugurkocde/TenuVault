@@ -40,7 +40,10 @@ Microsoft Graph application permissions, read-only:
 | `DeviceManagementScripts.Read.All` | PowerShell and shell scripts, custom attributes, remediations, compliance scripts. |
 | `DeviceManagementRBAC.Read.All` | Intune roles, role assignments, scope tags, multi admin approval policies. |
 | `DeviceManagementManagedDevices.Read.All` (optional) | Device categories and device clean-up rules. Off by default, because it also exposes the managed device inventory (device names, serial numbers, primary users). Add it with `-IncludeDeviceCategories`. |
+| `CloudPC.Read.All` (optional) | Windows 365 provisioning policies, user settings and Azure network connections. Enable the Windows 365 area in **Services and permissions** and set up the reader with `-Areas Windows365`. |
 | `Policy.Read.All` (optional) | Entra Conditional Access policies, named locations and authentication strengths, when the [Conditional Access service](/backups/conditional-access/) is on for the tenant. Off by default, because it reads every policy of the organization. Add it with `-IncludeConditionalAccess`. The reader never gets permission to change Conditional Access. |
+
+Windows 365 alert rules require a signed-in admin and are included in manual backups when the Windows 365 area is enabled.
 
 The script grants the required Intune permissions when you name no service. The reader needs them as long as the tenant backs up Intune. If the `DeviceManagementConfiguration.Read.All` role is missing, verification fails. A scheduled backup also fails its credential check before reading any policies if the role was removed after verification. When this is the only missing role, TenuVault reports “The Backup Reader is missing permissions or their admin consent: DeviceManagementConfiguration.Read.All. Run the setup script again or grant admin consent.”
 
@@ -212,7 +215,7 @@ Renewal needs your Entra administrator again, for each computer separately. Star
 
    The script sets exactly the permissions it is given and removes every other one, so the card's command asks for exactly the permissions the reader has, and a renewal never changes them:
 
-   * A reader for Intune gets `-IncludeDeviceCategories` and `-IncludeConditionalAccess` again when it has those permissions.
+   * A reader for Intune gets `-IncludeDeviceCategories`, `-IncludeConditionalAccess` and `-Areas Windows365` again when it has the corresponding permissions.
    * A reader for whole services gets them named with `-Services`, and its areas with `-Areas`.
    * A reader that holds only part of a service, or a permission next to its services, gets every permission named with `-Permissions`.
 

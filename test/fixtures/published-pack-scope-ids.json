@@ -10,6 +10,8 @@
     "Application.ReadWrite.All": "bdfbf15f-ee85-4955-8675-146e8e5296b5",
     "AuditLog.Read.All": "e4c9e354-4dc5-45b8-9e7c-e1393b0b1a20",
     "AuthenticationContext.Read.All": "57b030f1-8c35-469c-b0d9-e4a077debe70",
+    "CloudPC.Read.All": "5252ec4e-fd40-4d92-8c68-89dd1d3c6110",
+    "CloudPC.ReadWrite.All": "9d77138f-f0e2-47ba-ab33-cd246c8b79d1",
     "CustomAuthenticationExtension.Read.All": "b2052569-c98c-4f36-a5fb-43e5c111e6d0",
     "CustomSecAttributeDefinition.Read.All": "ce026878-a0ff-4745-a728-d4fedd086c07",
     "DelegatedPermissionGrant.ReadWrite.All": "41ce6ca6-6826-4807-84f1-1c82854f7ee5",

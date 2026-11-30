@@ -3,7 +3,7 @@ title: "What gets backed up"
 description: Backup coverage and exclusions for Entra ID and Intune.
 faq:
   - question: "Which Intune objects does TenuVault back up?"
-    answer: "41 Intune object types in nine areas: device configuration, compliance, endpoint security, scripts and remediations, Windows updates, apps, app protection and configuration, enrollment, and tenant administration. Each object is saved as it is in Microsoft Graph (beta for Intune, v1.0 or beta as declared for Entra), with its settings and, where Intune has them, its assignments. Directory snapshots retain only the documented property allowlists."
+    answer: "45 Intune object types across ten areas, including four Windows 365 types available by opt-in. The other areas are device configuration, compliance, endpoint security, scripts and remediations, Windows updates, apps, app protection and configuration, enrollment, and tenant administration. Each object is saved as it is in Microsoft Graph (beta for Intune, v1.0 or beta as declared for Entra), with its settings and, where Intune has them, its assignments. Directory snapshots retain only the documented property allowlists."
   - question: "Does TenuVault back up app installer files?"
     answer: "Configuration backups save app details, assignments, categories, and dependency and supersedence links, not installers. The separate, free App Backup Windows preview retrieves supported Win32 installer content on an enrolled Windows PC. A captured installer can be restored as a new, unassigned app in the same tenant on every plan, or in another connected tenant with Pro or MSP for that tenant."
   - question: "Are the groups that assignments target backed up?"
@@ -14,12 +14,12 @@ faq:
     answer: "TenuVault skips types it is denied access to, for example when the app registration lacks a permission or its admin consent, or when your Intune role excludes the type. A scheduled backup made by the optional Backup Reader also leaves out device categories and device clean-up rules unless the reader has the optional device inventory permission. The backup log and Backup Details say which types were skipped."
 ---
 
-With every service and opt-in area selected, TenuVault backs up 54 types. Open **Settings > Services and permissions** to see which types your tenant can read. In **Backup & Restore**, use **Custom** to choose types within the enabled services.
+With every service and opt-in area selected, TenuVault backs up 58 types. Open **Settings > Services and permissions** to see which types your tenant can read. In **Backup & Restore**, use **Custom** to choose types within the enabled services.
 
 | Service | Available types | Coverage |
 | --- | ---: | --- |
 | Entra ID | 13 | [Device, authentication and terms of use settings](/backups/entra/), opt-in groups and devices, and three [Conditional Access](/backups/conditional-access/) types. |
-| Intune | 41 | [Intune configuration](/backups/intune/) covers policies, updates, scripts, apps, enrollment and tenant administration. |
+| Intune | 45 | [Intune configuration](/backups/intune/) covers policies, updates, scripts, apps, enrollment and tenant administration. |
 
 ## Read the coverage count
 
@@ -48,6 +48,17 @@ Off until you turn the area on under Entra ID for the tenant in **Settings** > *
 | Authentication strengths | No | Built-in authentication strengths are skipped |
 
 ## Intune
+
+### Windows 365
+
+Turn on **Include Windows 365 in backups** under **Settings > Services and permissions > Intune**. Windows 365 is off by default. Backups need the optional `CloudPC.Read.All` permission or its write equivalent. If the area cannot be read, **Backup Details** explains whether the backup encountered an access problem or Windows 365 appears unavailable. Alert rule notification channels can contain recipient email addresses.
+
+| Type | Assignments | Notes |
+| --- | --- | --- |
+| Provisioning policies | Yes | Tenant-bound references must exist in the target tenant. |
+| User settings | Yes | Disaster recovery can reference a tenant-specific network connection. |
+| Alert rules | No | Backed up with a signed-in admin. System and custom rules are restored only in place. Deleted custom rules cannot be recreated from a backup or copied to another tenant. |
+| Azure network connections | No | Inventory for reference. The domain join password is write-only. |
 
 ### Device configuration
 

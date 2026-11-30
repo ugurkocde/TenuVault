@@ -175,7 +175,7 @@ const ROWS: Row[] = [
 
 async function seedOld(store: LocalBlobStore, account: string, services: ModuleId[]): Promise<void> {
   await store.createContainer(account, "intune-backups")
-  const held = INTUNE_TYPES.map((type) => type.folder).filter((folder) => services.includes(moduleForFolder(folder)!.module.id))
+  const held = INTUNE_TYPES.map((type) => type.folder).filter((folder) => services.includes(moduleForFolder(folder)!.module.id) && moduleForFolder(folder)!.area.id !== "windows365")
   const metadata = { BackupFolder: OLD, Status: "Success", Failures: 0, TenantId: TENANT, Scope: { Excluded: [], Included: held }, SkippedTypes: [], FailedTypes: [] }
   await store.put(account, "intune-backups", `${OLD}/metadata.json`, Buffer.from(JSON.stringify(metadata)), "application/json")
   await store.put(account, "intune-backups", `${OLD}/CompliancePolicies/Compliance.json`, Buffer.from("{}"), "application/json")

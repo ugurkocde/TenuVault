@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { INTUNE_TYPES } from "../src/shared/intune/registry"
 import { LEGACY_FOLDERS } from "../src/shared/intune/scope"
-import { checkModules, DEFAULT_SELECTION, disabledFolders, missingPermissions, MODULES, moduleForFolder, restorePermissionBlocker, type GrantedPermissions, type ServiceModule } from "../src/shared/services/modules"
+import { checkModules, MODULE_BY_ID, DEFAULT_SELECTION, disabledFolders, missingPermissions, MODULES, moduleForFolder, restorePermissionBlocker, type GrantedPermissions, type ServiceModule } from "../src/shared/services/modules"
 import { grantedPermissions } from "../src/shared/services/token"
 import { ModuleSettings } from "../src/main/services/settings"
 import { servicesStatus } from "../src/main/services/status"
@@ -16,6 +16,8 @@ const SETUP_DEFAULT = [
   "DeviceManagementConfiguration.ReadWrite.All", "DeviceManagementApps.ReadWrite.All", "DeviceManagementServiceConfig.ReadWrite.All",
   "DeviceManagementScripts.ReadWrite.All", "DeviceManagementRBAC.ReadWrite.All", "DeviceManagementManagedDevices.Read.All",
 ]
+
+const windows365 = MODULE_BY_ID.get("intune")!.areas.find(area => area.id === "windows365")!
 
 describe("Service modules", () => {
   it("puts every registry type in exactly one module area", () => {
@@ -56,11 +58,13 @@ describe("Service modules", () => {
     expect(restorePermissionBlocker("DeviceConfigurations", undefined)).toBeUndefined()
   })
 
-  it("leaves no Intune type out of backups for a tenant that has made no choice", () => {
+  it("leaves only opt-in Windows 365 out of Intune backups for a tenant that has made no choice", () => {
     expect(DEFAULT_SELECTION.services).toEqual(["intune"])
-    expect(disabledFolders(DEFAULT_SELECTION).slice(0, 3)).toEqual(["NamedLocations", "AuthenticationStrengths", "ConditionalAccessPolicies"])
-    expect(disabledFolders(DEFAULT_SELECTION)).toEqual(MODULES.filter((module) => module.id !== "intune").flatMap((module) => module.areas.flatMap((area) => area.folders)))
-    for (const type of INTUNE_TYPES) if (moduleForFolder(type.folder)?.module.id === "intune") expect(disabledFolders(DEFAULT_SELECTION)).not.toContain(type.folder)
+    expect(disabledFolders(DEFAULT_SELECTION).slice(windows365.folders.length, windows365.folders.length + 3)).toEqual(["NamedLocations", "AuthenticationStrengths", "ConditionalAccessPolicies"])
+    expect(disabledFolders(DEFAULT_SELECTION)).toEqual([...windows365.folders, ...MODULES.filter(module => module.id !== "intune").flatMap(module => module.areas.flatMap(area => area.folders))])
+    for (const type of INTUNE_TYPES.filter(type => moduleForFolder(type.folder)?.module.id === "intune")) {
+      expect(disabledFolders(DEFAULT_SELECTION).includes(type.folder)).toBe(windows365.folders.includes(type.folder))
+    }
   })
 
   it("leaves out the folders of a service that is off, and of an opt-in area that is off", () => {
@@ -71,8 +75,8 @@ describe("Service modules", () => {
     const entra = MODULES.find((module) => module.id === "entra")!
     const optIn = entra.areas.filter((area) => area.optIn)
     expect(optIn.map((area) => area.id)).toEqual(["groups", "usersAndDevices"])
-    expect(disabledFolders({ services: ["intune", "conditionalAccess", "entra"] })).toEqual(optIn.flatMap((area) => area.folders))
-    expect(disabledFolders({ services: ["intune", "conditionalAccess", "entra"], areas: { entra: optIn.map((area) => area.id) } })).toEqual([])
+    expect(disabledFolders({ services: ["intune", "conditionalAccess", "entra"] })).toEqual([...windows365.folders, ...optIn.flatMap((area) => area.folders)])
+    expect(disabledFolders({ services: ["intune", "conditionalAccess", "entra"], areas: { intune: ["windows365"], entra: optIn.map((area) => area.id) } })).toEqual([])
     // An opt-in area follows its own switch, not only its service.
     expect(disabledFolders({ services: ["entra"] })).toContain("Groups")
     expect(disabledFolders({ services: ["entra"], areas: { entra: ["groups"] } })).not.toContain("Groups")
@@ -120,7 +124,7 @@ describe("Folder names across services", () => {
 describe("Module settings", () => {
   it("keeps Intune on until the admin turns it off, and refuses a service it does not know", () => {
     const settings = new ModuleSettings(memoryStore())
-    expect(settings.get("Tenant").intune).toEqual({ enabled: true, connection: "default", access: "backup", areas: {} })
+    expect(settings.get("Tenant").intune).toEqual({ enabled: true, connection: "default", access: "backup", areas: { windows365: false } })
     expect(settings.set("tenant", "intune", false).intune.enabled).toBe(false)
     expect(() => settings.set("tenant", "unknown", true)).toThrow(/turned on or off/)
     expect(() => settings.set("tenant", "intune", "no")).toThrow(/turned on or off/)
@@ -134,6 +138,25 @@ describe("Module settings", () => {
 })
 
 describe("Services status", () => {
+  it("counts Windows 365 permissions for Intune only when its switch is on", async () => {
+    const settings = new ModuleSettings(memoryStore())
+    const check = async () => (await servicesStatus("tenant", settings, async () => ({
+      accessToken: token({ scp: SETUP_DEFAULT.join(" ") }),
+    }))).modules.find(module => module.id === "intune")!.check!
+    const off = await check()
+    expect(off.backup).toBe("ready")
+    expect(off.areas.some(area => area.label === "Windows 365")).toBe(false)
+    settings.setArea("tenant", "intune", "windows365", true)
+    expect(settings.selection("tenant").areas?.intune).toEqual(["windows365"])
+    const on = await check()
+    expect(on.backup).toBe("partial")
+    expect(on.areas.find(area => area.label === "Windows 365")).toMatchObject({
+      backup: false, restore: false, missingBackup: [["CloudPC.Read.All", "CloudPC.ReadWrite.All"]],
+    })
+    settings.setArea("tenant", "intune", "windows365", false)
+    expect(await check()).toEqual(off)
+  })
+
   it("checks the token TenuVault holds and only refreshes it when asked", async () => {
     const calls: boolean[] = []
     const graph = async (force: boolean) => {

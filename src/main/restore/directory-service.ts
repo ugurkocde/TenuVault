@@ -20,9 +20,9 @@ import { DIRECTORY_9B_FOLDERS, applicationAdmission, applicationReview, requireA
 import type { ModuleSettings } from "../services/settings"
 import type { GuardedIO, GuardedStep } from "./guarded-run"
 import { randomUUID, createHash } from "node:crypto"
-import { INTUNE_TYPES, type Item } from "../../shared/intune/registry"
+import { type Item } from "../../shared/intune/registry"
 import { canBackUp } from "../../shared/services/modules"
-import { referenceMatches, REFERENCE_SCAN_EXCLUDED } from "./reference-scanner"
+import { referenceMatches, referenceScanTypes } from "./reference-scanner"
 import { isGuid } from "../../shared/security"
 import { directoryObjectId } from "../../shared/intune/entra-directory"
 import { directoryPageUnresolved } from "../../shared/intune/directory-page-state"
@@ -61,7 +61,7 @@ export class DirectoryRestoreService {
   private readonly unpublishedCleanup = new Set<() => void>()
   private readonly running = new Map<string, AbortController>()
   private readonly store: PartitionedRestoreStore
-  constructor(store: PartitionedRestoreStore, private readonly recovery: RecoveryAccounts, private readonly connection: (tenant: string) => Promise<RestoreConnection>, private readonly localOwner: (tenant: string) => Promise<Pick<RestoreConnection, "tenantId" | "userId" | "clientId">>, private readonly fetchImpl: typeof fetch = fetch, private readonly protectedAppIds: (tenant: string) => readonly string[] = () => [], private readonly settings?: Pick<ModuleSettings, "get">, private readonly now: () => number = () => Date.now(), private readonly signInMethod?: (tenant: string) => SignInMethod | undefined, private readonly appMetadataAccess?: AppMetadataAccess, private readonly requirePlan?: (tenant: string) => Promise<void>, private readonly reconcileConnection?: (tenant: string) => Promise<RestoreConnection>) {
+  constructor(store: PartitionedRestoreStore, private readonly recovery: RecoveryAccounts, private readonly connection: (tenant: string) => Promise<RestoreConnection>, private readonly localOwner: (tenant: string) => Promise<Pick<RestoreConnection, "tenantId" | "userId" | "clientId">>, private readonly fetchImpl: typeof fetch = fetch, private readonly protectedAppIds: (tenant: string) => readonly string[] = () => [], private readonly settings?: Pick<ModuleSettings, "get"> & Partial<Pick<ModuleSettings, "selection">>, private readonly now: () => number = () => Date.now(), private readonly signInMethod?: (tenant: string) => SignInMethod | undefined, private readonly appMetadataAccess?: AppMetadataAccess, private readonly requirePlan?: (tenant: string) => Promise<void>, private readonly reconcileConnection?: (tenant: string) => Promise<RestoreConnection>) {
     this.store = { partitioned: store.partitioned, get: name => restorePersistence(() => store.get(name)), set: (name, value) => restorePersistence(() => store.set(name, value)), delete: name => restorePersistence(() => store.delete(name)) }
   }
   private async actorContext(tenant: string, onThrottled?: (retryAt: number) => void, validatedConnection?: RestoreConnection, readByAppId = false) {
@@ -94,12 +94,13 @@ export class DirectoryRestoreService {
     }, this.fetchImpl, (mappings, signal) => {
       const granted = restorePermissions(connection.token, connection.authorization?.scopes)
       // Unrelated policy reads are advisory and never add a permission to directory restore.
-      if (!granted || INTUNE_TYPES.some(type => type.restoreSafety !== "identity" && !type.singleton && !type.staticIds && !REFERENCE_SCAN_EXCLUDED.has(type.folder) && !canBackUp(type.folder, granted))) throw new Error("Reference scan read access is unavailable")
+      const types = referenceScanTypes(this.settings?.selection?.(tenant))
+      if (!granted || types.some(type => !canBackUp(type.folder, granted))) throw new Error("Reference scan read access is unavailable")
       return referenceMatches(connection.token, mappings, async (input, init) => {
         const response = await this.fetchImpl(input, init)
         if (response.status === 429) onThrottled?.(new DirectoryThrottledError(response).retryAt!)
         return response
-      }, { signal })
+      }, { signal, types })
     }, undefined, undefined, true, onThrottled, connection.authorization)
     const applicationIO = privilegedRestoreEnabled ? directory9bIO(connection.token, actor, this.fetchImpl, () => this.protectedAppIds(tenant), () => this.settings?.get(tenant).entra, undefined, onThrottled, connection.authorization) : undefined
     for (const adapter of applicationIO ? [io, applicationIO] : [io]) {

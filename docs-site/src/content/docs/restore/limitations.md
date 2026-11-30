@@ -37,6 +37,12 @@ The **Backup & Restore** configuration wizard disables selection for backup-only
 | A file in the backup that is not a known Intune type | "This backup file is not an Intune type TenuVault can restore." | Recreate the object manually in Intune. |
 | A snapshot TenuVault cannot read | "The backup file could not be read." or "This snapshot could not be assessed." | See [Troubleshooting](/troubleshooting/#restore). |
 
+### Windows 365
+
+* Restore updates existing system and custom alert rules in place, including the enabled setting, notification channels, severity, threshold and conditions. TenuVault cannot recreate deleted custom alert rules from a backup or copy them to another tenant.
+* Azure network connections are saved for reference. Their domain join password is write-only. Recreate the connection in Intune with the backed-up settings and the correct password.
+* Referenced Azure network connections, custom images, Autopatch groups and Autopilot device preparation profiles must exist under the same IDs in the target tenant. Review these references before restoring provisioning policies or user settings.
+
 ### Apps that restore without an installer
 
 These app types do not need an installer file, so TenuVault can recreate them:

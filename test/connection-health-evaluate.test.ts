@@ -62,6 +62,20 @@ const readerFacts = (parts: Partial<ReaderObservation> = {}): ReaderObservation 
 const evaluate = (connections: ConnectionRecord[], input: Partial<HealthInput> = {}, now = NOW) =>
   evaluateHealth({ tenantId: TENANT, clientId: CLIENT, reader: null, storage: "local", settings: settings(), connections, ...input }, now)
 
+it("keeps off Windows 365 out of Intune readiness and sign-in coverage", () => {
+  const connections = [delegated({ graph: healthy() })]
+  const off = evaluate(connections).report
+  const on = evaluate(connections, { settings: settings({ intune: choice(true, "backup", { windows365: true }) }) }).report
+  const area = (report: typeof off) => report.services.find(service => service.id === "intune")!
+  expect(area(off)).toMatchObject({ permissions: "present", missing: [], areas: expect.arrayContaining([expect.objectContaining({ id: "windows365", enabled: false })]) })
+  expect(area(on)).toMatchObject({ permissions: "missing", missing: ["CloudPC.Read.All"], areas: expect.arrayContaining([expect.objectContaining({ id: "windows365", enabled: true })]) })
+  const coverage = (report: typeof off) => report.coverage?.find(row => row.service === "intune")
+  expect(coverage(off)?.folders).toHaveLength(41)
+  expect(coverage(off)?.readable).toEqual(coverage(off)?.folders)
+  expect(coverage(on)?.folders).toHaveLength(45)
+  expect(coverage(on)?.readable).toEqual(coverage(off)?.readable)
+})
+
 it("uses only the scheduled Backup Reader's effective coverage alongside delegated evidence", () => {
   const roles = ["Agreement.Read.All", "DeviceManagementConfiguration.Read.All"]
   const connections = [delegated({ graph: healthy(["DeviceManagementConfiguration.Read.All"]) })]

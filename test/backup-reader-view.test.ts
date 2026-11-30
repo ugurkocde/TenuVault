@@ -63,6 +63,7 @@ describe("Backup Reader card", () => {
     expect(command(readerRoles({ entra: { access: "backup" } }))).toBe(" -Services Entra")
     expect(command(readerRoles({ intune: { access: "backup" }, entra: { access: "backup", areas: ["groups", "applications"] } }))).toBe(" -Services Intune,Entra -Areas Groups")
     expect(command(readerRoles({ intune: { access: "backup", areas: ["devices"] } }))).toBe(" -IncludeDeviceCategories")
+    expect(command(readerRoles({ intune: { access: "backup", areas: ["windows365"] } }))).toBe(" -Areas Windows365")
     expect(command(readerRoles({ conditionalAccess: { access: "backup" } }))).toBe(" -Services ConditionalAccess")
   })
 

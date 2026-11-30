@@ -251,13 +251,13 @@ describe("The docs permission tables", () => {
     expect(registrationPage).toContain(`add the ${words[TODAY_GRAPH.length]} Graph permissions listed in`)
   })
 
-  it("list the Backup Reader's Intune permissions, the two optional ones, and the same names on the permissions page", () => {
+  it("list the Backup Reader's Intune permissions, the three optional ones, and the same names on the permissions page", () => {
     const rows = table(readerPage, "### Permissions")
     expect(rows.filter((row) => !optional(row[0]!)).map((row) => named(row[0]!)).sort()).toEqual(TODAY_READER)
-    expect(rows.filter((row) => optional(row[0]!)).map((row) => named(row[0]!))).toEqual(["DeviceManagementManagedDevices.Read.All", "Policy.Read.All"])
+    expect(rows.filter((row) => optional(row[0]!)).map((row) => named(row[0]!))).toEqual(["DeviceManagementManagedDevices.Read.All", "CloudPC.Read.All", "Policy.Read.All"])
     for (const row of rows) expect(READER_ALLOWED_ROLES.has(named(row[0]!)), row[0]).toBe(true)
     const paragraph = permissionsPage.split("\n").find((line) => line.startsWith("The app registration above never changes."))!
     const inParagraph = [...paragraph.matchAll(/`([A-Za-z]+\.Read\.All)`/g)].map((match) => match[1]!)
-    expect([...inParagraph].sort()).toEqual([...TODAY_READER, "DeviceManagementManagedDevices.Read.All", "Policy.Read.All"].sort())
+    expect([...inParagraph].sort()).toEqual([...TODAY_READER, "DeviceManagementManagedDevices.Read.All", "CloudPC.Read.All", "Policy.Read.All"].sort())
   })
 })

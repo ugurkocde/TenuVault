@@ -785,16 +785,24 @@ export class BackupEngine {
     stopped.outcomes = (status) => outcomesNow(status, this.now(), true)
     const missingReadPermission = (needed: Requirement, service: string) =>
       `The ${tokens.mode === "app-only" ? "Backup Reader" : "TenuVault app registration"} has no ${describeRequirement(needed, granted?.permissions)} permission for ${service}. ${SERVICES_PAGE} in Settings shows how to add it.`
+    const optionalReadNotices = new Set<string>()
+    const optionalReadNotice = (reason: string) => {
+      if (optionalReadNotices.has(reason)) return
+      optionalReadNotices.add(reason)
+      this.write(job, reason, "info")
+    }
+    const windows365Permission = "Windows 365 was not read. Add CloudPC.Read.All under Services and permissions in Settings."
     for (const type of unpermitted) {
       const entry = moduleForFolder(type.folder)!
       const needed = entry.part.backup[granted?.kind ?? signIn]
       const reason = applicationOnly(type) ? skipReason("appOnly", { service: entry.module.label, mode: tokens.mode, settingsPage: SERVICES_PAGE }) : needed === "unsupported"
         // No permission lets this sign-in read the type, so there is nothing to add.
         ? skipReason("signedIn", { service: entry.module.label, mode: tokens.mode, settingsPage: SERVICES_PAGE })
-        : missingReadPermission(needed, entry.module.label)
+        : type.optionalAvailabilityReason ? windows365Permission : missingReadPermission(needed, entry.module.label)
       Object.assign(result(type.folder), { state: "skipped", reason })
       settle(type.folder, { outcome: "skipped", cause: applicationOnly(type) ? "appOnly" : needed === "unsupported" ? "signedIn" : "permission", reason })
-      this.write(job, `Leaving out ${type.label}: ${reason.charAt(0).toLowerCase()}${reason.slice(1)}`)
+      if (reason === windows365Permission) optionalReadNotice(reason)
+      else this.write(job, `Leaving out ${type.label}: ${reason.charAt(0).toLowerCase()}${reason.slice(1)}`)
     }
     // A service that is normally on but was turned off for the tenant is named, so a smaller or empty backup explains itself.
     for (const module of MODULES) {
@@ -807,16 +815,21 @@ export class BackupEngine {
       results.notices.push({ level: "info", message: `Left out by the backup scope: ${scope.excluded.map((folder) => typeForFolder(folder)?.label ?? folder).join(", ")}.` })
     }
     for (const folder of notReadable) {
+      const type = typeForFolder(folder)
       const cause: SkipCause = signedInOnly(folder) ? "signedIn" : "permission"
       const checked = moduleForFolder(folder)
       const needed = checked?.part.backup.application
       const reason = cause === "signedIn" ? skipReason("signedIn", { service: "", mode: tokens.mode, settingsPage: SERVICES_PAGE })
+        : type?.optionalAvailabilityReason ? windows365Permission
         : checked?.part.backupPrecheck && needed && needed !== "unsupported" ? missingReadPermission(needed, checked.module.label)
           : "The Backup Reader has no permission for this type. Manual backups include it."
       Object.assign(result(folder), { state: "skipped", reason })
       settle(folder, { outcome: "skipped", cause, reason, reader: true })
+      if (reason === windows365Permission) optionalReadNotice(reason)
+      else if (cause === "signedIn" && type?.optionalAvailabilityReason) this.write(job, `Leaving out ${type.label}: ${reason.charAt(0).toLowerCase()}${reason.slice(1)}`)
     }
-    if (notReadable.length) this.write(job, `Leaving out ${notReadable.length} type${notReadable.length === 1 ? "" : "s"} the Backup Reader has no permission for: ${notReadable.join(", ")}. Manual backups include them.`)
+    const otherReaderExcluded = notReadable.filter(folder => !typeForFolder(folder)?.optionalAvailabilityReason)
+    if (otherReaderExcluded.length) this.write(job, `Leaving out ${otherReaderExcluded.length} type${otherReaderExcluded.length === 1 ? "" : "s"} the Backup Reader has no permission for: ${otherReaderExcluded.join(", ")}. Manual backups include them.`)
     // Each service reads through its own session, so a pause or a refusal of one never holds up another.
     const sessions = new Map<string, GraphSession>()
     const serviceOf = (type: IntuneType) => {
@@ -890,25 +903,29 @@ export class BackupEngine {
     // A tenant without the product or onboarding stays a skip even when the grant covers the type.
     const maySkipRead = (type: IntuneType, error: unknown, beforeCapture: boolean, cause?: string) =>
       beforeCapture && !(error instanceof GraphError && error.continuationPage) && (cause === "license" || !grantedReadDenied(type, error))
-    const endType = (type: IntuneType, error: unknown, beforeCapture = false, ownList = beforeCapture): void => {
+    const endType = (type: IntuneType, error: unknown, beforeCapture = false, ownList = beforeCapture, optionalLicense = false): void => {
       if (endedTypes.has(type.folder)) return
       endedTypes.add(type.folder)
       const { module } = serviceOf(type)
       const answer = error instanceof GraphError ? { status: error.status, ...error.answer } : null
       const refusedGrant = error instanceof GraphError ? grantForRead(error) : granted
-      const verdict = answer ? classifyAnswer(answer, { ...scopeEvidence(), held: refusedGrant ? canBackUp(type.folder, refusedGrant) : undefined, ...(type.unavailable !== undefined ? { unavailable: ownList ? type.unavailable : [] } : {}) }) : { outcome: "failed" as const }
+      const unavailable = ownList && (!type.optionalAvailabilityReason || optionalLicense) ? type.unavailable : undefined
+      const verdict = answer ? classifyAnswer(answer, { ...scopeEvidence(), held: refusedGrant ? canBackUp(type.folder, refusedGrant) : undefined, ...(type.unavailable !== undefined ? { unavailable: unavailable ?? [] } : {}) }) : { outcome: "failed" as const }
       const code = providerErrorCode(answer?.code)
       const evidence = answer ? { status: answer.status, ...(code ? { code } : {}) } : {}
       const entry = result(type.folder)
-      if (verdict.outcome === "skipped" && maySkipRead(type, error, beforeCapture, verdict.cause)) {
+      const optionalListRefused = type.optionalAvailabilityReason && ownList && error instanceof GraphError && error.status === 403 && !error.continuationPage
+      if (verdict.outcome === "skipped" && (optionalListRefused || maySkipRead(type, error, beforeCapture, verdict.cause))) {
         const needed = type.folder === "PolicySets" && !refusedGrant ? backupNeed(type.folder, signIn) : undefined
         const permission = needed && needed !== "unsupported" ? describeRequirement(needed) : undefined
-        const reason = skipReason(verdict.cause, { service: module?.label ?? "this service", roles: module?.roles, mode: tokens.mode, settingsPage: SERVICES_PAGE, permission })
+        const reason = (verdict.cause === "license" && type.optionalAvailabilityReason)
+          || skipReason(verdict.cause, { service: module?.label ?? "this service", roles: module?.roles, mode: tokens.mode, settingsPage: SERVICES_PAGE, permission })
         skippedTypes.push(type.folder)
         Object.assign(entry, { state: "skipped", reason })
         settle(type.folder, { outcome: "skipped", cause: verdict.cause, reason, ...evidence })
         const detail = answer ? ` (${providerStatus(answer.status, code)})` : ""
-        this.write(job, `Skipped ${type.label}${detail}: ${reason.charAt(0).toLowerCase()}${reason.slice(1)}`)
+        if (verdict.cause === "license" && type.optionalAvailabilityReason) optionalReadNotice(reason)
+        else this.write(job, `Skipped ${type.label}${detail}: ${reason.charAt(0).toLowerCase()}${reason.slice(1)}`)
         return
       }
       recordFailure(outcome, error)
@@ -922,6 +939,8 @@ export class BackupEngine {
       this.write(job, `Could not read ${type.label}${answer ? ` (${providerStatus(answer.status, code)})` : ""}: ${reason}`)
     }
     const discoveries = new Map<string, Promise<Item[]>>()
+    // Resolve ambiguous first-page refusals after all Windows 365 lists finish, regardless of read order.
+    const windows365Refusals = new Map<string, GraphError>()
     await pool(types.map((type, index) => ({ type, index })).filter(({ type }) => type.volume !== "large"), concurrency, async ({ type, index }) => {
       const service = serviceOf(type)
       try {
@@ -969,6 +988,13 @@ export class BackupEngine {
           this.write(job, `${type.label.charAt(0).toUpperCase()}${type.label.slice(1)} is not set up in this tenant.`)
           return
         }
+        if (!network.signal.aborted && !resolverFailed && type.optionalAvailabilityReason && error instanceof GraphError && !error.continuationPage) {
+          const verdict = classifyAnswer({ status: error.status, ...error.answer }, { mode: tokens.mode, unavailable: type.unavailable ?? [] })
+          if (verdict.outcome === "skipped" && verdict.cause === "license") {
+            windows365Refusals.set(type.folder, error)
+            return
+          }
+        }
         // A sign-in that failed fails every read of the run, and a run that was stopped is over: both still end the backup.
         if ((service.isolated || checkedReadDenied(type, error)) && !signInEnded(error) && !network.signal.aborted) {
           endType(type, error, true, !resolverFailed)
@@ -1012,6 +1038,15 @@ export class BackupEngine {
         this.write(job, `Could not read ${type.label}: ${reason}`)
       }
     }, network.signal)
+
+    const windows365Types = types.filter(type => type.optionalAvailabilityReason)
+    const allWindows365Refused = windows365Refusals.size === windows365Types.length
+    for (const type of windows365Types) {
+      const error = windows365Refusals.get(type.folder)
+      if (!error) continue
+      const roleDenied = tokens.mode === "delegated" && grantedReadDenied(type, error)
+      endType(type, error, true, true, allWindows365Refused && !roleDenied)
+    }
 
     // Claim the folder before writing any policy, even when retention currently keeps everything.
     // The create-only write is atomic, so two writers that start in the same second cannot share

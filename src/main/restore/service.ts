@@ -1,9 +1,9 @@
 import { isTenuVaultApp } from "../../shared/tenant-connection"
 import { configurationPayload, isEntraConfiguration, configurationApproval, configurationConfirmation, configurationDifference } from "./entra-configuration"
 import { randomUUID } from "node:crypto"
-import { INTUNE_TYPES, typeForFolder, restoreCapability } from "../../shared/intune/registry"
+import { typeForFolder, restoreCapability } from "../../shared/intune/registry"
 import { operationProtections, restoreMatrixRow } from "../../shared/intune/restore-matrix"
-import { canBackUp, restorePermissionBlocker } from "../../shared/services/modules"
+import { canBackUp, restorePermissionBlocker, type ServiceSelection } from "../../shared/services/modules"
 import { mappedReference } from "../../shared/intune/restore-references"
 import { RestoreSafetyError } from "../../shared/intune/restore-guards"
 import { requireRestoreActor, restorePermissions, type RestoreAuthorization } from "./restore-actor"
@@ -11,14 +11,14 @@ import { guardedGraphIO } from "./graph-io"
 import { GuardedRunJournal, executeGuardedRun, restoreFingerprint, type GuardedRun, type GuardedStep } from "./guarded-run"
 import { RecoveryAccounts, resolveRestoreActor, resolveSafetyReferences } from "./safety-resolvers"
 import { safetyReader } from "./safety-reader"
-import { referenceMatches, REFERENCE_SCAN_EXCLUDED } from "./reference-scanner"
+import { referenceMatches, referenceScanTypes } from "./reference-scanner"
 import type { IdentityRestoreRequest } from "./dispatch"
 import type { RestoreOutcome } from "../../portal/lib/policies/graph-restore"
 
 export interface RestoreConnection { auditActor?: { username: string; name?: string }; token: string; authorization?: RestoreAuthorization; tenantId: string; clientId: string; userId: string }
 export class IdentityRestoreService {
   /** `requireUpdate` checks the current plan for an in-place update. The saved run decides the operation, never the request. */
-  constructor(private readonly journal: GuardedRunJournal, private readonly recovery: RecoveryAccounts, private readonly connection: (tenant: string) => Promise<RestoreConnection>, private readonly fetchImpl: typeof fetch = fetch, private readonly requireUpdate?: (tenant: string) => Promise<void>) {}
+  constructor(private readonly journal: GuardedRunJournal, private readonly recovery: RecoveryAccounts, private readonly connection: (tenant: string) => Promise<RestoreConnection>, private readonly fetchImpl: typeof fetch = fetch, private readonly requireUpdate?: (tenant: string) => Promise<void>, private readonly selection?: (tenant: string) => ServiceSelection) {}
   private async context(tenant: string, readOnly = false, folder?: string, operation: GuardedStep["operation"] = "update") {
     const connection = await this.connection(tenant)
     if (connection.tenantId.toLowerCase() !== tenant.toLowerCase()) throw new RestoreSafetyError("This connection belongs to another tenant.")
@@ -33,8 +33,9 @@ export class IdentityRestoreService {
     const io = guardedGraphIO(connection.token, actor, (step, current, desired) => resolveSafetyReferences(reader, step, current, desired), this.fetchImpl, (mappings, signal) => {
       const granted = restorePermissions(connection.token, connection.authorization?.scopes)
       // Reference reporting is advisory. Do not probe unrelated services outside the token's scopes.
-      if (!granted || INTUNE_TYPES.some(type => type.restoreSafety !== "identity" && !type.singleton && !type.staticIds && !REFERENCE_SCAN_EXCLUDED.has(type.folder) && !canBackUp(type.folder, granted))) throw new Error("Reference scan read access is unavailable")
-      return referenceMatches(connection.token, mappings, this.fetchImpl, { signal })
+      const types = referenceScanTypes(this.selection?.(tenant))
+      if (!granted || types.some(type => !canBackUp(type.folder, granted))) throw new Error("Reference scan read access is unavailable")
+      return referenceMatches(connection.token, mappings, this.fetchImpl, { signal, types })
     }, connection.authorization)
     return { actor, io }
   }

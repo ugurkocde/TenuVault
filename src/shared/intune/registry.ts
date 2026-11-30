@@ -26,6 +26,7 @@ export type Area =
   | "Apps"
   | "App protection and configuration"
   | "Enrollment"
+  | "Windows 365"
   | "Tenant administration"
   | "Conditional Access"
   | "Users and devices"
@@ -180,6 +181,8 @@ export interface IntuneType {
   notConfigured?: readonly AnswerPattern[]
   /** Recorded availability refusals of this type's own list, never discovery or detail reads. */
   unavailable?: readonly AnswerPattern[]
+  /** A known availability refusal for an optional product with no coverage impact on the rest of the backup. */
+  optionalAvailabilityReason?: string
   /** Expanded collections that must be present, even when empty, before coverage is complete. */
   requiredCollections?: readonly string[]
   /** Unordered collections at dotted paths, sorted by identity after all pages. $content identifies ID-less subject sets by their complete content. */
@@ -418,6 +421,34 @@ const sortedJson = (value: Json | undefined): string =>
     entry && typeof entry === "object" && !Array.isArray(entry) ? Object.fromEntries(Object.keys(entry).sort().map((key) => [key, (entry as Item)[key]])) : entry,
   )
 const patch = (body: Item): Step => ({ method: "PATCH", path: "{collection}/{id}", body, kind: "content" })
+
+/**
+ * Windows 365 objects that point to other tenant-bound objects: Azure network connections, custom images,
+ * Autopatch groups and Autopilot device preparation profiles. Restore sends the references as backed up, so a
+ * restore into another tenant, or after one of them was deleted, needs them set up first.
+ */
+function cloudPcReferences(snapshot: Item): string[] {
+  const connections = [
+    ...collection(snapshot.domainJoinConfigurations).map((entry) => str(entry.onPremisesConnectionId)),
+    str(((snapshot.crossRegionDisasterRecoverySetting as Item | undefined)?.disasterRecoveryNetworkSetting as Item | undefined)?.onPremisesConnectionId),
+  ].filter(Boolean)
+  const references: string[] = []
+  if (connections.length) references.push(`Azure network connections (${[...new Set(connections)].join(", ")})`)
+  if (snapshot.imageType === "custom" && str(snapshot.imageId)) references.push(`the custom image ${str(snapshot.imageDisplayName) || str(snapshot.imageId)}`)
+  if (str((snapshot.autopatch as Item | undefined)?.autopatchGroupId)) references.push("an Autopatch group")
+  if (str((snapshot.autopilotConfiguration as Item | undefined)?.devicePreparationProfileId)) references.push("an Autopilot device preparation policy")
+  return references
+}
+const cloudPcWarnings = (snapshot: Item): string[] => {
+  const references = cloudPcReferences(snapshot)
+  return references.length ? [`This policy refers to ${references.join(", ")} by ID. They must exist in this tenant with the same ID, or Windows 365 cannot provision Cloud PCs with it.`] : []
+}
+/** Settings TenuVault restores on existing Windows 365 alert rules. */
+const ALERT_RULE_CHANGEABLE = ["enabled", "notificationChannels", "severity", "threshold", "conditions"]
+const CLOUD_PC_AVAILABILITY = {
+  unavailable: [{ status: 403, code: "accessDenied", message: "Access is denied to the requested resource." }],
+  optionalAvailabilityReason: "Windows 365 is not available. The tenant may have no Windows 365 license, or the role may not include Windows 365.",
+}
 
 export const INTUNE_TYPES: IntuneType[] = [
   // Device configuration
@@ -979,6 +1010,67 @@ export const INTUNE_TYPES: IntuneType[] = [
     // Policy sets have no /assign action; /update sets the whole assignment list.
     after: (snapshot) => [
       { method: "POST", path: "{collection}/{id}/update", body: { assignments: collection(snapshot.assignments).map(cleanAssignment) }, kind: "assignments", replacesAll: true },
+    ],
+  },
+
+  // Windows 365. Needs the CloudPC permissions, which setup adds; without them the types are left out with one notice.
+  {
+    folder: "CloudPcProvisioningPolicies",
+    detailEnvelope: { beta: "valueObject" },
+    label: "Windows 365 provisioning policies",
+    area: "Windows 365",
+    ...CLOUD_PC_AVAILABILITY,
+    path: "deviceManagement/virtualEndpoint/provisioningPolicies",
+    nameKey: "displayName",
+    expand: "assignments",
+    restore: "create",
+    assign: { key: "assignments" },
+    // Read-only or derived values, and the deprecated forms of domainJoinConfigurations and windowsSetting.
+    readOnly: ["alternateResourceUrl", "cloudPcGroupDisplayName", "createdBy", "lastModifiedBy", "gracePeriodInHours", "scopeIds", "domainJoinConfiguration", "onPremisesConnectionId", "windowsSettings"],
+    warnings: (snapshot) => cloudPcWarnings(snapshot),
+  },
+  {
+    folder: "CloudPcUserSettings",
+    detailEnvelope: { beta: "valueObject" },
+    label: "Windows 365 user settings",
+    area: "Windows 365",
+    ...CLOUD_PC_AVAILABILITY,
+    path: "deviceManagement/virtualEndpoint/userSettings",
+    nameKey: "displayName",
+    expand: "assignments",
+    restore: "create",
+    assign: { key: "assignments" },
+    // Deprecated properties Microsoft still returns; the current ones carry the same settings.
+    readOnly: ["selfServiceEnabled", "notificationSetting"],
+    warnings: (snapshot) => cloudPcWarnings(snapshot),
+  },
+  {
+    folder: "CloudPcAlertRules",
+    detailEnvelope: { beta: "valueObject" },
+    label: "Windows 365 alert rules",
+    area: "Windows 365",
+    ...CLOUD_PC_AVAILABILITY,
+    path: "deviceManagement/monitoring/alertRules",
+    nameKey: "displayName",
+    // Restore updates existing system and custom alert rules in place.
+    restore: "singleton",
+    prepare: (payload) => Object.fromEntries(ALERT_RULE_CHANGEABLE.filter((key) => key in payload).map((key) => [key, payload[key] ?? null])) as Item,
+  },
+  {
+    folder: "CloudPcNetworkConnections",
+    detailEnvelope: { beta: "valueObject" },
+    label: "Windows 365 Azure network connections",
+    area: "Windows 365",
+    ...CLOUD_PC_AVAILABILITY,
+    path: "deviceManagement/virtualEndpoint/onPremisesConnections",
+    nameKey: "displayName",
+    inventory: true,
+    restore: "metadata",
+    limitation: "An Azure network connection is bound to an Azure subscription and virtual network, and Microsoft Graph never returns the password of the domain join account, so it is backed up as a record only. Create it again in Intune with the backed-up values and the account password.",
+    // Never the domain join password (write-only in Graph anyway); health checks change on their own.
+    keep: [
+      "displayName", "type", "connectionType", "managedBy", "subscriptionId", "subscriptionName", "resourceGroupId", "virtualNetworkId", "virtualNetworkLocation", "subnetId",
+      "adDomainName", "adDomainUsername", "organizationalUnit", "scopeIds",
     ],
   },
 

@@ -64,7 +64,7 @@ param(
     [switch]$ReplayOlderAudit
 )
 
-$script:RunbookVersion = "1.6.1"
+$script:RunbookVersion = "1.7.0"
 $script:GraphBeta = "https://graph.microsoft.com/beta"
 $script:Container = "intune-backups"
 # One status blob per tenant, so status blobs never collide when tenants share tooling.
@@ -390,6 +390,8 @@ $script:HttpClient.Timeout = [TimeSpan]::FromSeconds(90)
 
 class TvHttpError : System.Exception {
     [int]$Status
+    [string]$GraphCode
+    [bool]$ContinuationPage
     TvHttpError([int]$status, [string]$message) : base($message) { $this.Status = $status }
 }
 
@@ -521,10 +523,13 @@ function Invoke-TvHttp {
         }
         $retryable = $status -in @(429, 500, 502, 503, 504)
         $message = "HTTP $status"
+        $graphCode = $null
         $bodyText = [Text.Encoding]::UTF8.GetString($bytes)
         try {
             $parsed = $bodyText | ConvertFrom-Json -ErrorAction Stop
-            $detail = Get-TvProp (Get-TvProp $parsed "error") "message"
+            $graphError = Get-TvProp $parsed "error"
+            $graphCode = Get-TvProp $graphError "code"
+            $detail = Get-TvProp $graphError "message"
             if ($detail) { $message = "HTTP $status $($detail)" }
         } catch {
             # Azure Storage answers errors as XML, not JSON.
@@ -532,6 +537,7 @@ function Invoke-TvHttp {
             if ($code) { $message = "HTTP $status $code" }
         }
         $lastError = [TvHttpError]::new($status, (Get-TvSafeError $message))
+        $lastError.GraphCode = $graphCode
         if ($retryable -and $attempt -lt $attempts) {
             $delay = $attempt
             if ($retryAfter) { $delay = [Math]::Ceiling($retryAfter.TotalSeconds) }
@@ -640,14 +646,21 @@ function Send-TvBackupOutcome {
     }
 }
 
+function Get-TvTokenClaims {
+    param([string]$Token)
+    try {
+        $part = $Token.Split(".")[1].Replace("-", "+").Replace("_", "/")
+        $part = $part.PadRight($part.Length + (4 - $part.Length % 4) % 4, "=")
+        return [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($part)) | ConvertFrom-Json
+    } catch { }
+}
+
 # Audit receipts live alongside result notes under their own prefix. The notification watcher
 # only consumes cloud-backup-outcomes. Receipt replay never repeats a Graph backup.
 function Get-TvAuditPrincipal {
     param([string]$Token, [string]$TenantId)
     try {
-        $part = $Token.Split(".")[1].Replace("-", "+").Replace("_", "/")
-        $part = $part.PadRight($part.Length + (4 - $part.Length % 4) % 4, "=")
-        $claims = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($part)) | ConvertFrom-Json
+        $claims = Get-TvTokenClaims $Token
         if ($claims.tid -eq $TenantId -and $claims.oid -match '^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$') { return [string]$claims.oid }
     } catch { }
     return "unknown"
@@ -1287,8 +1300,13 @@ function Invoke-TvGraphList {
     $pages = 0
     while ($next) {
         if (++$pages -gt 1000) { throw "Graph listing did not finish after 1000 pages" }
-        $page = if ($pages -eq 1 -and $PSBoundParameters.ContainsKey("ExpandedPage")) { $ExpandedPage }
-            else { ,(Invoke-TvGraphGet $next $Token) }
+        try {
+            $page = if ($pages -eq 1 -and $PSBoundParameters.ContainsKey("ExpandedPage")) { $ExpandedPage }
+                else { ,(Invoke-TvGraphGet $next $Token) }
+        } catch [TvHttpError] {
+            $_.Exception.ContinuationPage = $pages -gt 1
+            throw
+        }
         $next = Test-TvGraphListPage $page $start $seen
         $items.AddRange($page["value"])
     }
@@ -1515,6 +1533,10 @@ function Get-TvTypes {
     @{ Folder = 'AppProtectionAndroid'; DetailValueObject = $true; Label = 'Android app protection policies'; Path = 'deviceAppManagement/androidManagedAppProtections'; NameKey = 'displayName'; Expand = 'apps,assignments'; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
     @{ Folder = 'AppProtectionWindows'; DetailValueObject = $true; Label = 'Windows app protection policies'; Path = 'deviceAppManagement/windowsManagedAppProtections'; NameKey = 'displayName'; Expand = 'apps,assignments'; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
     @{ Folder = 'PolicySets'; DetailValueObject = $true; Label = 'policy sets'; Path = 'deviceAppManagement/policySets'; NameKey = 'displayName'; Expand = 'items,assignments'; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
+    @{ Windows365 = $true; Folder = 'CloudPcProvisioningPolicies'; DetailValueObject = $true; Label = 'Windows 365 provisioning policies'; Path = 'deviceManagement/virtualEndpoint/provisioningPolicies'; NameKey = 'displayName'; Expand = 'assignments'; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
+    @{ Windows365 = $true; Folder = 'CloudPcUserSettings'; DetailValueObject = $true; Label = 'Windows 365 user settings'; Path = 'deviceManagement/virtualEndpoint/userSettings'; NameKey = 'displayName'; Expand = 'assignments'; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
+    @{ Windows365 = $true; SignedInOnly = $true; Folder = 'CloudPcAlertRules'; DetailValueObject = $true; Label = 'Windows 365 alert rules'; Path = 'deviceManagement/monitoring/alertRules'; NameKey = 'displayName'; Expand = $null; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
+    @{ Windows365 = $true; Folder = 'CloudPcNetworkConnections'; DetailValueObject = $true; Label = 'Windows 365 Azure network connections'; Path = 'deviceManagement/virtualEndpoint/onPremisesConnections'; NameKey = 'displayName'; Expand = $null; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @(); Inventory = $true; Keep = @('displayName','type','connectionType','managedBy','subscriptionId','subscriptionName','resourceGroupId','virtualNetworkId','virtualNetworkLocation','subnetId','adDomainName','adDomainUsername','organizationalUnit','scopeIds') }
     @{ Folder = 'EnrollmentConfigurations'; DetailValueObject = $true; Label = 'enrollment configurations'; Path = 'deviceManagement/deviceEnrollmentConfigurations'; NameKey = 'displayName'; Expand = 'assignments'; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
     @{ Folder = 'AutopilotProfiles'; DetailValueObject = $true; Label = 'Windows Autopilot deployment profiles'; Path = 'deviceManagement/windowsAutopilotDeploymentProfiles'; NameKey = 'displayName'; Expand = 'assignments'; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
     @{ Folder = 'AutopilotDevices'; Label = 'Windows Autopilot devices'; Path = 'deviceManagement/windowsAutopilotDeviceIdentities'; NameKey = 'serialNumber'; Expand = $null; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @(); ListOnly = $true; Inventory = $true; Keep = @('serialNumber','manufacturer','model','systemFamily','skuNumber','groupTag','purchaseOrderIdentifier','userPrincipalName','addressableUserName','displayName','resourceName','deviceAccountUpn','deviceFriendlyName') }
@@ -3453,11 +3475,16 @@ function Invoke-TvBackup {
     try {
         $graphToken = Get-TvManagedIdentityToken "https://graph.microsoft.com/"
 
-        $allTypes = Get-TvTypes
+        $includeWindows365 = [string](Get-TvAutomationVariable "TenuVaultIncludeWindows365") -eq "true"
+        $allTypes = @(Get-TvTypes | Where-Object { $includeWindows365 -or -not $_.Windows365 })
         $known = @($allTypes | ForEach-Object { $_.Folder })
         $excluded = @($known | Where-Object { $excluded -contains $_ })
         $notReadable = @($known | Where-Object { $appOnlyExcluded -contains $_ -and $excluded -notcontains $_ })
-        $types = @($allTypes | Where-Object { $excluded -notcontains $_.Folder -and $appOnlyExcluded -notcontains $_.Folder })
+        $signedInOnly = @($allTypes | Where-Object { $_.SignedInOnly -and $excluded -notcontains $_.Folder })
+        $types = @($allTypes | Where-Object { -not $_.SignedInOnly -and $excluded -notcontains $_.Folder -and $appOnlyExcluded -notcontains $_.Folder })
+        foreach ($type in $signedInOnly) {
+            Write-Output "Leaving out $($type.Label): only a signed-in admin can read this type. Manual backups include it."
+        }
         if (-not $types.Count) { throw "The configured scope leaves nothing to back up." }
     } catch {
         Set-TvCloudStatus $context "Failed" (Get-TvSafeError $_.Exception.Message) $null
@@ -3466,7 +3493,9 @@ function Invoke-TvBackup {
         throw
     }
     if ($excluded.Count) { Write-Output "Leaving out $($excluded.Count) of $($known.Count) types: $($excluded -join ', ')." }
+    $notReadable = @($notReadable | Where-Object { $signedInOnly.Folder -notcontains $_ })
     if ($notReadable.Count) { Write-Output "Leaving out $($notReadable.Count) type(s) the cloud identity has no permission for: $($notReadable -join ', '). Desktop backups include them." }
+    $notReadable += @($signedInOnly | ForEach-Object { $_.Folder })
 
     # List everything first, like the desktop engine, so a denied list is reported per type.
     # A run that stops anywhere before the write phase still records why.
@@ -3483,7 +3512,19 @@ function Invoke-TvBackup {
     $failedTypes = [System.Collections.Generic.List[string]]::new()
     $failures = 0
     $consecutiveAuth = 0
+    $windows365Grant = if ($includeWindows365) { Get-TvTokenClaims $graphToken }
+    $windows365ConsentMissing = $windows365Grant -and $windows365Grant.roles -notcontains "CloudPC.Read.All" -and $windows365Grant.roles -notcontains "CloudPC.ReadWrite.All"
+    $windows365Notice = $false
+    $windows365Types = @($types | Where-Object Windows365)
+    $windows365Refusals = [System.Collections.Generic.List[object]]::new()
     foreach ($type in $types) {
+        if ($type.Windows365 -and $windows365ConsentMissing) {
+            $reason = "Windows 365 was not read. The managed identity needs CloudPC.Read.All."
+            $skippedTypes.Add([string]$type.Folder)
+            $outcomes[$type.Folder] = [ordered]@{ Folder = $type.Folder; Outcome = "skipped"; Cause = "permission"; Reason = $reason }
+            if (-not $windows365Notice) { Write-Output $reason; $windows365Notice = $true }
+            continue
+        }
         try {
             $listPath = [string]$type.Path
             if ($type.ListQuery) { $listPath += "?" + $type.ListQuery }
@@ -3508,10 +3549,15 @@ function Invoke-TvBackup {
             $status = $_.Exception.Status
             $reason = Get-TvGraphReadError $_.Exception
             if ($status -eq 401) { throw [TvHttpError]::new($status, $reason) }
+            if ($type.Windows365 -and $status -eq 403 -and -not $_.Exception.ContinuationPage -and
+                $_.Exception.GraphCode -eq "accessDenied" -and $_.Exception.Message -like "*Access is denied to the requested resource.*") {
+                $windows365Refusals.Add($type)
+                continue
+            }
             if ($status -in @(401, 403)) {
                 if (++$consecutiveAuth -ge 5) { throw "Backup stopped: Microsoft Graph refused five reads in a row ($status). Check the managed identity's Graph application roles." }
             } else { $consecutiveAuth = 0 }
-            if ($status -eq 403 -and $script:OriginalFolders -notcontains $type.Folder) {
+            if ($status -eq 403 -and $script:OriginalFolders -notcontains $type.Folder -and -not ($type.Windows365 -and $_.Exception.ContinuationPage)) {
                 $skippedTypes.Add([string]$type.Folder)
                 $reason = "Access was denied. The managed identity may lack the permission or admin consent."
                 $outcomes[$type.Folder] = [ordered]@{ Folder = $type.Folder; Outcome = "skipped"; Cause = "permission"; Reason = $reason; Status = $status }
@@ -3530,6 +3576,18 @@ function Invoke-TvBackup {
             $outcomes[$type.Folder] = [ordered]@{ Folder = $type.Folder; Outcome = "failed"; Saved = 0; Error = $reason }
             Write-Output "Could not read $($type.Label): $reason"
         }
+    }
+
+    # Only uniform first-page refusals can indicate that Windows 365 is unavailable.
+    $allWindows365Refused = $windows365Refusals.Count -eq $windows365Types.Count
+    foreach ($type in $windows365Refusals) {
+        $reason = if ($allWindows365Refused) { "Windows 365 is not available. The tenant may have no Windows 365 license, or the role may not include Windows 365." }
+            else { "Access was denied. The managed identity may lack the permission or admin consent." }
+        $cause = if ($allWindows365Refused) { "license" } else { "permission" }
+        $skippedTypes.Add([string]$type.Folder)
+        $outcomes[$type.Folder] = [ordered]@{ Folder = $type.Folder; Outcome = "skipped"; Cause = $cause; Reason = $reason; Status = 403; Code = "accessDenied" }
+        if (-not $allWindows365Refused) { Write-Output "Skipped $($type.Label): $reason" }
+        elseif (-not $windows365Notice) { Write-Output $reason; $windows365Notice = $true }
     }
 
     # Claim the folder before writing any policy. The create-only write is atomic.
@@ -3648,7 +3706,7 @@ function Invoke-TvBackup {
             SkippedTypes   = @($skippedTypes)
             FailedTypes    = @($failedTypes)
             Outcomes       = @($outcomes.Values)
-            Coverage       = if ($failedTypes.Count -or $skippedTypes.Count) { "Incomplete" } else { "Complete" }
+            Coverage       = if ($failedTypes.Count -or @($skippedTypes | Where-Object { $outcomes[$_].Cause -ne "license" }).Count) { "Incomplete" } else { "Complete" }
             AuthMode       = "app-only"
         }
         if ($notReadable.Count) { $metadata.AppOnlyExcludedTypes = $notReadable }

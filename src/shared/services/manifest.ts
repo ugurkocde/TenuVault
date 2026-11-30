@@ -307,7 +307,7 @@ export function readerScriptArguments(roles: readonly string[]): string {
   const named = new Set(services.flatMap(rolesOf))
   if (!services.length || named.size !== exact.length || !exact.every((role) => named.has(role))) return ` -Permissions ${exact.join(",") || "None"}`
   const inventory = choice.intune?.areas?.includes("devices") ? " -IncludeDeviceCategories" : ""
-  if (services[0] === "intune" && services.every((id) => id === "intune" || id === "conditionalAccess")) return `${inventory}${choice.conditionalAccess ? " -IncludeConditionalAccess" : ""}`
+  if (services[0] === "intune" && services.every((id) => id === "intune" || id === "conditionalAccess")) return `${areasArgument(choice)}${inventory}${choice.conditionalAccess ? " -IncludeConditionalAccess" : ""}`
   return ` -Services ${services.map((id) => SCRIPT_SERVICE[id]).join(",")}${areasArgument(choice)}${inventory}`
 }
 
@@ -315,10 +315,11 @@ export function readerScriptArguments(roles: readonly string[]): string {
  * The parameters for the first setup of a tenant's Backup Reader, with a leading space: the
  * services the tenant backs up. A tenant with Intune, with or without Conditional Access, gets none,
  * so its reader starts with the five Intune permissions as before and Conditional Access stays a
- * permission the admins agree on. Opt-in areas are never added by themselves.
+ * permission the admins agree on. The command includes Windows 365 when enabled.
  */
 export function readerSetupArguments(selection: ServiceSelection): string {
   const on = MODULES.filter((module) => selection.services.includes(module.id) && module.areas.some((area) => area.folders.length)).map((module) => module.id)
-  if (!on.length || (on[0] === "intune" && on.every((id) => id === "intune" || id === "conditionalAccess"))) return ""
-  return ` -Services ${on.map((id) => SCRIPT_SERVICE[id]).join(",")}`
+  const areas = on.includes("intune") ? areasArgument({ intune: { access: "backup", areas: selection.areas?.intune } }) : ""
+  if (!on.length || (on[0] === "intune" && on.every((id) => id === "intune" || id === "conditionalAccess"))) return areas
+  return ` -Services ${on.map((id) => SCRIPT_SERVICE[id]).join(",")}${areas}`
 }

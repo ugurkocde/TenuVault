@@ -140,7 +140,7 @@ export function missingPackScopes(scopes: readonly string[], granted: ReadonlySe
   return scopes.filter(scope => !IDENTITY_SCOPES.includes(scope) && !granted.has(scope))
 }
 
-/** Check against the same catalog used for the consent UI, including the optional Entra areas. */
+/** Check against the same catalog used for the consent UI, including opt-in areas. */
 export function permissionPackTable(published: Readonly<Record<PackResource, Readonly<Record<string, string>>>>): string {
   const table = ["| Pack | Resource | Delegated scopes and IDs |", "| --- | --- | --- |"]
   const row = (pack: PermissionPack) => {
@@ -156,11 +156,14 @@ export function permissionPackTable(published: Readonly<Record<PackResource, Rea
     ...SERVICES.map(id => servicePack(id, "restore")),
     ...(privilegedRestoreEnabled ? [APPLICATION_METADATA_RESTORE_PACK, PRIVILEGED_ENTRA_PACK] : []),
   ]) row(pack)
-  for (const area of MODULE_BY_ID.get("entra")!.areas.filter(area => area.optIn)) {
-    for (const access of ["backup", "restore"] as const) {
-      const base = servicePack("entra", access)
-      const selected = servicePack("entra", access, [area.id])
-      row({ ...selected, label: `${selected.label} with ${area.label.toLowerCase()} enabled (additional)`, scopes: selected.scopes.filter(scope => !base.scopes.includes(scope)) })
+  for (const id of SERVICES) {
+    for (const area of MODULE_BY_ID.get(id)!.areas.filter(area => area.optIn)) {
+      for (const access of ["backup", "restore"] as const) {
+        const base = servicePack(id, access)
+        const selected = servicePack(id, access, [area.id])
+        const suffix = id === "intune" ? `${area.label} enabled (optional)` : `${area.label.toLowerCase()} enabled (additional)`
+        row({ ...selected, label: `${selected.label} with ${suffix}`, scopes: selected.scopes.filter(scope => !base.scopes.includes(scope)) })
+      }
     }
   }
   return table.join("\n")
