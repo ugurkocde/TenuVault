@@ -63,6 +63,11 @@ function Invoke-TvHttp {
         $text = "<EnumerationResults><Blobs /><NextMarker /></EnumerationResults>"
     } elseif (($Uri -like "*/tenuvault-backup-results/audit-*/*" -or $Uri -like "*/intune-backups/cloud-backup-status-*") -and $Method -eq "Get") {
         throw [TvHttpError]::new(404, "HTTP 404")
+    } elseif ($Uri -eq "https://graph.microsoft.com/beta/deviceManagement/applePushNotificationCertificate") {
+        # No push certificate was ever uploaded: recorded as not configured, not as a failure.
+        throw [TvHttpError]::new(404, "HTTP 404")
+    } elseif ($Uri -eq "https://graph.microsoft.com/beta/deviceManagement/androidManagedStoreAccountEnterpriseSettings") {
+        $text = '{"id":"androidManagedStoreAccountEnterpriseSettings","bindStatus":"notBound"}'
     } elseif ($Uri -eq "https://graph.microsoft.com/beta/deviceManagement/settings") {
         $text = '{"deviceComplianceCheckinThresholdDays":0,"isScheduledActionEnabled":true,"secureByDefault":false,"enhancedJailBreak":false}'
     } elseif ($Uri -eq "https://graph.microsoft.com/beta/deviceManagement/deviceConfigurations") {

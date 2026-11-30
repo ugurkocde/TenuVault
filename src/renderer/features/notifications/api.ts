@@ -280,7 +280,7 @@ export const EVENT_TYPE_LABELS: Record<NotificationEventType, string> = {
   "health.finding": "Health review finding",
   "intune.change": "Intune change (audit watch)",
   "entra.change": "Conditional Access change (audit watch)",
-  "credential.expiring": "Backup Reader certificate expiring",
+  "credential.expiring": "Certificate or token expiring",
   "watcher.stale": "Watcher stale",
   test: "Test notification",
 }

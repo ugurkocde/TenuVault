@@ -1,3 +1,4 @@
+import type { ExpiringCredential } from "../intune/expiring"
 import { comparisonReadDetails, type ComparisonCoverageNotice } from "../intune/backup-read-coverage"
 
 /**
@@ -349,6 +350,58 @@ export function credentialExpiringEvent(input: CredentialExpiringInput): Notific
     details: [
       { label: "Expires", value: input.notAfter },
       { label: "Renewal waiting", value: input.renewalPending ? "Yes" : "No" },
+    ],
+    source: input.source,
+  })
+}
+
+export interface TenantCredentialExpiringInput {
+  tenantId: string
+  tenantName?: string | null
+  occurredAt: string
+  credential: ExpiringCredential
+  daysLeft: number
+  source: "desktop" | "azure-watcher"
+}
+
+const TENANT_CREDENTIALS: Record<ExpiringCredential["folder"], { label: string; renew: string; expired: string }> = {
+  ApplePushCertificate: {
+    label: "Apple MDM push certificate",
+    renew: "Renew it in the Intune admin center under Devices > Enrollment > Apple > Apple MDM Push certificate, signed in to Apple with the same Apple ID that created it.",
+    expired: "Apple devices no longer check in with Intune. A certificate from another Apple ID means enrolling every Apple device again.",
+  },
+  VppTokens: {
+    label: "Apple VPP token",
+    renew: "Download a new token from Apple Business Manager and upload it in the Intune admin center under Tenant administration > Connectors and tokens > Apple VPP tokens.",
+    expired: "Apps bought with this token no longer get licenses or updates until a renewed token is uploaded.",
+  },
+}
+
+/**
+ * An Apple credential the tenant depends on is near or past its expiry, as the latest backup recorded it.
+ * One alert per credential, expiry date and band, so renewing it (a new date) starts over. Null outside the
+ * 30 day window. Names and dates only: never the Apple ID or the credential.
+ */
+export function tenantCredentialExpiringEvent(input: TenantCredentialExpiringInput): NotificationEnvelope | null {
+  const band = expiryBand(input.daysLeft)
+  if (!band) return null
+  const kind = TENANT_CREDENTIALS[input.credential.folder]
+  const tenantLabel = input.tenantName ?? "your tenant"
+  const expired = band === "expired"
+  const when = expired ? "has expired" : `expires in ${input.daysLeft} ${input.daysLeft === 1 ? "day" : "days"}`
+  const subject = input.credential.folder === "VppTokens" ? `${kind.label} ${input.credential.name}` : kind.label
+  return buildEnvelope({
+    type: "credential.expiring",
+    severity: band === "30" ? "warning" : "critical",
+    tenantId: input.tenantId,
+    tenantName: input.tenantName,
+    occurredAt: input.occurredAt,
+    naturalKey: `${input.credential.folder}:${input.credential.id}:${input.credential.expiresAt}:${band}`,
+    title: `${subject} ${when}: ${tenantLabel}`,
+    summary: expired ? `${kind.expired} ${kind.renew}` : kind.renew,
+    details: [
+      { label: "Expires", value: input.credential.expiresAt },
+      { label: input.credential.folder === "VppTokens" ? "Token" : "Certificate", value: input.credential.name },
     ],
     source: input.source,
   })

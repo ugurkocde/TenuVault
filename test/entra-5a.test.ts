@@ -175,7 +175,7 @@ describe("Entra backup integration", () => {
     const selection = settings.selection("old-tenant")
     const expected = JSON.parse(readFileSync(new URL("./fixtures/entra-5a/legacy-everything.json", import.meta.url), "utf8")) as string[]
     // Intune types added after 0.6 join the backup on their own (a stored scope lists only what is left out); nothing from Entra does.
-    const added = ["IosProvisioningProfiles", "WindowsInformationProtectionMdm", "DerivedCredentials"]
+    const added = ["IosProvisioningProfiles", "WindowsInformationProtectionMdm", "DerivedCredentials", "ApplePushCertificate", "VppTokens", "CertificateConnectors", "MobileThreatDefenseConnectors", "DeviceManagementPartners", "ComplianceManagementPartners", "RemoteAssistancePartners", "ManagedGooglePlay"]
     expect(added.every(folder => moduleForFolder(folder)?.module.id === "intune")).toBe(true)
     expect(includedTypes({ excluded: [] }, selection).map(type => type.folder)).toEqual(INTUNE_TYPES.map(type => type.folder).filter(folder => expected.includes(folder) || added.includes(folder)))
     expect(LEGACY_FOLDERS.some(folder => ENTRA_TYPES.some(type => type.folder === folder))).toBe(false)

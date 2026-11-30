@@ -30,7 +30,18 @@ export function endlessBody(chunks = 40, first: Uint8Array = new Uint8Array(0)):
 }
 
 /** Answer an otherwise empty Intune tenant, including its tenant-wide compliance settings. */
+/**
+ * How a tenant that set none of them up answers the tenant-wide Intune objects other than the compliance
+ * settings: no push certificate was ever uploaded (404), and Managed Google Play is not bound.
+ */
+export const EMPTY_TENANT_SINGLETONS: Record<string, () => Response> = {
+  "/beta/deviceManagement/applePushNotificationCertificate": () => Response.json({ error: { code: "ResourceNotFound", message: "Not found" } }, { status: 404 }),
+  "/beta/deviceManagement/androidManagedStoreAccountEnterpriseSettings": () => Response.json({ id: "androidManagedStoreAccountEnterpriseSettings", bindStatus: "notBound" }),
+}
+
 export function emptyIntuneRead(pathname: string): Response {
+  const singleton = EMPTY_TENANT_SINGLETONS[pathname]
+  if (singleton) return singleton()
   return Response.json(pathname === "/beta/deviceManagement/settings" ? {
     deviceComplianceCheckinThresholdDays: 0,
     isScheduledActionEnabled: true,

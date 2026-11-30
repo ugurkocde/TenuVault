@@ -64,6 +64,14 @@
       "Found 0 device clean-up rules.",
       "Found 0 multi admin approval policies.",
       "Found 0 derived credential settings.",
+      "Apple MDM push certificate is not set up in this tenant.",
+      "Found 0 Apple VPP tokens.",
+      "Found 0 certificate connectors.",
+      "Found 0 Mobile Threat Defense connectors.",
+      "Found 0 device management partners.",
+      "Found 0 compliance partners.",
+      "Found 0 remote assistance partners.",
+      "Found 0 Managed Google Play (1 built-in skipped).",
       "Could not back up \"Win: BitLocker/Encryption\": Microsoft Graph request failed (HTTP 400).",
       "Backed up 1 device configuration profiles.",
       "Backed up 1 settings catalog and endpoint security policies.",
@@ -478,6 +486,86 @@
           "saved": 0,
           "failed": 0,
           "found": 0
+        },
+        {
+          "folder": "ApplePushCertificate",
+          "label": "Apple MDM push certificate",
+          "area": "Tenant administration",
+          "inventory": true,
+          "state": "notConfigured",
+          "saved": 0,
+          "failed": 0
+        },
+        {
+          "folder": "VppTokens",
+          "label": "Apple VPP tokens",
+          "area": "Tenant administration",
+          "inventory": true,
+          "state": "empty",
+          "saved": 0,
+          "failed": 0,
+          "found": 0
+        },
+        {
+          "folder": "CertificateConnectors",
+          "label": "certificate connectors",
+          "area": "Tenant administration",
+          "inventory": true,
+          "state": "empty",
+          "saved": 0,
+          "failed": 0,
+          "found": 0
+        },
+        {
+          "folder": "MobileThreatDefenseConnectors",
+          "label": "Mobile Threat Defense connectors",
+          "area": "Tenant administration",
+          "inventory": true,
+          "state": "empty",
+          "saved": 0,
+          "failed": 0,
+          "found": 0
+        },
+        {
+          "folder": "DeviceManagementPartners",
+          "label": "device management partners",
+          "area": "Tenant administration",
+          "inventory": true,
+          "state": "empty",
+          "saved": 0,
+          "failed": 0,
+          "found": 0
+        },
+        {
+          "folder": "ComplianceManagementPartners",
+          "label": "compliance partners",
+          "area": "Tenant administration",
+          "inventory": true,
+          "state": "empty",
+          "saved": 0,
+          "failed": 0,
+          "found": 0
+        },
+        {
+          "folder": "RemoteAssistancePartners",
+          "label": "remote assistance partners",
+          "area": "Tenant administration",
+          "inventory": true,
+          "state": "empty",
+          "saved": 0,
+          "failed": 0,
+          "found": 0
+        },
+        {
+          "folder": "ManagedGooglePlay",
+          "label": "Managed Google Play",
+          "area": "Tenant administration",
+          "inventory": true,
+          "state": "empty",
+          "saved": 0,
+          "failed": 0,
+          "found": 0,
+          "builtInSkipped": 1
         }
       ],
       "notices": [

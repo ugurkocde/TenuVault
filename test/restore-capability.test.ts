@@ -28,11 +28,19 @@ import { registerTestTypes, testType } from "./helpers/backup-fixture"
 import { withoutRestoreCapability } from "./helpers/restore-capability"
 import { RELEASE_FOLDERS } from "./fixtures/release-0.5-import"
 
-/** Intune and Conditional Access types added after release 0.5, with their restore kind. */
+/** Intune and Conditional Access types added after release 0.5, with their restore kind. Connectors and tokens are records only. */
 const ADDED_CAPABILITIES: Record<string, string> = {
   IosProvisioningProfiles: "create",
   WindowsInformationProtectionMdm: "create",
   DerivedCredentials: "create",
+  ApplePushCertificate: "metadata",
+  VppTokens: "metadata",
+  CertificateConnectors: "metadata",
+  MobileThreatDefenseConnectors: "metadata",
+  DeviceManagementPartners: "metadata",
+  ComplianceManagementPartners: "metadata",
+  RemoteAssistancePartners: "metadata",
+  ManagedGooglePlay: "metadata",
 }
 import { TENUVAULT_CLIENT_ID } from "../src/shared/tenant-connection"
 

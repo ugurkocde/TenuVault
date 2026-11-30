@@ -14,7 +14,7 @@ import { POST as listBackups } from "../src/portal/app/api/list-backups/route"
 import { NextRequest } from "../src/main/api/next-server-shim"
 import { backupSummary, normalizeBackupStatus } from "../src/portal/lib/backup-health"
 import { INTUNE_TYPES } from "../src/shared/intune/registry"
-import { memoryStore } from "./helpers"
+import { memoryStore, EMPTY_TENANT_SINGLETONS } from "./helpers"
 
 const TENANT = "11111111-1111-1111-1111-111111111111"
 const OTHER = "33333333-3333-3333-3333-333333333333"
@@ -228,6 +228,7 @@ describe("BackupEngine end of job", () => {
     if (url.pathname === "/beta/deviceManagement/deviceConfigurations") return Response.json({ value: [{ id: "dc1", displayName: "Profile" }] })
     if (url.pathname === "/beta/deviceManagement/deviceConfigurations/dc1") return itemResponse()
     if (url.pathname.endsWith("/assignments")) return Response.json({ value: [] })
+    if (url.pathname in EMPTY_TENANT_SINGLETONS) return EMPTY_TENANT_SINGLETONS[url.pathname]!()
     if (INTUNE_TYPES.some((type) => url.pathname === `/beta/${type.path}`)) return Response.json({ value: [] })
     return Response.json({ id: url.pathname.split("/").pop() })
   }

@@ -119,6 +119,8 @@ export interface IntuneType {
   singleton?: { id: string; name: string; properties?: string[]; collection?: true }
   /** Property holding the object's name. */
   nameKey: "displayName" | "name" | "profileName" | "tokenName" | "serialNumber"
+  /** The name of an object whose own properties name it only sometimes, such as a partner connector known by its ID. */
+  displayName?: (item: Item) => string | undefined
   /**
    * Keeps only these properties (and `id`) of every read, for objects whose other properties change on
    * their own or hold secrets. A kept value Graph leaves out or returns as null is stored as "", because
@@ -431,6 +433,30 @@ const usesAppLocker = (item: Item) => APP_LOCKER_LISTS.some((list) => !Array.isA
 
 const DERIVED_CREDENTIAL_TYPE = "#microsoft.graph.deviceManagementDerivedCredentialSettings"
 const DERIVED_CREDENTIAL_LIMIT = "Intune keeps one derived credential setting per tenant and does not let it be changed. To restore it, delete the current setting in Intune first, then restore this one as new."
+/**
+ * Connectors and tokens are bound to Apple, Google, a partner service or an on-premises server: they are
+ * backed up as a record of what was set up, and restore never writes them. Each keeps only an allowlist of
+ * properties, so tokens, enrollment codes and certificates never reach a backup, and heartbeats and sync
+ * times, which change on their own, never show as drift.
+ */
+const CONNECTOR_LIMIT = (what: string) => `${what} is bound to a service outside Intune, so it is backed up as a record only. Set it up again in Intune, using the backed-up values as a reference.`
+const connector = (folder: string, label: string, path: string, what: string): Pick<IntuneType, "folder" | "label" | "area" | "path" | "restore" | "limitation" | "detailEnvelope" | "inventory"> => ({
+  folder,
+  label,
+  area: "Tenant administration",
+  path,
+  // A record of what is connected, not a policy: not counted as one, and never part of baselines, Sync or hygiene checks.
+  inventory: true,
+  restore: "metadata",
+  limitation: CONNECTOR_LIMIT(what),
+})
+/** Collections accept the documented value wrapper on their detail reads, like the other Intune collections. */
+const connectorCollection = (folder: string, label: string, path: string, what: string) => ({ ...connector(folder, label, path, what), detailEnvelope: { beta: "valueObject" as const } })
+/** Partner entries Intune lists for every tenant, whether or not anyone set them up. */
+const unusedPartner = (item: Item) => (item.partnerState === "unknown" || item.partnerState === "unavailable" || item.partnerState === undefined) && !item.isConfigured
+  && !["macOsOnboarded", "linuxOnboarded", "androidOnboarded", "iosOnboarded"].some((key) => item[key] === true)
+/** Mobile Threat Defense connectors are named by their partner; Graph names only some of them. */
+const MTD_PARTNERS: Record<string, string> = { "fc780465-2017-40d4-a0c5-307022471b92": "Microsoft Defender for Endpoint" }
 
 export const INTUNE_TYPES: IntuneType[] = [
   // Device configuration
@@ -1315,6 +1341,74 @@ export const INTUNE_TYPES: IntuneType[] = [
     },
     warnings: () => ["Profiles that use derived credentials refer to this setting by its ID. When the restore creates a new copy, point those profiles to it. Changing the issuer can require users to enroll for a derived credential again."],
   },
+  // Connectors and tokens: a record of what the tenant set up, never restored.
+  {
+    ...connector("ApplePushCertificate", "Apple MDM push certificate", "deviceManagement/applePushNotificationCertificate", "The Apple MDM push certificate"),
+    nameKey: "displayName",
+    // The certificate itself is never kept; the Apple ID and topic are what renewing it needs.
+    singleton: { id: "ApplePushCertificate", name: "Apple MDM push certificate", properties: ["appleIdentifier", "topicIdentifier", "certificateSerialNumber", "expirationDateTime", "lastModifiedDateTime"] },
+    notConfigured: [{ status: 404 }],
+  },
+  {
+    ...connectorCollection("VppTokens", "Apple VPP tokens", "deviceAppManagement/vppTokens", "An Apple VPP token"),
+    nameKey: "displayName",
+    displayName: (item) => str(item.displayName) || str(item.organizationName) || undefined,
+    // Never the token; state and sync results change on their own.
+    keep: ["displayName", "organizationName", "appleId", "vppTokenAccountType", "expirationDateTime", "automaticallyUpdateApps", "countryOrRegion", "locationName", "dataSharingConsentGranted", "roleScopeTagIds"],
+  },
+  {
+    ...connectorCollection("CertificateConnectors", "certificate connectors", "deviceManagement/ndesConnectors", "A certificate connector"),
+    nameKey: "displayName",
+    displayName: (item) => str(item.displayName) || str(item.machineName) || undefined,
+    keep: ["displayName", "machineName", "enrolledDateTime", "roleScopeTagIds"],
+  },
+  {
+    ...connectorCollection("MobileThreatDefenseConnectors", "Mobile Threat Defense connectors", "deviceManagement/mobileThreatDefenseConnectors", "A Mobile Threat Defense connector"),
+    nameKey: "displayName",
+    displayName: (item) => str(item.partnerDisplayName) || MTD_PARTNERS[str(item.id).toLowerCase()] || undefined,
+    keep: [
+      "partnerDisplayName", "androidEnabled", "iosEnabled", "windowsEnabled", "macEnabled",
+      "androidMobileApplicationManagementEnabled", "iosMobileApplicationManagementEnabled", "windowsMobileApplicationManagementEnabled",
+      "androidDeviceBlockedOnMissingPartnerData", "iosDeviceBlockedOnMissingPartnerData", "windowsDeviceBlockedOnMissingPartnerData", "macDeviceBlockedOnMissingPartnerData",
+      "partnerUnsupportedOsVersionBlocked", "partnerUnresponsivenessThresholdInDays",
+      "allowPartnerToCollectIOSApplicationMetadata", "allowPartnerToCollectIOSPersonalApplicationMetadata",
+      "allowPartnerToCollectIosCertificateMetadata", "allowPartnerToCollectIosPersonalCertificateMetadata",
+      "microsoftDefenderForEndpointAttachEnabled", "grantMobileThreatDefensePartnerRole", "launchMobileThreatDefensePartnerOnSetupEnabled",
+    ],
+  },
+  {
+    ...connectorCollection("DeviceManagementPartners", "device management partners", "deviceManagement/deviceManagementPartners", "A device management partner"),
+    nameKey: "displayName",
+    skip: (item) => (unusedPartner(item) ? "Partner not set up" : undefined),
+    // Not the dates devices are marked noncompliant or removed: Graph moves them with every partner heartbeat.
+    keep: ["displayName", "partnerAppType", "singleTenantAppId", "isConfigured", "groupsRequiringPartnerEnrollment"],
+  },
+  {
+    ...connectorCollection("ComplianceManagementPartners", "compliance partners", "deviceManagement/complianceManagementPartners", "A compliance partner"),
+    nameKey: "displayName",
+    skip: (item) => (unusedPartner(item) ? "Partner not set up" : undefined),
+    keep: [
+      "displayName", "macOsOnboarded", "linuxOnboarded", "androidOnboarded", "iosOnboarded",
+      "macOsEnrollmentAssignments", "linuxEnrollmentAssignments", "androidEnrollmentAssignments", "iosEnrollmentAssignments",
+    ],
+  },
+  {
+    ...connectorCollection("RemoteAssistancePartners", "remote assistance partners", "deviceManagement/remoteAssistancePartners", "A remote assistance partner"),
+    nameKey: "displayName",
+    skip: (item) => (item.onboardingStatus === "notOnboarded" ? "Partner not set up" : undefined),
+    keep: ["displayName", "onboardingUrl", "onboardingStatus"],
+  },
+  {
+    ...connector("ManagedGooglePlay", "Managed Google Play", "deviceManagement/androidManagedStoreAccountEnterpriseSettings", "The Managed Google Play connection"),
+    nameKey: "displayName",
+    skip: (item) => (item.bindStatus === "notBound" ? "Managed Google Play is not connected" : undefined),
+    // Never the enrollment company codes (they hold enrollment tokens); app sync times change on their own.
+    singleton: {
+      id: "ManagedGooglePlay",
+      name: "Managed Google Play",
+      properties: ["bindStatus", "managedGooglePlayEnterpriseType", "ownerUserPrincipalName", "ownerOrganizationName", "enrollmentTarget", "targetGroupIds", "deviceOwnerManagementEnabled", "androidDeviceOwnerFullyManagedEnrollmentEnabled", "managedGooglePlayInitialScopeTagIds"],
+    },
+  },
   // Conditional Access (Entra ID). An opt-in service module: see shared/services/modules.
   {
     folder: "NamedLocations",
@@ -1384,6 +1478,8 @@ export function typeForFolder(folder: string): IntuneType | undefined {
 
 export function itemName(type: IntuneType, item: Item): string {
   if (type.singleton) return type.singleton.name
+  const named = type.displayName?.(item)
+  if (named) return named
   return String(item[type.nameKey] ?? item.displayName ?? item.name ?? item.id ?? "unnamed")
 }
 

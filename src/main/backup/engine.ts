@@ -28,6 +28,7 @@ import { releaseLocalRetentionGuard } from "../storage/local-blob-store"
 import { FetchApplicationError } from "../api/network-error"
 import { INTUNE_TYPES, itemName, typeForFolder, type GraphVersion, type IntuneType, type Item } from "../../shared/intune/registry"
 import { GraphResponseValidationError } from "../../shared/graph-response-validation"
+import { credentialExpiry, type ExpiringCredential } from "../../shared/intune/expiring"
 import { readEntries, ExpansionRecoveryError, ScopeDiscoveryError, OrganizationResolutionError, organizationReader, graphVersion, detailPath, listPath, listSnapshot, readObject, withMaskedSecrets, type GraphReader } from "../../shared/intune/read"
 import { comparableSnapshot, roleAssignmentSnapshot } from "../../shared/intune/compare"
 import type { BackupItems } from "../../shared/intune/backup-changes"
@@ -103,6 +104,8 @@ export interface BackupJob {
   coverage?: Coverage
   /** How every selected type ended, once the run has ended after choosing what to read. */
   outcomes?: RunOutcomes
+  /** Apple credentials this run saved, with their expiry dates, for expiry alerts. Names and dates only. */
+  expiringCredentials?: ExpiringCredential[]
 }
 
 export type BackupTrigger = "manual" | "scheduled" | "tray"
@@ -817,6 +820,7 @@ export class BackupEngine {
       settle(folder, { outcome: "skipped", cause, reason, reader: true })
     }
     if (notReadable.length) this.write(job, `Leaving out ${notReadable.length} type${notReadable.length === 1 ? "" : "s"} the Backup Reader has no permission for: ${notReadable.join(", ")}. Manual backups include them.`)
+    const expiringCredentials: ExpiringCredential[] = []
     // Each service reads through its own session, so a pause or a refusal of one never holds up another.
     const sessions = new Map<string, GraphSession>()
     const serviceOf = (type: IntuneType) => {
@@ -1156,6 +1160,8 @@ export class BackupEngine {
           ...(legacyRole !== detail ? { hashWithLegacyRoleAssignments: snapshotHash(legacyRole) } : {}),
         }
         if (masked) maskedItems.push({ Folder: type.folder, Id: item.id, Name: displayName, ...(missingRestoreAccess ? { NeedsRestoreAccess: true } : {}) })
+        const expiry = credentialExpiry(type.folder, detail, displayName)
+        if (expiry) expiringCredentials.push(expiry)
         counts[type.folder]!++
         result(type.folder).saved++
         outcome.saved++
@@ -1474,6 +1480,7 @@ export class BackupEngine {
     job.totalPolicies = totalPolicies
     results.totalPolicies = totalPolicies
     job.failedTypes = [...failedTypes]
+    if (expiringCredentials.length) job.expiringCredentials = expiringCredentials
     job.status = status === "Failed" ? "Failed" : "Completed"
     // Types that were left out are an answer, or were left out before any request: only failed reads can mean that Microsoft was out of reach.
     if (job.status === "Failed" && failures > 0 && !outcome.answered && !outcome.otherFailures) job.unreachable = true

@@ -17,7 +17,7 @@ import { LocalBlobStore } from "../src/main/storage/local-blob-store"
 import { localStorageAccountName } from "../src/shared/constants"
 import { manifestCoverage } from "../src/shared/backup-outcomes"
 import { INTUNE_TYPES } from "../src/shared/intune/registry"
-import { memoryStore, withServerDate } from "./helpers"
+import { memoryStore, withServerDate, EMPTY_TENANT_SINGLETONS } from "./helpers"
 
 const TENANT = "11111111-1111-1111-1111-111111111111"
 const CLIENT = "22222222-2222-2222-2222-222222222222"
@@ -49,6 +49,7 @@ function fakeGraph(overrides: Record<string, Response | (() => Response)> = {}) 
     const override = overrides[key]
     if (override) return typeof override === "function" ? override() : override
     if (key in pages) return Response.json(pages[key])
+    if (url.pathname in EMPTY_TENANT_SINGLETONS) return EMPTY_TENANT_SINGLETONS[url.pathname]!()
     if (INTUNE_TYPES.some((type) => url.pathname === `/beta/${type.path}`)) return Response.json({ value: [] })
     if (url.pathname.endsWith("/assignments")) return Response.json({ value: [] })
     const id = url.pathname.split("/").pop()

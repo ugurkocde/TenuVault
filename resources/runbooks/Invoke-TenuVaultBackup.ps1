@@ -1460,6 +1460,16 @@ function Get-TvMaskedView {
     return $copy
 }
 
+# Partner entries Intune lists for every tenant whether or not anyone set them up, like unusedPartner in the registry.
+function Test-TvUnusedPartner {
+    param([Parameter(Mandatory)][object]$Item)
+    $state = Get-TvProp $Item "partnerState"
+    if (-not ($null -eq $state -or $state -in @("unknown", "unavailable"))) { return $false }
+    if ((Get-TvProp $Item "isConfigured") -eq $true) { return $false }
+    foreach ($key in @("macOsOnboarded", "linuxOnboarded", "androidOnboarded", "iosOnboarded")) { if ((Get-TvProp $Item $key) -eq $true) { return $false } }
+    return $true
+}
+
 # Built-in objects Intune recreates itself, like the registry skip functions.
 function Test-TvSkipped {
     param([Parameter(Mandatory)][hashtable]$Type, [Parameter(Mandatory)][object]$Item)
@@ -1469,6 +1479,9 @@ function Test-TvSkipped {
         "ScopeTags" { return (Get-TvProp $Item "isBuiltIn") -eq $true }
         "RoleDefinitions" { return (Get-TvProp $Item "isBuiltIn") -eq $true }
         "AuthenticationStrengths" { return (Get-TvProp $Item "policyType") -eq "builtIn" }
+        { $_ -in @("DeviceManagementPartners", "ComplianceManagementPartners") } { return Test-TvUnusedPartner $Item }
+        "RemoteAssistancePartners" { return (Get-TvProp $Item "onboardingStatus") -eq "notOnboarded" }
+        "ManagedGooglePlay" { return (Get-TvProp $Item "bindStatus") -eq "notBound" }
         default { return $false }
     }
 }
@@ -1476,6 +1489,14 @@ function Test-TvSkipped {
 function Get-TvItemName {
     param([Parameter(Mandatory)][hashtable]$Type, [Parameter(Mandatory)][object]$Item)
     if ($Type.Singleton) { return [string]$Type.Singleton.Name }
+    # Like the displayName functions in the registry.
+    $named = switch ([string]$Type.Folder) {
+        "VppTokens" { @((Get-TvProp $Item "displayName"), (Get-TvProp $Item "organizationName")) }
+        "CertificateConnectors" { @((Get-TvProp $Item "displayName"), (Get-TvProp $Item "machineName")) }
+        "MobileThreatDefenseConnectors" { @((Get-TvProp $Item "partnerDisplayName"), $(if (([string](Get-TvProp $Item "id")).ToLowerInvariant() -eq "fc780465-2017-40d4-a0c5-307022471b92") { "Microsoft Defender for Endpoint" })) }
+        default { @() }
+    }
+    foreach ($value in $named) { if ($value) { return [string]$value } }
     foreach ($key in @([string]$Type.NameKey, "displayName", "name", "id")) {
         $value = Get-TvProp $Item $key
         if ($value) { return [string]$value }
@@ -1533,6 +1554,14 @@ function Get-TvTypes {
     @{ Folder = 'DeviceCleanupRules'; DetailValueObject = $true; Label = 'device clean-up rules'; Path = 'deviceManagement/managedDeviceCleanupRules'; NameKey = 'displayName'; Expand = $null; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
     @{ Folder = 'MultiAdminApprovalPolicies'; DetailValueObject = $true; Label = 'multi admin approval policies'; Path = 'deviceManagement/operationApprovalPolicies'; NameKey = 'displayName'; Expand = $null; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
     @{ Folder = 'DerivedCredentials'; DetailValueObject = $true; Label = 'derived credential settings'; Path = 'deviceManagement/derivedCredentials'; NameKey = 'displayName'; Expand = $null; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
+    @{ Folder = 'ApplePushCertificate'; Label = 'Apple MDM push certificate'; Path = 'deviceManagement/applePushNotificationCertificate'; NameKey = 'displayName'; Expand = $null; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = @{ Id = 'ApplePushCertificate'; Name = 'Apple MDM push certificate'; Properties = @('appleIdentifier','topicIdentifier','certificateSerialNumber','expirationDateTime','lastModifiedDateTime') }; Extras = @(); NotConfigured = @(404); Inventory = $true }
+    @{ Folder = 'VppTokens'; DetailValueObject = $true; Label = 'Apple VPP tokens'; Path = 'deviceAppManagement/vppTokens'; NameKey = 'displayName'; Expand = $null; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @(); Keep = @('displayName','organizationName','appleId','vppTokenAccountType','expirationDateTime','automaticallyUpdateApps','countryOrRegion','locationName','dataSharingConsentGranted','roleScopeTagIds'); Inventory = $true }
+    @{ Folder = 'CertificateConnectors'; DetailValueObject = $true; Label = 'certificate connectors'; Path = 'deviceManagement/ndesConnectors'; NameKey = 'displayName'; Expand = $null; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @(); Keep = @('displayName','machineName','enrolledDateTime','roleScopeTagIds'); Inventory = $true }
+    @{ Folder = 'MobileThreatDefenseConnectors'; DetailValueObject = $true; Label = 'Mobile Threat Defense connectors'; Path = 'deviceManagement/mobileThreatDefenseConnectors'; NameKey = 'displayName'; Expand = $null; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @(); Keep = @('partnerDisplayName','androidEnabled','iosEnabled','windowsEnabled','macEnabled','androidMobileApplicationManagementEnabled','iosMobileApplicationManagementEnabled','windowsMobileApplicationManagementEnabled','androidDeviceBlockedOnMissingPartnerData','iosDeviceBlockedOnMissingPartnerData','windowsDeviceBlockedOnMissingPartnerData','macDeviceBlockedOnMissingPartnerData','partnerUnsupportedOsVersionBlocked','partnerUnresponsivenessThresholdInDays','allowPartnerToCollectIOSApplicationMetadata','allowPartnerToCollectIOSPersonalApplicationMetadata','allowPartnerToCollectIosCertificateMetadata','allowPartnerToCollectIosPersonalCertificateMetadata','microsoftDefenderForEndpointAttachEnabled','grantMobileThreatDefensePartnerRole','launchMobileThreatDefensePartnerOnSetupEnabled'); Inventory = $true }
+    @{ Folder = 'DeviceManagementPartners'; DetailValueObject = $true; Label = 'device management partners'; Path = 'deviceManagement/deviceManagementPartners'; NameKey = 'displayName'; Expand = $null; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @(); Keep = @('displayName','partnerAppType','singleTenantAppId','isConfigured','groupsRequiringPartnerEnrollment'); Inventory = $true }
+    @{ Folder = 'ComplianceManagementPartners'; DetailValueObject = $true; Label = 'compliance partners'; Path = 'deviceManagement/complianceManagementPartners'; NameKey = 'displayName'; Expand = $null; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @(); Keep = @('displayName','macOsOnboarded','linuxOnboarded','androidOnboarded','iosOnboarded','macOsEnrollmentAssignments','linuxEnrollmentAssignments','androidEnrollmentAssignments','iosEnrollmentAssignments'); Inventory = $true }
+    @{ Folder = 'RemoteAssistancePartners'; DetailValueObject = $true; Label = 'remote assistance partners'; Path = 'deviceManagement/remoteAssistancePartners'; NameKey = 'displayName'; Expand = $null; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @(); Keep = @('displayName','onboardingUrl','onboardingStatus'); Inventory = $true }
+    @{ Folder = 'ManagedGooglePlay'; Label = 'Managed Google Play'; Path = 'deviceManagement/androidManagedStoreAccountEnterpriseSettings'; NameKey = 'displayName'; Expand = $null; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = @{ Id = 'ManagedGooglePlay'; Name = 'Managed Google Play'; Properties = @('bindStatus','managedGooglePlayEnterpriseType','ownerUserPrincipalName','ownerOrganizationName','enrollmentTarget','targetGroupIds','deviceOwnerManagementEnabled','androidDeviceOwnerFullyManagedEnrollmentEnabled','managedGooglePlayInitialScopeTagIds') }; Extras = @(); Inventory = $true }
     @{ Folder = 'NamedLocations'; Label = 'named locations'; Path = 'identity/conditionalAccess/namedLocations'; NameKey = 'displayName'; Expand = $null; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
     @{ Folder = 'AuthenticationStrengths'; Label = 'authentication strengths'; Path = 'identity/conditionalAccess/authenticationStrength/policies'; NameKey = 'displayName'; Expand = $null; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
     @{ Folder = 'ConditionalAccessPolicies'; Label = 'Conditional Access policies'; Path = 'identity/conditionalAccess/policies'; NameKey = 'displayName'; Expand = $null; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
@@ -3514,6 +3543,14 @@ function Invoke-TvBackup {
             if ($status -in @(401, 403)) {
                 if (++$consecutiveAuth -ge 5) { throw "Backup stopped: Microsoft Graph refused five reads in a row ($status). Check the managed identity's Graph application roles." }
             } else { $consecutiveAuth = 0 }
+            # A tenant that never set the object up, such as a push certificate nobody uploaded: not a failure.
+            if ($type.NotConfigured -and $status -in $type.NotConfigured) {
+                $lists[$type.Folder] = @{ Type = $type; Items = [System.Collections.Generic.List[object]]::new() }
+                $outcomes[$type.Folder] = [ordered]@{ Folder = $type.Folder; Outcome = "notConfigured" }
+                Write-Output "No $($type.Label) set up."
+                $consecutiveAuth = 0
+                continue
+            }
             if ($status -eq 403 -and $script:OriginalFolders -notcontains $type.Folder) {
                 $skippedTypes.Add([string]$type.Folder)
                 $reason = "Access was denied. The managed identity may lack the permission or admin consent."

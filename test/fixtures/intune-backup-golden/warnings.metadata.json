@@ -51,6 +51,14 @@
     "DeviceCleanupRules": 0,
     "MultiAdminApprovalPolicies": 0,
     "DerivedCredentials": 0,
+    "ApplePushCertificate": 0,
+    "VppTokens": 0,
+    "CertificateConnectors": 0,
+    "MobileThreatDefenseConnectors": 0,
+    "DeviceManagementPartners": 0,
+    "ComplianceManagementPartners": 0,
+    "RemoteAssistancePartners": 0,
+    "ManagedGooglePlay": 0,
     "TotalPolicies": 6
   },
   "Status": "CompletedWithWarnings",
@@ -106,7 +114,15 @@
       "Branding",
       "DeviceCleanupRules",
       "MultiAdminApprovalPolicies",
-      "DerivedCredentials"
+      "DerivedCredentials",
+      "ApplePushCertificate",
+      "VppTokens",
+      "CertificateConnectors",
+      "MobileThreatDefenseConnectors",
+      "DeviceManagementPartners",
+      "ComplianceManagementPartners",
+      "RemoteAssistancePartners",
+      "ManagedGooglePlay"
     ]
   },
   "Failures": 2,

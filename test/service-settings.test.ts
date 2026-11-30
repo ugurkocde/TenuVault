@@ -60,7 +60,7 @@ const CONDITIONAL_ACCESS_FOLDERS = ["NamedLocations", "AuthenticationStrengths",
  * Intune types added after 0.6. A stored scope lists the types left out, so an update backs these up
  * without the admin opting in (see BackupScope); everything else about the selection stays as before.
  */
-const ADDED_AFTER_0_6 = ["IosProvisioningProfiles", "WindowsInformationProtectionMdm", "DerivedCredentials"]
+const ADDED_AFTER_0_6 = ["IosProvisioningProfiles", "WindowsInformationProtectionMdm", "DerivedCredentials", "ApplePushCertificate", "VppTokens", "CertificateConnectors", "MobileThreatDefenseConnectors", "DeviceManagementPartners", "ComplianceManagementPartners", "RemoteAssistancePartners", "ManagedGooglePlay"]
 /** The Intune folders a backup selects now, in registry order. */
 const INTUNE_FOLDERS_NOW = INTUNE_TYPES.map((type) => type.folder).filter((folder) => INTUNE_FOLDERS.includes(folder) || ADDED_AFTER_0_6.includes(folder))
 
@@ -115,6 +115,7 @@ const intuneRead = (paths: string[]) => paths.filter((path) => path.startsWith("
 
 describe("The folders this test calls the 0.5 release", () => {
   it("are the registry's folders at the layer base, and the legacy list has not grown", () => {
+    expect(INTUNE_FOLDERS.filter((folder) => !INTUNE_FOLDERS_NOW.includes(folder))).toEqual([])
     expect([...INTUNE_FOLDERS_NOW, ...CONDITIONAL_ACCESS_FOLDERS]).toEqual(INTUNE_TYPES.filter(type => ["intune", "conditionalAccess"].includes(moduleForFolder(type.folder)!.module.id)).map((type) => type.folder))
     // Backups without a recorded type list covered exactly these 39 folders. A folder added here would count as covered by them.
     expect(LEGACY_FOLDERS).toEqual([
