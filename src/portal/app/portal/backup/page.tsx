@@ -23,7 +23,8 @@ import { RestoreWizard } from "~/components/backup/restore-wizard"
 import { formatDate, formatDuration, formatSize, statusKind, statusLabel, TRIGGER_LABEL, unresolvedNotice, type BackupSummary, type BackupTenant, type StatusKind } from "~/components/backup/types"
 import { BackupSchedulePanel } from "@desktop/components/BackupSchedulePanel"
 import { RunBackupDialog } from "@desktop/components/RunBackupDialog"
-import { useTenantPlan } from "@desktop/lib/license"
+import { useLicense, useTenantPlan } from "@desktop/lib/license"
+import { otherTenantOfLicense } from "../../../../shared/other-tenant-restore"
 import { useBackupList } from "@desktop/lib/backup-list"
 import { bridge } from "@desktop/lib/bridge"
 import { backupTypeTrends } from "~/lib/backup-trends"
@@ -166,6 +167,12 @@ export default function BackupRestorePage() {
   const copyCandidates = tenants
     .filter((entry) => entry.id !== selectedTenantId && entry.credentials?.tenantId && entry.credentials.appId)
     .map((entry) => ({ tenantId: entry.credentials!.tenantId, appId: entry.credentials!.appId, name: entry.name, domain: entry.domain }))
+  // Pro restores into the other tenant of its license, by the rule the main process enforces.
+  const licenseStatus = useLicense().status
+  const sourceTenantId = selectedTenant?.credentials?.tenantId
+  const otherTenant = plan !== "pro" ? undefined : sourceTenantId && licenseStatus
+    ? copyCandidates.find((candidate) => otherTenantOfLicense(licenseStatus.tenants, sourceTenantId, candidate.tenantId)) ?? null
+    : null
   const trends = useMemo(() => backupTypeTrends(backups).filter(type => matchesBackupService(type.folder, service)).sort((a, b) => compareBackupServices(a.folder, b.folder)), [backups, service])
   const listed = backups.find((backup) => backup.id === selectedId) ?? null
   const scope = tenant ? `${tenant.credentials.tenantId}:${tenant.storageAccountName}` : ""
@@ -530,6 +537,7 @@ export default function BackupRestorePage() {
             community={community}
             canCopyToTenants={canCopyToTenants}
             copyCandidates={copyCandidates}
+            otherTenant={otherTenant}
           />
         </div>
       )}
