@@ -418,6 +418,11 @@ Put these in the next stable release's notes, then remove them here.
 - **Restore capability.** Every type has a restore capability, and a type without one is never
   written to a tenant by restore, revert, change sets, Sync, baselines or the copy to another
   tenant. Every type of earlier versions keeps what it could do.
+- **Recovery drill copies.** A recovery drill (new in 0.6, Pro; MSP for a drill into another
+  tenant) names its copies `[Drill] <name>`, also in another tenant, where a normal copy keeps the
+  original name. **Delete drill copies** deletes only the IDs the drill recorded, and only while
+  the name still starts with `[Drill] `, so a renamed copy is kept. Versions before 0.6 have no
+  drill tab: after a downgrade, delete leftover copies in Intune with the IDs in the PDF log.
 
 
 ## Cutting a stable release
