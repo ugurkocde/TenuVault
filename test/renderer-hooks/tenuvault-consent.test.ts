@@ -2,9 +2,10 @@ import { act, createElement } from "react"
 import { createRoot } from "react-dom/client"
 import { expect, it, vi } from "vitest"
 import { TenuVaultConsent } from "../../src/renderer/components/TenuVaultConsent"
-import { tenantPermissionPacks } from "../../src/shared/services/permission-packs"
+import { servicePack, tenantPermissionPacks } from "../../src/shared/services/permission-packs"
+import { NOT_ACTIVE_ISSUE } from "../../src/shared/pack-consent"
 
-const auth = vi.hoisted(() => ({ packConsentPlan: vi.fn(), packConsent: vi.fn(), switchConnection: vi.fn() }))
+const auth = vi.hoisted(() => ({ packConsentPlan: vi.fn(), packConsent: vi.fn(), switchConnection: vi.fn(), restorePackConsent: vi.fn(), cancelSignIn: vi.fn() }))
 vi.mock("../../src/renderer/lib/bridge", () => ({ bridge: { auth } }))
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -45,6 +46,44 @@ it.each(["sign-in", "admin consent"])("offers approval for the selected pack aft
     await choose("intune-backup")
     await act(async () => button("Request approval")!.click())
     expect(auth.packConsent).toHaveBeenLastCalledWith(tenantId, "intune-backup", "request")
+  } finally {
+    act(() => root.unmount())
+    container.remove()
+  }
+})
+
+it("shows the wait after a confirmed restore consent and then added, not active yet with Check again", async () => {
+  const tenantId = "aaaaaaaa-1111-1111-1111-111111111111"
+  let finish: (value: unknown) => void = () => undefined
+  auth.restorePackConsent.mockReset().mockImplementation(async (_tenant, _service, action) => action === "open"
+    ? { status: "received" }
+    : new Promise(resolve => { finish = resolve }))
+  auth.cancelSignIn.mockReset().mockResolvedValue(true)
+  const container = document.body.appendChild(document.createElement("div"))
+  const root = createRoot(container)
+  const button = (text: string) => [...document.querySelectorAll("button")].find(node => node.textContent === text)
+  const status = () => [...document.querySelectorAll("[role=status]")].map(node => node.textContent).join(" ")
+  try {
+    await act(async () => root.render(createElement(TenuVaultConsent, { tenantId, plan: { packs: [servicePack("intune", "restore")] }, active: true, restore: { id: "intune", label: "Intune" } })))
+    await act(async () => button("Allow restore for Intune")!.click())
+    await act(async () => button("Open admin consent")!.click())
+    expect(status()).toContain("Microsoft can take a few minutes to apply it")
+    await act(async () => button("Check again")!.click())
+    expect(status()).toContain("Waiting for Microsoft to apply the approval")
+    expect(status()).not.toContain("Waiting for approval")
+    // Cancel request stops only the check in the main process.
+    await act(async () => button("Cancel request")!.click())
+    expect(auth.cancelSignIn).toHaveBeenCalledTimes(1)
+    await act(async () => finish({ status: "waiting", issue: NOT_ACTIVE_ISSUE }))
+    expect(status()).toContain("Permissions added, not active yet")
+    expect(status()).not.toContain("Waiting for approval")
+    expect(document.body.textContent).toContain(NOT_ACTIVE_ISSUE.message)
+    expect(document.querySelector("[role=alert]")).toBeNull()
+    expect(button("Check again")).toBeDefined()
+    await act(async () => button("Check again")!.click())
+    expect(status()).toContain("Waiting for Microsoft to apply the approval")
+    await act(async () => finish({ status: "verified" }))
+    expect(auth.restorePackConsent).toHaveBeenLastCalledWith(tenantId, "intune", "check")
   } finally {
     act(() => root.unmount())
     container.remove()

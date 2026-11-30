@@ -28,6 +28,11 @@ export const PACK_CONSENT_ERRORS = {
 
 export type PackConsentCode = keyof typeof PACK_CONSENT_ERRORS
 export interface PackConsentIssue { code: string; message: string }
+/** Check again after a confirmed consent: Microsoft had not applied the new grant when the wait ended. */
+export const NOT_ACTIVE_ISSUE: PackConsentIssue = {
+  code: "not_active",
+  message: "Microsoft confirmed the approval, but the new permissions are not active yet. Nothing failed: Microsoft can take a few minutes to apply a new approval. Select Check again in a minute.",
+}
 export type PackConsentResult =
   | { status: "received" | "verified" }
   | { status: "waiting"; issue?: PackConsentIssue }

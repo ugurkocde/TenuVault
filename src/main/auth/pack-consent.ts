@@ -2,10 +2,11 @@ import { ORGANIZATIONS } from "./onboarding-tenant"
 import { randomBytes } from "node:crypto"
 import { isGuid } from "../../shared/security"
 import { TENUVAULT_CLIENT_ID } from "../../shared/tenant-connection"
-import { PACK_CONSENT_ERRORS, type PackConsentCode, type PackConsentIssue, type PackConsentResult } from "../../shared/pack-consent"
+import { NOT_ACTIVE_ISSUE, PACK_CONSENT_ERRORS, type PackConsentCode, type PackConsentIssue, type PackConsentResult } from "../../shared/pack-consent"
 import { privilegedRestoreEnabled, DEFERRED_RESTORE_MESSAGE } from "../../shared/intune/directory-review-folders"
 import { PRIVILEGED_WRITES, resourceScopes, type PermissionPack } from "../../shared/services/permission-packs"
 import { openLoopback, sameState } from "./loopback-sign-in"
+import { CONSENT_WAIT, grantNotActive, waitForGrant } from "./grant-wait"
 
 export const HANDOFF_REDIRECT = "https://www.tenuvault.com/connect/consented"
 
@@ -83,9 +84,21 @@ export function handoffPack(tenant: string, pack: PermissionPack): PackConsentRe
 }
 
 type SignInForPack = (tenant: string, pack: PermissionPack, checkOnly: boolean) => Promise<void>
+/** A silent token request for the pack that never opens a browser. Throws while the pack's scopes are missing. */
+type RecheckPack = (tenant: string, pack: PermissionPack) => Promise<void>
+
+export { NOT_ACTIVE_ISSUE }
+/** Check again after a confirmed consent ran out of time while Microsoft was still applying the new grant. */
+export class GrantNotActiveError extends Error {
+  constructor() { super(NOT_ACTIVE_ISSUE.message) }
+}
+/** Check again waits for Microsoft to apply a consent it confirmed this recently. */
+export const RECEIPT_TTL_MS = 30 * 60_000
 
 export class PackConsentFlow {
   private readonly pending = new Map<string, AbortController>()
+  /** When Microsoft last confirmed an admin consent, by tenant and pack. */
+  private readonly received = new Map<string, number>()
   private browserLink: string | null = null
 
   signInLink(): string | null { return this.browserLink }
@@ -94,9 +107,49 @@ export class PackConsentFlow {
     plan: (tenant: string) => Promise<readonly PermissionPack[] | null>
     openBrowser: (url: string) => Promise<void>
     signInForPack: SignInForPack
+    recheck?: RecheckPack
+    now?: () => number
   }) {}
 
-  async act(tenant: string, packId: unknown, action: unknown, plan = this.host.plan, options?: { signal?: AbortSignal; signInForPack?: SignInForPack }): Promise<PackConsentResult> {
+  private receiptKey(tenant: string, pack: PermissionPack) { return `${tenant.toLowerCase()}|${pack.id}` }
+
+  private recentlyReceived(tenant: string, pack: PermissionPack): boolean {
+    const at = this.received.get(this.receiptKey(tenant, pack))
+    return at !== undefined && (this.host.now ?? Date.now)() - at < RECEIPT_TTL_MS
+  }
+
+  /**
+   * Runs `first`, and right after a confirmed consent for this pack keeps running `again` while the grant
+   * is not active yet, for up to {@link CONSENT_WAIT}. Throws {@link GrantNotActiveError} when that wait
+   * ends or is cancelled, and any other failure as it is. Without a recent consent `first` runs once.
+   */
+  private async confirmGrant(tenant: string, pack: PermissionPack, first: () => Promise<void>, again: (() => Promise<void>) | null, signal: AbortSignal): Promise<void> {
+    if (!again || !this.recentlyReceived(tenant, pack)) return first()
+    const outcome = await waitForGrant(index => index === 0 ? first() : again(), { schedule: CONSENT_WAIT, notActive: grantNotActive, signal, now: this.host.now })
+    if (outcome.status === "failed") throw outcome.error
+    if (outcome.status === "notActive") throw new GrantNotActiveError()
+    this.received.delete(this.receiptKey(tenant, pack))
+  }
+
+  /**
+   * Check again for a pack whose check is not a sign-in, such as restore access: `check` requests a silent token.
+   * It waits like {@link act} after a confirmed consent, and Cancel stops it the same way. `failed` maps any other failure.
+   */
+  async checkGrant(tenant: string, pack: PermissionPack, check: () => Promise<void>, failed: (error: unknown) => PackConsentResult): Promise<PackConsentResult> {
+    if (this.pending.has(tenant)) return { status: "error", issue: { code: "conflict", message: "Finish the permission request already open for this tenant." } }
+    const controller = new AbortController()
+    this.pending.set(tenant, controller)
+    try {
+      await this.confirmGrant(tenant, pack, check, check, controller.signal)
+      return { status: "verified" }
+    } catch (error) {
+      return error instanceof GrantNotActiveError ? { status: "waiting", issue: NOT_ACTIVE_ISSUE } : failed(error)
+    } finally {
+      this.pending.delete(tenant)
+    }
+  }
+
+  async act(tenant: string, packId: unknown, action: unknown, plan = this.host.plan, options?: { signal?: AbortSignal; signInForPack?: SignInForPack; recheck?: RecheckPack | null }): Promise<PackConsentResult> {
     if (typeof packId !== "string" || (action !== "open" && action !== "handoff" && action !== "request" && action !== "check")) {
       return { status: "error", issue: { code: "invalid_request", message: "Choose a permission pack." } }
     }
@@ -110,15 +163,22 @@ export class PackConsentFlow {
     try {
       if (action === "request" || action === "check") {
         const signInForPack = options?.signInForPack ?? this.host.signInForPack
-        await signInForPack(tenant, pack, action === "check")
+        if (action === "request") await signInForPack(tenant, pack, false)
+        else {
+          // Right after a confirmed consent Microsoft can take minutes to apply the grant. Later checks never open a browser.
+          const recheck = options?.recheck === undefined ? this.host.recheck : options.recheck
+          await this.confirmGrant(tenant, pack, () => signInForPack(tenant, pack, true), recheck ? () => recheck(tenant, pack) : null, controller.signal)
+        }
         return { status: "verified" }
       }
       const result = await openPackConsent(tenant, pack, url => {
         this.browserLink = url
         return this.host.openBrowser(url)
       }, AbortSignal.any([controller.signal, AbortSignal.timeout(180_000), ...(options?.signal ? [options.signal] : [])]))
+      if (result.status === "received") this.received.set(this.receiptKey(tenant, pack), (this.host.now ?? Date.now)())
       return result.status === "error" && result.issue.code === "AADSTS90095" ? { status: "waiting", issue: result.issue } : result
     } catch (error) {
+      if (error instanceof GrantNotActiveError) return { status: "waiting", issue: NOT_ACTIVE_ISSUE }
       const issue = consentIssue(error instanceof Error ? error.message : "")
       if (issue?.code === "AADSTS90095" || ((action === "request" || action === "check") && issue?.code === "AADSTS65001")) return { status: "waiting", issue }
       if (action === "check" && error instanceof Error && "code" in error && error.code === "sign_in_required") {
