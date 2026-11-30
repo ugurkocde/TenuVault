@@ -39,6 +39,20 @@ A drill restores up to 50 policies at a time.
 6. Click **Save PDF log** to keep the evidence.
 7. Click **Delete drill copies** when you are done. See [Delete the drill copies](#delete-the-drill-copies).
 
+<figure class="docs-screenshot">
+  <a href="/images/screenshots/recovery-drill-items.webp" aria-label="Open full-size screenshot: recovery drill items step with eight intune policies selected">
+    <img src="/images/screenshots/recovery-drill-items.webp" alt="Recovery drill items step with eight Intune policies selected" width="2880" height="2000" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>Choose up to 50 policies for the drill. Example tenant and policies; no restore was performed. Select the image to view it full size.</figcaption>
+</figure>
+
+<figure class="docs-screenshot">
+  <a href="/images/screenshots/recovery-drill-result.webp" aria-label="Open full-size screenshot: recovery drill result with restore time, check time, total and backup age, and each copy compared with the backup">
+    <img src="/images/screenshots/recovery-drill-result.webp" alt="Recovery drill result with restore time, check time, total and backup age, and each copy compared with the backup" width="2880" height="2000" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>The result of a drill: measured times, each copy with its ID and whether it matches the backup. Example data. Select the image to view it full size.</figcaption>
+</figure>
+
 The measured times come from this drill in this tenant. They are not a guarantee for a real incident, where Microsoft Graph load, the number of policies and decisions before the restore all add time.
 
 ## The PDF log
@@ -47,7 +61,7 @@ The PDF log is built from the stored drill and can be saved again at any time fr
 
 * When the drill ran, when the restore started and finished and when the check finished, to the second, and the measured times
 * The backup, the source and target tenants, the app version, the plan and the admin who ran the drill
-* For each policy: the backup ID, the copy ID, the restore and check outcome and the differences found
+* For each policy: the backup ID, the copy ID, when its restore finished, the restore and check outcome and the differences found
 * The cleanup state of each copy
 * **What this drill does not prove**: assignments, Entra ID dependencies, external artifacts such as certificates, app content and enrollment tokens, and the time it takes to decide on a recovery
 

@@ -69,6 +69,7 @@ The capture harness uses a disposable profile. Only the OIB catalog reads contac
 | `notifications.md` | Keep the existing three Teams and email delivery screenshots. They show the actual recipient experience. |
 | `operations.md` | Added: `operations`. |
 | `reports.md` | Added: `reports`. |
+| `restore/recovery-drill.md` | Added: `recovery-drill-items`, `recovery-drill-result` (2026-11-30, `docs-shots.mjs` with the harness drill demo: fictional Contoso items and a simulated timed run; no restore or deletion was performed). |
 | `restore/cross-tenant.md` | Needs a dedicated multi-target wizard capture and dependency-mapping example; same-tenant Review must not stand in for it. |
 | `restore/disaster-recovery.md` | Added: `restore-selection`. |
 | `restore/index.md` | Added: `restore-backup`, `restore-selection`, `restore-review`. |
