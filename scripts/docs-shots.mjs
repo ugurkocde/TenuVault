@@ -62,6 +62,8 @@ export async function captureDocs({ main, send, evaluate, go, click, assertText,
       ] },
       { id:other.tenantId, title:'Litware Dev', connected:false, notice:'This tenant is not connected on this computer, so its settings are skipped.', items:[], setup:other },
     ] }
+    // The service check that tells the wizard and Settings whether the TenuVault app can be used.
+    handle('auth:tenuvaultAppAvailable', () => true)
     handle('setup:checkPermissions', () => ({missing:[]}))
     handle('setup:clipboardIds', () => null)
     handle('settings:import', () => transferPreview)
@@ -115,9 +117,19 @@ export async function captureDocs({ main, send, evaluate, go, click, assertText,
   await screenshot('restore-review')
   await capture('drift-results', '#/portal/drift', 'WIN - Defender Antivirus - Baseline')
   await capture('audit-log', '#/portal/audit', 'Audit Log')
-  await go('#/portal/onboarding', 'Which services do you want to connect?')
-  await click('Continue with Intune')
-  await capture('setup-connect', '#/portal/onboarding', 'Connect your tenant')
+  // The 0.6 wizard has four steps: Connect, Check, Storage and First backup. Connect starts with the
+  // sign-in method; the own app registration path opens "Create your TenuVault app registration".
+  const draft = value => evaluate(`window.tenuvault.storage.setItem('tenuvault.onboarding.draft', JSON.stringify(${JSON.stringify(value)}))`)
+  // These actions sit under "Can't sign in as an admin here?", which starts closed.
+  const openAdminHelp = () => evaluate(`[...document.querySelectorAll('[data-tenant-connect] details')].find(d => d.querySelector('summary')?.innerText.includes('admin here')).open = true`)
+  // The wizard images keep the docs-site size of 1440 by 900 pixels; the other captures are twice that.
+  const wizardSize = () => send('Emulation.setDeviceMetricsOverride', {width:1440, height:900, deviceScaleFactor:1, mobile:false})
+  const pageSize = () => send('Emulation.setDeviceMetricsOverride', {width:1440, height:1000, deviceScaleFactor:Number(process.env.MARKETING_SCALE ?? 2), mobile:false})
+  const connectDraft = {step:0, tenant:'', clientId:'', displayName:'', account:null, services:{intune:{access:'restore'}}}
+  await draft(connectDraft)
+  await wizardSize()
+  await capture('setup-connect', '#/portal/onboarding', 'Create your TenuVault app registration')
+  await pageSize()
   await capture('license', '#/license', 'License')
   for (const [section, text] of [['signin','Sign-in'], ['storage','Encryption key'], ['background','Background runner'], ['appearance','Appearance'], ['branding','PDF branding'], ['transfer','Import settings']]) {
     await capture('settings-' + section, '#/portal/settings?section=' + section, text)
@@ -144,14 +156,26 @@ export async function captureDocs({ main, send, evaluate, go, click, assertText,
   await capture('custom-baselines', '#/portal/baselines', 'My baselines')
   await capture('sync', '#/portal/sync', 'Copy to Tenants')
   await captureCloud()
-  await evaluate(`window.tenuvault.storage.setItem('tenuvault.onboarding.draft', JSON.stringify({step:0,tenant:'',clientId:'',displayName:'',account:null,services:{intune:{access:'restore'}}}))`)
-  await go('#/portal/onboarding', 'Connect your tenant')
+  await draft(connectDraft)
+  await wizardSize()
+  await go('#/portal/onboarding', 'Create your TenuVault app registration')
+  await openAdminHelp()
   await click('I already have an app registration')
   await assertText('Sign in to your tenant')
   await screenshot('setup-signin')
   await go('#/portal/dashboard', 'Policies protected')
-  await evaluate(`window.tenuvault.storage.setItem('tenuvault.onboarding.draft', JSON.stringify({step:2,services:{intune:{access:'restore'}},tenant:'contoso.onmicrosoft.com',clientId:'5c3b8e21-7a4f-4d19-9c6e-2f81d0a4b7e3',displayName:'Contoso Ltd',account:{tenantId:'8c6f2b1e-4d3a-4f7b-9e21-6a5d0c3b7f14',clientId:'5c3b8e21-7a4f-4d19-9c6e-2f81d0a4b7e3',username:'admin@contoso.onmicrosoft.com',name:'Megan Bowen'},signedInAt:Date.now()}))`)
-  await capture('setup-storage', '#/portal/onboarding', 'Choose where backups are stored')
+  // The Storage step resumes a sign-in of a tenant that is not saved yet, so it uses the fictional
+  // Litware Dev tenant. A saved tenant such as Contoso would end the draft and start over.
+  const litware = {tenantId:'6b2e9d41-5c7a-4f3e-9a8d-2c1f7e4b9a35', clientId:'3d7a1f9c-2e5b-4c8d-a6f4-9b0e1c7d2a58', username:'admin@litwaredev.onmicrosoft.com', name:'Megan Bowen'}
+  await main.evaluate(`globalThis.__marketingMock.accounts.push(${JSON.stringify(litware)})`)
+  await draft({step:2, services:{intune:{access:'restore'}}, tenant:'litwaredev.onmicrosoft.com', clientId:litware.clientId, displayName:'Litware Dev', account:litware, signedInAt:Date.now()})
+  await go('#/portal/onboarding', 'Where should backups go?')
+  await sleep(4000)
+  await scrollAll(0)
+  await evaluate('document.fonts.ready.then(() => true)')
+  await screenshot('setup-storage')
+  await pageSize()
+  await main.evaluate(`globalThis.__marketingMock.accounts.pop()`)
   await capture('app-backup-apps', '#/portal/app-backup', 'PowerShell')
   await capture('app-backup-installers', '#/portal/app-backup/versions', 'PowerShell')
   await click('Restore to tenant…')
@@ -160,10 +184,14 @@ export async function captureDocs({ main, send, evaluate, go, click, assertText,
   await send('Input.dispatchKeyEvent', {type:'keyDown', key:'Escape', code:'Escape', windowsVirtualKeyCode:27})
   await send('Input.dispatchKeyEvent', {type:'keyUp', key:'Escape', code:'Escape', windowsVirtualKeyCode:27})
   // A new admin sets up from a file another admin exported with its connection details.
-  await evaluate(`window.tenuvault.storage.setItem('tenuvault.onboarding.draft', JSON.stringify({step:0,tenant:'',clientId:'',displayName:'',account:null,services:{intune:{access:'restore'}}}))`)
-  await go('#/portal/onboarding', 'Connect your tenant')
-  await click('Set up from a file')
+  await draft(connectDraft)
+  await wizardSize()
+  await go('#/portal/onboarding', 'Create your TenuVault app registration')
+  await openAdminHelp()
+  await click('Another admin sent you a setup file?')
   await assertText('From a setup file')
+  // Show the tenant, app registration and storage account the notice names.
+  await evaluate(`document.querySelectorAll('[role="note"] details').forEach(d => { d.open = true })`)
   await sleep(600)
   await scrollAll(0)
   await screenshot('setup-from-file')
