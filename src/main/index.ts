@@ -148,7 +148,7 @@ import { firstBackupEvent, isSetupError, licenseEvent, licenseFailureEvent, sign
 import { WhatsNew } from "./whats-new"
 import { featureRoutes, startFeatures } from "./features"
 import { comparisonReadNotices } from "../shared/intune/backup-read-coverage"
-import { emitBackupOutcome, emitCredentialExpiring, emitDriftOutcome, emitLateBackup, emitRestoreOutcome } from "./features/notifications/producers"
+import { emitBackupOutcome, emitCredentialExpiring, emitDriftOutcome, emitLateBackup, emitRestoreOutcome, emitTenantCredentialsExpiring } from "./features/notifications/producers"
 
 /** A scheduled slot that starts this long after its time was missed, not merely delayed by a queue. */
 const LATE_SLOT_MS = 60 * 60_000
@@ -712,6 +712,8 @@ async function bootstrap(): Promise<void> {
       // Manual backup outcomes notify here; scheduled and tray outcomes notify from the
       // scheduler path, which already suppresses repeated unreachable failures.
       if ((request.trigger ?? "manual") === "manual") void notifyBackupOutcome(job, "manual")
+      // Every trigger: the Apple push certificate and VPP tokens this backup saved, when one is near or past its expiry.
+      if (job.expiringCredentials?.length) void emitTenantCredentialsExpiring(featureDeps, job.tenantId, job.expiringCredentials, new Date().toISOString()).catch(() => undefined)
       // Every trigger counts, until the first backup that works.
       diagnostics.record(firstBackupEvent(job))
       tallyBackup(job, request)

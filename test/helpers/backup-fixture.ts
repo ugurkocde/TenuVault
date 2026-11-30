@@ -9,7 +9,7 @@ import { LocalBlobStore } from "../../src/main/storage/local-blob-store"
 import { localStorageAccountName } from "../../src/shared/constants"
 import { moduleForFolder } from "../../src/shared/services/modules"
 import { INTUNE_TYPES, TYPE_BY_FOLDER, type IntuneType } from "../../src/shared/intune/registry"
-import { withServerDate } from "../helpers"
+import { EMPTY_TENANT_SINGLETONS, withServerDate } from "../helpers"
 
 /**
  * A backup engine over a local store and a scripted Microsoft Graph, and test-only types.
@@ -70,6 +70,7 @@ export function scriptedGraph(routes: Record<string, GraphRoute>) {
       const route = routes[key]
       return typeof route === "function" ? (route as (request: Request) => Response | Promise<Response>)(request) : Response.json(route)
     }
+    if (url.pathname in EMPTY_TENANT_SINGLETONS && !url.search) return EMPTY_TENANT_SINGLETONS[url.pathname]!()
     if (intune.includes(url.pathname) && !url.search) return Response.json(url.pathname.endsWith("/deviceManagement/settings") ? {} : { value: [] })
     if (url.pathname.endsWith("/assignments")) return Response.json({ value: [] })
     return Response.json({ error: { code: "NotInFixture", message: `The test does not answer ${key}` } }, { status: 404 })

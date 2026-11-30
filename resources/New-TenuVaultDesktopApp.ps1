@@ -144,6 +144,7 @@ $permissionTable = @(
     @{ Service = 'Intune'; Area = 'Apps'; OptIn = $false; Backup = @('DeviceManagementApps.Read.All', 'DeviceManagementConfiguration.Read.All'); Restore = @('DeviceManagementApps.ReadWrite.All', 'DeviceManagementConfiguration.ReadWrite.All') }
     @{ Service = 'Intune'; Area = 'Enrollment'; OptIn = $false; Backup = @('DeviceManagementServiceConfig.Read.All'); Restore = @('DeviceManagementServiceConfig.ReadWrite.All') }
     @{ Service = 'Intune'; Area = 'Scripts'; OptIn = $false; Backup = @('DeviceManagementScripts.Read.All'); Restore = @('DeviceManagementScripts.ReadWrite.All') }
+    @{ Service = 'Intune'; Area = 'Connectors'; OptIn = $false; Backup = @('DeviceManagementServiceConfig.Read.All', 'DeviceManagementConfiguration.Read.All'); Restore = @('DeviceManagementServiceConfig.ReadWrite.All', 'DeviceManagementConfiguration.ReadWrite.All') }
     @{ Service = 'Intune'; Area = 'Roles'; OptIn = $false; Backup = @('DeviceManagementRBAC.Read.All'); Restore = @('DeviceManagementRBAC.ReadWrite.All') }
     @{ Service = 'Intune'; Area = 'Devices'; OptIn = $false; Backup = @('DeviceManagementManagedDevices.Read.All'); Restore = @('DeviceManagementManagedDevices.Read.All') }
     @{ Service = 'Entra'; Area = 'TenantSettings'; OptIn = $false; Backup = @('Policy.Read.All'); Restore = @('Policy.Read.All') }

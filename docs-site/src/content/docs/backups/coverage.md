@@ -3,7 +3,7 @@ title: "What gets backed up"
 description: Backup coverage and exclusions for Entra ID and Intune.
 faq:
   - question: "Which Intune objects does TenuVault back up?"
-    answer: "41 Intune object types in nine areas: device configuration, compliance, endpoint security, scripts and remediations, Windows updates, apps, app protection and configuration, enrollment, and tenant administration. Each object is saved as it is in Microsoft Graph (beta for Intune, v1.0 or beta as declared for Entra), with its settings and, where Intune has them, its assignments. Directory snapshots retain only the documented property allowlists."
+    answer: "49 Intune object types in nine areas: device configuration, compliance, endpoint security, scripts and remediations, Windows updates, apps, app protection and configuration, enrollment, and tenant administration. Each object is saved as it is in Microsoft Graph (beta for Intune, v1.0 or beta as declared for Entra), with its settings and, where Intune has them, its assignments. Directory snapshots retain only the documented property allowlists."
   - question: "Does TenuVault back up app installer files?"
     answer: "Configuration backups save app details, assignments, categories, and dependency and supersedence links, not installers. The separate, free App Backup Windows preview retrieves supported Win32 installer content on an enrolled Windows PC. A captured installer can be restored as a new, unassigned app in the same tenant on every plan, or in another connected tenant with Pro or MSP for that tenant."
   - question: "Are the groups that assignments target backed up?"
@@ -14,12 +14,12 @@ faq:
     answer: "TenuVault skips types it is denied access to, for example when the app registration lacks a permission or its admin consent, or when your Intune role excludes the type. A scheduled backup made by the optional Backup Reader also leaves out device categories and device clean-up rules unless the reader has the optional device inventory permission. The backup log and Backup Details say which types were skipped."
 ---
 
-With every service and opt-in area selected, TenuVault backs up 54 types. Open **Settings > Services and permissions** to see which types your tenant can read. In **Backup & Restore**, use **Custom** to choose types within the enabled services.
+With every service and opt-in area selected, TenuVault backs up 62 types. Open **Settings > Services and permissions** to see which types your tenant can read. In **Backup & Restore**, use **Custom** to choose types within the enabled services.
 
 | Service | Available types | Coverage |
 | --- | ---: | --- |
 | Entra ID | 13 | [Device, authentication and terms of use settings](/backups/entra/), opt-in groups and devices, and three [Conditional Access](/backups/conditional-access/) types. |
-| Intune | 41 | [Intune configuration](/backups/intune/) covers policies, updates, scripts, apps, enrollment and tenant administration. |
+| Intune | 49 | [Intune configuration](/backups/intune/) covers policies, updates, scripts, apps, enrollment and tenant administration. |
 
 ## Read the coverage count
 
@@ -153,6 +153,14 @@ Devices are counted as items of the backup, not as policies, and hygiene checks 
 | Compliance notification templates | No | With their messages in every language |
 | Company Portal branding | Yes | With the logos and images |
 | Device clean-up rules | No | In a scheduled backup made by the [Backup Reader](/backups/backup-reader/), only with its optional device inventory permission; otherwise left out |
+| Apple MDM push certificate | No | A record only: the Apple ID, topic, serial number and expiry date. The certificate is not stored. Restore never writes it; renew or upload it in Intune with the same Apple ID. An alert warns 30 days and 7 days before it expires and when it has expired (see [Notifications](/notifications/)). |
+| Apple VPP tokens | No | A record only: name, organization, Apple ID, account type, location and expiry date. The token is not stored. Alerts warn before each token expires. |
+| Certificate connectors | No | A record only: name, server and enrollment date. |
+| Mobile Threat Defense connectors | No | A record only: the platforms and compliance settings of each connector, including Microsoft Defender for Endpoint. Heartbeat and partner state are left out because they change on their own. |
+| Device management partners | No | A record only, for partners that were set up. |
+| Compliance partners | No | A record only, for partners that were set up. |
+| Remote assistance partners | No | A record only, for partners that were onboarded, such as TeamViewer. |
+| Managed Google Play | No | A record only, when the tenant is connected: binding status, account owner and enrollment settings. Enrollment company codes are not stored, because they hold enrollment tokens. |
 | Multi admin approval policies | No | Restoring them always needs a second administrator's approval. In a tenant that has no access policy yet, the restore marks them **Approval required**; send them from **Waiting for approval** with a justification. See [Multi Admin Approval and TenuVault](/restore/multi-admin-approval/). |
 
 Entra ID configuration stores people by ID, excluding subject descriptions and returned personal profiles. Configured notification recipient email addresses remain stored as policy settings. Runtime state, including workflow next-run times, is excluded so it does not appear as configuration drift. See the [per-type Entra ID table](/backups/entra/) for stored data and exclusions.

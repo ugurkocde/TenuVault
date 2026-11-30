@@ -128,6 +128,13 @@ export const MODULES: readonly ServiceModule[] = [
       area({ id: "scripts", label: "Scripts and remediations" }, [
         intune("DeviceManagementScripts", ["PowerShellScripts", "ShellScripts", "CustomAttributeScripts", "Remediations", "ComplianceScripts"]),
       ]),
+      // Backed up as a record only and never written; the families are the ones the other Intune areas already use.
+      area({ id: "connectors", label: "Connectors and tokens" }, [
+        intune("DeviceManagementServiceConfig", [
+          "ApplePushCertificate", "VppTokens", "MobileThreatDefenseConnectors", "DeviceManagementPartners", "ComplianceManagementPartners", "RemoteAssistancePartners",
+        ]),
+        intune("DeviceManagementConfiguration", ["CertificateConnectors", "ManagedGooglePlay"]),
+      ]),
       area({ id: "roles", label: "Roles and scope tags" }, [
         intune("DeviceManagementRBAC", ["ScopeTags", "RoleDefinitions", "MultiAdminApprovalPolicies"]),
       ]),

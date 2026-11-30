@@ -136,6 +136,7 @@ $permissionTable = @(
     @{ Service = 'Intune'; Area = 'Apps'; OptIn = $false; Roles = @('DeviceManagementApps.Read.All', 'DeviceManagementConfiguration.Read.All') }
     @{ Service = 'Intune'; Area = 'Enrollment'; OptIn = $false; Roles = @('DeviceManagementServiceConfig.Read.All') }
     @{ Service = 'Intune'; Area = 'Scripts'; OptIn = $false; Roles = @('DeviceManagementScripts.Read.All') }
+    @{ Service = 'Intune'; Area = 'Connectors'; OptIn = $false; Roles = @('DeviceManagementServiceConfig.Read.All', 'DeviceManagementConfiguration.Read.All') }
     @{ Service = 'Intune'; Area = 'Roles'; OptIn = $false; Roles = @('DeviceManagementRBAC.Read.All') }
     @{ Service = 'Entra'; Area = 'TenantSettings'; OptIn = $false; Roles = @('Policy.Read.DeviceConfiguration') }
     @{ Service = 'Entra'; Area = 'Authentication'; OptIn = $false; Roles = @('Policy.Read.All', 'AuthenticationContext.Read.All') }

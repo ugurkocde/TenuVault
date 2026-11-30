@@ -27,6 +27,18 @@ import { fakeDeps, TENANT_A, TENANT_B } from "./feature-helpers"
 import { registerTestTypes, testType } from "./helpers/backup-fixture"
 import { withoutRestoreCapability } from "./helpers/restore-capability"
 import { RELEASE_FOLDERS } from "./fixtures/release-0.5-import"
+
+/** Intune and Conditional Access types added after release 0.5, with their restore kind. Connectors and tokens are records only. */
+const ADDED_CAPABILITIES: Record<string, string> = {
+  ApplePushCertificate: "metadata",
+  VppTokens: "metadata",
+  CertificateConnectors: "metadata",
+  MobileThreatDefenseConnectors: "metadata",
+  DeviceManagementPartners: "metadata",
+  ComplianceManagementPartners: "metadata",
+  RemoteAssistancePartners: "metadata",
+  ManagedGooglePlay: "metadata",
+}
 import { TENUVAULT_CLIENT_ID } from "../src/shared/tenant-connection"
 
 /**
@@ -240,10 +252,13 @@ describe("restore permission guidance", () => {
 describe("the restore capability of every registry type", () => {
   it("follows the restore kind each type had: nothing gained or lost a capability", () => {
     const capabilities = Object.fromEntries(INTUNE_TYPES.filter(type => ["intune", "conditionalAccess"].includes(moduleForFolder(type.folder)!.module.id)).map((type) => [type.folder, restoreCapability(type)]))
-    expect(Object.keys(capabilities)).toEqual(RELEASE_FOLDERS)
-    for (const [folder, capability] of Object.entries(capabilities)) {
-      expect(capability, folder).toBe(folder === "CompliancePolicySettings" ? "singleton" : folder === "AppleAutomatedEnrollment" ? "metadata" : "create")
+    const released = Object.keys(capabilities).filter((folder) => RELEASE_FOLDERS.includes(folder))
+    expect(released).toEqual(RELEASE_FOLDERS)
+    for (const folder of released) {
+      expect(capabilities[folder], folder).toBe(folder === "CompliancePolicySettings" ? "singleton" : folder === "AppleAutomatedEnrollment" ? "metadata" : "create")
     }
+    // Types added after 0.5, each with the capability it was verified with in the lab.
+    expect(Object.fromEntries(Object.entries(capabilities).filter(([folder]) => !RELEASE_FOLDERS.includes(folder)))).toEqual(ADDED_CAPABILITIES)
   })
 
   it("is none for a type that declares nothing, with a reason", () => {

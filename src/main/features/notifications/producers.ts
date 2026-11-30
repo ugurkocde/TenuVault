@@ -1,5 +1,6 @@
 import type { ComparisonCoverageNotice } from "../../../shared/intune/backup-read-coverage"
-import { backupEvent, credentialExpiringEvent, driftEvent, lateBackupEvent, restoreEvent } from "../../../shared/notifications/envelope"
+import { backupEvent, credentialExpiringEvent, driftEvent, lateBackupEvent, restoreEvent, tenantCredentialExpiringEvent } from "../../../shared/notifications/envelope"
+import type { ExpiringCredential } from "../../../shared/intune/expiring"
 import type { Coverage } from "../../../shared/backup-outcomes"
 import { allows } from "../../../shared/plans"
 import type { FeatureDeps } from "../deps"
@@ -110,6 +111,23 @@ export async function emitCredentialExpiring(deps: FeatureDeps, tenantId: string
   if (!(await licensed(deps, tenantId))) return { created: 0, localCreated: false }
   const detailed = await emitDetailed(deps, tenantId, envelope, options)
   return { created: detailed.created, localCreated: localCreated(deps, tenantId, detailed.coveredChannelIds) }
+}
+
+/**
+ * Emits credential.expiring for each Apple push certificate and VPP token a backup recorded within 30 days
+ * of its expiry or past it: once per credential, expiry date and band, however many backups see it.
+ */
+export async function emitTenantCredentialsExpiring(deps: FeatureDeps, tenantId: string, credentials: readonly ExpiringCredential[], checkedAt: string, options: NotificationOptions = {}): Promise<number> {
+  const tenantName = deps.tenant(tenantId)?.name ?? null
+  const envelopes = credentials.flatMap((credential) => {
+    const daysLeft = Math.ceil((Date.parse(credential.expiresAt) - Date.parse(checkedAt)) / 86_400_000)
+    const envelope = tenantCredentialExpiringEvent({ tenantId, tenantName, occurredAt: checkedAt, credential, daysLeft, source: "desktop" })
+    return envelope ? [envelope] : []
+  })
+  if (!envelopes.length || !(await licensed(deps, tenantId))) return 0
+  let created = 0
+  for (const envelope of envelopes) created += await emit(deps, tenantId, envelope, options)
+  return created
 }
 
 /** A scheduled slot that is being caught up after TenuVault was not running when it was due. */

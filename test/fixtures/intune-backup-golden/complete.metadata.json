@@ -48,6 +48,14 @@
     "Branding": 0,
     "DeviceCleanupRules": 0,
     "MultiAdminApprovalPolicies": 0,
+    "ApplePushCertificate": 0,
+    "VppTokens": 0,
+    "CertificateConnectors": 0,
+    "MobileThreatDefenseConnectors": 0,
+    "DeviceManagementPartners": 0,
+    "ComplianceManagementPartners": 0,
+    "RemoteAssistancePartners": 0,
+    "ManagedGooglePlay": 0,
     "TotalPolicies": 8
   },
   "Status": "Success",
@@ -100,7 +108,15 @@
       "NotificationTemplates",
       "Branding",
       "DeviceCleanupRules",
-      "MultiAdminApprovalPolicies"
+      "MultiAdminApprovalPolicies",
+      "ApplePushCertificate",
+      "VppTokens",
+      "CertificateConnectors",
+      "MobileThreatDefenseConnectors",
+      "DeviceManagementPartners",
+      "ComplianceManagementPartners",
+      "RemoteAssistancePartners",
+      "ManagedGooglePlay"
     ]
   },
   "Failures": 0,

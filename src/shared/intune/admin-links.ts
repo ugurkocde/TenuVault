@@ -28,6 +28,8 @@ const APPS = (page: string) => intune(`Microsoft_Intune_DeviceSettings/AppsMenu/
 const ENROLLMENT = (page: string) => intune(`Microsoft_Intune_DeviceSettings/DevicesEnrollmentMenu/~/${page}`, false)
 export const TENANT_ADMIN = (page: string) => intune(`Microsoft_Intune_DeviceSettings/TenantAdminMenu/~/${page}`, false)
 const ROLES = (page: string) => intune(`Microsoft_Intune_DeviceSettings/RolesLandingMenuBlade/~/${page}`, false)
+/** Not yet checked against a live admin center: Tenant administration > Connectors and tokens. */
+const CONNECTORS = (page: string) => intune(`Microsoft_Intune_DeviceSettings/TenantAdminConnectorsMenu/~/${page}`, false)
 const SECURITY = (page: string) => intune(`Microsoft_Intune_Workflows/SecurityManagementMenu/~/${page}`, false)
 const CONDITIONAL_ACCESS = (page: string) => entra(`Microsoft_AAD_ConditionalAccess/ConditionalAccessBlade/~/${page}`, false)
 
@@ -189,6 +191,14 @@ export function adminCenterLink(folder: string, id: string, item: Item = {}): Ad
     case "TermsAndConditions": return TENANT_ADMIN("termsAndConditions")
     case "Branding": return TENANT_ADMIN("companyPortalBranding")
     case "MultiAdminApprovalPolicies": return TENANT_ADMIN("multiAdminApproval")
+    case "ApplePushCertificate": return ENROLLMENT("appleEnrollment")
+    case "VppTokens": return CONNECTORS("appleVppTokens")
+    case "CertificateConnectors": return CONNECTORS("certificateConnectors")
+    case "MobileThreatDefenseConnectors": return CONNECTORS("mobileThreatDefense")
+    case "DeviceManagementPartners": return CONNECTORS("partnerDeviceManagement")
+    case "ComplianceManagementPartners": return CONNECTORS("partnerCompliance")
+    case "RemoteAssistancePartners": return CONNECTORS("remoteAssistancePartners")
+    case "ManagedGooglePlay": return CONNECTORS("managedGooglePlay")
     case "NamedLocations": return CONDITIONAL_ACCESS("NamedLocations")
     case "AuthenticationStrengths": return CONDITIONAL_ACCESS("AuthStrengths")
     default: return undefined

@@ -46,6 +46,14 @@
     "NotificationTemplates": 0,
     "Branding": 0,
     "MultiAdminApprovalPolicies": 0,
+    "ApplePushCertificate": 0,
+    "VppTokens": 0,
+    "CertificateConnectors": 0,
+    "MobileThreatDefenseConnectors": 0,
+    "DeviceManagementPartners": 0,
+    "ComplianceManagementPartners": 0,
+    "RemoteAssistancePartners": 0,
+    "ManagedGooglePlay": 0,
     "TotalPolicies": 7
   },
   "Status": "Success",
@@ -96,7 +104,15 @@
       "RoleDefinitions",
       "NotificationTemplates",
       "Branding",
-      "MultiAdminApprovalPolicies"
+      "MultiAdminApprovalPolicies",
+      "ApplePushCertificate",
+      "VppTokens",
+      "CertificateConnectors",
+      "MobileThreatDefenseConnectors",
+      "DeviceManagementPartners",
+      "ComplianceManagementPartners",
+      "RemoteAssistancePartners",
+      "ManagedGooglePlay"
     ]
   },
   "Failures": 0,

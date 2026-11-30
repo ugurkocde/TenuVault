@@ -9,7 +9,7 @@ import { handleLocalBlobRequest, localAccountFromUrl } from "../src/main/storage
 import { LocalBlobStore } from "../src/main/storage/local-blob-store"
 import { BACKUP_OWNER_FILE, localStorageAccountName } from "../src/shared/constants"
 import { INTUNE_TYPES } from "../src/shared/intune/registry"
-import { withServerDate } from "./helpers"
+import { withServerDate, EMPTY_TENANT_SINGLETONS } from "./helpers"
 
 /**
  * What a backup of an Intune tenant wrote and reported before the engine learned to read Entra ID
@@ -66,6 +66,7 @@ function fixtureGraph(overrides: Record<string, () => Response> = {}) {
     const override = overrides[key]
     if (override) return override()
     if (key in pages) return Response.json(pages[key])
+    if (url.pathname in EMPTY_TENANT_SINGLETONS) return EMPTY_TENANT_SINGLETONS[url.pathname]!()
     if (INTUNE_TYPES.some((type) => url.pathname === `/beta/${type.path}`)) return Response.json({ value: [] })
     if (url.pathname.endsWith("/assignments")) return Response.json({ value: [] })
     const id = url.pathname.split("/").pop()
