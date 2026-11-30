@@ -1,6 +1,6 @@
 import { request } from "node:http"
 import type { Configuration } from "@azure/msal-node"
-import { stageConnectionCache } from "../src/main/auth/stores"
+import { stagedPackActions } from "../src/main/auth/staged-pack-actions"
 import { describe, expect, it, vi } from "vitest"
 import { confirmedScopes, NOT_ACTIVE_ISSUE, PackConsentFlow, RECEIPT_TTL_MS } from "../src/main/auth/pack-consent"
 import { grantNotActive, PermissionsNotActiveError, waitForGrant } from "../src/main/auth/grant-wait"
@@ -210,7 +210,6 @@ describe("onboarding Check again", () => {
       tid: TENANT, azp: TENUVAULT_CLIENT_ID, oid: account.localAccountId, scp: scopes.join(" "),
     })).toString("base64url")}.signature`
     const store = { get: () => null }
-    const staged = stageConnectionCache(store, TENUVAULT_CLIENT_ID)
     const auth = new AuthManager({
       fetch: async () => { throw new Error("Unexpected network request") },
       cachePlugin: () => { throw new Error("Expected the staged cache") },
@@ -226,13 +225,13 @@ describe("onboarding Check again", () => {
       },
       accountStore: { get: () => null, set: () => { throw new Error("Account was committed") }, delete: () => undefined, list: () => [] },
     })
-    let homeAccountId: string | undefined
+    const actions = stagedPackActions(auth, store)
     msal.redeem.mockResolvedValue({ account, accessToken: token(["User.Read"]) })
     msal.acquire.mockResolvedValue({ account, accessToken: token(onboarding.scopes) })
     try {
-      await expect(auth.signInForPack(TENANT, staged.plugin, onboarding, true, undefined, id => { homeAccountId = id }))
+      await expect(actions.signInForPack(TENANT, onboarding, true))
         .rejects.toMatchObject({ code: "AADSTS65001" })
-      await expect(auth.silentPackCheck({ tenantId: TENANT, homeAccountId: homeAccountId ?? "" }, staged.plugin, onboarding))
+      await expect(actions.recheck(TENANT, onboarding))
         .resolves.toBeUndefined()
       expect(msal.acquire).toHaveBeenLastCalledWith(expect.objectContaining({ account, forceRefresh: true }))
     } finally { msal.redeem.mockReset(); msal.acquire.mockReset() }
