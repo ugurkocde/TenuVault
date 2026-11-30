@@ -116,6 +116,8 @@ const bridge: TenuVaultPreloadBridge = {
     previewAddition: (tenantId, missing, restoring) => invoke("services:previewAddition", tenantId, missing, restoring === true),
     confirmAddition: (tenantId, previewId) => invoke("services:confirmAddition", tenantId, previewId),
     cancelAddition: (tenantId) => invoke("services:cancelAddition", tenantId),
+    recheckAddition: (tenantId) => invoke("services:recheckAddition", tenantId),
+    onAdditionWaiting: (listener) => subscribe<string>("services:additionWaiting", listener),
     status: (tenantId, clientId, refresh) => invoke("services:status", tenantId, clientId, refresh === true),
     setEnabled: (tenantId, clientId, id, enabled, confirmation) => invoke("services:setEnabled", tenantId, clientId, id, enabled, confirmation),
     setAccess: (tenantId, id, access) => invoke("services:setAccess", tenantId, id, access),

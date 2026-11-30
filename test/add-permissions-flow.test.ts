@@ -6,7 +6,7 @@ import { transformSync } from "esbuild"
 const mock = vi.hoisted(() => ({ signIn: vi.fn(), clear: vi.fn(), config: null as Configuration | null }))
 vi.mock("@azure/msal-node", () => ({ PublicClientApplication: class { constructor(config: Configuration) { mock.config = config }; clearCache = mock.clear } }))
 vi.mock("../src/main/auth/loopback-sign-in", () => ({ loopbackSignIn: mock.signIn }))
-import { AddPermissionsFlow, permissionAdditionScopes, signInForPermissionAddition, verifyPermissionAdditionToken } from "../src/main/auth/add-permissions-flow"
+import { AddPermissionsFlow, PermissionsNotActiveError, permissionAdditionScopes, signInForPermissionAddition, verifyPermissionAdditionToken } from "../src/main/auth/add-permissions-flow"
 import { createBridgedFetch } from "../src/main/api/fetch-bridge"
 import { ConnectionCapabilities } from "../src/main/auth/connection-capabilities"
 import { additionConnection, additionGraph } from "./fixtures/registration-additions"
@@ -22,12 +22,13 @@ function fixture() {
 }
 function token(claims: object) { return `header.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.signature` }
 // Execute the actual host wiring so tests cover both token acquisition boundaries in index.ts.
-function connectedFlow(original: { accessToken: string; scopes: string[] }, refreshed = original, method = "ownApp") {
+function connectedFlow(original: { accessToken: string; scopes: string[] }, refreshed: { accessToken: string; scopes: string[] } | (() => { accessToken: string; scopes: string[] }) = original, method = "ownApp") {
   const fake = additionGraph()
   const main = readFileSync(new URL("../src/main/index.ts", import.meta.url), "utf8")
   const source = main.slice(main.indexOf("  const permissionAdditions = new AddPermissionsFlow("), main.indexOf('  handleTrusted("services:previewAddition"'))
   const health = { check: vi.fn(async () => {}) }
-  const auth = { getAccessToken: vi.fn(async (_tenant: string, _client: string, _scope: string, force?: boolean) => force ? refreshed : original) }
+  const auth = { getAccessToken: vi.fn(async (_tenant: string, _client: string, _scope: string, force?: boolean) => force ? (typeof refreshed === "function" ? refreshed() : refreshed) : original) }
+  const mainWindow = { webContents: { send: vi.fn() } }
   const signIn = vi.fn(async () => "ephemeral")
   const additionPermissions = vi.fn((_settings: unknown, _restoring?: boolean) => additionConnection.allowed)
   const caps = new ConnectionCapabilities(() => ({ version: 1, origin: "wizard", method: "ownApp", clientId: additionConnection.clientId, createdAt: "", updatedAt: "" }))
@@ -38,10 +39,10 @@ function connectedFlow(original: { accessToken: string; scopes: string[] }, refr
   const context = { AddPermissionsFlow, permissionAdditionScopes, verifyPermissionAdditionToken, bridgedFetch, chromiumFetch: vi.fn(),
     connections: { get: () => ({ method }) }, capabilities: { requireWrite: () => undefined }, connectedTenant: () => tenant, accounts: new Map([[tenant, additionConnection]]), tenantProfile: () => additionConnection,
     moduleSettings: { get: () => ({}) }, additionPermissions, auth,
-    RESOURCE_SCOPES: { graph: "https://graph.microsoft.com/.default" }, signInForPermissionAddition: signIn, shell: {}, health }
+    RESOURCE_SCOPES: { graph: "https://graph.microsoft.com/.default" }, signInForPermissionAddition: signIn, shell: {}, health, mainWindow }
   const flow: AddPermissionsFlow = new Function(...Object.keys(context), `${transformSync(source, { loader: "ts" }).code}\nreturn permissionAdditions`)(...Object.values(context))
   controllers.push(flow)
-  return { flow, auth, health, signIn, additionPermissions, ...fake }
+  return { flow, auth, health, signIn, additionPermissions, mainWindow, ...fake }
 }
 it("directs shared sign-in to its own consent flow before acquiring any setup token", async () => {
   const { flow, writes, auth, signIn } = connectedFlow({ accessToken: token({ scp: "User.Read" }), scopes: [] }, undefined, "tenuvaultApp")
@@ -63,12 +64,125 @@ it.each([{ scopes: ["https://graph.microsoft.com/User.Read"] }, { scopes: ["http
   expect(auth.getAccessToken).toHaveBeenLastCalledWith(tenant, additionConnection.clientId, "https://graph.microsoft.com/.default", true)
   expect(health.check).toHaveBeenCalledWith(tenant, "again")
 })
-it("reports a partial result when only MSAL response scopes contain an approved addition", async () => {
-  const { flow } = connectedFlow({ accessToken: token({ scp: "User.Read" }), scopes: ["User.Read", "Policy.Read.All"] })
+it("waits for Microsoft and reports added when the scopes appear in the second fresh token", async () => {
+  vi.useFakeTimers()
+  let refreshes = 0
+  const { flow, auth, health, mainWindow, writes } = connectedFlow({ accessToken: token({ scp: "User.Read" }), scopes: [] },
+    () => ({ accessToken: token({ scp: ++refreshes === 1 ? "User.Read" : "User.Read Policy.Read.All" }), scopes: [] }))
   const preview = await flow.preview(tenant, ["Policy.Read.All"])
-  const result = await flow.confirm(tenant, preview.id)
+  const pending = flow.confirm(tenant, preview.id)
+  await vi.advanceTimersByTimeAsync(0)
+  expect(mainWindow.webContents.send).toHaveBeenCalledExactlyOnceWith("services:additionWaiting", tenant)
+  expect(health.check).not.toHaveBeenCalled()
+  await vi.advanceTimersByTimeAsync(2_000)
+  const result = await pending
+  expect(result.state).toBe("complete")
+  expect(result.notActive).toBeUndefined()
+  expect(result.message).toBe("The approved permissions are declared and consented.")
+  expect(refreshes).toBe(2)
+  expect(auth.getAccessToken.mock.calls.filter(([, , , force]) => force === true)).toHaveLength(2)
+  expect(health.check).toHaveBeenCalledExactlyOnceWith(tenant, "again")
+  expect(writes).toHaveLength(2)
+})
+it("says Microsoft may still be applying the change when fresh tokens lack the scopes after the window, and Check again only reads", async () => {
+  vi.useFakeTimers()
+  let active = false
+  const { flow, auth, health, writes } = connectedFlow({ accessToken: token({ scp: "User.Read" }), scopes: ["User.Read", "Policy.Read.All"] },
+    () => ({ accessToken: token({ scp: active ? "User.Read Policy.Read.All" : "User.Read" }), scopes: [] }))
+  const preview = await flow.preview(tenant, ["Policy.Read.All"])
+  const started = Date.now()
+  let finished = 0
+  const pending = flow.confirm(tenant, preview.id).finally(() => { finished = Date.now() })
+  await vi.advanceTimersByTimeAsync(120_000)
+  const result = await pending
+  const fresh = () => auth.getAccessToken.mock.calls.filter(([, , , force]) => force === true).length
+  expect(fresh()).toBe(7)
+  // The token never had the scopes, so health ran only once, at the timeout, to bring the Services card up to date.
+  expect(health.check).toHaveBeenCalledExactlyOnceWith(tenant, "again")
+  expect(finished - started).toBeGreaterThan(50_000)
+  expect(finished - started).toBeLessThanOrEqual(60_000)
   expect(result.state).toBe("partial")
-  expect(result.message).toContain("The refreshed token still lacks Policy.Read.All")
+  expect(result.notActive).toEqual(["Policy.Read.All"])
+  expect(result.missingDeclarations).toEqual([])
+  expect(result.missingConsent).toEqual([])
+  expect(result.message).toContain("Both changes were saved")
+  expect(result.message).toContain("Microsoft may still be applying the change")
+  expect(result.message).toContain("Nothing failed")
+  expect(result.message).toContain("Check again")
+  expect(result.message).not.toMatch(/did not complete|did not return|Only part/)
+  expect(writes).toHaveLength(2)
+  expect((await flow.recheck(tenant)).notActive).toEqual(["Policy.Read.All"])
+  active = true
+  const again = await flow.recheck(tenant)
+  expect(again.state).toBe("complete")
+  expect(again.notActive).toBeUndefined()
+  expect(fresh()).toBe(9)
+  expect(writes).toHaveLength(2)
+  await expect(flow.recheck(tenant)).rejects.toThrow("expired")
+})
+it("stops waiting and issues no further token requests once the dialog is closed, and keeps the change for Check again", async () => {
+  vi.useFakeTimers()
+  const { flow, auth, health, mainWindow, writes } = connectedFlow({ accessToken: token({ scp: "User.Read" }), scopes: [] },
+    () => ({ accessToken: token({ scp: "User.Read" }), scopes: [] }))
+  const fresh = () => auth.getAccessToken.mock.calls.filter(([, , , force]) => force === true).length
+  const preview = await flow.preview(tenant, ["Policy.Read.All"])
+  const pending = flow.confirm(tenant, preview.id)
+  await vi.advanceTimersByTimeAsync(0)
+  expect(mainWindow.webContents.send).toHaveBeenCalledExactlyOnceWith("services:additionWaiting", tenant)
+  expect(fresh()).toBe(1)
+  flow.cancel(tenant.toUpperCase())
+  const result = await pending
+  // Only the expiry of the unverified change is left: the retry timer was cleared.
+  expect(vi.getTimerCount()).toBe(1)
+  await vi.advanceTimersByTimeAsync(120_000)
+  expect(fresh()).toBe(1)
+  expect(health.check).not.toHaveBeenCalled()
+  expect(writes).toHaveLength(2)
+  expect(result.notActive).toEqual(["Policy.Read.All"])
+  vi.useRealTimers()
+  expect((await flow.recheck(tenant)).notActive).toEqual(["Policy.Read.All"])
+  expect(fresh()).toBe(2)
+})
+it("says Check again could not check access on a network failure, and keeps the last known missing scopes", async () => {
+  vi.useFakeTimers()
+  let mode: "missing" | "offline" | "active" = "missing"
+  const { flow, writes } = connectedFlow({ accessToken: token({ scp: "User.Read" }), scopes: [] }, () => {
+    if (mode === "offline") throw new Error("fetch failed")
+    return { accessToken: token({ scp: mode === "active" ? "User.Read Policy.Read.All" : "User.Read" }), scopes: [] }
+  })
+  const preview = await flow.preview(tenant, ["Policy.Read.All"])
+  const pending = flow.confirm(tenant, preview.id)
+  await vi.advanceTimersByTimeAsync(120_000)
+  expect((await pending).notActive).toEqual(["Policy.Read.All"])
+  mode = "offline"
+  await expect(flow.recheck(tenant)).rejects.toThrow("Could not check access: fetch failed. Try Check again.")
+  mode = "active"
+  const again = await flow.recheck(tenant)
+  expect(again.state).toBe("complete")
+  expect(again.notActive).toBeUndefined()
+  expect(writes).toHaveLength(2)
+})
+it("reports a failed write as partly added without waiting for Microsoft", async () => {
+  vi.useFakeTimers()
+  const { flow, host, state, writes } = fixture()
+  const waiting = vi.fn()
+  Object.assign(host, { waiting })
+  host.refresh.mockRejectedValue(new PermissionsNotActiveError(["Policy.Read.All"]))
+  state.failure = "/beta/oauth2PermissionGrants/grant-id"
+  const preview = await flow.preview(tenant, ["Policy.Read.All"])
+  const pending = flow.confirm(tenant, preview.id)
+  // The write read-back has its own short replication waits; nothing else may wait.
+  await vi.advanceTimersByTimeAsync(120_000)
+  const result = await pending
+  expect(writes).toHaveLength(2)
+  expect(result.state).toBe("partial")
+  expect(result.notActive).toBeUndefined()
+  expect(result.missingConsent).toEqual(["Policy.Read.All"])
+  expect(result.message).toContain("Only part of the approved change could be verified")
+  expect(result.message).not.toContain("Microsoft may still be applying")
+  expect(host.refresh).toHaveBeenCalledOnce()
+  expect(waiting).not.toHaveBeenCalled()
+  await expect(flow.recheck(tenant)).rejects.toThrow("expired")
 })
 it.each([token({ roles: ["User.Read", "Policy.Read.All"] }), "unreadable", token({})])("refuses unreadable or application claims at both connected token boundaries", async accessToken => {
   const invalid = { accessToken, scopes: ["User.Read", "Policy.Read.All"] }

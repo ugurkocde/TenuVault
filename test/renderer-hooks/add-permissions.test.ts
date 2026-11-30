@@ -3,8 +3,9 @@ import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { AddPermissions } from "../../src/renderer/components/AddPermissions"
 import type { PermissionAdditionPreview, PermissionAdditionResult } from "../../src/shared/registration-additions"
-const mock = vi.hoisted(() => ({ preview: vi.fn(), confirm: vi.fn(), cancel: vi.fn(async () => {}) }))
-vi.mock("../../src/renderer/lib/bridge", () => ({ bridge: { services: { previewAddition: mock.preview, confirmAddition: mock.confirm, cancelAddition: mock.cancel } } }))
+const mock = vi.hoisted(() => ({ preview: vi.fn(), confirm: vi.fn(), cancel: vi.fn(async () => {}), recheck: vi.fn(), waiting: [] as ((tenantId: string) => void)[] }))
+vi.mock("../../src/renderer/lib/bridge", () => ({ bridge: { services: { previewAddition: mock.preview, confirmAddition: mock.confirm, cancelAddition: mock.cancel, recheckAddition: mock.recheck,
+  onAdditionWaiting: (listener: (tenantId: string) => void) => { mock.waiting.push(listener); return () => { mock.waiting.splice(mock.waiting.indexOf(listener), 1) } } } } }))
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 const preview: PermissionAdditionPreview = { id: "receipt", tenantId: "tenant", clientId: "client", displayName: "Contoso Backup", declare: ["Policy.Read.All"], consent: ["Policy.Read.All"], declared: ["graph/Scope/held"], consented: ["User.Read"] }
 const result: PermissionAdditionResult = { state: "complete", preview, declared: ["Policy.Read.All"], consented: ["Policy.Read.All"], missingDeclarations: [], missingConsent: [], message: "The approved permissions are declared and consented." }
@@ -76,4 +77,45 @@ it("marks a preview from a restore, so restore permissions can be added before t
   await click("Add in the app")
   await click("Sign in to preview")
   expect(mock.preview).toHaveBeenCalledExactlyOnceWith("tenant", ["DeviceManagementConfiguration.ReadWrite.All"], true)
+})
+it("shows the waiting state, then says Microsoft may still be applying the change and offers Check again", async () => {
+  let finish!: (value: PermissionAdditionResult) => void
+  mock.confirm.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+  await render(); await click("Sign in to preview"); await click("Add approved permissions")
+  await act(async () => { for (const listener of mock.waiting) listener("TENANT") })
+  expect(document.body.textContent).toContain("Waiting for Microsoft to apply the change")
+  expect([...document.querySelectorAll("button")].find(b => b.textContent === "Close")?.disabled).toBe(false)
+  await act(async () => finish({ ...result, state: "partial", notActive: ["Policy.Read.All"], message: "Both changes were saved. Microsoft may still be applying the change. Nothing failed." }))
+  expect(document.body.textContent).toContain("Permissions added, not active yet")
+  expect(document.body.textContent).not.toContain("partly added")
+  expect(document.body.textContent).toContain("Saved, not in a new sign-in token yet")
+  mock.recheck.mockResolvedValue(result)
+  await click("Check again")
+  expect(mock.recheck).toHaveBeenCalledExactlyOnceWith("tenant")
+  expect(document.body.textContent).toContain("Permission result")
+  expect([...document.querySelectorAll("button")].some(b => b.textContent === "Check again")).toBe(false)
+})
+it("lets Close stop the wait without discarding the saved change, and ignores the late answer", async () => {
+  let finish!: (value: PermissionAdditionResult) => void
+  mock.confirm.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+  await render(); await click("Sign in to preview"); await click("Add approved permissions")
+  expect([...document.querySelectorAll("button")].find(b => b.textContent === "Close")?.disabled).toBe(true)
+  await act(async () => { for (const listener of mock.waiting) listener("tenant") })
+  expect(document.body.textContent).toContain("Closing this dialog stops only this check")
+  await click("Close")
+  expect(mock.cancel).toHaveBeenCalledWith("tenant")
+  expect(document.body.textContent).not.toContain("Waiting for Microsoft")
+  await act(async () => finish({ ...result, state: "partial", notActive: ["Policy.Read.All"] }))
+  expect(document.body.textContent).not.toContain("not active yet")
+})
+it("shows a failed Check again plainly instead of not active yet", async () => {
+  mock.confirm.mockResolvedValue({ ...result, state: "partial", notActive: ["Policy.Read.All"], message: "Both changes were saved. Microsoft may still be applying the change. Nothing failed." })
+  await render(); await click("Sign in to preview"); await click("Add approved permissions")
+  expect(document.body.textContent).toContain("Permissions added, not active yet")
+  mock.recheck.mockRejectedValue(new Error("Could not check access: fetch failed. Try Check again."))
+  await click("Check again")
+  expect(document.querySelector('[role="alert"]')?.textContent).toBe("Could not check access: fetch failed. Try Check again.")
+  expect(document.body.textContent).not.toContain("not active yet")
+  expect(document.body.textContent).toContain("Could not check access")
+  expect([...document.querySelectorAll("button")].some(b => b.textContent === "Check again")).toBe(true)
 })
