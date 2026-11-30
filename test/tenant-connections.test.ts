@@ -1,5 +1,6 @@
 import { graphPermissions } from "../src/shared/services/manifest"
 import { resourcePackScopes, tenantPermissionPacks } from "../src/shared/services/permission-packs"
+import { createHash } from "node:crypto"
 import { mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -796,5 +797,86 @@ describe("Migrated Start now profiles", () => {
     observe(f.store, OWN, "delegated")
     const before = f.store.get(`connectionHealth.${TENANT}`)
     expect(f.restart().store.get(`connectionHealth.${TENANT}`)).toBe(before)
+  })
+})
+
+describe("Own registration sign-in across restarts", () => {
+  const SIGNED_IN = "fixture"
+  const msalCache = (accounts: string[], token: string) => JSON.stringify({
+    Account: Object.fromEntries(accounts.map(id => [`${id}-login.microsoftonline.com-${TENANT}`, {
+      home_account_id: id, environment: "login.microsoftonline.com", realm: TENANT, local_account_id: id, username: `${id}@example.test`, authority_type: "MSSTS",
+    }])),
+    AccessToken: { [`${token}-access`]: { secret: `access-${token}` } },
+    RefreshToken: { [`${token}-refresh`]: { secret: `refresh-${token}` } },
+  })
+  const account = (homeAccountId: string) => ({ tenantId: TENANT, clientId: OWN, username: `${homeAccountId}@example.test`, homeAccountId })
+
+  /** The setup wizard saves the sign-in into token-cache.bin before it connects the tenant. */
+  function wizardTenant() {
+    const f = fixture()
+    const cache = connectionCache(f.store, f.legacyCache)
+    cache.set(`msal.${OWN}`, msalCache([SIGNED_IN], "first"))
+    f.connections.enroll(TENANT, { method: "ownApp", clientId: OWN }, raw, { ...staged(OWN), cacheWrites: undefined })
+    expect(f.store.get(`msal.${OWN}`)).toBeNull()
+    return { ...f, cache }
+  }
+
+  it("stays signed in after 0.6 refreshes the token and restarts, repeatedly", () => {
+    const f = wizardTenant()
+    for (const token of ["second", "third"]) {
+      f.cache.set(`msal.${OWN}`, msalCache([SIGNED_IN], token))
+      expect(f.reopenLegacy().get(`msal.${OWN}`)).toContain(token)
+      const restarted = f.restart()
+      expect(restarted.accounts.get(TENANT)).toMatchObject({ clientId: OWN, homeAccountId: SIGNED_IN })
+    }
+  })
+
+  it.each([
+    ["signs in with another account", () => msalCache(["other"], "downgrade"), "other"],
+    ["adds another account", () => msalCache([SIGNED_IN, "other"], "downgrade"), "other"],
+    ["signs out", () => msalCache([], "downgrade"), null],
+  ] as const)("requires a fresh sign-in after a downgrade %s", (_case, written, signedIn) => {
+    const f = wizardTenant()
+    f.cache.set(`msal.${OWN}`, msalCache([SIGNED_IN], "refreshed"))
+    f.restart()
+    // 0.5.x reads the same profile client and writes the same cache and account keys.
+    f.reopenLegacy().set(`msal.${OWN}`, written())
+    const oldAppStore = f.reopen()
+    if (signedIn) accountStore(oldAppStore).set(account(signedIn))
+    else oldAppStore.delete(`auth.account.${TENANT}`)
+    const upgraded = f.restart()
+    expect(upgraded.accounts.get(TENANT)).toBeNull()
+    upgraded.accounts.set(account(SIGNED_IN))
+    upgraded.connections.recordOwnSignIn(TENANT)
+    expect(f.restart().accounts.get(TENANT)).toMatchObject({ homeAccountId: SIGNED_IN })
+  })
+
+  it("keeps a sign-in made again in 0.6 with another account", () => {
+    const f = wizardTenant()
+    const accounts = accountStore(f.store, tenant => f.connections.recordOwnSignIn(tenant))
+    f.cache.set(`msal.${OWN}`, msalCache([SIGNED_IN, "other"], "again"))
+    accounts.set(account("other"))
+    expect(f.restart().accounts.get(TENANT)).toMatchObject({ homeAccountId: "other" })
+    const main = readFileSync(new URL("../src/main/index.ts", import.meta.url), "utf8")
+    const notify = main.slice(main.indexOf("const notifyAccountChange ="), main.indexOf("// MSAL token traffic"))
+    expect(notify).toContain("connections.recordOwnSignIn(tenantId)")
+  })
+
+  it.each([
+    ["keeps", null, { homeAccountId: SIGNED_IN }],
+    ["requires a fresh sign-in for a changed cache in", [SIGNED_IN], null],
+    ["still detects a downgrade in", ["other"], null],
+  ] as const)("%s a connection recorded by an unreleased 0.6 build", (_case, cached, expected) => {
+    const f = wizardTenant()
+    const key = `auth.connection.${TENANT}`
+    const earlier = msalCache([SIGNED_IN], "first")
+    f.store.set(key, JSON.stringify({ ...JSON.parse(f.store.get(key)!), legacyCacheFingerprint: createHash("sha256").update(earlier).digest("hex") }))
+    if (cached) f.reopenLegacy().set(`msal.${OWN}`, msalCache([...cached], "changed"))
+    if (cached && cached[0] !== SIGNED_IN) accountStore(f.reopen()).set(account(cached[0]))
+    const restarted = f.restart()
+    if (expected) expect(restarted.accounts.get(TENANT)).toMatchObject(expected)
+    else expect(restarted.accounts.get(TENANT)).toBeNull()
+    expect(restarted.connections.get(TENANT)?.legacyCacheFingerprint).toMatch(/^accounts:/)
+    expect(f.restart().accounts.get(TENANT)).toEqual(restarted.accounts.get(TENANT))
   })
 })
