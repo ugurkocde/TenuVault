@@ -44,6 +44,12 @@ import { settingsHref } from "@desktop/lib/settings-section"
 import { BACKUP_SERVICES, BACKUP_SERVICE_AREAS, matchesBackupService, parseBackupService, type BackupServiceFilter } from "@desktop/lib/backup-service"
 import { LEGACY_FOLDERS } from "../../../../shared/intune/scope"
 
+import { TENUVAULT_CLIENT_ID } from "../../../../shared/tenant-connection"
+import { servicePack } from "../../../../shared/services/permission-packs"
+import { TenuVaultConsent } from "@desktop/components/TenuVaultConsent"
+
+const intuneRestorePack = servicePack("intune", "restore")
+
 type Tab = "backup" | "restore" | "schedule"
 
 const NO_BACKUPS: BackupSummary[] = []
@@ -689,6 +695,7 @@ function BackupDetails({ credentials, service, backup, first, storageAccountName
       const recorded = largeReasons.get(folder) ?? backup.notReadReasons?.[folder]
       return { folder, category, detail: recorded ? `${reason}. ${recorded}` : reason }
     })
+  const maskedItems = (backup.maskedItems ?? []).filter(item => service === "all" || matchesBackupService(item.Folder, service))
   const access = omitted.filter(entry => entry.category === "access").length
   const unknown = omitted.filter(entry => entry.category === "unknown").length
   const failedTypes = omitted.filter(entry => entry.category === "failure").length
@@ -741,6 +748,15 @@ function BackupDetails({ credentials, service, backup, first, storageAccountName
       </div>
 
       <div className="mb-6 space-y-2">
+        {maskedItems.length > 0 && <NoticeCard
+          summary="Encrypted value not saved: needs restore access"
+          action={String(credentials.appId).toLowerCase() === TENUVAULT_CLIENT_ID
+            ? <TenuVaultConsent tenantId={String(credentials.tenantId)} plan={{ packs: [intuneRestorePack] }}
+                active label="Add access" restore={{ id: "intune", label: "Intune" }} />
+            : <Link className={noticeActionClass} to={`${settingsHref("services")}&tenant=${encodeURIComponent(String(credentials.tenantId))}#service-intune`}>Add access</Link>}
+          details={<ul>{maskedItems.map(item => <li key={`${item.Folder}/${item.Id}`}>{item.Name}</li>)}</ul>}
+        />}
+
         {(statusSummary || backup.legacyReadFailure) && <NoticeCard
           summary={statusSummary || "Some older backup files could not be compared."}
           tone={kind === "failed" ? "error" : kind === "warning" ? "warning" : "neutral"}

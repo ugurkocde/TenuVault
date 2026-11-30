@@ -68,7 +68,7 @@ async function runManifest(entry: AuditLogEntry, response: Response): Promise<Ba
   const authMode = entry.job?.producer === 'backup-reader' ? 'app-only' : 'delegated'
   return manifest.RunId === entry.job?.runId && manifest.TenantId === entry.user.tenantId && manifest.AuthMode === authMode ? manifest : null
 }
-const manifestStatus = (manifest: BackupManifest): ManifestStatus => manifest.Status === 'Success' ? manifest.MaskedSecretItems?.length ? 'warnings' : 'completed'
+const manifestStatus = (manifest: BackupManifest): ManifestStatus => manifest.Status === 'Success' ? manifest.MaskedSecretItems?.some(item => !item || typeof item !== "object" || !("NeedsRestoreAccess" in item) || item.NeedsRestoreAccess !== true) ? 'warnings' : 'completed'
   : manifest.Status === 'CompletedWithWarnings' ? 'warnings' : manifest.Status === 'Failed' ? 'failed'
     : manifest.Status === 'Cancelled' ? 'cancelled' : 'uncertain'
 

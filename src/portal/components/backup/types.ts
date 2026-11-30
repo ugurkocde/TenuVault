@@ -26,6 +26,7 @@ export interface BackupSummary {
   /** Whether every type the backup was asked to cover was read; null for backups made before this was recorded. */
   coverage?: "complete" | "incomplete" | null
   /** Folders of the selected types that were not read in full. */
+  maskedItems?: Array<{ Folder: string; Id: string; Name: string }>
   notRead?: string[]
   notReadReasons?: Record<string, string>
   notReadCauses?: Record<string, BackupCoverageIssue>

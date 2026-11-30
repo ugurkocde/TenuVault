@@ -9,6 +9,8 @@ import { handleLocalBlobRequest, localAccountFromUrl } from "../src/main/storage
 import { LocalBlobStore } from "../src/main/storage/local-blob-store"
 import { localStorageAccountName } from "../src/shared/constants"
 import { compareBackups, type BackupFingerprint } from "../src/shared/intune/backup-changes"
+import { validateBackup } from "../src/portal/lib/policies/restore-validation"
+import { buildRestorePlan, buildUpdatePlan } from "../src/shared/intune/restore-plan"
 import { readObject, withMaskedSecrets } from "../src/shared/intune/read"
 import { typeForFolder, INTUNE_TYPES, type Item } from "../src/shared/intune/registry"
 import { coveredFolders, restorableFolders } from "../src/shared/intune/scope"
@@ -29,7 +31,7 @@ const profile = () => ({
 })
 
 /** An engine on local storage whose Graph decrypts OMA-URI values only when `decrypt` is on. */
-function setup(options: { decrypt?: boolean; retentionDays?: number; excludedTypes?: string[] } = {}) {
+function setup(options: { decrypt?: boolean; missingScope?: boolean; retentionDays?: number; excludedTypes?: string[] } = {}) {
   const store = new LocalBlobStore(mkdtempSync(join(tmpdir(), "tv-masked-")), [randomBytes(32)])
   const graphPaths: string[] = []
   let decrypt = options.decrypt ?? false
@@ -46,7 +48,7 @@ function setup(options: { decrypt?: boolean; retentionDays?: number; excludedTyp
       if (path.includes("getOmaSettingPlainTextValue")) {
         return withServerDate(decrypt
           ? Response.json({ value: "plain-key" })
-          : Response.json({ error: { code: "Forbidden", message: "Forbidden" } }, { status: 403 }), new Date(clock))
+          : Response.json({ error: { code: "Forbidden", message: options.missingScope ? "This operation requires DeviceManagementConfiguration.ReadWrite.All." : "Forbidden" } }, { status: 403 }), new Date(clock))
       }
       if (path.startsWith("/beta/")) return withServerDate(Response.json({ value: [] }), new Date(clock))
       throw new Error(`unexpected ${url}`)
@@ -88,11 +90,38 @@ describe("masked OMA-URI values", () => {
     expect(backupGaps(metadata, ["DeviceConfigurations"])!.missing).toEqual([{ reason: "masked", folders: ["DeviceConfigurations"] }])
   })
 
+  it("keeps a delegated profile when the encrypted value needs restore access", async () => {
+    const { run } = setup({ missingScope: true })
+    const { job, metadata, read } = await run("manual")
+
+    expect(job).toMatchObject({ status: "Completed", coverage: "incomplete", failures: 0, results: { warnings: 0 } })
+    expect(metadata.Status).toBe("Success")
+    expect(metadata.MaskedSecretItems).toEqual([{ Folder: "DeviceConfigurations", Id: "cfg1", Name: "Wi-Fi", NeedsRestoreAccess: true }])
+    const item = metadata.Items["DeviceConfigurations/cfg1"]
+    expect(item.secretsMasked).toBe(true)
+    const saved = await read(`DeviceConfigurations/${item.file}`)
+    expect(saved.omaSettings[0].value).toBe("****")
+    expect(() => buildRestorePlan(deviceConfigurations, saved)).toThrow(/masked OMA-URI value/)
+    expect(() => buildUpdatePlan(deviceConfigurations, saved, "cfg1")).toThrow(/masked OMA-URI value/)
+    const validation = await validateBackup({
+      backupId: job.backupFolder!,
+      metadata,
+      listedPaths: [`${job.backupFolder}/DeviceConfigurations/${item.file}`],
+      readSnapshot: async () => ({ ok: true, snapshot: saved }),
+    })
+    expect(validation.items[0]?.checks).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: "read", ok: true }),
+      expect.objectContaining({ id: "fingerprint", ok: true }),
+      expect.objectContaining({ id: "payload", ok: false, detail: expect.stringContaining("masked OMA-URI value") }),
+    ]))
+  })
+
   it("still fails the object when a backup with the admin's sign-in cannot decrypt a value", async () => {
     const { run } = setup()
     const { job, metadata } = await run("manual")
 
     expect(job.failures).toBe(1)
+    expect(job.results?.warnings).toBe(1)
     expect(metadata.AuthMode).toBe("delegated")
     expect(metadata.MaskedSecretItems).toBeUndefined()
     expect(metadata.Items["DeviceConfigurations/cfg1"]).toBeUndefined()
