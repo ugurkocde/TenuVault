@@ -168,7 +168,7 @@ export type BackupCompleteness = "complete" | "warnings" | "incomplete"
  */
 export function backupCompleteness(status: unknown): BackupCompleteness {
   const value = String(status ?? "").toLowerCase()
-  if (value === "success" || value === "completed") return "complete"
+  if (value === "success" || value === "succeeded" || value === "completed") return "complete"
   if (value === "completedwithwarnings") return "warnings"
   return "incomplete"
 }

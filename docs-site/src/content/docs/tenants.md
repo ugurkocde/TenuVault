@@ -100,9 +100,9 @@ The Drift tile and the audit part of Recent Activity come from the audit log. Th
 
 <figure class="docs-screenshot">
   <a href="/images/screenshots/dashboard.webp" aria-label="Open full-size screenshot: dashboard">
-    <img src="/images/screenshots/dashboard.webp" alt="The selected tenant dashboard shows backup freshness, success rate and policy totals" width="2880" height="2000" loading="lazy" decoding="async" />
+    <img src="/images/screenshots/dashboard.webp" alt="The selected tenant dashboard shows backup freshness, the share of backups completed without warnings and policy totals" width="2880" height="2000" loading="lazy" decoding="async" />
   </a>
-  <figcaption>The selected tenant dashboard shows backup freshness, success rate and policy totals. Example tenant data. Select the image to view it full size.</figcaption>
+  <figcaption>The selected tenant dashboard shows backup freshness, the share of backups completed without warnings and policy totals. Example tenant data. Select the image to view it full size.</figcaption>
 </figure>
 
 ## The All tenants overview
