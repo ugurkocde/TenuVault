@@ -27,6 +27,9 @@ import type { FeatureTabProps } from "../types"
 import { TeamsCardTile } from "./CardLayoutEditor"
 import { SetupStatusCard, SetupWizardButton } from "./AlertsSetupWizard"
 import { useOptionalPermission } from "./optional-permissions"
+import { PRIVATE_ADDRESS_CONFIRMATION, SyslogChannelFields } from "./SyslogChannelFields"
+import { syslogNoteFor, useSyslogForm } from "./syslog-form"
+import { useConfirm } from "~/components/ConfirmDialog"
 import type { OptionalPermissionStatus } from "../../../shared/services/optional-permissions"
 import {
   categoryLabel,
@@ -230,12 +233,13 @@ function DeliveriesTile({ tenant, data, onChanged }: { tenant: Tenant; data: Not
 function DeliveryDialog({ tenant, deliveryId, onClose }: { tenant: Tenant; deliveryId: string; onClose: () => void }) {
   const detail = useQuery({ queryKey: ["notifications-delivery", tenant.credentials?.tenantId, deliveryId], queryFn: () => notificationsApi.getDelivery(tenant, deliveryId) })
   const layout = useQuery({ queryKey: ["notifications-card-layout", tenant.credentials?.tenantId], queryFn: () => notificationsApi.getCardLayout(tenant), staleTime: 60_000 })
-  const [view, setView] = useState<"message" | "teams" | "json">("message")
+  const [view, setView] = useState<"message" | "teams" | "json" | "syslog">("message")
   const envelope = detail.data?.envelope
   useEffect(() => {
     if (detail.data?.channelKind === "teams") setView("teams")
     else if (detail.data?.channelKind === "webhook") setView("json")
-  }, [detail.data?.channelKind])
+    else if (detail.data?.syslogLine) setView("syslog")
+  }, [detail.data?.channelKind, detail.data?.syslogLine])
   return (
     <Dialog open onOpenChange={(next) => !next && onClose()}>
       <DialogContent className="max-h-[90vh] max-w-3xl overflow-y-auto">
@@ -250,12 +254,18 @@ function DeliveryDialog({ tenant, deliveryId, onClose }: { tenant: Tenant; deliv
         {envelope && (
           <div className="space-y-3">
             <div className="flex flex-wrap gap-2" role="group" aria-label="Show as">
-              {(["message", "teams", "json"] as const).map((entry) => (
-                <button key={entry} type="button" className={pillClass(view === entry)} aria-pressed={view === entry} onClick={() => setView(entry)}>{entry === "message" ? "Email" : entry === "teams" ? "Teams card" : detail.data?.request ? "Webhook request" : "Webhook JSON"}</button>
+              {([...(detail.data?.syslogLine ? ["syslog"] as const : []), "message", "teams", "json"] as const).map((entry) => (
+                <button key={entry} type="button" className={pillClass(view === entry)} aria-pressed={view === entry} onClick={() => setView(entry)}>{entry === "syslog" ? "Syslog message" : entry === "message" ? "Email" : entry === "teams" ? "Teams card" : detail.data?.request ? "Webhook request" : "Webhook JSON"}</button>
               ))}
             </div>
             {view === "message" && <iframe title="Email as sent" sandbox="" className="h-[520px] w-full rounded-2xl border border-gray-200 bg-white" srcDoc={`<!doctype html><meta charset="utf-8">${emailHtml(envelope)}`} />}
             {view === "teams" && <div className="rounded-2xl bg-gray-50 p-4 dark:bg-gray-900"><CardPreview card={cardOf(teamsWorkflowsPayload(envelope, styleFor(layout.data?.layout ?? DEFAULT_CARD_LAYOUT, envelope.type)))} theme="light" /></div>}
+            {view === "syslog" && detail.data?.syslogLine && (
+              <div className="space-y-1">
+                <pre className="max-h-[520px] overflow-auto whitespace-pre-wrap break-all rounded-2xl bg-gray-50 p-4 text-xs text-gray-800 dark:bg-gray-900 dark:text-gray-100" tabIndex={0}>{detail.data.syslogLine}</pre>
+                <p className="text-xs text-gray-500">{detail.data.syslogBytes ?? 0} bytes, sent after its length and a space (RFC 5425). Delivered means the TLS write completed; syslog sends no receipt.</p>
+              </div>
+            )}
             {view === "json" && detail.data?.request && <WebhookRequestPanel request={detail.data.request} />}
             {view === "json" && !detail.data?.request && <pre className="max-h-[520px] overflow-auto rounded-2xl bg-gray-50 p-4 text-xs text-gray-800 dark:bg-gray-900 dark:text-gray-100" tabIndex={0}>{JSON.stringify(envelope, null, 2)}</pre>}
             <p className="text-xs text-gray-500">Built again from the stored event with today's design, so a card layout changed since may look different from what arrived.</p>
@@ -298,10 +308,10 @@ function ChannelsTile({ tenant, channels, rules, licensed, active, onChanged }: 
   const [adding, setAdding] = useState(false)
   const [editing, setEditing] = useState<PublicChannel | null>(null)
   const [removing, setRemoving] = useState<PublicChannel | null>(null)
-  const [preview, setPreview] = useState<string | null>(null)
+  const [preview, setPreview] = useState<{ body: string; syslogLine?: string; syslogBytes?: number } | null>(null)
   const hasLocal = channels.some((channel) => channel.kind === "local")
   const addLocal = useMutation({ mutationFn: () => notificationsApi.addChannel(tenant, { kind: "local" }), onSuccess: () => { toast("Local notifications on", "success"); onChanged() }, onError: failed })
-  const showPreview = useMutation({ mutationFn: (channelId: string) => notificationsApi.previewEvent(tenant, channelId), onSuccess: (result) => setPreview(result.body), onError: failed })
+  const showPreview = useMutation({ mutationFn: (channelId: string) => notificationsApi.previewEvent(tenant, channelId), onSuccess: (result) => setPreview(result), onError: failed })
   const rulesUsing = (channel: PublicChannel) => rules.filter((rule) => rule.channelIds.includes(channel.id))
 
   return (
@@ -343,9 +353,13 @@ function ChannelsTile({ tenant, channels, rules, licensed, active, onChanged }: 
         <DialogContent className="max-w-2xl">
           <DialogHeader>
             <DialogTitle>Event preview</DialogTitle>
-            <DialogDescription>This is the test event for this channel. Webhooks receive it in their body format (shown here for a webhook channel), Teams as an Adaptive Card, email as a formatted message, built from these same fields.</DialogDescription>
+            <DialogDescription>
+              {preview?.syslogLine
+                ? `The syslog message this channel sends for the test event (${preview.syslogBytes ?? 0} bytes). On the wire it is preceded by its length in bytes and a space (RFC 5425).`
+                : "This is the test event for this channel. Webhooks receive it in their body format (shown here for a webhook channel), Teams as an Adaptive Card, email as a formatted message, built from these same fields."}
+            </DialogDescription>
           </DialogHeader>
-          <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-all rounded-2xl bg-gray-50 p-4 text-xs text-gray-800 dark:bg-gray-900 dark:text-gray-100" tabIndex={0}>{preview}</pre>
+          <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-all rounded-2xl bg-gray-50 p-4 text-xs text-gray-800 dark:bg-gray-900 dark:text-gray-100" tabIndex={0}>{preview?.syslogLine ?? preview?.body}</pre>
         </DialogContent>
       </Dialog>
     </Tile>
@@ -354,6 +368,7 @@ function ChannelsTile({ tenant, channels, rules, licensed, active, onChanged }: 
 
 function channelTarget(channel: PublicChannel): string {
   if (channel.kind === "local") return "System notification on this computer"
+  if (channel.kind === "syslog" && channel.syslog) return `${channel.syslog.host.includes(":") ? `[${channel.syslog.host}]` : channel.syslog.host}:${channel.syslog.port}, ${channel.syslog.format.toUpperCase()}`
   if (channel.kind === "email") return channel.recipients.map((recipient) => (recipient.type === "address" ? recipient.address : recipient.displayName ?? `Group ${recipient.groupId}`)).join(", ")
   return channel.urlHost ?? CHANNEL_KIND_LABELS[channel.kind]
 }
@@ -404,6 +419,7 @@ function ChannelRow({ tenant, channel, licensed, ruleCount, onChanged, onEdit, o
         {last ? `${last.ok ? "Last delivery succeeded" : `Last delivery failed after ${last.attempts} attempts: ${last.error ?? "unknown error"}`} (${formatTime(last.at)}${last.test ? ", test" : ""})` : "Nothing delivered yet."}
       </p>
       {mailWarning && <p className="text-xs text-amber-700" role="status">{mailWarning}</p>}
+      {channel.kind === "syslog" && <p className="text-xs text-gray-500">Sends only while TenuVault runs on this computer and can reach the collector.</p>}
       <div className="flex flex-wrap gap-2">
         <Button type="button" size="sm" variant="outline" onClick={() => update.mutate(!channel.enabled)} disabled={update.isPending || (!licensed && !channel.enabled)}>{channel.enabled ? "Turn off" : "Turn on"}</Button>
         <Button type="button" size="sm" variant="outline" onClick={onEdit} disabled={!licensed}><Pencil className="h-4 w-4" aria-hidden="true" />Edit</Button>
@@ -552,6 +568,8 @@ function ChannelDialog({ tenant, channel, open, onClose, onSaved }: { tenant: Te
   const groupWarning = useGroupRecipientPermissionWarning(tenant)
   const editing = Boolean(channel)
   const [kind, setKind] = useState<ChannelKind>(channel?.kind ?? "teams")
+  const syslog = useSyslogForm(channel)
+  const { confirm, confirmDialog } = useConfirm()
   const [title, setTitle] = useState(channel?.title ?? "")
   const [url, setUrl] = useState("")
   const [headerName, setHeaderName] = useState(channel?.headerName ?? "")
@@ -600,14 +618,14 @@ function ChannelDialog({ tenant, channel, open, onClose, onSaved }: { tenant: Te
             ? "Add the secret value for this header, or clear the header name."
             : null
   const needsUrl = (kind === "webhook" || kind === "teams") && !editing
-  const valid = kind === "email" ? recipients.length > 0 : kind === "local" ? true : (!needsUrl || Boolean(url.trim())) && (!signRequests || hasSecretValue) && !headerPairIncomplete && !needsPresetSecret
+  const valid = kind === "syslog" ? syslog.valid : kind === "email" ? recipients.length > 0 : kind === "local" ? true : (!needsUrl || Boolean(url.trim())) && (!signRequests || hasSecretValue) && !headerPairIncomplete && !needsPresetSecret
   const save = useMutation({
     mutationFn: () => {
       if (!channel) {
         return notificationsApi.addChannel(tenant, {
           kind,
           title: title.trim() || undefined,
-          ...(kind === "email"
+          ...(kind === "syslog" ? syslog.request() : kind === "email"
             ? { recipients }
             : {
                 url: url.trim(),
@@ -635,10 +653,12 @@ function ChannelDialog({ tenant, channel, open, onClose, onSaved }: { tenant: Te
         }
       }
       if (kind === "email") body.recipients = recipients
+      if (kind === "syslog") Object.assign(body, syslog.request())
       return notificationsApi.updateChannel(tenant, channel.id, body)
     },
     onSuccess: (result) => { toast(editing ? "Channel saved" : "Channel added", "success"); onSaved(result.channel) },
-    onError: failed,
+    // Syslog errors belong next to the field they are about; the others keep the toast.
+    onError: (error) => (kind === "syslog" ? syslog.fail(error) : failed(error)),
   })
   return (
     <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
@@ -647,7 +667,9 @@ function ChannelDialog({ tenant, channel, open, onClose, onSaved }: { tenant: Te
           <DialogTitle>{editing ? `Edit ${channel!.title}` : "Add a channel"}</DialogTitle>
           <DialogDescription>
             {editing
-              ? "URLs and secrets are never shown again. Leave those fields empty to keep what is stored. Alerts that send to this channel keep working, and queued deliveries go to the new address."
+              ? kind === "syslog"
+                ? "Changes apply to queued deliveries too. Alerts that send to this channel keep working."
+                : "URLs and secrets are never shown again. Leave those fields empty to keep what is stored. Alerts that send to this channel keep working, and queued deliveries go to the new address."
               : "Notifications carry names, counts, statuses, timestamps and the names of changed settings, never their values. Addresses, URLs and secrets entered here stay on this computer and are never shown again in full."}
           </DialogDescription>
         </DialogHeader>
@@ -661,6 +683,7 @@ function ChannelDialog({ tenant, channel, open, onClose, onSaved }: { tenant: Te
                 <option value="teams">Teams channel (Workflows)</option>
                 <option value="email">Email</option>
                 <option value="webhook">Webhook (https POST)</option>
+                <option value="syslog">Syslog over TLS (SIEM collector)</option>
               </select>
             </label>
           )}
@@ -724,6 +747,8 @@ function ChannelDialog({ tenant, channel, open, onClose, onSaved }: { tenant: Te
               <p className="text-xs text-gray-500">The secret value is stored on this computer, sent only to your endpoint, and never shown again.</p>
             </>
           )}
+          {kind === "syslog" && <SyslogChannelFields form={syslog} channel={channel} confirmPrivate={() => confirm(PRIVATE_ADDRESS_CONFIRMATION)} />}
+          {kind === "syslog" && syslog.formError && <p className="text-sm text-red-700" role="alert">{syslog.formError}</p>}
           {kind === "email" && (
             <>
               <RecipientRows tenant={tenant} rows={rows} onChange={setRows} />
@@ -737,6 +762,7 @@ function ChannelDialog({ tenant, channel, open, onClose, onSaved }: { tenant: Te
             <Button type="submit" disabled={save.isPending || !valid}>{save.isPending ? "Saving" : editing ? "Save channel" : "Add channel"}</Button>
           </div>
         </form>
+        {confirmDialog}
       </DialogContent>
     </Dialog>
   )
@@ -808,14 +834,15 @@ function useCopyForWatcher(tenant: Tenant) {
     mutationFn: () => notificationsApi.exportWatcherAlerts(tenant),
     onSuccess: async (result) => {
       if (result.document.alerts.length === 0) {
-        toast("No alert sends to a webhook, Teams or email channel, so there is nothing for the Azure watcher. It cannot use This computer channels.", "error")
+        toast("No alert sends to a webhook, Teams or email channel, so there is nothing for the Azure watcher. It cannot use This computer or syslog channels.", "error")
         return
       }
       try {
         await navigator.clipboard.writeText(result.json)
-        const skipped = result.skipped.length ? ` Left out (only This computer channels): ${result.skipped.join(", ")}.` : ""
+        const skipped = result.skipped.length ? ` Left out (only This computer or syslog channels): ${result.skipped.join(", ")}.` : ""
+        const syslog = result.desktopOnlySyslog?.length ? ` Syslog channels stay on this computer and are not copied.` : ""
         const uncovered = result.uncovered.length ? ` The watcher will not send ${result.uncovered.map((type) => EVENT_TYPE_LABELS[type] ?? type).join(", ")}: no alert takes them.` : ""
-        toast(`Alerts copied. Save them as a .json file and pass it to the watcher setup with -AlertRulesPath, or use Update watcher on the Azure watcher card.${skipped}${uncovered}`, "success")
+        toast(`Alerts copied. Save them as a .json file and pass it to the watcher setup with -AlertRulesPath, or use Update watcher on the Azure watcher card.${skipped}${syslog}${uncovered}`, "success")
       } catch {
         toast("The alerts could not be copied to the clipboard.", "error")
       }
@@ -845,9 +872,10 @@ function WatcherSyncCard({ tenant, data, onChanged }: { tenant: Tenant; data: No
   const push = useMutation({
     mutationFn: () => notificationsApi.pushWatcherAlerts(tenant),
     onSuccess: (result) => {
-      const skipped = result.skipped?.length ? ` Left out (only This computer channels): ${result.skipped.join(", ")}.` : ""
+      const skipped = result.skipped?.length ? ` Left out (only This computer or syslog channels): ${result.skipped.join(", ")}.` : ""
+      const syslog = result.desktopOnlySyslog?.length ? ` Syslog channels stay on this computer and are not copied.` : ""
       const uncovered = result.uncovered?.length ? ` The watcher will not send ${result.uncovered.map((type) => EVENT_TYPE_LABELS[type] ?? type).join(", ")}: no alert takes them.` : ""
-      toast(`Alerts sent to the Azure watcher. It uses them from its next run.${skipped}${uncovered}`, "success")
+      toast(`Alerts sent to the Azure watcher. It uses them from its next run.${skipped}${syslog}${uncovered}`, "success")
       onChanged()
     },
     onError: (error) => { failed(error); onChanged() },
@@ -957,7 +985,7 @@ function RulesTile({ tenant, data, plan, prefill, onPrefillUsed, onChanged }: { 
       )}
       <ul className="divide-y divide-gray-100 dark:divide-gray-800">
         {rules.map((rule) => (
-          <RuleRow key={rule.id} tenant={tenant} rule={rule} licensed={licensed} blockers={blockersOf(rule)} onChanged={onChanged} onEdit={() => setEditing(rule)} channelTitle={channelTitle} removedChannels={rule.channelIds.filter((id) => !known.has(id)).length} />
+          <RuleRow key={rule.id} tenant={tenant} rule={rule} licensed={licensed} blockers={blockersOf(rule)} onChanged={onChanged} onEdit={() => setEditing(rule)} channelTitle={channelTitle} removedChannels={rule.channelIds.filter((id) => !known.has(id)).length} syslogNote={syslogNoteFor(rule, channels)} />
         ))}
       </ul>
       {adding && <RuleDialog tenant={tenant} data={data} draft={adding} open onClose={() => setAdding(null)} onSaved={() => { setAdding(null); onChanged() }} onChannelAdded={onChanged} />}
@@ -969,7 +997,7 @@ function RulesTile({ tenant, data, plan, prefill, onPrefillUsed, onChanged }: { 
 
 const watchesChanges = (types: NotificationEventType[]) => types.some((type) => type === "intune.change" || type === "entra.change")
 
-function RuleRow({ tenant, rule, licensed, blockers, onChanged, onEdit, channelTitle, removedChannels }: { tenant: Tenant; rule: NotificationRule; licensed: boolean; blockers: AlertBlocker[]; onChanged: () => void; onEdit: () => void; channelTitle: (id: string) => string; removedChannels: number }) {
+function RuleRow({ tenant, rule, licensed, blockers, onChanged, onEdit, channelTitle, removedChannels, syslogNote }: { tenant: Tenant; rule: NotificationRule; licensed: boolean; blockers: AlertBlocker[]; onChanged: () => void; onEdit: () => void; channelTitle: (id: string) => string; removedChannels: number; syslogNote?: string | null }) {
   const update = useMutation({ mutationFn: (enabled: boolean) => notificationsApi.updateRule(tenant, rule.id, { enabled }), onSuccess: onChanged, onError: failed })
   const revoke = useMutation({ mutationFn: () => notificationsApi.revokeRule(tenant, rule.id), onSuccess: () => { toast("Alert removed", "success"); onChanged() }, onError: failed })
   const test = useMutation({
@@ -998,6 +1026,7 @@ function RuleRow({ tenant, rule, licensed, blockers, onChanged, onEdit, channelT
       <p className="text-sm text-gray-600">{rule.eventTypes.map((type) => EVENT_TYPE_LABELS[type] ?? type).join(", ")}</p>
       {narrowed && <p className="text-sm text-gray-600">Changes: {narrowed}</p>}
       <p className="text-sm text-gray-500">To: {rule.channelIds.map(channelTitle).join(", ") || "no channels"}</p>
+      {syslogNote && <p className="text-xs text-gray-600">{syslogNote}</p>}
       <BlockerList blockers={blockers} />
       {(removedChannels > 0 || liveChannels === 0) && <p className="text-xs text-amber-700" role="status">Edit the alert to pick a channel. Removed channels are dropped when you save.</p>}
       <div className="flex flex-wrap gap-2">

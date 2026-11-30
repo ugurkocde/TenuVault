@@ -70,7 +70,7 @@ export function localFindings(deps: FeatureDeps, tenantId: string, plan: Watcher
 
   const { document, desktopOnlySyslog } = watcherAlertsDocument(deps, tenantId)
   if (desktopOnlySyslog.length) {
-    findings.push({ severity: "info", code: "syslog-desktop-only", message: `Syslog channels stay on this computer: a watcher in Azure cannot reach a collector inside your network. ${desktopOnlySyslog.length === 1 ? `The alert ${desktopOnlySyslog[0]} sends` : `The alerts ${desktopOnlySyslog.join(", ")} send`} to syslog only while this computer is on and TenuVault runs.` })
+    findings.push({ severity: "warn", code: "syslog-desktop-only", message: `Syslog channels stay on this computer: a watcher in Azure cannot reach a collector inside your network. ${desktopOnlySyslog.length === 1 ? `The alert ${desktopOnlySyslog[0]} sends` : `The alerts ${desktopOnlySyslog.join(", ")} send`} to syslog only while this computer is on and TenuVault runs.` })
   }
   if (document.alerts.length === 0 && plan.destinationKinds.length === 0) {
     findings.push({ severity: "block", code: "no-alerts", message: "No alert sends to a Teams, email or webhook channel, so a watcher would have nothing to run." })

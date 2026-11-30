@@ -518,7 +518,7 @@ export function SetupWizard({ tenant, data, onClose, onChanged }: { tenant: Tena
                 {!watcherDestination && (
                   <p className="flex gap-2 text-sm text-amber-800 dark:text-amber-200" role="status">
                     <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-                    <span>Pick a Teams, email or existing webhook destination in the first step first. The watcher cannot send to this computer.</span>
+                    <span>{destKind === "syslog" ? "Pick a Teams, email or existing webhook destination in the first step first. The watcher cannot reach a syslog collector inside your network: syslog channels only send from this computer." : "Pick a Teams, email or existing webhook destination in the first step first. The watcher cannot send to this computer."}</span>
                   </p>
                 )}
                 <div className="grid gap-3 sm:grid-cols-2">
@@ -618,7 +618,7 @@ export function SetupWizard({ tenant, data, onClose, onChanged }: { tenant: Tena
                   {!watcherDestination && (
                     <p className="flex gap-2 text-sm text-amber-800 dark:text-amber-200" role="status">
                       <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-                      <span>Your destination is this computer, which the Azure watcher cannot send to. The watcher can still be set up in Azure, but alerts will not hand over to it until an alert sends to a Teams, email or webhook channel. Pick one in the first step, or add one later and use Update watcher on the Alerts tab.</span>
+                      <span>{destKind === "syslog" ? "Your destination is a syslog channel, which only sends from this computer: the Azure watcher cannot reach a collector inside your network." : "Your destination is this computer, which the Azure watcher cannot send to."}{" "}The watcher can still be set up in Azure, but alerts will not hand over to it until an alert sends to a Teams, email or webhook channel. Pick one in the first step, or add one later and use Update watcher on the Alerts tab.</span>
                     </p>
                   )}
                 </div>

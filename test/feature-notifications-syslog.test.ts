@@ -192,6 +192,6 @@ describe("Azure watcher and syslog channels", () => {
     const syslog = (await addSyslog(w)).body.channel
     await call(w.routes, PATH, { tenantId: TENANT_A, action: "add-rule", title: "SIEM", eventTypes: ["backup.failed"], minSeverity: "info", channelIds: [syslog.id] })
     const findings = localFindings(w.deps, TENANT_A, normalizeWatcherDeployPlan(w.deps, TENANT_A, {}))
-    expect(findings).toContainEqual(expect.objectContaining({ severity: "info", code: "syslog-desktop-only", message: expect.stringMatching(/The alert SIEM sends to syslog only while this computer is on/) }))
+    expect(findings).toContainEqual(expect.objectContaining({ severity: "warn", code: "syslog-desktop-only", message: expect.stringMatching(/The alert SIEM sends to syslog only while this computer is on/) }))
   })
 })
