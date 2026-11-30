@@ -7,7 +7,7 @@ import type { CloudBackupConfig, CloudBackupStatus } from "../../src/shared/clou
 vi.mock("@desktop/lib/bridge", () => ({ bridge: { backups: { scope: async () => ({ scope: { excluded: [] } }) } } }))
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-it("asks for a coverage update until the Azure runbook reports 1.6.1 or later", async () => {
+it("asks for a runbook update until Azure reports version 1.7.0 or later", async () => {
   const config: CloudBackupConfig = {
     tenantId: "tenant", subscriptionId: "subscription", resourceGroup: "rg", automationAccount: "automation",
     storageAccount: "store", scheduleName: "Daily", frequency: "daily", time: "", weekday: 0, timeZone: "UTC", tenantKey: "tenant", linked: true,
@@ -25,13 +25,13 @@ it("asks for a coverage update until the Azure runbook reports 1.6.1 or later", 
   try {
     await render("1.5.0")
     expect.soft(node.textContent).toContain("Run the setup script again with the same values")
-    expect.soft(node.textContent).toContain("accurate change reports")
-    await render("1.6.0")
-    expect.soft(node.textContent).toContain("accurate change reports")
+    expect.soft(node.textContent).toContain("include the latest Intune types in scheduled backups")
     await render("1.6.1")
-    expect.soft(node.textContent).not.toContain("accurate change reports")
+    expect.soft(node.textContent).toContain("include the latest Intune types in scheduled backups")
     await render("1.7.0")
-    expect.soft(node.textContent).not.toContain("accurate change reports")
+    expect.soft(node.textContent).not.toContain("Update the Azure backup runbook.")
+    await render("1.10.0")
+    expect.soft(node.textContent).not.toContain("Update the Azure backup runbook.")
     await render("1.1.0")
     expect(node.textContent).toContain("recovery key from Key Vault")
   } finally {
