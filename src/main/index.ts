@@ -1825,11 +1825,21 @@ async function bootstrap(): Promise<void> {
     catch (error) { return { status: "error", issue: wizardFailure(error).error } }
     // Consent is a browser receipt only. wizardStage checks the signed-in tenant and the permissions Microsoft returns.
     if (tenant === ORGANIZATIONS && action !== "open" && action !== "handoff") return { status: "error", issue: { code: "invalid_request", message: "Sign in first to check permissions." } }
+    // The tenant is not connected yet, so its account lives only in this request's staged cache. After a confirmed
+    // consent Check again signs in once without a prompt, then waits with silent token requests for that account.
+    const staged = stageConnectionCache(cache, TENUVAULT_CLIENT_ID)
+    let signedIn: { tenant: string; homeAccountId: string } | undefined
     return packConsent.act(tenant, pack, action, async id => {
       if (wizardExistingTenant(id) || !await license.tenuvaultAppEnabled(true) || wizardExistingTenant(id)) return null
       const packs = tenantPermissionPacks(choice, { azure: false, audit: false })
       return [{ id: "onboarding-backup", label: "selected backup", resource: "graph", scopes: [...new Set(packs.flatMap(item => item.scopes))] }, ...packs]
-    }, { recheck: null }).finally(returnToApp)
+    }, {
+      signInForPack: (id, selectedPack, checkOnly) => auth.signInForPack(id, staged.plugin, selectedPack, checkOnly, undefined, homeAccountId => { signedIn = { tenant: id, homeAccountId } }),
+      recheck: async (id, selectedPack) => {
+        if (signedIn?.tenant !== id) throw new ConnectionSwitchError("sign_in_required", "Microsoft needs you to sign in. Select Sign in to continue.")
+        await auth.silentPackCheck({ tenantId: id, homeAccountId: signedIn.homeAccountId }, staged.plugin, selectedPack)
+      },
+    }).finally(returnToApp)
   })
   handleTrusted("setup:enrollOwnApp", (_event, tenant, clientId, profile, value) => {
     try {
