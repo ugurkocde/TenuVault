@@ -500,8 +500,8 @@ function History({ drills, onOpen, onPdf, onDelete }: { drills: Listed[]; onOpen
                 <td className="py-2.5 pr-4"><button type="button" className="text-left text-gray-900 hover:underline" onClick={() => onOpen(drill.id)}>{formatDate(drill.startedAt)}</button>{drill.status !== "completed" && <span className="ml-2 text-xs text-red-700">{drill.status === "running" ? "Running" : "Did not finish"}</span>}</td>
                 <td className="py-2.5 pr-4 tabular-nums">{drill.summary.items}</td>
                 <td className="py-2.5 pr-4 tabular-nums">{drill.summary.matched}</td>
-                <td className="py-2.5 pr-4 tabular-nums">{formatSeconds(drill.restoreSeconds)}</td>
-                <td className="py-2.5 pr-4 tabular-nums">{formatSeconds(drill.totalSeconds)}</td>
+                <td className="whitespace-nowrap py-2.5 pr-4 tabular-nums">{formatSeconds(drill.restoreSeconds)}</td>
+                <td className="whitespace-nowrap py-2.5 pr-4 tabular-nums">{formatSeconds(drill.totalSeconds)}</td>
                 <td className="py-2.5 pr-4 tabular-nums">{drill.summary.pendingCopies}</td>
                 <td className="py-2.5 text-right">
                   <div className="inline-flex gap-2">
