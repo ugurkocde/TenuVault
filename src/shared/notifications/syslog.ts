@@ -35,10 +35,13 @@ export const SYSLOG_SEVERITY: Record<NotificationSeverity, number> = { info: 6, 
 
 export const SYSLOG_DEFAULT_APP_NAME = "TenuVault"
 
-/** What a frame aims for: well inside what every receiver must take. */
-export const SYSLOG_TARGET_BYTES = 4096
-/** The hard ceiling per frame. RFC 5425 receivers should handle 8192 octets, and QRadar cuts events at 8,192 bytes by default. */
-export const SYSLOG_MAX_BYTES = 8192
+/**
+ * The hard cap of one syslog message (header and MSG) in UTF-8 bytes. RFC 5425 receivers must
+ * take 2048 octets and should take 8192, but QRadar's TCP syslog log sources default to a
+ * maximum payload of 4,096 bytes (IBM documentation, not checked against a live QRadar), so an
+ * event is shortened to fit 4,096 and the docs say how to raise the log source's limit.
+ */
+export const SYSLOG_MAX_BYTES = 4096
 
 /** A syslog channel as stored. No secret: the CA certificate is public data. */
 export interface SyslogSettings {
@@ -297,13 +300,13 @@ export interface SyslogMessage {
 }
 
 /**
- * One event as one syslog message and frame. The formatter gets what is left of the target size
- * after the header, shortens the event to fit and flags it as truncated. The hard ceiling holds
+ * One event as one syslog message and frame. The formatter gets what is left of the cap after
+ * the header, shortens the event to fit (items first) and flags it as truncated. The cap holds
  * whatever a formatter returns: a last resort cut on a character boundary.
  */
 export function buildSyslogMessage(envelope: NotificationEnvelope, settings: Pick<SyslogSettings, "facility" | "appName" | "format">, context: { hostname: string | null; deviceVersion: string }): SyslogMessage {
   const header = syslogHeader({ facility: settings.facility, severity: envelope.severity, occurredAt: envelope.occurredAt, hostname: context.hostname, appName: settings.appName, msgId: envelope.type })
-  let message = header + syslogBody(envelope, settings.format, context.deviceVersion, SYSLOG_TARGET_BYTES - utf8Length(header))
+  let message = header + syslogBody(envelope, settings.format, context.deviceVersion, SYSLOG_MAX_BYTES - utf8Length(header))
   if (utf8Length(message) > SYSLOG_MAX_BYTES) message = cutUtf8(message, SYSLOG_MAX_BYTES)
   return { message, frame: octetFrame(message), bytes: utf8Length(message) }
 }

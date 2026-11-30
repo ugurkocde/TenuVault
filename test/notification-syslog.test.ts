@@ -11,7 +11,6 @@ import {
   parseIpv6,
   parseSyslogHost,
   SYSLOG_MAX_BYTES,
-  SYSLOG_TARGET_BYTES,
   syslogHeader,
   syslogPri,
 } from "../src/shared/notifications/syslog"
@@ -71,13 +70,14 @@ describe("RFC 5424 header and RFC 5425 framing", () => {
     }
   })
 
-  it("keeps a large event under the 4 KB target and marks it truncated, never over the 8 KB ceiling", () => {
+  it("keeps a large event within the 4,096 byte cap, header included, and marks it truncated", () => {
     const items = Array.from({ length: 20 }, (_, index) => ({ title: `Policy ${index} ${"Ä".repeat(140)}`, detail: "x".repeat(150) }))
     const big = envelope({ items, moreCount: 400, summary: "S".repeat(1000), details: Array.from({ length: 20 }, (_, index) => ({ label: `Label ${index}`, value: "v".repeat(400) })) })
     for (const format of ["cef", "leef-1.0", "leef-2.0"] as const) {
       const built = buildSyslogMessage(big, { facility: 16, appName: "TenuVault", format }, { hostname: "H".repeat(255), deviceVersion: "0.6.0" })
-      expect(built.bytes).toBeLessThanOrEqual(SYSLOG_TARGET_BYTES)
+      expect(SYSLOG_MAX_BYTES).toBe(4096)
       expect(built.bytes).toBeLessThanOrEqual(SYSLOG_MAX_BYTES)
+      expect(Buffer.byteLength(built.message, "utf8")).toBeLessThanOrEqual(4096)
       expect(built.message).toMatch(format === "cef" ? /cs6=truncated/ : /truncated=true/)
       // The left out lines are counted, not silently dropped.
       expect(built.message).toMatch(/\(\+\d+ more\)/)
@@ -146,7 +146,7 @@ describe("LEEF", () => {
   it("uses the same CEF line the webhook channel sends", () => {
     const event = envelope()
     const built = buildSyslogMessage(event, { facility: 16, appName: "TenuVault", format: "cef" }, { hostname: "PC", deviceVersion: "0.6.0" })
-    expect(built.message.endsWith(toCef(event, { deviceVersion: "0.6.0", maxBytes: SYSLOG_TARGET_BYTES - utf8Length("<130>1 2026-11-30T10:15:30.250Z PC TenuVault - backup.failed - ") }))).toBe(true)
+    expect(built.message.endsWith(toCef(event, { deviceVersion: "0.6.0", maxBytes: SYSLOG_MAX_BYTES - utf8Length("<130>1 2026-11-30T10:15:30.250Z PC TenuVault - backup.failed - ") }))).toBe(true)
   })
 })
 
