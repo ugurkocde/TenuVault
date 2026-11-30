@@ -1,3 +1,7 @@
+import { backupAudit } from "../src/main/backup/audit"
+import { completeHalf } from "../src/shared/backup-companion"
+import { manifestCoverage } from "../src/shared/backup-outcomes"
+import { moduleForFolder, OMA_SECRET_RESTORE_SCOPE } from "../src/shared/services/modules"
 import { mkdtempSync } from "node:fs"
 import { randomBytes } from "node:crypto"
 import { tmpdir } from "node:os"
@@ -31,9 +35,14 @@ const profile = () => ({
 })
 
 /** An engine on local storage whose Graph decrypts OMA-URI values only when `decrypt` is on. */
-function setup(options: { decrypt?: boolean; missingScope?: boolean; retentionDays?: number; excludedTypes?: string[] } = {}) {
+function setup(options: { decrypt?: boolean; missingScope?: boolean; scopeGranted?: boolean; nested?: "details" | "innerError"; retentionDays?: number; excludedTypes?: string[] } = {}) {
   const store = new LocalBlobStore(mkdtempSync(join(tmpdir(), "tv-masked-")), [randomBytes(32)])
   const graphPaths: string[] = []
+  const scopeMessage = `This operation requires ${OMA_SECRET_RESTORE_SCOPE}.`
+  const forbidden = { code: "Forbidden", message: options.missingScope && !options.nested ? scopeMessage : "Forbidden",
+    ...(options.nested === "details" ? { details: [{ message: scopeMessage }] } : {}),
+    ...(options.nested === "innerError" ? { innerError: { message: scopeMessage } } : {}),
+  }
   let decrypt = options.decrypt ?? false
   let clock = Date.parse("2026-10-26T02:00:00Z")
   const engine = new BackupEngine({
@@ -48,12 +57,14 @@ function setup(options: { decrypt?: boolean; missingScope?: boolean; retentionDa
       if (path.includes("getOmaSettingPlainTextValue")) {
         return withServerDate(decrypt
           ? Response.json({ value: "plain-key" })
-          : Response.json({ error: { code: "Forbidden", message: options.missingScope ? "This operation requires DeviceManagementConfiguration.ReadWrite.All." : "Forbidden" } }, { status: 403 }), new Date(clock))
+          : Response.json({ error: forbidden }, { status: 403 }), new Date(clock))
       }
       if (path.startsWith("/beta/")) return withServerDate(Response.json({ value: [] }), new Date(clock))
       throw new Error(`unexpected ${url}`)
     }) as typeof fetch,
-    getToken: async () => "admin",
+    getToken: async () => `header.${Buffer.from(JSON.stringify({
+      scp: options.scopeGranted ? OMA_SECRET_RESTORE_SCOPE : "DeviceManagementConfiguration.Read.All",
+    })).toString("base64url")}.signature`,
     unattendedTokens: () => ({ mode: "app-only", graph: async () => "reader", storage: async () => "", excludedTypes: async () => options.excludedTypes ?? [] }) satisfies RunTokens,
     retentionDays: () => options.retentionDays ?? 0,
     // Every run gets its own backup folder.
@@ -95,7 +106,14 @@ describe("masked OMA-URI values", () => {
     const { job, metadata, read } = await run("manual")
 
     expect(job).toMatchObject({ status: "Completed", coverage: "incomplete", failures: 0, results: { warnings: 0 } })
-    expect(metadata.Status).toBe("Success")
+    expect(metadata).toMatchObject({ Status: "Success", Coverage: "Incomplete" })
+    expect(completeHalf(metadata)).toBe(false)
+    const legacy = { ...metadata, Coverage: "Complete" }
+    expect(completeHalf(legacy)).toBe(false)
+    expect(manifestCoverage(legacy).coverage).toBe("incomplete")
+    const tokens: RunTokens = { mode: "delegated", graph: async () => "", storage: async () => "" }
+    expect(backupAudit(job, { tenantId: TENANT, clientId: CLIENT, storageAccountName: ACCOUNT }, tokens,
+      { id: "admin", name: "Admin", email: "" }, "test").input.job.status).toBe("completed")
     expect(metadata.MaskedSecretItems).toEqual([{ Folder: "DeviceConfigurations", Id: "cfg1", Name: "Wi-Fi", NeedsRestoreAccess: true }])
     const item = metadata.Items["DeviceConfigurations/cfg1"]
     expect(item.secretsMasked).toBe(true)
@@ -116,8 +134,19 @@ describe("masked OMA-URI values", () => {
     ]))
   })
 
-  it("still fails the object when a backup with the admin's sign-in cannot decrypt a value", async () => {
-    const { run } = setup()
+  it.each(["details", "innerError"] as const)("recognizes a restore scope requirement in Graph %s", async nested => {
+    const { run } = setup({ missingScope: true, nested })
+    const { job, metadata } = await run("manual")
+    expect(job.failures).toBe(0)
+    expect(metadata.MaskedSecretItems?.[0]?.NeedsRestoreAccess).toBe(true)
+  })
+
+  it("shares the configuration permission group with other configuration policies", () => {
+    expect(moduleForFolder("DeviceConfigurations")?.part).toBe(moduleForFolder("ConfigurationPolicies")?.part)
+  })
+
+  it.each([false, true])("fails a refused delegated read when the restore scope is already granted or unnamed (%s)", async scopeGranted => {
+    const { run } = setup({ missingScope: scopeGranted, scopeGranted })
     const { job, metadata } = await run("manual")
 
     expect(job.failures).toBe(1)

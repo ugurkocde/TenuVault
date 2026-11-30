@@ -35,7 +35,7 @@ import { EVERYTHING, includedTypes, normalizeScope, restorableFolders, type Back
 import { backupNeed, canBackUp, DEFAULT_SELECTION, describeRequirement, disabledFolders, MODULES, OMA_SECRET_RESTORE_SCOPE, moduleForFolder, SERVICES_PAGE, signedInOnly, type Requirement, type ServiceSelection, type SignInMode } from "../../shared/services/modules"
 import { grantedPermissions } from "../../shared/services/token"
 import { MAX_ITEM_ERRORS, type BackupNotice, type BackupResults, type BackupTypeResult } from "../../shared/backup-results"
-import { classifyAnswer, coverageOf, manifestOutcomes, nothingRead, nothingReadReason, signInRefused, skipReason, type Coverage, type RunOutcomes, type SkipCause, type TypeOutcome } from "../../shared/backup-outcomes"
+import { classifyAnswer, coverageOf, recordedCoverage, manifestOutcomes, nothingRead, nothingReadReason, signInRefused, skipReason, type Coverage, type RunOutcomes, type SkipCause, type TypeOutcome } from "../../shared/backup-outcomes"
 
 class RetentionClockError extends Error {
   constructor(message: string, readonly untrustedSource = false) {
@@ -765,7 +765,9 @@ export class BackupEngine {
       })
     const maskedItems: Array<{ Folder: string; Id: string; Name: string; NeedsRestoreAccess?: true }> = []
     const needsRestoreAccess = (error: GraphError) =>
-      (error.answer.message ?? "").match(/[a-z]+(?:\.[a-z]+)+/gi)?.some(scope => scope.toLowerCase() === OMA_SECRET_RESTORE_SCOPE.toLowerCase())
+      !error.grant?.permissions.has(OMA_SECRET_RESTORE_SCOPE)
+      && [error.answer.message, ...(error.answer.detailMessages ?? [])].some(message =>
+        message?.match(/[a-z]+(?:\.[a-z]+)+/gi)?.some(scope => scope.toLowerCase() === OMA_SECRET_RESTORE_SCOPE.toLowerCase()))
     const outcomesNow = (status: string, ended: Date, stopped: boolean): RunOutcomes => {
       const typeOutcomes = typesNow(stopped)
       return {
@@ -1077,7 +1079,7 @@ export class BackupEngine {
         ...(notReadable.length ? { AppOnlyExcludedTypes: notReadable } : {}),
         ...(folderMasks.length ? { MaskedSecretItems: folderMasks } : {}),
         // Whether every selected type was read, and how each ended. Status, Failures and the type lists above keep their meaning.
-        Coverage: coverageOf(folderOutcomes) === "complete" ? "Complete" : "Incomplete",
+        Coverage: !folderMasks.some(item => item.NeedsRestoreAccess) && coverageOf(folderOutcomes) === "complete" ? "Complete" : "Incomplete",
         Outcomes: manifestOutcomes(folderOutcomes),
         ...(mixed ? { CompanionBackup: large ? ordinaryFolder : largeFolder, ...(!large ? { LargeBackupOutcomes: manifestOutcomes(outcomes.types.filter(type => !inFolder(type.folder))) } : {}) } : {}),
         // Per item fingerprints (by type folder and Intune ID), so backups can be compared without reading every file.
@@ -2598,7 +2600,7 @@ export class BackupEngine {
         // Older standalone manifests did not record Coverage, but successful complete indexes
         // still follow their original retention rule. Reciprocal pairs require the stricter check.
         const standaloneComplete = metadata && ["success", "succeeded"].includes(String(metadata.Status).toLowerCase())
-          && (metadata.Failures === undefined || metadata.Failures === 0) && metadata.Coverage !== "Incomplete"
+          && (metadata.Failures === undefined || metadata.Failures === 0) && recordedCoverage(metadata) !== "Incomplete"
           && Object.values(metadata.LargeItems ?? {}).every((index: any) => index.complete === true)
         const remnant = !metadata || (paired && !validPair) || (isLargeBackup(backup.prefix) && !standaloneComplete)
         if (remnant) {
@@ -2656,7 +2658,8 @@ export class BackupEngine {
         // their status alone.
         const status = String(metadata.Status ?? "").toLowerCase()
         // Coverage that says it is incomplete never counts; manifests recorded before Coverage existed count by status.
-        const complete = (status === "success" || status === "succeeded") && (metadata.Failures === undefined || metadata.Failures === 0) && (metadata.Coverage === undefined || metadata.Coverage === "Complete")
+        const manifestCoverage = recordedCoverage(metadata)
+        const complete = (status === "success" || status === "succeeded") && (metadata.Failures === undefined || metadata.Failures === 0) && (manifestCoverage === undefined || manifestCoverage === "Complete")
         const holds = Array.isArray(metadata.Outcomes) ? completeFolders(metadata) : complete ? indexedFolders(metadata, restorableFolders(metadata)) : new Set<string>()
         // Authenticate the files before counting any older backup as the only remaining copy.
         const providesCoverage = [...holds, ...(paired && companion ? indexedFolders(companion, restorableFolders(companion)) : [])].filter(folder => uncovered.has(folder))
