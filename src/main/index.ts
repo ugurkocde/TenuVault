@@ -306,6 +306,8 @@ async function bootstrap(): Promise<void> {
   })
 
   const notifyAccountChange = (tenantId: string) => {
+    // A sign-in saved here is not a 0.5.x change to the shared token cache.
+    try { connections.recordOwnSignIn(tenantId) } catch { console.warn("[auth] Could not record the sign-in for this tenant's connection") }
     // Sign-out removes the account before MSAL finishes clearing its cache. Invalidate all pending
     // observations now, including the reader's, even when that later cache operation fails.
     if (!accounts.get(tenantId)) health.signedOut(tenantId)
