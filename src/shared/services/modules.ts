@@ -94,6 +94,8 @@ export interface ServiceModule {
 const intune = (family: string, folders: readonly string[], options: Parameters<typeof part>[4] = {}) =>
   part(folders, [[`${family}.Read.All`, `${family}.ReadWrite.All`]], [[`${family}.Read.All`]], [[`${family}.ReadWrite.All`]], options)
 
+export const OMA_SECRET_RESTORE_SCOPE = "DeviceManagementConfiguration.ReadWrite.All"
+
 export const MODULES: readonly ServiceModule[] = [
   {
     id: "intune",
@@ -109,8 +111,10 @@ export const MODULES: readonly ServiceModule[] = [
     readerProbe: { path: "deviceManagement/deviceCompliancePolicies?$top=1&$select=id", role: "DeviceManagementConfiguration.Read.All" },
     areas: [
       area({ id: "configuration", label: "Configuration and compliance" }, [
+        part(["DeviceConfigurations"], [["DeviceManagementConfiguration.Read.All", OMA_SECRET_RESTORE_SCOPE]],
+          [["DeviceManagementConfiguration.Read.All"]], [[OMA_SECRET_RESTORE_SCOPE]]),
         intune("DeviceManagementConfiguration", [
-          "DeviceConfigurations", "ConfigurationPolicies", "GroupPolicyConfigurations", "ReusablePolicySettings", "HardwareConfigurations",
+          "ConfigurationPolicies", "GroupPolicyConfigurations", "ReusablePolicySettings", "HardwareConfigurations",
           "CompliancePolicies", "ComplianceSettingsPolicies", "CompliancePolicySettings", "EndpointSecurityIntents",
           "FeatureUpdateProfiles", "QualityUpdateProfiles", "QualityUpdatePolicies", "DriverUpdateProfiles",
           "AssignmentFilters", "NotificationTemplates",

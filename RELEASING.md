@@ -550,3 +550,5 @@ Both maintainers have the same rights and follow the same rules; nobody can bypa
   Both options use release signing credentials and deliver the installers through GitHub
   Actions artifacts. To request both:
   `gh workflow run ci.yml --ref <reviewed-branch> -f signed_windows=true -f signed_macos=true`.
+
+In 0.6, a signed-in backup keeps device configuration profiles when Microsoft requires Intune restore access to read an encrypted OMA-URI value. The backup completes with incomplete coverage. Capture a new manual backup with restore access before restoring the profile.

@@ -73,6 +73,11 @@ export interface ScopeMetadata {
   MaskedSecretItems?: unknown
 }
 
+export function maskedItemsNeedingRestoreAccess(value: unknown): Array<{ Folder: string; Id: string; Name: string }> {
+  return Array.isArray(value) ? value.filter(item => item?.NeedsRestoreAccess === true &&
+    typeof item.Folder === "string" && typeof item.Id === "string" && typeof item.Name === "string") : []
+}
+
 const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : [])
 
 /**
