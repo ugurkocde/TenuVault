@@ -77,7 +77,7 @@ Delete **TenuVault Desktop** under **Entra admin center** > **App registrations*
 
 <figure class="docs-screenshot">
   <a href="/images/screenshots/setup-connect.webp" aria-label="Open full-size screenshot: setup connect">
-    <img src="/images/screenshots/setup-connect.webp" alt="The built-in connection screen explains the app registration before you start Microsoft sign-in" width="1440" height="900" loading="lazy" decoding="async" />
+    <img src="/images/screenshots/setup-connect.webp" alt="Create your TenuVault app registration, with Set up with Microsoft sign-in and the collapsed What the setup does section" width="1440" height="900" loading="lazy" decoding="async" />
   </a>
   <figcaption>The built-in connection screen explains the app registration before you start Microsoft sign-in. Example tenant data. Select the image to view it full size.</figcaption>
 </figure>
