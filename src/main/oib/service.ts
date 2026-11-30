@@ -105,9 +105,21 @@ function approverFor(graph: GraphCall, token: string, tenant: string, justificat
 }
 
 /** Why a change answered with an approval request that this run does not hold was not made. */
-const heldElsewhere = (outcome: Pick<RestoreOutcome, "approvalId">) => outcome.approvalId
+const heldElsewhere = (outcome: Pick<RestoreOutcome, "approvalId" | "partial">) => outcome.approvalId && !outcome.partial
   ? "Intune already has an approval request for this change, or it was closed right away. Nothing was changed by this run; check Waiting for approval."
   : undefined
+
+/**
+ * Requests approval for one item of a run; a refusal (the policy changed since it was read) or a
+ * failed read fails that item only, so the run goes on with the others.
+ */
+async function requestFor(approver: Restorer, request: Parameters<Restorer["requestApproval"]>[0]): Promise<RestoreOutcome> {
+  try {
+    return await approver.requestApproval(request)
+  } catch (error) {
+    return { success: false, path: request.path, retryable: false, error: `Approval could not be requested: ${message(error)}` }
+  }
+}
 
 /** The message a change that waits for approval shows in a run's results. */
 export function approvalNote(state: OibApproval["state"]): string {
@@ -934,7 +946,7 @@ async function assign(body: RecordJson): Promise<OibRun> {
           if (response.approval && approver) {
             const { pending: _pending, pendingAt: _pendingAt, ...applied } = entry
             const link: OibApprovalLink = { runId: run.runId, key: randomUUID(), action: "assign", kind: "assign", name, folder: policy.folder, entry: applied }
-            const outcome = await approver.requestApproval({ folder: policy.folder, path: `oib/${policy.folder}/${item.targetId}.json`, objectId: item.targetId, name, signal: response.approval, link,
+            const outcome = await requestFor(approver, { folder: policy.folder, path: `oib/${policy.folder}/${item.targetId}.json`, objectId: item.targetId, name, signal: response.approval, link,
               step: { method: "POST", path: `${type.path}/${encodeURIComponent(item.targetId)}/assign`, body: { [type.assign.key]: next }, kind: "assignments" } })
             if (awaiting(run, outcome, link)) { saveRun(run); continue }
             // Intune let the justified request through without waiting.
@@ -1015,7 +1027,7 @@ async function undo(body: RecordJson): Promise<UndoResult> {
         if (gone) results.push({ name: item.name, id: item.id, action: "removed", done: true })
         else if (response.approval && approver) {
           const link = linkFor("undo-remove", item)
-          const outcome = await approver.requestApproval({ folder: item.folder, path: `oib/${item.folder}/${item.id}.json`, objectId: item.id, name: item.name, signal: response.approval, link,
+          const outcome = await requestFor(approver, { folder: item.folder, path: `oib/${item.folder}/${item.id}.json`, objectId: item.id, name: item.name, signal: response.approval, link,
             step: { method: "DELETE", path: `${type.path}/${item.id}`, body: {}, kind: "content" } })
           if (outcome.success) results.push({ name: item.name, id: item.id, action: "removed", done: true })
           else {
@@ -1118,7 +1130,7 @@ async function undo(body: RecordJson): Promise<UndoResult> {
         else if (gone) results.push({ ...result, done: true, note: "already deleted in Intune" })
         else if (response.approval && approver) {
           const link = linkFor("undo-reassign", item)
-          const outcome = await approver.requestApproval({ folder: item.folder, path: `oib/${item.folder}/${item.id}.json`, objectId: item.id, name: item.name, signal: response.approval, link,
+          const outcome = await requestFor(approver, { folder: item.folder, path: `oib/${item.folder}/${item.id}.json`, objectId: item.id, name: item.name, signal: response.approval, link,
             step: { method: "POST", path: `${type.path}/${encodeURIComponent(item.id)}/assign`, body: { [type.assign.key]: item.previous }, kind: "assignments" } })
           if (outcome.success) results.push({ ...result, done: true })
           else {

@@ -115,8 +115,11 @@ export function saveRestoreApproval(record: RestoreApproval): void {
   if (previous && previous.id !== record.id && previous.oib && previous.oib.key !== record.oib?.key) approvalClosed(previous)
 }
 function terminal(record: RestoreApproval): boolean { return !record.continuationPending && ["completed", "rejected", "cancelled", "expired"].includes(record.status) }
-export function removeRestoreApproval(tenantId: string, id: string): void {
-  store!.set(KEY, JSON.stringify(all().filter(entry => !(entry.id === id && entry.tenantId.toLowerCase() === tenantId.toLowerCase()))))
+/** `closed` reports the removed request as ended to the workflow that started it. */
+export function removeRestoreApproval(tenantId: string, id: string, closed = false): void {
+  const removed = all().find(entry => entry.id === id && entry.tenantId.toLowerCase() === tenantId.toLowerCase())
+  store!.set(KEY, JSON.stringify(all().filter(entry => entry !== removed && !(entry.id === id && entry.tenantId.toLowerCase() === tenantId.toLowerCase()))))
+  if (closed && removed) approvalClosed(removed)
 }
 export function dismissRestoreApproval(tenantId: string, id: string): void {
   const record = restoreApprovals(tenantId).find(entry => entry.id === id)

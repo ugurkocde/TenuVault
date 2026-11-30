@@ -231,11 +231,15 @@ describe("OIB approval requests after review", () => {
     expect(restoreApprovals(tenantId)[0]?.status).toBe("stale")
   })
 
-  it("keeps the run in the undo result while a removal waits for approval", async () => {
-    state.policies.push({ id: CREATED, name: NAME, value: 1, assignments: [] })
-    store.set(`oib:runs:${tenantId}`, JSON.stringify([{ runId: "run-1", tenantId, createdAt: "2026-11-01T00:00:00Z", kind: "deploy", platform: "windows", reference: "r", failed: [], updated: [], created: [{ folder: "ConfigurationPolicies", id: CREATED, name: NAME }] }]))
+  it("keeps the run in the undo result while only a change of it still waits for approval", async () => {
+    // The update was already put back by hand, so undo has nothing left to write; a create of the run still waits.
+    state.policies.push({ id: EXISTING, name: NAME, value: 1, assignments: [] })
+    const before = { id: EXISTING, name: NAME, description: `OIBID:${OIB_A}`, platforms: "windows10", technologies: "mdm", settings: [setting(1)] }
+    store.set(`oib:runs:${tenantId}`, JSON.stringify([{ runId: "run-1", tenantId, createdAt: "2026-11-01T00:00:00Z", kind: "deploy", platform: "windows", reference: "r", failed: [], created: [],
+      updated: [{ folder: "ConfigurationPolicies", id: EXISTING, name: NAME, previousName: NAME, before }], approvals: [{ key: "k", name: "Waiting policy", action: "create", state: "submitted" }] }]))
     const result = await handleOib({ action: "oib-undo", tenantId, appId, runId: "run-1", justification: "Roll back" }) as UndoResult
-    expect(result.run).not.toBeNull()
+    expect(result.results).toMatchObject([{ action: "restored", done: true }])
+    expect(result.run).toMatchObject({ created: [], updated: [], approvals: [{ key: "k" }] })
   })
 })
 

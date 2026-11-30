@@ -732,7 +732,8 @@ export class Restorer {
     const context = this.options.approvalContext
     const base: RestoreOutcome = { success: false, path, policyId: objectId, partial, retryable: false, approval: signal, auditPlanned, error: approvalMessage(signal, type.label, partial ? `The ${action === "created" ? `object was created (${objectId})` : "earlier update steps were written"}.` : undefined) }
     if (!context || this.options.crossTenant || signal.kind === "locked-by-other") return base
-    if (action === "updated" && !baseline && signal.kind !== "pending") return { ...base, error: `${base.error} The live object could not be fingerprinted. Review it before submitting.` }
+    // A later step of a new object is held only with a fingerprint too, so completion can check it.
+    if ((action === "updated" || objectId) && !baseline && signal.kind !== "pending") return { ...base, error: `${base.error} The live object could not be fingerprinted. Review it before submitting.` }
     // A delete carries no body: the approved request must be the same bodiless DELETE.
     const exact = (entry: Step): ApprovalStep => ({ method: entry.method, path: entry.path, kind: entry.kind, body: entry.body && entry.method !== "DELETE" ? JSON.stringify(entry.body) : undefined })
     const name = source[type.nameKey] ?? source.displayName ?? source.name
@@ -793,7 +794,8 @@ export class Restorer {
       saveRestoreApproval(record)
       // The local draft is terminal once Intune has issued a code.
       const draft = restoreApprovals(record.tenantId).find(entry => entry.id === draftId && entry.status === "justification-required")
-      if (draft && draft.id !== record.id) removeRestoreApproval(record.tenantId, draft.id)
+      // A draft that resolved to another change's request no longer waits for its own run.
+      if (draft && draft.id !== record.id) removeRestoreApproval(record.tenantId, draft.id, Boolean(draft.oib && draft.oib.key !== record.oib?.key))
       const outcome: RestoreOutcome = { success: false, path: record.backupPath, policyId: record.objectId, partial: record.stepNumber > 1, retryable: false, approval: response.approval, approvalId: record.id, approvalState: "submitted", auditPlanned: record.auditPlanned, error: `${record.stepNumber > 1 ? "Earlier restore steps were written. " : ""}${existing ? "Already submitted for approval" : "Submitted for approval"}`, adminLink: TENANT_ADMIN("multiAdminApproval") }
       if (!existing) this.options.auditSubmitted?.(outcome)
       try { await this.refreshApproval(record) } catch { /* Keep the durable request when status is unavailable. */ }
