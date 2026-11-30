@@ -8,6 +8,7 @@ import { SETUP_HELPER_CLIENT_ID } from "../../shared/tenant-connection"
 import { RegistrationAdditions, sameAdditionConnection, type AdditionConnection } from "./registration-additions"
 import type { PermissionAdditionPreview, PermissionAdditionResult } from "../../shared/registration-additions"
 import { grantedPermissions } from "../../shared/services/token"
+import { ADDITION_WAIT, ONE_CHECK, PermissionsNotActiveError, waitForGrant } from "./grant-wait"
 
 export function permissionAdditionScopes(result: { accessToken: string }): string[] {
   const granted = grantedPermissions(result.accessToken)
@@ -15,10 +16,7 @@ export function permissionAdditionScopes(result: { accessToken: string }): strin
   return [...granted.permissions]
 }
 
-/** A fresh token that does not list approved scopes yet. Microsoft Entra can take a while to apply a consent change. */
-export class PermissionsNotActiveError extends Error {
-  constructor(readonly missing: string[]) { super(`The refreshed token still lacks ${missing.join(", ")}.`) }
-}
+export { PermissionsNotActiveError }
 
 export function verifyPermissionAdditionToken(result: { accessToken: string }, approved: readonly string[]): void {
   const scopes = new Set(permissionAdditionScopes(result).map(name => name.toLowerCase()))
@@ -27,17 +25,8 @@ export function verifyPermissionAdditionToken(result: { accessToken: string }, a
 }
 
 /** Waits between fresh token requests after both writes succeeded: about a minute in total. */
-export const VERIFY_RETRY_DELAYS_MS = [2_000, 4_000, 8_000, 15_000, 15_000, 15_000] as const
-export const VERIFY_WINDOW_MS = 60_000
-/** Resolves after `ms`, or rejects as soon as `signal` aborts and clears its timer. */
-function sleep(ms: number, signal: AbortSignal): Promise<void> {
-  return new Promise<void>((resolve, reject) => {
-    if (signal.aborted) { reject(signal.reason); return }
-    const stop = () => { clearTimeout(timer); reject(signal.reason) }
-    const timer = setTimeout(() => { signal.removeEventListener("abort", stop); resolve() }, ms)
-    signal.addEventListener("abort", stop, { once: true })
-  })
-}
+export const VERIFY_RETRY_DELAYS_MS = ADDITION_WAIT.delays
+export const VERIFY_WINDOW_MS = ADDITION_WAIT.windowMs
 
 function notActiveResult(result: PermissionAdditionResult, missing: string[]): PermissionAdditionResult {
   return { ...result, state: "partial", notActive: missing, message: `Both changes were saved: the approved permissions are declared and consented. Microsoft may still be applying the change, because a new sign-in token does not include ${missing.join(", ")} yet. Nothing failed. Wait a minute, then select Check again.` }
@@ -169,21 +158,17 @@ export class AddPermissionsFlow {
    * further token request and returns the last known missing scopes.
    */
   private async verify(connection: AdditionConnection, approved: readonly string[], assertConnection: () => Promise<void>, retry: boolean, signal?: AbortSignal): Promise<string[] | { failure: unknown } | undefined> {
-    const started = Date.now()
     let missing = [...approved]
-    for (let attempt = 0; ; attempt++) {
-      if (signal?.aborted) return missing
-      try { await assertConnection(); await this.host.refresh(connection, approved); return undefined }
-      catch (error) {
-        if (error instanceof PermissionsNotActiveError) missing = error.missing
-        if (signal?.aborted) return missing
-        if (!(error instanceof PermissionsNotActiveError)) return { failure: error }
-        const delay = VERIFY_RETRY_DELAYS_MS[attempt]
-        if (!retry || delay === undefined || Date.now() - started + delay > VERIFY_WINDOW_MS) return missing
-        if (attempt === 0) this.host.waiting?.(connection.tenantId)
-        try { await sleep(delay, signal ?? new AbortController().signal) } catch { return missing }
-      }
-    }
+    const outcome = await waitForGrant(async () => { await assertConnection(); await this.host.refresh(connection, approved) }, {
+      schedule: retry ? ADDITION_WAIT : ONE_CHECK, signal, waiting: () => this.host.waiting?.(connection.tenantId),
+      notActive: error => {
+        if (!(error instanceof PermissionsNotActiveError)) return false
+        missing = error.missing
+        return true
+      },
+    })
+    if (outcome.status === "active") return undefined
+    return outcome.status === "failed" ? { failure: outcome.error } : missing
   }
 }
 

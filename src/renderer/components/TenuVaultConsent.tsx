@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from "react"
 import { Button } from "~/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "~/components/ui/dialog"
-import type { PackConsentAction, PackConsentPlan, PackConsentResult } from "../../shared/pack-consent"
+import { NOT_ACTIVE_ISSUE, type PackConsentAction, type PackConsentPlan, type PackConsentResult } from "../../shared/pack-consent"
 import { TENUVAULT_APP_UNAVAILABLE, type ConnectionSwitchResult } from "../../shared/tenant-connection"
 import type { ModuleId } from "../../shared/services/modules"
 import { bridge } from "../lib/bridge"
@@ -25,12 +25,16 @@ export function TenuVaultConsent({ tenantId, plan, active, label, variant = "out
   const [open, setOpen] = useState(Boolean(requestedPack))
   const [selected, setSelected] = useState(requestedPack ?? "")
   const [busy, setBusy] = useState(false)
+  const [checking, setChecking] = useState(false)
   const [results, setResults] = useState<Record<string, PackConsentResult>>({})
   const [signInNeedsApproval, setSignInNeedsApproval] = useState(false)
   const [error, setError] = useState<string>()
   const pack = currentPlan.packs.find(pack => pack.id === selected) ?? currentPlan.packs[0]!
   const result = results[pack.id]
   const pending = result?.status === "waiting" || result?.status === "handoff" || result?.status === "received"
+  // Microsoft confirmed the approval and the main process waits up to 3 minutes for it to reach a new token.
+  const notActive = result?.status === "waiting" && result.issue?.code === NOT_ACTIVE_ISSUE.code
+  const applying = busy && checking && (result?.status === "received" || notActive)
   const requestAvailable = (signInNeedsApproval && result?.status !== "verified") ||
     (result?.status === "waiting" && result.issue?.code === "AADSTS90095")
 
@@ -66,6 +70,7 @@ export function TenuVaultConsent({ tenantId, plan, active, label, variant = "out
 
   const consent = async (action: PackConsentAction) => {
     setBusy(true)
+    setChecking(action === "check")
     setError(undefined)
     try {
       const response = storage ? await bridge.auth.azureStoragePackConsent(tenantId, pack.id, action, storage.wizardId)
@@ -88,6 +93,7 @@ export function TenuVaultConsent({ tenantId, plan, active, label, variant = "out
       setResults(previous => ({ ...previous, [pack.id]: { status: "error", issue: { code: "unavailable", message: "Could not open this permission request. Try again." } } }))
     } finally {
       setBusy(false)
+      setChecking(false)
     }
   }
 
@@ -142,8 +148,12 @@ export function TenuVaultConsent({ tenantId, plan, active, label, variant = "out
             <Button variant="outline" size="sm" disabled={busy} onClick={() => void consent("handoff")}>Send to my admin</Button>
             {requestAvailable && <Button variant="outline" size="sm" disabled={busy} onClick={() => void consent("request")}>Request approval</Button>}
           </div>
-          {(result?.status === "waiting" || result?.status === "handoff") && <div className="space-y-2 rounded-md border border-blue-200 bg-blue-50 p-3 text-sm text-blue-800">
-            <p className="font-medium" role="status">Waiting for approval</p>
+          {applying && <div role="status" className="space-y-1 rounded-md border border-blue-200 bg-blue-50 p-3 text-sm text-blue-800">
+            <p className="font-medium">Waiting for Microsoft to apply the approval</p>
+            <p>This can take up to 3 minutes. TenuVault requests a new sign-in token to verify access. Cancel request stops only this check. The approval stays saved.</p>
+          </div>}
+          {!applying && (result?.status === "waiting" || result?.status === "handoff") && <div className="space-y-2 rounded-md border border-blue-200 bg-blue-50 p-3 text-sm text-blue-800">
+            <p className="font-medium" role="status">{notActive ? "Permissions added, not active yet" : "Waiting for approval"}</p>
             <p>{result.status === "waiting" && result.issue ? result.issue.message : "After your administrator approves the pack, select Check again."}</p>
             {result.status === "handoff" && <div className="flex flex-wrap gap-2">
               <Button variant="outline" size="sm" onClick={() => void copy(result.url, "consent link")}>Copy link</Button>
@@ -151,7 +161,7 @@ export function TenuVaultConsent({ tenantId, plan, active, label, variant = "out
             </div>}
           </div>}
           {result?.status === "verified" && <p role="status" className="text-sm text-gray-600">Permissions verified for {pack.label}.</p>}
-          {result?.status === "received" && <p role="status" className="text-sm text-gray-600">Microsoft returned a consent confirmation. Select Check again to verify the permissions.</p>}
+          {!applying && result?.status === "received" && <p role="status" className="text-sm text-gray-600">Microsoft returned a consent confirmation. Select Check again to verify the permissions. Microsoft can take a few minutes to apply it, and TenuVault waits for it.</p>}
           {result?.status === "error" && <p role="alert" className="text-sm text-destructive">{result.issue.message}</p>}
           {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         </div>
