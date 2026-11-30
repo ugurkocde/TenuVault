@@ -101,6 +101,8 @@ it("walks through the steps, keeps other tenants for MSP and deletes copies only
   expect(run.body.targetTenants).toBeUndefined()
   expect(container.textContent).toContain("1 of 1 match the backup")
   expect(container.textContent).toContain("What this drill does not prove")
+  expect(container.textContent).toContain("1 Intune item from the backup of")
+  expect(container.textContent).toContain("restored into Contoso (same tenant)")
 
   await act(async () => button("Delete drill copies")!.click())
   expect(requests.some((entry) => entry.body.action === "delete-copies")).toBe(false)
@@ -117,7 +119,20 @@ it("walks through the steps, keeps other tenants for MSP and deletes copies only
   expect(container.textContent).toContain("No drill copies left")
 })
 
-it("offers other connected tenants on MSP", async () => {
+it("offers other connected tenants on MSP and checks restore access in the tenant the copies go to", async () => {
   const container = await render("msp")
   expect([...container.querySelectorAll("option")].map((option) => option.textContent)).toContain("Fabrikam Lab")
+  const select = [...container.querySelectorAll("select")].find((entry) => [...entry.options].some((option) => option.textContent === "Fabrikam Lab"))!
+  await act(async () => {
+    select.value = "22222222-2222-2222-2222-222222222222"
+    select.dispatchEvent(new Event("change", { bubbles: true }))
+  })
+  await act(async () => button("Choose items")!.click())
+  await settle()
+  await act(async () => [...container.querySelectorAll<HTMLButtonElement>('[role="checkbox"]')][0]!.click())
+  await settle()
+  const checked = fixture.check.mock.calls.map((call) => call[0])
+  expect(checked).toContain("22222222-2222-2222-2222-222222222222")
+  expect(checked).not.toContain(TENANT)
+  expect(container.textContent).toContain("Creates 1 unassigned copy in Fabrikam Lab.")
 })

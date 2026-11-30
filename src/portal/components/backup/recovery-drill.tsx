@@ -10,7 +10,7 @@ import { FeatureApiError } from "@desktop/lib/feature-api"
 import { showFeaturePlanError } from "@desktop/lib/plan-dialog"
 import { LockedPreview } from "@desktop/components/PlanGate"
 import { UpgradeNote } from "@desktop/components/UpgradeNote"
-import { RestoreAccess, useRestoreAccess } from "@desktop/components/RestoreAccess"
+import { RestoreAccess, RestoreTargetAccess, useRestoreAccess } from "@desktop/components/RestoreAccess"
 import { saveFile } from "@desktop/components/oib/notices"
 import { allows, type Feature, type Plan } from "../../../shared/plans"
 import {
@@ -100,8 +100,10 @@ export function RecoveryDrill({ tenant, backups, plan, active, copyTargets }: {
   const [confirming, setConfirming] = useState<Drill | null>(null)
   const [deleting, setDeleting] = useState(false)
   const [notice, setNotice] = useState("")
-  const access = useRestoreAccess(tenant.credentials, active && licensed && step === "items")
+  // Restore access is checked where the copies are written: this tenant, or the drill's other tenant.
+  const access = useRestoreAccess(tenant.credentials, active && licensed && step === "items" && target === tenantId)
 
+  const tenantLabel = (id: string) => id === tenantId.toLowerCase() ? `${tenant.name} (same tenant)` : copyTargets.find((entry) => entry.tenantId.toLowerCase() === id)?.name
   const refresh = useCallback(async () => {
     try {
       const status = await call<{ drills: Listed[] }>({ tenantId, action: "get-status" })
@@ -264,7 +266,7 @@ export function RecoveryDrill({ tenant, backups, plan, active, copyTargets }: {
           `Copies are named "${DRILL_PREFIX} ..." and never assigned, so devices are not affected.`,
           "One confirmed action deletes exactly the copies the drill created.",
         ]} />
-        {drill && <section aria-label="Drill result" className="rounded-3xl bg-card p-6 shadow-[0_1px_2px_rgba(22,21,20,0.04)]"><Result drill={drill} onPdf={() => void savePdf(drill.id)} onDelete={() => setConfirming(drill)} /></section>}
+        {drill && <section aria-label="Drill result" className="rounded-3xl bg-card p-6 shadow-[0_1px_2px_rgba(22,21,20,0.04)]"><Result drill={drill} targetName={tenantLabel(drill.targetTenantId)} onPdf={() => void savePdf(drill.id)} onDelete={() => setConfirming(drill)} /></section>}
         {notice && <p role="status" className="text-sm text-gray-600">{notice}</p>}
         {drills && drills.length > 0 && <History drills={drills} onOpen={open} onPdf={savePdf} onDelete={(id) => void askDelete(id)} />}
         {confirmDialog}
@@ -277,7 +279,9 @@ export function RecoveryDrill({ tenant, backups, plan, active, copyTargets }: {
   const groups = [...new Set(shown.map((item) => item.label))].map((label) => ({ label, items: shown.filter((item) => item.label === label) }))
   const blockedCount = (candidates ?? []).filter((item) => item.blocker).length
   const targetName = target === tenantId ? `${tenant.name} (same tenant)` : copyTargets.find((entry) => entry.tenantId === target)?.name ?? target
-  const issues = access.issuesFor([...selected].map((path) => path.split("/")[1] ?? ""))
+  const selectedFolders = [...selected].map((path) => path.split("/")[1] ?? "")
+  const issues = target === tenantId ? access.issuesFor(selectedFolders) : []
+  const otherTarget = target === tenantId ? undefined : copyTargets.find((entry) => entry.tenantId === target)
   const index = STEPS.findIndex((entry) => entry.id === step)
 
   return (
@@ -329,6 +333,7 @@ export function RecoveryDrill({ tenant, backups, plan, active, copyTargets }: {
                       <div className="mt-4 space-y-3">
                         {runError && <p role="alert" className="flex items-start gap-2 rounded-xl bg-red-50 p-3 text-sm text-red-700"><XCircle className="mt-0.5 h-4 w-4 shrink-0" />{runError}</p>}
                         {issues.length > 0 && <RestoreAccess credentials={tenant.credentials} issues={issues} checking={access.checking} error={access.error} onCheck={() => access.refresh(true)} />}
+                        {otherTarget && <RestoreTargetAccess key={otherTarget.tenantId} credentials={otherTarget} name={otherTarget.name} folders={selectedFolders} />}
                         {candidates === null ? <p className="flex items-center gap-2 text-sm text-gray-500"><Loader2 className="h-4 w-4 animate-spin" />Reading the backup</p> : (
                           <>
                             {itemsError && <p role="alert" className="text-sm text-red-700">{itemsError}</p>}
@@ -377,7 +382,7 @@ export function RecoveryDrill({ tenant, backups, plan, active, copyTargets }: {
                         <p className="text-sm text-gray-600" aria-live="polite">{progress && progress.done < progress.total ? `Restoring ${progress.done + 1} of ${progress.total}` : progress ? "Checking each copy against the backup" : "Starting the restore"}</p>
                       </div>
                     )}
-                    {current && entry.id === "result" && drill && <Result drill={drill} onPdf={() => void savePdf(drill.id)} onDelete={() => setConfirming(drill)} />}
+                    {current && entry.id === "result" && drill && <Result drill={drill} targetName={tenantLabel(drill.targetTenantId)} onPdf={() => void savePdf(drill.id)} onDelete={() => setConfirming(drill)} />}
                   </div>
                 </div>
               </li>
@@ -405,7 +410,14 @@ function Kpi({ label, value, caption }: { label: string; value: string; caption:
   )
 }
 
-function Result({ drill, onPdf, onDelete }: { drill: Drill; onPdf: () => void; onDelete: () => void }) {
+/** What a drill covered, in one line: the items, the recovery point and the tenant the copies went to. */
+function scopeText(drill: Drill, targetName: string | undefined): string {
+  const count = `${drill.items.length} Intune ${drill.items.length === 1 ? "item" : "items"}`
+  const point = drill.backupTakenAt ? `from the backup of ${formatDate(drill.backupTakenAt)}` : `from backup ${drill.backupId}`
+  return `${count} ${point}, restored into ${targetName ?? drill.targetTenantId}`
+}
+
+function Result({ drill, targetName, onPdf, onDelete }: { drill: Drill; targetName?: string; onPdf: () => void; onDelete: () => void }) {
   const { summary } = drill
   const [openItem, setOpenItem] = useState<string | null>(null)
   const left = pendingCopies(drill.items).length
@@ -435,6 +447,7 @@ function Result({ drill, onPdf, onDelete }: { drill: Drill; onPdf: () => void; o
         <p className="font-medium">What this drill does not prove</p>
         <ul className="mt-2 list-disc space-y-1 pl-5 text-pretty">{DRILL_LIMITS.map((line) => <li key={line}>{line}</li>)}</ul>
       </div>
+      <p className="border-t border-border pt-3 text-sm text-gray-700"><span className="mr-2 text-gray-500">Scope</span>{scopeText(drill, targetName)}</p>
       <div className="flex flex-wrap gap-3">
         <Button onClick={onPdf}><FileDown className="h-4 w-4" />Save PDF log</Button>
         <Button variant="outline" disabled={!left} onClick={onDelete}><Trash2 className="h-4 w-4" />{left ? `Delete drill copies (${left})` : "No drill copies left"}</Button>
