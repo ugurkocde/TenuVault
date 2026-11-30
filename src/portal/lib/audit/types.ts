@@ -43,6 +43,10 @@ export enum AuditEventType {
   CHANGE_SET_APPROVED = 'CHANGE_SET_APPROVED',
   CHANGE_SET_REJECTED = 'CHANGE_SET_REJECTED',
 
+  // Recovery drill: deleting the unassigned copies a drill created. The drill's restore is
+  // recorded by the restore itself.
+  DRILL_COPIES_DELETED = 'DRILL_COPIES_DELETED',
+
   // Governance decision events: reviews and records made in the Governance hub. These
   // decisions never write to the tenant; apply and rollback above stay the write record.
   GOVERNANCE_FINDING_REVIEWED = 'GOVERNANCE_FINDING_REVIEWED',
@@ -87,6 +91,7 @@ export const DESKTOP_AUDIT_EVENT_TYPES: readonly AuditEventType[] = [
   AuditEventType.CHANGE_SET_ROLLED_BACK,
   AuditEventType.CHANGE_SET_APPROVED,
   AuditEventType.CHANGE_SET_REJECTED,
+  AuditEventType.DRILL_COPIES_DELETED,
   AuditEventType.GOVERNANCE_FINDING_REVIEWED,
   AuditEventType.GOVERNANCE_CUSTOMIZATION_RECORDED,
   AuditEventType.GOVERNANCE_CUSTOMIZATION_RETIRED,

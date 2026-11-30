@@ -24,6 +24,7 @@ import { validPolicyPath } from "../../../portal/lib/policies/restore"
 import { redactedChanges } from "../../../portal/app/api/detect-drifts/route"
 import { graphMessage } from "../change-sets/graph"
 import { redactText } from "../../../shared/compliance/export"
+import { AuditEventType, AuditResult, AuditSeverity, type CreateAuditLogInput } from "../../../portal/lib/audit/types"
 import type { FeatureDeps } from "../deps"
 import { DOMAINS } from "../domains"
 import type { Stored } from "../records"
@@ -351,8 +352,42 @@ export async function deleteCopies(context: ActionContext): Promise<Stored<Drill
         Object.assign(item, { deleteOutcome: "failed", deleteMessage: redactText(error instanceof Error ? error.message : String(error)), deletedAt: null })
       }
     }
-    return deps.records.update<DrillRecord>(DOMAINS.recoveryDrills, tenantId, record.id, (current) => ({ ...current, items }), { actor, reason: "Drill copies deleted" })!
+    const updated = deps.records.update<DrillRecord>(DOMAINS.recoveryDrills, tenantId, record.id, (current) => ({ ...current, items }), { actor, reason: "Drill copies deleted" })!
+    await auditCleanup(deps, target, actor, updated, pendingCopies(record.items).map((item) => item.path))
+    return updated
   })
+}
+
+/**
+ * One audit entry in the tenant the copies were deleted from, like the restore that created
+ * them. A failed audit write is logged and the cleanup result stands.
+ */
+async function auditCleanup(deps: FeatureDeps, tenantId: string, actor: string | null, record: Stored<DrillRecord>, attempted: string[]): Promise<void> {
+  if (!attempted.length) return
+  try {
+    const items = record.items.filter((item) => attempted.includes(item.path))
+    const removed = items.filter((item) => item.deleteOutcome === "deleted" || item.deleteOutcome === "gone")
+    const account = deps.actor(tenantId)
+    const logEntry: CreateAuditLogInput = {
+      eventType: AuditEventType.DRILL_COPIES_DELETED,
+      action: "Delete recovery drill copies",
+      resource: { type: "configuration", id: record.id, name: `Recovery drill ${record.startedAt}` },
+      result: removed.length === items.length ? AuditResult.SUCCESS : removed.length ? AuditResult.PARTIAL : AuditResult.FAILURE,
+      severity: removed.length === items.length ? AuditSeverity.INFO : AuditSeverity.WARNING,
+      details: {
+        source: "desktop-recovery-drill", link: "/portal/backup?tab=drill", recordId: record.id,
+        sourceTenantId: record.sourceTenantId, deleted: removed.length, kept: items.length - removed.length,
+        copies: items.map((item) => `${item.newId}:${item.deleteOutcome ?? "pending"}`).join(", "),
+      },
+    }
+    const logged = await deps.api("/api/audit/log", tenantId, {
+      user: { id: account?.id ?? "unknown", email: account?.id ?? "unknown", name: account?.name ?? actor ?? "Unknown user" },
+      logEntry,
+    })
+    if (!logged.ok) throw new Error(`Audit write failed (${logged.status})`)
+  } catch {
+    console.error("[audit] Failed to record the deletion of drill copies")
+  }
 }
 
 /** /api/recovery-drill: guided recovery drills with a timed restore, a comparison and a PDF log. */

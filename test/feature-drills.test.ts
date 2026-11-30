@@ -61,6 +61,7 @@ function setup(options: { plans?: Record<string, "community" | "pro" | "msp">; l
         { success: true, path: PATH_A, action: "created", policyId: COPY_A, policyName: "[Drill] Wifi" },
         { success: true, path: PATH_B, action: "created", policyId: COPY_B, policyName: "[Drill] Windows" },
       ] } })
+      if (path === "/api/audit/log") return Response.json({ success: true })
       return Response.json({ error: "not faked" }, { status: 501 })
     },
   })
@@ -269,6 +270,38 @@ describe("deleting drill copies", () => {
     // A second run has nothing left to delete.
     await call(api, "/api/recovery-drill", { tenantId: TENANT_A, action: "delete-copies", drillId: drill.id, confirm: drill.id })
     expect(live.requests.filter((entry) => entry.method === "DELETE")).toHaveLength(2)
+  })
+
+  it("records one audit entry with each copy's outcome, and none when nothing was deleted", async () => {
+    const { api, drill, live, apiCalls } = await ran()
+    live.objects[`deviceManagement/deviceConfigurations/${COPY_A}`]!.displayName = "Wifi (adopted)"
+    await call(api, "/api/recovery-drill", { tenantId: TENANT_A, action: "delete-copies", drillId: drill.id, confirm: drill.id })
+    const audits = apiCalls.filter((entry) => entry.path === "/api/audit/log")
+    expect(audits).toHaveLength(1)
+    expect(audits[0]!.tenant).toBe(TENANT_A)
+    const entry = audits[0]!.body.logEntry as { eventType: string; result: string; resource: { id: string }; details: Record<string, unknown> }
+    expect(entry.eventType).toBe("DRILL_COPIES_DELETED")
+    expect(entry.result).toBe("PARTIAL")
+    expect(entry.resource.id).toBe(drill.id)
+    expect(entry.details).toMatchObject({ deleted: 1, kept: 1, copies: `${COPY_A}:skipped, ${COPY_B}:deleted` })
+    expect((audits[0]!.body.user as { name: string }).name).toBe("Admin")
+    // The kept copy is tried again: one more entry. A drill with nothing left records none.
+    live.objects[`deviceManagement/deviceConfigurations/${COPY_A}`]!.displayName = "[Drill] Wifi"
+    await call(api, "/api/recovery-drill", { tenantId: TENANT_A, action: "delete-copies", drillId: drill.id, confirm: drill.id })
+    await call(api, "/api/recovery-drill", { tenantId: TENANT_A, action: "delete-copies", drillId: drill.id, confirm: drill.id })
+    const later = apiCalls.filter((call) => call.path === "/api/audit/log")
+    expect(later).toHaveLength(2)
+    expect((later[1]!.body.logEntry as { result: string }).result).toBe("SUCCESS")
+  })
+
+  it("writes the audit entry in the tenant the copies were deleted from", async () => {
+    const { api, apiCalls } = setup({ plans: { [TENANT_A]: "msp", [TENANT_B]: "msp" } })
+    const drill = (await run(api, { targetTenants: [{ tenantId: TENANT_B }] })).body.drill
+    expect(drill.targetTenantId).toBe(TENANT_B)
+    await call(api, "/api/recovery-drill", { tenantId: TENANT_A, action: "delete-copies", drillId: drill.id, confirm: drill.id, targetTenants: [{ tenantId: TENANT_B }] })
+    const audits = apiCalls.filter((entry) => entry.path === "/api/audit/log")
+    expect(audits.map((entry) => entry.tenant)).toEqual([TENANT_B])
+    expect((audits[0]!.body.logEntry as { details: { sourceTenantId: string } }).details.sourceTenantId).toBe(TENANT_A)
   })
 
   it("keeps a copy that was renamed and reports one that is already gone", async () => {
