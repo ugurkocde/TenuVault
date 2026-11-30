@@ -2,13 +2,14 @@ import { backupStoragePath } from "../../../../shared/backup-storage"
 import { auditUserFromToken, mainAuditSink } from "../../../../main/api/audit-sink"
 import { AuditEventType, type AuditJobItem } from "~/lib/audit/types"
 import { beginRestoreAudit, recordRestorePreparationFailure, restoreAuditItem } from "~/lib/audit/restore"
-import { restoreApprovals, dismissRestoreApproval, saveRestoreApproval } from "../../../../main/storage/restore-approvals"
+import { restoreApprovals, dismissRestoreApproval, saveRestoreApproval, type RestoreApproval } from "../../../../main/storage/restore-approvals"
+import { TenantWriteConflict, withTenantWrite } from "../../../../main/features/write-lock"
 import { parseDependencyMappings } from "../../../../shared/intune/recovery"
 import { createHash, randomUUID } from "node:crypto"
 import { checkRestoreManifest, verifySnapshot, type ManifestEntry } from "~/lib/policies/backup-manifest"
 import { readOwnedBackup, UNTAGGED_BACKUP } from "~/lib/policies/backup-owner"
 import { validPolicyPath } from "~/lib/policies/restore"
-import { graphCaller, Restorer, ApprovalCompletionRefused, DependencyMappingError, RestoreReconcileRequired, type RestoreOutcome } from "~/lib/policies/graph-restore"
+import { graphCaller, requesterContext, Restorer, ApprovalCompletionRefused, DependencyMappingError, RestoreReconcileRequired, type RestoreOutcome } from "~/lib/policies/graph-restore"
 import { PROGRESS_ID, startProgress } from "~/lib/policies/restore-progress"
 import { backupOnlyRestoreMessage } from "../../../../shared/intune/restore-availability"
 import { restoreOrder, type Item } from "../../../../shared/intune/registry"
@@ -346,14 +347,6 @@ export async function POST(request: NextRequest) {
 }
 
 const approvalLocks = new Set<string>()
-export function requesterContext(token: string, tenantId: string, justification?: string) {
-  try {
-    const claims = JSON.parse(Buffer.from(token.split(".")[1]!, "base64url").toString("utf8"))
-    if (typeof claims.oid === "string" && claims.scp && typeof claims.tid === "string" && claims.tid.toLowerCase() === tenantId.toLowerCase()) return { tenantId, requesterId: claims.oid as string, requesterName: typeof claims.name === "string" ? claims.name : typeof claims.preferred_username === "string" ? claims.preferred_username : typeof claims.upn === "string" ? claims.upn : undefined, justification }
-  } catch { /* No approval flow without a delegated requester identity. */ }
-  return undefined
-}
-
 async function approvalAction(body: any): Promise<Response> {
   const { tenantId, appId, clientSecret, approvalAction: action, approvalId } = body
   if (typeof tenantId !== "string" || !/^[0-9a-f-]{36}$/i.test(tenantId) || !appId || !clientSecret) return NextResponse.json({ error: "Tenant credentials are required" }, { status: 400 })
@@ -378,6 +371,22 @@ async function approvalAction(body: any): Promise<Response> {
   }
   const record = restoreApprovals(tenantId).find(entry => entry.id === approvalId)
   if (!record) return NextResponse.json({ error: "Request not found" }, { status: 404 })
+  // A request an OpenIntuneBaseline run started updates that run's undo record, so it takes the
+  // tenant's write lock like the run itself and never interleaves with a deployment.
+  if (record.origin === "oib" && ["submit", "complete", "withdraw"].includes(action)) {
+    try {
+      return await withTenantWrite(tenantId, "OpenIntuneBaseline approval", () => settleApproval(body, record, token, context, graph))
+    } catch (error) {
+      if (error instanceof TenantWriteConflict) return NextResponse.json({ error: error.message }, { status: 409 })
+      throw error
+    }
+  }
+  return settleApproval(body, record, token, context, graph)
+}
+
+async function settleApproval(body: any, record: RestoreApproval, token: string, context: NonNullable<ReturnType<typeof requesterContext>>, graph: ReturnType<typeof graphCaller>): Promise<Response> {
+  const { tenantId, appId, approvalAction: action } = body
+  const oib = record.origin === "oib"
   const completion = action === "complete"
   const key = `${tenantId.toLowerCase()}:${record.id}`
   if (approvalLocks.has(key)) return NextResponse.json({ error: "This request is already being processed" }, { status: 409 })
@@ -391,7 +400,7 @@ async function approvalAction(body: any): Promise<Response> {
     destination: tenantId, graphToken: token, sourceBackupId: record.backupPath.split("/")[0]!,
     operationId: record.operationId ?? record.id, stage, eventId, runId: eventId,
     eventType: action === "complete" ? AuditEventType.RESTORE_COMPLETED : AuditEventType.CONFIG_UPDATED,
-    action: action === "submit" ? "Restore submitted for approval" : action === "complete" ? "Complete approved restore item" : "Approval request withdrawn",
+    action: action === "submit" ? oib ? "OpenIntuneBaseline change submitted for approval" : "Restore submitted for approval" : action === "complete" ? oib ? "Complete approved OpenIntuneBaseline change" : "Complete approved restore item" : "Approval request withdrawn",
     items: [initialItem],
   }) : undefined
   if (!completion) audit?.started(0)
@@ -424,7 +433,7 @@ async function approvalAction(body: any): Promise<Response> {
       }
       if (completion) beginRestoreAudit({
         destination: tenantId, graphToken: token, sourceBackupId: record.backupPath.split("/")[0]!,
-        operationId: record.operationId ?? record.id, stage: "approval-submit", action: "Restore submitted for approval",
+        operationId: record.operationId ?? record.id, stage: "approval-submit", action: oib ? "OpenIntuneBaseline change submitted for approval" : "Restore submitted for approval",
         eventType: AuditEventType.CONFIG_UPDATED, items: [restoreAuditItem(record.backupPath, outcome, record.snapshotId)],
       })?.finish()
     },

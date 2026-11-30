@@ -3,7 +3,7 @@ import { graphContinuation } from "../../../shared/graph-continuation"
 import { auditChanges } from "../audit/restore-changes"
 import type { AuditApproval, AuditChange, AuditRestoreStep } from "../audit/types"
 import { approvalSignal, approvalMessage, type ApprovalSignal } from "../../../shared/intune/approval"
-import { restoreApprovals, saveRestoreApproval, removeRestoreApproval, type RestoreApproval, type ApprovalStep } from "../../../main/storage/restore-approvals"
+import { approvalCompleted, restoreApprovals, saveRestoreApproval, removeRestoreApproval, type OibApprovalLink, type RestoreApproval, type ApprovalStep } from "../../../main/storage/restore-approvals"
 import { parseDependencyMappings } from "../../../shared/intune/recovery"
 import { dependencyReferences, type DependencyReference } from "../../../shared/intune/dependencies"
 import { createHash, randomUUID } from "node:crypto"
@@ -40,7 +40,9 @@ export interface RestoreOptions {
   auditApprovalDispatched?: () => void
   auditApprovalCompleted?: (outcome: RestoreOutcome) => void
   auditSubmitted?: (outcome: RestoreOutcome) => void
-  approvalContext?: { tenantId: string; requesterId: string; requesterName?: string; justification?: string }
+  approvalContext?: ApprovalContext
+  /** Marks approval requests as started by an OpenIntuneBaseline run (see OibApprovalLink). */
+  approvalLink?: OibApprovalLink
   mode: RestoreMode
   /** Stable tenant/source binding for repair requests across API calls. */
   repairScope?: string
@@ -63,6 +65,21 @@ export interface RestoreOptions {
    */
   granted?: GrantedPermissions
   clientId?: string
+}
+
+/** The signed-in admin who requests Multi Admin Approval, and the justification Intune shows the approver. */
+export interface ApprovalContext { tenantId: string; requesterId: string; requesterName?: string; justification?: string }
+
+/**
+ * The requester of approval requests, from a delegated Graph token of the tenant. App-only tokens
+ * have no user to request approval, so they get no approval flow.
+ */
+export function requesterContext(token: string, tenantId: string, justification?: string): ApprovalContext | undefined {
+  try {
+    const claims = JSON.parse(Buffer.from(token.split(".")[1]!, "base64url").toString("utf8"))
+    if (typeof claims.oid === "string" && claims.scp && typeof claims.tid === "string" && claims.tid.toLowerCase() === tenantId.toLowerCase()) return { tenantId, requesterId: claims.oid as string, requesterName: typeof claims.name === "string" ? claims.name : typeof claims.preferred_username === "string" ? claims.preferred_username : typeof claims.upn === "string" ? claims.upn : undefined, justification }
+  } catch { /* No approval flow without a delegated requester identity. */ }
+  return undefined
 }
 
 export interface RestoreOutcome {
@@ -295,6 +312,8 @@ export class Restorer {
   private readonly liveDependencies = new Map<string, boolean>()
   private readonly instanceScope = randomUUID()
   private readonly options: Readonly<RestoreOptions>
+  /** The OIB run change the current restore belongs to, for approval requests it pauses on. */
+  private link?: OibApprovalLink
 
   constructor(
     private readonly graph: GraphCall,
@@ -315,9 +334,36 @@ export class Restorer {
     for (const mapping of mappings) this.reviewed.set(mapping.sourceId.toLowerCase(), mapping.targetId)
   }
 
-  async restore(path: string, snapshot: Item): Promise<RestoreOutcome> {
+  /** `link` ties approval requests this restore pauses on to an OpenIntuneBaseline run change. */
+  async restore(path: string, snapshot: Item, link?: OibApprovalLink): Promise<RestoreOutcome> {
     this.writeDispatched = false
-    return withAdminLink(path, { ...await this.restoreOnce(path, snapshot), auditSourceId: typeof snapshot.id === "string" ? snapshot.id : undefined }, snapshot)
+    this.link = link ?? this.options.approvalLink
+    try {
+      return withAdminLink(path, { ...await this.restoreOnce(path, snapshot), auditSourceId: typeof snapshot.id === "string" ? snapshot.id : undefined }, snapshot)
+    } finally {
+      this.link = undefined
+    }
+  }
+
+  /**
+   * Pauses a single write that a workflow sent itself (an assignment change or a delete) and got
+   * an approval signal for: the request is recorded like a restore step, submitted when the context
+   * has a justification, and completed later from the approval list after the live object is
+   * checked against the version read now.
+   */
+  async requestApproval(request: { folder: string; path: string; step: Step; objectId: string; name: string; signal: ApprovalSignal; link?: OibApprovalLink }): Promise<RestoreOutcome> {
+    const type = typeForFolder(request.folder)
+    if (!type) throw new Error("This policy type is not known to TenuVault.")
+    let baseline: Item | undefined
+    if (request.signal.kind !== "locked-by-other") {
+      try { baseline = await this.current(type, request.objectId) } catch { /* Reported by pauseApproval as not fingerprinted. */ }
+    }
+    this.link = request.link ?? this.options.approvalLink
+    try {
+      return await this.pauseApproval(type, request.path, request.step, [], { [type.nameKey]: request.name }, "updated", request.signal, request.objectId, baseline)
+    } finally {
+      this.link = undefined
+    }
   }
 
   private async restoreOnce(path: string, snapshot: Item): Promise<RestoreOutcome> {
@@ -686,10 +732,12 @@ export class Restorer {
     const base: RestoreOutcome = { success: false, path, policyId: objectId, partial, retryable: false, approval: signal, auditPlanned, error: approvalMessage(signal, type.label, partial ? `The ${action === "created" ? `object was created (${objectId})` : "earlier update steps were written"}.` : undefined) }
     if (!context || this.options.crossTenant || signal.kind === "locked-by-other") return base
     if (action === "updated" && !baseline && signal.kind !== "pending") return { ...base, error: `${base.error} The live object could not be fingerprinted. Review it before submitting.` }
-    const exact = (entry: Step): ApprovalStep => ({ method: entry.method, path: entry.path, kind: entry.kind, body: entry.body ? JSON.stringify(entry.body) : undefined })
+    // A delete carries no body: the approved request must be the same bodiless DELETE.
+    const exact = (entry: Step): ApprovalStep => ({ method: entry.method, path: entry.path, kind: entry.kind, body: entry.body && entry.method !== "DELETE" ? JSON.stringify(entry.body) : undefined })
     const name = source[type.nameKey] ?? source.displayName ?? source.name
-    const record: RestoreApproval = { id: signal.kind === "pending" ? signal.code : randomUUID(), tenantId: context.tenantId, requesterId: context.requesterId, requesterName: context.requesterName, origin: "restore", operationId, auditPlanned, backupPath: path, snapshotId, repairScope: this.options.repairScope,
-      label: typeof name === "string" ? name : type.label, folder: type.folder, operation: step.kind === "assignments" ? "assign" : action === "created" && !objectId ? "create" : "update",
+    const link = this.link
+    const record: RestoreApproval = { id: signal.kind === "pending" ? signal.code : randomUUID(), tenantId: context.tenantId, requesterId: context.requesterId, requesterName: context.requesterName, origin: link ? "oib" : "restore", ...(link ? { oib: link } : {}), operationId, auditPlanned, backupPath: path, snapshotId, repairScope: this.options.repairScope,
+      label: typeof name === "string" ? name : type.label, folder: type.folder, operation: step.kind === "assignments" ? "assign" : step.method === "DELETE" ? "delete" : action === "created" && !objectId ? "create" : "update",
       step: exact(step), remaining: remaining.map(exact), objectId, fingerprint: baseline ? approvalFingerprint(baseline, this.options.assignments) : undefined, submittedAt: new Date().toISOString(), status: signal.kind === "pending" ? "needsApproval" : "justification-required", justification: context.justification ?? "", stepNumber, totalSteps, action, source, assignments: this.options.assignments, mode: this.options.mode }
     if (signal.kind === "pending" && restoreApprovals(context.tenantId).some(entry => entry.id === signal.code)) return { ...base, approvalId: signal.code, approvalState: "submitted", error: "Already submitted for approval" }
     saveRestoreApproval(record)
@@ -799,14 +847,17 @@ export class Restorer {
     })
     if (!id) throw new Error("Microsoft Graph did not return an object ID. Check Intune before continuing.")
     saveRestoreApproval({ ...record, objectId: id, status: "approved", continuationPending: true })
-    const next = new Restorer(this.graph, { ...this.options, mode: record.mode, assignments: record.assignments, repairScope: record.repairScope, operationId: record.operationId ?? this.options.operationId ?? record.id,
+    const next = new Restorer(this.graph, { ...this.options, mode: record.mode, assignments: record.assignments, repairScope: record.repairScope, operationId: record.operationId ?? this.options.operationId ?? record.id, approvalLink: record.oib,
       auditProgress: outcome => this.options.auditProgress?.({ ...outcome, auditApprover: approval }),
       approvalContext: { ...this.options.approvalContext!, justification: `${record.justification.slice(0, 686)} (${record.remaining[0]?.kind ?? "content"})` } })
     const steps = record.remaining.map(step => ({ ...step, body: step.body ? JSON.parse(step.body) as Item : {} }))
-    const baseline = record.action === "updated" ? await this.current(type, id) : undefined
+    // A completed delete leaves nothing to read back.
+    const baseline = record.action === "updated" && record.operation !== "delete" ? await this.current(type, id) : undefined
+    next.link = record.oib
     const outcome = await next.complete(type, record.backupPath, id, record.source, record.action, steps, baseline, record.stepNumber, { priorChanges: confirmed, approvedStep })
     this.options.auditApprovalCompleted?.({ ...outcome, auditApprover: approval })
     saveRestoreApproval({ ...record, objectId: id, status: "completed", continuationPending: false })
+    approvalCompleted(record, { success: outcome.success, policyId: id, partial: outcome.partial, approvalId: outcome.approvalId, warnings: outcome.warnings, error: outcome.error })
     if (record.assignments && type.assignmentWarning) outcome.warnings = [...(outcome.warnings ?? []), type.assignmentWarning]
     return withAdminLink(record.backupPath, { ...next.withWarnings(outcome, type, record.source, record.step.body ? JSON.parse(record.step.body) as Item : {}, warnings), auditApprover: outcome.approvalId ? undefined : approval }, record.source)
   }

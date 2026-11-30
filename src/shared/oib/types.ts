@@ -261,6 +261,19 @@ export interface ReassignedObject extends RunObject {
   pendingAt?: string
 }
 
+/**
+ * A change of a run that Intune Multi Admin Approval holds: "required" still needs a justification
+ * before it is sent for approval, "submitted" waits for a second admin. Completed from the approval
+ * list, after which the run records it (and undo covers it) like any other change.
+ */
+export interface OibApproval {
+  /** Matches the approval request's link to this run. */
+  key: string
+  name: string
+  action: "create" | "update" | "assign" | "undo-remove" | "undo-restore" | "undo-reassign"
+  state: "required" | "submitted"
+}
+
 export interface OibRun {
   runId: string
   tenantId: string
@@ -289,12 +302,14 @@ export interface OibRun {
   reassigned?: ReassignedObject[]
   failed: { name: string; error: string }[]
   skipped?: { name: string; reason: string }[]
+  /** Changes waiting for Multi Admin Approval; the run is kept while any is open. */
+  approvals?: OibApproval[]
 }
 
 export interface UndoResult {
   run: OibRun | null
   /** note replaces the usual done text, for example when the policy was already deleted. */
-  results: { name: string; id: string; action: "removed" | "restored" | "reassigned"; done: boolean; error?: string; note?: string; warning?: string }[]
+  results: { name: string; id: string; action: "removed" | "restored" | "reassigned"; done: boolean; error?: string; note?: string; warning?: string; approval?: OibApproval["state"] }[]
 }
 
 /** Manage assignments: add the groups to what a policy has, or replace its direct assignments. */

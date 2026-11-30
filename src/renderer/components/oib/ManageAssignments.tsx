@@ -18,6 +18,7 @@ import { LoadProgress, usePlatformLoader } from "./LoadProgress"
 import { joinRows, rowKey, StatusBadge, type MatchRow } from "./match-ui"
 import { BackupChoice, runSummary, useRecentBackup, type DeployOutcome } from "./ReviewDeploy"
 import { ChangeVersions } from "./Versions"
+import { approvalText, JustificationField, useMultiAdminApproval } from "./approvals"
 
 /**
  * Manage assignments: assign deployed OpenIntuneBaseline policies to device and user groups, add
@@ -141,6 +142,8 @@ export function ReviewAssign({ batches: given, onBack, onFinished, next }: { bat
   const [mode, setMode] = useState<OibAssignMode>("add")
   const [choice, setChoice] = useState<BackupRequest["mode"] | null>(null)
   const [acknowledged, setAcknowledged] = useState(false)
+  const approval = useMultiAdminApproval(tenant?.tenantId, !job)
+  const [justification, setJustification] = useState("")
   const [error, setError] = useState("")
   const [current, setCurrent] = useState<{ key: string; loading: boolean; value: Current | null; error: string }>({ key: "", loading: true, value: null, error: "" })
   const folders = batchFolders(batches)
@@ -221,6 +224,7 @@ export function ReviewAssign({ batches: given, onBack, onFinished, next }: { bat
         const results = await deployToTenant(sending, { backup: request, storage }, async (batch, backupRequest) => {
           context.update({ detail: batches.length > 1 ? `${tenant!.name}, ${OIB_PLATFORMS[batch.platform].label}` : undefined })
           const run = await oibRequest<OibRun>({ action: "oib-assign", tenantId: tenant!.tenantId, appId: tenant!.appId, storageAccountName: tenant!.storageAccountName,
+            ...(justification.trim() ? { justification: justification.trim() } : {}),
             platform: batch.platform, commit: batch.commit, ...(batch.tag ? { tag: batch.tag } : {}), items: batch.items.map(i => ({ source: i.source, targetId: i.targetId, ...reviewed.get(i.targetId!) })), mode,
             // Only the filters this platform's policies use, so a stale filter of another platform cannot stop it.
             assignments: specFor(assignment, assignmentTargets(batch.items.map(i => ({ ...i, platform: batch.platform })))), backup: backupRequest })
@@ -272,8 +276,9 @@ export function ReviewAssign({ batches: given, onBack, onFinished, next }: { bat
       {mode === "replace" && <div className="mt-5"><Toggle checked={acknowledged} onChange={setAcknowledged} label={removeAll ? "I understand these policies stop applying to every group they are assigned to now" : "I understand the current direct assignments of these policies are replaced"}>
         Devices and users that lose a policy stop getting its settings at their next check-in.
       </Toggle></div>}
+      {approval && <div className="mt-5"><JustificationField value={justification} onChange={setJustification} /></div>}
       <ActionBar summary={blocking ? `${blocking.label} is still running. Wait for it to finish first.` : undefined} error={error} back={{ label: "Back to the review", onClick: () => setPhase("review") }}>
-        <button type="button" className={primary} disabled={!!blocking || !ready || !changing || (mode === "replace" && !acknowledged)} onClick={start}><Users className="h-4 w-4" aria-hidden="true" />{backupMode === "new" ? "Back up and assign" : removeAll ? "Remove assignments" : "Assign"}</button>
+        <button type="button" className={primary} disabled={!!blocking || !ready || !changing || (mode === "replace" && !acknowledged) || (approval && !justification.trim())} onClick={start}><Users className="h-4 w-4" aria-hidden="true" />{backupMode === "new" ? "Back up and assign" : removeAll ? "Remove assignments" : "Assign"}</button>
       </ActionBar>
     </div>
   }
@@ -310,7 +315,10 @@ export function ReviewAssign({ batches: given, onBack, onFinished, next }: { bat
     <div className="mt-5"><BackupChoice storage={storage} backup={backup} mode={backupMode} onChoose={setChoice} noun="run" skip="Undo puts back the previous assignments, saved in the run on this device only." /></div>
     <ActionBar summary={blockedReason || `${plural(items.length, "policy", "policies")}${known ? `, ${changing} would change` : ""}${removeAll ? ", every direct assignment removed" : ""}`} status={backup.loading ? "Checking the latest backup" : null} error={error}
       back={{ label: "Change selection", onClick: () => { setRetry(null); onBack() } }}>
-      <button type="button" className={primary} disabled={!ready || !changing || backup.loading} onClick={() => { setAcknowledged(false); setPhase("confirm") }}>Continue</button>
+      <button type="button" className={primary} disabled={!ready || !changing || backup.loading} onClick={() => {
+        setAcknowledged(false); setPhase("confirm")
+        if (approval && !justification.trim()) setJustification(`OpenIntuneBaseline assignment change: ${plural(changing, "policy", "policies")}`)
+      }}>Continue</button>
     </ActionBar>
   </div>
 }
@@ -325,10 +333,12 @@ function AssignResult({ outcomes }: { outcomes: DeployOutcome[] }) {
       ...(run.reassigned ?? []).filter(r => r.pending).map(r => ({ text: `${r.name}: outcome unknown, check the policy in Intune${r.warnings ? `. ${r.warnings.join(" ")}` : ""}`, tone: "text-amber-900" })),
       ...(run.reassigned ?? []).filter(r => !r.pending).map(r => ({ text: `${r.name}: ${r.assignment ? `assigned (${plural(r.assignment.include, "group", "groups")}${r.assignment.exclude ? `, ${r.assignment.exclude} excluded` : ""})` : "assignments removed"}${r.warnings ? `. ${r.warnings.join(" ")}` : ""}`, tone: "" })),
       ...(run.skipped ?? []).map(s => ({ text: `${s.name}: ${s.reason}`, tone: "text-gray-600" })),
+      ...(run.approvals ?? []).map(a => ({ text: approvalText(a), tone: "text-amber-900" })),
       ...run.failed.map(f => ({ text: `${f.name}: ${f.error}`, tone: "text-red-800" })),
     ]
-    return <div key={index} className={cn("rounded-2xl p-4 text-sm", run.failed.length ? "bg-amber-50 text-amber-950" : "bg-green-50 text-green-950")}>
-      <p className="flex items-center gap-2 font-medium">{run.failed.length ? <AlertTriangle className="h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" /> : <CheckCircle2 className="h-4 w-4 shrink-0 text-green-700" aria-hidden="true" />}{name}: {runSummary(run)}</p>
+    const attention = run.failed.length || run.approvals?.length
+    return <div key={index} className={cn("rounded-2xl p-4 text-sm", attention ? "bg-amber-50 text-amber-950" : "bg-green-50 text-green-950")}>
+      <p className="flex items-center gap-2 font-medium">{attention ? <AlertTriangle className="h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" /> : <CheckCircle2 className="h-4 w-4 shrink-0 text-green-700" aria-hidden="true" />}{name}: {runSummary(run)}</p>
       <p className="mt-1 text-xs leading-5 opacity-90">{run.backupFolder ? `${run.backupMode === "reuse" ? "Backup used" : "Backed up first"}: ${run.backupFolder}.` : "No backup was taken."} Undo puts back the previous assignments.{run.assignments && groupNamesLine(run)}</p>
       {list.length > 0 && <ul className="mt-2 max-h-56 space-y-0.5 overflow-auto text-xs">{list.map((item, i) => <li key={i} className={item.tone}>{item.text}</li>)}</ul>}
     </div>

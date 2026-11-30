@@ -25,8 +25,12 @@ const STATUS_LABELS: Record<string, string> = {
   "justification-required": "Not submitted yet",
 }
 const OPERATION_LABELS: Record<string, string> = { create: "Create", update: "Update", assign: "Assignments", delete: "Delete" }
+const STATUS_TONES: Record<string, string> = {
+  needsApproval: "bg-amber-50 text-amber-900", approved: "bg-blue-50 text-blue-900", completed: "bg-green-50 text-green-900",
+  rejected: "bg-red-50 text-red-900", "justification-required": "bg-gray-100 text-gray-800",
+}
 
-export function RestoreApprovals({ tenant, revision = 0, openRevision = 0, enabled = false, onOutcome }: { tenant: BackupTenant; enabled?: boolean; revision?: number; openRevision?: number; onOutcome?: (outcome: RestoreOutcome) => void }) {
+export function RestoreApprovals({ tenant, revision = 0, openRevision = 0, enabled = false, onOutcome, onChanged, heading = "Waiting for approval" }: { tenant: BackupTenant; enabled?: boolean; revision?: number; openRevision?: number; onOutcome?: (outcome: RestoreOutcome) => void; onChanged?: () => void; heading?: string }) {
   const [open, setOpen] = useState(false)
   useEffect(() => { if (openRevision > 0) setOpen(true) }, [openRevision])
   const [records, setRecords] = useState<ApprovalRow[]>([])
@@ -61,14 +65,14 @@ export function RestoreApprovals({ tenant, revision = 0, openRevision = 0, enabl
   }, [revision, tenant.credentials.tenantId])
   const act = async (action: string, id: string) => {
     setBusy(true)
-    try { const data = await call(action, id); if (data.outcome) onOutcome?.(data.outcome); await refresh(); if (data.outcome?.error) setError(data.outcome.error) }
+    try { const data = await call(action, id); if (data.outcome) onOutcome?.(data.outcome); onChanged?.(); await refresh(); if (data.outcome?.error) setError(data.outcome.error) }
     catch (error) { setError(error instanceof Error ? error.message : String(error)) }
     finally { setBusy(false) }
   }
   if (!enabled && !records.length) return null
   return <section id="restore-approval-list" className="rounded-xl border bg-white p-4">
     <div className="flex flex-wrap items-center justify-between gap-3">
-      <Button variant="ghost" aria-expanded={open} onClick={() => setOpen(!open)}>Waiting for approval</Button>
+      <span className="flex items-center gap-1"><Button variant="ghost" aria-expanded={open} onClick={() => setOpen(!open)}>{heading}</Button>{records.length > 0 && <span className="rounded-full bg-gray-100 px-2 text-xs text-gray-700">{records.length} {records.length === 1 ? "request" : "requests"}</span>}</span>
       <a className="text-sm underline" href={inTenant(TENANT_ADMIN("multiAdminApproval").url, tenant.credentials.tenantId)} target="_blank" rel="noreferrer">Open Multi Admin Approval in Intune</a>
     </div>
     {open && <div className="mt-3 space-y-3" aria-live="polite">
@@ -76,9 +80,11 @@ export function RestoreApprovals({ tenant, revision = 0, openRevision = 0, enabl
       {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
       {!records.length && <p className="text-sm text-gray-500">No saved approval requests for this tenant.</p>}
       {records.some(record => record.status === "justification-required") && <label className="block text-sm">Justification<textarea className="mt-1 block w-full rounded border p-2" name="justification" autoComplete="off" maxLength={700} value={justification} onChange={event => setJustification(event.target.value)} /></label>}
-      <ul className="divide-y">{records.map(record => <li key={record.id} className="space-y-2 break-words py-3 text-sm">
-        <p className="font-medium">{record.label}</p>
-        <p>{OPERATION_LABELS[record.operation] ?? record.operation}, Step {record.stepNumber} of {record.totalSteps}: {STATUS_LABELS[record.status] ?? record.status}</p>
+      <ul className="divide-y border-y">{records.map(record => <li key={record.id} className="space-y-2 break-words py-3 text-sm">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <p className="min-w-0 font-medium">{record.label}<span className="mt-0.5 block text-xs font-normal text-gray-500">{OPERATION_LABELS[record.operation] ?? record.operation}, step {record.stepNumber} of {record.totalSteps}</span></p>
+          <span className={`shrink-0 rounded-full px-2.5 py-0.5 text-xs ${STATUS_TONES[record.status] ?? "bg-gray-100 text-gray-700"}`}>{STATUS_LABELS[record.status] ?? record.status}</span>
+        </div>
         {record.approverNote && <p>Approver note: {record.approverNote}</p>}
         {record.expiresAt && ["needsApproval", "approved"].includes(record.status) && <p title={record.expiresAt}>{Math.max(0, Math.ceil((Date.parse(record.expiresAt) - Date.now()) / 3_600_000))} hours left</p>}
         {record.requesterName && <p>Requester: {record.requesterName}</p>}

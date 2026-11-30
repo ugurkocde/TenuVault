@@ -11,6 +11,7 @@ import { customizeOib } from "../features/custom-baselines/api"
 import { RunsList } from "../components/oib/DeployPanel"
 import { ExistingDeployment } from "../components/oib/ExistingDeployment"
 import { ManageAssignments } from "../components/oib/ManageAssignments"
+import { OibApprovals } from "../components/oib/approvals"
 import { NewDeployment } from "../components/oib/NewDeployment"
 import { PolicyValidation } from "../components/oib/PolicyValidation"
 import { EarlierComparisons } from "../components/oib/EarlierComparisons"
@@ -92,6 +93,7 @@ export default function OibPage() {
     {!tenant && <p role="status" className="rounded-3xl bg-amber-50 px-6 py-5 text-sm text-amber-950">Choose a connected tenant using the sidebar.</p>}
     {tenant && !active && <>
       <TenantJobs tenantId={tenant.tenantId} />
+      <div className="mb-6 empty:hidden"><OibApprovals tenantId={tenant.tenantId} /></div>
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">{FLOWS.map(f => <Link key={f.id} to={`/portal/oib/${f.id}`} className="group flex flex-col rounded-3xl bg-white p-6 shadow-[0_1px_2px_rgba(22,21,20,0.04)] transition-colors hover:bg-blue-50/50">
         <span className="flex size-11 items-center justify-center rounded-full bg-secondary text-foreground" aria-hidden="true"><f.icon className="h-5 w-5" /></span>
         <h2 className="mt-4 text-lg font-medium text-gray-900">{f.title}</h2>
@@ -106,6 +108,7 @@ export default function OibPage() {
     </>}
     {tenant && active && <>
       <Link to="/portal/oib" className="mb-4 inline-flex items-center gap-1 text-sm text-blue-700 hover:underline"><ArrowLeft className="h-4 w-4" aria-hidden="true" />All OpenIntuneBaseline workflows</Link>
+      <div className="mb-4 empty:hidden"><OibApprovals tenantId={tenant.tenantId} /></div>
       {!selections ? error
         ? <section className={card} aria-labelledby="versions-error"><h2 id="versions-error" className="text-lg font-medium text-gray-900">The OpenIntuneBaseline versions could not be loaded</h2>
           <NoticeCard className="mt-3" tone="error" summary="OpenIntuneBaseline versions could not be loaded." details={error} />

@@ -1,6 +1,6 @@
 import { approvalMessage } from "../../shared/intune/approval"
 import { randomUUID } from "node:crypto"
-import { graphCaller, readLive, Restorer, type GraphCall } from "../../portal/lib/policies/graph-restore"
+import { graphCaller, readLive, requesterContext, Restorer, type ApprovalContext, type GraphCall, type RestoreOutcome } from "../../portal/lib/policies/graph-restore"
 import { INTERNAL_API_ORIGIN } from "../../shared/constants"
 import { record, type RecordJson } from "../../shared/frameworks/policies"
 import { normalizeBackupStatus } from "../../portal/lib/backup-health"
@@ -13,12 +13,13 @@ import { compareToTenant } from "../../shared/oib/match"
 import { definitionIdsOf, describePolicy, policyChanges, type OibPolicyChanges, type OibPolicySettings } from "../../shared/oib/policy-settings"
 import { replaceTenantVariables } from "../../shared/oib/variables"
 import { AssignmentSpecError, REPORTS_SET_AS_DIRECT, alreadyTargeted, assignmentKey, assignmentsFor, excludesFor, assignsAnything, conflictingGroups, directAssignments, emptySpec, groupOf, mergeAssignments, oibScope, parseSpec, sameAssignments, writableAssignment, type OibAssignmentSpec } from "../../shared/oib/assignments"
-import { isFullValidation, OIB_BACKUP_REUSE_MINUTES, OIB_PLATFORMS, type DeployItem, type OibAssignMode, type OibPolicyAssignments, type OibBackupChoice, type OibBackupOptions, type OibComparison, type OibPlatform, type OibProgress, type OibRecentBackup, type OibRun, type PolicyValidation, type TenantPolicy, type UndoResult, type ValidationRun } from "../../shared/oib/types"
+import { isFullValidation, OIB_BACKUP_REUSE_MINUTES, OIB_PLATFORMS, type DeployItem, type OibApproval, type ReassignedObject, type RunObject, type UpdatedObject, type OibAssignMode, type OibPolicyAssignments, type OibBackupChoice, type OibBackupOptions, type OibComparison, type OibPlatform, type OibProgress, type OibRecentBackup, type OibRun, type PolicyValidation, type TenantPolicy, type UndoResult, type ValidationRun } from "../../shared/oib/types"
 import { backupGaps, describeMissing, describeStatus, folderLabel } from "../backup/completeness"
 import { apiBody } from "../features/deps"
 import { withTenantWrite } from "../features/write-lock"
 import { backupBeforeWrite } from "../backup/before-write"
 import type { KeyValueStore } from "../storage/secure-store"
+import { onApprovalSettled, restoreApprovals, type ApprovalCompletion, type OibApprovalLink } from "../storage/restore-approvals"
 import { FrameworkError, tokenFor } from "../frameworks/service"
 import { readSettingNamesReport } from "../../portal/lib/drift/setting-names"
 import { loadPack, oibDownloads, oibVersions, resolveMain, type LoadedPack } from "./source"
@@ -63,6 +64,119 @@ const progress = new Map<string, OibProgress>()
 export function setOibStore(value: KeyValueStore | null): void {
   store = value
 }
+
+// Multi Admin Approval
+
+/**
+ * Runs whose job is still writing. The job records what its own changes did, including one that
+ * Intune approved straight away, so completions reported meanwhile only touch the run's approvals.
+ */
+const activeRuns = new Map<string, OibRun>()
+
+/** The justification an admin entered for Multi Admin Approval; undefined when none was given. */
+function justificationOf(value: unknown): string | undefined {
+  if (value == null || value === "") return undefined
+  if (typeof value !== "string" || !value.trim() || value.length > 700) throw new FrameworkError("Enter a justification of 1 to 700 characters.")
+  return value.trim()
+}
+
+/**
+ * Records a change that waits for Multi Admin Approval in the run, so the run (and its undo) is kept
+ * until the change is completed, rejected or withdrawn. False when the outcome is not an approval
+ * request TenuVault keeps (no signed-in requester, or another admin's request already holds the policy).
+ */
+function awaiting(run: OibRun, outcome: Pick<RestoreOutcome, "approvalId" | "approvalState">, link: OibApprovalLink): boolean {
+  if (!outcome.approvalId || !outcome.approvalState) return false
+  run.approvals = [...(run.approvals ?? []).filter((entry) => entry.key !== link.key), { key: link.key, name: link.name, action: link.action, state: outcome.approvalState }]
+  return true
+}
+
+/**
+ * Requests approval for writes a run sends itself (assignment changes and deletes). Only with an
+ * interactive sign-in: an app-only token has no admin to request approval.
+ */
+function approverFor(graph: GraphCall, token: string, tenant: string, justification: string | undefined): Restorer | undefined {
+  const approvalContext: ApprovalContext | undefined = requesterContext(token, tenant, justification)
+  return approvalContext ? new Restorer(graph, { mode: "replace", assignments: true, approvalContext }) : undefined
+}
+
+/** The message a change that waits for approval shows in a run's results. */
+export function approvalNote(state: OibApproval["state"]): string {
+  return state === "required" ? "Multi Admin Approval protects this policy. Enter a justification and submit it in Waiting for approval." : "Sent to Intune for approval. Complete it in Waiting for approval once a second admin approves it."
+}
+
+/** Applies a change to a saved run; a run whose job is still writing gets it in memory, when `active` allows. */
+function updateRun(tenant: string, runId: string, change: (run: OibRun) => void, active: boolean): void {
+  if (!store) return
+  const live = activeRuns.get(runId)
+  if (live) {
+    if (active) change(live)
+    return
+  }
+  const run = readRuns(tenant.toLowerCase()).find((entry) => entry.runId === runId)
+  if (!run) return
+  change(run)
+  saveRun(run)
+}
+
+const upsert = <T extends { id: string }>(list: T[], value: T) => {
+  const index = list.findIndex((entry) => entry.id.toLowerCase() === value.id.toLowerCase())
+  if (index < 0) list.push(value)
+  else list[index] = value
+}
+const without = <T extends { id: string }>(list: T[], id: string) => list.filter((entry) => entry.id.toLowerCase() !== id.toLowerCase())
+
+/** Records what an approved change did in its run, so undo covers it like any other change. */
+export function applyApprovedChange(run: OibRun, link: OibApprovalLink, outcome: ApprovalCompletion): void {
+  // A later step of the same change (such as the assignments of a new policy) may wait for approval again.
+  if (!outcome.approvalId) run.approvals = run.approvals?.filter((entry) => entry.key !== link.key)
+  const id = outcome.policyId
+  if (!id) return
+  const warnings = outcome.warnings?.length ? { warnings: outcome.warnings } : {}
+  const partial = !outcome.success
+  switch (link.action) {
+    case "create": {
+      const planned = (link.entry as { assignment?: RunObject["assignment"] } | undefined)?.assignment
+      const assigned = planned ? outcome.success ? { assignment: planned } : outcome.approvalId ? {} : { assignmentUnknown: true } : {}
+      upsert(run.created, { folder: link.folder, id, name: link.name, ...(partial ? { partial: true } : {}), ...warnings, ...assigned })
+      break
+    }
+    case "update": {
+      const entry = link.entry as Pick<UpdatedObject, "previousName" | "before"> | undefined
+      upsert(run.updated, { folder: link.folder, id, name: link.name, previousName: entry?.previousName ?? link.name, ...(entry?.before ? { before: entry.before } : {}), ...(partial ? { partial: true } : {}), ...warnings })
+      break
+    }
+    case "assign": {
+      const entry = link.entry as ReassignedObject | undefined
+      if (outcome.success && entry) upsert(run.reassigned ??= [], { ...entry, id })
+      break
+    }
+    case "undo-remove":
+      if (outcome.success) run.created = without(run.created, id)
+      break
+    case "undo-restore":
+      if (outcome.success) run.updated = without(run.updated, id)
+      break
+    case "undo-reassign":
+      if (outcome.success && run.reassigned) run.reassigned = without(run.reassigned, id)
+      break
+  }
+  if (!outcome.success && !outcome.approvalId) run.failed.push({ name: link.name, error: `Completed after approval, but ${outcome.error ?? "a later step failed. Check the policy in Intune."}` })
+}
+
+onApprovalSettled({
+  completed(record, outcome) {
+    const link = record.oib
+    if (link) updateRun(record.tenantId, link.runId, (run) => applyApprovedChange(run, link, outcome), false)
+  },
+  closed(record) {
+    const link = record.oib
+    if (!link) return
+    // Another request for the same change (a later step) may still be open.
+    const open = restoreApprovals(record.tenantId).some((entry) => entry.id !== record.id && entry.oib?.key === link.key && !["completed", "rejected", "cancelled", "expired"].includes(entry.status))
+    if (!open) updateRun(record.tenantId, link.runId, (run) => { run.approvals = run.approvals?.filter((entry) => entry.key !== link.key) }, true)
+  },
+})
 
 /** The commit Quick Start deployed when no other release was chosen. */
 const QUICKSTART_PINNED_COMMIT = "616c4de853f975819f4d1106dc92fe620f4c78d6"
@@ -250,11 +364,12 @@ function readRuns(tenant: string): OibRun[] {
  */
 function saveRun(run: OibRun, prune = true): void {
   let runs = readRuns(run.tenantId).filter((r) => r.runId !== run.runId)
-  if (run.created.length || run.updated.length || run.reassigned?.length) runs.push(run)
+  if (run.created.length || run.updated.length || run.reassigned?.length || run.approvals?.length) runs.push(run)
   const legacy = runs.filter((r) => r.legacy === "quickstart")
   // A run with a write whose outcome is not known yet is never pruned; nor is anything while a
   // write is about to be sent (prune false), so a refused write cannot cost an older run its undo.
-  const pinned = (r: OibRun) => !prune || !!r.reassigned?.some((item) => item.pending)
+  // Nor is a run with a change waiting for approval: completing it records the change in that run.
+  const pinned = (r: OibRun) => !prune || !!r.reassigned?.some((item) => item.pending) || !!r.approvals?.length
   // Assignment changes keep their own RUNS_KEPT, so reassigning often never pushes out a deployment's undo.
   const kept = (assign: boolean) => {
     const own = runs.filter((r) => r.legacy !== "quickstart" && (r.kind === "assign") === assign)
@@ -466,12 +581,14 @@ async function deploy(body: RecordJson, kind: OibRun["kind"]): Promise<OibRun> {
   const tenant = tenantOf(body.tenantId)
   const items = deployItems(body.items, kind)
   const spec = deploySpec(body, kind)
+  const justification = justificationOf(body.justification)
   // Undo puts back the previous version saved in the run, so an update may skip the backup too.
   const backup = backupChoice(body.backup)
   if (backup.mode !== "none" && !hasStorage(body)) throw new FrameworkError("Choose where backups for this tenant are stored in Settings first, or skip the backup.")
   requireStore()
   return withTenantWrite(tenant, kind === "fix" ? "OpenIntuneBaseline drift fix" : "OpenIntuneBaseline deployment", async () => {
     const report = tracker(tenant, kind)
+    let active: string | undefined
     try {
       report({ stage: "Loading the OIB pack" })
       const pack = await loadPack(platform, body.commit, body.tag)
@@ -496,13 +613,17 @@ async function deploy(body: RecordJson, kind: OibRun["kind"]): Promise<OibRun> {
         runId: randomUUID(), tenantId: tenant, createdAt: new Date().toISOString(), kind, platform, reference: pack.catalog.reference, commit: pack.catalog.commit,
         ...(backupFolder ? { backupFolder } : {}), backupMode: backup.mode, ...(checked && assignsAnything(checked.spec) ? { assignments: checked.spec } : {}), created: [], updated: [], failed: [], skipped: [],
       }
+      active = run.runId
+      activeRuns.set(run.runId, run)
+      // Tokens of an interactive sign-in name the admin, who can then request Multi Admin Approval.
+      const approvalContext = requesterContext(token, tenant, justification)
       report({ stage: "Checking existing policies" })
       const creates = chosen.filter((item) => item.mode === "create")
       // The refresh-capable caller: the token from before a long pre-deploy backup may have expired since.
       const existing = creates.length ? await inventory(graph, creates.map((item) => item.policy.folder)) : []
-      const creator = new Restorer(graph, { mode: "copy", prefix: "", assignments: !!checked && assignsAnything(checked.spec) })
+      const creator = new Restorer(graph, { mode: "copy", prefix: "", assignments: !!checked && assignsAnything(checked.spec), approvalContext })
       // A policy deleted after it was read is reported, never recreated under an ID the run would not record.
-      const replacer = new Restorer(graph, { mode: "replace", assignments: false, recreateMissing: false })
+      const replacer = new Restorer(graph, { mode: "replace", assignments: false, recreateMissing: false, approvalContext })
       for (const [index, item] of chosen.entries()) {
         const { policy } = item
         report({ stage: `${item.mode === "create" ? "Creating" : "Updating"} ${policy.name}`, done: index, total: chosen.length })
@@ -518,7 +639,9 @@ async function deploy(body: RecordJson, kind: OibRun["kind"]): Promise<OibRun> {
           const type = typeForFolder(policy.folder)
           // Device groups for device policies, user groups for user policies (OIB marks each).
           const planned = checked && assignsAnything(checked.spec) ? assignmentsFor({ folder: policy.folder, scope: oibScope(item.meta ?? { name: policy.name }), typeLabel: type?.label, exclusionsUnsupported: type?.exclusionsUnsupported }, platform, checked.spec) : undefined
-          const outcome = await creator.restore(path, { ...snapshot, assignments: planned?.assignments ?? [] })
+          const link: OibApprovalLink = { runId: run.runId, key: randomUUID(), action: "create", kind, name: policy.name, folder: policy.folder,
+            ...(planned?.include ? { entry: { assignment: { include: planned.include, exclude: planned.exclude } } } : {}) }
+          const outcome = await creator.restore(path, { ...snapshot, assignments: planned?.assignments ?? [] }, link)
           if (outcome.policyId) {
             const warnings = [...(outcome.warnings ?? []), ...(planned?.notes ?? [])]
             // Counted only when every step succeeded: a partial creation may have stopped before the assignments.
@@ -527,7 +650,8 @@ async function deploy(body: RecordJson, kind: OibRun["kind"]): Promise<OibRun> {
             // Saved after every object, so an interrupted run can still be undone.
             saveRun(run)
           }
-          if (!outcome.success) run.failed.push({ name: policy.name, error: failure(policy.folder, outcome.error ?? "Creation failed; check Intune before retrying.") })
+          if (awaiting(run, outcome, link)) saveRun(run)
+          else if (!outcome.success) run.failed.push({ name: policy.name, error: failure(policy.folder, outcome.error ?? "Creation failed; check Intune before retrying.") })
         } else {
           const type = typeForFolder(policy.folder)!
           let before: Item | undefined
@@ -544,23 +668,27 @@ async function deploy(body: RecordJson, kind: OibRun["kind"]): Promise<OibRun> {
           const previous = before[type.nameKey] ?? before.displayName ?? before.name
           // The pack's Default scope tag is for new policies; an update keeps the tenant's own tags.
           const { roleScopeTagIds: _packTags, ...content } = snapshot
-          const outcome = await replacer.restore(path, { ...content, ...(Array.isArray(before.roleScopeTagIds) ? { roleScopeTagIds: before.roleScopeTagIds } : {}), id: item.targetId! })
+          const previousName = typeof previous === "string" ? previous : item.targetId!
+          const link: OibApprovalLink = { runId: run.runId, key: randomUUID(), action: "update", kind, name: policy.name, folder: policy.folder, entry: { previousName, before } }
+          const outcome = await replacer.restore(path, { ...content, ...(Array.isArray(before.roleScopeTagIds) ? { roleScopeTagIds: before.roleScopeTagIds } : {}), id: item.targetId! }, link)
           if (outcome.action === "unchanged") {
             run.skipped!.push({ name: policy.name, reason: "Already matches the baseline." })
             continue
           }
           if (outcome.success || outcome.partial) {
-            run.updated.push({ folder: policy.folder, id: item.targetId!, name: policy.name, previousName: typeof previous === "string" ? previous : item.targetId!, before,
+            run.updated.push({ folder: policy.folder, id: item.targetId!, name: policy.name, previousName, before,
               ...(outcome.partial ? { partial: true } : {}), ...(outcome.warnings ? { warnings: outcome.warnings } : {}) })
             saveRun(run)
           }
-          if (outcome.missing) run.failed.push({ name: policy.name, error: "The tenant policy no longer exists. Compare again." })
+          if (awaiting(run, outcome, link)) saveRun(run)
+          else if (outcome.missing) run.failed.push({ name: policy.name, error: "The tenant policy no longer exists. Compare again." })
           else if (!outcome.success) run.failed.push({ name: policy.name, error: outcome.error ?? "The update failed; check Intune before retrying." })
         }
       }
       saveRun(run)
       return publicRun(run)
     } finally {
+      if (active) activeRuns.delete(active)
       progress.delete(tenant)
     }
   })
@@ -664,9 +792,11 @@ async function assign(body: RecordJson): Promise<OibRun> {
   if (mode === "add" && !assignsAnything(spec)) throw new FrameworkError("Choose at least one device or user group to add.")
   const backup = backupChoice(body.backup)
   if (backup.mode !== "none" && !hasStorage(body)) throw new FrameworkError("Choose where backups for this tenant are stored in Settings first, or skip the backup.")
+  const justification = justificationOf(body.justification)
   requireStore()
   return withTenantWrite(tenant, "OpenIntuneBaseline assignments", async () => {
     const report = tracker(tenant, "assign")
+    let active: string | undefined
     try {
       report({ stage: "Loading the OIB pack" })
       const pack = await loadPack(platform, body.commit, body.tag)
@@ -694,6 +824,9 @@ async function assign(body: RecordJson): Promise<OibRun> {
         runId: randomUUID(), tenantId: tenant, createdAt: new Date().toISOString(), kind: "assign", platform, reference: pack.catalog.reference, commit: pack.catalog.commit,
         ...(backupFolder ? { backupFolder } : {}), backupMode: backup.mode, assignments: checked.spec, assignMode: mode, created: [], updated: [], reassigned: [], failed: [], skipped: [],
       }
+      active = run.runId
+      activeRuns.set(run.runId, run)
+      const approver = approverFor(graph, token, tenant, justification)
       for (const [index, item] of chosen.entries()) {
         const { policy, type } = item
         report({ stage: `Assigning ${policy.name}`, done: index, total: chosen.length })
@@ -785,6 +918,18 @@ async function assign(body: RecordJson): Promise<OibRun> {
         }
         if (response.status >= 300) {
           run.reassigned = run.reassigned!.filter((other) => other !== entry)
+          if (response.approval && approver) {
+            const { pending: _pending, pendingAt: _pendingAt, ...applied } = entry
+            const link: OibApprovalLink = { runId: run.runId, key: randomUUID(), action: "assign", kind: "assign", name, folder: policy.folder, entry: applied }
+            const outcome = await approver.requestApproval({ folder: policy.folder, path: `oib/${policy.folder}/${item.targetId}.json`, objectId: item.targetId, name, signal: response.approval, link,
+              step: { method: "POST", path: `${type.path}/${encodeURIComponent(item.targetId)}/assign`, body: { [type.assign.key]: next }, kind: "assignments" } })
+            if (awaiting(run, outcome, link)) { saveRun(run); continue }
+            // Intune let the justified request through without waiting.
+            if (outcome.success) { run.reassigned!.push(applied); saveRun(run); continue }
+            run.failed.push({ name, error: outcome.error ?? approvalMessage(response.approval, type.label) })
+            saveRun(run)
+            continue
+          }
           const error = (response.body.error as Item | undefined)?.message
           run.failed.push({ name, error: response.approval ? approvalMessage(response.approval, type.label) : typeof error === "string" && error ? error : `Microsoft Graph returned ${response.status}` })
           saveRun(run)
@@ -796,6 +941,7 @@ async function assign(body: RecordJson): Promise<OibRun> {
       saveRun(run)
       return publicRun(run)
     } finally {
+      if (active) activeRuns.delete(active)
       progress.delete(tenant)
     }
   })
@@ -817,10 +963,12 @@ function assignmentCount(mode: OibAssignMode, current: Item[], next: Item[], pla
 /** Deletes the objects a run created and puts back the previous version of what it updated. */
 async function undo(body: RecordJson): Promise<UndoResult> {
   const tenant = tenantOf(body.tenantId)
+  const justification = justificationOf(body.justification)
   return withTenantWrite(tenant, "OpenIntuneBaseline undo", async () => {
     const run = readRuns(tenant).find((r) => r.runId === body.runId)
     if (!run) throw new FrameworkError("This run was already undone or is not recorded on this device.", 404)
     const report = tracker(tenant, "undo")
+    activeRuns.set(run.runId, run)
     const total = run.created.length + run.updated.length + (run.reassigned?.length ?? 0)
     try {
       // No count yet: "1 of 6" would read as if something were being undone.
@@ -830,6 +978,14 @@ async function undo(body: RecordJson): Promise<UndoResult> {
       const results: UndoResult["results"] = []
       const created: OibRun["created"] = []
       const updated: OibRun["updated"] = []
+      const approver = approverFor(graph, token, tenant, justification)
+      const linkFor = (action: OibApprovalLink["action"], item: { folder: string; name: string }): OibApprovalLink => ({ runId: run.runId, key: randomUUID(), action, kind: "undo", name: item.name, folder: item.folder })
+      /** A change held for approval stays in the run; the result says what to do next. */
+      const held = (outcome: Pick<RestoreOutcome, "approvalId" | "approvalState">, link: OibApprovalLink, result: Omit<UndoResult["results"][number], "done">): boolean => {
+        if (!awaiting(run, outcome, link)) return false
+        results.push({ ...result, done: false, approval: outcome.approvalState!, error: approvalNote(outcome.approvalState!) })
+        return true
+      }
       for (const item of run.created) {
         report({ stage: `Deleting ${item.name}`, done: results.length, total })
         const type = typeForFolder(item.folder)
@@ -844,14 +1000,23 @@ async function undo(body: RecordJson): Promise<UndoResult> {
         // Settings Catalog answers 400 ResourceNotFound for deleted policies instead of 404.
         const gone = response.status < 300 || response.status === 404 || (response.status === 400 && /ResourceNotFound/i.test(JSON.stringify(response.body)))
         if (gone) results.push({ name: item.name, id: item.id, action: "removed", done: true })
-        else {
+        else if (response.approval && approver) {
+          const link = linkFor("undo-remove", item)
+          const outcome = await approver.requestApproval({ folder: item.folder, path: `oib/${item.folder}/${item.id}.json`, objectId: item.id, name: item.name, signal: response.approval, link,
+            step: { method: "DELETE", path: `${type.path}/${item.id}`, body: {}, kind: "content" } })
+          if (outcome.success) results.push({ name: item.name, id: item.id, action: "removed", done: true })
+          else {
+            if (!held(outcome, link, { name: item.name, id: item.id, action: "removed" })) results.push({ name: item.name, id: item.id, action: "removed", done: false, error: outcome.error ?? approvalMessage(response.approval, type.label) })
+            created.push(item)
+          }
+        } else {
           const error = (response.body.error as Item | undefined)?.message
           results.push({ name: item.name, id: item.id, action: "removed", done: false, error: response.approval ? approvalMessage(response.approval, type.label) : typeof error === "string" && error ? error : `Microsoft Graph returned ${response.status}` })
           created.push(item)
         }
       }
       // A policy the admin deleted since the run stays deleted: undo does not recreate it as a new, untracked policy.
-      const restorer = new Restorer(graph, { mode: "replace", assignments: false, recreateMissing: false })
+      const restorer = new Restorer(graph, { mode: "replace", assignments: false, recreateMissing: false, approvalContext: requesterContext(token, tenant, justification) })
       for (const item of run.updated) {
         report({ stage: `Restoring ${item.previousName}`, done: results.length, total })
         if (!item.before) {
@@ -859,8 +1024,10 @@ async function undo(body: RecordJson): Promise<UndoResult> {
           updated.push(item)
           continue
         }
-        const outcome = await restorer.restore(`oib/${item.folder}/${item.id}.json`, item.before)
+        const link = linkFor("undo-restore", { folder: item.folder, name: item.previousName })
+        const outcome = await restorer.restore(`oib/${item.folder}/${item.id}.json`, item.before, link)
         if (outcome.success) results.push({ name: item.previousName, id: item.id, action: "restored", done: true })
+        else if (held(outcome, link, { name: item.previousName, id: item.id, action: "restored" })) updated.push(item)
         else if (outcome.missing) results.push({ name: item.previousName, id: item.id, action: "restored", done: true, note: "already deleted in Intune, so the previous version was not recreated" })
         else {
           results.push({ name: item.previousName, id: item.id, action: "restored", done: false, error: outcome.error ?? "The previous version could not be put back." })
@@ -932,7 +1099,16 @@ async function undo(body: RecordJson): Promise<UndoResult> {
         const gone = notFound && await readCurrentAssignments(graph, type, item.id).then((policy) => !policy, () => false)
         if (response.status < 300) results.push({ ...result, done: true })
         else if (gone) results.push({ ...result, done: true, note: "already deleted in Intune" })
-        else {
+        else if (response.approval && approver) {
+          const link = linkFor("undo-reassign", item)
+          const outcome = await approver.requestApproval({ folder: item.folder, path: `oib/${item.folder}/${item.id}.json`, objectId: item.id, name: item.name, signal: response.approval, link,
+            step: { method: "POST", path: `${type.path}/${encodeURIComponent(item.id)}/assign`, body: { [type.assign.key]: item.previous }, kind: "assignments" } })
+          if (outcome.success) results.push({ ...result, done: true })
+          else {
+            if (!held(outcome, link, result)) results.push({ ...result, done: false, error: outcome.error ?? approvalMessage(response.approval, type.label) })
+            reassigned.push(item)
+          }
+        } else {
           const error = (response.body.error as Item | undefined)?.message
           results.push({ ...result, done: false, error: response.approval ? approvalMessage(response.approval, type.label) : typeof error === "string" && error ? error : `Microsoft Graph returned ${response.status}` })
           reassigned.push(item)
@@ -942,6 +1118,7 @@ async function undo(body: RecordJson): Promise<UndoResult> {
       saveRun(remaining)
       return { run: created.length || updated.length || reassigned.length ? publicRun(remaining) : null, results }
     } finally {
+      activeRuns.delete(run.runId)
       progress.delete(tenant)
     }
   })
