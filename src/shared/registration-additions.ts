@@ -17,6 +17,8 @@ export interface PermissionAdditionResult {
   consented: string[]
   missingDeclarations: string[]
   missingConsent: string[]
+  /** Both writes succeeded, but a fresh token still lacked these scopes after waiting: Microsoft may still be applying the change. */
+  notActive?: string[]
   message: string
 }
 

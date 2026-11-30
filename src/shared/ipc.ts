@@ -585,6 +585,10 @@ export interface TenuVaultBridge {
     previewAddition: (tenantId: string, missing: readonly string[], restoring?: boolean) => Promise<PermissionAdditionPreview>
     confirmAddition: (tenantId: string, previewId: string) => Promise<PermissionAdditionResult>
     cancelAddition: (tenantId: string) => Promise<void>
+    /** Requests a new token for a change Microsoft had not applied yet. Reads only. */
+    recheckAddition: (tenantId: string) => Promise<PermissionAdditionResult>
+    /** The tenant whose change was saved and now waits for Microsoft to apply it. */
+    onAdditionWaiting: (listener: (tenantId: string) => void) => () => void
     /** The tenant's service modules that have types to back up, and what its app registration may do with each. `refresh` gets a new token, so recent consent changes show. */
     status: (tenantId: string, clientId: string, refresh?: boolean) => Promise<ServicesStatus>
     /** Turns a service module on or off for the tenant's backups. */
