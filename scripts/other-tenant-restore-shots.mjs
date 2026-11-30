@@ -1,11 +1,12 @@
 /**
- * Screens of the Pro replacement-tenant restore from the built app, with fictional tenants and
- * swapped IPC handlers (run `npm run build` first). No Microsoft or licensing service is called.
+ * Screens of the Pro restore into the other tenant of its license from the built app, with
+ * fictional Contoso tenants and swapped IPC handlers (run `npm run build` first). No Microsoft or
+ * licensing service is called. Every screen is taken in light and dark, at 1440x900 and at the
+ * narrowest window (1024x700).
  *
- *   node scripts/replacement-restore-shots.mjs [outDir] [before]
+ *   node scripts/other-tenant-restore-shots.mjs [outDir] [appDir]
  *
- * With "before", only the screens that exist without the feature are captured (for a build of
- * the previous commit).
+ * appDir defaults to this checkout; pass a build of the base branch for the "before" screens.
  */
 import { spawn } from "node:child_process"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
@@ -15,19 +16,20 @@ import { join, resolve } from "node:path"
 
 const require = createRequire(import.meta.url)
 const electronPath = require("electron")
-const desktopDir = resolve(import.meta.dirname, "..")
-const shotsDir = resolve(process.argv[2] ?? join(desktopDir, "out", "replacement-shots"))
-const before = process.argv[3] === "before"
+const desktopDir = resolve(process.argv[3] ?? join(import.meta.dirname, ".."))
+const shotsDir = resolve(process.argv[2] ?? join(desktopDir, "out", "other-tenant-shots"))
+const THEMES = ["light", "dark"]
+const SIZES = [[1440, 900], [1024, 700]]
 
 const NOW = Date.now()
 const DAY = 86400000
 const CLIENT_ID = "5c3b8e21-7a4f-4d19-9c6e-2f81d0a4b7e3"
 const TENANTS = [
   { id: 1, name: "Contoso Ltd", guid: "8c6f2b1e-4d3a-4f7b-9e21-6a5d0c3b7f14", domain: "contoso.onmicrosoft.com" },
-  { id: 2, name: "Contoso Rebuild", guid: "2f9d4a7c-1b6e-4c3d-8a5f-9e0b7c2d4a61", domain: "contosorebuild.onmicrosoft.com" },
+  { id: 2, name: "Contoso Dev", guid: "2f9d4a7c-1b6e-4c3d-8a5f-9e0b7c2d4a61", domain: "contosodev.onmicrosoft.com" },
+  // Licensed through an organization license of another key.
+  { id: 3, name: "Contoso Labs", guid: "6b1e9c3a-5d2f-4a8e-b7c4-0f3d9a1e5c27", domain: "contosolabs.onmicrosoft.com", group: "f0e1d2c3b4a59687" },
 ]
-const SOURCE = TENANTS[0].guid
-const TARGET = TENANTS[1].guid
 const pad = n => String(n).padStart(2, "0")
 const backupId = (() => { const d = new Date(NOW - 2 * 3600000); return `backup-${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}-${pad(d.getUTCHours())}${pad(d.getUTCMinutes())}00` })()
 const POLICIES = [
@@ -38,7 +40,7 @@ const POLICIES = [
 const CONTENTS = { content: { groups: POLICIES.map(([folder, label, area, names]) => ({ folder, label, area, policies: names.map((name, i) => ({ path: `${backupId}/${folder}/${i}.json`, displayName: name })) })) } }
 const PREVIEW = { items: POLICIES.flatMap(([folder, , , names]) => names.map((name, i) => ({ path: `${backupId}/${folder}/${i}.json`, name }))) }
 const BACKUPS = [{ id: backupId, timestamp: new Date(NOW - 2 * 3600000).toISOString(), type: "scheduled", status: "Completed", totalPolicies: 7, scope: null, size: 184000, duration: 42, changes: null, comparedWith: null, counts: { DeviceConfigurations: 3, CompliancePolicies: 2, SettingsCatalog: 2 } }]
-const tenantStatus = t => ({ tenantId: t.guid, signedIn: true, activated: true, entitled: true, source: "key", plan: "pro", tenants: 2, expiresAt: new Date(NOW + 13 * DAY).toISOString(), validUntil: null, shared: true, shareNeedsSignIn: false, displayKey: null, message: null, licenseGroup: "a1b2c3d4e5f60718" })
+const tenantStatus = t => ({ tenantId: t.guid, signedIn: true, activated: true, entitled: true, source: "key", plan: "pro", tenants: 2, expiresAt: new Date(NOW + 13 * DAY).toISOString(), validUntil: null, shared: t.group ? null : true, shareNeedsSignIn: false, displayKey: t.group ? "****LB7Q" : null, message: null, licenseGroup: t.group ?? "a1b2c3d4e5f60718", ...(t.group ? { source: "tenant" } : {}) })
 const MOCK = {
   tenants: TENANTS.map(t => ({ id: t.id, name: t.name, domain: t.domain, status: "healthy", tags: [], configCount: 0, users: 0, devices: 0, policies: { compliance: 0, configuration: 0, apps: 0 }, credentials: { tenantId: t.guid, appId: CLIENT_ID, clientSecret: "tenuvault-desktop-delegated-auth" }, resources: { subscriptionId: "local", resourceGroupName: "local", storageAccountName: `tvlocal-${t.guid}`, automationAccountName: "" } })),
   accounts: TENANTS.map(t => ({ tenantId: t.guid, clientId: CLIENT_ID, username: `admin@${t.domain}`, name: t.name })),
@@ -46,7 +48,7 @@ const MOCK = {
   schedules: TENANTS.map(t => ({ tenantId: t.guid, enabled: true, frequency: "daily", time: "02:00", since: new Date(NOW - DAY).toISOString(), attempts: 0, nextRunAt: null })),
   preferences: { startAtLogin: false, keepRunningInTray: true, retentionDays: 30, autoUpdate: true, nightlyUpdates: false },
   backupSettings: { localFolder: "TenuVault Backups", keyFingerprint: "7F3A-91C2-4D0E", recoveryExported: true },
-  contents: CONTENTS, preview: PREVIEW, backups: BACKUPS, pair: { source: SOURCE, target: TARGET, at: Math.floor((NOW - 3 * DAY) / 1000) },
+  contents: CONTENTS, preview: PREVIEW, backups: BACKUPS,
 }
 const MAIN_OVERRIDES = `(() => {
   const req = process.getBuiltinModule("module").createRequire(process.cwd() + "/x.cjs")
@@ -67,7 +69,6 @@ const MAIN_OVERRIDES = `(() => {
   })
   handle("auth:accounts", () => M.accounts)
   handle("license:status", () => M.license)
-  handle("license:claimReplacement", () => { M.license = { ...M.license, tenants: M.license.tenants.map(t => ({ ...t, replacement: M.pair })) }; return M.license })
   handle("health:check", tenantId => ({ tenantId, clientId: "${CLIENT_ID}", granted: null, services: [] }))
   handle("auth:connection", () => ({ clientId: "${CLIENT_ID}", graphScopes: [] }))
   handle("auth:packConsentPlan", () => ({ packs: [] }))
@@ -231,49 +232,31 @@ try {
     await sleep(300)
     await clickOrFail("Next")
     await assertText("Where")
+    // Tick the Pro destination when the build offers it, so its selected state shows.
+    await evaluate(`document.querySelector('[data-testid="restore-destinations"] input[type="checkbox"]')?.click()`)
+    await sleep(300)
     await evaluate(`[...document.querySelectorAll("h3")].find(h => h.textContent === "Where")?.scrollIntoView({ block: "start" })`)
     await sleep(300)
   }
-  const setPair = (on) => main.evaluate(`(() => { const M = globalThis.__marketingMock; M.license = { ...M.license, tenants: M.license.tenants.map(t => { const { replacement, ...rest } = t; return ${on} ? { ...rest, replacement: M.pair } : rest }) } })()`)
-
-  // 1. Options step on Pro without a replacement tenant yet.
-  await setPair(false)
-  await toWhere()
-  await screenshot(before ? "before-pro-where" : "after-pro-where-not-set")
-
-  if (!before) {
-    // 2. The one-time confirmation before the first copy.
-    await evaluate(`document.querySelector('[data-testid="replacement-target"] input[type="checkbox"]').click()`)
-    await sleep(200)
-    await clickOrFail("Review")
-    await assertText("Restore 7 items")
-    await clickOrFail("Restore 7 items")
-    await assertText("your replacement tenant?")
-    await screenshot("after-confirm-dialog")
-    // 3. Confirm: the pair is set and the copy runs.
-    await clickOrFail("Set replacement tenant and copy", `document.querySelector('[role="dialog"]')`)
-    await assertText("Restore more items", 30000)
-    await screenshot("after-copy-result")
-    // 4. Options step once the pair is set.
-    await setPair(true)
-    await toWhere()
-    await screenshot("after-pro-where-set")
-    // 5. Opened on the replacement tenant itself: no other tenant is offered.
-    await evaluate(`window.tenuvault.storage.setItem("tenuvault_selected_tenant", "2")`)
-    await toWhere()
-    await screenshot("after-pro-where-other-source")
-    await evaluate(`window.tenuvault.storage.setItem("tenuvault_selected_tenant", "1")`)
+  const toLicense = async () => {
+    await evaluate(`setTimeout(() => { location.hash = "#/license"; location.reload() }, 0)`)
+    await sleep(1500)
+    await disableAnimations()
+    await assertText("Tenants", 30000)
+    await evaluate(`[...document.querySelectorAll("h3, div")].find(e => e.textContent?.trim() === "Tenants")?.scrollIntoView({ block: "start" })`)
+    await sleep(300)
   }
 
-  // 6. License page tenants card.
-  await setPair(!before)
-  await evaluate(`setTimeout(() => { location.hash = "#/license"; location.reload() }, 0)`)
-  await sleep(1500)
-  await disableAnimations()
-  await assertText("Tenants", 30000)
-  await evaluate(`[...document.querySelectorAll("h3, div")].find(e => e.textContent?.trim() === "Tenants")?.scrollIntoView({ block: "start" })`)
-  await sleep(300)
-  await screenshot(before ? "before-license-tenants" : "after-license-tenants")
+  for (const theme of THEMES) {
+    for (const [width, height] of SIZES) {
+      await setTheme(theme)
+      await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false })
+      await toWhere()
+      await screenshot(`where-${theme}-${width}x${height}`)
+      await toLicense()
+      await screenshot(`license-${theme}-${width}x${height}`)
+    }
+  }
   console.log(`captured ${shots.length} screens`)
 } catch (error) {
   exitCode = 1
