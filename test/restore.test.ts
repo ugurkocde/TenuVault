@@ -93,9 +93,15 @@ describe('Restore results', () => {
   })
   it('names recovery drill copies with the [Drill] prefix and accepts no other prefix', async () => {
     mock(false)
-    const data = await (await POST(request({ ...body, prefix: '[Drill]' }))).json()
+    const data = await (await POST(request({ ...body, prefix: '[Drill]', progressId: 'drill-progress-test' }))).json()
     expect(data.message).toBe('Created 2 unassigned [Drill] copies; 0 failed')
     expect(data.details.results.map((result: { policyId: string }) => result.policyId)).toEqual(['[Drill] One', '[Drill] Two'])
+    // Each copy is listed in the progress as soon as Graph returns its ID.
+    const { readProgress } = await import('../src/portal/lib/policies/restore-progress')
+    expect(readProgress('drill-progress-test')?.created).toEqual([
+      { path: `${backupId}/DeviceConfigurations/1.json`, policyId: '[Drill] One', policyName: '[Drill] One' },
+      { path: `${backupId}/DeviceConfigurations/2.json`, policyId: '[Drill] Two', policyName: '[Drill] Two' },
+    ])
     for (const refused of [{ prefix: '' }, { prefix: '[Restored]' }, { prefix: 'Prod' }, { prefix: '[Drill]', mode: 'replace' }, { prefix: '[Drill]', assignments: true }]) {
       const response = await POST(request({ ...body, ...refused }))
       expect(response.status).toBe(400)
@@ -237,6 +243,8 @@ describe('Replace in place with progress', () => {
     expect(graph).toContain('PATCH /beta/deviceManagement/deviceConfigurations/original')
     expect(result.details.results[0]).toMatchObject({ success: true, action: 'updated' })
     expect(readProgress('progress-test-1')).toMatchObject({ total: 1, done: 1, finished: true, current: null, results: [{ path, action: 'updated' }] })
+    // Only created objects are listed early; an update in place creates nothing.
+    expect(readProgress('progress-test-1')?.created).toEqual([])
   })
 
   it('rejects malformed progress IDs', async () => {

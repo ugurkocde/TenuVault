@@ -224,6 +224,30 @@ describe("running a drill", () => {
     expect(closed!.items[0]!.newId).toBe(COPY_A)
   })
 
+  it("stores a copy ID as soon as Graph returns it, before the item's later steps finish", async () => {
+    const { startProgress } = await import("../src/portal/lib/policies/restore-progress")
+    let release!: () => void
+    const context = setup()
+    const api = context.deps.api
+    context.deps.api = async (path, tenant, body) => {
+      if (path !== "/api/restore-backup") return api(path, tenant, body)
+      // The copy of B exists, but its settings step is still running when the app would close.
+      const progress = startProgress(String(body!.progressId), 2)
+      progress.created.push({ path: PATH_B, policyId: COPY_B, policyName: "[Drill] Windows" })
+      await new Promise<void>((resolve) => { release = resolve })
+      return api(path, tenant, body)
+    }
+    const pending = run(context.api, { progressId: "drill-progress-0002" })
+    await new Promise((resolve) => setTimeout(resolve, 600))
+    const [during] = context.deps.records.list<DrillRecord>(DOMAINS.recoveryDrills, TENANT_A)
+    expect(during!.items[1]).toMatchObject({ newId: COPY_B, copyName: "[Drill] Windows", restoreOutcome: "partial" })
+    expect(during!.items[0]!.newId).toBeNull()
+    release()
+    const drill = (await pending).body.drill
+    // The finished result replaces the early entry.
+    expect(drill.items[1]).toMatchObject({ newId: COPY_B, restoreOutcome: "created", restoreError: null })
+  })
+
   it("refuses items outside Intune configuration, too many items and foreign paths", async () => {
     const { api, apiCalls } = setup()
     expect((await run(api, { paths: [`${BACKUP}/ConditionalAccessPolicies/Block.json`] })).body.error).toMatch(/Intune configuration only/)

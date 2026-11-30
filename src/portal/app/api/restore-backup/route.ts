@@ -293,7 +293,12 @@ export async function POST(request: NextRequest) {
             if (progress) progress.current = path
             const sourceId = manifest?.get(path)?.id
             audit?.started(index)
-            auditProgress.save = result => audit?.item(index, restoreAuditItem(path, result, sourceId))
+            auditProgress.save = result => {
+              audit?.item(index, restoreAuditItem(path, result, sourceId))
+              if (progress && result.action === 'created' && result.policyId && !progress.created.some(entry => entry.path === path && entry.targetTenantId === targetTenantId)) {
+                progress.created.push({ path, policyId: result.policyId, policyName: result.policyName, ...(targetTenantId ? { targetTenantId } : {}) })
+              }
+            }
             auditProgress.submitted = result => {
               const item: AuditJobItem = restoreAuditItem(path, result, sourceId)
               audit?.item(index, item, true)

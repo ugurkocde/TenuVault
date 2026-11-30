@@ -197,7 +197,15 @@ export async function runDrill(context: ActionContext): Promise<Stored<DrillReco
       // still knows which copies it created.
       const poll = setInterval(() => {
         let found = false
-        for (const result of readProgress(progressId)?.results ?? []) {
+        const progress = readProgress(progressId)
+        // A copy counts from the moment Graph returns its ID; its finished result replaces this below.
+        for (const created of progress?.created ?? []) {
+          const item = items.find((entry) => entry.path === created.path)
+          if (!item || item.newId) continue
+          Object.assign(item, { newId: created.policyId, copyName: created.policyName ?? item.copyName, restoreOutcome: "partial", restoreError: "The copy was created, but its remaining restore steps had not finished." })
+          found = true
+        }
+        for (const result of progress?.results ?? []) {
           if (finishedAt.has(result.path)) continue
           finishedAt.set(result.path, deps.now().toISOString())
           const item = items.find((entry) => entry.path === result.path)
