@@ -8,7 +8,8 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { SecureStore } from "../src/main/storage/secure-store"
 import { ModuleSettings } from "../src/main/services/settings"
 import { TenantConnections, TENANT_LIST_KEY, type StagedSignIn } from "../src/main/auth/tenant-connections"
-import { accountStore, connectionCache, publicAccountKey, stageConnectionCache } from "../src/main/auth/stores"
+import { accountStore, connectionCache, ownCacheIdentityKey, publicAccountKey, secureCachePlugin, stageConnectionCache } from "../src/main/auth/stores"
+import { AuthManager } from "../src/main/auth/msal"
 import { CONNECTION_WRITE_REFUSED, SETUP_HELPER_CLIENT_ID, START_NOW_REMOVED_REASON, TENUVAULT_CLIENT_ID, type SignInMethod, type TenantConnection } from "../src/shared/tenant-connection"
 import { RESOURCE_SCOPES } from "../src/shared/constants"
 import { connectionChoice, connectionCoverage } from "../src/main/auth/connection-coverage"
@@ -847,19 +848,14 @@ describe("Own registration sign-in across restarts", () => {
     const upgraded = f.restart()
     expect(upgraded.accounts.get(TENANT)).toBeNull()
     upgraded.accounts.set(account(SIGNED_IN))
-    upgraded.connections.recordOwnSignIn(TENANT)
     expect(f.restart().accounts.get(TENANT)).toMatchObject({ homeAccountId: SIGNED_IN })
   })
 
   it("keeps a sign-in made again in 0.6 with another account", () => {
     const f = wizardTenant()
-    const accounts = accountStore(f.store, tenant => f.connections.recordOwnSignIn(tenant))
     f.cache.set(`msal.${OWN}`, msalCache([SIGNED_IN, "other"], "again"))
-    accounts.set(account("other"))
+    accountStore(f.store).set(account("other"))
     expect(f.restart().accounts.get(TENANT)).toMatchObject({ homeAccountId: "other" })
-    const main = readFileSync(new URL("../src/main/index.ts", import.meta.url), "utf8")
-    const notify = main.slice(main.indexOf("const notifyAccountChange ="), main.indexOf("// MSAL token traffic"))
-    expect(notify).toContain("connections.recordOwnSignIn(tenantId)")
   })
 
   it.each([
@@ -871,6 +867,8 @@ describe("Own registration sign-in across restarts", () => {
     const key = `auth.connection.${TENANT}`
     const earlier = msalCache([SIGNED_IN], "first")
     f.store.set(key, JSON.stringify({ ...JSON.parse(f.store.get(key)!), legacyCacheFingerprint: createHash("sha256").update(earlier).digest("hex") }))
+    // Those builds saved the cache without the accounts it was saved as.
+    f.legacyCache.delete(ownCacheIdentityKey(OWN))
     if (cached) f.reopenLegacy().set(`msal.${OWN}`, msalCache([...cached], "changed"))
     if (cached && cached[0] !== SIGNED_IN) accountStore(f.reopen()).set(account(cached[0]))
     const restarted = f.restart()
@@ -878,5 +876,121 @@ describe("Own registration sign-in across restarts", () => {
     else expect(restarted.accounts.get(TENANT)).toBeNull()
     expect(restarted.connections.get(TENANT)?.legacyCacheFingerprint).toMatch(/^accounts:/)
     expect(f.restart().accounts.get(TENANT)).toEqual(restarted.accounts.get(TENANT))
+  })
+})
+
+describe("Own registration shared by two wizard tenants", () => {
+  const A = TENANT
+  const B = OTHER
+  const HOST = "login.microsoftonline.com"
+  type Signed = readonly [homeAccountId: string, tenantId: string]
+  const jwtPart = (value: object) => Buffer.from(JSON.stringify(value)).toString("base64url")
+  const idToken = (oid: string, tid: string) => `${jwtPart({ alg: "none" })}.${jwtPart({ aud: OWN, iss: `https://${HOST}/${tid}/v2.0`, tid, oid, sub: oid, preferred_username: `${oid}@example.test`, ver: "2.0" })}.x`
+  /** A token cache in the form MSAL saves, with an account, ID token and refresh token for each sign-in. */
+  const msalCache = (signedIn: readonly Signed[], token = "first") => {
+    const homeId = ([oid, tid]: Signed) => `${oid}.${tid}`
+    return JSON.stringify({
+      Account: Object.fromEntries(signedIn.map(entry => [`${homeId(entry)}-${HOST}-${entry[1]}`, {
+        home_account_id: homeId(entry), environment: HOST, realm: entry[1], local_account_id: entry[0],
+        username: `${entry[0]}@example.test`, authority_type: "MSSTS", client_info: jwtPart({ uid: entry[0], utid: entry[1] }),
+      }])),
+      IdToken: Object.fromEntries(signedIn.map(entry => [`${homeId(entry)}-${HOST}-idtoken-${OWN}-${entry[1]}---`, {
+        home_account_id: homeId(entry), environment: HOST, credential_type: "IdToken", client_id: OWN, realm: entry[1], secret: idToken(...entry),
+      }])),
+      RefreshToken: Object.fromEntries(signedIn.map(entry => [`${homeId(entry)}-${HOST}-refreshtoken-${OWN}----`, {
+        home_account_id: homeId(entry), environment: HOST, credential_type: "RefreshToken", client_id: OWN, secret: `refresh-${token}-${entry[0]}`,
+      }])),
+      AccessToken: {},
+      AppMetadata: {},
+    })
+  }
+  const account = ([oid, tid]: Signed) => ({ tenantId: tid, clientId: OWN, username: `${oid}@example.test`, homeAccountId: `${oid}.${tid}` })
+  const USER_A: Signed = ["a-user", A]
+  const USER_B: Signed = ["b-user", B]
+  const profiles = JSON.stringify([A, B].map((tenantId, i) => ({ id: i + 1, name: `Fixture ${i + 1}`, credentials: { tenantId, appId: OWN, clientSecret: "fixture" } })))
+
+  /** Both tenants were set up through the wizard with one multi-tenant registration, so they share token-cache.bin's cache. */
+  function sharedRegistration(tokenStore?: (store: SecureStore) => Pick<SecureStore, "get" | "setMany">) {
+    const f = fixture()
+    const cache = connectionCache(f.store, tokenStore ? tokenStore(f.legacyCache) : f.legacyCache)
+    connectionCache(f.store, f.legacyCache).set(`msal.${OWN}`, msalCache([USER_A]))
+    f.connections.enroll(A, { method: "ownApp", clientId: OWN }, JSON.stringify(JSON.parse(profiles).slice(0, 1)), { ...staged(OWN, A), account: account(USER_A), cacheWrites: undefined })
+    connectionCache(f.store, f.legacyCache).set(`msal.${OWN}`, msalCache([USER_A, USER_B]))
+    f.connections.enroll(B, { method: "ownApp", clientId: OWN }, profiles, { ...staged(OWN, B), account: account(USER_B), cacheWrites: undefined })
+    const started = f.restart()
+    expect(started.accounts.get(A)).toMatchObject({ homeAccountId: "a-user." + A })
+    expect(started.accounts.get(B)).toMatchObject({ homeAccountId: "b-user." + B })
+    return { ...f, cache, started }
+  }
+
+  it("keeps the other tenant signed in after 0.6 signs one tenant in with another account", () => {
+    const f = sharedRegistration()
+    const other: Signed = ["a-other", A]
+    f.cache.set(`msal.${OWN}`, msalCache([USER_A, other, USER_B], "again"))
+    f.started.accounts.set(account(other))
+    for (const restarted of [f.restart(), f.restart()]) {
+      expect(restarted.accounts.get(A)).toMatchObject({ homeAccountId: "a-other." + A })
+      expect(restarted.accounts.get(B)).toMatchObject({ homeAccountId: "b-user." + B })
+    }
+  })
+
+  it("keeps the other tenant signed in after a sign-out that MSAL finishes after the account is removed", async () => {
+    const f = sharedRegistration()
+    const store = f.started.store
+    const events: string[] = []
+    const accounts = accountStore(store, tenant => { events.push(`account removed:${tenant}`) })
+    const cache = connectionCache(store, f.reopenLegacy())
+    const auth = new AuthManager({
+      fetch: async () => { throw new Error("Sign-out makes no network request.") },
+      cachePlugin: clientId => {
+        const plugin = secureCachePlugin(cache, clientId)
+        return { ...plugin, afterCacheAccess: async context => { if (context.cacheHasChanged) events.push("cache saved"); await plugin.afterCacheAccess(context) } }
+      },
+      openBrowser: async () => undefined,
+      accountStore: accounts,
+    })
+    await auth.signOut(A)
+    expect(events).toEqual([`account removed:${A}`, "cache saved"])
+    const saved = f.reopenLegacy().get(`msal.${OWN}`)!
+    expect(saved).not.toContain("a-user")
+    expect(saved).toContain("b-user")
+    const restarted = f.restart()
+    expect(restarted.accounts.get(A)).toBeNull()
+    expect(restarted.accounts.get(B)).toMatchObject({ homeAccountId: "b-user." + B })
+  })
+
+  it("keeps both tenants signed in when the app stops right after saving a sign-in's cache", () => {
+    let flushes = 0
+    /** token-cache.bin as the disk sees it: the app stops at the first write after the cache flush. */
+    const stopsAfterOneFlush = (store: SecureStore): Pick<SecureStore, "get" | "setMany"> => ({
+      get: key => store.get(key),
+      setMany: (values, removed) => {
+        if (flushes++ > 0) throw new Error("stopped")
+        store.setMany(values, removed)
+      },
+    })
+    const f = sharedRegistration(stopsAfterOneFlush)
+    try { f.cache.set(`msal.${OWN}`, msalCache([USER_A, ["a-other", A], USER_B], "again")) } catch { /* The app stopped. */ }
+    expect(f.reopenLegacy().get(`msal.${OWN}`)).toContain("a-other")
+    // The app stopped before it saved the new account, so tenant A keeps the account still in the cache.
+    const restarted = f.restart()
+    expect(restarted.accounts.get(A)).toMatchObject({ homeAccountId: "a-user." + A })
+    expect(restarted.accounts.get(B)).toMatchObject({ homeAccountId: "b-user." + B })
+  })
+
+  it.each([
+    ["signs in with another account", () => msalCache([USER_A, ["a-other", A], USER_B], "downgrade")],
+    ["signs out", () => msalCache([USER_B], "downgrade")],
+  ] as const)("still requires a fresh sign-in after 0.5.x %s on a shared registration", (_case, written) => {
+    const f = sharedRegistration()
+    f.cache.set(`msal.${OWN}`, msalCache([USER_A, USER_B], "refreshed"))
+    // 0.5.x writes the cache alone. A token refresh there keeps both tenants signed in.
+    f.reopenLegacy().set(`msal.${OWN}`, msalCache([USER_A, USER_B], "refreshed in 0.5.x"))
+    expect(f.restart().accounts.get(A)).toMatchObject({ homeAccountId: "a-user." + A })
+    f.reopenLegacy().set(`msal.${OWN}`, written())
+    const upgraded = f.restart()
+    // The cache is shared, so every tenant on the registration signs in again.
+    expect(upgraded.accounts.get(A)).toBeNull()
+    expect(upgraded.accounts.get(B)).toBeNull()
   })
 })

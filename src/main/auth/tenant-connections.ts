@@ -13,7 +13,7 @@ import {
 import { DELEGATED_CLIENT_SECRET } from "../../shared/constants"
 import type { SecureStore } from "../storage/secure-store"
 import { healthKey, healthWithoutClient } from "../connection-health/store"
-import { parseStoredAccount, publicAccountKey, storedAccountKey, type StoredAccount } from "./stores"
+import { cacheIdentity, ownCacheIdentityKey, parseStoredAccount, publicAccountKey, storedAccountKey, type StoredAccount } from "./stores"
 import { ConnectionSwitchError } from "./switch-failure"
 
 const PREFIX = "auth.connection."
@@ -31,36 +31,6 @@ interface StoredConnection extends Omit<TenantConnection, "method"> {
 }
 
 const RAW_CACHE_HASH = /^[0-9a-f]{64}$/
-
-function sha256(value: string): string {
-  return createHash("sha256").update(value).digest("hex")
-}
-
-/** The accounts of a serialized MSAL token cache, or null when it cannot be read. */
-function cacheAccounts(cache: string): Array<{ homeAccountId: string; realm: string }> | null {
-  let parsed: unknown
-  try { parsed = JSON.parse(cache) } catch { return null }
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null
-  const section = (parsed as { Account?: unknown }).Account
-  if (section === undefined) return []
-  if (!section || typeof section !== "object") return null
-  return Object.values(section).map(entry => {
-    const account = (entry && typeof entry === "object" ? entry : {}) as { home_account_id?: unknown; realm?: unknown }
-    return { homeAccountId: String(account.home_account_id ?? "").toLowerCase(), realm: String(account.realm ?? "").toLowerCase() }
-  })
-}
-
-/**
- * Who a token cache is signed in as: its accounts and their tenants, without the tokens. A token
- * refresh keeps this value; a sign-in with another account or a sign-out changes it. A cache that
- * cannot be read is identified by its content.
- */
-function cacheIdentity(cache: string): string {
-  const accounts = cacheAccounts(cache)
-  if (!accounts) return "content:" + sha256(cache)
-  const ids = [...new Set(accounts.map(account => `${account.homeAccountId}|${account.realm}`))].sort()
-  return "accounts:" + sha256(JSON.stringify(ids))
-}
 
 function savedTenants(raw: string | null): SavedTenant[] | null {
   try {
@@ -249,31 +219,20 @@ export class TenantConnections {
   }
 
   /**
-   * Whether the accounts in the 0.5.x token cache changed since 0.6 last recorded them, as after a
+   * Whether the accounts in the 0.5.x token cache changed since 0.6 last saw them, as after a
    * downgrade that signed in with another account or signed out. Token refreshes keep the accounts.
+   * 0.6 last saw them either at the previous start (the tenant's record) or when it last saved that
+   * cache itself, for any tenant on the same registration (the value saved with the cache).
    */
   private legacyCacheChanged(record: TenantConnection): boolean {
     const stored = record.legacyCacheFingerprint ?? null
     const cache = this.legacyCache(record)
-    if (stored === (cache === null ? null : cacheIdentity(cache))) return false
+    const current = cache === null ? null : cacheIdentity(cache)
+    if (stored === current) return false
+    const client = legacyClientId(record)
+    if (current !== null && client && this.host.legacyCache?.get(ownCacheIdentityKey(client)) === current) return false
     // Unreleased 0.6 builds hashed the whole cache. That value can only show the cache is unchanged.
-    return !(cache !== null && stored !== null && RAW_CACHE_HASH.test(stored) && stored === sha256(cache))
-  }
-
-  /**
-   * 0.6 itself saved or removed this tenant's sign-in. Record the accounts of the 0.5.x cache as they
-   * are now, so a sign-in with another account here is not taken for a downgrade at the next start.
-   */
-  recordOwnSignIn(tenantId: string): void {
-    if (!this.host.legacyCache || !isGuid(tenantId)) return
-    const tenant = normalizeGuid(tenantId)
-    const stored = this.rawRecord(tenant)
-    if (!stored) return
-    const record = normalizeRecord(stored)
-    if (record.origin !== "wizard") return
-    const fingerprint = this.legacyCacheFingerprint(record)
-    if ((record.legacyCacheFingerprint ?? null) === fingerprint) return
-    this.host.store.setMany({ [PREFIX + tenant]: JSON.stringify({ ...stored, legacyCacheFingerprint: fingerprint }) })
+    return !(cache !== null && stored !== null && RAW_CACHE_HASH.test(stored) && stored === createHash("sha256").update(cache).digest("hex"))
   }
 
   private legacyEntries(raw: string | null): Record<string, string> {
