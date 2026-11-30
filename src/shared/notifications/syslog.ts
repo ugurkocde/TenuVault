@@ -166,6 +166,17 @@ export function classifyAddress(address: string): AddressClass {
     return { kind: "private", label: "a private network (unique local IPv6)" }
   }
   if (first === 0x2001 && v6[1] === 0x0db8) return { kind: "refused", reason: "Documentation addresses (2001:db8::/32) are not collectors." }
+  // 6to4 (2002::/16) carries an IPv4 address in its second and third groups.
+  if (first === 0x2002) return classifyIpv4([v6[1]! >> 8, v6[1]! & 255, v6[2]! >> 8, v6[2]! & 255])
+  // Tunnels and special purpose ranges that can reach addresses this rule cannot see: Teredo
+  // (2001::/32), benchmarking (2001:2::/48), ORCHID (2001:10::/28, 2001:20::/28), local use
+  // NAT64 (64:ff9b:1::/48), discard (100::/64) and the deprecated site-local range (fec0::/10).
+  const special =
+    (first === 0x2001 && (v6[1] === 0 || (v6[1] === 2 && v6[2] === 0) || (v6[1]! & 0xfff0) === 0x10 || (v6[1]! & 0xfff0) === 0x20)) ||
+    (first === 0x64 && v6[1] === 0xff9b && v6[2] === 1) ||
+    (first === 0x100 && v6.slice(1, 4).every((group) => group === 0)) ||
+    (first & 0xffc0) === 0xfec0
+  if (special) return { kind: "refused", reason: "Tunnel and special purpose IPv6 ranges (Teredo, 6to4 relays, NAT64, ORCHID, benchmarking, discard, site-local) are not allowed. Use the collector's own address or its DNS name." }
   return { kind: "public" }
 }
 
@@ -197,6 +208,8 @@ export function parseSyslogHost(value: string): { ok: true; host: string; ip: 4 
   if (bare.includes("%")) return { ok: false, error: "IPv6 zone ids (the part after %) are not supported. Use a routable address or a DNS name." }
   if (parseIpv6(bare)) return { ok: true, host: bare.toLowerCase(), ip: 6 }
   if (/:\d+$/.test(trimmed)) return { ok: false, error: "Put the port in the Port field, not after the host." }
+  // Shortened, octal and hex IPv4 forms ("10.1", "0x7f000001") are not names; refuse them instead of resolving them.
+  if (/^(?:0x[0-9a-f]+|\d+)(?:\.(?:0x[0-9a-f]+|\d+))*\.?$/i.test(trimmed)) return { ok: false, error: "Write an IPv4 address as four decimal numbers, such as 10.1.2.3." }
   const name = trimmed.replace(/\.$/, "").toLowerCase()
   const labels = name.split(".")
   if (labels.some((label) => !DNS_LABEL.test(label)) || /^\d+$/.test(labels[labels.length - 1]!)) {

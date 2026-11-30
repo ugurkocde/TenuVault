@@ -105,7 +105,7 @@ export function useSyslogForm(channel?: PublicChannel) {
     fail: (error: unknown) => {
       const status = (error as { status?: number } | null)?.status
       const message = error instanceof Error ? error.message : "The channel could not be saved."
-      setServerError({ field: status === 409 ? "allowPrivate" : /host|resolve/i.test(message) && status === 400 ? "host" : /certificate|PEM|private key/i.test(message) ? "caPem" : null, message })
+      setServerError({ field: status === 409 ? "allowPrivate" : /certificate|PEM|private key/i.test(message) ? "caPem" : /\bport\b/i.test(message) ? "port" : /app name/i.test(message) ? "appName" : status === 400 && /host|resolve|address|IPv4|IPv6/i.test(message) ? "host" : null, message })
     },
   }
 }

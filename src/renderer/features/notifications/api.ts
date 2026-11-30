@@ -161,6 +161,8 @@ export interface DeliveryDetail {
   /** Syslog channels: the RFC 5424 message as sent, built again from the stored event. */
   syslogLine?: string
   syslogBytes?: number
+  /** True when no attempt was made yet, so the message is built from the channel as it is now. */
+  syslogRebuilt?: boolean
 }
 
 export interface CopyRulesResult {

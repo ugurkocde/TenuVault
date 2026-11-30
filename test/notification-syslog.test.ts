@@ -160,6 +160,9 @@ describe("syslog addresses", () => {
     expect(parseSyslogHost("fe80::1%eth0")).toMatchObject({ ok: false, error: expect.stringMatching(/zone/) })
     expect(parseSyslogHost("bad_name.example")).toMatchObject({ ok: false })
     expect(parseSyslogHost("010.1.2.3")).toMatchObject({ ok: false })
+    expect(parseSyslogHost("0x7f000001")).toMatchObject({ ok: false, error: expect.stringMatching(/four decimal numbers/) })
+    expect(parseSyslogHost("10.1")).toMatchObject({ ok: false, error: expect.stringMatching(/four decimal numbers/) })
+    expect(parseSyslogHost("2130706433")).toMatchObject({ ok: false })
     expect(parseSyslogHost("")).toMatchObject({ ok: false })
   })
 
@@ -178,6 +181,9 @@ describe("syslog addresses", () => {
     ["::1", "private"], ["fd12:3456::1", "private"], ["::ffff:192.168.1.10", "private"], ["64:ff9b::10.0.0.1", "private"],
     ["169.254.169.254", "refused"], ["169.254.10.10", "refused"], ["::ffff:169.254.169.254", "refused"], ["fe80::1", "refused"], ["fd00:ec2::254", "refused"],
     ["0.0.0.0", "refused"], ["::", "refused"], ["224.0.0.1", "refused"], ["255.255.255.255", "refused"], ["ff02::1", "refused"],
+    // Tunnels and special purpose IPv6 ranges, and 6to4 judged by the IPv4 address it carries.
+    ["2001::1", "refused"], ["2001:2::1", "refused"], ["2001:10::1", "refused"], ["2001:20::1", "refused"], ["64:ff9b:1::a9fe:a9fe", "refused"], ["100::1", "refused"], ["fec0::1", "refused"],
+    ["2002:a9fe:a9fe::1", "refused"], ["2002:0a00:0001::1", "private"], ["2002:0808:0808::1", "public"],
   ])("classifies %s as %s", (address, kind) => {
     expect(classifyAddress(address).kind).toBe(kind)
   })
@@ -245,5 +251,9 @@ describe("syslog settings on save", () => {
     expect(parseCaPem("hello", now)).toMatchObject({ ok: false, error: expect.stringMatching(/PEM/) })
     expect(parseCaPem("-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----", now)).toMatchObject({ ok: false })
     expect(parseCaPem(CA, new Date("2200-01-01T00:00:00Z"))).toMatchObject({ ok: false, error: expect.stringMatching(/expired/) })
+    expect(parseCaPem(CA, new Date("2020-01-01T00:00:00Z"))).toMatchObject({ ok: false, error: expect.stringMatching(/not valid until/) })
+    // The collector's own certificate pasted by mistake.
+    expect(parseCaPem(readFileSync(join(__dirname, "fixtures", "syslog", "server.pem"), "utf8"), now)).toMatchObject({ ok: false, error: expect.stringMatching(/not a CA certificate/) })
+    expect(parseCaPem(Array.from({ length: 11 }, () => CA).join("\n"), now)).toMatchObject({ ok: false, error: expect.stringMatching(/at most 10/) })
   })
 })

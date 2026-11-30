@@ -111,6 +111,24 @@ describe("syslog over TLS channel", () => {
     expect(w.sent.at(-1)!.frame.endsWith(detail.body.syslogLine)).toBe(true)
   })
 
+  it("shows the message as it was sent, even after the channel was edited", async () => {
+    const w = world()
+    const channel = (await addSyslog(w)).body.channel
+    await call(w.routes, PATH, { tenantId: TENANT_A, action: "add-rule", eventTypes: ["backup.failed"], minSeverity: "info", channelIds: [channel.id] })
+    await emit(w.deps, TENANT_A, backupEvent({ tenantId: TENANT_A, status: "Failed", naturalKey: "job-9", occurredAt: "2026-11-30T11:00:00Z", source: "desktop" }))
+    const entry = outboxOf(w.deps, TENANT_A)[0]!
+    const sentFrame = w.sent.at(-1)!.frame
+    expect(sentFrame).toContain("CEF:0|")
+    await call(w.routes, PATH, { tenantId: TENANT_A, action: "update-channel", channelId: channel.id, format: "leef-2.0" })
+    const detail = await call(w.routes, PATH, { tenantId: TENANT_A, action: "get-delivery", deliveryId: entry.id })
+    expect(detail.body.syslogLine).toContain("CEF:0|")
+    expect(detail.body.syslogRebuilt).toBe(false)
+    expect(sentFrame.endsWith(detail.body.syslogLine)).toBe(true)
+    // The channel's own delivery log never carries the message.
+    const status = await call(w.routes, PATH, { tenantId: TENANT_A, action: "get-status" })
+    expect(JSON.stringify(status.body.channels)).not.toContain("CEF:0|")
+  })
+
   it("retries network failures with backoff and fails certificate problems at once", async () => {
     const w = world({ answers: [
       { ok: false, retryable: true, code: "ECONNREFUSED", error: "siem.example on port 6514 refused the connection." },

@@ -274,7 +274,7 @@ export async function flushOutbox(deps: FeatureDeps, tenantId: string, _options:
       recordChannelDelivery(deps, tenant, channel.id, result)
       const attempts = entry.attempts + Math.max(1, result.attempts)
       // The format of this attempt, so the Deliveries view shows the body that went out.
-      const sentAs = channel.kind === "webhook" ? { sentAs: sentAsFor(deps, channel) } : {}
+      const sentAs = channel.kind === "webhook" ? { sentAs: sentAsFor(deps, channel) } : result.syslogSent ? { syslogSent: result.syslogSent } : {}
       if (result.ok) {
         deps.records.update<OutboxRecord>(DOMAINS.notificationOutbox, tenant, entry.id, (value) => ({ ...value, ...sentAs, state: "sent", attempts, lastError: null, lastStatus: result.status, sentAt: deps.now().toISOString() }), { actor: null, reason: `Delivered to ${channel.title}` })
         sent++
@@ -293,7 +293,14 @@ export async function flushOutbox(deps: FeatureDeps, tenantId: string, _options:
   return { sent, failed }
 }
 
-function recordChannelDelivery(deps: FeatureDeps, tenantId: string, channelId: string, delivery: DeliveryResult): void {
+/** A delivery as the channel's log keeps it: without the syslog message, which belongs to the outbox record. */
+export function channelLogEntry(delivery: DeliveryResult): DeliveryResult {
+  const { syslogSent: _syslogSent, ...entry } = delivery
+  return entry
+}
+
+function recordChannelDelivery(deps: FeatureDeps, tenantId: string, channelId: string, result: DeliveryResult): void {
+  const delivery = channelLogEntry(result)
   deps.records.update<ChannelRecord>(DOMAINS.notificationChannels, tenantId, channelId, (value) => ({
     ...value,
     lastDelivery: delivery,
@@ -399,8 +406,9 @@ async function deliverSyslog(deps: FeatureDeps, channel: ChannelRecord, envelope
   if (!built || !channel.syslog) return { ...base, ok: false, attempts: 0, status: null, error: "The channel has no collector settings. Edit it and enter the collector.", permanent: true }
   const send = deps.syslog?.send ?? ((target, frame) => sendSyslog(target, frame, { lookup: deps.syslog?.lookup }))
   const result = await send(channel.syslog, built.frame)
-  if (result.ok) return { ...base, ok: true, attempts: 1, status: null, error: null }
-  return { ...base, ok: false, attempts: 1, status: null, error: result.error.replace(/\s+/g, " ").trim().slice(0, 400), ...(result.retryable ? {} : { permanent: true }) }
+  const syslogSent = { message: built.message, bytes: built.bytes }
+  if (result.ok) return { ...base, ok: true, attempts: 1, status: null, error: null, syslogSent }
+  return { ...base, ok: false, attempts: 1, status: null, error: result.error.replace(/\s+/g, " ").trim().slice(0, 400), syslogSent, ...(result.retryable ? {} : { permanent: true }) }
 }
 
 type GraphItem = Record<string, unknown>

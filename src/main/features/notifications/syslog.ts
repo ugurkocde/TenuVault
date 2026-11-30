@@ -15,6 +15,8 @@ import { checkSyslogAddresses, isAppName, isSyslogFacility, isSyslogFormat, pars
 
 export const SYSLOG_CONNECT_TIMEOUT_MS = 10_000
 export const SYSLOG_WRITE_TIMEOUT_MS = 10_000
+/** How long name resolution may take before the attempt counts as a network failure. */
+export const SYSLOG_LOOKUP_TIMEOUT_MS = 10_000
 /** After the write, how long an error from the collector (a rejected client, a reset) still counts. */
 const SYSLOG_CLOSE_GRACE_MS = 500
 
@@ -22,6 +24,7 @@ export type SyslogLookup = (host: string) => Promise<Array<{ address: string; fa
 
 export interface SyslogTransportOptions {
   lookup?: SyslogLookup
+  lookupTimeoutMs?: number
   connectTimeoutMs?: number
   writeTimeoutMs?: number
 }
@@ -52,7 +55,7 @@ export function syslogHostname(): string | null {
  * private or metadata address is caught where it counts. The caller connects to the checked
  * address, which closes the gap between this check and a second lookup inside connect.
  */
-export async function resolveSyslogTarget(target: Pick<SyslogSettings, "host" | "allowPrivate">, lookup: SyslogLookup = defaultLookup): Promise<{ ok: true; address: string; addresses: string[] } | { ok: false; error: string; code: string; retryable: boolean; needsConfirmation?: boolean }> {
+export async function resolveSyslogTarget(target: Pick<SyslogSettings, "host" | "allowPrivate">, lookup: SyslogLookup = defaultLookup, lookupTimeoutMs = SYSLOG_LOOKUP_TIMEOUT_MS): Promise<{ ok: true; address: string; addresses: string[] } | { ok: false; error: string; code: string; retryable: boolean; needsConfirmation?: boolean }> {
   const parsed = parseSyslogHost(target.host)
   if (!parsed.ok) return { ok: false, error: parsed.error, code: "EHOST", retryable: false }
   let addresses: string[]
@@ -60,7 +63,17 @@ export async function resolveSyslogTarget(target: Pick<SyslogSettings, "host" | 
     addresses = [parsed.host]
   } else {
     try {
-      addresses = [...new Set((await lookup(parsed.host)).map((entry) => entry.address))]
+      // A resolver that never answers (a dead VPN DNS server) must not hold the outbox forever.
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const timeout = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(Object.assign(new Error("lookup timed out"), { code: "ETIMEDOUT" })), lookupTimeoutMs)
+        timer.unref?.()
+      })
+      try {
+        addresses = [...new Set((await Promise.race([lookup(parsed.host), timeout])).map((entry) => entry.address))]
+      } finally {
+        clearTimeout(timer)
+      }
     } catch (error) {
       const code = errorCode(error) ?? "ENOTFOUND"
       return { ok: false, code, retryable: true, error: `${parsed.host} could not be resolved (${code}). Check the name, and that this computer is on a network that can reach the collector.` }
@@ -95,7 +108,7 @@ class SyslogError extends Error {
 }
 
 export async function sendSyslog(target: SyslogTarget, frame: string, options: SyslogTransportOptions = {}): Promise<SyslogSendResult> {
-  const resolved = await resolveSyslogTarget(target, options.lookup)
+  const resolved = await resolveSyslogTarget(target, options.lookup, options.lookupTimeoutMs)
   if (!resolved.ok) return { ok: false, error: resolved.error, code: resolved.code, retryable: resolved.retryable }
   const parsed = parseSyslogHost(target.host)
   const host = parsed.ok ? parsed.host : target.host
@@ -155,8 +168,10 @@ function writeFrame(connection: Connection, frame: string, options: SyslogTransp
       if (stage === "close" && ["ECONNRESET", "EPIPE"].includes(errorCode(error) ?? "")) return finish()
       finish(error)
     })
-    socket.on("close", () => {
-      if (stage === "close") return finish()
+    socket.on("close", (hadError) => {
+      // A clean close after the write is the delivery; a close caused by a transmission error is not.
+      if (stage === "close" && !hadError) return finish()
+      if (stage === "close") return finish(new SyslogError("The connection to the collector failed while closing, so the event may not have arrived.", "ECLOSED", true))
       finish(new SyslogError(stage === "connect" ? "The collector closed the connection before TLS was set up." : "The collector closed the connection before the event was written.", "ECLOSED", true))
     })
     // Collectors send nothing back; read and drop anything that arrives so the socket can close.
@@ -245,6 +260,8 @@ export function parseCaPem(value: string, now: Date): { ok: true; pem: string; c
     } catch {
       return { ok: false, error: "A certificate in the text could not be read. Paste it again as PEM." }
     }
+    if (!certificate.ca) return { ok: false, error: `The certificate ${shortSubject(certificate.subject)} is not a CA certificate. It looks like the collector's own certificate: paste the CA that issued it instead.` }
+    if (Date.parse(certificate.validFrom) > now.getTime()) return { ok: false, error: `The certificate ${shortSubject(certificate.subject)} is not valid until ${new Date(certificate.validFrom).toISOString().slice(0, 10)}. Check this computer's clock, or use the current CA certificate.` }
     if (Date.parse(certificate.validTo) < now.getTime()) return { ok: false, error: `The certificate ${shortSubject(certificate.subject)} expired on ${new Date(certificate.validTo).toISOString().slice(0, 10)}.` }
     certificates.push({ subject: shortSubject(certificate.subject), notAfter: new Date(certificate.validTo).toISOString(), fingerprint: certificate.fingerprint256 })
   }

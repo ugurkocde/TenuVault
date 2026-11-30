@@ -144,6 +144,23 @@ describe("syslog over TLS transport", () => {
     expect(server.received).toEqual([])
   })
 
+  it("connects to an IPv6 literal and checks the certificate's IPv6 entry", async (context) => {
+    const server = createTlsServer(SERVER, (socket) => { sockets.push(socket); socket.resume(); socket.on("end", () => socket.end()); socket.on("error", () => undefined) })
+    servers.push(server)
+    const listening = await new Promise<boolean>((resolve) => { server.once("error", () => resolve(false)); server.listen(0, "::1", () => resolve(true)) })
+    if (!listening) return context.skip()
+    const result = await sendSyslog({ host: "::1", port: (server.address() as AddressInfo).port, allowPrivate: true, caPem: CA }, frame)
+    expect(result).toMatchObject({ ok: true, address: "::1" })
+  })
+
+  it("gives up on a resolver that never answers instead of holding the outbox", async () => {
+    const hanging: SyslogLookup = () => new Promise(() => undefined)
+    const started = Date.now()
+    const result = await sendSyslog({ host: "collector.corp.test", port: 6514, allowPrivate: true, caPem: CA }, frame, { lookup: hanging, lookupTimeoutMs: 200 })
+    expect(result).toMatchObject({ ok: false, retryable: true, code: "ETIMEDOUT" })
+    expect(Date.now() - started).toBeLessThan(3_000)
+  })
+
   it("retries a name that does not resolve from this computer", async () => {
     const failing: SyslogLookup = async () => { throw Object.assign(new Error("getaddrinfo ENOTFOUND"), { code: "ENOTFOUND" }) }
     const result = await sendSyslog({ host: "collector.corp.test", port: 6514, allowPrivate: true, caPem: CA }, frame, { lookup: failing })

@@ -169,18 +169,18 @@ To add one, open **Channels**, choose **Add channel** and pick **Syslog over TLS
 * **Format**: CEF (ArcSight and most SIEMs), LEEF 1.0 or LEEF 2.0 (QRadar).
 * **Facility**: local0 (16) by default. The syslog severity follows the event: info is 6, warning is 4, critical is 2.
 * **App name**: `TenuVault` by default, sent as the APP-NAME of every message so the collector can filter on it.
-* **CA certificate** (optional): paste the PEM of the CA that issued the collector's certificate, or load the `.pem` or `.crt` file. TenuVault trusts this computer's certificate store plus these certificates. The app shows only their subject and expiry. Never paste a private key; the form refuses one.
+* **CA certificate** (optional): paste the PEM of the CA that issued the collector's certificate, or load the `.pem` or `.crt` file. TenuVault trusts this computer's certificate store plus these certificates. The app shows their subject, expiry and fingerprint, never the PEM. Paste the CA, not the collector's own certificate: the form refuses a certificate that is not a CA, or that has expired or is not valid yet. Never paste a private key; the form refuses one.
 * **Allow a private network address**: collectors usually sit inside your network. Webhooks refuse private addresses, so a syslog channel asks you to confirm once that its host may be private, loopback or internal. Without that, a host that is or resolves to such an address is refused. Link-local addresses (`169.254.0.0/16` with the cloud metadata service, `fe80::/10`), unspecified, multicast and broadcast addresses stay refused either way.
 
-TenuVault resolves the host for every delivery, checks every address it gets against these rules and connects to the address it checked, so a name cannot switch to a refused address between the check and the connection.
+TenuVault resolves the host for every delivery, checks every address it gets against these rules and connects to the address it checked, so a name cannot switch to a refused address between the check and the connection. IPv6 tunnel and special purpose ranges (Teredo, NAT64 for local use, ORCHID, benchmarking, discard and site-local) are refused too, and a 6to4 address is judged by the IPv4 address it carries.
 
 What is sent:
 
 * One TLS connection per delivery, TLS 1.2 or later, with the certificate and host name always checked. There is no plain TCP, no UDP and no way to turn certificate checks off. Client certificates (mutual TLS) are not supported.
 * One RFC 5424 message per event, framed with its length in bytes as RFC 5425 describes: `<PRI>1 TIMESTAMP HOSTNAME TenuVault - MSGID - MSG`. TIMESTAMP is when the event happened, in UTC. HOSTNAME is this computer's name. MSGID is the event type, such as `backup.failed`. MSG is the event in CEF or LEEF, with the same content a webhook gets: names, ids, counts, statuses, timestamps and the names of changed settings, never setting values or secrets.
-* At most 4,096 bytes per message. A larger event is shortened, changed items first, and marked as truncated (`cs6=truncated` in CEF, `truncated=true` in LEEF). The left out items are counted, and TenuVault keeps the whole event.
+* At most 4,096 bytes per message. A larger event is shortened, changed items first, and marked as truncated (`truncated` in the CEF `cs6` flags, `truncated=true` in LEEF). The left out items are counted, and TenuVault keeps the whole event.
 
-**Send test** sends a made up event marked as a test. **Preview event** shows the exact message. On the **Deliveries** tab, **View** shows it as **Syslog message**, built again from the stored event.
+**Send test** sends a made up event marked as a test. **Preview event** shows the exact message. On the **Deliveries** tab, **View** shows it as **Syslog message**: the message of the last attempt as it was sent, or, before the first attempt, as the channel would send it now.
 
 Syslog has no receipt. **Delivered** means the TLS write finished and the connection closed cleanly, not that the collector parsed the event. Check on the collector that events arrive. Network problems (connection refused, timeouts, a host that does not resolve here) retry like other channels. Certificate problems, a refused address and a port that does not speak TLS fail at once with a message that names the fix, because they only change when you change the channel or the collector. Use **Retry** on the delivery after fixing it.
 

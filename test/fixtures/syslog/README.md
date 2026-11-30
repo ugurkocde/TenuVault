@@ -1,4 +1,4 @@
-Throwaway certificates for the syslog over TLS tests, made once with openssl (EC P-256, valid until 2126).
+Throwaway certificates for the syslog over TLS tests, made once with openssl (EC P-256, valid from 2025 until 2125).
 They protect nothing: the CA key was deleted after signing, and the server keys only serve a local test server.
 
 - `ca.pem`: test root CA (O=TenuVault Tests, CN=TenuVault Test Syslog CA).

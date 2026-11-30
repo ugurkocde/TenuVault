@@ -42,6 +42,7 @@ import {
   layoutOf,
   checkWatcher,
   syslogMessageOf,
+  channelLogEntry,
   copyRulesToTenants,
   defaultAuditWatch,
   previewChangeAlert,
@@ -258,7 +259,7 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
       // The layout editor sends a test with the layout being edited, before it is saved.
       const layout = body.layout !== undefined ? parseCardLayout(body.layout) : undefined
       if (layout && styleIssues(layout.base).length) throw new FeatureError(styleIssues(layout.base)[0]!.message)
-      const delivery = await deliverToChannel(deps, tenantId, channel, envelope, layout)
+      const delivery = channelLogEntry(await deliverToChannel(deps, tenantId, channel, envelope, layout))
       const updated = deps.records.update<ChannelRecord>(DOMAINS.notificationChannels, tenantId, channel.id, (value) => ({ ...value, lastDelivery: delivery, deliveries: [...value.deliveries, delivery].slice(-20) }), { actor, reason: delivery.ok ? "Test delivery succeeded" : `Test delivery failed: ${delivery.error ?? "unknown error"}` })
       return { delivery, channel: publicChannel(updated!) }
     },
@@ -325,7 +326,7 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
       const envelope = sampleAlertEnvelope(deps, tenantId, rule)
       const results = []
       for (const channel of channels) {
-        const delivery = await deliverToChannel(deps, tenantId, channel, envelope)
+        const delivery = channelLogEntry(await deliverToChannel(deps, tenantId, channel, envelope))
         deps.records.update<ChannelRecord>(DOMAINS.notificationChannels, tenantId, channel.id, (value) => ({ ...value, lastDelivery: delivery, deliveries: [...value.deliveries, delivery].slice(-20) }), { actor, reason: delivery.ok ? `Alert test for ${rule.title} delivered` : `Alert test for ${rule.title} failed: ${delivery.error ?? "unknown error"}` })
         results.push({ channelId: channel.id, channelTitle: channel.title, ok: delivery.ok, error: delivery.error })
       }
@@ -461,8 +462,9 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
       const channel = channelsOf(deps, tenantId).find((candidate) => candidate.id === entry.channelId)
       // A webhook delivery shows the body exactly as it was built, with secrets and the address path hidden.
       const request = channel?.kind === "webhook" ? describeWebhookRequest(channel, entry.envelope, entry.sentAs ?? sentAsFor(deps, channel)) : null
-      const syslog = channel?.kind === "syslog" ? syslogMessageOf(deps, channel, entry.envelope) : null
-      return { id: entry.id, state: entry.state, attempts: entry.attempts, lastError: entry.lastError, sentAt: entry.sentAt, channelTitle: entry.channelTitle, channelKind: channel?.kind ?? null, envelope: entry.envelope, request, ...(syslog ? { syslogLine: syslog.message, syslogBytes: syslog.bytes } : {}) }
+      // The message of the last attempt as sent; one not yet attempted is built from the channel as it is now.
+      const syslog = entry.syslogSent ?? (channel?.kind === "syslog" ? syslogMessageOf(deps, channel, entry.envelope) : null)
+      return { id: entry.id, state: entry.state, attempts: entry.attempts, lastError: entry.lastError, sentAt: entry.sentAt, channelTitle: entry.channelTitle, channelKind: channel?.kind ?? null, envelope: entry.envelope, request, ...(syslog ? { syslogLine: syslog.message, syslogBytes: syslog.bytes, syslogRebuilt: !entry.syslogSent } : {}) }
     },
 
     "retry-delivery": async ({ tenantId, body, deps, actor }) => {

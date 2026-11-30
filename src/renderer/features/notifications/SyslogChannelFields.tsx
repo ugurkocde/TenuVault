@@ -33,6 +33,7 @@ function Field({ label, hint, error, children }: { label: string; hint?: string;
 export function SyslogChannelFields({ form, channel, confirmPrivate }: { form: SyslogForm; channel?: PublicChannel; confirmPrivate: () => Promise<boolean> }) {
   const { state, issues, update } = form
   const fileInput = useRef<HTMLInputElement>(null)
+  const privateErrorId = useId()
   const stored = channel?.syslog?.caCertificates ?? []
   const error = (field: SyslogField) => issues[field]
   const loadFile = async (file: File | undefined) => {
@@ -103,6 +104,7 @@ export function SyslogChannelFields({ form, channel, confirmPrivate }: { form: S
             className="mt-0.5 size-4 accent-coral-600"
             checked={state.allowPrivate}
             aria-invalid={Boolean(error("allowPrivate"))}
+            aria-describedby={error("allowPrivate") ? privateErrorId : undefined}
             onChange={async (event) => {
               const next = event.target.checked
               if (next && !channel?.syslog?.allowPrivate && !(await confirmPrivate())) return
@@ -114,7 +116,7 @@ export function SyslogChannelFields({ form, channel, confirmPrivate }: { form: S
             <span className="block text-xs text-gray-500">Collectors usually sit inside your network. Turn this on when the host is, or resolves to, a private, loopback or internal address. Link-local and cloud metadata addresses stay blocked.</span>
           </span>
         </label>
-        {error("allowPrivate") && <p className="mt-1 text-xs text-red-700" role="alert">{error("allowPrivate")}</p>}
+        {error("allowPrivate") && <p id={privateErrorId} className="mt-1 text-xs text-red-700" role="alert">{error("allowPrivate")}</p>}
       </div>
       <p className="text-xs text-gray-500">TLS 1.2 or later, with the certificate and host name always checked. No plain TCP or UDP. Delivered means the TLS write completed: syslog has no receipt, so check the collector to see that events arrive.</p>
     </div>

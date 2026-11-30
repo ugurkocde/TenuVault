@@ -263,7 +263,7 @@ function DeliveryDialog({ tenant, deliveryId, onClose }: { tenant: Tenant; deliv
             {view === "syslog" && detail.data?.syslogLine && (
               <div className="space-y-1">
                 <pre className="max-h-[520px] overflow-auto whitespace-pre-wrap break-all rounded-2xl bg-gray-50 p-4 text-xs text-gray-800 dark:bg-gray-900 dark:text-gray-100" tabIndex={0}>{detail.data.syslogLine}</pre>
-                <p className="text-xs text-gray-500">{detail.data.syslogBytes ?? 0} bytes, sent after its length and a space (RFC 5425). Delivered means the TLS write completed; syslog sends no receipt.</p>
+                <p className="text-xs text-gray-500">{detail.data.syslogRebuilt ? `Not sent yet: built from the channel as it is now (${detail.data.syslogBytes ?? 0} bytes).` : `As sent on the last attempt, ${detail.data.syslogBytes ?? 0} bytes, after its length and a space (RFC 5425).`} Delivered means the TLS write completed; syslog sends no receipt.</p>
               </div>
             )}
             {view === "json" && detail.data?.request && <WebhookRequestPanel request={detail.data.request} />}

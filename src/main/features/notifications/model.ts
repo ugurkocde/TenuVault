@@ -23,6 +23,14 @@ export interface DeliveryResult {
   test: boolean
   /** The failure will not go away by itself (a certificate or address problem), so the outbox does not retry it. */
   permanent?: boolean
+  /** Syslog only: the message of this attempt, kept on the outbox record and never in the channel's delivery log. */
+  syslogSent?: SyslogSent
+}
+
+/** The syslog message as it went on the wire (without the octet count), so the Deliveries view shows what was sent. */
+export interface SyslogSent {
+  message: string
+  bytes: number
 }
 
 export interface ChannelRecord {
@@ -99,6 +107,8 @@ export interface OutboxRecord {
   sentAt: string | null
   /** Webhooks only: the format of the last attempt. */
   sentAs?: SentAs
+  /** Syslog only: the message of the last attempt. */
+  syslogSent?: SyslogSent
 }
 
 /** Conditional Access change watching: its own position in the Entra audit log. */
