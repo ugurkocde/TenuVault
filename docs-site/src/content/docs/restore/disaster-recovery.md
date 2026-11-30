@@ -11,7 +11,7 @@ faq:
   - question: "What cannot be recovered automatically?"
     answer: "Anything Microsoft Graph does not export: app installer files, Apple automated device enrollment tokens, and private keys or other secret material. Upload the original installer again, renew the Apple token through Apple Business Manager or Apple School Manager, and run a new backup for profiles that hold a masked OMA-URI value."
   - question: "Can I rebuild Intune configuration in another tenant?"
-    answer: "Yes, with the MSP plan. You can copy items from a backup of one connected tenant into another connected tenant. Copies keep their original names, get the Default scope tag and are never assigned, so you recreate groups, exclusions and filters and then assign the copies."
+    answer: "Yes. Pro restores a backup into the other tenant of the same license, for example a replacement tenant licensed by the same key; MSP restores into any number of connected tenants. Copies keep their original names, get the Default scope tag and are never assigned, so you recreate groups, exclusions and filters and then assign the copies."
 ---
 
 Plan how to recover from deleted or changed configuration, a lost admin device or a tenant rebuild. Use the workflow that matches the service and the types saved in your backup.
@@ -44,7 +44,7 @@ For a rehearsal checklist, follow the guide to [practice an Intune restore](http
 | Many items were changed or deleted | **Replace in place** with several items selected (Pro and MSP). Add **Restore assignments** if assignments must come back too. |
 | You want to inspect an old version without touching the current one | **Create copies**, unassigned |
 | The admin device was lost or reinstalled | [Recover on a new device](#recover-on-a-new-device) |
-| Configuration must be rebuilt in another tenant | [Restore to another tenant](/restore/cross-tenant/) (MSP) |
+| Configuration must be rebuilt in another tenant | [Restore to another tenant](/restore/cross-tenant/): the other tenant of your Pro license, or any tenant with MSP |
 
 ## Recover lost or changed configuration
 
@@ -94,7 +94,7 @@ ZIP exports are not encrypted and can contain secrets such as OMA-URI values. Pr
 
 ## Rebuild in another tenant
 
-With MSP you can copy items from a backup of one connected tenant into another connected tenant. Copies keep their original names, get the Default scope tag and are never assigned. See [Restore to another tenant](/restore/cross-tenant/) for the full procedure, including dependency mappings for apps and app categories.
+You can copy items from a backup of one connected tenant into another connected tenant. With Pro, the target is the other tenant of the same license: license the replacement tenant with the same key (a Pro key covers two tenants), connect it, and restore the backup into it. With MSP, the target can be any connected tenant with MSP. Copies keep their original names, get the Default scope tag and are never assigned. See [Restore to another tenant](/restore/cross-tenant/) for the full procedure, including dependency mappings for apps and app categories.
 
 After the copy:
 

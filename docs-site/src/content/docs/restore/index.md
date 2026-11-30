@@ -37,7 +37,8 @@ Restore supported configuration from a saved tenant backup. The available action
 | **Replace in place** | No | Yes | Yes |
 | **Restore assignments** | No | Yes | Yes |
 | **Directory restore** (Entra ID groups) | No | Yes | Yes |
-| **Copy to other tenants instead** | No | No | Yes |
+| Copy into the other tenant of your Pro license | No | Yes | Yes |
+| **Copy to other tenants instead**, any number of tenants | No | No | Yes |
 
 Features your plan does not include show a plan badge in the wizard. If you send a request your plan does not cover, TenuVault answers with a message such as "Restoring several items at once: included in TenuVault Pro and MSP. Upgrade on the License page."
 
@@ -122,7 +123,7 @@ The standard wizard below handles supported Intune and Conditional Access polici
 * **Create copies**: "Each item is created next to the current one with a [Restored] name. Nothing existing changes."
 * **Replace in place**: "Items that still exist are put back to the backed-up version. Deleted items are recreated with their original name. Items that already match are left alone."
 * **Restore assignments**: "Assign restored items to the same groups and filters as in the backup."
-* **Where**: **Copy to other tenants instead** lets MSP tenants send copies to other connected tenants. Leave all tenants unchecked to restore to the selected tenant.
+* **Where**: on Pro, **Copy to** *the other tenant of your license* sends unassigned copies there. On MSP, **Copy to other tenants instead** sends copies to any connected tenants. Leave every tenant unchecked to restore to the selected tenant.
 
 The details of each option, including which types support assignment restore, are in [Restore modes and assignments](/restore/modes/). Copying to other tenants is covered in [Restore to another tenant](/restore/cross-tenant/).
 
