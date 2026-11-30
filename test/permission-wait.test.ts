@@ -41,7 +41,7 @@ const deferred = () => {
 
 function setup(options: { plan?: () => PermissionPack[]; openBrowser?: (url: string) => Promise<void> } = {}) {
   let now = 0
-  const signInForPack = vi.fn(async () => { throw notActive() })
+  const signInForPack = vi.fn<() => Promise<void>>(async () => { throw notActive() })
   const recheck = vi.fn<(tenant: string, pack: PermissionPack) => Promise<void>>(async () => undefined)
   const flow = new PackConsentFlow({ plan: async () => options.plan?.() ?? [pack], openBrowser: options.openBrowser ?? approve(), signInForPack, recheck, now: () => now })
   return { flow, signInForPack, recheck, advance: (ms: number) => { now += ms } }
@@ -111,6 +111,21 @@ describe("Cancel during an attempt", () => {
     flow.cancel()
     only.resolve()
     await expect(result).resolves.toMatchObject({ issue: { code: "approval_pending" } })
+  })
+
+  it("never verifies Check again when a single sign-in succeeds after Cancel", async () => {
+    const { flow, signInForPack } = setup()
+    const started = deferred()
+    const signIn = deferred()
+    signInForPack.mockImplementationOnce(async () => {
+      started.resolve()
+      await signIn.promise
+    })
+    const result = flow.act(TENANT, pack.id, "check")
+    await started.promise
+    expect(flow.cancel()).toBe(true)
+    signIn.resolve()
+    await expect(result).resolves.toMatchObject({ status: "error", issue: { code: "consent_interrupted" } })
   })
 
   it("reports a real failure that arrives after Cancel", async () => {

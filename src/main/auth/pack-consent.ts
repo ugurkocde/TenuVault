@@ -140,7 +140,12 @@ export class PackConsentFlow {
    * current scopes `first` runs once, so a pack that gained scopes since reports them as needing consent.
    */
   private async confirmGrant(tenant: string, pack: PermissionPack, first: () => Promise<void>, again: (() => Promise<void>) | null, signal: AbortSignal): Promise<void> {
-    if (!again || !this.recentlyReceived(tenant, pack)) return first()
+    if (!again || !this.recentlyReceived(tenant, pack)) {
+      signal.throwIfAborted()
+      await first()
+      signal.throwIfAborted()
+      return
+    }
     const outcome = await waitForGrant(index => index === 0 ? first() : again(), { schedule: CONSENT_WAIT, notActive: grantNotActive, signal, now: this.host.now })
     if (outcome.status === "failed") throw outcome.error
     if (outcome.status === "notActive") throw new GrantNotActiveError()
@@ -186,6 +191,7 @@ export class PackConsentFlow {
           const recheck = options?.recheck === undefined ? this.host.recheck : options.recheck
           await this.confirmGrant(tenant, pack, () => signInForPack(tenant, pack, true), recheck ? () => recheck(tenant, pack) : null, controller.signal)
         }
+        controller.signal.throwIfAborted()
         return { status: "verified" }
       }
       const result = await openPackConsent(tenant, pack, url => {
