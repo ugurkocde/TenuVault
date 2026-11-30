@@ -873,6 +873,7 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
             tone={statusKind(backup.status) === "failed" ? "error" : "neutral"}
             summary={statusKind(backup.status) === "cancelled" ? "The backup was cancelled. Some items may be missing."
               : backup.status === "unknown" ? "Backup status is unknown. Some items may be missing."
+              : statusKind(backup.status) === "warning" ? "The backup completed with warnings. Some items may be missing."
               : "The backup did not finish. Some items may be missing."}
             details={backup.error} />}
           {itemsError && <NoticeCard className="mt-4" tone="error" summary="Backup items could not be loaded." details={itemsError} />}

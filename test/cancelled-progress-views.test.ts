@@ -107,4 +107,10 @@ describe("a backup the user cancelled, in the restore wizard", () => {
     expect(cancelled).not.toContain("bg-amber-50")
     expect(items("Failed")).toContain("The backup did not finish. Some items may be missing.")
   })
+
+  it("says a backup that completed with warnings finished, instead of calling it unfinished", () => {
+    const warned = items("CompletedWithWarnings")
+    expect(warned).toContain("The backup completed with warnings. Some items may be missing.")
+    expect(warned).not.toContain("The backup did not finish.")
+  })
 })
