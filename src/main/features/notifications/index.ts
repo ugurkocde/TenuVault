@@ -6,6 +6,8 @@ import { NOTIFICATION_EVENT_TYPES, testEvent } from "../../../shared/notificatio
 import { changeEvent } from "../../../shared/notifications/audit"
 import { describeConditions, hasConditions, isChangeEventType, parseConditions, parseDelivery, watcherAlertsHash } from "../../../shared/notifications/alerts"
 import { DEFAULT_CARD_LAYOUT, isDefaultLayout, parseCardLayout, styleIssues } from "../../../shared/notifications/layout"
+import { isWebhookFormat, WEBHOOK_FORMATS, webhookBody } from "../../../shared/notifications/formats"
+import { channelFormat, isWebhookPreset, WEBHOOK_FORMAT_INFO, WEBHOOK_PRESET_INFO } from "../../../shared/notifications/webhook-presets"
 import type { FeatureDeps } from "../deps"
 import { normalizeBackupStatus } from "../../../portal/lib/backup-health"
 import type { BackupSummary } from "../../../portal/components/backup/types"
@@ -43,6 +45,7 @@ import {
   retryDelivery,
   defaultConditionalAccessWatch,
   deliverToChannel,
+  describeWebhookRequest,
   emit,
   outboxOf,
   pollAuditWatch,
@@ -50,6 +53,7 @@ import {
   saveAuditWatch,
   pushWatcherAlerts,
   saveWatcherSync,
+  sentAsFor,
   syncWatcherAlerts,
   tick,
   uncoveredWatcherEvents,
@@ -105,18 +109,18 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
       let url: string | null = null
       let headerName: string | null = null
       let headerValue: string | null = null
+      let signRequests = false
+      let format: ChannelRecord["format"]
+      let preset: ChannelRecord["preset"]
       if (kind === "webhook" || kind === "teams") {
         const checked = validateWebhookUrl(text(body, "url", 2000))
         if (!checked.ok) throw new FeatureError(checked.error)
         url = checked.url
       }
       if (kind === "webhook") {
-        headerName = optionalText(body, "headerName", 64)
-        headerValue = optionalText(body, "headerValue", 2000)
-        const signing = bool(body, "signRequests") ?? false
-        if (signing && !headerValue) throw new FeatureError("Request signing needs a secret value.")
-        const header = validateHeader(headerName, headerValue)
-        if (!header.ok && !(signing && !headerName && headerValue)) throw new FeatureError(header.error)
+        const settings = webhookSettings({ headerName: optionalText(body, "headerName", 64), headerValue: optionalText(body, "headerValue", 2000), signRequests: bool(body, "signRequests") ?? false }, body, true)
+        checkWebhookHeader(settings)
+        ;({ headerName, headerValue, signRequests, format, preset } = settings)
       }
       let recipients: ChannelRecord["recipients"] = []
       if (kind === "email") {
@@ -129,12 +133,13 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
         kind,
         title: optionalText(body, "title", 120) ?? fallbackTitle,
         status: "enabled",
-        summary: summaryFor(kind, url),
+        summary: summaryFor(kind, url, { format, preset }),
         enabled: true,
         url,
         headerName,
         headerValue,
-        signRequests: kind === "webhook" ? bool(body, "signRequests") ?? false : false,
+        signRequests,
+        ...(kind === "webhook" ? { format, preset } : {}),
         recipients,
         lastDelivery: null,
         deliveries: [],
@@ -157,7 +162,7 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
         const checked = validateWebhookUrl(text(body, "url", 2000))
         if (!checked.ok) throw new FeatureError(checked.error)
         changes.url = checked.url
-        changes.summary = summaryFor(channel.kind, checked.url)
+        changes.summary = summaryFor(channel.kind, checked.url, channel)
         notes.push("URL replaced")
       }
       const clearSecret = bool(body, "clearSecret") === true
@@ -166,12 +171,7 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
         const headerName = clearSecret ? null : body.headerName !== undefined ? optionalText(body, "headerName", 64) : channel.headerName
         const replaced = optionalText(body, "headerValue", 2000)
         const headerValue = clearSecret ? null : replaced ?? channel.headerValue
-        const signing = clearSecret ? false : bool(body, "signRequests") ?? channel.signRequests
-        if (signing && !headerValue) throw new FeatureError("Request signing needs a secret value.")
-        if (headerName || headerValue) {
-          const header = validateHeader(headerName, headerValue)
-          if (!header.ok && !(signing && !headerName && headerValue)) throw new FeatureError(header.error)
-        }
+        // Checked below against the preset the channel ends up with, which may fix the header name.
         changes.headerName = headerValue ? headerName : null
         changes.headerValue = headerValue
         if (clearSecret) changes.signRequests = false
@@ -183,6 +183,18 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
         if (signRequests && !secret) throw new FeatureError("Request signing needs a secret value.")
         changes.signRequests = signRequests
         notes.push(signRequests ? "signing on" : "signing off")
+      }
+      // A preset fixes or defaults the header and allows some formats; every webhook change is
+      // checked against the preset it ends up with.
+      if (channel.kind === "webhook" && (body.preset !== undefined || body.format !== undefined || body.headerName !== undefined || body.headerValue !== undefined || clearSecret)) {
+        const before = channelFormat(channel)
+        const settings = webhookSettings({ ...channel, ...changes }, body, false)
+        checkWebhookHeader(settings)
+        if (channel.headerValue && !settings.headerValue && !clearSecret) notes.push("secret removed")
+        Object.assign(changes, settings)
+        if (settings.preset !== before.preset) notes.push(`preset ${WEBHOOK_PRESET_INFO[settings.preset].label}`)
+        if (settings.format !== before.format) notes.push(`format ${WEBHOOK_FORMAT_INFO[settings.format].label}`)
+        changes.summary = summaryFor(channel.kind, changes.url ?? channel.url, settings)
       }
       if (channel.kind === "email" && body.recipients !== undefined) {
         const parsed = parseRecipients(body.recipients)
@@ -237,6 +249,11 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
     "preview-event": ({ tenantId, body, deps }) => {
       const channel = typeof body.channelId === "string" ? requireChannel(deps, tenantId, body) : null
       const envelope = testEvent({ tenantId, tenantName: deps.tenant(tenantId)?.name ?? null, occurredAt: deps.now().toISOString(), channelTitle: channel?.title ?? "Preview", source: "desktop" })
+      if (channel?.kind === "webhook") {
+        const sentAs = sentAsFor(deps, channel)
+        const built = webhookBody(envelope, { format: sentAs.format, datadog: sentAs.preset === "datadog", deviceVersion: sentAs.deviceVersion })
+        return { body: built.contentType === "application/json" ? JSON.stringify(JSON.parse(built.body), null, 2) : built.body, envelope, format: sentAs.format }
+      }
       return { body: JSON.stringify(envelope, null, 2), envelope }
     },
 
@@ -423,7 +440,9 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
       const entry = outboxOf(deps, tenantId).find((candidate) => candidate.id === text(body, "deliveryId", 100))
       if (!entry) throw new FeatureError("Delivery not found", 404)
       const channel = channelsOf(deps, tenantId).find((candidate) => candidate.id === entry.channelId)
-      return { id: entry.id, state: entry.state, attempts: entry.attempts, lastError: entry.lastError, sentAt: entry.sentAt, channelTitle: entry.channelTitle, channelKind: channel?.kind ?? null, envelope: entry.envelope }
+      // A webhook delivery shows the body exactly as it was built, with secrets and the address path hidden.
+      const request = channel?.kind === "webhook" ? describeWebhookRequest(channel, entry.envelope, entry.sentAs ?? sentAsFor(deps, channel)) : null
+      return { id: entry.id, state: entry.state, attempts: entry.attempts, lastError: entry.lastError, sentAt: entry.sentAt, channelTitle: entry.channelTitle, channelKind: channel?.kind ?? null, envelope: entry.envelope, request }
     },
 
     "retry-delivery": async ({ tenantId, body, deps, actor }) => {
@@ -647,11 +666,54 @@ export function start(deps: FeatureDeps): () => void {
   return () => clearInterval(timer)
 }
 
-function summaryFor(kind: ChannelRecord["kind"], url: string | null): string {
+function summaryFor(kind: ChannelRecord["kind"], url: string | null, webhook?: Pick<ChannelRecord, "format" | "preset">): string {
   if (kind === "local") return "System notifications on this computer."
   if (kind === "email") return "Email through Microsoft Graph."
   if (kind === "teams") return "Adaptive Card to a Teams Workflows webhook."
-  return `POST to ${urlHost(url) ?? "a webhook"}.`
+  const { format, preset } = channelFormat(webhook ?? {})
+  if (format === "envelope-v1" && preset === "generic") return `POST to ${urlHost(url) ?? "a webhook"}.`
+  return `POST to ${urlHost(url) ?? "a webhook"} as ${WEBHOOK_FORMAT_INFO[format].label}${preset === "generic" ? "" : ` (${WEBHOOK_PRESET_INFO[preset].label})`}.`
+}
+
+type WebhookSettings = Pick<ChannelRecord, "headerName" | "headerValue" | "signRequests"> & { format: NonNullable<ChannelRecord["format"]>; preset: NonNullable<ChannelRecord["preset"]> }
+
+/**
+ * Applies the preset and format of a request to a webhook's header fields. A preset with a
+ * fixed header (Splunk, Datadog) always uses its header name and needs a secret; Sumo Logic
+ * takes none, because its address is the credential; Elastic Agent suggests a header name.
+ * Without a format, a new preset brings its default and an unchanged one keeps the stored one.
+ */
+function webhookSettings(current: Pick<ChannelRecord, "headerName" | "headerValue" | "signRequests" | "format" | "preset">, body: Body, creating: boolean): WebhookSettings {
+  if (body.preset !== undefined && !isWebhookPreset(body.preset)) throw new FeatureError(`preset must be one of: ${Object.keys(WEBHOOK_PRESET_INFO).join(", ")}`)
+  if (body.format !== undefined && !isWebhookFormat(body.format)) throw new FeatureError(`format must be one of: ${WEBHOOK_FORMATS.join(", ")}`)
+  const stored = channelFormat(current)
+  const preset = isWebhookPreset(body.preset) ? body.preset : creating ? "generic" : stored.preset
+  const info = WEBHOOK_PRESET_INFO[preset]
+  let format: WebhookSettings["format"]
+  if (isWebhookFormat(body.format)) {
+    if (!info.formats.includes(body.format)) throw new FeatureError(`${info.label} takes ${info.formats.map((entry) => WEBHOOK_FORMAT_INFO[entry].label).join(" or ")}.`)
+    format = body.format
+  } else {
+    format = !creating && preset === stored.preset ? stored.format : preset === "generic" ? "envelope-v1" : info.formats[0]!
+  }
+  let { headerName, headerValue, signRequests } = current
+  if (!info.usesSecret) {
+    headerName = null
+    headerValue = null
+    signRequests = false
+  } else if (info.headerName && !info.headerEditable) {
+    headerName = info.headerName
+    if (!headerValue) throw new FeatureError(`${info.label} needs the ${info.secretLabel}.`)
+  } else if (info.headerName && !headerName && headerValue && !signRequests) {
+    headerName = info.headerName
+  }
+  return { headerName, headerValue, signRequests, format, preset }
+}
+
+function checkWebhookHeader(settings: WebhookSettings): void {
+  if (settings.signRequests && !settings.headerValue) throw new FeatureError("Request signing needs a secret value.")
+  const header = validateHeader(settings.headerName, settings.headerValue)
+  if (!header.ok && !(settings.signRequests && !settings.headerName && settings.headerValue)) throw new FeatureError(header.error)
 }
 
 function ruleSummary(rule: RuleRecord): string {
@@ -801,6 +863,7 @@ export function publicChannel(channel: Stored<ChannelRecord>) {
     headerName: channel.headerName,
     hasSecret: Boolean(channel.headerValue),
     signRequests: channel.signRequests,
+    ...(channel.kind === "webhook" ? channelFormat(channel) : {}),
     recipients: channel.recipients,
     lastDelivery: channel.lastDelivery,
     deliveries: channel.deliveries,

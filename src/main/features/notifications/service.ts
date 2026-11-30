@@ -1,10 +1,12 @@
 import { createHmac } from "node:crypto"
-import { canonicalJson, SEVERITY_RANK, watcherStaleEvent, type NotificationEnvelope } from "../../../shared/notifications/envelope"
+import { SEVERITY_RANK, watcherStaleEvent, type NotificationEnvelope } from "../../../shared/notifications/envelope"
 import { emailHtml, emailSubject, localText, teamsWorkflowsPayload } from "../../../shared/notifications/render"
 import { AUDIT_EVENT_SELECT, filterAuditChanges, mapAuditEvent, type AuditChange, type AuditEventRaw, type ChangeService } from "../../../shared/notifications/audit"
 import { hasConditions, isChangeEventType, parseConditions, parseDelivery, planChangeAlerts, WATCHER_ALERTS_SCHEMA, watcherAlertsHash, type AlertMatcher, type WatcherAlert, type WatcherAlerts, type WatcherDestination } from "../../../shared/notifications/alerts"
 import { DEFAULT_CARD_LAYOUT, parseCardLayout, styleFor, type CardLayout } from "../../../shared/notifications/layout"
 import { ENTRA_AUDIT_FILTER, ENTRA_AUDIT_SELECT, mapEntraAuditEvent, type EntraAuditRaw } from "../../../shared/notifications/entra"
+import { webhookBody } from "../../../shared/notifications/formats"
+import { channelFormat, secretHeaderValue, WEBHOOK_PRESET_INFO } from "../../../shared/notifications/webhook-presets"
 import { allows } from "../../../shared/plans"
 import { withTenantConnection, type FeatureDeps } from "../deps"
 import { DOMAINS } from "../domains"
@@ -19,6 +21,7 @@ import {
   MAX_WATCHER_ALERTS_LENGTH,
   WATCHER_CHECK_MINUTES,
   WATCHER_STALE_HOURS,
+  urlHost,
   type AuditWatchRecord,
   type CardLayoutRecord,
   type ChannelRecord,
@@ -26,6 +29,7 @@ import {
   type DeliveryResult,
   type OutboxRecord,
   type RuleRecord,
+  type SentAs,
   type WatcherAlertsSync,
 } from "./model"
 
@@ -267,15 +271,17 @@ export async function flushOutbox(deps: FeatureDeps, tenantId: string, _options:
       const result = await deliverToChannel(deps, tenant, channel, entry.envelope)
       recordChannelDelivery(deps, tenant, channel.id, result)
       const attempts = entry.attempts + Math.max(1, result.attempts)
+      // The format of this attempt, so the Deliveries view shows the body that went out.
+      const sentAs = channel.kind === "webhook" ? { sentAs: sentAsFor(deps, channel) } : {}
       if (result.ok) {
-        deps.records.update<OutboxRecord>(DOMAINS.notificationOutbox, tenant, entry.id, (value) => ({ ...value, state: "sent", attempts, lastError: null, lastStatus: result.status, sentAt: deps.now().toISOString() }), { actor: null, reason: `Delivered to ${channel.title}` })
+        deps.records.update<OutboxRecord>(DOMAINS.notificationOutbox, tenant, entry.id, (value) => ({ ...value, ...sentAs, state: "sent", attempts, lastError: null, lastStatus: result.status, sentAt: deps.now().toISOString() }), { actor: null, reason: `Delivered to ${channel.title}` })
         sent++
       } else if (attempts >= MAX_ATTEMPTS || !retryable(result.status)) {
-        deps.records.update<OutboxRecord>(DOMAINS.notificationOutbox, tenant, entry.id, (value) => ({ ...value, state: "failed", attempts, lastError: result.error, lastStatus: result.status }), { actor: null, reason: `Delivery to ${channel.title} gave up: ${result.error ?? "unknown error"}` })
+        deps.records.update<OutboxRecord>(DOMAINS.notificationOutbox, tenant, entry.id, (value) => ({ ...value, ...sentAs, state: "failed", attempts, lastError: result.error, lastStatus: result.status }), { actor: null, reason: `Delivery to ${channel.title} gave up: ${result.error ?? "unknown error"}` })
         failed++
       } else {
         const backoff = RETRY_BACKOFF_MS[Math.min(attempts - 1, RETRY_BACKOFF_MS.length - 1)]!
-        deps.records.update<OutboxRecord>(DOMAINS.notificationOutbox, tenant, entry.id, (value) => ({ ...value, attempts, lastError: result.error, lastStatus: result.status, nextAttemptAt: new Date(deps.now().getTime() + backoff).toISOString() }), { actor: null, reason: `Delivery to ${channel.title} will retry: ${result.error ?? "unknown error"}` })
+        deps.records.update<OutboxRecord>(DOMAINS.notificationOutbox, tenant, entry.id, (value) => ({ ...value, ...sentAs, attempts, lastError: result.error, lastStatus: result.status, nextAttemptAt: new Date(deps.now().getTime() + backoff).toISOString() }), { actor: null, reason: `Delivery to ${channel.title} will retry: ${result.error ?? "unknown error"}` })
         failed++
       }
     }
@@ -298,6 +304,54 @@ export function signBody(secret: string, timestampSeconds: number, body: string)
   return createHmac("sha256", secret).update(`${timestampSeconds}.${body}`).digest("hex")
 }
 
+/** The format a webhook channel sends now: its stored choice and the app version for CEF. */
+export function sentAsFor(deps: Pick<FeatureDeps, "appVersion">, channel: Pick<ChannelRecord, "format" | "preset">): SentAs {
+  return { ...channelFormat(channel), deviceVersion: deps.appVersion || "0.0.0" }
+}
+
+export interface WebhookRequest {
+  body: string
+  headers: Record<string, string>
+}
+
+/**
+ * The body and headers of one webhook post. A channel saved before formats existed sends the
+ * canonical envelope with exactly the headers it always had. The HMAC signature is computed
+ * over the final body bytes, whatever the format.
+ */
+export function webhookRequest(channel: ChannelRecord, envelope: NotificationEnvelope, sentAs: SentAs, timestampSeconds: number): WebhookRequest {
+  const { body, contentType } = webhookBody(envelope, { format: sentAs.format, datadog: sentAs.preset === "datadog", deviceVersion: sentAs.deviceVersion })
+  const headers: Record<string, string> = { "content-type": contentType, "x-tenuvault-event-id": envelope.eventId }
+  if (channel.headerName && channel.headerValue) headers[channel.headerName] = secretHeaderValue(sentAs.preset, channel.headerValue)
+  if (channel.signRequests && channel.headerValue) {
+    headers["x-tenuvault-timestamp"] = String(timestampSeconds)
+    headers["x-tenuvault-signature"] = signBody(channel.headerValue, timestampSeconds, body)
+  }
+  return { body, headers }
+}
+
+/**
+ * A webhook delivery as the Deliveries view shows it: the exact body, and the headers with
+ * every secret hidden. The address shows its host only, because paths and query strings
+ * carry credentials (a Sumo Logic source address is the credential itself).
+ */
+export function describeWebhookRequest(channel: ChannelRecord, envelope: NotificationEnvelope, sentAs: SentAs) {
+  const { body, contentType } = webhookBody(envelope, { format: sentAs.format, datadog: sentAs.preset === "datadog", deviceVersion: sentAs.deviceVersion })
+  const headers: Array<{ name: string; value: string }> = [
+    { name: "content-type", value: contentType },
+    { name: "x-tenuvault-event-id", value: envelope.eventId },
+  ]
+  if (channel.headerName && channel.headerValue) {
+    const prefix = WEBHOOK_PRESET_INFO[sentAs.preset].secretPrefix
+    headers.push({ name: channel.headerName, value: `${prefix}[hidden]` })
+  }
+  if (channel.signRequests && channel.headerValue) {
+    headers.push({ name: "x-tenuvault-timestamp", value: "[set when sent]" }, { name: "x-tenuvault-signature", value: "[HMAC-SHA256 of timestamp.body, set when sent]" })
+  }
+  const host = urlHost(channel.url)
+  return { method: "POST", url: host ? `https://${host}/[hidden]` : null, format: sentAs.format, preset: sentAs.preset, contentType, headers, body }
+}
+
 /** Delivers one envelope to one channel, single attempt. Retries live in the outbox, not here. */
 export async function deliverToChannel(deps: FeatureDeps, tenantId: string, channel: ChannelRecord, envelope: NotificationEnvelope, layout?: CardLayout): Promise<DeliveryResult> {
   const at = deps.now().toISOString()
@@ -310,14 +364,14 @@ export async function deliverToChannel(deps: FeatureDeps, tenantId: string, chan
     }
     if (channel.kind === "email") return await deliverEmail(deps, tenantId, channel, envelope, base)
     if (!channel.url || !channel.url.startsWith("https://")) return { ...base, ok: false, attempts: 0, status: null, error: "The channel has no valid https URL." }
-    // Teams cards follow the tenant's card layout; a test send can pass an unsaved one.
-    const body = channel.kind === "teams" ? JSON.stringify(teamsWorkflowsPayload(envelope, styleFor(layout ?? layoutOf(deps, tenantId), envelope.type))) : canonicalJson(envelope)
-    const headers: Record<string, string> = { "content-type": "application/json", "x-tenuvault-event-id": envelope.eventId }
-    if (channel.kind === "webhook" && channel.headerName && channel.headerValue) headers[channel.headerName] = channel.headerValue
-    if (channel.kind === "webhook" && channel.signRequests && channel.headerValue) {
-      const timestamp = Math.floor(deps.now().getTime() / 1000)
-      headers["x-tenuvault-timestamp"] = String(timestamp)
-      headers["x-tenuvault-signature"] = signBody(channel.headerValue, timestamp, body)
+    let body: string
+    let headers: Record<string, string>
+    if (channel.kind === "teams") {
+      // Teams cards follow the tenant's card layout; a test send can pass an unsaved one.
+      body = JSON.stringify(teamsWorkflowsPayload(envelope, styleFor(layout ?? layoutOf(deps, tenantId), envelope.type)))
+      headers = { "content-type": "application/json", "x-tenuvault-event-id": envelope.eventId }
+    } else {
+      ;({ body, headers } = webhookRequest(channel, envelope, sentAsFor(deps, channel), Math.floor(deps.now().getTime() / 1000)))
     }
     const response = await deps.externalFetch(channel.url, { method: "POST", headers, body, redirect: "error", signal: AbortSignal.timeout(DELIVERY_TIMEOUT_MS) })
     if (response.ok) return { ...base, ok: true, attempts: 1, status: response.status, error: null }
