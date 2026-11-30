@@ -1,3 +1,4 @@
+import { recordedCoverage } from "../backup-outcomes"
 import { INTUNE_TYPES } from "./registry"
 import { coveredFolders, LEGACY_FOLDERS, type ScopeMetadata } from "./scope"
 import { stoppedEarly } from "./backup-status"
@@ -75,7 +76,7 @@ export function backupReadCoverage(metadata: BackupReadMetadata | null | undefin
       outcomes.set(outcome.Folder, outcomes.has(outcome.Folder) ? undefined : outcome.Outcome)
     }
   }
-  const needsOutcomes = metadata.Outcomes !== undefined || metadata.Coverage === "Incomplete"
+  const needsOutcomes = metadata.Outcomes !== undefined || recordedCoverage(metadata) === "Incomplete"
   // In 0.5.3, FailedTypes names failed type lists. An individual failed read increments
   // Failures too, but its optional timeout warning only names the policy and the error.
   const failedTypes = new Set(Array.isArray(metadata.FailedTypes) ? metadata.FailedTypes.filter(folder => typeof folder === "string" && selected.has(folder)) : [])
