@@ -111,10 +111,8 @@ export const MODULES: readonly ServiceModule[] = [
     readerProbe: { path: "deviceManagement/deviceCompliancePolicies?$top=1&$select=id", role: "DeviceManagementConfiguration.Read.All" },
     areas: [
       area({ id: "configuration", label: "Configuration and compliance" }, [
-        part(["DeviceConfigurations"], [["DeviceManagementConfiguration.Read.All", OMA_SECRET_RESTORE_SCOPE]],
-          [["DeviceManagementConfiguration.Read.All"]], [[OMA_SECRET_RESTORE_SCOPE]]),
         intune("DeviceManagementConfiguration", [
-          "ConfigurationPolicies", "GroupPolicyConfigurations", "ReusablePolicySettings", "HardwareConfigurations",
+          "DeviceConfigurations", "ConfigurationPolicies", "GroupPolicyConfigurations", "ReusablePolicySettings", "HardwareConfigurations",
           "CompliancePolicies", "ComplianceSettingsPolicies", "CompliancePolicySettings", "EndpointSecurityIntents",
           "FeatureUpdateProfiles", "QualityUpdateProfiles", "QualityUpdatePolicies", "DriverUpdateProfiles",
           "AssignmentFilters", "NotificationTemplates",

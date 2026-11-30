@@ -216,7 +216,6 @@ async function describeBackup(storageAccountName: string, name: string, accessTo
     // Whether the backup holds every type it was asked to cover; null for backups made before this was recorded.
     ...manifestCoverage(metadata),
     maskedItems,
-    ...(maskedItems.length ? { coverage: "incomplete" as const } : {}),
     readableTypes: [...backupReadCoverage(metadata).readable],
     size,
     ownSize: size,

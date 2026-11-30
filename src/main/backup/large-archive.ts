@@ -1,3 +1,4 @@
+import { recordedCoverage } from "../../shared/backup-outcomes"
 import { completeHalf, largeRunProblems, matchingCompanions } from "../../shared/backup-companion"
 import { BACKUP_CONTAINER, DOWNLOAD_CANCELLED_HEADER } from "../../shared/constants"
 import { backupBlobName, backupContainer } from "../../shared/backup-storage"
@@ -63,7 +64,7 @@ function allowance(metadata: Record<string, any>, requireLarge = true) {
   for (const [folder, index] of Object.entries(indexes)) counts[folder] = index.count
   const policies = Object.entries(counts).reduce((sum, [folder, count]) => sum + (typeForFolder(folder)?.inventory ? 0 : count), 0)
   if (metadata.ItemCounts.TotalPolicies !== policies || Object.entries(metadata.ItemCounts).some(([folder, count]) => folder !== "TotalPolicies" && count !== (counts[folder] ?? 0)) || Object.entries(counts).some(([folder, count]) => metadata.ItemCounts[folder] !== count)) throw new Error("Invalid backup counts")
-  if ((requireLarge && !Object.keys(indexes).length) || legacy > 60_000 || metadata.Status !== "Success" || metadata.Failures !== 0 || metadata.Coverage !== "Complete") throw new Error("Only complete large backups can be exported or imported")
+  if ((requireLarge && !Object.keys(indexes).length) || legacy > 60_000 || metadata.Status !== "Success" || metadata.Failures !== 0 || recordedCoverage(metadata) !== "Complete") throw new Error("Only complete large backups can be exported or imported")
   for (const [folder, index] of Object.entries(indexes)) if (!index.complete || !typeForFolder(folder) || metadata.ItemCounts?.[folder] !== index.count) throw new Error("Invalid large backup counts")
   const count = legacy + Object.values(indexes).reduce((sum, index) => sum + index.count, 0)
   const limits = { count, files: 2 + count + Object.values(indexes).reduce((sum, index) => sum + index.shards, 0), bytes: Math.min(LARGE_ARCHIVE_MAX, 128 * 1024 * 1024 + count * 65536) }
