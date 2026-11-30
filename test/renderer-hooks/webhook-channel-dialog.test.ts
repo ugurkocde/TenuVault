@@ -109,6 +109,17 @@ describe("the webhook channel dialog", () => {
     expect(state.added).toEqual([{ kind: "webhook", url: "https://splunk.contoso.example:8088/services/collector/raw", preset: "splunk-raw", format: "flat-json", headerName: "Authorization", headerValue: "hec-token", signRequests: false }])
   })
 
+  it("keeps a picked format and signing when switching presets away and back", async () => {
+    await openAddWebhook()
+    setValue(formatSelect(), "cef")
+    const sign = () => [...dialog().querySelectorAll('input[type="checkbox"]')].find((input) => input.parentElement?.textContent?.startsWith("Sign requests")) as HTMLInputElement
+    act(() => sign().click())
+    act(() => preset("sumo").click())
+    act(() => preset("generic").click())
+    expect(formatSelect().value).toBe("cef")
+    expect(sign().checked).toBe(true)
+  })
+
   it("Datadog takes only flat JSON", async () => {
     await openAddWebhook()
     act(() => preset("datadog").click())

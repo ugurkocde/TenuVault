@@ -35,11 +35,17 @@ if ($Headers) {
         @{ name = "splunk"; secret = "hec-token"; preset = "splunk-raw"; headerName = "Authorization"; sign = $false },
         @{ name = "datadog-signed"; secret = "dd-key"; preset = "datadog"; headerName = "DD-API-KEY"; sign = $true },
         @{ name = "sumo"; secret = "ignored"; preset = "sumo"; headerName = "X-Key"; sign = $true },
-        @{ name = "none"; secret = ""; preset = ""; headerName = ""; sign = $false }
+        @{ name = "none"; secret = ""; preset = ""; headerName = ""; sign = $false },
+        @{ name = "forbidden"; secret = "s"; preset = ""; headerName = "Content-Type"; sign = $false },
+        @{ name = "spaces"; secret = "s"; preset = ""; headerName = "X Key"; sign = $false }
     )
     foreach ($setup in $setups) {
-        $result = Get-TvWebhookHeaders -Envelope $envelope -Body "BODY" -Secret $setup.secret -Preset $setup.preset -HeaderName $setup.headerName -SignRequests $setup.sign -Timestamp 1792198800
-        Write-Output (@{ name = $setup.name; headers = $result } | ConvertTo-Json -Compress)
+        try {
+            $result = Get-TvWebhookHeaders -Envelope $envelope -Body "BODY" -Secret $setup.secret -Preset $setup.preset -HeaderName $setup.headerName -SignRequests $setup.sign -Timestamp 1792198800
+            Write-Output (@{ name = $setup.name; headers = $result } | ConvertTo-Json -Compress)
+        } catch {
+            Write-Output (@{ name = $setup.name; error = $_.Exception.Message } | ConvertTo-Json -Compress)
+        }
     }
     return
 }

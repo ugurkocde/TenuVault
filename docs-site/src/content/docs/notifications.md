@@ -85,12 +85,12 @@ Request signing works with every format and always covers the exact body that is
 | `test` | `true` for a test send, else `false` |
 | `itemCount` | How many lines the event lists |
 | `moreCount` | How many further lines were left out |
-| `items` | The listed lines as one text, separated by `; `, at most 2,000 characters, ending in `(+N more)` when lines were left out |
+| `items` | The listed lines as one text, separated by `; `, at most 2,000 characters (UTF-16 code units), ending in `(+N more)` when lines were left out |
 | `detail_<name>` | One field per detail line of the event, named after its label in lower case with other characters as `_`, for example `detail_policies_saved`. A repeated name gets `_2`, `_3` |
 
 #### CEF fields
 
-The header is `CEF:0|UgurLabs|TenuVault|<app version>|<event type>|<title>|<severity>`. Severity maps `info` to 3 (Low), `warning` to 6 (Medium) and `critical` to 9 (Very-High).
+The header is `CEF:0|UgurLabs|TenuVault|<version>|<event type>|<title>|<severity>`, where the version is the app version, or the runbook version when the Azure watcher sends it. Severity maps `info` to 3 (Low), `warning` to 6 (Medium) and `critical` to 9 (Very-High).
 
 | Key | Value |
 | --- | --- |
@@ -104,7 +104,7 @@ The header is `CEF:0|UgurLabs|TenuVault|<app version>|<event type>|<title>|<seve
 | `cs3` (`cs3Label=Source`) | `desktop` or `azure-watcher` |
 | `cs4` (`cs4Label=Details`) | The detail lines as `Label: value` pairs separated by `; ` |
 | `cs5` (`cs5Label=Items`) | The listed lines, as in flat JSON |
-| `cs6` (`cs6Label=Flags`) | `test` for a test send, `truncated` when the line was shortened |
+| `cs6` (`cs6Label=Flags`) | `test` for a test send, `truncated` when the line was shortened, or `test,truncated` |
 
 In header fields, `\` is sent as `\\` and `|` as `\|`. In extension values, `\` is sent as `\\`, `=` as `\=` and a line break as `\n`. One line is at most 4,096 bytes in UTF-8, well under the 8,192 byte event size many SIEMs cut at. When an event is longer, TenuVault leaves out lines from the end first, then detail lines, then shortens the summary and finally the title, and sets `cs6` to `truncated`.
 

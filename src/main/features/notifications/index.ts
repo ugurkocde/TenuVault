@@ -441,7 +441,7 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
       if (!entry) throw new FeatureError("Delivery not found", 404)
       const channel = channelsOf(deps, tenantId).find((candidate) => candidate.id === entry.channelId)
       // A webhook delivery shows the body exactly as it was built, with secrets and the address path hidden.
-      const request = channel?.kind === "webhook" ? describeWebhookRequest(channel, entry.envelope, entry.sentAs ?? sentAsFor(deps, channel)) : null
+      const request = channel?.kind === "webhook" ? describeWebhookRequest(channel, entry.envelope, entry.sentAs ?? sentAsFor(deps, channel), !entry.sentAs) : null
       return { id: entry.id, state: entry.state, attempts: entry.attempts, lastError: entry.lastError, sentAt: entry.sentAt, channelTitle: entry.channelTitle, channelKind: channel?.kind ?? null, envelope: entry.envelope, request }
     },
 

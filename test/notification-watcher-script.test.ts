@@ -306,7 +306,7 @@ describe("Azure notification watcher scripts", () => {
 
   it.runIf(Boolean(pwsh))("the watcher sends a copied secret header, keeps signing for older setups and sends Sumo no secret", () => {
     const script = fileURLToPath(new URL("./fixtures/notifications/render-formats.ps1", import.meta.url))
-    const results = Object.fromEntries(execFileSync(pwsh!, ["-NoProfile", "-File", script, "-Headers"], { encoding: "utf8" }).trim().split(/\r?\n/).map((line) => JSON.parse(line) as { name: string; headers: Record<string, string> }).map((entry) => [entry.name, entry.headers]))
+    const results = Object.fromEntries(execFileSync(pwsh!, ["-NoProfile", "-File", script, "-Headers"], { encoding: "utf8" }).trim().split(/\r?\n/).map((line) => JSON.parse(line) as { name: string; headers?: Record<string, string>; error?: string }).map((entry) => [entry.name, entry.headers ?? { error: entry.error }]))
     const eventId = formatsFixture.cases[0]!.envelope.eventId
     const signature = (secret: string) => createHmac("sha256", secret).update("1792198800.BODY").digest("hex")
     expect(results.legacy).toEqual({ "X-TenuVault-Event-Id": eventId, "X-TenuVault-Timestamp": "1792198800", "X-TenuVault-Signature": signature("s3cret") })
@@ -314,6 +314,8 @@ describe("Azure notification watcher scripts", () => {
     expect(results["datadog-signed"]).toEqual({ "X-TenuVault-Event-Id": eventId, "DD-API-KEY": "dd-key", "X-TenuVault-Timestamp": "1792198800", "X-TenuVault-Signature": signature("dd-key") })
     expect(results.sumo).toEqual({ "X-TenuVault-Event-Id": eventId })
     expect(results.none).toEqual({ "X-TenuVault-Event-Id": eventId })
+    expect(results.forbidden?.error).toContain("not an allowed header name")
+    expect(results.spaces?.error).toContain("not an allowed header name")
   }, 60_000)
 
   it.runIf(Boolean(pwsh))("PowerShell builds the identical Teams card as TypeScript for every severity", () => {

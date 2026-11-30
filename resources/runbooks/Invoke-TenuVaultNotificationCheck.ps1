@@ -2495,6 +2495,12 @@ function Get-TvWebhookHeaders {
     if ($Preset -eq "sumo" -or -not $Secret) { return $headers }
     $sign = $true
     if ($HeaderName) {
+        # The same rule as the desktop app and the setup script, so a hand edited variable
+        # fails with a clear message instead of an HTTP client error.
+        $forbidden = @("host", "content-length", "content-type", "connection", "transfer-encoding", "cookie", "origin", "referer", "user-agent", "te", "upgrade", "expect")
+        if ($HeaderName -cnotmatch '^[A-Za-z0-9-]{1,64}$' -or $forbidden -contains $HeaderName.ToLowerInvariant()) {
+            throw "TenuVaultWebhookHeaderName '$(Get-TvClean $HeaderName 64)' is not an allowed header name."
+        }
         $headers[$HeaderName] = Get-TvSecretHeaderValue -Preset $Preset -Secret $Secret
         $sign = $SignRequests
     }
@@ -3166,6 +3172,12 @@ try {
     $alertRulesVariable = Get-TvAutomationVariable "TenuVaultAlertRules"
 
     if ($webhookUrl -and $webhookUrl -notmatch "^https://") { throw "TenuVaultWebhookUrl must use https." }
+    if ($webhookUrl) {
+        # Say what the webhook gets, and when an unknown or unfitting value was replaced.
+        $resolvedWebhook = Get-TvWebhookFormat -Format $webhookFormat -Preset $webhookPreset
+        $note = if (($webhookFormat -and $webhookFormat -ne $resolvedWebhook.format) -or ($webhookPreset -and $webhookPreset -ne $resolvedWebhook.preset)) { " (TenuVaultWebhookFormat '$(Get-TvClean $webhookFormat 40)' or TenuVaultWebhookPreset '$(Get-TvClean $webhookPreset 40)' does not fit; using this instead)" } else { "" }
+        Write-Output "Webhook body: $($resolvedWebhook.format), preset $($resolvedWebhook.preset)$note."
+    }
     if ($teamsWebhookUrl -and $teamsWebhookUrl -notmatch "^https://") { throw "TenuVaultTeamsWebhookUrl must use https." }
 
 

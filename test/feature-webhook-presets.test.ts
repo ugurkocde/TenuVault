@@ -182,6 +182,19 @@ describe("webhook presets and formats", () => {
     expect(text).not.toContain("url-credential")
   })
 
+  it("the Deliveries view keeps the port and says when a delivery predates formats", async () => {
+    const w = world()
+    const created = await addChannel(w, { url: "https://splunk.example.test:8088/services/collector/raw", preset: "splunk-raw", headerValue: "tok" })
+    await sendBackupFailure(w, created.body.channel.id)
+    const entry = outboxOf(w.deps, TENANT_A)[0]!
+    const fresh = await call(w.routes, PATH, { tenantId: TENANT_A, action: "get-delivery", deliveryId: entry.id })
+    expect(fresh.body.request).toMatchObject({ url: "https://splunk.example.test:8088/[hidden]", rebuilt: false })
+    // An outbox entry written before formats were recorded has no sentAs.
+    w.deps.records.update(DOMAINS.notificationOutbox, TENANT_A, entry.id, (value: Record<string, unknown>) => { const { sentAs: _sentAs, ...rest } = value; return rest }, { actor: null, reason: "test" })
+    const older = await call(w.routes, PATH, { tenantId: TENANT_A, action: "get-delivery", deliveryId: entry.id })
+    expect(older.body.request.rebuilt).toBe(true)
+  })
+
   it("previews the test event in the channel's format", async () => {
     const w = world()
     const created = await addChannel(w, { preset: "sumo", format: "cef" })

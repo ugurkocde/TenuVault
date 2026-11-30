@@ -498,7 +498,8 @@ async function advanceDeploy(deps: FeatureDeps, tenant: string, record: Stored<W
       const { format, preset } = channelFormat(channel)
       webhookUrl = channel.url
       webhookSecret = channel.headerValue ?? ""
-      webhookFormat = format === "envelope-v1" ? "" : format
+      // Empty only for the default pair: the runbook reads an empty format as the preset's default.
+      webhookFormat = format === "envelope-v1" && preset === "generic" ? "" : format
       webhookPreset = preset === "generic" ? "" : preset
       webhookHeaderName = channel.headerValue ? channel.headerName ?? "" : ""
       webhookSignRequests = Boolean(channel.headerName) && channel.signRequests

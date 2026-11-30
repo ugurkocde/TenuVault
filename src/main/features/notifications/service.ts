@@ -21,7 +21,6 @@ import {
   MAX_WATCHER_ALERTS_LENGTH,
   WATCHER_CHECK_MINUTES,
   WATCHER_STALE_HOURS,
-  urlHost,
   type AuditWatchRecord,
   type CardLayoutRecord,
   type ChannelRecord,
@@ -335,7 +334,7 @@ export function webhookRequest(channel: ChannelRecord, envelope: NotificationEnv
  * every secret hidden. The address shows its host only, because paths and query strings
  * carry credentials (a Sumo Logic source address is the credential itself).
  */
-export function describeWebhookRequest(channel: ChannelRecord, envelope: NotificationEnvelope, sentAs: SentAs) {
+export function describeWebhookRequest(channel: ChannelRecord, envelope: NotificationEnvelope, sentAs: SentAs, rebuilt = false) {
   const { body, contentType } = webhookBody(envelope, { format: sentAs.format, datadog: sentAs.preset === "datadog", deviceVersion: sentAs.deviceVersion })
   const headers: Array<{ name: string; value: string }> = [
     { name: "content-type", value: contentType },
@@ -348,8 +347,19 @@ export function describeWebhookRequest(channel: ChannelRecord, envelope: Notific
   if (channel.signRequests && channel.headerValue) {
     headers.push({ name: "x-tenuvault-timestamp", value: "[set when sent]" }, { name: "x-tenuvault-signature", value: "[HMAC-SHA256 of timestamp.body, set when sent]" })
   }
-  const host = urlHost(channel.url)
-  return { method: "POST", url: host ? `https://${host}/[hidden]` : null, format: sentAs.format, preset: sentAs.preset, contentType, headers, body }
+  const host = urlAuthority(channel.url)
+  // rebuilt: a delivery from before formats were recorded, shown with the channel's settings now.
+  return { method: "POST", url: host ? `https://${host}/[hidden]` : null, format: sentAs.format, preset: sentAs.preset, contentType, headers, body, rebuilt }
+}
+
+/** Host and port of an address, never its path or query. */
+function urlAuthority(url: string | null): string | null {
+  if (!url) return null
+  try {
+    return new URL(url).host
+  } catch {
+    return null
+  }
 }
 
 /** Delivers one envelope to one channel, single attempt. Retries live in the outbox, not here. */

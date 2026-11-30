@@ -50,6 +50,8 @@ export interface WebhookRequestView {
   contentType: string
   headers: Array<{ name: string; value: string }>
   body: string
+  /** True for a delivery from before formats were recorded: built with the channel's settings now. */
+  rebuilt?: boolean
 }
 
 export interface NotificationRule {

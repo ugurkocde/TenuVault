@@ -286,7 +286,7 @@ function WebhookRequestPanel({ request }: { request: NonNullable<DeliveryDetail[
         ))}
       </dl>
       <pre className="max-h-[420px] overflow-auto whitespace-pre-wrap break-all rounded-2xl bg-gray-50 p-4 text-xs text-gray-800 dark:bg-gray-900 dark:text-gray-100" tabIndex={0} aria-label="Request body as sent">{request.body}</pre>
-      <p className="text-xs text-gray-500">The body exactly as it was sent. Secrets and the path of the address are hidden.</p>
+      <p className="text-xs text-gray-500">{request.rebuilt ? "Built with this channel's settings today: this delivery is older than body formats, so it may have been sent in another format." : "The body exactly as it was sent."} Secrets and the path of the address are hidden.</p>
     </div>
   )
 }
@@ -561,6 +561,9 @@ function ChannelDialog({ tenant, channel, open, onClose, onSaved }: { tenant: Te
   const stored = channelFormat(channel ?? {})
   const [preset, setPreset] = useState<WebhookPreset>(stored.preset)
   const [format, setFormat] = useState<WebhookFormat>(stored.format)
+  // The format picked per preset in this dialog, so switching away and back keeps it.
+  const [picked, setPicked] = useState<Partial<Record<WebhookPreset, WebhookFormat>>>({ [stored.preset]: stored.format })
+  const pickFormat = (next: WebhookFormat) => { setFormat(next); setPicked((current) => ({ ...current, [preset]: next })) }
   const presetInfo = WEBHOOK_PRESET_INFO[preset]
   const fixedHeader = Boolean(presetInfo.headerName) && !presetInfo.headerEditable
   const usesSecret = kind !== "webhook" || presetInfo.usesSecret
@@ -568,9 +571,9 @@ function ChannelDialog({ tenant, channel, open, onClose, onSaved }: { tenant: Te
   const choosePreset = (next: WebhookPreset) => {
     const info = WEBHOOK_PRESET_INFO[next]
     setPreset(next)
-    setFormat(next === stored.preset ? stored.format : next === "generic" ? "envelope-v1" : info.formats[0]!)
+    setFormat(picked[next] ?? (next === "generic" ? "envelope-v1" : info.formats[0]!))
     setHeaderName(info.headerName ?? (next === stored.preset ? channel?.headerName ?? "" : ""))
-    if (!info.usesSecret) setSignRequests(false)
+    // Signing is left as it is: a preset without a secret hides it and the save leaves it out.
   }
   const [rows, setRows] = useState<RecipientRow[]>(
     channel?.recipients.length
@@ -600,7 +603,7 @@ function ChannelDialog({ tenant, channel, open, onClose, onSaved }: { tenant: Te
             ? "Add the secret value for this header, or clear the header name."
             : null
   const needsUrl = (kind === "webhook" || kind === "teams") && !editing
-  const valid = kind === "email" ? recipients.length > 0 : kind === "local" ? true : (!needsUrl || Boolean(url.trim())) && (!signRequests || hasSecretValue) && !headerPairIncomplete && !needsPresetSecret
+  const valid = kind === "email" ? recipients.length > 0 : kind === "local" ? true : (!needsUrl || Boolean(url.trim())) && (!usesSecret || !signRequests || hasSecretValue) && !headerPairIncomplete && !needsPresetSecret
   const save = useMutation({
     mutationFn: () => {
       if (!channel) {
@@ -688,7 +691,7 @@ function ChannelDialog({ tenant, channel, open, onClose, onSaved }: { tenant: Te
           {kind === "webhook" && (
             <label className="block text-sm text-gray-700">
               Body format
-              <select name="format" className={`${selectClass} mt-1 block w-full`} value={format} aria-describedby="webhook-format-hint" onChange={(event) => setFormat(event.target.value as WebhookFormat)}>
+              <select name="format" className={`${selectClass} mt-1 block w-full`} value={format} aria-describedby="webhook-format-hint" onChange={(event) => pickFormat(event.target.value as WebhookFormat)}>
                 {presetInfo.formats.map((entry) => <option key={entry} value={entry}>{WEBHOOK_FORMAT_INFO[entry].label}</option>)}
               </select>
               <span id="webhook-format-hint" className="mt-1 block text-xs text-gray-500">{WEBHOOK_FORMAT_INFO[format].description}</span>

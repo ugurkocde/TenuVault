@@ -552,6 +552,19 @@ describe("watcher deployment engine", () => {
     expect(JSON.stringify(w.deps.records.list(DOMAINS.notificationWatcherDeploy, TENANT_A))).not.toContain("hec-token-sentinel")
   })
 
+  it("keeps Standard JSON for a preset channel copied into the deployment", async () => {
+    const w = await world({ accountExists: false, graph: graphVerified() })
+    const webhook = (await call(w.api, PATH, { tenantId: TENANT_A, action: "add-channel", kind: "webhook", url: "https://splunk.example.test:8088/services/collector/raw", preset: "splunk-raw", format: "envelope-v1", headerValue: "hec-token" })).body.channel
+    await call(w.api, PATH, { tenantId: TENANT_A, action: "add-rule", title: "To Splunk", eventTypes: ["backup.failed"], channelIds: [webhook.id] })
+    await startDeploy(w, { destinationConfirmed: false, copyDestinationKinds: ["teams", "webhook"], grantRoles: false, rolesConfirmed: false }, { destinationKinds: ["teams", "webhook"] })
+    for (let attempt = 0; attempt < 10 && w.arm.deploymentPuts === 0; attempt++) await advanceWatcherDeploy(w.deps, TENANT_A, "Admin")
+    const put = w.arm.calls.find((entry) => entry.method === "PUT" && entry.path.includes("/deployments/"))!
+    const parameters = (put.body as { properties: { parameters: Record<string, { value: unknown }> } }).properties.parameters
+    // An empty format would make the runbook use the preset default, flat JSON.
+    expect(parameters.webhookFormat?.value).toBe("envelope-v1")
+    expect(parameters.webhookPreset?.value).toBe("splunk-raw")
+  })
+
   it("reconciles ambiguous 5xx deployment and job submissions instead of submitting twice", async () => {
     const create = await world({ accountExists: false, graph: graphVerified() })
     create.arm.deploymentPutStatus = 503

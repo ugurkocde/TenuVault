@@ -75,6 +75,7 @@
     "webhookHeaderName": {
       "type": "string",
       "defaultValue": "",
+      "maxLength": 64,
       "metadata": {
         "description": "Optional header that carries webhookSecret, for example Authorization for Splunk HEC or DD-API-KEY for Datadog. Leave empty to use the secret as the HMAC signing key."
       }
