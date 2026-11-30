@@ -13,6 +13,7 @@ interface ApprovalRow {
   operation: string
   status: string
   approverNote?: string
+  warning?: string
   expiresAt?: string
   stepNumber: number
   totalSteps: number
@@ -86,6 +87,7 @@ export function RestoreApprovals({ tenant, revision = 0, openRevision = 0, enabl
           <span className={`shrink-0 rounded-full px-2.5 py-0.5 text-xs ${STATUS_TONES[record.status] ?? "bg-gray-100 text-gray-700"}`}>{STATUS_LABELS[record.status] ?? record.status}</span>
         </div>
         {record.approverNote && <p>Approver note: {record.approverNote}</p>}
+        {record.warning && <p className="text-amber-900">{record.warning}</p>}
         {record.expiresAt && ["needsApproval", "approved"].includes(record.status) && <p title={record.expiresAt}>{Math.max(0, Math.ceil((Date.parse(record.expiresAt) - Date.now()) / 3_600_000))} hours left</p>}
         {record.requesterName && <p>Requester: {record.requesterName}</p>}
         {!record.canComplete && <p>The original requester ({record.requesterName ?? "signed-in requester"}) must complete or withdraw this request.</p>}

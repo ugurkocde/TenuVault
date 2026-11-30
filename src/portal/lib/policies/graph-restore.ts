@@ -756,10 +756,11 @@ export class Restorer {
     this.checkApprovalOwner(record, false)
     if (record.continuationPending || ["justification-required", "completed", "rejected", "cancelled", "expired"].includes(record.status)) return record
     const response = await this.graph("GET", `deviceManagement/operationApprovalRequests/${encodeURIComponent(record.id)}`)
-    if (response.status === 404) { record = { ...record, status: "expired" }; saveRestoreApproval(record); return record }
-    if (response.status !== 200) throw new Error(errorMessage(response.body, response.status))
     const latest = restoreApprovals(record.tenantId).find(entry => entry.id === record.id) ?? record
-    if (["completed"].includes(latest.status)) return latest
+    // Completion may have started or finished in TenuVault while the status read was in flight.
+    if (latest.continuationPending || latest.status === "completed") return latest
+    if (response.status === 404) { record = { ...latest, status: "expired" }; saveRestoreApproval(record); return record }
+    if (response.status !== 200) throw new Error(errorMessage(response.body, response.status))
     const approver = response.body.approver as { user?: { id?: string; displayName?: string; Upn?: string }; application?: { id?: string; appId?: string; displayName?: string } } | null
     const person = approver?.user
     const application = approver?.application
@@ -767,7 +768,8 @@ export class Restorer {
       principalId: person?.id, displayName: person?.displayName ?? application?.displayName,
       upn: person?.Upn, applicationId: application?.id ?? application?.appId,
       justificationPresent: Boolean(response.body.approvalJustification) }
-    record = { ...latest, auditApprover, status: latest.status === "stale" && response.body.status === "approved" ? "stale" : typeof response.body.status === "string" ? response.body.status : record.status, expiresAt: typeof response.body.expirationDateTime === "string" ? response.body.expirationDateTime : record.expiresAt, approverNote: typeof response.body.approvalJustification === "string" ? response.body.approvalJustification : undefined }
+    record = { ...latest, auditApprover, status: latest.status === "stale" && response.body.status === "approved" ? "stale" : typeof response.body.status === "string" ? response.body.status : record.status, expiresAt: typeof response.body.expirationDateTime === "string" ? response.body.expirationDateTime : record.expiresAt, approverNote: typeof response.body.approvalJustification === "string" ? response.body.approvalJustification : undefined,
+      ...(response.body.status === "completed" ? { completedOutside: true } : {}) }
     saveRestoreApproval(record)
     return record
   }

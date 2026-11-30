@@ -2,7 +2,7 @@ import { backupStoragePath } from "../../../../shared/backup-storage"
 import { auditUserFromToken, mainAuditSink } from "../../../../main/api/audit-sink"
 import { AuditEventType, type AuditJobItem } from "~/lib/audit/types"
 import { beginRestoreAudit, recordRestorePreparationFailure, restoreAuditItem } from "~/lib/audit/restore"
-import { restoreApprovals, dismissRestoreApproval, saveRestoreApproval, type RestoreApproval } from "../../../../main/storage/restore-approvals"
+import { approvalCompletionWarning, restoreApprovals, dismissRestoreApproval, saveRestoreApproval, type RestoreApproval } from "../../../../main/storage/restore-approvals"
 import { TenantWriteConflict, withTenantWrite } from "../../../../main/features/write-lock"
 import { parseDependencyMappings } from "../../../../shared/intune/recovery"
 import { createHash, randomUUID } from "node:crypto"
@@ -475,6 +475,6 @@ async function settleApproval(body: any, record: RestoreApproval, token: string,
   }
 }
 
-function approvalRow(record: import("../../../../main/storage/restore-approvals").RestoreApproval, canComplete: boolean) {
-  return { id: record.id, label: record.label, operation: record.operation, status: record.status, approverNote: record.approverNote, expiresAt: record.expiresAt, stepNumber: record.stepNumber, totalSteps: record.totalSteps, canComplete, requesterName: record.requesterName }
+function approvalRow(record: RestoreApproval, canComplete: boolean) {
+  return { id: record.id, label: record.label, operation: record.operation, status: record.status, approverNote: record.approverNote, expiresAt: record.expiresAt, stepNumber: record.stepNumber, totalSteps: record.totalSteps, canComplete, requesterName: record.requesterName, warning: approvalCompletionWarning(record) }
 }

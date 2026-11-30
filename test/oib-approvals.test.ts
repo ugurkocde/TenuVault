@@ -4,7 +4,7 @@ import { handleOib, setOibStore } from "../src/main/oib/service"
 import { resetOibSource } from "../src/main/oib/source"
 import { requiredFeatures } from "../src/main/api/plan-gates"
 import { graphCaller, Restorer } from "../src/portal/lib/policies/graph-restore"
-import { restoreApprovals, setRestoreApprovalStore, type RestoreApproval } from "../src/main/storage/restore-approvals"
+import { approvalCompletionWarning, restoreApprovals, setRestoreApprovalStore, type RestoreApproval } from "../src/main/storage/restore-approvals"
 import { setRestoreJournalStore } from "../src/main/storage/restore-journal"
 import type { OibRun, UndoResult } from "../src/shared/oib/types"
 import { memoryStore } from "./helpers"
@@ -187,6 +187,27 @@ describe("OIB deployment with Multi Admin Approval", () => {
     expect((await runs()).find(entry => entry.runId === run.runId)).toBeUndefined()
   })
 
+  it("clears an externally completed deployment without recording undo or sending assignments", async () => {
+    const run = await handleOib({ ...base, action: "oib-deploy", justification: "Rollout", items: [{ source: SC, mode: "create" }],
+      assignments: { deviceGroups: [{ id: GROUP }] } }) as OibRun
+    expect(run.approvals).toHaveLength(1)
+    const record = only()
+    expect(record.remaining).toMatchObject([{ kind: "assignments" }])
+
+    state.requests.get(record.id)!.status = "completed"
+    state.policies.push({ id: CREATED, name: NAME, value: 1, assignments: [] })
+    const graph = graphCaller(token(), fetch, { tenant: tenantId })
+    const restorer = new Restorer(graph, { mode: "copy", assignments: false, approvalContext: { tenantId, requesterId } })
+    await expect(restorer.refreshApproval(record)).resolves.toMatchObject({ status: "completed", completedOutside: true })
+
+    const [saved] = restoreApprovals(tenantId)
+    expect(saved).toMatchObject({ status: "completed", completedOutside: true, remaining: [] })
+    expect(approvalCompletionWarning(saved!)).toContain("TenuVault did not run the remaining steps.")
+    expect(state.requests.size).toBe(1)
+    expect(state.applied).toEqual([])
+    expect(await runs()).toEqual([])
+  })
+
   it("reports the approval message without a signed-in admin, as before", async () => {
     state.appOnly = true
     const run = await handleOib({ ...base, action: "oib-deploy", justification: "Rollout", items: [{ source: SC, mode: "create" }] }) as OibRun
@@ -275,6 +296,26 @@ describe("OIB assignments and undo with Multi Admin Approval", () => {
     expect(await complete(record)).toMatchObject({ success: true })
     expect(state.applied).toEqual([`DELETE deviceManagement/configurationPolicies/${CREATED}`])
     expect(await runs()).toEqual([])
+  })
+
+  it("records one warning when an undo request is completed in Intune", async () => {
+    const deployment = await handleOib({ ...base, action: "oib-deploy", justification: "Rollout", items: [{ source: SC, mode: "create" }] }) as OibRun
+    approveAll()
+    await complete(only())
+    await handleOib({ action: "oib-undo", tenantId, appId, runId: deployment.runId, justification: "Roll back" })
+    const record = only()
+    expect(record.oib?.action).toBe("undo-remove")
+    state.requests.get(record.id)!.status = "completed"
+    state.policies = []
+
+    const graph = graphCaller(token(), fetch, { tenant: tenantId })
+    const restorer = new Restorer(graph, { mode: "copy", assignments: false, approvalContext: { tenantId, requesterId } })
+    await Promise.all([restorer.refreshApproval(record), restorer.refreshApproval(record)])
+
+    expect(await runs()).toMatchObject([{ runId: deployment.runId, approvals: [], created: [{ id: CREATED }], failed: [
+      { name: NAME, error: "This change was completed in the Intune admin center. TenuVault did not record this step for Undo. Check the policy in Intune." },
+    ] }])
+    expect(state.applied).toEqual(["POST deviceManagement/configurationPolicies"])
   })
 })
 

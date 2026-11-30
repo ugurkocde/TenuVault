@@ -25,6 +25,7 @@ export interface RestoreApproval {
   requesterId: string
   requesterName?: string
   continuationPending?: boolean
+  completedOutside?: boolean
   origin: "restore" | "oib"
   oib?: OibApprovalLink
   operationId?: string
@@ -58,6 +59,8 @@ export interface ApprovalCompletion { success: boolean; policyId?: string; parti
 interface ApprovalListener {
   /** The approved change was written (and its remaining steps run, or paused for approval again). */
   completed?(record: RestoreApproval, outcome: ApprovalCompletion): void
+  /** Intune applied the requested step outside TenuVault, without running any follow-up steps. */
+  completedOutside?(record: RestoreApproval): void
   /** The request ended without the change: rejected, withdrawn, expired or dismissed. */
   closed?(record: RestoreApproval): void
   /** The request was sent to Intune and now waits for a second admin. */
@@ -68,6 +71,11 @@ const listeners: ApprovalListener[] = []
 export function onApprovalSettled(listener: ApprovalListener): void { listeners.push(listener) }
 export function approvalCompleted(record: RestoreApproval, outcome: ApprovalCompletion): void {
   for (const listener of listeners) try { listener.completed?.(record, outcome) } catch (error) { console.error("[approvals] completion handler failed", error) }
+}
+export function approvalCompletionWarning(record: RestoreApproval): string | undefined {
+  if (!record.oib || !record.completedOutside) return undefined
+  const remaining = record.stepNumber < record.totalSteps ? " TenuVault did not run the remaining steps." : ""
+  return `This change was completed in the Intune admin center. TenuVault did not record this step for Undo.${remaining} Check the policy in Intune.`
 }
 function approvalClosed(record: RestoreApproval): void {
   for (const listener of listeners) try { listener.closed?.(record) } catch (error) { console.error("[approvals] close handler failed", error) }
@@ -109,6 +117,9 @@ export function saveRestoreApproval(record: RestoreApproval): void {
     entries = entries.filter(entry => entry !== oldest)
   }
   if (JSON.stringify(original) !== JSON.stringify(entries)) store!.set(KEY, JSON.stringify(entries))
+  if (record.oib && record.completedOutside && record.status === "completed" && previous?.status !== "completed") {
+    for (const listener of listeners) try { listener.completedOutside?.(record) } catch (error) { console.error("[approvals] external completion handler failed", error) }
+  }
   if (CLOSED.includes(record.status) && !record.continuationPending && previous?.status !== record.status) approvalClosed(record)
   if (record.status === "needsApproval" && previous?.status !== "needsApproval") approvalSubmitted(record)
   // A draft replaced by an identical one from another run no longer belongs to the first run.

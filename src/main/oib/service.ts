@@ -19,7 +19,7 @@ import { apiBody } from "../features/deps"
 import { withTenantWrite } from "../features/write-lock"
 import { backupBeforeWrite } from "../backup/before-write"
 import type { KeyValueStore } from "../storage/secure-store"
-import { onApprovalSettled, restoreApprovals, type ApprovalCompletion, type OibApprovalLink } from "../storage/restore-approvals"
+import { approvalCompletionWarning, onApprovalSettled, restoreApprovals, type ApprovalCompletion, type OibApprovalLink } from "../storage/restore-approvals"
 import { FrameworkError, tokenFor } from "../frameworks/service"
 import { readSettingNamesReport } from "../../portal/lib/drift/setting-names"
 import { loadPack, oibDownloads, oibVersions, resolveMain, type LoadedPack } from "./source"
@@ -189,6 +189,14 @@ onApprovalSettled({
   completed(record, outcome) {
     const link = record.oib
     if (link) updateRun(record.tenantId, link.runId, (run) => applyApprovedChange(run, link, outcome), false)
+  },
+  completedOutside(record) {
+    const link = record.oib
+    const error = approvalCompletionWarning(record)
+    if (link && error) updateRun(record.tenantId, link.runId, (run) => {
+      run.approvals = run.approvals?.filter((entry) => entry.key !== link.key)
+      run.failed.push({ name: link.name, error })
+    }, true)
   },
   closed(record) {
     const link = record.oib
