@@ -43,6 +43,8 @@ const APP_PROTECTION_TYPE: Record<string, string> = {
   AppProtectionIOS: "#microsoft.graph.iosManagedAppProtection",
   AppProtectionAndroid: "#microsoft.graph.androidManagedAppProtection",
   AppProtectionWindows: "#microsoft.graph.windowsManagedAppProtection",
+  // Not yet checked against a live admin center: Intune lists these with the app protection policies.
+  WindowsInformationProtectionMdm: "#microsoft.graph.mdmWindowsInformationProtectionPolicy",
 }
 
 /** Device limit and platform restrictions have their own lists; the rest (such as the enrollment status page) are under Windows enrollment. */
@@ -151,7 +153,8 @@ export function adminCenterLink(folder: string, id: string, item: Item = {}): Ad
     case "Remediations": return intune(`Microsoft_Intune_Enrollment/UXAnalyticsScriptMenu/~/properties/id/${enc(id)}/scriptName/${enc(name)}/isFirstParty~/false`, true)
     case "AppProtectionIOS":
     case "AppProtectionAndroid":
-    case "AppProtectionWindows": {
+    case "AppProtectionWindows":
+    case "WindowsInformationProtectionMdm": {
       const type = str(item["@odata.type"]) || APP_PROTECTION_TYPE[folder]!
       return intune(`Microsoft_Intune/PolicyInstanceMenuBlade/~/0/policyId/${enc(id)}/policyOdataType/${enc(type)}/policyName/${enc(name)}`, true)
     }
@@ -189,6 +192,9 @@ export function adminCenterLink(folder: string, id: string, item: Item = {}): Ad
     case "TermsAndConditions": return TENANT_ADMIN("termsAndConditions")
     case "Branding": return TENANT_ADMIN("companyPortalBranding")
     case "MultiAdminApprovalPolicies": return TENANT_ADMIN("multiAdminApproval")
+    // Not yet checked against a live admin center.
+    case "DerivedCredentials": return intune("Microsoft_Intune_DeviceSettings/TenantAdminConnectorsMenu/~/derivedCredentials", false)
+    case "IosProvisioningProfiles": return intune("Microsoft_Intune_DeviceSettings/AppsIosMenu/~/iosAppProvisioningProfiles", false)
     case "NamedLocations": return CONDITIONAL_ACCESS("NamedLocations")
     case "AuthenticationStrengths": return CONDITIONAL_ACCESS("AuthStrengths")
     default: return undefined

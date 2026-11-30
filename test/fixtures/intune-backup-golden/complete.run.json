@@ -42,11 +42,13 @@
       "Found 0 driver update profiles.",
       "Found 0 app categories.",
       "Found 0 apps.",
+      "Found 0 iOS app provisioning profiles.",
       "Found 0 app configuration policies for managed devices.",
       "Found 0 app configuration policies for managed apps.",
       "Found 0 iOS app protection policies.",
       "Found 0 Android app protection policies.",
       "Found 0 Windows app protection policies.",
+      "Found 0 Windows Information Protection policies for enrolled devices.",
       "Found 0 policy sets.",
       "Found 0 enrollment configurations.",
       "Found 0 Windows Autopilot deployment profiles.",
@@ -63,6 +65,7 @@
       "Found 0 Company Portal branding.",
       "Found 0 device clean-up rules.",
       "Found 0 multi admin approval policies.",
+      "Found 0 derived credential settings.",
       "Backed up 2 device configuration profiles.",
       "Backed up 1 settings catalog and endpoint security policies.",
       "Backed up 1 compliance policies.",
@@ -258,6 +261,15 @@
           "found": 0
         },
         {
+          "folder": "IosProvisioningProfiles",
+          "label": "iOS app provisioning profiles",
+          "area": "Apps",
+          "state": "empty",
+          "saved": 0,
+          "failed": 0,
+          "found": 0
+        },
+        {
           "folder": "AppConfigurationPolicies",
           "label": "app configuration policies for managed devices",
           "area": "App protection and configuration",
@@ -296,6 +308,15 @@
         {
           "folder": "AppProtectionWindows",
           "label": "Windows app protection policies",
+          "area": "App protection and configuration",
+          "state": "empty",
+          "saved": 0,
+          "failed": 0,
+          "found": 0
+        },
+        {
+          "folder": "WindowsInformationProtectionMdm",
+          "label": "Windows Information Protection policies for enrolled devices",
           "area": "App protection and configuration",
           "state": "empty",
           "saved": 0,
@@ -442,6 +463,15 @@
         {
           "folder": "MultiAdminApprovalPolicies",
           "label": "multi admin approval policies",
+          "area": "Tenant administration",
+          "state": "empty",
+          "saved": 0,
+          "failed": 0,
+          "found": 0
+        },
+        {
+          "folder": "DerivedCredentials",
+          "label": "derived credential settings",
           "area": "Tenant administration",
           "state": "empty",
           "saved": 0,
