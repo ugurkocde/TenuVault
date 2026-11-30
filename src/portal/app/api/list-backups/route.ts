@@ -1,3 +1,4 @@
+import { maskedItemsNeedingRestoreAccess } from "../../../../shared/intune/scope"
 import { isBearerToken } from "../../../../shared/security"
 import { signInLogCode } from "../../../../shared/sign-in-errors"
 import { ownedRemnant, REMNANT_RECOVERY_DAYS, completeHalf, largeRunProblems, matchingCompanions, withRunRecord } from "../../../../shared/backup-companion"
@@ -181,6 +182,7 @@ async function describeBackup(storageAccountName: string, name: string, accessTo
   const excluded: string[] = Array.isArray(metadata?.Scope?.Excluded) ? metadata.Scope.Excluded : []
   const included = recordedBackupTypes(metadata)
 
+  const maskedItems = maskedItemsNeedingRestoreAccess(metadata?.MaskedSecretItems)
   return {
     id: name,
     name,
@@ -213,6 +215,8 @@ async function describeBackup(storageAccountName: string, name: string, accessTo
     failedTypes: Array.isArray(metadata?.FailedTypes) ? metadata.FailedTypes : [],
     // Whether the backup holds every type it was asked to cover; null for backups made before this was recorded.
     ...manifestCoverage(metadata),
+    maskedItems,
+    ...(maskedItems.length ? { coverage: "incomplete" as const } : {}),
     readableTypes: [...backupReadCoverage(metadata).readable],
     size,
     ownSize: size,

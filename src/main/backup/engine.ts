@@ -32,7 +32,7 @@ import { readEntries, ExpansionRecoveryError, ScopeDiscoveryError, OrganizationR
 import { comparableSnapshot, roleAssignmentSnapshot } from "../../shared/intune/compare"
 import type { BackupItems } from "../../shared/intune/backup-changes"
 import { EVERYTHING, includedTypes, normalizeScope, restorableFolders, type BackupScope } from "../../shared/intune/scope"
-import { backupNeed, canBackUp, DEFAULT_SELECTION, describeRequirement, disabledFolders, MODULES, moduleForFolder, SERVICES_PAGE, signedInOnly, type Requirement, type ServiceSelection, type SignInMode } from "../../shared/services/modules"
+import { backupNeed, canBackUp, DEFAULT_SELECTION, describeRequirement, disabledFolders, MODULES, OMA_SECRET_RESTORE_SCOPE, moduleForFolder, SERVICES_PAGE, signedInOnly, type Requirement, type ServiceSelection, type SignInMode } from "../../shared/services/modules"
 import { grantedPermissions } from "../../shared/services/token"
 import { MAX_ITEM_ERRORS, type BackupNotice, type BackupResults, type BackupTypeResult } from "../../shared/backup-results"
 import { classifyAnswer, coverageOf, manifestOutcomes, nothingRead, nothingReadReason, signInRefused, skipReason, type Coverage, type RunOutcomes, type SkipCause, type TypeOutcome } from "../../shared/backup-outcomes"
@@ -763,6 +763,9 @@ export class BackupEngine {
         if (entry.state === "reading" && stopped) return { ...base, outcome: "failed", error: "The backup stopped before this type was read in full.", saved: entry.saved }
         return { ...base, outcome: "saved", saved: entry.saved }
       })
+    const maskedItems: Array<{ Folder: string; Id: string; Name: string; NeedsRestoreAccess?: true }> = []
+    const needsRestoreAccess = (error: GraphError) =>
+      (error.answer.message ?? "").match(/[a-z]+(?:\.[a-z]+)+/gi)?.some(scope => scope.toLowerCase() === OMA_SECRET_RESTORE_SCOPE.toLowerCase())
     const outcomesNow = (status: string, ended: Date, stopped: boolean): RunOutcomes => {
       const typeOutcomes = typesNow(stopped)
       return {
@@ -773,7 +776,7 @@ export class BackupEngine {
         startedAt: started.toISOString(),
         endedAt: ended.toISOString(),
         status,
-        coverage: coverageOf(typeOutcomes),
+        coverage: maskedItems.some(item => item.NeedsRestoreAccess) ? "incomplete" : coverageOf(typeOutcomes),
         types: typeOutcomes,
       }
     }
@@ -812,9 +815,6 @@ export class BackupEngine {
       settle(folder, { outcome: "skipped", cause, reason, reader: true })
     }
     if (notReadable.length) this.write(job, `Leaving out ${notReadable.length} type${notReadable.length === 1 ? "" : "s"} the Backup Reader has no permission for: ${notReadable.join(", ")}. Manual backups include them.`)
-    // Only a Backup Reader run keeps a value Microsoft refuses to decrypt masked; with the admin's sign-in a refused read fails the object as before.
-    const keepMasked = tokens.mode === "app-only" ? (error: unknown) => error instanceof GraphError && error.status === 403 : undefined
-    const maskedItems: Array<{ Folder: string; Id: string; Name: string }> = []
     // Each service reads through its own session, so a pause or a refusal of one never holds up another.
     const sessions = new Map<string, GraphSession>()
     const serviceOf = (type: IntuneType) => {
@@ -1049,6 +1049,7 @@ export class BackupEngine {
       const folderFailures = mixed ? results.types.filter(type => inFolder(type.folder)).reduce((sum, type) => sum + type.failed + (failedTypes.includes(type.folder) ? 1 : 0), 0) : failures
       const folderSaved = Object.values(folderCounts).reduce((sum, count) => sum + count, 0)
       const folderStatus = mixed ? (folderFailures ? (folderSaved ? "CompletedWithWarnings" : "Failed") : nothingRead(folderOutcomes) ? "Failed" : "Success") : status
+      const folderMasks = maskedItems.filter(item => inFolder(item.Folder))
       return {
         BackupDate: folderTimestamp(started),
         BackupFolder: folder,
@@ -1074,7 +1075,7 @@ export class BackupEngine {
         FailedTypes: failedTypes.filter(inFolder),
         AuthMode: tokens.mode,
         ...(notReadable.length ? { AppOnlyExcludedTypes: notReadable } : {}),
-        ...(maskedItems.length ? { MaskedSecretItems: maskedItems } : {}),
+        ...(folderMasks.length ? { MaskedSecretItems: folderMasks } : {}),
         // Whether every selected type was read, and how each ended. Status, Failures and the type lists above keep their meaning.
         Coverage: coverageOf(folderOutcomes) === "complete" ? "Complete" : "Incomplete",
         Outcomes: manifestOutcomes(folderOutcomes),
@@ -1120,10 +1121,19 @@ export class BackupEngine {
       job.progressMessage = `Backing up ${type.label}`
       try {
         let masked = false
+        let missingRestoreAccess = false
         const unreadExtras: Array<{ property: string; error: unknown }> = []
         // A list-only type's list entry already holds everything its snapshot keeps.
         const detail = type.listOnly ? listSnapshot(type, item as Item) : await readObject(type, item.id, readerOf(type), {
-          ...(keepMasked ? { keepMasked: (error: unknown) => (masked = keepMasked(error)) } : {}),
+          keepMasked: error => {
+            if (!(error instanceof GraphError) || error.status !== 403) return false
+            if (tokens.mode === "delegated") {
+              if (!needsRestoreAccess(error)) return false
+              missingRestoreAccess = true
+            }
+            masked = true
+            return true
+          },
           onUnreadExtra: (property, error) => {
             if (signInEnded(error)) throw error
             unreadExtras.push({ property, error })
@@ -1143,7 +1153,7 @@ export class BackupEngine {
           ...(masked ? { secretsMasked: true as const } : {}),
           ...(legacyRole !== detail ? { hashWithLegacyRoleAssignments: snapshotHash(legacyRole) } : {}),
         }
-        if (masked) maskedItems.push({ Folder: type.folder, Id: item.id, Name: displayName })
+        if (masked) maskedItems.push({ Folder: type.folder, Id: item.id, Name: displayName, ...(missingRestoreAccess ? { NeedsRestoreAccess: true } : {}) })
         counts[type.folder]!++
         result(type.folder).saved++
         outcome.saved++
@@ -1465,10 +1475,16 @@ export class BackupEngine {
     job.status = status === "Failed" ? "Failed" : "Completed"
     // Types that were left out are an answer, or were left out before any request: only failed reads can mean that Microsoft was out of reach.
     if (job.status === "Failed" && failures > 0 && !outcome.answered && !outcome.otherFailures) job.unreachable = true
-    if (maskedItems.length) {
-      this.write(job, `Saved ${maskedItems.length} object${maskedItems.length === 1 ? "" : "s"} with encrypted OMA-URI values masked (****): Microsoft refused the plain-text read, so these copies cannot be restored. A manual backup with your sign-in captures them when Microsoft returns the values.`, "warning")
+    const maskedForReader = maskedItems.filter(item => !item.NeedsRestoreAccess)
+    if (maskedItems.some(item => item.NeedsRestoreAccess)) {
+      const message = "Encrypted value not saved: needs restore access."
+      results.notices.push({ level: "info", message })
+      this.write(job, message, "info")
     }
-    const warnings = failures + retentionWarnings + (maskedItems.length ? 1 : 0)
+    if (maskedForReader.length) {
+      this.write(job, `Saved ${maskedForReader.length} object${maskedForReader.length === 1 ? "" : "s"} with encrypted OMA-URI values masked (****): Microsoft refused the plain-text read, so these copies cannot be restored. A manual backup with your sign-in captures them when Microsoft returns the values.`, "warning")
+    }
+    const warnings = failures + retentionWarnings + (maskedForReader.length ? 1 : 0)
     results.warnings = warnings
     if (unread) {
       // The reason is the job's error, so the result, the schedule and the notification show it like any other failure's.
