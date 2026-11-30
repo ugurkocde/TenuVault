@@ -193,8 +193,8 @@ export async function runDrill(context: ActionContext): Promise<Stored<DrillReco
       const finishedAt = new Map<string, string>()
       const restoreStart = deps.now()
       // The restore route records each item in the shared progress as it finishes. Polling it gives
-      // per item times, and every copy ID is stored as soon as it exists, so an interrupted drill
-      // still knows which copies it created.
+      // per item times, and every copy ID is stored within one poll of the route reporting it. A copy
+      // created in the last poll before the app closes is still in the write journal and named [Drill].
       const poll = setInterval(() => {
         let found = false
         const progress = readProgress(progressId)

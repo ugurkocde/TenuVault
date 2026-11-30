@@ -34,7 +34,7 @@ A drill restores up to 50 policies at a time.
 5. Review the result:
    * **Restore time**, **Check time** and **Total**, measured in this drill, with the number of copies per minute.
    * **Backup age**: how old the backup was when the drill started, the recovery point the drill used.
-   * Each policy with its copy ID, the restore outcome and whether the copy **Matches backup** or **Differs**. Select a row to see the settings that differ. Secret values are never shown or compared.
+   * Each policy with its copy ID, the restore outcome and whether the copy **Matches backup** or **Differs**. Select a row to see the settings that differ. Secret values are never shown; a copy whose only difference is in secret values shows a redacted **Secret values** difference.
    * **Scope**: the number of policies, the backup and the tenant the copies went to.
 6. Click **Save PDF log** to keep the evidence.
 7. Click **Delete drill copies** when you are done. See [Delete the drill copies](#delete-the-drill-copies).
@@ -74,7 +74,7 @@ The PDF log is built from the stored drill and can be saved again at any time fr
 * A copy that is already gone counts as **Already gone**.
 * A copy that Multi Admin Approval protects stays listed with **Needs approval**. Delete it in the Intune admin center after approval.
 
-Each deletion is recorded in the [audit log](/audit-log/) of the tenant the copies were deleted from, with the outcome of every copy.
+Each cleanup is recorded as one entry in the [audit log](/audit-log/) of the tenant the copies were deleted from, with the outcome of every copy.
 
 Deleting drill copies works on every plan, also after a downgrade, so copies are never stranded in a tenant. When TenuVault cannot sign in to the tenant the drill restored into, or that tenant has no active license, nothing is deleted. The message says so, and the copy IDs in the PDF log let you delete the copies in Intune.
 

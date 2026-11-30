@@ -39,9 +39,11 @@ export function tenantWriteTargets(pathname: string, body: Record<string, unknow
     case "/api/recovery-drill": {
       if (action !== "run" && action !== "delete-copies") return []
       if (body.targetTenants === undefined) return tenant
-      return Array.isArray(body.targetTenants)
+      const targets = Array.isArray(body.targetTenants)
         ? body.targetTenants.map((target: { tenantId?: unknown }) => target?.tenantId).filter((id): id is string => typeof id === "string")
         : []
+      // An empty or unreadable target list never skips the disclaimer: it falls back to the tenant itself.
+      return targets.length ? targets : tenant
     }
     default:
       return []

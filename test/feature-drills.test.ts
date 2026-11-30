@@ -91,6 +91,9 @@ describe("recovery drill plan gate", () => {
     expect(tenantWriteTargets("/api/recovery-drill", { tenantId: TENANT_A, action: "run", targetTenants: [{ tenantId: TENANT_B }] })).toEqual([TENANT_B])
     expect(tenantWriteTargets("/api/recovery-drill", { tenantId: TENANT_A, action: "delete-copies" })).toEqual([TENANT_A])
     expect(tenantWriteTargets("/api/recovery-drill", { tenantId: TENANT_A, action: "get-pdf" })).toEqual([])
+    // An empty or malformed target list still asks for the disclaimer of the tenant itself.
+    expect(tenantWriteTargets("/api/recovery-drill", { tenantId: TENANT_A, action: "delete-copies", targetTenants: [] })).toEqual([TENANT_A])
+    expect(tenantWriteTargets("/api/recovery-drill", { tenantId: TENANT_A, action: "run", targetTenants: "x" })).toEqual([TENANT_A])
   })
 
   it("refuses Community and keeps another tenant for MSP", async () => {
