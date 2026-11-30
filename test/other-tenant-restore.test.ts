@@ -150,7 +150,7 @@ describe("license status for the other tenant rule", () => {
     } }))
     const tenants = service().status([]).tenants
     const group = (id: string) => tenants.find((tenant) => tenant.tenantId === id)?.licenseGroup
-    expect(group(A)).toMatch(/^[0-9a-f]{16}$/)
+    expect(group(A)).toMatch(/^[0-9a-f]{32}$/)
     expect(group(A)).toBe(group(B))
     expect(group(C)).not.toBe(group(A))
     expect(JSON.stringify(tenants)).not.toContain("key-id-1")
