@@ -23,8 +23,7 @@ import { RestoreWizard } from "~/components/backup/restore-wizard"
 import { formatDate, formatDuration, formatSize, statusKind, statusLabel, TRIGGER_LABEL, unresolvedNotice, type BackupSummary, type BackupTenant, type StatusKind } from "~/components/backup/types"
 import { BackupSchedulePanel } from "@desktop/components/BackupSchedulePanel"
 import { RunBackupDialog } from "@desktop/components/RunBackupDialog"
-import { useLicense, useTenantPlan } from "@desktop/lib/license"
-import { replacementAccess, type ReplacementAccess } from "../../../../shared/replacement"
+import { useTenantPlan } from "@desktop/lib/license"
 import { useBackupList } from "@desktop/lib/backup-list"
 import { bridge } from "@desktop/lib/bridge"
 import { backupTypeTrends } from "~/lib/backup-trends"
@@ -164,36 +163,9 @@ export default function BackupRestorePage() {
         : null,
     [selectedTenant?.name, selectedTenant?.credentials, selectedTenant?.resources?.storageAccountName],
   )
-  const connectedCandidates = tenants
+  const copyCandidates = tenants
     .filter((entry) => entry.id !== selectedTenantId && entry.credentials?.tenantId && entry.credentials.appId)
     .map((entry) => ({ tenantId: entry.credentials!.tenantId, appId: entry.credentials!.appId, name: entry.name, domain: entry.domain }))
-  // Pro copies a backup only into the license's one replacement tenant (shared/replacement.ts);
-  // the main process checks the same rule before anything is written.
-  const license = useLicense()
-  const sourceTenantId = selectedTenant?.credentials?.tenantId?.toLowerCase()
-  const replacement = useMemo(() => {
-    if (plan !== "pro" || !sourceTenantId || !license.status) return undefined
-    const statuses = license.status.tenants
-    const access: Record<string, ReplacementAccess> = {}
-    for (const candidate of connectedCandidates) access[candidate.tenantId.toLowerCase()] = replacementAccess(statuses, sourceTenantId, candidate.tenantId)
-    const pairs = Object.values(access).flatMap((entry) => entry.state === "allowed" || entry.state === "used" ? [entry.replacement] : [])
-    const own = statuses.find((entry) => entry.tenantId === sourceTenantId)?.replacement
-    const names = new Map(tenants.flatMap((entry) => entry.credentials?.tenantId ? [[entry.credentials.tenantId.toLowerCase(), entry.name] as const] : []))
-    return {
-      access,
-      recorded: pairs[0] ?? own,
-      tenantName: (tenantId: string) => names.get(tenantId.toLowerCase()) ?? tenantId,
-      claim: async (targetTenantId: string) => {
-        // A refused claim may have refreshed the tokens (a pair set elsewhere), so the status is
-        // read again either way.
-        try { await bridge.license.claimReplacement(sourceTenantId, targetTenantId) }
-        finally { await license.refresh().catch(() => undefined) }
-      },
-    }
-  }, [plan, sourceTenantId, license.status, tenants, connectedCandidates.map((entry) => entry.tenantId).join(",")])
-  const copyCandidates = replacement
-    ? connectedCandidates.filter((entry) => ["allowed", "required"].includes(replacement.access[entry.tenantId.toLowerCase()]?.state ?? ""))
-    : connectedCandidates
   const trends = useMemo(() => backupTypeTrends(backups).filter(type => matchesBackupService(type.folder, service)).sort((a, b) => compareBackupServices(a.folder, b.folder)), [backups, service])
   const listed = backups.find((backup) => backup.id === selectedId) ?? null
   const scope = tenant ? `${tenant.credentials.tenantId}:${tenant.storageAccountName}` : ""
@@ -558,7 +530,6 @@ export default function BackupRestorePage() {
             community={community}
             canCopyToTenants={canCopyToTenants}
             copyCandidates={copyCandidates}
-            replacement={replacement}
           />
         </div>
       )}

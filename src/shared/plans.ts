@@ -36,7 +36,7 @@ export type Feature =
   | "changeReports"
   | "sync"
   | "appRestoreOtherTenant"
-  | "replacementRestore"
+  | "otherTenantRestore"
 
 /** The lowest plan that includes a feature. */
 export const FEATURE_PLAN: Record<Feature, Exclude<Plan, "community">> = {
@@ -67,7 +67,7 @@ export const FEATURE_PLAN: Record<Feature, Exclude<Plan, "community">> = {
   changeReports: "pro",
   sync: "pro",
   appRestoreOtherTenant: "pro",
-  replacementRestore: "pro",
+  otherTenantRestore: "pro",
 }
 
 const FEATURE_NAMES: Record<Feature, string> = {
@@ -98,7 +98,7 @@ const FEATURE_NAMES: Record<Feature, string> = {
   changeReports: "Change reports with who changed what, as PDF, Markdown or email after every scheduled backup",
   sync: "Copy to Tenants",
   appRestoreOtherTenant: "Restoring an App Backup installer into another tenant",
-  replacementRestore: "Copying a backup into one replacement tenant",
+  otherTenantRestore: "Restore a backup into the other tenant of your Pro license",
 }
 
 /** Licensed CIS content: its assessments and reports need baselineAllPlatforms; other frameworks are free. */
@@ -122,12 +122,15 @@ export function featureName(feature: Feature): string {
   return FEATURE_NAMES[feature]
 }
 
-/** How copying a backup into another tenant is licensed. */
-export const REPLACEMENT_RESTORE_NOTE = "Copying a backup into another tenant: TenuVault Pro covers one replacement tenant per license, MSP covers every tenant in the subscription. Upgrade on the License page."
+/**
+ * How restoring a backup into another tenant is licensed: Pro restores into the other tenant of
+ * its license (shared/other-tenant-restore.ts), MSP into any number of tenants.
+ */
+export const OTHER_TENANT_RESTORE_NOTE = "TenuVault Pro restores a backup into the other tenant of your Pro license, one target per run, as unassigned copies. MSP restores into any number of tenants. Upgrade on the License page."
 
 /** The message shown when a plan does not include a feature. */
 export function upgradeMessage(feature: Feature): string {
-  if (feature === "replacementRestore") return REPLACEMENT_RESTORE_NOTE
+  if (feature === "otherTenantRestore") return OTHER_TENANT_RESTORE_NOTE
   const plan = FEATURE_PLAN[feature]
   return `${FEATURE_NAMES[feature]}: included in TenuVault ${plan === "msp" ? "MSP" : "Pro and MSP"}. Upgrade on the License page.`
 }

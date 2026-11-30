@@ -50,7 +50,7 @@ import { cachedTrialUsage, trialWorkflowsConfigured } from "./license/usage"
 import { notifyTenantTrial, runTrialNotificationCheck } from "./license/notifications"
 import { licenseStatusHandler } from "./license/status"
 import { proPair } from "./license/same-license"
-import { replacementAccess } from "../shared/replacement"
+import { otherTenantOfLicense } from "../shared/other-tenant-restore"
 import { CommunityChoicePendingError, CommunityLimitError, withPlanError } from "../shared/plan-errors"
 import { licenseBuyUrl, licenseCheckoutUrl, trialCheckoutUrl } from "./license/buy-url"
 import { requestTrialKey } from "./license/trial"
@@ -840,9 +840,11 @@ async function bootstrap(): Promise<void> {
   setCisContentEnvOverrideAllowed(!app.isPackaged)
   const checkCis = cisGuard((tenantId) => license.entitlementToken(tenantId))
   // The pre-change backup of a rollback in progress is recovery and needs no plan (features/recovery.ts).
+  // Pro restores a backup into the other tenant of its license; the rule reads the same license
+  // status the restore wizard shows (shared/other-tenant-restore.ts).
   const planGate = withRecoveryBackups(planGuard(
     (tenantId) => license.requireEntitlement(tenantId).catch(() => null),
-    (source, target) => replacementAccess(license.status([]).tenants, source, target),
+    (source, target) => otherTenantOfLicense(license.status([]).tenants, source, target),
   ))
   // Progress polls of an assessment the plan guard admitted at start read only that job, bound to
   // its tenant, so they do not stall behind a slow license refresh.
@@ -2032,10 +2034,6 @@ async function bootstrap(): Promise<void> {
     if (!isTenantId(tenantId)) throw new Error("Unknown tenant.")
     if (typeof shared !== "boolean") throw new Error("Choose whether to share the license.")
     return withStatus(() => license.setShared(tenantId, shared))
-  })
-  handleTrusted("license:claimReplacement", (_event, sourceTenantId: unknown, targetTenantId: unknown) => {
-    if (!isTenantId(sourceTenantId) || !isTenantId(targetTenantId)) throw new Error("Unknown tenant.")
-    return withStatus(async () => { await license.claimReplacement(sourceTenantId, targetTenantId) })
   })
   handleTrusted("license:deactivate", () => withStatus(() => license.deactivate()))
   handleTrusted("license:checkNewTenant", (_event, tenantId: unknown) => {

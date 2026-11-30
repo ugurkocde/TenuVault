@@ -1,9 +1,8 @@
 import { restoreApprovals } from "../storage/restore-approvals"
 import { isLocalAccount } from "../storage/blob-emulator"
-import { allows, CIS_FRAMEWORKS, upgradeMessage, type Feature, type Plan } from "../../shared/plans"
+import { allows, CIS_FRAMEWORKS, OTHER_TENANT_RESTORE_NOTE, upgradeMessage, type Feature, type Plan } from "../../shared/plans"
 import { featureRouteFeatures, isFeatureRoute } from "../../shared/feature-routes"
 import { isGuid } from "../../shared/security"
-import type { ReplacementAccess } from "../../shared/replacement"
 
 // Framework report exports: native comparisons and saved policy pack assessments.
 const FRAMEWORK_EXPORTS = new Set(["native-pdf", "native-csv", "native-json", "workspace-pdf", "workspace-csv", "workspace-json", "workspace-cis-pdf"])
@@ -97,27 +96,30 @@ export function requiredFeature(pathname: string, body: Record<string, unknown>)
 }
 
 /**
- * A restore that copies a backup into exactly one other tenant, as unassigned copies: the only
- * cross-tenant restore a Pro license may make, into its replacement tenant.
+ * The one target of a restore that Pro may make into the other tenant of its license: unassigned
+ * copies into exactly one tenant, not a bulk run and not an approval step. Anything else that names
+ * targetTenants stays an MSP action.
  */
-function replacementCopyTarget(pathname: string, body: Record<string, unknown>): string | null {
-  if (pathname !== "/api/restore-backup" || body.approvalAction !== undefined) return null
-  if (!Array.isArray(body.targetTenants) || body.targetTenants.length !== 1 || body.bulk === true) return null
-  if ((body.mode ?? "copy") !== "copy" || body.assignments === true) return null
+function otherTenantCopyTarget(pathname: string, body: Record<string, unknown>): string | null {
+  if (pathname !== "/api/restore-backup" || body.approvalAction !== undefined || body.bulk !== undefined) return null
+  if (!Array.isArray(body.targetTenants) || body.targetTenants.length !== 1) return null
+  if (body.mode !== undefined && body.mode !== "copy") return null
+  if (body.assignments !== undefined && body.assignments !== false) return null
   const target = (body.targetTenants[0] as { tenantId?: unknown } | null)?.tenantId
-  return typeof target === "string" && isGuid(target) ? target : null
+  return isGuid(target) && isGuid(body.tenantId) && target.toLowerCase() !== body.tenantId.toLowerCase() ? target : null
 }
-
-const REPLACEMENT_USED = "This Pro license already has a replacement tenant, so backups can only be copied into that tenant. Email support@tenuvault.com to change it."
 
 /**
  * An ApiHost guard that answers 402 with an upgrade message when the tenant's plan does
  * not include the feature a request uses. planOf resolves the plan (claiming Community for
  * a first unlicensed tenant); null means the tenant cannot be used, which the request
- * itself then reports. replacementOf, when given, lets a Pro license copy a backup into its
- * one replacement tenant (see shared/replacement.ts) instead of needing MSP.
+ * itself then reports.
+ *
+ * otherTenantOf, when given, says whether two tenants are the two tenants of one Pro license
+ * (shared/other-tenant-restore.ts). Pro then restores a backup into the other tenant without MSP.
+ * Without it, or when it fails, restores into another tenant need MSP as before.
  */
-export function planGuard(planOf: (tenantId: string) => Promise<Plan | null>, replacementOf?: (source: string, target: string) => ReplacementAccess) {
+export function planGuard(planOf: (tenantId: string) => Promise<Plan | null>, otherTenantOf?: (source: string, target: string) => boolean) {
   return async (request: Request): Promise<Response | null> => {
     if (request.method !== "POST") return null
     const pathname = new URL(request.url).pathname.replace(/\/$/, "")
@@ -133,30 +135,6 @@ export function planGuard(planOf: (tenantId: string) => Promise<Plan | null>, re
     }
     let features = requiredFeatures(pathname, body ?? {})
     if (!features.length) return null
-    // A Pro license copies a backup into its one replacement tenant without MSP. Both tenants'
-    // plans are still checked below for every other feature the restore uses.
-    const replacementTarget = replacementOf && typeof body.tenantId === "string" && isGuid(body.tenantId) ? replacementCopyTarget(pathname, body) : null
-    if (replacementTarget && replacementOf) {
-      // Resolving both plans first refreshes a token that expired, so the pair below is read
-      // from current tokens; the loop further down then reuses the fresh entitlements.
-      await planOf(body.tenantId as string)
-      await planOf(replacementTarget)
-      const access = replacementOf(body.tenantId as string, replacementTarget)
-      // The copy still needs a Pro plan on both tenants, checked below like every other feature.
-      if (access.state === "allowed") features = [...features.filter((feature) => feature !== "bulkActions"), "replacementRestore"]
-      else if (access.state === "required") {
-        return Response.json({
-          error: access.canClaim
-            ? "Set this tenant as the replacement tenant of your Pro license to copy this backup into it."
-            : "The license key holder must set the replacement tenant of this Pro license from their computer first.",
-          upgrade: "replacementRestore",
-          replacementClaim: "required",
-          canClaim: access.canClaim,
-        }, { status: 402 })
-      } else if (access.state === "used") {
-        return Response.json({ error: REPLACEMENT_USED, upgrade: "replacementRestore", replacementClaim: "used", replacement: access.replacement }, { status: 402 })
-      }
-    }
     // A malformed bulk target must not be quietly dropped from the plan check.
     if ((pathname === "/api/backup/start" || pathname === "/api/detect-drifts") && body.targetTenants !== undefined) {
       const malformed = !Array.isArray(body.targetTenants) || body.targetTenants.some((target: { tenantId?: unknown }) => typeof target?.tenantId !== "string")
@@ -181,13 +159,31 @@ export function planGuard(planOf: (tenantId: string) => Promise<Plan | null>, re
     const newCisAssessment = pathname === "/api/frameworks" && (body.action === "assess" || body.action === "assess-start") && typeof body.frameworkId === "string" && CIS_FRAMEWORKS.has(body.frameworkId)
     const metadataWrite = pathname === "/api/tenant-metadata/save" || pathname === "/api/tenant-metadata/delete"
     const directoryRestore = pathname === "/api/restore-directory"
+    // Each tenant's plan is resolved once per request.
+    const plans = new Map<string, Promise<Plan | null>>()
+    const planFor = (tenantId: string) => {
+      const key = tenantId.toLowerCase()
+      if (!plans.has(key)) plans.set(key, planOf(tenantId))
+      return plans.get(key)!
+    }
+    const restoreCopy = pathname === "/api/restore-backup" && body.approvalAction === undefined && body.targetTenants !== undefined
+    const copyTarget = otherTenantOf ? otherTenantCopyTarget(pathname, body) : null
+    if (copyTarget && otherTenantOf) {
+      // Resolving both plans first refreshes an expired token, so the rule reads current
+      // entitlements. Both tenants still need every other feature the restore uses, checked below.
+      await planFor(body.tenantId)
+      await planFor(copyTarget)
+      let sameLicense = false
+      try { sameLicense = otherTenantOf(body.tenantId, copyTarget) === true } catch { sameLicense = false }
+      if (sameLicense) features = [...features.filter((feature) => feature !== "bulkActions"), "otherTenantRestore"]
+    }
     for (const tenantId of [body.tenantId, ...targets]) {
-      const plan = await planOf(tenantId)
+      const plan = await planFor(tenantId)
       // Single tenant calls leave an unusable tenant to the request itself. A bulk run must be
       // refused as a whole before any work starts, so an unusable tenant refuses it here.
       if (tenantId === body.tenantId && !plan && !newCisAssessment && !metadataWrite && !directoryRestore && !((pathname === "/api/backup/start" || pathname === "/api/detect-drifts") && isBulk(body))) return null
       const missing = features.find((feature) => !plan || !allows(plan, feature))
-      if (missing) return Response.json({ error: upgradeMessage(missing), upgrade: missing }, { status: 402 })
+      if (missing) return Response.json({ error: restoreCopy && missing === "bulkActions" ? OTHER_TENANT_RESTORE_NOTE : upgradeMessage(missing), upgrade: missing }, { status: 402 })
     }
     return null
   }
