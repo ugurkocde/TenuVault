@@ -80,7 +80,7 @@ describe("Entra 5a declarations and live fixtures", () => {
 
   for (const type of ENTRA_TYPES) it(`${type.folder}: keeps configuration, removes nested secrets and compares changes`, async () => {
     // Supplement empty live lists and app-only refusals with documented object shapes. This is not a live claim.
-    const object: Item = { id: "example", displayName: "Example", isEnabled: true, settings: { password: "fixture password", nested: [{ privateKey: "fixture key", enabled: true }] }, secretKey: "fixture seed", publicCertificate: "-----BEGIN CERTIFICATE-----\nUFVCTElD\n-----END CERTIFICATE-----" }
+    const object: Item = { id: "example", displayName: "Example", appliesTo: "selected", isEnabled: true, settings: { password: "fixture password", nested: [{ privateKey: "fixture key", enabled: true }] }, secretKey: "fixture seed", publicCertificate: "-----BEGIN CERTIFICATE-----\nUFVCTElD\n-----END CERTIFICATE-----" }
     const graph: GraphReader = {
       get: async () => type.singleton?.collection ? { value: [structuredClone(object)] } : structuredClone(object),
       list: async () => [{ id: "z" }, { id: "a" }, { id: "z" }],

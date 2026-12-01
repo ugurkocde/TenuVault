@@ -1,6 +1,6 @@
 import { expandedEntraScope, includesEntraFolder } from "./entra-scope"
 import { restoreMatrixRow } from "./restore-matrix"
-import type { Extra, IntuneType } from "./registry"
+import type { Extra, IntuneType, Item } from "./registry"
 import { ENTRA_DIRECTORY_TYPES } from "./entra-directory"
 import { isGuid } from "../security"
 import { accessPackageCatalogSnapshot, entraSnapshot } from "./entra-snapshot"
@@ -50,7 +50,10 @@ export const ENTRA_5A_TYPES: IntuneType[] = [
   singleton("DeviceRegistrationPolicy", "Device registration policy", "policies/deviceRegistrationPolicy"),
   ...[["MdmEnrollmentPolicies", "MDM enrollment policies", "mobileDeviceManagementPolicies"], ["MamEnrollmentPolicies", "MAM enrollment policies", "mobileAppManagementPolicies"]].map(([folder, label, path]) => ({
     ...base(folder!, label!, `policies/${path}`), apiVersion: "beta" as const, detailEnvelope: { beta: "valueObject" as const },
-    extras: [{ property: "includedGroups", path: (id: string) => `policies/${path}/${id}/includedGroups?$select=id`, ids: true as const }],
+    extras: [{
+      property: "includedGroups", path: (id: string) => `policies/${path}/${id}/includedGroups`, ids: true as const,
+      readWhen: (parent: Item) => parent.appliesTo === "selected", optional: [{ status: 404 }],
+    }],
   })),
   { ...base("DirectorySettings", "Directory settings", "groupSettings"), betaReadPath: "settings" },
   { ...singleton("Organization", "Organization", "organization"), singleton: { id: "Organization", name: "Organization", collection: true }, neverStored: ["onPremisesLastSyncDateTime", "onPremisesLastPasswordSyncDateTime", "onPremisesSyncStatus"] },

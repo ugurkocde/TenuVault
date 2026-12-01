@@ -1291,7 +1291,7 @@ export class BackupEngine {
         const entry = result(type.folder)
         entry.failed++
         const errors = entry.errors ??= []
-        if (errors.length < MAX_ITEM_ERRORS) errors.push(`${logName}: ${reason}`)
+        if (errors.length < MAX_ITEM_ERRORS) errors.push(`${useTypeLabel ? logName : `Item "${logName}"`}: ${reason}`)
         this.write(job, warning)
       }
       done++

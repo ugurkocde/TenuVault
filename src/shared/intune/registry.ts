@@ -55,10 +55,12 @@ export interface Extra {
   /**
    * Stores the collection as the sorted IDs of its entries instead of the entries, for relationships
    * such as members or owners: the order Graph returns them in is not stable, and the objects have
-   * their own backup. The path asks for IDs only ($select=id). A page that cannot be read fails the
-   * object, so a list of IDs is never shorter than the collection.
+   * their own backup. Use $select=id when the endpoint supports it. A page that cannot be read
+   * never produces a partial list of IDs.
    */
   ids?: true
+  /** When false, skip this collection read and store an empty list. */
+  readWhen?: (parent: Item) => boolean
   /** An unread sub-read may keep the parent, only when the caller records incomplete coverage. */
   optional?: readonly AnswerPattern[]
   /** A sub-collection that does not exist before customization is stored as an empty list. */

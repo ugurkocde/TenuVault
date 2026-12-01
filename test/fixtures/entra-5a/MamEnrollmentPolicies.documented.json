@@ -32,7 +32,7 @@
         "isValid": true
       }
     },
-    "/beta/policies/mobileAppManagementPolicies/example-mam/includedGroups?$select=id": {
+    "/beta/policies/mobileAppManagementPolicies/example-mam/includedGroups": {
       "status": 200,
       "body": {
         "value": [
