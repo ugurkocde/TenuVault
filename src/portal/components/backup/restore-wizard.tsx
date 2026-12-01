@@ -106,6 +106,7 @@ interface BackupItem {
   blocker?: string
   replaceBlocker?: string
   readiness?: RecoveryReadiness
+  live?: LiveState["live"]
   snapshot?: unknown
   /** The backup the item was read from: the chosen backup or its verified large companion. */
   source: string
@@ -397,16 +398,17 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
       const groups = contents.content.groups.filter(group => matchesBackupService(group.folder, contentsService))
       const listed: BackupItem[] = groups.flatMap((group) =>
         group.policies.map((policy) => ({ path: policy.path, folder: group.folder, label: group.label, area: group.area, name: policy.displayName ?? policy.path, blocker: group.limitation, source })))
-      const details: Record<string, { name: string; blocker?: string; replaceBlocker?: string; snapshot?: unknown; readiness?: RecoveryReadiness }> = {}
+      type ItemPreview = Pick<BackupItem, "path" | "name" | "blocker" | "replaceBlocker" | "snapshot" | "readiness" | "live">
+      const details: Record<string, ItemPreview> = {}
       for (let start = 0; start < listed.length; start += PREVIEW_CHUNK) {
-        const preview = await post<{ items: Array<{ path: string; name: string; blocker?: string; replaceBlocker?: string; snapshot?: unknown; readiness?: RecoveryReadiness }> }>(
+        const preview = await post<{ items: ItemPreview[] }>(
           "/api/restore-preview",
           { ...credentials, backupId: source, paths: listed.slice(start, start + PREVIEW_CHUNK).map((item) => item.path) },
           signal,
         )
         for (const item of preview.items) details[item.path] = item
       }
-      const items = listed.map((item) => ({ ...item, name: details[item.path]?.name ?? item.name, blocker: details[item.path]?.blocker ?? item.blocker, replaceBlocker: details[item.path]?.replaceBlocker, snapshot: details[item.path]?.snapshot, readiness: details[item.path]?.readiness }))
+      const items = listed.map((item) => ({ ...item, name: details[item.path]?.name ?? item.name, blocker: details[item.path]?.blocker ?? item.blocker, replaceBlocker: details[item.path]?.replaceBlocker, snapshot: details[item.path]?.snapshot, readiness: details[item.path]?.readiness, live: details[item.path]?.live }))
       // Inventory paging belongs to a backup whose items are shown in the selected service.
       const paging = contents.largePage !== undefined && items.length ? { hasMore: contents.hasMore === true, total: groups.reduce((sum, group) => sum + (group.count ?? group.policies.length), 0) } : null
       return { items, paging }
@@ -487,6 +489,8 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
     if (issue && (!canCopyToTenants || !copyCandidates.length)) return "Restore access is required."
     return mode === "replace" && !community && !copying ? item.replaceBlocker : item.blocker
   }
+
+  const nothingSelectable = items !== null && !itemsError && !pageLoading && !items.some(item => !selectionBlocker(item))
 
   const itemByPath = useMemo(() => new Map((items ?? []).map((item) => [item.path, item])), [items])
 
@@ -895,7 +899,7 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
               </div>}
               <details className="mt-4 rounded-xl border p-4 text-sm"><summary className="cursor-pointer font-medium">Recovery readiness for {items.length} objects</summary>
                 <p className="my-2 text-gray-600">Readiness is conservative for cross-tenant recovery. Supply installers and Apple tokens through Intune, then map supported resulting objects below. No tenant changes occur during this review.</p>
-                <ul className="max-h-64 overflow-auto">{items.slice(0, shown[READINESS] ?? LIST_PAGE).map(item => <li key={item.path} className="border-t py-2"><strong>{item.name}</strong>{item.readiness ? <><p>{item.readiness.automatic ? "Automatic configuration restore available" : "Review required"}</p><p>External artifacts: {item.readiness.externalArtifacts.join(" ") || "None identified"}</p><p>Missing mappings: {item.readiness.missingMappings.join(", ") || "None identified"}</p><p>Manual actions: {item.readiness.manualActions.join(" ") || "None identified"}</p></> : <p>Readiness unavailable. Retry loading the backup.</p>}</li>)}</ul>
+                <ul className="max-h-64 overflow-auto">{items.slice(0, shown[READINESS] ?? LIST_PAGE).map(item => <li key={item.path} className="border-t py-2"><strong>{item.name}</strong>{item.live === "error" ? <p>Readiness unavailable. Retry loading the backup.</p> : backupOnlyRestoreMessage(item.folder) ? <p>Backup only. Restore of this type comes in a later version.</p> : item.readiness ? <><p>{item.readiness.automatic ? "Automatic configuration restore available" : "Review required"}</p><p>External artifacts: {item.readiness.externalArtifacts.join(" ") || "None identified"}</p><p>Missing mappings: {item.readiness.missingMappings.join(", ") || "None identified"}</p><p>Manual actions: {item.readiness.manualActions.join(" ") || "None identified"}</p></> : item.blocker && <p>{item.blocker}</p>}</li>)}</ul>
                 <ShowMore total={items.length} shown={shown[READINESS] ?? LIST_PAGE} onMore={() => setShown((current) => ({ ...current, [READINESS]: (current[READINESS] ?? LIST_PAGE) + LIST_PAGE * 5 }))} />
               </details>
               {copying && <div className="mt-4 space-y-2 rounded-xl border p-4 text-sm"><label>Reviewed target dependencies (one target tenant)<textarea className="block w-full rounded border p-2 font-mono text-xs" value={mappingJson} onChange={event => { setMappingJson(event.target.value); setMappingsConfirmed(false); clearReview() }} /></label><p>Use an array of {`{ "folder": "Apps" or "AppCategories", "sourceId": "source GUID", "targetId": "target GUID" }`}. Upload missing installers in Intune first. Other dependency families require manual recovery.</p><label><input type="checkbox" checked={mappingsConfirmed} onChange={event => setMappingsConfirmed(event.target.checked)} /> I reviewed these IDs in the selected target tenant. Target objects will be checked before any restore writes.</label></div>}
@@ -1001,6 +1005,7 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
             </>
           )}
 
+          {nothingSelectable && <p className="mt-6 text-sm text-gray-600">Nothing in this backup can be restored here yet.{items?.some(item => backupOnlyRestoreMessage(item.folder)) && " Items marked Backup only are kept for reference and comparison."}</p>}
           <div className="mt-6 flex justify-between gap-3">
             <Button variant="outline" onClick={() => setStep("backup")}>
               <ArrowLeft className="h-4 w-4" /> Other backup

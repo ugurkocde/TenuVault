@@ -156,6 +156,61 @@ it.each([
   expect(container.textContent?.includes("Outcome unknown")).toBe(uncertain)
 })
 
+async function renderPartialBackup(
+  service: "intune" | "entra",
+  files: Array<{ folder: string; name: string; error?: true }>,
+) {
+  const policies = files.map(item => ({ ...item, path: `backup-1/${item.folder}/contoso.json` }))
+  const metadata = { Status: "CompletedWithWarnings", FailedTypes: ["MdmEnrollmentPolicies"], Outcomes: [{ Folder: "MdmEnrollmentPolicies", Outcome: "failed" }] }
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input)
+    if (url.endsWith("/api/list-backup-contents")) return Response.json({ content: { metadata, groups: policies.map(item => ({
+      folder: item.folder, label: item.name, area: "Policies", policies: [{ path: item.path, displayName: item.name }],
+    })) } })
+    if (url.endsWith("/api/restore-preview")) return Response.json({ items: policies.map(item => ({
+      path: item.path, name: item.name, ...(item.error && { live: "error", blocker: "The backup file could not be read." }),
+    })) })
+    return Response.json({})
+  }))
+  const container = document.body.appendChild(document.createElement("div"))
+  const root = createRoot(container)
+  roots.push(root)
+  await act(async () => root.render(createElement(MemoryRouter, null, createElement(RestoreWizard, {
+    tenant: { name: "Contoso", credentials: { tenantId: "tenant", appId: "app", clientSecret: "" }, storageAccountName: "tvlocal-tenant" },
+    backups: [{ id: "backup-1", timestamp: "2026-10-16T02:00:00Z", type: "manual", status: metadata.Status, totalPolicies: files.length, scope: null, size: 1, duration: 4, changes: null, comparedWith: null }],
+    initialBackupId: "backup-1", service, community: false, canCopyToTenants: false, copyCandidates: [],
+  }))))
+  return container
+}
+
+it("explains backup-only readiness and why Next is disabled", async () => {
+  const container = await renderPartialBackup("entra", [
+    { folder: "DeviceRegistrationPolicy", name: "Contoso device registration policy" },
+    { folder: "AuthenticationMethodsPolicy", name: "Contoso authentication methods policy" },
+  ])
+  expect(container.textContent).toContain("Backup only. Restore of this type comes in a later version.")
+  expect(container.textContent).not.toContain("Retry loading the backup")
+  expect(container.textContent).toContain("Nothing in this backup can be restored here yet.")
+  expect(buttonNamed(container, "Next")?.disabled).toBe(true)
+})
+
+it.each([
+  ["intune", "DeviceConfigurations"],
+  ["entra", "ConditionalAccessPolicies"],
+] as const)("continues with a saved %s item in a backup with a failed type", async (service, folder) => {
+  const container = await renderPartialBackup(service, [
+    { folder, name: "Contoso saved policy" },
+    { folder: service === "intune" ? "CompliancePolicies" : "NamedLocations", name: "Contoso unreadable file", error: true },
+  ])
+  expect(container.textContent).toContain("The backup completed with warnings.")
+  expect(container.textContent).toContain("Readiness unavailable. Retry loading the backup.")
+  await act(async () => buttonNamed(container, "Select all")!.click())
+  expect(container.textContent).toContain("1 of 2 selected")
+  expect(buttonNamed(container, "Next")?.disabled).toBe(false)
+  await act(async () => buttonNamed(container, "Next")!.click())
+  expect(buttonNamed(container, "Review")).toBeDefined()
+})
+
 describe("restore wizard item selection", () => {
   it("shows Select all on Community as a marked plan option that explains the plan instead of selecting", async () => {
     const container = await renderItems(true)
