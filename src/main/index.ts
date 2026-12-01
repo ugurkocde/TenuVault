@@ -750,6 +750,7 @@ async function bootstrap(): Promise<void> {
       dispatch: (request) => host.dispatch(request),
       tenantProfile: (tenantId) => tenantProfile(tenantId),
     }),
+    appVersion: app.getVersion(),
     // Outside the bridge: only customer-configured endpoints use it.
     externalFetch: withNetworkErrors(chromiumFetch),
     printPdf: (html, options) => printHtmlToPdf(html, options, (window) => new BrowserWindow(window)),

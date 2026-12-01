@@ -1,9 +1,12 @@
 import { execFileSync } from "node:child_process"
+import { createHmac } from "node:crypto"
 import { existsSync, readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 import { intuneChangeDigest, mapAuditEvent, type AuditEventRaw } from "../src/shared/notifications/audit"
-import { canonicalJson } from "../src/shared/notifications/envelope"
+import { canonicalJson, type NotificationEnvelope } from "../src/shared/notifications/envelope"
+import { flatJsonBody, toCef } from "../src/shared/notifications/formats"
+import formatsFixture from "./fixtures/notifications/formats.json"
 import { TEAMS_MESSAGE_BUDGET_BYTES, teamsPayloadBytes, teamsWorkflowsPayload } from "../src/shared/notifications/render"
 import { parseCardStyle } from "../src/shared/notifications/layout"
 import { backupEvent, buildEnvelope, testEvent } from "../src/shared/notifications/envelope"
@@ -208,7 +211,7 @@ describe("Azure notification watcher scripts", () => {
     }
     // alerts.json wins over the variable, written by the app as pretty JSON with a byte order mark.
     const fromFile = run(`\ufeff${JSON.stringify(document, null, 2)}\n`, JSON.stringify(older))
-    expect(fromFile.heartbeat).toMatchObject({ alertsSource: "storage", alertsHash: watcherAlertsHash(document), runbookVersion: "1.5.0", lastError: null, identityPrincipalId: "33333333-3333-4333-8333-333333333333", jobId: "55555555-5555-4555-8555-555555555555" })
+    expect(fromFile.heartbeat).toMatchObject({ alertsSource: "storage", alertsHash: watcherAlertsHash(document), runbookVersion: "1.6.0", lastError: null, identityPrincipalId: "33333333-3333-4333-8333-333333333333", jobId: "55555555-5555-4555-8555-555555555555" })
     expect(fromFile.posts.map((post) => post.host)).toEqual(["hooks.example.test", "hooks.example.test"])
     expect(fromFile.posts.map((post) => post.title)).toEqual(["Intune change: TV-ALERTS-TEST compliance created", "Intune change: TV-ALERTS-TEST compliance updated"])
     // Without the file, a watcher set up earlier keeps the alerts of its setup.
@@ -281,6 +284,36 @@ describe("Azure notification watcher scripts", () => {
     expect(html).toContain("&lt;script&gt;")
     expect(runbook).toContain('BodyContentType "HTML"')
     expect(runbook).not.toContain("function Get-TvEmailText")
+  }, 60_000)
+
+  it.runIf(Boolean(pwsh))("PowerShell builds the identical flat JSON, Datadog and CEF bodies as TypeScript", () => {
+    const script = fileURLToPath(new URL("./fixtures/notifications/render-formats.ps1", import.meta.url))
+    const lines = execFileSync(pwsh!, ["-NoProfile", "-File", script], { encoding: "utf8" }).trim().split(/\r?\n/).map((line) => JSON.parse(line) as Record<string, string>)
+    expect(lines.map((line) => line.name)).toEqual(formatsFixture.cases.map((entry) => entry.name))
+    const decode = (value: string) => Buffer.from(value, "base64").toString("utf8")
+    for (const line of lines) {
+      const entry = formatsFixture.cases.find((candidate) => candidate.name === line.name)!
+      const envelope = entry.envelope as unknown as NotificationEnvelope
+      expect(decode(line.flat!)).toBe(entry.expected.flat)
+      expect(decode(line.flat!)).toBe(flatJsonBody(envelope))
+      expect(decode(line.datadog!)).toBe(entry.expected.datadog)
+      expect(decode(line.cef!)).toBe(entry.expected.cef)
+      expect(decode(line.cef!)).toBe(toCef(envelope, { deviceVersion: formatsFixture.deviceVersion, maxBytes: (entry as { maxBytes?: number }).maxBytes }))
+      // Without format variables the watcher sends the canonical envelope as before.
+      expect(decode(line.standard!)).toBe(canonicalJson(envelope))
+    }
+  }, 60_000)
+
+  it.runIf(Boolean(pwsh))("the watcher sends a copied secret header, keeps signing for older setups and sends Sumo no secret", () => {
+    const script = fileURLToPath(new URL("./fixtures/notifications/render-formats.ps1", import.meta.url))
+    const results = Object.fromEntries(execFileSync(pwsh!, ["-NoProfile", "-File", script, "-Headers"], { encoding: "utf8" }).trim().split(/\r?\n/).map((line) => JSON.parse(line) as { name: string; headers: Record<string, string> }).map((entry) => [entry.name, entry.headers]))
+    const eventId = formatsFixture.cases[0]!.envelope.eventId
+    const signature = (secret: string) => createHmac("sha256", secret).update("1792198800.BODY").digest("hex")
+    expect(results.legacy).toEqual({ "X-TenuVault-Event-Id": eventId, "X-TenuVault-Timestamp": "1792198800", "X-TenuVault-Signature": signature("s3cret") })
+    expect(results.splunk).toEqual({ "X-TenuVault-Event-Id": eventId, Authorization: "Splunk hec-token" })
+    expect(results["datadog-signed"]).toEqual({ "X-TenuVault-Event-Id": eventId, "DD-API-KEY": "dd-key", "X-TenuVault-Timestamp": "1792198800", "X-TenuVault-Signature": signature("dd-key") })
+    expect(results.sumo).toEqual({ "X-TenuVault-Event-Id": eventId })
+    expect(results.none).toEqual({ "X-TenuVault-Event-Id": eventId })
   }, 60_000)
 
   it.runIf(Boolean(pwsh))("PowerShell builds the identical Teams card as TypeScript for every severity", () => {

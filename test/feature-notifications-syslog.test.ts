@@ -1,0 +1,215 @@
+import { readFileSync } from "node:fs"
+import { join } from "node:path"
+import { describe, expect, it } from "vitest"
+import { routes } from "../src/main/features/notifications"
+import { flushOutbox, outboxOf, watcherAlertsDocument } from "../src/main/features/notifications/service"
+import type { ChannelRecord } from "../src/main/features/notifications/model"
+import type { SyslogSendResult, SyslogTarget } from "../src/main/features/notifications/syslog"
+import { localFindings, normalizeWatcherDeployPlan } from "../src/main/features/notifications/watcher-deploy/preflight"
+import { backupEvent } from "../src/shared/notifications/envelope"
+import { emit } from "../src/main/features/notifications/service"
+import { DOMAINS } from "../src/main/features/domains"
+import { call, fakeDeps, TENANT_A, TENANT_B } from "./feature-helpers"
+
+const PATH = "/api/notifications"
+const CA = readFileSync(join(__dirname, "fixtures", "syslog", "ca.pem"), "utf8")
+
+function world(options: { answers?: SyslogSendResult[]; resolves?: string } = {}) {
+  let now = new Date("2026-11-30T12:00:00Z")
+  const sent: Array<{ target: SyslogTarget; frame: string }> = []
+  const answers = [...(options.answers ?? [])]
+  const deps = fakeDeps({
+    plans: { [TENANT_A]: "pro", [TENANT_B]: "community" },
+    now: () => now,
+    appVersion: "0.6.0",
+    syslog: {
+      hostname: () => "ADMIN-PC",
+      lookup: async () => [{ address: options.resolves ?? "198.51.99.7", family: 4 }],
+      send: async (target, frame) => {
+        sent.push({ target, frame })
+        return answers.shift() ?? { ok: true, address: "198.51.99.7", bytes: Buffer.byteLength(frame) }
+      },
+    },
+  })
+  return { deps, routes: routes(deps), sent, advance: (ms: number) => void (now = new Date(now.getTime() + ms)) }
+}
+
+async function addSyslog(w: ReturnType<typeof world>, extra: Record<string, unknown> = {}, tenantId = TENANT_A) {
+  return call(w.routes, PATH, { tenantId, action: "add-channel", kind: "syslog", host: "siem.example", ...extra })
+}
+
+describe("syslog over TLS channel", () => {
+  it("adds a syslog channel with defaults and never shows the CA PEM to the renderer", async () => {
+    const w = world()
+    const created = await addSyslog(w, { caPem: CA, format: "leef-1.0" })
+    expect(created.status).toBe(200)
+    const channel = created.body.channel
+    expect(channel).toMatchObject({ kind: "syslog", title: "siem.example", summary: "LEEF 1.0 over TLS to siem.example:6514." })
+    expect(channel.syslog).toMatchObject({ host: "siem.example", port: 6514, format: "leef-1.0", facility: 16, appName: "TenuVault", allowPrivate: false })
+    expect(channel.syslog.caCertificates[0].subject).toMatch(/TenuVault Test Syslog CA/)
+    expect(JSON.stringify(created.body)).not.toContain("BEGIN CERTIFICATE")
+    const status = await call(w.routes, PATH, { tenantId: TENANT_A, action: "get-status" })
+    expect(JSON.stringify(status.body)).not.toContain("BEGIN CERTIFICATE")
+    expect(status.body.syslogNote).toMatch(/only while TenuVault runs on this computer/)
+  })
+
+  it("asks for the private address confirmation with 409 and saves once it is given", async () => {
+    const w = world({ resolves: "10.20.30.40" })
+    const refused = await addSyslog(w)
+    expect(refused.status).toBe(409)
+    expect(refused.body.error).toMatch(/Allow a private network address/)
+    expect((await addSyslog(w, { allowPrivate: true })).status).toBe(200)
+    // The metadata address stays refused, confirmation or not.
+    expect((await addSyslog(w, { host: "169.254.169.254", allowPrivate: true })).status).toBe(400)
+  })
+
+  it("refuses plain mistakes in the form with a clear message", async () => {
+    const w = world()
+    expect((await addSyslog(w, { host: "siem.example:514" })).body.error).toMatch(/Port field/)
+    expect((await addSyslog(w, { port: 0 })).body.error).toMatch(/1 to 65535/)
+    expect((await addSyslog(w, { caPem: "-----BEGIN RSA PRIVATE KEY-----\nx\n-----END RSA PRIVATE KEY-----" })).body.error).toMatch(/private key/)
+  })
+
+  it("edits the collector, keeps the CA unless replaced or cleared, and keeps the rules", async () => {
+    const w = world()
+    const channel = (await addSyslog(w, { caPem: CA })).body.channel
+    const edited = await call(w.routes, PATH, { tenantId: TENANT_A, action: "update-channel", channelId: channel.id, port: 10514, format: "leef-2.0" })
+    expect(edited.status).toBe(200)
+    expect(edited.body.channel.syslog).toMatchObject({ port: 10514, format: "leef-2.0" })
+    expect(edited.body.channel.syslog.caCertificates).toHaveLength(1)
+    const cleared = await call(w.routes, PATH, { tenantId: TENANT_A, action: "update-channel", channelId: channel.id, clearCa: true })
+    expect(cleared.body.channel.syslog.caCertificates).toEqual([])
+  })
+
+  it("sends a test as one RFC 5425 frame with a test event", async () => {
+    const w = world()
+    const channel = (await addSyslog(w)).body.channel
+    const tested = await call(w.routes, PATH, { tenantId: TENANT_A, action: "test-channel", channelId: channel.id })
+    expect(tested.status).toBe(200)
+    expect(tested.body.delivery).toMatchObject({ ok: true, test: true })
+    expect(w.sent).toHaveLength(1)
+    const { frame, target } = w.sent[0]!
+    expect(target).toMatchObject({ host: "siem.example", port: 6514, allowPrivate: false })
+    const space = frame.indexOf(" ")
+    expect(Number(frame.slice(0, space))).toBe(Buffer.byteLength(frame.slice(space + 1), "utf8"))
+    expect(frame.slice(space + 1)).toMatch(/^<134>1 2026-11-30T12:00:00\.000Z ADMIN-PC TenuVault - test - CEF:0\|UgurLabs\|TenuVault\|0\.6\.0\|test\|/)
+    expect(frame).toContain("cs6=test")
+  })
+
+  it("shows the exact message in the preview and in the delivery view", async () => {
+    const w = world()
+    const channel = (await addSyslog(w, { format: "leef-2.0" })).body.channel
+    const preview = await call(w.routes, PATH, { tenantId: TENANT_A, action: "preview-event", channelId: channel.id })
+    expect(preview.body.syslogLine).toMatch(/^<134>1 .* - test - LEEF:2\.0\|UgurLabs\|TenuVault\|0\.6\.0\|test\|\^\|devTime=/)
+    expect(preview.body.syslogBytes).toBe(Buffer.byteLength(preview.body.syslogLine, "utf8"))
+    await call(w.routes, PATH, { tenantId: TENANT_A, action: "add-rule", eventTypes: ["backup.failed"], minSeverity: "info", channelIds: [channel.id] })
+    await emit(w.deps, TENANT_A, backupEvent({ tenantId: TENANT_A, status: "Failed", naturalKey: "job-1", occurredAt: "2026-11-30T11:00:00Z", source: "desktop" }))
+    const entry = outboxOf(w.deps, TENANT_A)[0]!
+    expect(entry.state).toBe("sent")
+    const detail = await call(w.routes, PATH, { tenantId: TENANT_A, action: "get-delivery", deliveryId: entry.id })
+    expect(detail.body.channelKind).toBe("syslog")
+    expect(w.sent.at(-1)!.frame.endsWith(detail.body.syslogLine)).toBe(true)
+  })
+
+  it("shows the message as it was sent, even after the channel was edited", async () => {
+    const w = world()
+    const channel = (await addSyslog(w)).body.channel
+    await call(w.routes, PATH, { tenantId: TENANT_A, action: "add-rule", eventTypes: ["backup.failed"], minSeverity: "info", channelIds: [channel.id] })
+    await emit(w.deps, TENANT_A, backupEvent({ tenantId: TENANT_A, status: "Failed", naturalKey: "job-9", occurredAt: "2026-11-30T11:00:00Z", source: "desktop" }))
+    const entry = outboxOf(w.deps, TENANT_A)[0]!
+    const sentFrame = w.sent.at(-1)!.frame
+    expect(sentFrame).toContain("CEF:0|")
+    await call(w.routes, PATH, { tenantId: TENANT_A, action: "update-channel", channelId: channel.id, format: "leef-2.0" })
+    const detail = await call(w.routes, PATH, { tenantId: TENANT_A, action: "get-delivery", deliveryId: entry.id })
+    expect(detail.body.syslogLine).toContain("CEF:0|")
+    expect(detail.body.syslogRebuilt).toBe(false)
+    expect(sentFrame.endsWith(detail.body.syslogLine)).toBe(true)
+    // The channel's own delivery log never carries the message.
+    const status = await call(w.routes, PATH, { tenantId: TENANT_A, action: "get-status" })
+    expect(JSON.stringify(status.body.channels)).not.toContain("CEF:0|")
+  })
+
+  it("retries network failures with backoff and fails certificate problems at once", async () => {
+    const w = world({ answers: [
+      { ok: false, retryable: true, code: "ECONNREFUSED", error: "siem.example on port 6514 refused the connection." },
+      { ok: true, address: "198.51.99.7", bytes: 10 },
+      { ok: false, retryable: false, code: "ERR_TLS_CERT_ALTNAME_INVALID", error: "The collector's certificate does not name siem.example." },
+    ] })
+    const channel = (await addSyslog(w)).body.channel
+    await call(w.routes, PATH, { tenantId: TENANT_A, action: "add-rule", eventTypes: ["backup.failed"], minSeverity: "info", channelIds: [channel.id] })
+    await emit(w.deps, TENANT_A, backupEvent({ tenantId: TENANT_A, status: "Failed", naturalKey: "job-1", occurredAt: "2026-11-30T11:00:00Z", source: "desktop" }))
+    let entry = outboxOf(w.deps, TENANT_A)[0]!
+    expect(entry).toMatchObject({ state: "pending", attempts: 1, lastError: expect.stringMatching(/refused/) })
+    expect(Date.parse(entry.nextAttemptAt) - Date.parse("2026-11-30T12:00:00Z")).toBe(30_000)
+    w.advance(30_000)
+    await flushOutbox(w.deps, TENANT_A)
+    entry = outboxOf(w.deps, TENANT_A)[0]!
+    expect(entry).toMatchObject({ state: "sent", attempts: 2 })
+
+    await emit(w.deps, TENANT_A, backupEvent({ tenantId: TENANT_A, status: "Failed", naturalKey: "job-2", occurredAt: "2026-11-30T11:05:00Z", source: "desktop" }))
+    const second = outboxOf(w.deps, TENANT_A).find((candidate) => candidate.eventId !== entry.eventId)!
+    expect(second).toMatchObject({ state: "failed", attempts: 1, lastError: expect.stringMatching(/does not name/) })
+    // The same event emitted again is deduped by eventId while sent; a failed one may queue again.
+    await emit(w.deps, TENANT_A, backupEvent({ tenantId: TENANT_A, status: "Failed", naturalKey: "job-1", occurredAt: "2026-11-30T11:00:00Z", source: "desktop" }))
+    expect(outboxOf(w.deps, TENANT_A).filter((candidate) => candidate.eventId === entry.eventId)).toHaveLength(1)
+  })
+
+  it("keeps the Pro gate: Community cannot add or test, but can turn off and remove", async () => {
+    const pro = world()
+    const channel = (await addSyslog(pro)).body.channel
+    const community = world()
+    const refused = await addSyslog(community, {}, TENANT_B)
+    expect(refused.status).toBe(402)
+    expect(community.sent).toHaveLength(0)
+    // A channel stored while licensed: move it to the community tenant's records to check the revoke paths.
+    const stored = community.deps.records.create<ChannelRecord>(
+      DOMAINS.notificationChannels,
+      TENANT_B,
+      { kind: "syslog", title: "SIEM", status: "enabled", summary: "", enabled: true, url: null, headerName: null, headerValue: null, signRequests: false, recipients: [], syslog: { host: "siem.example", port: 6514, format: "cef", facility: 16, appName: "TenuVault", allowPrivate: false, caPem: null, caCertificates: [] }, lastDelivery: null, deliveries: [] },
+      { actor: null, reason: "test" },
+    )
+    expect(channel.id).toBeTruthy()
+    expect((await call(community.routes, PATH, { tenantId: TENANT_B, action: "test-channel", channelId: stored.id })).status).toBe(402)
+    expect((await call(community.routes, PATH, { tenantId: TENANT_B, action: "update-channel", channelId: stored.id, port: 10514 })).status).toBe(402)
+    expect((await call(community.routes, PATH, { tenantId: TENANT_B, action: "revoke-disable-channel", channelId: stored.id })).status).toBe(200)
+    expect((await call(community.routes, PATH, { tenantId: TENANT_B, action: "revoke-channel", channelId: stored.id })).status).toBe(200)
+    expect(community.sent).toHaveLength(0)
+  })
+})
+
+describe("Azure watcher and syslog channels", () => {
+  it("leaves syslog channels out of the watcher's alerts and names the alerts that use them", async () => {
+    const w = world()
+    const syslog = (await addSyslog(w)).body.channel
+    const webhook = (await call(w.routes, PATH, { tenantId: TENANT_A, action: "add-channel", kind: "webhook", url: "https://hooks.example.test/x" })).body.channel
+    await call(w.routes, PATH, { tenantId: TENANT_A, action: "add-rule", title: "Only syslog", eventTypes: ["backup.failed"], minSeverity: "info", channelIds: [syslog.id] })
+    await call(w.routes, PATH, { tenantId: TENANT_A, action: "add-rule", title: "Both", eventTypes: ["intune.change"], minSeverity: "info", channelIds: [syslog.id, webhook.id] })
+    const { document, skipped, desktopOnlySyslog } = watcherAlertsDocument(w.deps, TENANT_A)
+    expect(document.alerts.map((alert) => alert.title)).toEqual(["Both"])
+    expect(document.alerts[0]!.destinations).toEqual(["webhook"])
+    expect(JSON.stringify(document)).not.toMatch(/syslog|siem\.example/)
+    expect(skipped).toEqual(["Only syslog"])
+    expect(desktopOnlySyslog).toEqual(["Only syslog", "Both"])
+    const exported = await call(w.routes, PATH, { tenantId: TENANT_A, action: "export-watcher-alerts" })
+    expect(exported.status).toBe(200)
+    expect(exported.body.desktopOnlySyslog).toEqual(["Only syslog", "Both"])
+  })
+
+  it("does not fail an export with only syslog channels, it just has nothing for the watcher", async () => {
+    const w = world()
+    const syslog = (await addSyslog(w)).body.channel
+    await call(w.routes, PATH, { tenantId: TENANT_A, action: "add-rule", title: "Only syslog", eventTypes: ["backup.failed"], minSeverity: "info", channelIds: [syslog.id] })
+    const exported = await call(w.routes, PATH, { tenantId: TENANT_A, action: "export-watcher-alerts" })
+    expect(exported.status).toBe(200)
+    expect(exported.body.document.alerts).toEqual([])
+    expect(exported.body.skipped).toEqual(["Only syslog"])
+  })
+
+  it("tells the watcher setup that syslog stays on this computer", async () => {
+    const w = world()
+    const syslog = (await addSyslog(w)).body.channel
+    await call(w.routes, PATH, { tenantId: TENANT_A, action: "add-rule", title: "SIEM", eventTypes: ["backup.failed"], minSeverity: "info", channelIds: [syslog.id] })
+    const findings = localFindings(w.deps, TENANT_A, normalizeWatcherDeployPlan(w.deps, TENANT_A, {}))
+    expect(findings).toContainEqual(expect.objectContaining({ severity: "warn", code: "syslog-desktop-only", message: expect.stringMatching(/The alert SIEM sends to syslog only while this computer is on/) }))
+  })
+})

@@ -6,6 +6,8 @@ import { NOTIFICATION_EVENT_TYPES, testEvent } from "../../../shared/notificatio
 import { changeEvent } from "../../../shared/notifications/audit"
 import { describeConditions, hasConditions, isChangeEventType, parseConditions, parseDelivery, watcherAlertsHash } from "../../../shared/notifications/alerts"
 import { DEFAULT_CARD_LAYOUT, isDefaultLayout, parseCardLayout, styleIssues } from "../../../shared/notifications/layout"
+import { isWebhookFormat, WEBHOOK_FORMATS, webhookBody } from "../../../shared/notifications/formats"
+import { channelFormat, isWebhookPreset, WEBHOOK_FORMAT_INFO, WEBHOOK_PRESET_INFO } from "../../../shared/notifications/webhook-presets"
 import type { FeatureDeps } from "../deps"
 import { normalizeBackupStatus } from "../../../portal/lib/backup-health"
 import type { BackupSummary } from "../../../portal/components/backup/types"
@@ -28,6 +30,8 @@ import {
   type RuleRecord,
 } from "./model"
 import { watcherPreflight } from "./watcher-deploy/preflight"
+import { validateSyslogSettings, type SyslogSettingsInput } from "./syslog"
+import { publicSyslogSettings, SYSLOG_FORMAT_LABELS, type SyslogSettings } from "../../../shared/notifications/syslog"
 import { cancelWatcherDeploy, confirmWatcherDeploy, markInterruptedWatcherDeploys, publicWatcherDeploy, resumePendingWatcherHandovers, resumeWatcherDeploy, startWatcherDeploy, watcherDeployOf, WatcherDeployError } from "./watcher-deploy/engine"
 import { EMPTY_WATCHER_DEPLOY_ACK, type WatcherDeployAck, type WatcherDeployPlanInput } from "../../../shared/notifications/watcher-deploy"
 import {
@@ -37,12 +41,15 @@ import {
   channelsOf,
   layoutOf,
   checkWatcher,
+  syslogMessageOf,
+  channelLogEntry,
   copyRulesToTenants,
   defaultAuditWatch,
   previewChangeAlert,
   retryDelivery,
   defaultConditionalAccessWatch,
   deliverToChannel,
+  describeWebhookRequest,
   emit,
   outboxOf,
   pollAuditWatch,
@@ -50,6 +57,7 @@ import {
   saveAuditWatch,
   pushWatcherAlerts,
   saveWatcherSync,
+  sentAsFor,
   syncWatcherAlerts,
   tick,
   uncoveredWatcherEvents,
@@ -67,6 +75,10 @@ export const KNOWN_AUDIT_CATEGORIES = [
   "Role", "SoftwareUpdates",
 ] as const
 
+/** Shown with every syslog channel: it never runs anywhere but here. */
+export const SYSLOG_RUNTIME_NOTE =
+  "Syslog channels send only while TenuVault runs on this computer, and only to a collector this computer can reach. The Azure watcher does not send to them."
+
 export const RUNTIME_NOTE =
   "Desktop alerts and change watching run only while TenuVault is running on this computer and you are signed in to the tenant. For alerts while this computer is off, set up the Azure watcher runbook and copy your alerts to it. Undelivered notifications stay queued and retry on the next launch."
 
@@ -76,6 +88,7 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
     "get-status": ({ tenantId, deps, plan }) => ({
       licensed: allows(plan, "notifications"),
       runtimeNote: RUNTIME_NOTE,
+      syslogNote: SYSLOG_RUNTIME_NOTE,
       channels: channelsOf(deps, tenantId).map(publicChannel),
       rules: rulesOf(deps, tenantId).map(publicRule),
       auditWatch: publicAuditWatch(auditWatchOf(deps, tenantId)),
@@ -96,27 +109,27 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
       })),
     }),
 
-    "add-channel": ({ tenantId, body, deps, actor }) => {
+    "add-channel": async ({ tenantId, body, deps, actor }) => {
       const channels = channelsOf(deps, tenantId)
       if (channels.length >= MAX_CHANNELS) throw new FeatureError("Remove a channel before adding another.")
-      if (!isChannelKind(body.kind)) throw new FeatureError("kind must be local, webhook, teams or email")
+      if (!isChannelKind(body.kind)) throw new FeatureError("kind must be local, webhook, teams, email or syslog")
       const kind = body.kind
       if (kind === "local" && channels.some((channel) => channel.kind === "local")) throw new FeatureError("Local notifications are already set up for this tenant.", 409)
       let url: string | null = null
       let headerName: string | null = null
       let headerValue: string | null = null
+      let signRequests = false
+      let format: ChannelRecord["format"]
+      let preset: ChannelRecord["preset"]
       if (kind === "webhook" || kind === "teams") {
         const checked = validateWebhookUrl(text(body, "url", 2000))
         if (!checked.ok) throw new FeatureError(checked.error)
         url = checked.url
       }
       if (kind === "webhook") {
-        headerName = optionalText(body, "headerName", 64)
-        headerValue = optionalText(body, "headerValue", 2000)
-        const signing = bool(body, "signRequests") ?? false
-        if (signing && !headerValue) throw new FeatureError("Request signing needs a secret value.")
-        const header = validateHeader(headerName, headerValue)
-        if (!header.ok && !(signing && !headerName && headerValue)) throw new FeatureError(header.error)
+        const settings = webhookSettings({ headerName: optionalText(body, "headerName", 64), headerValue: optionalText(body, "headerValue", 2000), signRequests: bool(body, "signRequests") ?? false }, body, true)
+        checkWebhookHeader(settings)
+        ;({ headerName, headerValue, signRequests, format, preset } = settings)
       }
       let recipients: ChannelRecord["recipients"] = []
       if (kind === "email") {
@@ -124,18 +137,22 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
         if (!parsed.ok) throw new FeatureError(parsed.error)
         recipients = parsed.recipients
       }
-      const fallbackTitle = kind === "local" ? "This computer" : kind === "email" ? "Email" : kind === "teams" ? "Teams channel" : new URL(url!).hostname
+      let syslog: SyslogSettings | null = null
+      if (kind === "syslog") syslog = await syslogSettings(deps, body, null)
+      const fallbackTitle = kind === "local" ? "This computer" : kind === "email" ? "Email" : kind === "teams" ? "Teams channel" : kind === "syslog" ? syslog!.host : new URL(url!).hostname
       const value: ChannelRecord = {
         kind,
         title: optionalText(body, "title", 120) ?? fallbackTitle,
         status: "enabled",
-        summary: summaryFor(kind, url),
+        summary: kind === "syslog" ? summaryFor(kind, url, undefined, syslog) : summaryFor(kind, url, { format, preset }),
         enabled: true,
         url,
         headerName,
         headerValue,
-        signRequests: kind === "webhook" ? bool(body, "signRequests") ?? false : false,
+        signRequests,
+        ...(kind === "webhook" ? { format, preset } : {}),
         recipients,
+        ...(syslog ? { syslog } : {}),
         lastDelivery: null,
         deliveries: [],
       }
@@ -143,7 +160,7 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
       return { channel: publicChannel(created) }
     },
 
-    "update-channel": ({ tenantId, body, deps, actor }) => {
+    "update-channel": async ({ tenantId, body, deps, actor }) => {
       const channel = requireChannel(deps, tenantId, body)
       const changes: Partial<ChannelRecord> = {}
       const notes: string[] = []
@@ -157,7 +174,7 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
         const checked = validateWebhookUrl(text(body, "url", 2000))
         if (!checked.ok) throw new FeatureError(checked.error)
         changes.url = checked.url
-        changes.summary = summaryFor(channel.kind, checked.url)
+        changes.summary = summaryFor(channel.kind, checked.url, channel)
         notes.push("URL replaced")
       }
       const clearSecret = bool(body, "clearSecret") === true
@@ -166,12 +183,7 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
         const headerName = clearSecret ? null : body.headerName !== undefined ? optionalText(body, "headerName", 64) : channel.headerName
         const replaced = optionalText(body, "headerValue", 2000)
         const headerValue = clearSecret ? null : replaced ?? channel.headerValue
-        const signing = clearSecret ? false : bool(body, "signRequests") ?? channel.signRequests
-        if (signing && !headerValue) throw new FeatureError("Request signing needs a secret value.")
-        if (headerName || headerValue) {
-          const header = validateHeader(headerName, headerValue)
-          if (!header.ok && !(signing && !headerName && headerValue)) throw new FeatureError(header.error)
-        }
+        // Checked below against the preset the channel ends up with, which may fix the header name.
         changes.headerName = headerValue ? headerName : null
         changes.headerValue = headerValue
         if (clearSecret) changes.signRequests = false
@@ -183,6 +195,24 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
         if (signRequests && !secret) throw new FeatureError("Request signing needs a secret value.")
         changes.signRequests = signRequests
         notes.push(signRequests ? "signing on" : "signing off")
+      }
+      // A preset fixes or defaults the header and allows some formats; every webhook change is
+      // checked against the preset it ends up with.
+      if (channel.kind === "webhook" && (body.preset !== undefined || body.format !== undefined || body.headerName !== undefined || body.headerValue !== undefined || clearSecret)) {
+        const before = channelFormat(channel)
+        const settings = webhookSettings({ ...channel, ...changes }, body, false)
+        checkWebhookHeader(settings)
+        if (channel.headerValue && !settings.headerValue && !clearSecret) notes.push("secret removed")
+        Object.assign(changes, settings)
+        if (settings.preset !== before.preset) notes.push(`preset ${WEBHOOK_PRESET_INFO[settings.preset].label}`)
+        if (settings.format !== before.format) notes.push(`format ${WEBHOOK_FORMAT_INFO[settings.format].label}`)
+        changes.summary = summaryFor(channel.kind, changes.url ?? channel.url, settings)
+      }
+      if (channel.kind === "syslog" && SYSLOG_FIELDS.some((key) => body[key] !== undefined)) {
+        const syslog = await syslogSettings(deps, body, channel.syslog ?? null)
+        changes.syslog = syslog
+        changes.summary = summaryFor("syslog", null, undefined, syslog)
+        notes.push("collector settings changed")
       }
       if (channel.kind === "email" && body.recipients !== undefined) {
         const parsed = parseRecipients(body.recipients)
@@ -229,7 +259,7 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
       // The layout editor sends a test with the layout being edited, before it is saved.
       const layout = body.layout !== undefined ? parseCardLayout(body.layout) : undefined
       if (layout && styleIssues(layout.base).length) throw new FeatureError(styleIssues(layout.base)[0]!.message)
-      const delivery = await deliverToChannel(deps, tenantId, channel, envelope, layout)
+      const delivery = channelLogEntry(await deliverToChannel(deps, tenantId, channel, envelope, layout))
       const updated = deps.records.update<ChannelRecord>(DOMAINS.notificationChannels, tenantId, channel.id, (value) => ({ ...value, lastDelivery: delivery, deliveries: [...value.deliveries, delivery].slice(-20) }), { actor, reason: delivery.ok ? "Test delivery succeeded" : `Test delivery failed: ${delivery.error ?? "unknown error"}` })
       return { delivery, channel: publicChannel(updated!) }
     },
@@ -237,7 +267,14 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
     "preview-event": ({ tenantId, body, deps }) => {
       const channel = typeof body.channelId === "string" ? requireChannel(deps, tenantId, body) : null
       const envelope = testEvent({ tenantId, tenantName: deps.tenant(tenantId)?.name ?? null, occurredAt: deps.now().toISOString(), channelTitle: channel?.title ?? "Preview", source: "desktop" })
-      return { body: JSON.stringify(envelope, null, 2), envelope }
+      if (channel?.kind === "webhook") {
+        const sentAs = sentAsFor(deps, channel)
+        const built = webhookBody(envelope, { format: sentAs.format, datadog: sentAs.preset === "datadog", deviceVersion: sentAs.deviceVersion })
+        return { body: built.contentType === "application/json" ? JSON.stringify(JSON.parse(built.body), null, 2) : built.body, envelope, format: sentAs.format }
+      }
+      // A syslog channel shows the exact message it sends (without the octet count in front).
+      const syslog = channel?.kind === "syslog" ? syslogMessageOf(deps, channel, envelope) : null
+      return { body: JSON.stringify(envelope, null, 2), envelope, ...(syslog ? { syslogLine: syslog.message, syslogBytes: syslog.bytes } : {}) }
     },
 
     "add-rule": ({ tenantId, body, deps, actor }) => {
@@ -289,7 +326,7 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
       const envelope = sampleAlertEnvelope(deps, tenantId, rule)
       const results = []
       for (const channel of channels) {
-        const delivery = await deliverToChannel(deps, tenantId, channel, envelope)
+        const delivery = channelLogEntry(await deliverToChannel(deps, tenantId, channel, envelope))
         deps.records.update<ChannelRecord>(DOMAINS.notificationChannels, tenantId, channel.id, (value) => ({ ...value, lastDelivery: delivery, deliveries: [...value.deliveries, delivery].slice(-20) }), { actor, reason: delivery.ok ? `Alert test for ${rule.title} delivered` : `Alert test for ${rule.title} failed: ${delivery.error ?? "unknown error"}` })
         results.push({ channelId: channel.id, channelTitle: channel.title, ok: delivery.ok, error: delivery.error })
       }
@@ -359,10 +396,10 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
     // The alerts as the Azure watcher reads them (setup -AlertRulesPath). Channels become kinds
     // of destinations, because the watcher has its own webhook, Teams URL and mail settings.
     "export-watcher-alerts": ({ tenantId, deps }) => {
-      const { document, skipped } = watcherAlertsDocument(deps, tenantId)
+      const { document, skipped, desktopOnlySyslog } = watcherAlertsDocument(deps, tenantId)
       // Events the watcher produces that no copied alert takes stop reaching any destination.
       const uncovered = uncoveredWatcherEvents(document)
-      return { document, json: JSON.stringify(document, null, 2), skipped, uncovered }
+      return { document, json: JSON.stringify(document, null, 2), skipped, uncovered, desktopOnlySyslog }
     },
 
     // Policy names from the newest backup and setting names seen in recent alerts, for the
@@ -423,7 +460,11 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
       const entry = outboxOf(deps, tenantId).find((candidate) => candidate.id === text(body, "deliveryId", 100))
       if (!entry) throw new FeatureError("Delivery not found", 404)
       const channel = channelsOf(deps, tenantId).find((candidate) => candidate.id === entry.channelId)
-      return { id: entry.id, state: entry.state, attempts: entry.attempts, lastError: entry.lastError, sentAt: entry.sentAt, channelTitle: entry.channelTitle, channelKind: channel?.kind ?? null, envelope: entry.envelope }
+      // A webhook delivery shows the body exactly as it was built, with secrets and the address path hidden.
+      const request = channel?.kind === "webhook" ? describeWebhookRequest(channel, entry.envelope, entry.sentAs ?? sentAsFor(deps, channel)) : null
+      // The message of the last attempt as sent; one not yet attempted is built from the channel as it is now.
+      const syslog = entry.syslogSent ?? (channel?.kind === "syslog" ? syslogMessageOf(deps, channel, entry.envelope) : null)
+      return { id: entry.id, state: entry.state, attempts: entry.attempts, lastError: entry.lastError, sentAt: entry.sentAt, channelTitle: entry.channelTitle, channelKind: channel?.kind ?? null, envelope: entry.envelope, request, ...(syslog ? { syslogLine: syslog.message, syslogBytes: syslog.bytes, syslogRebuilt: !entry.syslogSent } : {}) }
     },
 
     "retry-delivery": async ({ tenantId, body, deps, actor }) => {
@@ -647,11 +688,75 @@ export function start(deps: FeatureDeps): () => void {
   return () => clearInterval(timer)
 }
 
-function summaryFor(kind: ChannelRecord["kind"], url: string | null): string {
+/** The request fields of a syslog channel. */
+const SYSLOG_FIELDS = ["host", "port", "format", "facility", "appName", "allowPrivate", "caPem", "clearCa"] as const
+
+/** Syslog settings from a request, merged into the current ones on edit, with the address rule applied. */
+async function syslogSettings(deps: FeatureDeps, body: Body, current: SyslogSettings | null): Promise<SyslogSettings> {
+  const input: SyslogSettingsInput = {
+    host: body.host === undefined ? undefined : text(body, "host", 300),
+    port: body.port,
+    format: body.format,
+    facility: body.facility,
+    appName: body.appName === undefined ? undefined : optionalText(body, "appName", 100),
+    allowPrivate: bool(body, "allowPrivate"),
+    caPem: body.caPem === undefined || body.caPem === null ? undefined : typeof body.caPem === "string" ? body.caPem : (() => { throw new FeatureError("caPem must be text") })(),
+    clearCa: bool(body, "clearCa"),
+  }
+  const checked = await validateSyslogSettings(input, current, { now: deps.now(), lookup: deps.syslog?.lookup })
+  if (!checked.ok) throw new FeatureError(checked.error, checked.status)
+  return checked.settings
+}
+
+function summaryFor(kind: ChannelRecord["kind"], url: string | null, webhook?: Pick<ChannelRecord, "format" | "preset">, syslog: SyslogSettings | null = null): string {
   if (kind === "local") return "System notifications on this computer."
+  if (kind === "syslog") return syslog ? `${SYSLOG_FORMAT_LABELS[syslog.format].split(" (")[0]} over TLS to ${syslog.host.includes(":") ? `[${syslog.host}]` : syslog.host}:${syslog.port}.` : "Syslog over TLS."
   if (kind === "email") return "Email through Microsoft Graph."
   if (kind === "teams") return "Adaptive Card to a Teams Workflows webhook."
-  return `POST to ${urlHost(url) ?? "a webhook"}.`
+  const { format, preset } = channelFormat(webhook ?? {})
+  if (format === "envelope-v1" && preset === "generic") return `POST to ${urlHost(url) ?? "a webhook"}.`
+  return `POST to ${urlHost(url) ?? "a webhook"} as ${WEBHOOK_FORMAT_INFO[format].label}${preset === "generic" ? "" : ` (${WEBHOOK_PRESET_INFO[preset].label})`}.`
+}
+
+type WebhookSettings = Pick<ChannelRecord, "headerName" | "headerValue" | "signRequests"> & { format: NonNullable<ChannelRecord["format"]>; preset: NonNullable<ChannelRecord["preset"]> }
+
+/**
+ * Applies the preset and format of a request to a webhook's header fields. A preset with a
+ * fixed header (Splunk, Datadog) always uses its header name and needs a secret; Sumo Logic
+ * takes none, because its address is the credential; Elastic Agent suggests a header name.
+ * Without a format, a new preset brings its default and an unchanged one keeps the stored one.
+ */
+function webhookSettings(current: Pick<ChannelRecord, "headerName" | "headerValue" | "signRequests" | "format" | "preset">, body: Body, creating: boolean): WebhookSettings {
+  if (body.preset !== undefined && !isWebhookPreset(body.preset)) throw new FeatureError(`preset must be one of: ${Object.keys(WEBHOOK_PRESET_INFO).join(", ")}`)
+  if (body.format !== undefined && !isWebhookFormat(body.format)) throw new FeatureError(`format must be one of: ${WEBHOOK_FORMATS.join(", ")}`)
+  const stored = channelFormat(current)
+  const preset = isWebhookPreset(body.preset) ? body.preset : creating ? "generic" : stored.preset
+  const info = WEBHOOK_PRESET_INFO[preset]
+  let format: WebhookSettings["format"]
+  if (isWebhookFormat(body.format)) {
+    if (!info.formats.includes(body.format)) throw new FeatureError(`${info.label} takes ${info.formats.map((entry) => WEBHOOK_FORMAT_INFO[entry].label).join(" or ")}.`)
+    format = body.format
+  } else {
+    format = !creating && preset === stored.preset ? stored.format : preset === "generic" ? "envelope-v1" : info.formats[0]!
+  }
+  let { headerName, headerValue, signRequests } = current
+  if (!info.usesSecret) {
+    headerName = null
+    headerValue = null
+    signRequests = false
+  } else if (info.headerName && !info.headerEditable) {
+    headerName = info.headerName
+    if (!headerValue) throw new FeatureError(`${info.label} needs the ${info.secretLabel}.`)
+  } else if (info.headerName && !headerName && headerValue && !signRequests) {
+    headerName = info.headerName
+  }
+  return { headerName, headerValue, signRequests, format, preset }
+}
+
+function checkWebhookHeader(settings: WebhookSettings): void {
+  if (settings.signRequests && !settings.headerValue) throw new FeatureError("Request signing needs a secret value.")
+  const header = validateHeader(settings.headerName, settings.headerValue)
+  if (!header.ok && !(settings.signRequests && !settings.headerName && settings.headerValue)) throw new FeatureError(header.error)
 }
 
 function ruleSummary(rule: RuleRecord): string {
@@ -801,7 +906,9 @@ export function publicChannel(channel: Stored<ChannelRecord>) {
     headerName: channel.headerName,
     hasSecret: Boolean(channel.headerValue),
     signRequests: channel.signRequests,
+    ...(channel.kind === "webhook" ? channelFormat(channel) : {}),
     recipients: channel.recipients,
+    syslog: channel.syslog ? publicSyslogSettings(channel.syslog) : null,
     lastDelivery: channel.lastDelivery,
     deliveries: channel.deliveries,
     history: channel.history.map(({ at, actor, reason }) => ({ at, actor, reason })),

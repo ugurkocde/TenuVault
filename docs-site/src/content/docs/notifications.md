@@ -3,7 +3,7 @@ title: "Alerts"
 description: Get backup, restore, drift, Intune and Conditional Access change alerts in Teams, by email or webhook, for the policies you pick, with the names of the settings that changed, on this computer or from Azure while it is off.
 ---
 
-Notifications tell you when a backup fails or misses its time, when a restore only partly succeeds, when drift is found between backups, when something changed in Intune or Conditional Access, and when the Backup Reader certificate or the Azure watcher needs attention. You set them up on the **Alerts** page in the sidebar, for the tenant selected there. It has four tabs: **Alerts** (what is sent where), **Channels** (Teams, email, webhooks and this computer, with the Teams card layout), **Change watching** (the Intune and Conditional Access audit logs) and **Deliveries** (what was sent, failed or is waiting to retry). **Settings** > **Notifications** links there. Notifications are a Pro feature. Turning a channel off or removing it always works, on every plan.
+Notifications tell you when a backup fails or misses its time, when a restore only partly succeeds, when drift is found between backups, when something changed in Intune or Conditional Access, and when the Backup Reader certificate or the Azure watcher needs attention. You set them up on the **Alerts** page in the sidebar, for the tenant selected there. It has four tabs: **Alerts** (what is sent where), **Channels** (Teams, email, webhooks, syslog over TLS and this computer, with the Teams card layout), **Change watching** (the Intune and Conditional Access audit logs) and **Deliveries** (what was sent, failed or is waiting to retry). **Settings** > **Notifications** links there. Notifications are a Pro feature. Turning a channel off or removing it always works, on every plan.
 
 Nothing is sent until you add a channel and an alert. A **channel** is a destination. An **alert** picks which events go to which channels, and for Intune and Conditional Access changes, which changes: for example only updates to one compliance policy, each in its own message with the names of the settings that changed.
 
@@ -46,6 +46,67 @@ Two optional protections:
 * Request signing: every request gets an `X-TenuVault-Timestamp` header (unix seconds) and an `X-TenuVault-Signature` header with the hex HMAC-SHA256 of `timestamp + "." + raw body`, keyed with your secret. Every request also carries `X-TenuVault-Event-Id`, the same `eventId` as in the body, so your receiver can drop duplicates.
 
 Webhook addresses must be public https addresses. Localhost and private network addresses are refused. Only the address as written is checked; a public name that resolves to a private address is not detected.
+
+#### Send to a log platform
+
+**Send to** picks where the webhook posts. A preset fills in the secret header and the body format for you. It never holds a secret: you paste the token or key yourself, and it stays on this computer like any webhook secret.
+
+| Send to | Address | Secret | Body formats |
+| --- | --- | --- | --- |
+| Generic webhook | Any public https address | Optional header of your choice, optional signing | Standard JSON (default), Flat JSON, CEF |
+| Splunk HEC (raw) | `https://<host>:8088/services/collector/raw`, on Splunk Cloud `https://http-inputs-<stack>.splunkcloud.com/services/collector/raw` | HEC token in `Authorization`. Paste the token alone; TenuVault sends `Splunk <token>` | Flat JSON (default), CEF, Standard JSON |
+| Datadog | `https://http-intake.logs.<site>/api/v2/logs`, for example `datadoghq.com` or `datadoghq.eu` | API key in `DD-API-KEY` | Flat JSON |
+| Sumo Logic | The address of an HTTP Logs and Metrics Source | None: the address is the credential, so keep it private | Flat JSON (default), CEF, Standard JSON |
+| Elastic Agent | The address of the Custom HTTP Endpoint Logs integration | A secret header, `X-Elastic-Secret` by default. Set the same name and value in the integration | Flat JSON (default), Standard JSON |
+
+For Splunk, add `?sourcetype=_json` to the address when you send JSON, so Splunk extracts the fields, and turn indexer acknowledgment off for the token. For Elastic Agent, leave the integration's own HMAC check off: TenuVault signs the timestamp and the body together, which that check does not expect. Datadog gets each event as a log with `ddsource` and `service` set to `tenuvault`, `ddtags` with the tenant id and event type, and the title as `message`.
+
+**Body format** decides what the request body is:
+
+* **Standard JSON**: the full event, schema `tenuvault.notification/v1`, as described above. Channels set up before body formats existed keep sending exactly this.
+* **Flat JSON**: one flat object per event with no nested lists, easy to index. See [Flat JSON fields](#flat-json-fields).
+* **CEF**: one ArcSight Common Event Format line, sent as `text/plain`. See [CEF fields](#cef-fields).
+
+Request signing works with every format and always covers the exact body that is sent. **Send test** and **Preview event** use the channel's format, and **View** on the **Deliveries** tab shows a webhook delivery as it was sent: the body byte for byte and the headers, with secrets and the path of the address hidden.
+
+#### Flat JSON fields
+
+| Field | Value |
+| --- | --- |
+| `schema` | `tenuvault.notification.flat/v1` |
+| `eventId` | The event id, the same on every retry and in the `X-TenuVault-Event-Id` header |
+| `eventType` | The event type, for example `backup.failed` or `intune.change` |
+| `severity` | `info`, `warning` or `critical` |
+| `tenantId` | The tenant id |
+| `tenantName` | The tenant name, or `null` when unknown |
+| `occurredAt` | When it happened, ISO 8601 in UTC with milliseconds |
+| `title`, `summary` | The title and summary of the event |
+| `source` | `desktop` or `azure-watcher` |
+| `test` | `true` for a test send, else `false` |
+| `itemCount` | How many lines the event lists |
+| `moreCount` | How many further lines were left out |
+| `items` | The listed lines as one text, separated by `; `, at most 2,000 characters, ending in `(+N more)` when lines were left out |
+| `detail_<name>` | One field per detail line of the event, named after its label in lower case with other characters as `_`, for example `detail_policies_saved`. A repeated name gets `_2`, `_3` |
+
+#### CEF fields
+
+The header is `CEF:0|UgurLabs|TenuVault|<app version>|<event type>|<title>|<severity>`. Severity maps `info` to 3 (Low), `warning` to 6 (Medium) and `critical` to 9 (Very-High).
+
+| Key | Value |
+| --- | --- |
+| `rt` | When it happened, in milliseconds since 1970 |
+| `externalId` | The event id |
+| `cat` | The event family, for example `backup`, `restore`, `drift` or `intune` |
+| `msg` | The summary |
+| `cnt` | Lines listed plus lines left out, when the event has lines |
+| `cs1` (`cs1Label=Tenant ID`) | The tenant id |
+| `cs2` (`cs2Label=Tenant name`) | The tenant name, when known |
+| `cs3` (`cs3Label=Source`) | `desktop` or `azure-watcher` |
+| `cs4` (`cs4Label=Details`) | The detail lines as `Label: value` pairs separated by `; ` |
+| `cs5` (`cs5Label=Items`) | The listed lines, as in flat JSON |
+| `cs6` (`cs6Label=Flags`) | `test` for a test send, `truncated` when the line was shortened |
+
+In header fields, `\` is sent as `\\` and `|` as `\|`. In extension values, `\` is sent as `\\`, `=` as `\=` and a line break as `\n`. One line is at most 4,096 bytes in UTF-8, well under the 8,192 byte event size many SIEMs cut at. When an event is longer, TenuVault leaves out lines from the end first, then detail lines, then shortens the summary and finally the title, and sets `cs6` to `truncated`.
 
 ### Teams channel (Workflows)
 
@@ -95,6 +156,41 @@ Recipients can be:
 Mail arrives as HTML with a severity badge, one row per change with a colored verb marker (created, updated, deleted, assigned, unassigned), readable UTC times, and, for Intune change digests, a button into the Intune admin center. The same design is used by the desktop app and the Azure watcher. Links in mail are fixed Microsoft addresses chosen by TenuVault; links from tenant data are never rendered.
 
 ![An Intune change digest as HTML email with severity badge, verb markers and an admin center button](/images/notifications/notifications-email.png)
+
+### Syslog over TLS
+
+A syslog over TLS channel sends each event as one syslog message to a SIEM collector, such as an ArcSight SmartConnector or a QRadar event collector. Use it when your SIEM takes syslog rather than an https webhook.
+
+It only works from this computer. TenuVault sends while it runs here, and only to a collector this computer can reach, on your network or through VPN. The Azure watcher cannot reach a collector inside your network, so it never sends to syslog channels. An alert that sends to a syslog channel says so on its row, and an alert that sends only to channels on this computer stops while the computer is off.
+
+To add one, open **Channels**, choose **Add channel** and pick **Syslog over TLS (SIEM collector)**:
+
+* **Host** and **Port**: the collector's DNS name or IP address, and its TLS syslog port, 6514 by default. Use the name in the collector's certificate.
+* **Format**: CEF (ArcSight and most SIEMs), LEEF 1.0 or LEEF 2.0 (QRadar).
+* **Facility**: local0 (16) by default. The syslog severity follows the event: info is 6, warning is 4, critical is 2.
+* **App name**: `TenuVault` by default, sent as the APP-NAME of every message so the collector can filter on it.
+* **CA certificate** (optional): paste the PEM of the CA that issued the collector's certificate, or load the `.pem` or `.crt` file. TenuVault trusts this computer's certificate store plus these certificates. The app shows their subject, expiry and fingerprint, never the PEM. Paste the CA, not the collector's own certificate: the form refuses a certificate that is not a CA, or that has expired or is not valid yet. Never paste a private key; the form refuses one.
+* **Allow a private network address**: collectors usually sit inside your network. Webhooks refuse private addresses, so a syslog channel asks you to confirm once that its host may be private, loopback or internal. Without that, a host that is or resolves to such an address is refused. Link-local addresses (`169.254.0.0/16` with the cloud metadata service, `fe80::/10`), unspecified, multicast and broadcast addresses stay refused either way.
+
+TenuVault resolves the host for every delivery, checks every address it gets against these rules and connects to the address it checked, so a name cannot switch to a refused address between the check and the connection. IPv6 tunnel and special purpose ranges (Teredo, NAT64 for local use, ORCHID, benchmarking, discard and site-local) are refused too, and a 6to4 address is judged by the IPv4 address it carries.
+
+What is sent:
+
+* One TLS connection per delivery, TLS 1.2 or later, with the certificate and host name always checked. There is no plain TCP, no UDP and no way to turn certificate checks off. Client certificates (mutual TLS) are not supported.
+* One RFC 5424 message per event, framed with its length in bytes as RFC 5425 describes: `<PRI>1 TIMESTAMP HOSTNAME TenuVault - MSGID - MSG`. TIMESTAMP is when the event happened, in UTC. HOSTNAME is this computer's name. MSGID is the event type, such as `backup.failed`. MSG is the event in CEF or LEEF, with the same content a webhook gets: names, ids, counts, statuses, timestamps and the names of changed settings, never setting values or secrets.
+* At most 4,096 bytes per message. A larger event is shortened, changed items first, and marked as truncated (`truncated` in the CEF `cs6` flags, `truncated=true` in LEEF). The left out items are counted, and TenuVault keeps the whole event.
+
+**Send test** sends a made up event marked as a test. **Preview event** shows the exact message. On the **Deliveries** tab, **View** shows it as **Syslog message**: the message of the last attempt as it was sent, or, before the first attempt, as the channel would send it now.
+
+Syslog has no receipt. **Delivered** means the TLS write finished and the connection closed cleanly, not that the collector parsed the event. Check on the collector that events arrive. Network problems (connection refused, timeouts, a host that does not resolve here) retry like other channels. Certificate problems, a refused address and a port that does not speak TLS fail at once with a message that names the fix, because they only change when you change the channel or the collector. Use **Retry** on the delivery after fixing it.
+
+**ArcSight.** Use a Syslog NG Daemon SmartConnector with a TLS listener (RFC 5425), and give it a certificate whose name matches the host you enter in TenuVault. Pick **CEF**. The CEF header names vendor `UgurLabs`, product `TenuVault`, the app version and the event type as the event class.
+
+**QRadar.** Add a **Universal LEEF** log source with the **TLS Syslog** protocol on the event collector, with a certificate whose name matches the host you enter in TenuVault. Pick **LEEF 1.0** or **LEEF 2.0**. LEEF events use vendor `UgurLabs`, product `TenuVault` and the event type as the event ID, with `devTime`, `sev`, `cat` and, when every change in an event has the same opted in actor, `usrName`. QRadar's TCP syslog log sources accept 4,096 bytes per event by default, and TenuVault keeps every message within that. You can raise a log source's maximum payload length in QRadar for other sources that send more; TenuVault messages stay at 4,096 bytes or less either way.
+
+**A relay in between.** If an rsyslog relay forwards the events, it turns the tabs between LEEF 1.0 attributes into `#011` by default. Pick **LEEF 2.0**, which uses `^` between attributes, or turn off `EscapeControlCharactersOnReceive` on the relay.
+
+Not yet checked against a live ArcSight or QRadar: the messages were tested against a local TLS test server and against rsyslog over TLS, and the formats follow the CEF and LEEF guides. Tell us if your collector parses a field differently.
 
 ## Alerts
 
@@ -249,6 +345,8 @@ One full setup run looks like this. The storage account is the one from the back
   -MailRecipients team@contoso.com
 ```
 
+The watcher webhook sends the same bodies as the desktop app (runbook 1.6.0 and later). `-WebhookFormat` picks `envelope-v1` (Standard JSON, the default), `flat-json` or `cef`, `-WebhookPreset` names the preset (`splunk-raw`, `datadog`, `sumo` or `elastic-agent`), and `-WebhookHeaderName` sends `-WebhookSecret` in that header, for example `Authorization` for Splunk or `DD-API-KEY` for Datadog. Without `-WebhookHeaderName`, `-WebhookSecret` stays the signing key, as before; add `-WebhookSignRequests` to sign as well as send the header. A watcher created from the app copies all of this from the webhook channel you pick. To change an existing watcher, run the setup script again with these parameters: **Update watcher** sends alerts, not destinations.
+
 ### Alerts in the watcher
 
 The watcher has its own destinations: one webhook, one Teams Workflows URL and one list of mail recipients, set with the setup parameters. Without alerts it sends every event to each of them. To make it send what your alerts send:
@@ -296,6 +394,11 @@ Plan for Exchange propagation: a brand-new access policy and scope group can tak
 | Every change arrives twice | Both the desktop and the Azure watcher report changes. Turn on **An Azure watcher owns change alerts for this tenant** on the desktop. |
 | The same alert arrived twice | A delivery succeeded but its confirmation was lost and the queue retried. The `eventId` is the same; this is expected at-least-once behaviour. |
 | Webhook URL refused | Only public https addresses are allowed, without credentials in the URL. |
+| Syslog channel says the certificate is not trusted | The collector's certificate comes from a CA this computer does not trust. **Edit** the channel and add that CA certificate (with any intermediate), then **Retry** the delivery. |
+| Syslog channel says the certificate does not name the host | Enter the host name that the collector's certificate lists, or reissue the certificate for the name you use. |
+| Syslog channel says the port did not answer with TLS | The port is a plain TCP or UDP syslog port. Use the collector's TLS port, usually 6514. |
+| Syslog channel asks to allow a private network address | The host is, or resolves to, a private or internal address. Turn on **Allow a private network address** if it is your collector. |
+| Syslog deliveries succeed but nothing shows in the SIEM | Syslog has no receipt. Check the collector's TLS listener, its parser (CEF or LEEF, matching the channel) and any filter on the app name `TenuVault`. |
 | Watcher mail verification fails with `ErrorAccessDenied ... [RAOP]` | The Exchange application access policy or its scope group has not propagated yet, or the sender mailbox is not in the scope group. Wait and re-run verification; see the watcher email section above. |
 | Conditional Access watching fails with a 403 | The app registration lacks the delegated `AuditLog.Read.All` permission, or your account has no role that can read audit logs. Add the permission in Entra, grant admin consent, use a role such as Security Reader and sign in again. |
 | A **Watcher stale** alert arrived | The Azure watcher has not written a heartbeat for 3 hours: its schedule stopped, the Automation account was removed, or it lost access to storage. Open the Automation account's job history. |

@@ -7,7 +7,7 @@ import { notificationsApi, type WatcherDeployView } from "./api"
 
 const VARIABLE_NAMES: Record<string, string> = {
   teams: "TenuVaultTeamsWebhookUrl",
-  webhook: "TenuVaultWebhookUrl (and TenuVaultWebhookSecret for signed posts)",
+  webhook: "TenuVaultWebhookUrl (with TenuVaultWebhookSecret for a secret header or signed posts, and TenuVaultWebhookFormat, TenuVaultWebhookPreset and TenuVaultWebhookHeaderName for SIEM presets)",
   mail: "TenuVaultMailSender and TenuVaultMailRecipients",
 }
 

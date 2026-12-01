@@ -1,15 +1,19 @@
 import { createHmac } from "node:crypto"
-import { canonicalJson, SEVERITY_RANK, watcherStaleEvent, type NotificationEnvelope } from "../../../shared/notifications/envelope"
+import { SEVERITY_RANK, watcherStaleEvent, type NotificationEnvelope } from "../../../shared/notifications/envelope"
 import { emailHtml, emailSubject, localText, teamsWorkflowsPayload } from "../../../shared/notifications/render"
 import { AUDIT_EVENT_SELECT, filterAuditChanges, mapAuditEvent, type AuditChange, type AuditEventRaw, type ChangeService } from "../../../shared/notifications/audit"
 import { hasConditions, isChangeEventType, parseConditions, parseDelivery, planChangeAlerts, WATCHER_ALERTS_SCHEMA, watcherAlertsHash, type AlertMatcher, type WatcherAlert, type WatcherAlerts, type WatcherDestination } from "../../../shared/notifications/alerts"
 import { DEFAULT_CARD_LAYOUT, parseCardLayout, styleFor, type CardLayout } from "../../../shared/notifications/layout"
 import { ENTRA_AUDIT_FILTER, ENTRA_AUDIT_SELECT, mapEntraAuditEvent, type EntraAuditRaw } from "../../../shared/notifications/entra"
+import { webhookBody } from "../../../shared/notifications/formats"
+import { channelFormat, secretHeaderValue, WEBHOOK_PRESET_INFO } from "../../../shared/notifications/webhook-presets"
 import { allows } from "../../../shared/plans"
 import { withTenantConnection, type FeatureDeps } from "../deps"
 import { DOMAINS } from "../domains"
 import type { Stored } from "../records"
 import { retryable } from "../health-review/rules"
+import { buildSyslogMessage } from "../../../shared/notifications/syslog"
+import { sendSyslog, syslogHostname } from "./syslog"
 import {
   MAX_DELIVERY_LOG,
   MAX_RULES,
@@ -19,6 +23,7 @@ import {
   MAX_WATCHER_ALERTS_LENGTH,
   WATCHER_CHECK_MINUTES,
   WATCHER_STALE_HOURS,
+  urlHost,
   type AuditWatchRecord,
   type CardLayoutRecord,
   type ChannelRecord,
@@ -26,6 +31,7 @@ import {
   type DeliveryResult,
   type OutboxRecord,
   type RuleRecord,
+  type SentAs,
   type WatcherAlertsSync,
 } from "./model"
 
@@ -267,15 +273,17 @@ export async function flushOutbox(deps: FeatureDeps, tenantId: string, _options:
       const result = await deliverToChannel(deps, tenant, channel, entry.envelope)
       recordChannelDelivery(deps, tenant, channel.id, result)
       const attempts = entry.attempts + Math.max(1, result.attempts)
+      // The format of this attempt, so the Deliveries view shows the body that went out.
+      const sentAs = channel.kind === "webhook" ? { sentAs: sentAsFor(deps, channel) } : result.syslogSent ? { syslogSent: result.syslogSent } : {}
       if (result.ok) {
-        deps.records.update<OutboxRecord>(DOMAINS.notificationOutbox, tenant, entry.id, (value) => ({ ...value, state: "sent", attempts, lastError: null, lastStatus: result.status, sentAt: deps.now().toISOString() }), { actor: null, reason: `Delivered to ${channel.title}` })
+        deps.records.update<OutboxRecord>(DOMAINS.notificationOutbox, tenant, entry.id, (value) => ({ ...value, ...sentAs, state: "sent", attempts, lastError: null, lastStatus: result.status, sentAt: deps.now().toISOString() }), { actor: null, reason: `Delivered to ${channel.title}` })
         sent++
-      } else if (attempts >= MAX_ATTEMPTS || !retryable(result.status)) {
-        deps.records.update<OutboxRecord>(DOMAINS.notificationOutbox, tenant, entry.id, (value) => ({ ...value, state: "failed", attempts, lastError: result.error, lastStatus: result.status }), { actor: null, reason: `Delivery to ${channel.title} gave up: ${result.error ?? "unknown error"}` })
+      } else if (attempts >= MAX_ATTEMPTS || result.permanent || !retryable(result.status)) {
+        deps.records.update<OutboxRecord>(DOMAINS.notificationOutbox, tenant, entry.id, (value) => ({ ...value, ...sentAs, state: "failed", attempts, lastError: result.error, lastStatus: result.status }), { actor: null, reason: `Delivery to ${channel.title} gave up: ${result.error ?? "unknown error"}` })
         failed++
       } else {
         const backoff = RETRY_BACKOFF_MS[Math.min(attempts - 1, RETRY_BACKOFF_MS.length - 1)]!
-        deps.records.update<OutboxRecord>(DOMAINS.notificationOutbox, tenant, entry.id, (value) => ({ ...value, attempts, lastError: result.error, lastStatus: result.status, nextAttemptAt: new Date(deps.now().getTime() + backoff).toISOString() }), { actor: null, reason: `Delivery to ${channel.title} will retry: ${result.error ?? "unknown error"}` })
+        deps.records.update<OutboxRecord>(DOMAINS.notificationOutbox, tenant, entry.id, (value) => ({ ...value, ...sentAs, attempts, lastError: result.error, lastStatus: result.status, nextAttemptAt: new Date(deps.now().getTime() + backoff).toISOString() }), { actor: null, reason: `Delivery to ${channel.title} will retry: ${result.error ?? "unknown error"}` })
         failed++
       }
     }
@@ -285,7 +293,14 @@ export async function flushOutbox(deps: FeatureDeps, tenantId: string, _options:
   return { sent, failed }
 }
 
-function recordChannelDelivery(deps: FeatureDeps, tenantId: string, channelId: string, delivery: DeliveryResult): void {
+/** A delivery as the channel's log keeps it: without the syslog message, which belongs to the outbox record. */
+export function channelLogEntry(delivery: DeliveryResult): DeliveryResult {
+  const { syslogSent: _syslogSent, ...entry } = delivery
+  return entry
+}
+
+function recordChannelDelivery(deps: FeatureDeps, tenantId: string, channelId: string, result: DeliveryResult): void {
+  const delivery = channelLogEntry(result)
   deps.records.update<ChannelRecord>(DOMAINS.notificationChannels, tenantId, channelId, (value) => ({
     ...value,
     lastDelivery: delivery,
@@ -296,6 +311,54 @@ function recordChannelDelivery(deps: FeatureDeps, tenantId: string, channelId: s
 /** HMAC signature for a webhook body: hex SHA-256 over the unix timestamp, a dot, and the raw body. */
 export function signBody(secret: string, timestampSeconds: number, body: string): string {
   return createHmac("sha256", secret).update(`${timestampSeconds}.${body}`).digest("hex")
+}
+
+/** The format a webhook channel sends now: its stored choice and the app version for CEF. */
+export function sentAsFor(deps: Pick<FeatureDeps, "appVersion">, channel: Pick<ChannelRecord, "format" | "preset">): SentAs {
+  return { ...channelFormat(channel), deviceVersion: deps.appVersion || "0.0.0" }
+}
+
+export interface WebhookRequest {
+  body: string
+  headers: Record<string, string>
+}
+
+/**
+ * The body and headers of one webhook post. A channel saved before formats existed sends the
+ * canonical envelope with exactly the headers it always had. The HMAC signature is computed
+ * over the final body bytes, whatever the format.
+ */
+export function webhookRequest(channel: ChannelRecord, envelope: NotificationEnvelope, sentAs: SentAs, timestampSeconds: number): WebhookRequest {
+  const { body, contentType } = webhookBody(envelope, { format: sentAs.format, datadog: sentAs.preset === "datadog", deviceVersion: sentAs.deviceVersion })
+  const headers: Record<string, string> = { "content-type": contentType, "x-tenuvault-event-id": envelope.eventId }
+  if (channel.headerName && channel.headerValue) headers[channel.headerName] = secretHeaderValue(sentAs.preset, channel.headerValue)
+  if (channel.signRequests && channel.headerValue) {
+    headers["x-tenuvault-timestamp"] = String(timestampSeconds)
+    headers["x-tenuvault-signature"] = signBody(channel.headerValue, timestampSeconds, body)
+  }
+  return { body, headers }
+}
+
+/**
+ * A webhook delivery as the Deliveries view shows it: the exact body, and the headers with
+ * every secret hidden. The address shows its host only, because paths and query strings
+ * carry credentials (a Sumo Logic source address is the credential itself).
+ */
+export function describeWebhookRequest(channel: ChannelRecord, envelope: NotificationEnvelope, sentAs: SentAs) {
+  const { body, contentType } = webhookBody(envelope, { format: sentAs.format, datadog: sentAs.preset === "datadog", deviceVersion: sentAs.deviceVersion })
+  const headers: Array<{ name: string; value: string }> = [
+    { name: "content-type", value: contentType },
+    { name: "x-tenuvault-event-id", value: envelope.eventId },
+  ]
+  if (channel.headerName && channel.headerValue) {
+    const prefix = WEBHOOK_PRESET_INFO[sentAs.preset].secretPrefix
+    headers.push({ name: channel.headerName, value: `${prefix}[hidden]` })
+  }
+  if (channel.signRequests && channel.headerValue) {
+    headers.push({ name: "x-tenuvault-timestamp", value: "[set when sent]" }, { name: "x-tenuvault-signature", value: "[HMAC-SHA256 of timestamp.body, set when sent]" })
+  }
+  const host = urlHost(channel.url)
+  return { method: "POST", url: host ? `https://${host}/[hidden]` : null, format: sentAs.format, preset: sentAs.preset, contentType, headers, body }
 }
 
 /** Delivers one envelope to one channel, single attempt. Retries live in the outbox, not here. */
@@ -309,15 +372,16 @@ export async function deliverToChannel(deps: FeatureDeps, tenantId: string, chan
       return { ...base, ok: true, attempts: 1, status: null, error: null }
     }
     if (channel.kind === "email") return await deliverEmail(deps, tenantId, channel, envelope, base)
+    if (channel.kind === "syslog") return await deliverSyslog(deps, channel, envelope, base)
     if (!channel.url || !channel.url.startsWith("https://")) return { ...base, ok: false, attempts: 0, status: null, error: "The channel has no valid https URL." }
-    // Teams cards follow the tenant's card layout; a test send can pass an unsaved one.
-    const body = channel.kind === "teams" ? JSON.stringify(teamsWorkflowsPayload(envelope, styleFor(layout ?? layoutOf(deps, tenantId), envelope.type))) : canonicalJson(envelope)
-    const headers: Record<string, string> = { "content-type": "application/json", "x-tenuvault-event-id": envelope.eventId }
-    if (channel.kind === "webhook" && channel.headerName && channel.headerValue) headers[channel.headerName] = channel.headerValue
-    if (channel.kind === "webhook" && channel.signRequests && channel.headerValue) {
-      const timestamp = Math.floor(deps.now().getTime() / 1000)
-      headers["x-tenuvault-timestamp"] = String(timestamp)
-      headers["x-tenuvault-signature"] = signBody(channel.headerValue, timestamp, body)
+    let body: string
+    let headers: Record<string, string>
+    if (channel.kind === "teams") {
+      // Teams cards follow the tenant's card layout; a test send can pass an unsaved one.
+      body = JSON.stringify(teamsWorkflowsPayload(envelope, styleFor(layout ?? layoutOf(deps, tenantId), envelope.type)))
+      headers = { "content-type": "application/json", "x-tenuvault-event-id": envelope.eventId }
+    } else {
+      ;({ body, headers } = webhookRequest(channel, envelope, sentAsFor(deps, channel), Math.floor(deps.now().getTime() / 1000)))
     }
     const response = await deps.externalFetch(channel.url, { method: "POST", headers, body, redirect: "error", signal: AbortSignal.timeout(DELIVERY_TIMEOUT_MS) })
     if (response.ok) return { ...base, ok: true, attempts: 1, status: response.status, error: null }
@@ -325,6 +389,26 @@ export async function deliverToChannel(deps: FeatureDeps, tenantId: string, chan
   } catch (error) {
     return { ...base, ok: false, attempts: 1, status: null, error: brief(error instanceof Error ? error.message : String(error)) || "The destination could not be reached." }
   }
+}
+
+/** The syslog message a channel sends for an event, as the Deliveries view and the preview show it. */
+export function syslogMessageOf(deps: FeatureDeps, channel: ChannelRecord, envelope: NotificationEnvelope) {
+  if (!channel.syslog) return null
+  return buildSyslogMessage(envelope, channel.syslog, { hostname: (deps.syslog?.hostname ?? syslogHostname)(), deviceVersion: deps.appVersion ?? "0" })
+}
+
+/**
+ * One syslog frame over TLS. There is no HTTP status: a failure the transport calls permanent
+ * (certificate, address rule, no TLS) fails the delivery at once instead of using up retries.
+ */
+async function deliverSyslog(deps: FeatureDeps, channel: ChannelRecord, envelope: NotificationEnvelope, base: { at: string; test: boolean }): Promise<DeliveryResult> {
+  const built = syslogMessageOf(deps, channel, envelope)
+  if (!built || !channel.syslog) return { ...base, ok: false, attempts: 0, status: null, error: "The channel has no collector settings. Edit it and enter the collector.", permanent: true }
+  const send = deps.syslog?.send ?? ((target, frame) => sendSyslog(target, frame, { lookup: deps.syslog?.lookup }))
+  const result = await send(channel.syslog, built.frame)
+  const syslogSent = { message: built.message, bytes: built.bytes }
+  if (result.ok) return { ...base, ok: true, attempts: 1, status: null, error: null, syslogSent }
+  return { ...base, ok: false, attempts: 1, status: null, error: result.error.replace(/\s+/g, " ").trim().slice(0, 400), syslogSent, ...(result.retryable ? {} : { permanent: true }) }
 }
 
 type GraphItem = Record<string, unknown>
@@ -658,23 +742,44 @@ export async function checkWatcher(deps: FeatureDeps, tenantId: string, options:
 }
 
 export type WatcherPushResult =
-  | { ok: true; hash: string; pushedAt: string; alerts: number; skipped: string[]; uncovered: string[] }
+  | { ok: true; hash: string; pushedAt: string; alerts: number; skipped: string[]; uncovered: string[]; desktopOnlySyslog: string[] }
   | { ok: false; error: string; status: number }
 
 const WATCHER_DESTINATIONS: WatcherDestination[] = ["webhook", "teams", "mail"]
 
-/** The enabled alerts as the Azure watcher reads them, and the alerts left out for having no remote channel. */
-export function watcherAlertsDocument(deps: FeatureDeps, tenantId: string): { document: WatcherAlerts; skipped: string[] } {
+/**
+ * Where the Azure watcher sends for one desktop channel kind. This computer and syslog channels
+ * have no watcher destination: a system notification needs this computer, and a syslog collector
+ * sits inside the network, where a runbook in Azure cannot reach it.
+ */
+function watcherDestinationOf(kind: ChannelRecord["kind"]): WatcherDestination | null {
+  switch (kind) {
+    case "email": return "mail"
+    case "teams": return "teams"
+    case "webhook": return "webhook"
+    case "local": return null
+    case "syslog": return null
+  }
+}
+
+/**
+ * The enabled alerts as the Azure watcher reads them, the alerts left out for having no remote
+ * channel, and the alerts that also (or only) send to a syslog channel, which stays on this computer.
+ */
+export function watcherAlertsDocument(deps: FeatureDeps, tenantId: string): { document: WatcherAlerts; skipped: string[]; desktopOnlySyslog: string[] } {
   const channels = channelsOf(deps, tenantId)
   const alerts: WatcherAlert[] = []
   const skipped: string[] = []
+  const desktopOnlySyslog: string[] = []
   for (const rule of rulesOf(deps, tenantId)) {
     if (!rule.enabled) continue
-    const destinations = [...new Set(channels.filter((channel) => channel.enabled && rule.channelIds.includes(channel.id)).flatMap((channel): WatcherDestination[] => (channel.kind === "email" ? ["mail"] : channel.kind === "teams" ? ["teams"] : channel.kind === "webhook" ? ["webhook"] : [])))]
+    const used = channels.filter((channel) => channel.enabled && rule.channelIds.includes(channel.id))
+    if (used.some((channel) => channel.kind === "syslog")) desktopOnlySyslog.push(rule.title)
+    const destinations = [...new Set(used.map((channel) => watcherDestinationOf(channel.kind)).filter((entry): entry is WatcherDestination => entry !== null))]
     if (!destinations.length) { skipped.push(rule.title); continue }
     alerts.push({ id: rule.id, title: rule.title, eventTypes: rule.eventTypes.filter((type) => type !== "test"), minSeverity: rule.minSeverity, destinations: WATCHER_DESTINATIONS.filter((entry) => destinations.includes(entry)), delivery: parseDelivery(rule.delivery), conditions: parseConditions(rule.conditions) })
   }
-  return { document: { schema: WATCHER_ALERTS_SCHEMA, alerts }, skipped }
+  return { document: { schema: WATCHER_ALERTS_SCHEMA, alerts }, skipped, desktopOnlySyslog }
 }
 
 /** The event types the Azure watcher produces. */
@@ -720,7 +825,7 @@ async function writeWatcherAlertsNow(deps: FeatureDeps, tenantId: string, actor:
   }
   if (requireOwnership && !auditWatchOf(deps, tenantId)?.externalWatcher) return { ok: false, error: "No Azure watcher owns change alerts for this tenant. Turn on \"An Azure watcher handles change alerts\" in the Watching tab first.", status: 409 }
   if (!deps.watcherAlertsWrite) return fail("This version of TenuVault cannot write to the watcher's storage.", 501)
-  const { document, skipped } = watcherAlertsDocument(deps, tenantId)
+  const { document, skipped, desktopOnlySyslog } = watcherAlertsDocument(deps, tenantId)
   if (document.alerts.length === 0) return fail("No alert sends to a webhook, Teams or email channel, so there is nothing for the watcher to run. Add such a channel to an alert first.")
   const json = JSON.stringify(document, null, 2)
   if (json.length > MAX_WATCHER_ALERTS_LENGTH) return fail("The alerts are larger than 500 KB. Shorten their conditions.")
@@ -734,7 +839,7 @@ async function writeWatcherAlertsNow(deps: FeatureDeps, tenantId: string, actor:
   const hash = watcherAlertsHash(document)
   const pushedAt = deps.now().toISOString()
   saveWatcherSync(deps, tenantId, { pushedAt, pushedHash: hash, error: null, errorAt: null }, actor, `Watcher alerts updated: ${document.alerts.length} alert${document.alerts.length === 1 ? "" : "s"}`)
-  return { ok: true, hash, pushedAt, alerts: document.alerts.length, skipped, uncovered: uncoveredWatcherEvents(document) }
+  return { ok: true, hash, pushedAt, alerts: document.alerts.length, skipped, uncovered: uncoveredWatcherEvents(document), desktopOnlySyslog }
 }
 
 /**

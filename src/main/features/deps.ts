@@ -5,6 +5,7 @@ import type { PdfBranding } from "../../shared/pdf/theme"
 import { DELEGATED_CLIENT_SECRET } from "../../shared/constants"
 import type { TenantRecords } from "./records"
 import type { ArmRequest, ArmResponse } from "../azure/arm"
+import type { SyslogLookup, SyslogSend } from "./notifications/syslog"
 
 /** A connected tenant as the main process knows it. */
 export interface TenantProfile {
@@ -54,10 +55,14 @@ export interface FeatureDeps {
    * recovery authorization as `graph`.
    */
   api: (path: string, tenantId: string, body?: Record<string, unknown>, options?: { recovery?: RecoveryScope }) => Promise<Response>
+  /** The app version, sent as the CEF Device Version of webhook deliveries. */
+  appVersion?: string
   /** fetch for customer-configured endpoints (notification webhooks); never Graph or storage. */
   externalFetch: typeof fetch
   /** A system notification on this computer. */
   notify: (title: string, body: string) => void
+  /** Syslog over TLS: the sender, DNS lookup and computer name. Tests replace them; the app uses the defaults in notifications/syslog.ts. */
+  syslog?: { send?: SyslogSend; lookup?: SyslogLookup; hostname?: () => string | null }
   /** Keep the admitted sign-in through queued or background watcher work. */
   withTenantConnection?: <T>(tenantId: string, run: () => T) => T
   /**
