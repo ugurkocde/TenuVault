@@ -67,6 +67,16 @@ describe("backup results summary", () => {
 describe("BackupResults", () => {
   const job = { status: "Completed", startTime: "2026-11-12T10:00:00Z", endTime: "2026-11-12T10:00:05Z", output: "[10:00:00] Found 6 compliance policies.", results, isComplete: true }
 
+  it("shows failed-item details and the retry action for an eligible terminal job", () => {
+    const props = { job: { ...job, canRetryFailed: true }, jobId: "desktop-1", onRetryFailed: async () => {} }
+    const html = renderToStaticMarkup(createElement(BackupResults, props))
+    expect(html).toContain("Retry failed only")
+    expect(html).toContain("Saves the retried items in a new backup at the same destination.")
+    expect(html).toContain('aria-label="Failed items"')
+    expect(html).toContain("Baseline: Access denied")
+    expect(renderToStaticMarkup(createElement(BackupResults, { ...props, job: { ...props.job, isComplete: false } }))).not.toContain("Retry failed only")
+  })
+
   it("keeps both services visible and in display order even if one service could fill the panel", () => {
     const folders = ["ConfigurationPolicies", "NamedLocations", "AuthenticationContexts", "TermsOfUseAgreements", "DeviceRegistrationPolicy", "MdmEnrollmentPolicies", "MamEnrollmentPolicies"]
     const types = folders.map(folder => type(folder, { label: folder, saved: 1 }))

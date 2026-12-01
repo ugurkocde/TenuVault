@@ -209,7 +209,7 @@ async function describeBackup(storageAccountName: string, name: string, accessTo
       appProtectionPolicies: count('AppProtectionIOS', 'AppProtectionAndroid', 'AppProtectionWindows', 'AppProtectionPolicies'),
       conditionalAccess: count('ConditionalAccess'),
     },
-    scope: metadata ? { excluded, included, description: describeScope({ excluded }) } : null,
+    scope: metadata ? { excluded, included, description: typeof metadata.RetryOf === "string" ? "Failed items only" : describeScope({ excluded }) } : null,
     failures: typeof metadata?.Failures === 'number' ? metadata.Failures : 0,
     skippedTypes: Array.isArray(metadata?.SkippedTypes) ? metadata.SkippedTypes : [],
     failedTypes: Array.isArray(metadata?.FailedTypes) ? metadata.FailedTypes : [],

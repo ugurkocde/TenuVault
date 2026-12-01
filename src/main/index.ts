@@ -693,8 +693,10 @@ async function bootstrap(): Promise<void> {
     // Whose sign-in the run reads with is noted as it starts, so its outcomes are credited to that sign-in.
     // Noted as the job is queued, with the tokens it captured, so a reader renewed during the wait is not credited.
     onQueued: (job, request) => {
-      health.runStarted(job, request)
-      void health.check(request.tenantId, "beforeBackup", { reader: job.authMode === "app-only" }).catch(() => undefined)
+      if (!job.retryOf) {
+        health.runStarted(job, request)
+        void health.check(request.tenantId, "beforeBackup", { reader: job.authMode === "app-only" }).catch(() => undefined)
+      }
     },
     onStarted: (job, request, tokens) => {
       runHistory.remember([job])
@@ -709,15 +711,18 @@ async function bootstrap(): Promise<void> {
           .catch(() => console.warn("[audit] Backup audit delivery requires attention"))
       }
       failedAttempts.finished(job, request)
-      // Manual backup outcomes notify here; scheduled and tray outcomes notify from the
-      // scheduler path, which already suppresses repeated unreachable failures.
-      if ((request.trigger ?? "manual") === "manual") void notifyBackupOutcome(job, "manual")
-      // Every trigger counts, until the first backup that works.
-      diagnostics.record(firstBackupEvent(job))
-      tallyBackup(job, request)
-      health.runEnded(job.id)
-      void health.check(request.tenantId, "afterBackup", { reader: job.authMode === "app-only", failed: job.status === "Failed" }).catch(() => undefined)
-      if (job.authMode === "app-only") backupReader.recordRun(job.tenantId, scheduledResult(job).status, request.trigger, tokens && { registrationId: tokens.registrationId, certificate: tokens.readerCertificate })
+      // An item-only retry keeps its audit record and refreshes the backup list.
+      if (!job.retryOf) {
+        // Manual backup outcomes notify here; scheduled and tray outcomes notify from the
+        // scheduler path, which already suppresses repeated unreachable failures.
+        if ((request.trigger ?? "manual") === "manual") void notifyBackupOutcome(job, "manual")
+        // Every trigger counts, until the first backup that works.
+        diagnostics.record(firstBackupEvent(job))
+        tallyBackup(job, request)
+        health.runEnded(job.id)
+        void health.check(request.tenantId, "afterBackup", { reader: job.authMode === "app-only", failed: job.status === "Failed" }).catch(() => undefined)
+        if (job.authMode === "app-only") backupReader.recordRun(job.tenantId, scheduledResult(job).status, request.trigger, tokens && { registrationId: tokens.registrationId, certificate: tokens.readerCertificate })
+      }
     },
   })
 

@@ -65,6 +65,8 @@ export function describeScope(scope: BackupScope): string {
 export interface ScopeMetadata {
   /** Included lists the type folders the backup attempted; absent on backups made before it was recorded. */
   Scope?: { Excluded?: unknown; Included?: unknown }
+  /** Source run of a backup limited to individual failed items. */
+  RetryOf?: unknown
   SkippedTypes?: unknown
   FailedTypes?: unknown
   /** Types a Backup Reader backup left out because the reader has no permission for them by design. */
@@ -101,6 +103,7 @@ export const LEGACY_FOLDERS: readonly string[] = [
  * as covered by them.
  */
 export function coveredFolders(metadata: ScopeMetadata | null | undefined): Set<string> {
+  if (typeof metadata?.RetryOf === "string") return new Set()
   const recorded = metadata?.Scope?.Included
   const attempted = new Set(Array.isArray(recorded) ? strings(recorded) : LEGACY_FOLDERS)
   const missing = new Set([...strings(metadata?.Scope?.Excluded), ...strings(metadata?.SkippedTypes), ...strings(metadata?.FailedTypes), ...strings(metadata?.AppOnlyExcludedTypes)])

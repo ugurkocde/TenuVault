@@ -196,6 +196,7 @@ function nearDeadlineListing(url: URL, page: number, lastPage = 30, lastDelay = 
 describe("storage read retries", () => {
   it.each(["list", "readJson"])("retries transient %s service and transport failures before completing retention", async operation => {
     vi.useFakeTimers()
+    vi.spyOn(Math, "random").mockReturnValue(0.999999999)
     vi.setSystemTime(new Date("2026-10-12T12:00:00Z"))
     const old = "backup-2026-08-01-020000/metadata.json"
     const attempts: number[] = []
@@ -347,6 +348,7 @@ describe("manifest commit and retention interruption", () => {
 
   it.each(["cancel", "deadline"])("stops at once and records the run as failed when %s arrives during back-off after a manifest token timeout", async interrupt => {
     vi.useFakeTimers()
+    vi.spyOn(Math, "random").mockReturnValue(0.999999999)
     let storageTokens = 0
     let release!: (token: string) => void
     let pages = 0

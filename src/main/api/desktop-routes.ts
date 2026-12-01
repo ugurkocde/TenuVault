@@ -8,6 +8,7 @@ interface BackupBody {
   appId?: string
   storageAccountName?: string
   jobId?: string
+  retryOf?: string
   scope?: BackupScope
   /** Bulk runs name every other tenant they touch; the plan guard checks each one. This route still starts one job. */
   bulk?: boolean
@@ -26,6 +27,17 @@ export function backupRoutes(engine: BackupEngine, scopeFor: (tenantId: string) 
     "/api/backup/start": {
       POST: async (request: NextRequest) => {
         const body = (await request.json().catch(() => ({}))) as BackupBody
+        if (body?.retryOf !== undefined) {
+          const source = typeof body.retryOf === "string" ? engine.get(body.retryOf) : undefined
+          if (!source || typeof body.tenantId !== "string" || typeof body.storageAccountName !== "string"
+            || source.tenantId.toLowerCase() !== body.tenantId.toLowerCase()
+            || source.storageAccountName.toLowerCase() !== body.storageAccountName.toLowerCase()) {
+            return Response.json({ error: "This backup job is no longer available for this destination." }, { status: 404 })
+          }
+          const retry = engine.retryFailed(source)
+          if (!retry) return Response.json({ error: "No retry is available for this backup, or another backup is running for this tenant." }, { status: 409 })
+          return Response.json({ success: true, jobId: retry.id, status: retry.status })
+        }
         if (!body.tenantId || !body.appId || !body.storageAccountName) {
           return Response.json({ error: "Choose where to store backups for this tenant first." }, { status: 400 })
         }
@@ -47,12 +59,16 @@ export function backupRoutes(engine: BackupEngine, scopeFor: (tenantId: string) 
 
 /** Job progress as the backup progress UI expects it. */
 export function jobStatus(job: BackupJob) {
+  const throttleSeconds = job.status === "Running" && job.throttleRetryAt ? Math.ceil((job.throttleRetryAt - Date.now()) / 1000) : 0
   return {
     success: true,
     jobId: job.id,
     status: job.status,
     progress: job.progress,
-    progressMessage: job.progressMessage,
+    progressMessage: throttleSeconds > 0 ? `Throttled by Microsoft, retrying in ${throttleSeconds}s` : job.progressMessage,
+    ...(throttleSeconds > 0 && { throttleRetryInSeconds: throttleSeconds }),
+    canRetryFailed: job.canRetryFailed === true,
+    retryOf: job.retryOf,
     startTime: job.startTime,
     endTime: job.endTime,
     exception: job.exception,

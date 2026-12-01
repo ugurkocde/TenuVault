@@ -27,7 +27,7 @@ export interface BackupTypeResult {
   failed: number
   builtInSkipped?: number
   reason?: string
-  /** Per item failures, capped at MAX_ITEM_ERRORS; `failed` holds the full count. */
+  /** Final errors for individual items, recorded after request retries are exhausted. */
   errors?: string[]
 }
 

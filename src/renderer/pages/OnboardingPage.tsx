@@ -17,7 +17,7 @@ import { trialKeyRefusalText } from "../../shared/trial-notices"
 import { showCommunityLimitError } from "../lib/plan-dialog"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Link, useNavigate, useSearchParams } from "react-router-dom"
-import { AlertTriangle, ArrowLeft, ArrowRight, Ban, CheckCircle2, Cloud, HardDriveDownload, KeyRound, Loader2, Play, RotateCcw, ScanSearch, XCircle } from "lucide-react"
+import { AlertTriangle, ArrowLeft, ArrowRight, Ban, CheckCircle2, Clock3, Cloud, HardDriveDownload, KeyRound, Loader2, Play, RotateCcw, ScanSearch, XCircle } from "lucide-react"
 import { useSelectedTenant, useTenantOperations, useTenants } from "~/contexts/TenantContext"
 import { useBackupProgress } from "~/contexts/BackupProgressContext"
 import { Button } from "~/components/ui/button"
@@ -73,7 +73,8 @@ type PermissionResult = { missing: string[]; error?: string; coverage?: BackupSc
 const EMPTY_METHODS: MethodAvailability = { tenuvaultApp: null }
 
 /** The first backup's state: running, completed, cancelled by the user (grey) or failed. */
-export function JobStateIcon({ job }: { job: Pick<JobStatus, "isComplete" | "isSuccessful" | "status" | "progressMessage" | "results"> }) {
+export function JobStateIcon({ job }: { job: Pick<JobStatus, "isComplete" | "isSuccessful" | "status" | "progressMessage" | "results" | "throttleRetryInSeconds"> }) {
+  if (job.throttleRetryInSeconds) return <Clock3 className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
   if (!job.isComplete) return <Loader2 className="h-4 w-4 animate-spin text-blue-600" />
   if (completedWithWarnings(job)) return <AlertTriangle className="h-4 w-4 text-amber-700" />
   if (job.isSuccessful) return <CheckCircle2 className="h-4 w-4 text-green-600" />
@@ -153,7 +154,7 @@ export default function OnboardingPage() {
   // A sign-in that is being given up right now: a setup file arriving meanwhile treats it as gone.
   const releasingAccount = useRef(false)
   const [searchParams] = useSearchParams()
-  const { addJob, removeJob, updateJob, activeJobs } = useBackupProgress()
+  const { addJob, removeJob, updateJob, activeJobs, retryFailed } = useBackupProgress()
   const completedBackup = useRef<string | null>(null)
   const handledPollError = useRef<string | null>(null)
   const [snapshot, setSnapshot] = useState<JobStatus | null>(null)
@@ -710,6 +711,9 @@ export default function OnboardingPage() {
   }
 
   const finished = Boolean(displayJob?.isComplete)
+  const retryBackup = async () => {
+    if (runningJobId) await retryFailed(runningJobId)
+  }
   const hasBackupTypes = hasOnboardingBackups(services)
   const automaticBackup = useRef(false)
   const startFirstBackup = useRef(runBackup)
@@ -1133,7 +1137,7 @@ export default function OnboardingPage() {
               </dl>}
               {succeeded && displayJob && <span role="status" className="sr-only">{displayJob.progressMessage}</span>}
               {succeeded && displayJob && (displayJob.results
-                ? <BackupResults job={displayJob} view="notices" />
+                ? <BackupResults job={displayJob} jobId={runningJobId} view="notices" onRetryFailed={retryBackup} />
                 : completedWithWarnings(displayJob) && <NoticeCard summary="The first backup completed with warnings." tone="warning" />)}
               {setup && credentials && setup.connection.tenantId === credentials.tenantId.toLowerCase() && (
                 <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-secondary/60 px-4 py-3 text-sm text-gray-700">
@@ -1151,12 +1155,11 @@ export default function OnboardingPage() {
               {displayJob && !succeeded && (
                 <div className="space-y-3">
                   <div className="flex items-center justify-between text-sm">
-                    <span className="flex items-center gap-2 text-gray-800">
+                    <span className="flex items-center gap-2 text-foreground">
                       <JobStateIcon job={displayJob} />
                       {displayJob.exception ?? displayJob.progressMessage}
                     </span>
-                    {/* Announces the result once, not every progress tick. */}
-                    <span role="status" className="sr-only">{displayJob.isComplete ? displayJob.exception ?? displayJob.progressMessage : ""}</span>
+                    <span role="status" className="sr-only">{displayJob.isComplete ? displayJob.exception ?? displayJob.progressMessage : displayJob.throttleRetryInSeconds ? "Microsoft throttled this backup. The app will retry automatically." : ""}</span>
                     <span className="text-gray-500">{displayJob.progress}%</span>
                   </div>
                   <Progress value={displayJob.progress} className="h-2" aria-label="First backup progress" />
@@ -1165,7 +1168,7 @@ export default function OnboardingPage() {
                       {cancelling ? "Cancelling…" : "Cancel backup"}
                     </button>
                   )}
-                  {finished && <div className="text-left"><BackupResults job={displayJob} jobId={runningJobId} /></div>}
+                  {finished && <div className="text-left"><BackupResults job={displayJob} jobId={runningJobId} onRetryFailed={retryBackup} /></div>}
                 </div>
               )}
               {backupFailed && <SetupCallLink source="first-backup-error" variant="hint" />}
