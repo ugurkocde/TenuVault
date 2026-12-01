@@ -2407,9 +2407,9 @@ async function bootstrap(): Promise<void> {
       const result = await dialog.showSaveDialog(mainWindow!, { title: "Download app script", defaultPath: fileName, filters: [{ name: "PowerShell script", extensions: ["ps1"] }] })
       return result.canceled ? null : result.filePath ?? null
     }, saveLabDownload),
-    assignments: (tenant, appId) => checkAppAssignments(tenant, appId,
+    assignments: (tenant, appId, selection) => checkAppAssignments(tenant, appId,
       async id => (await auth.getAccessToken(id, signedInClient(id), RESOURCE_SCOPES.graph)).accessToken,
-      { fetch: bridgedFetch, device: () => readAssignmentDevice(tenant, () => readAppBackupAccount(tenant,
+      { selection, fetch: bridgedFetch, device: () => readAssignmentDevice(tenant, () => readAppBackupAccount(tenant,
         async id => (await auth.getAccessToken(id, signedInClient(id), RESOURCE_SCOPES.graph)).accessToken, bridgedFetch)) }),
     apps: (tenant) => readAppBackupApps(tenant, async id => (await auth.getAccessToken(id, signedInClient(id), RESOURCE_SCOPES.graph)).accessToken, bridgedFetch),
     knownTenant: (tenant) => connectedTenantIds().some(id => id.toLowerCase() === tenant),
@@ -2464,7 +2464,7 @@ async function bootstrap(): Promise<void> {
     if (isGuid(tenant)) capabilities.requireInteractive(tenant)
     return appSources.capture(tenant, operation, id)
   })
-  handleTrusted("appSources:assignments", (_event, tenant: unknown, id: unknown) => appSources.assignments(tenant, id))
+  handleTrusted("appSources:assignments", (_event, tenant: unknown, id: unknown, selection?: unknown) => appSources.assignments(tenant, id, selection))
   handleTrusted("appSources:captureProgress", (_event, tenant: unknown, operation: unknown) => appSources.captureProgress(tenant, operation))
   handleTrusted("appSources:list", (_event, tenant: unknown) => appSources.list(tenant))
   handleTrusted("appSources:chooseStore", (_event, tenant: unknown) => appSources.chooseStore(tenant))

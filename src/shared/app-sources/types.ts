@@ -52,18 +52,25 @@ export interface AppSourceState {
   unreadableSources?: boolean
 }
 
+export interface AppAssignmentUserContext {
+  label: string
+  selection: string | null
+  candidates: Array<{ key: string; label: string; primary: boolean }>
+}
+
 export interface AppAssignmentCheck {
   appId: string
   checkedAt: string
-  status: "device-targeted" | "review" | "unavailable" | "unsupported"
+  status: "device-targeted" | "user-targeted" | "review" | "unavailable" | "unsupported"
   summary: string
   steps: string[]
   warnings: string[]
+  userContext: AppAssignmentUserContext | null
   assignments: Array<{
     id: string
     intent: string
     target: string
-    match: "included" | "excluded" | "not-member" | "user" | "unknown"
+    match: "included" | "excluded" | "not-member" | "unknown"
     detail: string
     filter: { name: string; mode: string; rule: string | null } | null
   }>
@@ -80,7 +87,7 @@ export interface AppSourcesBridge {
   loadRestoreSettings: (tenantId: string, sourceId: string) => Promise<AppRestoreReview>
   restore: (tenantId: string, operationId: string, sourceId: string, targetTenantId: string, name: string, settingsHash: string) => Promise<AppRestoreResult | AcknowledgementRequired>
   restoreProgress: (tenantId: string, operationId: string) => Promise<AppRestoreProgress | null>
-  assignments: (tenantId: string, appId: string) => Promise<AppAssignmentCheck>
+  assignments: (tenantId: string, appId: string, userSelection?: string) => Promise<AppAssignmentCheck>
   capture: (tenantId: string, operationId: string, appId: string) => Promise<CapturedAppSource>
   captureProgress: (tenantId: string, operationId: string) => Promise<AppCaptureProgress | null>
   details: (tenantId: string, appId: string) => Promise<IntuneAppDetails>

@@ -18,7 +18,7 @@ export interface AppSourceHost {
   loadRestoreSettings?: (tenant: string, appId: string) => Promise<AppRestoreSnapshot>
   /** The plan of a restore destination that is not the installer's source tenant, or null when it has none. */
   restorePlan?: (tenant: string) => Promise<Plan | null>
-  assignments?: (tenant: string, appId: string) => ReturnType<AppSourcesBridge["assignments"]>
+  assignments?: AppSourcesBridge["assignments"]
   capture?: (tenant: string, appId: string, jobId: string, store: AppSourceStore, signal: AbortSignal, progress: (value: AppCaptureProgress) => void) => Promise<CapturedAppSource>
   ensureKeys?: () => void
   knownTenant: (tenant: string) => boolean
@@ -227,13 +227,15 @@ export class AppSourceService {
   details(raw: unknown, app: unknown): Promise<IntuneAppDetails> {
     return this.host.details(this.tenant(raw), sourceTenant(app))
   }
-  assignments(raw: unknown, app: unknown): ReturnType<AppSourcesBridge["assignments"]> {
-    const tenant = this.tenant(raw), appId = sourceTenant(app), key = `${tenant}/${appId}`
+  assignments(raw: unknown, app: unknown, selection?: unknown): ReturnType<AppSourcesBridge["assignments"]> {
+    const tenant = this.tenant(raw), appId = sourceTenant(app)
+    if (selection !== undefined && (typeof selection !== "string" || !/^[a-f0-9]{64}$/.test(selection))) throw new Error("Choose a user from the available assignment options.")
+    const key = `${tenant}/${appId}/${selection ?? ""}`
     const pending = this.assignmentChecks.get(key)
     if (pending) return pending
     if (!this.host.assignments) return Promise.reject(new Error("Assignment checks are unavailable in this build."))
     if (this.assignmentChecks.size >= 8) return Promise.reject(new Error("Assignment checks are busy. Wait a moment and recheck."))
-    const check = Promise.resolve().then(() => this.host.assignments!(tenant, appId)).then(value => { this.tenant(tenant); return value }).finally(() => { this.assignmentChecks.delete(key) })
+    const check = Promise.resolve().then(() => this.host.assignments!(tenant, appId, selection)).then(value => { this.tenant(tenant); return value }).finally(() => { this.assignmentChecks.delete(key) })
     this.assignmentChecks.set(key, check)
     return check
   }
