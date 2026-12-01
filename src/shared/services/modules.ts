@@ -128,6 +128,24 @@ export const MODULES: readonly ServiceModule[] = [
       area({ id: "scripts", label: "Scripts and remediations" }, [
         intune("DeviceManagementScripts", ["PowerShellScripts", "ShellScripts", "CustomAttributeScripts", "Remediations", "ComplianceScripts"]),
       ]),
+      // Windows 365 has its own permissions, so it is opt-in: tenants that never turn it on are asked for nothing new.
+      // Turned on, a sign-in or Backup Reader without the permission leaves these types out with one notice that names it.
+      area({ id: "windows365", label: "Windows 365", optIn: true, personalData: true }, [
+        part(
+          ["CloudPcProvisioningPolicies", "CloudPcUserSettings", "CloudPcNetworkConnections"],
+          [["CloudPC.Read.All", "CloudPC.ReadWrite.All"]],
+          [["CloudPC.Read.All", "CloudPC.ReadWrite.All"]],
+          [["CloudPC.ReadWrite.All"]],
+          { backupPrecheck: true, restorePrecheck: true },
+        ),
+        part(
+          ["CloudPcAlertRules"],
+          [["CloudPC.Read.All", "CloudPC.ReadWrite.All"]],
+          "unsupported",
+          [["CloudPC.ReadWrite.All"]],
+          { backupPrecheck: true, restorePrecheck: true },
+        ),
+      ]),
       area({ id: "roles", label: "Roles and scope tags" }, [
         intune("DeviceManagementRBAC", ["ScopeTags", "RoleDefinitions", "MultiAdminApprovalPolicies"]),
       ]),
@@ -261,10 +279,10 @@ const missingGroups = (needed: Requirement, granted: ReadonlySet<string>): Requi
 export const describeRequirement = (needed: Requirement, granted: ReadonlySet<string> = new Set()) =>
   missingGroups(needed, granted).map((group) => group.join(" or ")).join(" and ")
 
-/** Whether the granted permissions cover each module's backup and restore, area by area. */
-export function checkModules(granted: GrantedPermissions, modules: readonly ServiceModule[] = MODULES): ModuleCheck[] {
+/** Readiness includes selected areas. */
+export function checkModules(granted: GrantedPermissions, modules: readonly ServiceModule[] = MODULES, selection: ServiceSelection = DEFAULT_SELECTION): ModuleCheck[] {
   return modules.map((module) => {
-    const areas = module.areas.map((area): AreaCheck => {
+    const areas = module.areas.filter(area => !area.optIn || selection.areas?.[module.id]?.includes(area.id)).map((area): AreaCheck => {
       const needed = { backup: areaNeed(area, "backup", granted.kind), restore: areaNeed(area, "restore", granted.kind) }
       const backup = satisfied(needed.backup, granted.permissions)
       const restore = area.parts.some(part => part.restore[granted.kind] !== "unsupported") && satisfied(needed.restore, granted.permissions)

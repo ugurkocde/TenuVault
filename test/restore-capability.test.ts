@@ -240,10 +240,13 @@ describe("restore permission guidance", () => {
 describe("the restore capability of every registry type", () => {
   it("follows the restore kind each type had: nothing gained or lost a capability", () => {
     const capabilities = Object.fromEntries(INTUNE_TYPES.filter(type => ["intune", "conditionalAccess"].includes(moduleForFolder(type.folder)!.module.id)).map((type) => [type.folder, restoreCapability(type)]))
-    expect(Object.keys(capabilities)).toEqual(RELEASE_FOLDERS)
-    for (const [folder, capability] of Object.entries(capabilities)) {
-      expect(capability, folder).toBe(folder === "CompliancePolicySettings" ? "singleton" : folder === "AppleAutomatedEnrollment" ? "metadata" : "create")
-    }
+    expect(capabilities).toEqual({
+      ...Object.fromEntries(RELEASE_FOLDERS.map(folder => [folder, folder === "CompliancePolicySettings" ? "singleton" : folder === "AppleAutomatedEnrollment" ? "metadata" : "create"])),
+      CloudPcProvisioningPolicies: "create",
+      CloudPcUserSettings: "create",
+      CloudPcAlertRules: "singleton",
+      CloudPcNetworkConnections: "metadata",
+    })
   })
 
   it("is none for a type that declares nothing, with a reason", () => {

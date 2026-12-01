@@ -214,8 +214,8 @@ describe("What a choice of services, areas and access levels asks for", () => {
   it("keeps the opt-in areas of all services apart by name, so one -Areas parameter can name them", () => {
     const optIn = MODULES.flatMap((module) => module.areas.filter((area) => area.optIn).map((area) => area.id))
     expect(new Set(optIn).size).toBe(optIn.length)
-    expect(optIn).toEqual(["groups", "usersAndDevices", "applications"])
-    expect(MODULES.flatMap((module) => module.areas.filter((area) => area.personalData).map((area) => area.id))).toEqual(["groups", "usersAndDevices", "applications"])
+    expect(optIn).toEqual(["windows365", "groups", "usersAndDevices", "applications"])
+    expect(MODULES.flatMap((module) => module.areas.filter((area) => area.personalData).map((area) => area.id))).toEqual(["windows365", "groups", "usersAndDevices", "applications"])
   })
 })
 
@@ -223,7 +223,7 @@ describe("Permissions per folder and sign-in mode", () => {
   it("lets a signed-in admin back up every folder, and names what only a signed-in admin can read", () => {
     for (const module of MODULES) for (const area of module.areas) for (const part of area.parts) expect(part.backup.delegated, part.folders[0]).not.toBe("unsupported")
     const signedInOnly = MODULES.flatMap((module) => module.areas.flatMap((area) => area.parts.filter((part) => part.backup.application === "unsupported").flatMap((part) => part.folders)))
-    expect(signedInOnly).toEqual(["MdmEnrollmentPolicies", "MamEnrollmentPolicies", "OnPremisesSynchronization", "OwnerlessGroupPolicy"])
+    expect(signedInOnly).toEqual(["CloudPcAlertRules", "MdmEnrollmentPolicies", "MamEnrollmentPolicies", "OnPremisesSynchronization", "OwnerlessGroupPolicy"])
     for (const folder of signedInOnly) {
       expect(backupNeed(folder, "application")).toBe("unsupported")
       expect(canBackUp(folder, application(...READER_ALLOWED_ROLES))).toBe(false)
@@ -257,9 +257,10 @@ describe("Permissions per folder and sign-in mode", () => {
     const ready = checkModules(delegated(...graphPermissions({ entra: { access: "backup", areas: ["groups", "usersAndDevices", "applications"] } }, "delegated")), [MODULE_BY_ID.get("entra")!])[0]!
     expect(ready.backup).toBe("ready")
     expect(ready.restore).toBe("missing")
+    const allAreas = { services: ["entra"] as const, areas: { entra: ["groups", "usersAndDevices", "applications"] } }
     // App-only, the folders only a signed-in admin can read do not count against the area.
     expect(areaNeed(MODULE_BY_ID.get("entra")!.areas[0]!, "backup", "application").flat()).not.toContain("OnPremDirectorySynchronization.Read.All")
-    expect(checkModules(application(...readerRoles({ entra: { access: "backup" } })), [MODULE_BY_ID.get("entra")!])[0]!.areas.filter((area) => !area.backup).map((area) => area.label)).toEqual(["Groups", "Users and devices", "Applications"])
+    expect(checkModules(application(...readerRoles({ entra: { access: "backup" } })), [MODULE_BY_ID.get("entra")!], allAreas)[0]!.areas.filter((area) => !area.backup).map((area) => area.label)).toEqual(["Groups", "Users and devices", "Applications"])
   })
 
   it("stops a restore up front for a service with a token pre-check, with the folder's own permission or the reason it cannot be restored", () => {
@@ -368,6 +369,9 @@ describe("Backup Reader roles from the manifest", () => {
     const five = readerRoles()
     expect(readerExcludedFolders(five, DEFAULT_SELECTION)).toEqual(["DeviceCategories", "DeviceCleanupRules"])
     expect(readerExcludedFolders([...five, "DeviceManagementManagedDevices.Read.All"], DEFAULT_SELECTION)).toEqual([])
+    expect(readerExcludedFolders([...five, "DeviceManagementManagedDevices.Read.All", "CloudPC.Read.All"], {
+      services: ["intune"], areas: { intune: ["windows365"] },
+    })).toEqual(["CloudPcAlertRules"])
     expect(readerExcludedFolders(null, { services: ["conditionalAccess"] })).toEqual(["NamedLocations", "AuthenticationStrengths", "ConditionalAccessPolicies"])
     const entra = readerRoles({ entra: { access: "backup" } })
     expect(readerExcludedFolders(entra, { services: ["entra"] })).toEqual(["MdmEnrollmentPolicies", "MamEnrollmentPolicies", "OnPremisesSynchronization"])
@@ -423,6 +427,13 @@ describe("Backup Reader roles from the manifest", () => {
 
   it("starts a tenant's first reader with the services it backs up, and a tenant with Intune as before", () => {
     expect(readerSetupArguments(DEFAULT_SELECTION)).toBe("")
+    const windows365 = { intune: { access: "backup", areas: ["windows365"] } } satisfies PermissionChoice
+    expect(setupScriptArguments(windows365)).toBe(" -Services Intune -RestoreAccess None -Areas Windows365")
+    expect(readerSetupArguments({ services: ["intune"], areas: { intune: ["windows365"] } })).toBe(" -Areas Windows365")
+    expect(readerScriptArguments(readerRoles(windows365))).toBe(" -Areas Windows365")
+    expect(readerRoles(windows365).filter(role => role.startsWith("CloudPC."))).toEqual(["CloudPC.Read.All"])
+    expect(READER_ALLOWED_ROLES.has("CloudPC.ReadWrite.All")).toBe(false)
+    expect(graphPermissions(DEFAULT_SETUP_CHOICE, "delegated").filter(scope => scope.startsWith("CloudPC."))).toEqual([])
     expect(readerSetupArguments({ services: ["intune", "conditionalAccess"] })).toBe("")
     expect(readerSetupArguments({ services: ["entra"] })).toBe(" -Services Entra")
     expect(readerSetupArguments({ services: ["conditionalAccess"] })).toBe(" -Services ConditionalAccess")

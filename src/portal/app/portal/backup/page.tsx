@@ -653,10 +653,17 @@ function BackupDetails({ credentials, service, backup, first, storageAccountName
   const unread = new Set([...(backup.notRead ?? []), ...(backup.skippedTypes ?? []), ...(backup.failedTypes ?? []), ...Object.keys(backup.notReadCauses ?? {}), ...(backup.largeProblems ?? []).map(problem => problem.folder)])
   const largeReasons = new Map(backup.largeProblems?.map(problem => [problem.folder, problem.reason]))
   const readable = backup.readableTypes && new Set(backup.readableTypes)
+  const windows365Selected = [...included, ...unread, ...Object.keys(counts)].some(folder => typeForFolder(folder)?.optionalAvailabilityReason)
   const isReadable = (folder: string) => !unavailable && !largeReasons.has(folder) && !unread.has(folder)
+    && (!typeForFolder(folder)?.optionalAvailabilityReason || backup.scope?.included?.includes(folder))
     && (readable?.has(folder) ?? (empty.has(folder) || backup.coverage === "complete" || (backup.scope != null && !backup.scope.included && kind === "success" && backup.coverage == null)))
   const selected = [...included].filter(folder => !excluded.has(folder))
-  const coverage = groupBackupCoverage(selected, folder => isReadable(folder) ? "readable" : backup.notReadCauses?.[folder] ?? "unknown")
+  const optionalRefusal = (folder: string) => {
+    const cause = backup.notReadCauses?.[folder]
+    return typeForFolder(folder)?.optionalAvailabilityReason && (cause === "license" || cause === "permission") && backup.notReadReasons?.[folder]
+  }
+  const optionalNotices = [...new Set(selected.filter(folder => service === "all" || matchesBackupService(folder, service)).flatMap(folder => optionalRefusal(folder) || []))]
+  const coverage = groupBackupCoverage(selected.filter(folder => !(backup.notReadCauses?.[folder] === "license" && optionalRefusal(folder))), folder => isReadable(folder) ? "readable" : backup.notReadCauses?.[folder] ?? "unknown")
   const statusFor = (folder: string, count: number) => {
     if (excluded.has(folder) || (backup.scope && !included.has(folder))) return "Not included in this backup"
     if (isReadable(folder)) return count > 0 ? null : "None in the tenant"
@@ -666,7 +673,7 @@ function BackupDetails({ credentials, service, backup, first, storageAccountName
   }
   const groups = BACKUP_SERVICE_AREAS.filter(group => service === "all" || service === group.id).map(group => ({
     ...group,
-    areas: group.areas.map(({ area, types }) => {
+    areas: group.areas.filter(({ types }) => windows365Selected || !types.every(type => type.optionalAvailabilityReason)).map(({ area, types }) => {
       const rows = types.map(type => {
         const count = counts[type.folder] ?? 0
         return { ...type, count, status: statusFor(type.folder, count) }
@@ -683,7 +690,7 @@ function BackupDetails({ credentials, service, backup, first, storageAccountName
   const skipped = new Set(backup.skippedTypes ?? [])
   const recordedCoverage = !unavailable && backup.scope?.included !== undefined && backup.readableTypes !== undefined
   const omitted = [...new Set([...unread, ...(recordedCoverage ? selected.filter(folder => !isReadable(folder)) : [])])]
-    .filter(folder => !excluded.has(folder) && (service === "all" || matchesBackupService(folder, service)))
+    .filter(folder => !excluded.has(folder) && !optionalRefusal(folder) && (service === "all" || matchesBackupService(folder, service)))
     .map(folder => {
       const cause = backup.notReadCauses?.[folder]
       const category = cause && cause !== "unknown" ? "access"
@@ -767,7 +774,8 @@ function BackupDetails({ credentials, service, backup, first, storageAccountName
             {backup.legacyReadFailure && <p>{LEGACY_COMPARISON_NOTICE}</p>}
           </> : undefined}
         />}
-        {(coverageSummary || (service === "all" && backup.coverage === "incomplete")) && <NoticeCard
+        {optionalNotices.map(reason => <NoticeCard key={reason} summary={reason} />)}
+        {(coverageSummary || (service === "all" && backup.coverage === "incomplete" && optionalNotices.length === 0)) && <NoticeCard
           summary={coverageSummary || "Backup coverage is incomplete."}
           tone={failures || failedTypes ? "error" : "neutral"}
           action={access > 0 && <Link className={noticeActionClass} to={`${settingsHref("services")}&tenant=${encodeURIComponent(String(credentials.tenantId))}`}>Add access</Link>}

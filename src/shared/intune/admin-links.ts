@@ -171,6 +171,10 @@ export function adminCenterLink(folder: string, id: string, item: Item = {}): Ad
     case "QualityUpdateProfiles":
     case "QualityUpdatePolicies":
     case "DriverUpdateProfiles": return DEVICES("windows10Update")
+    case "CloudPcProvisioningPolicies":
+    case "CloudPcUserSettings":
+    case "CloudPcNetworkConnections":
+    case "CloudPcAlertRules": return { url: INTUNE, center: "Intune", exact: false }
     case "PolicySets": return DEVICES("policySets")
     case "DeviceCategories": return DEVICES("deviceCategories")
     case "DeviceCleanupRules": return DEVICES("deviceCleanUp")

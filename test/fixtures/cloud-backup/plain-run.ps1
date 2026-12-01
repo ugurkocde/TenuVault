@@ -30,6 +30,8 @@ $script:failReportList = $false
 $script:failCompliance = $false
 $script:maskOma = $false
 $script:failAuditReceipt = $false
+$script:windows365DeniedPaths = @()
+$script:graphRoles = $null
 $expansions = Get-Content (Join-Path $PSScriptRoot "expanded-assignments.json") -Raw | ConvertFrom-Json -AsHashtable
 $script:baselineAssignments = ConvertTo-Json -InputObject $expansions.assignments -Compress -Depth 5
 
@@ -37,6 +39,11 @@ function Get-TvManagedIdentityToken {
     param([string]$Resource)
     $script:calls.Add([pscustomobject]@{ uri = "token:$Resource"; method = "Token"; contentType = $null; ifNoneMatch = $null; body = $null })
     if ($script:failGraphToken -and $Resource -like "https://graph.microsoft.com*") { throw "Could not get a managed identity token for $Resource." }
+    if ($null -ne $script:graphRoles -and $Resource -eq "https://graph.microsoft.com/") {
+        $claims = @{ roles = @($script:graphRoles) } | ConvertTo-Json -Compress
+        $payload = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($claims)).TrimEnd("=").Replace("+", "-").Replace("/", "_")
+        return "e30.$payload.sig"
+    }
     return "token"
 }
 
@@ -51,6 +58,11 @@ function Invoke-TvHttp {
     $graphPrefix = "https://graph.microsoft.com"
     if ($Uri.StartsWith($graphPrefix)) {
         $endpoint = $Uri.Substring($graphPrefix.Length)
+        if ($script:windows365DeniedPaths -contains $endpoint) {
+            $errorResponse = [TvHttpError]::new(403, "HTTP 403 Access is denied to the requested resource.")
+            $errorResponse.GraphCode = "accessDenied"
+            throw $errorResponse
+        }
         if ($script:relationshipStatus -and $endpoint -eq "/beta/deviceManagement/deviceConfigurations/cfg-1/assignments") {
             throw [TvHttpError]::new($script:relationshipStatus, "Relationship read refused")
         }
@@ -237,3 +249,31 @@ foreach ($scenario in $scenarios) {
     }
     Write-Output (@{ scenario = $scenario.Name; calls = @($script:calls.ToArray()); output = $output.ToArray(); error = $errorText; compared = $compared } | ConvertTo-Json -Compress -Depth 10)
 }
+
+# An opted-in tenant without Windows 365 leaves one availability notice and keeps its other coverage.
+$script:calls.Clear()
+$script:OutcomeSent = $false
+$script:listResponses = @{}
+$script:windows365DeniedPaths = @("provisioningPolicies", "userSettings", "onPremisesConnections", "alertRules") | ForEach-Object {
+    if ($_ -eq "alertRules") { "/beta/deviceManagement/monitoring/alertRules" }
+    else { "/beta/deviceManagement/virtualEndpoint/$_" }
+}
+$script:graphRoles = @("CloudPC.Read.All")
+[Environment]::SetEnvironmentVariable("TenuVaultIncludeWindows365", "true")
+$output = @(Invoke-TvBackup)
+Write-Output (@{ scenario = "windows365-unavailable"; calls = @($script:calls.ToArray()); output = $output } | ConvertTo-Json -Compress -Depth 5)
+
+# An opted-in tenant missing consent leaves the three application-readable types out before requesting them.
+$script:calls.Clear()
+$script:OutcomeSent = $false
+$script:graphRoles = @("DeviceManagementConfiguration.Read.All")
+$output = @(Invoke-TvBackup)
+Write-Output (@{ scenario = "windows365-no-consent"; calls = @($script:calls.ToArray()); output = $output } | ConvertTo-Json -Compress -Depth 5)
+
+# A successful empty collection alongside a refusal leaves coverage incomplete.
+$script:calls.Clear()
+$script:OutcomeSent = $false
+$script:graphRoles = @("CloudPC.Read.All")
+$script:windows365DeniedPaths = @("/beta/deviceManagement/virtualEndpoint/provisioningPolicies")
+$output = @(Invoke-TvBackup)
+Write-Output (@{ scenario = "windows365-partial"; calls = @($script:calls.ToArray()); output = $output } | ConvertTo-Json -Compress -Depth 5)

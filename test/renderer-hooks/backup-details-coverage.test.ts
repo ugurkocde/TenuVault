@@ -93,6 +93,24 @@ describe("Backup Details and coverage", () => {
     expect(text).not.toContain("Coverage unknown for")
   })
 
+  it.each([{ included: undefined }, { included: ["DeviceConfigurations"] }])("omits Windows 365 from Details when the backup did not select it (%j)", ({ included }) => {
+    const text = details(backup({
+      scope: { excluded: ["CloudPcAlertRules"], included, description: "Custom" },
+      coverage: "complete", readableTypes: included,
+    }))
+    expect(text).toContain("Backup Details")
+    expect(text).not.toContain("Windows 365")
+  })
+
+  it("shows selected Windows 365 coverage and any exclusions in the area", () => {
+    const text = details(backup({
+      scope: { excluded: ["CloudPcAlertRules"], included: ["CloudPcProvisioningPolicies"], description: "Custom" },
+      coverage: "complete", readableTypes: ["CloudPcProvisioningPolicies"],
+    }))
+    expect(text).toContain("Windows 365 provisioning policiesNone in the tenant")
+    expect(text).toContain("Windows 365 alert rulesNot included in this backup")
+  })
+
   it("shows nothing about coverage for a complete backup, or for one made before coverage was recorded", () => {
     expect(details(backup({ coverage: "complete", notRead: [] }))).not.toContain("Coverage incomplete")
     expect(details(backup({ coverage: null, notRead: [] }))).not.toContain("Coverage incomplete")

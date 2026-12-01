@@ -1,4 +1,6 @@
 import { backupTypeUse } from "../../../shared/services/backup-use"
+import { recordedBackupTypes } from "../../../shared/intune/backup-read-coverage"
+import { moduleForFolder } from "../../../shared/services/modules"
 import { HYGIENE_GROUP_READ_HINT } from "../../../shared/group-access"
 import { mapLimit } from "../../../shared/map-limit"
 import { INTUNE_TYPES, itemName, typeForFolder, type Item } from "../../../shared/intune/registry"
@@ -76,18 +78,26 @@ export async function collectFromBackup(deps: FeatureDeps, tenantId: string, bac
   const metadata = content.metadata ?? {}
   const scope = metadata.Scope as Record<string, unknown> | undefined
   const excluded = new Set(strings(scope?.Excluded))
-  // Backups record the types they attempted; a type left out without being excluded (such as an opt-in
-  // service that is off) was not collected either. Backups from before Included was recorded have none.
+  // Windows 365 is opt-in. Use the backup's recorded selection, including types skipped before the read.
   const included = Array.isArray(scope?.Included) ? new Set(strings(scope.Included)) : null
-  if (included) for (const type of INTUNE_TYPES) if (!included.has(type.folder)) excluded.add(type.folder)
+  const recorded = new Set(recordedBackupTypes({ ...metadata, Scope: scope }))
   const skipped = new Set(strings(metadata.SkippedTypes))
   const failed = new Set(strings(metadata.FailedTypes))
+  const readerExcluded = new Set(strings(metadata.AppOnlyExcludedTypes))
+  const windows365Selected = [...recorded, ...skipped, ...failed, ...readerExcluded].some(folder => moduleForFolder(folder)?.area.id === "windows365")
   const notCollected: NotCollected[] = []
   const covered: string[] = []
   // Inventory such as Autopilot devices is not configuration, so hygiene neither reads nor reports it.
   for (const type of INTUNE_TYPES) {
     if (!backupTypeUse(type).hygiene) continue
-    const reason = excluded.has(type.folder) ? "excluded" : skipped.has(type.folder) ? "skipped" : failed.has(type.folder) ? "failed" : null
+    const windows365 = moduleForFolder(type.folder)?.area.id === "windows365"
+    if (windows365 && !windows365Selected) continue
+    const outsideScope = excluded.has(type.folder) || (windows365
+      ? !recorded.has(type.folder) && !skipped.has(type.folder) && !failed.has(type.folder) && !readerExcluded.has(type.folder)
+      : included && !included.has(type.folder))
+    const reason = outsideScope ? "excluded"
+      : skipped.has(type.folder) || (windows365 && readerExcluded.has(type.folder)) ? "skipped"
+      : failed.has(type.folder) ? "failed" : null
     if (reason) notCollected.push({ folder: type.folder, label: type.label, reason })
     else covered.push(type.folder)
   }

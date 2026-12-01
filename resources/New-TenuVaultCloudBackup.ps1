@@ -91,6 +91,11 @@
 .PARAMETER Scope
     everything, or policies (everything except apps, the desktop default). Default policies.
 
+.PARAMETER IncludeWindows365
+    Opt into Windows 365 configuration backups and include CloudPC.Read.All in the managed identity
+    role setup. Pass -IncludeWindows365:$false to switch off Windows 365 reads. Omit the switch to
+    keep the tenant's current choice. New setups leave the area off by default.
+
 .PARAMETER ExcludedFolders
     Comma separated type folders to leave out. Wins over -Scope.
 
@@ -149,6 +154,7 @@ param(
     [string]$AlertEmail,
     [switch]$NoFailureAlert,
     [switch]$IncludeDeviceCategories,
+    [switch]$IncludeWindows365,
     [switch]$GrantGraphRoles,
     [switch]$GraphRolesGranted,
     [switch]$AuditRoleOnly,
@@ -177,10 +183,12 @@ $graphRoleNames = @(
     "DeviceManagementRBAC.Read.All"
 )
 if ($IncludeDeviceCategories) { $graphRoleNames += "DeviceManagementManagedDevices.Read.All" }
+if ($IncludeWindows365) { $graphRoleNames += "CloudPC.Read.All" }
 $appOnlyExcluded = if ($IncludeDeviceCategories) { "" } else { "DeviceCategories,DeviceCleanupRules" }
 
 $variableNames = @(
     "TenuVaultTenantId-$tenantKey", "TenuVaultStorageAccount-$tenantKey",
+    "TenuVaultIncludeWindows365-$tenantKey",
     "TenuVaultScope-$tenantKey", "TenuVaultExcludedFolders-$tenantKey", "TenuVaultAppOnlyExcluded-$tenantKey",
     "TenuVaultChangeReport-$tenantKey", "TenuVaultChangeReportActors-$tenantKey", "TenuVaultTenantName-$tenantKey"
 )
@@ -869,6 +877,9 @@ Set-TenuVaultAutomationVariable -Name "TenuVaultStorageAccount-$tenantKey" -Valu
 Set-TenuVaultAutomationVariable -Name "TenuVaultScope-$tenantKey" -Value $Scope
 Set-TenuVaultAutomationVariable -Name "TenuVaultExcludedFolders-$tenantKey" -Value $ExcludedFolders
 Set-TenuVaultAutomationVariable -Name "TenuVaultAppOnlyExcluded-$tenantKey" -Value $appOnlyExcluded
+if ($PSBoundParameters.ContainsKey("IncludeWindows365")) {
+    Set-TenuVaultAutomationVariable -Name "TenuVaultIncludeWindows365-$tenantKey" -Value $(if ($IncludeWindows365) { "true" } else { "false" })
+}
 if ($changeReportPassed) { Set-TenuVaultAutomationVariable -Name "TenuVaultChangeReport-$tenantKey" -Value $ChangeReport.ToLowerInvariant() }
 if ($tenantNamePassed) {
     # Cleared to the tenant id, never to an empty value, which the runbook would skip for an

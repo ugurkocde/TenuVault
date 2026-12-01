@@ -55,6 +55,7 @@ const INTUNE_FOLDERS = [
   "TermsAndConditions", "AssignmentFilters", "ScopeTags", "RoleDefinitions", "NotificationTemplates", "Branding", "DeviceCleanupRules",
   "MultiAdminApprovalPolicies",
 ]
+const WINDOWS_365_FOLDERS = ["CloudPcProvisioningPolicies", "CloudPcUserSettings", "CloudPcAlertRules", "CloudPcNetworkConnections"]
 const CONDITIONAL_ACCESS_FOLDERS = ["NamedLocations", "AuthenticationStrengths", "ConditionalAccessPolicies"]
 
 /** What the 0.5 release selected: every Intune folder in the scope, and Conditional Access only when the tenant had it on. */
@@ -107,8 +108,8 @@ async function backup(settings: ModuleSettings, scope: BackupScope, tenantId = T
 const intuneRead = (paths: string[]) => paths.filter((path) => path.startsWith("/beta/deviceManagement") || path.startsWith("/beta/deviceAppManagement"))
 
 describe("The folders this test calls the 0.5 release", () => {
-  it("are the registry's folders at the layer base, and the legacy list has not grown", () => {
-    expect([...INTUNE_FOLDERS, ...CONDITIONAL_ACCESS_FOLDERS]).toEqual(INTUNE_TYPES.filter(type => ["intune", "conditionalAccess"].includes(moduleForFolder(type.folder)!.module.id)).map((type) => type.folder))
+  it("match the registry with Windows 365 omitted, and the legacy list has not grown", () => {
+    expect([...INTUNE_FOLDERS, ...CONDITIONAL_ACCESS_FOLDERS]).toEqual(INTUNE_TYPES.filter(type => ["intune", "conditionalAccess"].includes(moduleForFolder(type.folder)!.module.id) && !WINDOWS_365_FOLDERS.includes(type.folder)).map(type => type.folder))
     // Backups without a recorded type list covered exactly these 39 folders. A folder added here would count as covered by them.
     expect(LEGACY_FOLDERS).toEqual([
       "DeviceConfigurations", "ConfigurationPolicies", "GroupPolicyConfigurations", "ReusablePolicySettings", "HardwareConfigurations",
@@ -156,7 +157,7 @@ describe("Settings stored by the 0.5 release", () => {
         const settings = new ModuleSettings(storeWith(fixture.stored))
         expect(settings.selection(tenantId).services).toEqual(["intune", ...(fixture.conditionalAccess ? ["conditionalAccess"] : [])])
         expect(settings.get(tenantId)).toEqual({
-          intune: { enabled: true, connection: "default", access: "backup", areas: {} },
+          intune: { enabled: true, connection: "default", access: "backup", areas: { windows365: false } },
           conditionalAccess: { enabled: fixture.conditionalAccess, connection: "default", access: "backup", areas: {} },
           entra: { enabled: false, connection: "default", access: "backup", areas: { groups: false, usersAndDevices: false } },
         })
@@ -443,9 +444,12 @@ describe("Any combination of services for a tenant", () => {
       const off = disabledFolders(settings.selection(TENANT))
       // Every folder of a service that is off, and of an opt-in area nobody turned on.
       expect(off).toEqual(MODULES.flatMap((module) => module.areas.filter((area) => !combination.includes(module.id) || area.optIn).flatMap((area) => area.folders)))
-      // Of the types this version backs up, that leaves out what it left out before Entra ID had folders.
+      // Intune and Conditional Access leave out the same release types plus opt-in Windows 365.
       const backedUp = new Set(INTUNE_TYPES.filter(type => ["intune", "conditionalAccess"].includes(moduleForFolder(type.folder)!.module.id)).map((type) => type.folder))
-      expect(off.filter((folder) => backedUp.has(folder))).toEqual([...(combination.includes("intune") ? [] : MODULES[0]!.areas.flatMap((area) => area.folders)), ...(combination.includes("conditionalAccess") ? [] : CONDITIONAL_ACCESS_FOLDERS)])
+      expect(off.filter((folder) => backedUp.has(folder)).sort()).toEqual([
+        ...(combination.includes("intune") ? WINDOWS_365_FOLDERS : MODULES[0]!.areas.flatMap((area) => area.folders)),
+        ...(combination.includes("conditionalAccess") ? [] : CONDITIONAL_ACCESS_FOLDERS),
+      ].sort())
     })
   }
 

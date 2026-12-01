@@ -109,7 +109,9 @@ describe("production restore safety reads", () => {
     })
     const snapshots = await referenceMatches(token, [{ kind: "objectId", folder: "Users", source: recovery, target: user }], fetcher)
     expect(snapshots.some(snapshot => snapshot.path === `DeviceConfigurations/${user}`)).toBe(true)
-    for (const type of INTUNE_TYPES.filter(type => type.restoreSafety !== "identity" && !type.staticIds && !type.singleton && !REFERENCE_SCAN_EXCLUDED.has(type.folder))) expect(calls.some(path => path.endsWith(`/${type.path}`))).toBe(true)
+    for (const type of INTUNE_TYPES.filter(type => type.restoreSafety !== "identity" && !type.staticIds && !type.singleton && !REFERENCE_SCAN_EXCLUDED.has(type.folder))) {
+      expect(calls.some(path => path.endsWith(`/${type.path}`)), type.folder).toBe(type.area !== "Windows 365")
+    }
     await expect(referenceMatches(token, [], async () => new Response("", { status: 403 }))).rejects.toThrow()
   })
   it("bounds every reference request and rejects cancellation, time and size limits", async () => {
