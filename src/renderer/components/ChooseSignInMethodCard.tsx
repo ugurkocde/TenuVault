@@ -199,7 +199,7 @@ export function ChooseSignInMethodCard({
             plan={consent}
             initialPack={initialPack}
             active={false}
-            label={`${SIGN_IN_METHODS.tenuvaultApp} (Recommended)`}
+            label={SIGN_IN_METHODS.tenuvaultApp}
             variant="default"
             icon={<Cloud className="mr-1.5 size-3.5" aria-hidden="true" />}
             onChanged={result => {

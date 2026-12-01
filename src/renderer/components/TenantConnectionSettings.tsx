@@ -86,7 +86,7 @@ export function TenantConnectionSettings({ tenantId, clientId, initialPack, onCh
           plan={consent}
           initialPack={initialPack}
           active={connection.method === "tenuvaultApp"}
-          label={connection.method === "tenuvaultApp" ? "Review permission packs" : "Use TenuVault app (Recommended)"}
+          label={connection.method === "tenuvaultApp" ? "Review permission packs" : "Use TenuVault app"}
           onChanged={result => {
             setConnection(result.connection)
             onChanged(result.connection.clientId)

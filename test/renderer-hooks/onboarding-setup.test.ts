@@ -1468,13 +1468,12 @@ describe("sign-in method wizard", () => {
     expect(container.textContent).not.toContain("Start now")
   })
 
-  it("shows the TenuVault app first and marked recommended when enabled", async () => {
+  it("shows the TenuVault app first when enabled", async () => {
     state.tenuvaultAppAvailable.mockResolvedValue(true)
     const container = await render(createElement(OnboardingPage), false)
     const cards = [...container.querySelectorAll<HTMLButtonElement>("[data-sign-in-method]")]
     expect(cards.map(card => card.getAttribute("aria-label"))).toEqual(["Choose TenuVault app", "Choose Your own app registration"])
     expect(cards.map(card => card.disabled)).toEqual([false, false])
-    expect(cards[0]?.textContent).toContain("Recommended")
   })
 
   it("waits for stored legacy tenants before deciding whether to open the wizard", async () => {
