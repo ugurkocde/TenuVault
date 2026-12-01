@@ -185,25 +185,22 @@ export class PackConsentFlow {
     try {
       if (action === "request" || action === "check") {
         const signInForPack = options?.signInForPack ?? this.host.signInForPack
-        if (action === "request") await signInForPack(tenant, pack, false)
-        else {
-          // Keep polling silently while Microsoft applies a confirmed grant.
-          const recheck = options?.recheck === undefined ? this.host.recheck : options.recheck
-          const silent = recheck ? () => recheck(tenant, pack) : null
-          const first = async () => {
-            if (silent) {
-              try {
-                await silent()
-                return
-              } catch (error) {
-                if (!(error instanceof Error && "code" in error && error.code === "sign_in_required")) throw error
-              }
+        // A confirmed consent may still be propagating after an interactive sign-in.
+        const recheck = options?.recheck === undefined ? this.host.recheck : options.recheck
+        const silent = recheck ? () => recheck(tenant, pack) : null
+        const first = async () => {
+          if (action === "check" && silent) {
+            try {
+              await silent()
+              return
+            } catch (error) {
+              if (!(error instanceof Error && "code" in error && error.code === "sign_in_required")) throw error
             }
-            controller.signal.throwIfAborted()
-            await signInForPack(tenant, pack, true)
           }
-          await this.confirmGrant(tenant, pack, first, silent, controller.signal)
+          controller.signal.throwIfAborted()
+          await signInForPack(tenant, pack, action === "check")
         }
+        await this.confirmGrant(tenant, pack, first, silent, controller.signal)
         controller.signal.throwIfAborted()
         return { status: "verified" }
       }

@@ -143,6 +143,21 @@ describe("check again after a confirmed consent", () => {
     } finally { vi.useRealTimers() }
   })
 
+  it("polls silently after an explicit sign-in if Microsoft is still applying the approved grant", async () => {
+    const browser = vi.fn(async () => { throw notActive() })
+    const silent = vi.fn(async () => undefined)
+    const { flow, advance } = flowWith(browser, silent)
+    await flow.act(TENANT, pack.id, "open")
+    vi.useFakeTimers()
+    try {
+      const result = flow.act(TENANT, pack.id, "request")
+      await advance(2_000)
+      await expect(result).resolves.toEqual({ status: "verified" })
+      expect(browser).toHaveBeenCalledExactlyOnceWith(TENANT, pack, false)
+      expect(silent).toHaveBeenCalledExactlyOnceWith(TENANT, pack)
+    } finally { vi.useRealTimers() }
+  })
+
   it("covers about 3 minutes, then says the permissions are added but not active yet", async () => {
     const recheck = vi.fn(async () => { throw notActive() })
     const { flow, advance } = flowWith(async () => { throw notActive() }, recheck)

@@ -988,10 +988,16 @@ async function bootstrap(): Promise<void> {
         throw new ConnectionSwitchError("wrong_account", "The sign-in changed. Check permissions again.")
       }
     }
+    let browserAccountVerified = false
     return {
+      saveVerifiedCache: () => {
+        if (!account || !browserAccountVerified) return
+        ensureSameAccount()
+        for (const [key, value] of Object.entries(staged.cacheWrites())) cache.set(key, value)
+      },
       signInForPack: async (id: string, pack: PermissionPack, checkOnly: boolean) => {
         ensureSameAccount()
-        await auth.signInForPack(id, staged.plugin, pack, checkOnly, account?.homeAccountId, undefined, account?.username)
+        await auth.signInForPack(id, staged.plugin, pack, checkOnly, account?.homeAccountId, () => { browserAccountVerified = true }, account?.username)
         ensureSameAccount()
       },
       recheck: async (_id: string, pack: PermissionPack) => {
@@ -1839,14 +1845,21 @@ async function bootstrap(): Promise<void> {
     let tenant: string
     try { tenant = await resolveOnboardingTenant(input, bridgedFetchLater) }
     catch (error) { return { status: "error", issue: wizardFailure(error).error } }
-    // Consent is a browser receipt only. wizardStage checks the signed-in tenant and the permissions Microsoft returns.
+    // A new tenant must finish the initial sign-in before a pack check has a tenant and account.
     if (tenant === ORGANIZATIONS && action !== "open" && action !== "handoff") return { status: "error", issue: { code: "invalid_request", message: "Sign in first to check permissions." } }
-    // Onboarding keeps its sign-in and token cache in this request until the wizard stages the connection.
-    return packConsent.act(tenant, pack, action, async id => {
+    const held = wizard.pendingPackSignIn(tenant)
+    const heldCache = held?.cacheWrites?.()
+    const options = stagedPackActions(auth, heldCache ? { get: key => heldCache[key] ?? null } : cache, held?.account)
+    const packs = tenantPermissionPacks(choice, { azure: false, audit: false })
+    const onboarding: PermissionPack = { id: "onboarding-backup", label: "selected backup", resource: "graph", scopes: [...new Set(packs.flatMap(item => item.scopes))] }
+    const result = await packConsent.act(tenant, pack, action, async id => {
       if (wizardExistingTenant(id) || !await license.tenuvaultAppEnabled(true) || wizardExistingTenant(id)) return null
-      const packs = tenantPermissionPacks(choice, { azure: false, audit: false })
-      return [{ id: "onboarding-backup", label: "selected backup", resource: "graph", scopes: [...new Set(packs.flatMap(item => item.scopes))] }, ...packs]
-    }, stagedPackActions(auth, cache)).finally(returnToApp)
+      return [onboarding, ...packs]
+    }, options).finally(returnToApp)
+    if (result.status !== "verified" || !held || pack !== onboarding.id) return result
+    const refreshed = await wizard.refreshPackSignIn(held, choice, onboarding.scopes, options.cacheWrites)
+    return refreshed ? { status: "verified", wizard: refreshed }
+      : { status: "error", issue: { code: "wrong_account", message: "The sign-in changed. Check backup access again." } }
   })
   handleTrusted("setup:enrollOwnApp", (_event, tenant, clientId, profile, value) => {
     try {
@@ -1948,9 +1961,35 @@ async function bootstrap(): Promise<void> {
     const packs = typeof tenant === "string" ? await consentPlan(tenant.toLowerCase()) : null
     return packs ? { packs } : null
   })
-  handleTrusted("auth:packConsent", async (_event, tenant: unknown, pack: unknown, action: unknown) => {
+  const actOnConnectedPack = async (tenant: string, pack: unknown, action: unknown, plan: typeof consentPlan | (() => Promise<PermissionPack[]>)) => {
+    const options = connectedPackActions(tenant)
+    const result = await packConsent.act(tenant, pack, action, plan, options).finally(returnToApp)
+    if (result.status === "verified") {
+      try {
+        options.saveVerifiedCache()
+      } catch {
+        return { status: "error", issue: { code: "wrong_account", message: "The sign-in changed. Check permissions again." } } satisfies PackConsentResult
+      }
+    }
+    return result
+  }
+  handleTrusted("auth:packConsent", async (_event, tenant: unknown, pack: unknown, action: unknown): Promise<PackConsentResult> => {
     const id = typeof tenant === "string" ? tenant.toLowerCase() : ""
-    return packConsent.act(id, pack, action, consentPlan, connectedPackActions(id)).finally(returnToApp)
+    const record = isGuid(id) ? connections.get(id) : null
+    const account = record?.method === "tenuvaultApp" ? accounts.get(id) : null
+    const selected = account?.clientId === TENUVAULT_CLIENT_ID ? currentPacks(id).find(item => item.id === pack) : undefined
+    const result = await actOnConnectedPack(id, pack, action, consentPlan)
+    if (result.status !== "verified") return result
+    if (selected?.resource === "graph" && record && (
+      accounts.get(id)?.homeAccountId !== account?.homeAccountId ||
+      JSON.stringify(currentPacks(id).find(item => item.id === pack)) !== JSON.stringify(selected) ||
+      !license.connectMethodEnabledNow("tenuvaultApp") ||
+      !connections.addVerifiedGraphScopes(id, record, selected.scopes, {})
+    )) {
+      return { status: "error", issue: { code: "wrong_account", message: "The sign-in or permission pack changed. Check permissions again." } }
+    }
+    void health.check(id, "again").catch(() => undefined)
+    return result
   })
   handleTrusted("auth:restorePackConsent", async (_event, tenantId: unknown, service: unknown, action: unknown): Promise<PackConsentResult> => {
     const unavailable: PackConsentResult = { status: "error", issue: { code: "unavailable", message: "Restore access is unavailable for this connection and service." } }
@@ -1967,7 +2006,7 @@ async function bootstrap(): Promise<void> {
     const pack = packForService()
     if (!pack?.scopes.some(isPackWriteScope)) return unavailable
     const account = accounts.get(tenant)
-    const checked = await packConsent.act(tenant, pack.id, action, async () => [pack], connectedPackActions(tenant)).finally(returnToApp)
+    const checked = await actOnConnectedPack(tenant, pack.id, action, async () => [pack])
     if ((action !== "check" && action !== "request") || checked.status !== "verified") return checked
     if (JSON.stringify(packForService()) !== JSON.stringify(pack) || !account || accounts.get(tenant)?.homeAccountId !== account.homeAccountId ||
       !license.connectMethodEnabledNow("tenuvaultApp") ||

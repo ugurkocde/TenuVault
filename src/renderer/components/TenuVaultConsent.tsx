@@ -71,7 +71,7 @@ export function TenuVaultConsent({ tenantId, plan, active, label, variant = "out
 
   const consent = async (action: PackConsentAction) => {
     setBusy(true)
-    setChecking(action === "check")
+    setChecking(action === "check" || (action === "request" && packSignInRequired))
     setError(undefined)
     try {
       const response = storage ? await bridge.auth.azureStoragePackConsent(tenantId, pack.id, action, storage.wizardId)
@@ -154,7 +154,7 @@ export function TenuVaultConsent({ tenantId, plan, active, label, variant = "out
             <p>This can take up to 3 minutes. TenuVault requests a new sign-in token to verify access. Cancel request stops only this check. The approval stays saved.</p>
           </div>}
           {!applying && (result?.status === "waiting" || result?.status === "handoff") && <div className="space-y-2 rounded-md border border-blue-200 bg-blue-50 p-3 text-sm text-blue-800">
-            <p className="font-medium" role="status">{notActive ? "Permissions added, not active yet" : "Waiting for approval"}</p>
+            <p className="font-medium" role="status">{notActive ? "Permissions added, not active yet" : packSignInRequired ? "Sign-in required" : "Waiting for approval"}</p>
             <p>{result.status === "waiting" && result.issue ? result.issue.message : "After your administrator approves the pack, select Check again."}</p>
             {result.status === "handoff" && <div className="flex flex-wrap gap-2">
               <Button variant="outline" size="sm" onClick={() => void copy(result.url, "consent link")}>Copy link</Button>

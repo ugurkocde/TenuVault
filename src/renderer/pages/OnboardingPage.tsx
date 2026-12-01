@@ -104,7 +104,8 @@ export default function OnboardingPage() {
   const [publicError, setPublicError] = useState("")
   const [sharedSignIn, setSharedSignIn] = useState<WizardSignInResult | null>(null)
   const [retryTenant, setRetryTenant] = useState<string>()
-  const [consentBusy, setConsentBusy] = useState<"open" | "handoff" | null>(null)
+  const [backupSignInRequired, setBackupSignInRequired] = useState(false)
+  const [consentBusy, setConsentBusy] = useState<"open" | "handoff" | "check" | "request" | null>(null)
   const [consentStatus, setConsentStatus] = useState("")
   const sharedDraft = useRef<string | undefined>(undefined)
   const appPermissions = useMemo(() => method === "tenuvaultApp"
@@ -467,6 +468,7 @@ export default function OnboardingPage() {
     setAddError(null)
     setPublicError("")
     setConsentStatus("")
+    setBackupSignInRequired(false)
     setRetryTenant(undefined)
     setPublicTenant("")
     setStep(1)
@@ -492,6 +494,7 @@ export default function OnboardingPage() {
     setMethod(next)
     setRetryTenant(undefined)
     setConsentStatus("")
+    setBackupSignInRequired(false)
     setPublicTenant("")
     setFields({ tenant: "", clientId: "", displayName: "" })
     setSetup(null)
@@ -519,6 +522,7 @@ export default function OnboardingPage() {
     setPublicBusy(true)
     setPublicError("")
     setConsentStatus("")
+    setBackupSignInRequired(false)
     try {
       const outcome = await bridge.auth.wizardStage(tenant, method, services)
       if (!mounted.current || startedIn !== currentAttempt.current) {
@@ -533,17 +537,21 @@ export default function OnboardingPage() {
     } finally { if (mounted.current) setPublicBusy(false) }
   }
 
-  const adminConsent = async (action: "open" | "handoff") => {
+  const adminConsent = async (action: "open" | "handoff" | "check" | "request") => {
     if (publicBusy || consentBusy) return
     setConsentBusy(action)
     setConsentStatus("")
     try {
       const result = await bridge.auth.wizardPackConsent(account?.tenantId ?? retryTenant ?? publicTenant.trim(), services, "onboarding-backup", action)
-      if (result.status === "handoff") {
+      setBackupSignInRequired(result.status === "waiting" && result.issue?.code === "sign_in_required")
+      if (result.status === "verified") {
+        if (result.wizard) signedInShared({ ...result.wizard, organizationName: sharedSignIn?.organizationName })
+        setConsentStatus("Backup access verified.")
+      } else if (result.status === "handoff") {
         await navigator.clipboard.writeText(result.message)
-        setConsentStatus("Instructions copied. Send them to your administrator, then sign in again after approval.")
+        setConsentStatus(account ? "Instructions copied. Send them to your administrator, then select Check again after approval." : "Instructions copied. Send them to your administrator, then sign in again after approval.")
       } else if (result.status === "received") {
-        setConsentStatus("Microsoft returned an approval. Sign in again to check your access.")
+        setConsentStatus(account ? "Microsoft returned an approval. Select Check again to verify access." : "Microsoft returned an approval. Sign in again to check your access.")
       } else if (result.status === "error" || result.status === "waiting") {
         setConsentStatus(result.issue?.message.replace(/(?:permission )?pack/gi, "permissions") ?? "Waiting for administrator approval.")
       }
@@ -792,7 +800,7 @@ export default function OnboardingPage() {
   const checkAgain = () => {
     if (!account) return
     if (method === "ownApp") setAccount({ ...account })
-    else void signInShared(account.tenantId)
+    else void adminConsent("check")
   }
 
   const copyAdminInstructions = async () => {
@@ -1013,6 +1021,7 @@ export default function OnboardingPage() {
                   onChange={enabled => {
                     setReviewingEntra(true)
                     setConsentStatus("")
+                    setBackupSignInRequired(false)
                     setServices(enabled ? ONBOARDING_ENTRA_CHOICE : DEFAULT_ONBOARDING_CHOICE)
                   }} />
                 <details className="text-xs text-muted-foreground">
@@ -1033,6 +1042,7 @@ export default function OnboardingPage() {
               ) : <>
                 {publicError && <p role="alert" className="text-sm text-red-700">{publicError}</p>}
                 <div className="flex flex-col items-center gap-3" aria-label="Check actions">
+                  {method === "tenuvaultApp" && backupSignInRequired && <Button className={onboardingPrimary} disabled={Boolean(consentBusy)} onClick={() => void adminConsent("request")}>Sign in</Button>}
                   {!nothingReadable && account && <Button className={onboardingPrimary} onClick={continueToStorage}>{!checkPassed && readable.length ? `Continue with ${names}` : "Continue"}</Button>}
                   {nothingReadable && <>
                     {method === "tenuvaultApp" && <Button className={onboardingPrimary} disabled={Boolean(consentBusy)} onClick={() => void adminConsent("open")}>Open admin consent</Button>}
@@ -1068,7 +1078,8 @@ export default function OnboardingPage() {
                     </details>}
                   </>}
                 />}
-                {consentBusy === "open" && <BrowserSignInWait kind="consent" cancel={() => void bridge.auth.cancelSignIn()} />}
+                {(consentBusy === "open" || consentBusy === "request") && <BrowserSignInWait kind={consentBusy === "open" ? "consent" : "signin"} cancel={() => void bridge.auth.cancelSignIn()} />}
+                {consentBusy === "check" && <p role="status">Checking backup access… <button type="button" className={onboardingLink} onClick={() => void bridge.auth.cancelSignIn()}>Cancel request</button></p>}
                 {consentStatus && <p role="status" className="text-sm text-gray-700">{consentStatus}</p>}
               </>}
               {connectedTenant}
