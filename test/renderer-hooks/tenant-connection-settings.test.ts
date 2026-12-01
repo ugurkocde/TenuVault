@@ -80,7 +80,7 @@ it("shows the Choose a sign-in method card for a migrated Start now tenant and o
     expect(container.textContent).toContain("Choose a sign-in method")
     expect(container.textContent).toContain(START_NOW_REMOVED_REASON)
     expect(button("TenuVault app")).toBeDefined()
-    expect(button("Your own app registration")).toBeDefined()
+    expect(button("Your own app registration")?.disabled).toBe(false)
     await act(async () => button("Your own app registration")!.click())
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain("Use your own app registration")
   } finally {
@@ -104,8 +104,8 @@ it("shows own registration as the working path when the TenuVault app kill switc
   try {
     await act(async () => root.render(createElement(TenantConnectionSettings, { tenantId, clientId: "", onChanged: vi.fn() })))
     expect(container.textContent).toContain(TENUVAULT_APP_UNAVAILABLE)
-    expect(button("TenuVault app")).toBeUndefined()
-    expect(button("Your own app registration")).toBeDefined()
+    expect(button("TenuVault app")?.disabled).toBe(true)
+    expect(button("Your own app registration")?.disabled).toBe(false)
   } finally {
     act(() => root.unmount())
     container.remove()

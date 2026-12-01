@@ -200,21 +200,21 @@ export function ChooseSignInMethodCard({
             initialPack={initialPack}
             active={false}
             label={SIGN_IN_METHODS.tenuvaultApp}
-            variant="default"
+            variant="outline"
             icon={<Cloud className="mr-1.5 size-3.5" aria-hidden="true" />}
             onChanged={result => {
               onChanged(result)
               toast("TenuVault app permissions verified.", "success")
             }}
           />
-        ) : tenuvaultAppAvailable === null ? (
+        ) : (
           <Button variant="outline" size="sm" disabled>
             <Cloud className="mr-1.5 size-3.5" aria-hidden="true" />
-            Checking {SIGN_IN_METHODS.tenuvaultApp}...
+            {tenuvaultAppAvailable === null ? `Checking ${SIGN_IN_METHODS.tenuvaultApp}...` : SIGN_IN_METHODS.tenuvaultApp}
           </Button>
-        ) : null}
+        )}
         <Button
-          variant={tenuvaultReady ? "outline" : "default"}
+          variant="outline"
           size="sm"
           onClick={() => setOwnOpen(true)}
         >
