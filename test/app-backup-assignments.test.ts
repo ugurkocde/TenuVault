@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest"
-import { assignmentDeviceId } from "../src/main/app-backup/assignment-device"
+import { assignmentDeviceId, assignmentMacSerial, assignmentUserIdFromSid } from "../src/main/app-backup/assignment-device"
 import { assignmentReader } from "../src/main/app-backup/assignment-graph"
 import { checkAppAssignments, evaluateAssignments, type AssignmentFacts, type AssignmentObservation } from "../src/main/app-backup/assignments"
 import { AppSourceService, type AppSourceHost } from "../src/main/app-sources/service"
@@ -9,13 +9,166 @@ const row = (overrides: Partial<AssignmentObservation> = {}): AssignmentObservat
 const facts = (overrides: Partial<AssignmentFacts> = {}): AssignmentFacts => ({ deviceKnown: true, memberships: new Map(), groups: new Map([[group, { name: "Capture PCs", hidden: false }]]), filters: new Map([[filter, { name: "Windows pilot", rule: '(device.deviceName -eq "Pilot")' }]]), warnings: [], ...overrides })
 const evaluate = (rows: AssignmentObservation[], value = facts()) => evaluateAssignments(app, rows, value)
 const raw = (overrides: Record<string, unknown> = {}) => ({ id: "assignment", intent: "required", target: { "@odata.type": "#microsoft.graph.allDevicesAssignmentTarget", deviceAndAppManagementAssignmentFilterType: "none", ...overrides } })
+const adminNote = "You are signed in as an administrator only to read Intune, so your own account does not need this assignment."
+
+describe("assignment PC context", () => {
+  const user = "00112233-4455-6677-8899-aabbccddeeff", primary = "55555555-4444-3333-2222-111111111111"
+  const admin = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", managed = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+  const userPath = (objectId: string) => `/beta/users/${objectId}/transitiveMemberOf`
+  const managedPath = "/beta/deviceManagement/managedDevices"
+  const allUsers = raw({ "@odata.type": "#microsoft.graph.allLicensedUsersAssignmentTarget" })
+  const userGroup = raw({ "@odata.type": "#microsoft.graph.groupAssignmentTarget", groupId: group })
+  const exclusion = { ...raw({ "@odata.type": "#microsoft.graph.exclusionGroupAssignmentTarget", groupId: group }), id: "exclude" }
+  const detected = vi.fn(async () => ({ id: user, upn: "casey@contoso.example" }))
+  const missing = vi.fn(async () => null)
+  const deviceProbe = vi.fn(async () => device)
+  const macSerial = "TESTMAC00001"
+  const options = { platform: "win32", device: deviceProbe, user: detected }
+
+  function graph(rows: ReturnType<typeof raw>[], denied = false) {
+    return vi.fn(async (input: string | URL | Request) => {
+      const url = new URL(String(input))
+      if (url.pathname.endsWith("/assignments")) return Response.json({ value: rows })
+      if (url.pathname === `/beta/groups/${group}`) return Response.json({ id: group, displayName: "Pilot users", visibility: null })
+      if (url.pathname.startsWith("/beta/devices(")) return Response.json({ value: [] })
+      if (url.pathname === userPath(user)) {
+        if (denied) return new Response(null, { status: 403 })
+        return Response.json(url.searchParams.has("$skiptoken")
+          ? { value: [{ id: group, "@odata.type": "#microsoft.graph.group" }] }
+          : { value: [{ id: group, "@odata.type": "#microsoft.graph.directoryRole" }], "@odata.nextLink": `https://graph.microsoft.com${userPath(user)}?$skiptoken=second` })
+      }
+      if (url.pathname === userPath(primary)) return Response.json({ value: [] })
+      if (url.pathname === managedPath) {
+        expect([`azureADDeviceId eq '${device}'`, `serialNumber eq '${macSerial}'`]).toContain(url.searchParams.get("$filter"))
+        return Response.json({ value: [{ id: managed, azureADDeviceId: device, serialNumber: macSerial, operatingSystem: "macOS", userId: primary, userPrincipalName: "morgan@contoso.example", userDisplayName: "Morgan" }] })
+      }
+      if (url.pathname === `${managedPath}/${managed}/users`) return Response.json({ value: [{ id: user, displayName: "Casey" }, { id: primary, displayName: "Morgan" }] })
+      throw new Error("unexpected URL")
+    })
+  }
+
+  it("decodes four Windows SID subauthorities using GUID byte order", () => {
+    expect(assignmentUserIdFromSid("S-1-12-1-1122867-1719092309-3148519816-4293844428")).toBe(user)
+    expect(assignmentUserIdFromSid("S-1-12-1-4294967295-4294967295-4294967295-4294967295")).toBe("ffffffff-ffff-ffff-ffff-ffffffffffff")
+    for (const sid of ["S-1-5-21-1-2-3-4", "S-1-12-1-4294967296-2-3-4", "S-1-12-1-1-2-3", "S-1-12-1-1-2-3-4-5"]) expect(assignmentUserIdFromSid(sid)).toBeNull()
+  })
+
+  it("shows an informational user match from the local SID, independently of the signed-in admin", async () => {
+    const fetch = graph([userGroup])
+    const output = await checkAppAssignments(tenant, app, async () => "admin-token", { ...options, fetch })
+    expect(output.status).toBe("user-targeted")
+    expect(output.summary).toBe("Assigned to casey on this PC. Backup will work.")
+    expect(output.notes).toEqual([adminNote])
+    expect(output.warnings).not.toContain(adminNote)
+    expect(output.steps).not.toContain("You can start backup.")
+    expect(output.assignments[0]?.match).toBe("included")
+    expect(fetch.mock.calls.filter(([url]) => String(url).includes(userPath(user)))).toHaveLength(2)
+    expect(fetch.mock.calls.some(([url]) => String(url).includes(admin))).toBe(false)
+    expect(JSON.stringify(output)).not.toContain(user)
+    expect(JSON.stringify(output)).not.toContain("casey@contoso.example")
+  })
+
+  it("keeps the admin explanation informational when device and user assignments both apply", async () => {
+    const fetch = graph([{ ...raw(), id: "device" }, userGroup])
+    const output = await checkAppAssignments(tenant, app, async () => "token", { ...options, fetch })
+    expect(output.status).toBe("device-targeted")
+    expect(output.summary).toBe("App assignments include this PC and casey.")
+    expect(output.notes).toEqual([adminNote])
+    expect(output.warnings).not.toContain(adminNote)
+  })
+
+  it("includes a detected user in All users and applies a user exclusion for the same intent", async () => {
+    expect((await checkAppAssignments(tenant, app, async () => "token", { ...options, fetch: graph([allUsers]) })).status).toBe("user-targeted")
+    const output = await checkAppAssignments(tenant, app, async () => "token", { ...options, fetch: graph([allUsers, exclusion]) })
+    expect(output.status).toBe("review")
+    expect(output.summary).toContain("casey")
+    expect(output.assignments[1]?.match).toBe("excluded")
+    expect((await checkAppAssignments(tenant, app, async () => "token", { ...options, fetch: graph([raw(), exclusion]) })).status).toBe("device-targeted")
+    expect((await checkAppAssignments(tenant, app, async () => "token", { ...options, fetch: graph([allUsers, { ...exclusion, intent: "available" }]) })).status).toBe("user-targeted")
+  })
+
+  it("defaults to the Intune primary user after detection fails and accepts only offered choices", async () => {
+    const fetch = graph([userGroup])
+    const fallback = { ...options, user: missing, fetch }
+    const output = await checkAppAssignments(tenant, app, async () => "token", fallback)
+    expect(output.userContext?.label).toBe("Morgan")
+    expect(output.userContext?.candidates.map(candidate => candidate.label)).toEqual(["Morgan", "Casey"])
+    expect(output.status).toBe("review")
+    const selection = output.userContext!.candidates[1]!.key
+    expect((await checkAppAssignments(tenant, app, async () => "token", { ...fallback, selection })).status).toBe("user-targeted")
+    expect((await checkAppAssignments(tenant, device, async () => "token", { ...fallback, selection })).userContext?.label).toBe("Morgan")
+    fetch.mockClear()
+    const invalid = await checkAppAssignments(tenant, app, async () => "token", { ...fallback, selection: admin })
+    expect(invalid.userContext?.label).toBe("Morgan")
+    expect(fetch.mock.calls.some(([url]) => String(url).includes(admin))).toBe(false)
+  })
+
+  it("defaults to the associated primary user when the navigation returns another user first", async () => {
+    const fetch = graph([allUsers])
+    const respond = fetch.getMockImplementation()!
+    fetch.mockImplementation(input => new URL(String(input)).pathname === `${managedPath}/${managed}/users`
+      ? Promise.resolve(Response.json({ value: [{ id: user, displayName: "Casey" }] })) : respond(input))
+    const output = await checkAppAssignments(tenant, app, async () => "token", { ...options, user: missing, fetch })
+    expect(output.userContext?.label).toBe("Morgan")
+    expect(output.userContext?.candidates).toMatchObject([{ label: "Morgan", primary: true }, { label: "Casey", primary: false }])
+  })
+
+  it("uses and labels the associated primary user when the navigation is denied", async () => {
+    const fetch = graph([allUsers])
+    const respond = fetch.getMockImplementation()!
+    fetch.mockImplementation(input => new URL(String(input)).pathname === `${managedPath}/${managed}/users`
+      ? Promise.resolve(new Response(null, { status: 403 })) : respond(input))
+    const output = await checkAppAssignments(tenant, app, async () => "token", { ...options, user: missing, fetch })
+    expect(output.userContext?.label).toBe("Morgan")
+    expect(output.userContext?.candidates).toMatchObject([{ label: "Morgan", primary: true }])
+    expect(output.warnings.join()).toContain("DeviceManagementManagedDevices.Read.All")
+  })
+
+  it("uses the Mac's Intune users without evaluating the Windows device side", async () => {
+    const fetch = graph([allUsers, raw({})].map((value, index) => ({ ...value, id: `row-${index}` })))
+    const device = vi.fn(), user = vi.fn()
+    const output = await checkAppAssignments(tenant, app, async () => "token", { platform: "darwin", device, user, macSerial: async () => macSerial, fetch })
+    expect(output.status).toBe("user-targeted")
+    expect(output.userContext?.label).toBe("Morgan")
+    expect(output.warnings.join()).toContain("Device targeting was not checked on macOS")
+    expect(output.assignments[1]?.match).toBe("unknown")
+    expect(device).not.toHaveBeenCalled()
+    expect(user).not.toHaveBeenCalled()
+    expect(fetch.mock.calls.some(([url]) => String(url).includes("/beta/devices"))).toBe(false)
+  })
+
+  it("keeps user group targeting uncertain when delegated membership reads are denied", async () => {
+    const output = await checkAppAssignments(tenant, app, async () => "token", { ...options, fetch: graph([userGroup], true) })
+    expect(output.status).toBe("review")
+    expect(output.assignments[0]?.match).toBe("unknown")
+    expect(output.warnings.join()).toContain("GroupMember.Read.All")
+  })
+
+  it("keeps the device result when Intune user lookup is forbidden", async () => {
+    const fetch = vi.fn(async (input: string | URL | Request) => new URL(String(input)).pathname === managedPath
+      ? new Response(null, { status: 403 }) : Response.json({ value: [raw()] }))
+    const output = await checkAppAssignments(tenant, app, async () => "token", { ...options, user: missing, fetch })
+    expect(output.status).toBe("device-targeted")
+    expect(output.userContext).toBeNull()
+    expect(output.warnings.join()).toContain("DeviceManagementManagedDevices.Read.All")
+  })
+
+  it("declines an Intune device returned outside the exact local lookup", async () => {
+    const fetch = vi.fn(async (input: string | URL | Request) => new URL(String(input)).pathname === managedPath
+      ? Response.json({ value: [{ id: managed, azureADDeviceId: admin, userId: primary }] }) : Response.json({ value: [allUsers] }))
+    const output = await checkAppAssignments(tenant, app, async () => "token", { ...options, user: missing, fetch })
+    expect(output.status).toBe("review")
+    expect(output.userContext).toBeNull()
+    expect(fetch).toHaveBeenCalledTimes(2)
+  })
+})
 
 describe("device assignment guidance", () => {
   it("recognizes All devices without claiming content authorization", () => {
     const result = evaluate([row()])
     expect(result.status).toBe("device-targeted")
     expect(result.assignments[0]?.match).toBe("included")
-    expect(result.steps.join()).toContain("Intune still decides")
+    expect(result.steps).toContain("You can start backup.")
     expect(JSON.stringify(result)).not.toContain(device)
   })
   it("names the include and exclusion groups and respects exclusion precedence per intent", () => {
@@ -32,9 +185,13 @@ describe("device assignment guidance", () => {
   it("does not substitute the signed-in admin for the device user", () => {
     const result = evaluate([row({ type: "allLicensedUsersAssignmentTarget" })])
     expect(result.status).toBe("review")
-    expect(result.summary).toContain("Only user targeting")
-    expect(result.steps.join()).toContain("Existing user assignments can remain")
-    expect(result.assignments[0]?.match).toBe("user")
+    expect(result.assignments[0]).toMatchObject({ match: "unknown", detail: "An Intune user could not be identified for this device." })
+  })
+  it("keeps a confirmed device match if only the user exclusion is uncertain", () => {
+    const exclusion = row({ id: "exclude", type: "exclusionGroupAssignmentTarget", groupId: group })
+    const result = evaluate([row(), exclusion], facts({ user: { label: "Casey", memberships: null } }))
+    expect(result.status).toBe("device-targeted")
+    expect(result.assignments[1]?.match).toBe("unknown")
   })
   it("gives actionable missing-assignment and membership guidance", () => {
     expect(evaluate([]).steps.join()).toContain("dedicated device group containing this PC")
@@ -72,19 +229,28 @@ describe("local device identity", () => {
     expect(assignmentDeviceId(tenant, status)).toBe(device)
     for (const value of [status.replace("YES", "NO"), status + `TenantId : ${tenant}\n`, status.replace(tenant, app), status.replace(device, "bad"), ""]) expect(() => assignmentDeviceId(tenant, value)).toThrow()
   })
+  it("takes only the Mac's single platform serial from ioreg output", () => {
+    const line = '    "IOPlatformSerialNumber" = "TESTMAC00001"'
+    expect(assignmentMacSerial(`${line}\n    "IOPlatformUUID" = "${device}"`)).toBe("TESTMAC00001")
+    expect(assignmentMacSerial(`${line}\n${line}`)).toBeNull()
+    expect(assignmentMacSerial('    "IOPlatformSerialNumber" = "bad\'input"')).toBeNull()
+  })
 })
 
 describe("read-only assignment metadata", () => {
   const path = `/beta/deviceAppManagement/mobileApps/${app}/assignments`
+  const managedPath = "/beta/deviceManagement/managedDevices"
+  const options = { platform: "win32", device: async () => device, user: async () => null }
   it("follows assignment and transitive-group pages without trusting counts", async () => {
     const fetcher = vi.fn(async (input: string | URL | Request) => {
       const url = new URL(String(input))
       if (url.pathname === path) return Response.json(url.searchParams.has("$skiptoken") ? { value: [raw()] } : { value: [], "@odata.count": 0, "@odata.nextLink": `https://graph.microsoft.com${path}?$skiptoken=second` })
+      if (url.pathname === managedPath) return Response.json({ value: [] })
       throw new Error("unexpected URL")
     })
-    const output = await checkAppAssignments(tenant, app, async () => "token", { platform: "win32", device: async () => device, fetch: fetcher as typeof fetch })
+    const output = await checkAppAssignments(tenant, app, async () => "token", { ...options, fetch: fetcher })
     expect(output.status).toBe("device-targeted")
-    expect(fetcher).toHaveBeenCalledTimes(2)
+    expect(fetcher.mock.calls.filter(([url]) => new URL(String(url)).pathname === path)).toHaveLength(2)
     expect(fetcher.mock.calls.every(call => String(call[0]).startsWith("https://graph.microsoft.com/beta/"))).toBe(true)
   })
   it("loads nested membership and names before evaluating group targeting", async () => {
@@ -95,12 +261,13 @@ describe("read-only assignment metadata", () => {
       if (url.pathname === path) return Response.json({ value: [raw({ "@odata.type": "#microsoft.graph.groupAssignmentTarget", groupId: group })] })
       if (url.pathname === `/beta/groups/${group}`) return Response.json({ id: group, displayName: "Pilot PCs", visibility: null })
       if (url.pathname === memberPath) return Response.json(url.searchParams.has("$skiptoken") ? { value: [{ id: group, displayName: null, "@odata.type": "#microsoft.graph.group" }] } : { value: [], "@odata.nextLink": `https://graph.microsoft.com${memberPath}?$skiptoken=second` })
+      if (url.pathname === managedPath) return Response.json({ value: [] })
       throw new Error("unexpected URL")
     })
-    const output = await checkAppAssignments(tenant, app, async () => "token", { platform: "win32", device: async () => device, fetch: fetcher as typeof fetch })
+    const output = await checkAppAssignments(tenant, app, async () => "token", { ...options, fetch: fetcher })
     expect(output.status).toBe("device-targeted")
     expect(output.assignments[0]?.target).toBe("Pilot PCs")
-    expect(fetcher).toHaveBeenCalledTimes(4)
+    expect(fetcher.mock.calls.filter(([url]) => new URL(String(url)).pathname === memberPath)).toHaveLength(2)
   })
   it.each(["https://evil.test/beta/deviceAppManagement/mobileApps", `https://graph.microsoft.com/beta/groups/${group}`, `https://graph.microsoft.com/v1.0/deviceAppManagement/mobileApps/${app}/assignments`, `https://graph.microsoft.com${path}#secret`])("refuses credential-bearing continuation to %s", async next => {
     const fetcher = vi.fn(async () => Response.json({ value: [], "@odata.nextLink": next }))
@@ -113,24 +280,29 @@ describe("read-only assignment metadata", () => {
     }
     await expect(assignmentReader("token", vi.fn(async () => new Response(" ".repeat(2 * 1024 ** 2 + 1)))).get(path)).rejects.toThrow()
   })
+  it("rejects an Intune device continuation with a different filter", async () => {
+    const initial = `${managedPath}?$filter=azureADDeviceId eq '${device}'`
+    const fetcher = vi.fn(async () => Response.json({ value: [], "@odata.nextLink": `https://graph.microsoft.com${managedPath}?$filter=azureADDeviceId eq '${app}'&$skiptoken=second` }))
+    await expect(assignmentReader("token", fetcher).list(initial, 50)).rejects.toThrow()
+    expect(fetcher).toHaveBeenCalledOnce()
+  })
   it("refuses a partial list after a later error and explains forbidden membership reads", async () => {
     const failed = vi.fn().mockResolvedValueOnce(Response.json({ value: [raw()], "@odata.nextLink": `https://graph.microsoft.com${path}?$skiptoken=more` })).mockResolvedValueOnce(new Response("forbidden", { status: 403 }))
-    const output = await checkAppAssignments(tenant, app, async () => "token", { platform: "win32", device: async () => device, fetch: failed })
+    const output = await checkAppAssignments(tenant, app, async () => "token", { ...options, fetch: failed })
     expect(output.status).toBe("unavailable"); expect(output.assignments).toEqual([]); expect(output.summary).toContain("403")
     const fetcher = vi.fn(async (input: string | URL | Request) => String(input).includes("/assignments?") ? Response.json({ value: [raw(), { ...raw({ "@odata.type": "#microsoft.graph.exclusionGroupAssignmentTarget", groupId: group }), id: "excluded" }] }) : new Response("forbidden", { status: 403 }))
-    const denied = await checkAppAssignments(tenant, app, async () => "token", { platform: "win32", device: async () => device, fetch: fetcher as typeof fetch })
+    const denied = await checkAppAssignments(tenant, app, async () => "token", { ...options, fetch: fetcher })
     expect(denied.status).toBe("review"); expect(denied.warnings.join()).toContain("Device.Read.All")
   })
   it("retains filter details and treats a malformed filter id as unknown", async () => {
     const fetcher = vi.fn(async (input: string | URL | Request) => String(input).includes("/assignments?") ? Response.json({ value: [raw({ deviceAndAppManagementAssignmentFilterId: filter, deviceAndAppManagementAssignmentFilterType: "exclude" })] }) : Response.json({ id: filter, displayName: "Pilot filter", rule: "rule" }))
-    const options = { platform: "win32", device: async () => device, fetch: fetcher as typeof fetch }
-    expect((await checkAppAssignments(tenant, app, async () => "token", options)).assignments[0]?.filter).toMatchObject({ name: "Pilot filter", mode: "exclude", rule: "rule" })
-    options.fetch = vi.fn(async () => Response.json({ value: [raw({ deviceAndAppManagementAssignmentFilterId: "malformed" })] }))
-    expect((await checkAppAssignments(tenant, app, async () => "token", options)).status).toBe("review")
+    expect((await checkAppAssignments(tenant, app, async () => "token", { ...options, fetch: fetcher })).assignments[0]?.filter).toMatchObject({ name: "Pilot filter", mode: "exclude", rule: "rule" })
+    const broken = vi.fn(async () => Response.json({ value: [raw({ deviceAndAppManagementAssignmentFilterId: "malformed" })] }))
+    expect((await checkAppAssignments(tenant, app, async () => "token", { ...options, fetch: broken })).status).toBe("review")
   })
   it("does no Graph or device work for unsupported platforms or malformed tenant/app ids", async () => {
     const token = vi.fn(async () => "token"), probe = vi.fn(async () => device), fetcher = vi.fn()
-    expect((await checkAppAssignments(tenant, app, token, { platform: "darwin", device: probe, fetch: fetcher })).status).toBe("unsupported")
+    expect((await checkAppAssignments(tenant, app, token, { platform: "linux", device: probe, fetch: fetcher })).status).toBe("unsupported")
     await expect(checkAppAssignments("bad", app, token, { platform: "win32", device: probe, fetch: fetcher })).rejects.toThrow()
     expect(token).not.toHaveBeenCalled(); expect(probe).not.toHaveBeenCalled(); expect(fetcher).not.toHaveBeenCalled()
   })
@@ -142,6 +314,7 @@ describe("read-only assignment metadata", () => {
     const service = new AppSourceService(host)
     expect(() => service.assignments(device, app)).toThrow("configured")
     expect(() => service.assignments(tenant, "bad")).toThrow()
+    expect(() => service.assignments(tenant, app, device)).toThrow("available assignment options")
     const first = service.assignments(tenant, app), second = service.assignments(tenant, app)
     expect(first).toBe(second)
     await Promise.resolve(); expect(host.assignments).toHaveBeenCalledTimes(1)
