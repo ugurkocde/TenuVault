@@ -32,6 +32,7 @@ export function TenuVaultConsent({ tenantId, plan, active, label, variant = "out
   const pack = currentPlan.packs.find(pack => pack.id === selected) ?? currentPlan.packs[0]!
   const result = results[pack.id]
   const pending = result?.status === "waiting" || result?.status === "handoff" || result?.status === "received"
+  const packSignInRequired = result?.status === "waiting" && result.issue?.code === "sign_in_required"
   // Microsoft confirmed the approval and the main process waits up to 3 minutes for it to reach a new token.
   const notActive = result?.status === "waiting" && result.issue?.code === NOT_ACTIVE_ISSUE.code
   const applying = busy && checking && (result?.status === "received" || notActive)
@@ -85,7 +86,7 @@ export function TenuVaultConsent({ tenantId, plan, active, label, variant = "out
           storage.onVerified()
         }
       }
-      if (restore && action === "check" && response.status === "verified") {
+      if (restore && (action === "check" || action === "request") && response.status === "verified") {
         setOpen(false)
         onRestoreVerified?.()
       }
@@ -171,7 +172,7 @@ export function TenuVaultConsent({ tenantId, plan, active, label, variant = "out
             else setOpen(false)
           }}>{busy ? "Cancel request" : "Close"}</Button>
           {(pending || restore || storage) && <Button variant={restore || storage ? "default" : "outline"} disabled={busy} onClick={() => void consent("check")}>{busy && (restore || storage) ? "Checking" : "Check again"}</Button>}
-          {!restore && !storage && <Button disabled={busy} onClick={() => void signIn()}>{busy ? "Waiting for Microsoft" : "Sign in"}</Button>}
+          {(packSignInRequired || (!restore && !storage)) && <Button disabled={busy} onClick={() => void (packSignInRequired ? consent("request") : signIn())}>{busy ? "Waiting for Microsoft" : "Sign in"}</Button>}
         </DialogFooter>
       </DialogContent>
     </Dialog>

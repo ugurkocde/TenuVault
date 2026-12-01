@@ -187,9 +187,22 @@ export class PackConsentFlow {
         const signInForPack = options?.signInForPack ?? this.host.signInForPack
         if (action === "request") await signInForPack(tenant, pack, false)
         else {
-          // Right after a confirmed consent Microsoft can take minutes to apply the grant. Later checks never open a browser.
+          // Keep polling silently while Microsoft applies a confirmed grant.
           const recheck = options?.recheck === undefined ? this.host.recheck : options.recheck
-          await this.confirmGrant(tenant, pack, () => signInForPack(tenant, pack, true), recheck ? () => recheck(tenant, pack) : null, controller.signal)
+          const silent = recheck ? () => recheck(tenant, pack) : null
+          const first = async () => {
+            if (silent) {
+              try {
+                await silent()
+                return
+              } catch (error) {
+                if (!(error instanceof Error && "code" in error && error.code === "sign_in_required")) throw error
+              }
+            }
+            controller.signal.throwIfAborted()
+            await signInForPack(tenant, pack, true)
+          }
+          await this.confirmGrant(tenant, pack, first, silent, controller.signal)
         }
         controller.signal.throwIfAborted()
         return { status: "verified" }
