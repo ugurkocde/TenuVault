@@ -7,9 +7,9 @@
  *   node scripts/nightly-verification/sign-in.mjs <browser>[,<browser>...] [screenshot-dir]
  *
  * Browsers: chromium, firefox, webkit, msedge (installed Microsoft Edge). For each one, a fresh
- * throwaway profile: the welcome screen, Connect your tenant, I already have an app
- * registration, the tenant and client IDs, Sign in with Microsoft. The app opens the system
- * browser as it always does; the harness copies the sign-in link the app offers ("Copy sign-in
+ * throwaway profile: the welcome screen, Connect your tenant, the own-registration route, the
+ * tenant and client IDs, Sign in with Microsoft. The app opens the system browser as it always
+ * does. The harness copies the sign-in link the app offers ("Copy sign-in
  * link"), completes Microsoft's login page in the Playwright browser, answers "Stay signed in?"
  * and checks the app shows "Signed in as" the test user. The test user has no MFA and is outside
  * Conditional Access. Without the four secrets the run fails and says so.
@@ -25,6 +25,10 @@ import { hidden, hide, maskedCapture, maskPage, matchesTestAccount } from "./sec
 
 const SECRETS = ["TENUVAULT_E2E_TENANT_ID", "TENUVAULT_E2E_CLIENT_ID", "TENUVAULT_E2E_USERNAME", "TENUVAULT_E2E_PASSWORD"]
 const BROWSERS = ["chromium", "firefox", "webkit", "msedge"]
+const EXISTING_REGISTRATION = "I already have an app registration"
+
+const enabledButton = (label) =>
+  `[...document.querySelectorAll("button")].find(button => !button.disabled && button.textContent.trim() === ${JSON.stringify(label)})`
 
 const appPath = process.env.NIGHTLY_VERIFY_APP
 const browsers = (process.argv[2] ?? "chromium").split(",").map((name) => name.trim()).filter(Boolean)
@@ -46,17 +50,25 @@ async function signInWith(browserName, playwright, secrets) {
     app = await launch(appPath, profile, shotsDir)
     assert(await app.waitForText("Welcome to TenuVault", 60_000), "The welcome screen did not appear.")
     await app.click("Connect your tenant")
-    // Older nightlies have no service-choice step; verify either version's real setup route.
-    const services = `[...document.querySelectorAll("button")].find(button => button.textContent.trim() === "Continue with Intune")`
-    assert(await app.waitFor(`Boolean(${services}) || document.body.textContent.includes("I already have an app registration")`), "The service choice or tenant connection step did not open.")
-    if (await app.evaluate(`Boolean(${services})`)) await app.click("Continue with Intune")
-    assert(await app.waitForText("I already have an app registration"), "The tenant setup did not open.")
-    await app.click("I already have an app registration")
-    assert(await app.waitFor(`Boolean(document.querySelector("input#tenant"))`), "The sign-in step did not open.")
+    const ownApp = `document.querySelector('button[data-sign-in-method="ownApp"]:enabled')`
+    const services = enabledButton("Continue with Intune")
+    const existingRegistration = enabledButton(EXISTING_REGISTRATION)
+    assert(await app.waitFor(`Boolean(${ownApp} || ${services} || ${existingRegistration})`), "The sign-in method, service choice or tenant connection step did not open.")
+    const hasMethodChoice = await app.evaluate(`Boolean(${ownApp})`)
+    if (hasMethodChoice) {
+      await app.evaluate(`${ownApp}.click()`)
+    } else if (await app.evaluate(`Boolean(${services})`)) {
+      await app.click("Continue with Intune")
+    }
+    assert(await app.waitFor(`Boolean(${existingRegistration})`), "The tenant setup did not open.")
+    // The wizard puts the existing-registration button inside a collapsed section.
+    await app.evaluate(`${existingRegistration}.closest("details:not([open])")?.querySelector("summary")?.click()`)
+    await app.click(EXISTING_REGISTRATION)
+    assert(await app.waitFor(`Boolean(document.querySelector("input#tenant") && document.querySelector("input#clientId"))`), "The sign-in step did not open.")
     await app.fill("input#tenant", secrets.TENUVAULT_E2E_TENANT_ID)
     await app.fill("input#clientId", secrets.TENUVAULT_E2E_CLIENT_ID)
     await app.click("Sign in with Microsoft")
-    assert(await app.waitForText("Complete the sign-in in your browser"), "The app did not start the sign-in.")
+    assert(await app.waitFor(`/Complete the sign-in in your browser|Finish signing in in your browser/.test(document.body.innerText)`), "The app did not start the sign-in.")
 
     // The link the sign-in recovery panel's "Copy sign-in link" copies, for another browser.
     let link = ""
@@ -81,7 +93,17 @@ async function signInWith(browserName, playwright, secrets) {
       throw error
     }
 
-    const signedIn = `document.body.innerText.toLowerCase().includes(${JSON.stringify(`Signed in as ${secrets.TENUVAULT_E2E_USERNAME}`.toLowerCase())})`
+    const identity = JSON.stringify(`Signed in as ${secrets.TENUVAULT_E2E_USERNAME}`.toLowerCase())
+    // The Check step displays the signed-in identity inside collapsed tenant details.
+    const signedIn = hasMethodChoice
+      ? `(() => {
+        const check = document.querySelector('section[aria-labelledby="setup-step-4"]')
+        const details = [...(check?.querySelectorAll("details:not([open])") ?? [])]
+          .find(item => [...item.querySelectorAll("p")].some(p => p.textContent.trim().toLowerCase() === ${identity}))
+        details?.querySelector("summary")?.click()
+        return check?.innerText.toLowerCase().includes(${identity})
+      })()`
+      : `document.body.innerText.toLowerCase().includes(${identity})`
     if (!(await app.waitFor(signedIn, 90_000))) {
       const error = await app.evaluate(`[...document.querySelectorAll('[role="alert"]')].map((e) => e.innerText).join(" ").slice(0, 400)`).catch(() => "")
       await app.screenshot(`fail-${browserName}-app`, hidden(secrets)).catch(() => {})
