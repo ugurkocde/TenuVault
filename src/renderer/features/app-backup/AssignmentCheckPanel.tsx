@@ -63,7 +63,8 @@ export function AssignmentCheckPanel({ tenant, appId, busy, onCapture }: { tenan
       </div>}
       <div role="status" className="mt-3 space-y-2 text-sm">
         {loading ? <p>Checking Intune assignments…</p> : error ? <p>{error} You can review assignments in Intune or let Intune check access when Backup starts.</p> : check ? <>
-          <p className="flex items-start gap-2 font-medium">{check.status === "user-targeted" && <Info className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true"/>}{check.summary}</p>
+          <p className="font-medium">{check.summary}</p>
+          {check.notes.map(note => <p key={note} className="flex items-start gap-2 text-muted-foreground"><Info className="mt-0.5 size-4 shrink-0" aria-hidden="true"/>{note}</p>)}
           {refreshed && <p>The check was refreshed. Review the result, then start backup.</p>}
           {check.steps.length > 0 && <ul className="list-disc space-y-2 pl-5">{check.steps.map(step => <li key={step}>{step}</li>)}</ul>}
           {check.warnings.map(warning => <p key={warning} className="text-muted-foreground">{warning}</p>)}

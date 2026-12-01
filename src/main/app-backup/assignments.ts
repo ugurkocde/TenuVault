@@ -23,7 +23,7 @@ export interface AssignmentFacts {
 }
 const explainIntent = (intent: string) => ({ required: "Required", available: "Available", availableWithoutEnrollment: "Available without enrollment", uninstall: "Uninstall" })[intent] ?? "Unknown intent"
 const install = (intent: string) => intent === "required" || intent === "available"
-const result = (appId: string, status: AppAssignmentCheck["status"], summary: string): AppAssignmentCheck => ({ appId, status, summary, checkedAt: new Date().toISOString(), steps: [], warnings: [], assignments: [], userContext: null })
+const result = (appId: string, status: AppAssignmentCheck["status"], summary: string): AppAssignmentCheck => ({ appId, status, summary, checkedAt: new Date().toISOString(), steps: [], notes: [], warnings: [], assignments: [], userContext: null })
 
 type Membership = boolean | null | undefined
 function groupMembership(groups: Map<string, string> | null, groupId: string, visible: boolean): boolean | null {
@@ -93,8 +93,9 @@ export function evaluateAssignments(appId: string, rows: AssignmentObservation[]
   const excluded = states.filter(s => install(s.row.intent) && s.exclusion && s.matched && !s.filtered)
   if ((deviceIncluded || userIncluded) && !conflicts.length) {
     output.status = deviceIncluded ? "device-targeted" : "user-targeted"
-    output.summary = userIncluded ? deviceIncluded ? `App assignments include this PC and ${userLabel}.` : `A user assignment targets ${userLabel}.` : "A device assignment includes this PC."
-    output.steps.unshift("You can start backup.")
+    output.summary = userIncluded ? deviceIncluded ? `App assignments include this PC and ${userLabel}.` : `Assigned to ${userLabel} on this PC. Backup will work.` : "A device assignment includes this PC."
+    if (userIncluded) output.notes.push("You are signed in as an administrator only to read Intune, so your own account does not need this assignment.")
+    if (deviceIncluded) output.steps.unshift("You can start backup.")
   } else if (excluded.length) {
     const deviceExcluded = excluded.some(s => s.device === true), userExcluded = excluded.some(s => s.user === true)
     output.summary = deviceExcluded && userExcluded ? `This PC and ${userLabel} match app exclusions.` : `${deviceExcluded ? "This PC" : userLabel} matches an app exclusion.`

@@ -23,7 +23,7 @@ beforeEach(() => {
   api.info.mockResolvedValue({ platform: "win32" })
   api.accounts.mockResolvedValue([{ tenantId: tenant }])
   api.apps.mockResolvedValue({ apps: [{ id: tenant, name: "Finance", installContext: "system" }], fetchedAt: new Date().toISOString() })
-  api.assignments.mockImplementation(async () => ({ appId: tenant, checkedAt: new Date().toISOString(), status: "device-targeted", summary: "A device assignment includes this PC.", steps: [], warnings: [], assignments: [] }))
+  api.assignments.mockImplementation(async () => ({ appId: tenant, checkedAt: new Date().toISOString(), status: "device-targeted", summary: "A device assignment includes this PC.", steps: [], notes: [], warnings: [], assignments: [], userContext: null }))
   api.captureProgress.mockResolvedValue(null)
   api.list.mockResolvedValue({ storeName: "Installers", warnings: [], sources: [older, captured] })
   api.capture.mockResolvedValue(captured)

@@ -64,6 +64,7 @@ export interface AppAssignmentCheck {
   status: "device-targeted" | "user-targeted" | "review" | "unavailable" | "unsupported"
   summary: string
   steps: string[]
+  notes: string[]
   warnings: string[]
   userContext: AppAssignmentUserContext | null
   assignments: Array<{

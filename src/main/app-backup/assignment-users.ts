@@ -61,15 +61,15 @@ export async function assignmentUserContext(graph: Graph, tenant: string, app: s
       if (id) candidates.set(id, { id, label: userLabel(user.displayName, user.userPrincipalName, id === associated?.id ? associated.label : "Intune user") })
     }
   } catch (error) { warn(error) }
-  const primary = (associated && candidates.get(associated.id)) || candidates.values().next().value
   if (associated && !candidates.has(associated.id)) candidates.set(associated.id, associated)
-  if (!candidates.size) return null
-  const ordered = primary ? [primary, ...[...candidates.values()].filter(user => user.id !== primary.id)] : [...candidates.values()]
+  const primary = (associated && candidates.get(associated.id)) || candidates.values().next().value
+  if (!primary) return null
+  const ordered = [primary, ...[...candidates.values()].filter(user => user.id !== primary.id)]
   const choices = ordered.map(user => ({ user, public: {
     // Opaque choices are scoped to this tenant and app and checked against a fresh Intune result.
     key: createHmac("sha256", selectionSecret).update(`${tenant}/${app}/${user.id}`).digest("hex"),
     label: user.label,
-    primary: user.id === primary?.id,
+    primary: user.id === primary.id,
   } }))
   const selected = choices.find(choice => choice.public.key === selection) ?? choices[0]!
   if (selection && selected.public.key !== selection) warnings.push("The selected user is no longer available for this device. The default user was used.")

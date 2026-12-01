@@ -9,6 +9,7 @@ const row = (overrides: Partial<AssignmentObservation> = {}): AssignmentObservat
 const facts = (overrides: Partial<AssignmentFacts> = {}): AssignmentFacts => ({ deviceKnown: true, memberships: new Map(), groups: new Map([[group, { name: "Capture PCs", hidden: false }]]), filters: new Map([[filter, { name: "Windows pilot", rule: '(device.deviceName -eq "Pilot")' }]]), warnings: [], ...overrides })
 const evaluate = (rows: AssignmentObservation[], value = facts()) => evaluateAssignments(app, rows, value)
 const raw = (overrides: Record<string, unknown> = {}) => ({ id: "assignment", intent: "required", target: { "@odata.type": "#microsoft.graph.allDevicesAssignmentTarget", deviceAndAppManagementAssignmentFilterType: "none", ...overrides } })
+const adminNote = "You are signed in as an administrator only to read Intune, so your own account does not need this assignment."
 
 describe("assignment PC context", () => {
   const user = "00112233-4455-6677-8899-aabbccddeeff", primary = "55555555-4444-3333-2222-111111111111"
@@ -56,13 +57,24 @@ describe("assignment PC context", () => {
     const fetch = graph([userGroup])
     const output = await checkAppAssignments(tenant, app, async () => "admin-token", { ...options, fetch })
     expect(output.status).toBe("user-targeted")
-    expect(output.summary).toContain("casey")
-    expect(output.summary).not.toContain("Only user targeting")
+    expect(output.summary).toBe("Assigned to casey on this PC. Backup will work.")
+    expect(output.notes).toEqual([adminNote])
+    expect(output.warnings).not.toContain(adminNote)
+    expect(output.steps).not.toContain("You can start backup.")
     expect(output.assignments[0]?.match).toBe("included")
     expect(fetch.mock.calls.filter(([url]) => String(url).includes(userPath(user)))).toHaveLength(2)
     expect(fetch.mock.calls.some(([url]) => String(url).includes(admin))).toBe(false)
     expect(JSON.stringify(output)).not.toContain(user)
     expect(JSON.stringify(output)).not.toContain("casey@contoso.example")
+  })
+
+  it("keeps the admin explanation informational when device and user assignments both apply", async () => {
+    const fetch = graph([{ ...raw(), id: "device" }, userGroup])
+    const output = await checkAppAssignments(tenant, app, async () => "token", { ...options, fetch })
+    expect(output.status).toBe("device-targeted")
+    expect(output.summary).toBe("App assignments include this PC and casey.")
+    expect(output.notes).toEqual([adminNote])
+    expect(output.warnings).not.toContain(adminNote)
   })
 
   it("includes a detected user in All users and applies a user exclusion for the same intent", async () => {
@@ -91,14 +103,25 @@ describe("assignment PC context", () => {
     expect(fetch.mock.calls.some(([url]) => String(url).includes(admin))).toBe(false)
   })
 
-  it("prefers the primary user relationship over the managed device's associated user field", async () => {
+  it("defaults to the associated primary user when the navigation returns another user first", async () => {
     const fetch = graph([allUsers])
     const respond = fetch.getMockImplementation()!
     fetch.mockImplementation(input => new URL(String(input)).pathname === `${managedPath}/${managed}/users`
       ? Promise.resolve(Response.json({ value: [{ id: user, displayName: "Casey" }] })) : respond(input))
     const output = await checkAppAssignments(tenant, app, async () => "token", { ...options, user: missing, fetch })
-    expect(output.userContext?.label).toBe("Casey")
-    expect(output.userContext?.candidates).toMatchObject([{ label: "Casey", primary: true }, { label: "Morgan", primary: false }])
+    expect(output.userContext?.label).toBe("Morgan")
+    expect(output.userContext?.candidates).toMatchObject([{ label: "Morgan", primary: true }, { label: "Casey", primary: false }])
+  })
+
+  it("uses and labels the associated primary user when the navigation is denied", async () => {
+    const fetch = graph([allUsers])
+    const respond = fetch.getMockImplementation()!
+    fetch.mockImplementation(input => new URL(String(input)).pathname === `${managedPath}/${managed}/users`
+      ? Promise.resolve(new Response(null, { status: 403 })) : respond(input))
+    const output = await checkAppAssignments(tenant, app, async () => "token", { ...options, user: missing, fetch })
+    expect(output.userContext?.label).toBe("Morgan")
+    expect(output.userContext?.candidates).toMatchObject([{ label: "Morgan", primary: true }])
+    expect(output.warnings.join()).toContain("DeviceManagementManagedDevices.Read.All")
   })
 
   it("uses the Mac's Intune users without evaluating the Windows device side", async () => {

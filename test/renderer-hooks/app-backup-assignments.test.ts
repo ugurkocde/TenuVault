@@ -8,7 +8,7 @@ vi.mock("../../src/renderer/lib/bridge", () => ({ bridge: { appSources: api } })
 import { AssignmentCheckPanel } from "../../src/renderer/features/app-backup/AssignmentCheckPanel"
 
 let root: Root, node: HTMLDivElement
-const check = (appId = "app", patch: Partial<AppAssignmentCheck> = {}): AppAssignmentCheck => ({ appId, status: "device-targeted", summary: "A device assignment includes this PC.", checkedAt: new Date().toISOString(), assignments: [], steps: ["No targeting change is indicated."], warnings: [], userContext: null, ...patch })
+const check = (appId = "app", patch: Partial<AppAssignmentCheck> = {}): AppAssignmentCheck => ({ appId, status: "device-targeted", summary: "A device assignment includes this PC.", checkedAt: new Date().toISOString(), assignments: [], steps: ["No targeting change is indicated."], notes: [], warnings: [], userContext: null, ...patch })
 beforeEach(() => { api.assignments.mockReset(); node = document.createElement("div"); document.body.append(node); root = createRoot(node) })
 afterEach(() => { act(() => root.unmount()); document.body.innerHTML = ""; vi.restoreAllMocks() })
 const button = (label: string) => [...node.querySelectorAll("button")].find(b => b.textContent === label)!
@@ -44,7 +44,8 @@ it("shows exact group and filter guidance and keeps content authorization distin
 it("rechecks the offered user choice and keeps the user result informational", async () => {
   const primary = "1".repeat(64), alternate = "2".repeat(64)
   const candidates = [{ key: primary, label: "Morgan", primary: true }, { key: alternate, label: "Casey", primary: false }]
-  const userResult = check("app", { status: "user-targeted", summary: "A user assignment targets Casey.", userContext: { selection: alternate, label: "Casey", candidates }, warnings: ["Device targeting was not checked on macOS."] })
+  const note = "You are signed in as an administrator only to read Intune, so your own account does not need this assignment."
+  const userResult = check("app", { status: "user-targeted", summary: "Assigned to Casey on this PC. Backup will work.", userContext: { selection: alternate, label: "Casey", candidates }, notes: [note], warnings: ["Device targeting was not checked on macOS."] })
   api.assignments.mockResolvedValueOnce(check("app", { userContext: { selection: primary, label: "Morgan", candidates } })).mockResolvedValue(userResult)
   const capture = await mount()
   const picker = node.querySelector('[aria-label="Assignments checked for: Morgan"]')!
@@ -53,7 +54,11 @@ it("rechecks the offered user choice and keeps the user result informational", a
   expect(items[0]?.getAttribute("aria-checked")).toBe("true")
   await act(async () => items.find(item => item.textContent === "Casey")!.click())
   expect(api.assignments).toHaveBeenLastCalledWith("tenant", "app", alternate)
-  expect(node.textContent).toContain("A user assignment targets Casey.")
+  expect(node.textContent).toContain("Assigned to Casey on this PC. Backup will work.")
+  const info = [...node.querySelectorAll("p")].find(line => line.textContent === note)
+  expect(info?.querySelector("svg.lucide-info")).not.toBeNull()
+  expect(info?.closest('[role="alert"]')).toBeNull()
+  expect(node.textContent).toContain("Intune confirms installer access when Backup starts.")
   expect(node.textContent).toContain("Device targeting was not checked on macOS.")
   await act(async () => button("Recheck assignments").click())
   expect(api.assignments).toHaveBeenLastCalledWith("tenant", "app", alternate)
