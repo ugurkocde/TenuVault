@@ -1202,7 +1202,7 @@ export class BackupEngine {
         if (error instanceof RequestTimeoutError) itemTimeoutWarnings.push(warning)
         const entry = result(type.folder)
         entry.failed++
-        if ((entry.errors ??= []).length < MAX_ITEM_ERRORS) entry.errors.push(`${logName}: ${reason}`)
+        if ((entry.errors ??= []).length < MAX_ITEM_ERRORS) entry.errors.push(`${useTypeLabel ? logName : `Item "${logName}"`}: ${reason}`)
         this.write(job, warning)
       }
       done++

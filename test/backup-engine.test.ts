@@ -186,10 +186,10 @@ describe("BackupEngine", () => {
     const masked = "BitLocker ([redacted], [redacted])"
     expect(job.log.join("\n")).toContain(`Could not back up "${masked}"`)
     const errors = job.results?.types.find(type => type.folder === "DeviceConfigurations")?.errors
-    expect(errors).toEqual([expect.stringContaining(`${masked}:`)])
+    expect(errors).toEqual([expect.stringContaining(`Item "${masked}":`)])
     const metadata = JSON.parse((await store.get(account, "intune-backups", `${job.backupFolder}/metadata.json`)).data.toString())
     const { notReadReasons } = manifestCoverage(metadata)
-    expect(notReadReasons?.DeviceConfigurations).toContain(`${masked}:`)
+    expect(notReadReasons?.DeviceConfigurations).toContain(`Item "${masked}":`)
     expect(JSON.stringify({ log: job.log, errors, notReadReasons })).not.toMatch(/admin\+lab@|guest_example\.test#EXT#@/i)
   })
 
@@ -389,7 +389,7 @@ describe("BackupEngine", () => {
     expect(throttled).toBe(2)
     // Progress views read the per type results instead of the log wording.
     const types = job.results!.types
-    expect(types.find((type) => type.folder === "ConfigurationPolicies")).toMatchObject({ state: "saved", found: 1, saved: 0, failed: 1, errors: [expect.stringMatching(/^Settings catalog: Access denied/)] })
+    expect(types.find((type) => type.folder === "ConfigurationPolicies")).toMatchObject({ state: "saved", found: 1, saved: 0, failed: 1, errors: [expect.stringMatching(/^Item "Settings catalog": Access denied/)] })
     expect(types.find((type) => type.folder === "DeviceConfigurations")).toMatchObject({ state: "saved", found: 2, saved: 2, failed: 0 })
     expect(types.find((type) => type.folder === "CompliancePolicies")).toMatchObject({ state: "saved", saved: 1 })
     expect(types.filter((type) => type.state === "reading")).toEqual([])

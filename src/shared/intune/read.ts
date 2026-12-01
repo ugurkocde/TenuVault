@@ -154,6 +154,10 @@ export async function readObject(type: IntuneType, id: string, graph: GraphReade
   // A tenant-wide object is stored under its type's ID; its sub-reads use the ID Graph gave it, when it has one.
   const encodedId = encodeURIComponent(type.singleton && typeof detail.id === "string" && detail.id ? detail.id : id)
   for (const extra of type.extras ?? []) {
+    if (extra.readWhen && !extra.readWhen(detail)) {
+      detail[extra.property] = []
+      continue
+    }
     try {
       if (extra.object) {
         detail[extra.property] = await getDetail(extra.path(encodedId), undefined, envelope)

@@ -84,7 +84,7 @@
           "failed": 1,
           "found": 2,
           "errors": [
-            "Win: BitLocker/Encryption: Microsoft Graph request failed (HTTP 400)."
+            "Item \"Win: BitLocker/Encryption\": Microsoft Graph request failed (HTTP 400)."
           ]
         },
         {
