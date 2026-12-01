@@ -1,5 +1,5 @@
 import { oauthSignInCode, signInLogCode } from "../../shared/sign-in-errors"
-import { isBackupName, parseBackupName } from "../../shared/intune/backup-names"
+import { FAILED_ITEM_BACKUP_PREFIX, isBackupName, isFailedItemBackup, parseBackupName } from "../../shared/intune/backup-names"
 import { ownedRemnant, REMNANT_RECOVERY_DAYS, completeHalf, matchingCompanions } from "../../shared/backup-companion"
 import { backupContainer, isLargeBackup, LARGE_BACKUP_CONTAINER, untrustedTimeFolder, untrustedTimeMarker } from "../../shared/backup-storage"
 import { captureLarge } from "./large"
@@ -34,7 +34,7 @@ import type { BackupItems } from "../../shared/intune/backup-changes"
 import { EVERYTHING, includedTypes, normalizeScope, restorableFolders, type BackupScope } from "../../shared/intune/scope"
 import { backupNeed, canBackUp, DEFAULT_SELECTION, describeRequirement, disabledFolders, MODULES, OMA_SECRET_RESTORE_SCOPE, moduleForFolder, SERVICES_PAGE, signedInOnly, type Requirement, type ServiceSelection, type SignInMode } from "../../shared/services/modules"
 import { grantedPermissions } from "../../shared/services/token"
-import type { BackupNotice, BackupResults, BackupTypeResult } from "../../shared/backup-results"
+import { MAX_ITEM_ERRORS, type BackupNotice, type BackupResults, type BackupTypeResult } from "../../shared/backup-results"
 import { classifyAnswer, coverageOf, recordedCoverage, manifestOutcomes, nothingRead, nothingReadReason, signInRefused, skipReason, type Coverage, type RunOutcomes, type SkipCause, type TypeOutcome } from "../../shared/backup-outcomes"
 
 class RetentionClockError extends Error {
@@ -534,7 +534,7 @@ export class BackupEngine {
       job.progressMessage = retry ? "Retrying failed items..." : "Starting backup..."
       // Backup folders use second precision. Allow a new claim even after a very fast source run.
       const wall = this.now()
-      if (retry?.source.backupFolder?.endsWith(folderTimestamp(wall))) {
+      if (isFailedItemBackup(retry?.source.backupFolder) && retry?.source.backupFolder?.endsWith(folderTimestamp(wall))) {
         await sleep(1000 - wall.getUTCMilliseconds(), controller.signal)
       }
       job.startTime = this.now().toISOString()
@@ -712,7 +712,7 @@ export class BackupEngine {
       return { ok: true, time: latestObservation.time + (tick - latestObservation.tick) }
     }
     const streaming = this.hasLargeTypes(request.tenantId, request.scope ?? EVERYTHING)
-    let backupFolder = `backup-${folderTimestamp(started)}`
+    let backupFolder = `${retry ? FAILED_ITEM_BACKUP_PREFIX : "backup-"}${folderTimestamp(started)}`
     job.backupFolder = backupFolder
     try {
       this.deps.onStarted?.(job, request, tokens)
@@ -1250,7 +1250,7 @@ export class BackupEngine {
           entry.failed++
           settle(type.folder, { outcome: "failed", error: reason, status: answer?.status, code })
           const errors = entry.errors ??= []
-          errors.push(`${maskBackupAccountIdentifiers(displayName)}: ${reason}`)
+          if (errors.length < MAX_ITEM_ERRORS) errors.push(`${maskBackupAccountIdentifiers(displayName)}: ${reason}`)
           this.write(job, reason, "warning")
         }
       } catch (caught) {
@@ -1285,7 +1285,7 @@ export class BackupEngine {
         const entry = result(type.folder)
         entry.failed++
         const errors = entry.errors ??= []
-        errors.push(`${logName}: ${reason}`)
+        if (errors.length < MAX_ITEM_ERRORS) errors.push(`${logName}: ${reason}`)
         this.write(job, warning)
       }
       done++
@@ -1694,7 +1694,7 @@ export class BackupEngine {
         ordered.push(backup)
       }
     }
-    ordered.sort((a, b) => b.time - a.time)
+    ordered.sort((a, b) => b.time - a.time || b.prefix.localeCompare(a.prefix))
 
     const latestPrefix = `${current}/`
     const existingPrefixes = new Set([latestPrefix, ...ordered.map(backup => backup.prefix), ...ignored.map(backup => backup.prefix)])
@@ -1764,7 +1764,13 @@ export class BackupEngine {
       if (state.cursor) this.write(job, "Retention will continue reviewing older backups on the next run.", "info")
       saveProgress()
     }
-    const after = state.cursor ? ordered.findIndex(backup => backup.prefix < state.cursor!) : 0
+    // Retry folders have a separate prefix, so chronological order can differ from name order.
+    const cursor = state.cursor
+    const cursorDate = cursor ? parseBackupName(cursor.replace(/\/$/, "")) : null
+    const cursorTime = cursorDate ? Date.parse(cursorDate.timestamp) : undefined
+    const after = cursor ? ordered.findIndex(backup => cursorTime === undefined || backup.time === cursorTime
+      ? backup.prefix < cursor
+      : backup.time < cursorTime) : 0
     const start = after < 0 ? 0 : after
     const limit = !limits ? ordered.length : !mixed ? limits.candidates : isLargeBackup(current) ? Math.floor(limits.candidates / 2) : Math.ceil(limits.candidates / 2)
     const backups = ordered.slice(start, start + limit)
@@ -1854,14 +1860,14 @@ export class BackupEngine {
     const hasSavedReview = (prefix: string | undefined) => Boolean(
       prefix && (Object.keys(state.reviews[prefix]?.files ?? {}).length > 0 || state.reviews[prefix]?.complete !== undefined),
     )
-    const resumedLatest = limits && state.latest && state.latest !== latestPrefix
+    const resumedLatest = limits && state.latest && state.latest !== latestPrefix && !isFailedItemBackup(state.latest)
       ? ordered.find(backup => backup.prefix === state.latest && backup.time >= cutoff)
       : undefined
     const resumedProgress = resumedLatest ? state.reviews[resumedLatest.prefix] : undefined
     let anchorPrefix = resumedLatest && (Object.keys(resumedProgress?.files ?? {}).length > 0 || resumedProgress?.complete !== undefined)
       ? resumedLatest.prefix
       : latestPrefix
-    const resumedNewest = limits && state.newest && state.newest !== latestPrefix && state.newest !== anchorPrefix
+    const resumedNewest = limits && state.newest && state.newest !== latestPrefix && state.newest !== anchorPrefix && !isFailedItemBackup(state.newest)
       && (hasSavedReview(state.newest) || hasSavedReview(state.newestCompanion))
       ? ordered.find(backup => backup.prefix === state.newest && backup.time >= cutoff)
       : undefined
@@ -1886,7 +1892,7 @@ export class BackupEngine {
         if (file === BACKUP_OWNER_FILE) claim = read
         return read
       }, tenant)
-      if (resolved.manifest.kind === "found" && resolved.owner.kind === "owned") {
+      if (resolved.manifest.kind === "found" && resolved.owner.kind === "owned" && !isFailedItemBackup(anchorPrefix, resolved.manifest.metadata)) {
         anchorManifest = resolved.manifest.metadata
         anchorClaim = claim
         const companionId = anchorManifest.CompanionBackup
@@ -2072,7 +2078,7 @@ export class BackupEngine {
             return read
           }, tenant)
           let resumedCompanionManifest: Record<string, unknown> | null | undefined
-          let resumedManifest = resolved.manifest.kind === "found" && resolved.owner.kind === "owned"
+          let resumedManifest = resolved.manifest.kind === "found" && resolved.owner.kind === "owned" && !isFailedItemBackup(resumedNewest.prefix, resolved.manifest.metadata)
             ? resolved.manifest.metadata
             : null
           if (resumedManifest) {

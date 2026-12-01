@@ -27,7 +27,7 @@ export interface BackupTypeResult {
   failed: number
   builtInSkipped?: number
   reason?: string
-  /** Final errors for individual items, recorded after request retries are exhausted. */
+  /** Final item errors for the progress view, capped at MAX_ITEM_ERRORS. */
   errors?: string[]
 }
 
@@ -47,4 +47,4 @@ export interface BackupResults {
   coverage?: Coverage
 }
 
-export const MAX_ITEM_ERRORS = 5
+export const MAX_ITEM_ERRORS = 100

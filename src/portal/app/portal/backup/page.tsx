@@ -66,6 +66,7 @@ const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1
 
 /** Changes since the previous backup; `first` when no older backup exists. */
 function ChangesText({ backup, first }: { backup: BackupSummary; first: boolean }) {
+  if (backup.failedItemsOnly) return <span className="text-gray-500">Not compared</span>
   const unknown = backup.unknownTypes?.length ?? 0
   const gap = unknown || backup.legacyReadFailure
   const { added, modified, removed } = backup.changes ?? { added: 0, modified: 0, removed: 0 }
@@ -135,8 +136,11 @@ export default function BackupRestorePage() {
 
   // Shared with the drift page and kept between visits: shown at once, refreshed in the background.
   const backupList = useBackupList(selectedTenant)
-  const backups = backupList.backups ?? NO_BACKUPS
-  const retentionMessage = retentionNote(plan, backups, new Date())
+  const captures = backupList.backups ?? NO_BACKUPS
+  const backups = useMemo(() => backupList.retryBackups?.length
+    ? [...captures, ...backupList.retryBackups].sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp))
+    : captures, [captures, backupList.retryBackups])
+  const retentionMessage = retentionNote(plan, captures, new Date())
   const isLoading = backupList.loading && backupList.backups === null
   // The tenant and storage the list is for. Notices are keyed by it, so their state, such as a check
   // after a key import, never carries over to another tenant's list.
@@ -172,7 +176,7 @@ export default function BackupRestorePage() {
   const copyCandidates = tenants
     .filter((entry) => entry.id !== selectedTenantId && entry.credentials?.tenantId && entry.credentials.appId)
     .map((entry) => ({ tenantId: entry.credentials!.tenantId, appId: entry.credentials!.appId, name: entry.name, domain: entry.domain }))
-  const trends = useMemo(() => backupTypeTrends(backups).filter(type => matchesBackupService(type.folder, service)).sort((a, b) => compareBackupServices(a.folder, b.folder)), [backups, service])
+  const trends = useMemo(() => backupTypeTrends(captures).filter(type => matchesBackupService(type.folder, service)).sort((a, b) => compareBackupServices(a.folder, b.folder)), [captures, service])
   const listed = backups.find((backup) => backup.id === selectedId) ?? null
   const scope = tenant ? `${tenant.credentials.tenantId}:${tenant.storageAccountName}` : ""
   if (scopeRef.current.scope !== scope) scopeRef.current = { scope, generation: scopeRef.current.generation + 1 }
@@ -180,7 +184,7 @@ export default function BackupRestorePage() {
   useEffect(() => { setOrdinaryOnly(null) }, [scope])
   const selected = listed
   const offerOrdinary = Boolean(listed && !listed.ordinaryOnlyExport && (listed.ordinaryOnlyAvailable || (ordinaryOnly?.list === backups && ordinaryOnly.id === listed.id && ordinaryOnly.scope === scope)))
-  const latest = backups.find((backup) => backup.counts && statusKind(backup.status) === "success")
+  const latest = captures.find((backup) => backup.counts && statusKind(backup.status) === "success")
 
   useEffect(() => {
     if (!requestedTenant && !selectedTenantId && tenants[0]) setSelectedTenantId(tenants[0].id)
@@ -188,8 +192,8 @@ export default function BackupRestorePage() {
 
   // A refresh keeps the selected backup while it is still listed.
   useEffect(() => {
-    setSelectedId((current) => (current && backups.some((backup) => backup.id === current) ? current : backups[0]?.id ?? null))
-  }, [backups])
+    setSelectedId((current) => (current && backups.some((backup) => backup.id === current) ? current : captures[0]?.id ?? backups[0]?.id ?? null))
+  }, [backups, captures])
 
   // A Dashboard link selects its exact backup once the tenant's list has loaded.
   useEffect(() => {
@@ -486,7 +490,7 @@ export default function BackupRestorePage() {
                           <div>
                             <span className="text-xs text-gray-500">Changes</span>
                             <div className="mt-0.5 font-medium text-gray-900">
-                              <ChangesText backup={backup} first={backup.id === backups[backups.length - 1]?.id} />
+                              <ChangesText backup={backup} first={backup.id === captures[captures.length - 1]?.id} />
                             </div>
                           </div>
                         </div>
@@ -498,7 +502,7 @@ export default function BackupRestorePage() {
             )}
           </div>
 
-          {backups.length > 0 && <BackupTrends trends={trends} backupCount={backups.length} />}
+          {captures.length > 0 && <BackupTrends trends={trends} backupCount={captures.length} />}
 
           {selected && tenant && (
             <BackupDetails
@@ -506,7 +510,7 @@ export default function BackupRestorePage() {
               backup={selected}
               service={service}
               credentials={{ ...tenant.credentials, storageAccountName: tenant.storageAccountName }}
-              first={selected.id === backups[backups.length - 1]?.id}
+              first={selected.id === captures[captures.length - 1]?.id}
               storageAccountName={tenant.storageAccountName}
               downloading={isDownloading}
               exportingDevices={exportingDevices}

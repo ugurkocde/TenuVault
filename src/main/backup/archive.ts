@@ -61,7 +61,7 @@ export async function reviewArchive(raw: Buffer): Promise<ReviewedArchive> {
   }
   const parse = (name: string): unknown => { try { return JSON.parse(files.get(name)?.toString('utf8') ?? '') } catch { throw new Error(`Missing or invalid ${name}`) } }
   const manifest = parse('tenuvault-manifest.json'), metadata = parse('metadata.json')
-  if (!object(manifest) || manifest.version !== 1 || !guid.test(manifest.sourceTenantId) || !/^backup-\d{4}-\d{2}-\d{2}-\d{6}$/.test(manifest.backupId)) throw new Error('A TenuVault export manifest with source tenant identity is required')
+  if (!object(manifest) || manifest.version !== 1 || !guid.test(manifest.sourceTenantId) || !/^backup-(?:retry-)?\d{4}-\d{2}-\d{2}-\d{6}$/.test(manifest.backupId)) throw new Error('A TenuVault export manifest with source tenant identity is required')
   if (!object(metadata) || metadata.BackupFolder !== manifest.backupId || metadata.Status !== 'Success' || metadata.Failures !== 0 || !object(metadata.Items) || !object(metadata.ItemCounts)) throw new Error('Only complete backups with item metadata can be imported')
   const expected = new Set<string>(); const counts: Record<string, number> = {}
   for (const [identity, item] of Object.entries(metadata.Items)) {

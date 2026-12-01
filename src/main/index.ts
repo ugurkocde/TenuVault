@@ -1086,7 +1086,7 @@ async function bootstrap(): Promise<void> {
   // Ordinary and large backups keep their manifests in separate containers.
   const readBackupAuditManifest = async (binding: { tenantId: string; storageAccountName: string }, entry: Parameters<Parameters<typeof auditSink.recoverBackups>[0]>[1], folder: string, file: "metadata.json" | typeof BACKUP_RUN_RECORD_FILE = "metadata.json") => {
     const { tenantId, storageAccountName } = binding
-    if (!/^backup-(?:large-)?\d{4}-\d{2}-\d{2}-\d{6}$/.test(folder)) return new Response(null, { status: 404 })
+    if (!/^backup-(?:large-|retry-)?\d{4}-\d{2}-\d{2}-\d{6}$/.test(folder)) return new Response(null, { status: 404 })
     assertStorageAccountName(storageAccountName)
     const url = `https://${storageAccountName}.blob.core.windows.net/${backupStoragePath(`${folder}/${file}`)}`
     const signal = AbortSignal.timeout(15_000)
@@ -2227,7 +2227,9 @@ async function bootstrap(): Promise<void> {
   handleTrusted("health:check", (_event, tenantId: unknown, again: unknown) => health.check(connectedTenant(tenantId), again === true ? "again" : "opened"))
   handleTrusted("health:acknowledge", (_event, tenantId: unknown, receipt: unknown) => health.acknowledge(connectedTenant(tenantId), receipt))
   handleTrusted("backups:failedAttempts", (_event, tenantId: unknown) => (typeof tenantId === "string" ? failedAttempts.list(tenantId) : []))
-  handleTrusted("backups:liveRuns", (_event, tenantId: unknown) => (typeof tenantId === "string" ? engine.liveRuns(tenantId) : []))
+  handleTrusted("backups:liveRuns", (_event, tenantId: unknown) => (
+    typeof tenantId === "string" ? engine.liveRuns(tenantId).filter(runId => !engine.get(runId)?.retryOf) : []
+  ))
   handleTrusted("backups:setScope", (_event, tenantId: unknown, scope: unknown) => {
     if (typeof tenantId !== "string" || !scope || typeof scope !== "object") throw new Error("Choose what to back up.")
     const normalized = normalizeScope(scope as BackupScope)

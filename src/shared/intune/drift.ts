@@ -1,4 +1,5 @@
 import { isLargeBackup } from "../backup-storage"
+import { isFailedItemBackup } from "./backup-names"
 /**
  * Drift detection: the result of comparing two backups of one tenant, shared by the
  * /api/detect-drifts route, the background scan in the main process and the drift page.
@@ -178,6 +179,7 @@ export interface BackupMetadata {
   status?: unknown
   TenantId?: unknown
   Trigger?: unknown
+  RetryOf?: unknown
   [key: string]: unknown
 }
 
@@ -238,7 +240,8 @@ export async function selectBackupPair(options: {
   unopened?: (error: unknown) => boolean
   signal?: AbortSignal
 }): Promise<{ baseline: SelectedBackup; comparison: SelectedBackup }> {
-  const { folders, tenantId, load, signal } = options
+  const { tenantId, load, signal } = options
+  const folders = options.folders.filter(folder => !isFailedItemBackup(folder.name))
   const candidate = async (name: string): Promise<BackupMetadata | null> => {
     try {
       return await load(name)
@@ -251,12 +254,16 @@ export async function selectBackupPair(options: {
   const explicitComparison = options.comparison !== undefined && options.comparison !== null && options.comparison !== ""
 
   if (!explicit && !explicitComparison) {
-    const candidates = options.limit === undefined ? folders : folders.slice(0, options.limit)
+    const limit = Math.min(options.limit ?? folders.length, folders.length)
+    let checked = 0
     const complete: SelectedBackup[] = []
     // With fewer than two backups there is nothing to compare, so no metadata is read.
-    for (const folder of candidates.length < 2 ? [] : candidates) {
+    for (const folder of limit < 2 ? [] : folders) {
+      if (checked >= limit) break
       signal?.throwIfAborted()
       const metadata = await candidate(folder.name)
+      if (isFailedItemBackup(folder.name, metadata)) continue
+      checked++
       if (metadata && backupCompleteness(statusOf(metadata)) === "complete" && belongsTo(metadata, tenantId)) {
         const newer = complete.find(entry => isLargeBackup(entry.name) === isLargeBackup(folder.name))
         if (newer) return { comparison: newer, baseline: { ...folder, metadata } }
@@ -264,7 +271,7 @@ export async function selectBackupPair(options: {
       }
     }
     throw new DriftPairError(
-      `Drift comparison needs two complete backups of the same storage class, and the latest ${candidates.length} include fewer than two. Incomplete backups are skipped. Create a successful backup and try again.`,
+      `Drift comparison needs two complete backups of the same storage class, and the latest ${limit} include fewer than two. Incomplete backups are skipped. Create a successful backup and try again.`,
       "INSUFFICIENT_BACKUPS",
       409,
     )
@@ -278,7 +285,7 @@ export async function selectBackupPair(options: {
     if (index < 0) throw new DriftPairError(`Backup ${options.comparison} was not found. It may have been removed by retention.`, "BACKUP_NOT_FOUND", 404)
     const comparisonFolder = folders[index]!
     const metadata = await load(comparisonFolder.name)
-    if (!metadata || backupCompleteness(statusOf(metadata)) !== "complete" || !belongsTo(metadata, tenantId)) {
+    if (!metadata || isFailedItemBackup(comparisonFolder.name, metadata) || backupCompleteness(statusOf(metadata)) !== "complete" || !belongsTo(metadata, tenantId)) {
       throw new DriftPairError(`Backup ${comparisonFolder.name} did not complete without warnings, so it is not compared.`, "BACKUP_INCOMPLETE", 409)
     }
     const comparisonTime = Date.parse(comparisonFolder.timestamp)
@@ -287,7 +294,7 @@ export async function selectBackupPair(options: {
       signal?.throwIfAborted()
       if (Date.parse(folder.timestamp) >= comparisonTime) continue
       const previous = await candidate(folder.name)
-      if (previous && backupCompleteness(statusOf(previous)) === "complete" && belongsTo(previous, tenantId)) {
+      if (previous && !isFailedItemBackup(folder.name, previous) && backupCompleteness(statusOf(previous)) === "complete" && belongsTo(previous, tenantId)) {
         return { baseline: { ...folder, metadata: previous }, comparison: { ...comparisonFolder, metadata } }
       }
     }
@@ -311,7 +318,7 @@ export async function selectBackupPair(options: {
   const read = async (folder: BackupFolder): Promise<SelectedBackup> => {
     signal?.throwIfAborted()
     const metadata = await load(folder.name)
-    if (!metadata || backupCompleteness(statusOf(metadata)) === "incomplete") {
+    if (!metadata || isFailedItemBackup(folder.name, metadata) || backupCompleteness(statusOf(metadata)) === "incomplete") {
       throw new DriftPairError(`Backup ${folder.name} did not complete, so it cannot be compared. Choose a complete backup.`, "BACKUP_INCOMPLETE", 409)
     }
     if (!belongsTo(metadata, tenantId)) throw new DriftPairError(`Backup ${folder.name} belongs to another tenant.`, "BACKUP_OTHER_TENANT", 403)

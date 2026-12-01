@@ -21,13 +21,13 @@ export function retryDelay(response: Response | undefined, attempt: number, rand
   const header = response?.headers.get("retry-after")?.trim()
   const seconds = header ? Number(header) : NaN
   const date = header && Number.isNaN(seconds) ? Date.parse(header) : NaN
-  const retryAfter = Number.isFinite(date) ? Math.max(0, date - Date.now()) : seconds * 1000
+  const retryAfter = Number.isFinite(date) ? date - Date.now() : seconds * 1000
   const azureHeader = response?.headers.get("x-ms-retry-after-ms")?.trim()
   const azureDelay = azureHeader ? Number(azureHeader) : NaN
   // Keep the longer valid delay if the server provided both headers.
-  const delay = Math.max(retryAfter >= 0 ? retryAfter : -1, azureDelay >= 0 ? azureDelay : -1)
+  const delay = Math.max(retryAfter > 0 ? retryAfter : 0, azureDelay > 0 ? azureDelay : 0)
   if (delay > MAX_RETRY_DELAY_MS) throw new RetryDelayError()
-  return delay >= 0 ? delay : random() * Math.min(MAX_RETRY_DELAY_MS, 1000 * 2 ** attempt)
+  return delay > 0 ? delay : random() * Math.min(MAX_RETRY_DELAY_MS, 1000 * 2 ** attempt)
 }
 
 export async function sleep(ms: number, signal?: AbortSignal): Promise<void> {

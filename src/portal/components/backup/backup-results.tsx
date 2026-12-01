@@ -7,7 +7,7 @@ import { cn } from "~/lib/utils"
 import { NoticeCard } from "@desktop/components/NoticeCard"
 import { BackupTypeDetails } from "@desktop/components/BackupCoverage"
 import { formatBackupDuration, summarizeBackupResults, typeHeading, type BackupJobDisplay } from "~/lib/backup-job-display"
-import { MAX_ITEM_ERRORS, type BackupTypeResult } from "../../../shared/backup-results"
+import type { BackupTypeResult } from "../../../shared/backup-results"
 import { BACKUP_SERVICES, backupServiceForFolder, compareBackupServices } from "../../../shared/services/presentation"
 
 interface BackupResultsProps {
@@ -75,8 +75,8 @@ export function BackupResults({ job, compact = false, jobId, hideStats = false, 
       {stopped.has(type.folder) && <p>{type.found ? `${type.saved} of ${type.found} saved before the backup stopped.` : "The backup stopped before reading this type."}</p>}
       {partial.has(type.folder) && <p>{type.failed} of {type.found ?? type.saved + type.failed} could not be saved.</p>}
       {!!type.errors?.length && <ul aria-label="Failed items" className="divide-y divide-dashed divide-border">
-        {(job.isComplete ? type.errors : type.errors.slice(0, MAX_ITEM_ERRORS)).map((error, index) => <li key={index} className="py-1">{error}</li>)}
-        {type.failed > type.errors.length && <li>See the raw log for the remaining failures.</li>}
+        {type.errors.map((error, index) => <li key={index} className="py-1">{error}</li>)}
+        {type.failed > type.errors.length && <li className="py-1">and {type.failed - type.errors.length} more</li>}
       </ul>}
     </>,
   }))

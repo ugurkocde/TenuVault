@@ -3,11 +3,14 @@ import { NextRequest } from "../src/main/api/next-server-shim"
 import { FetchApplicationError } from "../src/main/api/network-error"
 import { POST as listBackups } from "../src/portal/app/api/list-backups/route"
 import { POST as backupChanges } from "../src/portal/app/api/backup-changes/route"
+import { POST as listContents } from "../src/portal/app/api/list-backup-contents/route"
 import { POST as restorePreview } from "../src/portal/app/api/restore-preview/route"
 import { BACKUP_OWNER_FILE } from "../src/shared/constants"
 import { endlessBody } from "./helpers"
 import { BackupEngine } from "../src/main/backup/engine"
 import { BackupRunHistory } from "../src/main/backup/run-history"
+import { selectBackupPair } from "../src/shared/intune/drift"
+import { parseBackupName } from "../src/shared/intune/backup-names"
 
 const args = { tenantId: "tenant", appId: "app", clientSecret: "test", storageAccountName: "store", subscriptionId: "local", resourceGroupName: "local" }
 const request = (body: object) => new NextRequest("http://tenuvault.internal/api/test", { method: "POST", body: JSON.stringify({ ...args, ...body }) })
@@ -52,6 +55,42 @@ const blobs = {
 }
 
 describe("backup history", () => {
+  it.each([false, true])("keeps item-only retries out of the latest backup and comparison chain (summary=%s)", async summary => {
+    const oldRetry = "backup-2026-09-24-030000"
+    const retry = "backup-retry-2026-09-26-020000"
+    const pending = "backup-retry-2026-09-27-020000"
+    const retryManifest = { Status: "CompletedWithWarnings", RetryOf: "desktop-source", Items: fingerprint({ "DeviceConfigurations/1": ["A.json", "other"] }) }
+    storage({
+      ...blobs,
+      [`${oldRetry}/metadata.json`]: retryManifest,
+      [`${retry}/metadata.json`]: retryManifest,
+      [`${retry}/DeviceConfigurations/A.json`]: { id: "1", displayName: "A" },
+      [`${pending}/DeviceConfigurations/A.json`]: { id: "1", displayName: "A" },
+    })
+    const { backups, retryBackups } = await (await listBackups(request({ summary, appId: "contoso-retry-fixture" }))).json()
+    expect(backups.map((backup: { id: string }) => backup.id)).toEqual([newer, older, "backup-2026-09-20-020000"])
+    expect(backups[0]).toMatchObject({ totalPolicies: 2, comparedWith: older, changes: { added: 1, modified: 1, removed: 1 } })
+    expect(retryBackups).toMatchObject([pending, retry, oldRetry].map(id => ({
+      id, comparedWith: null, changes: null, scope: { description: "Failed items only" },
+    })))
+    const detail = await (await backupChanges(request({ backupId: newer }))).json()
+    expect(detail).toMatchObject({ comparedWith: older, changes: [{ change: "removed", id: "2" }, { change: "modified", id: "1" }, { change: "added", id: "3" }] })
+    const contents = await (await listContents(request({ backupId: retry }))).json()
+    expect(contents).toMatchObject({ totalPolicies: 1, content: { groups: [{ policies: [{ path: `${retry}/DeviceConfigurations/A.json` }] }] } })
+  })
+
+  it("passes over item-only snapshots for both drift and scheduled comparison", async () => {
+    const itemOnly = "backup-retry-2026-09-24-040000"
+    const markerOnly = "backup-2026-09-24-030000"
+    const folders = [newer, itemOnly, markerOnly, older].map(name => parseBackupName(name)!)
+    const load = vi.fn(async (id: string) => ({ Status: "Success", ...(id === markerOnly ? { RetryOf: "desktop-source" } : {}) }))
+    const options = { folders, tenantId: args.tenantId, load }
+    await expect(selectBackupPair({ ...options, limit: 2 })).resolves.toMatchObject({ baseline: { name: older }, comparison: { name: newer } })
+    await expect(selectBackupPair({ ...options, comparison: newer })).resolves.toMatchObject({ baseline: { name: older }, comparison: { name: newer } })
+    await expect(selectBackupPair({ ...options, baseline: markerOnly, comparison: newer })).rejects.toMatchObject({ code: "BACKUP_INCOMPLETE" })
+    expect(load).not.toHaveBeenCalledWith(itemOnly)
+  })
+
   it("uses fixed guidance when an Azure response claims backup files are unavailable", async () => {
     storage(blobs)
     const account = "private-admin@example.test"

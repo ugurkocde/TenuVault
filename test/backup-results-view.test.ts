@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it } from "vitest"
 import { BackupResults } from "../src/portal/components/backup/backup-results"
 import { completedWithWarnings, formatBackupDuration, summarizeBackupResults, typeHeading } from "../src/portal/lib/backup-job-display"
-import type { BackupResults as Results, BackupTypeResult } from "../src/shared/backup-results"
+import { MAX_ITEM_ERRORS, type BackupResults as Results, type BackupTypeResult } from "../src/shared/backup-results"
 
 const type = (folder: string, fields: Partial<BackupTypeResult>): BackupTypeResult => ({ folder, label: folder.toLowerCase(), area: "Compliance", state: "saved", saved: 0, failed: 0, ...fields })
 
@@ -75,6 +75,14 @@ describe("BackupResults", () => {
     expect(html).toContain('aria-label="Failed items"')
     expect(html).toContain("Baseline: Access denied")
     expect(renderToStaticMarkup(createElement(BackupResults, { ...props, job: { ...props.job, isComplete: false } }))).not.toContain("Retry failed only")
+  })
+
+  it("shows how many failed items are beyond the displayed list", () => {
+    const errors = Array.from({ length: MAX_ITEM_ERRORS }, (_, i) => `Policy ${i}: throttled`)
+    const details = { types: [type("DeviceConfigurations", { found: MAX_ITEM_ERRORS + 5, saved: 2, failed: MAX_ITEM_ERRORS + 3, errors })], notices: [] }
+    const html = renderToStaticMarkup(createElement(BackupResults, { job: { ...job, results: details } }))
+    expect(html).toContain(`Policy ${MAX_ITEM_ERRORS - 1}: throttled`)
+    expect(html).toContain("and 3 more")
   })
 
   it("keeps both services visible and in display order even if one service could fill the panel", () => {
