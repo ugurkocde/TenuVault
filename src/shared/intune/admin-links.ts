@@ -2,9 +2,10 @@ import type { Item } from "./registry"
 
 /**
  * Where an admin opens a restored object: the Intune admin center, or the Entra admin center for
- * Conditional Access. Each address below was checked against a live tenant (November 2026). Types
- * whose page needs parameters that could not be confirmed open their list page instead, so a link
- * never lands on an error or on another object.
+ * Conditional Access and directory configuration. Original Intune and Conditional Access addresses
+ * were checked against a live tenant in November 2026. Directory configuration opens its setting
+ * area; policies with no dedicated portal editor open the applications or Conditional Access list.
+ * A link never invents the parameters of an individual object page.
  */
 
 const INTUNE = "https://intune.microsoft.com"
@@ -27,6 +28,8 @@ const APPS = (page: string) => intune(`Microsoft_Intune_DeviceSettings/AppsMenu/
 const ENROLLMENT = (page: string) => intune(`Microsoft_Intune_DeviceSettings/DevicesEnrollmentMenu/~/${page}`, false)
 export const TENANT_ADMIN = (page: string) => intune(`Microsoft_Intune_DeviceSettings/TenantAdminMenu/~/${page}`, false)
 const ROLES = (page: string) => intune(`Microsoft_Intune_DeviceSettings/RolesLandingMenuBlade/~/${page}`, false)
+/** Not yet checked against a live admin center: Tenant administration > Connectors and tokens. */
+const CONNECTORS = (page: string) => intune(`Microsoft_Intune_DeviceSettings/TenantAdminConnectorsMenu/~/${page}`, false)
 const SECURITY = (page: string) => intune(`Microsoft_Intune_Workflows/SecurityManagementMenu/~/${page}`, false)
 const CONDITIONAL_ACCESS = (page: string) => entra(`Microsoft_AAD_ConditionalAccess/ConditionalAccessBlade/~/${page}`, false)
 
@@ -42,6 +45,8 @@ const APP_PROTECTION_TYPE: Record<string, string> = {
   AppProtectionIOS: "#microsoft.graph.iosManagedAppProtection",
   AppProtectionAndroid: "#microsoft.graph.androidManagedAppProtection",
   AppProtectionWindows: "#microsoft.graph.windowsManagedAppProtection",
+  // Not yet checked against a live admin center: Intune lists these with the app protection policies.
+  WindowsInformationProtectionMdm: "#microsoft.graph.mdmWindowsInformationProtectionPolicy",
 }
 
 /** Device limit and platform restrictions have their own lists; the rest (such as the enrollment status page) are under Windows enrollment. */
@@ -60,6 +65,80 @@ export function adminCenterLink(folder: string, id: string, item: Item = {}): Ad
   if (!id) return undefined
   const name = str(item.displayName) || str(item.name)
   switch (folder) {
+    case "AuthorizationPolicy": return entra("Microsoft_AAD_IAM/UsersManagementMenuBlade/~/UserSettings", false)
+    case "SecurityDefaults": return entra("Microsoft_AAD_IAM/ActiveDirectoryMenuBlade/~/Properties", false)
+    case "AdminConsentRequestPolicy": return entra("Microsoft_AAD_IAM/ConsentPoliciesMenuBlade/~/AdminConsentSettings", false)
+    case "PermissionGrantPolicies":
+    case "PermissionGrantPreApprovalPolicies": return entra("Microsoft_AAD_IAM/ConsentPoliciesMenuBlade/~/UserSettings", false)
+    case "DefaultAppManagementPolicy":
+    case "AppManagementPolicies":
+    case "TokenLifetimePolicies":
+    case "TokenIssuancePolicies":
+    case "ClaimsMappingPolicies":
+    case "HomeRealmDiscoveryPolicies":
+    case "ActivityBasedTimeoutPolicies": return entra("Microsoft_AAD_IAM/StartboardApplicationsMenuBlade/~/AppAppsPreview", false)
+    case "DeviceRegistrationPolicy": return entra("Microsoft_AAD_Devices/DevicesMenuBlade/~/DeviceSettings", false)
+    case "MdmEnrollmentPolicies":
+    case "MamEnrollmentPolicies": return entra("Microsoft_AAD_IAM/ActiveDirectoryMenuBlade/~/Mobility", false)
+    case "DirectorySettings": return entra("Microsoft_AAD_IAM/GroupsManagementMenuBlade/~/General", false)
+    case "Users": return entra("Microsoft_AAD_UsersAndTenants/UserManagementMenuBlade/~/AllUsers", false)
+    case "Groups": return entra("Microsoft_AAD_IAM/GroupsManagementMenuBlade/~/AllGroups", false)
+    case "Applications": return entra("Microsoft_AAD_RegisteredApps/ApplicationsListBlade", false)
+    case "ServicePrincipals":
+    case "OAuth2PermissionGrants": return entra("Microsoft_AAD_IAM/StartboardApplicationsMenuBlade/~/AppAppsPreview", false)
+    case "EntraDevices": return entra("Microsoft_AAD_Devices/DevicesMenuBlade/~/Devices", false)
+    case "OrgContacts": return entra("Microsoft_AAD_IAM/ContactsListBlade", false)
+    case "Organization": return entra("Microsoft_AAD_IAM/ActiveDirectoryMenuBlade/~/Properties", false)
+    case "EntraCompanyBranding": return entra("Microsoft_AAD_IAM/ActiveDirectoryMenuBlade/~/LoginPageConfiguration", false)
+    case "Domains": return entra("Microsoft_AAD_IAM/DomainNamesBlade", false)
+    case "OnPremisesSynchronization": return entra("Microsoft_AAD_Connect_Provisioning/AADConnectMenuBlade/~/Overview", false)
+    case "AuthenticationMethodsPolicy":
+    case "AuthenticationFlowsPolicy":
+    case "HardwareOathDevices": return entra("Microsoft_AAD_IAM/AuthenticationMethodsMenuBlade/~/AdminAuthMethods", false)
+    case "AuthenticationContexts": return CONDITIONAL_ACCESS("AuthenticationContext")
+    case "CertificateBasedAuthConfigurations":
+    case "CertificateBasedAuthPki": return entra("Microsoft_AAD_IAM/AuthenticationMethodsMenuBlade/~/CertificateBasedAuthentication", false)
+    case "FederatedTokenValidationPolicy":
+    case "ContinuousAccessEvaluationPolicy": return CONDITIONAL_ACCESS("Policies")
+    case "GroupLifecyclePolicies": return entra("Microsoft_AAD_IAM/GroupsManagementMenuBlade/~/Lifecycle", false)
+    case "OwnerlessGroupPolicy": return entra("Microsoft_AAD_IAM/GroupsManagementMenuBlade/~/General", false)
+    case "CrossTenantAccessPolicy":
+    case "CrossTenantAccessDefault":
+    case "CrossTenantAccessPartners":
+    case "CrossTenantAccessMtoTemplates": return entra("Microsoft_AAD_IAM/CompanyRelationshipsMenuBlade/~/Settings", false)
+    case "ExternalIdentitiesPolicy":
+    case "B2bManagementPolicies": return entra("Microsoft_AAD_IAM/CompanyRelationshipsMenuBlade/~/Settings", false)
+    case "IdentityProviders": return entra("Microsoft_AAD_IAM/IdentityProvidersMenuBlade/~/AllIdentityProviders", false)
+    case "UserFlows":
+    case "UserFlowAttributes":
+    case "AuthenticationEventsFlows":
+    case "ApiConnectors": return entra("Microsoft_AAD_IAM/CompanyRelationshipsMenuBlade/~/UserFlows", false)
+    case "AuthenticationEventListeners":
+    case "CustomAuthenticationExtensions": return entra("Microsoft_AAD_IAM/StartboardApplicationsMenuBlade/~/CustomAuthenticationExtensions", false)
+    case "MultiTenantOrganization": return entra("Microsoft_AAD_IAM/CompanyRelationshipsMenuBlade/~/MultitenantOrganization", false)
+    case "EntraRoleDefinitions":
+    case "EntraRoleAssignments": return entra("Microsoft_AAD_IAM/RolesManagementMenuBlade/~/AllRoles", false)
+    case "RoleEligibilitySchedules":
+    case "RoleAssignmentSchedules":
+    case "RoleManagementPolicies":
+    case "RoleManagementPolicyAssignments":
+    case "PimAlertConfigurations": return entra("Microsoft_Azure_PIMCommon/CommonMenuBlade/~/aadroles", false)
+    case "PimGroupEligibilitySchedules":
+    case "PimGroupAssignmentSchedules": return entra("Microsoft_Azure_PIMCommon/CommonMenuBlade/~/aadgroup", false)
+    case "AdministrativeUnits": return entra("Microsoft_AAD_IAM/AdministrativeUnitsMenuBlade/~/AllAdministrativeUnits", false)
+    case "AttributeSets":
+    case "CustomSecurityAttributeDefinitions": return entra("Microsoft_AAD_IAM/CustomSecurityAttributesMenuBlade/~/AttributeSets", false)
+    case "AccessPackageCatalogs":
+    case "AccessPackages":
+    case "AccessPackageAssignmentPolicies":
+    case "ConnectedOrganizations":
+    case "EntitlementManagementSettings": return entra("Microsoft_AAD_ERM/DashboardBlade", false)
+    case "AccessReviewDefinitions":
+    case "AccessReviewPolicy": return entra("Microsoft_AAD_ERM/AccessReviewsBlade", false)
+    case "LifecycleWorkflows":
+    case "LifecycleWorkflowCustomTaskExtensions":
+    case "LifecycleWorkflowSettings": return entra("Microsoft_AAD_LifecycleWorkflows/LifecycleWorkflowsMenuBlade/~/overview", false)
+    case "TermsOfUseAgreements": return CONDITIONAL_ACCESS("TermsOfUse")
     case "DeviceConfigurations": return configurationPage(id, 0)
     case "CompliancePolicies":
     case "DeviceCompliancePolicies": return configurationPage(id, 1)
@@ -76,7 +155,8 @@ export function adminCenterLink(folder: string, id: string, item: Item = {}): Ad
     case "Remediations": return intune(`Microsoft_Intune_Enrollment/UXAnalyticsScriptMenu/~/properties/id/${enc(id)}/scriptName/${enc(name)}/isFirstParty~/false`, true)
     case "AppProtectionIOS":
     case "AppProtectionAndroid":
-    case "AppProtectionWindows": {
+    case "AppProtectionWindows":
+    case "WindowsInformationProtectionMdm": {
       const type = str(item["@odata.type"]) || APP_PROTECTION_TYPE[folder]!
       return intune(`Microsoft_Intune/PolicyInstanceMenuBlade/~/0/policyId/${enc(id)}/policyOdataType/${enc(type)}/policyName/${enc(name)}`, true)
     }
@@ -114,6 +194,17 @@ export function adminCenterLink(folder: string, id: string, item: Item = {}): Ad
     case "TermsAndConditions": return TENANT_ADMIN("termsAndConditions")
     case "Branding": return TENANT_ADMIN("companyPortalBranding")
     case "MultiAdminApprovalPolicies": return TENANT_ADMIN("multiAdminApproval")
+    // Not yet checked against a live admin center.
+    case "DerivedCredentials": return intune("Microsoft_Intune_DeviceSettings/TenantAdminConnectorsMenu/~/derivedCredentials", false)
+    case "IosProvisioningProfiles": return intune("Microsoft_Intune_DeviceSettings/AppsIosMenu/~/iosAppProvisioningProfiles", false)
+    case "ApplePushCertificate": return ENROLLMENT("appleEnrollment")
+    case "VppTokens": return CONNECTORS("appleVppTokens")
+    case "CertificateConnectors": return CONNECTORS("certificateConnectors")
+    case "MobileThreatDefenseConnectors": return CONNECTORS("mobileThreatDefense")
+    case "DeviceManagementPartners": return CONNECTORS("partnerDeviceManagement")
+    case "ComplianceManagementPartners": return CONNECTORS("partnerCompliance")
+    case "RemoteAssistancePartners": return CONNECTORS("remoteAssistancePartners")
+    case "ManagedGooglePlay": return CONNECTORS("managedGooglePlay")
     case "NamedLocations": return CONDITIONAL_ACCESS("NamedLocations")
     case "AuthenticationStrengths": return CONDITIONAL_ACCESS("AuthStrengths")
     default: return undefined

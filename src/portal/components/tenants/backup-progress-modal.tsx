@@ -22,6 +22,7 @@ import { Alert, AlertDescription } from "~/components/ui/alert"
 import { 
   Ban,
   CheckCircle2, 
+  Clock3,
   XCircle, 
   AlertCircle,
   AlertTriangle,
@@ -46,7 +47,7 @@ interface BackupProgressModalProps {
     automationAccountName: string
     storageAccountName?: string
   } | null
-  onComplete?: (success: boolean) => void
+  onComplete?: (success: boolean, needsAttention?: boolean) => void
 }
 
 type JobStatus = BackupJobDisplay
@@ -55,14 +56,16 @@ export function BackupProgressModal({
   open,
   onOpenChange,
   tenantName,
-  jobId,
+  jobId: originalJobId,
   credentials,
   resources,
   onComplete
 }: BackupProgressModalProps) {
   const [cancelling, setCancelling] = useState(false)
   const [cancelError, setCancelError] = useState("")
-  const { addJob, updateJob, activeJobs } = useBackupProgress()
+  const { addJob, updateJob, activeJobs, retryFailed } = useBackupProgress()
+  const [followUp, setFollowUp] = useState<{ originalJobId: string | null; jobId: string }>()
+  const jobId = followUp?.originalJobId === originalJobId ? followUp.jobId : originalJobId
   const plan = useTenantPlan(credentials?.tenantId)
 
   // The modal reads the shared backup job store instead of polling the same job again.
@@ -75,8 +78,13 @@ export function BackupProgressModal({
   const latest = useRef({ onComplete })
   latest.current = { onComplete }
   const completedFor = useRef<string | null>(null)
+  const shownJob = useRef<string | null>(null)
 
   useEffect(() => { setCancelling(false); setCancelError(""); completedFor.current = null; setSnapshot(null) }, [jobId])
+  useEffect(() => {
+    shownJob.current = open ? jobId : null
+    return () => { shownJob.current = null }
+  }, [open, jobId])
 
   // Register the job once with the shared store; addJob ignores a job id it already tracks.
   // Hidden while the modal shows it, so the floating panel does not show the same job twice.
@@ -103,7 +111,7 @@ export function BackupProgressModal({
     setSnapshot(trackedStatus)
     setCancelling(false)
     setCancelError("")
-    latest.current.onComplete?.(tracked.isSuccessful)
+    if (!tracked.retryOf) latest.current.onComplete?.(tracked.isSuccessful, completedWithWarnings(tracked))
   }, [tracked?.isComplete, tracked?.isSuccessful, jobId])
 
   const handleRunInBackground = () => {
@@ -141,6 +149,14 @@ export function BackupProgressModal({
       setCancelError(error instanceof Error ? error.message : "Could not cancel the backup. Try again.")
       setCancelling(false)
     }
+  }
+
+  const retryBackup = async () => {
+    if (!jobId) return
+    const retryJobId = await retryFailed(jobId)
+    if (shownJob.current !== jobId) return
+    updateJob(retryJobId, { isHidden: true })
+    setFollowUp({ originalJobId, jobId: retryJobId })
   }
 
   const portalUrl = azureStoragePortalUrl({
@@ -197,18 +213,19 @@ export function BackupProgressModal({
                     ) : (
                       <XCircle className="h-5 w-5 shrink-0 text-red-600" aria-hidden="true" />
                     )
+                  ) : jobStatus.throttleRetryInSeconds ? (
+                    <Clock3 className="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
                   ) : (
                     <LoaderCircle className="h-5 w-5 shrink-0 animate-spin text-coral-500" aria-hidden="true" />
                   )}
                   <span className="min-w-0 flex-1 text-sm font-medium text-foreground">{jobStatus.progressMessage}</span>
-                  {/* Announces the result once, not every progress tick. */}
-                  <span role="status" className="sr-only">{jobStatus.isComplete ? jobStatus.progressMessage : ""}</span>
+                  <span role="status" className="sr-only">{jobStatus.isComplete ? jobStatus.progressMessage : jobStatus.throttleRetryInSeconds ? "Microsoft throttled this backup. The app will retry automatically." : ""}</span>
                   {!jobStatus.isComplete && <span className="shrink-0 text-sm tabular-nums text-muted-foreground">{jobStatus.progress}%</span>}
                 </div>
                 {!jobStatus.isComplete && <Progress value={jobStatus.progress} aria-label="Backup progress" className="h-2 bg-gray-100 [&>div]:bg-coral-500" />}
               </div>
 
-              {open && jobStatus.isComplete && jobStatus.isSuccessful && <FirstBackupNote key={jobId} plan={plan} />}
+              {open && jobStatus.isComplete && jobStatus.isSuccessful && !jobStatus.retryOf && <FirstBackupNote key={jobId} plan={plan} />}
 
               {/* Exception Message */}
               {jobStatus.exception && (
@@ -218,7 +235,7 @@ export function BackupProgressModal({
                 </Alert>
               )}
 
-              <BackupResults job={jobStatus} jobId={jobId} />
+              <BackupResults job={jobStatus} jobId={jobId} onRetryFailed={retryBackup} />
             </>
           ) : (
             <div className="flex items-center justify-center py-8">

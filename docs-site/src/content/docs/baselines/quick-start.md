@@ -3,7 +3,7 @@ title: "OpenIntuneBaseline"
 description: Deploy, compare, validate and assign OpenIntuneBaseline policies from the latest published release or a version you choose, with a backup first and undo per run.
 ---
 
-The **OpenIntuneBaseline** section deploys, compares, validates and assigns [OpenIntuneBaseline](https://github.com/SkipToTheEndpoint/OpenIntuneBaseline) (OIB) policies in a tenant. It offers four workflows: **New Deployment**, **Existing Deployment**, **Policy Validation** and **Assignments**. Every write can be undone per run.
+The **OpenIntuneBaseline** section deploys, compares, validates and assigns [OpenIntuneBaseline](https://github.com/SkipToTheEndpoint/OpenIntuneBaseline) (OIB) policies in a tenant. It offers four workflows: **New Deployment**, **Existing Deployment**, **Policy Validation** and **Assignments**. Each run records changes you can undo.
 
 OpenIntuneBaseline is published by SkipToTheEndpoint and contributors under the GPL-3.0 license. TenuVault downloads the policy files from the upstream GitHub repository when you use them; they are not bundled with the app.
 
@@ -117,7 +117,7 @@ Tenant policies are matched on the `OIBID` in the policy description first, then
 | **Newer than OIB** | The tenant policy has a newer version than the selected OIB version. |
 | **Ambiguous** | More than one tenant policy matches. Review it manually. |
 
-Deprecated OIB policies still deployed, and older OIB versions still deployed next to a newer one, are listed for review and removal. TenuVault does not remove them.
+The comparison counts ambiguous matches, extra copies and deprecated OIB policies still deployed. Open **Details** on each notice to see policy names and IDs, and any replacements. Review extra copies and deprecated policies in Intune before removing them.
 
 Select missing and outdated policies to deploy them. For an outdated policy, choose:
 
@@ -228,13 +228,17 @@ Only one OpenIntuneBaseline deployment or undo can run per tenant at a time.
 
 ### Undo
 
-Every deployment, drift fix and assignment change is recorded on this device with the IDs of the objects it created, the previous version of every policy it updated and the previous direct assignments of every policy it reassigned. **Deployment history** on the section's start page lists the runs that can be undone for the selected tenant.
+For deployments, drift fixes and assignment changes, TenuVault records the IDs of the objects it created, the previous versions of the policies it updated and the previous direct assignments of the policies it reassigned. **Deployment history** on the section's start page lists the runs that can be undone on this device for the selected tenant.
 
 If the run list cannot load, it shows the error with a **Retry** button. Retry reloads the history. A load failure does not mean there are no runs to undo.
 
 Undo deletes the objects the run created (with their assignments), puts the previous versions of updated policies back and puts the previous assignments of reassigned policies back. It does not touch anything else. If a reassigned policy's assignments were changed again after the run, Undo leaves it alone and says so, so a newer change is never overwritten. To go back further, restore from the backup taken before the run. See [Restore Intune policies](/restore/).
 
 Failed writes follow the same safety rules as restores. A write with an unknown outcome is not repeated automatically; resolve it in **Settings** > **Storage and recovery** > **Restore write history**. See [Restore write history](/restore/limitations/#restore-write-history). Assignment changes from the **Assignments** workflow are the exception: their record is the run in **Deployment history**, which keeps the previous assignments even when the outcome is unknown, so check the policy in Intune and use **Undo** there.
+
+### Multi Admin Approval
+
+Deployments, drift fixes, assignment changes and undo send protected changes to Intune for approval. Enter a justification on the confirm step. After a second admin approves the request in Intune, select **Complete** under **Waiting for approval** on the OpenIntuneBaseline page. TenuVault records changes you complete there for undo. See [Multi Admin Approval](/restore/multi-admin-approval/).
 
 ## Your own baseline
 

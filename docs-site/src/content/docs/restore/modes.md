@@ -3,7 +3,10 @@ title: "Restore modes and assignments"
 description: Choose between creating copies and replacing in place, and decide whether assignments come back.
 ---
 
+These modes apply to supported [Intune](/restore/intune/) and [Conditional Access](/backups/conditional-access/) policies. [Entra ID group restore](/restore/identity/#groups) (Pro and MSP) requires individual review.
+
 Every restore uses one of two methods: **Create copies** or **Replace in place**. You can also choose to bring back the assignments recorded in the backup. This page explains what each choice does to your tenant.
+
 
 ## Compare the methods
 
@@ -158,7 +161,7 @@ On the **Review** step, **Overwrite the current version** lists each property th
 
 ## Where restored items go
 
-By default, items are restored to the tenant selected at the top of **Backup & Restore**. On MSP, **Copy to other tenants instead** sends copies to other connected tenants. Copies to other tenants always use **Create copies**, keep their original names, get the Default scope tag and are never assigned. See [Restore to another tenant](/restore/cross-tenant/).
+By default, items are restored to the tenant selected at the top of **Backup & Restore**. On Pro, **Copy to** *the other tenant of your license* sends copies there. On MSP, **Copy to other tenants instead** sends copies to any connected tenants. Copies to other tenants always use **Create copies**, keep their original names, get the Default scope tag and are never assigned. See [Restore to another tenant](/restore/cross-tenant/).
 
 ## Related pages
 

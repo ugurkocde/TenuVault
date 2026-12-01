@@ -84,6 +84,18 @@ it.each([false, true])("restores with two exact-byte approval rounds, update=%s"
   expect(server.completed).toEqual([code, second])
   expect(writeRecords().every(record => record.state === "complete")).toBe(true)
 })
+it("checks a new object for changes before completing its held assignments step", async () => {
+  const server = lab(false)
+  const restorer = new Restorer(server.graph, { mode: "copy", assignments: true, approvalContext: context })
+  await restorer.restore(path, snapshot)
+  server.approve()
+  await restorer.completeApproval(restoreApprovals(tenant).find(record => record.id === code)!)
+  const next = restoreApprovals(tenant).find(record => record.id === second)!
+  expect(next.fingerprint).toBeDefined()
+  server.drift()
+  await expect(restorer.completeApproval(next)).rejects.toThrow("live object changed")
+  expect(server.completed).toEqual([code])
+})
 it("blocks stale completion without a write", async () => {
   const server = lab(true)
   const restorer = new Restorer(server.graph, { mode: "replace", assignments: true, approvalContext: context })
@@ -251,6 +263,35 @@ it("refreshes stale requests, expires missing requests and skips terminal GETs",
   dismissRestoreApproval(tenant, code)
   expect(restoreApprovals(tenant)).toEqual([])
 })
+
+it("marks a plain restore request completed outside without recording a write", async () => {
+  const server = lab()
+  await new Restorer(server.graph, { mode: "copy", assignments: false, approvalContext: context }).restore(path, snapshot)
+  const record = restoreApprovals(tenant)[0]!
+  const graph = vi.fn(async () => ({ status: 200, body: { status: "completed" } }))
+  const restorer = new Restorer(graph, { mode: "copy", assignments: false, approvalContext: context })
+  const before = writeRecords()
+  const refreshed = await restorer.refreshApproval(record)
+  expect(refreshed).toMatchObject({ origin: "restore", status: "completed", completedOutside: true })
+  expect(restoreApprovals(tenant)[0]).toMatchObject({ status: "completed", completedOutside: true })
+  await restorer.refreshApproval(refreshed)
+  expect(graph).toHaveBeenCalledTimes(1)
+  expect(writeRecords()).toEqual(before)
+})
+
+it("keeps a local continuation started while refresh was in flight", async () => {
+  const server = lab()
+  await new Restorer(server.graph, { mode: "copy", assignments: true, approvalContext: context }).restore(path, snapshot)
+  const record = restoreApprovals(tenant)[0]!
+  const graph = vi.fn(async () => ({ status: 200, body: { status: "completed" } }))
+  const restorer = new Restorer(graph, { mode: "copy", assignments: false, approvalContext: context })
+  const refreshing = restorer.refreshApproval(record)
+  const continuation = { ...record, status: "approved", objectId: id, continuationPending: true }
+  saveRestoreApproval(continuation)
+  await expect(refreshing).resolves.toMatchObject(continuation)
+  expect(restoreApprovals(tenant)[0]?.completedOutside).toBeUndefined()
+})
+
 it("saves a pending continuation when the baseline read fails", async () => {
   const server = lab(true)
   let completed = false

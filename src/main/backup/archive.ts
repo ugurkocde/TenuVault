@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { typeForFolder } from '../../shared/intune/registry'
 import { comparableSnapshot } from '../../shared/intune/compare'
 const snapshotHash = (value: Record<string, any>) => createHash('sha256').update(JSON.stringify(comparableSnapshot(value))).digest('base64').slice(0, 22)
-import { LocalBlobStore } from '../storage/local-blob-store'
+import { BlobQuarantinedError, type LocalBlobStore } from '../storage/local-blob-store'
 import { MAX_BACKUP_ARCHIVE_FILES, MAX_BACKUP_ARCHIVE_TOTAL_BYTES } from '../../shared/constants'
 
 const MAX = MAX_BACKUP_ARCHIVE_TOTAL_BYTES
@@ -61,12 +61,13 @@ export async function reviewArchive(raw: Buffer): Promise<ReviewedArchive> {
   }
   const parse = (name: string): unknown => { try { return JSON.parse(files.get(name)?.toString('utf8') ?? '') } catch { throw new Error(`Missing or invalid ${name}`) } }
   const manifest = parse('tenuvault-manifest.json'), metadata = parse('metadata.json')
-  if (!object(manifest) || manifest.version !== 1 || !guid.test(manifest.sourceTenantId) || !/^backup-\d{4}-\d{2}-\d{2}-\d{6}$/.test(manifest.backupId)) throw new Error('A TenuVault export manifest with source tenant identity is required')
+  if (!object(manifest) || manifest.version !== 1 || !guid.test(manifest.sourceTenantId) || !/^backup-(?:retry-)?\d{4}-\d{2}-\d{2}-\d{6}$/.test(manifest.backupId)) throw new Error('A TenuVault export manifest with source tenant identity is required')
   if (!object(metadata) || metadata.BackupFolder !== manifest.backupId || metadata.Status !== 'Success' || metadata.Failures !== 0 || !object(metadata.Items) || !object(metadata.ItemCounts)) throw new Error('Only complete backups with item metadata can be imported')
   const expected = new Set<string>(); const counts: Record<string, number> = {}
   for (const [identity, item] of Object.entries(metadata.Items)) {
     const [folder, id, ...rest] = identity.split('/')
     if (!folder || !id || rest.length || !typeForFolder(folder) || !object(item) || typeof item.file !== 'string' || !/^[^/\\]+\.json$/.test(item.file)) throw new Error('Unsupported backup item')
+    if (typeForFolder(folder)?.volume === 'large') throw new Error('Large directory inventories require sharded archives')
     const path = `${folder}/${item.file}`, snapshot = parse(path)
     if (expected.has(path) || !object(snapshot) || snapshot.id !== id || snapshotHash(snapshot) !== item.hash) throw new Error('Backup contents do not match the export inventory')
     expected.add(path); counts[folder] = (counts[folder] ?? 0) + 1
@@ -87,7 +88,15 @@ export async function importArchive(store: LocalBlobStore, archive: ReviewedArch
       const blob = await store.put(account, container, prefix + name, data, 'application/json', true)
       written.set(blob.name, blob.etag!)
     }
-  } catch (error) { for (const [name, etag] of written) await store.delete(account, container, name, { despiteDamage: true, ifMatch: etag }).catch(() => undefined); throw error }
+  } catch (error) {
+    const retained: string[] = []
+    for (const [name, etag] of written) {
+      try { await store.delete(account, container, name, { despiteDamage: true, ifMatch: etag }) }
+      catch (failure) { if (failure instanceof BlobQuarantinedError) retained.push(failure.message) }
+    }
+    if (retained.length) throw new Error(`Archive import failed. ${retained.join(" ")}`, { cause: error })
+    throw error
+  }
 }
 /**
  * Imports a reviewed archive once the admin confirms it. The archive's tenant uses a license slot

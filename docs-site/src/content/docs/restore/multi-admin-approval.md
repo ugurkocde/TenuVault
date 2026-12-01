@@ -1,20 +1,24 @@
 ---
 title: "Multi Admin Approval and TenuVault"
-description: How TenuVault works with Intune Multi Admin Approval. Backups keep working, and a restore sends protected items to Intune for approval by a second admin, then completes them after approval.
+description: Backups keep working with Intune Multi Admin Approval. Restores and OpenIntuneBaseline runs send protected changes to Intune for approval by a second admin.
 faq:
   - question: "Does Intune Multi Admin Approval stop TenuVault backups?"
     answer: "No. Multi Admin Approval only intercepts changes (create, update, assign and delete). Backups, drift detection, change reports, alerts, the Backup Reader and cloud backups only read Intune, so they keep working in a tenant with Multi Admin Approval."
   - question: "Can TenuVault restore a policy that Multi Admin Approval protects?"
     answer: "Yes. The restore sends each protected item to Intune as an approval request with your justification. A second admin approves it in the Intune admin center, and you then select Complete under Waiting for approval in TenuVault. Assignments need their own approval round after the policy itself."
+  - question: "Can OpenIntuneBaseline send changes for approval?"
+    answer: "Yes. Deployments, drift fixes, assignment changes and undo send protected changes to Intune for approval. Select Complete under Waiting for approval on the OpenIntuneBaseline page to apply an approved change."
   - question: "Does TenuVault approve requests?"
     answer: "No. Approving and rejecting stay in the Intune admin center, done by an admin in the access policy's approver group. TenuVault only sends the request and, after approval, completes it as the admin who sent it."
   - question: "Does excluding the TenuVault app registration from an access policy help?"
     answer: "No. App exclusions in a Multi Admin Approval access policy only apply to app-only calls. TenuVault signs in as you with delegated permissions, so the access policy still applies to it."
   - question: "Does Multi Admin Approval affect tenants that do not use it?"
-    answer: "No. Nothing changes until an access policy exists for an area. Without one, TenuVault restores, promotes and remediates as usual, and the restore wizard shows no approval fields."
+    answer: "No. Without an access policy, restores and OpenIntuneBaseline runs show no justification field. Creating an access policy always needs approval."
 ---
 
-[Multi Admin Approval](https://learn.microsoft.com/intune/fundamentals/role-based-access-control/multi-admin-approval) is an Intune feature that requires a second administrator to approve changes to protected areas before they take effect. This page explains what it means for TenuVault: what keeps working, how a restore goes through approval, and what to do for other kinds of changes.
+[Multi Admin Approval](https://learn.microsoft.com/intune/fundamentals/role-based-access-control/multi-admin-approval) is an Intune feature that requires a second administrator to approve changes to protected areas before they take effect. Restores and OpenIntuneBaseline runs can send protected changes to Intune for approval.
+
+Multi Admin Approval is an Intune feature. For the separate Entra ID review and confirmations, see [Restore Entra ID configuration](/restore/identity/).
 
 ## What keeps working
 
@@ -31,7 +35,7 @@ Tenants that have no access policy at all see no change, and the restore wizard 
 A change needs approval when all three of these are true:
 
 1. The tenant has an **access policy** for that area. Multi Admin Approval is turned on per area, under **Tenant administration** > **Multi Admin Approval** > **Access policies** in the Intune admin center.
-2. TenuVault **writes** to it, during a restore, a [Dev to Prod promotion or baseline upgrade](/changes/), a [CIS remediation](/baselines/cis-benchmarks/) or an [OpenIntuneBaseline](/baselines/quick-start/) deployment.
+2. TenuVault **writes** to it during a restore, an [OpenIntuneBaseline](/baselines/quick-start/) deployment, drift fix, assignment change or undo, a [Dev to Prod promotion or baseline upgrade](/changes/), a [custom baseline change set](/baselines/custom-baselines/) or a [CIS remediation](/baselines/cis-benchmarks/).
 3. The item is in a **protected area**. Microsoft currently protects:
    * Apps (app deployments and assignments, not app protection policies)
    * Compliance policies
@@ -120,9 +124,21 @@ While the assignments round waits, the first round is already applied:
 
 A **copy to other tenants** does not send approval requests. If a protected item is refused there, make the change in the target tenant's Intune admin center.
 
-## Promotions, CIS remediation and baselines
+## OpenIntuneBaseline through approval
 
-[Changes](/changes/) (Dev to Prod promotion, baseline upgrades), [CIS remediation](/baselines/cis-benchmarks/) and [OpenIntuneBaseline](/baselines/quick-start/) deployments do not send approval requests. A protected operation is marked as blocked by Multi Admin Approval with the message "Multi Admin Approval protects *type* in this tenant. Nothing was changed.", and the change set summary counts it separately. Other operations in the same change set run as usual.
+[OpenIntuneBaseline](/baselines/quick-start/) deployments, drift fixes, changes from the **Assignments** workflow and **Undo** send protected changes to Intune for approval.
+
+1. On the confirm step, edit the prefilled **Justification for approval** to explain the change. It takes up to 700 characters. The field appears when the tenant has an access policy. With **Also deploy to**, it appears if any tenant in the run has an access policy.
+2. The protected changes wait in the run. The results say which changes were sent for approval and which have not been sent yet. The OpenIntuneBaseline page shows the same **Waiting for approval** list as the restore page. If a change has not been sent, enter a justification there and select **Submit for approval**.
+3. Ask a second admin in the access policy's approver group to approve the request in the Intune admin center. When it shows **Approved, ready to complete**, select **Complete** in TenuVault. TenuVault checks that an existing policy has not changed since submission and applies exactly what was approved. The run records the applied change so **Undo** covers it. Assignments for a new policy can need a separate request.
+
+Undo uses the same approval process for protected steps. It can delete a policy the run created, put back a previous version or restore previous assignments. Rejected, withdrawn and expired requests are removed from the run's pending changes.
+
+If you select **Complete** in the Intune admin center, Intune applies the requested change. TenuVault removes it from the run's pending changes. Undo does not cover that step, and TenuVault does not run follow-up steps such as assigning a new policy. Check the policy in Intune.
+
+## Promotions, baseline change sets and CIS remediation
+
+[Changes](/changes/) (Dev to Prod promotion and baseline upgrades), [Your own baseline](/baselines/custom-baselines/) change sets and [CIS remediation](/baselines/cis-benchmarks/) do not send approval requests. A protected operation is marked as blocked by Multi Admin Approval with the message "Multi Admin Approval protects *type* in this tenant. Nothing was changed.", and the change set summary counts it separately. Other operations in the same change set run as usual.
 
 To apply a blocked operation, make the change in the Intune admin center, where it goes through approval, using the reviewed change set as the reference. An operation that was blocked before anything was written can be retried later, for example after the access policy changes.
 

@@ -61,7 +61,7 @@ const emptyStats: TenantDashboardStats = {
   backupHistory: [], failedAttempts: [], liveRuns: [], periodStart: new Date(0), backupsError: null, lastDriftCheck: null,
 }
 const hoursAgo = (hours: number) => new Date(Date.now() - hours * 3_600_000)
-const storedBackup = (status: "success" | "failed" | "cancelled", timestamp: Date) => ({
+const storedBackup = (status: "success" | "failed" | "cancelled" | "partial", timestamp: Date) => ({
   id: `backup-${timestamp.getTime()}`, tenantId: 42, tenantName: "Contoso", timestamp, status, policiesBackedUp: 3, duration: 0, size: 0,
 })
 
@@ -150,7 +150,7 @@ describe("Dashboard backup counts", () => {
     expect(markup).toContain("Automatic backup failed before a backup was saved.")
     expect(markup).toMatch(/>1<\/p><p[^>]*>Failed<\/p>/)
     expect(markup).toContain("0%")
-    expect(markup).toContain("Target 95%, 0 of 1 backups succeeded")
+    expect(markup).toContain("Target 95%, 0 of 1 backups completed without warnings")
     expect(markup).not.toContain("in storage")
   })
 
@@ -172,7 +172,7 @@ describe("Dashboard backup counts", () => {
     expect(markup).toMatch(/>2<\/p><p[^>]*>Failed<\/p>/)
     expect(markup).toMatch(/>1<\/p><p[^>]*>Running<\/p>/)
     expect(markup).toContain("33.3%")
-    expect(markup).toContain("Target 95%, 1 of 3 backups succeeded")
+    expect(markup).toContain("Target 95%, 1 of 3 backups completed without warnings")
     expect(markup).not.toContain("Stored backups")
     expect(markup).not.toContain("backups stored")
   })
@@ -234,20 +234,29 @@ describe("Dashboard backup counts", () => {
     expect(state.stats.backups.trend).toBe(0)
     const markup = renderDashboard()
     expect([chip(markup), running(markup), failed(markup)]).toEqual(["Running", "1", "0"])
-    expect(markup).toContain("Target 95%, 1 of 1 backups succeeded")
+    expect(markup).toContain("Target 95%, 1 of 1 backups completed without warnings")
   })
 
   it("counts a cancelled backup in storage only and shows Cancelled in a neutral chip", () => {
     const cancelled = storedBackup("cancelled", hoursAgo(1))
-    state.stats = { ...emptyStats, periodStart: hoursAgo(24), latestBackup: cancelled, backupHistory: [cancelled, storedBackup("success", hoursAgo(2)), storedBackup("failed", hoursAgo(3))] }
+    state.stats = { ...emptyStats, periodStart: hoursAgo(24), latestBackup: cancelled, backupHistory: [cancelled, storedBackup("success", hoursAgo(2)), storedBackup("failed", hoursAgo(3)), storedBackup("success", hoursAgo(8 * 24))] }
     const markup = renderDashboard()
     const tile = markup.slice(markup.indexOf('aria-label="Last backup"'), markup.indexOf(">Last backup<"))
     expect(tile).toMatch(/class="[^"]*bg-gray-100 text-gray-700[^"]*"><span[^>]*bg-gray-400[^>]*><\/span>Cancelled<\/span>/)
     expect(chip(markup)).toBeNull()
-    expect(markup).toContain("3 backups in storage")
+    expect(markup).toContain("4 backups in storage")
     expect(failed(markup)).toBe("1")
     expect(markup).toContain("50.0%")
-    expect(markup).toContain("Target 95%, 1 of 2 backups succeeded")
+    expect(markup).toContain("Target 95%, 1 of 2 backups completed without warnings")
+  })
+
+  it("labels the rate tile as completed without warnings and does not count a backup with warnings in it", () => {
+    state.stats = { ...emptyStats, periodStart: hoursAgo(24 * 7), backupHistory: [storedBackup("success", hoursAgo(1)), storedBackup("partial", hoursAgo(2)), ...[10, 11].map((days) => storedBackup("success", hoursAgo(24 * days)))] }
+    const markup = renderDashboard()
+    expect(markup).toContain('aria-label="Completed without warnings"')
+    expect(markup).not.toContain("Success Rate")
+    expect(markup).toContain("50.0%")
+    expect(markup).toContain("Target 95%, 1 of 2 backups completed without warnings")
   })
 
   it("names a cancelled automatic backup in a neutral tone in the Next Backup tile", () => {
@@ -294,7 +303,7 @@ describe("Dashboard backup counts", () => {
   })
 
   it("shows No data when no backup finished in the period", () => {
-    state.stats = { ...emptyStats, periodStart: hoursAgo(24), backupHistory: [storedBackup("success", hoursAgo(48))] }
+    state.stats = { ...emptyStats, periodStart: hoursAgo(24), backupHistory: [storedBackup("success", hoursAgo(8 * 24))] }
     const markup = renderDashboard()
     expect(markup).toContain("1 backup in storage")
     expect(markup).toContain("No data")
@@ -346,4 +355,13 @@ describe("Dashboard last updated label", () => {
       vi.useRealTimers()
     }
   })
+})
+
+it.each([0, 12])('renders %s protected policies and separate directory inventory on dashboard cards', policiesBackedUp => {
+  const backup = { ...storedBackup("success", hoursAgo(1)), policiesBackedUp, inventoryBackedUp: 153 }
+  state.stats = { ...emptyStats, latestBackup: backup, latestCompleteBackup: backup, backupHistory: [backup] }
+  const markup = renderDashboard()
+  expect(markup).toContain(`>${policiesBackedUp}</p>`)
+  expect(markup).toContain('153 inventory objects backed up separately')
+  expect(markup).toContain(`${policiesBackedUp} policies, 153 inventory objects`)
 })

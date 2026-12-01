@@ -460,22 +460,109 @@ const MAIN_OVERRIDES = `(() => {
     const { status, value } = await forward(event, body)
     return json(status, value)
   }
+  // Recovery drill demo (M.drillDemo): fictional Contoso items, drills and a timed run.
+  M.drillPlan = M.drillPlan ?? "pro"
+  let currentTenant = ""
+  const DRILL_ITEMS = [
+    ["ConfigurationPolicies", "settings catalog and endpoint security policies", "WIN - Defender Antivirus - Baseline"],
+    ["ConfigurationPolicies", "settings catalog and endpoint security policies", "WIN - BitLocker - Baseline"],
+    ["ConfigurationPolicies", "settings catalog and endpoint security policies", "WIN - Windows Hello for Business"],
+    ["ConfigurationPolicies", "settings catalog and endpoint security policies", "WIN - Edge Security Baseline"],
+    ["ConfigurationPolicies", "settings catalog and endpoint security policies", "MAC - FileVault"],
+    ["CompliancePolicies", "compliance policies", "WIN - Compliance - Device Health"],
+    ["CompliancePolicies", "compliance policies", "WIN - Compliance - Password"],
+    ["CompliancePolicies", "compliance policies", "IOS - Compliance - Jailbreak"],
+    ["DeviceConfigurations", "device configuration profiles", "WIN - Wi-Fi - Contoso Corp"],
+    ["DeviceConfigurations", "device configuration profiles", "WIN - Update Ring - Broad"],
+    ["DeviceConfigurations", "device configuration profiles", "IOS - Restrictions"],
+    ["ConditionalAccessPolicies", "Conditional Access policies", "CA001 - Require MFA for admins"],
+    ["ConditionalAccessPolicies", "Conditional Access policies", "CA002 - Block legacy authentication"],
+  ]
+  const itemPath = (backup, [folder, , name]) => backup + "/" + folder + "/" + name.replace(/[^A-Za-z0-9]+/g, "-") + ".json"
+  const hex = (n, w) => n.toString(16).padStart(w, "0")
+  const guid = (i, salt) => hex(0x3c2a9d10 + salt, 8) + "-" + hex(0x4b1e + i, 4) + "-4" + hex(i * 7, 3) + "-9" + hex(i * 13, 3) + "-" + hex(0x2f81d0a4b7e3 + i * 977 + salt, 12)
+  const makeDrill = (id, startedAt, items, extra = {}) => ({
+    id, status: "completed", error: null, startedAt, restoreStartedAt: startedAt, restoreFinishedAt: startedAt, verifyFinishedAt: startedAt, finishedAt: startedAt,
+    restoreSeconds: 41.2, restoreReportedSeconds: 41, verifySeconds: 6.8, totalSeconds: 48, backupId: "backup-2026-11-29-020000", backupTakenAt: new Date(Date.parse(startedAt) - 9.5 * 3600000).toISOString(),
+    sourceTenantId: currentTenant, targetTenantId: currentTenant, appVersion: "0.6.0", plan: "pro", operator: "Megan Bowen", prefix: "[Drill]", items, ...extra,
+  })
+  const summaryOf = (d) => {
+    const it = d.items, created = it.filter(x => x.restoreOutcome === "created").length, deleted = it.filter(x => x.deleteOutcome === "deleted" || x.deleteOutcome === "gone").length
+    const pending = it.filter(x => x.restoreOutcome === "created" && x.newId && x.deleteOutcome !== "deleted" && x.deleteOutcome !== "gone").length
+    return { items: it.length, created, failed: it.length - created, matched: it.filter(x => x.verifyOutcome === "match").length, differs: it.filter(x => x.verifyOutcome === "differs").length,
+      unverified: it.filter(x => x.verifyOutcome === "missing" || x.verifyOutcome === "unreadable").length, deleted, pendingCopies: pending,
+      itemsPerMinute: d.restoreSeconds && created ? Math.round(created / (d.restoreSeconds / 60) * 10) / 10 : null, backupAgeHours: Math.round((Date.parse(d.startedAt) - Date.parse(d.backupTakenAt)) / 360000) / 10 }
+  }
+  const drillItem = (entry, i, backup, overrides = {}) => ({
+    path: itemPath(backup, entry), folder: entry[0], typeLabel: entry[1], name: entry[2], sourceId: guid(i, 1), newId: guid(i, 2), copyName: "[Drill] " + entry[2],
+    restoreOutcome: "created", restoreError: null, restoredAt: null, verifyOutcome: "match", verifyError: null, differences: [], moreDifferences: 0, deleteOutcome: null, deleteMessage: null, deletedAt: null, ...overrides,
+  })
+  M.drills = M.drills ?? null
+  const seedDrills = () => {
+    if (M.drills) return
+    const old = (days, n, del) => makeDrill("d" + days, new Date(Date.now() - days * 86400000).toISOString(), DRILL_ITEMS.slice(0, n).map((e, i) => drillItem(e, i, "backup-2026-10-30-020000", del ? { deleteOutcome: "deleted", deletedAt: new Date().toISOString() } : {})), { restoreSeconds: 18.3 + days / 10, verifySeconds: 3.1, totalSeconds: 21.4 + days / 10 })
+    M.drills = [old(30, 6, true), old(91, 8, true)]
+  }
+  const withSummary = (d) => ({ ...d, summary: summaryOf(d) })
+  const listed = (d) => { const { items, ...rest } = withSummary(d); return rest }
+  M.progress = { done: 0, total: 0 }
+  const recoveryDrill = async (body) => {
+    seedDrills()
+    if (body.action === "get-status") return json(200, { licensed: M.drillPlan !== "community", drills: [...M.drills].sort((a, b) => b.startedAt.localeCompare(a.startedAt)).map(listed) })
+    const find = () => M.drills.find(d => d.id === body.drillId)
+    if (body.action === "get-drill") return json(200, { drill: withSummary(find()) })
+    if (body.action === "get-pdf") return json(200, { fileName: "recovery-drill.pdf", data: "", encoding: "base64" })
+    if (body.action === "run") {
+      const total = body.paths.length
+      M.progress = { done: 0, total }
+      for (let i = 0; i < total; i++) { await new Promise(r => setTimeout(r, M.stepMs ?? 900)); M.progress.done = i + 1 }
+      await new Promise(r => setTimeout(r, 600))
+      const items = body.paths.map((path, i) => {
+        const entry = DRILL_ITEMS.find(e => itemPath(body.backupId, e) === path) ?? DRILL_ITEMS[0]
+        if (entry[2] === "WIN - Wi-Fi - Contoso Corp") return drillItem(entry, i, body.backupId, { verifyOutcome: "differs", differences: [{ field: "Secret values", backup: "[redacted]", copy: "[redacted]" }] })
+        if (entry[2] === "WIN - Update Ring - Broad") return drillItem(entry, i, body.backupId, { newId: null, copyName: null, restoreOutcome: "failed", verifyOutcome: "notRestored", restoreError: "Unresolved dependencies (roleScopeTagIds). Restore the dependencies first or reconcile this object in Intune." })
+        return drillItem(entry, i, body.backupId)
+      })
+      const taken = (M.backups[currentTenant] ?? []).find(b => b.id === body.backupId)?.timestamp
+      const drill = makeDrill("dnew", new Date().toISOString(), items, { backupId: body.backupId, ...(taken ? { backupTakenAt: taken } : {}), restoreSeconds: 52.6, restoreReportedSeconds: 52, verifySeconds: 7.9, totalSeconds: 60.5 })
+      M.drills.push(drill)
+      return json(200, { drill: withSummary(drill) })
+    }
+    if (body.action === "delete-copies") {
+      const d = find()
+      for (const item of d.items) if (item.newId && !item.deleteOutcome) Object.assign(item, { deleteOutcome: "deleted", deletedAt: new Date().toISOString() })
+      return json(200, { drill: withSummary(d) })
+    }
+    return json(404, { error: "Not available in the demo" })
+  }
+
   ipcMain.removeHandler("api")
   ipcMain.handle("api", (event, request) => {
     const path = request.path.split("?")[0]
     const body = readBody(request)
     const tenant = String(body.tenantId ?? "").toLowerCase()
+    if (tenant) currentTenant = tenant
     switch (path) {
       case "/api/oib": return oib(event, body).catch((error) => json(500, { error: String(error.message || error) }))
-      case "/api/list-backup-contents": return json(200, { content: { groups: [{ folder: "ConfigurationPolicies", label: "configuration policy", area: "Devices", policies: [{ path: body.backupId + "/ConfigurationPolicies/defender.json", displayName: "WIN - Defender Antivirus - Baseline" }] }] } })
-      case "/api/restore-preview": return json(200, { items: (body.paths ?? []).map(path => ({ path, name: "WIN - Defender Antivirus - Baseline", snapshot: { name: "WIN - Defender Antivirus - Baseline", settings: [] } })) })
+      case "/api/recovery-drill": return recoveryDrill(body)
+      case "/api/list-backup-contents": {
+        if (!M.drillDemo) return json(200, { content: { groups: [{ folder: "ConfigurationPolicies", label: "configuration policy", area: "Devices", policies: [{ path: body.backupId + "/ConfigurationPolicies/defender.json", displayName: "WIN - Defender Antivirus - Baseline" }] }] } })
+        const groups = []
+        for (const e of DRILL_ITEMS) { let g = groups.find(x => x.folder === e[0]); if (!g) groups.push(g = { folder: e[0], label: e[1], area: "Devices", policies: [] }); g.policies.push({ path: itemPath(body.backupId, e), displayName: e[2] }) }
+        return json(200, { content: { groups } })
+      }
+      case "/api/restore-preview": return json(200, { items: (body.paths ?? []).map(path => {
+        const e = M.drillDemo ? DRILL_ITEMS.find(x => itemPath(body.backupId, x) === path) : null
+        const name = e ? e[2] : "WIN - Defender Antivirus - Baseline"
+        return { path, name, snapshot: { name, settings: [] } }
+      }) })
       case "/api/restore-backup": {
         if (body.approvalAction === "detect") return json(200, { enabled: !M.noMaa })
         if (body.approvalAction === "list") return json(200, { records: M.noMaa ? [] : [{ id: "11111111-1111-4111-8111-111111111111", label: "WIN - Defender Antivirus - Baseline", operation: "create", status: "approved", approverNote: "Reviewed against our change window. Ready to restore.", expiresAt: new Date(Date.now() + 2 * 86400000).toISOString(), stepNumber: 1, totalSteps: 2, canComplete: true, requesterName: "Taylor Morgan" },
           ...[["completed", "WIN - Firewall - Baseline"], ["cancelled", "WIN - Disk Encryption - Baseline"]].map(([status, label]) => ({ id: status, label, operation: "create", status, expiresAt: new Date(Date.now() + 2 * 86400000).toISOString(), stepNumber: 1, totalSteps: 1, canComplete: true, requesterName: "Taylor Morgan" }))] })
         return json(200, { success: true, details: { results: (body.selectedPolicies ?? []).map(item => ({ path: item.path, success: false, retryable: false, approvalId: "11111111-1111-4111-8111-111111111111", approvalState: "submitted", approval: { kind: "pending", code: "11111111-1111-4111-8111-111111111111" }, error: "Submitted for approval" })) } })
       }
-      case "/api/restore-backup/progress": return json(200, { done: 1, total: 1, current: null, results: [] })
+      case "/api/restore-backup/progress": return json(200, M.progress.total ? { done: M.progress.done, total: M.progress.total, current: null, results: [] } : { done: 1, total: 1, current: null, results: [] })
       case "/api/list-backups": return json(200, { backups: M.backups[tenant] ?? [] })
       case "/api/audit/logs": return json(200, { data: M.audit[tenant] ?? [], total: (M.audit[tenant] ?? []).length })
       case "/api/audit/stats": return json(200, { total: 0 })
@@ -484,11 +571,12 @@ const MAIN_OVERRIDES = `(() => {
       case "/api/detect-drifts": return json(200, M.drift[tenant] ?? { drifts: [], summary: { total: 0, critical: 0, warning: 0, info: 0, affectedTenants: 0 }, lastScan: new Date().toISOString(), backupsAnalyzed: 0 })
       case "/api/tenant-metadata/check": return json(200, { exists: true })
       case "/api/tenant-metadata/save": case "/api/tenant-metadata/delete": return json(200, { success: true })
-      case "/api/restore-journal": return json(200, { entries: [] })
+      case "/api/restore-journal": return json(200, { records: [] })
       default: return json(404, { error: "Not available in the demo" })
     }
   })
   handle("auth:accounts", () => M.accounts)
+  handle("auth:savedDirectoryRestores", () => ({ owner: "contoso-admin", pages: [] }))
   handle("license:status", () => M.license)
   handle("license:retry", () => M.license)
   handle("license:releaseTenant", () => M.license)

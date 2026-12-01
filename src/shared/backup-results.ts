@@ -3,14 +3,17 @@
  * without reading log wording. The engine fills it as the run goes; the text log stays the support record.
  */
 
+import type { Coverage } from "./backup-outcomes"
+
 /**
  * - reading: listed but not finished yet.
  * - empty: the tenant has none of this type.
  * - saved: every listed item was handled; `failed` says how many could not be saved.
- * - skipped: left out for a missing permission, with the reason.
+ * - skipped: left out for a missing permission, role or license, or because only a signed-in admin can read it, with the reason.
  * - unreadable: the list could not be read, with the reason.
+ * - notConfigured: the tenant never set the type up; there is nothing to save and nothing is missing.
  */
-export type BackupTypeState = "reading" | "empty" | "saved" | "skipped" | "unreadable"
+export type BackupTypeState = "reading" | "empty" | "saved" | "skipped" | "unreadable" | "notConfigured"
 
 export interface BackupTypeResult {
   folder: string
@@ -24,7 +27,7 @@ export interface BackupTypeResult {
   failed: number
   builtInSkipped?: number
   reason?: string
-  /** Per item failures, capped at MAX_ITEM_ERRORS; `failed` holds the full count. */
+  /** Final item errors for the progress view, capped at MAX_ITEM_ERRORS. */
   errors?: string[]
 }
 
@@ -40,6 +43,8 @@ export interface BackupResults {
   totalPolicies?: number
   /** Warnings the result message counts, set with totalPolicies. */
   warnings?: number
+  /** Whether every selected type was read, set when the run has ended. Absent on results of earlier versions. */
+  coverage?: Coverage
 }
 
-export const MAX_ITEM_ERRORS = 5
+export const MAX_ITEM_ERRORS = 100

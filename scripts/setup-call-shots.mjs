@@ -203,6 +203,8 @@ try {
     handle("auth:cancelSignIn", () => undefined)
     handle("auth:copySignInLink", () => true)
     handle("auth:accounts", () => [${JSON.stringify(ACCOUNT)}])
+    handle("setup:checkPermissions", () => ({ missing: [] }))
+    handle("setup:saveServices", () => undefined)
     handle("setup:createRegistration", ${createRegistration})
     handle("setup:cancelCreateRegistration", () => undefined)
     handle("setup:clipboardIds", () => null)
@@ -214,7 +216,7 @@ try {
   const openStep = async (step, theme) => {
     await evaluate(`Promise.all([
       window.tenuvault.storage.setItem("tenuvault_tenants", "[]"),
-      window.tenuvault.storage.setItem("tenuvault.onboarding.draft", ${JSON.stringify(JSON.stringify({ step, tenant: "contoso.onmicrosoft.com", clientId: CLIENT_ID, displayName: "Contoso", account: step === 2 ? ACCOUNT : null, signedInAt: NOW }))}),
+      window.tenuvault.storage.setItem("tenuvault.onboarding.draft", ${JSON.stringify(JSON.stringify({ method: "ownApp", savedAt: Date.now(), step, tenant: "contoso.onmicrosoft.com", clientId: CLIENT_ID, displayName: "Contoso", account: step === 2 ? ACCOUNT : null, signedInAt: NOW }))}),
     ])`)
     await setTheme(theme)
     await evaluate(`location.hash = "#/portal/onboarding"; location.reload()`)

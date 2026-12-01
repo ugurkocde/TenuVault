@@ -15,6 +15,9 @@ export interface BackupJob {
   status: string
   progress: number
   progressMessage: string
+  throttleRetryInSeconds?: number
+  canRetryFailed?: boolean
+  retryOf?: string
   startTime?: string
   endTime?: string
   exception?: string
@@ -47,6 +50,7 @@ interface BackupProgressContextType {
   addJob: (job: Omit<BackupJob, "isMinimized">) => void
   updateJob: (jobId: string, updates: Partial<BackupJob>) => void
   removeJob: (jobId: string) => void
+  retryFailed: (jobId: string) => Promise<string>
   minimizeJob: (jobId: string) => void
   expandJob: (jobId: string) => void
   getJob: (jobId: string) => BackupJob | undefined
@@ -70,6 +74,7 @@ export function BackupProgressProvider({ children }: { children: ReactNode }) {
       if (!original) continue
       const tenant = current.get(original.id)!
       recorded.current.add(job.jobId)
+      if (job.retryOf) continue
       const updates = backupCompletionUpdates(job, tenant.lastBackup, tenant.lastSync)
       Object.assign(tenant, updates)
       updateTenant(tenant.id, updates)
@@ -118,6 +123,34 @@ export function BackupProgressProvider({ children }: { children: ReactNode }) {
 
   const jobsRef = useRef<BackupJob[]>([])
   jobsRef.current = activeJobs
+  const retryFailed = useCallback(async (jobId: string) => {
+    const source = jobsRef.current.find(job => job.jobId === jobId)
+    if (!source?.canRetryFailed || !source.resources.storageAccountName) throw new Error("This backup is no longer available to retry.")
+    const response = await fetch("/api/backup/start", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ retryOf: jobId, tenantId: source.tenantId, storageAccountName: source.resources.storageAccountName }),
+    })
+    const data = await response.json() as { jobId?: string; status?: string; error?: string }
+    if (!response.ok || !data.jobId) throw new Error(data.error || "Could not start the retry. Try again.")
+    const queued = data.status === "Queued"
+    addJob({
+      jobId: data.jobId,
+      tenantName: source.tenantName,
+      tenantId: source.tenantId,
+      credentials: source.credentials,
+      resources: source.resources,
+      retryOf: jobId,
+      status: queued ? "Queued" : "Running",
+      progress: queued ? 0 : 5,
+      progressMessage: queued ? "Waiting for another backup to finish..." : "Retrying failed items...",
+      isComplete: false,
+      isSuccessful: false,
+    })
+    if (source.isHidden) updateJob(jobId, { canRetryFailed: false })
+    else removeJob(jobId)
+    return data.jobId
+  }, [addJob, removeJob, updateJob])
   const callbacksRef = useRef({ updateJob, removeJob })
   callbacksRef.current = { updateJob, removeJob }
   const pollerRef = useRef<ReturnType<typeof createJobPoller<string>> | null>(null)
@@ -142,6 +175,9 @@ export function BackupProgressProvider({ children }: { children: ReactNode }) {
           status: data.status,
           progress: data.progress,
           progressMessage: data.progressMessage,
+          throttleRetryInSeconds: data.throttleRetryInSeconds,
+          canRetryFailed: data.canRetryFailed,
+          retryOf: data.retryOf,
           startTime: data.startTime,
           endTime: data.endTime,
           exception: data.exception,
@@ -153,8 +189,8 @@ export function BackupProgressProvider({ children }: { children: ReactNode }) {
         })
         if (data.isComplete) {
           pollerRef.current?.untrack(jobId)
-          // Auto-remove successful jobs after 30 seconds
-          if (data.isSuccessful) setTimeout(() => callbacksRef.current.removeJob(job.jobId), 30000)
+          // Keep the action available for as long as a partial backup is shown.
+          if (data.isSuccessful && !data.canRetryFailed) setTimeout(() => callbacksRef.current.removeJob(job.jobId), 30000)
         }
       },
       // A failed status check stops polling for this job and records the error on
@@ -186,6 +222,7 @@ export function BackupProgressProvider({ children }: { children: ReactNode }) {
         addJob,
         updateJob,
         removeJob,
+        retryFailed,
         minimizeJob,
         expandJob,
         getJob

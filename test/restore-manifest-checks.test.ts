@@ -215,6 +215,21 @@ describe('Restore manifest checks', () => {
     expect(graphWrites).toEqual([])
   })
 
+  it('restores a recorded policy even when other items in its type failed', async () => {
+    const snapshot: Item = { id: 'original', displayName: 'Contoso configuration', '@odata.type': '#microsoft.graph.windows10CustomConfiguration', omaSettings: [] }
+    const metadata: Item = {
+      TenantId: 'tenant', Status: 'CompletedWithWarnings', Failures: 1, FailedTypes: ['DeviceConfigurations'],
+      Outcomes: [{ Folder: 'DeviceConfigurations', Outcome: 'failed', Saved: 1 }],
+      Items: { 'DeviceConfigurations/original': { file: 'Example.json', hash: snapshotHash(snapshot) } },
+    }
+    const graphWrites = stubFetch({ [policyPath]: snapshot, [`${backupId}/metadata.json`]: metadata })
+    const response = await POST(request({ ...baseBody, restoreType: 'selective', selectedPolicies: [{ path: policyPath }], mode: 'copy' }))
+    const result = await response.json()
+    expect(response.status, JSON.stringify(result)).toBe(200)
+    expect(result.details.results).toMatchObject([{ path: policyPath, success: true }])
+    expect(graphWrites.some(call => call.startsWith('POST '))).toBe(true)
+  })
+
   it('refuses a full restore of an incomplete backup before any Graph call', async () => {
     const snapshot: Item = { id: 'original', displayName: 'Example', '@odata.type': '#microsoft.graph.windows10CustomConfiguration', omaSettings: [] }
     const metadata: Item = {

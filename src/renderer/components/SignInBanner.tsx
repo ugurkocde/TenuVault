@@ -6,6 +6,7 @@ import { suggestsBackupReader } from "../lib/backup-reader-view"
 import { settingsHref } from "../lib/settings-section"
 import { Button } from "~/components/ui/button"
 import type { SignInRequiredEvent } from "../../shared/ipc"
+import { TENUVAULT_CLIENT_ID } from "../../shared/tenant-connection"
 import { bridge } from "../lib/bridge"
 import { toast } from "../lib/toast"
 
@@ -24,11 +25,16 @@ export function SignInBanner({ hidden = false }: { hidden?: boolean }) {
   useEffect(() => bridge.auth.onSignInRequired((event) =>
     setQueue((current) => (current.some((entry) => promptKey(entry) === promptKey(event)) ? current : [...current, event]))), [])
 
+  useEffect(() => bridge.auth.onAccountsChanged((tenantId) =>
+    setQueue((current) => current.filter((entry) => entry.tenantId.toLowerCase() !== tenantId.toLowerCase()))), [])
+
   const pending = queue[0]
   if (!pending || hidden) return null
   const others = queue.length - 1
   const resolve = () => setQueue((current) => current.filter((entry) => promptKey(entry) !== promptKey(pending)))
   const tenant = tenants.find((t) => t.credentials?.tenantId?.toLowerCase() === pending.tenantId.toLowerCase())
+  // The TenuVault app signs in again from the tenant's sign-in method settings, which also cover a consent change.
+  const inSettings = pending.clientId.toLowerCase() === TENUVAULT_CLIENT_ID
 
   const signIn = async () => {
     setBusy(true)
@@ -58,6 +64,7 @@ export function SignInBanner({ hidden = false }: { hidden?: boolean }) {
       <p className="flex-1">
         <span className="font-medium">{tenant?.name ?? pending.tenantId}: </span>
         {pending.message}
+        {inSettings && <span className="block text-xs text-amber-800">Sign in again in Settings &gt; Sign-in.</span>}
         {others > 0 && <span className="block text-xs text-amber-800">{others === 1 ? "1 more sign-in is waiting." : `${others} more sign-ins are waiting.`}</span>}
         {suggestsBackupReader(pending.message) && (
           <span className="block text-xs text-amber-800">
@@ -65,10 +72,16 @@ export function SignInBanner({ hidden = false }: { hidden?: boolean }) {
           </span>
         )}
       </p>
-      <Button size="sm" onClick={() => void signIn()} disabled={busy}>
-        {busy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
-        Sign in
-      </Button>
+      {inSettings ? (
+        <Button size="sm" asChild>
+          <Link to={settingsHref("signin", `sign-in-${pending.tenantId.toLowerCase()}`)}>Sign in</Link>
+        </Button>
+      ) : (
+        <Button size="sm" onClick={() => void signIn()} disabled={busy}>
+          {busy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
+          Sign in
+        </Button>
+      )}
       <button type="button" onClick={resolve} className="flex size-9 flex-shrink-0 items-center justify-center rounded-full text-amber-700 transition-colors hover:bg-amber-100" aria-label="Dismiss">
         <X className="h-4 w-4" />
       </button>

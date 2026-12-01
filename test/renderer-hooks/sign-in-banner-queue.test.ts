@@ -1,5 +1,6 @@
 import { act, createElement } from "react"
 import { createRoot, type Root } from "react-dom/client"
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type { SignInRequiredEvent } from "../../src/shared/ipc"
 
@@ -7,15 +8,22 @@ import type { SignInRequiredEvent } from "../../src/shared/ipc"
 
 const state = vi.hoisted(() => ({
   listener: null as ((event: SignInRequiredEvent) => void) | null,
-  reauthenticate: vi.fn(async () => ({ username: "admin@contoso.com" })),
+  accountChanged: null as ((tenantId: string) => void) | null,
+  reauthenticate: vi.fn().mockResolvedValue({ username: "admin@contoso.com" }),
+  openExternal: vi.fn(async () => undefined),
 }))
 
 vi.mock("../../src/renderer/lib/bridge", () => ({
   bridge: {
+    app: { openExternal: state.openExternal },
     auth: {
       onSignInRequired: (listener: (event: SignInRequiredEvent) => void) => {
         state.listener = listener
         return () => { state.listener = null }
+      },
+      onAccountsChanged: (listener: (tenantId: string) => void) => {
+        state.accountChanged = listener
+        return () => { state.accountChanged = null }
       },
       reauthenticate: state.reauthenticate,
     },
@@ -30,6 +38,7 @@ vi.mock("~/contexts/TenantContext", () => ({
 }))
 
 import { SignInBanner } from "../../src/renderer/components/SignInBanner"
+import { TENUVAULT_CLIENT_ID } from "../../src/shared/tenant-connection"
 
 const event = (tenantId: string): SignInRequiredEvent => ({ tenantId, clientId: "app", message: "Sign in again to continue.", scope: "graph" })
 
@@ -80,6 +89,39 @@ describe("Sign-in banner", () => {
     expect(container.textContent).not.toContain("more sign-in")
     act(() => container.querySelector<HTMLButtonElement>('[aria-label="Dismiss"]')!.click())
     expect(container.textContent).toBe("")
+  })
+
+  it("clears stale prompts for the account that signed in and keeps other tenants queued", () => {
+    const container = mount()
+    act(() => {
+      state.listener!(event("tenant-a"))
+      state.listener!({ ...event("tenant-a"), scope: "storage" })
+      state.listener!(event("tenant-b"))
+      state.accountChanged?.("TENANT-A")
+    })
+    expect(container.textContent).toContain("Fabrikam")
+    expect(container.textContent).not.toContain("more sign-in")
+    expect(container.textContent).not.toContain("Contoso")
+  })
+
+  it("sends a TenuVault app tenant to its sign-in settings instead of signing in with the TenuVault client here", async () => {
+    const TENANT = "11111111-2222-4333-8444-555555555555"
+    state.reauthenticate.mockClear()
+    const Where = () => createElement("p", { "data-where": true }, `${useLocation().pathname}${useLocation().search}${useLocation().hash}`)
+    const container = document.createElement("div")
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    roots.push(root)
+    act(() => root.render(createElement(MemoryRouter, { initialEntries: ["/portal/dashboard"] },
+      createElement(SignInBanner), createElement(Routes, null, createElement(Route, { path: "*", element: createElement(Where) })))))
+    act(() => state.listener!({ tenantId: TENANT.toUpperCase(), clientId: TENUVAULT_CLIENT_ID.toUpperCase(), message: "You are not signed in to this tenant. Sign in to continue.", scope: "graph" }))
+    const link = [...container.querySelectorAll("a")].find(anchor => anchor.textContent === "Sign in")!
+    expect(link.getAttribute("href")).toBe(`/portal/settings?section=signin#sign-in-${TENANT}`)
+    expect(link.hasAttribute("title")).toBe(false)
+    expect(link.closest("div")!.textContent).toContain("Sign in again in Settings > Sign-in.")
+    await act(async () => { link.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 })) })
+    expect(state.reauthenticate).not.toHaveBeenCalled()
+    expect(container.querySelector("[data-where]")!.textContent).toBe(`/portal/settings?section=signin#sign-in-${TENANT}`)
   })
 
   it("keeps later prompts after signing in to the first tenant", async () => {

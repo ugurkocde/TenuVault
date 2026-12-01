@@ -52,6 +52,7 @@ interface JobRowProps {
 
 function JobRow({ job, expanded, cancelling, cancelError, onToggleExpanded, onCancel, onDismiss }: JobRowProps) {
   const { status: licenseStatus } = useLicense()
+  const { retryFailed } = useBackupProgress()
   const phase = backupJobPhase(job)
   const active = phase === "running" || phase === "queued"
   const portalUrl = azureStoragePortalUrl({
@@ -66,13 +67,16 @@ function JobRow({ job, expanded, cancelling, cancelError, onToggleExpanded, onCa
   return (
     <li className="px-4 py-3">
       <div className="flex items-start gap-2.5">
-        <span className="mt-0.5 shrink-0"><PhaseIcon phase={phase} warnings={completedWithWarnings(job)} /></span>
+        <span className="mt-0.5 shrink-0">{job.throttleRetryInSeconds
+          ? <Clock3 className="size-5 text-muted-foreground" aria-hidden="true" />
+          : <PhaseIcon phase={phase} warnings={completedWithWarnings(job)} />}</span>
         <div className="min-w-0 flex-1">
           <div className="flex items-baseline gap-2">
             <p className="min-w-0 flex-1 truncate text-sm font-medium tracking-tight text-foreground">{job.tenantName}</p>
             {active && <span className="shrink-0 text-xs font-medium tabular-nums text-muted-foreground">{job.progress}%</span>}
           </div>
-          <p className="truncate text-xs text-muted-foreground" title={detail}>{detail}</p>
+          <p className={cn("text-xs text-muted-foreground", !job.throttleRetryInSeconds && "truncate")} title={detail}>{detail}</p>
+          <span role="status" className="sr-only">{job.throttleRetryInSeconds ? "Microsoft throttled this backup. The app will retry automatically." : ""}</span>
           {active && (
             <Progress
               value={job.progress}
@@ -82,10 +86,11 @@ function JobRow({ job, expanded, cancelling, cancelError, onToggleExpanded, onCa
           )}
           {cancelError && <p role="alert" className="mt-1.5 break-words text-xs text-destructive">{cancelError}</p>}
           {job.pollError && <p role="alert" className="mt-1.5 break-words text-xs text-destructive">{job.pollError}</p>}
-          {job.isComplete && job.isSuccessful && !job.quiet && (
+          {job.isComplete && job.isSuccessful && !job.quiet && !job.retryOf && (
             <FirstBackupNote plan={tenantPlan(tenantLicense(licenseStatus, job.tenantId))} />
           )}
 
+          {job.isComplete && (job.results || job.canRetryFailed) && <div className="mt-1.5"><BackupResults job={job} jobId={job.jobId} compact view="notices" onRetryFailed={async () => { await retryFailed(job.jobId) }} /></div>}
           <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-medium">
             {active && job.jobId.startsWith("desktop-") && (
               <button
@@ -116,7 +121,7 @@ function JobRow({ job, expanded, cancelling, cancelError, onToggleExpanded, onCa
                   <p className={cn("text-xs", phase === "cancelled" ? "text-gray-700" : "text-red-700")}>{job.exception}</p>
                 </div>
               )}
-              <BackupResults job={job} compact jobId={job.jobId} />
+              <BackupResults job={job} compact jobId={job.jobId} view={job.isComplete ? "details" : undefined} />
               {job.isComplete && portalUrl && (
                 <button
                   type="button"
