@@ -45,6 +45,24 @@ function mount(element: ReturnType<typeof createElement>): HTMLDivElement {
 }
 
 describe("0.6 Start now removal UI", () => {
+  it("renders no recommendation for either sign-in method in onboarding or the paused card", () => {
+    const onboarding = mount(createElement(OnboardingSignIn, {
+      available: { tenuvaultApp: true },
+      choice: { intune: { access: "backup" } },
+      onChoose: vi.fn(),
+    }))
+    const paused = mount(createElement(ChooseSignInMethodCard, {
+      tenantId: TENANT,
+      tenantName: "Contoso",
+      consent: CONSENT_PLAN,
+      tenuvaultAppAvailable: true,
+      onChanged: vi.fn(),
+    }))
+    for (const screen of [onboarding, paused]) {
+      expect.soft(screen.textContent).not.toMatch(/recommended/i)
+    }
+  })
+
   it("renders exactly two sign-in methods in OnboardingSignIn with TenuVault app first and kill-switch fallback copy", () => {
     const onChoose = vi.fn()
     const enabled = mount(createElement(OnboardingSignIn, {
@@ -54,7 +72,6 @@ describe("0.6 Start now removal UI", () => {
     }))
     const cards = [...enabled.querySelectorAll<HTMLButtonElement>("[data-sign-in-method]")]
     expect(cards.map(card => card.getAttribute("data-sign-in-method"))).toEqual(["tenuvaultApp", "ownApp"])
-    expect(cards[0]?.textContent).toContain("Recommended")
     expect(cards[0]?.disabled).toBe(false)
     expect(cards[0]?.getAttribute("data-selected")).toBe("true")
     expect(cards[0]?.className.split(/\s+/)).toContain("border-muted-foreground")
@@ -97,7 +114,7 @@ describe("0.6 Start now removal UI", () => {
     expect(card.textContent).toContain("Choose a sign-in method")
     expect(card.textContent).toContain(START_NOW_REMOVED_REASON)
     const buttons = [...card.querySelectorAll<HTMLButtonElement>("button")].map(button => button.textContent?.trim())
-    expect(buttons).toContain(`${SIGN_IN_METHODS.tenuvaultApp} (Recommended)`)
+    expect(buttons).toContain(SIGN_IN_METHODS.tenuvaultApp)
     expect(buttons).toContain(SIGN_IN_METHODS.ownApp)
 
     // Opening Your own app registration offers both manual entry and the setup helper.
@@ -131,7 +148,7 @@ describe("0.6 Start now removal UI", () => {
     }))
     expect(unavailable.textContent).toContain(TENUVAULT_APP_UNAVAILABLE)
     const unavailableButtons = [...unavailable.querySelectorAll("button")].map(button => button.textContent?.trim())
-    expect(unavailableButtons).not.toContain(`${SIGN_IN_METHODS.tenuvaultApp} (Recommended)`)
+    expect(unavailableButtons).not.toContain(SIGN_IN_METHODS.tenuvaultApp)
     expect(unavailableButtons).toContain(SIGN_IN_METHODS.ownApp)
   })
 })

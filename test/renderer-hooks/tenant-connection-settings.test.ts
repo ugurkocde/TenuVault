@@ -74,7 +74,7 @@ it("shows the Choose a sign-in method card for a migrated Start now tenant and o
     await act(async () => root.render(createElement(TenantConnectionSettings, { tenantId, clientId: "", onChanged })))
     expect(container.textContent).toContain("Choose a sign-in method")
     expect(container.textContent).toContain(START_NOW_REMOVED_REASON)
-    expect(button("TenuVault app (Recommended)")).toBeDefined()
+    expect(button("TenuVault app")).toBeDefined()
     expect(button("Your own app registration")).toBeDefined()
     await act(async () => button("Your own app registration")!.click())
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain("Use your own app registration")
@@ -99,7 +99,7 @@ it("shows own registration as the working path when the TenuVault app kill switc
   try {
     await act(async () => root.render(createElement(TenantConnectionSettings, { tenantId, clientId: "", onChanged: vi.fn() })))
     expect(container.textContent).toContain(TENUVAULT_APP_UNAVAILABLE)
-    expect(button("TenuVault app (Recommended)")).toBeUndefined()
+    expect(button("TenuVault app")).toBeUndefined()
     expect(button("Your own app registration")).toBeDefined()
   } finally {
     act(() => root.unmount())
@@ -124,7 +124,8 @@ it.each([true, false])("offers both sign-in options to a tenant connected before
     await act(async () => root.render(createElement(TenantConnectionSettings, { tenantId, clientId, onChanged: vi.fn() })))
     expect(container.textContent).toContain("Sign-in method: Your own app registration")
     expect(auth.packConsentPlan).toHaveBeenCalledWith(tenantId)
-    expect(Boolean(button("Use TenuVault app (Recommended)"))).toBe(available)
+    expect(container.textContent).not.toMatch(/recommended/i)
+    expect(Boolean(button("Use TenuVault app"))).toBe(available)
     expect(container.textContent?.includes(TENUVAULT_APP_UNAVAILABLE)).toBe(!available)
     await act(async () => button("Change app registration")!.click())
     const dialog = document.querySelector('[role="dialog"]')!

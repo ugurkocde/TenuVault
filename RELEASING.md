@@ -300,7 +300,7 @@ Backups that only skip types for missing access count as successful and still sh
   already has, without a new prompt. A switch is refused only when backup permissions are
   missing; restore permissions are requested at the first restore.
 
-- **TenuVault app.** 0.6 offers two sign-in methods: the TenuVault app (recommended) and your
+- **TenuVault app.** 0.6 offers two sign-in methods: the TenuVault app and your
   own app registration. If the TenuVault app is temporarily unavailable, choose your own app
   registration. Earlier 0.6 lab or nightly profiles that used Start now prompt you to choose
   a sign-in method; existing backups stay readable and scheduled backups pause with a notice

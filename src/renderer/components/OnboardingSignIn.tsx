@@ -33,7 +33,6 @@ export function OnboardingSignIn({ available, choice, onChoose }: { available: M
         const title = SIGN_IN_METHODS[id]
         const enabled = id === "ownApp" || available[id] === true
         const pending = id === "tenuvaultApp" && available[id] === null
-        const recommended = id === "tenuvaultApp" && !tenuvaultUnavailable
         const selected = (id === "tenuvaultApp" && available.tenuvaultApp === true) || (id === "ownApp" && tenuvaultUnavailable)
         return <button key={id} data-sign-in-method={id} data-selected={selected ? "true" : undefined} type="button" aria-label={`Choose ${title}`} aria-describedby={`setup-method-${id}`}
           disabled={!enabled} onClick={() => onChoose(id)}
@@ -42,10 +41,7 @@ export function OnboardingSignIn({ available, choice, onChoose }: { available: M
             selected ? "border-muted-foreground" : "border-border",
             enabled ? (selected ? "hover:border-foreground hover:bg-secondary/60" : "hover:border-muted-foreground hover:bg-secondary/60") : "opacity-60",
           )}>
-          <div className="flex w-full items-center justify-between gap-2">
-            <span className="flex size-11 items-center justify-center rounded-full bg-secondary text-foreground"><Icon className="size-5" aria-hidden="true" /></span>
-            {recommended && <span className="rounded-full bg-secondary px-2.5 py-0.5 text-xs font-medium text-foreground">Recommended</span>}
-          </div>
+          <span className="flex size-11 items-center justify-center rounded-full bg-secondary text-foreground"><Icon className="size-5" aria-hidden="true" /></span>
           <span className="text-base font-medium text-foreground">{title}</span>
           <span id={`setup-method-${id}`} className="flex flex-1 flex-col gap-3 text-muted-foreground">
             <span>{copy}</span>
