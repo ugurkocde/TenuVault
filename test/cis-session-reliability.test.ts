@@ -75,10 +75,11 @@ beforeEach(() => {
   data = new Map<string, string>()
   setFrameworkStore({ get: k => data.get(k) ?? null, set: (k, v) => { data.set(k, v) }, delete: k => { data.delete(k) } })
 })
-afterEach(() => { setInternalCisBenchmarksEnabled(null); vi.unstubAllGlobals() })
+afterEach(() => { setInternalCisBenchmarksEnabled(null); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
 describe("Graph reads during a CIS assessment", () => {
   it("completes when one read is throttled (429) and another meets a transient 503, honoring Retry-After", async () => {
+    vi.spyOn(Math, "random").mockReturnValue(0.5)
     let throttled = false
     let unavailable = false
     tenantFetch(url => {
@@ -91,7 +92,7 @@ describe("Graph reads during a CIS assessment", () => {
     expect(done.phase).toBe("done")
     expect(done.assessment?.policyCount).toBe(2)
     expect(done.assessment?.findings.map(finding => finding.status)).toEqual(["Present", "Present"])
-    expect(sleeps).toEqual([2000, 1000])
+    expect(sleeps).toEqual([2000, 500])
     expect(loadWorkspace(tenantId, "cis-benchmarks").history).toHaveLength(1)
   })
 

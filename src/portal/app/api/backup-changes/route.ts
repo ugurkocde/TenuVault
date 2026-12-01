@@ -1,6 +1,6 @@
 import { LOCAL_STORAGE_PREFIX } from "../../../../shared/constants"
 import { backupStoragePath, isLargeBackup, LARGE_BACKUP_CONTAINER, LARGE_STORAGE_UNAVAILABLE } from "../../../../shared/backup-storage"
-import { backupFoldersIn, parseBackupName } from "../../../../shared/intune/backup-names"
+import { backupFoldersIn, isFailedItemBackup, parseBackupName } from "../../../../shared/intune/backup-names"
 import { type NextRequest, NextResponse } from "next/server"
 import { listLargeBackupPages, listOrdinaryBackupPages } from "~/lib/storage/list"
 import { typeForFolder } from "../../../../shared/intune/registry"
@@ -60,7 +60,7 @@ export async function POST(request: NextRequest) {
     const listing = await listOrdinaryBackupPages(`${container}?restype=container&comp=list&prefix=backup-&delimiter=/`, accessToken)
     const largeListing = await listLargeBackupPages(`https://${storageAccountName}.blob.core.windows.net/${LARGE_BACKUP_CONTAINER}?restype=container&comp=list&prefix=backup-large-&delimiter=/`, accessToken, warnings)
     const older = backupFoldersIn(listing + largeListing)
-      .filter(candidate => isLargeBackup(candidate.name) === isLargeBackup(backupId) && candidate.timestamp < parseBackupName(backupId)!.timestamp)
+      .filter(candidate => !isFailedItemBackup(candidate.name) && isLargeBackup(candidate.name) === isLargeBackup(backupId) && candidate.timestamp < parseBackupName(backupId)!.timestamp)
       .sort((a, b) => b.timestamp.localeCompare(a.timestamp))
       .map(candidate => candidate.name)
 

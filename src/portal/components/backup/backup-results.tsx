@@ -1,22 +1,24 @@
 "use client"
 
 import { useEffect, useId, useRef, useState } from "react"
-import { AlertTriangle, CircleStop, Check, Copy, FileText, LoaderCircle, XCircle } from "lucide-react"
+import { AlertTriangle, CircleStop, Check, Copy, FileText, LoaderCircle, RotateCw, XCircle } from "lucide-react"
+import { Button } from "~/components/ui/button"
 import { cn } from "~/lib/utils"
 import { NoticeCard } from "@desktop/components/NoticeCard"
 import { BackupTypeDetails } from "@desktop/components/BackupCoverage"
 import { formatBackupDuration, summarizeBackupResults, typeHeading, type BackupJobDisplay } from "~/lib/backup-job-display"
-import { MAX_ITEM_ERRORS, type BackupTypeResult } from "../../../shared/backup-results"
+import type { BackupTypeResult } from "../../../shared/backup-results"
 import { BACKUP_SERVICES, backupServiceForFolder, compareBackupServices } from "../../../shared/services/presentation"
 
 interface BackupResultsProps {
-  job: Pick<BackupJobDisplay, "status" | "startTime" | "endTime" | "output" | "results" | "isComplete">
+  job: Pick<BackupJobDisplay, "status" | "startTime" | "endTime" | "output" | "results" | "isComplete" | "canRetryFailed">
   /** The floating panel's narrow layout: totals, problems and the first few types only. */
   compact?: boolean
   hideStats?: boolean
   view?: "notices" | "details"
   /** Shown under the raw log, for support. */
   jobId?: string | null
+  onRetryFailed?: () => Promise<void>
 }
 
 const COMPACT_ROWS = 5
@@ -34,9 +36,16 @@ function compactRows(rows: BackupTypeResult[]): BackupTypeResult[] {
  * What a backup saved, per type, with problems first and the raw log folded away. Without per type
  * results (a job that has not started or failed before listing anything) only the raw log is offered.
  */
-export function BackupResults({ job, compact = false, jobId, hideStats = false, view }: BackupResultsProps) {
+export function BackupResults({ job, compact = false, jobId, hideStats = false, view, onRetryFailed }: BackupResultsProps) {
+  const retryAction = job.isComplete && job.canRetryFailed && onRetryFailed
+    ? <RetryFailedButton key={jobId} onRetry={onRetryFailed} />
+    : undefined
   const results = job.results
-  if (!results) return view !== "notices" && job.output ? <RawLog output={job.output} jobId={jobId} live={!job.isComplete} compact={compact} /> : null
+  const retryNote = retryAction && <p className="text-xs">Saves the retried items in a new backup at the same destination.</p>
+  if (!results) return <>
+    {view !== "details" && retryAction && <NoticeCard summary="Failed items can be retried." action={retryAction}>{retryNote}</NoticeCard>}
+    {view !== "notices" && job.output && <RawLog output={job.output} jobId={jobId} live={!job.isComplete} compact={compact} />}
+  </>
 
   const summary = summarizeBackupResults(results, job.isComplete)
   const duration = formatBackupDuration(job.startTime, job.endTime)
@@ -65,22 +74,26 @@ export function BackupResults({ job, compact = false, jobId, hideStats = false, 
       {unreadable.has(type.folder) && <p>Could not read this type.</p>}
       {stopped.has(type.folder) && <p>{type.found ? `${type.saved} of ${type.found} saved before the backup stopped.` : "The backup stopped before reading this type."}</p>}
       {partial.has(type.folder) && <p>{type.failed} of {type.found ?? type.saved + type.failed} could not be saved.</p>}
-      {!!type.errors?.length && <ul className="list-disc pl-4">
-        {type.errors.slice(0, MAX_ITEM_ERRORS).map((error, index) => <li key={index}>{error}</li>)}
-        {type.failed > type.errors.length && <li>See the raw log for the remaining failures.</li>}
+      {!!type.errors?.length && <ul aria-label="Failed items" className="divide-y divide-dashed divide-border">
+        {type.errors.map((error, index) => <li key={index} className="py-1">{error}</li>)}
+        {type.failed > type.errors.length && <li className="py-1">and {type.failed - type.errors.length} more</li>}
       </ul>}
     </>,
   }))
   const emptyTypes = [...summary.empty, ...summary.notConfigured]
   const extras = summary.inventory.map((entry) => `${entry.count} ${entry.label}`)
 
-  const notice = problemSummary ? <NoticeCard summary={problemSummary}
+  const notice = problemSummary || retryAction ? <NoticeCard summary={problemSummary || "Failed items can be retried."}
     tone={failedRun || unreadable.size || failedItems ? "error" : summary.warnings.length ? "warning" : "neutral"}
+    className={failedRun || unreadable.size || failedItems ? "dark:border-destructive/50 dark:bg-destructive/15 dark:text-foreground" : undefined}
+    action={retryAction}
     details={problems.length || summary.warnings.length ? <>
       <BackupTypeDetails entries={problems} />
       {[...new Set(summary.warnings)].map(message => <p key={message}>{message}</p>)}
     </> : undefined}
-  /> : null
+  >
+    {retryNote}
+  </NoticeCard> : null
   if (view === "notices") return notice
 
   return (
@@ -133,6 +146,29 @@ export function BackupResults({ job, compact = false, jobId, hideStats = false, 
       {job.output && <RawLog output={job.output} jobId={jobId} live={!job.isComplete} compact={compact} />}
     </div>
   )
+}
+
+function RetryFailedButton({ onRetry }: { onRetry: () => Promise<void> }) {
+  const [starting, setStarting] = useState(false)
+  const [error, setError] = useState("")
+  const retry = async () => {
+    setStarting(true)
+    setError("")
+    try {
+      await onRetry()
+    } catch (error) {
+      setError(error instanceof Error ? error.message : "Could not start the retry. Try again.")
+    } finally {
+      setStarting(false)
+    }
+  }
+  return <div className="space-y-1">
+    <Button type="button" size="sm" variant="outline" disabled={starting} onClick={() => void retry()}>
+      <RotateCw aria-hidden="true" />
+      {starting ? "Starting retry..." : "Retry failed only"}
+    </Button>
+    {error && <p role="alert" className="break-words text-xs">{error}</p>}
+  </div>
 }
 
 function Stat({ label, value }: { label: string; value: string }) {

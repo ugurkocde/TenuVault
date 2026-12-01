@@ -39,7 +39,7 @@ describe("connection health wiring", () => {
     expect(reader.indexOf("reader.graph({ fresh: true })")).toBeGreaterThan(license)
   })
 
-  it("hands every run's outcomes to connection health, and checks as a backup starts and after it ended", () => {
+  it("hands full backup runs to connection health and checks as they start and finish", () => {
     expect(main).toContain("onOutcomes: (outcomes, request) => health.recordRun(outcomes, request),")
     expect(main).toContain("onToken: (runId, granted) => health.runToken(runId, granted),")
     const started = main.match(/onQueued: \(job, request\) => \{([\s\S]*?)\n    \},/)?.[1] ?? ""
@@ -47,7 +47,8 @@ describe("connection health wiring", () => {
     const finished = main.match(/onFinished: \(job, request, tokens\) => \{([\s\S]*?)\n    \},/)?.[1] ?? ""
     expect(finished).toContain('void health.check(request.tenantId, "afterBackup", { reader: job.authMode === "app-only", failed: job.status === "Failed" }).catch(() => undefined)')
     // Whose sign-in a run reads with is noted as it starts, before anything else, and let go of when its job ended.
-    expect(started.trimStart().startsWith("health.runStarted(job, request)")).toBe(true)
+    expect(started).toMatch(/if \(!job\.retryOf\) \{\s+health\.runStarted\(job, request\)/)
+    expect(finished.indexOf("if (!job.retryOf)")).toBeLessThan(finished.indexOf("health.runEnded(job.id)"))
     expect(finished).toContain("health.runEnded(job.id)")
     // The hooks only start a check: nothing in a backup waits for one.
     expect(main).not.toMatch(/await health\.check\(request/)

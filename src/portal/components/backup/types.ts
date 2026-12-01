@@ -7,6 +7,7 @@ export interface BackupSummary {
   /** How the backup started; null for backups made before this was recorded. */
   type: "manual" | "scheduled" | "tray" | null
   status: string
+  failedItemsOnly?: true
   totalPolicies: number
   /** Items per registry folder. */
   counts?: Record<string, number>

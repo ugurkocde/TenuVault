@@ -20,6 +20,8 @@ const request = {
 
 function requestTimers() {
   vi.useFakeTimers()
+  // Use the upper edge of jitter for timing and outage-bound assertions.
+  vi.spyOn(Math, "random").mockReturnValue(0.999999999)
 }
 
 function setup(override: (url: URL, init?: RequestInit) => Response | Promise<Response> | undefined, concurrency?: number) {
@@ -703,8 +705,8 @@ describe("backup request recovery", () => {
       return new Response(null, { status, headers: { "Retry-After": "1" } })
     }, 1)
     const job = engine.start(request)
-    await vi.advanceTimersByTimeAsync(30_000)
-    expect(attempts).toBe(status === 404 ? 6 : 18)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(attempts).toBe(status === 429 ? 36 : status === 503 ? 18 : 6)
     expect(job.status).toBe("Completed")
     expect(job.exception).toBeUndefined()
     expect(metadata).toMatchObject({ Status: "CompletedWithWarnings", Failures: 6, ItemCounts: { TotalPolicies: 1 } })

@@ -1,5 +1,5 @@
 import { oauthSignInCode, signInLogCode } from "../../shared/sign-in-errors"
-import { isBackupName, parseBackupName } from "../../shared/intune/backup-names"
+import { FAILED_ITEM_BACKUP_PREFIX, isBackupName, isFailedItemBackup, parseBackupName } from "../../shared/intune/backup-names"
 import { ownedRemnant, REMNANT_RECOVERY_DAYS, completeHalf, matchingCompanions } from "../../shared/backup-companion"
 import { backupContainer, isLargeBackup, LARGE_BACKUP_CONTAINER, untrustedTimeFolder, untrustedTimeMarker } from "../../shared/backup-storage"
 import { captureLarge } from "./large"
@@ -22,7 +22,7 @@ import { RetentionManifestMismatch, verifyHalf, type VerifiedHalf } from "./rete
 import { GraphSession, type GraphItem, type ReadControl } from "./graph-session"
 import { ReadBudgetError, typeReadBudget, withReadBudget } from "./read-budget"
 import { GRAPH, BlobClaimError, DeleteConditionError, ImmutableBlobError, GraphError, GraphUnansweredError, InventoryDamagedError, ProtectedBlobError, RequestTimeoutError, StorageError, LargeStorageError, TokenError, isUnreachable, providerErrorCode, providerStatus, withAbort, withRequestTimeout } from "./request"
-import { RetryDelayError } from "../graph-retry"
+import { RetryDelayError, sleep } from "../graph-retry"
 import { isLocalAccount } from "../storage/blob-emulator"
 import { releaseLocalRetentionGuard } from "../storage/local-blob-store"
 import { FetchApplicationError } from "../api/network-error"
@@ -79,6 +79,9 @@ export interface BackupJob {
   status: BackupStatus
   progress: number
   progressMessage: string
+  throttleRetryAt?: number
+  canRetryFailed?: boolean
+  retryOf?: string
   startTime: string
   endTime?: string
   exception?: string
@@ -143,6 +146,18 @@ export interface BackupRequest {
   trigger?: BackupTrigger
   /** A scheduled backup's slot, as an ISO timestamp. Retries of one slot share it. */
   slot?: string
+}
+
+type FailedItems = Map<string, Map<string, string>>
+type RetryTarget = Pick<BackupRequest, "tenantId" | "clientId" | "storageAccountName">
+
+interface FailedItemRetry {
+  target: RetryTarget
+  items: FailedItems
+}
+
+interface BackupRetry extends FailedItemRetry {
+  source: BackupJob
 }
 
 export interface BackupEngineDeps {
@@ -225,6 +240,7 @@ class BackupCancelledError extends Error {}
 interface StoppedRun {
   manifest?: (status: "Failed" | "Cancelled", error: string, outcomes: RunOutcomes) => Record<string, unknown>
   committing: boolean
+  committed?: boolean
   /** The service whose failures stopped the run, if one did. */
   stoppedBy?: () => NetworkService | null
   /** Set once the run has chosen what to read: how each selected type ended if the run stopped now. */
@@ -379,6 +395,7 @@ async function tokenOrStop<T>(get: () => Promise<T>, outcome?: RunOutcome): Prom
 export class BackupEngine {
   private readonly retentionProgress = new Map<string, string>()
   private readonly jobs = new Map<string, BackupJob>()
+  private readonly failedItemRetries = new WeakMap<BackupJob, FailedItemRetry>()
   private readonly running = new Map<string, { job: BackupJob; key: string; mode: BackupAuthMode }>()
   private readonly executions = new Map<string, { controller: AbortController; done: Promise<BackupJob> }>()
   /** Existing capture runs FIFO, one tenant at a time. Streaming runs yield this turn before their large phase. */
@@ -427,6 +444,16 @@ export class BackupEngine {
     return job
   }
 
+  /** The source job supplies every ID, the connection and the backup destination. */
+  retryFailed(source: BackupJob): BackupJob | undefined {
+    const retry = this.failedItemRetries.get(source)
+    if (this.get(source.id) !== source || !retry || !source.canRetryFailed || this.running.has(source.tenantId.toLowerCase())) return
+    const scope = { excluded: INTUNE_TYPES.filter(type => !retry.items.has(type.folder)).map(type => type.folder) }
+    source.canRetryFailed = false
+    this.failedItemRetries.delete(source)
+    return this.startRun({ ...retry.target, scope, trigger: "manual" }, { ...retry, source })
+  }
+
   /**
    * Starts a backup in the background. One backup per tenant runs at a time. A request joins the
    * running backup only when tenant, storage account and scope match, and never a Backup Reader run
@@ -435,9 +462,13 @@ export class BackupEngine {
    * gets a failed job of its own, so a scheduled full backup can never ride on a narrower manual one.
    */
   start(request: BackupRequest): BackupJob {
+    return this.startRun(request)
+  }
+
+  private startRun(request: BackupRequest, retry?: BackupRetry): BackupJob {
     const tenantKey = request.tenantId.toLowerCase()
     const tokens = this.runTokens(request)
-    const key = `${request.storageAccountName.toLowerCase()}\n${normalizeScope(request.scope ?? EVERYTHING).excluded.join(",")}`
+    const key = `${request.storageAccountName.toLowerCase()}\n${normalizeScope(request.scope ?? EVERYTHING).excluded.join(",")}${retry ? `\n${retry.source.id}` : ""}`
     const active = this.running.get(tenantKey)
     if (active) {
       const joinable = active.mode === "delegated" || tokens.mode === "app-only"
@@ -472,11 +503,15 @@ export class BackupEngine {
       storageAccountName: request.storageAccountName,
       status: queued ? "Queued" : "Running",
       progress: queued ? 0 : 5,
-      progressMessage: queued ? "Waiting for another backup to finish..." : "Starting backup...",
+      progressMessage: queued ? "Waiting for another backup to finish..." : retry ? "Retrying failed items..." : "Starting backup...",
       startTime: this.now().toISOString(),
       authMode: tokens.mode,
+      ...(retry && { retryOf: retry.source.id }),
       log: [],
     }
+    const failedItems: FailedItems = retry
+      ? new Map([...retry.items].map(([folder, items]) => [folder, new Map(items)]))
+      : new Map()
     this.jobs.set(job.id, job)
     this.running.set(tenantKey, { job, key, mode: tokens.mode })
     this.prune()
@@ -499,7 +534,12 @@ export class BackupEngine {
       if (controller.signal.aborted) throw controller.signal.reason
       job.status = "Running"
       job.progress = 5
-      job.progressMessage = "Starting backup..."
+      job.progressMessage = retry ? "Retrying failed items..." : "Starting backup..."
+      // Backup folders use second precision. Allow a new claim even after a very fast source run.
+      const wall = this.now()
+      if (isFailedItemBackup(retry?.source.backupFolder) && retry?.source.backupFolder?.endsWith(folderTimestamp(wall))) {
+        await sleep(1000 - wall.getUTCMilliseconds(), controller.signal)
+      }
       job.startTime = this.now().toISOString()
       const selection = this.deps.services?.(request.tenantId) ?? DEFAULT_SELECTION
       const off = new Set(disabledFolders(selection))
@@ -510,7 +550,7 @@ export class BackupEngine {
       timer.unref?.()
       // The existing phase keeps its original deadline even in a mixed backup.
       if (large) { legacyTimer = setTimeout(() => controller.abort(jobDeadlineError()), JOB_DEADLINE_MS); legacyTimer.unref?.() }
-      await this.run(job, request, tokens, controller.signal, deadline, outcome, stopped, () => { if (legacyTimer) clearTimeout(legacyTimer); releaseTurn() })
+      await this.run(job, request, tokens, controller.signal, deadline, outcome, stopped, () => { if (legacyTimer) clearTimeout(legacyTimer); releaseTurn() }, failedItems, retry)
     }
     // A queued backup cancelled before its turn settles at once instead of holding its tenant
     // until every backup ahead of it has finished. Its place in the chain still waits for those
@@ -551,10 +591,17 @@ export class BackupEngine {
         if (timer) clearTimeout(timer)
         controller.abort(new Error("Backup finished"))
         job.progress = 100
+        job.throttleRetryAt = undefined
         job.endTime = this.now().toISOString()
         if (this.running.get(tenantKey)?.job === job) this.running.delete(tenantKey)
         this.executions.delete(job.id)
         this.pending--
+        const outstanding = retry && !stopped.committed ? retry.items : failedItems
+        if (job.status !== "Cancelled" && tokens.mode === "delegated" && outstanding.size > 0) {
+          const { tenantId, clientId, storageAccountName } = request
+          this.failedItemRetries.set(job, { target: { tenantId, clientId, storageAccountName }, items: outstanding })
+          job.canRetryFailed = true
+        }
         this.finished(job, request, tokens)
       })
       .then(() => job)
@@ -579,7 +626,7 @@ export class BackupEngine {
   /** A failing listener must not change how the job ended. */
   private finished(job: BackupJob, request: BackupRequest, tokens?: RunTokens): void {
     try {
-      if (job.outcomes) this.deps.onOutcomes?.(job.outcomes, request)
+      if (job.outcomes && !job.retryOf) this.deps.onOutcomes?.(job.outcomes, request)
     } catch (error) {
       console.warn("[backup] Could not hand over the outcomes of a backup:", error)
     }
@@ -597,7 +644,7 @@ export class BackupEngine {
     if (job.results) job.results.coverage = outcomes.coverage
   }
 
-  private async run(job: BackupJob, request: BackupRequest, tokens: RunTokens, signal: AbortSignal, deadline: number, outcome: RunOutcome, stopped: StoppedRun, releaseTurn: () => void): Promise<void> {
+  private async run(job: BackupJob, request: BackupRequest, tokens: RunTokens, signal: AbortSignal, deadline: number, outcome: RunOutcome, stopped: StoppedRun, releaseTurn: () => void, failedItems: FailedItems, retry?: BackupRetry): Promise<void> {
     const started = this.now()
     const startedTick = performance.now()
     const readVersion = (type: IntuneType) => graphVersion(type)
@@ -668,7 +715,7 @@ export class BackupEngine {
       return { ok: true, time: latestObservation.time + (tick - latestObservation.tick) }
     }
     const streaming = this.hasLargeTypes(request.tenantId, request.scope ?? EVERYTHING)
-    let backupFolder = `backup-${folderTimestamp(started)}`
+    let backupFolder = `${retry ? FAILED_ITEM_BACKUP_PREFIX : "backup-"}${folderTimestamp(started)}`
     job.backupFolder = backupFolder
     try {
       this.deps.onStarted?.(job, request, tokens)
@@ -710,6 +757,9 @@ export class BackupEngine {
     const readerExcluded = new Set(tokens.excludedTypes ? await tokenOrStop(tokens.excludedTypes, outcome) : [])
     const selection = this.deps.services?.(request.tenantId) ?? DEFAULT_SELECTION
     const moduleOff = new Set(disabledFolders(selection))
+    if (retry && [...retry.items.keys()].some(folder => moduleOff.has(folder))) {
+      throw new Error("Turn on the services for these items in Settings before retrying.")
+    }
     const selectedTypes = includedTypes(scope).filter((type) => !moduleOff.has(type.folder))
     const notReadable = selectedTypes.filter((type) => readerExcluded.has(type.folder)).map((type) => type.folder)
     // Wizard connections can enroll with partial consent for Intune.
@@ -804,7 +854,9 @@ export class BackupEngine {
       if (!module.defaultOn || selection.services.includes(module.id) || !includedTypes(scope).some((type) => moduleForFolder(type.folder)?.module === module)) continue
       this.write(job, `${module.label} is turned off for this tenant, so its types are not backed up. ${SERVICES_PAGE} in Settings turns it on again.`, "warning")
     }
-    if (scope.excluded.length) {
+    if (retry) {
+      this.write(job, "This backup contains only items retried from the earlier backup.", "info")
+    } else if (scope.excluded.length) {
       this.write(job, `Leaving out ${scope.excluded.length} of ${INTUNE_TYPES.length} types: ${scope.excluded.join(", ")}.`)
       // The notice names the types as people read them; the log keeps the folder names.
       results.notices.push({ level: "info", message: `Left out by the backup scope: ${scope.excluded.map((folder) => typeForFolder(folder)?.label ?? folder).join(", ")}.` })
@@ -823,11 +875,20 @@ export class BackupEngine {
     const expiringCredentials: ExpiringCredential[] = []
     // Each service reads through its own session, so a pause or a refusal of one never holds up another.
     const sessions = new Map<string, GraphSession>()
+    const throttles = new Map<string, number>()
     const serviceOf = (type: IntuneType) => {
       const module = moduleForFolder(type.folder)?.module
       const id = module?.id ?? "intune"
       let session = sessions.get(id)
-      if (!session) sessions.set(id, (session = new GraphSession(fetchImpl, graphToken, network, { service: id, isolated: module?.isolated, grantForToken: readGrant })))
+      if (!session) sessions.set(id, (session = new GraphSession(fetchImpl, graphToken, network, {
+        service: id, isolated: module?.isolated, grantForToken: readGrant,
+        onThrottle: retryAt => {
+          if (retryAt === undefined) throttles.delete(id)
+          else throttles.set(id, retryAt)
+          const active = [...throttles.values()].filter(at => at > Date.now())
+          job.throttleRetryAt = active.length ? Math.min(...active) : undefined
+        },
+      })))
       return { id, module, isolated: module?.isolated === true, session }
     }
     const typeBudgets = new Map<string, ReturnType<typeof typeReadBudget>>()
@@ -927,6 +988,12 @@ export class BackupEngine {
     }
     const discoveries = new Map<string, Promise<Item[]>>()
     await pool(types.map((type, index) => ({ type, index })).filter(({ type }) => type.volume !== "large"), concurrency, async ({ type, index }) => {
+      if (retry) {
+        const items = [...retry.items.get(type.folder)!.keys()].map(id => ({ id }))
+        result(type.folder).found = items.length
+        lists[index] = { type, items }
+        return
+      }
       const service = serviceOf(type)
       try {
         // A tenant-wide object has no list; reading it here skips the type on a denied read, like a denied list.
@@ -1034,7 +1101,7 @@ export class BackupEngine {
       if (!list) continue
       const usedNames = new Set<string>()
       for (const item of list.items) {
-        const displayName = itemName(list.type, item as never)
+        const displayName = retry?.items.get(list.type.folder)?.get(item.id) ?? itemName(list.type, item as never)
         work.push({ type: list.type, item, displayName, fileName: uniqueName(safeFileName(displayName), item.id, usedNames) })
       }
     }
@@ -1045,6 +1112,11 @@ export class BackupEngine {
     const largeIndexHashes: Record<string, string> = {}
     let done = 0
     const itemTimeoutWarnings: string[] = []
+    const failedItem = (type: IntuneType, id: string, name: string) => {
+      let items = failedItems.get(type.folder)
+      if (!items) failedItems.set(type.folder, items = new Map())
+      items.set(id, name)
+    }
     // Same shape as the runbook's metadata.json, describing what this run saved so far.
     const manifest = (status: string, ended: Date, outcomes: RunOutcomes, extra: Record<string, unknown> = {}, folder = backupFolder) => {
       const seconds = Math.round((ended.getTime() - started.getTime()) / 1000)
@@ -1066,7 +1138,7 @@ export class BackupEngine {
         DurationSeconds: seconds,
         // Inventory such as Autopilot devices is counted under its own folder, not as policies.
         ItemCounts: { ...folderCounts, TotalPolicies: policyCount(folderCounts) },
-        Status: folderStatus,
+        Status: retry && folderStatus === "Success" ? "CompletedWithWarnings" : folderStatus,
         RunbookVersion: "desktop",
         BackupFormat: "Individual policy files with Intune-compatible JSON",
         Source: "TenuVault Desktop",
@@ -1074,6 +1146,7 @@ export class BackupEngine {
         TenantId: request.tenantId.toLowerCase(),
         Trigger: request.trigger ?? "manual",
         RunId: job.id,
+        ...(retry && { RetryOf: retry.source.id }),
         // Included records the types this run attempted, so later app versions do not count types added since as covered.
         Scope: { Excluded: scope.excluded, Included: types.filter(type => inFolder(type.folder)).map((type) => type.folder) },
         Failures: folderFailures,
@@ -1083,7 +1156,7 @@ export class BackupEngine {
         ...(notReadable.length ? { AppOnlyExcludedTypes: notReadable } : {}),
         ...(folderMasks.length ? { MaskedSecretItems: folderMasks } : {}),
         // Whether every selected type was read, and how each ended. Status, Failures and the type lists above keep their meaning.
-        Coverage: !folderMasks.some(item => item.NeedsRestoreAccess) && coverageOf(folderOutcomes) === "complete" ? "Complete" : "Incomplete",
+        Coverage: !retry && !folderMasks.some(item => item.NeedsRestoreAccess) && coverageOf(folderOutcomes) === "complete" ? "Complete" : "Incomplete",
         Outcomes: manifestOutcomes(folderOutcomes),
         ...(mixed ? { CompanionBackup: large ? ordinaryFolder : largeFolder, ...(!large ? { LargeBackupOutcomes: manifestOutcomes(outcomes.types.filter(type => !inFolder(type.folder))) } : {}) } : {}),
         // Per item fingerprints (by type folder and Intune ID), so backups can be compared without reading every file.
@@ -1130,7 +1203,7 @@ export class BackupEngine {
         let missingRestoreAccess = false
         const unreadExtras: Array<{ property: string; error: unknown }> = []
         // A list-only type's list entry already holds everything its snapshot keeps.
-        const detail = type.listOnly ? listSnapshot(type, item as Item) : await readObject(type, item.id, readerOf(type), {
+        const detail = type.listOnly && !retry ? listSnapshot(type, item as Item) : await readObject(type, item.id, readerOf(type), {
           keepMasked: error => {
             if (!(error instanceof GraphError) || error.status !== 403) return false
             if (tokens.mode === "delegated") {
@@ -1165,6 +1238,12 @@ export class BackupEngine {
         counts[type.folder]!++
         result(type.folder).saved++
         outcome.saved++
+        if (unreadExtras.length) failedItem(type, item.id, displayName)
+        else if (retry) {
+          const outstanding = failedItems.get(type.folder)!
+          outstanding.delete(item.id)
+          if (!outstanding.size) failedItems.delete(type.folder)
+        }
         // Only a committed snapshot can say that the parent configuration was kept.
         for (const { property, error } of unreadExtras) {
           const answer = error instanceof GraphError ? { status: error.status, ...error.answer } : null
@@ -1176,7 +1255,8 @@ export class BackupEngine {
           const entry = result(type.folder)
           entry.failed++
           settle(type.folder, { outcome: "failed", error: reason, status: answer?.status, code })
-          if ((entry.errors ??= []).length < MAX_ITEM_ERRORS) entry.errors.push(reason)
+          const errors = entry.errors ??= []
+          if (errors.length < MAX_ITEM_ERRORS) errors.push(`${maskBackupAccountIdentifiers(displayName)}: ${reason}`)
           this.write(job, reason, "warning")
         }
       } catch (caught) {
@@ -1190,6 +1270,7 @@ export class BackupEngine {
           const refused = error instanceof GraphError && classifyAnswer({ status: error.status, ...error.answer }, scopeEvidence()).outcome === "skipped"
           if (refused || error instanceof ReadBudgetError || error instanceof RetryDelayError || error instanceof GraphUnansweredError || endedTypes.has(type.folder)) {
             endType(type, error)
+            if (result(type.folder).state === "unreadable") failedItem(type, item.id, displayName)
             done++
             return
           }
@@ -1201,6 +1282,7 @@ export class BackupEngine {
         // An expired sign-in fails every remaining item the same way, so it stops the backup once.
         if (signInEnded(error) || (!service.isolated && error instanceof GraphError && error.status === 401)) throw error
         failures++
+        failedItem(type, item.id, displayName)
         const useTypeLabel = recoveryFailed || error instanceof GraphResponseValidationError || error instanceof SyntaxError || (error instanceof GraphError && error.continuationPage)
         const logName = useTypeLabel ? type.label : maskBackupAccountIdentifiers(displayName)
         const reason = error instanceof Error ? error.message : String(error)
@@ -1208,7 +1290,8 @@ export class BackupEngine {
         if (error instanceof RequestTimeoutError) itemTimeoutWarnings.push(warning)
         const entry = result(type.folder)
         entry.failed++
-        if ((entry.errors ??= []).length < MAX_ITEM_ERRORS) entry.errors.push(`${logName}: ${reason}`)
+        const errors = entry.errors ??= []
+        if (errors.length < MAX_ITEM_ERRORS) errors.push(`${logName}: ${reason}`)
         this.write(job, warning)
       }
       done++
@@ -1393,6 +1476,7 @@ export class BackupEngine {
         this.write(job, "Storage refused replacing the backup manifest, so this run's result was saved in its own record.", "warning")
       }
     }
+    stopped.committed = true
     this.conclude(job, outcomes)
 
     // Only a complete backup may replace older ones: if policies could not be read (for
@@ -1408,7 +1492,7 @@ export class BackupEngine {
     // The Backup Reader cannot delete from Azure Storage. The next backup with an admin's sign-in applies
     // retention to every backup of the tenant, Backup Reader backups included, with the same protections.
     const deletesAllowed = local || tokens.mode === "delegated"
-    const complete = mixed ? coverageOf(outcomes.types.filter(type => typeForFolder(type.folder)?.volume !== "large")) === "complete" : failures === 0 && !unread && Object.values(largeItems).every(index => index.complete)
+    const complete = !retry && (mixed ? coverageOf(outcomes.types.filter(type => typeForFolder(type.folder)?.volume !== "large")) === "complete" : failures === 0 && !unread && Object.values(largeItems).every(index => index.complete))
     if (!deletesAllowed && complete && (this.deps.retentionDays?.(job.tenantId) ?? 0) > 0) {
       this.write(job, "Older backups were kept: the Backup Reader cannot delete from Azure Storage. The next backup made with an admin's sign-in removes expired ones.", "info")
     } else if (deletesAllowed && complete && (this.deps.retentionDays?.(job.tenantId) ?? 0) > 0) {
@@ -1468,7 +1552,7 @@ export class BackupEngine {
           this.write(job, `Could not remove old backups: ${(error instanceof Error ? error.message : String(error)).replace(/\.$/, "")}. They will be reconsidered on the next run.`, "warning")
         }
       }
-    } else if (!complete) {
+    } else if (!complete && !retry) {
       this.write(job, "Older backups were kept because this backup is incomplete.", "info")
       if (!latestObservation && (this.deps.retentionDays?.(job.tenantId) ?? 0) > 0) {
         this.write(job, NO_TRUSTED_TIME, "warning")
@@ -1502,8 +1586,9 @@ export class BackupEngine {
       this.write(job, `Backup failed: ${unread.charAt(0).toLowerCase()}${unread.slice(1)}`)
       return
     }
+    const label = retry ? "Retry" : "Backup"
     job.progressMessage =
-      job.status === "Failed" ? "Backup failed: no policies could be saved" : warnings > 0 ? `Backup completed with ${warnings} warning${warnings === 1 ? "" : "s"}` : "Backup completed successfully"
+      job.status === "Failed" ? `${label} failed: no policies could be saved` : warnings > 0 ? `${label} completed with ${warnings} warning${warnings === 1 ? "" : "s"}` : `${label} completed successfully`
     const extra = inventory.map(([folder, count]) => ` and ${count} ${typeForFolder(folder)!.label}`).join("")
     this.write(job, `Backup completed: ${totalPolicies} policies${extra} in ${metadata.Duration}.`)
   }
@@ -1616,7 +1701,7 @@ export class BackupEngine {
         ordered.push(backup)
       }
     }
-    ordered.sort((a, b) => b.time - a.time)
+    ordered.sort((a, b) => b.time - a.time || b.prefix.localeCompare(a.prefix))
 
     const latestPrefix = `${current}/`
     const existingPrefixes = new Set([latestPrefix, ...ordered.map(backup => backup.prefix), ...ignored.map(backup => backup.prefix)])
@@ -1686,7 +1771,13 @@ export class BackupEngine {
       if (state.cursor) this.write(job, "Retention will continue reviewing older backups on the next run.", "info")
       saveProgress()
     }
-    const after = state.cursor ? ordered.findIndex(backup => backup.prefix < state.cursor!) : 0
+    // Retry folders have a separate prefix, so chronological order can differ from name order.
+    const cursor = state.cursor
+    const cursorDate = cursor ? parseBackupName(cursor.replace(/\/$/, "")) : null
+    const cursorTime = cursorDate ? Date.parse(cursorDate.timestamp) : undefined
+    const after = cursor ? ordered.findIndex(backup => cursorTime === undefined || backup.time === cursorTime
+      ? backup.prefix < cursor
+      : backup.time < cursorTime) : 0
     const start = after < 0 ? 0 : after
     const limit = !limits ? ordered.length : !mixed ? limits.candidates : isLargeBackup(current) ? Math.floor(limits.candidates / 2) : Math.ceil(limits.candidates / 2)
     const backups = ordered.slice(start, start + limit)
@@ -1776,14 +1867,14 @@ export class BackupEngine {
     const hasSavedReview = (prefix: string | undefined) => Boolean(
       prefix && (Object.keys(state.reviews[prefix]?.files ?? {}).length > 0 || state.reviews[prefix]?.complete !== undefined),
     )
-    const resumedLatest = limits && state.latest && state.latest !== latestPrefix
+    const resumedLatest = limits && state.latest && state.latest !== latestPrefix && !isFailedItemBackup(state.latest)
       ? ordered.find(backup => backup.prefix === state.latest && backup.time >= cutoff)
       : undefined
     const resumedProgress = resumedLatest ? state.reviews[resumedLatest.prefix] : undefined
     let anchorPrefix = resumedLatest && (Object.keys(resumedProgress?.files ?? {}).length > 0 || resumedProgress?.complete !== undefined)
       ? resumedLatest.prefix
       : latestPrefix
-    const resumedNewest = limits && state.newest && state.newest !== latestPrefix && state.newest !== anchorPrefix
+    const resumedNewest = limits && state.newest && state.newest !== latestPrefix && state.newest !== anchorPrefix && !isFailedItemBackup(state.newest)
       && (hasSavedReview(state.newest) || hasSavedReview(state.newestCompanion))
       ? ordered.find(backup => backup.prefix === state.newest && backup.time >= cutoff)
       : undefined
@@ -1808,7 +1899,7 @@ export class BackupEngine {
         if (file === BACKUP_OWNER_FILE) claim = read
         return read
       }, tenant)
-      if (resolved.manifest.kind === "found" && resolved.owner.kind === "owned") {
+      if (resolved.manifest.kind === "found" && resolved.owner.kind === "owned" && !isFailedItemBackup(anchorPrefix, resolved.manifest.metadata)) {
         anchorManifest = resolved.manifest.metadata
         anchorClaim = claim
         const companionId = anchorManifest.CompanionBackup
@@ -1994,7 +2085,7 @@ export class BackupEngine {
             return read
           }, tenant)
           let resumedCompanionManifest: Record<string, unknown> | null | undefined
-          let resumedManifest = resolved.manifest.kind === "found" && resolved.owner.kind === "owned"
+          let resumedManifest = resolved.manifest.kind === "found" && resolved.owner.kind === "owned" && !isFailedItemBackup(resumedNewest.prefix, resolved.manifest.metadata)
             ? resolved.manifest.metadata
             : null
           if (resumedManifest) {

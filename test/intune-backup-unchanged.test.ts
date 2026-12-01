@@ -29,7 +29,7 @@ const NOW = new Date("2026-11-10T02:00:00Z")
 /** Fields this work adds; everything else is compared as it was recorded. */
 const ADDED = {
   manifest: ["Coverage", "Outcomes"],
-  job: ["coverage", "outcomes"],
+  job: ["coverage", "outcomes", "canRetryFailed"],
   results: ["coverage"],
 }
 

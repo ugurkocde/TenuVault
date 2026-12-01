@@ -694,8 +694,10 @@ async function bootstrap(): Promise<void> {
     // Whose sign-in the run reads with is noted as it starts, so its outcomes are credited to that sign-in.
     // Noted as the job is queued, with the tokens it captured, so a reader renewed during the wait is not credited.
     onQueued: (job, request) => {
-      health.runStarted(job, request)
-      void health.check(request.tenantId, "beforeBackup", { reader: job.authMode === "app-only" }).catch(() => undefined)
+      if (!job.retryOf) {
+        health.runStarted(job, request)
+        void health.check(request.tenantId, "beforeBackup", { reader: job.authMode === "app-only" }).catch(() => undefined)
+      }
     },
     onStarted: (job, request, tokens) => {
       runHistory.remember([job])
@@ -710,17 +712,20 @@ async function bootstrap(): Promise<void> {
           .catch(() => console.warn("[audit] Backup audit delivery requires attention"))
       }
       failedAttempts.finished(job, request)
-      // Manual backup outcomes notify here; scheduled and tray outcomes notify from the
-      // scheduler path, which already suppresses repeated unreachable failures.
-      if ((request.trigger ?? "manual") === "manual") void notifyBackupOutcome(job, "manual")
-      // Every trigger: the Apple push certificate and VPP tokens this backup saved, when one is near or past its expiry.
-      if (job.expiringCredentials?.length) void emitTenantCredentialsExpiring(featureDeps, job.tenantId, job.expiringCredentials, new Date().toISOString()).catch(() => undefined)
-      // Every trigger counts, until the first backup that works.
-      diagnostics.record(firstBackupEvent(job))
-      tallyBackup(job, request)
-      health.runEnded(job.id)
-      void health.check(request.tenantId, "afterBackup", { reader: job.authMode === "app-only", failed: job.status === "Failed" }).catch(() => undefined)
-      if (job.authMode === "app-only") backupReader.recordRun(job.tenantId, scheduledResult(job).status, request.trigger, tokens && { registrationId: tokens.registrationId, certificate: tokens.readerCertificate })
+      // An item-only retry keeps its audit record and refreshes the backup list.
+      if (!job.retryOf) {
+        // Manual backup outcomes notify here; scheduled and tray outcomes notify from the
+        // scheduler path, which already suppresses repeated unreachable failures.
+        if ((request.trigger ?? "manual") === "manual") void notifyBackupOutcome(job, "manual")
+        // Every trigger: the Apple push certificate and VPP tokens this backup saved, when one is near or past its expiry.
+        if (job.expiringCredentials?.length) void emitTenantCredentialsExpiring(featureDeps, job.tenantId, job.expiringCredentials, new Date().toISOString()).catch(() => undefined)
+        // Every trigger counts, until the first backup that works.
+        diagnostics.record(firstBackupEvent(job))
+        tallyBackup(job, request)
+        health.runEnded(job.id)
+        void health.check(request.tenantId, "afterBackup", { reader: job.authMode === "app-only", failed: job.status === "Failed" }).catch(() => undefined)
+        if (job.authMode === "app-only") backupReader.recordRun(job.tenantId, scheduledResult(job).status, request.trigger, tokens && { registrationId: tokens.registrationId, certificate: tokens.readerCertificate })
+      }
     },
   })
 
@@ -1111,7 +1116,7 @@ async function bootstrap(): Promise<void> {
   // Ordinary and large backups keep their manifests in separate containers.
   const readBackupAuditManifest = async (binding: { tenantId: string; storageAccountName: string }, entry: Parameters<Parameters<typeof auditSink.recoverBackups>[0]>[1], folder: string, file: "metadata.json" | typeof BACKUP_RUN_RECORD_FILE = "metadata.json") => {
     const { tenantId, storageAccountName } = binding
-    if (!/^backup-(?:large-)?\d{4}-\d{2}-\d{2}-\d{6}$/.test(folder)) return new Response(null, { status: 404 })
+    if (!/^backup-(?:large-|retry-)?\d{4}-\d{2}-\d{2}-\d{6}$/.test(folder)) return new Response(null, { status: 404 })
     assertStorageAccountName(storageAccountName)
     const url = `https://${storageAccountName}.blob.core.windows.net/${backupStoragePath(`${folder}/${file}`)}`
     const signal = AbortSignal.timeout(15_000)
@@ -2303,7 +2308,9 @@ async function bootstrap(): Promise<void> {
   handleTrusted("health:check", (_event, tenantId: unknown, again: unknown) => health.check(connectedTenant(tenantId), again === true ? "again" : "opened"))
   handleTrusted("health:acknowledge", (_event, tenantId: unknown, receipt: unknown) => health.acknowledge(connectedTenant(tenantId), receipt))
   handleTrusted("backups:failedAttempts", (_event, tenantId: unknown) => (typeof tenantId === "string" ? failedAttempts.list(tenantId) : []))
-  handleTrusted("backups:liveRuns", (_event, tenantId: unknown) => (typeof tenantId === "string" ? engine.liveRuns(tenantId) : []))
+  handleTrusted("backups:liveRuns", (_event, tenantId: unknown) => (
+    typeof tenantId === "string" ? engine.liveRuns(tenantId).filter(runId => !engine.get(runId)?.retryOf) : []
+  ))
   handleTrusted("backups:setScope", (_event, tenantId: unknown, scope: unknown) => {
     if (typeof tenantId !== "string" || !scope || typeof scope !== "object") throw new Error("Choose what to back up.")
     const normalized = normalizeScope(scope as BackupScope)

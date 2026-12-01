@@ -824,7 +824,7 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
                       <span className="block text-sm font-medium text-gray-900">{formatDate(entry.timestamp)}</span>
                       <span className="mt-0.5 block text-xs text-gray-500">
                         {entry.totalPolicies} items, {formatSize(entry.size)}
-                        {entry.scope && entry.scope.excluded.length > 0 && `, ${entry.scope.description.toLowerCase()}`}
+                        {entry.scope && (entry.failedItemsOnly || entry.scope.excluded.length > 0) && `, ${entry.scope.description.toLowerCase()}`}
                       </span>
                     </span>
                     <span className={cn("text-xs", kind === "success" || kind === "cancelled" ? "text-gray-500" : kind === "warning" ? "text-amber-800" : "text-red-700")}>{statusLabel(entry.status, entry.coverage)}</span>

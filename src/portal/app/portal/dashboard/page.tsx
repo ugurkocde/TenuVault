@@ -248,7 +248,7 @@ function DashboardContent() {
   }), [tenantGuid, tenant?.resources?.storageAccountName, refetchStats])
 
   // Finished jobs stay in the progress list until dismissed; only unfinished ones are running.
-  const tenantJobs = activeJobs.filter((job) => job.tenantId?.toLowerCase() === tenantGuid && !job.isComplete)
+  const tenantJobs = activeJobs.filter((job) => job.tenantId?.toLowerCase() === tenantGuid && !job.isComplete && !job.retryOf)
   // Every backup count on the tiles comes from this one summary, so the tiles cannot disagree.
   const backupStats = stats
     ? backupSummary(stats.backupHistory, stats.failedAttempts, { since: stats.periodStart, live: [...(stats.scopedLiveRuns ?? stats.liveRuns.map(runId => ({ tenantId: tenant?.id, runId }))), ...tenantJobs.map((job) => ({ tenantId: tenant?.id, runId: job.jobId }))] })

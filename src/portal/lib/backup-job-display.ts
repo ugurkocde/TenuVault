@@ -4,20 +4,9 @@ export interface BackupJobDisplay {
   status: string
   progress: number
   progressMessage: string
-  startTime?: string
-  endTime?: string
-  exception?: string
-  output?: string
-  results?: BackupResults
-  isComplete: boolean
-  isSuccessful: boolean
-  pollError?: string
-}
-
-interface BackupJobLike {
-  status: string
-  progress: number
-  progressMessage: string
+  throttleRetryInSeconds?: number
+  canRetryFailed?: boolean
+  retryOf?: string
   startTime?: string
   endTime?: string
   exception?: string
@@ -29,11 +18,14 @@ interface BackupJobLike {
 }
 
 /** Converts a tracked backup job to the status shape progress views display. */
-export function toBackupJobDisplay(job: BackupJobLike): BackupJobDisplay {
+export function toBackupJobDisplay(job: BackupJobDisplay): BackupJobDisplay {
   return {
     status: job.status,
     progress: job.progress,
     progressMessage: job.progressMessage,
+    throttleRetryInSeconds: job.throttleRetryInSeconds,
+    canRetryFailed: job.canRetryFailed,
+    retryOf: job.retryOf,
     startTime: job.startTime,
     endTime: job.endTime,
     exception: job.exception,

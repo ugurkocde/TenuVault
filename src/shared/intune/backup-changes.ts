@@ -1,5 +1,6 @@
 import { comparisonCoverage, type BackupReadMetadata } from "./backup-read-coverage"
 import { stoppedEarly } from "./backup-status"
+import { isFailedItemBackup } from "./backup-names"
 
 /** Per item fingerprints a backup's metadata.json holds, keyed by "<type folder>/<Intune ID>". */
 export type BackupItems = Record<string, {
@@ -47,7 +48,7 @@ export function itemsOf(metadata: BackupFingerprint | null | undefined): BackupI
 
 /** Whether a backup can be compared: it finished (it did not fail and was not cancelled), and it was made by a version that records fingerprints. */
 export function comparable(metadata: BackupFingerprint | null | undefined): boolean {
-  return itemsOf(metadata) !== null && !stoppedEarly(metadata?.Status)
+  return itemsOf(metadata) !== null && !stoppedEarly(metadata?.Status) && !isFailedItemBackup(metadata?.BackupFolder, metadata)
 }
 
 /**
