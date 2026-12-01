@@ -174,6 +174,8 @@ Declaration and consent are read back with at most four attempts per verificatio
 
 ![A missing permission with the commands, registration link and administrator request](/images/services/missing-permission-light.png)
 
+For the TenuVault app, select **Check again** in the Azure storage permissions dialog after approval. TenuVault checks with the account already selected for this tenant. If the dialog asks you to sign in, select **Sign in** and use that same account.
+
 ### Azure Service Management
 
 | Permission | Why TenuVault needs it |

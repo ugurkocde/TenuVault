@@ -1,8 +1,11 @@
 import { act, createElement } from "react"
+import { MemoryRouter, Route, Routes } from "react-router-dom"
 import { createRoot } from "react-dom/client"
 import { expect, it, vi } from "vitest"
 import { tenantPermissionPacks } from "../../src/shared/services/permission-packs"
 import { START_NOW_REMOVED_REASON, TENUVAULT_APP_UNAVAILABLE, TENUVAULT_CLIENT_ID, type TenantConnection } from "../../src/shared/tenant-connection"
+import { PermissionRoutes } from "../../src/renderer/components/ServicesSettings"
+import { TenuVaultConsent } from "../../src/renderer/components/TenuVaultConsent"
 import { TenantConnectionSettings } from "../../src/renderer/components/TenantConnectionSettings"
 
 const tenantId = "aaaaaaaa-1111-1111-1111-111111111111"
@@ -13,6 +16,8 @@ const openExternal = vi.hoisted(() => vi.fn(async () => undefined))
 const auth = vi.hoisted(() => ({
   tenuvaultAppAvailable: vi.fn(async () => true),
   packConsentPlan: vi.fn(),
+  packConsent: vi.fn(),
+  restorePackConsent: vi.fn(),
   switchConnection: vi.fn(),
   connection: vi.fn(async (): Promise<TenantConnection | null> => ({
     version: 1, origin: "wizard", method: "ownApp", clientId, createdAt: "", updatedAt: "",
@@ -142,6 +147,59 @@ it.each([true, false])("offers both sign-in options to a tenant connected before
     expect(signIn().disabled).toBe(true)
     await enter(stale)
     expect(signIn().disabled).toBe(false)
+  } finally {
+    act(() => root.unmount())
+    container.remove()
+    environment.IS_REACT_ACT_ENVIRONMENT = previous
+  }
+})
+
+
+it.each(["settings", "services", "restore"] as const)("recovers a %s pack with the pack sign-in action", async path => {
+  const restoring = path === "restore"
+  const plan = { packs: tenantPermissionPacks({}, { azure: false, audit: false }) }
+  auth.connection.mockResolvedValue({ version: 1, origin: "wizard", method: "tenuvaultApp", clientId: TENUVAULT_CLIENT_ID, createdAt: "", updatedAt: "" })
+  auth.tenuvaultAppAvailable.mockResolvedValue(true)
+  auth.packConsentPlan.mockResolvedValue(plan)
+  const action = restoring ? auth.restorePackConsent : auth.packConsent
+  action.mockReset().mockResolvedValueOnce({ status: "received" })
+    .mockResolvedValueOnce({ status: "waiting", issue: { code: "sign_in_required", message: "Sign in again." } })
+    .mockResolvedValueOnce({ status: "verified" })
+  auth.switchConnection.mockClear()
+  useLicense.mockReturnValue({ status: { tenants: [] } })
+  const environment = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }
+  const previous = environment.IS_REACT_ACT_ENVIRONMENT
+  environment.IS_REACT_ACT_ENVIRONMENT = true
+  const container = document.body.appendChild(document.createElement("div"))
+  const root = createRoot(container)
+  const onRestoreVerified = vi.fn()
+  const settings = createElement(TenantConnectionSettings, { tenantId, clientId: TENUVAULT_CLIENT_ID, onChanged: vi.fn() })
+  const click = async (label: string, scope: ParentNode = document) => {
+    const control = [...scope.querySelectorAll<HTMLElement>("button, a")].find(element => element.textContent?.trim() === label)
+    expect(control).toBeDefined()
+    await act(async () => control!.click())
+  }
+  try {
+    await act(async () => root.render(path === "services"
+      ? createElement(MemoryRouter, { initialEntries: ["/portal/settings?section=services"] }, createElement(Routes, null,
+          createElement(Route, { path: "/portal/settings", element: createElement(PermissionRoutes, { report: { tenantId, clientId: TENUVAULT_CLIENT_ID }, missing: ["User.Read"] }) }),
+        ))
+      : restoring ? createElement(TenuVaultConsent, { tenantId, plan, active: true, restore: { id: "intune", label: "Intune" }, onRestoreVerified })
+        : settings))
+    if (path === "services") {
+      const link = container.querySelector("a")!
+      expect(link.getAttribute("href")).toBe(`/portal/settings?section=signin#sign-in-${tenantId}`)
+      await act(async () => root.render(settings))
+    }
+    await click(restoring ? "Allow restore for Intune" : "Review permission packs")
+    const dialog = () => document.querySelector('[role="dialog"]')!
+    await click("Open admin consent", dialog())
+    await click("Check again", dialog())
+    await click("Sign in", dialog())
+    expect(action.mock.calls.map(args => args[2])).toEqual(["open", "check", "request"])
+    expect(auth.switchConnection).not.toHaveBeenCalled()
+    if (restoring) expect(onRestoreVerified).toHaveBeenCalledOnce()
+    else expect(dialog().textContent).toContain("Permissions verified")
   } finally {
     act(() => root.unmount())
     container.remove()

@@ -136,10 +136,25 @@ describe("check again after a confirmed consent", () => {
       await advance(4_000)
       await advance(8_000)
       await expect(check).resolves.toEqual({ status: "verified" })
-      // One prompt-free sign-in, then token requests only: no further browser tabs.
-      expect(signInForPack).toHaveBeenCalledTimes(1)
+      // A known account can verify approval without opening a browser.
+      expect(signInForPack).not.toHaveBeenCalled()
       expect(recheck).toHaveBeenCalledTimes(3)
       expect(recheck).toHaveBeenCalledWith(TENANT, pack)
+    } finally { vi.useRealTimers() }
+  })
+
+  it("polls silently after an explicit sign-in if Microsoft is still applying the approved grant", async () => {
+    const browser = vi.fn(async () => { throw notActive() })
+    const silent = vi.fn(async () => undefined)
+    const { flow, advance } = flowWith(browser, silent)
+    await flow.act(TENANT, pack.id, "open")
+    vi.useFakeTimers()
+    try {
+      const result = flow.act(TENANT, pack.id, "request")
+      await advance(2_000)
+      await expect(result).resolves.toEqual({ status: "verified" })
+      expect(browser).toHaveBeenCalledExactlyOnceWith(TENANT, pack, false)
+      expect(silent).toHaveBeenCalledExactlyOnceWith(TENANT, pack)
     } finally { vi.useRealTimers() }
   })
 
@@ -153,7 +168,7 @@ describe("check again after a confirmed consent", () => {
       for (let second = 0; second < 200; second++) await advance(1_000)
       await expect(check).resolves.toEqual({ status: "waiting", issue: NOT_ACTIVE_ISSUE })
       // The last request starts after the 2.5 minutes the lab needed.
-      expect(recheck).toHaveBeenCalledTimes(9)
+      expect(recheck).toHaveBeenCalledTimes(10)
       expect(CONSENT_WAIT.delays.slice(0, 9).reduce((a, b) => a + b, 0)).toBeGreaterThan(150_000)
     } finally { vi.useRealTimers() }
   })
@@ -169,18 +184,21 @@ describe("check again after a confirmed consent", () => {
       expect(flow.cancel()).toBe(true)
       await expect(check).resolves.toEqual({ status: "waiting", issue: NOT_ACTIVE_ISSUE })
       await advance(60_000)
-      expect(recheck).toHaveBeenCalledTimes(1)
+      expect(recheck).toHaveBeenCalledTimes(2)
     } finally { vi.useRealTimers() }
   })
 
   it("checks once without a confirmed consent and never retries other failures", async () => {
-    const recheck = vi.fn(async () => undefined)
+    const recheck = vi.fn(async () => { throw notActive() })
     const { flow } = flowWith(async () => { throw notActive() }, recheck)
     await expect(flow.act(TENANT, pack.id, "check")).resolves.toMatchObject({ status: "waiting", issue: { code: "AADSTS65001" } })
-    expect(recheck).not.toHaveBeenCalled()
-    const failing = flowWith(async () => { throw notActive() }, async () => { throw Object.assign(new Error("Sign in again."), { code: "sign_in_required" }) })
+    expect(recheck).toHaveBeenCalledOnce()
+    const signInRequired = async () => { throw Object.assign(new Error("Sign in again."), { code: "sign_in_required" }) }
+    const browser = vi.fn(signInRequired)
+    const failing = flowWith(browser, signInRequired)
     await failing.flow.act(TENANT, pack.id, "open")
     await expect(failing.flow.act(TENANT, pack.id, "check")).resolves.toMatchObject({ status: "waiting", issue: { code: "sign_in_required" } })
+    expect(browser).toHaveBeenCalledExactlyOnceWith(TENANT, pack, true)
   })
 
   it("waits the same way for restore access, which checks with silent tokens only", async () => {

@@ -1598,6 +1598,20 @@ describe("sign-in method wizard", () => {
     }
   })
 
+  it("recovers the held onboarding account and applies the refreshed access result", async () => {
+    state.wizardStage.mockResolvedValue({ result: { ...stageResult, coverage: delegatedBackupCoverage(new Set()), verifiedScopes: [] } })
+    state.wizardPackConsent.mockResolvedValueOnce({ status: "waiting", issue: { code: "sign_in_required", message: "Sign in to continue." } })
+      .mockResolvedValueOnce({ status: "verified", wizard: stageResult })
+    const container = await publicConnect()
+    await act(async () => button(container, "Sign in with Microsoft")!.click())
+    await act(async () => button(container, "Check again")!.click())
+    expect(button(container, "Sign in")).toBeDefined()
+    await act(async () => button(container, "Sign in")!.click())
+    expect(state.wizardStage).toHaveBeenCalledOnce()
+    expect(state.wizardPackConsent.mock.calls.map(args => [args[0], args[3]])).toEqual([[TENANT, "check"], [TENANT, "request"]])
+    expect(container.textContent).toContain("Backup access verified.")
+  })
+
   it("adds the stable Entra scopes to the TenuVault app consent request from Check", async () => {
     state.wizardStage.mockResolvedValue({ result: {
       ...stageResult, coverage: delegatedBackupCoverage(new Set(["DeviceManagementConfiguration.Read.All"])),

@@ -32,6 +32,7 @@ export function TenuVaultConsent({ tenantId, plan, active, label, variant = "out
   const pack = currentPlan.packs.find(pack => pack.id === selected) ?? currentPlan.packs[0]!
   const result = results[pack.id]
   const pending = result?.status === "waiting" || result?.status === "handoff" || result?.status === "received"
+  const packSignInRequired = result?.status === "waiting" && result.issue?.code === "sign_in_required"
   // Microsoft confirmed the approval and the main process waits up to 3 minutes for it to reach a new token.
   const notActive = result?.status === "waiting" && result.issue?.code === NOT_ACTIVE_ISSUE.code
   const applying = busy && checking && (result?.status === "received" || notActive)
@@ -70,7 +71,7 @@ export function TenuVaultConsent({ tenantId, plan, active, label, variant = "out
 
   const consent = async (action: PackConsentAction) => {
     setBusy(true)
-    setChecking(action === "check")
+    setChecking(action === "check" || (action === "request" && packSignInRequired))
     setError(undefined)
     try {
       const response = storage ? await bridge.auth.azureStoragePackConsent(tenantId, pack.id, action, storage.wizardId)
@@ -85,7 +86,7 @@ export function TenuVaultConsent({ tenantId, plan, active, label, variant = "out
           storage.onVerified()
         }
       }
-      if (restore && action === "check" && response.status === "verified") {
+      if (restore && (action === "check" || action === "request") && response.status === "verified") {
         setOpen(false)
         onRestoreVerified?.()
       }
@@ -153,7 +154,7 @@ export function TenuVaultConsent({ tenantId, plan, active, label, variant = "out
             <p>This can take up to 3 minutes. TenuVault requests a new sign-in token to verify access. Cancel request stops only this check. The approval stays saved.</p>
           </div>}
           {!applying && (result?.status === "waiting" || result?.status === "handoff") && <div className="space-y-2 rounded-md border border-blue-200 bg-blue-50 p-3 text-sm text-blue-800">
-            <p className="font-medium" role="status">{notActive ? "Permissions added, not active yet" : "Waiting for approval"}</p>
+            <p className="font-medium" role="status">{notActive ? "Permissions added, not active yet" : packSignInRequired ? "Sign-in required" : "Waiting for approval"}</p>
             <p>{result.status === "waiting" && result.issue ? result.issue.message : "After your administrator approves the pack, select Check again."}</p>
             {result.status === "handoff" && <div className="flex flex-wrap gap-2">
               <Button variant="outline" size="sm" onClick={() => void copy(result.url, "consent link")}>Copy link</Button>
@@ -171,7 +172,7 @@ export function TenuVaultConsent({ tenantId, plan, active, label, variant = "out
             else setOpen(false)
           }}>{busy ? "Cancel request" : "Close"}</Button>
           {(pending || restore || storage) && <Button variant={restore || storage ? "default" : "outline"} disabled={busy} onClick={() => void consent("check")}>{busy && (restore || storage) ? "Checking" : "Check again"}</Button>}
-          {!restore && !storage && <Button disabled={busy} onClick={() => void signIn()}>{busy ? "Waiting for Microsoft" : "Sign in"}</Button>}
+          {(packSignInRequired || (!restore && !storage)) && <Button disabled={busy} onClick={() => void (packSignInRequired ? consent("request") : signIn())}>{busy ? "Waiting for Microsoft" : "Sign in"}</Button>}
         </DialogFooter>
       </DialogContent>
     </Dialog>

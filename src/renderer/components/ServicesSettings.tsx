@@ -50,7 +50,7 @@ export function PermissionRoutes({ report, missing, inApp = false, restoring = f
   const fix = permissionRemediation(report, missing)
   if (!fix.names.length) return null
   if (report.clientId.toLowerCase() === TENUVAULT_CLIENT_ID) return (
-    <Link className="block text-sm text-blue-800 underline" to={settingsHref("signin")}>Review TenuVault app permission packs</Link>
+    <Link className="block text-sm text-blue-800 underline" to={settingsHref("signin", `sign-in-${report.tenantId}`)}>Review TenuVault app permission packs</Link>
   )
   return <div data-permission-routes>
     <NoticeCard summary={compact ? "Review missing permissions." : `Needs ${fix.names.length} more ${fix.names.length === 1 ? "permission" : "permissions"}.`}
@@ -326,7 +326,7 @@ function OptionalPermissions({ entries, clientId, tenantId, checking }: { entrie
         {checking ? "Checking feature permissions." : displayed.some((entry) => entry.granted === null) ? "Feature permissions could not be checked." : `${displayed.filter((entry) => entry.granted).length} of ${displayed.length} feature permissions granted.`}
       </p>
       {shared ? (
-        <p className="text-xs text-gray-500">The Intune packs include group read. Turn on Conditional Access change watching to include the audit log pack. <Link className="font-medium text-blue-800 underline" to={settingsHref("signin")}>Review TenuVault app permission packs</Link></p>
+        <p className="text-xs text-gray-500">The Intune packs include group read. Turn on Conditional Access change watching to include the audit log pack. <Link className="font-medium text-blue-800 underline" to={settingsHref("signin", `sign-in-${tenantId}`)}>Review TenuVault app permission packs</Link></p>
       ) : <p className="text-xs text-gray-500">
         For feature permissions with a setup switch, use that switch when creating a new app registration. You can also add the delegated permission in Entra, grant admin consent, then check again.
         {" "}<span className="font-mono">-IncludeNotifications</span> adds <span className="font-mono">Mail.Send</span> and <span className="font-mono">User.Read.All</span>.

@@ -420,12 +420,25 @@ describe("TenuVault app token verification", () => {
     expect(auth.accounts()).toEqual([])
   })
 
+  it.each([true, false])("uses the chosen account and the appropriate callback page (background=%s)", async checkOnly => {
+    const auth = manager()
+    msal.interactive.mockRejectedValueOnce(new Error("interaction_required"))
+    await expect(auth.signInForPack(TENANT, cache, AZURE_STORAGE_PACKS[0]!, checkOnly, account.homeAccountId, undefined, account.username)).rejects.toMatchObject({
+      code: checkOnly ? "sign_in_required" : "switch_failed",
+    })
+    expect(msal.interactive).toHaveBeenLastCalledWith(expect.objectContaining({
+      loginHint: account.username,
+      prompt: checkOnly ? "none" : "select_account",
+      errorPage: expect.stringContaining(checkOnly ? "Return to TenuVault to continue." : "Sign-in failed"),
+    }))
+  })
+
   it.each(AZURE_STORAGE_PACKS)("binds $label pack verification to the selected account", async pack => {
     const auth = manager()
     const signInForPack = vi.fn(async () => undefined)
     const flow = new PackConsentFlow({ plan: async () => [pack], openBrowser, signInForPack })
     const check = () => flow.act(TENANT, pack.id, "check", undefined, {
-      signInForPack: (tenant, selectedPack, checkOnly) => auth.signInForPack(tenant, cache, selectedPack, checkOnly, account.homeAccountId),
+      signInForPack: (tenant, selectedPack, checkOnly) => auth.signInForPack(tenant, cache, selectedPack, checkOnly, account.homeAccountId, undefined, account.username),
     })
 
     msal.interactive.mockResolvedValueOnce({
@@ -441,6 +454,7 @@ describe("TenuVault app token verification", () => {
 
     msal.interactive.mockResolvedValueOnce({ account, accessToken: token(pack.scopes) })
     await expect(check()).resolves.toEqual({ status: "verified" })
+    expect(msal.interactive).toHaveBeenLastCalledWith(expect.objectContaining({ prompt: "none", loginHint: account.username }))
     expect(signInForPack).not.toHaveBeenCalled()
   })
 
