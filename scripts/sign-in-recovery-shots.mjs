@@ -158,7 +158,7 @@ try {
   const openStep = async (step, theme) => {
     await evaluate(`Promise.all([
       window.tenuvault.storage.setItem("tenuvault_tenants", "[]"),
-      window.tenuvault.storage.setItem("tenuvault.onboarding.draft", ${JSON.stringify(JSON.stringify({ step, tenant: "contoso.onmicrosoft.com", clientId: CLIENT_ID, displayName: "Contoso", account: null, signedInAt: NOW }))}),
+      window.tenuvault.storage.setItem("tenuvault.onboarding.draft", ${JSON.stringify(JSON.stringify({ method: "ownApp", savedAt: Date.now(), step, tenant: "contoso.onmicrosoft.com", clientId: CLIENT_ID, displayName: "Contoso", account: null, signedInAt: NOW }))}),
     ])`)
     await setTheme(theme)
     await evaluate(`location.hash = "#/portal/onboarding"; location.reload()`)

@@ -49,9 +49,9 @@ describe("tenantStorage", () => {
     ["a draft older than three days", true, 3 * 86_400_000 + 1, false],
     ["a draft without a save time", true, null, false],
   ] as const)("protects the sign-in of %s: %s", async (_name, hasAccount, age, protectedTenant) => {
-    const draft = { step: 2, tenant: "ORPHANED-TENANT", clientId: "client", displayName: "",
+    const draft = { method: "ownApp", step: 2, tenant: "ORPHANED-TENANT", clientId: "client", displayName: "",
       account: hasAccount ? { tenantId: "ORPHANED-TENANT", clientId: "client", username: "admin" } : null,
-      ...(age === null ? {} : { signedInAt: Date.now() - age }) }
+      ...(age === null ? {} : { signedInAt: Date.now() - age, savedAt: Date.now() - age }) }
     bridge.storage.getItemSync.mockImplementation(key => key === "tenuvault.onboarding.draft" ? JSON.stringify(draft) : null)
     const { tenantStorage } = await import("../src/renderer/overrides/tenant-storage")
     tenantStorage.getItem(TENANTS_KEY)

@@ -33,7 +33,9 @@ The wizard has four steps: **Connect**, **Check**, **Storage** and **First backu
 
 ### Continue where you left off
 
-TenuVault saves your progress on this computer, in its encrypted app store: the step, the tenant ID, the client ID, the display name, and a sign-in to a tenant that is not saved yet. No token is kept in this record. Your progress survives a restart, so you can close TenuVault while you run the setup script or wait for another administrator. When you come back, TenuVault skips the welcome screen and the setup says **Welcome back. Continue where you left off.**. A saved sign-in is resumed only while it is still signed in on this computer; otherwise you sign in again. The **First backup** step is not resumed.
+TenuVault keeps unfinished setup on this computer in its encrypted app store for up to three days. You can close the app while you run the setup script or wait for another administrator. When you return to your own app registration setup, check the tenant ID and client ID shown on the connection or sign-in screen. Select **Start over** to clear that setup and choose a connection method again.
+
+If you chose the TenuVault app, setup returns to its sign-in screen when that option is available. If it’s unavailable, you’ll see the connection choices. Drafts from older versions may also return to the connection choices. A saved sign-in resumes only while you’re still signed in on this computer. The **First backup** step starts fresh.
 
 ## Set up your own app registration
 
