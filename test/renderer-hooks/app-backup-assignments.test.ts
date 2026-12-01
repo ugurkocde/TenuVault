@@ -116,3 +116,13 @@ it("refuses a result for another app", async () => {
   expect(node.textContent).toContain("did not match this app")
   expect(node.textContent).not.toContain("Wrong app is targeted")
 })
+
+it("renders a partial result without notes or userContext", async () => {
+  api.assignments.mockResolvedValue({ appId: "app", status: "device-targeted", summary: "A device assignment includes this PC.", checkedAt: new Date().toISOString(), steps: ["No targeting change is indicated."], warnings: [], assignments: [] } as unknown as AppAssignmentCheck)
+  const capture = await mount()
+  expect(node.textContent).toContain("A device assignment includes this PC.")
+  expect(node.textContent).not.toContain("Assignments checked for:")
+  expect(button("Start backup").disabled).toBe(false)
+  await act(async () => button("Start backup").click())
+  expect(capture).toHaveBeenCalledExactlyOnceWith("app")
+})
