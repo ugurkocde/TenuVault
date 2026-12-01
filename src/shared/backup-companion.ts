@@ -1,3 +1,4 @@
+import { recordedCoverage } from "./backup-outcomes"
 import { isLargeBackup } from "./backup-storage"
 import { isBackupName } from "./intune/backup-names"
 
@@ -29,7 +30,7 @@ export function matchingCompanions(id: string, metadata: RunManifest, otherId: u
 }
 
 export function completeHalf(metadata: RunManifest | null | undefined): boolean {
-  return !!metadata && ["success", "succeeded"].includes(String(metadata.Status).toLowerCase()) && metadata.Coverage === "Complete" && metadata.Failures === 0
+  return !!metadata && ["success", "succeeded"].includes(String(metadata.Status).toLowerCase()) && recordedCoverage(metadata) === "Complete" && metadata.Failures === 0
     && Object.values(metadata.LargeItems ?? {}).every((index: any) => index.complete === true)
 }
 

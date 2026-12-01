@@ -35,6 +35,7 @@ export class TokenError extends Error {}
 export interface GraphAnswer {
   code?: string
   message?: string
+  detailMessages?: string[]
 }
 
 /**
@@ -177,6 +178,16 @@ function graphErrorMessage(status: number): string {
   return `Microsoft Graph request failed (HTTP ${status}).`
 }
 
+function nestedMessages(source: unknown): string[] {
+  if (!source || typeof source !== "object") return []
+  const { message, details, innerError } = source as Record<string, unknown>
+  return [
+    ...(typeof message === "string" ? [message] : []),
+    ...(Array.isArray(details) ? details.flatMap(nestedMessages) : []),
+    ...nestedMessages(innerError),
+  ]
+}
+
 /**
  * What a refused request's body says. Most of Graph answers `{ error: { code, message } }`; the role
  * management endpoints answer `{ errorCode, message }`; some answer an HTML page or nothing at all,
@@ -192,7 +203,9 @@ export function graphAnswer(text: string): GraphAnswer {
   if (!body || typeof body !== "object") return {}
   const { error, errorCode, message } = body as { error?: unknown; errorCode?: unknown; message?: unknown }
   const source = error && typeof error === "object" ? (error as { code?: unknown; message?: unknown }) : { code: errorCode, message }
+  const detailMessages = nestedMessages({ ...source, message: undefined })
   return {
+    ...(detailMessages.length ? { detailMessages } : {}),
     ...(typeof source.code === "string" && source.code ? { code: source.code } : {}),
     ...(typeof source.message === "string" && source.message ? { message: source.message } : {}),
   }

@@ -94,6 +94,8 @@ export interface ServiceModule {
 const intune = (family: string, folders: readonly string[], options: Parameters<typeof part>[4] = {}) =>
   part(folders, [[`${family}.Read.All`, `${family}.ReadWrite.All`]], [[`${family}.Read.All`]], [[`${family}.ReadWrite.All`]], options)
 
+export const OMA_SECRET_RESTORE_SCOPE = "DeviceManagementConfiguration.ReadWrite.All"
+
 export const MODULES: readonly ServiceModule[] = [
   {
     id: "intune",

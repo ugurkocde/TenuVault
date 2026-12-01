@@ -1,3 +1,4 @@
+import { stagedPackActions } from "./auth/staged-pack-actions"
 import { discoverAzureResources } from "../shared/azure-discovery"
 import { ORGANIZATIONS, resolveOnboardingTenant } from "./auth/onboarding-tenant"
 import { START_NOW_REMOVED_REASON, TENUVAULT_APP_UNAVAILABLE, TENUVAULT_CLIENT_ID } from "../shared/tenant-connection"
@@ -985,6 +986,11 @@ async function bootstrap(): Promise<void> {
       const staged = stageConnectionCache(cache, TENUVAULT_CLIENT_ID)
       return auth.signInForPack(tenant, staged.plugin, pack, checkOnly)
     },
+    recheck: async (tenant, pack) => {
+      const account = accounts.get(tenant)
+      if (account?.clientId !== TENUVAULT_CLIENT_ID) throw new ConnectionSwitchError("sign_in_required", "Microsoft needs you to sign in. Select Sign in to continue.")
+      await auth.silentPackCheck(account, stageConnectionCache(cache, TENUVAULT_CLIENT_ID).plugin, pack)
+    },
   })
 
   const metadataAccess = privilegedRestoreEnabled ? new AppMetadataAccess(directoryStore, {
@@ -1820,11 +1826,13 @@ async function bootstrap(): Promise<void> {
     catch (error) { return { status: "error", issue: wizardFailure(error).error } }
     // Consent is a browser receipt only. wizardStage checks the signed-in tenant and the permissions Microsoft returns.
     if (tenant === ORGANIZATIONS && action !== "open" && action !== "handoff") return { status: "error", issue: { code: "invalid_request", message: "Sign in first to check permissions." } }
+    // The tenant is not connected yet, so its account lives only in this request's staged cache. After a confirmed
+    // consent Check again signs in once without a prompt, then waits with silent token requests for that account.
     return packConsent.act(tenant, pack, action, async id => {
       if (wizardExistingTenant(id) || !await license.tenuvaultAppEnabled(true) || wizardExistingTenant(id)) return null
       const packs = tenantPermissionPacks(choice, { azure: false, audit: false })
       return [{ id: "onboarding-backup", label: "selected backup", resource: "graph", scopes: [...new Set(packs.flatMap(item => item.scopes))] }, ...packs]
-    }).finally(returnToApp)
+    }, stagedPackActions(auth, cache)).finally(returnToApp)
   })
   handleTrusted("setup:enrollOwnApp", (_event, tenant, clientId, profile, value) => {
     try {
@@ -1882,6 +1890,15 @@ async function bootstrap(): Promise<void> {
         if (azureStorageSession(id, wizardId)?.account.homeAccountId !== homeAccountId ||
           !license.connectMethodEnabledNow("tenuvaultApp")) throw changed()
       },
+      recheck: async (id, selectedPack) => {
+        const session = azureStorageSession(id, wizardId)
+        const changed = () => new ConnectionSwitchError("wrong_account", "The sign-in changed. Choose storage again.")
+        if (!session) throw changed()
+        const staged = stageConnectionCache(wizardId === undefined ? cache : { get: key => session.cache?.[key] ?? null }, TENUVAULT_CLIENT_ID)
+        await auth.silentPackCheck(session.account, staged.plugin, selectedPack)
+        if (azureStorageSession(id, wizardId)?.account.homeAccountId !== session.account.homeAccountId ||
+          !license.connectMethodEnabledNow("tenuvaultApp")) throw changed()
+      },
     }).finally(returnToApp)
   })
   const fetchPendingAzure = withNetworkErrors((input, init) => chromiumFetch(input, { ...init, redirect: "error" }))
@@ -1915,12 +1932,10 @@ async function bootstrap(): Promise<void> {
     if (action !== "check") return packConsent.act(tenant, pack.id, action, async () => [pack]).finally(returnToApp)
     const account = accounts.get(tenant)
     if (!account) return { status: "waiting", issue: { code: "sign_in_required", message: "Sign in to the TenuVault app again, then check restore access." } }
-    try {
-      const staged = stageConnectionCache(cache, TENUVAULT_CLIENT_ID)
-      await auth.temporaryGraphToken(tenant, staged.plugin, pack.scopes)
-    } catch {
-      return { status: "waiting", issue: { code: "approval_pending", message: "Restore permissions could not be verified for your account. Confirm approval and check again." } }
-    }
+    // Right after a confirmed consent this waits for Microsoft to apply the grant: silent token requests only.
+    const checked = await packConsent.checkGrant(tenant, pack, async () => { await auth.temporaryGraphToken(tenant, stageConnectionCache(cache, TENUVAULT_CLIENT_ID).plugin, pack.scopes) },
+      () => ({ status: "waiting", issue: { code: "approval_pending", message: "Restore permissions could not be verified for your account. Confirm approval and check again." } }))
+    if (checked.status !== "verified") return checked
     if (JSON.stringify(packForService()) !== JSON.stringify(pack) || accounts.get(tenant)?.homeAccountId !== account.homeAccountId ||
       !license.connectMethodEnabledNow("tenuvaultApp") ||
       !connections.addVerifiedGraphScopes(tenant, record, pack.scopes, moduleSettings.restoreAccessEntries(tenant, id))) return unavailable

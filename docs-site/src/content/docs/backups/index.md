@@ -183,7 +183,9 @@ The result says whether the backup finished and can be used. Coverage says wheth
 | Left out | The sign-in could not read the type. The reason names the cause: a permission or its admin consent is missing, your account has no role that can read it, the tenant has no license for the product or never set it up, or only a signed-in admin can read it and the backup ran as the Backup Reader. | Incomplete |
 | Not read | The type, or some of its objects, could not be read, for example because Microsoft Graph returned an error, did not answer, or asked for a longer pause than a backup waits. | Incomplete |
 
-The Dashboard and Backup History show **Coverage incomplete** separately from the run result. **Backup Progress** and **Backup Details** show separate counts for missing access and failures. Open **Details** to see a list grouped by service. **Add access** opens the tenant’s services in Settings when a saved backup records missing access. If the only gaps are types left out for missing access, the backup is **Completed**, counts as successful, and satisfies the scheduled slot without a retry or a failure alert. A refused read on a type with a verified grant, an incomplete capture of a readable type, or a storage failure counts against the success rate. When the backup saved other policies, its result is **Completed with warnings**.
+The Dashboard and Backup History show **Coverage incomplete** separately from the run result. **Backup Progress** and **Backup Details** show separate counts for missing access and failures. Open **Details** to see a list grouped by service. **Add access** opens the tenant’s services in Settings when a saved backup records missing access. If the only gaps are types left out for missing access, the backup is **Completed**, counts as successful, and satisfies the scheduled slot without a retry or a failure alert. A refused read on a type with a verified grant, an incomplete capture of a readable type, or a storage failure does not count as completed without warnings on the Dashboard. When the backup saved other policies, its result is **Completed with warnings**.
+
+A device configuration profile can still be saved when Microsoft requires Intune restore access to read its encrypted OMA-URI value. Backup Details lists the profile under **Encrypted value not saved: needs restore access**. Select **Add access**, then run a new manual backup to capture the value.
 
 One case is different: when every selected type was left out, the backup read nothing and holds nothing. It ends as **Failed** with "Backup failed: nothing could be read" and the cause most of the types share, for example a missing permission or a product the tenant has no license for. Scheduled backups retry it, a failure is notified, and older backups are kept. A backup whose types are all empty or not set up in the tenant did read the tenant and stays **Complete**.
 
@@ -232,7 +234,7 @@ Click an entry to open its **Backup Details**:
 
 ## Where to see backups at a glance
 
-* The [Dashboard](/tenants/#the-tenant-dashboard) shows the last backup, success rate, next automatic backup and Tenant Health of the selected tenant.
+* The [Dashboard](/tenants/#the-tenant-dashboard) shows the last backup, the share of backups completed without warnings, the next automatic backup and Tenant Health of the selected tenant.
 * The [All tenants](/tenants/#the-all-tenants-overview) page shows the last backup of every tenant.
 
 ## Plan requirements
