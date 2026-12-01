@@ -1,5 +1,6 @@
 import { DEFAULT_ONBOARDING_CHOICE, ONBOARDING_ENTRA_CHOICE } from "../../shared/services/onboarding"
 import type { PermissionChoice } from "../../shared/services/manifest"
+import type { SignInMethod } from "../../shared/tenant-connection"
 import type { SignedInAccount } from "../../shared/ipc"
 import { bridge } from "./bridge"
 
@@ -11,6 +12,7 @@ import { bridge } from "./bridge"
 export interface OnboardingDraft {
   /** The first backup and staged public sign-ins are never resumed. */
   step: -2 | 0 | 1 | 2 | 4
+  method: SignInMethod
   services?: PermissionChoice
   tenant: string
   clientId: string
@@ -21,7 +23,7 @@ export interface OnboardingDraft {
 
 const KEY = "tenuvault.onboarding.draft"
 
-export const EMPTY_DRAFT: OnboardingDraft = { step: -2, tenant: "", clientId: "", displayName: "", account: null }
+const EMPTY_DRAFT: OnboardingDraft = { step: -2, method: "ownApp", tenant: "", clientId: "", displayName: "", account: null }
 
 const text = (value: unknown, max = 256) => (typeof value === "string" ? value.slice(0, max) : "")
 
@@ -50,27 +52,37 @@ function recentAccount(value: Record<string, unknown>, now = Date.now()): Signed
   return account && signedInAt <= now && now - signedInAt < PENDING_SIGN_IN_MAX_AGE_MS ? account : null
 }
 
+function expiredDraft(savedAt: unknown, now = Date.now()): boolean {
+  return typeof savedAt === "number" && (!Number.isFinite(savedAt) || savedAt > now || now - savedAt >= PENDING_SIGN_IN_MAX_AGE_MS)
+}
+
 /** The saved draft, or null when there is none or it cannot be read. An expired sign-in is left out. */
 export function loadOnboardingDraft(): OnboardingDraft | null {
   try {
     const raw = bridge.storage.getItemSync(KEY)
     if (!raw) return null
     const value = JSON.parse(raw) as Record<string, unknown>
+    if (expiredDraft(value.savedAt)) return null
     const legacyServicesStep = value.step === -1 || value.reconfirm === true
     const step = legacyServicesStep ? -2 : value.step === 0 || value.step === 1 || value.step === 2 || value.step === 4 ? value.step : -2
     const saved = value.services as PermissionChoice | undefined
     const services = !legacyServicesStep && (saved?.entra?.access === "backup" || saved?.conditionalAccess?.access === "backup")
       ? ONBOARDING_ENTRA_CHOICE : DEFAULT_ONBOARDING_CHOICE
-    const account = legacyServicesStep ? null : recentAccount(value)
+    const method = value.method
+    if (legacyServicesStep || typeof value.savedAt !== "number" || (method !== "ownApp" && method !== "tenuvaultApp")) {
+      return { ...EMPTY_DRAFT, services }
+    }
+    const account = method === "ownApp" ? recentAccount(value) : null
     const draft: OnboardingDraft = {
+      method,
       step: (step === 2 || step === 4) && !account ? 1 : step,
-      tenant: text(value.tenant),
-      clientId: text(value.clientId),
-      displayName: text(value.displayName),
+      tenant: method === "ownApp" ? text(value.tenant) : "",
+      clientId: method === "ownApp" ? text(value.clientId) : "",
+      displayName: method === "ownApp" ? text(value.displayName) : "",
       account,
       services,
     }
-    return !legacyServicesStep && isEmptyDraft(draft) ? null : draft
+    return isEmptyDraft(draft) ? null : draft
   } catch {
     return null
   }
@@ -84,7 +96,9 @@ export function pendingSignInTenant(now = Date.now()): string | null {
   try {
     const raw = bridge.storage.getItemSync(KEY)
     if (!raw) return null
-    return recentAccount(JSON.parse(raw) as Record<string, unknown>, now)?.tenantId.toLowerCase() ?? null
+    const value = JSON.parse(raw) as Record<string, unknown>
+    if (value.method !== "ownApp" || typeof value.savedAt !== "number" || expiredDraft(value.savedAt, now)) return null
+    return recentAccount(value, now)?.tenantId.toLowerCase() ?? null
   } catch {
     return null
   }
@@ -113,9 +127,18 @@ function signedInAt(tenantId: string): number {
 
 /** Saves the draft, or removes it when it is empty. Writes run in order; a failure only logs. */
 export function saveOnboardingDraft(draft: OnboardingDraft): void {
-  const write = () => (isEmptyDraft(draft)
-    ? bridge.storage.removeItem(KEY)
-    : bridge.storage.setItem(KEY, JSON.stringify(draft.account ? { ...draft, signedInAt: signedInAt(draft.account.tenantId) } : draft)))
+  const saved: OnboardingDraft = draft.method === "tenuvaultApp"
+    ? { ...EMPTY_DRAFT, method: draft.method, step: draft.step === -2 ? -2 : 1, services: draft.services }
+    : draft
+  const savedAt = Date.now()
+  const write = () => {
+    if (isEmptyDraft(saved)) return bridge.storage.removeItem(KEY)
+    return bridge.storage.setItem(KEY, JSON.stringify({
+      ...saved,
+      savedAt,
+      ...(saved.account ? { signedInAt: signedInAt(saved.account.tenantId) } : {}),
+    }))
+  }
   pending = pending.then(write).catch((error: unknown) => console.error("Could not save the setup progress:", error))
 }
 

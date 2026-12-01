@@ -228,6 +228,10 @@ const extended = [
   ["33-restore-scope", "Review authentication flows in a lab build or see stable restore availability."],
   ["34-check-app-permissions", "Review additional Entra backup permissions for the TenuVault app."],
 ]
+extended.push(
+  ["35-resumed-own-sign-in", "Continue setup with the saved app registration."],
+  ["36-old-draft-method-choice", "Choose a connection method after opening an older setup draft."],
+)
 const captureScenes = process.env.SHOT_ALL || process.env.SHOT_STATES
   ? [...scenes, ...extended].sort(([a], [b]) => a.localeCompare(b)) : scenes
 let exitCode = 0
@@ -273,11 +277,13 @@ try {
       const expanded = ["04-missing-permissions", "23-check-partial-expanded", "31-check-permission-names"].includes(state)
       const partial = ["16-check-partial", "23-check-partial-expanded", "31-check-permission-names"].includes(state)
       const resume = ["03-check", "03-check-entra", "04-missing-permissions", "05-storage", "06-first-backup", "14-check-wait", "15-check-no-access", "17-storage-azure", "18-backup-complete"].includes(state)
+      const resumedSignIn = state === "35-resumed-own-sign-in"
+      const legacyDraft = state === "36-old-draft-method-choice"
       const services = {
         ...(resume && expanded ? { entra: { access: "backup" }, conditionalAccess: { access: "backup" } } : {}),
         intune: { access: "backup" },
       }
-      const draft = { step: resume ? 4 : -2, tenant: resume ? TENANTS[0].guid : "", clientId: resume ? CLIENT_ID : "", displayName: "", signedInAt: Date.now(), account: resume ? MOCK.accounts[0] : null, services }
+      const draft = { ...(!legacyDraft && { method: "ownApp", savedAt: Date.now() }), step: resume ? 4 : resumedSignIn || legacyDraft ? 1 : -2, tenant: resume || resumedSignIn || legacyDraft ? TENANTS[0].guid : "", clientId: resume || resumedSignIn || legacyDraft ? CLIENT_ID : "", displayName: "", signedInAt: Date.now(), account: resume ? MOCK.accounts[0] : null, services }
       await main.evaluate(`fixtureScene(${JSON.stringify(state)}, ${welcome ? "null" : JSON.stringify(JSON.stringify(draft))})`)
       const tenants = restore || restoreScope || sidebar ? MOCK.tenants.map(tenant => ({ ...tenant, credentials: { ...tenant.credentials, appId: restoreAppId } })) : []
       await evaluate(`Promise.all([
@@ -310,6 +316,11 @@ try {
         await showing("Allow restore for Intune")
       } else if (sidebar) {
         await showing("Needs access")
+      } else if (resumedSignIn) {
+        await showing("Sign in to your tenant")
+        await showing(baseline ? "Welcome back." : "Start over")
+      } else if (legacyDraft) {
+        await showing("How do you want to connect?")
       } else if (resume) {
         await showing(state === "14-check-wait" ? "Checking permissions" : state === "15-check-no-access" ? "TenuVault can't read any" : "You're ready to back up Intune.")
         if (state === "03-check-entra") {

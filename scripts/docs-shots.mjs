@@ -136,7 +136,7 @@ export async function captureDocs({ main, send, evaluate, go, click, assertText,
   await capture('audit-log', '#/portal/audit', 'Audit Log')
   // The 0.6 wizard has four steps: Connect, Check, Storage and First backup. Connect starts with the
   // sign-in method; the own app registration path opens "Create your TenuVault app registration".
-  const draft = value => evaluate(`window.tenuvault.storage.setItem('tenuvault.onboarding.draft', JSON.stringify(${JSON.stringify(value)}))`)
+  const draft = value => evaluate(`window.tenuvault.storage.setItem('tenuvault.onboarding.draft', JSON.stringify(${JSON.stringify({ method: "ownApp", savedAt: Date.now(), ...value })}))`)
   // These actions sit under "Can't sign in as an admin here?", which starts closed.
   const openAdminHelp = () => evaluate(`[...document.querySelectorAll('[data-tenant-connect] details')].find(d => d.querySelector('summary')?.innerText.includes('admin here')).open = true`)
   // The wizard images keep the docs-site size of 1440 by 900 pixels; the other captures are twice that.

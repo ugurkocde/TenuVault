@@ -97,7 +97,7 @@ export default function OnboardingPage() {
   const [services, setServices] = useState<PermissionChoice>(initial?.services ?? DEFAULT_ONBOARDING_CHOICE)
   const [reviewingEntra, setReviewingEntra] = useState(false)
   const [permissionCheck, setPermissionCheck] = useState<{ account: SignedInAccount; services: PermissionChoice; result: PermissionResult } | null>(null)
-  const [method, setMethod] = useState<SignInMethod>("ownApp")
+  const [method, setMethod] = useState<SignInMethod>(initial?.method ?? "ownApp")
   const [available, setAvailable] = useState(EMPTY_METHODS)
   const [publicTenant, setPublicTenant] = useState("")
   const [publicBusy, setPublicBusy] = useState(false)
@@ -120,7 +120,7 @@ export default function OnboardingPage() {
   const [organization, setOrganization] = useState<{ account: SignedInAccount; name: string } | null>(null)
   const [completedCheck, setCompletedCheck] = useState<{ account: SignedInAccount; services: PermissionChoice } | null>(null)
   const [firstBackupLabel, setFirstBackupLabel] = useState("")
-  const [resumed, setResumed] = useState(Boolean(initial && (initial.step > 0 || initial.account)))
+  const [resumed, setResumed] = useState(Boolean(initial && (initial.step !== -2)))
   const [checkingResume, setCheckingResume] = useState(Boolean(initial?.account))
   const [choice, setChoice] = useState<StorageChoice | null>(null)
   const [storageBlocker, setStorageBlocker] = useState<string | null>(null)
@@ -177,16 +177,22 @@ export default function OnboardingPage() {
   }, [])
 
   useEffect(() => {
-    if (step !== -2 && step !== 4) return
+    if (step !== -2 && step !== 4 && method !== "tenuvaultApp") return
     let current = true
     const check = (key: keyof MethodAvailability, read?: () => Promise<boolean>) => {
       void (read?.() ?? Promise.resolve(false)).catch(() => false).then(enabled => {
-        if (current) setAvailable(previous => ({ ...previous, [key]: enabled }))
+        if (!current) return
+        setAvailable(previous => ({ ...previous, [key]: enabled }))
+        if (!enabled && method === "tenuvaultApp" && resumed) {
+          setMethod("ownApp")
+          setResumed(false)
+          setStep(-2)
+        }
       })
     }
     check("tenuvaultApp", bridge.auth.tenuvaultAppAvailable)
     return () => { current = false }
-  }, [step])
+  }, [step, method, resumed])
 
   // A resumed sign-in counts only while it is still signed in on this computer. The check no longer
   // applies once the admin switched accounts, ran the setup again or signed in anew.
@@ -222,7 +228,7 @@ export default function OnboardingPage() {
 
   useEffect(() => {
     if (step === 3) clearOnboardingDraft()
-    else if (method === "ownApp") saveOnboardingDraft({ step, ...fields, account, services })
+    else saveOnboardingDraft({ step, method, ...fields, account, services })
   }, [step, fields, account, services, method])
 
   useEffect(() => {
@@ -331,7 +337,7 @@ export default function OnboardingPage() {
     resumeCheck.current = false
     const next = { ...fields, tenant: result.tenantId, clientId: result.clientId }
     setFields(next)
-    saveOnboardingDraft({ step: 1, ...next, account: null, services })
+    saveOnboardingDraft({ step: 1, method: "ownApp", ...next, account: null, services })
     setAddError(null)
     if (account) {
       setReleasing(true)
@@ -391,7 +397,7 @@ export default function OnboardingPage() {
     }
     const next = { tenant: connection.tenantId, clientId: connection.clientId, displayName: connection.name }
     setFields(next)
-    saveOnboardingDraft({ step: 1, ...next, account: null, services })
+    saveOnboardingDraft({ step: 1, method: "ownApp", ...next, account: null, services })
     setStep(1)
   }
 
@@ -472,8 +478,8 @@ export default function OnboardingPage() {
     setStep(1)
   }
 
-  const chooseMethod = async (next: SignInMethod) => {
-    if (releasing || (next !== "ownApp" && available[next] !== true)) return
+  const chooseMethod = async (next: SignInMethod | null) => {
+    if (releasing || (next === "tenuvaultApp" && available[next] !== true)) return
     setPublicError("")
     if (account && method === "ownApp" && !connected(account.tenantId)) {
       setReleasing(true)
@@ -489,7 +495,9 @@ export default function OnboardingPage() {
     setChoice(null)
     setPublicError("")
     setAddError(null)
-    setMethod(next)
+    resumeCheck.current = false
+    setResumed(false)
+    setMethod(next ?? "ownApp")
     setRetryTenant(undefined)
     setConsentStatus("")
     setPublicTenant("")
@@ -497,8 +505,11 @@ export default function OnboardingPage() {
     setSetup(null)
     setSetupNotice("")
     setAutoSignIn(null)
-    if (next !== "ownApp") saveOnboardingDraft({ step: -2, tenant: "", clientId: "", displayName: "", account: null, services })
-    setStep(next === "ownApp" ? 0 : 1)
+    if (next === null) {
+      clearOnboardingDraft()
+      setServices(DEFAULT_ONBOARDING_CHOICE)
+    }
+    setStep(next === null ? -2 : next === "ownApp" ? 0 : 1)
   }
 
   const signedInShared = (result: WizardSignInResult) => {
@@ -827,8 +838,14 @@ export default function OnboardingPage() {
       </li>)}</ul>
     </div>}
   </div>
-  const resumeMessage = resumed && !addError && !publicError && !setupError &&
+  const resumedRegistration = resumed && method === "ownApp" && (step === 0 || step === 1)
+    && initial?.tenant && initial.clientId && fields.tenant === initial.tenant && fields.clientId === initial.clientId
+  const resumeMessage = resumed && step !== -2 && !addError && !publicError && !setupError &&
     <p role="status" className="text-center text-xs text-muted-foreground">Welcome back. Continue where you left off.</p>
+
+  if (resumed && method === "tenuvaultApp" && available.tenuvaultApp !== true) {
+    return <p role="status" className="p-6 text-center text-sm text-muted-foreground">Checking availability...</p>
+  }
 
   return (
     <div className="flex min-h-[calc(100vh-56px)] flex-col px-4 py-6 sm:px-6">
@@ -1208,6 +1225,11 @@ export default function OnboardingPage() {
               </div>}
             </div>
           )}
+          {resumedRegistration && <div className="mt-4 space-y-1 text-center text-xs text-muted-foreground">
+            <p className="break-words">Continuing setup for tenant {fields.tenant} with app registration {fields.clientId}.</p>
+            <button type="button" className={onboardingLink} disabled={releasing || setupRunning || checkingResume} onClick={() => void chooseMethod(null)}>Start over</button>
+            {publicError && <p role="alert">{publicError}</p>}
+          </div>}
           {step < 2 && resumeMessage && <div className="mt-4">{resumeMessage}</div>}
         </div>
         {succeeded && <SetupDiagnosticsCard />}
