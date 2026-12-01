@@ -9,7 +9,7 @@ import { ApplicationRestoreDisclosure } from "./ApplicationRestoreDisclosure"
 import { AddPermissions } from "./AddPermissions"
 import { useEffect, useId, useRef, useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
-import { AlertCircle, CheckCircle2, ExternalLink, Loader2, MinusCircle, RefreshCw } from "lucide-react"
+import { AlertCircle, CheckCircle2, ExternalLink, Loader2, MinusCircle, RefreshCw, User } from "lucide-react"
 import { Link, useLocation, useSearchParams } from "react-router-dom"
 import { Button } from "~/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card"
@@ -123,6 +123,7 @@ function Service({ service, conditionalAccess, report, busy, toggle, run }: { se
   return <section id={`service-${service.id}`} className="scroll-mt-4 rounded-2xl border border-border p-4" data-service={service.id}>
     <div className="flex items-center justify-between gap-3">
       <div className="flex flex-wrap items-center gap-2">
+        {service.id === "entra" && <User className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />}
         <h3 className="font-medium text-gray-900">{label}</h3>
         {needsAccess && <span className="rounded-full bg-secondary px-2 py-0.5 text-xs font-medium text-gray-700">Needs access</span>}
       </div>
