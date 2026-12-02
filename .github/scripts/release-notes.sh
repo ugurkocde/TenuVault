@@ -42,6 +42,10 @@ while IFS=$'\t' read -r hash subject; do
     changes+="- $subject ([${hash:0:7}](https://github.com/$repo/commit/$hash))"$'\n'
   fi
 done < <(git log --first-parent --format='%H%x09%s' "${range[@]}")
+if [ "$channel" = "stable" ] && [ -f ".github/release-notes/$tag.md" ]; then
+  cat ".github/release-notes/$tag.md"
+  printf '\n'
+fi
 if [ -n "$changes" ]; then
   if [ -z "$previous" ] && [ -f .github/initial-release-notes.md ]; then
     cat .github/initial-release-notes.md

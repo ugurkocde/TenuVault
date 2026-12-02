@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useState, type ReactNode } from "react"
 import { X } from "lucide-react"
 import { GroupAccessCard } from "../GroupAccess"
 import { GroupCountLabel, GroupSearch, useGroupCounts, type GroupDirectory } from "../GroupSearch"
@@ -130,6 +130,20 @@ export function assignmentPickerBlockers(spec: OibAssignmentSpec, targets: Assig
   }
 }
 
+function SelectionChip({ name, id, notFound, onRemove, children }: {
+  name: string
+  id: string
+  notFound?: boolean
+  onRemove: () => void
+  children?: ReactNode
+}) {
+  return <li className={cn("inline-flex max-w-full flex-wrap items-center gap-x-2 rounded-full py-1 pl-3 pr-1 text-xs", notFound ? "bg-red-50 text-red-800 dark:bg-red-950 dark:text-red-200" : "bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-200")}>
+    <span className="truncate" title={id}>{name}{notFound && " (not found in this tenant)"}</span>
+    {children}
+    <button type="button" className="rounded-full p-1 hover:bg-white/70 dark:hover:bg-white/15" aria-label={`Remove ${name}`} onClick={onRemove}><X className="h-3 w-3" aria-hidden="true" /></button>
+  </li>
+}
+
 function GroupPicker({ state, directory, list, onChange, label, hint, blocked, scope, used, exclusionNotice }: {
   state: AssignmentState
   directory: GroupDirectory
@@ -152,11 +166,9 @@ function GroupPicker({ state, directory, list, onChange, label, hint, blocked, s
     <p className="mt-0.5 text-xs text-gray-500">{used ? hint : `Not used: no ${scope} policy is selected.`}</p>
     {list.length > 0 && <ul className="mt-2 flex flex-wrap gap-2" aria-label={label}>{list.map(group => {
       const notFound = data.missing.includes(group.id)
-      return <li key={group.id} className={cn("inline-flex max-w-full flex-wrap items-center gap-x-2 rounded-full py-1 pl-3 pr-1 text-xs", notFound ? "bg-red-50 text-red-800" : "bg-gray-100 text-gray-800")}>
-        <span className="truncate" title={group.id}>{groupName(data, group.id)}{notFound && " (not found in this tenant)"}</span>
+      return <SelectionChip key={group.id} name={groupName(data, group.id)} id={group.id} notFound={notFound} onRemove={() => onChange(list.filter(entry => entry.id !== group.id))}>
         {!notFound && <GroupCountLabel counts={counts?.[group.id]} scope={scope} />}
-        <button type="button" className="rounded-full p-1 hover:bg-white/70" aria-label={`Remove ${groupName(data, group.id)}`} onClick={() => onChange(list.filter(entry => entry.id !== group.id))}><X className="h-3 w-3" aria-hidden="true" /></button>
-      </li>
+      </SelectionChip>
     })}</ul>}
     {used && <>
       {exclusionNotice && <p className="mt-1 text-xs text-amber-800">{exclusionNotice}</p>}
@@ -220,12 +232,46 @@ export function AssignmentEditor({ state, targets, accessMissing, accessContext,
   const device = scopeUsed(targets, spec, "device")
   const user = scopeUsed(targets, spec, "user")
   const { inclusions, exclusions } = assignmentPickerBlockers(spec, targets)
-  return <>
-    {accessMissing && <GroupAccessCard tenant={tenant} context={accessContext} onRecheck={() => {
-      update(d => ({ ...d, readable: null, missing: [] }))
-      onRecheck?.()
-    }} />}
-    <div hidden={accessMissing} className="space-y-5">
+  const missingAlert = unknown.length > 0 && <p role="alert" className="rounded-2xl bg-red-50 px-4 py-3 text-sm text-red-800">{unknown.length === 1 ? "A group was" : `${unknown.length} groups were`} not found in {tenant.name}. Remove {unknown.length === 1 ? "it" : "them"} to continue.</p>
+  if (accessMissing) {
+    const groupLists = [
+      ["deviceGroups", "Device groups"],
+      ["userGroups", "User groups"],
+      ["excludeDeviceGroups", "Excluded device groups"],
+      ["excludeUserGroups", "Excluded user groups"],
+    ] as const
+    const hasChosenGroups = specGroupIds(spec).length > 0
+    const chosenFilters = Object.entries(spec.filters).flatMap(([platform, choice]) => choice ? [{ platform: platform as FilterPlatform, ...choice }] : [])
+    return <div className="space-y-4">
+      <GroupAccessCard tenant={tenant} context={accessContext} verifyingSelection={hasChosenGroups} onRecheck={() => {
+        update(d => ({ ...d, readable: null, missing: [] }))
+        onRecheck?.()
+      }} />
+      {(hasChosenGroups || chosenFilters.length > 0) && <div className="space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <p className="text-sm font-medium text-gray-800 dark:text-gray-200">Selected assignments</p>
+          <button type="button" className="rounded-full border border-gray-300 px-3 py-1 text-xs hover:bg-gray-100 dark:border-gray-700 dark:text-gray-200 dark:hover:bg-gray-800" onClick={() => setSpec(s => ({ ...emptySpec(), unmarked: s.unmarked }))}>Remove all</button>
+        </div>
+        {groupLists.map(([key, label]) => spec[key].length > 0 && <div key={key}>
+          <p className="text-xs font-medium text-gray-600 dark:text-gray-300">{label}</p>
+          <ul className="mt-2 flex flex-wrap gap-2" aria-label={label}>{spec[key].map(group =>
+            <SelectionChip key={group.id} name={data.names[group.id] ?? group.name ?? group.id} id={group.id} notFound={data.missing.includes(group.id)}
+              onRemove={() => setSpec(s => ({ ...s, [key]: s[key].filter(entry => entry.id !== group.id) }))} />
+          )}</ul>
+        </div>)}
+        {chosenFilters.length > 0 && <div>
+          <p className="text-xs font-medium text-gray-600 dark:text-gray-300">Assignment filters</p>
+          <ul className="mt-2 flex flex-wrap gap-2" aria-label="Assignment filters">{chosenFilters.map(({ platform, id, name, mode }) =>
+            <SelectionChip key={platform} name={`${FILTER_PLATFORM_LABELS[platform]} filter: ${name ?? id} (${mode})`} id={id}
+              onRemove={() => setSpec(s => ({ ...s, filters: { ...s.filters, [platform]: undefined } }))} />
+          )}</ul>
+        </div>}
+      </div>}
+      {missingAlert}
+    </div>
+  }
+  return (
+    <div className="space-y-5">
       <GroupPicker state={state} directory={directory} list={spec.deviceGroups} onChange={list => setSpec(s => ({ ...s, deviceGroups: list }))} blocked={exclusions} label="Device groups" hint={hintFor("device")} scope="device" used={device} />
       <GroupPicker state={state} directory={directory} list={spec.userGroups} onChange={list => setSpec(s => ({ ...s, userGroups: list }))} blocked={exclusions} label="User groups" hint={hintFor("user")} scope="user" used={user} />
       <GroupPicker state={state} directory={directory} list={spec.excludeDeviceGroups} onChange={list => setSpec(s => ({ ...s, excludeDeviceGroups: list }))} blocked={inclusions} label="Excluded device groups" hint="Excluded from the policies that get device groups. Intune only applies exclusions of the same kind as the include." scope="device" used={device}
@@ -259,9 +305,9 @@ export function AssignmentEditor({ state, targets, accessMissing, accessContext,
           </div>
         })}</div>
       </fieldset>}
-      {unknown.length > 0 && <p role="alert" className="rounded-2xl bg-red-50 px-4 py-3 text-sm text-red-800">{unknown.length === 1 ? "A group was" : `${unknown.length} groups were`} not found in {tenant.name}. Remove {unknown.length === 1 ? "it" : "them"} to continue.</p>}
+      {missingAlert}
     </div>
-  </>
+  )
 }
 
 /** One line per scope saying where the policies go, for the review and confirmation. */

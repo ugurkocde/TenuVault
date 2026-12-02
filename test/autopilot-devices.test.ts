@@ -74,7 +74,7 @@ describe("Windows Autopilot devices backup", () => {
     expect(PROMOTION_FOLDERS).not.toContain("AutopilotDevices")
     // Connectors and tokens are records of what is connected, not policies, and count as inventory too.
     const connectors = ["ApplePushCertificate", "VppTokens", "CertificateConnectors", "MobileThreatDefenseConnectors", "DeviceManagementPartners", "ComplianceManagementPartners", "RemoteAssistancePartners", "ManagedGooglePlay"]
-    expect(INTUNE_TYPES.filter((entry) => entry.inventory).map((entry) => entry.folder)).toEqual(["AutopilotDevices", ...connectors, "Groups", "EntraDevices"])
+    expect(INTUNE_TYPES.filter((entry) => entry.inventory).map((entry) => entry.folder)).toEqual(["AutopilotDevices", "CorporateDeviceIdentifiers", ...connectors, "Groups", "EntraDevices"])
   })
 
   it("keeps the registration details and leaves out status, contact times, the product key and secrets", () => {

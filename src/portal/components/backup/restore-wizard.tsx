@@ -11,7 +11,7 @@ import { isLargeBackup } from "../../../shared/backup-storage"
 import { RestoreApprovals } from "./restore-approvals"
 import { reviewedDependencyMappings, type RecoveryReadiness } from "../../../shared/intune/recovery"
 import { settingDefinitionIds, type DeprecatedSettingHit } from "../../../shared/intune/settings-catalog"
-import { typeForFolder, type ReviewChange } from "../../../shared/intune/registry"
+import { typeForFolder, type Item, type ReviewChange } from "../../../shared/intune/registry"
 import { restoreAdminCenter } from "../../../shared/services/presentation"
 import { compareBackupServices } from "../../../shared/services/presentation"
 import { inTenant, type AdminLink } from "../../../shared/intune/admin-links"
@@ -1207,6 +1207,8 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
                     // Overwrites keep or replace live assignments; copies and recreated items reach devices only with assignments.
                     const reachesDevices = plan === "overwrite" || plan === "unchecked" || (assignments && (plan === "create" || plan === "recreate"))
                     const passwordWarning = reachesDevices ? passwordResetWarning(state?.snapshot ?? item?.snapshot) : undefined
+                    const reviewed = state?.snapshot ?? item?.snapshot
+                    const typeWarning = plan !== "cannot" && plan !== "skip" && item && reviewed && typeof reviewed === "object" && !Array.isArray(reviewed) ? typeForFolder(item.folder)?.previewWarning?.(reviewed as Item) : undefined
                     return (
                       <li key={path} className="flex items-start justify-between gap-4 px-4 py-3 text-sm">
                         <span className="min-w-0">
@@ -1220,6 +1222,7 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
                           {deprecatedByPath.get(path) && <span className="block text-xs text-amber-800">{deprecatedLabel(deprecatedByPath.get(path)!)}</span>}
                           {assignmentWarning && <span className="block text-xs text-amber-800">{assignmentWarning}</span>}
                           {passwordWarning && <span className="block text-xs text-amber-800">{passwordWarning}</span>}
+                          {typeWarning && <span className="block text-xs text-amber-800">{typeWarning}</span>}
                           {plan === "overwrite" && !!state?.changes?.length && (
                             <ul className="mt-2 space-y-1.5 text-xs">
                               {state.changes.map((change) => (

@@ -9,7 +9,7 @@ import { ServiceBackupNotice } from "../../../../renderer/components/ServiceBack
 
 import { useEffect, useMemo, useRef, useState } from "react"
 import { Link, useSearchParams } from "react-router-dom"
-import { AlertCircle, AlertTriangle, Calendar, CheckCircle, Download, GitBranch, Loader2, Play, RefreshCw, Timer, Upload } from "lucide-react"
+import { AlertCircle, AlertTriangle, Calendar, CheckCircle, Download, GitBranch, ListChecks, Loader2, Play, RefreshCw, Timer, Upload } from "lucide-react"
 import { useSelectedTenant, useTenantOperations, useTenants, type Tenant } from "~/contexts/TenantContext"
 import { cn } from "~/lib/utils"
 import { Button } from "~/components/ui/button"
@@ -17,6 +17,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "~
 import { Alert, AlertDescription } from "~/components/ui/alert"
 import { BackupProgressModal } from "~/components/tenants/backup-progress-modal"
 import { BackupChangesDialog } from "~/components/backup/backup-changes-dialog"
+import { CoverageDialog } from "~/components/backup/coverage-dialog"
 import { NO_CHANGES_IN_COMPARED_TYPES, typesNotCompared } from "~/components/backup/unknown-comparison-types"
 import { DirectoryRestore } from "~/components/backup/directory-restore"
 import { RestoreWizard } from "~/components/backup/restore-wizard"
@@ -154,6 +155,7 @@ export default function BackupRestorePage() {
   // A failed refresh leaves the kept list (and its Refresh button) shown below the error.
   const blockingError = setupError || (backupList.backups === null ? backupList.error : "")
   const [runOpen, setRunOpen] = useState(false)
+  const [coverageOpen, setCoverageOpen] = useState(false)
   // The running job keeps the tenant it started on, so switching tenants never moves its progress or completion.
   const [job, setJob] = useState<{ id: string; tenant: Tenant } | null>(null)
   const [showProgress, setShowProgress] = useState(false)
@@ -328,7 +330,13 @@ export default function BackupRestorePage() {
       <div className="flex flex-col gap-6 lg:flex-row lg:items-end lg:justify-between">
         <div>
           <h1 className="text-4xl font-medium tracking-tight text-gray-900">Backup & Restore</h1>
-          <p className="mt-2 text-base text-gray-500">Back up your services, see what changed, and restore items from any backup</p>
+          <p className="mt-2 text-base text-gray-500">
+            Back up your services, see what changed, and restore items from any backup.{" "}
+            <button type="button" className="inline-flex items-center gap-1 text-blue-800 underline underline-offset-2 hover:text-blue-900" onClick={() => setCoverageOpen(true)}>
+              <ListChecks className="h-4 w-4" aria-hidden="true" />
+              What's covered
+            </button>
+          </p>
         </div>
         <div className="flex flex-wrap items-center gap-3">
           {tenants.length > 0 && (
@@ -560,6 +568,7 @@ export default function BackupRestorePage() {
 
       {activeTab === "schedule" && selectedTenant?.credentials && <BackupSchedulePanel tenantId={selectedTenant.credentials.tenantId} tenantName={selectedTenant.name} tenant={selectedTenant} onStorageChange={changeStorage} />}
 
+      <CoverageDialog open={coverageOpen} onOpenChange={setCoverageOpen} />
       <RunBackupDialog open={runOpen} onOpenChange={setRunOpen} tenant={tenant} counts={latest?.counts} uncounted={latest ? [...(latest.scope?.excluded ?? []), ...(latest.skippedTypes ?? [])] : undefined} onStarted={backupStarted} />
 
       {job && (

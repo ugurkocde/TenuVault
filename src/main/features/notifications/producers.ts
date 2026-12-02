@@ -114,8 +114,8 @@ export async function emitCredentialExpiring(deps: FeatureDeps, tenantId: string
 }
 
 /**
- * Emits credential.expiring for each Apple push certificate and VPP token a backup recorded within 30 days
- * of its expiry or past it: once per credential, expiry date and band, however many backups see it.
+ * Emits credential.expiring for each Apple push certificate, VPP token or iOS app provisioning profile
+ * a backup recorded within 30 days of expiry or past it. Emits once per item, expiry date and band.
  */
 export async function emitTenantCredentialsExpiring(deps: FeatureDeps, tenantId: string, credentials: readonly ExpiringCredential[], checkedAt: string, options: NotificationOptions = {}): Promise<number> {
   const tenantName = deps.tenant(tenantId)?.name ?? null

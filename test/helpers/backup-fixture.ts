@@ -9,6 +9,7 @@ import { LocalBlobStore } from "../../src/main/storage/local-blob-store"
 import { localStorageAccountName } from "../../src/shared/constants"
 import { moduleForFolder } from "../../src/shared/services/modules"
 import { INTUNE_TYPES, TYPE_BY_FOLDER, type IntuneType } from "../../src/shared/intune/registry"
+import { listPath } from "../../src/shared/intune/read"
 import { EMPTY_TENANT_SINGLETONS, withServerDate } from "../helpers"
 
 /**
@@ -62,7 +63,10 @@ export const refusal = (status: number, code: string, message: string, headers: 
  * lists a test does not mention are empty; any other path a test does not mention is not found.
  */
 export function scriptedGraph(routes: Record<string, GraphRoute>) {
-  const intune = INTUNE_TYPES.filter((type) => type.restore).map((type) => `/beta/${type.path}`)
+  const intuneTypes = INTUNE_TYPES.filter((type) => type.restore || moduleForFolder(type.folder)?.module.id === "intune")
+  const intune = intuneTypes.map((type) => `/beta/${type.path}`)
+  // Lists the type always reads with its own query, such as the built-in roles.
+  const queried = new Set(intuneTypes.filter((type) => type.listQuery).map((type) => decodeURIComponent(`/beta/${listPath(type)}`)))
   return async (request: Request): Promise<Response> => {
     const url = new URL(request.url)
     const key = decodeURIComponent(url.pathname + url.search)
@@ -71,6 +75,7 @@ export function scriptedGraph(routes: Record<string, GraphRoute>) {
       return typeof route === "function" ? (route as (request: Request) => Response | Promise<Response>)(request) : Response.json(route)
     }
     if (url.pathname in EMPTY_TENANT_SINGLETONS && !url.search) return EMPTY_TENANT_SINGLETONS[url.pathname]!()
+    if (queried.has(key)) return Response.json({ value: [] })
     if (intune.includes(url.pathname) && !url.search) return Response.json(url.pathname.endsWith("/deviceManagement/settings") ? {} : { value: [] })
     if (url.pathname.endsWith("/assignments")) return Response.json({ value: [] })
     return Response.json({ error: { code: "NotInFixture", message: `The test does not answer ${key}` } }, { status: 404 })

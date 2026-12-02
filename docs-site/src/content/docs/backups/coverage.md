@@ -3,7 +3,7 @@ title: "What gets backed up"
 description: Backup coverage and exclusions for Entra ID and Intune.
 faq:
   - question: "Which Intune objects does TenuVault back up?"
-    answer: "52 Intune object types in nine areas: device configuration, compliance, endpoint security, scripts and remediations, Windows updates, apps, app protection and configuration, enrollment, and tenant administration. Each object is saved as it is in Microsoft Graph (beta for Intune, v1.0 or beta as declared for Entra), with its settings and, where Intune has them, its assignments. Directory snapshots retain only the documented property allowlists."
+    answer: "56 Intune object types in nine areas: device configuration, compliance, endpoint security, scripts and remediations, Windows updates, apps, app protection and configuration, enrollment, and tenant administration. Each object is saved as it is in Microsoft Graph (beta for Intune, v1.0 or beta as declared for Entra), with its settings and, where Intune has them, its assignments. Directory snapshots retain only the documented property allowlists."
   - question: "Does TenuVault back up app installer files?"
     answer: "Configuration backups save app details, assignments, categories, and dependency and supersedence links, not installers. The separate, free App Backup Windows preview retrieves supported Win32 installer content on an enrolled Windows PC. A captured installer can be restored as a new, unassigned app in the same tenant on every plan, or in another connected tenant with Pro or MSP for that tenant."
   - question: "Are the groups that assignments target backed up?"
@@ -14,12 +14,12 @@ faq:
     answer: "TenuVault skips types it is denied access to, for example when the app registration lacks a permission or its admin consent, or when your Intune role excludes the type. A scheduled backup made by the optional Backup Reader also leaves out device categories and device clean-up rules unless the reader has the optional device inventory permission. The backup log and Backup Details say which types were skipped."
 ---
 
-With every service and opt-in area selected, TenuVault backs up 65 types. Open **Settings > Services and permissions** to see which types your tenant can read. In **Backup & Restore**, use **Custom** to choose types within the enabled services.
+With every service and opt-in area selected, TenuVault backs up 69 types. To look up an Intune admin center feature by its own name, such as antivirus, Windows LAPS or the Enrollment Status Page, see [Intune admin center coverage](/backups/admin-center-coverage/); the same table is in the app under **Backup & Restore** > **What's covered**. Open **Settings > Services and permissions** to see which types your tenant can read. In **Backup & Restore**, use **Custom** to choose types within the enabled services.
 
 | Service | Available types | Coverage |
 | --- | ---: | --- |
 | Entra ID | 13 | [Device, authentication and terms of use settings](/backups/entra/), opt-in groups and devices, and three [Conditional Access](/backups/conditional-access/) types. |
-| Intune | 52 | [Intune configuration](/backups/intune/) covers policies, updates, scripts, apps, enrollment and tenant administration. |
+| Intune | 56 | [Intune configuration](/backups/intune/) covers policies, updates, scripts, apps, enrollment and tenant administration. |
 
 ## Read the coverage count
 
@@ -56,6 +56,7 @@ Off until you turn the area on under Entra ID for the tenant in **Settings** > *
 | Device configuration profiles | Yes | Including custom profiles with OMA-URI settings. Windows update rings are device configuration profiles, so they are included here. Encrypted OMA-URI values are read in plain text and stored in the backup file: encrypted in backups on this device, and readable JSON in Azure backups to everyone with read access to the storage account (see [Secret OMA-URI values](/security/encryption/#secret-oma-uri-values)). The read-only [Backup Reader](/backups/backup-reader/) and [cloud backups](/backups/cloud/) read them too, because Microsoft documents `DeviceManagementConfiguration.Read.All` as enough. If Microsoft refuses such a read, the value stays masked (`****`) and the profile cannot be restored from that backup. |
 | Settings catalog and endpoint security policies | Yes | With all settings, including settings catalog based endpoint security policies |
 | Administrative templates | Yes | With every configured setting and its values |
+| Imported ADMX files | No | File name, namespace, revision, languages and status of every imported ADMX file, for reference. Microsoft Graph does not return the file content, so the files cannot be restored. |
 | Reusable settings | No | The reusable setting itself |
 | BIOS configurations | Yes | |
 
@@ -102,7 +103,8 @@ Update rings are device configuration profiles and are backed up with **Device c
 | --- | --- | --- |
 | App categories | No | Built-in categories are skipped |
 | Apps | Yes | App details, assignments, categories, and dependency and supersedence links. Installer files are never downloaded. Left out of **Everything except apps**. |
-| iOS app provisioning profiles | Yes | The uploaded provisioning profile file and its expiration date. A provisioning profile holds no private key. |
+| iOS app provisioning profiles | Yes | The uploaded provisioning profile file and its expiration date. A provisioning profile holds no private key. Restore review and desktop backup alerts warn when the profile has expired or expires within 30 days. |
+| Windows S mode supplemental policies | Yes | Backed up and compared; restore is not available. The specific Intune Forbidden response is recorded as not set up unless the token is known to lack the read permission. |
 | Policy sets | Yes | Includes the policies and apps in each set and the set's assignments. Signed-in backups need `DeviceManagementConfiguration.Read.All` or `DeviceManagementConfiguration.ReadWrite.All`. If neither is granted, **Backup Details** shows **Not read** and names the required permission. With the app-only [Backup Reader](/backups/backup-reader/#permissions), missing the `DeviceManagementConfiguration.Read.All` role fails the scheduled backup's credential check before any policies are read. The failure reports “The Backup Reader is missing permissions or their admin consent” and names the role. |
 
 Apps are the slowest type to include in a configuration backup. This backup does not download installer files, so its metadata alone cannot recreate Win32 and line-of-business apps; store, web and Microsoft 365 apps can be recreated. Use [App Backup](/apps/app-backup/) separately to capture and restore supported Win32 installers. See [What cannot be restored](/restore/limitations/).
@@ -125,6 +127,7 @@ Apps are the slowest type to include in a configuration backup. This backup does
 | Enrollment configurations | Yes | Including the tenant defaults, with their priority order |
 | Windows Autopilot deployment profiles | Yes | |
 | Windows Autopilot devices | No | Serial number, manufacturer, model, group tag, purchase order, assigned user and device name of every registered device. Hardware hashes are not included: Microsoft Graph does not return them. See [Windows Autopilot devices](#windows-autopilot-devices). |
+| Corporate device identifiers | No | IMEI, serial number, and manufacturer, model and serial number identifiers with their description. A deleted identifier is imported again on restore. Counted as items, not policies. |
 | Apple user enrollment profiles | Yes | |
 | Apple automated device enrollment tokens and profiles | No | Token details and enrollment profiles, kept for reference. Restore does not recreate them; upload the Apple token again in Intune. |
 | Android Enterprise enrollment profiles | No | The profile settings. A restored profile gets a new enrollment token that is valid for 90 days. |
@@ -151,7 +154,8 @@ Devices are counted as items of the backup, not as policies, and hygiene checks 
 | --- | --- | --- |
 | Assignment filters | No | |
 | Scope tags | Yes | Built-in scope tags are skipped |
-| Intune roles | Yes | Custom roles with their role assignments, including members and scopes. Desktop and cloud backups read each assignment separately. If an assignment cannot be read, the role is left out and coverage for Intune roles is incomplete. Built-in roles are skipped. |
+| Intune roles | Yes | Custom roles with their role assignments, including members and scopes. Desktop and cloud backups read each assignment separately. If an assignment cannot be read, the role is left out and coverage for Intune roles is incomplete. Built-in roles are under **Built-in Intune roles**. |
+| Built-in Intune roles | Yes | The assignments of every built-in role (members, scope groups and scope tags), without the role's permissions, which Microsoft maintains. Restore puts missing or changed assignments back in place and keeps assignments added since. |
 | Compliance notification templates | No | With their messages in every language |
 | Company Portal branding | Yes | With the logos and images |
 | Device clean-up rules | No | In a scheduled backup made by the [Backup Reader](/backups/backup-reader/), only with its optional device inventory permission; otherwise left out |
@@ -171,7 +175,8 @@ Entra ID configuration stores people by ID, excluding subject descriptions and r
 ## What is not backed up
 
 * **App installer files in configuration backups.** These backups save app details only. Capture supported Win32 installers separately with [App Backup](/apps/app-backup/).
-* **Built-in objects Intune recreates itself:** remediations provided by Microsoft, built-in app categories, built-in scope tags and built-in Intune roles.
+* **Built-in objects Intune recreates itself:** remediations provided by Microsoft, built-in app categories, built-in scope tags and the permissions of built-in Intune roles. The assignments of built-in roles are backed up.
+* **The content of imported ADMX files.** File details are kept for reference.
 * **The Apple automated device enrollment token.** Its details and profiles are kept for reference, but the token has to be uploaded again in Intune.
 * **Android Enterprise enrollment tokens.** A restored profile gets a new token.
 * **The groups that assignments target**, unless the opt-in Groups area of Entra ID is on. Assignments are saved as references to groups. See [Entra ID backups](/backups/entra/).

@@ -939,9 +939,15 @@ export class BackupEngine {
      * up. Only the read of the type itself can say so: an object that answers the same way after
      * others were saved is a failed read.
      */
-    const notSetUp = (type: IntuneType, error: unknown) =>
-      error instanceof GraphError && !error.continuationPage && !!type.notConfigured && classifyAnswer({ status: error.status, ...error.answer }, { notConfigured: type.notConfigured, mode: tokens.mode }).outcome === "notConfigured"
     const grantForRead = (error: GraphError) => error.grant ?? granted
+    // A declared 401 means not set up only while the token is not known to lack the permission: a missing permission must still be reported.
+    const permissionKnownMissing = (type: IntuneType, error: GraphError) => {
+      const grant = error.status === 401 ? grantForRead(error) : undefined
+      return !!grant && !canBackUp(type.folder, grant)
+    }
+    const notSetUp = (type: IntuneType, error: unknown) =>
+      error instanceof GraphError && !error.continuationPage && !!type.notConfigured && !permissionKnownMissing(type, error) &&
+      classifyAnswer({ status: error.status, ...error.answer }, { notConfigured: type.notConfigured, mode: tokens.mode }).outcome === "notConfigured"
     const grantedReadDenied = (type: IntuneType, error: unknown) => {
       if (!(error instanceof GraphError) || error.status !== 403) return false
       const grant = grantForRead(error)

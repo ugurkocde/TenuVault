@@ -64,7 +64,7 @@ param(
     [switch]$ReplayOlderAudit
 )
 
-$script:RunbookVersion = "1.7.0"
+$script:RunbookVersion = "1.8.0"
 $script:GraphBeta = "https://graph.microsoft.com/beta"
 $script:Container = "intune-backups"
 # One status blob per tenant, so status blobs never collide when tenants share tooling.
@@ -1391,7 +1391,7 @@ function Read-TvObject {
     $path = Get-TvDetailPath $Type $Id
     $detail = if ($Type.Singleton) { Invoke-TvGraphDetail $path $Token -ValueObject:($Type.DetailValueObject -eq $true) }
         else { Invoke-TvGraphDetail $path $Token $Id -ValueObject:($Type.DetailValueObject -eq $true) }
-    if ($Type.Keep) { return Get-TvKeptSnapshot $Type $detail }
+    if ($Type.Keep -and -not $Type.Extras.Count) { return Get-TvKeptSnapshot $Type $detail }
     if ($Type.Singleton) {
         $snapshot = [ordered]@{ id = $Type.Singleton.Id }
         foreach ($key in $Type.Singleton.Properties) {
@@ -1403,6 +1403,8 @@ function Read-TvObject {
     }
     $collections = if ($Type.ExpandedCollections) { $Type.ExpandedCollections } elseif ($Type.Expand) { $Type.Expand -split ',' }
     Complete-TvGraphExpansion $detail ($path -split '\?', 2)[0] $Token $collections $Type.NoExpansionFallback
+    # A type that keeps only some properties keeps them of the object itself; what its extras read is stored next to them.
+    if ($Type.Keep) { $detail = Get-TvKeptSnapshot $Type $detail }
     $encodedId = [uri]::EscapeDataString($Id)
     foreach ($extra in $Type.Extras) {
         $extraPath = ([string]$extra.Template).Replace("{id}", $encodedId)
@@ -1478,6 +1480,7 @@ function Test-TvSkipped {
         "AppCategories" { return ([string](Get-TvProp $Item "lastModifiedDateTime")).StartsWith("0001-01-01") }
         "ScopeTags" { return (Get-TvProp $Item "isBuiltIn") -eq $true }
         "RoleDefinitions" { return (Get-TvProp $Item "isBuiltIn") -eq $true }
+        "BuiltInRoleAssignments" { return (Get-TvProp $Item "isBuiltIn") -ne $true }
         "AuthenticationStrengths" { return (Get-TvProp $Item "policyType") -eq "builtIn" }
         { $_ -in @("DeviceManagementPartners", "ComplianceManagementPartners") } { return Test-TvUnusedPartner $Item }
         "RemoteAssistancePartners" { return (Get-TvProp $Item "onboardingStatus") -eq "notOnboarded" }
@@ -1513,6 +1516,7 @@ function Get-TvTypes {
     @{ Folder = 'DeviceConfigurations'; DetailValueObject = $true; Label = 'device configuration profiles'; Path = 'deviceManagement/deviceConfigurations'; NameKey = 'displayName'; Expand = 'assignments'; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $true; Singleton = $null; Extras = @() }
     @{ Folder = 'ConfigurationPolicies'; DetailValueObject = $true; Label = 'settings catalog and endpoint security policies'; Path = 'deviceManagement/configurationPolicies'; NameKey = 'name'; Expand = 'settings'; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $true; HasSecrets = $false; Singleton = $null; Extras = @(@{ Property = 'assignments'; Single = $false; Template = 'deviceManagement/configurationPolicies/{id}/assignments'; Each = $null }) }
     @{ Folder = 'GroupPolicyConfigurations'; DetailValueObject = $true; Label = 'administrative templates'; Path = 'deviceManagement/groupPolicyConfigurations'; NameKey = 'displayName'; Expand = 'assignments'; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @(@{ Property = 'definitionValues'; Single = $false; Template = 'deviceManagement/groupPolicyConfigurations/{id}/definitionValues?$expand=definition($select=id,displayName,classType,categoryPath)'; Each = @{ Property = 'presentationValues'; Template = 'deviceManagement/groupPolicyConfigurations/{id}/definitionValues/{entryId}/presentationValues?$expand=presentation($select=id,label)' } }) }
+    @{ Folder = 'ImportedAdmxFiles'; Label = 'imported ADMX files'; Path = 'deviceManagement/groupPolicyUploadedDefinitionFiles'; NameKey = 'fileName'; Expand = $null; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @(); ListOnly = $true; Keep = @('fileName','targetNamespace','targetPrefix','revision','defaultLanguageCode','languageCodes','status') }
     @{ Folder = 'ReusablePolicySettings'; DetailValueObject = $true; Label = 'reusable settings'; Path = 'deviceManagement/reusablePolicySettings'; NameKey = 'displayName'; Expand = $null; Select = 'id,displayName,description,settingDefinitionId,settingInstance,createdDateTime,lastModifiedDateTime,version,referencingConfigurationPolicyCount'; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
     @{ Folder = 'HardwareConfigurations'; DetailValueObject = $true; Label = 'BIOS configurations'; Path = 'deviceManagement/hardwareConfigurations'; NameKey = 'displayName'; Expand = 'assignments'; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
     @{ Folder = 'CompliancePolicies'; DetailValueObject = $true; Label = 'compliance policies'; Path = 'deviceManagement/deviceCompliancePolicies'; NameKey = 'displayName'; Expand = 'scheduledActionsForRule($expand=scheduledActionConfigurations),assignments'; ExpandedCollections = @('scheduledActionsForRule','scheduledActionsForRule.scheduledActionConfigurations','assignments'); NoExpansionFallback = @('scheduledActionsForRule','scheduledActionsForRule.scheduledActionConfigurations'); Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
@@ -1538,9 +1542,11 @@ function Get-TvTypes {
     @{ Folder = 'AppProtectionWindows'; DetailValueObject = $true; Label = 'Windows app protection policies'; Path = 'deviceAppManagement/windowsManagedAppProtections'; NameKey = 'displayName'; Expand = 'apps,assignments'; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
     @{ Folder = 'WindowsInformationProtectionMdm'; DetailValueObject = $true; Label = 'Windows Information Protection policies for enrolled devices'; Path = 'deviceAppManagement/mdmWindowsInformationProtectionPolicies'; NameKey = 'displayName'; Expand = 'assignments,protectedAppLockerFiles,exemptAppLockerFiles'; ExpandedCollections = @('assignments'); Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
     @{ Folder = 'PolicySets'; DetailValueObject = $true; Label = 'policy sets'; Path = 'deviceAppManagement/policySets'; NameKey = 'displayName'; Expand = 'items,assignments'; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
+    @{ Folder = 'SModeSupplementalPolicies'; DetailValueObject = $true; Label = 'Windows S mode supplemental policies'; Path = 'deviceAppManagement/wdacSupplementalPolicies'; NameKey = 'displayName'; Expand = 'assignments'; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @(); NotConfigured = @(@{ Status = 401; Message = '"ErrorCode":"Forbidden"' }) }
     @{ Folder = 'EnrollmentConfigurations'; DetailValueObject = $true; Label = 'enrollment configurations'; Path = 'deviceManagement/deviceEnrollmentConfigurations'; NameKey = 'displayName'; Expand = 'assignments'; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
     @{ Folder = 'AutopilotProfiles'; DetailValueObject = $true; Label = 'Windows Autopilot deployment profiles'; Path = 'deviceManagement/windowsAutopilotDeploymentProfiles'; NameKey = 'displayName'; Expand = 'assignments'; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
     @{ Folder = 'AutopilotDevices'; Label = 'Windows Autopilot devices'; Path = 'deviceManagement/windowsAutopilotDeviceIdentities'; NameKey = 'serialNumber'; Expand = $null; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @(); ListOnly = $true; Inventory = $true; Keep = @('serialNumber','manufacturer','model','systemFamily','skuNumber','groupTag','purchaseOrderIdentifier','userPrincipalName','addressableUserName','displayName','resourceName','deviceAccountUpn','deviceFriendlyName') }
+    @{ Folder = 'CorporateDeviceIdentifiers'; Label = 'corporate device identifiers'; Path = 'deviceManagement/importedDeviceIdentities'; NameKey = 'importedDeviceIdentifier'; Expand = $null; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @(); ListOnly = $true; Inventory = $true; Keep = @('importedDeviceIdentifier','importedDeviceIdentityType','description'); DecodeListIds = $true }
     @{ Folder = 'AppleEnrollmentProfiles'; DetailValueObject = $true; Label = 'Apple user enrollment profiles'; Path = 'deviceManagement/appleUserInitiatedEnrollmentProfiles'; NameKey = 'displayName'; Expand = 'assignments'; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
     @{ Folder = 'AppleAutomatedEnrollment'; DetailValueObject = $true; Label = 'Apple automated device enrollment tokens and profiles'; Path = 'deviceManagement/depOnboardingSettings'; NameKey = 'tokenName'; Expand = $null; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @(@{ Property = 'enrollmentProfiles'; Single = $false; Template = 'deviceManagement/depOnboardingSettings/{id}/enrollmentProfiles'; Each = $null }) }
     @{ Folder = 'AndroidEnrollmentProfiles'; DetailValueObject = $true; Label = 'Android Enterprise enrollment profiles'; Path = 'deviceManagement/androidDeviceOwnerEnrollmentProfiles'; NameKey = 'displayName'; Expand = $null; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
@@ -1549,6 +1555,7 @@ function Get-TvTypes {
     @{ Folder = 'AssignmentFilters'; DetailValueObject = $true; Label = 'assignment filters'; Path = 'deviceManagement/assignmentFilters'; NameKey = 'displayName'; Expand = $null; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
     @{ Folder = 'ScopeTags'; DetailValueObject = $true; Label = 'scope tags'; Path = 'deviceManagement/roleScopeTags'; NameKey = 'displayName'; Expand = $null; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @(@{ Property = 'assignments'; Single = $false; Template = 'deviceManagement/roleScopeTags/{id}/assignments'; Each = $null }) }
     @{ Folder = 'RoleDefinitions'; DetailValueObject = $true; Label = 'Intune roles'; Path = 'deviceManagement/roleDefinitions'; NameKey = 'displayName'; Expand = $null; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @(@{ Property = 'roleAssignments'; Single = $false; Template = 'deviceManagement/roleDefinitions/{id}/roleAssignments'; Each = @{ Property = $null; Template = 'deviceManagement/roleAssignments/{entryId}' } }) }
+    @{ Folder = 'BuiltInRoleAssignments'; DetailValueObject = $true; Label = 'built-in Intune roles'; Path = 'deviceManagement/roleDefinitions'; NameKey = 'displayName'; Expand = $null; Select = $null; ListQuery = '$filter=isBuiltIn%20eq%20true'; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @(@{ Property = 'roleAssignments'; Single = $false; Template = 'deviceManagement/roleDefinitions/{id}/roleAssignments'; Each = @{ Property = $null; Template = 'deviceManagement/roleAssignments/{entryId}' } }); Keep = @('displayName') }
     @{ Folder = 'NotificationTemplates'; DetailValueObject = $true; Label = 'compliance notification templates'; Path = 'deviceManagement/notificationMessageTemplates'; NameKey = 'displayName'; Expand = 'localizedNotificationMessages'; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
     @{ Folder = 'Branding'; DetailValueObject = $true; Label = 'Company Portal branding'; Path = 'deviceManagement/intuneBrandingProfiles'; NameKey = 'profileName'; Expand = 'assignments'; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @(@{ Property = 'themeColorLogo'; Single = $true; Template = 'deviceManagement/intuneBrandingProfiles/{id}?$select=id,themeColorLogo'; Each = $null }; @{ Property = 'lightBackgroundLogo'; Single = $true; Template = 'deviceManagement/intuneBrandingProfiles/{id}?$select=id,lightBackgroundLogo'; Each = $null }; @{ Property = 'landingPageCustomizedImage'; Single = $true; Template = 'deviceManagement/intuneBrandingProfiles/{id}?$select=id,landingPageCustomizedImage'; Each = $null }) }
     @{ Folder = 'DeviceCleanupRules'; DetailValueObject = $true; Label = 'device clean-up rules'; Path = 'deviceManagement/managedDeviceCleanupRules'; NameKey = 'displayName'; Expand = $null; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
@@ -3529,6 +3536,8 @@ function Invoke-TvBackup {
             $skippedBuiltIn = 0
             foreach ($item in $all) {
                 if (Test-TvSkipped $type $item) { $skippedBuiltIn++; continue }
+                # Lists of this type return IDs URL-encoded, single reads decoded, like the registry entryId.
+                if ($type.DecodeListIds) { Set-TvProp $item "id" ([uri]::UnescapeDataString([string](Get-TvProp $item "id"))) }
                 $id = [string](Get-TvProp $item "id")
                 if (-not $seen.Add($id.ToLowerInvariant())) { continue }
                 $kept.Add($item)
@@ -3539,6 +3548,14 @@ function Invoke-TvBackup {
         } catch [TvHttpError] {
             $status = $_.Exception.Status
             $reason = Get-TvGraphReadError $_.Exception
+            # The answer the type declares for a tenant that never set it up, like the registry notConfigured.
+            $answer = [string]$_.Exception.Message
+            if (@($type.NotConfigured | Where-Object { $_ -and $_.Status -eq $status -and (-not $_.Message -or $answer.IndexOf([string]$_.Message, [StringComparison]::OrdinalIgnoreCase) -ge 0) }).Count) {
+                $outcomes[$type.Folder] = [ordered]@{ Folder = $type.Folder; Outcome = "notConfigured" }
+                Write-Output "$($type.Label.Substring(0, 1).ToUpper())$($type.Label.Substring(1)) is not set up in this tenant."
+                $consecutiveAuth = 0
+                continue
+            }
             if ($status -eq 401) { throw [TvHttpError]::new($status, $reason) }
             if ($status -in @(401, 403)) {
                 if (++$consecutiveAuth -ge 5) { throw "Backup stopped: Microsoft Graph refused five reads in a row ($status). Check the managed identity's Graph application roles." }

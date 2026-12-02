@@ -23,7 +23,7 @@ describe("drill scope", () => {
     expect(allowed).toContain("DeviceConfigurations")
     expect(allowed).toContain("ConfigurationPolicies")
     expect(allowed).toContain("CompliancePolicies")
-    for (const folder of ["ConditionalAccessPolicies", "NamedLocations", "Groups", "AuthenticationMethodsPolicy", "AutopilotDevices", "CompliancePolicySettings", "AppleAutomatedEnrollment", "MultiAdminApprovalPolicies", "DeviceCleanupRules"]) {
+    for (const folder of ["ConditionalAccessPolicies", "NamedLocations", "Groups", "AuthenticationMethodsPolicy", "AutopilotDevices", "CorporateDeviceIdentifiers", "BuiltInRoleAssignments", "CompliancePolicySettings", "AppleAutomatedEnrollment", "MultiAdminApprovalPolicies", "DeviceCleanupRules"]) {
       expect(allowed, folder).not.toContain(folder)
     }
     expect(drillBlocker("Unknown")).toMatch(/not an Intune type/)

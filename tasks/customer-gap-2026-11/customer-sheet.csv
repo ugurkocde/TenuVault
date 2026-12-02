@@ -1,0 +1,124 @@
+Blade,Section,Menu,Features,TenuVault
+Endpoint security,Manage,Account protection,Account protection policies (Windows Hello for Business / Credential Guard),✅
+Devices,Device onboarding,Enrollment,Windows Autopilot device preparation / v2 (User-driven & Automatic),❌
+Endpoint security,Manage,Account protection,Local user group membership policies,✅
+Apps,Manage apps,All apps,"Store & built-in apps (Microsoft Store Windows, Store apps, Built-in store apps, Managed Google Play & Android Enterprise system apps)",✅
+Devices,Device onboarding,Enrollment,Automatic enrollment scopes (MDM & MAM),❌
+Devices,Device onboarding,Enrollment,Windows Hello for Business (global enrollment policy),❌
+Devices,Device onboarding,Enrollment,Windows Backup and Restore,❌
+Devices,Device onboarding,Enrollment,Corporate device identifiers,❌
+Devices,Device onboarding,Enrollment,Apple MDM Push  certificate (APNs),❌
+Devices,Device onboarding,Enrollment,Android Enterprise enrollment (Managed Google Play binding & Device Owner enrollment profiles),⚠️
+Devices,Device onboarding,Enrollment,"Apple ADE/DEP (tokens & profiles), Autopilot hardware hashes, Device Enrollment Managers (DEM) & Enrollment notifications",⚠️
+Apps,Manage apps,All apps,"Microsoft apps & Web links (Microsoft 365 Apps Windows & macOS, Microsoft Edge, Microsoft Defender for Endpoint macOS & Web links)",✅
+Devices,Device onboarding,Enrollment,Activation Lock bypass codes (Apple),❌
+Endpoint security,Manage,Antivirus,Antivirus policies (Windows Settings Catalog),✅
+Apps,Organize apps,App categories,App categories (Policy sets & Filters also linked here),✅
+Devices,Manage devices,Configuration,Import ADMX (third-party .admx / .adml templates),❌
+Devices,Organize devices,Assignment filters,Assignment filters,✅
+Apps,Organize apps,Assignment filters,Assignment filters,✅
+Endpoint security,Manage,Attack surface reduction,Exploit Protection policies (Windows Settings Catalog),✅
+Devices,Manage devices,Configuration,Device restrictions profiles (Android Device Administrator - legacy),❌
+Endpoint security,Manage,Attack surface reduction,Device Control policies (Windows) & Device Control reusable settings,✅
+Devices,Manage devices,Compliance,"Device compliance policies (Windows, iOS/iPadOS, macOS, Android Enterprise DO & Android Enterprise WP)",✅
+Devices,Manage devices,Compliance,Global compliance settings & Notification message templates,✅
+Devices,Manage devices,Configuration,Settings Catalog policies (Windows),✅
+Devices,Manage devices,Configuration,Wi-Fi profiles (Android Device Administrator - legacy),❌
+Devices,Manage devices,Configuration,Administrative Templates / ADMX (Windows),✅
+Devices,Manage devices,Configuration,Custom configuration profiles (Windows OMA-URI),✅
+Devices,Manage devices,Configuration,Custom configuration profiles (iOS/iPadOS & macOS),✅
+Devices,Manage devices,Configuration,"Device restrictions profiles (Windows, iOS/iPadOS, macOS, Android Enterprise DO, Android Enterprise WP & Android AOSP)",✅
+Devices,Manage devices,Configuration,Device features profiles (iOS/iPadOS & macOS),✅
+Devices,Manage devices,Configuration,"Windows configuration templates (Defender Onboarding, Delivery Optimization, Domain Join, Email, Endpoint Protection, DFCI / Firmware Interface, Health Monitoring, Identity Protection, Kiosk, Network Boundary, Secure Assessment, Shared Multi-Device & Windows Team)",✅
+Devices,Manage devices,Configuration,"BIOS configurations (Dell, HP & Lenovo firmware settings)",✅
+Devices,Manage devices,Compliance,Device compliance policies (Android Device Administrator - legacy),❌
+Devices,Manage devices,Compliance,Custom compliance scripts (Windows & Linux),❌
+Devices,Manage devices,Configuration,"Wi-Fi profiles (Windows, iOS/iPadOS, macOS, Android Enterprise DO, Android Enterprise WP, Android for Work & Android AOSP)",✅
+Devices,Manage devices,Conditional access,Conditional Access policies (Microsoft Entra ID link),⚠️
+Devices,Manage devices,Scripts and remediations,"Platform scripts (Windows PowerShell, macOS & Linux Shell)",⚠️
+Devices,Manage devices,Configuration,Wired network 802.1X profiles (Windows),✅
+Devices,Manage devices,Group Policy analytics,Imported GPO analysis & migration readiness,❌
+Devices,Manage devices,Deployments (preview),Unified / phased deployments (preview),❌
+Devices,Manage devices,eSIM cellular profiles (preview),eSIM cellular profiles & activation pools,❌
+Devices,Manage devices,Configuration,Wired network 802.1X profiles (macOS),✅
+Devices,Manage devices,Configuration,VPN profiles (Windows),✅
+Devices,Manage devices,Partner portals,Partner management portals & external device links,❌
+Devices,Manage devices,Maintenance windows,Device maintenance windows (update & Cloud PC schedules),❌
+Devices,Manage devices,Configuration,"VPN profiles (iOS/iPadOS, macOS, Android Enterprise DO & Android Enterprise WP)",✅
+Devices,Manage devices,Configuration,"Certificate profiles - Windows (SCEP, PKCS, Imported PFX & Trusted Root)",✅
+Devices,Manage updates,Windows updates,"Windows Autopatch (Autopatch groups, Release rings, Readiness & Policies)",❌
+Devices,Manage updates,Apple updates,Legacy Apple update policies (deprecated; replaced by DDM Settings Catalog),❌
+Devices,Manage updates,Android FOTA deployments,Android Firmware Over-The-Air (Zebra / OEM FOTA deployments),❌
+Devices,Manage Windows 365 Cloud PCs,Provision Cloud PCs,Provisioning policies & Azure network connections (ANC),❌
+Devices,Manage Windows 365 Cloud PCs,Provision Cloud PCs,Custom images (device images) & Windows 365 Boot / Switch / Reserve guided configs,❌
+Devices,Manage Windows 365 Cloud PCs,Cloud PC Settings,User settings policies,❌
+Devices,Manage Windows 365 Cloud PCs,Cloud PC Settings,"Cloud PC configurations, Windows App settings & Remote Connection Experience",❌
+Devices,Manage devices,Configuration,"Certificate profiles - Trusted Root (iOS/iPadOS, Android Enterprise DO & Android Enterprise WP)",✅
+Apps,Manage apps,Configuration,App configuration policies (Managed apps),✅
+Apps,Manage apps,All apps,"Line-of-business (LOB) apps (Windows, Windows MSI, macOS PKG, macOS DMG/Bundle, iOS/iPadOS & Android)",⚠️
+Apps,Manage apps,All apps,"Win32 apps & Enterprise App Catalog (metadata, assignments, categories, dependencies & supersedence)",⚠️
+Apps,Manage apps,Configuration,App configuration policies (Managed devices & Android Managed Google Play),✅
+Tenant administration,End user experiences,Customization,Company Portal branding & customization profiles,✅
+Apps,Manage apps,All apps,"Application binaries (.intunewin, .msi, .pkg, .apk packages)",⚠️
+Devices,Manage devices,Device categories,Device categories,✅
+Devices,Organize devices,Device clean-up rules,Device clean-up rules,✅
+Apps,Manage apps,Protection,Windows Information Protection / WIP (MDM-enrolled),❌
+Endpoint security,Manage,Endpoint detection and response,Endpoint detection and response (EDR) policies (Windows),✅
+Devices,Device onboarding,Enrollment,Windows Autopilot v1 deployment profiles (Microsoft Entra Join & Microsoft Entra Hybrid Join),✅
+Apps,Manage apps,App selective wipe,App selective wipe requests,-
+Apps,Manage apps,iOS app provisioning profiles,iOS/iPadOS app provisioning profiles,❌
+Apps,Manage apps,S mode supplemental policies,Windows S mode supplemental policies,❌
+Apps,Manage apps,eBooks,eBooks (iOS/iPadOS & Android managed eBooks),❌
+Devices,Device onboarding,Enrollment,Enrollment Status Page (ESP),✅
+Devices,Device onboarding,Enrollment,Enrollment restrictions (Device limit & Device platform),✅
+Endpoint security,Top / Overview,Security baselines,"Security baselines (Windows 10/11, Microsoft Defender for Endpoint, Microsoft Edge, Microsoft 365 Apps for Enterprise, Windows 365, HoloLens 2 Standard & Advanced)",❌
+Devices,Device onboarding,Enrollment,Apple user enrollment profiles (BYOD),✅
+Endpoint security,Manage,Antivirus,"Antivirus policies (Windows ConfigMgr, Windows Security Experience ConfigMgr, macOS & Linux)",❌
+Endpoint security,Manage,Antivirus,"Antivirus & Defender exclusions (macOS, Linux & Linux Global Exclusions)",❌
+Endpoint security,Manage,Disk encryption,"Disk encryption policies (Windows BitLocker, Windows Personal Data Encryption / PDE & macOS FileVault)",❌
+Endpoint security,Manage,Firewall,"Firewall policies, Firewall rules (Windows, Hyper-V & ConfigMgr) & Firewall reusable settings",❌
+Tenant administration,General,Filters,Device and app management assignment filters,✅
+Endpoint security,Manage,Endpoint detection and response,Endpoint detection and response (EDR) policies (macOS & Linux),❌
+Endpoint security,Manage,Attack surface reduction,Attack Surface Reduction (ASR) rules (Windows Settings Catalog & ConfigMgr),❌
+Tenant administration,General,Multi Admin Approval,Access policies & approval workflows (Multi Admin Approval),✅
+Endpoint security,Manage,Attack surface reduction,App and browser isolation policies (Windows & ConfigMgr),❌
+Tenant administration,General,Multi Admin Approval,Multi Admin approval,✅
+Endpoint security,Manage,App Control for Business,App Control for Business (WDAC) & Managed Installer policies (Windows),❌
+Devices,Manage devices,Policy sets,Policy sets,✅
+Apps,Manage apps,Protection,App protection policies / MAM (iOS/iPadOS & Android),✅
+Endpoint security,Manage,Account protection,Windows LAPS policies,❌
+Endpoint security,Manage,Endpoint Privilege Management,"Elevation rules, Elevation settings & EPM certificate reusable settings",❌
+Endpoint security,Manage,Device compliance / Conditional access,Shortcuts to Intune Compliance (✅/✅) & Entra Conditional Access (⚠️/⚠️),⚠️
+Endpoint security,Setup,Microsoft Defender for Endpoint,Microsoft Defender for Endpoint S2S connector,❌
+Agents,AI & Automation,Agents,"Security Copilot / Intune AI Agents (e.g., Vulnerability Remediation Agent, agentic user permissions & scheduled triggers)",❌
+Users,Manage,All users,Microsoft Entra ID user accounts & license assignments,❌
+Groups,Manage,All groups,Microsoft Entra ID static & dynamic groups (assignment & exclusion targets),❌
+Tenant administration,General,Connectors and tokens,Apple VPP tokens (Volume Purchase Program content tokens),❌
+Tenant administration,General,Connectors and tokens,Certificate connectors (Intune Certificate Connector - SCEP / PKCS / Imported PFX),❌
+Tenant administration,Cloud attach,Co-management & Tenant attach,Co-management settings & ConfigMgr / MECM Tenant attach integration,❌
+Tenant administration,General,Connectors and tokens,Derived credentials (smart card / PIV-D providers),❌
+Tenant administration,Monitoring,Device diagnostics,Intune diagnostic settings (Azure Monitor) & Device diagnostic settings,❌
+Tenant administration,General,Connectors and tokens,Managed Google Play connector (UI cross-link to Devices > Enrollment),⚠️
+Tenant administration,General,Cloud PKI,Microsoft Cloud PKI certification authorities (Root & Issuing CAs),❌
+Tenant administration,General,Microsoft Tunnel Gateway,"Microsoft Tunnel Gateway server configurations, sites & servers",❌
+Tenant administration,General,Connectors and tokens,Mobile Threat Defense (MTD) connectors,❌
+Apps,Manage apps,Protection,App protection policies / MAM (Windows),✅
+Tenant administration,General,Connectors and tokens,"Partner compliance & Partner device management connectors (e.g., Jamf, Kandji)",❌
+Tenant administration,General,Roles,Role definitions & Role assignments (Intune),✅
+Tenant administration,General,Roles,Scope tags,✅
+Tenant administration,General,Remote Help,Remote Help tenant settings & policies,❌
+Tenant administration,General,Copilot,Security Copilot in Intune settings,❌
+Tenant administration,General,Connectors and tokens,ServiceNow,❌
+Tenant administration,General,Connectors and tokens,TeamViewer connector (Remote assistance),❌
+Devices,Manage devices,Scripts and remediations,Remediations (Windows detection & remediation scripts),✅
+Tenant administration,End user experiences,Custom notifications,Custom end-user push notifications,-
+Tenant administration,Monitoring,Cloud PC Alerts,Windows 365 alert rules,❌
+Tenant administration,Monitoring,Audit logs,Intune administrative audit trail,-
+Tenant administration,General,Connectors and tokens,Windows data processing settings,❌
+Devices,Device onboarding,Enrollment,Co-Management Authority,❌
+Devices,Device onboarding,Enrollment,Enrollment Notifications,❌
+Devices,Device onboarding,Enrollment,Apple Configurator,❌
+Apps,Manage apps,Policy sets,Policy sets,❌
+Tenant administration,End user experiences,Terms and conditions,Terms and conditions policies,✅
+Devices,Manage updates,Windows updates,WUfB - Update rings & Feature updates,✅
+Devices,Manage updates,Windows updates,"WUfB - Driver updates, Quality updates (expedited) & Hotpatch policies",✅

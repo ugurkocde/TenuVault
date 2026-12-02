@@ -717,7 +717,7 @@ async function bootstrap(): Promise<void> {
         // Manual backup outcomes notify here; scheduled and tray outcomes notify from the
         // scheduler path, which already suppresses repeated unreachable failures.
         if ((request.trigger ?? "manual") === "manual") void notifyBackupOutcome(job, "manual")
-        // Every trigger: the Apple push certificate and VPP tokens this backup saved, when one is near or past its expiry.
+        // Check the Apple push certificate, VPP tokens and iOS app provisioning profiles saved by this backup.
         if (job.expiringCredentials?.length) void emitTenantCredentialsExpiring(featureDeps, job.tenantId, job.expiringCredentials, new Date().toISOString()).catch(() => undefined)
         // Every trigger counts, until the first backup that works.
         diagnostics.record(firstBackupEvent(job))
