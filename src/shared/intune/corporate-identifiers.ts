@@ -1,3 +1,4 @@
+import { isGraphId } from "../security"
 import type { Item, Json, ReviewChange, Step } from "./registry"
 
 /**
@@ -53,16 +54,35 @@ export function corporateIdentifierCreate(snapshot: Item): Item {
   return { importedDeviceIdentities: [identity(snapshot)], overwriteImportedDeviceIdentities: false }
 }
 
-/** The identifier the import created, or an error when Intune did not import it. */
+export class CreateRefusedError extends Error {}
+
+/** The identifier the import created, or an error when the result does not confirm creation. */
 export function corporateIdentifierCreated(response: Item): Item {
-  // A write journal replay after a reconciled uncertain import answers with the recorded object, not a result list.
-  if (!Array.isArray(response.value) && typeof response.id === "string" && response.id) return { ...response, id: corporateIdentifierId(response.id) }
-  const results = Array.isArray(response.value) ? (response.value as Item[]) : []
-  const result = results.length === 1 ? results[0] : undefined
-  if (!result || typeof result !== "object" || result.status !== true || typeof result.id !== "string") {
-    throw new Error("Intune did not import this corporate device identifier. Check Devices > Enrollment > Corporate device identifiers in Intune.")
+  // A write journal replay after a reconciled uncertain import answers with the recorded object.
+  if (!Array.isArray(response?.value) && typeof response?.id === "string") {
+    const id = corporateIdentifierId(response.id)
+    if (isGraphId(id)) return { ...response, id }
   }
-  return { ...result, id: corporateIdentifierId(result.id) }
+  const results = Array.isArray(response?.value) ? (response.value as Item[]) : []
+  const result = results.length === 1 ? results[0] : undefined
+  if (result?.status === false) {
+    throw new CreateRefusedError("Intune did not import this corporate device identifier. Check Devices > Enrollment > Corporate device identifiers in Intune.")
+  }
+  const id = corporateIdentifierId(text(result?.id))
+  if (result?.status !== true || !isGraphId(id)) {
+    throw new Error("Intune did not return a valid result for this corporate device identifier import. Check Intune before retrying.")
+  }
+  return { ...result, id }
+}
+
+/** Only import action responses need validation beyond the HTTP status. */
+export function corporateIdentifierImportError(path: string, response: Item): Error | undefined {
+  if (path !== CORPORATE_IDENTIFIER_IMPORT) return
+  try {
+    corporateIdentifierCreated(response)
+  } catch (error) {
+    return error instanceof Error ? error : new Error(String(error))
+  }
 }
 
 /** Replacing imports the backed-up identifier again over the live one, which changes only its description. */

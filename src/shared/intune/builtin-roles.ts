@@ -11,8 +11,9 @@ import type { Item, Json, ReviewChange, Step } from "./registry"
  *
  * The roles always exist, so restore never creates one. Replacing a role puts its backed-up assignments
  * back: an assignment that is gone is created again, and one whose members, scopes or scope tags changed
- * is updated. Assignments added since the backup are kept, so a restore never takes a role away from
- * anyone; remove those in Intune.
+ * is updated by ID. Updating an assignment restores its backed-up members, scope groups and scope
+ * tags, which can remove members added to it since. Assignments added since the backup are kept,
+ * including assignments with the same name as a backed-up assignment but a different ID.
  */
 
 export const BUILT_IN_ROLE_PROPERTIES = ["displayName"]
@@ -20,7 +21,7 @@ export const BUILT_IN_ROLE_PROPERTIES = ["displayName"]
 export const BUILT_IN_ROLE_CREATE = "Built-in Intune roles always exist and cannot be created. Restore puts their backed-up assignments back in place."
 
 export const BUILT_IN_ROLE_PREVIEW =
-  "Restore recreates the assignments of this built-in role as they were in the backup, including members removed since. Assignments added since the backup are kept. Review who holds this role in Intune afterwards."
+  "Restore recreates missing assignments and puts the backed-up members, scope groups and scope tags back on existing assignments. This can remove members added to those assignments since the backup. Assignments added since the backup are kept, including ones created with the same name as a backed-up assignment."
 
 /** The properties of an assignment a restore writes, in the documented create and update body. */
 const WRITABLE = ["displayName", "description", "members", "scopeMembers", "resourceScopes", "scopeType", "roleScopeTagIds"] as const
@@ -44,24 +45,21 @@ function body(assignment: Item): Item {
   return result
 }
 
-/** The live assignment that is the backed-up one: the same ID, or else the same name. */
-function counterpart(assignment: Item, live: Item[], used: Set<Item>): Item | undefined {
-  const id = text(assignment.id)
-  const name = text(assignment.displayName).toLowerCase()
-  const free = live.filter((entry) => !used.has(entry))
-  return free.find((entry) => id && text(entry.id) === id) ?? free.find((entry) => name && text(entry.displayName).toLowerCase() === name)
-}
-
 const differs = (wanted: Item, live: Item) => WRITABLE.some((key) => wanted[key] !== undefined && comparable(key, wanted[key]) !== comparable(key, live[key]))
 
-function plan(snapshot: Item, current: Item): Array<{ wanted: Item; live?: Item }> {
+/** Match by ID for updates. Name matches can only confirm a previous restore or flag a conflict. */
+function counterpart(wanted: Item, live: Item[]): { live?: Item; sameId: boolean } {
+  const id = text(wanted.id)
+  const match = id && live.find((entry) => text(entry.id) === id)
+  if (match) return { live: match, sameId: true }
+  const name = text(wanted.displayName).toLowerCase()
+  const named = name ? live.filter((entry) => text(entry.displayName).toLowerCase() === name) : []
+  return { live: named.find((entry) => !differs(wanted, entry)) ?? named[0], sameId: false }
+}
+
+function plan(snapshot: Item, current: Item) {
   const live = list(current.roleAssignments)
-  const used = new Set<Item>()
-  return list(snapshot.roleAssignments).map((wanted) => {
-    const match = counterpart(wanted, live, used)
-    if (match) used.add(match)
-    return { wanted, live: match }
-  })
+  return list(snapshot.roleAssignments).map((wanted) => ({ wanted, ...counterpart(wanted, live) }))
 }
 
 /**
@@ -70,7 +68,7 @@ function plan(snapshot: Item, current: Item): Array<{ wanted: Item; live?: Item 
  */
 export function builtInRoleUpdate(snapshot: Item, current: Item): Step[] {
   if (!Array.isArray(current.roleAssignments)) throw new Error("The current assignments of this built-in role could not be read, so they cannot be restored.")
-  return plan(snapshot, current).flatMap(({ wanted, live }): Step[] => {
+  return plan(snapshot, current).flatMap(({ wanted, live, sameId }): Step[] => {
     if (!live) {
       return [{
         method: "POST",
@@ -79,7 +77,7 @@ export function builtInRoleUpdate(snapshot: Item, current: Item): Step[] {
         kind: "content",
       }]
     }
-    if (!differs(wanted, live)) return []
+    if (!sameId || !differs(wanted, live)) return []
     return [{ method: "PATCH", path: `deviceManagement/roleAssignments/${encodeURIComponent(text(live.id))}`, body: body(wanted), kind: "content" }]
   })
 }
@@ -93,10 +91,13 @@ const describe = (assignment: Item) => {
 
 /** What restoring the role changes, assignment by assignment, for the restore review. */
 export function builtInRoleChanges(snapshot: Item, current: Item): ReviewChange[] {
-  return plan(snapshot, current).flatMap(({ wanted, live }): ReviewChange[] => {
+  return plan(snapshot, current).flatMap(({ wanted, live, sameId }): ReviewChange[] => {
     const label = `Assignment ${text(wanted.displayName) || "without a name"}`
     if (!live) return [{ label, from: "Not assigned", to: describe(wanted), restored: true, warning: "Gives the members in the backup this role again." }]
     if (!differs(wanted, live)) return []
-    return [{ label, from: describe(live), to: describe(wanted), restored: true }]
+    return [{
+      label, from: describe(live), to: describe(wanted), restored: sameId,
+      ...(!sameId && { warning: "An assignment with this name was created since the backup. TenuVault leaves it as it is; review it in Intune." }),
+    }]
   })
 }

@@ -3,7 +3,7 @@ import { classifyAnswer } from "../src/shared/backup-outcomes"
 import { detectHygiene, type InventoryItem } from "../src/main/features/hygiene/rules"
 import { expiryState, provisioningProfileWarning } from "../src/shared/intune/apple-expiry"
 import { builtInRoleChanges, builtInRoleUpdate } from "../src/shared/intune/builtin-roles"
-import { corporateIdentifierCreated, corporateIdentifierId } from "../src/shared/intune/corporate-identifiers"
+import { corporateIdentifierCreated, corporateIdentifierId, CreateRefusedError } from "../src/shared/intune/corporate-identifiers"
 import { listSnapshot, readEntries, readObject, type GraphReader } from "../src/shared/intune/read"
 import { appRestoreBlocker, INTUNE_TYPES, typeForFolder, type Item } from "../src/shared/intune/registry"
 import { fixture, jwt, scriptedGraph } from "./helpers/backup-fixture"
@@ -97,6 +97,19 @@ describe("built-in Intune role assignments", () => {
     expect(builtInRoleUpdate(snapshot, current)).toEqual([])
   })
 
+  it("leaves a same-name assignment with different content untouched", () => {
+    const snapshot: Item = { roleAssignments: [assignment("old", "Berlin", ["g1", "g2"])] }
+    const current: Item = { roleAssignments: [assignment("new", "Berlin", ["g3"])] }
+    expect(builtInRoleUpdate(snapshot, current)).toEqual([])
+    expect(builtInRoleChanges(snapshot, current)).toEqual([{
+      label: "Assignment Berlin",
+      from: "1 member group, 1 scope group",
+      to: "2 member groups, 1 scope group",
+      restored: false,
+      warning: "An assignment with this name was created since the backup. TenuVault leaves it as it is; review it in Intune.",
+    }])
+  })
+
   it("refuses to replace assignments it could not read", () => {
     expect(() => builtInRoleUpdate({ roleAssignments: [] }, {})).toThrow("could not be read")
   })
@@ -135,8 +148,8 @@ describe("corporate device identifiers", () => {
 
   it("reads the created identifier from the import result, and fails when Intune did not import it", () => {
     expect(corporateIdentifierCreated({ value: [{ id: "AlRW%3d", importedDeviceIdentifier: "X", status: true }] })).toMatchObject({ id: "AlRW=" })
-    expect(() => corporateIdentifierCreated({ value: [{ id: "AlRW%3d", status: false }] })).toThrow("did not import")
-    expect(() => corporateIdentifierCreated({})).toThrow("did not import")
+    expect(() => corporateIdentifierCreated({ value: [{ id: "AlRW%3d", status: false }] })).toThrow(CreateRefusedError)
+    expect(() => corporateIdentifierCreated({})).toThrow("did not return a valid result")
     // A journal replay of a reconciled import answers with the recorded object.
     expect(corporateIdentifierCreated({ id: "AlRW%3d" })).toMatchObject({ id: "AlRW=" })
   })

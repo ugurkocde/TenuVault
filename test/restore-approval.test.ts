@@ -5,6 +5,7 @@ import { Restorer, approvalFingerprint, graphCaller, type GraphCall } from "../s
 import { restoreApprovals, saveRestoreApproval, dismissRestoreApproval, setRestoreApprovalStore } from "../src/main/storage/restore-approvals"
 import { setRestoreJournalStore, writeRecords } from "../src/main/storage/restore-journal"
 import { typeForFolder, type Item } from "../src/shared/intune/registry"
+import { CORPORATE_IDENTIFIER_IMPORT } from "../src/shared/intune/corporate-identifiers"
 import { writeOperation } from "../src/main/features/change-sets/graph"
 
 const code = "11111111-1111-4111-8111-111111111111"
@@ -348,4 +349,48 @@ it("passes the verified repair baseline to a protected remaining update", async 
   expect(repaired).toMatchObject({ approvalState: "required" })
   expect(repaired.approvalId).toBeDefined()
   expect(restoreApprovals(tenant)[0]?.fingerprint).toBeDefined()
+})
+
+describe("corporate identifier import outcomes", () => {
+  const folder = "CorporateDeviceIdentifiers"
+  const backupPath = `backup/${folder}/example.json`
+  const identifier: Item = { id: "A=", importedDeviceIdentifier: "SN1", importedDeviceIdentityType: "serialNumber", description: "Backed up" }
+
+  it("fails a replacement refused in a successful HTTP response without auditing a write", async () => {
+    const fetcher = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => init?.method === "GET"
+      ? Response.json({ ...identifier, description: "Changed" })
+      : Response.json({ value: [{ status: false }] }))
+    const restorer = new Restorer(graphCaller("token", fetcher, { tenant }), { mode: "replace", assignments: false })
+    expect(await restorer.restore(backupPath, identifier)).toMatchObject({
+      success: false, partial: false, retryable: false, auditUncertain: false, auditApplied: [], error: expect.stringContaining("did not import"),
+    })
+    expect(fetcher.mock.calls.filter(([, init]) => init?.method === "POST")).toEqual([
+      [expect.stringContaining(CORPORATE_IDENTIFIER_IMPORT), expect.objectContaining({ body: expect.stringContaining('"overwriteImportedDeviceIdentities":true') })],
+    ])
+    expect(writeRecords()).toEqual([])
+  })
+
+  it.each([
+    { body: { value: [{ status: false }] }, state: "rejected", uncertain: false },
+    { body: { value: [{ status: true }] }, state: "unknown", uncertain: true },
+  ] satisfies Array<{ body: Item; state: string; uncertain: boolean }>)("treats a create response as $state in a change set, direct restore and approved restore", async ({ body, state, uncertain }) => {
+    const graph: GraphCall = async () => ({ status: 200, body })
+    const created = vi.fn()
+    expect(await writeOperation(graph, typeForFolder(folder)!, { action: "create", targetId: null, proposed: identifier, assignments: null, current: null }, created))
+      .toMatchObject({ state, objectId: null, message: expect.stringContaining(uncertain ? "did not return a valid ID" : "did not import") })
+    expect(created).not.toHaveBeenCalled()
+
+    const failure = { success: false, retryable: false, auditUncertain: uncertain, error: expect.stringContaining(uncertain ? "did not return a valid result" : "did not import") }
+    const restorer = new Restorer(graph, { mode: "copy", assignments: false })
+    expect(await restorer.restore(backupPath, identifier)).toMatchObject(failure)
+
+    const approvedGraph: GraphCall = async (method, _path, _body, options): ReturnType<GraphCall> => {
+      if (method === "GET") return { status: 200, body: { status: "approved" } }
+      if (options?.approvalCode) return { status: 200, body }
+      return { status: 412, body: {}, approval: { kind: "pending", code } }
+    }
+    const needsApproval = new Restorer(approvedGraph, { mode: "copy", assignments: false, approvalContext: context })
+    expect(await needsApproval.restore(backupPath, identifier)).toMatchObject({ approvalId: code })
+    expect(await needsApproval.completeApproval(restoreApprovals(tenant)[0]!)).toMatchObject(failure)
+  })
 })
