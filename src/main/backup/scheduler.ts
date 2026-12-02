@@ -85,7 +85,7 @@ export class BackupScheduler {
   private startupTimer: NodeJS.Timeout | null = null
   private running: Promise<void> | null = null
   private reconciliationFailed = false
-  private readonly largeRuns = new Set<string>()
+  private readonly largeRuns = new Map<string, Promise<void>>()
 
   constructor(
     private readonly store: KeyValueStore,
@@ -175,7 +175,12 @@ export class BackupScheduler {
     this.startupTimer = null
   }
 
-  /** Runs every due backup, one after another. Returns when they are done. */
+  /** Wait for streaming jobs, including recording their final schedule state. */
+  async drain(): Promise<void> {
+    await Promise.all(this.largeRuns.values())
+  }
+
+  /** Checks every due slot. Streaming jobs can outlive the tick. */
   tick(): Promise<void> {
     if (this.running) return this.running
     this.running = (async () => {
@@ -234,8 +239,10 @@ export class BackupScheduler {
         }
         }
         if (this.largeTenant(tenantId)) {
-          this.largeRuns.add(tenantId)
-          void finish().catch(error => console.warn("[backup-scheduler] Could not record a large run:", error)).finally(() => this.largeRuns.delete(tenantId))
+          const pending = finish()
+            .catch(error => console.warn("[backup-scheduler] Could not record a large run:", error))
+            .finally(() => { this.largeRuns.delete(tenantId) })
+          this.largeRuns.set(tenantId, pending)
         } else await finish()
       }
     })().finally(() => {

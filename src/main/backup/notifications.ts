@@ -11,16 +11,16 @@ export function notifyBackupFailure(
   tenant: { tenantId: string; name?: string; domain?: string },
   message: string,
   trigger: BackupRefusal["trigger"],
-  openWindow: () => BrowserWindow | null,
+  openWindow: () => BrowserWindow | null | Promise<BrowserWindow | null>,
+  display: (notification: Notification) => void = notification => notification.show(),
 ): void {
   if (!Notification.isSupported()) return
   const notification = new Notification({
     title: `${trigger === "tray" ? "Tray" : "Scheduled"} backup of ${backupTenantLabel(tenant)} failed`,
     body: message,
   })
-  notification.on("click", () => {
-    const window = openWindow()
-    if (!window) return
+  const openSchedule = (window: BrowserWindow | null) => {
+    if (!window || window.isDestroyed()) return
     const route = `/portal/backup?tab=schedule&tenant=${encodeURIComponent(tenant.tenantId)}`
     const navigate = () => {
       if (window.isDestroyed()) return
@@ -28,6 +28,11 @@ export function notifyBackupFailure(
     }
     if (window.webContents.isLoadingMainFrame()) window.webContents.once("did-finish-load", navigate)
     else navigate()
+  }
+  notification.on("click", () => {
+    const window = openWindow()
+    if (window instanceof Promise) void window.then(openSchedule)
+    else openSchedule(window)
   })
-  notification.show()
+  display(notification)
 }

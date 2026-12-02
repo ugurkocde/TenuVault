@@ -160,8 +160,7 @@ const bridge: TenuVaultPreloadBridge = {
   },
   backgroundLaunch: {
     status: () => invoke("backgroundLaunch:status"),
-    install: () => invoke("backgroundLaunch:install"),
-    remove: () => invoke("backgroundLaunch:remove"),
+    retry: () => invoke("backgroundLaunch:retry"),
   },
   preferences: {
     get: () => invoke("preferences:get"),

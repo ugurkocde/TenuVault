@@ -10,6 +10,15 @@ import { memoryStore } from "./helpers"
 describe("Community banner dismissal preference", () => {
   const timestamp = "2026-10-12T12:00:00.000Z"
 
+  it("defaults closed-app backups on for existing preferences and saves an opt-out", () => {
+    const store = memoryStore()
+    store.set("app.preferences", JSON.stringify({ retentionDays: 90 }))
+    const preferences = new Preferences(store)
+    expect(preferences.get().closedAppBackups).toBe(true)
+    preferences.set({ closedAppBackups: false })
+    expect(new Preferences(store).get().closedAppBackups).toBe(false)
+  })
+
   it("leaves the timestamp absent for new and existing preferences", () => {
     const store = memoryStore()
     expect(new Preferences(store).get().communityBannerDismissedAt).toBeUndefined()

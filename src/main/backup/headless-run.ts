@@ -1,0 +1,48 @@
+import { appendFileSync, mkdirSync, renameSync, statSync } from "node:fs"
+import { join } from "node:path"
+
+export function instanceAction(argv: readonly string[]): "tick" | "ignore" | "open" {
+  if (argv.includes("--scheduled-run")) return "tick"
+  return argv.includes("--hidden") ? "ignore" : "open"
+}
+
+interface HeadlessRun {
+  tick: () => Promise<void>
+  drain: () => Promise<void>
+  isHeadless: () => boolean
+  quit: () => void
+  log: (event: string) => void
+}
+
+/** A tick can release early while a streaming backup is still running. */
+export async function runHeadless(run: HeadlessRun): Promise<void> {
+  let outcome = "completed"
+  try {
+    try {
+      await run.tick()
+    } finally {
+      await run.drain()
+    }
+  } catch {
+    outcome = "failed"
+  }
+  const exit = run.isHeadless()
+  run.log(`Run ${outcome}; ${exit ? "quitting" : "opened interactively"}`)
+  if (exit) run.quit()
+}
+
+export function scheduledRunLog(directory: string): (event: string) => void {
+  const file = join(directory, "scheduled-backups.log")
+  return (event) => {
+    try {
+      mkdirSync(directory, { recursive: true, mode: 0o700 })
+      const line = `${new Date().toISOString()} ${event}\n`
+      if ((statSync(file, { throwIfNoEntry: false })?.size ?? 0) + Buffer.byteLength(line) > 500_000) {
+        renameSync(file, `${file}.1`)
+      }
+      appendFileSync(file, line, { mode: 0o600 })
+    } catch {
+      console.warn("[background-backups] Could not write the scheduled run log.")
+    }
+  }
+}

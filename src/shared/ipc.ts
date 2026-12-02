@@ -363,7 +363,16 @@ export type RendererSetupEvent =
   | { name: "script_saved" }
   | { name: "storage"; props: { kind: "local" | "azure" } }
 
+export interface BackgroundLaunchStatus {
+  supported: boolean
+  installed: boolean
+  active: boolean
+  error?: string
+}
+
 export interface AppPreferences {
+  /** Check for scheduled backups even after quitting TenuVault. */
+  closedAppBackups: boolean
   /** Start TenuVault (hidden, in the tray) when the admin signs in to the computer. */
   startAtLogin: boolean
   /** Keep running in the tray when the window closes, so schedules keep working. */
@@ -690,9 +699,8 @@ export interface TenuVaultBridge {
     onRefusalsChanged: (listener: () => void) => () => void
   }
   backgroundLaunch: {
-    status: () => Promise<{ supported: boolean; installed: boolean }>
-    install: () => Promise<{ supported: boolean; installed: boolean }>
-    remove: () => Promise<{ supported: boolean; installed: boolean }>
+    status: () => Promise<BackgroundLaunchStatus>
+    retry: () => Promise<BackgroundLaunchStatus>
   }
   preferences: {
     get: () => Promise<AppPreferences>

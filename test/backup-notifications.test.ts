@@ -92,6 +92,8 @@ function unattendedFixture(getToken: () => Promise<string>) {
     emitBackupOutcome: vi.fn(async () => ({ created: 0, localCreated: false })),
     connections: { needsSignInMethod: () => false },
     featureDeps: {},
+    finishRunWork: () => undefined,
+    notifyAndOpen: () => undefined,
   }
   const run = new Function(...Object.keys(dependencies), transformSync(source, { loader: "ts" }).code + "\nreturn runScheduledBackup;")(
     ...Object.values(dependencies),

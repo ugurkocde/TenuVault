@@ -71,7 +71,7 @@ For Azure Storage, the custom role **TenuVault Backup Writer** allows reading an
 
 ## Connection health in Settings
 
-**Settings > Services and permissions** shows the Backup Reader separately from your Graph sign-in and backup storage. It names a certificate that expires within 30 days or has already expired, pending verification, changed permissions, a refusal, throttling or an unanswered check. **Open Backup Reader settings** takes you to the setup, verification and renewal controls in Background runner.
+**Settings > Services and permissions** shows the Backup Reader separately from your Graph sign-in and backup storage. It names a certificate that expires within 30 days or has already expired, pending verification, changed permissions, a refusal, throttling or an unanswered check. **Open Backup Reader settings** takes you to the setup, verification and renewal controls in Background backups.
 
 ![Certificate expiry shown independently of the admin sign-in and storage](/images/services/reader-expiring-light.png)
 
@@ -136,14 +136,14 @@ Having these values ready saves a round of messages with each administrator:
 
 ### Step 1, you: create the certificate in TenuVault
 
-1. Open **Settings** > **Background runner**, find the **Backup Reader** card, choose the tenant and select **Set up the Backup Reader**.
+1. Open **Settings** > **Background backups**, find the **Backup Reader** card, choose the tenant and select **Set up the Backup Reader**.
 2. Select **Save certificate**. This saves the public certificate as a `.cer` file. The private key stays encrypted on this computer and TenuVault cannot show or export it, so nobody needs to ask you for it.
 
 <figure class="docs-screenshot">
   <a href="/images/screenshots/settings-background.webp" aria-label="Open full-size screenshot: settings background">
-    <img src="/images/screenshots/settings-background.webp" alt="Backup Reader setup starts in Settings, under Background runner" width="2880" height="2000" loading="lazy" decoding="async" />
+    <img src="/images/screenshots/settings-background.webp" alt="Backup Reader setup starts in Settings, under Background backups" width="2880" height="2000" loading="lazy" decoding="async" />
   </a>
-  <figcaption>Backup Reader setup starts in Settings, under Background runner. This example has no reader configured. Select the image to view it full size.</figcaption>
+  <figcaption>Backup Reader setup starts in Settings, under Background backups. This example has no reader configured. Select the image to view it full size.</figcaption>
 </figure>
 
 ### Step 2, your Entra administrator: create the app registration

@@ -336,8 +336,8 @@ export function credentialExpiringEvent(input: CredentialExpiringInput): Notific
   const expired = band === "expired"
   const when = expired ? "has expired" : `expires in ${input.daysLeft} ${input.daysLeft === 1 ? "day" : "days"}`
   const next = input.renewalPending
-    ? "A renewal certificate is waiting: upload it with the setup script, then verify it in Settings > Background runner."
-    : "Renew it in Settings > Background runner so scheduled backups keep running without an admin sign-in."
+    ? "A renewal certificate is waiting: upload it with the setup script, then verify it in Settings > Background backups."
+    : "Renew it in Settings > Background backups so scheduled backups keep running without an admin sign-in."
   return buildEnvelope({
     type: "credential.expiring",
     severity: band === "30" ? "warning" : "critical",

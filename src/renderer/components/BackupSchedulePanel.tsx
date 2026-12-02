@@ -74,7 +74,7 @@ function TenantSchedule({ tenantId, tenantName, tenant: tenantProp, onStorageCha
   const [prefs, setPrefs] = useState<AppPreferences | null>(null)
   const [prefsError, setPrefsError] = useState<string | null>(null)
   const [prefsSaveError, setPrefsSaveError] = useState<string | null>(null)
-  const [runner, setRunner] = useState<{ installed: boolean } | null>(null)
+  const [runner, setRunner] = useState<{ active: boolean } | null>(null)
   const [readerState, setReaderState] = useState<BackupReaderState | null>(null)
   const [connection, setConnection] = useState<TenantConnection | null>(null)
   const [timeError, setTimeError] = useState(false)
@@ -85,7 +85,12 @@ function TenantSchedule({ tenantId, tenantName, tenant: tenantProp, onStorageCha
     bridge.preferences.get().then(setPrefs, (error: unknown) => setPrefsError(error instanceof Error ? error.message : String(error)))
   }
   useEffect(loadPrefs, [])
-  useEffect(() => void bridge.backgroundLaunch.status().then(setRunner).catch(() => undefined), [])
+  const hasEnabledSchedule = schedules.some(schedule => schedule.enabled)
+  useEffect(() => {
+    let current = true
+    void bridge.backgroundLaunch.status().then(status => { if (current) setRunner(status) }).catch(() => undefined)
+    return () => { current = false }
+  }, [hasEnabledSchedule])
   useEffect(() => void bridge.backupReader.status(tenantId).then(setReaderState).catch(() => undefined), [tenantId])
   useEffect(() => {
     let active = true
@@ -306,7 +311,9 @@ function TenantSchedule({ tenantId, tenantName, tenant: tenantProp, onStorageCha
             </Button>
             {current && (!dirty || !enabled) && <span className="text-sm text-gray-500">{describeSchedule(!enabled ? { ...current, enabled: true } : current)}</span>}
           </div>
-          {current && runner?.installed === false && <p className="text-xs text-gray-500">Background restart is not installed. Backups run while TenuVault is running.</p>}
+          {current?.enabled && runner && <p className="text-xs text-gray-500">{runner.active
+            ? "Runs on this computer, also when TenuVault is closed."
+            : "Runs while TenuVault is running. Manage background backups in Settings."}</p>}
         </div>
 
         {dailyExplained && <UpgradeNote feature="dailySchedule" />}
@@ -345,8 +352,8 @@ function TenantSchedule({ tenantId, tenantName, tenant: tenantProp, onStorageCha
           </p>
         </div>
         <div className="space-y-2 border-t border-gray-100 pt-5 text-sm text-gray-700">
-          <h3 className="font-medium text-gray-900">Background runner</h3>
-          <Link to={settingsHref("background")} className="font-medium underline">Settings &gt; Background runner</Link>
+          <h3 className="font-medium text-gray-900">Background backups</h3>
+          <Link to={settingsHref("background")} className="font-medium underline">Settings &gt; Background backups</Link>
           {prefs && <>
             <p className="text-xs text-gray-500">Saved automatically for all tenants.</p>
             <label className="flex items-center gap-3">
@@ -362,11 +369,11 @@ function TenantSchedule({ tenantId, tenantName, tenant: tenantProp, onStorageCha
               />
               Keep running in the tray when I close the window
             </label>
-            {prefsSaveError && <p role="alert" className="text-xs text-red-600">Could not save the background runner setting: {prefsSaveError}</p>}
+            {prefsSaveError && <p role="alert" className="text-xs text-red-600">Could not save the background backup setting: {prefsSaveError}</p>}
           </>}
           {prefsError && (
             <div className="flex flex-wrap items-center gap-3">
-              <p role="alert" className="text-xs text-red-600">Could not load the background runner settings: {prefsError}</p>
+              <p role="alert" className="text-xs text-red-600">Could not load the background backup settings: {prefsError}</p>
               <Button variant="outline" size="sm" onClick={loadPrefs}>Try again</Button>
             </div>
           )}

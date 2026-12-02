@@ -15,7 +15,7 @@ Scheduled backups normally run in the TenuVault app on an admin's computer. That
 | Storage | This device or your Azure account | Same | Your Azure account only |
 | Encrypted OMA-URI values | In plain text | In plain text; masked (`****`) if Microsoft refuses the read | Same as the Backup Reader |
 | Deletes old backups (retention) | Yes | No, the next sign-in backup does | No, same |
-| Extra moving parts | Tray and background launch | Yearly certificate renewal per computer | Automation account, failure alert |
+| Extra moving parts | Tray or closed-app checks | Yearly certificate renewal per computer | Automation account, failure alert |
 | Plans | All (weekly on Community) | Pro and MSP | Pro and MSP |
 
 Use cloud backups when several admins share one tenant's backups, when no computer is reliably on at backup time, or when sign-in frequency would otherwise need an exception. Keep computer backups when try-out local backups are enough. Both runners can be on at once; each makes its own backups into the same storage.
