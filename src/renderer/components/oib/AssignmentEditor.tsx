@@ -137,10 +137,10 @@ function SelectionChip({ name, id, notFound, onRemove, children }: {
   onRemove: () => void
   children?: ReactNode
 }) {
-  return <li className={cn("inline-flex max-w-full flex-wrap items-center gap-x-2 rounded-full py-1 pl-3 pr-1 text-xs", notFound ? "bg-red-50 text-red-800" : "bg-gray-100 text-gray-800")}>
+  return <li className={cn("inline-flex max-w-full flex-wrap items-center gap-x-2 rounded-full py-1 pl-3 pr-1 text-xs", notFound ? "bg-red-50 text-red-800 dark:bg-red-950 dark:text-red-200" : "bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-200")}>
     <span className="truncate" title={id}>{name}{notFound && " (not found in this tenant)"}</span>
     {children}
-    <button type="button" className="rounded-full p-1 hover:bg-white/70" aria-label={`Remove ${name}`} onClick={onRemove}><X className="h-3 w-3" aria-hidden="true" /></button>
+    <button type="button" className="rounded-full p-1 hover:bg-white/70 dark:hover:bg-white/15" aria-label={`Remove ${name}`} onClick={onRemove}><X className="h-3 w-3" aria-hidden="true" /></button>
   </li>
 }
 
@@ -249,18 +249,18 @@ export function AssignmentEditor({ state, targets, accessMissing, accessContext,
       }} />
       {(hasChosenGroups || chosenFilters.length > 0) && <div className="space-y-3">
         <div className="flex items-center justify-between gap-2">
-          <p className="text-sm font-medium text-gray-800">Selected assignments</p>
-          <button type="button" className="rounded-full border border-gray-300 px-3 py-1 text-xs hover:bg-gray-100" onClick={() => setSpec(s => ({ ...emptySpec(), unmarked: s.unmarked }))}>Remove all</button>
+          <p className="text-sm font-medium text-gray-800 dark:text-gray-200">Selected assignments</p>
+          <button type="button" className="rounded-full border border-gray-300 px-3 py-1 text-xs hover:bg-gray-100 dark:border-gray-700 dark:text-gray-200 dark:hover:bg-gray-800" onClick={() => setSpec(s => ({ ...emptySpec(), unmarked: s.unmarked }))}>Remove all</button>
         </div>
         {groupLists.map(([key, label]) => spec[key].length > 0 && <div key={key}>
-          <p className="text-sm font-medium text-gray-800">{label}</p>
+          <p className="text-xs font-medium text-gray-600 dark:text-gray-300">{label}</p>
           <ul className="mt-2 flex flex-wrap gap-2" aria-label={label}>{spec[key].map(group =>
             <SelectionChip key={group.id} name={data.names[group.id] ?? group.name ?? group.id} id={group.id} notFound={data.missing.includes(group.id)}
               onRemove={() => setSpec(s => ({ ...s, [key]: s[key].filter(entry => entry.id !== group.id) }))} />
           )}</ul>
         </div>)}
         {chosenFilters.length > 0 && <div>
-          <p className="text-sm font-medium text-gray-800">Assignment filters</p>
+          <p className="text-xs font-medium text-gray-600 dark:text-gray-300">Assignment filters</p>
           <ul className="mt-2 flex flex-wrap gap-2" aria-label="Assignment filters">{chosenFilters.map(({ platform, id, name, mode }) =>
             <SelectionChip key={platform} name={`${FILTER_PLATFORM_LABELS[platform]} filter: ${name ?? id} (${mode})`} id={id}
               onRemove={() => setSpec(s => ({ ...s, filters: { ...s.filters, [platform]: undefined } }))} />
