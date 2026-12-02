@@ -87,7 +87,7 @@ export const COVERAGE_ROWS: readonly CoverageRow[] = [
 
   // Tenant administration
   { area: "Tenant administration", section: "Roles", feature: "Custom Intune roles with their assignments", status: "full", folders: ["RoleDefinitions"], note: "Permissions, members and scopes." },
-  { area: "Tenant administration", section: "Roles", feature: "Assignments of built-in Intune roles", status: "partial", folders: ["BuiltInRoleAssignments"], note: "Members, scope groups and scope tags. Restore puts missing assignments back and keeps ones added since." },
+  { area: "Tenant administration", section: "Roles", feature: "Assignments of built-in Intune roles", status: "partial", folders: ["BuiltInRoleAssignments"], note: "Restore recreates missing assignments. Assignments added since the backup are kept. Restoring an existing assignment puts its backed-up members, scope groups and scope tags back, which can remove members added to that assignment since the backup. An assignment created since the backup with the same name as a backed-up one is left as it is." },
   { area: "Tenant administration", section: "Roles", feature: "Scope tags", status: "full", folders: ["ScopeTags"], note: "The built-in Default tag is skipped." },
   { area: "Tenant administration", section: "Multi Admin Approval", feature: "Access policies", status: "full", folders: ["MultiAdminApprovalPolicies"], note: "A restore needs a second administrator's approval." },
   { area: "Tenant administration", section: "End user experiences", feature: "Company Portal branding and terms and conditions", status: "full", folders: ["Branding", "TermsAndConditions"], note: "Logos included." },
