@@ -1,0 +1,36 @@
+---
+title: "Intune admin center coverage"
+description: Every Intune admin center feature, in the admin center's own names, with what TenuVault backs up, what is partial, what is kept for reference only and what cannot be backed up.
+---
+
+import CoverageTable from '../../../components/CoverageTable.astro';
+
+Many Intune admin center features are stored in the same Microsoft Graph collection. Every Endpoint security family (antivirus, disk encryption, firewall, EDR, ASR, account protection, Endpoint Privilege Management) is a settings catalog policy, and every enrollment restriction is an enrollment configuration. So a feature you do not see by name in [What gets backed up](/backups/coverage/) is often backed up under a broader type. This page lists the features by the names the admin center uses.
+
+The same table is in the app: open **Backup & Restore** and select **What's covered**.
+
+* **Backed up and restorable**: backed up with its settings and, where Intune has them, its assignments. Compared for drift and restorable.
+* **Partly**: backed up and compared, but part of it is not read or cannot be restored. The note says which part.
+* **Backed up for reference**: backed up and compared for drift, never written back, because Microsoft Graph does not return what a restore would need.
+* **Not backed up**: not part of a backup. The note says why.
+
+## Endpoint security
+
+<CoverageTable area="Endpoint security" />
+
+## Devices
+
+<CoverageTable area="Devices" />
+
+## Apps
+
+<CoverageTable area="Apps" />
+
+## Tenant administration
+
+<CoverageTable area="Tenant administration" />
+
+## Related pages
+
+* [What gets backed up](/backups/coverage/): every backup type with its assignments and notes
+* [What cannot be restored](/restore/limitations/)

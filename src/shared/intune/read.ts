@@ -62,6 +62,7 @@ export async function readEntries(type: IntuneType, graph: GraphReader, discover
 }
 
 function withIdentity(type: IntuneType, entry: Item): Item {
+  if (type.entryId && typeof entry.id === "string") return { ...entry, id: type.entryId(entry.id) }
   if (!type.idKey) return entry
   const id = entry[type.idKey]
   if (typeof id !== "string" || !id) throw new GraphResponseValidationError(`Microsoft Graph returned an object without ${type.idKey}`)
@@ -364,7 +365,7 @@ export async function locateObject(type: IntuneType, snapshot: Item, graph: Grap
   if (!key || typeof value !== "string" || !value.trim()) return undefined
   // contains() is the filter Graph supports on these properties; it also matches longer values, so the match is exact here.
   const filter = `contains(${key},'${value.replace(/'/g, "''")}')`
-  const found = (await graph.list(`${type.path}?$filter=${encodeURIComponent(filter)}`))
+  const found = (await graph.list(`${type.path}?$filter=${encodeURIComponent(filter)}`)).map((entry) => withIdentity(type, entry))
     .filter((item) => typeof item[key] === "string" && (item[key] as string).toLowerCase() === value.toLowerCase())
   if (found.length !== 1 || typeof found[0]!.id !== "string") return undefined
   return type.listOnly ? listSnapshot(type, found[0]!) : readObject(type, found[0]!.id, graph)

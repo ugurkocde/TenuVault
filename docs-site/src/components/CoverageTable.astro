@@ -1,0 +1,21 @@
+---
+import { COVERAGE_ROWS, COVERAGE_STATUS, type CoverageArea } from '../../../src/shared/intune/coverage-catalog';
+const { area } = Astro.props as { area: CoverageArea };
+const rows = COVERAGE_ROWS.filter((row) => row.area === area);
+---
+<table>
+  <thead><tr><th>Intune admin center</th><th>Coverage</th><th>Why, and what is left out</th></tr></thead>
+  <tbody>{rows.map((row) => <tr>
+    <td><strong>{row.feature}</strong><br /><span class="coverage-section">{row.section}</span></td>
+    <td><span class={`coverage-status coverage-${row.status}`}>{COVERAGE_STATUS[row.status].label}</span></td>
+    <td>{row.note}</td>
+  </tr>)}</tbody>
+</table>
+<style>
+  td { vertical-align: top; }
+  .coverage-section { color: var(--sl-color-gray-3); font-size: var(--sl-text-sm); }
+  .coverage-status { white-space: nowrap; font-weight: 600; }
+  .coverage-full { color: var(--sl-color-green); }
+  .coverage-partial, .coverage-reference { color: var(--sl-color-orange); }
+  .coverage-none { color: var(--sl-color-gray-3); }
+</style>

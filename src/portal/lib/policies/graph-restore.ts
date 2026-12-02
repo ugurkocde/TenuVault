@@ -473,11 +473,14 @@ export class Restorer {
     const created = await this.write(type, "create", "POST", plan.create.path, plan.create.body, { ...this.trackWrite(), sourceId: typeof snapshot.id === "string" ? snapshot.id : undefined })
     if (created.approval) return { ...await this.pauseApproval(type, path, { ...plan.create, kind: "content" }, [...plan.steps, ...plan.assignments], source, "created", created.approval, undefined, undefined, typeof snapshot.id === "string" ? snapshot.id : undefined, false, 1, bodies.length, primary), auditPlanned: planned }
     if (created.status >= 300) return { success: false, path, retryable: created.status < 500 && created.status !== 408, auditPlanned: planned, auditUncertain: created.status >= 500 || created.status === 408, error: writeError(type, created.body, created.status) }
-    const id = String(created.body.id ?? "")
+    let createdObject: Item
+    try { createdObject = type.created ? type.created(created.body) : created.body }
+    catch (error) { return { success: false, path, retryable: false, auditPlanned: planned, auditUncertain: true, error: error instanceof Error ? error.message : String(error) } }
+    const id = String(createdObject.id ?? "")
     if (!id) return { success: false, path, retryable: false, auditPlanned: planned, auditUncertain: true, error: `Microsoft Graph did not return an ID. Check ${restoreAdminCenter(type.folder)} before retrying.` }
     if (typeof snapshot.id === "string" && !this.reviewed.has(snapshot.id.toLowerCase())) this.remapped.set(snapshot.id, id)
     // Graph may answer with only the ID, so the body sent (with the [Restored] name) fills the gaps.
-    const outcome = await this.complete(type, path, id, { ...plan.create.body, ...created.body }, "created", [...plan.steps, ...plan.assignments], undefined, 1, { priorChanges: primary })
+    const outcome = await this.complete(type, path, id, { ...plan.create.body, ...createdObject }, "created", [...plan.steps, ...plan.assignments], undefined, 1, { priorChanges: primary })
     if (plan.assignments.length && type.assignmentWarning) outcome.warnings = [...(outcome.warnings ?? []), type.assignmentWarning]
     return this.withWarnings(outcome, type, source, plan.create.body, references.warnings)
   }
@@ -846,7 +849,12 @@ export class Restorer {
 
   private async resumeApproval(record: RestoreApproval, response: Item, warnings: string[] = []): Promise<RestoreOutcome> {
     const type = approvalType(record)
-    const id = record.objectId ?? (typeof response.id === "string" ? response.id : undefined)
+    // A type created through an action answers with a result list; its hook reads the created object, or says it was not created.
+    let created: Item = response
+    if (!record.objectId && type.created) {
+      try { created = type.created(response) } catch (error) { return { success: false, path: record.backupPath, retryable: false, auditUncertain: true, error: error instanceof Error ? error.message : String(error) } }
+    }
+    const id = record.objectId ?? (typeof created.id === "string" ? created.id : undefined)
     const confirmed = record.auditPlanned ?? [record.step.kind === "assignments"
       ? { operation: "assign", field: "assignments" } as const
       : { operation: record.operation === "create" ? "create" : "update" } as const]

@@ -149,7 +149,8 @@ describe("production restore safety reads", () => {
     })
     const matches = await referenceMatches(token, [{ kind: "objectId", folder: "Users", source: recovery, target: user }], fetcher)
     expect(matches.map(match => match.property)).toEqual(["roleScopeTagIds.0", "assignments.0.target.groupId"])
-    for (const folder of REFERENCE_SCAN_EXCLUDED) expect(calls.some(call => new URL(call).pathname.endsWith(typeForFolder(folder)!.path))).toBe(false)
+    // Built-in role assignments share the roles collection, which the scan reads for Intune roles.
+    for (const folder of [...REFERENCE_SCAN_EXCLUDED].filter(folder => folder !== "BuiltInRoleAssignments")) expect(calls.some(call => new URL(call).pathname.endsWith(typeForFolder(folder)!.path))).toBe(false)
     expect(calls.some(call => /PlainText|localizedNotificationMessages|themeColorLogo/.test(call))).toBe(false)
   })
 

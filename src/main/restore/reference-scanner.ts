@@ -10,7 +10,7 @@ export const REFERENCE_SCAN_BUDGET = { requests: 500, milliseconds: 30_000, byte
 const configuration = new Set(["DeviceConfigurations", "ConfigurationPolicies", "GroupPolicyConfigurations", "ReusablePolicySettings", "CompliancePolicies", "ComplianceSettingsPolicies", "EndpointSecurityIntents", "AppConfigurationPolicies", "ManagedAppConfigurations", "AppProtectionIOS", "AppProtectionAndroid", "AppProtectionWindows", "PolicySets", "EnrollmentConfigurations", "ConditionalAccessPolicies"])
 // These resources contain location ranges, method combinations, labels, token metadata or
 // notification text rather than references to restorable directory objects.
-export const REFERENCE_SCAN_EXCLUDED = new Set(["AppCategories", "DeviceCategories", "NamedLocations", "AuthenticationStrengths", "DeviceCleanupRules", "AppleAutomatedEnrollment", "AndroidEnrollmentProfiles", "NotificationTemplates", "AssignmentFilters"])
+export const REFERENCE_SCAN_EXCLUDED = new Set(["AppCategories", "DeviceCategories", "NamedLocations", "AuthenticationStrengths", "DeviceCleanupRules", "AppleAutomatedEnrollment", "AndroidEnrollmentProfiles", "NotificationTemplates", "AssignmentFilters", "BuiltInRoleAssignments"])
 const referenceExtras = new Set(["assignments", "definitionValues", "settings", "roleAssignments", "relationships", "scheduledActionsForRule"])
 const referenceFields = ["roleScopeTagIds", "assignments", "groupAssignments", "apps", "conditions", "grantControls", "sessionControls", "members", "scopeMembers", "resourceScopes", "approverGroupIds", "roleAssignments", "relationships", "azureActiveDirectoryDeviceId"]
 

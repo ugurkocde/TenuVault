@@ -115,19 +115,19 @@ export const MODULES: readonly ServiceModule[] = [
           "DeviceConfigurations", "ConfigurationPolicies", "GroupPolicyConfigurations", "ReusablePolicySettings", "HardwareConfigurations",
           "CompliancePolicies", "ComplianceSettingsPolicies", "CompliancePolicySettings", "EndpointSecurityIntents",
           "FeatureUpdateProfiles", "QualityUpdateProfiles", "QualityUpdatePolicies", "DriverUpdateProfiles",
-          "AssignmentFilters", "NotificationTemplates",
+          "AssignmentFilters", "NotificationTemplates", "ImportedAdmxFiles",
         ]),
       ]),
       area({ id: "apps", label: "Apps and app protection" }, [
         intune("DeviceManagementApps", [
           "AppCategories", "Apps", "IosProvisioningProfiles", "AppConfigurationPolicies", "ManagedAppConfigurations",
-          "AppProtectionIOS", "AppProtectionAndroid", "AppProtectionWindows", "WindowsInformationProtectionMdm",
+          "AppProtectionIOS", "AppProtectionAndroid", "AppProtectionWindows", "WindowsInformationProtectionMdm", "SModeSupplementalPolicies",
         ]),
         intune("DeviceManagementConfiguration", ["PolicySets"], { backupPrecheck: true, restorePrecheck: true }),
       ]),
       area({ id: "enrollment", label: "Enrollment and branding" }, [
         // Derived credential settings share the family: Microsoft documents DeviceManagementServiceConfig for them.
-        intune("DeviceManagementServiceConfig", ["EnrollmentConfigurations", "AutopilotProfiles", "AutopilotDevices", "AppleEnrollmentProfiles", "AppleAutomatedEnrollment", "AndroidEnrollmentProfiles", "TermsAndConditions", "Branding", "DerivedCredentials"]),
+        intune("DeviceManagementServiceConfig", ["EnrollmentConfigurations", "AutopilotProfiles", "AutopilotDevices", "CorporateDeviceIdentifiers", "AppleEnrollmentProfiles", "AppleAutomatedEnrollment", "AndroidEnrollmentProfiles", "TermsAndConditions", "Branding", "DerivedCredentials"]),
       ]),
       area({ id: "scripts", label: "Scripts and remediations" }, [
         intune("DeviceManagementScripts", ["PowerShellScripts", "ShellScripts", "CustomAttributeScripts", "Remediations", "ComplianceScripts"]),
@@ -141,7 +141,7 @@ export const MODULES: readonly ServiceModule[] = [
         intune("DeviceManagementConfiguration", ["CertificateConnectors", "ManagedGooglePlay"]),
       ]),
       area({ id: "roles", label: "Roles and scope tags" }, [
-        intune("DeviceManagementRBAC", ["ScopeTags", "RoleDefinitions", "MultiAdminApprovalPolicies"]),
+        intune("DeviceManagementRBAC", ["ScopeTags", "RoleDefinitions", "BuiltInRoleAssignments", "MultiAdminApprovalPolicies"]),
       ]),
       // DeviceManagementManagedDevices.ReadWrite.All can also wipe and retire devices, so setup only ever asks to read.
       // The application permission shows the managed device inventory, so the Backup Reader gets it only on request.

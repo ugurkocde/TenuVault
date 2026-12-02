@@ -360,7 +360,7 @@ function duplicates(items: InventoryItem[]): DetectedFinding[] {
   const groups = new Map<string, InventoryItem[]>()
   for (const item of items) {
     const type = typeForFolder(item.folder)
-    if (!type || type.restore === "singleton" || item.folder === "Apps") continue
+    if (!type || type.restore === "singleton" || item.folder === "Apps" || item.folder === "BuiltInRoleAssignments") continue
     const hash = sha256(JSON.stringify(comparableSnapshot(contentOnly(item.snapshot))))
     const key = `${item.folder}:${hash}`
     groups.set(key, [...(groups.get(key) ?? []), item])
