@@ -1052,13 +1052,16 @@ describe("New-TenuVaultCloudBackup.ps1", () => {
     expect(names.map(name => weekly!.schedules[name])).toEqual(["02:00", "08:00", "14:00", "20:00"]
       .map(time => expect.objectContaining({ time, weekInterval: 1, weekdays: ["Monday", "Friday"] })))
     expect(parseCloudSetup(weekly!.output.join("\n"))).toMatchObject({ times: ["02:00", "08:00", "14:00", "20:00"], weekdays: [1, 5], linked: true })
+    expect(weekly!.output).toContain(`  Schedule:            Weekly on Monday, Friday at 02:00, 08:00, 14:00, 20:00 UTC ('${base}')`)
     expect(Object.keys(monthly!.links)).toEqual([base])
     expect(Object.keys(monthly!.schedules)).toEqual([base])
     expect(monthly!.schedules[base]).toMatchObject({ time: "03:00", monthInterval: 1, monthDays: ["LastDay"] })
     expect(parseCloudSetup(monthly!.output.join("\n"))).toMatchObject({ frequency: "monthly", monthDay: -1 })
+    expect(monthly!.output).toContain(`  Schedule:            Monthly on the last day at 03:00 UTC ('${base}')`)
     expect(Object.keys(hourly!.links)).toEqual([base])
     expect(hourly!.schedules[base]).toMatchObject({ hourInterval: 6, time: expect.stringMatching(/^(01|07|13|19):20$/) })
     expect(parseCloudSetup(hourly!.output.join("\n"))).toMatchObject({ frequency: "interval", intervalHours: 6, time: "07:20" })
+    expect(hourly!.output).toContain(`  Schedule:            Every 6 hours from 07:20 UTC ('${base}')`)
   })
 
   it("links the schedule with TENANTKEY only and grants no role on the Automation account", () => {

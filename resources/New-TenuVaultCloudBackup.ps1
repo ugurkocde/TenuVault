@@ -1134,7 +1134,20 @@ if ($changeReportActorsPassed) { $changeReportSummary += $(if ($ChangeReportWith
 Write-Host "  Change reports:      $changeReportSummary"
 if ($principalId) { Write-Host "  Managed identity:    $principalId" }
 if ($alertStatus) { Write-Host "  Failure alert:       $alertStatus" }
-Write-Host "  Schedule:            $(if ($linked) { "$Frequency at $($selectedTimes -join ", ") $TimeZone ('$scheduleName')" } else { 'not linked yet' })"
+$scheduleSummary = if ($linked) {
+    $scheduleTiming = switch ($Frequency) {
+        "Hourly" {
+            if ($IntervalHours -eq 1) { "Every hour from" } else { "Every $IntervalHours hours from" }
+        }
+        "Daily" { "Daily at" }
+        "Weekly" { "Weekly on $($selectedDays -join ', ') at" }
+        "Monthly" {
+            if ($MonthDay -eq -1) { "Monthly on the last day at" } else { "Monthly on day $MonthDay at" }
+        }
+    }
+    "$scheduleTiming $($selectedTimes -join ', ') $TimeZone ('$scheduleName')"
+} else { 'not linked yet' }
+Write-Host "  Schedule:            $scheduleSummary"
 Write-Host "  Scope:               $(if ($ExcludedFolders) { "custom, leaving out $ExcludedFolders" } else { $Scope })$(if ($appOnlyExcluded) { "; cloud backups leave out $appOnlyExcluded (no device inventory permission)" })"
 
 if ($consentReceipt) {
