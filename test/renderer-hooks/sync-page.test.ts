@@ -33,20 +33,31 @@ vi.mock("../../src/renderer/lib/license", async (original) => ({
   useLicense: () => ({ status: { plan: plan.current, tenants: [] }, signedInTenantIds: new Set(), error: null, refresh: async () => undefined }),
   useTenantPlan: () => plan.current,
 }))
-const access = vi.hoisted(() => ({ scopes: [] as string[], refresh: vi.fn(async (_tenant: string) => {}), consent: vi.fn() }))
+const access = vi.hoisted(() => ({
+  scopes: [] as string[], refresh: vi.fn(async (_tenant: string) => {}), consent: vi.fn(), failure: "",
+}))
 vi.mock("../../src/renderer/lib/bridge", () => ({
   bridge: {
     license: { open: async (...args: unknown[]) => { opened.push(args) } },
     app: { info: async () => ({}) },
-    health: { check: async (tenantId: string) => ({
-      tenantId, clientId: TENANTS.find(tenant => tenant.credentials.tenantId === tenantId)?.credentials.appId,
-      granted: null, services: [{ id: "intune", enabled: true, areas: [] }],
-    }) },
+    get health() {
+      if (access.failure === "unavailable health bridge") return undefined
+      return { check: async (tenantId: string) => {
+        if (access.failure === "health check rejection") throw new Error("Health check failed")
+        return {
+          tenantId, clientId: TENANTS.find(tenant => tenant.credentials.tenantId === tenantId)?.credentials.appId,
+          graph: access.failure === "reported sign-in failure" ? { class: "unreachable" } : undefined,
+          granted: null, services: [{ id: "intune", enabled: true, areas: [] }],
+        }
+      } }
+    },
     auth: {
       refreshRestoreAccess: access.refresh,
-      connection: async (tenantId: string) => ({
-        clientId: TENANTS.find(tenant => tenant.credentials.tenantId === tenantId)?.credentials.appId, graphScopes: access.scopes,
-      }),
+      connection: async (tenantId: string) => {
+        if (access.failure === "connection read rejection") throw new Error("Connection read failed")
+        if (access.failure === "missing connection") return null
+        return { clientId: TENANTS.find(tenant => tenant.credentials.tenantId === tenantId)?.credentials.appId, graphScopes: access.scopes }
+      },
       restorePackConsent: access.consent,
     },
   },
@@ -190,6 +201,7 @@ beforeEach(() => {
   plan.current = "msp"
   TENANTS[1]!.credentials.appId = "app"
   access.scopes = []
+  access.failure = ""
   access.refresh.mockReset()
   access.consent.mockReset()
   opened.length = 0
@@ -345,6 +357,34 @@ describe("Sync page plans", () => {
 })
 
 describe("Sync review", () => {
+  it.each([
+    "health check rejection", "reported sign-in failure", "connection read rejection", "missing connection", "unavailable health bridge",
+  ])("blocks a TenuVault-app target after %s and lets the reviewer check again", async failure => {
+    const target = TENANTS[1]!
+    target.credentials.appId = TENUVAULT_CLIENT_ID
+    access.scopes = servicePack("intune", "restore").scopes
+    access.failure = failure
+    const container = await render()
+    await toReview(container, [target.name])
+    const approve = () => button(container, /^Approve and copy/)!
+    await until(() => !!button(container, "Check again"), "restore access check failure")
+    expect(container.textContent).toContain("Could not check restore access. Try again.")
+    expect(approve().disabled).toBe(true)
+    expect(button(container, "Check again")?.disabled).toBe(false)
+    access.failure = ""
+    await click(button(container, "Check again"))
+    await until(() => !approve().disabled, "restore access verified")
+    expect(container.textContent).not.toContain("Could not check restore access.")
+  })
+
+  it("allows an own-app target to proceed when the health bridge is unavailable", async () => {
+    access.failure = "unavailable health bridge"
+    const container = await render()
+    await toReview(container, ["Contoso Germany"])
+    await until(() => button(container, /^Approve and copy/)?.disabled === false, "own-app review ready")
+    expect(button(container, "Check again")).toBeUndefined()
+  })
+
   it("blocks approval until a target has restore access and opens its restore consent from Add access", async () => {
     TENANTS[1]!.credentials.appId = TENUVAULT_CLIENT_ID
     const target = TENANTS[1]!
@@ -407,6 +447,7 @@ describe("Sync review", () => {
   })
 
   it("shows a target already in sync as skipped, writes nothing there and shows it green in the result", async () => {
+    TENANTS[1]!.credentials.appId = TENUVAULT_CLIENT_ID
     scenario.items[B] = { action: "update", inSync: true }
     const container = await render()
     await toReview(container, ["Contoso Germany", "Contoso France"])
@@ -415,6 +456,7 @@ describe("Sync review", () => {
     expect(review.textContent).toContain("Nothing is written.")
     expect(review.textContent).toContain("Already up to date")
     expect(calls.filter((call) => call.action === "preview").map((call) => call.tenantId)).toEqual([C])
+    expect(access.refresh).not.toHaveBeenCalledWith(B)
     await click(button(container, "Approve and copy to 1 tenant"))
     await until(() => node(container, "Contoso France")?.className.includes("border-green-600") === true, "result")
     const germany = node(container, "Contoso Germany")
@@ -426,6 +468,7 @@ describe("Sync review", () => {
   })
 
   it("lets the admin finish when every target is already in sync, without writing", async () => {
+    TENANTS[1]!.credentials.appId = TENUVAULT_CLIENT_ID
     scenario.items[B] = { action: "update", inSync: true }
     const container = await render()
     await toReview(container, ["Contoso Germany"])
@@ -434,6 +477,8 @@ describe("Sync review", () => {
     expect(review.querySelector("legend")).toBeNull()
     expect(review.textContent).not.toContain("Each target is backed up before anything is written.")
     expect(review.textContent).toContain("Nothing is written.")
+    expect(button(container, "Continue: nothing to write")?.disabled).toBe(false)
+    expect(access.refresh).not.toHaveBeenCalled()
     await click(button(container, "Continue: nothing to write"))
     await until(() => !!node(container, "Contoso Germany"), "result")
     expect(container.querySelector('[role="status"]')?.textContent).toBe("Already up to date. Nothing was written.")

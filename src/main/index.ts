@@ -5,7 +5,7 @@ import { START_NOW_REMOVED_REASON, TENUVAULT_APP_UNAVAILABLE, TENUVAULT_CLIENT_I
 import { WizardSignIn, wizardChoice, wizardFailure } from "./auth/wizard-sign-in"
 import { PackConsentFlow } from "./auth/pack-consent"
 import { ConnectionSwitchError } from "./auth/switch-failure"
-import { admittedPermissionPacks, APPLICATION_METADATA_RESTORE_PACK, AZURE_STORAGE_PACKS, tenantPermissionPacks, resourcePackScopes, resourceScopes, servicePack, isPackWriteScope, missingPackScopes, type PermissionPack } from "../shared/services/permission-packs"
+import { admittedPermissionPacks, APPLICATION_METADATA_RESTORE_PACK, AZURE_STORAGE_PACKS, tenantPermissionPacks, resourcePackScopes, resourceScopes, isPackWriteScope, missingPackScopes, type PermissionPack } from "../shared/services/permission-packs"
 import type { AuditWatchRecord } from "./features/notifications/model"
 import { DOMAINS } from "./features/domains"
 import { backupStoragePath } from "../shared/backup-storage"
@@ -82,7 +82,7 @@ import { ApiHost } from "./api/host"
 import { routes } from "./api/routes"
 import { isFreshIdToken, AuthManager, isResourceScope, requireOwnReauthenticationClient, SignInRequiredError } from "./auth/msal"
 import { TenantConnections } from "./auth/tenant-connections"
-import { createRestoreAccessRefresh } from "./auth/restore-access-refresh"
+import { createRestoreAccessRefresh, createRestorePackVerification } from "./auth/restore-access-refresh"
 import { ConnectionCapabilities } from "./auth/connection-capabilities"
 import { connectionChoice, connectionCoverage } from "./auth/connection-coverage"
 import { BackupEngine, verifyStorageAccess, type BackupJob } from "./backup/engine"
@@ -1025,28 +1025,15 @@ async function bootstrap(): Promise<void> {
       },
     }
   }
-  const restorePackForService = (tenant: string, id: ModuleId) => {
-    const setting = moduleSettings.get(tenant)[id]
-    return setting.enabled ? servicePack(id, "restore", Object.keys(setting.areas).filter(area => setting.areas[area])) : null
-  }
-  const restoreVerifiedAt = new Map<string, { at: number; account: string }>()
-  const restoreAccessRecentlyVerified = (tenant: string) => {
-    tenant = tenant.toLowerCase()
-    const verified = restoreVerifiedAt.get(tenant)
-    return Boolean(verified && Date.now() - verified.at < 10 * 60_000 &&
-      connections.get(tenant)?.method === "tenuvaultApp" && accounts.get(tenant)?.homeAccountId === verified.account)
-  }
-  const saveVerifiedRestorePack = (tenant: string, id: ModuleId, record: NonNullable<ReturnType<typeof connections.get>>, account: string, pack: PermissionPack) => {
-    if (JSON.stringify(restorePackForService(tenant, id)) !== JSON.stringify(pack) ||
-      accounts.get(tenant)?.homeAccountId !== account || accounts.get(tenant)?.clientId !== TENUVAULT_CLIENT_ID ||
-      !license.connectMethodEnabledNow("tenuvaultApp") ||
-      !connections.addVerifiedGraphScopes(tenant, record, pack.scopes, moduleSettings.restoreAccessEntries(tenant, id))) return false
-    if (missingPackScopes(pack.scopes, new Set(record.graphScopes)).some(isPackWriteScope)) {
-      restoreVerifiedAt.set(tenant, { at: Date.now(), account })
-    }
-    return true
-  }
-  const restoreServices = new Map(MODULES.map(({ id }) => [`${id}-restore`, id]))
+  const {
+    packForService: restorePackForService, save: saveVerifiedRestorePack, verify: verifyRestorePack,
+    recentlyVerified: restoreAccessRecentlyVerified,
+  } = createRestorePackVerification({
+    connections, accounts, moduleSettings,
+    checkLicense: () => license.tenuvaultAppEnabled(true),
+    licenseEnabled: () => license.connectMethodEnabledNow("tenuvaultApp"),
+    silentPackCheck: (account, pack) => auth.silentPackCheck(account, stageConnectionCache(cache, TENUVAULT_CLIENT_ID).plugin, pack),
+  })
   const refreshRestoreAccess = createRestoreAccessRefresh(tenant => {
     const record = connections.get(tenant)
     if (record?.method !== "tenuvaultApp" || !tenantProfile(tenant)) return []
@@ -1055,16 +1042,7 @@ async function bootstrap(): Promise<void> {
       const pack = restorePackForService(tenant, id)
       return pack && missingPackScopes(pack.scopes, granted).some(isPackWriteScope) ? [pack] : []
     })
-  }, async (tenant, pack) => {
-    const id = restoreServices.get(pack.id)
-    if (!id || !await license.tenuvaultAppEnabled(true)) return false
-    const record = connections.get(tenant)
-    const account = accounts.get(tenant)
-    if (record?.method !== "tenuvaultApp" || account?.clientId !== TENUVAULT_CLIENT_ID ||
-      JSON.stringify(restorePackForService(tenant, id)) !== JSON.stringify(pack)) return false
-    await connectedPackActions(tenant).recheck(tenant, pack)
-    return saveVerifiedRestorePack(tenant, id, record, account.homeAccountId, pack)
-  })
+  }, verifyRestorePack)
   const packConsent = new PackConsentFlow({
     plan: consentPlan,
     openBrowser: url => shell.openExternal(url),

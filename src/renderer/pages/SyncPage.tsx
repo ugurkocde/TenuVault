@@ -88,7 +88,6 @@ function SyncWorkspace({ selected }: { selected: Tenant }) {
   const [blockedTargets, setBlockedTargets] = useState<Record<string, boolean>>({})
   const reportTargetBlocked = useCallback((tenantId: string, blocked: boolean) =>
     setBlockedTargets(prev => prev[tenantId] === blocked ? prev : { ...prev, [tenantId]: blocked }), [])
-  const restoreAccessBlocked = targets.some(id => tenantOf(id)?.credentials && blockedTargets[id] !== false)
   const [planning, setPlanning] = useState(false)
   const [planError, setPlanError] = useState<string | null>(null)
   const [backup, setBackup] = useState<SyncBackup>("new")
@@ -144,6 +143,10 @@ function SyncWorkspace({ selected }: { selected: Tenant }) {
     refetchInterval: (query) => (pending(runId) || query.state.data?.targets.some((target) => target.changeSet?.status === "applying") ? 1500 : false),
   })
   const runTargets = run.data?.targets ?? []
+  const readyTargets = runTargets.filter(target =>
+    readiness(target, reviews[target.targetTenantId], backup, !!tenantOf(target.targetTenantId)?.resources?.storageAccountName).state === "ready")
+  const restoreAccessBlocked = readyTargets.some(({ targetTenantId }) =>
+    tenantOf(targetTenantId)?.credentials && blockedTargets[targetTenantId] !== false)
   // This screen's requests and their errors for the run shown, by target tenant.
   const requestOf = (target: SyncTarget) => (runId && target.promotionId ? `${runId}:${target.promotionId}` : "")
   const shownActive = new Set(runTargets.filter((target) => active.has(requestOf(target))).map((target) => target.targetTenantId))
@@ -438,10 +441,10 @@ function SyncWorkspace({ selected }: { selected: Tenant }) {
         />
       )}
 
-      {step === 3 && targets.flatMap(id => {
+      {step === 3 && readyTargets.flatMap(({ targetTenantId: id, changeSet }) => {
         const target = tenantOf(id)
-        return target?.credentials ? [<RestoreTargetAccess key={id} credentials={target.credentials} name={target.name}
-          folders={Object.values(chosen).map(policy => policy.folder)} onBlockedChange={blocked => reportTargetBlocked(id, blocked)} />] : []
+        return target?.credentials && changeSet ? [<RestoreTargetAccess key={id} credentials={target.credentials} name={target.name}
+          folders={changeSet.operations.map(operation => operation.folder)} onBlockedChange={blocked => reportTargetBlocked(id, blocked)} />] : []
       })}
 
       {step === 3 && (

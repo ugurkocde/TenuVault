@@ -420,7 +420,9 @@ it.each([
   const sleep = vi.fn(async () => {})
   const refreshToken = vi.fn(async () => "fresh-token")
   const graph = graphCaller("original-token", fetcher, { tenant, sleep, refreshToken, retryForbiddenWrite: () => enabled })
-  await expect(graph("POST", "deviceManagement/configurationPolicies", { name: "Example" })).resolves.toMatchObject({ status })
+  await expect(graph("POST", "deviceManagement/configurationPolicies", { name: "Example" })).resolves.toMatchObject({
+    status, body: count === 2 ? { id } : {},
+  })
   expect(fetcher).toHaveBeenCalledTimes(count)
   expect(new Headers(fetcher.mock.calls[0]?.[1]?.headers).get("authorization")).toBe("Bearer original-token")
   expect(refreshToken).toHaveBeenCalledTimes(count - 1)
@@ -428,6 +430,38 @@ it.each([
     expect(sleep).toHaveBeenCalledExactlyOnceWith(5_000)
     expect(new Headers(fetcher.mock.calls[1]?.[1]?.headers).get("authorization")).toBe("Bearer fresh-token")
   }
+})
+
+it.each([
+  { reason: "a GET", method: "GET", headers: undefined, options: undefined },
+  { reason: "an approval signal", method: "POST", headers: { "X-MSFT-Approval-Code": code }, options: undefined },
+  { reason: "noRetry", method: "POST", headers: undefined, options: { noRetry: true } },
+] as const)("does not retry a 403 with $reason even after recent consent", async ({ method, headers, options }) => {
+  const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json({}, { status: 403, headers }))
+  const refreshToken = vi.fn(async () => "fresh-token")
+  const sleep = vi.fn(async () => {})
+  const graph = graphCaller("token", fetcher, { tenant, refreshToken, sleep, retryForbiddenWrite: () => true })
+  const result = await graph(method, "deviceManagement/configurationPolicies", method === "POST" ? { name: "Example" } : undefined, options)
+  expect(result.status).toBe(403)
+  if (headers) expect(result.approval).toEqual({ kind: "pending", code })
+  expect(fetcher).toHaveBeenCalledOnce()
+  expect(refreshToken).not.toHaveBeenCalled()
+  expect(sleep).not.toHaveBeenCalled()
+})
+
+it("reports that nothing changed when the first update step is refused before dispatch", async () => {
+  const refused = Object.assign(new Error("Restore access is missing"), { name: "FetchPreconditionError" })
+  const server = lab(true)
+  const fetcher: typeof fetch = async (url, init) => {
+    if (init?.method !== "GET") throw refused
+    return server.fetcher(url, init)
+  }
+  const restorer = new Restorer(graphCaller("token", fetcher, { tenant }), { mode: "replace", assignments: true })
+  await expect(restorer.restore(path, snapshot)).resolves.toMatchObject({
+    success: false, partial: false, auditUncertain: false, retryable: true, repairToken: expect.any(String),
+    error: "Not sent, nothing was changed: Restore access is missing",
+  })
+  expect(writeRecords()).toEqual([])
 })
 
 it("keeps an unsent restore step failed and offers a repair after access is granted", async () => {
@@ -443,8 +477,8 @@ it("keeps an unsent restore step failed and offers a repair after access is gran
   await restorer.restore(path, snapshot)
   server.approve()
   const outcome = await restorer.completeApproval(restoreApprovals(tenant).find(record => record.id === code)!)
-  expect(outcome).toMatchObject({ success: false, auditUncertain: false, retryable: true, repairToken: expect.any(String),
-    error: "Not sent, nothing was changed: Restore access is missing",
+  expect(outcome).toMatchObject({ success: false, partial: true, auditUncertain: false, retryable: true, repairToken: expect.any(String),
+    error: "This step was not sent. The earlier steps were written: Restore access is missing",
     auditSteps: [{ outcome: "applied" }, { outcome: "failed" }],
   })
   expect(writeRecords().every(record => record.state === "complete")).toBe(true)

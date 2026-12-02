@@ -1,4 +1,69 @@
-import type { PermissionPack } from "../../shared/services/permission-packs"
+import { MODULES, type ModuleId } from "../../shared/services/modules"
+import { missingPackScopes, servicePack, type PermissionPack } from "../../shared/services/permission-packs"
+import { TENUVAULT_CLIENT_ID, type TenantConnection } from "../../shared/tenant-connection"
+import type { ModuleSettings } from "../services/settings"
+import type { TenantConnections } from "./tenant-connections"
+
+type PackAccount = { tenantId: string; clientId: string; homeAccountId: string }
+
+export interface SilentPackProof extends PackAccount {
+  scopes: ReadonlySet<string>
+}
+
+interface RestorePackVerificationDeps {
+  connections: Pick<TenantConnections, "get" | "addVerifiedGraphScopes">
+  accounts: { get: (tenant: string) => PackAccount | null }
+  moduleSettings: Pick<ModuleSettings, "get" | "restoreAccessEntries">
+  checkLicense: () => Promise<boolean>
+  licenseEnabled: () => boolean
+  silentPackCheck: (account: PackAccount, pack: PermissionPack) => Promise<SilentPackProof>
+}
+
+const RECENT_WINDOW = 10 * 60_000
+const restoreServices = new Map(MODULES.map(({ id }) => [`${id}-restore`, id]))
+
+export function createRestorePackVerification(deps: RestorePackVerificationDeps, now = Date.now) {
+  const { connections, accounts, moduleSettings } = deps
+  const verifiedAt = new Map<string, { at: number; account: string }>()
+  const packForService = (tenant: string, id: ModuleId) => {
+    const setting = moduleSettings.get(tenant)[id]
+    return setting.enabled ? servicePack(id, "restore", Object.keys(setting.areas).filter(area => setting.areas[area])) : null
+  }
+  const matchesPack = (tenant: string, id: ModuleId, pack: PermissionPack) =>
+    JSON.stringify(packForService(tenant, id)) === JSON.stringify(pack)
+
+  const save = (tenant: string, id: ModuleId, record: TenantConnection, account: string, pack: PermissionPack) => {
+    const currentAccount = accounts.get(tenant)
+    if (!matchesPack(tenant, id, pack) ||
+      currentAccount?.homeAccountId !== account || currentAccount.clientId !== TENUVAULT_CLIENT_ID ||
+      !deps.licenseEnabled() ||
+      !connections.addVerifiedGraphScopes(tenant, record, pack.scopes, moduleSettings.restoreAccessEntries(tenant, id))) return false
+    verifiedAt.set(tenant, { at: now(), account })
+    return true
+  }
+
+  const verify = async (tenant: string, pack: PermissionPack) => {
+    const id = restoreServices.get(pack.id)
+    if (!id || !await deps.checkLicense()) return false
+    const record = connections.get(tenant)
+    const account = accounts.get(tenant)
+    if (record?.method !== "tenuvaultApp" || account?.clientId !== TENUVAULT_CLIENT_ID ||
+      !matchesPack(tenant, id, pack)) return false
+    const proof = await deps.silentPackCheck(account, pack)
+    if (proof.tenantId !== tenant || proof.clientId !== TENUVAULT_CLIENT_ID ||
+      proof.homeAccountId !== account.homeAccountId || missingPackScopes(pack.scopes, proof.scopes).length) return false
+    return save(tenant, id, record, account.homeAccountId, pack)
+  }
+
+  const recentlyVerified = (tenant: string) => {
+    tenant = tenant.toLowerCase()
+    const verified = verifiedAt.get(tenant)
+    return Boolean(verified && now() - verified.at < RECENT_WINDOW &&
+      connections.get(tenant)?.method === "tenuvaultApp" && accounts.get(tenant)?.homeAccountId === verified.account)
+  }
+
+  return { packForService, save, verify, recentlyVerified }
+}
 
 const RETRY_DELAY = 60_000
 

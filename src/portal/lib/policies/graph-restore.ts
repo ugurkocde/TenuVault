@@ -297,6 +297,7 @@ interface Repair {
   body: Item
   action: "created" | "updated"
   steps: Step[]
+  priorSteps: number
   expires: number
 }
 const repairs = new Map<string, Repair>()
@@ -658,7 +659,7 @@ export class Restorer {
     } else if (await this.parentGone(entry.type, entry.id)) {
       return gone
     }
-    return this.complete(entry.type, path, entry.id, entry.body, entry.action, entry.steps, entry.expectedCurrent, undefined, { operationId: entry.operationId })
+    return this.complete(entry.type, path, entry.id, entry.body, entry.action, entry.steps, entry.expectedCurrent, entry.priorSteps, { operationId: entry.operationId })
   }
 
   /**
@@ -701,6 +702,8 @@ export class Restorer {
       let safeToRetry = false
       let response: Awaited<ReturnType<GraphCall>> | undefined
       let dispatched = false
+      let partial = true
+      const earlierSteps = priorSteps + index
       try {
         response = await this.write(type, stepOperation(step), step.method, step.path, step.body, { onWriteDispatched: () => {
           dispatched = this.writeDispatched = true
@@ -727,7 +730,10 @@ export class Restorer {
         if (refusal) {
           dispatched = false
           safeToRetry = true
-          message = `Not sent, nothing was changed: ${refusal.message}`
+          partial = earlierSteps > 0 || applied.length > 0
+          message = partial
+            ? `This step was not sent. The earlier steps were written: ${refusal.message}`
+            : `Not sent, nothing was changed: ${refusal.message}`
         } else message = `Write outcome unknown: ${error instanceof Error ? error.message : String(error)}. Check ${restoreAdminCenter(type.folder)} before retrying.`
       }
       if (response?.approval) {
@@ -750,11 +756,11 @@ export class Restorer {
         if (repairs.size >= 1000) repairs.delete(repairs.keys().next().value!)
         repairToken = randomUUID()
         repairs.set(repairToken, { scope: this.options.repairScope ?? this.instanceScope, path, type, id, body, action,
-          steps: resolved.slice(index), expectedCurrent, operationId, expires: Date.now() + 60 * 60 * 1000 })
+          steps: resolved.slice(index), priorSteps: Math.max(earlierSteps, applied.length ? 1 : 0), expectedCurrent, operationId, expires: Date.now() + 60 * 60 * 1000 })
       }
       const uncertain = response ? response.status >= 500 || response.status === 408 : dispatched
       if (stepResults) stepResults[index + 1]!.outcome = uncertain ? "uncertain" : "failed"
-      return { ...base, success: false, partial: true, auditUncertain: uncertain, retryable: safeToRetry, repairToken, error: message, warnings: [message!] }
+      return { ...base, success: false, partial, auditUncertain: uncertain, retryable: safeToRetry, repairToken, error: message, warnings: [message!] }
     }
     return { ...base, success: true }
   }
