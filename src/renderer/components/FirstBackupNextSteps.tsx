@@ -1,3 +1,4 @@
+import { describeSchedule as describeRecurrence } from "../../shared/schedule-slots"
 import { useEffect, useState } from "react"
 import { onboardingLink } from "./OnboardingCard"
 import type { Plan } from "../../shared/plans"
@@ -47,7 +48,7 @@ export function FirstBackupNextSteps({ tenantId, plan, local }: { tenantId: stri
     try {
       const list = await bridge.schedules.set(suggestion)
       const saved = list.find((item) => item.tenantId === tenantId.toLowerCase())
-      setSchedule(saved ? describeSchedule(saved) : suggestion.frequency === "daily" ? "Daily at 02:00" : "Every Sunday at 02:00")
+      setSchedule(saved ? describeSchedule(saved) : describeRecurrence(suggestion))
     } catch (error) {
       showFeaturePlanError(error, [])
       setScheduleError(error instanceof Error ? error.message : String(error))

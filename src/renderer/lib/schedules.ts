@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react"
 import type { BackupRefusal, BackupSchedule } from "../../shared/ipc"
+import { describeSchedule as describeRecurrence } from "../../shared/schedule-slots"
 import { bridge } from "./bridge"
 
 function errorMessage(error: unknown): string {
@@ -74,12 +75,10 @@ export function describeSchedule(schedule: BackupSchedule): string {
   if (!schedule.enabled) return "Off"
   if (schedule.pausedReason) return schedule.pausedReason
   if (schedule.fallbackWeekday !== undefined) return `Every ${WEEKDAYS[schedule.fallbackWeekday]} at ${schedule.time} on Community`
-  return schedule.frequency === "daily"
-    ? `Daily at ${schedule.time}`
-    : `Every ${WEEKDAYS[schedule.weekday ?? 0]} at ${schedule.time}`
+  return describeRecurrence(schedule)
 }
 
-export function formatWhen(iso: string | null | undefined): string {
+export function formatWhen(iso: string | null | undefined, timeZone?: string, includeZone = true): string {
   if (!iso || !Number.isFinite(new Date(iso).getTime())) return "Not scheduled"
-  return new Date(iso).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZoneName: "short" })
+  return new Date(iso).toLocaleString(undefined, { timeZone, weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZoneName: includeZone ? "short" : undefined })
 }

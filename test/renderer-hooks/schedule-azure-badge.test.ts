@@ -81,11 +81,11 @@ describe("Azure cloud runner option", () => {
   })
 })
 
-it("shows the saved daily schedule fallback on Community", async () => {
+it.each(["daily", "monthly"] as const)("shows the saved %s schedule fallback on Community", async frequency => {
   licenseStatus.current = statusFor("community")
-  scheduleState.current = [{ tenantId: "tenant", frequency: "daily", enabled: true, time: "02:00", fallbackWeekday: 1, since: "2026-11-01T00:00:00Z", attempts: 0, nextRunAt: null }]
+  scheduleState.current = [{ tenantId: "tenant", frequency, enabled: true, time: "02:00", monthDay: frequency === "monthly" ? -1 : undefined, fallbackWeekday: 1, since: "2026-11-01T00:00:00Z", attempts: 0, nextRunAt: null }]
   await azureRadio()
-  expect(document.body.textContent).toContain("Runs weekly on Community (daily needs Pro)")
+  expect(document.body.textContent).toContain("Runs weekly on Monday at 02:00 on Community. Your saved schedule returns with Pro.")
 })
 
 it.each(["daily", "weekly"] as const)("confirms a paused %s Azure switch without editing the schedule", async (frequency) => {

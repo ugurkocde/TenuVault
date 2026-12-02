@@ -202,12 +202,9 @@ export function cloudSchedulePortalUrl(config: CloudBackupConfig): string {
  * The setup command an admin copies for whoever can create Azure resources, with the choices
  * made in the app already filled in. It carries no secret: cloud backups need no recovery key.
  */
-export function cloudSetupCommand(options: {
+export function cloudSetupCommand(options: CloudRecurrence & {
   tenantId: string
   storageAccount: string
-  frequency: "daily" | "weekly"
-  time: string
-  weekday: number
   timeZone: string
   scope: "everything" | "policies"
   /**
@@ -225,17 +222,20 @@ export function cloudSetupCommand(options: {
   location?: string
   subscriptionId?: string
 }): string {
+  const frequency = { interval: "Hourly", daily: "Daily", weekly: "Weekly", monthly: "Monthly" }[options.frequency]
   const parts = [
     "./New-TenuVaultCloudBackup.ps1",
     `-TenantId ${options.tenantId}`,
     `-StorageAccountName ${options.storageAccount}`,
-    `-Frequency ${options.frequency === "weekly" ? "Weekly" : "Daily"}`,
-    `-Time ${options.time}`,
+    `-Frequency ${frequency}`,
+    `-Times ${(options.times ?? [options.time]).map(time => `'${time}'`).join(",")}`,
   ]
   if (options.resourceGroup) parts.push(`-ResourceGroupName ${options.resourceGroup}`)
   if (options.location) parts.push(`-Location ${options.location}`)
   if (options.subscriptionId) parts.push(`-SubscriptionId ${options.subscriptionId}`)
-  if (options.frequency === "weekly") parts.push(`-WeekDay ${WEEKDAYS[options.weekday] ?? "Sunday"}`)
+  if (options.frequency === "interval") parts.push(`-IntervalHours ${options.intervalHours ?? 1}`)
+  if (options.frequency === "weekly") parts.push(`-WeekDays ${(options.weekdays ?? [options.weekday ?? 0]).map(day => WEEKDAYS[day] ?? "Sunday").join(",")}`)
+  if (options.frequency === "monthly") parts.push(`-MonthDay ${options.monthDay ?? 1}`)
   parts.push(`-TimeZone ${options.timeZone}`, `-Scope ${options.scope}`)
   const reportOn = options.changeReport === "names" || options.changeReport === "full"
   if (options.changeReport === "off") parts.push("-ChangeReport Off")
@@ -266,6 +266,6 @@ export function nextRunsInZone(schedule: CloudRecurrence, timeZone: string, from
 /** One sentence an admin can check against the Azure schedule. */
 export function describeCloudSchedule(config: CloudRecurrence & Pick<CloudBackupConfig, "timeZone" | "linked">): string {
   if (!config.linked) return "Set up in Azure, schedule not linked yet"
-  if (!config.time) return `${config.frequency === "weekly" ? "Weekly" : "Daily"} in Azure${config.timeZone ? ` (${config.timeZone})` : ""}`
+  if (!config.time) return `${{ interval: "Hourly", daily: "Daily", weekly: "Weekly", monthly: "Monthly" }[config.frequency]} in Azure${config.timeZone ? ` (${config.timeZone})` : ""}`
   return describeSchedule(config)
 }

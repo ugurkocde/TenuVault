@@ -130,7 +130,7 @@ describe("cloudSetupCommand", () => {
   it("fills in the choices and keeps secrets off the command line", () => {
     const command = cloudSetupCommand({ tenantId: TENANT, storageAccount: "tvbkp1", frequency: "weekly", time: "02:00", weekday: 1, timeZone: "Europe/Berlin", scope: "policies" })
     expect(command).toContain(`-TenantId ${TENANT}`)
-    expect(command).toContain("-WeekDay Monday")
+    expect(command).toContain("-WeekDays Monday")
     expect(command).toContain("-Scope policies")
     expect(command).toContain("-GrantGraphRoles")
     const placed = cloudSetupCommand({ tenantId: TENANT, storageAccount: "tvbkp1", frequency: "daily", time: "02:00", weekday: 0, timeZone: "UTC", scope: "policies", resourceGroup: "rg-tenuvault-backups", location: "westeurope", subscriptionId: "99999999-8888-7777-6666-555555555555" })
@@ -139,6 +139,16 @@ describe("cloudSetupCommand", () => {
     expect(placed).toContain("-SubscriptionId 99999999-8888-7777-6666-555555555555")
     expect(command.toLowerCase()).not.toContain("recovery")
     expect(command.toLowerCase()).not.toContain("secret")
+  })
+
+  it("passes the flexible recurrence to PowerShell", () => {
+    const base = { tenantId: TENANT, storageAccount: "tvbkp1", time: "02:00", timeZone: "America/New_York", scope: "policies" } as const
+    expect(cloudSetupCommand({ ...base, frequency: "interval", intervalHours: 6 }))
+      .toContain("-Frequency Hourly -Times '02:00' -IntervalHours 6 -TimeZone America/New_York")
+    expect(cloudSetupCommand({ ...base, frequency: "weekly", times: ["02:00", "14:00"], weekdays: [1, 3, 5] }))
+      .toContain("-Frequency Weekly -Times '02:00','14:00' -WeekDays Monday,Wednesday,Friday")
+    expect(cloudSetupCommand({ ...base, frequency: "monthly", monthDay: -1 }))
+      .toContain("-Frequency Monthly -Times '02:00' -MonthDay -1")
   })
 
   it("passes the change report choice only when one was made, so a rerun keeps the earlier one", () => {

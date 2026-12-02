@@ -149,11 +149,11 @@ export class BackupScheduler {
   }
 
   /** The next scheduled backup across all tenants. */
-  next(): { tenantId: string; at: Date } | null {
-    let best: { tenantId: string; at: Date } | null = null
+  next(): { tenantId: string; at: Date; timeZone?: string } | null {
+    let best: { tenantId: string; at: Date; timeZone?: string } | null = null
     for (const schedule of Object.values(this.reconcile())) {
       const at = this.nextRun(schedule)
-      if (at && (!best || at < best.at)) best = { tenantId: schedule.tenantId, at }
+      if (at && (!best || at < best.at)) best = { tenantId: schedule.tenantId, at, timeZone: effectiveSchedule(schedule).timeZone }
     }
     return best
   }

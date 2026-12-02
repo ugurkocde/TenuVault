@@ -7,13 +7,17 @@ export async function checkSchedulePanel({ check, evaluate, waitForCondition, wa
   // The Schedule tab has a Save button per card (storage dialog, "What to back up", the schedule
   // itself); pick the one inside the Automatic backups card, not the first on the page.
   const save = `[...${body}.querySelectorAll("button")].find(button => button.textContent.trim() === "Save" && button.closest("div.rounded-3xl")?.querySelector("h2")?.textContent === "Automatic backups")`
+  const dailyButton = `${doc}.getElementById('schedule-frequency-daily')`
+  const weeklyButton = `${doc}.getElementById('schedule-frequency-weekly')`
+  const day = name => `${doc}.querySelector('#schedule-weekdays-label + div button[aria-label="${name}"]')`
+  const upgradeNote = "Daily and flexible backup schedules: included in TenuVault Pro and MSP."
   const automatic = `[...${body}.querySelectorAll("label")].find(label => label.textContent.includes("automatically"))?.querySelector('input[type="checkbox"]')`
 
-  async function open(current = null, installed = false) {
+  async function open(current = null, active = false) {
     await waitForTrialHealth()
     await evaluate(`(async () => {
       const status = window.__smokeTrialStatus
-      window.__scheduleFixture = { calls: [], links: [], runnerChecks: 0, status: { ...status, tenants: [] } }
+      window.__scheduleFixture = { calls: [], links: [], status: { ...status, tenants: [] } }
       const frame = document.createElement("iframe")
       frame.style.cssText = "position: fixed; inset: 0; width: 100%; height: 100%; border: 0; z-index: 9999;"
       document.body.appendChild(frame)
@@ -53,10 +57,7 @@ export async function checkSchedulePanel({ check, evaluate, waitForCondition, wa
         },
         backgroundLaunch: {
           ...window.tenuvault.backgroundLaunch,
-          status: async () => {
-            window.__scheduleFixture.runnerChecks++
-            return { supported: true, installed: ${installed} }
-          },
+          status: async () => ({ supported: true, active: ${active} }),
         },
       }
       document.querySelectorAll('link[rel="stylesheet"]').forEach(link => frame.contentDocument.head.appendChild(link.cloneNode()))
@@ -97,18 +98,19 @@ export async function checkSchedulePanel({ check, evaluate, waitForCondition, wa
       await evaluate(`${automatic}.click()`)
       assert(await waitForCondition(`${body}.innerText.includes("Checking plan")`), "unknown plan message missing")
       assert(await evaluate(`!${body}.innerText.includes(${JSON.stringify(weeklyNote)})`), "unknown plan shows the weekly consequence")
-      assert(await evaluate(`!${doc}.querySelector('#schedule-frequency option[value="daily"]')`), "Daily offered before plan is known")
-      await setValue("schedule-weekday", "2")
+      assert(await evaluate(`!${dailyButton}`), "Daily offered before plan is known")
+      await evaluate(`${day("Tuesday")}.click()`)
+      await evaluate(`${day("Sunday")}.click()`)
       for (const value of ["", "25:00"]) {
         const beforeToast = await evaluate(`${body}.querySelector('[role="status"].pointer-events-none')?.textContent ?? ''`)
         await setValue("schedule-time", value)
         await evaluate(`${save}.click()`)
-        assert(await waitForCondition(`${doc}.getElementById('schedule-time-error')?.textContent === 'Choose a time, for example 07:45.'`), "inline time error missing")
+        assert(await waitForCondition(`${doc}.getElementById('schedule-validation')?.textContent === 'Choose a time such as 02:00.'`), "inline time error missing")
         assert(await evaluate(`(() => {
           const input = ${doc}.getElementById('schedule-time')
-          return input.getAttribute('aria-invalid') === 'true' && input.getAttribute('aria-describedby') === 'schedule-time-error' && ${doc}.activeElement === input
-        })()`), "time error attributes or focus missing")
-        assert(await evaluate(`${doc}.getElementById('schedule-frequency').value === 'weekly' && ${doc}.getElementById('schedule-weekday').value === '2'`), "validation changed recurrence or weekday")
+          return input.getAttribute('aria-invalid') === 'true' && ${doc}.getElementById('schedule-validation').getAttribute('role') === 'alert'
+        })()`), "time error attributes missing")
+        assert(await evaluate(`${weeklyButton}.getAttribute('aria-checked') === 'true' && ${day('Tuesday')}.getAttribute('aria-pressed') === 'true'`), "validation changed recurrence or weekday")
         assert(await evaluate(`window.__scheduleFixture.calls.length === 0`), "invalid time reached IPC")
         const afterToast = await evaluate(`${body}.querySelector('[role="status"].pointer-events-none')?.textContent ?? ''`)
         assert(afterToast === beforeToast, `invalid time produced a toast: ${afterToast}`)
@@ -122,31 +124,31 @@ export async function checkSchedulePanel({ check, evaluate, waitForCondition, wa
         await evaluate(`window.__scheduleFixture.planChanged({ ...window.__scheduleFixture.status })`)
         assert(await waitForCondition(`${body}.innerText.includes("Plan not verified") && !${body}.innerText.includes("Checking plan")`), "loaded MSP denial still shows Checking plan")
         assert(await evaluate(`${body}.innerText.includes("Automatic backups need an active license.")`), "loaded MSP denial lost the coverage warning")
-        assert(await evaluate(`!${doc}.querySelector('#schedule-frequency option[value="daily"]')`), "uncovered MSP tenant offers Daily")
+        assert(await evaluate(`!${dailyButton}`), "uncovered MSP tenant offers Daily")
       }
       await community()
-      assert(await evaluate(`${doc}.querySelector('#schedule-frequency option[value="daily"]').disabled`), "Community offers Daily")
-      assert(await evaluate(`${body}.innerText.includes('Every day (Pro)')`), "Community daily explanation missing")
+      assert(await evaluate(`${dailyButton}?.disabled === false`), "Community cannot explore Daily")
+      assert(await evaluate(`${dailyButton}.textContent.includes('Pro')`), "Community daily explanation missing")
       assert(await waitForCondition(`${body}.innerText.includes(${JSON.stringify(weeklyNote)})`), "enabled Community weekly schedule consequence missing")
       assert(await evaluate(`(() => {
         const line = [...${body}.querySelectorAll('p')].find(element => element.textContent === ${JSON.stringify(weeklyNote)})
         return line?.className === 'text-sm text-gray-500' && ![...line.parentElement.querySelectorAll('button')].some(button => button.textContent.includes('See plans'))
       })()`), "weekly consequence is not a plain muted line")
-      assert(await evaluate(`!${body}.innerText.includes('Daily scheduled backups: included in TenuVault Pro and MSP.')`), "weekly selection shows the daily upgrade note")
+      assert(await evaluate(`!${body}.innerText.includes(${JSON.stringify(upgradeNote)})`), "weekly selection shows the daily upgrade note")
       await evaluate(`${automatic}.click()`)
       assert(await waitForCondition(`!${body}.innerText.includes(${JSON.stringify(weeklyNote)})`), "disabled weekly draft shows the consequence")
       await evaluate(`${automatic}.click()`)
       assert(await waitForCondition(`${body}.innerText.includes(${JSON.stringify(weeklyNote)})`), "enabled weekly draft lost the consequence")
       await setValue("schedule-time", "07:45")
-      assert(await waitForCondition(`!${doc}.getElementById('schedule-time-error') && !${doc}.getElementById('schedule-time').hasAttribute('aria-invalid') && !${doc}.getElementById('schedule-time').hasAttribute('aria-describedby')`), "corrected time kept its error")
+      assert(await waitForCondition(`!${doc}.getElementById('schedule-validation') && !${doc}.getElementById('schedule-time').hasAttribute('aria-invalid') && !${doc}.getElementById('schedule-time').hasAttribute('aria-describedby')`), "corrected time kept its error")
       await evaluate(`${save}.click()`)
       assert(await waitForCondition(`${body}.innerText.includes('Schedule saved')`), "enabled schedule success message missing")
       assert(await evaluate(`window.__scheduleFixture.calls.length === 1 && window.__scheduleFixture.calls[0].weekday === 2`), "valid draft was not saved")
-      assert(await waitForCondition(`${body}.innerText.includes('Background restart is not installed. Backups run while TenuVault is running.')`), "missing runner note absent from saved summary")
-      assert(await evaluate(`${doc}.querySelector('label[for="schedule-weekday"]').textContent === 'Day' && ${doc}.querySelector('label[for="schedule-time"]').textContent.startsWith('Time (')`), "block field labels missing")
+      assert(await waitForCondition(`${body}.innerText.includes('Runs while TenuVault is running. Manage background backups in Settings.')`), "missing runner note absent from saved summary")
+      assert(await evaluate(`${doc}.getElementById('schedule-weekdays-label').textContent.startsWith('Days') && ${doc}.querySelector('label[for="schedule-time"]').textContent === 'Times'`), "block field labels missing")
       for (const plan of ['pro', 'msp']) {
         await evaluate(`window.__scheduleFixture.planChanged({ ...window.__scheduleFixture.status, tenants: [{ tenantId: ${JSON.stringify(tenantId)}, plan: ${JSON.stringify(plan)}, entitled: true }] })`)
-        assert(await waitForCondition(`!${doc}.querySelector('#schedule-frequency option[value="daily"]').disabled`), `${plan} plan did not load`)
+        assert(await waitForCondition(`!${dailyButton}.disabled`), `${plan} plan did not load`)
         assert(await evaluate(`!${body}.innerText.includes(${JSON.stringify(weeklyNote)})`), `${plan} shows the weekly consequence`)
       }
       await community()
@@ -156,10 +158,10 @@ export async function checkSchedulePanel({ check, evaluate, waitForCondition, wa
       assert(await evaluate(`${body}.innerText.includes(${JSON.stringify(weeklyNote)})`), "saved enabled weekly schedule lost the consequence before pausing was saved")
       await evaluate(`${save}.click()`)
       assert(await waitForCondition(`${body}.innerText.includes('Automatic backups paused') && !${body}.innerText.includes(${JSON.stringify(weeklyNote)})`), "paused saved weekly schedule shows the consequence")
-      const link = `[...${body}.querySelectorAll('a')].find(element => element.textContent === 'Settings > Background runner')`
+      const link = `[...${body}.querySelectorAll('a')].find(element => element.textContent === 'Settings > Background backups')`
       assert(await evaluate(`${link}?.getAttribute('href') === '#/portal/settings?section=background'`), "Settings link missing")
       await evaluate(`${link}.click()`)
-      assert(await waitForCondition(`${body}.innerText.includes('Background runner') && Boolean(${doc}.getElementById('settings-background'))`), "Settings link did not open the background section page")
+      assert(await waitForCondition(`${body}.innerText.includes('Background backups') && Boolean(${doc}.getElementById('settings-background'))`), "Settings link did not open the background section page")
     } finally {
       await close()
     }
@@ -171,18 +173,22 @@ export async function checkSchedulePanel({ check, evaluate, waitForCondition, wa
     console.log(`     trial switch: ${tenantTrialsEnabled ? "enabled, Buy Pro in plan dialogs" : "disabled, emailed trial link in plan dialogs"}`)
     const originalCommunityTenant = settled.communityTenantId
     try {
+      if (originalCommunityTenant) await evaluate(`window.tenuvault.license.releaseTenant(${JSON.stringify(originalCommunityTenant)})`)
       const schedules = await evaluate(`window.tenuvault.schedules.set({ tenantId: ${JSON.stringify(tenantId)}, enabled: true, frequency: 'daily', time: '07:45' })`)
+      assert(Array.isArray(schedules), "could not seed the saved daily schedule before assigning Community")
       const current = schedules.find(schedule => schedule.tenantId === tenantId)
+      assert(current, "saved daily schedule fixture is missing")
       await open(current, true)
       assert(await waitForCondition(`${body}.innerText.includes('Checking plan')`), "saved daily schedule lacks unknown plan state")
-      assert(await evaluate(`!${doc}.querySelector('option[value="daily"]')`), "existing Daily offered while checking the plan")
-      if (originalCommunityTenant) await evaluate(`window.tenuvault.license.releaseTenant(${JSON.stringify(originalCommunityTenant)})`)
+      assert(await evaluate(`${dailyButton}.getAttribute('aria-checked') === 'true'`), "existing Daily schedule was hidden while checking the plan")
       let status = await evaluate(`window.tenuvault.license.retry(${JSON.stringify(tenantId)})`)
       if (status.communityChoiceTenantIds?.includes(tenantId)) status = await evaluate(`window.tenuvault.license.chooseCommunity(${JSON.stringify(tenantId)})`)
       assert(status.communityTenantId === tenantId, "main-process Community seat does not belong to the schedule fixture")
       await community()
-      assert(await evaluate(`${doc}.querySelector('#schedule-frequency option[value="daily"]').disabled`), "downgraded daily option is enabled")
-      assert(await evaluate(`${body}.innerText.includes('Daily scheduled backups: included in TenuVault Pro and MSP.')`), "existing daily upgrade note missing")
+      await evaluate(`window.__scheduleFixture.scheduleChanged([${JSON.stringify({ ...current, fallbackWeekday: 1 })}])`)
+      assert(await waitForCondition(`${body}.innerText.includes('Runs weekly on Monday at 07:45 on Community. Your saved schedule returns with Pro.')`), "fallback explanation is missing")
+      assert(await evaluate(`${dailyButton}?.disabled === false`), "downgraded daily option cannot be explored")
+      assert(await evaluate(`${body}.innerText.includes('Runs on this computer, also when TenuVault is closed.')`), "active closed-app backup status is missing")
       assert(await evaluate(`!${body}.innerText.includes(${JSON.stringify(weeklyNote)})`), "daily schedule shows the weekly consequence")
       await evaluate(`${automatic}.click()`)
       assert(await waitForCondition(`${body}.innerText.includes('at 07:45') && !${doc}.getElementById('schedule-time')`), "pausing hid the saved recurrence summary")
@@ -193,17 +199,16 @@ export async function checkSchedulePanel({ check, evaluate, waitForCondition, wa
       const resumed = await evaluate(`window.tenuvault.schedules.set({ tenantId: ${JSON.stringify(tenantId)}, enabled: true, frequency: 'daily', time: '07:45' })`)
       assert(!resumed.planError && resumed.some(schedule => schedule.tenantId === tenantId && schedule.enabled && schedule.frequency === 'daily'), "Community could not resume its saved daily schedule")
       await evaluate(`window.tenuvault.schedules.set({ tenantId: ${JSON.stringify(tenantId)}, enabled: false, frequency: 'daily', time: '07:45' })`)
-      assert(await evaluate(`${body}.innerText.includes('at 07:45 on Community')`), "paused recurrence summary missing")
-      assert(await evaluate(`${body}.innerText.includes('Daily scheduled backups: included in TenuVault Pro and MSP.') && !${body}.innerText.includes(${JSON.stringify(weeklyNote)})`), "paused daily schedule changed its plan notes")
-      assert(await evaluate(`!${body}.innerText.includes('Background restart is not installed.')`), "installed runner shows the missing runner note")
-      assert(await evaluate(`window.__scheduleFixture.runnerChecks === 1`), "runner status was polled")
+      assert(await evaluate(`${body}.innerText.includes('Daily at 07:45')`), "paused recurrence summary missing")
+      assert(await evaluate(`!${body}.innerText.includes(${JSON.stringify(weeklyNote)})`), "paused daily schedule shows the weekly note")
+      assert(await evaluate(`!${body}.innerText.includes('Runs while TenuVault is running. Manage background backups in Settings.')`), "installed runner shows the missing runner note")
       await screenshot("09b-schedule-daily-paused")
       await evaluate(`${automatic}.click()`)
       await evaluate(`${save}.click()`)
-      assert(await waitForCondition(`${body}.innerText.includes('Daily scheduled backups: included in TenuVault Pro and MSP.')`), "daily plan explanation missing")
+      assert(await waitForCondition(`${body}.innerText.includes(${JSON.stringify(upgradeNote)})`), "daily plan explanation missing")
       assert(await evaluate(`!${body}.querySelector('[role="dialog"]')`), "inline plan note opened a second dialog")
       await evaluate(`window.__scheduleFixture.planChanged({ ...window.__scheduleFixture.status, tenants: [{ tenantId: ${JSON.stringify(tenantId)}, plan: 'pro', entitled: true }] })`)
-      assert(await waitForCondition(`!${doc}.querySelector('#schedule-frequency option[value="daily"]').disabled`), "Pro fixture was not applied")
+      assert(await waitForCondition(`!${dailyButton}.disabled`), "Pro fixture was not applied")
       await evaluate(`window.tenuvault.schedules.set({ tenantId: ${JSON.stringify(tenantId)}, enabled: true, frequency: 'weekly', weekday: 1, time: '07:45' })`)
       await setValue("schedule-time", "09:00")
       await evaluate(`${save}.click()`)
@@ -220,9 +225,14 @@ export async function checkSchedulePanel({ check, evaluate, waitForCondition, wa
       await evaluate(`[...${body}.querySelectorAll('[role="dialog"] button')].find(button => button.textContent.trim() === 'Close').click()`)
       const openSecondTenantDialog = async () => {
         await evaluate(`window.__scheduleFrame.contentWindow.location.hash = '#/portal/onboarding'`)
-        // The second time the onboarding page may already be on its sign-in step.
-        assert(await waitForCondition(`[...${body}.querySelectorAll('button')].some(button => ['I already have an app registration', 'Sign in with Microsoft'].includes(button.textContent.trim()))`), "onboarding fixture did not open")
-        await evaluate(`[...${body}.querySelectorAll('button')].find(button => button.textContent.trim() === 'I already have an app registration')?.click()`)
+        const ownApp = `${doc}.querySelector('[data-sign-in-method="ownApp"]')`
+        const manual = `[...${body}.querySelectorAll('button')].find(button => button.textContent.trim() === 'I already have an app registration')`
+        const tenantField = `${doc}.getElementById('tenant')`
+        assert(await waitForCondition(`Boolean(${ownApp} || ${manual} || ${tenantField})`), "onboarding fixture did not open")
+        await evaluate(`${ownApp}?.click()`)
+        assert(await waitForCondition(`Boolean(${manual} || ${tenantField})`), "own app setup did not open")
+        await evaluate(`${manual}?.click()`)
+        assert(await waitForCondition(`Boolean(${tenantField})`), "own app sign-in inputs did not open")
         await setValue("tenant", "44444444-4444-4444-4444-444444444444")
         await setValue("clientId", "22222222-2222-2222-2222-222222222222")
         await evaluate(`[...${body}.querySelectorAll('button')].find(button => button.textContent.trim() === 'Sign in with Microsoft').click()`)

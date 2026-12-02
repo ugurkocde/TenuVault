@@ -1412,7 +1412,7 @@ async function bootstrap(): Promise<void> {
       const next = scheduler.next()
       if (!next) return null
       const name = tenantProfile(next.tenantId)?.name ?? next.tenantId
-      return `${name}, ${next.at.toLocaleString(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit" })}`
+      return `${name}, ${next.at.toLocaleString(undefined, { timeZone: next.timeZone, weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", timeZoneName: next.timeZone ? "short" : undefined })}`
     },
     quit: () => {
       quitting = true

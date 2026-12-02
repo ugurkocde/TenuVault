@@ -182,7 +182,7 @@ export default function OverviewPage() {
                       {schedulesError ? "Could not be loaded" : schedule?.enabled ? (
                         <>
                           <span className="block break-words">{describeSchedule(schedule)}</span>
-                          <span className="mt-1 block break-words text-gray-500">Next {formatWhen(schedule.nextRunAt)}</span>
+                          <span className="mt-1 block break-words text-gray-500">Next {formatWhen(schedule.nextRunAt, schedule.fallbackWeekday === undefined ? schedule.timeZone : undefined)}</span>
                         </>
                       ) : "No automatic backups"}
                     </span>
