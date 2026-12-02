@@ -14,6 +14,8 @@ patch after the newest stable tag. The newest 20 nightlies stay on the release p
 
 Release notes list the pull requests merged and the issues closed since the previous release of
 the same channel. Label pull requests `feature`, `bug`, `security` or `skip-changelog` to group them.
+For a stable release, add highlights to `.github/release-notes/<tag>.md`, such as
+`.github/release-notes/v0.6.1.md`. The workflow puts them before the generated changes.
 
 ## Licensing invariants
 
