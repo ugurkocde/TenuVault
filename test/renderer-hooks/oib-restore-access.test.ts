@@ -6,6 +6,11 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { graphPermissions } from "../../src/shared/services/manifest"
 import { resourcePackScopes, tenantPermissionPacks } from "../../src/shared/services/permission-packs"
 import { TENUVAULT_CLIENT_ID } from "../../src/shared/tenant-connection"
+import { GROUP_CHECK_REQUIRED } from "../../src/shared/group-access"
+import { OPTIONAL_PERMISSIONS } from "../../src/shared/services/optional-permissions"
+import { servicesStatusKey } from "../../src/renderer/features/notifications/optional-permissions"
+import { clearJob, onJobFinished } from "../../src/renderer/components/oib/jobs"
+import type { DeployBatch } from "../../src/renderer/components/oib/deploy-sequence"
 
 const TENANT = "8c6f2b1e-4d3a-4f7b-9e21-6a5d0c3b7f14"
 const OWN = "5c3b8e21-7a4f-4d19-9c6e-2f81d0a4b7e3"
@@ -62,12 +67,61 @@ afterEach(() => {
   container.remove()
 })
 
-async function review() {
+async function review(selection: DeployBatch[] = batches) {
   await act(async () => root.render(createElement(MemoryRouter, null, createElement(QueryClientProvider, { client },
-    createElement(ReviewDeploy, { batches, flow: "existing", next: () => [] })))))
+    createElement(ReviewDeploy, { batches: selection, flow: "existing", next: () => [] })))))
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
   return [...container.querySelectorAll("button")].find(button => button.textContent === "Continue")!
 }
+
+it.each([true, false])("keeps the selected group when its lookup readability is %s and permission status turns negative", async readable => {
+  state.appId = OWN
+  state.granted = RESTORE
+  const group = { id: "33333333-3333-3333-3333-333333333333", displayName: "Pilot devices", kind: "security", dynamic: false }
+  const calls: Array<{ action: string; assignments?: unknown }> = []
+  vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body)) as (typeof calls)[number]
+    calls.push(body)
+    if (body.action === "oib-groups") return Response.json({ readable: true, groups: [group] })
+    if (body.action === "oib-group-lookup") return Response.json({ readable, groups: readable ? [group] : [], missing: [] })
+    if (body.action === "oib-deploy") {
+      if (body.assignments && !readable) return Response.json({ error: GROUP_CHECK_REQUIRED }, { status: 403 })
+      return Response.json({ reference: "OpenIntuneBaseline", created: [], updated: [], failed: [], backupMode: "none" })
+    }
+    return Response.json({ filters: [], counts: {} })
+  }))
+  const button = (label: string) => [...container.querySelectorAll("button")].find(element => element.textContent?.trim() === label)!
+  let jobId: string | undefined
+  const unsubscribe = onJobFinished(job => { jobId = job.id })
+  const scrollIntoView = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollIntoView")
+  Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: () => {} })
+  try {
+    const selection = batches.map(batch => ({ ...batch, items: batch.items.map(item => ({ ...item, mode: "create" as const, scope: "device" as const })) }))
+    await review(selection)
+    const input = container.querySelector<HTMLInputElement>('input[aria-label="Device groups"]')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "Pilot")
+      input.dispatchEvent(new Event("input", { bubbles: true }))
+    })
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 320)) })
+    await act(async () => button("Pilot devicesSecurity").click())
+    await act(async () => button("Continue").click())
+    const permission = OPTIONAL_PERMISSIONS.find(entry => entry.id === "groupRead")!
+    await act(async () => {
+      client.setQueryData(servicesStatusKey(TENANT, OWN), { optional: [{ ...permission, granted: false }] })
+      await new Promise(resolve => setTimeout(resolve, 0))
+    })
+    await act(async () => button("Deploy").click())
+    expect(calls.find(call => call.action === "oib-deploy")?.assignments).toMatchObject({ deviceGroups: [{ id: group.id }] })
+    if (!readable) expect(container.textContent).toContain(GROUP_CHECK_REQUIRED)
+  } finally {
+    unsubscribe()
+    if (jobId) await act(async () => clearJob(jobId!))
+    if (scrollIntoView) Object.defineProperty(HTMLElement.prototype, "scrollIntoView", scrollIntoView)
+    else Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView")
+    vi.unstubAllGlobals()
+  }
+})
 
 it("asks an own registration without restore permissions for restore access before an OIB deployment, as the first restore does", async () => {
   state.appId = OWN

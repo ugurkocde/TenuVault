@@ -151,13 +151,18 @@ export function ReviewDeploy({ batches: given, flow, kind = "deploy", onBack, ba
   const assigning = kind === "deploy" && creates.length > 0
   const permissionStatuses = useQueries({ queries: [tenant, ...extras].map(target => servicesStatusOptions(assigning ? target : null)) })
   if (!tenant) return null
-  const accessMissing = (data: AssignmentData, index: number) => groupAccessMissing(data.readable, permissionStatuses[index]?.data?.optional?.find(entry => entry.id === "groupRead")?.granted)
+  // A successful group lookup is stronger evidence than the optional permission status.
+  const accessMissing = (data: AssignmentData, index: number) => data.readable !== true &&
+    groupAccessMissing(data.readable, permissionStatuses[index]?.data?.optional?.find(entry => entry.id === "groupRead")?.granted)
   const primaryMissing = accessMissing(assignment, 0)
   const extraMissing = new Map(extras.map((target, index) => [target.tenantId, accessMissing(extraAssignment(target.tenantId), index + 1)]))
-  const assignmentsReady = !assigning || ((primaryMissing || assignmentReady(assignment, targets)) &&
-    extras.every(t => extraMissing.get(t.tenantId) || assignmentReady(extraAssignment(t.tenantId), targets)))
+  const assignmentsReady = !assigning || (assignmentReady(assignment, targets) &&
+    extras.every(t => assignmentReady(extraAssignment(t.tenantId), targets)))
+  const hasGroups = (data: AssignmentData) => assignsAnything(specFor(data, targets))
+  const groupCheckNotice = "Deployment requires TenuVault to verify the selected groups before creating policies for them."
   const specOf = (target: OibTenant, index: number, batch: DeployBatch) => {
-    if (!assigning || (index === 0 ? primaryMissing : extraMissing.get(target.tenantId))) return undefined
+    // Keep the requested groups even after a refused lookup. The main process checks them before writing.
+    if (!assigning) return undefined
     const data = index === 0 ? assignment : extraAssignment(target.tenantId)
     const spec = specFor(data, assignmentTargets(batch.items.filter(i => i.mode === "create").map(i => ({ platform: batch.platform, folder: i.folder, scope: i.scope }))))
     return specGroupIds(spec).length || Object.values(spec.filters).some(Boolean) ? spec : undefined
@@ -237,7 +242,9 @@ export function ReviewDeploy({ batches: given, flow, kind = "deploy", onBack, ba
 
   if (view === "confirm") {
     // Where the new policies go, per tenant: groups by scope, or unassigned.
-    const assignedIn = (name: string, data: AssignmentData, missing: boolean) => !missing && assignsAnything(specFor(data, targets)) ? `In ${name}: ${assignmentSummary(data, targets).join("; ")}.` : `In ${name} they stay unassigned.`
+    const assignedIn = (name: string, data: AssignmentData, missing: boolean) => hasGroups(data)
+      ? `In ${name}: ${assignmentSummary(data, targets).join("; ")}.${missing ? ` ${groupCheckNotice}` : ""}`
+      : `In ${name} they stay unassigned.`
     const sentences = [
       `${kind === "fix" ? "Reset" : "Change"} ${tenant.name}${extras.length ? ` and ${plural(extras.length, "other tenant", "other tenants")} (${listJoin(extras.map(t => t.name))}), one after another` : ""}, using OpenIntuneBaseline ${versionsLabel(batches)}.`,
       creates.length ? `Create ${plural(creates.length, "policy", "policies")}${extras.length ? ` in each tenant` : ""}. ${[assignedIn(tenant.name, assignment, primaryMissing), ...extras.map(t => assignedIn(t.name, extraAssignment(t.tenantId), !!extraMissing.get(t.tenantId)))].join(" ")}` : "",
@@ -279,7 +286,7 @@ export function ReviewDeploy({ batches: given, flow, kind = "deploy", onBack, ba
       {assigning && <section className="rounded-2xl border border-gray-200 p-4" aria-labelledby="oib-assignments-heading">
         <h4 id="oib-assignments-heading" className="text-sm font-medium text-gray-800">Assignments for new policies{extras.length ? ` in ${tenant.name}` : ""}</h4>
         <p className="mb-4 mt-1 text-xs leading-5 text-gray-500">OpenIntuneBaseline marks each policy as a device or user policy. Device groups go to device policies, user groups to user policies. Without groups the new policies stay unassigned, and nothing reaches devices until a policy is assigned. Start with a pilot group.</p>
-        <AssignmentEditor state={{ tenant, data: assignment, update: setAssignment }} targets={targets} accessMissing={primaryMissing} accessContext="You can still deploy: the new policies are created unassigned." />
+        <AssignmentEditor state={{ tenant, data: assignment, update: setAssignment }} targets={targets} accessMissing={primaryMissing} accessContext={hasGroups(assignment) ? groupCheckNotice : "You can still deploy. The new policies will be unassigned."} />
       </section>}
       {kind === "deploy" && !updates.length && <div className={cn("rounded-2xl border border-gray-200 p-4", !bulk && "opacity-60")}>
         <p className="flex items-center gap-2 text-sm font-medium text-gray-800">Also deploy to{!bulk && <PlanBadge feature="bulkActions" />}</p>
@@ -293,10 +300,11 @@ export function ReviewDeploy({ batches: given, flow, kind = "deploy", onBack, ba
         {extras.map(t => {
           const data = extraAssignment(t.tenantId)
           const missing = !!extraMissing.get(t.tenantId)
+          const assigned = hasGroups(data)
           return <details key={t.tenantId} className="group mt-4 rounded-2xl bg-gray-50 p-4" open={missing || !assignmentReady(data, targets) || undefined}
             onToggle={event => { if (missing && !event.currentTarget.open) event.currentTarget.open = true }}>
-            <summary className="cursor-pointer select-none text-sm font-medium text-gray-800">Assignments in {t.name}<span className="ml-2 text-xs font-normal text-gray-500">{missing ? "Group access missing: created unassigned" : assignsAnything(specFor(data, targets)) ? assignmentSummary(data, targets).join("; ") : "unassigned"}</span></summary>
-            <div className="mt-4"><AssignmentEditor state={{ tenant: t, data, update: updateExtra(t.tenantId) }} targets={targets} accessMissing={missing} accessContext={`Policies in ${t.name} are created unassigned.`} /></div>
+            <summary className="cursor-pointer select-none text-sm font-medium text-gray-800">Assignments in {t.name}<span className="ml-2 text-xs font-normal text-gray-500">{missing && assigned ? "Group verification required" : assigned ? assignmentSummary(data, targets).join("; ") : "unassigned"}</span></summary>
+            <div className="mt-4"><AssignmentEditor state={{ tenant: t, data, update: updateExtra(t.tenantId) }} targets={targets} accessMissing={missing} accessContext={assigned ? groupCheckNotice : `New policies in ${t.name} will be unassigned.`} /></div>
           </details>
         })}
         {extras.map(t => <div key={`access-${t.tenantId}`} className="mt-4"><RestoreTargetAccess credentials={{ tenantId: t.tenantId, appId: t.appId }} folders={folders} name={t.name} onBlockedChange={reportExtraBlocked(t.tenantId)} /></div>)}

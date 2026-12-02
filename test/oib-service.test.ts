@@ -430,6 +430,25 @@ describe("assignments", () => {
     return write ? JSON.parse(write.slice(write.indexOf(" {") + 1)) as { assignments: Array<{ target: Record<string, unknown> }> } : undefined
   }
 
+  it("reports a refused deployment assignment and records the created policy for undo", async () => {
+    const writes: string[] = []
+    const inner = world({ policies: [] }, writes)
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith(`/configurationPolicies/${CREATED}/assign`)) {
+        return Response.json({ error: { code: "BadRequest", message: "Invalid assignment target" } }, { status: 400 })
+      }
+      return inner(input, init)
+    }))
+    await source()
+    const run = await handleOib({ ...base, action: "oib-deploy", commit, backup: false, items: [{ source: SC, mode: "create" }], assignments: { deviceGroups: [DEVICES] } }) as OibRun
+    expect(run).toMatchObject({
+      created: [{ id: CREATED, partial: true, assignmentUnknown: true }],
+      failed: [{ error: expect.stringContaining("Invalid assignment target") }],
+    })
+    expect(run.created[0]).not.toHaveProperty("assignment")
+    expect(await handleOib({ action: "oib-runs", tenantId })).toMatchObject({ runs: [{ runId: run.runId, created: [{ id: CREATED, partial: true }] }] })
+  })
+
   it("assigns device groups to device policies and user groups to user policies, with the exclusions and the platform filter", async () => {
     const writes: string[] = []
     vi.stubGlobal("fetch", world({ policies: [], filters }, writes))
