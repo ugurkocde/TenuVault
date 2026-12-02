@@ -1,5 +1,6 @@
 import { MODULES, type ModuleId } from "../../shared/services/modules"
-import { missingPackScopes, servicePack, type PermissionPack } from "../../shared/services/permission-packs"
+import { isPackWriteScope, missingPackScopes, servicePack, type PermissionPack } from "../../shared/services/permission-packs"
+import type { PackConsentPlan } from "../../shared/pack-consent"
 import { TENUVAULT_CLIENT_ID, type TenantConnection } from "../../shared/tenant-connection"
 import type { ModuleSettings } from "../services/settings"
 import type { TenantConnections } from "./tenant-connections"
@@ -21,6 +22,21 @@ interface RestorePackVerificationDeps {
 
 const RECENT_WINDOW = 10 * 60_000
 const restoreServices = new Map(MODULES.map(({ id }) => [`${id}-restore`, id]))
+
+export function buildPackReviewPlan(
+  packs: PermissionPack[],
+  connection: TenantConnection | null,
+  packForService: (service: ModuleId) => PermissionPack | null,
+): PackConsentPlan {
+  if (connection?.method !== "tenuvaultApp") return { packs }
+  const granted = new Set(connection.graphScopes)
+  const restore = MODULES.flatMap(({ id, label }) => {
+    const pack = packForService(id)
+    if (!pack?.scopes.some(isPackWriteScope)) return []
+    return [{ service: id, label, pack, granted: missingPackScopes(pack.scopes, granted).length === 0 }]
+  })
+  return { packs, restore }
+}
 
 export function createRestorePackVerification(deps: RestorePackVerificationDeps, now = Date.now) {
   const { connections, accounts, moduleSettings } = deps

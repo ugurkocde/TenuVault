@@ -82,7 +82,7 @@ import { ApiHost } from "./api/host"
 import { routes } from "./api/routes"
 import { isFreshIdToken, AuthManager, isResourceScope, requireOwnReauthenticationClient, SignInRequiredError } from "./auth/msal"
 import { TenantConnections } from "./auth/tenant-connections"
-import { createRestoreAccessRefresh, createRestorePackVerification } from "./auth/restore-access-refresh"
+import { buildPackReviewPlan, createRestoreAccessRefresh, createRestorePackVerification } from "./auth/restore-access-refresh"
 import { ConnectionCapabilities } from "./auth/connection-capabilities"
 import { connectionChoice, connectionCoverage } from "./auth/connection-coverage"
 import { BackupEngine, verifyStorageAccess, type BackupJob } from "./backup/engine"
@@ -1993,8 +1993,12 @@ async function bootstrap(): Promise<void> {
     return result.storageAccounts
   })
   handleTrusted("auth:packConsentPlan", async (_event, tenant: unknown) => {
-    const packs = typeof tenant === "string" ? await consentPlan(tenant.toLowerCase()) : null
-    return packs ? { packs } : null
+    if (typeof tenant !== "string") return null
+    const id = tenant.toLowerCase()
+    const packs = await consentPlan(id)
+    if (!packs) return null
+    await capabilities.refreshRestoreAccessBounded(id)
+    return buildPackReviewPlan(packs, connections.get(id), service => restorePackForService(id, service))
   })
   const actOnConnectedPack = async (tenant: string, pack: unknown, action: unknown, plan: typeof consentPlan | (() => Promise<PermissionPack[]>)) => {
     const options = connectedPackActions(tenant)
