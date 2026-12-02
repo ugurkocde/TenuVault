@@ -5,7 +5,7 @@ import { START_NOW_REMOVED_REASON, TENUVAULT_APP_UNAVAILABLE, TENUVAULT_CLIENT_I
 import { WizardSignIn, wizardChoice, wizardFailure } from "./auth/wizard-sign-in"
 import { PackConsentFlow } from "./auth/pack-consent"
 import { ConnectionSwitchError } from "./auth/switch-failure"
-import { admittedPermissionPacks, APPLICATION_METADATA_RESTORE_PACK, AZURE_STORAGE_PACKS, tenantPermissionPacks, resourcePackScopes, resourceScopes, servicePack, isPackWriteScope, type PermissionPack } from "../shared/services/permission-packs"
+import { admittedPermissionPacks, APPLICATION_METADATA_RESTORE_PACK, AZURE_STORAGE_PACKS, tenantPermissionPacks, resourcePackScopes, resourceScopes, isPackWriteScope, missingPackScopes, type PermissionPack } from "../shared/services/permission-packs"
 import type { AuditWatchRecord } from "./features/notifications/model"
 import { DOMAINS } from "./features/domains"
 import { backupStoragePath } from "../shared/backup-storage"
@@ -82,6 +82,7 @@ import { ApiHost } from "./api/host"
 import { routes } from "./api/routes"
 import { isFreshIdToken, AuthManager, isResourceScope, requireOwnReauthenticationClient, SignInRequiredError } from "./auth/msal"
 import { TenantConnections } from "./auth/tenant-connections"
+import { buildPackReviewPlan, createRestoreAccessRefresh, createRestorePackVerification } from "./auth/restore-access-refresh"
 import { ConnectionCapabilities } from "./auth/connection-capabilities"
 import { connectionChoice, connectionCoverage } from "./auth/connection-coverage"
 import { BackupEngine, verifyStorageAccess, type BackupJob } from "./backup/engine"
@@ -359,6 +360,7 @@ async function bootstrap(): Promise<void> {
   const capabilities = new ConnectionCapabilities(
     tenant => connections.get(tenant), tenant => admittedPacks(tenant),
     fresh => license.tenuvaultAppEnabled(fresh), () => license.connectMethodEnabledNow("tenuvaultApp"),
+    tenant => refreshRestoreAccess(tenant),
   )
   const auth: AuthManager = new AuthManager({
     fetch: bridgedFetchLater,
@@ -757,6 +759,7 @@ async function bootstrap(): Promise<void> {
       fetch: bridgedFetch,
       dispatch: (request) => host.dispatch(request),
       tenantProfile: (tenantId) => tenantProfile(tenantId),
+      restoreAccessRecentlyVerified: tenant => restoreAccessRecentlyVerified(tenant),
     }),
     // Outside the bridge: only customer-configured endpoints use it.
     externalFetch: withNetworkErrors(chromiumFetch),
@@ -1022,6 +1025,24 @@ async function bootstrap(): Promise<void> {
       },
     }
   }
+  const {
+    packForService: restorePackForService, save: saveVerifiedRestorePack, verify: verifyRestorePack,
+    recentlyVerified: restoreAccessRecentlyVerified,
+  } = createRestorePackVerification({
+    connections, accounts, moduleSettings,
+    checkLicense: () => license.tenuvaultAppEnabled(true),
+    licenseEnabled: () => license.connectMethodEnabledNow("tenuvaultApp"),
+    silentPackCheck: (account, pack) => auth.silentPackCheck(account, stageConnectionCache(cache, TENUVAULT_CLIENT_ID).plugin, pack),
+  })
+  const refreshRestoreAccess = createRestoreAccessRefresh(tenant => {
+    const record = connections.get(tenant)
+    if (record?.method !== "tenuvaultApp" || !tenantProfile(tenant)) return []
+    const granted = new Set(record.graphScopes)
+    return MODULES.flatMap(({ id }) => {
+      const pack = restorePackForService(tenant, id)
+      return pack && missingPackScopes(pack.scopes, granted).some(isPackWriteScope) ? [pack] : []
+    })
+  }, verifyRestorePack)
   const packConsent = new PackConsentFlow({
     plan: consentPlan,
     openBrowser: url => shell.openExternal(url),
@@ -1972,8 +1993,12 @@ async function bootstrap(): Promise<void> {
     return result.storageAccounts
   })
   handleTrusted("auth:packConsentPlan", async (_event, tenant: unknown) => {
-    const packs = typeof tenant === "string" ? await consentPlan(tenant.toLowerCase()) : null
-    return packs ? { packs } : null
+    if (typeof tenant !== "string") return null
+    const id = tenant.toLowerCase()
+    const packs = await consentPlan(id)
+    if (!packs) return null
+    await capabilities.refreshRestoreAccessBounded(id)
+    return buildPackReviewPlan(packs, connections.get(id), service => restorePackForService(id, service))
   })
   const actOnConnectedPack = async (tenant: string, pack: unknown, action: unknown, plan: typeof consentPlan | (() => Promise<PermissionPack[]>)) => {
     const options = connectedPackActions(tenant)
@@ -2013,20 +2038,17 @@ async function bootstrap(): Promise<void> {
     if (!tenantProfile(tenant) || !await license.tenuvaultAppEnabled(true)) return unavailable
     const record = connections.get(tenant)
     if (record?.method !== "tenuvaultApp") return unavailable
-    const packForService = () => {
-      const setting = moduleSettings.get(tenant)[id]
-      return setting.enabled ? servicePack(id, "restore", Object.keys(setting.areas).filter(area => setting.areas[area])) : null
-    }
-    const pack = packForService()
+    const pack = restorePackForService(tenant, id)
     if (!pack?.scopes.some(isPackWriteScope)) return unavailable
     const account = accounts.get(tenant)
     const checked = await actOnConnectedPack(tenant, pack.id, action, async () => [pack])
     if ((action !== "check" && action !== "request") || checked.status !== "verified") return checked
-    if (JSON.stringify(packForService()) !== JSON.stringify(pack) || !account || accounts.get(tenant)?.homeAccountId !== account.homeAccountId ||
-      !license.connectMethodEnabledNow("tenuvaultApp") ||
-      !connections.addVerifiedGraphScopes(tenant, record, pack.scopes, moduleSettings.restoreAccessEntries(tenant, id))) return unavailable
+    if (!account || !saveVerifiedRestorePack(tenant, id, record, account.homeAccountId, pack)) return unavailable
     void health.check(tenant, "again").catch(() => undefined)
     return { status: "verified" }
+  })
+  handleTrusted("auth:refreshRestoreAccess", async (_event, tenant: unknown) => {
+    if (isGuid(tenant)) await capabilities.refreshRestoreAccessBounded(tenant)
   })
   handleTrusted("auth:switchConnection", async (_event, tenantId: unknown, target: unknown) => {
     const outcome = await connections.switchForIpc(tenantId, target, returnToApp)

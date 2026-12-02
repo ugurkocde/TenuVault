@@ -155,7 +155,7 @@ Devices are counted as items of the backup, not as policies, and hygiene checks 
 | Assignment filters | No | |
 | Scope tags | Yes | Built-in scope tags are skipped |
 | Intune roles | Yes | Custom roles with their role assignments, including members and scopes. Desktop and cloud backups read each assignment separately. If an assignment cannot be read, the role is left out and coverage for Intune roles is incomplete. Built-in roles are under **Built-in Intune roles**. |
-| Built-in Intune roles | Yes | The assignments of every built-in role (members, scope groups and scope tags), without the role's permissions, which Microsoft maintains. Restore puts missing or changed assignments back in place and keeps assignments added since. |
+| Built-in Intune roles | Yes | The assignments of every built-in role (members, scope groups and scope tags), without the role's permissions, which Microsoft maintains. Restore recreates missing assignments. Assignments added since the backup are kept. Restoring an existing assignment puts its backed-up members, scope groups and scope tags back, which can remove members added to that assignment since the backup. An assignment created since the backup with the same name as a backed-up one is left as it is. |
 | Compliance notification templates | No | With their messages in every language |
 | Company Portal branding | Yes | With the logos and images |
 | Device clean-up rules | No | In a scheduled backup made by the [Backup Reader](/backups/backup-reader/), only with its optional device inventory permission; otherwise left out |

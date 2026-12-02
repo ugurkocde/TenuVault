@@ -1,3 +1,5 @@
+import { CreateRefusedError } from "../../../shared/intune/corporate-identifiers"
+import { fetchPrecondition } from "../../../shared/fetch-precondition"
 import { dispatchIdentityRestore } from "../../restore/dispatch"
 import { approvalMessage, type ApprovalSignal } from "../../../shared/intune/approval"
 import { readLive, type GraphCall } from "../../../portal/lib/policies/graph-restore"
@@ -138,12 +140,12 @@ export type WriteOutcome =
   | { state: "approval"; objectId: string | null; message: string; partial: boolean }
   /** Every request succeeded; read back next. */
   | { state: "written"; objectId: string }
-  /** Graph rejected the first request, so nothing was written; safe to fix and retry. */
-  | { state: "rejected"; objectId: string | null; message: string }
+  /** The first write was refused, so nothing was written. */
+  | { state: "rejected"; objectId: string | null; message: string; notSent?: true }
   /** A request may or may not have completed, or a follow-up step failed after a write. */
   | { state: "unknown"; objectId: string | null; message: string }
 
-type Sent = { ok: true; body: Item } | { ok: false; rejected: boolean; message: string; approval?: ApprovalSignal }
+type Sent = { ok: true; body: Item } | { ok: false; rejected: boolean; message: string; notSent?: true; approval?: ApprovalSignal }
 
 async function send(graph: GraphCall, method: Step["method"], path: string, body?: Item): Promise<Sent> {
   try {
@@ -155,6 +157,8 @@ async function send(graph: GraphCall, method: Step["method"], path: string, body
     const rejected = response.status >= 400 && response.status < 500 && response.status !== 408 && response.status !== 429
     return { ok: false, rejected, message: graphMessage(response.body, response.status) }
   } catch (error) {
+    const refusal = fetchPrecondition(error)
+    if (refusal) return { ok: false, rejected: true, notSent: true, message: refusal.message }
     return { ok: false, rejected: false, message: `Write outcome unknown: ${error instanceof Error ? error.message : String(error)}` }
   }
 }
@@ -201,14 +205,14 @@ export async function writeOperation(
   const finishAssignments = async (id: string, failure: string): Promise<WriteOutcome> => {
     const assigned = await assign(id)
     if (!assigned.ok && assigned.approval) return blocked(assigned, id, true)
-    if (!assigned.ok) return { state: "unknown", objectId: id, message: `${failure}: ${assigned.message}` }
+    if (!assigned.ok) return { state: "unknown", objectId: id, message: `${failure}: ${assigned.notSent ? "Request not sent. " : ""}${assigned.message}` }
     return { state: "written", objectId: id }
   }
   if (input.resumeAssignmentId) return finishAssignments(input.resumeAssignmentId, "The configuration was already written but the reviewed assignments failed")
   if (input.action === "delete") {
     const sent = await send(graph, "DELETE", `${type.path}/${encodeURIComponent(input.targetId!)}`)
     if (!sent.ok && sent.approval) return blocked(sent, input.targetId)
-    if (!sent.ok) return sent.rejected ? { state: "rejected", objectId: input.targetId, message: sent.message } : { state: "unknown", objectId: input.targetId, message: sent.message }
+    if (!sent.ok) return sent.rejected ? { state: "rejected", objectId: input.targetId, message: sent.message, notSent: sent.notSent } : { state: "unknown", objectId: input.targetId, message: sent.message }
     return { state: "written", objectId: input.targetId! }
   }
   const { assignments: _ignored, ...proposed } = input.proposed ?? {}
@@ -216,16 +220,18 @@ export async function writeOperation(
     const plan = buildRestorePlan(type, proposed as Item, { includeAssignments: false })
     const created = await send(graph, "POST", plan.create.path, plan.create.body)
     if (!created.ok && created.approval) return blocked(created, null)
-    if (!created.ok) return created.rejected ? { state: "rejected", objectId: null, message: created.message } : { state: "unknown", objectId: null, message: created.message }
+    if (!created.ok) return created.rejected ? { state: "rejected", objectId: null, message: created.message, notSent: created.notSent } : { state: "unknown", objectId: null, message: created.message }
     let id: unknown
-    // Intune answering that it did not create the object is a definite refusal, not an unknown outcome.
-    try { id = (type.created ? type.created(created.body) : created.body).id } catch (error) { return { state: "rejected", objectId: null, message: error instanceof Error ? error.message : String(error) } }
+    try { id = (type.created ? type.created(created.body) : created.body).id } catch (error) {
+      if (error instanceof CreateRefusedError) return { state: "rejected", objectId: null, message: error.message }
+      // An unreadable result leaves the ID unknown, just like a response without an ID.
+    }
     if (!isGraphId(id)) return { state: "unknown", objectId: null, message: "Microsoft Graph did not return a valid ID for the created object. Check Intune before retrying." }
     onCreated(id)
     for (const step of plan.steps.map((entry) => resolveStep(entry, id))) {
       const sent = await send(graph, step.method, step.path, step.body)
       if (!sent.ok && sent.approval) return blocked(sent, id, true)
-      if (!sent.ok) return { state: "unknown", objectId: id, message: `The object was created but a follow-up step failed: ${sent.message}` }
+      if (!sent.ok) return { state: "unknown", objectId: id, message: `The object was created but a follow-up step failed: ${sent.notSent ? "Request not sent. " : ""}${sent.message}` }
     }
     return finishAssignments(id, "The object was created but its reviewed assignments failed")
   }
@@ -234,8 +240,8 @@ export async function writeOperation(
     const sent = await send(graph, step.method, step.path, step.body)
     if (!sent.ok) {
       if (sent.approval) return blocked(sent, input.targetId, index > 0)
-      if (index === 0 && sent.rejected) return { state: "rejected", objectId: input.targetId, message: sent.message }
-      return { state: "unknown", objectId: input.targetId, message: index === 0 ? sent.message : `Part of the update was written before a step failed: ${sent.message}` }
+      if (index === 0 && sent.rejected) return { state: "rejected", objectId: input.targetId, message: sent.message, notSent: sent.notSent }
+      return { state: "unknown", objectId: input.targetId, message: index === 0 ? sent.message : `Part of the update was written before a step failed: ${sent.notSent ? "Request not sent. " : ""}${sent.message}` }
     }
   }
   return finishAssignments(input.targetId!, "The configuration was written but the reviewed assignments failed")

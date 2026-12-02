@@ -57,6 +57,7 @@ const bridge: TenuVaultPreloadBridge = {
     packConsentPlan: tenantId => invoke("auth:packConsentPlan", tenantId),
     packConsent: (tenantId, packId, action) => invoke("auth:packConsent", tenantId, packId, action),
     azureStoragePackConsent: (tenantId, packId, action, wizardId) => invoke("auth:azureStoragePackConsent", tenantId, packId, action, wizardId),
+    refreshRestoreAccess: (tenantId) => invoke("auth:refreshRestoreAccess", tenantId),
     restorePackConsent: (tenantId, service, action) => invoke("auth:restorePackConsent", tenantId, service, action),
     switchConnection: (tenantId, target) => invoke("auth:switchConnection", tenantId, target),
     onAppMetadataRemovalChanged: (listener) => subscribe<string>("auth:appMetadataRemovalChanged", listener),

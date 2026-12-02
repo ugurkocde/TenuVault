@@ -481,6 +481,7 @@ export interface TenuVaultBridge {
     packConsentPlan: (tenantId: string) => Promise<PackConsentPlan | null>
     packConsent: (tenantId: string, packId: string, action: PackConsentAction) => Promise<PackConsentResult>
     azureStoragePackConsent: (tenantId: string, packId: string, action: PackConsentAction, wizardId?: string) => Promise<PackConsentResult>
+    refreshRestoreAccess: (tenantId: string) => Promise<void>
     restorePackConsent: (tenantId: string, service: import("./services/modules").ModuleId, action: PackConsentAction) => Promise<PackConsentResult>
     switchConnection: (tenantId: string, target: ConnectionTarget) => Promise<ConnectionSwitchResponse>
     onAppMetadataRemovalChanged: (cb: (tenantId: string) => void) => () => void

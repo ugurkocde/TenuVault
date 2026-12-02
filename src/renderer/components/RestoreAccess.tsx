@@ -15,6 +15,7 @@ import { TenuVaultConsent } from "./TenuVaultConsent"
 
 type Credentials = { tenantId: string; appId: string }
 type AccessIssue = { id: ModuleId; label: string; missing: string[]; method: "tenuvaultApp" | "ownApp"; enabled?: boolean; areas?: string[] }
+const CHECK_FAILED = "Could not check restore access. Try again."
 
 export function useRestoreAccess(credentials: Credentials | undefined, active: boolean) {
   const tenantId = credentials?.tenantId.toLowerCase()
@@ -22,24 +23,35 @@ export function useRestoreAccess(credentials: Credentials | undefined, active: b
   const method = isTenuVaultApp(clientId) ? "tenuvaultApp" : "ownApp"
   const [report, setReport] = useState<ConnectionHealthReport | null>(null)
   const [verified, setVerified] = useState<{ tenantId: string; scopes: string[] } | null>(null)
-  const [checking, setChecking] = useState(false)
+  const [checking, setChecking] = useState(active)
   const [error, setError] = useState("")
   const generation = useRef(0)
   const refresh = useCallback(async (again = false) => {
-    if (!tenantId || !clientId || !bridge.health?.check) return
     const sent = ++generation.current
+    setVerified(null)
+    if (!tenantId || !clientId || !bridge.health?.check) {
+      setChecking(false)
+      setError("")
+      return
+    }
     setChecking(true)
     setError("")
     try {
       const [health, connection] = await Promise.all([
         bridge.health.check(tenantId, again),
-        method === "tenuvaultApp" ? bridge.auth.connection(tenantId) : null,
+        method === "tenuvaultApp" ? (async () => {
+          await bridge.auth.refreshRestoreAccess(tenantId)
+          return bridge.auth.connection(tenantId)
+        })() : null,
       ])
       if (sent !== generation.current) return
-      if (health.tenantId.toLowerCase() === tenantId && health.clientId.toLowerCase() === clientId) setReport(health)
-      if (connection?.clientId.toLowerCase() === clientId) setVerified({ tenantId, scopes: connection.graphScopes ?? [] })
+      const matchesHealth = health.tenantId.toLowerCase() === tenantId && health.clientId.toLowerCase() === clientId
+      if (matchesHealth) setReport(health)
+      if (matchesHealth && !health.graph?.class && connection?.clientId.toLowerCase() === clientId) {
+        setVerified({ tenantId, scopes: connection.graphScopes ?? [] })
+      }
     } catch {
-      if (sent === generation.current && again) setError("Could not check restore access. Try again.")
+      if (sent === generation.current && again) setError(CHECK_FAILED)
     } finally {
       if (sent === generation.current) setChecking(false)
     }
@@ -87,7 +99,8 @@ export function useRestoreAccess(credentials: Credentials | undefined, active: b
     return [...issues.values()]
   }
 
-  return { issuesFor, issueFor, refresh, checking: active && checking, error }
+  const unverified = active && method === "tenuvaultApp" && (!current || !sharedScopes)
+  return { issuesFor, issueFor, refresh, checking: active && checking, unverified, error: unverified && !checking ? CHECK_FAILED : error }
 }
 
 export function RestoreAccess({ credentials, issues, checking, error, onCheck }: {
@@ -99,13 +112,18 @@ export function RestoreAccess({ credentials, issues, checking, error, onCheck }:
 }) {
   const { tenantId, appId: clientId } = credentials
   const services = [...new Set(issues.map(issue => issue.label))]
-  const accessLink = issues.every(issue => issue.method === "tenuvaultApp" && issue.enabled)
-    ? settingsHref("signin", `sign-in-${tenantId.toLowerCase()}`)
-    : `${settingsHref("services")}&tenant=${encodeURIComponent(tenantId)}`
+  const restoreIssues = issues.filter(issue => issue.method === "tenuvaultApp" && issue.enabled)
+  const needsSettings = restoreIssues.length < issues.length
   return <div className="space-y-2" data-no-select>
     {services.length > 0 && <NoticeCard
       summary={services.length === 1 ? `Needs restore access for ${services[0]}.` : `Needs restore access for ${services.length} services.`}
-      action={<Link className={noticeActionClass} to={accessLink}>Add access</Link>}
+      action={<>
+        {restoreIssues.map(issue => <TenuVaultConsent key={issue.id} tenantId={tenantId}
+          label={issues.length === 1 ? "Add access" : `Add access for ${issue.label}`}
+          plan={{ packs: [servicePack(issue.id, "restore", issue.areas)] }} active
+          restore={{ id: issue.id, label: MODULE_BY_ID.get(issue.id)!.label }} onRestoreVerified={() => void onCheck()} />)}
+        {needsSettings && <Link className={noticeActionClass} to={`${settingsHref("services")}&tenant=${encodeURIComponent(tenantId)}`}>Add access</Link>}
+      </>}
       details={<>
         {services.map(label => {
           const related = issues.filter(issue => issue.label === label)
@@ -115,10 +133,7 @@ export function RestoreAccess({ credentials, issues, checking, error, onCheck }:
             {related.map(issue => {
               const module = MODULE_BY_ID.get(issue.id)!
               return issue.method === "tenuvaultApp"
-                ? issue.enabled
-                  ? <TenuVaultConsent key={issue.id} tenantId={tenantId} plan={{ packs: [servicePack(issue.id, "restore", issue.areas)] }} active
-                    restore={{ id: issue.id, label: module.label }} onRestoreVerified={() => void onCheck()} />
-                  : <p key={issue.id}>Turn on {module.label} in Services and permissions.</p>
+                ? !issue.enabled && <p key={issue.id}>Turn on {module.label} in Services and permissions.</p>
                 : <PermissionRoutes key={issue.id} report={{ tenantId, clientId }} missing={issue.missing} inApp restoring />
             })}
           </section>
@@ -126,7 +141,9 @@ export function RestoreAccess({ credentials, issues, checking, error, onCheck }:
         <Button variant="outline" size="sm" disabled={checking} onClick={() => void onCheck()}>Check again</Button>
       </>}
     />}
-    {error && <NoticeCard tone="error" summary={error} />}
+    {error && <NoticeCard tone="error" summary={error} action={isTenuVaultApp(clientId) &&
+      <Button variant="outline" size="sm" disabled={checking} onClick={() => void onCheck()}>Check again</Button>
+    } />}
   </div>
 }
 
@@ -134,9 +151,9 @@ export function RestoreTargetAccess({ credentials, folders, name, onBlockedChang
   const access = useRestoreAccess(credentials, folders.length > 0)
   const issues = access.issuesFor(folders)
   // Lets a review keep its action disabled while this target is still checked or lacks restore access.
-  const blocked = folders.length > 0 && (access.checking || issues.length > 0)
+  const blocked = folders.length > 0 && (access.checking || access.unverified || issues.length > 0)
   useEffect(() => { onBlockedChange?.(blocked) }, [blocked, onBlockedChange])
-  if (!issues.length) return null
+  if (!issues.length && !(access.unverified && access.error)) return null
   return <div className="space-y-2">
     {name && <p className="text-sm font-medium text-gray-900">{name}</p>}
     <RestoreAccess credentials={credentials} issues={issues} checking={access.checking} error={access.error} onCheck={() => access.refresh(true)} />

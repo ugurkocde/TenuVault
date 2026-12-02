@@ -1230,7 +1230,7 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
                                   <span className="text-gray-900">{change.label}: </span>
                                   {change.restored
                                     ? <span className="text-gray-700">{change.from} in {tenant.name} now, {change.to} after the restore</span>
-                                    : <span className="text-gray-500">stays {change.from}, because the backup holds no value Intune accepts</span>}
+                                    : <span className="text-gray-500">stays {change.from}{(item?.folder !== "BuiltInRoleAssignments" || !change.warning) && ", because the backup holds no value Intune accepts"}</span>}
                                   {change.warning && <span className="block text-amber-800">{change.warning}</span>}
                                 </li>
                               ))}

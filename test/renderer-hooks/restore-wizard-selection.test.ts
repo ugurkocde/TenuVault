@@ -11,7 +11,7 @@ const fixture = vi.hoisted(() => ({
 }))
 vi.mock("../../src/renderer/lib/bridge", () => ({ bridge: {
   license: { open: fixture.licenseOpen }, services: { cancelAddition: vi.fn(async () => undefined) }, health: { check: fixture.check },
-  auth: { connection: fixture.connection, restorePackConsent: fixture.consent, packConsentPlan: fixture.plan },
+  auth: { refreshRestoreAccess: vi.fn(async () => {}), connection: fixture.connection, restorePackConsent: fixture.consent, packConsentPlan: fixture.plan },
 } }))
 vi.mock("@desktop/lib/plan-dialog", () => ({ showFeaturePlanError: vi.fn() }))
 
@@ -80,7 +80,7 @@ it("offers the TenuVault app pack before confirmation and enables restore only a
   })
   expect(itemBoxes(container).every(box => box.disabled)).toBe(true)
   expect(buttonNamed(container, "Next")?.disabled).toBe(true)
-  await act(async () => buttonNamed(container, "Allow restore for Intune")!.click())
+  await act(async () => buttonNamed(container, "Add access")!.click())
   const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!
   expect([...dialog.querySelectorAll("option")].map(option => option.value)).toEqual(["intune-restore"])
   await act(async () => buttonNamed(dialog, "Send to my admin")!.click())
@@ -88,7 +88,7 @@ it("offers the TenuVault app pack before confirmation and enables restore only a
   expect(fixture.consent).toHaveBeenNthCalledWith(1, "tenant", "intune", "handoff")
   await act(async () => buttonNamed(dialog, "Check again")!.click())
   expect(fixture.consent).toHaveBeenNthCalledWith(2, "tenant", "intune", "check")
-  expect(buttonNamed(container, "Allow restore for Intune")).toBeUndefined()
+  expect(buttonNamed(container, "Add access")).toBeUndefined()
   await act(async () => buttonNamed(container, "Select all")!.click())
   expect(buttonNamed(container, "Next")?.disabled).toBe(false)
 })

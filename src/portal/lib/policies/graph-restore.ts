@@ -1,3 +1,5 @@
+import { corporateIdentifierImportError, CreateRefusedError } from "../../../shared/intune/corporate-identifiers"
+import { fetchPrecondition } from "../../../shared/fetch-precondition"
 import { bindRestoreConnection, dispatchIdentityRestore } from "../../../main/restore/dispatch"
 import { graphContinuation } from "../../../shared/graph-continuation"
 import { auditChanges } from "../audit/restore-changes"
@@ -149,6 +151,7 @@ const MAX_LIST_PAGES = 5_000
 
 export interface GraphRetryOptions {
   refreshToken?: () => Promise<string>
+  retryForbiddenWrite?: () => boolean
   tenant?: string
   sleep?: (milliseconds: number) => Promise<void>
   /** Default per-attempt check for calls made through this caller. */
@@ -191,6 +194,7 @@ export function graphCaller(token: string, fetchImpl: typeof fetch = fetch, opti
       }
     }
     let refreshed = false
+    let retriedForbidden = false
     for (let attempt = 0; attempt < 4; attempt++) {
       beforeAttempt?.()
       if (key) saveWrite({ key, tenant: options.tenant!, method, path, at: new Date().toISOString(), state: "uncertain", label, ...(callOptions.sourceId ? { sourceId: callOptions.sourceId } : {}) })
@@ -204,6 +208,7 @@ export function graphCaller(token: string, fetchImpl: typeof fetch = fetch, opti
           signal: AbortSignal.timeout(60_000),
         })
       } catch (error) {
+        if (key && fetchPrecondition(error)) removeWrite(key)
         if (method === "GET" && attempt < 3) { await sleep(1000 * 2 ** attempt); continue }
         throw error
       }
@@ -211,11 +216,20 @@ export function graphCaller(token: string, fetchImpl: typeof fetch = fetch, opti
       const successfulCount = response.ok && path.endsWith("/$count")
       let parsed: Item = {}
       try { parsed = text && !successfulCount ? JSON.parse(text) as Item : {} } catch { /* An unreadable success remains uncertain. */ }
+      const approval = approvalSignal(response.status, parsed, response.headers)
       const rejected = response.status >= 400 && response.status < 500 && response.status !== 408
       if (key && rejected) removeWrite(key)
       if (response.status === 401 && options.refreshToken && !refreshed && attempt < 3 && !callOptions.noRetry) {
         beforeAttempt?.()
         refreshed = true; token = await options.refreshToken(); continue
+      }
+      if (response.status === 403 && !approval && method !== "GET" && !retriedForbidden && attempt < 3 &&
+        !callOptions.noRetry && options.refreshToken && options.retryForbiddenWrite?.()) {
+        retriedForbidden = true
+        await sleep(5_000)
+        beforeAttempt?.()
+        token = await options.refreshToken()
+        continue
       }
       const retry = !callOptions.noRetry && (response.status === 429 || (method === "GET" && [408, 500, 502, 503, 504].includes(response.status)))
       if (retry && attempt < 3) {
@@ -226,8 +240,9 @@ export function graphCaller(token: string, fetchImpl: typeof fetch = fetch, opti
         // Do not retry earlier than a server delay that exceeds our bounded retry window.
         if (delay <= 30_000) { await sleep(delay); continue }
       }
-      if (key && response.ok && (!createsObject || typeof parsed.id === "string")) saveWrite({ key, tenant: options.tenant!, method, path, at: new Date().toISOString(), state: "complete", label, ...(callOptions.sourceId ? { sourceId: callOptions.sourceId } : {}), ...(typeof parsed.id === "string" ? { objectId: parsed.id } : {}) })
-      const approval = approvalSignal(response.status, parsed, response.headers)
+      const importError = key && response.ok ? corporateIdentifierImportError(path, parsed) : undefined
+      if (key && importError instanceof CreateRefusedError) removeWrite(key)
+      if (key && response.ok && !importError && (!createsObject || typeof parsed.id === "string")) saveWrite({ key, tenant: options.tenant!, method, path, at: new Date().toISOString(), state: "complete", label, ...(callOptions.sourceId ? { sourceId: callOptions.sourceId } : {}), ...(typeof parsed.id === "string" ? { objectId: parsed.id } : {}) })
       return { status: response.status, body: parsed, ...(successfulCount ? { rawBody: text } : {}), ...(approval ? { approval } : {}) }
     }
     throw new Error("Microsoft Graph retry limit reached")
@@ -282,6 +297,7 @@ interface Repair {
   body: Item
   action: "created" | "updated"
   steps: Step[]
+  priorSteps: number
   expires: number
 }
 const repairs = new Map<string, Repair>()
@@ -416,6 +432,8 @@ export class Restorer {
       if (blocker) return { success: false, path, action: "skipped", error: blocker }
       return withNote(await this.create(type, path, source, snapshot, assignments))
     } catch (error) {
+      const refusal = fetchPrecondition(error)
+      if (refusal) return { success: false, path, retryable: true, auditUncertain: false, error: `Not sent, nothing was changed: ${refusal.message}` }
       return { success: false, path, retryable: false, auditUncertain: this.writeDispatched, error: error instanceof Error ? error.message : String(error) }
     }
   }
@@ -475,7 +493,7 @@ export class Restorer {
     if (created.status >= 300) return { success: false, path, retryable: created.status < 500 && created.status !== 408, auditPlanned: planned, auditUncertain: created.status >= 500 || created.status === 408, error: writeError(type, created.body, created.status) }
     let createdObject: Item
     try { createdObject = type.created ? type.created(created.body) : created.body }
-    catch (error) { return { success: false, path, retryable: false, auditPlanned: planned, auditUncertain: true, error: error instanceof Error ? error.message : String(error) } }
+    catch (error) { return { success: false, path, retryable: false, auditPlanned: planned, auditUncertain: !(error instanceof CreateRefusedError), error: error instanceof Error ? error.message : String(error) } }
     const id = String(createdObject.id ?? "")
     if (!id) return { success: false, path, retryable: false, auditPlanned: planned, auditUncertain: true, error: `Microsoft Graph did not return an ID. Check ${restoreAdminCenter(type.folder)} before retrying.` }
     if (typeof snapshot.id === "string" && !this.reviewed.has(snapshot.id.toLowerCase())) this.remapped.set(snapshot.id, id)
@@ -641,7 +659,7 @@ export class Restorer {
     } else if (await this.parentGone(entry.type, entry.id)) {
       return gone
     }
-    return this.complete(entry.type, path, entry.id, entry.body, entry.action, entry.steps, entry.expectedCurrent, undefined, { operationId: entry.operationId })
+    return this.complete(entry.type, path, entry.id, entry.body, entry.action, entry.steps, entry.expectedCurrent, entry.priorSteps, { operationId: entry.operationId })
   }
 
   /**
@@ -684,6 +702,8 @@ export class Restorer {
       let safeToRetry = false
       let response: Awaited<ReturnType<GraphCall>> | undefined
       let dispatched = false
+      let partial = true
+      const earlierSteps = priorSteps + index
       try {
         response = await this.write(type, stepOperation(step), step.method, step.path, step.body, { onWriteDispatched: () => {
           dispatched = this.writeDispatched = true
@@ -691,6 +711,12 @@ export class Restorer {
         } })
         if (!response.approval) {
           if (response.status < 300) {
+            const error = corporateIdentifierImportError(step.path, response.body)
+            if (error) {
+              const uncertain = !(error instanceof CreateRefusedError)
+              if (stepResults) stepResults[index + 1]!.outcome = uncertain ? "uncertain" : "failed"
+              return { ...base, success: false, partial: priorSteps > 0 || index > 0, retryable: false, auditUncertain: uncertain, error: error.message }
+            }
             if (stepResults) stepResults[index + 1]!.outcome = "applied"
             applied.push(...plannedByStep[index]!)
             checkpoint()
@@ -700,7 +726,15 @@ export class Restorer {
           safeToRetry = response.status < 500 && response.status !== 408
         }
       } catch (error) {
-        message = `Write outcome unknown: ${error instanceof Error ? error.message : String(error)}. Check ${restoreAdminCenter(type.folder)} before retrying.`
+        const refusal = fetchPrecondition(error)
+        if (refusal) {
+          dispatched = false
+          safeToRetry = true
+          partial = earlierSteps > 0 || applied.length > 0
+          message = partial
+            ? `This step was not sent. The earlier steps were written: ${refusal.message}`
+            : `Not sent, nothing was changed: ${refusal.message}`
+        } else message = `Write outcome unknown: ${error instanceof Error ? error.message : String(error)}. Check ${restoreAdminCenter(type.folder)} before retrying.`
       }
       if (response?.approval) {
         if (stepResults) stepResults[index + 1]!.outcome = "pending"
@@ -722,11 +756,11 @@ export class Restorer {
         if (repairs.size >= 1000) repairs.delete(repairs.keys().next().value!)
         repairToken = randomUUID()
         repairs.set(repairToken, { scope: this.options.repairScope ?? this.instanceScope, path, type, id, body, action,
-          steps: resolved.slice(index), expectedCurrent, operationId, expires: Date.now() + 60 * 60 * 1000 })
+          steps: resolved.slice(index), priorSteps: Math.max(earlierSteps, applied.length ? 1 : 0), expectedCurrent, operationId, expires: Date.now() + 60 * 60 * 1000 })
       }
       const uncertain = response ? response.status >= 500 || response.status === 408 : dispatched
       if (stepResults) stepResults[index + 1]!.outcome = uncertain ? "uncertain" : "failed"
-      return { ...base, success: false, partial: true, auditUncertain: uncertain, retryable: safeToRetry, repairToken, error: message, warnings: [message!] }
+      return { ...base, success: false, partial, auditUncertain: uncertain, retryable: safeToRetry, repairToken, error: message, warnings: [message!] }
     }
     return { ...base, success: true }
   }
@@ -852,7 +886,11 @@ export class Restorer {
     // A type created through an action answers with a result list; its hook reads the created object, or says it was not created.
     let created: Item = response
     if (!record.objectId && type.created) {
-      try { created = type.created(response) } catch (error) { return { success: false, path: record.backupPath, retryable: false, auditUncertain: true, error: error instanceof Error ? error.message : String(error) } }
+      try { created = type.created(response) } catch (error) { return { success: false, path: record.backupPath, retryable: false, auditUncertain: !(error instanceof CreateRefusedError), error: error instanceof Error ? error.message : String(error) } }
+    }
+    if (record.objectId && !record.continuationPending) {
+      const error = corporateIdentifierImportError(record.step.path, response)
+      if (error) return { success: false, path: record.backupPath, policyId: record.objectId, retryable: false, auditUncertain: !(error instanceof CreateRefusedError), error: error.message }
     }
     const id = record.objectId ?? (typeof created.id === "string" ? created.id : undefined)
     const confirmed = record.auditPlanned ?? [record.step.kind === "assignments"

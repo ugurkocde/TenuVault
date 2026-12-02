@@ -1,4 +1,5 @@
 import { expandedEntraScope } from "../../shared/intune/entra-scope"
+import { PACK_REQUIRED } from "../../shared/services/modules"
 import type { TokenGrant } from "./network-client"
 import { RESOURCE_SCOPES } from "../../shared/constants"
 import { isGuid, normalizeGuid } from "../../shared/security"
@@ -19,7 +20,6 @@ import type { TenantConnection } from "../../shared/tenant-connection"
 import { executionMetadata } from "../api/execution-metadata"
 import type { RequestAuthorization } from "../api/fetch-bridge"
 
-const PACK_REQUIRED = "This tenant has no restore access for this service yet. Choose Add access in the restore or deployment review, then try again."
 const CONNECTION_CHANGED = "This tenant's sign-in method changed. Reload the tenant and try again."
 const TOKEN_UNVERIFIED = "TenuVault could not verify the tenant and app in this access token. Sign in again."
 const NEEDS_SIGN_IN_METHOD = `${START_NOW_REMOVED_REASON} Choose a sign-in method.`
@@ -40,6 +40,7 @@ export class ConnectionCapabilities {
     private readonly packs: (tenantId: string) => readonly PermissionPack[] = () => [],
     private readonly tenuvaultAppEnabled: (fresh?: boolean) => Promise<boolean> = async () => false,
     private readonly tenuvaultAppEnabledNow?: () => boolean,
+    private readonly refreshRestoreAccess?: (tenant: string) => Promise<void>,
   ) {}
 
   requireWrite(tenantIds: string[]): void {
@@ -151,10 +152,27 @@ export class ConnectionCapabilities {
     }
     const targets = tenantWriteTargets(path, input)
     if (path === "/api/restore-directory" && input.action === "resume" && typeof input.tenantId === "string") targets.push(input.tenantId)
-    if (path === "/api/restore-backup" && "targetTenants" in body && targets.length &&
-      "tenantId" in body && typeof body.tenantId === "string") targets.push(body.tenantId)
-    const blocker = this.writeBlocker(targets)
-    return blocker ? Response.json({ error: blocker, ...(path === "/api/restore-backup" && { code: CONNECTION_WRITE_REFUSED }) }, { status: 403 }) : null
+    const copySource = path === "/api/restore-backup" && "targetTenants" in input && targets.length &&
+      typeof input.tenantId === "string" ? input.tenantId : undefined
+    const getBlocker = () => copySource && this.needsMethod(copySource) ? NEEDS_SIGN_IN_METHOD : this.writeBlocker(targets)
+    const blocker = getBlocker()
+    if (!blocker || blocker === PACK_REQUIRED) {
+      await Promise.all([...new Set(targets.map(normalizeGuid))].map(tenant => this.refreshRestoreAccessBounded(tenant)))
+    }
+    const currentBlocker = getBlocker()
+    return currentBlocker ? Response.json({ error: currentBlocker, ...(path === "/api/restore-backup" && { code: CONNECTION_WRITE_REFUSED }) }, { status: 403 }) : null
+  }
+
+  async refreshRestoreAccessBounded(tenant: string): Promise<void> {
+    if (this.record(tenant)?.method !== "tenuvaultApp" || !this.refreshRestoreAccess) return
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      await Promise.race([
+        new Promise<void>(resolve => { timer = setTimeout(resolve, 15_000) }),
+        this.refreshRestoreAccess(normalizeGuid(tenant)),
+      ])
+    } catch { /* Leave unverified permissions blocked. */ }
+    finally { clearTimeout(timer) }
   }
 
   bindConnections(tenantIds: readonly string[]): ReadonlyMap<string, string | undefined> {
@@ -266,6 +284,7 @@ export class ConnectionCapabilities {
     const check = () => {
       if (tenantWrite || appRestoreDestination) this.requireWriteDispatch(writeConnections)
       if (shared) this.requireTenuVaultAppEnabledNow()
+      if (copy && writes.length && (!tenantId || !copy.destinations.some(id => normalizeGuid(id) === tenantId))) throw new Error(CONNECTION_CHANGED)
       if (!usesSharedConnection()) return
       if (appRestoreDestination && bound) {
         if (this.record(appRestoreDestination)?.method === "tenuvaultApp" &&
@@ -288,9 +307,7 @@ export class ConnectionCapabilities {
       }
 
       if (!writes.length) return
-      const targets = copy
-        ? [copy.source, ...(tenantId && copy.destinations.some(id => normalizeGuid(id) === tenantId) ? [tenantId] : copy.destinations)]
-        : [tenantId ?? routeTenant].filter((id): id is string => id != null)
+      const targets = [tenantId ?? routeTenant].filter((id): id is string => id != null)
       this.requireWrite(targets)
       if (acquisition?.reader) throw new Error("Backup Reader is read-only and cannot restore.")
       if (!shared) {
@@ -358,7 +375,7 @@ function tenuvaultAppUnavailable(): Error {
   return new Error(TENUVAULT_APP_UNAVAILABLE)
 }
 
-function restorePackForPath(path: string): string | undefined {
+export function restorePackForPath(path: string): string | undefined {
   const graph = path.toLowerCase().split("?")[0]!.replace(/^\/(?:beta|v1\.0)\//, "/")
   if (!/^\/[a-z]/.test(graph) || graph.includes("%") || graph.includes("\\") || /\/(?:\.|\.\.)(?:\/|$)/.test(graph)) return
   if (/^\/(?:devicemanagement|deviceappmanagement)(?:\/|$)/.test(graph)) return "intune-restore"

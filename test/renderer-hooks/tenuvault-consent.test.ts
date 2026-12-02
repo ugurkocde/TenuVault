@@ -3,11 +3,79 @@ import { createRoot } from "react-dom/client"
 import { expect, it, vi } from "vitest"
 import { TenuVaultConsent } from "../../src/renderer/components/TenuVaultConsent"
 import { servicePack, tenantPermissionPacks } from "../../src/shared/services/permission-packs"
-import { NOT_ACTIVE_ISSUE } from "../../src/shared/pack-consent"
+import { NOT_ACTIVE_ISSUE, type PackConsentPlan } from "../../src/shared/pack-consent"
 
 const auth = vi.hoisted(() => ({ packConsentPlan: vi.fn(), packConsent: vi.fn(), switchConnection: vi.fn(), restorePackConsent: vi.fn(), cancelSignIn: vi.fn() }))
 vi.mock("../../src/renderer/lib/bridge", () => ({ bridge: { auth } }))
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+const reviewPlan: PackConsentPlan = {
+  packs: tenantPermissionPacks({ intune: { access: "backup" }, conditionalAccess: { access: "backup" } }, { azure: false, audit: false }),
+  restore: [
+    { service: "intune", label: "Intune", pack: servicePack("intune", "restore"), granted: false },
+    { service: "conditionalAccess", label: "Entra Conditional Access", pack: servicePack("conditionalAccess", "restore"), granted: true },
+  ],
+}
+
+it("offers per-service restore consent and refreshes access after verification", async () => {
+  const tenantId = "aaaaaaaa-1111-1111-1111-111111111111"
+  auth.packConsent.mockClear()
+  auth.packConsentPlan.mockReset().mockResolvedValueOnce(reviewPlan).mockResolvedValueOnce({
+    ...reviewPlan, restore: reviewPlan.restore?.map(row => ({ ...row, granted: true })),
+  })
+  auth.restorePackConsent.mockReset().mockResolvedValueOnce({ status: "received" }).mockResolvedValueOnce({ status: "verified" })
+  const container = document.body.appendChild(document.createElement("div"))
+  const root = createRoot(container)
+  const button = (text: string, scope: ParentNode = document) => [...scope.querySelectorAll("button")].find(node => node.textContent === text)
+  try {
+    await act(async () => root.render(createElement(TenuVaultConsent, { tenantId, plan: reviewPlan, active: true })))
+    await act(async () => button("Review permission packs")!.click())
+    const section = document.querySelector("section")!
+    expect(section.querySelector("h3")?.textContent).toBe("Restore access")
+    const rows = [...section.querySelectorAll("li")]
+    expect(rows.map(row => row.firstChild?.textContent)).toEqual(["Intune restore", "Entra Conditional Access restore"])
+    expect(rows[0]?.textContent).toContain("Not allowed")
+    expect(rows[1]?.textContent).toContain("Allowed")
+    expect(rows[1]?.querySelector("button")).toBeNull()
+    expect([...document.querySelectorAll("select option")].map(option => option.getAttribute("value"))).toEqual(reviewPlan.packs.map(pack => pack.id))
+
+    await act(async () => button("Allow restore", rows[0])!.click())
+    const restoreDialog = [...document.querySelectorAll("[role=dialog]")].find(dialog => dialog.querySelector("h2")?.textContent === "Allow restore for Intune")!
+    expect([...restoreDialog.querySelectorAll("option")].map(option => option.value)).toEqual(["intune-restore"])
+    await act(async () => button("Open admin consent", restoreDialog)!.click())
+    await act(async () => button("Check again", restoreDialog)!.click())
+    expect(auth.restorePackConsent.mock.calls).toEqual([[tenantId, "intune", "open"], [tenantId, "intune", "check"]])
+    expect(auth.packConsent).not.toHaveBeenCalled()
+    expect(auth.packConsentPlan.mock.calls).toEqual([[tenantId], [tenantId]])
+    expect(rows[0]?.textContent).toBe("Intune restoreAllowed")
+    expect(rows[0]?.querySelector("button")).toBeNull()
+    expect(document.body.contains(restoreDialog)).toBe(false)
+  } finally {
+    act(() => root.unmount())
+    container.remove()
+  }
+})
+
+it.each(["switch", "restore", "storage", "empty"] as const)("hides the restore section for %s", async variant => {
+  const tenantId = "aaaaaaaa-1111-1111-1111-111111111111"
+  const plan = variant === "empty" ? { packs: reviewPlan.packs, restore: [] } : reviewPlan
+  auth.packConsentPlan.mockReset().mockResolvedValue(plan)
+  const container = document.body.appendChild(document.createElement("div"))
+  const root = createRoot(container)
+  try {
+    await act(async () => root.render(createElement(TenuVaultConsent, {
+      tenantId, plan, active: variant !== "switch",
+      restore: variant === "restore" ? { id: "intune", label: "Intune" } : undefined,
+      storage: variant === "storage" ? { onVerified: vi.fn() } : undefined,
+    })))
+    await act(async () => container.querySelector("button")!.click())
+    expect(document.querySelector("[role=dialog]")).toBeTruthy()
+    expect([...document.querySelectorAll("h3")].some(heading => heading.textContent === "Restore access")).toBe(false)
+  } finally {
+    act(() => root.unmount())
+    container.remove()
+  }
+})
 
 it.each(["sign-in", "admin consent"])("offers approval for the selected pack after a refusal from %s", async origin => {
   const tenantId = "aaaaaaaa-1111-1111-1111-111111111111"
