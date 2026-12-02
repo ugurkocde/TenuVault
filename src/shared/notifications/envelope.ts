@@ -364,16 +364,33 @@ export interface TenantCredentialExpiringInput {
   source: "desktop" | "azure-watcher"
 }
 
-const TENANT_CREDENTIALS: Record<ExpiringCredential["folder"], { label: string; renew: string; expired: string }> = {
+const TENANT_CREDENTIALS: Record<ExpiringCredential["folder"], {
+  label: string
+  namedSubject: boolean
+  detailLabel: string
+  renew: string
+  expired: string
+}> = {
   ApplePushCertificate: {
     label: "Apple MDM push certificate",
+    namedSubject: false,
+    detailLabel: "Certificate",
     renew: "Renew it in the Intune admin center under Devices > Enrollment > Apple > Apple MDM Push certificate, signed in to Apple with the same Apple ID that created it.",
     expired: "Apple devices no longer check in with Intune. A certificate from another Apple ID means enrolling every Apple device again.",
   },
   VppTokens: {
     label: "Apple VPP token",
+    namedSubject: true,
+    detailLabel: "Token",
     renew: "Download a new token from Apple Business Manager and upload it in the Intune admin center under Tenant administration > Connectors and tokens > Apple VPP tokens.",
     expired: "Apps bought with this token no longer get licenses or updates until a renewed token is uploaded.",
+  },
+  IosProvisioningProfiles: {
+    label: "iOS app provisioning profile",
+    namedSubject: true,
+    detailLabel: "Profile",
+    renew: "Upload a renewed profile in the Intune admin center under Apps > iOS app provisioning profiles.",
+    expired: "Apps signed with this profile no longer open on devices until a renewed profile is uploaded.",
   },
 }
 
@@ -389,7 +406,7 @@ export function tenantCredentialExpiringEvent(input: TenantCredentialExpiringInp
   const tenantLabel = input.tenantName ?? "your tenant"
   const expired = band === "expired"
   const when = expired ? "has expired" : `expires in ${input.daysLeft} ${input.daysLeft === 1 ? "day" : "days"}`
-  const subject = input.credential.folder === "VppTokens" ? `${kind.label} ${input.credential.name}` : kind.label
+  const subject = kind.namedSubject ? `${kind.label} ${input.credential.name}` : kind.label
   return buildEnvelope({
     type: "credential.expiring",
     severity: band === "30" ? "warning" : "critical",
@@ -401,7 +418,7 @@ export function tenantCredentialExpiringEvent(input: TenantCredentialExpiringInp
     summary: expired ? `${kind.expired} ${kind.renew}` : kind.renew,
     details: [
       { label: "Expires", value: input.credential.expiresAt },
-      { label: input.credential.folder === "VppTokens" ? "Token" : "Certificate", value: input.credential.name },
+      { label: kind.detailLabel, value: input.credential.name },
     ],
     source: input.source,
   })
