@@ -434,10 +434,11 @@ it.each([
 
 it.each([
   { reason: "a GET", method: "GET", headers: undefined, options: undefined },
+  { reason: "a DELETE", method: "DELETE", headers: undefined, options: undefined },
   { reason: "an approval signal", method: "POST", headers: { "X-MSFT-Approval-Code": code }, options: undefined },
   { reason: "noRetry", method: "POST", headers: undefined, options: { noRetry: true } },
 ] as const)("does not retry a 403 with $reason even after recent consent", async ({ method, headers, options }) => {
-  const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json({}, { status: 403, headers }))
+  const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => Response.json({}, { status: 403, headers }))
   const refreshToken = vi.fn(async () => "fresh-token")
   const sleep = vi.fn(async () => {})
   const graph = graphCaller("token", fetcher, { tenant, refreshToken, sleep, retryForbiddenWrite: () => true })

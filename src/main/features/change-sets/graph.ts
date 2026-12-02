@@ -149,7 +149,7 @@ type Sent = { ok: true; body: Item } | { ok: false; rejected: boolean; message: 
 
 async function send(graph: GraphCall, method: Step["method"], path: string, body?: Item): Promise<Sent> {
   try {
-    const response = await graph(method, path, body)
+    const response = await graph(method, path, body, { noRetry: true })
     if (response.status < 300) return { ok: true, body: response.body }
     if (response.approval) return { ok: false, rejected: true, message: "", approval: response.approval }
     // Already gone; the read-back confirms it.

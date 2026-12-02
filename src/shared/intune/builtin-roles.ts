@@ -47,19 +47,28 @@ function body(assignment: Item): Item {
 
 const differs = (wanted: Item, live: Item) => WRITABLE.some((key) => wanted[key] !== undefined && comparable(key, wanted[key]) !== comparable(key, live[key]))
 
-/** Match by ID for updates. Name matches can only confirm a previous restore or flag a conflict. */
-function counterpart(wanted: Item, live: Item[]): { live?: Item; sameId: boolean } {
-  const id = text(wanted.id)
-  const match = id && live.find((entry) => text(entry.id) === id)
-  if (match) return { live: match, sameId: true }
+/** Name matches can only confirm a previous restore or flag a conflict. */
+function nameCounterpart(wanted: Item, available: Set<Item>): Item | undefined {
   const name = text(wanted.displayName).toLowerCase()
-  const named = name ? live.filter((entry) => text(entry.displayName).toLowerCase() === name) : []
-  return { live: named.find((entry) => !differs(wanted, entry)) ?? named[0], sameId: false }
+  if (!name) return undefined
+  const named = [...available].filter((entry) => text(entry.displayName).toLowerCase() === name)
+  return named.find((entry) => !differs(wanted, entry)) ?? named[0]
 }
 
 function plan(snapshot: Item, current: Item) {
   const live = list(current.roleAssignments)
-  return list(snapshot.roleAssignments).map((wanted) => ({ wanted, ...counterpart(wanted, live) }))
+  const wanted = list(snapshot.roleAssignments)
+  const ids = new Set(wanted.map((entry) => text(entry.id)).filter(Boolean))
+  const available = new Set(live.filter((entry) => !ids.has(text(entry.id))))
+  return wanted.map((assignment) => {
+    const id = text(assignment.id)
+    const exact = id ? live.find((entry) => text(entry.id) === id) : undefined
+    if (exact) return { wanted: assignment, live: exact, sameId: true }
+
+    const named = nameCounterpart(assignment, available)
+    if (named) available.delete(named)
+    return { wanted: assignment, live: named, sameId: false }
+  })
 }
 
 /**
