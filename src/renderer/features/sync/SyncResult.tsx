@@ -1,3 +1,5 @@
+import { RestoreTargetAccess } from "../../components/RestoreAccess"
+import { PACK_REQUIRED } from "../../../shared/services/modules"
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { AlertTriangle, ArrowRight, Check, Clock, ExternalLink, Minus, PenLine, Plus, RotateCcw, Trash2, X } from "lucide-react"
 import type { Tenant } from "~/contexts/TenantContext"
@@ -450,6 +452,18 @@ export function SyncResult({ source, policies = [], policyCount, entries, errors
         </div>
       )}
       <SyncFlowchart source={source} policies={policies} policyCount={policyCount} targets={entries} errors={errors} notes={notes} platforms={platforms} onRetry={onRetry} retrying={retrying} detailsOpen={detailsOpen} onDetails={setDetailsOpen} />
+      {entries.map(({ target, name }) => {
+        const credentials = tenantOf(target.targetTenantId)?.credentials
+        if (!credentials || !target.changeSet) return null
+        const { operations, results } = target.changeSet
+        const refusedBeforeApply = errors[target.targetTenantId]?.includes(PACK_REQUIRED)
+        const folders = operations.flatMap(operation => {
+          const result = results[operation.key]
+          const rejected = (result?.status === "failed" || result?.status === "uncertain") && result.message?.includes(PACK_REQUIRED)
+          return refusedBeforeApply || rejected ? [operation.folder] : []
+        })
+        return folders.length > 0 && <RestoreTargetAccess key={target.targetTenantId} credentials={credentials} name={name} folders={folders} />
+      })}
       {!running && written.length > 0 && (
         <div className="flex flex-wrap gap-2" aria-label="Summary">
           {chips.map((chip, index) => <span key={index} className="sync-chip" style={{ animationDelay: `${index * 70}ms` }}>{chip}</span>)}

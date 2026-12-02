@@ -146,6 +146,7 @@ export default defineConfig({
 							items: [
 								{ label: 'Overview', slug: 'backups' },
 								{ label: 'What gets backed up', slug: 'backups/coverage' },
+								{ label: 'Intune admin center coverage', slug: 'backups/admin-center-coverage' },
 								{ label: 'Schedule backups', slug: 'backups/schedules' },
 								{ label: 'Cloud backups in Azure', slug: 'backups/cloud' },
 								{ label: 'Backup storage and retention', slug: 'backups/storage' },

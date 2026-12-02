@@ -23,7 +23,7 @@ export function useGroupAccessMissing(tenant: PermissionTenant | null, readable:
   return groupAccessMissing(readable, useOptionalPermission(tenant, "groupRead")?.granted)
 }
 
-export function GroupAccessCard({ tenant, context, onRecheck }: { tenant: GroupTenant; context?: string; onRecheck?: () => void }) {
+export function GroupAccessCard({ tenant, context, verifyingSelection, onRecheck }: { tenant: GroupTenant; context?: string; verifyingSelection?: boolean; onRecheck?: () => void }) {
   const client = useQueryClient()
   const [checking, setChecking] = useState(false)
   const [status, setStatus] = useState("")
@@ -46,8 +46,8 @@ export function GroupAccessCard({ tenant, context, onRecheck }: { tenant: GroupT
   }
   return <div className="space-y-2 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-100">
     <div role="alert" className="space-y-2">
-      <h4 className="font-semibold" tabIndex={-1}>Group access is needed to choose groups</h4>
-      <p>TenuVault cannot read groups in {tenant.name}, so it cannot show group names or check that a group exists. Intune accepts an assignment to a group that does not exist, so TenuVault only assigns groups it can check. Add the delegated GroupMember.Read.All permission to this app registration in Entra and grant admin consent, then select Check again. You do not need to sign in again.</p>
+      <h4 className="font-semibold" tabIndex={-1}>{verifyingSelection ? "Group access is needed to verify the chosen groups" : "Group access is needed to choose groups"}</h4>
+      <p>TenuVault cannot read groups in {tenant.name}, so it cannot {verifyingSelection ? "verify the selected groups" : "show group names or check that a group exists"}. Intune accepts an assignment to a group that does not exist, so TenuVault only assigns groups it can check. Add the delegated GroupMember.Read.All permission to this app registration in Entra and grant admin consent, then select Check again. You do not need to sign in again.</p>
       {context && <p>{context}</p>}
     </div>
     <div className="flex flex-wrap items-center gap-3">

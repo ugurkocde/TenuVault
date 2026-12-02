@@ -112,7 +112,8 @@ export function buildRestorePlan(type: IntuneType, snapshot: Item, options: Plan
   if (blocker) throw new NotRestorableError(blocker)
 
   const payload = cleanPayload(type, snapshot)
-  if (options.prefix) {
+  // An inventory record is identified by what its name holds, such as a device identifier: a copy keeps it.
+  if (options.prefix && !type.inventory) {
     const key = type.nameKey in payload ? type.nameKey : "displayName"
     payload[key] = `${options.prefix} ${itemName(type, snapshot)}`
   }

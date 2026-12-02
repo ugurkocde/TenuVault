@@ -24,6 +24,11 @@ The **Backup & Restore** configuration wizard disables selection for backup-only
 | Item | Reason shown | What to do |
 | --- | --- | --- |
 | Apps that use an installer file, such as Win32, line-of-business and MSI apps | "Intune does not let apps download installer files. Upload the installer again to restore this app." | This message applies to the metadata-only restore wizard. For a supported Win32 app captured earlier, use [App Backup's restore flow](/apps/app-backup/#restore-to-the-same-or-another-tenant). Otherwise obtain the original installer from its trusted source and upload it through Intune. |
+| Managed Google Play apps | "Managed Google Play apps are added by approving them in Managed Google Play, not through Microsoft Graph. In a tenant bound to Managed Google Play, approve the app and sync, then restore it in place to put back its settings and assignments." | Approve the app in Managed Google Play and sync in Intune, then restore it with **Replace in place**. |
+| macOS volume-purchased (VPP) apps | "Apple volume purchase apps are synced from Apple Business Manager with a VPP token, not created through Microsoft Graph. Add the location token in Intune and sync it, then restore the app in place to put back its settings and assignments." | Upload the location token in Intune and sync, then restore the app with **Replace in place**. |
+| Imported ADMX files | "Microsoft Graph does not return the content of imported ADMX and ADML files, so they cannot be restored. The backup lists each file with its namespace, revision and languages: import the same files again in Intune (Devices > Configuration > Import ADMX)." | Import the same files again from their source. Administrative templates that use them restore only while the files are imported; a file imported again gets new setting IDs, so recreate such a template in Intune. |
+| S mode supplemental policies | "TenuVault backs up and compares S mode supplemental policies. Restore is not available yet: Microsoft no longer documents how to write them. Upload the policy again in Intune." | Upload the policy file again in Intune. |
+| Built-in Intune roles, with **Create copies** or **Copy to other tenants instead** | "Built-in Intune roles always exist and cannot be created. Restore puts their backed-up assignments back in place." | Use **Replace in place** in the same tenant. |
 | Apple automated device enrollment tokens and profiles | "Restore of this item type comes in a later version." | Renew or upload the token through Apple Business Manager or Apple School Manager and Intune. Use the backed-up profiles as a reference. |
 | Windows Autopilot devices that are not registered in the tenant, and every Autopilot device with **Create copies** or **Copy to other tenants instead** | "This device is not registered in Windows Autopilot in this tenant. Backups cannot include its hardware hash, so it cannot be registered again from a backup: import it again with its hardware hash, then restore it to bring back its group tag, user and device name." | Import the device again in Intune with its hardware hash, from the file you imported it with or from your OEM or reseller. Then restore it with **Replace in place**: TenuVault finds it by its serial number and puts its group tag, user and device name back. |
 | Windows Information Protection policies for enrolled devices that use AppLocker files | "This policy uses AppLocker files, or its backup does not record whether it does. Microsoft Graph does not return their content, so restoring the policy could leave out its AppLocker rules. Recreate the policy in Intune with the original AppLocker files." | Recreate the policy in Intune and upload the original AppLocker files. Use the backed-up policy as a reference for its other settings. |
@@ -47,7 +52,7 @@ These app types do not need an installer file, so TenuVault can recreate them:
 * Web links and Windows web apps
 * iOS store apps and iOS volume-purchased (VPP) apps
 * Android store apps
-* Microsoft Store apps (WinGet)
+* Microsoft Store apps (WinGet), and Microsoft Store apps (legacy)
 * Microsoft 365 Apps for Windows and for macOS
 * Microsoft Edge for Windows and for macOS
 * Microsoft Defender for macOS
@@ -65,13 +70,18 @@ The Microsoft Graph configuration backup does not include:
 * Windows Autopilot hardware hashes, which Microsoft Graph returns only while a device is imported
 * Private keys and other secret material that the Microsoft Graph API does not return
 
-Built-in scope tags and built-in Intune roles are not backed up, because they exist in every tenant.
+Built-in scope tags are not backed up, because they exist in every tenant. Built-in Intune roles are backed up only for their assignments; see **Built-in Intune roles** below.
 
 ### Other behavior to know about
 
 * **Android Enterprise enrollment profiles** that are recreated get a new enrollment token that is valid for 90 days. A replace in place keeps the live token.
 * **Types with limited assignment restore.** Windows Autopilot deployment profiles, Apple user enrollment profiles, terms and conditions and Intune roles cannot have their assignments replaced in place. See [Restore modes and assignments](/restore/modes/#types-that-need-assignments-reconciled-in-intune).
 * **Windows Autopilot devices** restore in place only: the group tag, the assigned user and its friendly name, and the device name. A device with no user in the backup has its user unassigned. Intune sets a friendly name only together with a user and cannot clear one on its own, so a friendly name the backup holds without a user, or leaves empty while it keeps a user, stays as it is; the restore review shows it. Intune applies the changes within a few minutes, so the device can show its old values right after the restore. See [Windows Autopilot devices](/backups/coverage/#windows-autopilot-devices).
+* **Built-in Intune roles** restore in place only, and only their assignments. Missing assignments can be created again. Assignments added since the backup are kept. Restoring an existing assignment puts its backed-up members, scope groups and scope tags back, which can remove members added to that assignment since the backup. An assignment created since the backup with the same name as a backed-up one is left as it is. The restore review lists changes and same-name conflicts.
+* **Corporate device identifiers** that were deleted are imported again with their type and description. Replace in place changes only the description: the identifier itself is the device.
+* **iOS app provisioning profiles** are restored with the profile file. Restore review and desktop backup alerts warn when the profile has expired or expires within 30 days.
+* **Windows Autopilot device preparation policies** restore their settings and user group assignments. Their device group is not part of the backup, because Microsoft Graph refuses to read or set it for an app; select it again in Intune after the restore. The restore review says so.
+* **Administrative templates that use imported ADMX files** restore only while the same files are imported in the tenant. The restore review warns when Intune reports the template uses custom or mixed settings, or reports an unknown template type.
 * **Exclusions.** Enrollment configurations and terms and conditions do not accept exclusion assignments, so exclusions are left out when their assignments are restored.
 * **Cross-tenant copies** are always unassigned and get the Default scope tag. See [Restore to another tenant](/restore/cross-tenant/).
 * **Compliance policy settings.** Replace in place writes only the settings that differ from the tenant. A compliance status validity period the backup holds as 0 (never set) or outside 1 to 120 days is never written; the tenant keeps its value and the review says so. See [Compliance policy settings](/restore/modes/#compliance-policy-settings).

@@ -26,6 +26,7 @@
       "Found 2 device configuration profiles.",
       "Found 1 settings catalog and endpoint security policies.",
       "Found 0 administrative templates.",
+      "Found 0 imported ADMX files.",
       "Found 0 reusable settings.",
       "Found 0 BIOS configurations.",
       "Found 1 compliance policies.",
@@ -51,9 +52,11 @@
       "Found 0 Windows app protection policies.",
       "Found 0 Windows Information Protection policies for enrolled devices.",
       "Found 0 policy sets.",
+      "Found 0 Windows S mode supplemental policies.",
       "Found 0 enrollment configurations.",
       "Found 0 Windows Autopilot deployment profiles.",
       "Found 1 Windows Autopilot devices.",
+      "Found 0 corporate device identifiers.",
       "Found 0 Apple user enrollment profiles.",
       "Found 0 Apple automated device enrollment tokens and profiles.",
       "Found 0 Android Enterprise enrollment profiles.",
@@ -61,6 +64,7 @@
       "Found 0 assignment filters.",
       "Found 1 scope tags (1 built-in skipped).",
       "Found 0 Intune roles.",
+      "Found 0 built-in Intune roles.",
       "Found 0 compliance notification templates.",
       "Found 0 Company Portal branding.",
       "Found 0 multi admin approval policies.",
@@ -107,6 +111,15 @@
         {
           "folder": "GroupPolicyConfigurations",
           "label": "administrative templates",
+          "area": "Device configuration",
+          "state": "empty",
+          "saved": 0,
+          "failed": 0,
+          "found": 0
+        },
+        {
+          "folder": "ImportedAdmxFiles",
+          "label": "imported ADMX files",
           "area": "Device configuration",
           "state": "empty",
           "saved": 0,
@@ -339,6 +352,15 @@
           "found": 0
         },
         {
+          "folder": "SModeSupplementalPolicies",
+          "label": "Windows S mode supplemental policies",
+          "area": "Apps",
+          "state": "empty",
+          "saved": 0,
+          "failed": 0,
+          "found": 0
+        },
+        {
           "folder": "EnrollmentConfigurations",
           "label": "enrollment configurations",
           "area": "Enrollment",
@@ -365,6 +387,16 @@
           "saved": 1,
           "failed": 0,
           "found": 1
+        },
+        {
+          "folder": "CorporateDeviceIdentifiers",
+          "label": "corporate device identifiers",
+          "area": "Enrollment",
+          "inventory": true,
+          "state": "empty",
+          "saved": 0,
+          "failed": 0,
+          "found": 0
         },
         {
           "folder": "AppleEnrollmentProfiles",
@@ -433,6 +465,15 @@
         {
           "folder": "RoleDefinitions",
           "label": "Intune roles",
+          "area": "Tenant administration",
+          "state": "empty",
+          "saved": 0,
+          "failed": 0,
+          "found": 0
+        },
+        {
+          "folder": "BuiltInRoleAssignments",
+          "label": "built-in Intune roles",
           "area": "Tenant administration",
           "state": "empty",
           "saved": 0,

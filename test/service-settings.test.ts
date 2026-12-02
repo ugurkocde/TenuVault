@@ -46,14 +46,14 @@ const jwt = (scp: string) => `e30.${Buffer.from(JSON.stringify({ scp })).toStrin
  * here, not read from the registry, so a type added later cannot change what "before the update" means.
  */
 const INTUNE_FOLDERS = [
-  "DeviceConfigurations", "ConfigurationPolicies", "GroupPolicyConfigurations", "ReusablePolicySettings", "HardwareConfigurations",
+  "DeviceConfigurations", "ConfigurationPolicies", "GroupPolicyConfigurations", "ImportedAdmxFiles", "ReusablePolicySettings", "HardwareConfigurations",
   "CompliancePolicies", "ComplianceSettingsPolicies", "ComplianceScripts", "CompliancePolicySettings", "EndpointSecurityIntents",
   "PowerShellScripts", "ShellScripts", "CustomAttributeScripts", "Remediations", "FeatureUpdateProfiles", "QualityUpdateProfiles",
   "QualityUpdatePolicies", "DriverUpdateProfiles", "AppCategories", "Apps", "AppConfigurationPolicies", "ManagedAppConfigurations",
-  "AppProtectionIOS", "AppProtectionAndroid", "AppProtectionWindows", "PolicySets", "EnrollmentConfigurations", "AutopilotProfiles",
-  "AutopilotDevices", "AppleEnrollmentProfiles", "AppleAutomatedEnrollment", "AndroidEnrollmentProfiles", "DeviceCategories",
-  "TermsAndConditions", "AssignmentFilters", "ScopeTags", "RoleDefinitions", "NotificationTemplates", "Branding", "DeviceCleanupRules",
-  "MultiAdminApprovalPolicies",
+  "AppProtectionIOS", "AppProtectionAndroid", "AppProtectionWindows", "PolicySets", "SModeSupplementalPolicies",
+  "EnrollmentConfigurations", "AutopilotProfiles", "AutopilotDevices", "CorporateDeviceIdentifiers", "AppleEnrollmentProfiles", "AppleAutomatedEnrollment",
+  "AndroidEnrollmentProfiles", "DeviceCategories", "TermsAndConditions", "AssignmentFilters", "ScopeTags", "RoleDefinitions",
+  "BuiltInRoleAssignments", "NotificationTemplates", "Branding", "DeviceCleanupRules", "MultiAdminApprovalPolicies",
 ]
 const CONDITIONAL_ACCESS_FOLDERS = ["NamedLocations", "AuthenticationStrengths", "ConditionalAccessPolicies"]
 /**

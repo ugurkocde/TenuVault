@@ -8,7 +8,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest"
 const fixture = vi.hoisted(() => ({ check: vi.fn(), connection: vi.fn(), consent: vi.fn(), plan: vi.fn() }))
 vi.mock("../../src/renderer/lib/bridge", () => ({ bridge: {
   license: { open: vi.fn(async () => undefined) }, services: { cancelAddition: vi.fn(async () => undefined) }, health: { check: fixture.check },
-  auth: { connection: fixture.connection, restorePackConsent: fixture.consent, packConsentPlan: fixture.plan },
+  auth: { refreshRestoreAccess: vi.fn(async () => {}), connection: fixture.connection, restorePackConsent: fixture.consent, packConsentPlan: fixture.plan },
 } }))
 vi.mock("@desktop/lib/plan-dialog", () => ({ showFeaturePlanError: vi.fn() }))
 

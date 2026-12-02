@@ -30,6 +30,10 @@ import { RELEASE_FOLDERS } from "./fixtures/release-0.5-import"
 
 /** Intune and Conditional Access types added after release 0.5, with their restore kind. Connectors and tokens are records only. */
 const ADDED_CAPABILITIES: Record<string, string> = {
+  ImportedAdmxFiles: "metadata",
+  SModeSupplementalPolicies: "none",
+  CorporateDeviceIdentifiers: "create",
+  BuiltInRoleAssignments: "create",
   IosProvisioningProfiles: "create",
   WindowsInformationProtectionMdm: "create",
   DerivedCredentials: "create",

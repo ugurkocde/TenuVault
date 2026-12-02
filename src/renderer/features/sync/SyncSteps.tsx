@@ -248,7 +248,7 @@ export function ChooseTargets({ sourceName, options, loading, error, tenantOf, l
 const NOTE_TONE = { danger: "text-red-700", warning: "text-amber-800", neutral: "text-gray-500" } as const
 
 /** Step 3: what each target gets, why a target is left out, the secret acknowledgement and the backup choice. */
-export function ReviewStep({ targets, reviews, planning, planError, reading, tenantOf, backup, onBackup, secrets, ack, onAck, onBack, onApprove, busy }: {
+export function ReviewStep({ targets, reviews, planning, planError, reading, tenantOf, backup, onBackup, secrets, ack, onAck, onBack, onApprove, busy, restoreAccessBlocked }: {
   targets: SyncTarget[]
   /** What the plan reads while it runs: the source tenant and how many targets. */
   reading: { source: string; targets: number }
@@ -264,6 +264,7 @@ export function ReviewStep({ targets, reviews, planning, planError, reading, ten
   onBack: () => void
   onApprove: () => void
   busy: boolean
+  restoreAccessBlocked: boolean
 }) {
   const states = targets.map((target) => readiness(target, reviews[target.targetTenantId], backup, !!tenantOf(target.targetTenantId)?.resources?.storageAccountName))
   const ready = states.filter((state) => state.state === "ready").length
@@ -349,7 +350,7 @@ export function ReviewStep({ targets, reviews, planning, planError, reading, ten
       <Footer>
         <Button type="button" variant="ghost" onClick={onBack}>Back</Button>
         <span className="text-sm text-gray-500">{!writes ? "Nothing is written." : backup === "new" ? "Each target is backed up before anything is written." : "No backup is taken. Rollback uses the saved current versions."}</span>
-        <Button type="button" disabled={busy || checking || gated || !(ready || inSync)} onClick={onApprove}>
+        <Button type="button" disabled={busy || restoreAccessBlocked || checking || gated || !(ready || inSync)} onClick={onApprove}>
           <ShieldCheck className="h-4 w-4" aria-hidden="true" />
           {/* No count until a target is ready: while planning or checking there is nothing to approve yet. */}
           {ready ? `Approve and copy to ${plural(ready, "tenant", "tenants")}` : inSync && !checking ? "Continue: nothing to write" : "Approve and copy"}
