@@ -1995,9 +1995,9 @@ async function bootstrap(): Promise<void> {
   handleTrusted("auth:packConsentPlan", async (_event, tenant: unknown) => {
     if (typeof tenant !== "string") return null
     const id = tenant.toLowerCase()
+    await capabilities.refreshRestoreAccessBounded(id)
     const packs = await consentPlan(id)
     if (!packs) return null
-    await capabilities.refreshRestoreAccessBounded(id)
     return buildPackReviewPlan(packs, connections.get(id), service => restorePackForService(id, service))
   })
   const actOnConnectedPack = async (tenant: string, pack: unknown, action: unknown, plan: typeof consentPlan | (() => Promise<PermissionPack[]>)) => {

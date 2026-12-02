@@ -1,5 +1,5 @@
 import { PACK_REQUIRED } from "../src/shared/services/modules"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import { applyChangeSet, approveChangeSet, CONTENT_DOMAIN, createChangeSet, KEPT_CHANGE_SETS, createRollbackChangeSet, getChangeSet, listChangeSets, previewChangeSet, previewRollback, rejectChangeSet, reviseChangeSet } from "../src/main/features/change-sets/engine"
 import type { FeatureDeps } from "../src/main/features/deps"
 import { FeatureError } from "../src/main/features/route"
@@ -11,6 +11,7 @@ import { GROUP_CHECK_REQUIRED } from "../src/shared/group-access"
 import { fakeDeps, seedRecords, TENANT_A, TENANT_B } from "./feature-helpers"
 import { COMPLETE_BACKUP_METADATA, FakeTenant, setting, wire } from "./feature-change-sets-fakes"
 import { writeOperation } from "../src/main/features/change-sets/graph"
+import { graphCaller } from "../src/portal/lib/policies/graph-restore"
 
 const POLICIES = typeForFolder("ConfigurationPolicies")!
 
@@ -659,6 +660,22 @@ describe("rollback assignment checks across operations", () => {
 })
 
 describe("change-set Graph writes against recorded lab responses", () => {
+  it("does not retry a forbidden write after recent consent", async () => {
+    const fetcher = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ error: { message: "Forbidden" } }, { status: 403 }))
+      .mockResolvedValueOnce(Response.json({ id: "00000000-0000-0000-0000-00000000e2e1" }, { status: 201 }))
+    const refreshToken = vi.fn(async () => "fresh-token")
+    const sleep = vi.fn(async () => {})
+    const graph = graphCaller("token", fetcher, { refreshToken, sleep, retryForbiddenWrite: () => true })
+    const outcome = await writeOperation(graph, POLICIES, {
+      action: "create", targetId: null, proposed: { name: "Example" }, assignments: null, current: null,
+    }, () => {})
+    expect(outcome).toMatchObject({ state: "rejected", message: "Forbidden" })
+    expect(fetcher).toHaveBeenCalledOnce()
+    expect(refreshToken).not.toHaveBeenCalled()
+    expect(sleep).not.toHaveBeenCalled()
+  })
+
   // Recorded in the lab (redacted): deleting a Settings Catalog policy that is already gone answers
   // 400 ResourceNotFound, not 404, like the detail read does.
   const alreadyDeleted = { status: 400, body: { error: { code: "ResourceNotFound", message: JSON.stringify({ _version: 3, Message: "An error has occurred - Operation ID (for customer support): 00000000-0000-0000-0000-000000000000 - Activity ID: redacted - Url: https://proxy.redacted/DeviceConfigV2/DCV2GraphService/redacted/deviceManagement/configurationPolicies('00000000-0000-0000-0000-00000000e2e1')?api-version=5026-05-26", CustomApiErrorPhrase: "", RetryAfter: null, ErrorSourceService: "", HttpHeaders: "{}" }) } } }

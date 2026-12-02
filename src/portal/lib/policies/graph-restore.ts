@@ -223,7 +223,7 @@ export function graphCaller(token: string, fetchImpl: typeof fetch = fetch, opti
         beforeAttempt?.()
         refreshed = true; token = await options.refreshToken(); continue
       }
-      if (response.status === 403 && !approval && method !== "GET" && !retriedForbidden && attempt < 3 &&
+      if (response.status === 403 && !approval && method !== "GET" && method !== "DELETE" && !retriedForbidden && attempt < 3 &&
         !callOptions.noRetry && options.refreshToken && options.retryForbiddenWrite?.()) {
         retriedForbidden = true
         await sleep(5_000)

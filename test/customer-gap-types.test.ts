@@ -91,6 +91,23 @@ describe("built-in Intune role assignments", () => {
     expect(builtInRoleChanges(snapshot, current).map((change) => change.label)).toEqual(["Assignment Berlin", "Assignment Munich"])
   })
 
+  it("reserves an ID match even when an earlier backup assignment has the same name", () => {
+    const snapshot: Item = { roleAssignments: [assignment("a1", "Berlin", ["g1"]), assignment("a2", "Berlin", ["g2"])] }
+    const current: Item = { roleAssignments: [assignment("a2", "Berlin", ["g1"])] }
+    expect(builtInRoleUpdate(snapshot, current)).toEqual([
+      { method: "POST", path: "deviceManagement/roleAssignments", kind: "content", body: expect.objectContaining({ displayName: "Berlin", members: ["g1"] }) },
+      { method: "PATCH", path: "deviceManagement/roleAssignments/a2", kind: "content", body: expect.objectContaining({ displayName: "Berlin", members: ["g2"] }) },
+    ])
+  })
+
+  it("uses a live assignment for at most one name match", () => {
+    const snapshot: Item = { roleAssignments: [assignment("a1", "Berlin", ["g1"]), assignment("a2", "Berlin", ["g2"])] }
+    const current: Item = { roleAssignments: [assignment("new", "Berlin", ["g1"])] }
+    expect(builtInRoleUpdate(snapshot, current)).toEqual([
+      { method: "POST", path: "deviceManagement/roleAssignments", kind: "content", body: expect.objectContaining({ displayName: "Berlin", members: ["g2"] }) },
+    ])
+  })
+
   it("matches an assignment recreated under a new ID by its name, and ignores member order", () => {
     const snapshot: Item = { roleAssignments: [assignment("old", "Berlin", ["g1", "g2"])] }
     const current: Item = { roleAssignments: [assignment("new", "Berlin", ["g2", "g1"])] }
