@@ -1,12 +1,13 @@
 import type { Item } from "./registry"
 
 /**
- * Apple credentials an Intune tenant depends on that expire on a date: the Apple MDM push certificate
- * and Apple VPP tokens. A backup records their names and expiry dates (never the credential itself), so
- * TenuVault can warn before one runs out. An expired push certificate stops Apple devices from checking
- * in until it is renewed with the same Apple ID; an expired VPP token stops its app licenses and updates.
+ * Backups check the Apple MDM push certificate, Apple VPP tokens and iOS app provisioning profiles
+ * for expiry. Alerts include names and expiry dates and omit the credentials themselves.
+ * An expired push certificate stops Apple devices from checking in until it is renewed with the same
+ * Apple ID. An expired VPP token stops app licensing and updates. An expired provisioning profile
+ * stops apps signed with it from opening.
  */
-export type ExpiringFolder = "ApplePushCertificate" | "VppTokens"
+export type ExpiringFolder = "ApplePushCertificate" | "VppTokens" | "IosProvisioningProfiles"
 
 export interface ExpiringCredential {
   folder: ExpiringFolder
@@ -17,13 +18,14 @@ export interface ExpiringCredential {
   expiresAt: string
 }
 
-const FOLDERS = new Set<string>(["ApplePushCertificate", "VppTokens"])
+const FOLDERS = new Set<string>(["ApplePushCertificate", "VppTokens", "IosProvisioningProfiles"])
 
-/** The expiry a backed-up snapshot records, or undefined for other types and for snapshots without a valid date. */
+/** The recorded expiry, or undefined for other folders, invalid dates and the year-one placeholder. */
 export function credentialExpiry(folder: string, snapshot: Item, name: string): ExpiringCredential | undefined {
   if (!FOLDERS.has(folder)) return undefined
   const expiresAt = snapshot.expirationDateTime
   const id = snapshot.id
-  if (typeof expiresAt !== "string" || !Number.isFinite(Date.parse(expiresAt)) || typeof id !== "string" || !id) return undefined
+  if (typeof expiresAt !== "string" || expiresAt.startsWith("0001-01-01") || !Number.isFinite(Date.parse(expiresAt))) return undefined
+  if (typeof id !== "string" || !id) return undefined
   return { folder: folder as ExpiringFolder, id, name, expiresAt }
 }

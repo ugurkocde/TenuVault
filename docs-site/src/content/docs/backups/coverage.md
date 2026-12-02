@@ -103,7 +103,7 @@ Update rings are device configuration profiles and are backed up with **Device c
 | --- | --- | --- |
 | App categories | No | Built-in categories are skipped |
 | Apps | Yes | App details, assignments, categories, and dependency and supersedence links. Installer files are never downloaded. Left out of **Everything except apps**. |
-| iOS app provisioning profiles | Yes | The uploaded provisioning profile file and its expiration date. A provisioning profile holds no private key. Restore review warns when the profile has expired or expires within 30 days. |
+| iOS app provisioning profiles | Yes | The uploaded provisioning profile file and its expiration date. A provisioning profile holds no private key. Restore review and desktop backup alerts warn when the profile has expired or expires within 30 days. |
 | Windows S mode supplemental policies | Yes | Backed up and compared; restore is not available. The specific Intune Forbidden response is recorded as not set up unless the token is known to lack the read permission. |
 | Policy sets | Yes | Includes the policies and apps in each set and the set's assignments. Signed-in backups need `DeviceManagementConfiguration.Read.All` or `DeviceManagementConfiguration.ReadWrite.All`. If neither is granted, **Backup Details** shows **Not read** and names the required permission. With the app-only [Backup Reader](/backups/backup-reader/#permissions), missing the `DeviceManagementConfiguration.Read.All` role fails the scheduled backup's credential check before any policies are read. The failure reports “The Backup Reader is missing permissions or their admin consent” and names the role. |
 

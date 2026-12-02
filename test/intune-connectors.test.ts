@@ -1,10 +1,13 @@
 import { describe, expect, it } from "vitest"
+import { routes } from "../src/main/features/notifications"
+import { emitTenantCredentialsExpiring } from "../src/main/features/notifications/producers"
 import { credentialExpiry, type ExpiringCredential } from "../src/shared/intune/expiring"
 import { readEntries, readObject } from "../src/shared/intune/read"
 import { INTUNE_TYPES, itemName, typeForFolder, type Item } from "../src/shared/intune/registry"
 import { restoreCapabilities } from "../src/shared/intune/restore-plan"
 import { tenantCredentialExpiringEvent } from "../src/shared/notifications/envelope"
 import { moduleForFolder } from "../src/shared/services/modules"
+import { call, fakeDeps, TENANT_A } from "./feature-helpers"
 import { fixture, scriptedGraph } from "./helpers/backup-fixture"
 
 /**
@@ -123,15 +126,24 @@ describe("connectors and tokens", () => {
   })
 })
 
-describe("expiry of the Apple push certificate and VPP tokens", () => {
+describe("expiry of the Apple push certificate, VPP tokens and iOS app provisioning profiles", () => {
   const credential: ExpiringCredential = { folder: "ApplePushCertificate", id: "ApplePushCertificate", name: "Apple MDM push certificate", expiresAt: "2026-12-10T13:22:33Z" }
+  const profile: ExpiringCredential = { folder: "IosProvisioningProfiles", id: "profile-1", name: "Contoso iOS Apps", expiresAt: "2026-12-20T00:00:00Z" }
+  const profilePath = "/beta/deviceAppManagement/iosLobAppProvisioningConfigurations"
   const event = (daysLeft: number, value = credential) => tenantCredentialExpiringEvent({ tenantId: "11111111-1111-1111-1111-111111111111", tenantName: "Contoso", occurredAt: "2026-11-30T00:00:00Z", credential: value, daysLeft, source: "desktop" })
 
-  it("is read from the backed-up snapshot of those two types only", () => {
+  it("is read from backed-up snapshots of supported types", () => {
     expect(credentialExpiry("ApplePushCertificate", { id: "ApplePushCertificate", expirationDateTime: "2026-12-10T13:22:33Z" }, "Apple MDM push certificate")).toEqual(credential)
     expect(credentialExpiry("VppTokens", { id: "vpp-1", expirationDateTime: "2027-01-05T00:00:00Z" }, "Contoso VPP")).toEqual({ folder: "VppTokens", id: "vpp-1", name: "Contoso VPP", expiresAt: "2027-01-05T00:00:00Z" })
     expect(credentialExpiry("AppleAutomatedEnrollment", { id: "dep", expirationDateTime: "2027-01-05T00:00:00Z" }, "DEP")).toBeUndefined()
     expect(credentialExpiry("VppTokens", { id: "vpp-1", expirationDateTime: "" }, "No date")).toBeUndefined()
+  })
+
+  it.each(["ApplePushCertificate", "VppTokens", "IosProvisioningProfiles"])("ignores missing and placeholder expiry dates for %s", (folder) => {
+    const snapshot = { id: "item-1" }
+    expect(credentialExpiry(folder, snapshot, "Contoso")).toBeUndefined()
+    expect(credentialExpiry(folder, { ...snapshot, expirationDateTime: null }, "Contoso")).toBeUndefined()
+    expect(credentialExpiry(folder, { ...snapshot, expirationDateTime: "0001-01-01T00:00:00Z" }, "Contoso")).toBeUndefined()
   })
 
   it("alerts once per band, 30 days, 7 days and expired, and stays quiet before", () => {
@@ -158,22 +170,77 @@ describe("expiry of the Apple push certificate and VPP tokens", () => {
     expect(JSON.stringify([vppEvent, event(0)])).not.toContain(APPLE_ID)
   })
 
+  it("names each provisioning profile and applies the same expiry bands", () => {
+    expect(event(31, profile)).toBeNull()
+    const warning = event(20, profile)!
+    const critical = event(5, profile)!
+    const expired = event(-1, profile)!
+    expect(warning.severity).toBe("warning")
+    expect(warning.title).toBe("iOS app provisioning profile Contoso iOS Apps expires in 20 days: Contoso")
+    expect(warning.details).toContainEqual({ label: "Profile", value: profile.name })
+    expect(critical.severity).toBe("critical")
+    expect(critical.title).toContain(profile.name)
+    expect(critical.summary).toContain("Apps > iOS app provisioning profiles")
+    expect(expired.severity).toBe("critical")
+    expect(expired.title).toBe("iOS app provisioning profile Contoso iOS Apps has expired: Contoso")
+    expect(expired.summary).toContain("Apps signed with this profile no longer open on devices until a renewed profile is uploaded.")
+    expect(event(19, profile)?.eventId).toBe(warning.eventId)
+    expect(event(20, { ...profile, id: "profile-2" })?.eventId).not.toBe(warning.eventId)
+  })
+
+  it("creates alerts for a profile expiring in 20 days and an expired profile", async () => {
+    const deps = fakeDeps()
+    const notificationRoutes = routes(deps)
+    const path = "/api/notifications"
+    const channel = await call(notificationRoutes, path, { tenantId: TENANT_A, action: "add-channel", kind: "local" })
+    expect(channel.status).toBe(200)
+    const rule = await call(notificationRoutes, path, {
+      tenantId: TENANT_A, action: "add-rule", eventTypes: ["credential.expiring"], minSeverity: "info", channelIds: [channel.body.channel.id],
+    })
+    expect(rule.status).toBe(200)
+    const checkedAt = "2026-11-30T00:00:00Z"
+    const profiles = [
+      profile,
+      { ...profile, id: "profile-2", name: "Contoso Future Apps", expiresAt: "2027-02-28T00:00:00Z" },
+      { ...profile, id: "profile-3", name: "Contoso Legacy Apps", expiresAt: "2026-11-29T00:00:00Z" },
+    ]
+
+    expect(await emitTenantCredentialsExpiring(deps, TENANT_A, profiles, checkedAt)).toBe(2)
+    expect(deps.notifications).toHaveLength(2)
+    expect(deps.notifications[0]).toContain("Contoso iOS Apps expires in 20 days")
+    expect(deps.notifications[1]).toContain("Contoso Legacy Apps has expired")
+    expect(await emitTenantCredentialsExpiring(deps, TENANT_A, [], checkedAt)).toBe(0)
+    expect(deps.notifications).toHaveLength(2)
+  })
+
   it("is what a backup records for the alerts, names and dates only", async () => {
+    const profileSnapshot = { id: profile.id, displayName: profile.name, expirationDateTime: profile.expiresAt }
     const setup = fixture(scriptedGraph({
       "/beta/deviceManagement/applePushNotificationCertificate": apns,
       "/beta/deviceAppManagement/vppTokens": { value: [vpp] },
       "/beta/deviceAppManagement/vppTokens/vpp-1": vpp,
+      [profilePath]: { value: [profileSnapshot] },
+      [`${profilePath}/${profile.id}?$expand=assignments`]: { value: { ...profileSnapshot, assignments: [] } },
     }), { services: () => ({ services: ["intune"] }) })
     const job = await setup.run()
     expect(job.status).toBe("Completed")
     // Objects are read in parallel, so in no fixed order.
     expect([...job.expiringCredentials!].sort((a, b) => a.folder.localeCompare(b.folder))).toEqual([
       { folder: "ApplePushCertificate", id: "ApplePushCertificate", name: "Apple MDM push certificate", expiresAt: "2026-12-10T13:22:33Z" },
+      profile,
       { folder: "VppTokens", id: "vpp-1", name: "Contoso VPP", expiresAt: "2027-01-05T00:00:00Z" },
     ])
     expect(JSON.stringify(await setup.file(job, "VppTokens/Contoso VPP.json"))).not.toContain("fictional-vpp-token-secret")
     // Records of what is connected are not counted as policies.
     expect((await setup.manifest(job)).ItemCounts).toMatchObject({ ApplePushCertificate: 1, VppTokens: 1 })
+  })
+
+  it("records no expiry credentials when the provisioning profile collection is empty and no other credentials are present", async () => {
+    const setup = fixture(scriptedGraph({ [profilePath]: { value: [] } }), { services: () => ({ services: ["intune"] }) })
+    const job = await setup.run()
+    expect(job.status).toBe("Completed")
+    expect(setup.requests.some(({ path }) => path === profilePath)).toBe(true)
+    expect(job.expiringCredentials).toBeUndefined()
   })
 
   it("treats a tenant without a push certificate as not configured, not as a failed read", async () => {
