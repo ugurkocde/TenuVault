@@ -672,6 +672,10 @@ async function deploy(body: RecordJson, kind: OibRun["kind"]): Promise<OibRun> {
           const type = typeForFolder(policy.folder)
           // Device groups for device policies, user groups for user policies (OIB marks each).
           const planned = checked && assignsAnything(checked.spec) ? assignmentsFor({ folder: policy.folder, scope: oibScope(item.meta ?? { name: policy.name }), typeLabel: type?.label, exclusionsUnsupported: type?.exclusionsUnsupported }, platform, checked.spec) : undefined
+          if (planned?.include && (!type?.assign || writeBlocker(type, "assign"))) {
+            run.failed.push({ name: policy.name, error: "TenuVault cannot write assignments for this policy type. The policy was not created." })
+            continue
+          }
           const link: OibApprovalLink = { runId: run.runId, key: randomUUID(), action: "create", kind, name: policy.name, folder: policy.folder,
             ...(planned?.include ? { entry: { assignment: { include: planned.include, exclude: planned.exclude } } } : {}) }
           const outcome = await creator.restore(path, { ...snapshot, assignments: planned?.assignments ?? [] }, link)

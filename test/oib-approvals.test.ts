@@ -166,6 +166,23 @@ describe("OIB deployment with Multi Admin Approval", () => {
     expect(await runs()).toMatchObject([{ created: [{ id: CREATED }] }])
   })
 
+  it("continues an approved creation with the selected assignments", async () => {
+    await handleOib({ ...base, action: "oib-deploy", justification: "Pilot", items: [{ source: SC, mode: "create" }], assignments: { deviceGroups: [GROUP] } })
+    const creation = only()
+    expect(creation.remaining).toMatchObject([{ kind: "assignments" }])
+
+    approveAll()
+    expect(await complete(creation)).toMatchObject({ success: false, policyId: CREATED, approvalState: "submitted" })
+    expect(state.policies[0]?.assignments).toEqual([])
+
+    const assignment = only()
+    expect(assignment.step).toMatchObject({ kind: "assignments", path: `deviceManagement/configurationPolicies/${CREATED}/assign` })
+    approveAll()
+    expect(await complete(assignment)).toMatchObject({ success: true, policyId: CREATED })
+    expect(state.policies[0]?.assignments).toMatchObject([{ target: { groupId: GROUP } }])
+    expect(await runs()).toMatchObject([{ failed: [], created: [{ id: CREATED, assignment: { include: 1, exclude: 0 } }] }])
+  })
+
   it("updates in place after approval, keeping the previous version for undo", async () => {
     state.policies.push({ id: EXISTING, name: "Win - OIB - SC - Test - v3.1", value: 7, assignments: [] })
     const run = await handleOib({ ...base, action: "oib-deploy", justification: "Update to 3.8", items: [{ source: SC, mode: "update", targetId: EXISTING }] }) as OibRun

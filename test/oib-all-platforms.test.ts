@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { handleOib, setOibStore } from "../src/main/oib/service"
 import { packFolder, packItems, resetOibSource } from "../src/main/oib/source"
 import { planGuard } from "../src/main/api/plan-gates"
+import type { Item } from "../src/shared/intune/registry"
 import type { OibCatalog, OibComparison, OibRun } from "../src/shared/oib/types"
 import { memoryStore } from "./helpers"
 
@@ -9,6 +10,8 @@ const TENANT = "11111111-1111-1111-1111-111111111111"
 const SECOND = "33333333-3333-3333-3333-333333333333"
 const APP = "22222222-2222-2222-2222-222222222222"
 const COMMIT = "b".repeat(40)
+const GROUP = "44444444-4444-4444-4444-444444444444"
+const POLICY = "66666666-6666-6666-6666-666666666666"
 
 const macPolicy = {
   "@odata.type": "#microsoft.graph.deviceManagementConfigurationPolicy", name: "MacOS - OIB - FileVault", platforms: "macOS", technologies: "mdm,appleRemoteManagement", roleScopeTagIds: ["7"],
@@ -47,6 +50,50 @@ function macFetch(graph: string[], backups: string[], deniedTenant?: string) {
 let store: ReturnType<typeof memoryStore>
 beforeEach(() => { store = memoryStore(); setOibStore(store); resetOibSource() })
 afterEach(() => { vi.unstubAllGlobals(); setOibStore(null) })
+
+describe("OIB assignment requests", () => {
+  const cases: Array<[string, OibCatalog["platform"], string, string, string, Item, string?]> = [
+    ["Settings Catalog", "macos", "MACOS/IntuneManagement/SettingsCatalog", "ConfigurationPolicies", "deviceManagement/configurationPolicies", macPolicy],
+    ["endpoint security", "windows", "WINDOWS/IntuneManagement/SettingsCatalog", "ConfigurationPolicies", "deviceManagement/configurationPolicies", { ...macPolicy, platforms: "windows10", technologies: "mdm", templateReference: { templateId: "endpoint-security_1" } }],
+    ["device configuration", "windows", "WINDOWS/IntuneManagement/DeviceConfiguration", "DeviceConfigurations", "deviceManagement/deviceConfigurations", { "@odata.type": "#microsoft.graph.windows10GeneralConfiguration" }],
+    ["compliance", "windows", "WINDOWS/IntuneManagement/CompliancePolicies", "CompliancePolicies", "deviceManagement/deviceCompliancePolicies", { "@odata.type": "#microsoft.graph.windows10CompliancePolicy", scheduledActionsForRule: [{ scheduledActionConfigurations: [{ actionType: "block", gracePeriodHours: 0 }] }] }],
+    ["administrative templates", "windows", "WINDOWS/IntuneManagement/AdministrativeTemplates", "GroupPolicyConfigurations", "deviceManagement/groupPolicyConfigurations", { definitionValues: [{ definition: { id: GROUP }, enabled: true }] }, "updateDefinitionValues"],
+    ["update ring", "windows", "WINDOWS/IntuneManagement/UpdatePolicies", "DeviceConfigurations", "deviceManagement/deviceConfigurations", { "@odata.type": "#microsoft.graph.windowsUpdateForBusinessConfiguration" }],
+    ["driver update profile", "windows", "WINDOWS/IntuneManagement/DriverUpdateProfiles", "DriverUpdateProfiles", "deviceManagement/windowsDriverUpdateProfiles", { "@odata.type": "#microsoft.graph.windowsDriverUpdateProfile" }],
+    ["iOS app protection", "byod", "BYOD/IntuneManagement/AppProtection", "AppProtectionIOS", "deviceAppManagement/iosManagedAppProtections", { ...iosProtection, apps: [{ mobileAppIdentifier: { bundleId: "example.app" } }] }, "targetApps"],
+    ["Android app protection", "byod", "BYOD/IntuneManagement/AppProtection", "AppProtectionAndroid", "deviceAppManagement/androidManagedAppProtections", androidProtection],
+  ]
+
+  it.each(cases)("creates and then assigns %s policies", async (label, platform, directory, folder, collection, snapshot, contentAction) => {
+    const name = `OIB test ${label}`
+    const source = `${directory}/${name}.json`
+    const manifest = `${directory.split("/")[0]}/PolicyManifest.json`
+    const user = platform === "byod"
+    const writes: Array<{ path: string; body: Item }> = []
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = decodeURIComponent(String(input))
+      if (url.endsWith("/commits/main")) return Response.json({ sha: COMMIT })
+      if (url.includes("/git/trees/")) return Response.json({ truncated: false, tree: [source, manifest].map(path => ({ type: "blob", path })) })
+      if (url.endsWith(manifest)) return Response.json({ policies: [{ oibId: POLICY, name, scope: user ? "User" : "Device" }] })
+      if (url.endsWith(source)) return Response.json({ ...snapshot, name, displayName: name })
+      if (url.includes("oauth2")) return Response.json({ access_token: "test" })
+      const path = url.replace("https://graph.microsoft.com/beta/", "")
+      if (path.startsWith("groups?")) return Response.json({ value: [{ id: GROUP, displayName: "Pilot", securityEnabled: true }] })
+      if (path === `groups/${GROUP}`) return Response.json({ id: GROUP })
+      if (path.startsWith(`${collection}?`)) return Response.json({ value: [] })
+      if (init?.method !== "POST") return Response.json({ error: { message: `Unexpected ${init?.method} ${url}` } }, { status: 400 })
+      writes.push({ path, body: JSON.parse(String(init.body)) as Item })
+      return path === collection ? Response.json({ id: POLICY }) : new Response(null, { status: 204 })
+    }))
+    await handleOib({ action: "oib-source" })
+    const run = await handleOib({ action: "oib-deploy", tenantId: TENANT, appId: APP, platform, commit: COMMIT, backup: false,
+      items: [{ source, mode: "create" }], assignments: user ? { userGroups: [GROUP] } : { deviceGroups: [GROUP] } }) as OibRun
+    expect(run).toMatchObject({ failed: [], created: [{ folder, id: POLICY, assignment: { include: 1, exclude: 0 } }] })
+    expect(writes.map(write => write.path)).toEqual([collection, ...(contentAction ? [`${collection}/${POLICY}/${contentAction}`] : []), `${collection}/${POLICY}/assign`])
+    expect(writes[0]!.body).not.toHaveProperty("assignments")
+    expect(writes.at(-1)!.body).toEqual({ assignments: [{ target: { "@odata.type": "#microsoft.graph.groupAssignmentTarget", groupId: GROUP } }] })
+  })
+})
 
 describe("basic public OIB on every platform", () => {
   it("maps Windows 365 and BYOD app protection files, and resets the author's scope tags", () => {
