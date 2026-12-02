@@ -55,6 +55,8 @@ export function corporateIdentifierCreate(snapshot: Item): Item {
 
 /** The identifier the import created, or an error when Intune did not import it. */
 export function corporateIdentifierCreated(response: Item): Item {
+  // A write journal replay after a reconciled uncertain import answers with the recorded object, not a result list.
+  if (!Array.isArray(response.value) && typeof response.id === "string" && response.id) return { ...response, id: corporateIdentifierId(response.id) }
   const results = Array.isArray(response.value) ? (response.value as Item[]) : []
   const result = results.length === 1 ? results[0] : undefined
   if (!result || typeof result !== "object" || result.status !== true || typeof result.id !== "string") {

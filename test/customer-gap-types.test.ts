@@ -137,6 +137,8 @@ describe("corporate device identifiers", () => {
     expect(corporateIdentifierCreated({ value: [{ id: "AlRW%3d", importedDeviceIdentifier: "X", status: true }] })).toMatchObject({ id: "AlRW=" })
     expect(() => corporateIdentifierCreated({ value: [{ id: "AlRW%3d", status: false }] })).toThrow("did not import")
     expect(() => corporateIdentifierCreated({})).toThrow("did not import")
+    // A journal replay of a reconciled import answers with the recorded object.
+    expect(corporateIdentifierCreated({ id: "AlRW%3d" })).toMatchObject({ id: "AlRW=" })
   })
 
   it("replaces a changed description by importing over the live identifier, and writes nothing when it matches", () => {
