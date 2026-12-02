@@ -65,7 +65,7 @@ function unattendedFixture(getToken: () => Promise<string>) {
     mainWindow: null,
     tenantProfile: tenantProfileFixture({ name: tenant.name }),
     isLocalAccount,
-    scheduler: { list: () => [] },
+    scheduler: { stored: () => [] },
     PlanRequired,
     allows,
     license: { requireEntitlement: async () => "msp" },

@@ -5,7 +5,7 @@ description: Back up each tenant automatically, keep TenuVault running in the me
 
 import { Tabs, TabItem } from '@astrojs/starlight/components';
 
-TenuVault can back up each tenant automatically, daily or weekly, at a time you choose. The **Schedule** tab walks through the three decisions in order:
+TenuVault can back up each tenant automatically on a schedule you choose. The **Schedule** tab walks through the three decisions in order:
 
 1. **Where backups are stored**: encrypted on this device, or in your own Azure storage account (Pro and MSP). Backups never go to a TenuVault server. See [Backup storage and retention](/backups/storage/).
 2. **What to back up**: the tenant's saved backup choice.
@@ -15,7 +15,9 @@ This page covers backups on this computer: how to set up the schedule and how to
 
 ## How scheduled backups run
 
-* Each tenant has its own schedule: daily or weekly, at a time in your computer's local timezone. Daylight saving and timezone changes are followed. A time skipped by the spring clock change moves forward by the clock change. A repeated autumn time uses its first occurrence, with one attempt budget for both occurrences.
+* Community includes one weekly start time in the computer's time zone. Pro and MSP support daily, weekly, monthly and hourly interval schedules. Choose up to four times for daily, weekly and monthly schedules. Weekly schedules can use several weekdays. Monthly schedules can run on a day from 1 through 28 or the last day of the month. Hourly interval schedules repeat every 1, 2, 3, 4, 6, 8 or 12 hours from the chosen anchor time.
+* Flexible schedules can use a named time zone such as `Europe/Berlin`. During the spring clock change, a skipped time runs at the first valid instant after the gap. A repeated autumn time uses its first occurrence. Legacy single-time schedules in the computer's time zone keep their original spring behavior and shift by the size of the gap.
+* A local blackout can span midnight. A start or retry due during it waits for the blackout to end. If several slots become due, the most recent one runs. Backups already running continue, and **Next backup** reflects the delay.
 * Backups run while TenuVault is running, in the window or in the system tray (the menu bar on macOS) after you close the window.
 * TenuVault checks the schedules every minute. The first check runs 30 seconds after TenuVault starts.
 * If the computer was off or TenuVault was not running at the scheduled time, the missed backup runs once as soon as TenuVault starts again. Only the most recent missed slot runs, not every missed one.
@@ -41,7 +43,7 @@ TenuVault confirms with **Schedule saved**. The new schedule starts at 02:00 by 
 
 If the time is empty or invalid, **Choose a time, for example 07:45.** appears beside **Time**. Selecting **Save** moves focus to that field without saving. Your recurrence and weekday stay selected.
 
-To pause automatic backups on any plan, clear the check box and click **Save**. TenuVault confirms with **Automatic backups paused**. The saved recurrence, time, weekday and last result are kept. You can pause an existing daily schedule after moving from Pro or MSP to Community. Its recurrence summary stays visible while it is paused. Enabling daily backups again requires Pro or MSP.
+To pause automatic backups on any plan, clear the check box and click **Save**. TenuVault confirms with **Automatic backups paused**. TenuVault keeps the saved schedule and last result. After a move to Community, an enabled flexible schedule runs weekly at its first time in the computer’s time zone. When Pro or MSP coverage returns, TenuVault resumes the saved recurrence.
 
 :::note
 Daily backups are part of Pro and MSP. Before the tenant's plan information has loaded, **Checking plan** appears beside **Repeat**. If the license check has returned but no plan is available for the tenant, **Plan not verified** appears with the license coverage warning. Daily backups are unavailable in both cases. On Community, **Repeat** offers **Every day (Pro)** as an unavailable option and you schedule weekly backups.
@@ -86,7 +88,7 @@ A tenant that never saved a choice uses **Everything except apps**, shown as "(d
 Before every automatic backup, TenuVault checks that:
 
 * your license covers the tenant
-* the plan includes daily backups, for a daily schedule
+* the plan covers the saved recurrence, or TenuVault uses the weekly Community schedule
 * the plan includes Azure storage, when the tenant's backups go to an Azure storage account
 
 If a check fails, the backup does not run. TenuVault shows a notification, records the refusal under **Not backed up because of the license** and shows "Not backed up:" with the reason as the schedule's last result. When the tenant is not licensed, the Schedule tab also says "Your license does not cover" the tenant "right now, so its automatic backups do not run."

@@ -89,6 +89,7 @@ import { BackupEngine, verifyStorageAccess, type BackupJob } from "./backup/engi
 import { BackupScheduler, notifiedStatus, reportsResult, runUnattended, scheduledResult } from "./backup/scheduler"
 import { runTrayBackups } from "./backup/tray-backup"
 import { announceCommunityChoice, prepareScheduledCoverage, scheduledCoverage } from "./backup/schedule-prepare"
+import { isCommunitySchedule } from "../shared/schedule-slots"
 import { prepareScheduleInput } from "./backup/schedule-input"
 import { BackgroundLaunch } from "./backup/background-launch"
 import { BackupScopes } from "./backup/scopes"
@@ -1304,7 +1305,8 @@ async function bootstrap(): Promise<void> {
     // folder, an unattended one through the shared origin. Only a job this scheduled call started
     // is keyed by its slot, so the retries of one failing slot send one alert.
     const liveBefore = new Set(engine.liveRuns(tenantId))
-    const job = await runUnattended(engine, { tenantId, clientId: profile.clientId, storageAccountName: profile.storageAccountName, scope: scopes.get(tenantId).scope, trigger, slot, scheduleFrequency: scheduler.list().find(s => s.tenantId === tenantId)?.frequency }, (started) => {
+    const schedule = trigger === "scheduled" ? scheduler.stored().find(s => s.tenantId === tenantId) : undefined
+    const job = await runUnattended(engine, { tenantId, clientId: profile.clientId, storageAccountName: profile.storageAccountName, scope: scopes.get(tenantId).scope, trigger, slot, scheduleNeedsPro: !!schedule && !isCommunitySchedule(schedule) }, (started) => {
       origin = unattendedBackupTriggers.get(started) ?? { trigger, notified: false }
       unattendedBackupTriggers.set(started, origin)
       return waitForJob(started)
@@ -1332,7 +1334,7 @@ async function bootstrap(): Promise<void> {
     mainWindow?.webContents.send("schedules:changed", scheduler.list())
     tray.refresh()
   }, () => new Date(), (tenantId) => scheduledCoverage(license, tenantId, tenantProfile(tenantId), connections.needsSignInMethod(tenantId)), async () => { await prepareCoverage(scheduler); pushLicense() }, (tenantId) => {
-    if (Notification.isSupported()) new Notification({ title: "Backup schedule now weekly", body: `${tenantProfile(tenantId)?.name ?? "This tenant"}: Runs weekly on Community (daily needs Pro).` }).show()
+    if (Notification.isSupported()) new Notification({ title: "Backup schedule now weekly", body: `${tenantProfile(tenantId)?.name ?? "This tenant"}: Runs weekly on Community. Daily and flexible schedules need Pro or MSP.` }).show()
   }, (tenantId, reason) => {
     if (reason === "choice") { pushLicense(); return }
     if (reason === "signInMethod") {

@@ -1,3 +1,6 @@
+import type { ScheduleInput } from "./ipc"
+import { describeSchedule, normalizeSchedule, upcomingSlots, VALID_TIME } from "./schedule-slots"
+
 /**
  * Cloud backups: scheduled Intune backups that run in an Azure Automation account in the
  * customer's own tenant instead of on an admin's computer (see
@@ -7,7 +10,9 @@
  * can show where backups run, when the next one is due, and how the last one ended.
  */
 
-export interface CloudBackupConfig {
+type CloudRecurrence = Pick<ScheduleInput, "frequency" | "time" | "times" | "weekday" | "weekdays" | "intervalHours" | "monthDay">
+
+export interface CloudBackupConfig extends CloudRecurrence {
   tenantId: string
   subscriptionId: string
   resourceGroup: string
@@ -19,7 +24,6 @@ export interface CloudBackupConfig {
    */
   keyVault?: string
   scheduleName: string
-  frequency: "daily" | "weekly"
   /** Local time in `timeZone`, "HH:MM". Empty when the template path could not report it. */
   time: string
   /** 0 = Sunday, for weekly schedules. */
@@ -93,13 +97,27 @@ export function parseCloudSetup(text: string): CloudBackupConfig | null {
   const automationAccount = get("automationaccount")
   const resourceGroup = get("resourcegroup")
   if (!GUID.test(tenantId) || !/^[a-z0-9]{3,24}$/.test(storageAccount) || !automationAccount || !resourceGroup) return null
-  const frequency = get("frequency").toLowerCase() === "weekly" || get("frequency").toLowerCase() === "week" ? "weekly" : "daily"
-  const weekdayName = get("weekday")
-  // The stored configuration round trips through this parser with a numeric weekday.
-  const weekdayIndex = /^[0-6]$/.test(weekdayName)
-    ? Number(weekdayName)
-    : WEEKDAYS.findIndex((day) => day.toLowerCase() === weekdayName.toLowerCase())
-  const time = /^([01]\d|2[0-3]):[0-5]\d$/.test(get("time")) ? get("time") : ""
+  const repeat = get("frequency").toLowerCase()
+  const frequency = repeat === "weekly" || repeat === "week" ? "weekly"
+    : repeat === "hourly" || repeat === "hour" || repeat === "interval" ? "interval"
+    : repeat === "monthly" || repeat === "month" ? "monthly" : "daily"
+  const parseDay = (day: string) => /^[0-6]$/.test(day)
+    ? Number(day) : WEEKDAYS.findIndex(name => name.toLowerCase() === day.toLowerCase())
+  const weekdayIndex = parseDay(get("weekday"))
+  const weekday = weekdayIndex >= 0 ? weekdayIndex : 0
+  const times = get("times") ? get("times").split(",").map(time => time.trim()) : undefined
+  const weekdays = get("weekdays") ? get("weekdays").split(",").map(day => parseDay(day.trim())) : undefined
+  const time = times?.[0] ?? (VALID_TIME.test(get("time")) ? get("time") : "")
+  const intervalHours = get("intervalhours") ? Number(get("intervalhours")) : undefined
+  const monthDay = get("monthday") ? Number(get("monthday")) : undefined
+  let schedule: ScheduleInput | undefined
+  if (times || weekdays || frequency === "interval" || frequency === "monthly") {
+    try {
+      schedule = normalizeSchedule({ tenantId, enabled: true, frequency, time, times, weekday, weekdays, intervalHours, monthDay })
+    } catch {
+      return null
+    }
+  }
   return {
     tenantId: tenantId.toLowerCase(),
     subscriptionId: GUID.test(get("subscriptionid")) ? get("subscriptionid").toLowerCase() : "",
@@ -109,8 +127,12 @@ export function parseCloudSetup(text: string): CloudBackupConfig | null {
     ...(get("keyvault") ? { keyVault: get("keyvault") } : {}),
     scheduleName: get("schedulename") || `TenuVaultBackup-${cloudTenantKey(tenantId)}`,
     frequency,
-    time,
-    weekday: weekdayIndex >= 0 ? weekdayIndex : 0,
+    time: schedule?.time ?? time,
+    weekday: schedule?.weekday ?? weekday,
+    ...(schedule?.times && { times: schedule.times }),
+    ...(schedule?.weekdays && { weekdays: schedule.weekdays }),
+    ...(schedule?.intervalHours && { intervalHours: schedule.intervalHours }),
+    ...(schedule?.monthDay && { monthDay: schedule.monthDay }),
     timeZone: get("timezone") || "UTC",
     tenantKey: get("tenantkey") || cloudTenantKey(tenantId),
     linked: get("linked").toLowerCase() !== "false",
@@ -232,91 +254,18 @@ export function cloudSetupCommand(options: {
   return parts.join(" ")
 }
 
-// ---------------------------------------------------------------------------
-// Next runs in a named timezone, for the calendar preview. Wall clock times in
-// an IANA zone are resolved through Intl, the same source the schedule label
-// already uses for the local zone.
-// ---------------------------------------------------------------------------
-
-function zoneParts(date: Date, timeZone: string): Record<string, string> {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone, hourCycle: "h23",
-    year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit",
-  }).formatToParts(date)
-  return Object.fromEntries(parts.map((part) => [part.type, part.value]))
-}
-
-/** The offset of `timeZone` at `date`, as milliseconds to add to UTC for wall clock time. */
-function zoneOffsetMs(date: Date, timeZone: string): number {
-  const p = zoneParts(date, timeZone)
-  const wall = Date.UTC(+p.year!, +p.month! - 1, +p.day!, +p.hour! % 24, +p.minute!, +p.second!)
-  return wall - Math.floor(date.getTime() / 1000) * 1000
-}
-
-/**
- * The instant a wall clock time (year, month 0 based, day, HH:mm) falls in `timeZone`.
- * A repeated autumn time uses its first occurrence, like the desktop scheduler; a time the
- * spring clock change skips moves forward by the change (no candidate matches, the later one wins).
- */
-function zonedInstant(year: number, month: number, day: number, hour: number, minute: number, timeZone: string): Date {
-  const guess = Date.UTC(year, month, day, hour, minute)
-  const offsets = new Set([
-    zoneOffsetMs(new Date(guess), timeZone),
-    zoneOffsetMs(new Date(guess - 6 * 3600_000), timeZone),
-    zoneOffsetMs(new Date(guess + 6 * 3600_000), timeZone),
-  ])
-  const candidates = [...offsets].map((offset) => guess - offset).sort((a, b) => a - b)
-  for (const candidate of candidates) {
-    const p = zoneParts(new Date(candidate), timeZone)
-    if (+p.year! === year && +p.month! === month + 1 && +p.day! === day && +p.hour! % 24 === hour && +p.minute! === minute) {
-      return new Date(candidate)
-    }
-  }
-  return new Date(candidates[candidates.length - 1]!)
-}
-
-/**
- * The next `count` runs of a daily or weekly schedule at `time` wall clock in `timeZone`,
- * strictly after `from`. A time skipped by the spring clock change resolves to the instant
- * the same duration after midnight, which is what Azure Automation does with the zone.
- */
-export function nextRunsInZone(
-  schedule: { frequency: "daily" | "weekly"; time: string; weekday: number },
-  timeZone: string,
-  from: Date,
-  count: number,
-): Date[] {
-  const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(schedule.time)
-  if (!match) return []
-  const hour = +match[1]!
-  const minute = +match[2]!
-  const runs: Date[] = []
+/** Future starts in the zone reported by the setup. */
+export function nextRunsInZone(schedule: CloudRecurrence, timeZone: string, from: Date, count: number): Date[] {
   try {
-    const start = zoneParts(from, timeZone)
-    let year = +start.year!
-    let month = +start.month! - 1
-    let day = +start.day!
-    for (let scanned = 0; scanned < 400 && runs.length < count; scanned++) {
-      const candidate = zonedInstant(year, month, day, hour, minute, timeZone)
-      const weekday = new Date(Date.UTC(year, month, day)).getUTCDay()
-      if (candidate > from && (schedule.frequency === "daily" || weekday === schedule.weekday)) runs.push(candidate)
-      const next = new Date(Date.UTC(year, month, day + 1))
-      year = next.getUTCFullYear()
-      month = next.getUTCMonth()
-      day = next.getUTCDate()
-    }
+    return upcomingSlots({ ...schedule, timeZone }, from, count)
   } catch {
     return []
   }
-  return runs
 }
 
-/** One sentence an admin can check against the Azure schedule, for example "Daily at 02:00 (Europe/Berlin)". */
-export function describeCloudSchedule(config: Pick<CloudBackupConfig, "frequency" | "time" | "weekday" | "timeZone" | "linked">): string {
+/** One sentence an admin can check against the Azure schedule. */
+export function describeCloudSchedule(config: CloudRecurrence & Pick<CloudBackupConfig, "timeZone" | "linked">): string {
   if (!config.linked) return "Set up in Azure, schedule not linked yet"
-  const zone = config.timeZone ? ` (${config.timeZone})` : ""
-  if (!config.time) return config.frequency === "weekly" ? `Weekly in Azure${zone}` : `Daily in Azure${zone}`
-  return config.frequency === "weekly"
-    ? `Weekly on ${WEEKDAYS[config.weekday] ?? WEEKDAYS[0]} at ${config.time}${zone}`
-    : `Daily at ${config.time}${zone}`
+  if (!config.time) return `${config.frequency === "weekly" ? "Weekly" : "Daily"} in Azure${config.timeZone ? ` (${config.timeZone})` : ""}`
+  return describeSchedule(config)
 }

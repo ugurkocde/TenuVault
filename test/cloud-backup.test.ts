@@ -160,3 +160,16 @@ describe("cloudSetupCommand", () => {
     expect(cloudSetupCommand({ ...base, changeReport: "names", tenantName: "c".repeat(250) })).toContain(`-TenantName '${"c".repeat(200)}' -GrantGraphRoles`)
   })
 })
+
+describe("flexible cloud setup", () => {
+  it.each([
+    ["weekly", "times=14:00,02:00\nweekdays=Friday,Monday", { times: ["02:00", "14:00"], weekdays: [1, 5], weekday: 1, time: "02:00" }, "Mon, Fri at 02:00 and 14:00 (Europe/Berlin)"],
+    ["hourly", "intervalHours=6", { frequency: "interval", intervalHours: 6 }, "Every 6 hours from 02:30 (Europe/Berlin)"],
+    ["monthly", "monthDay=-1", { monthDay: -1 }, "Monthly on the last day at 02:30 (Europe/Berlin)"],
+  ] as const)("reads and restores a %s setup", (frequency, fields, expected, description) => {
+    const config = parseCloudSetup(SETUP_BLOCK.replace(/frequency=weekly/i, `frequency=${frequency}`) + "\n" + fields)!
+    expect(config).toMatchObject(expected)
+    expect(describeCloudSchedule(config)).toBe(description)
+    expect(parseCloudSetup(Object.entries(config).map(([name, value]) => `${name}=${value}`).join("\n"))).toEqual(config)
+  })
+})

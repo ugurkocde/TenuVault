@@ -106,7 +106,7 @@ function TenantSchedule({ tenantId, tenantName, tenant: tenantProp, onStorageCha
   useEffect(() => {
     const draft = drafts.get(tenantId)
     setEnabled(draft?.enabled ?? current?.enabled ?? false)
-    setFrequency(draft?.frequency ?? current?.frequency ?? (planKnown && !community ? "daily" : "weekly"))
+    setFrequency(draft?.frequency ?? (current ? (current.frequency === "daily" ? "daily" : "weekly") : (planKnown && !community ? "daily" : "weekly")))
     setTime(draft?.time ?? current?.time ?? "02:00")
     setWeekday(draft?.weekday ?? current?.weekday ?? 0)
   }, [tenantId, community, planKnown, current?.enabled, current?.frequency, current?.time, current?.weekday])

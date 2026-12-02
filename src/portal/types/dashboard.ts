@@ -69,7 +69,7 @@ export interface ScheduleInfo {
   id: string
   tenantId: number
   tenantName: string
-  frequency: "daily" | "weekly" | "monthly"
+  frequency: "daily" | "weekly" | "monthly" | "interval"
   nextRun: Date
   lastRun: Date | null
   isEnabled: boolean

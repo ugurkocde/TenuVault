@@ -73,7 +73,7 @@ export const FEATURE_PLAN: Record<Feature, Exclude<Plan, "community">> = {
 }
 
 const FEATURE_NAMES: Record<Feature, string> = {
-  dailySchedule: "Daily scheduled backups",
+  dailySchedule: "Daily and flexible backup schedules",
   customRetention: "Custom backup history",
   azureStorage: "Backups in your own Azure storage account",
   fullRestore: "Restoring several items at once",

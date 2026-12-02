@@ -279,11 +279,18 @@ export interface BackupScopeSetting {
 export interface ScheduleInput {
   tenantId: string
   enabled: boolean
-  frequency: "daily" | "weekly"
-  /** Local time, "HH:MM". */
+  frequency: "interval" | "daily" | "weekly" | "monthly"
+  /** "HH:MM", the first run time or the anchor for an interval. */
   time: string
-  /** 0 = Sunday. Required for weekly schedules. */
+  times?: string[]
+  /** 0 = Sunday. Legacy single weekday. */
   weekday?: number
+  weekdays?: number[]
+  intervalHours?: 1 | 2 | 3 | 4 | 6 | 8 | 12
+  /** -1 is the last day of the month. */
+  monthDay?: number
+  timeZone?: string
+  blackout?: { start: string; end: string }
 }
 
 export interface BackupSchedule extends ScheduleInput {

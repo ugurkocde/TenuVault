@@ -81,17 +81,30 @@ Download [`New-TenuVaultCloudBackup.ps1`](/downloads/New-TenuVaultCloudBackup.ps
 ./New-TenuVaultCloudBackup.ps1 -TenantId 11111111-1111-1111-1111-111111111111 -ResourceGroupName rg-tenuvault-backups -Location westeurope -StorageAccountName tvbkp1234567890ab -Frequency Daily -Time 02:00 -TimeZone Europe/Berlin -Scope policies -GrantGraphRoles -AlertEmail ops@contoso.com
 ```
 
+Choose the schedule with the script's frequency and time parameters:
+
+| Frequency | Schedule parameters |
+| --- | --- |
+| Hourly | `-Frequency Hourly -IntervalHours 6 -Time 02:00` runs every six hours on a grid anchored at 02:00. Choose 1, 2, 3, 4, 6, 8 or 12 hours. |
+| Daily | `-Frequency Daily -Times 02:00,14:00` runs twice a day. |
+| Weekly | `-Frequency Weekly -WeekDays Monday,Friday -Times 02:00,14:00` runs at each chosen time on both days. `-WeekDay` still works for one day. |
+| Monthly | `-Frequency Monthly -MonthDay -1 -Time 03:00` runs on the last day of each month. Choose 1 through 28 for a fixed day. |
+
+Use `-Time` for one time, or `-Times` for up to four times on a daily, weekly or monthly schedule. `-TimeZone` defaults to UTC. Azure Automation starts cloud backups using the schedule created in Azure. The blackout setting applies to backups on this computer.
+
 Send a colleague this request if Azure and Entra are not yours:
 
 > Please set up TenuVault cloud backups for our Intune tenant. Run `New-TenuVaultCloudBackup.ps1` with the command above (as Global Administrator, it assigns five read-only Graph application roles to the Automation account's managed identity and prints a consent receipt). Afterwards please send me the output block between the "paste into TenuVault" markers. Details and the permission list: https://docs.tenuvault.com/backups/cloud/
 
-Running the script again with new values updates the variables and republishes the runbook. To preserve a custom scope, pass the same `-Scope`, `-ExcludedFolders` and `-IncludeDeviceCategories` choices when you rerun setup. Each omitted scope argument uses its default. For example, `-Scope everything` with no `-ExcludedFolders` clears earlier custom exclusions. For schedule replacement, pass `-GrantGraphRoles` or `-GraphRolesGranted` with the intended schedule settings. If the runbook is already linked, omitting those switches keeps the schedule and link.
+Running the script again with new values updates the variables and republishes the runbook. To preserve a custom scope, pass the same `-Scope`, `-ExcludedFolders` and `-IncludeDeviceCategories` choices when you rerun setup. Each omitted scope argument uses its default. For example, `-Scope everything` with no `-ExcludedFolders` clears earlier custom exclusions. For schedule replacement, pass `-GrantGraphRoles` or `-GraphRolesGranted` with the intended schedule settings. A replacement creates a schedule and link for each chosen time and removes schedules and links for any extra times from the previous setup. If the runbook is already linked, omitting those switches keeps the existing schedules and links.
 
 The script tries to create the audit container and grant access. If Azure denies audit provisioning, setup prints a warning with the manual steps and continues publishing and scheduling the runbook. See [Audit events and replay](#audit-events-and-replay).
 
 ### Deploy to Azure
 
 The **Deploy to Azure** button in the app opens the template `resources/cloud-backup/azuredeploy.json` from the TenuVault repository in the Azure portal. The link cannot carry the choices made in the app with it: fill in tenant, storage account, frequency, day, timezone, scope and the first run time in the template as well, including the `excludedFolders` parameter when step 2 is a custom choice, since scope alone does not carry custom exclusions (its defaults are daily and everything except apps, and the first run's time of day becomes the schedule), and deploy it into the storage account's resource group. One scope difference applies to both setup paths: even the **Everything** scope leaves out device categories and device clean-up rules unless the device inventory role above is granted, through the template's `includeDeviceCategories` parameter or the script's `-IncludeDeviceCategories`. Cloud backups record that as a permission exclusion, never silently. The outputs name the managed identity and list the Graph roles a Global Administrator still has to assign: until then every run fails with access denied, on purpose, and the failure alert is up to you. The setup script remains the fuller path.
+
+The template supports one time of day through `scheduleStartTime`. Set `frequency` to `Hour`, `Day`, `Week` or `Month`. For `Hour`, set `intervalHours`. For `Week`, set `weekDays` to the chosen day names, or use `weekDay` for one day. For `Month`, set `monthDays` to a single value such as `[15]` or `[-1]` for the last day. Use the script to set up several times per day.
 
 If the first run time is in the past or less than 15 minutes away, the template moves it forward in 24-hour increments, so the local time can shift by one hour across a daylight saving change. Every full deployment rewrites the schedule's start time, even with `linkSchedule` set to `false`, so redeploy at least 15 minutes before the next run to avoid moving it to a later day. When linking is enabled, a fresh `baseTime` gives the schedule link a new ID and avoids `A jobSchedule with same id already exists`. The portal's **Redeploy** action reuses the earlier deployment's `baseTime`, keeping the same link ID and reference time. To deploy again, start from **Deploy to Azure** and leave `baseTime` at its default so `utcNow()` is evaluated again. To update a backup whose schedule is already linked, set `linkSchedule` to `false` in an incremental deployment. The deployment leaves the existing link in place and omits the paste block. TenuVault keeps the setup you previously pasted. After redeploying, open **Schedules** in the Automation account, select `TenuVaultBackup-<id>`, and check that `Invoke-TenuVaultBackup` appears under linked runbooks. The setup script replaces the link for you when you pass `-GrantGraphRoles` or `-GraphRolesGranted`.
 

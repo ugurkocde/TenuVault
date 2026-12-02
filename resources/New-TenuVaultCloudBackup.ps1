@@ -78,11 +78,26 @@
     Storage account that holds (or will hold) the intune-backups container. Create it first, for
     example with New-TenuVaultStorage.ps1. It must be the account the tenant uses in TenuVault.
 
+.PARAMETER Frequency
+    Hourly, Daily, Weekly or Monthly. Default Daily.
+
+.PARAMETER IntervalHours
+    Hours between starts for Hourly: 1, 2, 3, 4, 6, 8 or 12.
+
+.PARAMETER Times
+    Up to four local times for Daily, Weekly or Monthly, such as 02:00,14:00.
+
 .PARAMETER Time
     Local time of day the backup runs, "HH:mm". Default 02:00.
 
 .PARAMETER WeekDay
     Day of the week for a weekly schedule. Default Sunday.
+
+.PARAMETER WeekDays
+    One or more day names for a weekly schedule.
+
+.PARAMETER MonthDay
+    Day 1 through 28 or -1 for the last day of the month. Default 1.
 
 .PARAMETER TimeZone
     IANA timezone for the schedule, for example Europe/Berlin. Default UTC. Daylight saving
@@ -137,9 +152,13 @@ param(
     [string]$ResourceGroupName = "rg-tenuvault-backups",
     [string]$Location,
     [string]$AutomationAccountName = "aa-tenuvault",
-    [ValidateSet("Daily", "Weekly")][string]$Frequency = "Daily",
+    [ValidateSet("Hourly", "Daily", "Weekly", "Monthly")][string]$Frequency = "Daily",
+    [ValidateSet(1, 2, 3, 4, 6, 8, 12)][int]$IntervalHours = 1,
+    [ValidateCount(1, 4)][string[]]$Times,
     [string]$Time = "02:00",
     [DayOfWeek]$WeekDay = [DayOfWeek]::Sunday,
+    [ValidateCount(1, 7)][DayOfWeek[]]$WeekDays,
+    [ValidateScript({ $_ -eq -1 -or ($_ -ge 1 -and $_ -le 28) })][int]$MonthDay = 1,
     [string]$TimeZone = "UTC",
     [ValidateSet("everything", "policies")][string]$Scope = "policies",
     [string]$ExcludedFolders,
@@ -167,6 +186,7 @@ $auditRunbookVersion = "1.5.0"
 $runbookPath = Join-Path $PSScriptRoot "runbooks/Invoke-TenuVaultBackup.ps1"
 $tenantKey = $TenantId.Substring(0, [Math]::Min(8, $TenantId.Length)).ToLowerInvariant()
 $scheduleName = "TenuVaultBackup-$tenantKey"
+$scheduleNames = @($scheduleName, "$scheduleName-2", "$scheduleName-3", "$scheduleName-4")
 $writerRoleName = "TenuVault Backup Writer"
 
 $graphRoleNames = @(
@@ -205,9 +225,22 @@ if ($TenantId -notmatch '^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$') {
 if ($StorageAccountName -notmatch '^[a-z0-9]{3,24}$') {
     throw "Storage account name '$StorageAccountName' is invalid: use 3 to 24 lower case letters and digits."
 }
-if ($Time -notmatch '^([01]\d|2[0-3]):[0-5]\d$') {
-    throw "-Time '$Time' is invalid: use HH:mm, for example 02:00."
+$selectedTimes = if ($PSBoundParameters.ContainsKey("Times")) { $Times } else { $Time }
+$selectedTimes = @($selectedTimes | Sort-Object -Unique)
+foreach ($selectedTime in $selectedTimes) {
+    if ($selectedTime -notmatch '^([01]\d|2[0-3]):[0-5]\d$') {
+        throw "Time '$selectedTime' is invalid: use HH:mm, for example 02:00."
+    }
 }
+if ($Frequency -eq "Hourly" -and $selectedTimes.Count -ne 1) {
+    throw "Choose one starting time for an hourly schedule."
+}
+$Time = $selectedTimes[0]
+$selectedDays = if ($PSBoundParameters.ContainsKey("WeekDays")) { $WeekDays } else { $WeekDay }
+$selectedDays = @($selectedDays | Sort-Object { [int]$_ } -Unique)
+$WeekDay = $selectedDays[0]
+try { $tz = [TimeZoneInfo]::FindSystemTimeZoneById($TimeZone) }
+catch { throw "Choose a recognized time zone, such as Europe/Berlin." }
 if ($AlertEmail -and $AlertEmail -notmatch "^[^@\s]+@[^@\s]+$") {
     throw "-AlertEmail '$AlertEmail' is not an email address."
 }
@@ -530,12 +563,14 @@ function Get-TenuVaultTenantSetupLeft {
             if (-not (Test-TenuVaultNotFound $_)) { $unknown.Add("$Label ($($_.Exception.Message))") }
         }
     }
-    & $probe "the link of '$runbookName' to '$scheduleName'" {
-        Get-AzAutomationScheduledRunbook -ResourceGroupName $ResourceGroupName -AutomationAccountName $AutomationAccountName `
-            -RunbookName $runbookName -ScheduleName $scheduleName -ErrorAction Stop
-    }
-    & $probe "schedule '$scheduleName'" {
-        Get-AzAutomationSchedule -ResourceGroupName $ResourceGroupName -AutomationAccountName $AutomationAccountName -Name $scheduleName -ErrorAction Stop
+    foreach ($name in $scheduleNames) {
+        & $probe "the link of '$runbookName' to '$name'" {
+            Get-AzAutomationScheduledRunbook -ResourceGroupName $ResourceGroupName -AutomationAccountName $AutomationAccountName `
+                -RunbookName $runbookName -ScheduleName $name -ErrorAction Stop
+        }
+        & $probe "schedule '$name'" {
+            Get-AzAutomationSchedule -ResourceGroupName $ResourceGroupName -AutomationAccountName $AutomationAccountName -Name $name -ErrorAction Stop
+        }
     }
     # A variable is gone only when one complete list succeeded without it.
     $listed = Get-TenuVaultAutomationVariables
@@ -544,6 +579,29 @@ function Get-TenuVaultTenantSetupLeft {
         elseif ($listed.Variables.ContainsKey($name)) { $left.Add("variable '$name'") }
     }
     return @{ Left = @($left); Unknown = @($unknown) }
+}
+
+function Remove-TenuVaultSchedule {
+    [CmdletBinding(SupportsShouldProcess)]
+    param([string]$Name)
+    try {
+        $schedule = Get-AzAutomationSchedule -ResourceGroupName $ResourceGroupName `
+            -AutomationAccountName $AutomationAccountName -Name $Name -ErrorAction Stop
+    } catch {
+        if (Test-TenuVaultNotFound $_) { return }
+        throw
+    }
+    if ($schedule -and $PSCmdlet.ShouldProcess($Name, "Remove schedule and link")) {
+        try {
+            Unregister-AzAutomationScheduledRunbook -ResourceGroupName $ResourceGroupName `
+                -AutomationAccountName $AutomationAccountName -RunbookName $runbookName `
+                -ScheduleName $Name -Force -Confirm:$false -ErrorAction Stop | Out-Null
+        } catch {
+            if (-not (Test-TenuVaultNotFound $_)) { throw }
+        }
+        Remove-AzAutomationSchedule -ResourceGroupName $ResourceGroupName `
+            -AutomationAccountName $AutomationAccountName -Name $Name -Force -Confirm:$false -ErrorAction Stop | Out-Null
+    }
 }
 
 # -Remove: this tenant's schedule link, schedule and variables go away, then what is left is read back.
@@ -557,18 +615,9 @@ function Remove-TenuVaultCloudBackupSetup {
     }
     $principalId = Get-TenuVaultAutomationPrincipalId
     $legacyKeyVaults = Get-TenuVaultLegacyKeyVaults
-    if ($PSCmdlet.ShouldProcess("$runbookName on $scheduleName", "Unlink runbook from schedule")) {
-        try {
-            Unregister-AzAutomationScheduledRunbook -ResourceGroupName $ResourceGroupName `
-                -AutomationAccountName $AutomationAccountName -RunbookName $runbookName `
-                -ScheduleName $scheduleName -Force -Confirm:$false -ErrorAction Stop | Out-Null
-        } catch { }
-    }
-    $schedule = Get-AzAutomationSchedule -ResourceGroupName $ResourceGroupName `
-        -AutomationAccountName $AutomationAccountName -Name $scheduleName -ErrorAction SilentlyContinue
-    if ($schedule -and $PSCmdlet.ShouldProcess($scheduleName, "Remove schedule")) {
-        Remove-AzAutomationSchedule -ResourceGroupName $ResourceGroupName `
-            -AutomationAccountName $AutomationAccountName -Name $scheduleName -Force -Confirm:$false | Out-Null
+    foreach ($name in $scheduleNames) {
+        try { Remove-TenuVaultSchedule -Name $name }
+        catch { Write-Warning $_.Exception.Message }
     }
     # Which variables exist comes from the list; when it fails, every one is attempted.
     $listed = Get-TenuVaultAutomationVariables
@@ -993,47 +1042,71 @@ if ($GrantGraphRoles) {
 # changed time or frequency replaces the schedule and its link.
 # ---------------------------------------------------------------------------
 
-$linked = $false
-if ($GrantGraphRoles -or $GraphRolesGranted) {
-    $tz = [TimeZoneInfo]::FindSystemTimeZoneById($TimeZone)
-    $nowLocal = [TimeZoneInfo]::ConvertTimeFromUtc([DateTime]::UtcNow, $tz)
-    $hour, $minute = $Time -split ":"
-    $next = [DateTime]::new($nowLocal.Year, $nowLocal.Month, $nowLocal.Day, [int]$hour, [int]$minute, 0)
-    if ($Frequency -eq "Weekly") {
-        while ($next.DayOfWeek -ne $WeekDay -or $next -le $nowLocal.AddMinutes(10)) { $next = $next.AddDays(1) }
-    } elseif ($next -le $nowLocal.AddMinutes(10)) { $next = $next.AddDays(1) }
-    $startTime = [DateTimeOffset]::new($next, $tz.GetUtcOffset($next))
-
-    $existingSchedule = Get-AzAutomationSchedule -ResourceGroupName $ResourceGroupName `
-        -AutomationAccountName $AutomationAccountName -Name $scheduleName -ErrorAction SilentlyContinue
-    if ($existingSchedule -and $PSCmdlet.ShouldProcess($scheduleName, "Replace schedule")) {
-        try {
-            Unregister-AzAutomationScheduledRunbook -ResourceGroupName $ResourceGroupName `
-                -AutomationAccountName $AutomationAccountName -RunbookName $runbookName `
-                -ScheduleName $scheduleName -Force -ErrorAction Stop | Out-Null
-        } catch { }
-        Remove-AzAutomationSchedule -ResourceGroupName $ResourceGroupName `
-            -AutomationAccountName $AutomationAccountName -Name $scheduleName -Force | Out-Null
-        $existingSchedule = $null
+function Get-TenuVaultScheduleStart {
+    param([string]$ClockTime)
+    $earliest = [DateTimeOffset]::UtcNow.AddMinutes(10)
+    $localDate = [TimeZoneInfo]::ConvertTime($earliest, $tz).Date
+    $hour, $minute = $ClockTime -split ":"
+    $startMinute = [int]$hour * 60 + [int]$minute
+    $step = 1440
+    if ($Frequency -eq "Hourly") {
+        $step = $IntervalHours * 60
+        $startMinute %= $step
     }
-    if (-not $existingSchedule) {
-        Write-Host "Creating schedule '$scheduleName' ($Frequency at $Time $TimeZone, first run $($startTime.ToString('u')))..."
-        if ($PSCmdlet.ShouldProcess($scheduleName, "Create schedule")) {
-            $scheduleParams = @{
-                ResourceGroupName = $ResourceGroupName; AutomationAccountName = $AutomationAccountName
-                Name = $scheduleName; StartTime = $startTime; TimeZone = $TimeZone
-            }
-            if ($Frequency -eq "Daily") { $scheduleParams.DayInterval = 1 }
-            else { $scheduleParams.WeekInterval = 1; $scheduleParams.DaysOfWeek = @($WeekDay) }
-            [void](New-AzAutomationSchedule @scheduleParams)
+    for ($day = 0; $day -le 35; $day++) {
+        $date = $localDate.AddDays($day)
+        if ($Frequency -eq "Weekly" -and $date.DayOfWeek -notin $selectedDays) { continue }
+        if ($Frequency -eq "Monthly") {
+            $target = if ($MonthDay -eq -1) { [DateTime]::DaysInMonth($date.Year, $date.Month) } else { $MonthDay }
+            if ($date.Day -ne $target) { continue }
+        }
+        for ($offset = $startMinute; $offset -lt 1440; $offset += $step) {
+            $next = $date.AddMinutes($offset)
+            for ($shift = 0; $tz.IsInvalidTime($next) -and $shift -lt 1440; $shift++) { $next = $next.AddMinutes(1) }
+            $utcOffset = if ($tz.IsAmbiguousTime($next)) {
+                $tz.GetAmbiguousTimeOffsets($next) | Sort-Object -Descending | Select-Object -First 1
+            } else { $tz.GetUtcOffset($next) }
+            $candidate = [DateTimeOffset]::new($next, $utcOffset)
+            if ($candidate -gt $earliest) { return $candidate }
         }
     }
-    if ($PSCmdlet.ShouldProcess($runbookName, "Link runbook to schedule '$scheduleName'")) {
-        Register-AzAutomationScheduledRunbook -ResourceGroupName $ResourceGroupName `
-            -AutomationAccountName $AutomationAccountName -RunbookName $runbookName `
-            -ScheduleName $scheduleName -Parameters @{ TenantKey = $tenantKey } | Out-Null
-        $linked = $true
+    throw "Could not calculate the first schedule start."
+}
+
+$linked = $false
+if ($GrantGraphRoles -or $GraphRolesGranted) {
+    $linkedCount = 0
+    for ($i = 0; $i -lt $scheduleNames.Count; $i++) {
+        $name = $scheduleNames[$i]
+        $startTime = if ($i -lt $selectedTimes.Count) { Get-TenuVaultScheduleStart $selectedTimes[$i] }
+        Remove-TenuVaultSchedule -Name $name
+        if ($i -ge $selectedTimes.Count) { continue }
+        if ($PSCmdlet.ShouldProcess($name, "Create schedule")) {
+            $scheduleParams = @{
+                ResourceGroupName = $ResourceGroupName; AutomationAccountName = $AutomationAccountName
+                Name = $name; StartTime = $startTime; TimeZone = $TimeZone
+            }
+            switch ($Frequency) {
+                "Hourly" { $scheduleParams.HourInterval = $IntervalHours }
+                "Daily" { $scheduleParams.DayInterval = 1 }
+                "Weekly" { $scheduleParams.WeekInterval = 1; $scheduleParams.DaysOfWeek = $selectedDays }
+                "Monthly" {
+                    $scheduleParams.MonthInterval = 1
+                    # Az.Automation DaysOfMonth defines LastDay = -1.
+                    # https://github.com/Azure/azure-powershell/blob/main/src/Automation/Automation/Cmdlet/NewAzureAutomationSchedule.cs
+                    $scheduleParams.DaysOfMonth = @(if ($MonthDay -eq -1) { "LastDay" } else { $MonthDay })
+                }
+            }
+            [void](New-AzAutomationSchedule @scheduleParams)
+            if ($PSCmdlet.ShouldProcess($runbookName, "Link runbook to schedule '$name'")) {
+                Register-AzAutomationScheduledRunbook -ResourceGroupName $ResourceGroupName `
+                    -AutomationAccountName $AutomationAccountName -RunbookName $runbookName `
+                    -ScheduleName $name -Parameters @{ TenantKey = $tenantKey } | Out-Null
+                $linkedCount++
+            }
+        }
     }
+    $linked = $linkedCount -eq $selectedTimes.Count
 }
 
 # Give required backup setup first use of shared Azure RBAC quota.
@@ -1061,7 +1134,7 @@ if ($changeReportActorsPassed) { $changeReportSummary += $(if ($ChangeReportWith
 Write-Host "  Change reports:      $changeReportSummary"
 if ($principalId) { Write-Host "  Managed identity:    $principalId" }
 if ($alertStatus) { Write-Host "  Failure alert:       $alertStatus" }
-Write-Host "  Schedule:            $(if ($linked) { "$Frequency at $Time $TimeZone ('$scheduleName')" } else { 'not linked yet' })"
+Write-Host "  Schedule:            $(if ($linked) { "$Frequency at $($selectedTimes -join ", ") $TimeZone ('$scheduleName')" } else { 'not linked yet' })"
 Write-Host "  Scope:               $(if ($ExcludedFolders) { "custom, leaving out $ExcludedFolders" } else { $Scope })$(if ($appOnlyExcluded) { "; cloud backups leave out $appOnlyExcluded (no device inventory permission)" })"
 
 if ($consentReceipt) {
@@ -1098,6 +1171,10 @@ Write-Host "scheduleName=$scheduleName"
 Write-Host "frequency=$($Frequency.ToLowerInvariant())"
 Write-Host "time=$Time"
 Write-Host "weekDay=$WeekDay"
+if ($Frequency -ne "Hourly") { Write-Host "times=$($selectedTimes -join ',')" }
+if ($Frequency -eq "Weekly") { Write-Host "weekdays=$($selectedDays -join ',')" }
+if ($Frequency -eq "Hourly") { Write-Host "intervalHours=$IntervalHours" }
+if ($Frequency -eq "Monthly") { Write-Host "monthDay=$MonthDay" }
 Write-Host "timeZone=$TimeZone"
 Write-Host "tenantKey=$tenantKey"
 Write-Host "linked=$($linked.ToString().ToLowerInvariant())"
