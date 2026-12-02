@@ -106,6 +106,8 @@ export async function captureDocs({ main, send, evaluate, go, click, assertText,
       field.dispatchEvent(new Event(field instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }))
     })()`)
     const radio = frequency => evaluate(`document.getElementById('schedule-frequency-${frequency}').click()`)
+    const [earlyTime, lateTime] = await evaluate(`['02:00', '14:00'].map(time =>
+      new Date('2000-01-01T' + time + ':00Z').toLocaleTimeString(undefined, {hour:'2-digit', minute:'2-digit', timeZone:'UTC'}))`)
     const shot = async name => {
       await scrollAll(0)
       await screenshot(name)
@@ -140,7 +142,13 @@ export async function captureDocs({ main, send, evaluate, go, click, assertText,
       await evaluate(`document.querySelector('#schedule-weekdays-label + div button[aria-label="${day}"]').click()`)
     }
     await click('Add time')
-    await assertText('Mon, Wed, Fri at 02:00 and 14:00')
+    await assertText(`Mon, Wed, Fri at ${earlyTime} and ${lateTime}`)
+    const timeRowsAligned = await evaluate(`(() => {
+      const first = document.getElementById('schedule-time').getBoundingClientRect()
+      const second = document.getElementById('schedule-time-2').getBoundingClientRect()
+      return first.left === second.left && first.right === second.right
+    })()`)
+    if (!timeRowsAligned) throw new Error('Schedule time inputs are different widths')
     await shot('backup-schedule-weekly')
 
     await metrics(900, 1100)
@@ -158,7 +166,7 @@ export async function captureDocs({ main, send, evaluate, go, click, assertText,
 
     await radio('interval')
     await setValue('schedule-interval', '6')
-    await assertText('Every 6 hours from 02:00')
+    await assertText(`Every 6 hours from ${earlyTime}`)
     await shot('backup-schedule-interval')
 
     await radio('monthly')
@@ -199,10 +207,14 @@ export async function captureDocs({ main, send, evaluate, go, click, assertText,
     await evaluate('location.reload()')
     await sleep(1500)
     await assertText('Multiple days')
+    const weeklyWarning = 'A weekly schedule can leave up to six days of changes unprotected.'
+    await assertText(weeklyWarning)
     await radio('daily')
     await evaluate(`[...document.querySelectorAll('button')].find(button => button.textContent.trim() === 'Save'
       && button.closest('div.rounded-3xl')?.querySelector('h2')?.textContent === 'Automatic backups').click()`)
     await assertText('Daily and flexible backup schedules')
+    if (await evaluate(`document.body.innerText.includes(${JSON.stringify(weeklyWarning)})`))
+      throw new Error('Community weekly warning is visible alongside the upgrade note')
     await shot('backup-schedule-community')
 
     await metrics(1440, 1400)

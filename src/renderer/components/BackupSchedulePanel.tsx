@@ -7,13 +7,12 @@ import type { Tenant } from "~/contexts/TenantContext"
 import { storageLabel } from "~/lib/storage-label"
 import type { AppPreferences, BackupReaderState, BackupSettings, ScheduleInput } from "../../shared/ipc"
 import { LOCAL_STORAGE_PREFIX } from "../../shared/constants"
-import { describeCloudSchedule } from "../../shared/cloud-backup"
-import { describeSchedule as describeRecurrence, effectiveSchedule, isCommunitySchedule, normalizeSchedule, sameRecurrence, upcomingSlots } from "../../shared/schedule-slots"
+import { effectiveSchedule, isCommunitySchedule, normalizeSchedule, sameRecurrence, upcomingSlots } from "../../shared/schedule-slots"
 import { allows, COMMUNITY_RETENTION_DAYS } from "../../shared/plans"
 import { bridge } from "../lib/bridge"
 import { useCloudBackup } from "../lib/cloud-backup"
 import { tenantLicense, tenantPlan, useLicense } from "../lib/license"
-import { describeSchedule, formatWhen, useRefusals, useSchedules, WEEKDAYS } from "../lib/schedules"
+import { describeCloudSchedule, describeRecurrence, describeSchedule, formatWhen, useRefusals, useSchedules, WEEKDAYS } from "../lib/schedules"
 import { requiresScheduleUpgrade, scheduleDraft, validateScheduleDraft } from "../lib/schedule-draft"
 import { settingsHref } from "../lib/settings-section"
 import { scheduledIdentity } from "../lib/backup-reader-view"
@@ -97,6 +96,7 @@ function TenantSchedule({ tenantId, tenantName, tenant: tenantProp, onStorageCha
   const [connection, setConnection] = useState<TenantConnection | null>(null)
   const [attempted, setAttempted] = useState(false)
   const [upgradeAttempted, setUpgradeAttempted] = useState(false)
+  const showUpgradeNote = upgradeAttempted && community
   const updateDraft = (changes: Partial<ScheduleInput>) => {
     const next = { ...draft, ...changes }
     drafts.set(tenantId, next)
@@ -290,7 +290,7 @@ function TenantSchedule({ tenantId, tenantName, tenant: tenantProp, onStorageCha
             <ScheduleCaption text={caption ?? ""} />
             {attempted && enabled && checked.error && <p id="schedule-validation" role="alert" className="text-sm text-red-600">{checked.error}</p>}
           </div>
-          {upgradeAttempted && community && <UpgradeNote feature="dailySchedule" tenantId={tenantId} />}
+          {showUpgradeNote && <UpgradeNote feature="dailySchedule" tenantId={tenantId} />}
           {draftRuns.length > 0 && <div className="rounded-2xl bg-gray-50 px-4 py-3 text-xs text-gray-700">
             <p className="font-medium text-gray-900">Next runs</p>
             <RunTimes runs={draftRuns} timeZone={checked.schedule?.timeZone} />
@@ -300,7 +300,7 @@ function TenantSchedule({ tenantId, tenantName, tenant: tenantProp, onStorageCha
             : "Runs while TenuVault is running. Manage background backups in Settings."}</p>}
         </div>
 
-        {weeklyMessage && <p className="text-sm text-gray-500">{weeklyMessage}</p>}
+        {!showUpgradeNote && weeklyMessage && <p className="text-sm text-gray-500">{weeklyMessage}</p>}
 
         {license && !tenantPlan(license) && <NoticeCard summary="Automatic backups need an active license."
           action={<Link to="/license" className={noticeActionClass}>Open License</Link>} />}

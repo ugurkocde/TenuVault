@@ -55,7 +55,7 @@ export function ScheduleFields({ id, draft, onChange, community, planMessage, al
             {options.map(([value, label], index) => (
               <button key={value} type="button" role="radio" aria-checked={value === draft.frequency}
                 id={`${id}-frequency-${value}`} tabIndex={value === draft.frequency ? 0 : -1}
-                className={`relative flex min-w-0 flex-col items-center justify-center gap-0.5 rounded-full px-1 py-1.5 text-center text-xs font-medium leading-tight transition-colors duration-200 motion-reduce:transition-none @sm:text-sm ${focus} ${value === draft.frequency ? "text-white" : "text-gray-700 hover:text-gray-900"}`}
+                className={`relative flex min-w-0 items-center justify-center gap-1 rounded-full px-1 py-1.5 text-center text-xs font-medium leading-tight transition-colors duration-200 motion-reduce:transition-none @sm:text-sm ${focus} ${value === draft.frequency ? "text-white" : "text-gray-700 hover:text-gray-900"}`}
                 onClick={() => onChange({ frequency: value })}
                 onKeyDown={(event) => {
                   const direction = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key]
@@ -65,8 +65,8 @@ export function ScheduleFields({ id, draft, onChange, community, planMessage, al
                   onChange({ frequency: next })
                   event.currentTarget.ownerDocument.getElementById(`${id}-frequency-${next}`)?.focus()
                 }}>
-                {label}
-                {value !== "weekly" && badge}
+                <span className="min-w-0 wrap-anywhere">{label}</span>
+                {value !== "weekly" && community && <PlanBadge feature="dailySchedule" className="px-1.5 py-0 leading-none" />}
               </button>
             ))}
           </div>
@@ -95,7 +95,7 @@ export function ScheduleFields({ id, draft, onChange, community, planMessage, al
                 <input id={index === 0 ? `${id}-time` : `${id}-time-${index + 1}`} type="time" value={time} className={field}
                   aria-label={index ? `Time ${index + 1}` : undefined} aria-invalid={attempted && !VALID_TIME.test(time) || undefined}
                   onChange={event => onChange(editScheduleTimes(draft, index, event.target.value))} />
-                {index > 0 && <Button type="button" variant="ghost" size="icon" className="shrink-0"
+                {index === 0 ? <span className="size-10 shrink-0" aria-hidden="true" /> : <Button type="button" variant="ghost" size="icon"
                   aria-label={`Remove ${time || `time ${index + 1}`}`} onClick={() => onChange(editScheduleTimes(draft, index))}>
                   <X className="size-4" aria-hidden="true" />
                 </Button>}

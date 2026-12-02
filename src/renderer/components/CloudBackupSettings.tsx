@@ -12,18 +12,16 @@ import {
   cloudSchedulePortalUrl,
   cloudSetupCommand,
   deployToAzureUrl,
-  describeCloudSchedule,
   nextRunsInZone,
   parseCloudSetup,
 } from "../../shared/cloud-backup"
 import { LOCAL_STORAGE_PREFIX } from "../../shared/constants"
-import { describeSchedule } from "../../shared/schedule-slots"
 import { scheduleDraft, validateScheduleDraft } from "../lib/schedule-draft"
 import { ScheduleFields } from "./ScheduleFields"
 import { normalizeScope, presetOf } from "../../shared/intune/scope"
 import { bridge } from "../lib/bridge"
 import type { CloudBackupState } from "../lib/cloud-backup"
-import { formatWhen } from "../lib/schedules"
+import { describeCloudSchedule, describeRecurrence, formatWhen } from "../lib/schedules"
 import { toast } from "../lib/toast"
 import { UpgradeNote } from "./UpgradeNote"
 
@@ -298,7 +296,7 @@ export function CloudBackupSettings({ tenant, community, cloud, scopeVersion = 0
                   return next
                 })} />
                 {checked.error && tenantId && <p role="alert" className="text-sm text-red-600">{checked.error}</p>}
-                {checked.schedule && <p className="text-sm text-gray-500">{describeSchedule({ ...checked.schedule, timeZone })}</p>}
+                {checked.schedule && <p className="text-sm text-gray-500">{describeRecurrence({ ...checked.schedule, timeZone })}</p>}
                 <div className="space-y-1.5">
                   <label htmlFor="cloud-change-report" className="block text-sm font-medium text-gray-900">Change report by email</label>
                   <select id="cloud-change-report" className={select} value={changeReport} onChange={(e) => setChangeReport(e.target.value as "keep" | "off" | "names" | "full")}>

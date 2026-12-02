@@ -264,8 +264,8 @@ export function nextRunsInZone(schedule: CloudRecurrence, timeZone: string, from
 }
 
 /** One sentence an admin can check against the Azure schedule. */
-export function describeCloudSchedule(config: CloudRecurrence & Pick<CloudBackupConfig, "timeZone" | "linked">): string {
+export function describeCloudSchedule(config: CloudRecurrence & Pick<CloudBackupConfig, "timeZone" | "linked">, formatTime?: (time: string) => string): string {
   if (!config.linked) return "Set up in Azure, schedule not linked yet"
   if (!config.time) return `${{ interval: "Hourly", daily: "Daily", weekly: "Weekly", monthly: "Monthly" }[config.frequency]} in Azure${config.timeZone ? ` (${config.timeZone})` : ""}`
-  return describeSchedule(config)
+  return describeSchedule(config, formatTime)
 }

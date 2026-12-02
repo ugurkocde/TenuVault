@@ -1,11 +1,10 @@
-import { describeSchedule as describeRecurrence } from "../../shared/schedule-slots"
 import { useEffect, useState } from "react"
 import { onboardingLink } from "./OnboardingCard"
 import type { Plan } from "../../shared/plans"
 import type { ScheduleInput } from "../../shared/ipc"
 import { bridge } from "../lib/bridge"
 import { showFeaturePlanError } from "../lib/plan-dialog"
-import { describeSchedule } from "../lib/schedules"
+import { describeRecurrence, describeSchedule } from "../lib/schedules"
 
 /** The schedule the guided setup offers: weekly on Community, daily on the paid plans, at 02:00. */
 export function suggestedSchedule(tenantId: string, plan: Plan | null): ScheduleInput {

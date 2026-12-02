@@ -195,11 +195,11 @@ export function upcomingSlots(schedule: Recurrence, from: Date, count: number): 
   return runs
 }
 
-export function describeSchedule(schedule: Recurrence): string {
-  const times = new Intl.ListFormat("en").format(timesOf(schedule))
+export function describeSchedule(schedule: Recurrence, formatTime = (time: string) => time): string {
   const zone = schedule.timeZone ? ` (${schedule.timeZone})` : ""
+  if (schedule.frequency === "interval") return `Every ${schedule.intervalHours === 1 ? "hour" : `${schedule.intervalHours} hours`} from ${formatTime(schedule.time)}${zone}`
+  const times = new Intl.ListFormat("en").format(timesOf(schedule).map(formatTime))
   switch (schedule.frequency) {
-    case "interval": return `Every ${schedule.intervalHours === 1 ? "hour" : `${schedule.intervalHours} hours`} from ${schedule.time}${zone}`
     case "daily": return `Daily at ${times}${zone}`
     case "monthly": return `Monthly on ${schedule.monthDay === -1 ? "the last day" : `day ${schedule.monthDay}`} at ${times}${zone}`
     case "weekly": {
