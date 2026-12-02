@@ -168,7 +168,11 @@ export function adminCenterLink(folder: string, id: string, item: Item = {}): Ad
     case "CompliancePolicySettings": return intune("Microsoft_Intune_DeviceSettings/DevicesComplianceMenu/~/policySettings", true)
 
     case "GroupPolicyConfigurations":
+    case "ImportedAdmxFiles":
     case "HardwareConfigurations": return DEVICES("configuration")
+    case "SModeSupplementalPolicies": return APPS("overview")
+    case "CorporateDeviceIdentifiers": return ENROLLMENT("corporateDeviceIdentifiers")
+    case "BuiltInRoleAssignments": return ROLES("roles")
     case "ComplianceSettingsPolicies":
     case "ComplianceScripts":
     case "NotificationTemplates": return DEVICES("compliance")
