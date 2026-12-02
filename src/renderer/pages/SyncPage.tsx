@@ -1,5 +1,5 @@
 import { RestoreTargetAccess } from "../components/RestoreAccess"
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { AlertTriangle, ArrowRight, CheckCircle2, Clock, Loader2, Undo2, XCircle } from "lucide-react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useSelectedTenant, useTenants, type Tenant } from "~/contexts/TenantContext"
@@ -85,6 +85,9 @@ function SyncWorkspace({ selected }: { selected: Tenant }) {
   const [targets, setTargets] = useState<string[]>([])
   const [runId, setRunId] = useState<string | null>(null)
   const [reviews, setReviews] = useState<Record<string, ReviewState>>({})
+  const [blockedTargets, setBlockedTargets] = useState<Record<string, boolean>>({})
+  const reportTargetBlocked = useCallback((tenantId: string, blocked: boolean) =>
+    setBlockedTargets(prev => prev[tenantId] === blocked ? prev : { ...prev, [tenantId]: blocked }), [])
   const [planning, setPlanning] = useState(false)
   const [planError, setPlanError] = useState<string | null>(null)
   const [backup, setBackup] = useState<SyncBackup>("new")
@@ -140,6 +143,10 @@ function SyncWorkspace({ selected }: { selected: Tenant }) {
     refetchInterval: (query) => (pending(runId) || query.state.data?.targets.some((target) => target.changeSet?.status === "applying") ? 1500 : false),
   })
   const runTargets = run.data?.targets ?? []
+  const readyTargets = runTargets.filter(target =>
+    readiness(target, reviews[target.targetTenantId], backup, !!tenantOf(target.targetTenantId)?.resources?.storageAccountName).state === "ready")
+  const restoreAccessBlocked = readyTargets.some(({ targetTenantId }) =>
+    tenantOf(targetTenantId)?.credentials && blockedTargets[targetTenantId] !== false)
   // This screen's requests and their errors for the run shown, by target tenant.
   const requestOf = (target: SyncTarget) => (runId && target.promotionId ? `${runId}:${target.promotionId}` : "")
   const shownActive = new Set(runTargets.filter((target) => active.has(requestOf(target))).map((target) => target.targetTenantId))
@@ -229,7 +236,10 @@ function SyncWorkspace({ selected }: { selected: Tenant }) {
     setPlanError(null)
     setReviews({})
     // A new review starts from its own plan; planning again for the acknowledgement keeps the targets shown.
-    if (!acknowledgeRedacted) setRunId(null)
+    if (!acknowledgeRedacted) {
+      setRunId(null)
+      setBlockedTargets({})
+    }
     setStep(3)
     try {
       const items = Object.values(chosen)
@@ -262,6 +272,7 @@ function SyncWorkspace({ selected }: { selected: Tenant }) {
     setNotes({})
     setErrors({})
     setDiscarding({ busy: false, error: null })
+    setBlockedTargets({})
     setStep(3)
     try {
       const detail = await fetchRun(id)
@@ -329,7 +340,7 @@ function SyncWorkspace({ selected }: { selected: Tenant }) {
   }
 
   const approveAndSync = () => {
-    if (!runId) return
+    if (!runId || restoreAccessBlocked) return
     const forRun = runId
     const left: Record<string, string> = {}
     const ready = runTargets.filter((target) => {
@@ -430,10 +441,10 @@ function SyncWorkspace({ selected }: { selected: Tenant }) {
         />
       )}
 
-      {step === 3 && targets.flatMap(id => {
+      {step === 3 && readyTargets.flatMap(({ targetTenantId: id, changeSet }) => {
         const target = tenantOf(id)
-        return target?.credentials ? [<RestoreTargetAccess key={id} credentials={target.credentials} name={target.name}
-          folders={Object.values(chosen).map(policy => policy.folder)} />] : []
+        return target?.credentials && changeSet ? [<RestoreTargetAccess key={id} credentials={target.credentials} name={target.name}
+          folders={changeSet.operations.map(operation => operation.folder)} onBlockedChange={blocked => reportTargetBlocked(id, blocked)} />] : []
       })}
 
       {step === 3 && (
@@ -455,6 +466,7 @@ function SyncWorkspace({ selected }: { selected: Tenant }) {
           }}
           onBack={() => { abandonPlan(); setStep(2) }}
           onApprove={approveAndSync}
+          restoreAccessBlocked={restoreAccessBlocked}
           busy={pending(runId)}
         />
       )}

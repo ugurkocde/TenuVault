@@ -31,7 +31,7 @@ vi.mock("../../src/renderer/lib/bridge", () => ({
         services: [{ id: "intune", access: "backup", enabled: true, areas: [] }],
       })),
     },
-    auth: { connection: vi.fn(async () => ({ clientId: state.appId, graphScopes: state.graphScopes })) },
+    auth: { refreshRestoreAccess: vi.fn(async () => {}), connection: vi.fn(async () => ({ clientId: state.appId, graphScopes: state.graphScopes })) },
     services: { status: vi.fn(async () => ({})), previewAddition: state.preview, cancelAddition: vi.fn(async () => {}) },
   },
 }))

@@ -937,7 +937,7 @@ export async function applyChangeSet(deps: FeatureDeps, tenantId: string, id: st
         continue
       }
       if (outcome.state === "rejected") {
-        saveResult(deps, tenant, id, operation.key, { ...attempt, status: "failed", objectId: outcome.objectId, message: `Microsoft Graph rejected the write; nothing was changed. ${outcome.message}`, at: at() }, actor, `${operation.name} was rejected`)
+        saveResult(deps, tenant, id, operation.key, { ...attempt, status: "failed", objectId: outcome.objectId, message: outcome.notSent ? `Not sent, nothing was changed. ${outcome.message}` : `Microsoft Graph rejected the write; nothing was changed. ${outcome.message}`, at: at() }, actor, `${operation.name} was rejected`)
         continue
       }
       if (outcome.state === "unknown") {

@@ -26,6 +26,7 @@ import { PermissionsNotActiveError } from "./grant-wait"
 import type { PackConsentCode } from "../../shared/pack-consent"
 import type { StoredAccount } from "./stores"
 import type { StagedSignIn } from "./tenant-connections"
+import type { SilentPackProof } from "./restore-access-refresh"
 import type { AppDeviceCode } from "../../shared/app-sources/types"
 
 export interface AuthHost {
@@ -402,7 +403,7 @@ export class AuthManager {
    * Check a pack again with a fresh silent token for an account already in `cache`, while Microsoft applies a
    * consent it confirmed. Never opens a browser. Throws AADSTS65001 while the pack's scopes are missing.
    */
-  async silentPackCheck(stored: Pick<StoredAccount, "tenantId" | "homeAccountId">, cache: ICachePlugin, pack: PermissionPack): Promise<void> {
+  async silentPackCheck(stored: Pick<StoredAccount, "tenantId" | "homeAccountId">, cache: ICachePlugin, pack: PermissionPack): Promise<SilentPackProof> {
     const tenant = normalizeGuid(stored.tenantId)
     const app = this.createApp(TENUVAULT_CLIENT_ID, cache, true)
     const cached = await this.findAccount(app, stored.homeAccountId)
@@ -414,9 +415,11 @@ export class AuthManager {
       if (!result?.accessToken || !matchesSelectedAccount(account, result) || (identity.decoded && (identity.tenantId !== tenant || identity.clientId !== TENUVAULT_CLIENT_ID))) {
         throw new ConnectionSwitchError("switch_failed", "Microsoft returned an access token that could not be verified for this tenant and app. Sign in again.")
       }
-      if (missingPackScopes(pack.scopes, sharedTokenScopes(result.accessToken, this.tokenGrants.get(app)?.forResult(result).grantedScopes)).length) {
+      const scopes = sharedTokenScopes(result.accessToken, this.tokenGrants.get(app)?.forResult(result).grantedScopes)
+      if (missingPackScopes(pack.scopes, scopes).length) {
         throw new ConnectionSwitchError("AADSTS65001", `${pack.label} approval is still needed. (AADSTS65001)`)
       }
+      return { tenantId: identity.tenantId ?? tenant, clientId: identity.clientId ?? TENUVAULT_CLIENT_ID, homeAccountId: account.homeAccountId, scopes }
     } catch (error) {
       throw sharedSignInFailure(error, true)
     }
