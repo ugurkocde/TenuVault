@@ -1,3 +1,4 @@
+import { CreateRefusedError } from "../../../shared/intune/corporate-identifiers"
 import { dispatchIdentityRestore } from "../../restore/dispatch"
 import { approvalMessage, type ApprovalSignal } from "../../../shared/intune/approval"
 import { readLive, type GraphCall } from "../../../portal/lib/policies/graph-restore"
@@ -218,8 +219,10 @@ export async function writeOperation(
     if (!created.ok && created.approval) return blocked(created, null)
     if (!created.ok) return created.rejected ? { state: "rejected", objectId: null, message: created.message } : { state: "unknown", objectId: null, message: created.message }
     let id: unknown
-    // Intune answering that it did not create the object is a definite refusal, not an unknown outcome.
-    try { id = (type.created ? type.created(created.body) : created.body).id } catch (error) { return { state: "rejected", objectId: null, message: error instanceof Error ? error.message : String(error) } }
+    try { id = (type.created ? type.created(created.body) : created.body).id } catch (error) {
+      if (error instanceof CreateRefusedError) return { state: "rejected", objectId: null, message: error.message }
+      // An unreadable result leaves the ID unknown, just like a response without an ID.
+    }
     if (!isGraphId(id)) return { state: "unknown", objectId: null, message: "Microsoft Graph did not return a valid ID for the created object. Check Intune before retrying." }
     onCreated(id)
     for (const step of plan.steps.map((entry) => resolveStep(entry, id))) {

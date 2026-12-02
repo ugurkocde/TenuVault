@@ -1,3 +1,4 @@
+import { corporateIdentifierImportError, CreateRefusedError } from "../../../shared/intune/corporate-identifiers"
 import { bindRestoreConnection, dispatchIdentityRestore } from "../../../main/restore/dispatch"
 import { graphContinuation } from "../../../shared/graph-continuation"
 import { auditChanges } from "../audit/restore-changes"
@@ -226,7 +227,9 @@ export function graphCaller(token: string, fetchImpl: typeof fetch = fetch, opti
         // Do not retry earlier than a server delay that exceeds our bounded retry window.
         if (delay <= 30_000) { await sleep(delay); continue }
       }
-      if (key && response.ok && (!createsObject || typeof parsed.id === "string")) saveWrite({ key, tenant: options.tenant!, method, path, at: new Date().toISOString(), state: "complete", label, ...(callOptions.sourceId ? { sourceId: callOptions.sourceId } : {}), ...(typeof parsed.id === "string" ? { objectId: parsed.id } : {}) })
+      const importError = key && response.ok ? corporateIdentifierImportError(path, parsed) : undefined
+      if (key && importError instanceof CreateRefusedError) removeWrite(key)
+      if (key && response.ok && !importError && (!createsObject || typeof parsed.id === "string")) saveWrite({ key, tenant: options.tenant!, method, path, at: new Date().toISOString(), state: "complete", label, ...(callOptions.sourceId ? { sourceId: callOptions.sourceId } : {}), ...(typeof parsed.id === "string" ? { objectId: parsed.id } : {}) })
       const approval = approvalSignal(response.status, parsed, response.headers)
       return { status: response.status, body: parsed, ...(successfulCount ? { rawBody: text } : {}), ...(approval ? { approval } : {}) }
     }
@@ -475,7 +478,7 @@ export class Restorer {
     if (created.status >= 300) return { success: false, path, retryable: created.status < 500 && created.status !== 408, auditPlanned: planned, auditUncertain: created.status >= 500 || created.status === 408, error: writeError(type, created.body, created.status) }
     let createdObject: Item
     try { createdObject = type.created ? type.created(created.body) : created.body }
-    catch (error) { return { success: false, path, retryable: false, auditPlanned: planned, auditUncertain: true, error: error instanceof Error ? error.message : String(error) } }
+    catch (error) { return { success: false, path, retryable: false, auditPlanned: planned, auditUncertain: !(error instanceof CreateRefusedError), error: error instanceof Error ? error.message : String(error) } }
     const id = String(createdObject.id ?? "")
     if (!id) return { success: false, path, retryable: false, auditPlanned: planned, auditUncertain: true, error: `Microsoft Graph did not return an ID. Check ${restoreAdminCenter(type.folder)} before retrying.` }
     if (typeof snapshot.id === "string" && !this.reviewed.has(snapshot.id.toLowerCase())) this.remapped.set(snapshot.id, id)
@@ -691,6 +694,12 @@ export class Restorer {
         } })
         if (!response.approval) {
           if (response.status < 300) {
+            const error = corporateIdentifierImportError(step.path, response.body)
+            if (error) {
+              const uncertain = !(error instanceof CreateRefusedError)
+              if (stepResults) stepResults[index + 1]!.outcome = uncertain ? "uncertain" : "failed"
+              return { ...base, success: false, partial: priorSteps > 0 || index > 0, retryable: false, auditUncertain: uncertain, error: error.message }
+            }
             if (stepResults) stepResults[index + 1]!.outcome = "applied"
             applied.push(...plannedByStep[index]!)
             checkpoint()
@@ -852,7 +861,11 @@ export class Restorer {
     // A type created through an action answers with a result list; its hook reads the created object, or says it was not created.
     let created: Item = response
     if (!record.objectId && type.created) {
-      try { created = type.created(response) } catch (error) { return { success: false, path: record.backupPath, retryable: false, auditUncertain: true, error: error instanceof Error ? error.message : String(error) } }
+      try { created = type.created(response) } catch (error) { return { success: false, path: record.backupPath, retryable: false, auditUncertain: !(error instanceof CreateRefusedError), error: error instanceof Error ? error.message : String(error) } }
+    }
+    if (record.objectId && !record.continuationPending) {
+      const error = corporateIdentifierImportError(record.step.path, response)
+      if (error) return { success: false, path: record.backupPath, policyId: record.objectId, retryable: false, auditUncertain: !(error instanceof CreateRefusedError), error: error.message }
     }
     const id = record.objectId ?? (typeof created.id === "string" ? created.id : undefined)
     const confirmed = record.auditPlanned ?? [record.step.kind === "assignments"
