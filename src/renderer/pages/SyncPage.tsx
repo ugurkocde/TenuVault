@@ -1,5 +1,5 @@
 import { RestoreTargetAccess } from "../components/RestoreAccess"
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { AlertTriangle, ArrowRight, CheckCircle2, Clock, Loader2, Undo2, XCircle } from "lucide-react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useSelectedTenant, useTenants, type Tenant } from "~/contexts/TenantContext"
@@ -85,6 +85,10 @@ function SyncWorkspace({ selected }: { selected: Tenant }) {
   const [targets, setTargets] = useState<string[]>([])
   const [runId, setRunId] = useState<string | null>(null)
   const [reviews, setReviews] = useState<Record<string, ReviewState>>({})
+  const [blockedTargets, setBlockedTargets] = useState<Record<string, boolean>>({})
+  const reportTargetBlocked = useCallback((tenantId: string, blocked: boolean) =>
+    setBlockedTargets(prev => prev[tenantId] === blocked ? prev : { ...prev, [tenantId]: blocked }), [])
+  const restoreAccessBlocked = targets.some(id => tenantOf(id)?.credentials && blockedTargets[id] !== false)
   const [planning, setPlanning] = useState(false)
   const [planError, setPlanError] = useState<string | null>(null)
   const [backup, setBackup] = useState<SyncBackup>("new")
@@ -229,7 +233,10 @@ function SyncWorkspace({ selected }: { selected: Tenant }) {
     setPlanError(null)
     setReviews({})
     // A new review starts from its own plan; planning again for the acknowledgement keeps the targets shown.
-    if (!acknowledgeRedacted) setRunId(null)
+    if (!acknowledgeRedacted) {
+      setRunId(null)
+      setBlockedTargets({})
+    }
     setStep(3)
     try {
       const items = Object.values(chosen)
@@ -262,6 +269,7 @@ function SyncWorkspace({ selected }: { selected: Tenant }) {
     setNotes({})
     setErrors({})
     setDiscarding({ busy: false, error: null })
+    setBlockedTargets({})
     setStep(3)
     try {
       const detail = await fetchRun(id)
@@ -329,7 +337,7 @@ function SyncWorkspace({ selected }: { selected: Tenant }) {
   }
 
   const approveAndSync = () => {
-    if (!runId) return
+    if (!runId || restoreAccessBlocked) return
     const forRun = runId
     const left: Record<string, string> = {}
     const ready = runTargets.filter((target) => {
@@ -433,7 +441,7 @@ function SyncWorkspace({ selected }: { selected: Tenant }) {
       {step === 3 && targets.flatMap(id => {
         const target = tenantOf(id)
         return target?.credentials ? [<RestoreTargetAccess key={id} credentials={target.credentials} name={target.name}
-          folders={Object.values(chosen).map(policy => policy.folder)} />] : []
+          folders={Object.values(chosen).map(policy => policy.folder)} onBlockedChange={blocked => reportTargetBlocked(id, blocked)} />] : []
       })}
 
       {step === 3 && (
@@ -455,6 +463,7 @@ function SyncWorkspace({ selected }: { selected: Tenant }) {
           }}
           onBack={() => { abandonPlan(); setStep(2) }}
           onApprove={approveAndSync}
+          restoreAccessBlocked={restoreAccessBlocked}
           busy={pending(runId)}
         />
       )}

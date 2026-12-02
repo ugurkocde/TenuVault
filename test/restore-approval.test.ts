@@ -394,3 +394,60 @@ describe("corporate identifier import outcomes", () => {
     expect(await needsApproval.completeApproval(restoreApprovals(tenant)[0]!)).toMatchObject(failure)
   })
 })
+
+it("removes a pre-dispatch refusal from the journal so the same write can be attempted again", async () => {
+  const refused = Object.assign(new Error("Restore access is missing"), { name: "FetchPreconditionError" })
+  const fetcher = vi.fn<typeof fetch>()
+    .mockRejectedValueOnce(new Error("Fetch refused", { cause: refused }))
+    .mockResolvedValueOnce(Response.json({ id }, { status: 201 }))
+  const graph = graphCaller("token", fetcher, { tenant })
+  const body = { name: "Example" }
+  await expect(graph("POST", "deviceManagement/configurationPolicies", body)).rejects.toThrow("Fetch refused")
+  expect(writeRecords()).toEqual([])
+  await expect(graph("POST", "deviceManagement/configurationPolicies", body)).resolves.toMatchObject({ status: 201 })
+  expect(fetcher).toHaveBeenCalledTimes(2)
+  expect(writeRecords()).toMatchObject([{ state: "complete" }])
+})
+
+it.each([
+  { enabled: true, reply: 201, count: 2, status: 201 },
+  { enabled: true, reply: 403, count: 2, status: 403 },
+  { enabled: false, reply: 201, count: 1, status: 403 },
+])("retries a forbidden write only once after recent consent ($enabled, $reply)", async ({ enabled, reply, count, status }) => {
+  const fetcher = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json({}, { status: 403 }))
+    .mockResolvedValueOnce(Response.json({ id }, { status: reply }))
+  const sleep = vi.fn(async () => {})
+  const refreshToken = vi.fn(async () => "fresh-token")
+  const graph = graphCaller("original-token", fetcher, { tenant, sleep, refreshToken, retryForbiddenWrite: () => enabled })
+  await expect(graph("POST", "deviceManagement/configurationPolicies", { name: "Example" })).resolves.toMatchObject({ status })
+  expect(fetcher).toHaveBeenCalledTimes(count)
+  expect(new Headers(fetcher.mock.calls[0]?.[1]?.headers).get("authorization")).toBe("Bearer original-token")
+  expect(refreshToken).toHaveBeenCalledTimes(count - 1)
+  if (enabled) {
+    expect(sleep).toHaveBeenCalledExactlyOnceWith(5_000)
+    expect(new Headers(fetcher.mock.calls[1]?.[1]?.headers).get("authorization")).toBe("Bearer fresh-token")
+  }
+})
+
+it("keeps an unsent restore step failed and offers a repair after access is granted", async () => {
+  const refused = Object.assign(new Error("Restore access is missing"), { name: "FetchPreconditionError" })
+  const server = lab()
+  let allowed = false
+  const fetcher: typeof fetch = async (url, init) => {
+    if (!allowed && String(url).endsWith("/assign") && init?.method === "POST") throw refused
+    if (allowed && String(url).endsWith("/assign") && init?.method === "POST") return Response.json({ id })
+    return server.fetcher(url, init)
+  }
+  const restorer = new Restorer(graphCaller("token", fetcher, { tenant }), { mode: "copy", assignments: true, approvalContext: context, repairScope: tenant })
+  await restorer.restore(path, snapshot)
+  server.approve()
+  const outcome = await restorer.completeApproval(restoreApprovals(tenant).find(record => record.id === code)!)
+  expect(outcome).toMatchObject({ success: false, auditUncertain: false, retryable: true, repairToken: expect.any(String),
+    error: "Not sent, nothing was changed: Restore access is missing",
+    auditSteps: [{ outcome: "applied" }, { outcome: "failed" }],
+  })
+  expect(writeRecords().every(record => record.state === "complete")).toBe(true)
+  allowed = true
+  await expect(restorer.repair(path, outcome.repairToken!)).resolves.toMatchObject({ success: true })
+})

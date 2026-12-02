@@ -100,6 +100,7 @@ export interface FeatureAccessOptions {
   tokenFor: (tenantId: string, clientId: string, scope: string, forceRefresh?: boolean) => Promise<{ accessToken: string }>
   fetch: typeof fetch
   dispatch: (request: Request) => Promise<Response>
+  restoreAccessRecentlyVerified?: (tenantId: string) => boolean
   tenantProfile: (tenantId: string) => Pick<TenantProfile, "clientId" | "storageAccountName"> | null
 }
 
@@ -119,6 +120,7 @@ export function featureAccess(options: FeatureAccessOptions): Pick<FeatureDeps, 
       const token = await options.tokenFor(tenantId, clientId, GRAPH_SCOPE)
       return graphCaller(token.accessToken, options.fetch, {
         tenant: journal ? tenantId.toLowerCase() : undefined,
+        retryForbiddenWrite: () => options.restoreAccessRecentlyVerified?.(tenantId) === true,
         refreshToken: async () => (await options.tokenFor(tenantId, clientId, GRAPH_SCOPE, true)).accessToken,
       })
     },

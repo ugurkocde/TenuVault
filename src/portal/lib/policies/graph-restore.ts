@@ -1,4 +1,5 @@
 import { corporateIdentifierImportError, CreateRefusedError } from "../../../shared/intune/corporate-identifiers"
+import { fetchPrecondition } from "../../../shared/fetch-precondition"
 import { bindRestoreConnection, dispatchIdentityRestore } from "../../../main/restore/dispatch"
 import { graphContinuation } from "../../../shared/graph-continuation"
 import { auditChanges } from "../audit/restore-changes"
@@ -150,6 +151,7 @@ const MAX_LIST_PAGES = 5_000
 
 export interface GraphRetryOptions {
   refreshToken?: () => Promise<string>
+  retryForbiddenWrite?: () => boolean
   tenant?: string
   sleep?: (milliseconds: number) => Promise<void>
   /** Default per-attempt check for calls made through this caller. */
@@ -192,6 +194,7 @@ export function graphCaller(token: string, fetchImpl: typeof fetch = fetch, opti
       }
     }
     let refreshed = false
+    let retriedForbidden = false
     for (let attempt = 0; attempt < 4; attempt++) {
       beforeAttempt?.()
       if (key) saveWrite({ key, tenant: options.tenant!, method, path, at: new Date().toISOString(), state: "uncertain", label, ...(callOptions.sourceId ? { sourceId: callOptions.sourceId } : {}) })
@@ -205,6 +208,7 @@ export function graphCaller(token: string, fetchImpl: typeof fetch = fetch, opti
           signal: AbortSignal.timeout(60_000),
         })
       } catch (error) {
+        if (key && fetchPrecondition(error)) removeWrite(key)
         if (method === "GET" && attempt < 3) { await sleep(1000 * 2 ** attempt); continue }
         throw error
       }
@@ -212,11 +216,20 @@ export function graphCaller(token: string, fetchImpl: typeof fetch = fetch, opti
       const successfulCount = response.ok && path.endsWith("/$count")
       let parsed: Item = {}
       try { parsed = text && !successfulCount ? JSON.parse(text) as Item : {} } catch { /* An unreadable success remains uncertain. */ }
+      const approval = approvalSignal(response.status, parsed, response.headers)
       const rejected = response.status >= 400 && response.status < 500 && response.status !== 408
       if (key && rejected) removeWrite(key)
       if (response.status === 401 && options.refreshToken && !refreshed && attempt < 3 && !callOptions.noRetry) {
         beforeAttempt?.()
         refreshed = true; token = await options.refreshToken(); continue
+      }
+      if (response.status === 403 && !approval && method !== "GET" && !retriedForbidden && attempt < 3 &&
+        !callOptions.noRetry && options.refreshToken && options.retryForbiddenWrite?.()) {
+        retriedForbidden = true
+        await sleep(5_000)
+        beforeAttempt?.()
+        token = await options.refreshToken()
+        continue
       }
       const retry = !callOptions.noRetry && (response.status === 429 || (method === "GET" && [408, 500, 502, 503, 504].includes(response.status)))
       if (retry && attempt < 3) {
@@ -230,7 +243,6 @@ export function graphCaller(token: string, fetchImpl: typeof fetch = fetch, opti
       const importError = key && response.ok ? corporateIdentifierImportError(path, parsed) : undefined
       if (key && importError instanceof CreateRefusedError) removeWrite(key)
       if (key && response.ok && !importError && (!createsObject || typeof parsed.id === "string")) saveWrite({ key, tenant: options.tenant!, method, path, at: new Date().toISOString(), state: "complete", label, ...(callOptions.sourceId ? { sourceId: callOptions.sourceId } : {}), ...(typeof parsed.id === "string" ? { objectId: parsed.id } : {}) })
-      const approval = approvalSignal(response.status, parsed, response.headers)
       return { status: response.status, body: parsed, ...(successfulCount ? { rawBody: text } : {}), ...(approval ? { approval } : {}) }
     }
     throw new Error("Microsoft Graph retry limit reached")
@@ -419,6 +431,8 @@ export class Restorer {
       if (blocker) return { success: false, path, action: "skipped", error: blocker }
       return withNote(await this.create(type, path, source, snapshot, assignments))
     } catch (error) {
+      const refusal = fetchPrecondition(error)
+      if (refusal) return { success: false, path, retryable: true, auditUncertain: false, error: `Not sent, nothing was changed: ${refusal.message}` }
       return { success: false, path, retryable: false, auditUncertain: this.writeDispatched, error: error instanceof Error ? error.message : String(error) }
     }
   }
@@ -709,7 +723,12 @@ export class Restorer {
           safeToRetry = response.status < 500 && response.status !== 408
         }
       } catch (error) {
-        message = `Write outcome unknown: ${error instanceof Error ? error.message : String(error)}. Check ${restoreAdminCenter(type.folder)} before retrying.`
+        const refusal = fetchPrecondition(error)
+        if (refusal) {
+          dispatched = false
+          safeToRetry = true
+          message = `Not sent, nothing was changed: ${refusal.message}`
+        } else message = `Write outcome unknown: ${error instanceof Error ? error.message : String(error)}. Check ${restoreAdminCenter(type.folder)} before retrying.`
       }
       if (response?.approval) {
         if (stepResults) stepResults[index + 1]!.outcome = "pending"

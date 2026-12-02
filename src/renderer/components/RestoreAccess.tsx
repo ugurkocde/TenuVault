@@ -22,7 +22,7 @@ export function useRestoreAccess(credentials: Credentials | undefined, active: b
   const method = isTenuVaultApp(clientId) ? "tenuvaultApp" : "ownApp"
   const [report, setReport] = useState<ConnectionHealthReport | null>(null)
   const [verified, setVerified] = useState<{ tenantId: string; scopes: string[] } | null>(null)
-  const [checking, setChecking] = useState(false)
+  const [checking, setChecking] = useState(active)
   const [error, setError] = useState("")
   const generation = useRef(0)
   const refresh = useCallback(async (again = false) => {
@@ -33,7 +33,10 @@ export function useRestoreAccess(credentials: Credentials | undefined, active: b
     try {
       const [health, connection] = await Promise.all([
         bridge.health.check(tenantId, again),
-        method === "tenuvaultApp" ? bridge.auth.connection(tenantId) : null,
+        method === "tenuvaultApp" ? (async () => {
+          await bridge.auth.refreshRestoreAccess(tenantId)
+          return bridge.auth.connection(tenantId)
+        })() : null,
       ])
       if (sent !== generation.current) return
       if (health.tenantId.toLowerCase() === tenantId && health.clientId.toLowerCase() === clientId) setReport(health)
@@ -99,13 +102,18 @@ export function RestoreAccess({ credentials, issues, checking, error, onCheck }:
 }) {
   const { tenantId, appId: clientId } = credentials
   const services = [...new Set(issues.map(issue => issue.label))]
-  const accessLink = issues.every(issue => issue.method === "tenuvaultApp" && issue.enabled)
-    ? settingsHref("signin", `sign-in-${tenantId.toLowerCase()}`)
-    : `${settingsHref("services")}&tenant=${encodeURIComponent(tenantId)}`
+  const restoreIssues = issues.filter(issue => issue.method === "tenuvaultApp" && issue.enabled)
+  const needsSettings = restoreIssues.length < issues.length
   return <div className="space-y-2" data-no-select>
     {services.length > 0 && <NoticeCard
       summary={services.length === 1 ? `Needs restore access for ${services[0]}.` : `Needs restore access for ${services.length} services.`}
-      action={<Link className={noticeActionClass} to={accessLink}>Add access</Link>}
+      action={<>
+        {restoreIssues.map(issue => <TenuVaultConsent key={issue.id} tenantId={tenantId}
+          label={issues.length === 1 ? "Add access" : `Add access for ${issue.label}`}
+          plan={{ packs: [servicePack(issue.id, "restore", issue.areas)] }} active
+          restore={{ id: issue.id, label: MODULE_BY_ID.get(issue.id)!.label }} onRestoreVerified={() => void onCheck()} />)}
+        {needsSettings && <Link className={noticeActionClass} to={`${settingsHref("services")}&tenant=${encodeURIComponent(tenantId)}`}>Add access</Link>}
+      </>}
       details={<>
         {services.map(label => {
           const related = issues.filter(issue => issue.label === label)
@@ -115,10 +123,7 @@ export function RestoreAccess({ credentials, issues, checking, error, onCheck }:
             {related.map(issue => {
               const module = MODULE_BY_ID.get(issue.id)!
               return issue.method === "tenuvaultApp"
-                ? issue.enabled
-                  ? <TenuVaultConsent key={issue.id} tenantId={tenantId} plan={{ packs: [servicePack(issue.id, "restore", issue.areas)] }} active
-                    restore={{ id: issue.id, label: module.label }} onRestoreVerified={() => void onCheck()} />
-                  : <p key={issue.id}>Turn on {module.label} in Services and permissions.</p>
+                ? !issue.enabled && <p key={issue.id}>Turn on {module.label} in Services and permissions.</p>
                 : <PermissionRoutes key={issue.id} report={{ tenantId, clientId }} missing={issue.missing} inApp restoring />
             })}
           </section>

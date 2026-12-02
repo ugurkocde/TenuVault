@@ -1,3 +1,6 @@
+import { PACK_REQUIRED } from "../../src/shared/services/modules"
+import { TENUVAULT_CLIENT_ID } from "../../src/shared/tenant-connection"
+import { servicePack } from "../../src/shared/services/permission-packs"
 import { act, createElement } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { readFileSync } from "node:fs"
@@ -30,7 +33,24 @@ vi.mock("../../src/renderer/lib/license", async (original) => ({
   useLicense: () => ({ status: { plan: plan.current, tenants: [] }, signedInTenantIds: new Set(), error: null, refresh: async () => undefined }),
   useTenantPlan: () => plan.current,
 }))
-vi.mock("../../src/renderer/lib/bridge", () => ({ bridge: { license: { open: async (...args: unknown[]) => { opened.push(args) } }, app: { info: async () => ({}) } } }))
+const access = vi.hoisted(() => ({ scopes: [] as string[], refresh: vi.fn(async (_tenant: string) => {}), consent: vi.fn() }))
+vi.mock("../../src/renderer/lib/bridge", () => ({
+  bridge: {
+    license: { open: async (...args: unknown[]) => { opened.push(args) } },
+    app: { info: async () => ({}) },
+    health: { check: async (tenantId: string) => ({
+      tenantId, clientId: TENANTS.find(tenant => tenant.credentials.tenantId === tenantId)?.credentials.appId,
+      granted: null, services: [{ id: "intune", enabled: true, areas: [] }],
+    }) },
+    auth: {
+      refreshRestoreAccess: access.refresh,
+      connection: async (tenantId: string) => ({
+        clientId: TENANTS.find(tenant => tenant.credentials.tenantId === tenantId)?.credentials.appId, graphScopes: access.scopes,
+      }),
+      restorePackConsent: access.consent,
+    },
+  },
+}))
 vi.mock("../../src/renderer/lib/plan-dialog", () => ({ showFeaturePlanError: () => false }))
 
 import SyncPage from "../../src/renderer/pages/SyncPage"
@@ -44,6 +64,7 @@ interface Scenario {
   items: Record<string, { action: "create" | "update"; same?: boolean; inSync?: boolean; findings?: (acknowledged: boolean) => Array<{ code: string; severity: string; message: string }>; warnings?: string[] }>
   /** Targets whose first apply fails after writing nothing. */
   failFirstApply: string[]
+  applyFailureMessage?: string
   /** Targets whose approval is refused; their change set stays in review. */
   failApprove?: string[]
   /** Targets whose first apply fails at the backup, before anything is captured or written. */
@@ -154,8 +175,9 @@ function server(tenantId: string, action: string, body: Record<string, unknown>)
       changeSet.preChange = { capturedAt: "2026-11-09T10:02:00Z", backupFolder: choice === "none" ? null : "backup-1", captureId: "c", objects: [] }
       if (scenario.failFirstApply.includes(tenantId) && !failed.has(tenantId)) {
         failed.add(tenantId)
-        Object.assign(changeSet, { status: "failed", lastError: "Intune answered 403: the account cannot create this policy type.", results: { "op-1": { status: "failed", objectId: null, message: "Intune answered 403: the account cannot create this policy type.", readBack: null, attempts: 1, at: "2026-11-09T10:03:00Z" } } })
-        return { status: 502, body: { error: "Intune answered 403: the account cannot create this policy type." } }
+        const message = scenario.applyFailureMessage ?? "Intune answered 403: the account cannot create this policy type."
+        Object.assign(changeSet, { status: "failed", lastError: message, results: { "op-1": { status: "failed", objectId: null, message, readBack: null, attempts: 1, at: "2026-11-09T10:03:00Z" } } })
+        return { status: 502, body: { error: message } }
       }
       Object.assign(changeSet, { status: "applied", lastError: null, results: { "op-1": { status: "verified", objectId: `new-${tenantId.slice(0, 4)}`, message: null, readBack: "match", attempts: 1, at: "2026-11-09T10:03:00Z" } } })
       return { status: 200, body: { promotion: target.promotion, changeSet } }
@@ -166,6 +188,10 @@ function server(tenantId: string, action: string, body: Record<string, unknown>)
 
 beforeEach(() => {
   plan.current = "msp"
+  TENANTS[1]!.credentials.appId = "app"
+  access.scopes = []
+  access.refresh.mockReset()
+  access.consent.mockReset()
   opened.length = 0
   calls = []
   runs = new Map()
@@ -319,6 +345,27 @@ describe("Sync page plans", () => {
 })
 
 describe("Sync review", () => {
+  it("blocks approval until a target has restore access and opens its restore consent from Add access", async () => {
+    TENANTS[1]!.credentials.appId = TENUVAULT_CLIENT_ID
+    const target = TENANTS[1]!
+    access.consent.mockResolvedValue({ status: "verified" })
+    const container = await render()
+    await toReview(container, [target.name])
+    const approve = () => button(container, /^Approve and copy/)!
+    expect(approve().disabled).toBe(true)
+    expect(access.refresh).toHaveBeenCalledWith(B)
+    expect(container.querySelector("a[href*='sign-in']")).toBeNull()
+    await click(button(container, "Add access"))
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!
+    expect(dialog.textContent).toContain("Allow restore for Intune")
+    expect(dialog.querySelector("select")?.value).toBe("intune-restore")
+    access.refresh.mockImplementation(async () => { access.scopes = servicePack("intune", "restore").scopes })
+    await click(button(dialog, "Check again"))
+    await until(() => !approve().disabled, "restore access verified")
+    expect(access.consent).toHaveBeenCalledExactlyOnceWith(B, "intune", "check")
+    expect(container.textContent).not.toContain("Needs restore access")
+  })
+
   it("B1 status chip and B4: per-target rows and warnings, no reviewer or note, OIB backup wording", async () => {
     const container = await render()
     await until(() => container.textContent?.includes("Up to date in Contoso Germany") === true, "status chip")
@@ -405,6 +452,23 @@ describe("Sync review", () => {
 })
 
 describe("Sync apply and result", () => {
+  it("offers restore access and keeps Retry failed after a target write is refused before dispatch", async () => {
+    const target = TENANTS[1]!
+    target.credentials.appId = TENUVAULT_CLIENT_ID
+    access.scopes = servicePack("intune", "restore").scopes
+    scenario.failFirstApply = [B]
+    scenario.applyFailureMessage = `Not sent, nothing was changed. ${PACK_REQUIRED}`
+    const container = await render()
+    await toReview(container, [target.name])
+    access.scopes = []
+    await click(button(container, "Approve and copy to 1 tenant"))
+    await until(() => !!button(container, "Add access"), "restore access on the result")
+    expect(button(container, "Retry failed")).toBeDefined()
+    await click(button(container, "Add access"))
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!
+    expect(dialog.querySelector("select")?.value).toBe("intune-restore")
+  })
+
   it("B5 and B6: approves and applies each target on its own; a failed target offers Retry failed and never affects the other", async () => {
     scenario.failFirstApply = [C]
     const container = await render()
