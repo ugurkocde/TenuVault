@@ -10,7 +10,7 @@ import { ConnectionCapabilities } from "../src/main/auth/connection-capabilities
 import { POST as oib } from "../src/portal/app/api/oib/route"
 import { memoryStore } from "./helpers"
 import { withoutRestoreCapability } from "./helpers/restore-capability"
-import type { Item, Json } from "../src/shared/intune/registry"
+import { TYPE_BY_FOLDER, type Item, type Json } from "../src/shared/intune/registry"
 import { assignmentsFor, mergeAssignments, parseSpec } from "../src/shared/oib/assignments"
 
 const tenantId = "11111111-1111-1111-1111-111111111111"
@@ -492,6 +492,26 @@ describe("assignments", () => {
     await expect(handleOib({ ...base, action: "oib-fix", commit, items: [{ source: SC, mode: "update", targetId: EXISTING }], assignments: spec })).rejects.toThrow("new policies of a deployment")
     expect(writes).toEqual([])
     expect(await handleOib({ action: "oib-runs", tenantId })).toEqual({ runs: [] })
+  })
+
+  it.each([
+    { scenario: "has no assignment operation", patch: { assign: undefined } },
+    { scenario: "blocks assignment writes", patch: { restoreSafety: "identity" as const } },
+  ])("does not create a policy with planned assignments when its type $scenario", async ({ patch }) => {
+    const writes: string[] = []
+    vi.stubGlobal("fetch", world({ policies: [] }, writes))
+    await source()
+    const key = "configurationpolicies"
+    const original = TYPE_BY_FOLDER.get(key)!
+    TYPE_BY_FOLDER.set(key, { ...original, ...patch })
+    try {
+      const run = await handleOib({ ...base, action: "oib-deploy", commit, backup: false, items: [{ source: SC, mode: "create" }], assignments: { deviceGroups: [DEVICES] } }) as OibRun
+      expect(run.created).toEqual([])
+      expect(run.failed).toEqual([{ name: "Win - OIB - SC - Test - v3.8", error: "TenuVault cannot write assignments for this policy type. The policy was not created." }])
+      expect(writes).toEqual([])
+    } finally {
+      TYPE_BY_FOLDER.set(key, original)
+    }
   })
 
   it("blocks deployments with group IDs when group access is denied and supports unassigned deployment", async () => {
