@@ -1,5 +1,6 @@
 import type { WizardSignInResult } from "./tenant-connection"
 import type { PermissionPack } from "./services/permission-packs"
+import type { ModuleId } from "./services/modules"
 
 export const PACK_CONSENT_ERRORS = {
   AADSTS65001: "Ask a tenant administrator to approve the missing permission pack.",
@@ -40,5 +41,8 @@ export type PackConsentResult =
   | { status: "waiting"; issue?: PackConsentIssue }
   | { status: "handoff"; url: string; message: string }
   | { status: "error"; issue: PackConsentIssue }
-export interface PackConsentPlan { packs: PermissionPack[] }
+export interface PackConsentPlan {
+  packs: PermissionPack[]
+  restore?: Array<{ service: ModuleId; label: string; pack: PermissionPack; granted: boolean }>
+}
 export type PackConsentAction = "open" | "handoff" | "request" | "check"

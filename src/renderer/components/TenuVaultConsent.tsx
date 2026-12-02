@@ -1,6 +1,7 @@
-import { useState, type ReactNode } from "react"
+import { useId, useState, type ReactNode } from "react"
+import { Check } from "lucide-react"
 import { Button } from "~/components/ui/button"
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "~/components/ui/dialog"
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "~/components/ui/dialog"
 import { NOT_ACTIVE_ISSUE, type PackConsentAction, type PackConsentPlan, type PackConsentResult } from "../../shared/pack-consent"
 import { TENUVAULT_APP_UNAVAILABLE, type ConnectionSwitchResult } from "../../shared/tenant-connection"
 import type { ModuleId } from "../../shared/services/modules"
@@ -29,6 +30,8 @@ export function TenuVaultConsent({ tenantId, plan, active, label, variant = "out
   const [results, setResults] = useState<Record<string, PackConsentResult>>({})
   const [signInNeedsApproval, setSignInNeedsApproval] = useState(false)
   const [error, setError] = useState<string>()
+  const restoreHeading = useId()
+  const restoreRows = active && !restore && !storage ? currentPlan.restore : undefined
   const pack = currentPlan.packs.find(pack => pack.id === selected) ?? currentPlan.packs[0]!
   const result = results[pack.id]
   const pending = result?.status === "waiting" || result?.status === "handoff" || result?.status === "received"
@@ -67,6 +70,19 @@ export function TenuVaultConsent({ tenantId, plan, active, label, variant = "out
     } finally {
       setBusy(false)
     }
+  }
+
+  const refreshPlan = async () => {
+    try {
+      const fresh = await bridge.auth.packConsentPlan(tenantId)
+      if (fresh?.packs.length) {
+        setCurrentPlan(fresh)
+        return
+      }
+    } catch {
+      // The dialog can be reopened to try the refresh again.
+    }
+    toast("Could not refresh restore access. Reopen Review permission packs to check again.", "error")
   }
 
   const consent = async (action: PackConsentAction) => {
@@ -122,12 +138,17 @@ export function TenuVaultConsent({ tenantId, plan, active, label, variant = "out
     }
   }
 
-  return <>
-    <Button variant={variant} size="sm" disabled={busy} onClick={() => void openPlan()}>
-      {icon}
-      {label ?? (storage ? "Review Azure permission packs" : restore ? `Allow restore for ${restore.label}` : active ? "Review permission packs" : "Use TenuVault app")}
-    </Button>
+  return (
     <Dialog open={open} onOpenChange={value => { if (!busy) setOpen(value) }}>
+      <DialogTrigger asChild>
+        <Button variant={variant} size="sm" className={restore ? "transition-none" : undefined} disabled={busy} onClick={event => {
+          event.preventDefault()
+          void openPlan()
+        }}>
+          {icon}
+          {label ?? (storage ? "Review Azure permission packs" : restore ? `Allow restore for ${restore.label}` : active ? "Review permission packs" : "Use TenuVault app")}
+        </Button>
+      </DialogTrigger>
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>{storage ? "Azure storage permissions" : restore ? `Allow restore for ${restore.label}` : active ? "TenuVault app permissions" : "Switch to the TenuVault app"}</DialogTitle>
@@ -166,6 +187,22 @@ export function TenuVaultConsent({ tenantId, plan, active, label, variant = "out
           {result?.status === "error" && <p role="alert" className="text-sm text-destructive">{result.issue.message}</p>}
           {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         </div>
+        {Boolean(restoreRows?.length) && <section aria-labelledby={restoreHeading} className="space-y-2 border-t pt-4">
+          <h3 id={restoreHeading} className="text-sm font-semibold">Restore access</h3>
+          <p className="text-xs text-muted-foreground">Optional. Allow write access per service here or when you first restore.</p>
+          <ul className="space-y-1.5">
+            {restoreRows?.map(({ service, label, pack, granted }) => <li key={service} className="flex min-h-12 flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-xl bg-gray-50 px-3 py-2 text-sm">
+              <span className="font-medium">{pack.label}</span>
+              <div className="flex items-center gap-2 text-xs text-gray-600">
+                {granted ? <><Check className="size-4 text-green-700" aria-hidden="true" />Allowed</> : <>
+                  <span>Not allowed</span>
+                  <TenuVaultConsent tenantId={tenantId} plan={{ packs: [pack] }} active
+                    label="Allow restore" restore={{ id: service, label }} onRestoreVerified={() => void refreshPlan()} />
+                </>}
+              </div>
+            </li>)}
+          </ul>
+        </section>}
         <DialogFooter>
           <Button variant="outline" onClick={() => {
             if (busy) void bridge.auth.cancelSignIn()
@@ -176,5 +213,5 @@ export function TenuVaultConsent({ tenantId, plan, active, label, variant = "out
         </DialogFooter>
       </DialogContent>
     </Dialog>
-  </>
+  )
 }

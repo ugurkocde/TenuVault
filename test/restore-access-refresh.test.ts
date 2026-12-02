@@ -1,12 +1,13 @@
 import { expect, it, vi } from "vitest"
 import { ConnectionCapabilities, restorePackForPath } from "../src/main/auth/connection-capabilities"
-import { createRestoreAccessRefresh, createRestorePackVerification, type SilentPackProof } from "../src/main/auth/restore-access-refresh"
+import { buildPackReviewPlan, createRestoreAccessRefresh, createRestorePackVerification, type SilentPackProof } from "../src/main/auth/restore-access-refresh"
+import { connectionChoice } from "../src/main/auth/connection-coverage"
 import { TenantConnections } from "../src/main/auth/tenant-connections"
 import { ModuleSettings } from "../src/main/services/settings"
 import { executionMetadata } from "../src/main/api/execution-metadata"
 import { INTUNE_TYPES, restoreCapability } from "../src/shared/intune/registry"
 import { moduleForFolder, PACK_REQUIRED } from "../src/shared/services/modules"
-import { isPackWriteScope, servicePack } from "../src/shared/services/permission-packs"
+import { isPackWriteScope, resourcePackScopes, servicePack, tenantPermissionPacks } from "../src/shared/services/permission-packs"
 import { TENUVAULT_CLIENT_ID, type TenantConnection } from "../src/shared/tenant-connection"
 
 const SOURCE = "00000000-0000-4000-8000-000000000001"
@@ -46,6 +47,33 @@ function verificationFixture() {
     changeRecord: () => store.set(key, JSON.stringify({ ...record(), updatedAt: "changed" })),
   }
 }
+
+it("lists enabled service restore packs separately from backup sign-in packs and requires all scopes for Allowed", () => {
+  const { moduleSettings, verification } = verificationFixture()
+  moduleSettings.setChoice(TARGET, { intune: { access: "backup" }, conditionalAccess: { access: "backup" } })
+  const packs = tenantPermissionPacks(connectionChoice(moduleSettings.get(TARGET)), { azure: true, audit: true })
+  const conditionalAccess = servicePack("conditionalAccess", "restore")
+  const graphScopes = [...pack.scopes, ...conditionalAccess.scopes.filter(isPackWriteScope)]
+  const plan = buildPackReviewPlan(packs, { ...record(), graphScopes }, id => verification.packForService(TARGET, id))
+
+  expect(plan.restore).toEqual([
+    { service: "intune", label: "Intune", pack, granted: true },
+    { service: "conditionalAccess", label: "Entra Conditional Access", pack: conditionalAccess, granted: false },
+  ])
+  expect(plan.packs).toBe(packs)
+  expect(resourcePackScopes(plan.packs, "graph").filter(isPackWriteScope)).toEqual([])
+  expect(packs.map(item => item.id)).toEqual(["basics", "intune-backup", "conditionalAccess-backup", "management", "storage", "audit"])
+})
+
+it("omits a restore pack with read scopes only and hides the rows for own-app connections", () => {
+  const packs = [backup]
+  const readOnly = { ...backup, id: "intune-restore" }
+  const packForService = vi.fn(() => readOnly)
+  expect(buildPackReviewPlan(packs, record(), packForService)).toEqual({ packs, restore: [] })
+  packForService.mockClear()
+  expect(buildPackReviewPlan(packs, { ...record(), method: "ownApp" }, packForService)).toEqual({ packs })
+  expect(packForService).not.toHaveBeenCalled()
+})
 
 it.each([
   ["wrong tenant", { tenantId: SOURCE }],
