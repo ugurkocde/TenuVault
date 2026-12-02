@@ -188,7 +188,7 @@ export function TenuVaultConsent({ tenantId, plan, active, label, variant = "out
           {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         </div>
         {Boolean(restoreRows?.length) && <section aria-labelledby={restoreHeading} className="space-y-2 border-t pt-4">
-          <h3 id={restoreHeading} className="text-sm font-semibold">Restore access</h3>
+          <h3 id={restoreHeading} className="text-sm font-medium">Restore access</h3>
           <p className="text-xs text-muted-foreground">Optional. Allow write access per service here or when you first restore.</p>
           <ul className="space-y-1.5">
             {restoreRows?.map(({ service, label, pack, granted }) => <li key={service} className="flex min-h-12 flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-xl bg-gray-50 px-3 py-2 text-sm">
