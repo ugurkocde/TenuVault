@@ -95,10 +95,11 @@ export interface ChangeReport {
   trigger: "manual" | "scheduled"
   /** Made by the cloud backup runbook and sent by email, where nobody can generate it again. */
   cloud?: true
+  profile?: string
   from: DriftBackupRef
   to: DriftBackupRef
   summary: ReportSummary
-  comparison?: { ordinary: "complete" | "incomplete"; inventory: ReportInventory[]; unknownTypes?: string[]; legacyReadFailure?: boolean }
+  comparison?: { ordinary: "complete" | "incomplete"; inventory: ReportInventory[]; unknownTypes?: string[]; legacyReadFailure?: boolean; baselineByFolder?: Record<string, string> }
   items: ReportItem[]
   /** Audit events in the window that matched no backed-up item, such as changes made and undone between the backups. */
   otherActivity: ReportActivity[]

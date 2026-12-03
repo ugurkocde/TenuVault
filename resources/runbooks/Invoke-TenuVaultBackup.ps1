@@ -46,6 +46,13 @@
                                  backup, leave a change report for the notification watcher.
       TenuVaultChangeReportActors "false" leaves out who made each change.
       TenuVaultTenantName        The tenant's name in change reports; the tenant id without it.
+      TenuVaultProfileFolders-<TenantKey>-<profile>
+                                 Required for BackupProfile. Comma separated folders to include.
+      TenuVaultProfileMaxGapHours-<TenantKey>-<profile>
+                                 Optional positive integer used by the notification watcher.
+    Omit the tenant key segment from the profile variables when TenantKey is empty.
+    BackupProfile uses lowercase letters, digits and hyphens, up to 24 characters.
+    It has its own cloud-backup-status-<tenant>-<profile>.json blob.
     TenuVaultKeyVault, set by setups before 1.2.0, is no longer read.
 
     Dot source the file with -LibraryOnly to load the library functions without running a backup.
@@ -57,6 +64,7 @@ param(
     # (TenuVaultTenantId-<key>), then plain. One account serves the Entra tenant its managed
     # identity belongs to; the suffix keeps that tenant's variable set distinctly named.
     [string]$TenantKey = "",
+    [string]$BackupProfile = "",
     # How the run started, recorded as the backup's Trigger and in its change report. The
     # schedule link does not pass it, so a run without it counts as scheduled. A run started by
     # hand passes "Manual" (TRIGGER in the portal's Start pane) to be recorded as manual.
@@ -64,7 +72,7 @@ param(
     [switch]$ReplayOlderAudit
 )
 
-$script:RunbookVersion = "1.8.0"
+$script:RunbookVersion = "1.9.0"
 $script:GraphBeta = "https://graph.microsoft.com/beta"
 $script:Container = "intune-backups"
 # One status blob per tenant, so status blobs never collide when tenants share tooling.
@@ -339,8 +347,8 @@ function Get-TvManagedIdentityToken {
 }
 
 function Get-TvAutomationVariable {
-    param([Parameter(Mandatory)][string]$Name)
-    $names = if ($TenantKey) { @("$Name-$TenantKey", $Name) } else { @($Name) }
+    param([Parameter(Mandatory)][string]$Name, [switch]$ExactName)
+    $names = if ($TenantKey -and -not $ExactName) { @("$Name-$TenantKey", $Name) } else { @($Name) }
     foreach ($candidate in $names) {
         if (Get-Command Get-AutomationVariable -ErrorAction SilentlyContinue) {
             try {
@@ -352,6 +360,12 @@ function Get-TvAutomationVariable {
         if ($envValue) { return $envValue }
     }
     return $null
+}
+
+function Get-TvProfileVariableName {
+    param([string]$Name)
+    if ($TenantKey) { return "$Name-$TenantKey-$BackupProfile" }
+    return "$Name-$BackupProfile"
 }
 
 # How this run started: @{ Trigger = "scheduled" | "manual"; Warning = a job output line or $null }.
@@ -617,6 +631,7 @@ function Send-TvBackupOutcome {
         failedTypes   = @($FailedTypes | Where-Object { $_ } | Select-Object -First 10 | ForEach-Object { [string]$_ })
         trigger       = $Trigger
     }
+    if ($BackupProfile) { $note.profile = $BackupProfile }
     $name = if ($BackupFolder) { $BackupFolder } else { "run-$RunId" }
     $uri = "https://$Account.blob.core.windows.net/$script:OutcomeContainer/cloud-backup-outcomes/$([uri]::EscapeDataString($name)).json"
     $headers = @{
@@ -2417,7 +2432,8 @@ function Get-TvBackupDrifts {
         [Parameter(Mandatory)][hashtable]$Older,
         [Parameter(Mandatory)][hashtable]$Newer,
         [Parameter(Mandatory)][object[]]$Types,
-        [Parameter(Mandatory)][scriptblock]$ReadItem
+        [Parameter(Mandatory)][scriptblock]$ReadItem,
+        [string[]]$Folders
     )
     $known = [string[]]@($Types | ForEach-Object { $_.Folder })
     $byFolder = @{}
@@ -2428,6 +2444,7 @@ function Get-TvBackupDrifts {
     $afterCoverage = Get-TvBackupReadCoverage $Newer.Metadata $known
     $shared = @($afterCoverage.Readable | Where-Object { $beforeCoverage.Readable -ccontains $_ })
     $unknown = @($beforeCoverage.Selected + $afterCoverage.Selected | Where-Object { $shared -cnotcontains $_ } | Select-Object -Unique)
+    if ($PSBoundParameters.ContainsKey("Folders")) { $shared = @($shared | Where-Object { $Folders -ccontains $_ }) }
     $ordinary = @($shared | Where-Object { $null -eq (Get-TvProp (Get-TvProp $Older.Metadata "LargeItems") $_) -and $null -eq (Get-TvProp (Get-TvProp $Newer.Metadata "LargeItems") $_) })
     $drifts = [System.Collections.Generic.List[object]]::new()
     $warnings = [System.Collections.Generic.List[string]]::new()
@@ -2645,7 +2662,9 @@ function New-TvChangeReport {
         if ($entry.configId) { [void]$ids.Add($entry.configId.ToLowerInvariant()) }
         $names = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
         foreach ($name in @($entry.configName, $(if ($entry.Contains("previousName")) { $entry.previousName } else { $null }))) { if ($name) { [void]$names.Add(([string]$name).ToLowerInvariant()) } }
+        $itemBaseline = if ($Drift.baselineByFolder) { Get-TvBackupTimestamp $entry.fromBackup } else { $null }
         $matching = @($events | Where-Object {
+            if ($itemBaseline -and $_.at -le $itemBaseline) { return $false }
             # A name match only when the event names no ID at all, so two items sharing a name are not mixed up.
             $byId = [bool]$_.resourceId -and $ids.Contains(([string]$_.resourceId).ToLowerInvariant())
             $byName = -not $_.resourceId -and $null -ne $_.resourceName -and $names.Contains(([string]$_.resourceName).ToLowerInvariant())
@@ -2726,6 +2745,8 @@ function New-TvChangeReport {
         values = [bool]$Options.IncludeValues
         warnings = @($Drift.warnings | Select-Object -First 50)
     }
+    if ($Drift.baselineByFolder) { $report.comparison.baselineByFolder = $Drift.baselineByFolder }
+    if ($BackupProfile) { $report.profile = $BackupProfile }
     if ($Drift.unknownTypes.Count) { $report.comparison.unknownTypes = @($Drift.unknownTypes) }
     if ($Drift.legacyReadFailure) { $report.comparison.legacyReadFailure = $true }
     return $report
@@ -2754,6 +2775,7 @@ function ConvertTo-TvReportMarkdown {
     $md = { param($v) Get-TvMarkdownText $v }
     $lines.Add("# $(& $md (Get-TvReportTitle $Report))"); $lines.Add("")
     $lines.Add("- Tenant: $(& $md $Report.tenantName) ($($Report.tenantId))")
+    if ($Report.profile) { $lines.Add("- Backup profile: $(& $md $Report.profile)") }
     $lines.Add("- From backup: $($Report.from.id) ($(Get-TvReportTime $Report.from.timestamp))")
     $lines.Add("- To backup: $($Report.to.id) ($(Get-TvReportTime $Report.to.timestamp))")
     $lines.Add("- Generated: $(Get-TvReportTime $Report.generatedAt)$(if ($Report.trigger -eq 'scheduled') { ' after a scheduled backup' })")
@@ -2762,6 +2784,13 @@ function ConvertTo-TvReportMarkdown {
     if ($auditNote) { $lines.Add("- Audit log: $(& $md $auditNote)") }
     if (-not $Report.values) { $lines.Add("- Setting values are left out of this report.") }
     $lines.Add("")
+    if (@($Report.comparison.baselineByFolder.Values | Sort-Object -Unique).Count -gt 1) {
+        $lines.Add("## Baselines by category"); $lines.Add("")
+        foreach ($folder in $Report.comparison.baselineByFolder.Keys) {
+            $lines.Add("- $(& $md $folder) from backup $($Report.comparison.baselineByFolder[$folder])")
+        }
+        $lines.Add("")
+    }
     if (Test-TvExportCoverage $Report) {
         $lines.Add("## Comparison coverage"); $lines.Add(""); foreach ($line in (Get-TvInventoryLines $Report)) { $lines.Add("- $(Get-TvMarkdownText $line)") }; $lines.Add("")
     } elseif (-not @($Report.items).Count) { $lines.Add("No items were added, changed or deleted between the two backups."); $lines.Add("") }
@@ -2948,6 +2977,7 @@ function ConvertTo-TvReportHtml {
     $title = Get-TvReportTitle $Report
     $footer = "TenuVault | Change report"
     $facts = @(@("Tenant", $Report.tenantName), @("Tenant ID", $Report.tenantId), @("Generated", (Get-TvReportTime $Report.generatedAt)))
+    if ($Report.profile) { $facts += ,@("Backup profile", $Report.profile) }
     $factsHtml = ($facts | ForEach-Object { "<div><span>$(Get-TvHtmlText $_[0])</span><b>$(Get-TvHtmlText $_[1])</b></div>" }) -join ""
     $header = "<header class=`"band`"><div class=`"brand`"><span class=`"brand-name`">TenuVault</span></div>`n<p class=`"eyebrow`">Change report</p><h1>$(Get-TvHtmlText $title)</h1>`n<p class=`"period`">From backup $(Get-TvHtmlText $Report.from.id) ($(Get-TvHtmlText (Get-TvReportTime $Report.from.timestamp))) to $(Get-TvHtmlText $Report.to.id) ($(Get-TvHtmlText (Get-TvReportTime $Report.to.timestamp)))</p>`n<div class=`"facts`">$factsHtml</div></header>"
     $s = $Report.summary
@@ -2968,6 +2998,12 @@ function ConvertTo-TvReportHtml {
         $sections += "<section><h2>$(Get-TvHtmlText $script:ChangeLabels[$change]) ($($items.Count))</h2>" + (($items | ForEach-Object { ConvertTo-TvReportItemHtml $_ $Report }) -join "") + "</section>"
     }
     $empty = if (Test-TvExportCoverage $Report) { '<section><h2>Comparison coverage</h2><ul class="activity">' + (((Get-TvInventoryLines $Report) | ForEach-Object { "<li>$(Get-TvHtmlText $_)</li>" }) -join "") + '</ul></section>' } elseif (@($Report.items).Count) { "" } else { '<p class="none">No items were added, changed or deleted between the two backups.</p>' }
+    if (@($Report.comparison.baselineByFolder.Values | Sort-Object -Unique).Count -gt 1) {
+        $baselines = foreach ($folder in $Report.comparison.baselineByFolder.Keys) {
+            "<li>$(Get-TvHtmlText $folder) from backup $(Get-TvHtmlText $Report.comparison.baselineByFolder[$folder])</li>"
+        }
+        $empty += "<section><h2>Baselines by category</h2><ul class=`"activity`">$($baselines -join '')</ul></section>"
+    }
     $other = ""
     if (@($Report.otherActivity).Count) {
         $rows = (@($Report.otherActivity) | ForEach-Object {
@@ -3043,10 +3079,11 @@ function Get-TvReportEmail {
         naturalKey = Get-TvEmailText "report:$($Report.from.id):$($Report.to.id):$($Report.generatedAt)" 300
         occurredAt = $Report.generatedAt
         details = @(
-            [ordered]@{ label = "From backup"; value = $Report.from.id },
-            [ordered]@{ label = "To backup"; value = $Report.to.id },
-            [ordered]@{ label = "Changed"; value = [string]$s.modified },
-            [ordered]@{ label = "Added"; value = [string]$s.added },
+            [ordered]@{ label = "From backup"; value = $Report.from.id }
+            [ordered]@{ label = "To backup"; value = $Report.to.id }
+            if ($Report.profile) { [ordered]@{ label = "Backup profile"; value = $Report.profile } }
+            [ordered]@{ label = "Changed"; value = [string]$s.modified }
+            [ordered]@{ label = "Added"; value = [string]$s.added }
             [ordered]@{ label = "Deleted"; value = [string]$s.deleted }
         ) + $coverage
         items = $items
@@ -3237,11 +3274,12 @@ function Get-TvBackupRef {
 $script:MaxPredecessorFolders = 500
 $script:MaxPredecessorManifests = 30
 
-# The newest complete plain backup of this tenant older than $Current that records item
-# fingerprints. Sealed backups cannot be opened here: they are skipped and counted, and Notes
-# says why other folders were skipped or the search stopped, for the job output.
+# Find the newest complete plain backup for each readable folder.
 function Find-TvPreviousBackup {
-    param([Parameter(Mandatory)][hashtable]$Context, [Parameter(Mandatory)][string]$Current)
+    param([Parameter(Mandatory)][hashtable]$Context, [Parameter(Mandatory)][string]$Current, [string[]]$Known, [string[]]$CurrentFolders)
+    $remaining = @($CurrentFolders)
+    $first = $null
+    $groups = [System.Collections.Generic.List[object]]::new()
     $names = [System.Collections.Generic.List[string]]::new()
     $marker = $null
     do {
@@ -3275,9 +3313,15 @@ function Find-TvPreviousBackup {
         if (-not (Test-TvOwnedBackup $Context $metadata $owner)) { continue }
         if (-not (Test-TvCompleteBackup $metadata)) { continue }
         if ((Get-TvProp $metadata "Items") -isnot [System.Collections.IDictionary]) { continue }
-        return @{ Name = $name; Metadata = $metadata; Sealed = $sealed; Notes = $notes }
+        if (-not $first) { $first = @{ Name = $name; Metadata = $metadata } }
+        $coverage = Get-TvBackupReadCoverage $metadata $Known
+        $assigned = @($remaining | Where-Object { $coverage.Readable -ccontains $_ })
+        if (-not $assigned.Count) { continue }
+        $groups.Add(@{ Name = $name; Metadata = $metadata; Folders = $assigned })
+        $remaining = @($remaining | Where-Object { $assigned -cnotcontains $_ })
+        if (-not $remaining.Count) { break }
     }
-    return @{ Name = $null; Sealed = $sealed; Notes = $notes }
+    return @{ First = $first; Groups = $groups; Sealed = $sealed; Notes = $notes }
 }
 
 # Setting definitions from Graph, one read each: the runbook only ever reads from Graph, so no
@@ -3370,26 +3414,41 @@ function Invoke-TvChangeReport {
     $level = Get-TvChangeReportLevel
     if ($level -eq "off") { return }
     try {
-        $previous = Find-TvPreviousBackup $Context $BackupFolder
+        $known = [string[]]@($Types | ForEach-Object { $_.Folder })
+        $coverage = Get-TvBackupReadCoverage $Metadata $known
+        $previous = Find-TvPreviousBackup $Context $BackupFolder $known $coverage.Readable
         foreach ($line in $previous.Notes) { Write-Output $line }
-        if (-not $previous.Name) {
+        if (-not $previous.First) {
             $why = if ($previous.Sealed) { " ($($previous.Sealed) earlier backup(s) sealed before plain Azure backups were skipped: TenuVault in Azure cannot open them)" } else { "" }
             Write-Output "No earlier complete plain backup of this tenant to compare with$why, so no change report was made."
             return
         }
-        if ($previous.Sealed) { Write-Output "Skipped $($previous.Sealed) newer backup(s) sealed before plain Azure backups: TenuVault in Azure cannot open them. Comparing with $($previous.Name)." }
-        $older = @{ Name = $previous.Name; Metadata = $previous.Metadata }
+        if ($previous.Sealed) { Write-Output "Skipped $($previous.Sealed) earlier sealed backup(s)." }
         $newer = @{ Name = $BackupFolder; Metadata = $Metadata }
         $readItem = { param($backup, $file) Read-TvPlainJson $Context "$backup/$file" }
-        $compared = Get-TvBackupDrifts -Older $older -Newer $newer -Types $Types -ReadItem $readItem
+        $drifts = [System.Collections.Generic.List[object]]::new()
+        $warnings = [System.Collections.Generic.List[string]]::new()
+        $baselineByFolder = [ordered]@{}
+        $legacyReadFailure = $coverage.LegacyReadFailure
+        foreach ($group in $previous.Groups) {
+            $compared = Get-TvBackupDrifts -Older $group -Newer $newer -Types $Types -ReadItem $readItem -Folders $group.Folders
+            foreach ($entry in $compared.Drifts) { $drifts.Add($entry) }
+            foreach ($warning in $compared.Warnings) { $warnings.Add($warning) }
+            foreach ($folder in $group.Folders) { $baselineByFolder[$folder] = $group.Name }
+            $legacyReadFailure = $legacyReadFailure -or $compared.LegacyReadFailure
+        }
         $rows = [System.Collections.Generic.List[object]]::new()
-        foreach ($entry in $compared.Drifts) { foreach ($row in @($entry.changes | Where-Object { $null -ne $_ })) { $rows.Add($row) } }
+        foreach ($entry in $drifts) { foreach ($row in @($entry.changes | Where-Object { $null -ne $_ })) { $rows.Add($row) } }
         $ids = [string[]](Get-TvDefinitionIds $rows)
         $names = ConvertTo-TvSettingNames $ids $(if ($ids.Count) { Read-TvSettingDefinitions $ids $GraphToken } else { @{} })
-        $baseline = Get-TvBackupRef $older.Name $older.Metadata
+        $first = if ($previous.Groups.Count) { $previous.Groups[0] } else { $previous.First }
+        $last = if ($previous.Groups.Count) { $previous.Groups[$previous.Groups.Count - 1] } else { $first }
+        $baseline = Get-TvBackupRef $first.Name $first.Metadata
         $comparison = Get-TvBackupRef $newer.Name $newer.Metadata
-        $audit = Read-TvReportAudit $baseline.timestamp $comparison.timestamp $GraphToken
-        $drift = @{ drifts = $compared.Drifts; warnings = $compared.Warnings; unknownTypes = $compared.UnknownTypes; legacyReadFailure = $compared.LegacyReadFailure; settingNames = $names; baseline = $baseline; comparison = $comparison; largeFolders = (Get-TvReportLargeFolders @($older.Metadata, $newer.Metadata)) }
+        $audit = Read-TvReportAudit (Get-TvBackupTimestamp $last.Name) $comparison.timestamp $GraphToken
+        $unknown = @($coverage.Selected | Where-Object { -not $baselineByFolder.Contains($_) })
+        $manifests = @($Metadata, $first.Metadata) + @($previous.Groups | ForEach-Object { $_.Metadata })
+        $drift = @{ drifts = $drifts; warnings = $warnings; unknownTypes = $unknown; legacyReadFailure = $legacyReadFailure; settingNames = $names; baseline = $baseline; comparison = $comparison; baselineByFolder = $baselineByFolder; largeFolders = (Get-TvReportLargeFolders $manifests) }
         $tenantName = Get-TvAutomationVariable "TenuVaultTenantName"
         $options = @{
             TenantId = $Context.TenantId; TenantName = $(if ($tenantName) { [string]$tenantName } else { $Context.TenantId })
@@ -3412,6 +3471,8 @@ function Invoke-TvChangeReport {
                 [ordered]@{ name = "$fileName.md"; contentType = "text/markdown"; content = ConvertTo-TvReportMarkdown $report }
             )
         }
+        if ($BackupProfile) { $note.profile = $BackupProfile }
+        $note.baselineByFolder = $baselineByFolder
         $bytes = [Text.Encoding]::UTF8.GetBytes((ConvertTo-TvJsJson $note))
         if ($bytes.Length -gt 3500000) {
             # Too large for one mail: the HTML goes first, then the Markdown, so the summary still arrives.
@@ -3454,12 +3515,24 @@ function Set-TvCloudStatus {
         RunId          = $Context.RunId
         AuditCapability = $true
         AuditStatusInResults = $true
-    } | ConvertTo-Json
-    try { Set-TvBlob $Context.StorageAccount "$script:StatusBlobPrefix$($Context.TenantId.Substring(0, 8).ToLowerInvariant()).json" $body $Context.StorageToken }
+    }
+    $prefix = "$script:StatusBlobPrefix$($Context.TenantId.Substring(0, 8).ToLowerInvariant())"
+    try { Set-TvBlob $Context.StorageAccount "$prefix.json" ($body | ConvertTo-Json) $Context.StorageToken }
     catch { Write-Output "Could not record the cloud backup status: $(Get-TvSafeError $_.Exception.Message)" }
+    if ($BackupProfile) {
+        $body.Profile = $BackupProfile
+        $hours = 0
+        $value = Get-TvAutomationVariable (Get-TvProfileVariableName "TenuVaultProfileMaxGapHours") -ExactName
+        if ([int]::TryParse($value, [ref]$hours) -and $hours -gt 0) { $body.ExpectedEveryHours = $hours }
+        try { Set-TvBlob $Context.StorageAccount "$prefix-$BackupProfile.json" ($body | ConvertTo-Json) $Context.StorageToken }
+        catch { Write-Output "Could not record the backup profile status: $(Get-TvSafeError $_.Exception.Message)" }
+    }
 }
 
 function Invoke-TvBackup {
+    if ($BackupProfile -and $BackupProfile -cnotmatch '^[a-z0-9][a-z0-9-]{0,23}\z') {
+        throw "BackupProfile must be 1 to 24 lowercase letters, digits or hyphens and start with a letter or digit."
+    }
     $started = [DateTime]::UtcNow
     $runId = [guid]::NewGuid().ToString()
     $runInfo = Get-TvRunTrigger $Trigger
@@ -3471,7 +3544,7 @@ function Invoke-TvBackup {
 
     $scope = Get-TvAutomationVariable "TenuVaultScope"
     $excluded = Get-TvFolderList (Get-TvAutomationVariable "TenuVaultExcludedFolders")
-    if (-not $excluded.Count -and $scope -eq "policies") { $excluded = @("Apps") }
+    if (-not $BackupProfile -and -not $excluded.Count -and $scope -eq "policies") { $excluded = @("Apps") }
     if ([string](Get-TvAutomationVariable "TenuVaultIncludeConditionalAccess") -ne "true") { $excluded = @($excluded) + $script:ConditionalAccessFolders }
     $appOnlyExcluded = Get-TvFolderList (Get-TvAutomationVariable "TenuVaultAppOnlyExcluded")
 
@@ -3490,14 +3563,22 @@ function Invoke-TvBackup {
     }
     Write-TvAuditStart $context $started $runTrigger
     try {
-        $graphToken = Get-TvManagedIdentityToken "https://graph.microsoft.com/"
-
         $allTypes = Get-TvTypes
         $known = @($allTypes | ForEach-Object { $_.Folder })
+        if ($BackupProfile) {
+            $name = Get-TvProfileVariableName "TenuVaultProfileFolders"
+            $included = Get-TvFolderList (Get-TvAutomationVariable $name -ExactName)
+            if (-not $included.Count) { throw "Backup profile '$BackupProfile' requires a non-empty $name variable." }
+            foreach ($folder in $included) {
+                if ($known -notcontains $folder) { Write-Warning "Ignoring unknown backup folder '$folder' in profile '$BackupProfile'." }
+            }
+            $excluded = @($excluded) + @($known | Where-Object { $included -notcontains $_ })
+        }
         $excluded = @($known | Where-Object { $excluded -contains $_ })
         $notReadable = @($known | Where-Object { $appOnlyExcluded -contains $_ -and $excluded -notcontains $_ })
         $types = @($allTypes | Where-Object { $excluded -notcontains $_.Folder -and $appOnlyExcluded -notcontains $_.Folder })
         if (-not $types.Count) { throw "The configured scope leaves nothing to back up." }
+        $graphToken = Get-TvManagedIdentityToken "https://graph.microsoft.com/"
     } catch {
         Set-TvCloudStatus $context "Failed" (Get-TvSafeError $_.Exception.Message) $null
         Send-TvBackupOutcome -Account $storageAccount -Token $storageToken -TenantId $tenantId -RunId $runId -Status "Failed" -BackupFolder $null -TotalPolicies $null -Trigger $runTrigger
@@ -3708,6 +3789,7 @@ function Invoke-TvBackup {
             Coverage       = if ($failedTypes.Count -or $skippedTypes.Count) { "Incomplete" } else { "Complete" }
             AuthMode       = "app-only"
         }
+        if ($BackupProfile) { $metadata.Profile = $BackupProfile; $metadata.Scope.Excluded = @($excluded) + @($notReadable) }
         if ($notReadable.Count) { $metadata.AppOnlyExcludedTypes = $notReadable }
         if ($maskedItems.Count) { $metadata.MaskedSecretItems = @($maskedItems) }
         $metadata.Items = $sortedItems
@@ -3749,6 +3831,7 @@ function Invoke-TvBackup {
                 Outcomes = @($outcomes.Values); Coverage = "Incomplete"
                 AuthMode = "app-only"; Items = $sortedItems; Error = $reason
             }
+            if ($BackupProfile) { $failed.Profile = $BackupProfile; $failed.Scope.Excluded = @($excluded) + @($notReadable) }
             if ($notReadable.Count) { $failed.AppOnlyExcludedTypes = $notReadable }
             if ($maskedItems.Count) { $failed.MaskedSecretItems = @($maskedItems) }
             Set-TvBlob $storageAccount "$backupFolder/metadata.json" ($failed | ConvertTo-Json -Depth 100) $storageToken -CreateOnly

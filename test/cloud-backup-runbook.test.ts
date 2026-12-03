@@ -636,7 +636,7 @@ describe("Invoke-TenuVaultBackup.ps1 format", () => {
 
   it("flags deployed runbooks that predate support for the latest Intune types", () => {
     const version = RUNBOOK_VERSION
-    expect.soft(version).toBe("1.8.0")
+    expect.soft(version).toBe("1.9.0")
     expect.soft(cloudRunbookNeedsUpgrade("1.6.1")).toBe(true)
     expect.soft(cloudRunbookNeedsUpgrade("1.5.0")).toBe(true)
     expect(PLAIN_CLOUD_RUNBOOK).toBe("1.2.0")
@@ -1473,4 +1473,15 @@ it.runIf(Boolean(pwsh))("documents added and deleted role assignments with the s
     expect(legacy.length).toBeGreaterThan(0)
     expect(legacy).toEqual(current)
   }
+})
+
+it.runIf(Boolean(pwsh))("fails closed when the profile scope is missing and records both statuses", () => {
+  const script = fileURLToPath(new URL("./fixtures/cloud-backup/profile.ps1", import.meta.url))
+  const result = JSON.parse(execFileSync(pwsh!, ["-NoProfile", "-File", script], { encoding: "utf8" }))
+  expect(result.reason).toContain("requires a non-empty TenuVaultProfileFolders-11111111-daily variable")
+  expect(result.blobs[cloudStatusBlobName(TENANT)]).toMatchObject({ LastStatus: "Failed" })
+  expect(result.blobs[cloudStatusBlobName(TENANT)]).not.toHaveProperty("Profile")
+  expect(parseCloudStatus(result.blobs[cloudStatusBlobName(TENANT, "daily")], TENANT)).toMatchObject({
+    profile: "daily", expectedEveryHours: 24, lastStatus: "Failed",
+  })
 })
