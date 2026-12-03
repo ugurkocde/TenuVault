@@ -161,15 +161,22 @@ export function blackoutEnd(schedule: Recurrence, at: Date): Date {
   const { blackout } = schedule
   if (!blackout) return at
   const zone = calendar(schedule.timeZone)
-  const day = zone.day(at)
   const wraps = blackout.start > blackout.end
-  for (const startDay of wraps ? [day - DAY, day] : [day]) {
-    const start = zone.on(startDay)(minutes(blackout.start))
-    // Cover both occurrences of a repeated local blackout time.
-    const end = zone.on(startDay + (wraps ? DAY : 0))(minutes(blackout.end), "last")
-    if (at.getTime() >= start && at.getTime() < end) return new Date(end)
+  let allowed = at
+  // Recheck each end in case a clock change caused consecutive windows to touch or overlap.
+  for (let distance = 0; distance < 7; distance++) {
+    const day = zone.day(allowed)
+    let endOfWindow = allowed.getTime()
+    for (const startDay of wraps ? [day - DAY, day] : [day]) {
+      const start = zone.on(startDay)(minutes(blackout.start))
+      // Cover both occurrences of a repeated local blackout time.
+      const end = zone.on(startDay + (wraps ? DAY : 0))(minutes(blackout.end), "last")
+      if (allowed.getTime() >= start && allowed.getTime() < end) endOfWindow = Math.max(endOfWindow, end)
+    }
+    if (endOfWindow === allowed.getTime()) return allowed
+    allowed = new Date(endOfWindow)
   }
-  return at
+  return allowed
 }
 
 export const inBlackout = (schedule: Recurrence, at: Date): boolean => blackoutEnd(schedule, at) > at
