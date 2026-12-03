@@ -35,8 +35,8 @@ export async function runHeadless(run: HeadlessRun): Promise<void> {
   if (exit) run.quit()
 }
 
-export function scheduledRunLog(directory: string): (event: string) => void {
-  const file = join(directory, "scheduled-backups.log")
+export function scheduledRunLog(directory: string, name = "scheduled-backups.log"): (event: string) => void {
+  const file = join(directory, name)
   return (event) => {
     try {
       mkdirSync(directory, { recursive: true, mode: 0o700 })
@@ -46,7 +46,7 @@ export function scheduledRunLog(directory: string): (event: string) => void {
       }
       appendFileSync(file, line, { mode: 0o600 })
     } catch {
-      console.warn("[background-backups] Could not write the scheduled run log.")
+      console.warn("[background-backups] Could not write the local backup log.")
     }
   }
 }

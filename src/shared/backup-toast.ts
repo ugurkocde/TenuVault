@@ -8,9 +8,18 @@ export function backupToastArgument(tenantId: string, toastId: string): string {
 }
 
 export function parseBackupToastArgument(argument: unknown): { tenantId: string; toastId: string } | undefined {
-  if (typeof argument !== "string" || argument.length !== SCHEDULE_ARGUMENT_LENGTH || !argument.startsWith(SCHEDULE_PREFIX)) return
-  const [tenantId, toastId] = argument.slice(SCHEDULE_PREFIX.length).split("&id=")
-  if (isGuid(tenantId) && isGuid(toastId) && argument === backupToastArgument(tenantId, toastId)) {
+  // Allow one pair of double quotes and one layer of percent encoding.
+  if (typeof argument !== "string" || argument.length > SCHEDULE_ARGUMENT_LENGTH * 3 + 2) return
+  let value: string
+  try {
+    value = decodeURIComponent(argument)
+  } catch {
+    return
+  }
+  if (value.startsWith('"') && value.endsWith('"')) value = value.slice(1, -1)
+  if (value.length !== SCHEDULE_ARGUMENT_LENGTH || !value.startsWith(SCHEDULE_PREFIX)) return
+  const [tenantId, toastId] = value.slice(SCHEDULE_PREFIX.length).split("&id=")
+  if (isGuid(tenantId) && isGuid(toastId) && value === backupToastArgument(tenantId, toastId)) {
     return { tenantId: tenantId.toLowerCase(), toastId: toastId.toLowerCase() }
   }
 }

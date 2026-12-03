@@ -193,6 +193,16 @@ describe("Windows backup toast activation", () => {
   })
 
   it.each([
+    `"${argument}"`,
+    encodeURIComponent(argument),
+    `"${encodeURIComponent(argument)}"`,
+    encodeURIComponent(`"${argument}"`),
+    argument.replace("&", "%26"),
+  ])("accepts a wrapped activation %j", (value) => {
+    expect(parseBackupToastArgument(value)).toEqual({ tenantId: tenant.tenantId, toastId })
+  })
+
+  it.each([
     "",
     argument.replace("v1", "v2"),
     argument.replace("open-schedule", "open-dashboard"),
@@ -201,6 +211,10 @@ describe("Windows backup toast activation", () => {
     argument + "&extra=1",
     argument + "&id=" + toastId,
     argument + "\n",
+    encodeURIComponent(argument + "&extra=1"),
+    encodeURIComponent(encodeURIComponent(argument)),
+    `""${argument}""`,
+    argument + "%ZZ",
   ])("rejects invalid activation %j", (value) => {
     expect(parseBackupToastArgument(value)).toBeUndefined()
   })
@@ -238,6 +252,7 @@ describe("Windows backup toast activation", () => {
     const app = Object.assign(new EventEmitter(), {
       isPackaged: true, setAppUserModelId: vi.fn(), setToastActivatorCLSID: vi.fn(),
       requestSingleInstanceLock: () => true,
+      getPath: () => "logs",
     })
     const dependencies = {
       app,
@@ -247,8 +262,10 @@ describe("Windows backup toast activation", () => {
       isGuid,
       instanceAction,
       isToastEmbeddingLaunch,
+      backupToastArgument,
       parseBackupToastArgument,
       parseForwardedBackupToast,
+      scheduledRunLog: () => vi.fn(),
       Notification: { handleActivation: (callback: typeof activate) => { activate = callback } },
       navigateToBackupSchedule,
       createWindow: vi.fn(),
@@ -296,46 +313,59 @@ describe("Windows backup toast activation", () => {
     const whenReady = new Promise<void>(resolve => { ready = resolve })
     const app = {
       isPackaged: true, setAppUserModelId: vi.fn(), setToastActivatorCLSID: vi.fn(),
-      requestSingleInstanceLock: vi.fn(() => ownsLock), whenReady: () => whenReady, exit: vi.fn(),
+      requestSingleInstanceLock: vi.fn(() => ownsLock), whenReady: () => whenReady, exit: vi.fn(), getPath: () => "logs",
     }
     let activate!: (details: { type: string; arguments: string }) => void
     const bootstrap = vi.fn()
+    const isSupported = vi.fn(() => true)
     const dependencies = {
       app, process: { platform: "win32", argv: ["TenuVault", "-Embedding"] }, __TV_LAB_BUILD__: false,
-      Notification: { handleActivation: (callback: typeof activate) => { activate = callback } },
-      parseBackupToastArgument, isToastEmbeddingLaunch, bootstrap,
+      Notification: { isSupported, handleActivation: (callback: typeof activate) => { activate = callback } },
+      backupToastArgument, parseBackupToastArgument, isToastEmbeddingLaunch, bootstrap, scheduledRunLog: () => vi.fn(),
     }
-    new Function(...Object.keys(dependencies), transformSync(registrationSource + startupSource, { loader: "ts" }).code)(
+    const setActivationHandler = new Function(...Object.keys(dependencies), transformSync(
+      registrationSource + startupSource + "\nreturn handler => { handleToastActivation = handler }",
+      { loader: "ts" },
+    ).code)(
       ...Object.values(dependencies),
-    )
-    return { ready, click: () => activate({ type: "click", arguments: argument }), app, bootstrap }
+    ) as (handler: (activation: ReturnType<typeof parseBackupToastArgument>) => void) => void
+    return { ready, click: (value = argument) => activate({ type: "click", arguments: value }), app, bootstrap, isSupported, setActivationHandler }
   }
 
   it.each([true, false])("forwards the embedding click received before readiness (%s)", async (early) => {
-    const { ready, click, app, bootstrap } = embeddingFixture(false)
+    const { ready, click, app, bootstrap, isSupported } = embeddingFixture(false)
     if (early) click()
     expect(app.requestSingleInstanceLock).not.toHaveBeenCalled()
+    expect(isSupported).not.toHaveBeenCalled()
     ready()
     await Promise.resolve()
+    expect(isSupported).toHaveBeenCalledOnce()
     if (!early) {
       expect(app.requestSingleInstanceLock).not.toHaveBeenCalled()
-      click()
+      click("")
+      await Promise.resolve()
+      expect(app.requestSingleInstanceLock).not.toHaveBeenCalled()
+      click(encodeURIComponent(argument))
     }
     await vi.waitFor(() => expect(app.exit).toHaveBeenCalledExactlyOnceWith(0))
     expect(app.requestSingleInstanceLock).toHaveBeenCalledExactlyOnceWith({ backupToastArgument: argument })
     expect(bootstrap).not.toHaveBeenCalled()
   })
 
-  it("starts the primary after the embedding wait expires", async () => {
+  it("starts the primary after timeout and routes a late activation", async () => {
     vi.useFakeTimers()
     try {
-      const { ready, app, bootstrap } = embeddingFixture(true)
+      const { ready, app, bootstrap, click, setActivationHandler } = embeddingFixture(true)
+      const handleActivation = vi.fn()
+      bootstrap.mockImplementation(() => setActivationHandler(handleActivation))
       ready()
-      await vi.advanceTimersByTimeAsync(2999)
+      await vi.advanceTimersByTimeAsync(4999)
       expect(app.requestSingleInstanceLock).not.toHaveBeenCalled()
       await vi.advanceTimersByTimeAsync(1)
       expect(app.requestSingleInstanceLock).toHaveBeenCalledExactlyOnceWith(undefined)
       expect(bootstrap).toHaveBeenCalledOnce()
+      click()
+      expect(handleActivation).toHaveBeenCalledExactlyOnceWith({ tenantId: tenant.tenantId, toastId })
     } finally {
       vi.useRealTimers()
     }

@@ -97,7 +97,7 @@ import { BackupScopes } from "./backup/scopes"
 import { includedTypes, normalizeScope, type BackupScope } from "../shared/intune/scope"
 import { RefusalLog, refuseUnlicensedBackup } from "./backup/refusals"
 import { FailedAttemptLog, recordPlanRefusal } from "./backup/failed-attempts"
-import { parseBackupToastArgument, parseForwardedBackupToast } from "../shared/backup-toast"
+import { backupToastArgument, parseBackupToastArgument, parseForwardedBackupToast } from "../shared/backup-toast"
 import { backupTenantLabel, navigateToBackupSchedule, notifyBackupFailure } from "./backup/notifications"
 import { BackupKeys } from "./backup/keys"
 import { readBackupSettings } from "./backup/settings"
@@ -173,11 +173,13 @@ const RENDERER_STORAGE_PREFIX = "renderer."
 const LOCAL_FOLDER_KEY = "backup.localFolder"
 
 const useToastActivator = process.platform === "win32" && app.isPackaged && !__TV_LAB_BUILD__
-let resolveEmbeddingActivation: ((argument: string | undefined) => void) | undefined
+const logToastActivation = useToastActivator ? scheduledRunLog(app.getPath("logs"), "backup-toast.log") : undefined
+let resolveEmbeddingActivation: ((argument: string) => void) | undefined
 const embeddingActivation = useToastActivator && isToastEmbeddingLaunch(process.argv)
-  ? new Promise<string | undefined>(resolve => { resolveEmbeddingActivation = resolve })
+  ? new Promise<string>(resolve => { resolveEmbeddingActivation = resolve })
   : undefined
-const TOAST_ACTIVATION_TIMEOUT_MS = 3_000
+const TOAST_ACTIVATION_TIMEOUT_MS = 5_000
+if (embeddingActivation) logToastActivation?.("embedding-launch")
 type BackupToastActivation = ReturnType<typeof parseBackupToastArgument>
 const pendingToastActivations: BackupToastActivation[] = []
 let handleToastActivation: ((activation: BackupToastActivation) => void) | undefined
@@ -196,10 +198,15 @@ if (__TV_LAB_BUILD__) {
   app.setAppUserModelId("com.tenuvault.desktop")
   app.setToastActivatorCLSID("{DA355A15-77F2-40D3-AB4C-19A7C416B97F}")
   Notification.handleActivation(details => {
-    if (details.type !== "click") return
-    const activation = parseBackupToastArgument(details.arguments)
+    const type = details.type === "click" ? "click" : details.type === "action" ? "action" : details.type === "reply" ? "reply" : "other"
+    const argument = typeof details.arguments === "string" ? details.arguments : ""
+    const activation = type === "click" ? parseBackupToastArgument(argument) : undefined
+    logToastActivation?.(`activation-callback type=${type} empty=${argument.length === 0} length=${argument.length} parsed=${!!activation}`)
+    if (type !== "click") return
+    // Keep waiting for the backup activation if an unrelated click arrives first.
+    if (resolveEmbeddingActivation && !activation) return
     routeToastActivation(activation)
-    resolveEmbeddingActivation?.(activation ? details.arguments : undefined)
+    if (activation) resolveEmbeddingActivation?.(backupToastArgument(activation.tenantId, activation.toastId))
   })
 }
 
@@ -1279,16 +1286,20 @@ async function bootstrap(): Promise<void> {
       if (openedBackupToasts.size > 128) openedBackupToasts.delete(openedBackupToasts.values().next().value!)
     }
     const tenant = tenantId.toLowerCase()
-    if (isGuid(tenant) && connectedTenantIds().some(id => id.toLowerCase() === tenant)) {
+    const connected = isGuid(tenant) && connectedTenantIds().some(id => id.toLowerCase() === tenant)
+    if (connected) {
       pendingBackupSchedule = `/portal/backup?tab=schedule&tenant=${tenant}`
     }
+    logToastActivation?.(`open-backup-schedule connected=${connected} route-set=${connected}`)
     showWindow()
   }
   handleToastActivation = activation => {
     if (activation) openBackupSchedule(activation.tenantId, activation.toastId)
     else showWindow()
   }
-  for (const activation of pendingToastActivations.splice(0)) handleToastActivation(activation)
+  const pending = pendingToastActivations.splice(0)
+  if (embeddingActivation || pending.length) logToastActivation?.(`pending-activations-drained count=${pending.length}`)
+  for (const activation of pending) handleToastActivation(activation)
   const notifyFailure = (tenantId: string, name: string, message: string, trigger: "scheduled" | "tray") => {
     notifyBackupFailure({ tenantId, name }, message, trigger, openBackupSchedule, showBackupNotice, useToastActivator)
   }
@@ -2822,7 +2833,10 @@ function showWindow(): void {
   pendingBackupSchedule = undefined
   // Start HashRouter on the schedule so the default Home redirect never runs.
   if (!mainWindow) createWindow(schedule)
-  else if (schedule) navigateToBackupSchedule(mainWindow, schedule)
+  else if (schedule) {
+    logToastActivation?.("navigate-to-backup-schedule used=true")
+    navigateToBackupSchedule(mainWindow, schedule)
+  }
   mainWindow?.show()
   if (mainWindow?.isMinimized()) mainWindow.restore()
   mainWindow?.focus()
@@ -2909,6 +2923,7 @@ function createWindow(schedule?: string): void {
       spellcheck: false,
     },
   })
+  if (embeddingActivation || schedule) logToastActivation?.(`window-created schedule-hash=${!!schedule}`)
 
   mainWindow.once("ready-to-show", () => {
     if (!startedHidden) mainWindow?.show()
@@ -2969,8 +2984,10 @@ app.on("second-instance", (_event, argv, _cwd, additionalData) => {
   const action = instanceAction(argv)
   if (action === "open") {
     const activation = useToastActivator ? parseForwardedBackupToast(additionalData) : undefined
-    if (activation) routeToastActivation(activation)
-    else showWindow()
+    if (activation) {
+      logToastActivation?.("forwarded-activation-received")
+      routeToastActivation(activation)
+    } else showWindow()
   }
   if (action === "tick") {
     if (tickScheduler) tickScheduler()
@@ -3002,13 +3019,21 @@ app.on("web-contents-created", (_event, contents) => {
 
 if (shouldStart) void app.whenReady().then(async () => {
   if (embeddingActivation) {
-    // COM delivers the click to this process. Give it time to arrive before asking for the lock.
+    // In Electron 44, handleActivation only installs the callback. Creating the
+    // notification presenter through isSupported also registers the COM class factory.
+    const started = performance.now()
+    const supported = Notification.isSupported()
+    logToastActivation?.(`embedding-presenter supported=${supported}`)
+    // Wait so a secondary instance can pass the click along with its lock request.
     let timer: ReturnType<typeof setTimeout> | undefined
     const timeout = new Promise<undefined>(resolve => { timer = setTimeout(() => resolve(undefined), TOAST_ACTIVATION_TIMEOUT_MS) })
     const argument = await Promise.race([embeddingActivation, timeout])
     resolveEmbeddingActivation = undefined
     clearTimeout(timer)
-    if (!app.requestSingleInstanceLock(argument ? { backupToastArgument: argument } : undefined)) {
+    logToastActivation?.(`embedding-wait result=${argument ? "activation" : "timeout"} elapsed-ms=${Math.round(performance.now() - started)}`)
+    const acquired = app.requestSingleInstanceLock(argument ? { backupToastArgument: argument } : undefined)
+    logToastActivation?.(`embedding-lock acquired=${acquired} forwarded-activation=${!acquired && !!argument}`)
+    if (!acquired) {
       app.exit(0)
       return
     }
