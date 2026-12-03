@@ -1035,6 +1035,49 @@ describe("Invoke-TenuVaultBackup.ps1 format", () => {
 })
 
 describe("New-TenuVaultCloudBackup.ps1", () => {
+  const setupLookup = (scenario: string) => {
+    const script = fileURLToPath(new URL("./fixtures/cloud-backup/setup-lookup.ps1", import.meta.url))
+    const output = execFileSync(pwsh!, ["-NoProfile", "-File", script, "-Scenario", scenario], { encoding: "utf8" })
+    return JSON.parse(output.split(/\r?\n/).find((line) => line.startsWith("{"))!) as {
+      error: string | null; lookups: string[]; writes: string[]
+    }
+  }
+
+  it.runIf(Boolean(pwsh))("reports Azure lookup errors before any setup writes", () => {
+    for (const [scenario, lookup, detail] of [
+      ["StorageAuth", "storage account 'stbackupfixture'", "Your Azure credentials have not been set up or have expired"],
+      ["StorageListDenied", "storage accounts in the subscription", "AuthorizationFailed"],
+      ["RoleAuth", "role definition", "SharedTokenCacheCredential authentication unavailable"],
+      ["AutomationAuth", "Automation account", "SharedTokenCacheCredential authentication unavailable"],
+    ] as const) {
+      const result = setupLookup(scenario)
+      expect(result.error).toContain(`Could not read ${lookup}`)
+      expect(result.error).toContain(detail)
+      expect(result.error).toContain("Run Connect-AzAccount -Tenant 11111111-2222-3333-4444-555555555555")
+      expect(result.writes).toEqual([])
+      if (scenario === "StorageAuth") expect(result.lookups).toEqual(["storage by name"])
+    }
+  }, 60_000)
+
+  it.runIf(Boolean(pwsh))("preserves create-first guidance when storage is missing from the subscription", () => {
+    expect(setupLookup("Missing")).toEqual({
+      error: "Storage account 'stbackupfixture' was not found in this subscription. Create it first, for example with New-TenuVaultStorage.ps1. Nothing was written.",
+      lookups: ["storage by name", "storage list"],
+      writes: [],
+    })
+  })
+
+  it.runIf(Boolean(pwsh))("checks storage role permissions in the group found by subscription-wide lookup", () => {
+    expect(setupLookup("OtherGroup")).toEqual({
+      error: null,
+      lookups: [
+        "storage by name", "storage list",
+        "/subscriptions/demo/resourceGroups/rg-storage/providers/Microsoft.Authorization/permissions?api-version=2015-07-01",
+      ],
+      writes: [],
+    })
+  })
+
   it("grants only the read roles, behind the same device inventory decision", () => {
     for (const role of ["DeviceManagementConfiguration.Read.All", "DeviceManagementApps.Read.All", "DeviceManagementServiceConfig.Read.All", "DeviceManagementScripts.Read.All", "DeviceManagementRBAC.Read.All"]) {
       expect(setup).toContain(`"${role}"`)

@@ -403,8 +403,9 @@ function Set-TenuVaultAutomationVariable {
 }
 
 function Get-TenuVaultAutomationPrincipalId {
+    param([System.Management.Automation.ActionPreference]$LookupErrorAction = "SilentlyContinue")
     $resource = Get-AzResource -ResourceGroupName $ResourceGroupName -Name $AutomationAccountName `
-        -ResourceType "Microsoft.Automation/automationAccounts" -ErrorAction SilentlyContinue
+        -ResourceType "Microsoft.Automation/automationAccounts" -ErrorAction $LookupErrorAction
     if ($resource -and $resource.Identity -and $resource.Identity.PrincipalId) {
         return [string]$resource.Identity.PrincipalId
     }
@@ -535,6 +536,16 @@ function Test-TenuVaultNotFound {
         if ($response -and $response.Value -and [int]$response.Value.StatusCode -eq 404) { return $true }
     }
     return $false
+}
+
+function Get-TenuVaultSetupResource {
+    param([string]$Description, [scriptblock]$Lookup, [switch]$AllowNotFound)
+    try {
+        & $Lookup
+    } catch {
+        if ($AllowNotFound -and (Test-TenuVaultNotFound $_)) { return }
+        throw "Could not read ${Description}. Run Connect-AzAccount -Tenant $TenantId, select the intended subscription, and retry. Nothing was written. Azure error: $($_.Exception.Message)"
+    }
 }
 
 # The tenant keys whose TenuVaultKeyVault variable is still in this Automation account, or
@@ -744,15 +755,8 @@ function Remove-TenuVaultProfileStatus {
 function Remove-TenuVaultCloudBackupSetup {
     [CmdletBinding(SupportsShouldProcess)]
     param()
-    $account = $null
-    if ($RemoveProfile) {
-        try {
-            $account = Get-AzAutomationAccount -ResourceGroupName $ResourceGroupName -Name $AutomationAccountName -ErrorAction Stop
-        } catch {
-            if (-not (Test-TenuVaultNotFound $_)) { throw }
-        }
-    } else {
-        $account = Get-AzAutomationAccount -ResourceGroupName $ResourceGroupName -Name $AutomationAccountName -ErrorAction SilentlyContinue
+    $account = Get-TenuVaultSetupResource "Automation account '$AutomationAccountName'" -AllowNotFound -Lookup {
+        Get-AzAutomationAccount -ResourceGroupName $ResourceGroupName -Name $AutomationAccountName -ErrorAction Stop
     }
     if (-not $account) {
         Write-Host "Automation account '$AutomationAccountName' was not found in '$ResourceGroupName'."
@@ -854,9 +858,14 @@ function Assert-TenuVaultAuthorizationActions {
 # definition write is only needed when the shared writer role does not yet allow this scope.
 $storageAccount = $null
 if (-not $removing) {
-    $storageAccount = Get-AzStorageAccount -ResourceGroupName $ResourceGroupName -Name $StorageAccountName -ErrorAction SilentlyContinue
+    $storageAccount = Get-TenuVaultSetupResource "storage account '$StorageAccountName'" -AllowNotFound -Lookup {
+        Get-AzStorageAccount -ResourceGroupName $ResourceGroupName -Name $StorageAccountName -ErrorAction Stop
+    }
     if (-not $storageAccount) {
-        $storageAccount = Get-AzStorageAccount -ErrorAction SilentlyContinue | Where-Object { $_.StorageAccountName -eq $StorageAccountName } | Select-Object -First 1
+        $storageAccount = Get-TenuVaultSetupResource "storage accounts in the subscription" -Lookup {
+            Get-AzStorageAccount -ErrorAction Stop |
+                Where-Object { $_.StorageAccountName -eq $StorageAccountName } | Select-Object -First 1
+        }
     }
     if (-not $storageAccount) {
         throw "Storage account '$StorageAccountName' was not found in this subscription. Create it first, for example with New-TenuVaultStorage.ps1. Nothing was written."
@@ -865,13 +874,17 @@ if (-not $removing) {
         if ($HybridWorkerGroup) { Write-Host "Storage is firewalled. The Hybrid Runbook Worker must reach its Blob private endpoint." }
         else { Write-Warning "Azure Automation cloud jobs cannot reach firewalled storage. Set -HybridWorkerGroup to run on a worker with access." }
     }
-    $policy = Get-AzStorageAccountManagementPolicy -ResourceGroupName $storageAccount.ResourceGroupName -StorageAccountName $StorageAccountName -ErrorAction SilentlyContinue
+    $policy = Get-TenuVaultSetupResource "the management policy for storage account '$StorageAccountName'" -AllowNotFound -Lookup {
+        Get-AzStorageAccountManagementPolicy -ResourceGroupName $storageAccount.ResourceGroupName -StorageAccountName $StorageAccountName -ErrorAction Stop
+    }
     if (Test-TenuVaultBackupArchiveRisk -DefaultTier $storageAccount.AccessTier -Rules $policy.Rules) {
         Write-Warning "Archived backups cannot be read until rehydrated, which can take hours. Restore, drift and change reports that need those backups will fail. Use Hot, Cool or Cold and keep backup blobs out of Archive."
     }
     $storageGroupScope = ($storageAccount.Id -split '/providers/')[0]
     $requiredStorageActions = @("Microsoft.Authorization/roleAssignments/write")
-    $existingWriterRole = Get-AzRoleDefinition -Name $writerRoleName -ErrorAction SilentlyContinue
+    $existingWriterRole = Get-TenuVaultSetupResource "role definition '$writerRoleName'" -AllowNotFound -Lookup {
+        Get-AzRoleDefinition -Name $writerRoleName -ErrorAction Stop
+    }
     if (-not $existingWriterRole -or $existingWriterRole.AssignableScopes -notcontains $storageGroupScope) {
         $requiredStorageActions += "Microsoft.Authorization/roleDefinitions/write"
     }
@@ -892,7 +905,17 @@ if ($removing) {
 # Resource group and Automation account
 # ---------------------------------------------------------------------------
 
-$resourceGroup = Get-AzResourceGroup -Name $ResourceGroupName -ErrorAction SilentlyContinue
+$resourceGroup = Get-TenuVaultSetupResource "resource group '$ResourceGroupName'" -AllowNotFound -Lookup {
+    Get-AzResourceGroup -Name $ResourceGroupName -ErrorAction Stop
+}
+$automationAccount = Get-TenuVaultSetupResource "Automation account '$AutomationAccountName'" -AllowNotFound -Lookup {
+    Get-AzAutomationAccount -ResourceGroupName $ResourceGroupName -Name $AutomationAccountName -ErrorAction Stop
+}
+$existingPrincipalId = if ($automationAccount) {
+    Get-TenuVaultSetupResource "the managed identity for Automation account '$AutomationAccountName'" -AllowNotFound -Lookup {
+        Get-TenuVaultAutomationPrincipalId -LookupErrorAction Stop
+    }
+}
 if (-not $resourceGroup) {
     if (-not $Location) { throw "Resource group '$ResourceGroupName' does not exist. Pass -Location to create it, for example -Location westeurope." }
     Write-Host "Creating resource group '$ResourceGroupName' in $Location..."
@@ -906,7 +929,6 @@ if (-not $resourceGroup) {
 }
 if (-not $Location) { $Location = $resourceGroup.Location }
 
-$automationAccount = Get-AzAutomationAccount -ResourceGroupName $ResourceGroupName -Name $AutomationAccountName -ErrorAction SilentlyContinue
 if (-not $automationAccount) {
     Write-Host "Creating Automation account '$AutomationAccountName' in $Location with a system assigned identity..."
     if ($PSCmdlet.ShouldProcess($AutomationAccountName, "Create Automation account with system assigned identity")) {
@@ -922,7 +944,7 @@ if (-not $automationAccount) {
     }
 } else {
     Write-Host "Automation account '$AutomationAccountName' already exists; checking its identity..."
-    if (-not (Get-TenuVaultAutomationPrincipalId)) {
+    if (-not $existingPrincipalId) {
         if ($PSCmdlet.ShouldProcess($AutomationAccountName, "Assign system assigned identity")) {
             Set-AzAutomationAccount -ResourceGroupName $ResourceGroupName -Name $AutomationAccountName `
                 -AssignSystemIdentity | Out-Null
