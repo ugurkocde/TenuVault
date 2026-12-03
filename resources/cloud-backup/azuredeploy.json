@@ -83,11 +83,10 @@
       "maxLength": 7,
       "metadata": { "description": "Day names for a weekly schedule. Leave empty to use weekDay." }
     },
-    "monthDays": {
-      "type": "array",
-      "defaultValue": [1],
-      "minLength": 1,
-      "maxLength": 1,
+    "monthDay": {
+      "type": "int",
+      "defaultValue": 1,
+      "allowedValues": [-1, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28],
       "metadata": { "description": "For Month, enter one day from 1 through 28 or -1 for the last day. Use the setup script for several times of day." }
     },
     "scheduleStartTime": {
@@ -346,7 +345,7 @@
         "interval": "[if(equals(parameters('frequency'), 'Hour'), parameters('intervalHours'), 1)]",
         "frequency": "[parameters('frequency')]",
         "timeZone": "[parameters('timeZone')]",
-        "advancedSchedule": "[if(equals(parameters('frequency'), 'Week'), createObject('weekDays', variables('selectedWeekDays')), if(equals(parameters('frequency'), 'Month'), createObject('monthDays', parameters('monthDays')), json('null')))]"
+        "advancedSchedule": "[if(equals(parameters('frequency'), 'Week'), createObject('weekDays', variables('selectedWeekDays')), if(equals(parameters('frequency'), 'Month'), createObject('monthDays', createArray(parameters('monthDay'))), json('null')))]"
       }
     },
     {
@@ -381,7 +380,7 @@
     "pasteIntoTenuVault": {
       "condition": "[and(not(parameters('auditOnly')), parameters('linkSchedule'))]",
       "type": "string",
-      "value": "[concat('tenantId=', parameters('tenantId'), '\nsubscriptionId=', subscription().subscriptionId, '\nresourceGroup=', resourceGroup().name, '\nautomationAccount=', parameters('automationAccountName'), '\nstorageAccount=', parameters('storageAccountName'), '\nscheduleName=', variables('scheduleName'), '\nfrequency=', if(equals(parameters('frequency'), 'Week'), 'weekly', if(equals(parameters('frequency'), 'Hour'), 'hourly', if(equals(parameters('frequency'), 'Month'), 'monthly', 'daily'))), '\ntime=', substring(parameters('scheduleStartTime'), 11, 5), '\nweekDay=', first(variables('selectedWeekDays')), if(equals(parameters('frequency'), 'Week'), concat('\nweekDays=', join(variables('selectedWeekDays'), ',')), ''), if(equals(parameters('frequency'), 'Hour'), concat('\nintervalHours=', string(parameters('intervalHours'))), ''), if(equals(parameters('frequency'), 'Month'), concat('\nmonthDay=', string(first(parameters('monthDays')))), ''), '\ntimeZone=', parameters('timeZone'), '\ntenantKey=', variables('tenantKey'), '\nlinked=true')]",
+      "value": "[concat('tenantId=', parameters('tenantId'), '\nsubscriptionId=', subscription().subscriptionId, '\nresourceGroup=', resourceGroup().name, '\nautomationAccount=', parameters('automationAccountName'), '\nstorageAccount=', parameters('storageAccountName'), '\nscheduleName=', variables('scheduleName'), '\nfrequency=', if(equals(parameters('frequency'), 'Week'), 'weekly', if(equals(parameters('frequency'), 'Hour'), 'hourly', if(equals(parameters('frequency'), 'Month'), 'monthly', 'daily'))), '\ntime=', substring(parameters('scheduleStartTime'), 11, 5), '\nweekDay=', first(variables('selectedWeekDays')), if(equals(parameters('frequency'), 'Week'), concat('\nweekDays=', join(variables('selectedWeekDays'), ',')), ''), if(equals(parameters('frequency'), 'Hour'), concat('\nintervalHours=', string(parameters('intervalHours'))), ''), if(equals(parameters('frequency'), 'Month'), concat('\nmonthDay=', string(parameters('monthDay'))), ''), '\ntimeZone=', parameters('timeZone'), '\ntenantKey=', variables('tenantKey'), '\nlinked=true')]",
       "metadata": { "description": "Paste this block into TenuVault (Backup and Restore > Schedule > Where backups run > In Azure) so the app can show the cloud runner and its status." }
     }
   }

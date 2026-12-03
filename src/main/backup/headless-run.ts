@@ -13,6 +13,7 @@ export function isToastEmbeddingLaunch(argv: readonly string[]): boolean {
 interface HeadlessRun {
   tick: () => Promise<void>
   drain: () => Promise<void>
+  retryAudit: () => Promise<void>
   isHeadless: () => boolean
   quit: () => void
   log: (event: string) => void
@@ -29,6 +30,20 @@ export async function runHeadless(run: HeadlessRun): Promise<void> {
     }
   } catch {
     outcome = "failed"
+  }
+  if (run.isHeadless()) {
+    // Leave anything still pending in the audit outbox for the next run.
+    let timeout: ReturnType<typeof setTimeout> | undefined
+    try {
+      await Promise.race([
+        run.retryAudit(),
+        new Promise<void>(resolve => { timeout = setTimeout(resolve, 5_000) }),
+      ])
+    } catch {
+      run.log("Queued audit events could not be retried")
+    } finally {
+      clearTimeout(timeout)
+    }
   }
   const exit = run.isHeadless()
   run.log(`Run ${outcome}; ${exit ? "quitting" : "opened interactively"}`)

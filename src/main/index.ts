@@ -2819,6 +2819,7 @@ async function bootstrap(): Promise<void> {
         await backgroundLaunchPending
         logScheduledRun?.(`Slots attempted: ${attemptedSlots}`)
       },
+      retryAudit,
       isHeadless: () => headless,
       quit: () => { quitting = true; app.quit() },
       log: (event) => logScheduledRun?.(event),

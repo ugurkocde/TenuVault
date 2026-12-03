@@ -146,7 +146,9 @@ function describeScope(scope: BackupScope): string {
 
 function describeSchedule(schedule: ScheduleInput | undefined): string {
   if (!schedule) return "No schedule"
-  const when = describeRecurrence(schedule)
+  const { blackout } = schedule
+  const pause = blackout ? `, pause window ${blackout.start} to ${blackout.end}` : ""
+  const when = describeRecurrence(schedule) + pause
   return schedule.enabled ? when : `${when}, paused`
 }
 

@@ -441,7 +441,12 @@ describe("Cloud audit contract", () => {
     expect(template.parameters.frequency).toMatchObject({ allowedValues: ["Hour", "Day", "Week", "Month"] })
     expect(template.parameters.intervalHours).toMatchObject({ defaultValue: 1 })
     expect(template.parameters.weekDays).toMatchObject({ defaultValue: [] })
-    expect(template.parameters.monthDays).toMatchObject({ defaultValue: [1] })
+    expect(template.parameters.monthDay).toMatchObject({
+      type: "int", defaultValue: 1, allowedValues: [-1, ...Array.from({ length: 28 }, (_, i) => i + 1)],
+    })
+    expect(template.resources.find(resource => resource.type === "Microsoft.Automation/automationAccounts/schedules"))
+      .toMatchObject({ properties: { advancedSchedule: expect.stringContaining("createObject('monthDays', createArray(parameters('monthDay')))") } })
+    expect(template.outputs.pasteIntoTenuVault).toMatchObject({ value: expect.stringContaining("concat('\nmonthDay=', string(parameters('monthDay')))") })
     for (const field of ["intervalHours=", "monthDay="]) {
       expect(template.outputs.pasteIntoTenuVault).toMatchObject({ value: expect.stringContaining(field) })
     }
@@ -466,7 +471,7 @@ describe("Cloud audit contract", () => {
           return { ...resource, properties: { ...schedule.properties,
             startTime: "[variables('scheduleStart')]",
             interval: "[if(equals(parameters('frequency'), 'Hour'), parameters('intervalHours'), 1)]",
-            advancedSchedule: "[if(equals(parameters('frequency'), 'Week'), createObject('weekDays', variables('selectedWeekDays')), if(equals(parameters('frequency'), 'Month'), createObject('monthDays', parameters('monthDays')), json('null')))]",
+            advancedSchedule: "[if(equals(parameters('frequency'), 'Week'), createObject('weekDays', variables('selectedWeekDays')), if(equals(parameters('frequency'), 'Month'), createObject('monthDays', createArray(parameters('monthDay'))), json('null')))]",
           } }
         }
         return resource

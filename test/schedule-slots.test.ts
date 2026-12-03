@@ -58,6 +58,13 @@ describe("flexible slots", () => {
     expect(inBlackout(schedule, date("2026-10-25T01:30Z"))).toBe(true)
   })
 
+  it("defers through overlapping windows at the Berlin fall-back", () => {
+    const schedule = { ...daily, timeZone: "Europe/Berlin", blackout: { start: "02:45", end: "02:15" } }
+    const end = blackoutEnd(schedule, date("2026-10-25T01:00Z"))
+    expect(iso(end)).toBe("2026-10-26T01:15:00.000Z")
+    expect(inBlackout(schedule, end)).toBe(false)
+  })
+
   it("defers starts and coalesces slots in a wrap-around blackout", () => {
     const schedule = { ...daily, times: ["02:00", "05:00", "08:00", "23:00"], blackout: { start: "22:00", end: "06:00" } }
     expect(inBlackout(schedule, date("2026-03-19T22:00Z"))).toBe(true)

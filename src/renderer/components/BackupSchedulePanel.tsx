@@ -142,7 +142,7 @@ function TenantSchedule({ tenantId, tenantName, tenant: tenantProp, onStorageCha
       return
     }
     setAttempted(false)
-    if (requiresScheduleUpgrade(plan, input)) {
+    if (requiresScheduleUpgrade(plan, input) && !(current && sameRecurrence(current, input))) {
       setUpgradeAttempted(true)
       return
     }
