@@ -42,11 +42,12 @@ describe("schedule input plan checks", () => {
     }
   })
 
-  it("refuses new daily schedules and changing weekly to daily, while letting saved daily times be edited", () => {
+  it("refuses new daily schedules and changing weekly to daily, while allowing unchanged daily schedules", () => {
     const scheduler = new BackupScheduler(memoryStore(), async () => ({ status: "Completed", message: "Done" }))
     const current = scheduler.set(daily)
     expect(() => prepareScheduleInput(daily, "community")).toThrow(PlanRequired)
-    expect(prepareScheduleInput({ ...daily, time: "09:00" }, "community", current)).toMatchObject({ frequency: "daily", time: "09:00" })
+    expect(() => prepareScheduleInput({ ...daily, time: "09:00" }, "community", current)).toThrow(PlanRequired)
+    expect(prepareScheduleInput(daily, "community", current)).toBe(daily)
     expect(() => prepareScheduleInput(daily, "community", { ...current, frequency: "weekly", weekday: 1 })).toThrow(PlanRequired)
     try {
       prepareScheduleInput(daily, "community")

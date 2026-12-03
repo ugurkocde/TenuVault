@@ -19,7 +19,7 @@ import { comparisonCoverage } from "../src/shared/intune/backup-read-coverage"
 import { comparableSnapshot } from "../src/shared/intune/compare"
 import { snapshotHash } from "../src/portal/lib/policies/backup-manifest"
 import { COMPLIANCE_SETTING_KEYS, COMPLIANCE_SETTINGS_ID } from "../src/shared/intune/compliance-settings"
-import { PLAIN_CLOUD_RUNBOOK, cloudRunbookNeedsUpgrade, cloudStatusBlobName, parseCloudStatus } from "../src/shared/cloud-backup"
+import { PLAIN_CLOUD_RUNBOOK, cloudRunbookNeedsUpgrade, cloudStatusBlobName, parseCloudSetup, parseCloudStatus } from "../src/shared/cloud-backup"
 import { resolveBackupOwnership } from "../src/shared/backup-ownership"
 import { BACKUP_OWNER_FILE } from "../src/shared/constants"
 import { OTHER_TENANT_BACKUP, readOwnedBackup } from "../src/portal/lib/policies/backup-owner"
@@ -438,12 +438,19 @@ describe("Cloud audit contract", () => {
     expect(template.outputs.pasteIntoTenuVault).toMatchObject({ condition: "[and(not(parameters('auditOnly')), parameters('linkSchedule'))]" })
     expect(template.parameters.auditOnly).toMatchObject({ type: "bool", defaultValue: false })
     expect(template.parameters.scheduleStartTime).not.toHaveProperty("defaultValue")
+    expect(template.parameters.frequency).toMatchObject({ allowedValues: ["Hour", "Day", "Week", "Month"] })
+    expect(template.parameters.intervalHours).toMatchObject({ defaultValue: 1 })
+    expect(template.parameters.weekDays).toMatchObject({ defaultValue: [] })
+    expect(template.parameters.monthDays).toMatchObject({ defaultValue: [1] })
+    for (const field of ["intervalHours=", "monthDay="]) {
+      expect(template.outputs.pasteIntoTenuVault).toMatchObject({ value: expect.stringContaining(field) })
+    }
     expect(template.parameters).not.toHaveProperty("deploySchedule")
     expect(template.parameters).not.toHaveProperty("publishRunbook")
     const main = process.env.TENUVAULT_TEST_MAIN_WORKTREE
     if (main) {
       const base = JSON.parse(readFileSync(join(main, "resources/cloud-backup/azuredeploy.json"), "utf8")) as typeof template
-      // Compare the non-audit resources on both sides; only the schedule link id and start time changed.
+      // Compare the non-audit resources, allowing the explicit changes to the schedule and its link.
       const strip = (list: typeof resources) => list
         .filter(resource => !resource.name.includes("audit"))
         .map(({ condition: _condition, dependsOn, ...definition }) => ({
@@ -456,7 +463,11 @@ describe("Cloud audit contract", () => {
         }
         if (resource.type === "Microsoft.Automation/automationAccounts/schedules") {
           const schedule = resource as unknown as { properties: Record<string, unknown> }
-          return { ...resource, properties: { ...schedule.properties, startTime: "[variables('scheduleStart')]" } }
+          return { ...resource, properties: { ...schedule.properties,
+            startTime: "[variables('scheduleStart')]",
+            interval: "[if(equals(parameters('frequency'), 'Hour'), parameters('intervalHours'), 1)]",
+            advancedSchedule: "[if(equals(parameters('frequency'), 'Week'), createObject('weekDays', variables('selectedWeekDays')), if(equals(parameters('frequency'), 'Month'), createObject('monthDays', parameters('monthDays')), json('null')))]",
+          } }
         }
         return resource
       })
@@ -1030,9 +1041,32 @@ describe("New-TenuVaultCloudBackup.ps1", () => {
     expect(setup).toContain("DeviceCategories,DeviceCleanupRules")
   })
 
+  it.runIf(Boolean(pwsh))("links each weekly time and removes extra links on monthly and hourly reruns", () => {
+    const script = fileURLToPath(new URL("./fixtures/cloud-backup/setup-upgrade.ps1", import.meta.url))
+    type Setup = { schedules: Record<string, unknown>; links: Record<string, unknown>; output: string[] }
+    const [weekly, monthly, hourly] = execFileSync(pwsh!, ["-NoProfile", "-File", script, "-FlexibleSchedules"], { encoding: "utf8" })
+      .trim().split(/\r?\n/).map(line => JSON.parse(line) as Setup)
+    const base = "TenuVaultBackup-11111111"
+    const names = [base, `${base}-2`, `${base}-3`, `${base}-4`]
+    expect(Object.keys(weekly!.links).sort()).toEqual(names)
+    expect(names.map(name => weekly!.schedules[name])).toEqual(["02:00", "08:00", "14:00", "20:00"]
+      .map(time => expect.objectContaining({ time, weekInterval: 1, weekdays: ["Monday", "Friday"] })))
+    expect(parseCloudSetup(weekly!.output.join("\n"))).toMatchObject({ times: ["02:00", "08:00", "14:00", "20:00"], weekdays: [1, 5], linked: true })
+    expect(weekly!.output).toContain(`  Schedule:            Weekly on Monday, Friday at 02:00, 08:00, 14:00, 20:00 UTC ('${base}')`)
+    expect(Object.keys(monthly!.links)).toEqual([base])
+    expect(Object.keys(monthly!.schedules)).toEqual([base])
+    expect(monthly!.schedules[base]).toMatchObject({ time: "03:00", monthInterval: 1, monthDays: ["LastDay"] })
+    expect(parseCloudSetup(monthly!.output.join("\n"))).toMatchObject({ frequency: "monthly", monthDay: -1 })
+    expect(monthly!.output).toContain(`  Schedule:            Monthly on the last day at 03:00 UTC ('${base}')`)
+    expect(Object.keys(hourly!.links)).toEqual([base])
+    expect(hourly!.schedules[base]).toMatchObject({ hourInterval: 6, time: expect.stringMatching(/^(01|07|13|19):20$/) })
+    expect(parseCloudSetup(hourly!.output.join("\n"))).toMatchObject({ frequency: "interval", intervalHours: 6, time: "07:20" })
+    expect(hourly!.output).toContain(`  Schedule:            Every 6 hours from 07:20 UTC ('${base}')`)
+  })
+
   it("links the schedule with TENANTKEY only and grants no role on the Automation account", () => {
     // The link is registered as on main: only TENANTKEY, which every runbook version accepts.
-    expect(setup).toContain("-ScheduleName $scheduleName -Parameters @{ TenantKey = $tenantKey } | Out-Null")
+    expect(setup).toContain("-ScheduleName $name -Parameters @{ TenantKey = $tenantKey } | Out-Null")
     expect(setup.match(/Register-AzAutomationScheduledRunbook/g)).toHaveLength(1)
     expect(setup).not.toMatch(/Trigger\s*=|TenuVaultScheduleSetsTrigger|TenuVaultAutomationAccountId|acdd72a7-3385-48ef-bd42-f606fba81ae7|RoleName "Reader"|automationAccountId/)
     // The test run it prints is started by hand; the hint depends on the published runbook (tested below).

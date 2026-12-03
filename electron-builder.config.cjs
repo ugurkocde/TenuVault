@@ -62,6 +62,7 @@ module.exports = {
     ...(azureSignOptions ? { azureSignOptions } : {}),
   },
   nsis: {
+    include: "build/installer.nsh",
     oneClick: false,
     perMachine: false,
     allowElevation: true,

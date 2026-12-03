@@ -1,3 +1,4 @@
+import { CLOUD_BACKUP_GUIDE_URL } from "../../shared/cloud-backup"
 import { TenantConnectionSettings } from "../components/TenantConnectionSettings"
 import { isTenuVaultApp } from "../../shared/tenant-connection"
 import { IdentityRestoreSafety } from "../components/IdentityRestoreSafety"
@@ -12,7 +13,7 @@ import { Button } from "~/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card"
 import { Dialog, DialogAnimationProvider, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "~/components/ui/dialog"
 import { storageLabel } from "~/lib/storage-label"
-import type { AppInfo, AppPreferences, ProxyCredentialSummary, SignedInAccount, UpdateStatus } from "../../shared/ipc"
+import type { AppInfo, AppPreferences, BackgroundLaunchStatus, ProxyCredentialSummary, SignedInAccount, UpdateStatus } from "../../shared/ipc"
 import { LOCAL_STORAGE_PREFIX } from "../../shared/constants"
 import { COMMUNITY_RETENTION_DAYS, effectiveRetentionDays, type Feature } from "../../shared/plans"
 import { isGuid } from "../../shared/security"
@@ -563,38 +564,19 @@ export function BackgroundAndRetention() {
   const [prefs, setPrefs] = useState<AppPreferences | null>(null)
   const [info, setInfo] = useState<AppInfo | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
-  const [launcher, setLauncher] = useState<{ supported: boolean; installed: boolean } | null>(null)
-  const [launchBusy, setLaunchBusy] = useState<"install" | "remove" | null>(null)
+  const [launcher, setLauncher] = useState<BackgroundLaunchStatus | null>(null)
   const [checkBusy, setCheckBusy] = useState(true)
-  const [checkError, setCheckError] = useState(false)
-  const launchInFlight = useRef(false)
-  const checkInFlight = useRef(false)
-  const checkLauncher = async () => {
-    if (checkInFlight.current || launchInFlight.current) return
-    checkInFlight.current = true
+  const [checkError, setCheckError] = useState<string | null>(null)
+  const checkLauncher = async (retry = false) => {
     setCheckBusy(true)
     try {
-      setLauncher(await bridge.backgroundLaunch.status())
-      setCheckError(false)
+      const result = await (retry ? bridge.backgroundLaunch.retry() : bridge.backgroundLaunch.status())
+      setLauncher(result)
+      setCheckError(result.error ?? null)
     } catch {
-      setLauncher(null)
-      setCheckError(true)
+      setCheckError("Could not check background backups.")
     } finally {
-      checkInFlight.current = false
       setCheckBusy(false)
-    }
-  }
-  const changeLauncher = async () => {
-    if (launchInFlight.current || checkInFlight.current || !launcher?.supported) return
-    launchInFlight.current = true
-    setLaunchBusy(launcher.installed ? "remove" : "install")
-    try {
-      setLauncher(await (launcher.installed ? bridge.backgroundLaunch.remove() : bridge.backgroundLaunch.install()))
-    } catch (error) {
-      toast(String(error), "error")
-    } finally {
-      launchInFlight.current = false
-      setLaunchBusy(null)
     }
   }
   const load = () => {
@@ -608,37 +590,46 @@ export function BackgroundAndRetention() {
   useEffect(load, [])
   const set = async (changes: Partial<AppPreferences>) => {
     try {
+      if (changes.closedAppBackups !== undefined) setCheckBusy(true)
       setPrefs(await bridge.preferences.set(changes))
+      if (changes.closedAppBackups !== undefined) await checkLauncher()
     } catch (error) {
+      if (changes.closedAppBackups !== undefined) setCheckBusy(false)
       toast(error instanceof Error ? error.message : String(error), "error")
     }
   }
-  if (loadError) return <SectionLoadError title="Background runner" icon={MonitorCog} message={loadError} onRetry={load} />
+  if (loadError) return <SectionLoadError title="Background backups" icon={MonitorCog} message={loadError} onRetry={load} />
   if (!prefs || !info) return null
   const iconLocation = info.platform === "darwin" ? "menu bar" : "tray"
   return (
     <Card>
       <CardHeader className="p-7 pb-4">
         <CardTitle className="flex items-center gap-3 text-xl font-medium">
-          <span className="flex size-10 items-center justify-center rounded-full bg-secondary" aria-hidden="true"><MonitorCog className="h-[18px] w-[18px]" /></span> Background runner
+          <span className="flex size-10 items-center justify-center rounded-full bg-secondary" aria-hidden="true"><MonitorCog className="h-[18px] w-[18px]" /></span> Background backups
         </CardTitle>
-        <CardDescription>Automatic backups run while TenuVault is running, in the window or in the {iconLocation}.</CardDescription>
+        <CardDescription>Control when scheduled backups can run on this computer.</CardDescription>
       </CardHeader>
       <CardContent className="space-y-4 px-7 pb-7 text-sm text-gray-700">
         <div className="rounded-xl border border-gray-200 p-4">
-          <p className="font-medium">Restart TenuVault for scheduled backups</p>
-          <p className="mt-2 text-sm">{info.platform === "darwin" ? "Adds a LaunchAgent for your user account" : "Adds a scheduled task for your user account"}. The background runner can reopen TenuVault in the {iconLocation} within five minutes while you are signed in. Backups still require valid Microsoft sign-in (or a verified Backup Reader for scheduled backups), plan access and available storage. This does not run while signed out, asleep or powered off.</p>
-          <div className="mt-3 flex flex-wrap items-center gap-3">
-            <Button variant="outline" disabled={!launcher?.supported || checkBusy || !!launchBusy} onClick={() => void changeLauncher()}>{launchBusy === "install" ? "Installing..." : launchBusy === "remove" ? "Removing..." : launcher?.installed ? "Remove background launch" : "Install background launch"}</Button>
-            <p role="status">{checkBusy ? "Checking..." : checkError ? "Unable to check" : launcher?.installed ? "Installed" : "Not installed"}</p>
-          </div>
-          {checkError && <div className="mt-3 flex flex-wrap items-center gap-3">
-            <p role="alert">Could not check background startup. Try again.</p>
-            <Button variant="outline" size="sm" disabled={checkBusy} onClick={() => void checkLauncher()}>Retry check</Button>
-          </div>}
-          {launcher && !launcher.supported && <p className="mt-2 text-xs">Available in installed Windows and macOS builds.</p>}
-          <p className="mt-2 text-xs">Backups need an awake computer and a signed in session. Locking the screen does not sign you out; closing a laptop lid may put it to sleep.</p>
-          <p className="mt-2 text-xs">To stop automatic restarts, remove the background runner and turn off Start at login before quitting. Removing it leaves your backup schedules unchanged.</p>
+          <label className="flex items-center gap-3 font-medium">
+            <input type="checkbox" className="h-4 w-4" checked={prefs.closedAppBackups} disabled={checkBusy || launcher?.supported === false} onChange={(e) => void set({ closedAppBackups: e.target.checked })} />
+            Run scheduled backups when TenuVault is closed
+          </label>
+          {checkError && !checkBusy ? (
+            <div className="mt-2 flex flex-wrap items-center gap-3">
+              <p role="alert">{checkError}</p>
+              <Button variant="outline" size="sm" onClick={() => void checkLauncher(true)}>Retry</Button>
+            </div>
+          ) : (
+            <p className="mt-2" role="status">{checkBusy ? "Checking..."
+              : launcher?.supported === false ? "Available in installed Windows and macOS builds"
+              : !prefs.closedAppBackups ? "Off"
+              : launcher?.active ? `Active: ${info.platform === "darwin" ? "a LaunchAgent" : "Windows Task Scheduler"} checks for due backups every 15 minutes while you are signed in.`
+              : "Turns on when a tenant has an automatic backup schedule"}</p>
+          )}
+          <p className="mt-2 text-xs">Backups need an awake computer and you signed in to Windows or macOS. Locking the screen is fine.</p>
+          <p className="mt-2 text-xs">Missed backups run at the next check after the computer wakes or you sign in.</p>
+          <p className="mt-2 text-xs">To run backups with nobody signed in, use <a className="font-medium underline" href={CLOUD_BACKUP_GUIDE_URL} target="_blank" rel="noreferrer">Cloud backups in Azure</a>.</p>
         </div>
         <label className="flex items-center gap-3">
           <input type="checkbox" className="h-4 w-4" checked={prefs.startAtLogin} onChange={(e) => void set({ startAtLogin: e.target.checked })} />
@@ -880,7 +871,7 @@ const SECTIONS: { id: SettingsSectionId; title: string; icon: typeof KeyRound; f
   { id: "signin", title: "Sign-in", icon: KeyRound },
   { id: "services", title: "Services and permissions", icon: ShieldCheck },
   { id: "storage", title: "Storage and recovery", icon: HardDrive },
-  { id: "background", title: "Background runner", icon: MonitorCog },
+  { id: "background", title: "Background backups", icon: MonitorCog },
   { id: "notifications", title: "Notifications", icon: Bell, feature: "notifications" },
   { id: "branding", title: "PDF branding", icon: Palette, feature: "pdfBranding" },
   { id: "transfer", title: "Import and export", icon: ArrowLeftRight },

@@ -6,6 +6,7 @@ const KEY = "app.preferences"
 type StoredPreferences = Omit<AppPreferences, "autoUpdateManaged">
 
 const DEFAULTS: StoredPreferences = {
+  closedAppBackups: true,
   startAtLogin: false,
   keepRunningInTray: true,
   retentionDays: 30,

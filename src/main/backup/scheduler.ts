@@ -1,6 +1,7 @@
 import { CommunityChoicePendingError } from "../../shared/plan-errors"
 import type { Plan } from "../../shared/plans"
 import type { BackupSchedule, ScheduleInput } from "../../shared/ipc"
+import { blackoutEnd, effectiveSchedule, inBlackout, isCommunitySchedule, nextSlot, normalizeSchedule, previousSlot, sameRecurrence, validWeekday } from "../../shared/schedule-slots"
 import type { KeyValueStore } from "../storage/secure-store"
 import type { BackupEngine, BackupJob, BackupRequest } from "./engine"
 
@@ -8,7 +9,6 @@ const KEY = "backup.schedules"
 const TICK_MS = 60 * 1000
 const RETRY_MS = 15 * 60 * 1000
 const MAX_ATTEMPTS = 3
-export const VALID_TIME = /^([01]\d|2[0-3]):[0-5]\d$/
 
 export interface ScheduledRunResult {
   status: "Completed" | "Failed" | "Cancelled"
@@ -85,7 +85,7 @@ export class BackupScheduler {
   private startupTimer: NodeJS.Timeout | null = null
   private running: Promise<void> | null = null
   private reconciliationFailed = false
-  private readonly largeRuns = new Set<string>()
+  private readonly largeRuns = new Map<string, Promise<void>>()
 
   constructor(
     private readonly store: KeyValueStore,
@@ -114,34 +114,24 @@ export class BackupScheduler {
   }
 
   set(input: ScheduleInput): BackupSchedule {
-    if (!VALID_TIME.test(input.time)) throw new Error("Choose a time such as 02:00.")
-    if (input.frequency === "weekly" && !validWeekday(input.weekday)) {
-      throw new Error("Choose a day of the week.")
-    }
+    const normalized = normalizeSchedule(input)
     const all = this.read()
-    const id = input.tenantId.toLowerCase()
+    const id = normalized.tenantId.toLowerCase()
     const previous = all[id]
-    if (previous && previous.enabled !== input.enabled && previous.frequency === input.frequency && previous.time === input.time && (input.frequency === "daily" || previous.weekday === input.weekday)) {
-      all[id] = { ...previous, enabled: input.enabled }
-      this.write(all)
-      return this.list().find((schedule) => schedule.tenantId === id)!
+    if (previous && previous.enabled !== normalized.enabled && sameRecurrence(previous, normalized)) {
+      this.write({ ...all, [id]: { ...previous, enabled: normalized.enabled } })
+      return this.list().find(schedule => schedule.tenantId === id)!
     }
+    const keepFallback = !isCommunitySchedule(normalized)
     all[id] = {
       ...previous,
+      ...normalized,
       tenantId: id,
-      enabled: input.enabled,
-      frequency: input.frequency,
-      time: input.time,
-      weekday: input.frequency === "weekly" ? input.weekday : undefined,
-      fallbackWeekday: input.frequency === "daily" ? previous?.fallbackWeekday : undefined,
-      fallbackStartsAt: input.frequency === "daily" ? previous?.fallbackStartsAt : undefined,
+      fallbackWeekday: keepFallback ? previous?.fallbackWeekday : undefined,
+      fallbackStartsAt: keepFallback ? previous?.fallbackStartsAt : undefined,
       // Changing a schedule does not trigger a catch-up run for slots before the change.
       since: this.now().toISOString(),
-      lastRunAt: previous?.lastRunAt,
-      lastAttemptAt: previous?.lastAttemptAt,
       attempts: 0,
-      lastStatus: previous?.lastStatus,
-      lastMessage: previous?.lastMessage,
       nextRunAt: null,
     }
     this.write(all)
@@ -159,11 +149,11 @@ export class BackupScheduler {
   }
 
   /** The next scheduled backup across all tenants. */
-  next(): { tenantId: string; at: Date } | null {
-    let best: { tenantId: string; at: Date } | null = null
+  next(): { tenantId: string; at: Date; timeZone?: string } | null {
+    let best: { tenantId: string; at: Date; timeZone?: string } | null = null
     for (const schedule of Object.values(this.reconcile())) {
       const at = this.nextRun(schedule)
-      if (at && (!best || at < best.at)) best = { tenantId: schedule.tenantId, at }
+      if (at && (!best || at < best.at)) best = { tenantId: schedule.tenantId, at, timeZone: effectiveSchedule(schedule).timeZone }
     }
     return best
   }
@@ -185,7 +175,12 @@ export class BackupScheduler {
     this.startupTimer = null
   }
 
-  /** Runs every due backup, one after another. Returns when they are done. */
+  /** Wait for streaming jobs, including recording their final schedule state. */
+  async drain(): Promise<void> {
+    await Promise.all(this.largeRuns.values())
+  }
+
+  /** Checks every due slot. Streaming jobs can outlive the tick. */
   tick(): Promise<void> {
     if (this.running) return this.running
     this.running = (async () => {
@@ -194,8 +189,9 @@ export class BackupScheduler {
       if (this.reconciliationFailed) return
       for (const tenantId of Object.keys(reconciled)) {
         const schedule = this.read()[tenantId]
-        if (!schedule || this.largeRuns.has(tenantId) || !this.isDue(schedule)) continue
-        const slot = this.lastSlot(schedule)
+        if (!schedule || this.largeRuns.has(tenantId)) continue
+        const slot = this.dueSlot(schedule, this.now())
+        if (!slot) continue
         const attempts = this.slotAttempts(schedule, slot) + 1
         const afterFailure = this.attempted(schedule, slot) && schedule.lastStatus === "Failed"
         // A cancellation belongs to its finished slot, and so does any result of an earlier slot: neither
@@ -243,8 +239,10 @@ export class BackupScheduler {
         }
         }
         if (this.largeTenant(tenantId)) {
-          this.largeRuns.add(tenantId)
-          void finish().catch(error => console.warn("[backup-scheduler] Could not record a large run:", error)).finally(() => this.largeRuns.delete(tenantId))
+          const pending = finish()
+            .catch(error => console.warn("[backup-scheduler] Could not record a large run:", error))
+            .finally(() => { this.largeRuns.delete(tenantId) })
+          this.largeRuns.set(tenantId, pending)
         } else await finish()
       }
     })().finally(() => {
@@ -254,30 +252,34 @@ export class BackupScheduler {
   }
 
   isDue(schedule: BackupSchedule): boolean {
-    if (!schedule.enabled || schedule.pausedReason) return false
-    const slot = this.lastSlot(schedule)
-    if (!this.owed(schedule, slot)) return false
-    if (schedule.lastStatus === "Cancelled" && schedule.attemptSlot === slot.toISOString()) return false
-    return this.slotAttempts(schedule, slot) < MAX_ATTEMPTS
-      && (!this.waitsForRetry(schedule, slot) || this.now().getTime() >= Date.parse(schedule.lastAttemptAt!) + RETRY_MS)
+    return this.dueSlot(schedule, this.now()) !== null
+  }
+
+  private dueSlot(schedule: BackupSchedule, now: Date): Date | null {
+    if (!schedule.enabled || schedule.pausedReason) return null
+    const recurrence = effectiveSchedule(schedule)
+    if (inBlackout(recurrence, now)) return null
+    const slot = previousSlot(recurrence, now)
+    const ready = slot && this.readyAt(schedule, slot, now)
+    return ready && ready <= now ? slot : null
   }
 
   nextRun(schedule: BackupSchedule): Date | null {
     if (!schedule.enabled || schedule.pausedReason) return null
-    if (this.isDue(schedule)) return this.now()
     const now = this.now()
-    let next = this.slotOn(schedule, now)
-    if (next <= now) {
-      const reference = new Date(now)
-      reference.setDate(reference.getDate() + (schedule.frequency === "weekly" || schedule.fallbackWeekday !== undefined ? 7 : 1))
-      next = this.slotOn(schedule, reference)
-    }
-    const slot = this.lastSlot(schedule)
-    if (schedule.lastStatus !== "Cancelled" && this.owed(schedule, slot) && this.slotAttempts(schedule, slot) < MAX_ATTEMPTS && this.waitsForRetry(schedule, slot)) {
-      const retry = new Date(Date.parse(schedule.lastAttemptAt!) + RETRY_MS)
-      if (retry < next) return retry
-    }
-    return next
+    const recurrence = effectiveSchedule(schedule)
+    const slot = previousSlot(recurrence, now)
+    const pending = slot && this.readyAt(schedule, slot, now)
+    const next = nextSlot(recurrence, now)
+    const allowed = next && blackoutEnd(recurrence, next)
+    return pending && (!allowed || pending < allowed) ? pending : allowed
+  }
+
+  private readyAt(schedule: BackupSchedule, slot: Date, now: Date): Date | null {
+    if (!this.owed(schedule, slot) || this.slotAttempts(schedule, slot) >= MAX_ATTEMPTS) return null
+    if (schedule.lastStatus === "Cancelled" && schedule.attemptSlot === slot.toISOString()) return null
+    const retry = this.waitsForRetry(schedule, slot) ? Date.parse(schedule.lastAttemptAt!) + RETRY_MS : 0
+    return blackoutEnd(effectiveSchedule(schedule), new Date(Math.max(now.getTime(), retry)))
   }
 
   /** Whether `slot` still needs a backup: it is after the last change to the schedule and the last successful run. */
@@ -301,30 +303,10 @@ export class BackupScheduler {
     return this.slotAttempts(schedule, slot) > 0 || (this.attempted(schedule, slot) && schedule.lastStatus === "Failed")
   }
 
-  /** The most recent slot at or before now, in local time. */
-  private lastSlot(schedule: BackupSchedule, reference = this.now()): Date {
-    const slot = this.slotOn(schedule, reference)
-    if (slot <= reference) return slot
-    const previous = new Date(reference)
-    previous.setDate(previous.getDate() - (schedule.frequency === "weekly" || schedule.fallbackWeekday !== undefined ? 7 : 1))
-    return this.slotOn(schedule, previous)
-  }
-
-  /** The slot in the week (weekly) or on the day (daily) of `reference`. */
-  private slotOn(schedule: BackupSchedule, reference: Date): Date {
-    const [hours, minutes] = schedule.time.split(":").map(Number) as [number, number]
-    const slot = new Date(reference)
-    if (schedule.frequency === "weekly" || schedule.fallbackWeekday !== undefined) slot.setDate(slot.getDate() + ((schedule.fallbackWeekday ?? schedule.weekday ?? 0) - slot.getDay()))
-    slot.setHours(hours, minutes, 0, 0)
-    return slot
-  }
-
   private firstFallbackSlot(schedule: BackupSchedule, endedAt?: number): Date {
     const now = this.now().getTime()
     const reference = new Date(Math.max(Math.min(endedAt ?? now, now), Date.parse(schedule.since)))
-    const slot = this.slotOn({ ...schedule, fallbackWeekday: undefined }, reference)
-    if (slot <= reference) slot.setDate(slot.getDate() + 1)
-    return slot
+    return nextSlot({ frequency: "daily", time: schedule.time }, reference)!
   }
 
   private reconcile(): Record<string, BackupSchedule> {
@@ -340,7 +322,7 @@ export class BackupScheduler {
       const pausedReason = coverage.needsSignInMethod ? "Paused: Start now was removed in 0.6. Choose a sign-in method"
         : coverage.plan === "community" && coverage.azure ? "Paused: Azure storage needs Pro"
         : coverage.plan === null && coverage.pendingChoice ? "Paused: choose a Community tenant or add a license" : undefined
-      const fallback = coverage.plan === "community" && schedule.frequency === "daily"
+      const fallback = coverage.plan === "community" && !isCommunitySchedule(schedule)
         ? schedule.fallbackWeekday ?? this.firstFallbackSlot(schedule, coverage.endedAt).getDay() : undefined
       schedule.pausedReason = pausedReason
       schedule.fallbackStartsAt = fallback === undefined ? undefined : schedule.fallbackStartsAt ?? this.firstFallbackSlot(schedule, coverage.endedAt).toISOString()
@@ -394,7 +376,7 @@ export class BackupScheduler {
         const schedule = parseSchedule(id, value)
         if (schedule) {
           // Records without a slot predate slot tracking; infer it once from their attempt timestamp.
-          if (!schedule.attemptSlot && schedule.lastAttemptAt) schedule.attemptSlot = this.lastSlot(schedule, new Date(schedule.lastAttemptAt)).toISOString()
+          if (!schedule.attemptSlot && schedule.lastAttemptAt) schedule.attemptSlot = previousSlot(effectiveSchedule(schedule), new Date(schedule.lastAttemptAt))?.toISOString()
           schedules[id] = schedule
         }
         else console.warn(`[backup-scheduler] Skipping malformed schedule: ${id}`)
@@ -412,16 +394,13 @@ export class BackupScheduler {
   }
 }
 
-export const validWeekday = (value: unknown) => typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 6
 const validDate = (value: unknown) => typeof value === "string" && Number.isFinite(Date.parse(value))
 
 function parseSchedule(id: string, value: unknown): BackupSchedule | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null
   const entry = value as Record<string, unknown>
   if (typeof entry.tenantId !== "string" || !entry.tenantId || entry.tenantId !== id || id !== id.toLowerCase()
-    || typeof entry.enabled !== "boolean" || (entry.frequency !== "daily" && entry.frequency !== "weekly")
-    || typeof entry.time !== "string" || !VALID_TIME.test(entry.time) || !validDate(entry.since)
-    || (entry.frequency === "weekly" && !validWeekday(entry.weekday))
+    || !validDate(entry.since)
     || (entry.fallbackStartsAt !== undefined && !validDate(entry.fallbackStartsAt))
     || (entry.fallbackWeekday !== undefined && !validWeekday(entry.fallbackWeekday))
     || (entry.fallbackNoticeFor !== undefined && typeof entry.fallbackNoticeFor !== "string")
@@ -437,7 +416,13 @@ function parseSchedule(id: string, value: unknown): BackupSchedule | null {
     || (entry.lastMessage !== undefined && typeof entry.lastMessage !== "string")
     || (entry.attempts !== undefined && (typeof entry.attempts !== "number" || !Number.isInteger(entry.attempts) || entry.attempts < 0 || entry.attempts > MAX_ATTEMPTS))) return null
 
-  const schedule = entry as unknown as BackupSchedule
+  let input: ScheduleInput
+  try {
+    input = normalizeSchedule(entry)
+  } catch {
+    return null
+  }
+  const schedule = { ...entry as unknown as BackupSchedule, ...input }
   // Older versions recorded failed attempts as lastRunAt. Preserve the failure without calling it a success.
   const legacyFailure = schedule.lastAttemptAt === undefined && schedule.lastStatus === "Failed"
   return {

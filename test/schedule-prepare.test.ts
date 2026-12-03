@@ -10,17 +10,24 @@ const schedule = (tenantId: string, frequency = "weekly", enabled = true) => ({ 
 afterEach(() => vi.useRealTimers())
 
 describe("scheduled coverage preparation", () => {
-  it("waits for an unchecked tenant's slot while rechecking Community daily schedules", async () => {
+  it("waits for an unchecked tenant's slot while rechecking Community schedules that use a fallback", async () => {
     vi.useFakeTimers()
     const license = { plan: (id: string) => id === "unchecked" ? null : id.startsWith("community") ? "community" as const : "pro" as const, requireEntitlement: vi.fn(async (_id: string) => "community") }
     let due = false
-    const scheduler = { list: () => [schedule("unchecked"), schedule("community-daily", "daily"), schedule("community-weekly"), schedule("pro", "daily"), schedule("disabled", "daily", false)], isDue: () => due }
+    const scheduler = { list: () => [
+      schedule("unchecked"),
+      schedule("community-daily", "daily"),
+      { ...schedule("community-flexible"), weekday: 1, weekdays: [1, 3] },
+      schedule("community-weekly"),
+      schedule("pro", "daily"),
+      schedule("disabled", "daily", false),
+    ], isDue: () => due }
     const prepare = prepareScheduledCoverage(license)
     await prepare(scheduler)
-    expect(license.requireEntitlement.mock.calls.map(([id]) => id)).toEqual(["community-daily"])
+    expect(license.requireEntitlement.mock.calls.map(([id]) => id)).toEqual(["community-daily", "community-flexible"])
     due = true
     await prepare(scheduler)
-    expect(license.requireEntitlement.mock.calls.map(([id]) => id)).toEqual(["community-daily", "unchecked", "community-daily"])
+    expect(license.requireEntitlement.mock.calls.map(([id]) => id)).toEqual(["community-daily", "community-flexible", "unchecked", "community-daily", "community-flexible"])
   })
 
   it("does not check a never-due tenant across many ticks, then checks once when due", async () => {

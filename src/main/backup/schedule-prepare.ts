@@ -3,6 +3,7 @@ import type { BackupScheduler } from "./scheduler"
 import { isLocalAccount } from "../storage/blob-emulator"
 import type { LicenseService } from "../license/service"
 import type { Plan } from "../../shared/plans"
+import { isCommunitySchedule } from "../../shared/schedule-slots"
 
 const RECHECK_MS = 6 * 60 * 60_000
 
@@ -21,7 +22,7 @@ export function prepareScheduledCoverage(
         checked.set(schedule.tenantId, now())
       } else {
         checked.delete(schedule.tenantId)
-        if (plan !== "community" || schedule.frequency !== "daily") continue
+        if (plan !== "community" || isCommunitySchedule(schedule)) continue
       }
       await license.requireEntitlement(schedule.tenantId).catch(() => undefined)
     }

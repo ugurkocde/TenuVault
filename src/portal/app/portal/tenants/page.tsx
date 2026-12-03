@@ -1115,7 +1115,7 @@ function TenantsPageContent() {
                       {tenant.isLoading ? "Syncing..." : `Last sync ${getRelativeTime(tenant.lastSync)}`}
                     </p>
                     <p className="text-xs text-gray-500">
-                      {tenant.isLoading ? "Fetching latest data..." : schedulesError ? "Automatic backups could not be loaded" : (() => { const schedule = schedules.find(s => s.tenantId === tenant.credentials?.tenantId.toLowerCase()); return schedule?.enabled ? `Next backup: ${formatWhen(schedule.nextRunAt)}` : "Automatic backups off" })()}
+                      {tenant.isLoading ? "Fetching latest data..." : schedulesError ? "Automatic backups could not be loaded" : (() => { const schedule = schedules.find(s => s.tenantId === tenant.credentials?.tenantId.toLowerCase()); return schedule?.enabled ? `Next backup: ${formatWhen(schedule.nextRunAt, schedule.fallbackWeekday === undefined ? schedule.timeZone : undefined)}` : "Automatic backups off" })()}
                     </p>
                   </div>
                 </div>

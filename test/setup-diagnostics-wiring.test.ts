@@ -9,9 +9,9 @@ const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf
 const main = read("../src/main/index.ts")
 
 describe("setup diagnostics wiring", () => {
-  it("records the first backup of every trigger, outside the manual-only notification", () => {
+  it("records the first backup of every desktop trigger, outside the manual-only notification", () => {
     const finished = main.match(/onFinished: \(job, request, tokens\) => \{([\s\S]*?)\n    \},/)?.[1] ?? ""
-    expect(finished).toContain("diagnostics.record(firstBackupEvent(job))")
+    expect(finished).toContain("diagnostics?.record(firstBackupEvent(job))")
     const manualLine = finished.split("\n").find((line) => line.includes('=== "manual"')) ?? ""
     expect(manualLine).not.toContain("diagnostics")
   })
@@ -41,7 +41,7 @@ describe("setup diagnostics wiring", () => {
   })
 
   it("rechecks the 30 days when the computer wakes", () => {
-    expect(main).toContain('powerMonitor.on("resume", () => diagnostics.checkExpiry())')
+    expect(main).toContain('powerMonitor.on("resume", () => diagnostics?.checkExpiry())')
   })
 
   it("registers every channel the preload bridge invokes", () => {

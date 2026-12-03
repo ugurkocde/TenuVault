@@ -94,6 +94,133 @@ export async function captureDocs({ main, send, evaluate, go, click, assertText,
     await sleep(1500)
     await send('Emulation.setDeviceMetricsOverride', {width:1440, height:1000, deviceScaleFactor:Number(process.env.MARKETING_SCALE ?? 2), mobile:false})
   }
+  if (process.env.DOCS_SHOTS_ONLY === 'schedule') {
+    const route = '#/portal/backup?tab=schedule'
+    const metrics = (width, height) => send('Emulation.setDeviceMetricsOverride', {
+      width, height, deviceScaleFactor: Number(process.env.MARKETING_SCALE ?? 2), mobile: false,
+    })
+    const setValue = (id, value) => evaluate(`(() => {
+      const field = document.getElementById(${JSON.stringify(id)})
+      const prototype = field instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype
+      Object.getOwnPropertyDescriptor(prototype, 'value').set.call(field, ${JSON.stringify(value)})
+      field.dispatchEvent(new Event(field instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }))
+    })()`)
+    const radio = frequency => evaluate(`document.getElementById('schedule-frequency-${frequency}').click()`)
+    const [earlyTime, lateTime] = await evaluate(`['02:00', '14:00'].map(time =>
+      new Date('2000-01-01T' + time + ':00Z').toLocaleTimeString(undefined, {hour:'2-digit', minute:'2-digit', timeZone:'UTC'}))`)
+    const shot = async name => {
+      await scrollAll(0)
+      await screenshot(name)
+    }
+    await send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion', value:'reduce'}]})
+
+    await main.evaluate(`(() => {
+      const req = process.getBuiltinModule('module').createRequire(process.cwd() + '/docs-shots.cjs')
+      const { ipcMain } = req('electron')
+      const handle = (channel, fn) => { ipcMain.removeHandler(channel); ipcMain.handle(channel, (_event, ...args) => fn(...args)) }
+      const M = globalThis.__marketingMock
+      M.preferences.closedAppBackups = true
+      handle('backgroundLaunch:status', () => ({supported:true, active:true}))
+      handle('backgroundLaunch:retry', () => ({supported:true, active:true}))
+      const appInfo = ipcMain._invokeHandlers.get('app:info')
+      ipcMain.removeHandler('app:info')
+      ipcMain.handle('app:info', async (event, ...args) => ({...await appInfo(event, ...args), platform:'win32'}))
+      handle('schedules:set', () => { throw new Error('Screenshot fixture must not save a schedule') })
+    })()`)
+
+    await metrics(1440, 1720)
+    await capture('backup-schedule', route, 'Next runs')
+
+    await evaluate(`(() => {
+      const daily = document.getElementById('schedule-frequency-daily')
+      daily.focus()
+      daily.dispatchEvent(new KeyboardEvent('keydown', {key:'ArrowRight', bubbles:true}))
+    })()`)
+    if (!await evaluate(`document.activeElement?.id === 'schedule-frequency-weekly'
+      && document.activeElement?.getAttribute('aria-checked') === 'true'`)) throw new Error('Arrow key did not select and focus Weekly')
+    for (const day of ['Monday', 'Wednesday', 'Friday', 'Sunday']) {
+      await evaluate(`document.querySelector('#schedule-weekdays-label + div button[aria-label="${day}"]').click()`)
+    }
+    await click('Add time')
+    await assertText(`Mon, Wed, Fri at ${earlyTime} and ${lateTime}`)
+    const timeRowsAligned = await evaluate(`(() => {
+      const first = document.getElementById('schedule-time').getBoundingClientRect()
+      const second = document.getElementById('schedule-time-2').getBoundingClientRect()
+      return first.left === second.left && first.right === second.right
+    })()`)
+    if (!timeRowsAligned) throw new Error('Schedule time inputs are different widths')
+    await shot('backup-schedule-weekly')
+
+    await metrics(900, 1100)
+    const narrow = await evaluate(`(() => {
+      const group = document.getElementById('schedule-frequency')
+      const times = document.getElementById('schedule-time')
+      const days = document.getElementById('schedule-weekdays-label')
+      return innerWidth === 900 && days.getBoundingClientRect().top > times.getBoundingClientRect().bottom
+        && group.scrollWidth <= group.clientWidth && [...group.querySelectorAll('button')].every(button => button.scrollWidth <= button.clientWidth)
+        && document.documentElement.scrollWidth <= innerWidth
+    })()`)
+    if (!narrow) throw new Error('Schedule fields overflow or do not stack at 900px')
+    console.log('Schedule layout verified at 900px')
+    await metrics(1440, 1720)
+
+    await radio('interval')
+    await setValue('schedule-interval', '6')
+    await assertText(`Every 6 hours from ${earlyTime}`)
+    await shot('backup-schedule-interval')
+
+    await radio('monthly')
+    await setValue('schedule-month-day', '-1')
+    await click('More options')
+    await setValue('schedule-zone', 'America/New_York')
+    await evaluate("document.getElementById('schedule-blackout').click()")
+    await assertText('Monthly on the last day')
+    await metrics(1440, 1900)
+    await shot('backup-schedule-monthly-options')
+
+    await click('In Azure, no computer needed')
+    await assertText('Setup method')
+    if (await evaluate(`[...document.querySelectorAll('button')].some(button => button.textContent.trim() === 'Add time')`))
+      throw new Error('Azure template offered another time')
+    await setValue('cloud-setup-method', 'script')
+    await click('Add time')
+    await assertText("-Frequency Daily -Times '02:00','14:00'")
+    await setValue('cloud-setup-method', 'template')
+    if (await evaluate("!!document.getElementById('cloud-time-2')")) throw new Error('Azure template retained an extra time')
+    console.log('Azure template and script time limits verified')
+
+    await main.evaluate(`(() => {
+      const M = globalThis.__marketingMock
+      const tenantId = M.accounts[0].tenantId
+      M.accounts = M.accounts.filter(account => account.tenantId === tenantId)
+      M.license = { ...M.license, hasKey:false, plan:'community', tenantLimit:1, communityTenantId:tenantId,
+        tenants:M.license.tenants.map(tenant => tenant.tenantId === tenantId
+          ? {...tenant, plan:'community', source:'community', tenants:1, expiresAt:null, shared:false}
+          : {...tenant, plan:null, entitled:false}) }
+      M.schedules = M.schedules.map(schedule => {
+        if (schedule.tenantId !== tenantId) return schedule
+        const nextRun = new Date(schedule.nextRunAt)
+        nextRun.setDate(nextRun.getDate() + (8 - nextRun.getDay()) % 7)
+        return {...schedule, frequency:'weekly', weekday:1, nextRunAt:nextRun.toISOString()}
+      })
+    })()`)
+    await evaluate('location.reload()')
+    await sleep(1500)
+    await assertText('Multiple days')
+    const weeklyWarning = 'A weekly schedule can leave up to six days of changes unprotected.'
+    await assertText(weeklyWarning)
+    await radio('daily')
+    await evaluate(`[...document.querySelectorAll('button')].find(button => button.textContent.trim() === 'Save'
+      && button.closest('div.rounded-3xl')?.querySelector('h2')?.textContent === 'Automatic backups').click()`)
+    await assertText('Daily and flexible backup schedules')
+    if (await evaluate(`document.body.innerText.includes(${JSON.stringify(weeklyWarning)})`))
+      throw new Error('Community weekly warning is visible alongside the upgrade note')
+    await shot('backup-schedule-community')
+
+    await metrics(1440, 1400)
+    await capture('settings-background', '#/portal/settings?section=background', 'Run scheduled backups when TenuVault is closed')
+    return
+  }
   if (process.env.DOCS_SHOTS_CLOUD_ONLY === '1') return captureCloud()
   await capture('tenants-overview', '#/portal/overview', 'All tenants')
   await capture('dashboard', '#/portal/dashboard', 'Policies protected')
@@ -148,7 +275,7 @@ export async function captureDocs({ main, send, evaluate, go, click, assertText,
   await capture('setup-connect', '#/portal/onboarding', 'Create your TenuVault app registration')
   await pageSize()
   await capture('license', '#/license', 'License')
-  for (const [section, text] of [['signin','Sign-in'], ['storage','Encryption key'], ['background','Background runner'], ['appearance','Appearance'], ['branding','PDF branding'], ['transfer','Import settings']]) {
+  for (const [section, text] of [['signin','Sign-in'], ['storage','Encryption key'], ['background','Run scheduled backups when TenuVault is closed'], ['appearance','Appearance'], ['branding','PDF branding'], ['transfer','Import settings']]) {
     await capture('settings-' + section, '#/portal/settings?section=' + section, text)
   }
   // Taller window so each dialog shows all of its rows.

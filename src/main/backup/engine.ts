@@ -137,7 +137,7 @@ export interface RunTokens {
 }
 
 export interface BackupRequest {
-  scheduleFrequency?: "daily" | "weekly"
+  scheduleNeedsPro?: boolean
   tenantId: string
   clientId: string
   storageAccountName: string
