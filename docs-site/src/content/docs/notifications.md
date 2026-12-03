@@ -47,6 +47,8 @@ Two optional protections:
 
 Webhook addresses must be public https addresses. Localhost and private network addresses are refused. Only the address as written is checked; a public name that resolves to a private address is not detected.
 
+To send alerts to Splunk, Sumo Logic or an Elastic Agent, follow [Send alerts to a SIEM](/siem-webhooks/).
+
 ### Teams channel (Workflows)
 
 Teams notifications use a Workflows incoming webhook, the supported replacement for the retired Office 365 connectors:
