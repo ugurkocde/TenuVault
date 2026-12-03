@@ -1,175 +1,133 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { expect, it, vi } from 'vitest'
-import { execFile, spawn } from 'node:child_process'
-import { once } from 'node:events'
-import { promisify } from 'node:util'
-import { BackgroundLaunch, launchAgent, reopeningLaunchAgent, WINDOWS_TASK } from '../src/main/backup/background-launch'
-const programArguments = (plist: string) => [...plist.matchAll(/<string>([^<]*)<\/string>/g)].map(match => match[1]!.replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&')).slice(1, -1)
-it('uses an interactive non-elevated Windows task with login, catch-up and overlap protection', () => {
-  expect(WINDOWS_TASK).toContain('-LogonType Interactive -RunLevel Limited')
-  expect(WINDOWS_TASK).toContain('-AtLogOn')
-  expect(WINDOWS_TASK).toContain('-StartWhenAvailable -MultipleInstances IgnoreNew')
-  expect(WINDOWS_TASK).not.toContain('-Password')
+import * as fs from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { dirname, join } from "node:path"
+import { afterEach, beforeEach, expect, it, vi } from "vitest"
+import { BackgroundLaunch, launchAgent, WINDOWS_TASK } from "../src/main/backup/background-launch"
+
+vi.mock("node:fs/promises", { spy: true })
+
+const label = "com.tenuvault.desktop.background"
+const executable = "/Applications/TenuVault.app/Contents/MacOS/TenuVault"
+const active = { supported: true, installed: true, active: true }
+const inactive = { supported: true, installed: false, active: false }
+let root: string
+let plist: string
+
+beforeEach(async () => {
+  root = await mkdtemp(join(tmpdir(), "tv-background-"))
+  plist = join(root, "Library", "LaunchAgents", `${label}.plist`)
 })
-it('installs and removes a user-session launch agent without interpolating executable text as code', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'tv-background-'))
-  let loaded = false
-  const exec = vi.fn(async (_file: string, args: string[]) => {
-    if (args[0] === 'print' && !loaded) throw new Error('Could not find service')
-    if (args[0] === 'bootstrap') loaded = true
-    if (args[0] === 'bootout') loaded = false
-    return { stdout: '/usr/bin/open /Applications/A&B.app' }
+afterEach(async () => rm(root, { recursive: true, force: true }))
+
+it("uses the current Windows user, a login trigger and indefinite 15-minute repetition", () => {
+  expect(WINDOWS_TASK).toContain("'TenuVault Background ' + $identity.User.Value")
+  expect(WINDOWS_TASK).toContain("-LogonType Interactive -RunLevel Limited")
+  expect(WINDOWS_TASK).toContain("-AtLogOn -User $identity.Name")
+  expect(WINDOWS_TASK).toContain("-RepetitionInterval (New-TimeSpan -Minutes 15)")
+  expect(WINDOWS_TASK).toContain("-Execute $AppPath -Argument '--scheduled-run'")
+  expect(WINDOWS_TASK).toContain("-StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries")
+  expect(WINDOWS_TASK).toContain("$existing.Actions.Execute -ieq $AppPath")
+  expect(WINDOWS_TASK).not.toContain("-RepetitionDuration")
+  expect(WINDOWS_TASK).not.toContain("-Password")
+})
+
+it("passes an escaped bundle path by argument and removes the agent after uninstall", () => {
+  const agent = launchAgent('/Applications/A"$(x)&B.app/Contents/MacOS/A&B')
+  expect(agent).toContain("<key>RunAtLoad</key><true/>")
+  expect(agent).toContain("<key>StartInterval</key><integer>900</integer>")
+  expect(agent).toContain("<key>LimitLoadToSessionType</key><string>Aqua</string>")
+  expect(agent).toContain('<string>/Applications/A&quot;$(x)&amp;B.app</string>')
+  expect(agent).toContain('/usr/bin/grep -Fxq -- &quot;$2&quot;')
+  expect(agent).toContain('exec /usr/bin/open -n -g -j -a &quot;$1&quot; --args --scheduled-run')
+  expect(agent).toContain('[ ! -d &quot;$1&quot; ]')
+  expect(agent).toContain(`/bin/rm -f &quot;$HOME/Library/LaunchAgents/${label}.plist&quot;`)
+  expect(agent).toContain(`/bin/launchctl bootout &quot;gui/$(/usr/bin/id -u)/${label}&quot;`)
+})
+
+function windows(current: "absent" | "stale" | "current") {
+  const ops: string[] = []
+  const exec = vi.fn(async (_command: string, args: string[]) => {
+    const operation = args[args.indexOf("-Operation") + 1]!
+    ops.push(operation)
+    if (operation === "install") current = "current"
+    if (operation === "remove") current = "absent"
+    return { stdout: current }
   })
-  const launcher = new BackgroundLaunch({ platform: 'darwin', packaged: true, executable: '/Applications/A&B.app/Contents/MacOS/A&B', home: root, data: root, uid: 501, exec })
-  try {
-    expect(await launcher.install()).toEqual({ supported: true, installed: true })
-    const plist = await readFile(join(root, 'Library/LaunchAgents/com.tenuvault.desktop.background.plist'), 'utf8')
-    expect(plist).toContain('A&amp;B')
-    expect(plist).toContain('<string>Aqua</string>')
-    expect(exec.mock.calls.find(call => call[1][0] === 'bootstrap')).toEqual(['/bin/launchctl', ['bootstrap', 'gui/501', join(root, 'Library/LaunchAgents/com.tenuvault.desktop.background.plist')]])
-    loaded = false
-    expect(await launcher.status()).toEqual({ supported: true, installed: false })
-    expect(await launcher.install()).toEqual({ supported: true, installed: true })
-    expect(await launcher.remove()).toEqual({ supported: true, installed: false })
-    expect(exec.mock.calls.some(call => call[1][0] === 'bootout')).toBe(true)
-    expect(programArguments(plist).slice(0, 2)).toEqual(['/bin/sh', '-c'])
-    expect(programArguments(plist)[2]).toContain('exec /usr/bin/open -n -g -j -a "$1" --args --hidden')
-    expect(exec.mock.calls.some(call => call[1][0] === 'disable')).toBe(true)
-  } finally { await rm(root, { recursive: true, force: true }) }
+  const runner = new BackgroundLaunch({ platform: "win32", packaged: true, executable: "C:\\TenuVault.exe", data: root, home: root, exec })
+  return { runner, ops }
+}
+
+it.each([[false, false], [true, false], [false, true]])("removes the task with preference %s and enabled schedules %s", async (preference, schedules) => {
+  const { runner, ops } = windows("current")
+  expect(await runner.reconcile(preference, schedules)).toEqual(inactive)
+  expect(ops).toEqual(["status", "remove"])
 })
-it('does not install on unsupported platforms or development builds', async () => {
-  const exec = vi.fn(async () => ({ stdout: '' }))
-  const launcher = new BackgroundLaunch({ platform: 'linux', packaged: true, executable: '/app', home: '/unused', data: '/unused', exec })
-  await expect(launcher.install()).rejects.toThrow('installed Windows or macOS')
+
+it.each(["absent", "stale"] as const)("registers when the Windows task is %s with an enabled schedule and preference", async (state) => {
+  const { runner, ops } = windows(state)
+  expect(await runner.reconcile(true, true)).toEqual(active)
+  expect(await runner.reconcile(true, true)).toEqual(active)
+  expect(ops).toEqual(["status", "install", "status"])
+})
+
+it.each([{ platform: "linux", packaged: true }, { platform: "win32", packaged: false }] as const)("leaves unsupported builds alone (%j)", async (build) => {
+  const exec = vi.fn()
+  const runner = new BackgroundLaunch({ ...build, executable, data: root, home: root, exec })
+  expect(await runner.reconcile(true, true)).toEqual({ ...inactive, supported: false })
   expect(exec).not.toHaveBeenCalled()
-  expect(launchAgent('/Applications/Test.app/Contents/MacOS/Test')).toContain('<integer>300</integer>')
-})
-it('replaces a stale launch helper after the application bundle moves', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'tv-background-move-'))
-  let loaded: string | null = null
-  const exec = vi.fn(async (_file: string, args: string[]) => {
-    if (args[0] === 'print') { if (!loaded) throw new Error('Could not find service'); return { stdout: loaded } }
-    if (args[0] === 'bootout') loaded = null
-    if (args[0] === 'bootstrap') loaded = (await readFile(args[2]!, 'utf8')).replace(/&amp;/g, '&')
-    return { stdout: '' }
-  })
-  const options = { platform: 'darwin' as const, packaged: true, home: root, data: root, uid: 501, exec }
-  try {
-    await new BackgroundLaunch({ ...options, executable: '/Applications/Old.app/Contents/MacOS/Old' }).install()
-    const moved = new BackgroundLaunch({ ...options, executable: '/Applications/New.app/Contents/MacOS/New' })
-    expect((await moved.status()).installed).toBe(false)
-    expect((await moved.install()).installed).toBe(true)
-    expect(exec.mock.calls.filter(call => call[1][0] === 'bootout')).toHaveLength(1)
-  } finally { await rm(root, { recursive: true, force: true }) }
 })
 
-it('removes a legacy direct-launch agent without terminating its running app', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'tv-background-legacy-'))
-  const plist = join(root, 'Library/LaunchAgents/com.tenuvault.desktop.background.plist')
-  const exec = vi.fn(async (_file: string, _args: string[]) => ({ stdout: '/Applications/Old.app/Contents/MacOS/Old' }))
-  const launcher = new BackgroundLaunch({ platform: 'darwin', packaged: true, executable: '/Applications/New.app/Contents/MacOS/New', home: root, data: root, uid: 501, exec })
-  try {
-    await mkdir(join(root, 'Library/LaunchAgents'), { recursive: true })
-    await writeFile(plist, 'legacy direct-launch definition')
-    expect((await launcher.status()).installed).toBe(true)
-    // Installing over the still-loaded legacy agent surfaces the remove-first
-    // guidance instead of silently reporting the old agent as installed.
-    await expect(launcher.install()).rejects.toThrow('before reinstalling')
-    expect((await launcher.remove()).installed).toBe(false)
-    await expect(readFile(plist)).rejects.toMatchObject({ code: 'ENOENT' })
-    expect(exec.mock.calls).toContainEqual(['/bin/launchctl', ['disable', 'gui/501/com.tenuvault.desktop.background']])
-    expect(exec.mock.calls).not.toContainEqual(['/bin/launchctl', ['bootout', 'gui/501/com.tenuvault.desktop.background']])
-    await expect(launcher.install()).rejects.toThrow('before reinstalling')
-  } finally { await rm(root, { recursive: true, force: true }) }
+function mac(loaded: string | null = null) {
+  const exec = vi.fn(async (_command: string, args: string[]) => {
+    if (args[0] === "print" && loaded === null) throw new Error("Could not find service")
+    if (args[0] === "bootout") loaded = null
+    if (args[0] === "bootstrap") loaded = await readFile(plist, "utf8")
+    return { stdout: loaded ?? "" }
+  })
+  const runner = (path = executable) => new BackgroundLaunch({ platform: "darwin", packaged: true, executable: path, data: root, home: root, uid: 501, exec })
+  return { runner, operations: () => exec.mock.calls.map(([, args]) => args[0]) }
+}
+
+it("replaces a legacy reopen helper and reloads when the executable moves", async () => {
+  const old = launchAgent(executable).replace("--scheduled-run", "--hidden").replace("<integer>900", "<integer>300")
+  await mkdir(dirname(plist), { recursive: true })
+  await writeFile(plist, old)
+  const { runner, operations } = mac(old)
+  expect(await runner().reconcile(true, true)).toEqual(active)
+  expect(await readFile(plist, "utf8")).toBe(launchAgent(executable))
+  expect(await runner().reconcile(true, true)).toEqual(active)
+  const moved = "/Applications/Tools/TenuVault.app/Contents/MacOS/TenuVault"
+  expect(await runner(moved).reconcile(true, true)).toEqual(active)
+  expect(await readFile(plist, "utf8")).toBe(launchAgent(moved))
+  expect(operations().filter(op => op === "bootstrap")).toHaveLength(2)
+  expect(await runner(moved).reconcile(false, true)).toEqual(inactive)
+  await expect(readFile(plist)).rejects.toMatchObject({ code: "ENOENT" })
 })
 
-it('passes the bundle and executable to the helper as arguments instead of script text', () => {
-  const args = programArguments(launchAgent('/Applications/A"$(x)&B.app/Contents/MacOS/A"$(x)&B'))
-  expect(args[2]).toBe(programArguments(launchAgent('/Applications/TenuVault.app/Contents/MacOS/TenuVault'))[2])
-  expect(args.slice(3)).toEqual(['tenuvault-background', '/Applications/A"$(x)&B.app', '/Applications/A"$(x)&B.app/Contents/MacOS/A"$(x)&B'])
-  expect(programArguments(reopeningLaunchAgent('/Applications/A&B.app/Contents/MacOS/A&B'))).toEqual(['/usr/bin/open', '-g', '-j', '-a', '/Applications/A&B.app', '--args', '--hidden'])
-})
-it.runIf(process.platform === 'darwin')('opens the app only when no process of this user runs its executable', async () => {
-  const run = promisify(execFile)
-  const script = programArguments(launchAgent('/Applications/TenuVault.app/Contents/MacOS/TenuVault'))[2]!
-  // The bundle does not exist, so the helper fails exactly when it calls open.
-  const running = spawn('/bin/sleep', ['30'])
+it("restores the previous agent when writing its replacement fails", async () => {
+  const old = launchAgent(executable).replace("--scheduled-run", "--hidden")
+  await mkdir(dirname(plist), { recursive: true })
+  await writeFile(plist, old)
+  const { runner, operations } = mac(old)
+  using warning = vi.spyOn(console, "warn").mockImplementation(() => undefined)
+  const write = vi.mocked(fs.writeFile)
+  write.mockRejectedValue(new Error("Could not write replacement"))
   try {
-    await once(running, 'spawn')
-    await expect(run('/bin/sh', ['-c', script, 'tenuvault-background', '/nonexistent/Missing.app', '/bin/sleep'])).resolves.toBeDefined()
-  } finally { running.kill() }
-  await expect(run('/bin/sh', ['-c', script, 'tenuvault-background', '/nonexistent/Missing.app', '/nonexistent/Missing.app/Contents/MacOS/Missing'])).rejects.toThrow()
+    expect(await runner().reconcile(true, true)).toMatchObject({ ...inactive, error: "Could not update background backups." })
+  } finally {
+    write.mockReset()
+  }
+
+  expect(warning).toHaveBeenCalledOnce()
+  expect(await readFile(plist, "utf8")).toBe(old)
+  expect(operations()).toEqual(["print", "bootout", "bootstrap"])
 })
-it('replaces the reopening agent of an earlier build at startup and leaves other agents alone', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'tv-background-refresh-'))
-  const file = join(root, 'Library/LaunchAgents/com.tenuvault.desktop.background.plist')
-  const executable = '/Applications/TenuVault.app/Contents/MacOS/TenuVault'
-  let loaded: string | null = null
-  const exec = vi.fn(async (_file: string, args: string[]) => {
-    if (args[0] === 'print') { if (loaded === null) throw new Error('Could not find service'); return { stdout: programArguments(loaded).join(' ') } }
-    if (args[0] === 'bootout') loaded = null
-    if (args[0] === 'bootstrap') loaded = await readFile(args[2]!, 'utf8')
-    return { stdout: '' }
-  })
-  const launcher = new BackgroundLaunch({ platform: 'darwin', packaged: true, executable, home: root, data: root, uid: 501, exec })
-  try {
-    expect(await launcher.refresh()).toEqual({ supported: true, installed: false })
-    await mkdir(join(root, 'Library/LaunchAgents'), { recursive: true })
-    loaded = reopeningLaunchAgent('/Applications/Old.app/Contents/MacOS/Old')
-    await writeFile(file, loaded)
-    expect(await launcher.refresh()).toEqual({ supported: true, installed: false })
-    expect(exec.mock.calls.some(call => ['bootout', 'bootstrap'].includes(call[1][0]!))).toBe(false)
-    loaded = reopeningLaunchAgent(executable)
-    await writeFile(file, loaded)
-    expect(await launcher.refresh()).toEqual({ supported: true, installed: true })
-    expect(await readFile(file, 'utf8')).toBe(launchAgent(executable))
-    expect(exec.mock.calls.filter(call => call[1][0] === 'bootout')).toHaveLength(1)
-    expect(await launcher.refresh()).toEqual({ supported: true, installed: true })
-    expect(exec.mock.calls.filter(call => call[1][0] === 'bootstrap')).toHaveLength(1)
-  } finally { await rm(root, { recursive: true, force: true }) }
-})
-it('retries a bootstrap that launchd refuses right after the bootout', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'tv-background-retry-'))
-  const executable = '/Applications/TenuVault.app/Contents/MacOS/TenuVault'
-  let loaded: string | null = reopeningLaunchAgent(executable), refused = false
-  const exec = vi.fn(async (_file: string, args: string[]) => {
-    if (args[0] === 'print') { if (loaded === null) throw new Error('Could not find service'); return { stdout: programArguments(loaded).join(' ') } }
-    if (args[0] === 'bootout') loaded = null
-    if (args[0] === 'bootstrap') { if (!refused) { refused = true; throw new Error('Bootstrap failed: 5: Input/output error') } loaded = await readFile(args[2]!, 'utf8') }
-    return { stdout: '' }
-  })
-  try {
-    await mkdir(join(root, 'Library/LaunchAgents'), { recursive: true })
-    await writeFile(join(root, 'Library/LaunchAgents/com.tenuvault.desktop.background.plist'), loaded)
-    expect(await new BackgroundLaunch({ platform: 'darwin', packaged: true, executable, home: root, data: root, uid: 501, exec }).refresh()).toEqual({ supported: true, installed: true })
-    expect(exec.mock.calls.filter(call => call[1][0] === 'bootstrap')).toHaveLength(2)
-  } finally { await rm(root, { recursive: true, force: true }) }
-})
-it('restores the earlier agent when the replacement cannot be loaded and replaces it on the next start', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'tv-background-restore-'))
-  const file = join(root, 'Library/LaunchAgents/com.tenuvault.desktop.background.plist')
-  const executable = '/Applications/TenuVault.app/Contents/MacOS/TenuVault'
-  let loaded: string | null = reopeningLaunchAgent(executable), refusals = 2
-  const exec = vi.fn(async (_file: string, args: string[]) => {
-    if (args[0] === 'print') { if (loaded === null) throw new Error('Could not find service'); return { stdout: programArguments(loaded).join(' ') } }
-    if (args[0] === 'bootout') loaded = null
-    if (args[0] === 'bootstrap') {
-      const content = await readFile(args[2]!, 'utf8')
-      if (content === launchAgent(executable) && refusals-- > 0) throw new Error('Bootstrap failed: 5: Input/output error')
-      loaded = content
-    }
-    return { stdout: '' }
-  })
-  const launcher = new BackgroundLaunch({ platform: 'darwin', packaged: true, executable, home: root, data: root, uid: 501, exec })
-  try {
-    await mkdir(join(root, 'Library/LaunchAgents'), { recursive: true })
-    await writeFile(file, loaded)
-    await expect(launcher.refresh()).rejects.toThrow('Bootstrap failed')
-    expect(await readFile(file, 'utf8')).toBe(reopeningLaunchAgent(executable))
-    expect(loaded).toBe(reopeningLaunchAgent(executable))
-    expect(await launcher.refresh()).toEqual({ supported: true, installed: true })
-    expect(await readFile(file, 'utf8')).toBe(launchAgent(executable))
-  } finally { await rm(root, { recursive: true, force: true }) }
+
+it("disables a direct-launch legacy job without booting out the live app", async () => {
+  const { runner, operations } = mac(executable)
+  using warning = vi.spyOn(console, "warn").mockImplementation(() => undefined)
+  expect(await runner().reconcile(true, true)).toMatchObject({ ...inactive, error: expect.stringContaining("Sign out and back in") })
+  expect(warning).toHaveBeenCalledOnce()
+  expect(operations()).toEqual(["print", "disable"])
 })

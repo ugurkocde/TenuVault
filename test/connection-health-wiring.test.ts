@@ -55,8 +55,8 @@ describe("connection health wiring", () => {
   })
 
   it("checks only the tenant the admin has open at launch", () => {
-    const launches = main.split("\n").filter((line) => line.includes('"launch"'))
-    expect(launches).toEqual(['  if (open) void health.check(open, "launch").catch(() => undefined)'])
+    const launches = main.split("\n").filter((line) => line.includes('"launch"')).map(line => line.trim())
+    expect(launches).toEqual(['if (open) void health.check(open, "launch").catch(() => undefined)'])
     expect(main).toContain("const open = selectedTenant(appStore.get(`${RENDERER_STORAGE_PREFIX}tenuvault_tenants`), appStore.get(`${RENDERER_STORAGE_PREFIX}tenuvault_selected_tenant`))")
     // No check runs over every connected tenant.
     expect(main).not.toMatch(/connectedTenantIds\(\)[^\n]*health\.check/)

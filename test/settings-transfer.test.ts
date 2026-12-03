@@ -160,6 +160,22 @@ describe("settings file export", () => {
 })
 
 describe("settings file round trip", () => {
+  it("shows a pause window change on the schedule preview", () => {
+    const b = machine([{ tenantId: TENANT, storage: "local" }])
+    const schedule = { enabled: true, frequency: "daily", time: "07:00" } as const
+    b.scheduler.set({ tenantId: TENANT, ...schedule, blackout: { start: "22:00", end: "06:00" } })
+
+    const preview = b.transfer.open(file({
+      tenants: [{ tenantId: TENANT, schedule: { ...schedule, blackout: { start: "23:00", end: "06:00" } } }],
+    }), "system")
+
+    expect(find(preview, `${TENANT}:schedule`)).toMatchObject({
+      status: "change",
+      current: "Daily at 07:00, pause window 22:00 to 06:00",
+      next: "Daily at 07:00, pause window 23:00 to 06:00",
+    })
+  })
+
   it("applies every item to another computer with the same tenant, and only what was chosen", () => {
     const a = configured()
     const text = a.transfer.exportFile({ app: true, tenantIds: [TENANT], connection: false, appearance: "dark" })
@@ -400,12 +416,12 @@ describe("plans on the importing computer", () => {
     expect(b.branding.get()).toBeNull()
   })
 
-  it("lets a Community tenant keep editing a daily schedule it already has", () => {
+  it("blocks edits to an existing daily schedule on Community", () => {
     const b = machine([{ tenantId: TENANT }], { [TENANT]: "pro" })
     b.scheduler.set({ tenantId: TENANT, enabled: true, frequency: "daily", time: "04:00" })
     const community = machine([{ tenantId: TENANT }], { [TENANT]: "community" })
     community.store.set("backup.schedules", b.store.get("backup.schedules")!)
-    expect(find(community.transfer.open(branded, "system"), `${TENANT}:schedule`)?.status).toBe("change")
+    expect(find(community.transfer.open(branded, "system"), `${TENANT}:schedule`)?.status).toBe("blocked")
   })
 
   it.each<[string, Record<string, Plan | null>]>([
@@ -748,10 +764,27 @@ describe("schedules as the scheduler runs them", () => {
   it("says a daily schedule runs weekly on Community, and that Azure storage pauses it there", () => {
     const local = machine([{ tenantId: TENANT }], { [TENANT]: "community" })
     local.scheduler.set({ tenantId: TENANT, enabled: true, frequency: "daily", time: "02:00" })
-    const daily = local.transfer.open(file({ tenants: [{ tenantId: TENANT, schedule: { enabled: true, frequency: "daily", time: "04:00" } }] }), "system")
-    expect(find(daily, `${TENANT}:schedule`)).toMatchObject({ status: "change", note: "On Community, a daily schedule runs once a week." })
+    const daily = local.transfer.open(file({ tenants: [{ tenantId: TENANT, schedule: { enabled: false, frequency: "daily", time: "02:00" } }] }), "system")
+    expect(find(daily, `${TENANT}:schedule`)).toMatchObject({ status: "change", note: "On Community, this schedule runs once a week." })
     const azure = machine([{ tenantId: TENANT, storage: "azure" }], { [TENANT]: "community" })
     const weekly = azure.transfer.open(file({ tenants: [{ tenantId: TENANT, schedule: { enabled: true, frequency: "weekly", time: "04:00", weekday: 2 } }] }), "system")
     expect(find(weekly, `${TENANT}:schedule`)?.note).toContain("paused until it is on Pro or MSP")
   })
+})
+
+it("round trips flexible desktop and cloud schedules through settings transfer", () => {
+  const source = machine([{ tenantId: TENANT }])
+  const target = machine([{ tenantId: TENANT }])
+  const schedule = { tenantId: TENANT, enabled: true, frequency: "weekly" as const, time: "02:00",
+    times: ["02:00", "14:00"], weekdays: [1, 5], timeZone: "Europe/Berlin", blackout: { start: "23:00", end: "06:00" } }
+  const cloud = { ...CLOUD, frequency: "monthly", monthDay: -1, time: "02:00", times: ["02:00", "14:00"], timeZone: "Europe/Berlin" }
+  source.scheduler.set(schedule)
+  source.store.set(`renderer.tenuvault_cloud_backup_${TENANT}`, JSON.stringify(cloud))
+  const exported = source.transfer.exportFile({ app: false, tenantIds: [TENANT], connection: false, appearance: "system" })
+  const preview = target.transfer.open(exported, "system")
+  const keys = [`${TENANT}:schedule`, `${TENANT}:cloudBackup`]
+  expect(preview.skipped).toEqual([])
+  expect(target.transfer.apply(preview.importId, keys, "system").items.map(item => item.outcome)).toEqual(["applied", "applied"])
+  expect(target.scheduler.stored()[0]).toMatchObject(schedule)
+  expect(JSON.parse(target.store.get(`renderer.tenuvault_cloud_backup_${TENANT}`)!)).toMatchObject(cloud)
 })

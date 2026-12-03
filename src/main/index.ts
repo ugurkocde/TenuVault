@@ -89,13 +89,16 @@ import { BackupEngine, verifyStorageAccess, type BackupJob } from "./backup/engi
 import { BackupScheduler, notifiedStatus, reportsResult, runUnattended, scheduledResult } from "./backup/scheduler"
 import { runTrayBackups } from "./backup/tray-backup"
 import { announceCommunityChoice, prepareScheduledCoverage, scheduledCoverage } from "./backup/schedule-prepare"
+import { isCommunitySchedule } from "../shared/schedule-slots"
 import { prepareScheduleInput } from "./backup/schedule-input"
 import { BackgroundLaunch } from "./backup/background-launch"
+import { instanceAction, isToastEmbeddingLaunch, runHeadless, scheduledRunLog } from "./backup/headless-run"
 import { BackupScopes } from "./backup/scopes"
 import { includedTypes, normalizeScope, type BackupScope } from "../shared/intune/scope"
 import { RefusalLog, refuseUnlicensedBackup } from "./backup/refusals"
 import { FailedAttemptLog, recordPlanRefusal } from "./backup/failed-attempts"
-import { backupTenantLabel, notifyBackupFailure } from "./backup/notifications"
+import { BACKUP_TOAST_PROTOCOL, backupToastArgument, parseBackupToastArgument, parseBackupToastArgv, parseForwardedBackupToast } from "../shared/backup-toast"
+import { backupTenantLabel, navigateToBackupSchedule, notifyBackupFailure } from "./backup/notifications"
 import { BackupKeys } from "./backup/keys"
 import { readBackupSettings } from "./backup/settings"
 import { folderToOpen, localInventoryProblem } from "./backup/local-inventory"
@@ -169,16 +172,56 @@ import { ConnectionHealth, selectedTenant } from "./connection-health/service"
 const RENDERER_STORAGE_PREFIX = "renderer."
 const LOCAL_FOLDER_KEY = "backup.localFolder"
 
+const useToastActivator = process.platform === "win32" && app.isPackaged && !__TV_LAB_BUILD__
+const logToastActivation = useToastActivator ? scheduledRunLog(app.getPath("logs"), "backup-toast.log") : undefined
+let backupToastProtocolRegistered = false
+let resolveEmbeddingActivation: ((argument: string) => void) | undefined
+const embeddingActivation = useToastActivator && isToastEmbeddingLaunch(process.argv)
+  ? new Promise<string>(resolve => { resolveEmbeddingActivation = resolve })
+  : undefined
+const TOAST_ACTIVATION_TIMEOUT_MS = 5_000
+if (embeddingActivation) logToastActivation?.("embedding-launch")
+type BackupToastActivation = ReturnType<typeof parseBackupToastArgument>
+const pendingToastActivations: BackupToastActivation[] = []
+let handleToastActivation: ((activation: BackupToastActivation) => void) | undefined
+
+function routeToastActivation(activation: BackupToastActivation): void {
+  if (handleToastActivation) handleToastActivation(activation)
+  else pendingToastActivations.push(activation)
+}
+
 if (__TV_LAB_BUILD__) {
   app.setName("TenuVault Lab")
   app.setAppUserModelId("com.tenuvault.desktop.lab")
   app.setPath("userData", join(app.getPath("appData"), "TenuVault Lab"))
   app.setPath("sessionData", app.getPath("userData"))
+} else if (useToastActivator) {
+  app.setAppUserModelId("com.tenuvault.desktop")
+  app.setToastActivatorCLSID("{DA355A15-77F2-40D3-AB4C-19A7C416B97F}")
+  Notification.handleActivation(details => {
+    const type = details.type === "click" ? "click" : details.type === "action" ? "action" : details.type === "reply" ? "reply" : "other"
+    const argument = typeof details.arguments === "string" ? details.arguments : ""
+    const activation = type === "click" ? parseBackupToastArgument(argument) : undefined
+    logToastActivation?.(`activation-callback type=${type} empty=${argument.length === 0} length=${argument.length} parsed=${!!activation}`)
+    if (type !== "click") return
+    // Keep waiting for the backup activation if an unrelated click arrives first.
+    if (resolveEmbeddingActivation && !activation) return
+    routeToastActivation(activation)
+    if (activation) resolveEmbeddingActivation?.(backupToastArgument(activation.tenantId, activation.toastId))
+  })
 }
 
+const launchedFromBackupToast = useToastActivator && instanceAction(process.argv) === "open"
+  ? parseBackupToastArgv(process.argv)
+  : undefined
+const protocolLaunchData = launchedFromBackupToast
+  ? { backupToastArgument: backupToastArgument(launchedFromBackupToast.tenantId, launchedFromBackupToast.toastId) }
+  : undefined
+if (launchedFromBackupToast) logToastActivation?.("protocol-launch")
 // A second instance would share the encrypted stores and overwrite the first one's changes.
-const isPrimaryInstance = app.requestSingleInstanceLock()
-if (!isPrimaryInstance) app.exit(0)
+const shouldStart = !!embeddingActivation || app.requestSingleInstanceLock(protocolLaunchData)
+if (shouldStart && launchedFromBackupToast) routeToastActivation(launchedFromBackupToast)
+if (!shouldStart) app.exit(0)
 
 // Route code that calls its own API (audit logging) builds URLs from this origin.
 process.env.NEXT_PUBLIC_APP_URL = INTERNAL_API_ORIGIN
@@ -188,7 +231,15 @@ let mainWindow: BrowserWindow | null = null
 /** Set when the app should really exit instead of hiding in the tray. */
 let quitting = false
 /** Started by the operating system at login: stay in the tray until opened. */
-const startedHidden = process.argv.includes("--hidden") || app.getLoginItemSettings().wasOpenedAtLogin
+let headless = instanceAction(process.argv) === "tick"
+const startedHidden = headless || process.argv.includes("--hidden") || app.getLoginItemSettings().wasOpenedAtLogin
+let openRequested = false
+let tickRequested = false
+let startInteractive: (() => void) | undefined
+let pendingBackupSchedule: string | undefined
+let tickScheduler: (() => void) | undefined
+let closedAppBackupsActive = false
+let logScheduledRun: ReturnType<typeof scheduledRunLog> | undefined
 
 function canEncrypt(): boolean {
   return safeStorage.isEncryptionAvailable() && (process.platform !== "linux" || safeStorage.getSelectedStorageBackend() !== "basic_text")
@@ -221,6 +272,7 @@ function openStore(filePath: string, cipher: Cipher, startOver = "your saved dat
     return store
   } catch (error) {
     if (!(error instanceof UnreadableStoreError)) throw error
+    if (headless) throw error
     console.error("[storage]", error)
     const choice = dialog.showMessageBoxSync({
       type: "error",
@@ -264,6 +316,36 @@ function answerProxyLogin(id: string, authInfo: ProxyChallenge, callback: (usern
 const chromiumFetch: typeof fetch = rejectProxyAuthResponses(createChromiumFetch((options) => net.request(options), () => proxyAuth?.attempt() ?? NO_PROXY_AUTH))
 
 async function bootstrap(): Promise<void> {
+  const startedScheduled = headless
+  if (startedScheduled) {
+    app.dock?.hide()
+    logScheduledRun = scheduledRunLog(app.getPath("logs"))
+    logScheduledRun("Run started")
+  }
+  const pendingRunWork = new Set<Promise<unknown>>()
+  const finishRunWork = (work: Promise<unknown>) => {
+    if (!headless) return
+    pendingRunWork.add(work)
+    void work.then(() => pendingRunWork.delete(work), () => pendingRunWork.delete(work))
+  }
+  const showBackupNotice = (notice: Notification) => {
+    if (headless) {
+      // Give Electron time to hand the notification to the OS before exiting.
+      finishRunWork(new Promise<void>(resolve => {
+        const finish = () => { clearTimeout(timer); resolve() }
+        const timer = setTimeout(finish, 3_000)
+        notice.once("show", finish)
+        notice.once("failed", finish)
+      }))
+    }
+    notice.show()
+  }
+  const notifyAndOpen = (title: string, body: string) => {
+    if (!Notification.isSupported()) return
+    const notice = new Notification({ title, body })
+    notice.on("click", showWindow)
+    showBackupNotice(notice)
+  }
   const cipher = osCipher()
   const userData = app.getPath("userData")
   // Starting over empties the app store, but the install is not new: it is never asked about setup diagnostics.
@@ -273,8 +355,8 @@ async function bootstrap(): Promise<void> {
   // Records of the review, evidence and change workflows, kept apart so the app state stays small.
   const workspaceStore = tokenStore && openStore(join(userData, "workspace.bin"), cipher, "your saved review records (baselines, promotions and health reviews) are kept as a backup copy and start empty. Tenant access and your license are not affected.")
   // Drift results are large and rewritten on every scan, so they do not share a file with the records.
-  const driftStore = workspaceStore && canEncrypt() ? openStore(join(userData, "drift-results.bin"), cipher, "saved drift results are kept as a backup copy and start empty; the next drift scan saves new ones. Tenant access and your license are not affected.") : undefined
-  if (!appStore || !tokenStore || !workspaceStore || driftStore === null) {
+  let driftStore: SecureStore | undefined
+  if (!appStore || !tokenStore || !workspaceStore) {
     app.quit()
     return
   }
@@ -294,7 +376,7 @@ async function bootstrap(): Promise<void> {
   proxyAuth = new ProxyAuth({
     store: appStore,
     persist: canEncrypt(),
-    prompt: (request) => proxyPrompts.ask(request),
+    prompt: (request) => headless ? Promise.resolve(null) : proxyPrompts.ask(request),
     onChange: () => mainWindow?.webContents.send("proxy:savedChanged"),
   })
   const savedProxyAuth = proxyAuth
@@ -381,6 +463,7 @@ async function bootstrap(): Promise<void> {
     authorizeSilentToken: (tenant, client, scope) => capabilities.requireConnectionEnabled(tenant, client, scope),
     authorizeIssuedToken: (tenant, client, scope, result) => capabilities.requireIssuedToken(tenant, client, scope, result.accessToken, result),
     openBrowser: (url) => {
+      if (headless) return Promise.reject(new Error("Open TenuVault and sign in again."))
       if (!isMicrosoftLoginUrl(url)) {
         console.warn("[auth] Refused to open a sign-in URL that is not on the Microsoft login host.")
         return Promise.resolve()
@@ -396,7 +479,7 @@ async function bootstrap(): Promise<void> {
   const currentLicenseStatus = () => {
     const status = license.status(signedInTenants())
     announceCommunityChoice(appStore, Boolean(status.communityChoicePendingTenantIds?.length), () => {
-      if (Notification.isSupported()) new Notification({ title: "Choose your Community tenant", body: "Open TenuVault and choose which tenant continues on Community to resume its backups." }).show()
+      notifyAndOpen("Choose your Community tenant", "Open TenuVault and choose which tenant continues on Community to resume its backups.")
     })
     return status
   }
@@ -433,7 +516,6 @@ async function bootstrap(): Promise<void> {
     connectedTenantIds: () => connectedTenantIds(),
   })
   const checkTrialNotifications = () => runTrialNotificationCheck(() => license.notifyTrials((tenantId, ended, end, canExtend) => notifyTenantTrial(tenantProfile(tenantId)?.name ?? "this tenant", ended, () => { showWindow(); return mainWindow }, end, canExtend)))
-  setInterval(checkTrialNotifications, 60_000)
   const tallyBackup = trialBackupObserver((tenant, feature) => license.recordTrialUsage(tenant, feature))
   const prepareCoverage = prepareScheduledCoverage(license)
   // License check of the fetch bridge and the backup engine; a rollback in progress may use a
@@ -447,7 +529,6 @@ async function bootstrap(): Promise<void> {
   })
   const { authorizeTenant } = backupAccess
   const refreshLicenses = () => license.refreshAll().catch((error: unknown) => console.warn("[license]", error))
-  setInterval(() => void refreshLicenses(), LICENSE_REFRESH_MS)
 
   // Backups kept on this device: encrypted blob storage in a folder the admin chooses.
   const backupKeys = new BackupKeys(appStore)
@@ -584,25 +665,24 @@ async function bootstrap(): Promise<void> {
   const preferences = new Preferences(appStore, { nightlyUpdates: isNightly(app.getVersion()) })
   // Setup diagnostics of new installs that agree to share them, created before anything can finish a
   // backup. An unpackaged build sends only to a test endpoint.
-  const diagnostics = new SetupDiagnostics({
-    store: appStore,
-    freshInstall,
-    policy: await setupDiagnosticsDisabledByPolicy(),
-    url: app.isPackaged ? `${LICENSE_API_BASE}/api/desktop-events` : process.env.TENUVAULT_DIAGNOSTICS_URL || null,
-    fetch: chromiumFetch,
-    envelope: { appVersion: app.getVersion(), os: process.platform, channel: isNightly(app.getVersion()) ? "nightly" : "stable" },
-    // Read when the admin agrees, long after the update policy below is known.
-    firstLaunch: () => firstLaunchProps(process.getSystemVersion(), process.arch, autoUpdateManaged),
-  })
-  diagnostics.start()
-  app.on("before-quit", () => diagnostics.stop())
-  // A computer that slept past the end of the 30 days deletes the ID as soon as it wakes.
-  powerMonitor.on("resume", () => diagnostics.checkExpiry())
+  let diagnostics: SetupDiagnostics | undefined
+  const initDiagnostics = async () => {
+    diagnostics = new SetupDiagnostics({
+      store: appStore,
+      freshInstall,
+      policy: await setupDiagnosticsDisabledByPolicy(),
+      url: app.isPackaged ? `${LICENSE_API_BASE}/api/desktop-events` : process.env.TENUVAULT_DIAGNOSTICS_URL || null,
+      fetch: chromiumFetch,
+      envelope: { appVersion: app.getVersion(), os: process.platform, channel: isNightly(app.getVersion()) ? "nightly" : "stable" },
+      firstLaunch: () => firstLaunchProps(process.getSystemVersion(), process.arch, autoUpdateManaged),
+    })
+    diagnostics.start()
+    app.on("before-quit", () => diagnostics?.stop())
+    powerMonitor.on("resume", () => diagnostics?.checkExpiry())
+  }
   // OpenIntuneBaseline runs keep the IDs they created and what they replaced, so they can be undone after a restart.
   if (canEncrypt()) setFrameworkStore(appStore)
   if (canEncrypt()) setNativeFrameworkStore(appStore)
-  // Quick Start runs from earlier versions move into the OpenIntuneBaseline history, so they stay undoable.
-  migrateLegacyOibRuns(appStore)
   setOibStore(appStore)
   // Public OpenIntuneBaseline content by commit, so packs are downloaded once rather than every session.
   setOibCacheDir(join(userData, "oib-cache"))
@@ -698,7 +778,7 @@ async function bootstrap(): Promise<void> {
     onQueued: (job, request) => {
       if (!job.retryOf) {
         health.runStarted(job, request)
-        void health.check(request.tenantId, "beforeBackup", { reader: job.authMode === "app-only" }).catch(() => undefined)
+        if (!headless) void health.check(request.tenantId, "beforeBackup", { reader: job.authMode === "app-only" }).catch(() => undefined)
       }
     },
     onStarted: (job, request, tokens) => {
@@ -710,8 +790,8 @@ async function bootstrap(): Promise<void> {
     onFinished: (job, request, tokens) => {
       mainWindow?.webContents.send("backups:finished", { tenantId: job.tenantId, storageAccountName: job.storageAccountName })
       if (tokens) {
-        void recordBackupAudit(auditSink, job, request, tokens, backupAuditActor(job.tenantId), app.getVersion())
-          .catch(() => console.warn("[audit] Backup audit delivery requires attention"))
+        finishRunWork(recordBackupAudit(auditSink, job, request, tokens, backupAuditActor(job.tenantId), app.getVersion())
+          .catch(() => console.warn("[audit] Backup audit delivery requires attention")))
       }
       failedAttempts.finished(job, request)
       // An item-only retry keeps its audit record and refreshes the backup list.
@@ -720,12 +800,12 @@ async function bootstrap(): Promise<void> {
         // scheduler path, which already suppresses repeated unreachable failures.
         if ((request.trigger ?? "manual") === "manual") void notifyBackupOutcome(job, "manual")
         // Check the Apple push certificate, VPP tokens and iOS app provisioning profiles saved by this backup.
-        if (job.expiringCredentials?.length) void emitTenantCredentialsExpiring(featureDeps, job.tenantId, job.expiringCredentials, new Date().toISOString()).catch(() => undefined)
+        if (job.expiringCredentials?.length) finishRunWork(emitTenantCredentialsExpiring(featureDeps, job.tenantId, job.expiringCredentials, new Date().toISOString()).catch(() => undefined))
         // Every trigger counts, until the first backup that works.
-        diagnostics.record(firstBackupEvent(job))
+        diagnostics?.record(firstBackupEvent(job))
         tallyBackup(job, request)
         health.runEnded(job.id)
-        void health.check(request.tenantId, "afterBackup", { reader: job.authMode === "app-only", failed: job.status === "Failed" }).catch(() => undefined)
+        if (!headless) void health.check(request.tenantId, "afterBackup", { reader: job.authMode === "app-only", failed: job.status === "Failed" }).catch(() => undefined)
         if (job.authMode === "app-only") backupReader.recordRun(job.tenantId, scheduledResult(job).status, request.trigger, tokens && { registrationId: tokens.registrationId, certificate: tokens.readerCertificate })
       }
     },
@@ -763,12 +843,13 @@ async function bootstrap(): Promise<void> {
     }),
     // Outside the bridge: only customer-configured endpoints use it.
     externalFetch: withNetworkErrors(chromiumFetch),
-    printPdf: (html, options) => printHtmlToPdf(html, options, (window) => new BrowserWindow(window)),
+    get printPdf(): FeatureDeps["printPdf"] {
+      if (headless) return undefined
+      return (html, options) => printHtmlToPdf(html, options, (window) => new BrowserWindow(window))
+    },
     pdfBranding: (tenantId) => pdfBrandingFor(tenantId),
     appVersion: () => app.getVersion(),
-    notify: (title, body) => {
-      if (Notification.isSupported()) new Notification({ title, body }).show()
-    },
+    notify: notifyAndOpen,
     // The watcher writes heartbeat.json next to its state in the backup storage account. Only
     // its run time, error, alerts and run attribution are kept; the rest is not read.
     watcherHeartbeat: async (tenantId) => {
@@ -864,13 +945,15 @@ async function bootstrap(): Promise<void> {
   // Drift scans run in the background; each tenant's last result is kept in its own store, or in
   // memory for the session without OS encryption.
   const memoryResults = new Map<string, string>()
-  // Earlier builds of this branch kept the results with the workflow records.
-  for (const key of workspaceStore.keys()) if (key.startsWith("drift.result.")) workspaceStore.delete(key)
   const driftJobs = new DriftJobs({
     api: featureDeps.api,
     tenant: featureDeps.tenant,
     plan: featureDeps.plan,
-    store: driftStore ?? { get: (key) => memoryResults.get(key) ?? null, set: (key, value) => void memoryResults.set(key, value), delete: (key) => void memoryResults.delete(key) },
+    store: {
+      get: key => driftStore ? driftStore.get(key) : memoryResults.get(key) ?? null,
+      set: (key, value) => { if (driftStore) driftStore.set(key, value); else memoryResults.set(key, value) },
+      delete: key => { if (driftStore) driftStore.delete(key); else memoryResults.delete(key) },
+    },
     // When the window is not in front, a system notification says the scan finished; the app itself shows a toast.
     notify: (job) => {
       void (async () => {
@@ -1171,8 +1254,6 @@ async function bootstrap(): Promise<void> {
       retryingAudit = false
     }
   }
-  void retryAudit()
-  setInterval(retryAudit, 60_000)
 
   // Tenants connected by an older version, or whose license check never completed, are
   // checked once at start when their sign-in is available. The others are checked at
@@ -1186,7 +1267,6 @@ async function bootstrap(): Promise<void> {
     await license.retry([...new Set(unchecked)])
     pushLicense()
   }
-  void refreshLicenses().then(checkUncheckedTenants)
 
   const waitForJob = (job: BackupJob) => engine.waitForJob(job)
 
@@ -1206,11 +1286,31 @@ async function bootstrap(): Promise<void> {
     notification.show()
   })
 
+  // WinRT can emit an instance click and COM can deliver the launch argument for the same toast.
+  const openedBackupToasts = new Set<string>()
+  const openBackupSchedule = (tenantId: string, toastId?: string) => {
+    if (toastId) {
+      if (openedBackupToasts.has(toastId)) return
+      openedBackupToasts.add(toastId)
+      if (openedBackupToasts.size > 128) openedBackupToasts.delete(openedBackupToasts.values().next().value!)
+    }
+    const tenant = tenantId.toLowerCase()
+    const connected = isGuid(tenant) && connectedTenantIds().some(id => id.toLowerCase() === tenant)
+    if (connected) {
+      pendingBackupSchedule = `/portal/backup?tab=schedule&tenant=${tenant}`
+    }
+    logToastActivation?.(`open-backup-schedule connected=${connected} route-set=${connected}`)
+    showWindow()
+  }
+  handleToastActivation = activation => {
+    if (activation) openBackupSchedule(activation.tenantId, activation.toastId)
+    else showWindow()
+  }
+  const pending = pendingToastActivations.splice(0)
+  if (embeddingActivation || pending.length) logToastActivation?.(`pending-activations-drained count=${pending.length}`)
+  for (const activation of pending) handleToastActivation(activation)
   const notifyFailure = (tenantId: string, name: string, message: string, trigger: "scheduled" | "tray") => {
-    notifyBackupFailure({ tenantId, name }, message, trigger, () => {
-      showWindow()
-      return mainWindow
-    })
+    notifyBackupFailure({ tenantId, name }, message, trigger, openBackupSchedule, showBackupNotice, useToastActivator, backupToastProtocolRegistered)
   }
 
   const refusals = new RefusalLog(appStore, () => mainWindow?.webContents.send("schedules:refusalsChanged"))
@@ -1255,12 +1355,12 @@ async function bootstrap(): Promise<void> {
     if (daysLeft > 30 || Date.now() - Number(appStore.get(key) ?? 0) < 7 * 86_400_000) return
     appStore.set(key, String(Date.now()))
     if (Notification.isSupported()) {
-      new Notification({
-        title: daysLeft <= 0 ? `Backup Reader certificate of ${name} has expired` : `Backup Reader certificate of ${name} expires in ${daysLeft} day${daysLeft === 1 ? "" : "s"}`,
-        body: reader.renewalPending
-          ? "A renewal certificate is waiting: upload it with the setup script, then verify it in Settings > Background runner."
-          : "Renew it in Settings > Background runner so scheduled backups keep running without your sign-in.",
-      }).show()
+      notifyAndOpen(
+        daysLeft <= 0 ? `Backup Reader certificate of ${name} has expired` : `Backup Reader certificate of ${name} expires in ${daysLeft} day${daysLeft === 1 ? "" : "s"}`,
+        reader.renewalPending
+          ? "A renewal certificate is waiting: upload it with the setup script, then verify it in Settings > Background backups."
+          : "Renew it in Settings > Background backups so scheduled backups keep running without your sign-in.",
+      )
     }
   }
 
@@ -1297,14 +1397,15 @@ async function bootstrap(): Promise<void> {
     // A slot caught up well after its time (TenuVault was not running) says so first. Only the
     // first attempt of the slot reports it; retries of the same slot do not.
     if (trigger === "scheduled" && slot && !afterFailure && Date.now() - Date.parse(slot) > LATE_SLOT_MS) {
-      void emitLateBackup(featureDeps, tenantId, slot).catch(() => undefined)
+      finishRunWork(emitLateBackup(featureDeps, tenantId, slot).catch(() => undefined))
     }
     let origin: { trigger: "scheduled" | "tray"; notified: boolean; notifyKey?: string } = { trigger, notified: false }
     // A job that was already running was started by someone else: a manual backup notifies with its
     // folder, an unattended one through the shared origin. Only a job this scheduled call started
     // is keyed by its slot, so the retries of one failing slot send one alert.
     const liveBefore = new Set(engine.liveRuns(tenantId))
-    const job = await runUnattended(engine, { tenantId, clientId: profile.clientId, storageAccountName: profile.storageAccountName, scope: scopes.get(tenantId).scope, trigger, slot, scheduleFrequency: scheduler.list().find(s => s.tenantId === tenantId)?.frequency }, (started) => {
+    const schedule = trigger === "scheduled" ? scheduler.stored().find(s => s.tenantId === tenantId) : undefined
+    const job = await runUnattended(engine, { tenantId, clientId: profile.clientId, storageAccountName: profile.storageAccountName, scope: scopes.get(tenantId).scope, trigger, slot, scheduleNeedsPro: !!schedule && !isCommunitySchedule(schedule) }, (started) => {
       origin = unattendedBackupTriggers.get(started) ?? { trigger, notified: false }
       unattendedBackupTriggers.set(started, origin)
       return waitForJob(started)
@@ -1317,9 +1418,9 @@ async function bootstrap(): Promise<void> {
     origin.notifyKey ??= trigger === "scheduled" && slot && !liveBefore.has(job.id) ? `slot:${slot}` : job.backupFolder ?? `job:${job.id}`
     const localNotified = cancelled ? false : await notifyBackupOutcome(job, trigger, origin.notifyKey)
     // A change report of this backup, when the tenant asked for one; it needs the admin's sign-in.
-    if (ok && trigger === "scheduled") void afterScheduledBackup(featureDeps, tenantId, job.backupFolder ?? null).catch(() => undefined)
+    if (ok && trigger === "scheduled") finishRunWork(afterScheduledBackup(featureDeps, tenantId, job.backupFolder ?? null).catch(() => undefined))
     // Also after runs with the admin's sign-in: an expired reader no longer runs, but still needs renewing.
-    void remindBackupReaderRenewal(tenantId, profile.name).catch(() => undefined)
+    finishRunWork(remindBackupReaderRenewal(tenantId, profile.name).catch(() => undefined))
     if (!ok && !cancelled && !origin.notified) {
       origin.notified = true
       // The channel delivery above already toasted this failure when a local intent was queued.
@@ -1328,18 +1429,33 @@ async function bootstrap(): Promise<void> {
     return result
   }
 
-  const scheduler = new BackupScheduler(appStore, (tenantId, afterFailure, slot) => runScheduledBackup(tenantId, "scheduled", afterFailure, slot), () => {
+  let attemptedSlots = 0
+  const scheduler = new BackupScheduler(appStore, async (tenantId, afterFailure, slot) => {
+    const log = headless ? logScheduledRun : undefined
+    if (log) attemptedSlots++
+    const id = isGuid(tenantId) ? tenantId : "unknown"
+    log?.(`Slot ${slot} tenant ${id} started`)
+    try {
+      const result = await runScheduledBackup(tenantId, "scheduled", afterFailure, slot)
+      log?.(`Slot ${slot} tenant ${id} ${result.status}`)
+      return result
+    } catch (error) {
+      log?.(`Slot ${slot} tenant ${id} failed`)
+      throw error
+    }
+  }, () => {
     mainWindow?.webContents.send("schedules:changed", scheduler.list())
-    tray.refresh()
+    if (!headless) tray.refresh()
+    void reconcileBackgroundLaunch()
   }, () => new Date(), (tenantId) => scheduledCoverage(license, tenantId, tenantProfile(tenantId), connections.needsSignInMethod(tenantId)), async () => { await prepareCoverage(scheduler); pushLicense() }, (tenantId) => {
-    if (Notification.isSupported()) new Notification({ title: "Backup schedule now weekly", body: `${tenantProfile(tenantId)?.name ?? "This tenant"}: Runs weekly on Community (daily needs Pro).` }).show()
+    notifyAndOpen("Backup schedule now weekly", `${tenantProfile(tenantId)?.name ?? "This tenant"}: Runs weekly on Community. Daily and flexible schedules need Pro or MSP.`)
   }, (tenantId, reason) => {
     if (reason === "choice") { pushLicense(); return }
     if (reason === "signInMethod") {
-      if (Notification.isSupported()) new Notification({ title: "Scheduled backups paused", body: `${tenantProfile(tenantId)?.name ?? "This tenant"}: ${START_NOW_REMOVED_REASON} Open TenuVault to choose a sign-in method.` }).show()
+      notifyAndOpen("Scheduled backups paused", `${tenantProfile(tenantId)?.name ?? "This tenant"}: ${START_NOW_REMOVED_REASON} Open TenuVault to choose a sign-in method.`)
       return
     }
-    if (Notification.isSupported()) new Notification({ title: "Paused: Azure storage needs Pro", body: `${tenantProfile(tenantId)?.name ?? "This tenant"}: Open TenuVault to switch to local backups. Existing Azure backups are kept.` }).show()
+    notifyAndOpen("Paused: Azure storage needs Pro", `${tenantProfile(tenantId)?.name ?? "This tenant"}: Open TenuVault to switch to local backups. Existing Azure backups are kept.`)
   }, tenantId => engine.hasLargeTypes(tenantId, scopes.get(tenantId).scope))
 
   const tray = new AppTray({
@@ -1351,35 +1467,27 @@ async function bootstrap(): Promise<void> {
       const next = scheduler.next()
       if (!next) return null
       const name = tenantProfile(next.tenantId)?.name ?? next.tenantId
-      return `${name}, ${next.at.toLocaleString(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit" })}`
+      return `${name}, ${next.at.toLocaleString(undefined, { timeZone: next.timeZone, weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", timeZoneName: next.timeZone ? "short" : undefined })}`
     },
     quit: () => {
       quitting = true
       app.quit()
     },
   })
-  tray.create()
-  scopes.migrate(scheduler.list().map((schedule) => schedule.tenantId))
-  scheduler.start()
-  const stopFeatures = startFeatures(featureDeps)
-  app.on("before-quit", stopFeatures)
-
   const updates = new Updates((status) => mainWindow?.webContents.send("updates:changed", status))
-  if (!__TV_LAB_BUILD__) updates.onLogin((authInfo, callback) => answerProxyLogin("updates", authInfo, callback))
-  // The MSI is deployed and updated by the organization; updating it would add a per-user copy.
-  const autoUpdateManaged = (app.isPackaged && !installedBySetup(process.execPath)) || (await updatesDisabledByPolicy())
-  handleTrusted("diagnostics:status", () => diagnostics.status())
-  handleTrusted("diagnostics:consent", (_event, where: unknown, step: unknown) => diagnostics.consent(where, step))
-  handleTrusted("diagnostics:decline", () => diagnostics.decline())
-  handleTrusted("diagnostics:reminderShown", () => diagnostics.reminderShown())
-  handleTrusted("diagnostics:record", (_event, name: unknown, props: unknown) => diagnostics.record(rendererEvent(name, props, () => isNetworkFolder(localFolder()))))
+  let autoUpdateManaged = (app.isPackaged && !installedBySetup(process.execPath))
+  handleTrusted("diagnostics:status", () => diagnostics?.status())
+  handleTrusted("diagnostics:consent", (_event, where: unknown, step: unknown) => diagnostics?.consent(where, step))
+  handleTrusted("diagnostics:decline", () => diagnostics?.decline())
+  handleTrusted("diagnostics:reminderShown", () => diagnostics?.reminderShown())
+  handleTrusted("diagnostics:record", (_event, name: unknown, props: unknown) => diagnostics?.record(rendererEvent(name, props, () => isNetworkFolder(localFolder()))))
   const applyPreferences = (prefs: ReturnType<Preferences["get"]>) => {
     if (!__TV_LAB_BUILD__ && app.isPackaged) {
       app.setLoginItemSettings({ openAtLogin: prefs.startAtLogin, args: ["--hidden"] })
     }
     if (!__TV_LAB_BUILD__) updates.configure(prefs.autoUpdate && !autoUpdateManaged, prefs.nightlyUpdates)
+    void reconcileBackgroundLaunch()
   }
-  applyPreferences(preferences.get())
   const currentPreferences = (): AppPreferences => ({
     ...preferences.get(),
     autoUpdate: preferences.get().autoUpdate && !autoUpdateManaged,
@@ -1388,20 +1496,35 @@ async function bootstrap(): Promise<void> {
   keepInTray = () => preferences.get().keepRunningInTray
 
   const backgroundLaunch = new BackgroundLaunch({ platform: process.platform, packaged: !__TV_LAB_BUILD__ && app.isPackaged, executable: process.execPath, home: app.getPath("home"), data: app.getPath("userData"), uid: process.getuid?.(), systemRoot: process.env.SystemRoot })
-  // Status checks and changes share the Windows script path.
-  let backgroundLaunchPending: Promise<unknown> = Promise.resolve()
-  const updateBackgroundLaunch = (action: () => ReturnType<BackgroundLaunch["status"]>) => {
-    const request = backgroundLaunchPending.then(action).then(status => {
-      tray.setBackgroundRunnerInstalled(status.installed)
+  // Serialise changes to the task or agent. Slot progress writes do not change registration.
+  let lastDesired: boolean | undefined
+  let registrationPending = 0
+  let backgroundLaunchPending = Promise.resolve({ supported: backgroundLaunch.supported, installed: false, active: false })
+  const reconcileBackgroundLaunch = (force = false) => {
+    const preference = preferences.get().closedAppBackups
+    const hasSchedule = scheduler.hasEnabled()
+    const desired = preference && hasSchedule
+    if (!force && desired === lastDesired) return backgroundLaunchPending
+    lastDesired = desired
+    registrationPending++
+    backgroundLaunchPending = backgroundLaunchPending.then(async () => {
+      const status = await backgroundLaunch.reconcile(preference, hasSchedule)
+      closedAppBackupsActive = status.active
+      tray.setClosedAppBackupsActive(status.active)
+      if (status.error) logScheduledRun?.("Operating system scheduler reconciliation failed")
       return status
-    })
-    backgroundLaunchPending = request.catch(() => undefined)
-    return request
+    }).finally(() => { registrationPending-- })
+    return backgroundLaunchPending
   }
-  void updateBackgroundLaunch(() => backgroundLaunch.refresh()).catch(error => console.warn("Could not check background startup.", error))
-  handleTrusted("backgroundLaunch:status", () => updateBackgroundLaunch(() => backgroundLaunch.status()))
-  handleTrusted("backgroundLaunch:install", () => updateBackgroundLaunch(() => backgroundLaunch.install()))
-  handleTrusted("backgroundLaunch:remove", () => updateBackgroundLaunch(() => backgroundLaunch.remove()))
+  const initialReconciliation = reconcileBackgroundLaunch()
+  // Finish an in-flight registration if the user quits immediately after editing a schedule.
+  app.on("will-quit", event => {
+    if (!registrationPending) return
+    event.preventDefault()
+    void backgroundLaunchPending.then(() => app.quit())
+  })
+  handleTrusted("backgroundLaunch:status", () => backgroundLaunchPending)
+  handleTrusted("backgroundLaunch:retry", () => reconcileBackgroundLaunch(true))
 
   handleTrusted("schedules:list", () => scheduler.list())
   handleTrusted("schedules:set", (_event, schedule: ScheduleInput) => withPlanError(() => {
@@ -1420,8 +1543,7 @@ async function bootstrap(): Promise<void> {
     applyPreferences(preferences.set(rest))
     return currentPreferences()
   })
-  // The Backup Reader is set up per tenant in Settings > Background runner. Scheduled backups only run in the
-  // installed Windows and macOS apps, so it is not offered elsewhere.
+  // The Backup Reader is set up per tenant in Settings > Background backups. Its setup is offered in installed Windows and macOS builds.
   const readerSupported = process.platform === "win32" || process.platform === "darwin"
   const pendingReaderAudit = (tenantId: string) => {
     try { return auditSink.pending(tenantId, "backup-reader") } catch { return null }
@@ -1682,9 +1804,9 @@ async function bootstrap(): Promise<void> {
     quitting = true
     if (!(await updates.install())) quitting = false
   })
-  const whatsNew = new WhatsNew(appStore, { currentVersion: () => app.getVersion() })
-  handleTrusted("updates:whatsNew", () => whatsNew.state())
-  handleTrusted("updates:markWhatsNewSeen", () => whatsNew.markSeen())
+  let whatsNew: WhatsNew | undefined
+  handleTrusted("updates:whatsNew", () => whatsNew?.state())
+  handleTrusted("updates:markWhatsNewSeen", () => whatsNew?.markSeen())
 
   handleTrusted("api", (_event, request: ApiRequest) => host.handleIpc(request))
   handleTrusted("disclaimer:accept", (_event, tenantIds: unknown) => {
@@ -1700,10 +1822,10 @@ async function bootstrap(): Promise<void> {
     try {
       const plan = await license.checkNewTenant(tenantId)
       const checked = license.status([]).tenants.find((tenant) => tenant.tenantId === tenantId.toLowerCase())
-      diagnostics.record(licenseEvent(plan, checked?.source, license.trialSkipReason(tenantId)))
+      diagnostics?.record(licenseEvent(plan, checked?.source, license.trialSkipReason(tenantId)))
     } catch (error) {
       const event = licenseFailureEvent(error)
-      if (event) diagnostics.record(event, "signin")
+      if (event) diagnostics?.record(event, "signin")
       // A tenant that is already connected keeps its sign-in; only a new one is rolled back.
       const connected = connectedTenantIds().some((id) => id.toLowerCase() === tenantId.toLowerCase())
       if (!connected) await auth.signOut(tenantId)
@@ -1728,7 +1850,7 @@ async function bootstrap(): Promise<void> {
       if (progress.phase === "registration" && progress.reused === undefined) returnToApp()
       mainWindow?.webContents.send("setup:progress", progress)
     },
-    report: event => diagnostics.record(event, isSetupError(event) ? "setup" : undefined),
+    report: event => diagnostics?.record(event, isSetupError(event) ? "setup" : undefined),
   })
   // Creates (or finds) the tenant's app registration with a sign-in that is kept in memory only.
   // The sign-in that follows may skip the account picker once, for exactly this registration and
@@ -1777,10 +1899,10 @@ async function bootstrap(): Promise<void> {
     } : undefined
     const account = await auth.signIn(tenant, clientId, { ...(loginHint ? { loginHint } : {}), onBrowserDone: () => phase("completing"), stage }).finally(returnToApp).catch((error: unknown) => {
       const event = signInEvent(error)
-      diagnostics.record(event, isSetupError(event) ? "signin" : undefined)
+      diagnostics?.record(event, isSetupError(event) ? "signin" : undefined)
       throw error
     })
-    diagnostics.record({ name: "signin", props: { result: "ok" } })
+    diagnostics?.record({ name: "signin", props: { result: "ok" } })
     phase("license")
     if (stage) await license.startOnboardingTrial(account.tenantId).catch(() => undefined).finally(pushLicense)
     else await requireForNewTenant(account.tenantId)
@@ -1824,10 +1946,7 @@ async function bootstrap(): Promise<void> {
     if (appStore.get(WIZARD_LICENSE_KEY) === tenant) appStore.delete(WIZARD_LICENSE_KEY)
     pushLicense()
   }
-  const discardedTenant = appStore.get(WIZARD_LICENSE_KEY)
-  const cleanupWizard = isGuid(discardedTenant)
-    ? releaseWizardLicense(discardedTenant).catch(() => console.warn("[license] Could not clear an unfinished tenant sign-in"))
-    : Promise.resolve()
+  let cleanupWizard = Promise.resolve()
   const wizard = new WizardSignIn({
     // The bearer is staged in memory, before a connection exists for the normal fetch bridge.
     fetch: chromiumFetch,
@@ -2093,7 +2212,7 @@ async function bootstrap(): Promise<void> {
     })
     if (result.canceled || !result.filePath) return { saved: false }
     await writeSelectedFile(result.filePath, desktopSetupScript)
-    diagnostics.record({ name: "script_saved" })
+    diagnostics?.record({ name: "script_saved" })
     return { saved: true, folder: dirname(result.filePath), fileName: basename(result.filePath) }
   })
 
@@ -2213,7 +2332,7 @@ async function bootstrap(): Promise<void> {
       connections.saveProfiles(text)
     } else appStore.set(RENDERER_STORAGE_PREFIX + name, text)
     if (name === "tenuvault_tenants") for (const tenant of new Set([...previousTenants, ...connectedTenantIds()])) health.connectionsChanged(tenant)
-    if (firstTenant && connectedTenantIds().length > 0) diagnostics.record({ name: "tenant_added" })
+    if (firstTenant && connectedTenantIds().length > 0) diagnostics?.record({ name: "tenant_added" })
   })
   handleTrusted("storage:remove", (_event, key: unknown) => {
     const name = rendererStorageKey(key)
@@ -2630,19 +2749,104 @@ async function bootstrap(): Promise<void> {
     saveFileWithDialog(await prepareOibReportFile(report, fileName, (html, options) => printHtmlToPdf(html, options, (window) => new BrowserWindow(window))), "Save PDF report"))
   handleTrusted("reports:saveFile", (_event, data: unknown, fileName: unknown, encoding: unknown) => saveExportFile(data, fileName, encoding))
 
-  createWindow()
-
-  // At launch only the tenant the admin has open is checked. Every other tenant is checked when
-  // it is opened, backed up or signed in to, so starting the app never asks Microsoft about them all.
-  const open = selectedTenant(appStore.get(`${RENDERER_STORAGE_PREFIX}tenuvault_tenants`), appStore.get(`${RENDERER_STORAGE_PREFIX}tenuvault_selected_tenant`))
-  if (open) void health.check(open, "launch").catch(() => undefined)
+  scopes.migrate(scheduler.stored().map((schedule) => schedule.tenantId))
+  app.on("before-quit", () => scheduler.stop())
+  tickScheduler = () => {
+    if (!headless) void scheduler.tick().catch(() => console.warn("[backup-scheduler] Tick failed."))
+  }
+  const prepareInteractive = async () => {
+    if (canEncrypt()) {
+      const store = openStore(join(userData, "drift-results.bin"), cipher, "saved drift results are kept as a backup copy and start empty; the next drift scan saves new ones. Tenant access and your license are not affected.")
+      if (!store) {
+        app.quit()
+        return false
+      }
+      driftStore = store
+    }
+    // Move older records into the current desktop workflow stores.
+    for (const key of workspaceStore.keys()) if (key.startsWith("drift.result.")) workspaceStore.delete(key)
+    migrateLegacyOibRuns(appStore)
+    whatsNew = new WhatsNew(appStore, { currentVersion: () => app.getVersion() })
+    const discardedTenant = appStore.get(WIZARD_LICENSE_KEY)
+    if (isGuid(discardedTenant)) {
+      cleanupWizard = releaseWizardLicense(discardedTenant).catch(() => console.warn("[license] Could not clear an unfinished tenant sign-in"))
+    }
+    if (!__TV_LAB_BUILD__) updates.onLogin((authInfo, callback) => answerProxyLogin("updates", authInfo, callback))
+    autoUpdateManaged ||= await updatesDisabledByPolicy()
+    await initDiagnostics()
+    applyPreferences(preferences.get())
+    tray.create()
+    scheduler.start()
+    app.on("before-quit", startFeatures(featureDeps))
+    setInterval(checkTrialNotifications, 60_000)
+    setInterval(() => void refreshLicenses(), LICENSE_REFRESH_MS)
+    void retryAudit()
+    setInterval(retryAudit, 60_000)
+    void refreshLicenses().then(checkUncheckedTenants)
+    return true
+  }
+  startInteractive = () => {
+    if (!startInteractive) return
+    startInteractive = undefined
+    headless = false
+    app.dock?.show().catch(() => undefined)
+    void prepareInteractive().then(ready => {
+      if (!ready) return
+      interactiveReady = true
+      if (openRequested) showWindow()
+      else createWindow()
+      // Only the selected tenant is checked when opening the application.
+      const open = selectedTenant(appStore.get(`${RENDERER_STORAGE_PREFIX}tenuvault_tenants`), appStore.get(`${RENDERER_STORAGE_PREFIX}tenuvault_selected_tenant`))
+      if (open) void health.check(open, "launch").catch(() => undefined)
+    }).catch(error => {
+      console.error("[app] Failed to open the desktop:", error)
+      quitting = true
+      app.quit()
+    })
+  }
+  if (openRequested || !headless) startInteractive()
+  if (tickRequested && !startedScheduled) tickScheduler()
+  if (startedScheduled) {
+    await runHeadless({
+      tick: async () => {
+        await initialReconciliation
+        if (preferences.get().closedAppBackups && scheduler.hasEnabled()) await scheduler.tick()
+        else logScheduledRun?.("No enabled closed-app schedules")
+      },
+      drain: async () => {
+        await scheduler.drain()
+        while (pendingRunWork.size) await Promise.allSettled(pendingRunWork)
+        await backgroundLaunchPending
+        logScheduledRun?.(`Slots attempted: ${attemptedSlots}`)
+      },
+      retryAudit,
+      isHeadless: () => headless,
+      quit: () => { quitting = true; app.quit() },
+      log: (event) => logScheduledRun?.(event),
+    })
+    logScheduledRun = undefined
+  }
 }
 
 /** Whether closing the window keeps TenuVault running in the tray (set once preferences load). */
 let keepInTray = () => true
 
+let interactiveReady = false
+
 function showWindow(): void {
-  if (!mainWindow) createWindow()
+  if (!interactiveReady) {
+    openRequested = true
+    startInteractive?.()
+    return
+  }
+  const schedule = pendingBackupSchedule
+  pendingBackupSchedule = undefined
+  // Start HashRouter on the schedule so the default Home redirect never runs.
+  if (!mainWindow) createWindow(schedule)
+  else if (schedule) {
+    logToastActivation?.("navigate-to-backup-schedule used=true")
+    navigateToBackupSchedule(mainWindow, schedule)
+  }
   mainWindow?.show()
   if (mainWindow?.isMinimized()) mainWindow.restore()
   mainWindow?.focus()
@@ -2711,7 +2915,7 @@ async function writeSelectedFile(path: string, content: string | Uint8Array, opt
   else await writeFile(path, content, options)
 }
 
-function createWindow(): void {
+function createWindow(schedule?: string): void {
   mainWindow = new BrowserWindow({
     width: 1440,
     height: 920,
@@ -2729,6 +2933,7 @@ function createWindow(): void {
       spellcheck: false,
     },
   })
+  if (embeddingActivation || schedule) logToastActivation?.(`window-created schedule-hash=${!!schedule}`)
 
   mainWindow.once("ready-to-show", () => {
     if (!startedHidden) mainWindow?.show()
@@ -2744,7 +2949,9 @@ function createWindow(): void {
       toldAboutTray = true
       new Notification({
         title: "TenuVault is still running",
-        body: "Scheduled backups keep running in the background. Quit TenuVault from its tray icon.",
+        body: closedAppBackupsActive
+          ? "Scheduled backups keep running even after you quit TenuVault."
+          : "Scheduled backups keep running while TenuVault runs in the tray. Quit TenuVault from its tray icon.",
       }).show()
     }
   })
@@ -2771,9 +2978,11 @@ function createWindow(): void {
   })
 
   if (!app.isPackaged && process.env.ELECTRON_RENDERER_URL) {
-    void mainWindow.loadURL(process.env.ELECTRON_RENDERER_URL)
+    const url = new URL(process.env.ELECTRON_RENDERER_URL)
+    if (schedule) url.hash = schedule
+    void mainWindow.loadURL(url.href)
   } else {
-    void mainWindow.loadFile(join(import.meta.dirname, "../renderer/index.html"))
+    void mainWindow.loadFile(join(import.meta.dirname, "../renderer/index.html"), schedule ? { hash: schedule } : undefined)
   }
   mainWindow.on("closed", () => {
     mainWindow = null
@@ -2781,14 +2990,27 @@ function createWindow(): void {
 }
 
 // Starting TenuVault again (or clicking the dock icon) shows the window hidden in the tray.
-app.on("second-instance", (_event, argv) => { if (!argv.includes("--hidden")) showWindow() })
+app.on("second-instance", (_event, argv, _cwd, additionalData) => {
+  const action = instanceAction(argv)
+  if (action === "open") {
+    const activation = useToastActivator ? parseForwardedBackupToast(additionalData) : undefined
+    if (activation) {
+      logToastActivation?.(isToastEmbeddingLaunch(argv) ? "forwarded-activation-received" : "protocol-activation-received")
+      routeToastActivation(activation)
+    } else showWindow()
+  }
+  if (action === "tick") {
+    if (tickScheduler) tickScheduler()
+    else tickRequested = true
+  }
+})
 
 app.on("before-quit", () => {
   quitting = true
 })
 
 app.on("window-all-closed", () => {
-  if (process.platform !== "darwin") app.quit()
+  if (!headless && process.platform !== "darwin") app.quit()
 })
 
 app.on("activate", () => showWindow())
@@ -2805,7 +3027,36 @@ app.on("web-contents-created", (_event, contents) => {
   contents.on("will-attach-webview", (event) => event.preventDefault())
 })
 
-if (isPrimaryInstance) void app.whenReady().then(bootstrap).catch((error: unknown) => {
+if (shouldStart) void app.whenReady().then(async () => {
+  if (embeddingActivation) {
+    // In Electron 44, handleActivation only installs the callback. Creating the
+    // notification presenter through isSupported also registers the COM class factory.
+    const started = performance.now()
+    const supported = Notification.isSupported()
+    logToastActivation?.(`embedding-presenter supported=${supported}`)
+    // Wait so a secondary instance can pass the click along with its lock request.
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const timeout = new Promise<undefined>(resolve => { timer = setTimeout(() => resolve(undefined), TOAST_ACTIVATION_TIMEOUT_MS) })
+    const argument = await Promise.race([embeddingActivation, timeout])
+    resolveEmbeddingActivation = undefined
+    clearTimeout(timer)
+    logToastActivation?.(`embedding-wait result=${argument ? "activation" : "timeout"} elapsed-ms=${Math.round(performance.now() - started)}`)
+    const acquired = app.requestSingleInstanceLock(argument ? { backupToastArgument: argument } : undefined)
+    logToastActivation?.(`embedding-lock acquired=${acquired} forwarded-activation=${!acquired && !!argument}`)
+    if (!acquired) {
+      app.exit(0)
+      return
+    }
+  }
+  if (useToastActivator) {
+    // Register for the current Windows user, including when a scheduled run posts the first toast.
+    backupToastProtocolRegistered = app.setAsDefaultProtocolClient(BACKUP_TOAST_PROTOCOL)
+    logToastActivation?.(`protocol-registration registered=${backupToastProtocolRegistered}`)
+  }
+  await bootstrap()
+}).catch((error: unknown) => {
+  logScheduledRun?.("Run failed during startup; quitting")
   console.error("[app] Failed to start:", error)
+  quitting = true
   app.quit()
 })

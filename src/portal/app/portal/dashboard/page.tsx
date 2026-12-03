@@ -501,7 +501,7 @@ function DashboardContent() {
             <>
               <BigValue className={cn("mt-1", showHero && "lg:max-xl:text-xl")}>{nextIn ?? "Not scheduled"}</BigValue>
               <p className="mt-1 text-sm text-gray-500">{describeSchedule(schedule)}</p>
-              <p className="text-sm text-gray-500">{formatWhen(schedule.nextRunAt)}</p>
+              <p className="text-sm text-gray-500">{formatWhen(schedule.nextRunAt, schedule.fallbackWeekday === undefined ? schedule.timeZone : undefined)}</p>
             </>
           ) : (
             <BigValue className={cn("mt-1", showHero && "lg:max-xl:text-xl")}>No schedule yet</BigValue>

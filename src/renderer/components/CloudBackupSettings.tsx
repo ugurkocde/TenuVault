@@ -12,36 +12,37 @@ import {
   cloudSchedulePortalUrl,
   cloudSetupCommand,
   deployToAzureUrl,
-  describeCloudSchedule,
   nextRunsInZone,
   parseCloudSetup,
 } from "../../shared/cloud-backup"
 import { LOCAL_STORAGE_PREFIX } from "../../shared/constants"
+import { scheduleDraft, validateScheduleDraft } from "../lib/schedule-draft"
+import { ScheduleFields } from "./ScheduleFields"
 import { normalizeScope, presetOf } from "../../shared/intune/scope"
 import { bridge } from "../lib/bridge"
 import type { CloudBackupState } from "../lib/cloud-backup"
-import { formatWhen } from "../lib/schedules"
+import { describeCloudSchedule, describeRecurrence, formatWhen } from "../lib/schedules"
 import { toast } from "../lib/toast"
 import { UpgradeNote } from "./UpgradeNote"
 
-const dayKey = (date: Date) => `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`
-
 /** One month with the days a backup runs marked, starting with the month of the next run. */
-function RunsCalendar({ runs }: { runs: Date[] }) {
-  const first = runs[0] ?? new Date()
-  const year = first.getFullYear()
-  const month = first.getMonth()
-  const start = new Date(year, month, 1)
+function RunsCalendar({ runs, timeZone, hourly }: { runs: Date[]; timeZone: string; hourly: boolean }) {
+  const zonedDay = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" })
+  const dayKey = (date: Date) => zonedDay.format(date)
+  const first = new Date(dayKey(runs[0] ?? new Date()) + "T00:00:00Z")
+  const year = first.getUTCFullYear()
+  const month = first.getUTCMonth()
+  const start = new Date(Date.UTC(year, month, 1))
   const cells: Array<Date | null> = [
-    ...Array.from({ length: start.getDay() }, () => null),
-    ...Array.from({ length: new Date(year, month + 1, 0).getDate() }, (_, i) => new Date(year, month, i + 1)),
+    ...Array.from({ length: start.getUTCDay() }, () => null),
+    ...Array.from({ length: new Date(Date.UTC(year, month + 1, 0)).getUTCDate() }, (_, i) => new Date(Date.UTC(year, month, i + 1))),
   ]
   const runDays = new Set(runs.map(dayKey))
   const today = dayKey(new Date())
   return (
     <div className="rounded-2xl border border-gray-100 p-4">
       <p className="text-sm font-medium text-gray-900">
-        {start.toLocaleDateString(undefined, { month: "long", year: "numeric" })}
+        {start.toLocaleDateString(undefined, { month: "long", year: "numeric", timeZone: "UTC" })}
       </p>
       <div className="mt-3 grid grid-cols-7 gap-1 text-center text-xs">
         {["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"].map((day) => (
@@ -53,11 +54,11 @@ function RunsCalendar({ runs }: { runs: Date[] }) {
               key={index}
               className={[
                 "flex aspect-square items-center justify-center rounded-full",
-                runDays.has(dayKey(date)) ? "bg-coral-500 font-medium text-white" : "text-gray-600",
-                dayKey(date) === today ? "ring-2 ring-gray-300 ring-inset" : "",
+                (hourly ? date >= first : runDays.has(date.toISOString().slice(0, 10))) ? "bg-coral-500 font-medium text-white" : "text-gray-600",
+                date.toISOString().slice(0, 10) === today ? "ring-2 ring-gray-300 ring-inset" : "",
               ].join(" ")}
             >
-              {date.getDate()}
+              {date.getUTCDate()}
             </span>
           ) : (
             <span key={index} />
@@ -67,7 +68,7 @@ function RunsCalendar({ runs }: { runs: Date[] }) {
       <ul className="mt-3 space-y-1 text-xs text-gray-500">
         {runs.slice(0, 3).map((run) => (
           <li key={run.toISOString()}>
-            Next: {run.toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}
+            Next: {formatWhen(run.toISOString(), timeZone, false)}
           </li>
         ))}
       </ul>
@@ -89,14 +90,17 @@ export function CloudBackupSettings({ tenant, community, cloud, scopeVersion = 0
   const [pasteError, setPasteError] = useState<string | null>(null)
   const [copied, setCopied] = useState<string | null>(null)
   const [replacing, setReplacing] = useState(false)
-  const [frequency, setFrequency] = useState<"daily" | "weekly">("daily")
-  const [time, setTime] = useState("02:00")
-  const [weekday, setWeekday] = useState(0)
+  const [draft, setDraft] = useState(() => scheduleDraft(tenantId, "daily"))
+  const [setupMethod, setSetupMethod] = useState<"template" | "script">("template")
+  const usingTemplate = setupMethod === "template"
   const [excluded, setExcluded] = useState<string[]>(["Apps"])
   // "keep" puts no change report parameter on the command, so a rerun keeps the earlier choice.
   const [changeReport, setChangeReport] = useState<"keep" | "off" | "names" | "full">("keep")
   const [withoutActors, setWithoutActors] = useState(false)
-  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone
+  const computerZone = Intl.DateTimeFormat().resolvedOptions().timeZone
+  const timeZone = draft.timeZone ?? computerZone
+  const visibleDraft = useMemo(() => ({ ...draft, tenantId, times: usingTemplate ? undefined : draft.times }), [draft, tenantId, usingTemplate])
+  const checked = useMemo(() => validateScheduleDraft(visibleDraft), [visibleDraft])
 
   useEffect(() => {
     if (!tenantId) return
@@ -121,12 +125,10 @@ export function CloudBackupSettings({ tenant, community, cloud, scopeVersion = 0
 
   const preset = presetOf({ excluded })
   const command = useMemo(() => {
+    if (!checked.schedule) return null
     const base = cloudSetupCommand({
-      tenantId,
+      ...checked.schedule,
       storageAccount,
-      frequency,
-      time,
-      weekday,
       timeZone,
       scope: preset === "everything" ? "everything" : "policies",
       changeReport: changeReport === "keep" ? undefined : changeReport,
@@ -137,7 +139,7 @@ export function CloudBackupSettings({ tenant, community, cloud, scopeVersion = 0
       subscriptionId: tenant?.resources?.subscriptionId || undefined,
     })
     return preset === "custom" ? `${base} -ExcludedFolders "${excluded.join(",")}"` : base
-  }, [tenantId, storageAccount, frequency, time, weekday, timeZone, preset, excluded, changeReport, withoutActors, tenant])
+  }, [checked.schedule, storageAccount, timeZone, preset, excluded, changeReport, withoutActors, tenant])
 
   const applyPaste = async () => {
     const config = parseCloudSetup(pasted)
@@ -171,10 +173,10 @@ export function CloudBackupSettings({ tenant, community, cloud, scopeVersion = 0
 
   const config = cloud.config
   const runs = useMemo(
-    () => (config?.linked && config.time ? nextRunsInZone(config, config.timeZone || timeZone, new Date(), 40) : []),
-    [config, timeZone],
+    () => (config?.linked && config.time ? nextRunsInZone(config, config.timeZone || computerZone, new Date(), 31 * 4) : []),
+    [config, computerZone],
   )
-  const previewRuns = useMemo(() => nextRunsInZone({ frequency, time, weekday }, timeZone, new Date(), 40), [frequency, time, weekday, timeZone])
+  const previewRuns = useMemo(() => checked.schedule ? nextRunsInZone(checked.schedule, timeZone, new Date(), 31 * 4) : [], [checked.schedule, timeZone])
   const storageMoved = Boolean(storageAccount && config?.storageAccount && storageAccount.toLowerCase() !== config.storageAccount.toLowerCase())
   const oldRunbook = cloud.status && cloudRunbookNeedsUpgrade(cloud.status.runbookVersion)
   const audit = cloud.status
@@ -268,7 +270,7 @@ export function CloudBackupSettings({ tenant, community, cloud, scopeVersion = 0
               paste its output here. Forgetting here only removes this computer's record; the Azure schedule keeps running.
             </p>
           </div>
-          {runs.length > 0 ? <RunsCalendar runs={runs} /> : (
+          {runs.length > 0 ? <RunsCalendar runs={runs} timeZone={config.timeZone || computerZone} hourly={config.frequency === "interval"} /> : (
             <p className="self-start rounded-2xl border border-gray-100 p-4 text-sm text-gray-500">
               No upcoming runs to show{config.time ? "" : " (the pasted setup did not include the backup time)"}.
             </p>
@@ -280,41 +282,21 @@ export function CloudBackupSettings({ tenant, community, cloud, scopeVersion = 0
             <li>
               Pick when cloud backups run. What they cover follows this tenant's saved choice in step 2
               ({preset === "custom" ? `${excluded.length} types left out` : preset === "everything" ? "Everything" : "Everything except apps"}).
-              <div className="mt-3 flex flex-wrap items-end gap-4">
-                <div className="space-y-1.5">
-                  <label htmlFor="cloud-frequency" className="block text-sm font-medium text-gray-900">Repeat</label>
-                  <select id="cloud-frequency" className={select} value={frequency} onChange={(e) => setFrequency(e.target.value as "daily" | "weekly")}>
-                    <option value="daily">Every day</option>
-                    <option value="weekly">Every week</option>
+              <div className="mt-3 space-y-3">
+                <label className="block space-y-1.5">
+                  <span className="block font-medium text-gray-900">Setup method</span>
+                  <select id="cloud-setup-method" className={select} value={setupMethod} onChange={event => setSetupMethod(event.target.value === "script" ? "script" : "template")}>
+                    <option value="template">Deploy to Azure</option>
+                    <option value="script">PowerShell setup script</option>
                   </select>
-                </div>
-                {frequency === "weekly" && (
-                  <div className="space-y-1.5">
-                    <label htmlFor="cloud-weekday" className="block text-sm font-medium text-gray-900">Day</label>
-                    <div className="flex gap-1" role="group" aria-label="Day of the week">
-                      {["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"].map((day, index) => (
-                        <button
-                          key={day}
-                          type="button"
-                          aria-pressed={weekday === index}
-                          onClick={() => setWeekday(index)}
-                          className={`flex size-10 items-center justify-center rounded-full border text-sm ${weekday === index ? "border-coral-500 bg-coral-500 text-white" : "border-gray-300 bg-white text-gray-700"}`}
-                        >
-                          {day}
-                        </button>
-                      ))}
-                    </div>
-                    <select id="cloud-weekday" className="sr-only" value={weekday} onChange={(e) => setWeekday(Number(e.target.value))} tabIndex={-1} aria-hidden="true">
-                      {["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"].map((day, index) => (
-                        <option key={day} value={index}>{day}</option>
-                      ))}
-                    </select>
-                  </div>
-                )}
-                <div className="space-y-1.5">
-                  <label htmlFor="cloud-time" className="block text-sm font-medium text-gray-900">Time ({timeZone})</label>
-                  <input id="cloud-time" type="time" className={select} value={time} onChange={(e) => setTime(e.target.value)} />
-                </div>
+                </label>
+                <ScheduleFields id="cloud" draft={visibleDraft} maxTimes={usingTemplate ? 1 : 4} onChange={changes => setDraft(previous => {
+                  const next = { ...previous, ...changes }
+                  if (usingTemplate && previous.times && changes.time !== undefined) next.times = [changes.time, ...previous.times.slice(1)]
+                  return next
+                })} />
+                {checked.error && tenantId && <p role="alert" className="text-sm text-red-600">{checked.error}</p>}
+                {checked.schedule && <p className="text-sm text-gray-500">{describeRecurrence({ ...checked.schedule, timeZone })}</p>}
                 <div className="space-y-1.5">
                   <label htmlFor="cloud-change-report" className="block text-sm font-medium text-gray-900">Change report by email</label>
                   <select id="cloud-change-report" className={select} value={changeReport} onChange={(e) => setChangeReport(e.target.value as "keep" | "off" | "names" | "full")}>
@@ -338,31 +320,32 @@ export function CloudBackupSettings({ tenant, community, cloud, scopeVersion = 0
                   </p>
                 </>
               )}
-              {previewRuns.length > 0 && <div className="mt-4 max-w-sm"><RunsCalendar runs={previewRuns} /></div>}
+              {previewRuns.length > 0 && <div className="mt-4 max-w-sm"><RunsCalendar runs={previewRuns} timeZone={timeZone} hourly={draft.frequency === "interval"} /></div>}
             </li>
             <li>
-              Create the Azure resources, in whichever way fits whoever owns Azure. The script also grants the Graph
-              roles (as a Global Administrator) and creates the failure alert; the template deploys everything ARM
-              can and lists the roles in its outputs. The Deploy to Azure link cannot carry the choices above with
-              it: enter frequency, day, time, timezone, scope, the change report (changeReport) and, for a custom choice, the excluded folders
-              (excludedFolders) in the template as well (its defaults are daily, everything except apps, no change report).
+              {usingTemplate
+                ? "Enter the schedule choices above in the Azure template. Set the frequency, start time, time zone and any interval or day options. Also enter scope, changeReport and excludedFolders if applicable. The template outputs the roles to assign."
+                : "Run the setup command alongside the setup script and runbook. The script creates the failure alert and can grant the required roles when a Global Administrator runs it."}
               <div className="mt-3 flex flex-wrap gap-2">
-                <Button size="sm" disabled={community || localStorage} onClick={() => void bridge.app.openExternal(deployToAzureUrl())}>
-                  <Cloud className="mr-2 h-4 w-4" /> Deploy to Azure
-                </Button>
-                {copyButton("command", "Copy setup command", command)}
-                {copyButton("setup", "Copy setup script", `# Save as New-TenuVaultCloudBackup.ps1, next to a runbooks folder holding Invoke-TenuVaultBackup.ps1\n# Guide: ${CLOUD_BACKUP_GUIDE_URL}\n\n${setupScript}`)}
-                {copyButton("runbook", "Copy runbook", `# Save as runbooks/Invoke-TenuVaultBackup.ps1 next to New-TenuVaultCloudBackup.ps1\n\n${runbookScript}`)}
+                {usingTemplate ? (
+                  <Button size="sm" disabled={community || localStorage || !checked.schedule} onClick={() => void bridge.app.openExternal(deployToAzureUrl())}>
+                    <Cloud className="mr-2 h-4 w-4" /> Deploy to Azure
+                  </Button>
+                ) : <>
+                  {command && copyButton("command", "Copy setup command", command)}
+                  {copyButton("setup", "Copy setup script", `# Save as New-TenuVaultCloudBackup.ps1, next to a runbooks folder holding Invoke-TenuVaultBackup.ps1\n# Guide: ${CLOUD_BACKUP_GUIDE_URL}\n\n${setupScript}`)}
+                  {copyButton("runbook", "Copy runbook", `# Save as runbooks/Invoke-TenuVaultBackup.ps1 next to New-TenuVaultCloudBackup.ps1\n\n${runbookScript}`)}
+                </>}
                 <Button variant="ghost" size="sm" onClick={() => void bridge.app.openExternal(CLOUD_BACKUP_GUIDE_URL)}>
                   <ExternalLink className="mr-2 h-4 w-4" /> Setup guide
                 </Button>
               </div>
-              <code className="mt-3 block break-all rounded-lg bg-secondary px-3 py-2 font-mono text-xs">{command}</code>
-              <p className="mt-2 text-xs text-gray-500">
+              {!usingTemplate && command && <code className="mt-3 block break-all rounded-lg bg-secondary px-3 py-2 font-mono text-xs">{command}</code>}
+              {!usingTemplate && <p className="mt-2 text-xs text-gray-500">
                 Add <span className="font-mono">-AlertEmail you@contoso.com</span> to the command (or{" "}
                 <span className="font-mono">-NoFailureAlert</span>). Neither path asks for the recovery key or creates a
                 Key Vault.
-              </p>
+              </p>}
             </li>
             <li>
               Paste the block the setup prints at the end (or the template's <span className="font-mono">pasteIntoTenuVault</span> output).

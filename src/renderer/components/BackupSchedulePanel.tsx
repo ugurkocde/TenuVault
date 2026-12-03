@@ -1,19 +1,19 @@
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import { Link } from "react-router-dom"
 import { AlertCircle, CalendarClock, CheckCircle2, Cloud, Database, HardDrive, Info, Layers, Loader2, Monitor, ShieldAlert } from "lucide-react"
 import { Button } from "~/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "~/components/ui/dialog"
-import { Label } from "~/components/ui/label"
 import type { Tenant } from "~/contexts/TenantContext"
 import { storageLabel } from "~/lib/storage-label"
-import type { AppPreferences, BackupReaderState, BackupSettings } from "../../shared/ipc"
+import type { AppPreferences, BackupReaderState, BackupSettings, ScheduleInput } from "../../shared/ipc"
 import { LOCAL_STORAGE_PREFIX } from "../../shared/constants"
-import { describeCloudSchedule, nextRunsInZone } from "../../shared/cloud-backup"
+import { effectiveSchedule, isCommunitySchedule, normalizeSchedule, sameRecurrence, upcomingSlots } from "../../shared/schedule-slots"
 import { allows, COMMUNITY_RETENTION_DAYS } from "../../shared/plans"
 import { bridge } from "../lib/bridge"
 import { useCloudBackup } from "../lib/cloud-backup"
 import { tenantLicense, tenantPlan, useLicense } from "../lib/license"
-import { describeSchedule, formatWhen, useRefusals, useSchedules, WEEKDAYS } from "../lib/schedules"
+import { describeCloudSchedule, describeRecurrence, describeSchedule, formatWhen, useRefusals, useSchedules, WEEKDAYS } from "../lib/schedules"
+import { requiresScheduleUpgrade, scheduleDraft, validateScheduleDraft } from "../lib/schedule-draft"
 import { settingsHref } from "../lib/settings-section"
 import { scheduledIdentity } from "../lib/backup-reader-view"
 import { showFeaturePlanError } from "../lib/plan-dialog"
@@ -25,6 +25,7 @@ import { PlanBadge, UpgradeNote } from "./UpgradeNote"
 import { ServiceBackupNotice } from "./ServiceBackupNotice"
 import { BackupScopePicker } from "./BackupScopePicker"
 import { NoticeCard, noticeActionClass } from "./NoticeCard"
+import { ScheduleFields } from "./ScheduleFields"
 import { CloudBackupSettings } from "./CloudBackupSettings"
 import { StorageChooser, type StorageChooserDraft } from "./StorageChooser"
 import { DEFAULT_SELECTION, type ServiceSelection } from "../../shared/services/modules"
@@ -43,11 +44,26 @@ interface BackupSchedulePanelProps {
 }
 
 /** Automatic backups for one tenant, run by TenuVault itself (window or tray). */
-type Draft = { enabled: boolean; frequency: "daily" | "weekly"; time: string; weekday: number }
-const drafts = new Map<string, Draft>()
+const drafts = new Map<string, ScheduleInput>()
 
 export function BackupSchedulePanel(props: BackupSchedulePanelProps) {
   return <TenantSchedule key={props.tenantId.toLowerCase()} {...props} />
+}
+
+function RunTimes({ runs, timeZone }: { runs: Date[]; timeZone?: string }) {
+  return <ul className="mt-1 flex flex-wrap gap-x-4 gap-y-1">
+    {runs.map(run => <li key={run.toISOString()}>{formatWhen(run.toISOString(), timeZone, false)}</li>)}
+  </ul>
+}
+
+function ScheduleCaption({ text }: { text: string }) {
+  const [caption, setCaption] = useState({ text, previous: "" })
+  if (caption.text !== text) setCaption({ text, previous: caption.text })
+  return <span className="grid min-w-0 text-sm text-gray-500">
+    <span key={caption.text} className="schedule-caption-in col-start-1 row-start-1">{caption.text}</span>
+    {caption.previous && <span key={`previous-${caption.previous}`} aria-hidden="true"
+      className="schedule-caption-out h-0 overflow-visible col-start-1 row-start-1">{caption.previous}</span>}
+  </span>
 }
 
 function TenantSchedule({ tenantId, tenantName, tenant: tenantProp, onStorageChange }: BackupSchedulePanelProps) {
@@ -66,26 +82,39 @@ function TenantSchedule({ tenantId, tenantName, tenant: tenantProp, onStorageCha
   const community = plan === "community"
   const current = schedules.find((s) => s.tenantId === tenantId.toLowerCase())
   const { refusals, error: refusalsError } = useRefusals(tenantId)
-  const [enabled, setEnabled] = useState(false)
-  const [frequency, setFrequency] = useState<"daily" | "weekly">("weekly")
-  const [time, setTime] = useState("02:00")
-  const [weekday, setWeekday] = useState(0)
+  const [edited, setEdited] = useState(() => drafts.get(tenantId))
+  const draft = useMemo(() => edited ?? current ?? scheduleDraft(tenantId, planKnown && !community ? "daily" : "weekly"),
+    [edited, current, tenantId, planKnown, community])
+  const { enabled } = draft
+  const checked = useMemo(() => validateScheduleDraft(draft), [draft])
   const [saving, setSaving] = useState(false)
   const [prefs, setPrefs] = useState<AppPreferences | null>(null)
   const [prefsError, setPrefsError] = useState<string | null>(null)
   const [prefsSaveError, setPrefsSaveError] = useState<string | null>(null)
-  const [runner, setRunner] = useState<{ installed: boolean } | null>(null)
+  const [runner, setRunner] = useState<{ active: boolean } | null>(null)
   const [readerState, setReaderState] = useState<BackupReaderState | null>(null)
   const [connection, setConnection] = useState<TenantConnection | null>(null)
-  const [timeError, setTimeError] = useState(false)
-  const timeInput = useRef<HTMLInputElement>(null)
+  const [attempted, setAttempted] = useState(false)
+  const [upgradeAttempted, setUpgradeAttempted] = useState(false)
+  const showUpgradeNote = upgradeAttempted && community
+  const updateDraft = (changes: Partial<ScheduleInput>) => {
+    const next = { ...draft, ...changes }
+    drafts.set(tenantId, next)
+    setEdited(next)
+    setUpgradeAttempted(false)
+  }
 
   const loadPrefs = () => {
     setPrefsError(null)
     bridge.preferences.get().then(setPrefs, (error: unknown) => setPrefsError(error instanceof Error ? error.message : String(error)))
   }
   useEffect(loadPrefs, [])
-  useEffect(() => void bridge.backgroundLaunch.status().then(setRunner).catch(() => undefined), [])
+  const hasEnabledSchedule = schedules.some(schedule => schedule.enabled)
+  useEffect(() => {
+    let current = true
+    void bridge.backgroundLaunch.status().then(status => { if (current) setRunner(status) }).catch(() => undefined)
+    return () => { current = false }
+  }, [hasEnabledSchedule])
   useEffect(() => void bridge.backupReader.status(tenantId).then(setReaderState).catch(() => undefined), [tenantId])
   useEffect(() => {
     let active = true
@@ -103,35 +132,28 @@ function TenantSchedule({ tenantId, tenantName, tenant: tenantProp, onStorageCha
     })
     return () => { active = false; unsubscribe?.() }
   }, [tenantId])
-  useEffect(() => {
-    const draft = drafts.get(tenantId)
-    setEnabled(draft?.enabled ?? current?.enabled ?? false)
-    setFrequency(draft?.frequency ?? current?.frequency ?? (planKnown && !community ? "daily" : "weekly"))
-    setTime(draft?.time ?? current?.time ?? "02:00")
-    setWeekday(draft?.weekday ?? current?.weekday ?? 0)
-  }, [tenantId, community, planKnown, current?.enabled, current?.frequency, current?.time, current?.weekday])
-
-  const dirty =
-    enabled !== (current?.enabled ?? false) ||
-    (enabled && (frequency !== current?.frequency || time !== current?.time || (frequency === "weekly" && weekday !== current?.weekday)))
-
-  const dailyExplained = community && (current?.frequency === "daily" || (enabled && frequency === "daily"))
+  const dirty = enabled !== (current?.enabled ?? false) ||
+    (enabled && (!checked.schedule || !current || !sameRecurrence(checked.schedule, current)))
 
   const save = async () => {
-    if (enabled && !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) {
-      setTimeError(true)
-      timeInput.current?.focus()
+    const input = enabled || !current ? checked.schedule : { ...normalizeSchedule(current), enabled: false }
+    if (!input) {
+      setAttempted(true)
       return
     }
-    setTimeError(false)
+    setAttempted(false)
+    if (requiresScheduleUpgrade(plan, input) && !(current && sameRecurrence(current, input))) {
+      setUpgradeAttempted(true)
+      return
+    }
     setSaving(true)
     try {
-      await bridge.schedules.set({ tenantId, enabled, frequency, time, weekday: frequency === "weekly" ? weekday : undefined })
+      await bridge.schedules.set(input)
       drafts.delete(tenantId)
+      setEdited(undefined)
       toast(enabled ? "Schedule saved" : "Automatic backups paused", "success")
     } catch (error) {
-      showFeaturePlanError(error, dailyExplained ? ["dailySchedule"] : [])
-      toast(error instanceof Error ? error.message : String(error), "error")
+      if (!showFeaturePlanError(error)) toast(error instanceof Error ? error.message : String(error), "error")
     } finally {
       setSaving(false)
     }
@@ -146,17 +168,15 @@ function TenantSchedule({ tenantId, tenantName, tenant: tenantProp, onStorageCha
     }
   }
 
-  const weeklyMessage = weeklyScheduleNote(plan, !!(current?.enabled && current.frequency === "weekly") || (enabled && frequency === "weekly"))
-  const select = "h-10 rounded-full border border-gray-300 bg-white px-4 text-sm"
-  const localTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone
+  const weeklyMessage = weeklyScheduleNote(plan, !!(current?.enabled && isCommunitySchedule(current)) || (enabled && isCommunitySchedule(draft)))
   const azurePaused = !!(current?.enabled && community && tenant?.resources?.storageAccountName && !tenant.resources.storageAccountName.startsWith(LOCAL_STORAGE_PREFIX))
   const needsMethod = connectionNeedsMethod(connection) || Boolean(current?.pausedReason?.includes("Choose a sign-in method"))
   const otherPaused = !azurePaused && Boolean(current?.enabled && current.pausedReason)
-  const fallbackWeekday = community && current?.frequency === "daily" ? current.fallbackWeekday : undefined
-  const nextComputerRuns = useMemo(
-    () => (enabled && !azurePaused && !otherPaused ? nextRunsInZone({ frequency: fallbackWeekday === undefined ? frequency : "weekly", time, weekday: fallbackWeekday ?? weekday }, localTimeZone, new Date(), 4) : []),
-    [enabled, frequency, time, weekday, localTimeZone, azurePaused, otherPaused, fallbackWeekday],
-  )
+  const effective = useMemo(() => current?.enabled && !azurePaused && !otherPaused ? effectiveSchedule(current) : null, [current, azurePaused, otherPaused])
+  const fallbackWeekday = community && effective ? current?.fallbackWeekday : undefined
+  const nextComputerRuns = useMemo(() => effective ? upcomingSlots(effective, new Date(), 3) : [], [effective])
+  const draftRuns = useMemo(() => enabled && checked.schedule ? upcomingSlots(checked.schedule, new Date(), 3) : [], [enabled, checked.schedule])
+  const caption = enabled ? checked.schedule && describeRecurrence(checked.schedule) : current && describeRecurrence(current)
   const bothRunners = !!(current?.enabled && cloud.config?.linked)
 
   return (
@@ -220,7 +240,7 @@ function TenantSchedule({ tenantId, tenantName, tenant: tenantProp, onStorageCha
         ) : (
         <>
 
-        {current?.enabled && community && !azurePaused && !otherPaused && current.frequency === "daily" && <NoticeCard summary="Runs weekly on Community (daily needs Pro)" />}
+        {fallbackWeekday !== undefined && current && <NoticeCard summary={`Runs weekly on ${WEEKDAYS[fallbackWeekday]} at ${current.time} on Community. Your saved schedule returns with Pro.`} />}
         {otherPaused && current?.pausedReason && (
           <NoticeCard
             tone="warning"
@@ -240,6 +260,7 @@ function TenantSchedule({ tenantId, tenantName, tenant: tenantProp, onStorageCha
               try {
                 onStorageChange(tenant, { kind: "local" })
                 drafts.delete(tenantId)
+                setEdited(undefined)
                 reloadSchedules()
                 toast("Weekly local backups enabled", "success")
               } catch (error) { toast(error instanceof Error ? error.message : String(error), "error") }
@@ -251,88 +272,46 @@ function TenantSchedule({ tenantId, tenantName, tenant: tenantProp, onStorageCha
           action={<Button variant="outline" size="sm" onClick={reloadSchedules}>Try again</Button>} />}
 
         <label className="flex items-center gap-3 text-sm text-gray-800">
-          <input type="checkbox" className="h-4 w-4" checked={enabled} onChange={(e) => (drafts.set(tenantId, { enabled: e.target.checked, frequency, time, weekday }), setEnabled(e.target.checked))} />
+          <input type="checkbox" className="h-4 w-4" checked={enabled} disabled={saving} onChange={event => updateDraft({ enabled: event.target.checked })} />
           Back up {tenantName} automatically
         </label>
 
-        {enabled && (
-          <div className="flex flex-wrap items-start gap-4">
-            <div className="space-y-1.5">
-              <Label htmlFor="schedule-frequency" className="flex items-center gap-2">Repeat{!planKnown && <span className="text-xs text-gray-500">{license ? "Plan not verified" : "Checking plan"}</span>}{community && <PlanBadge feature="dailySchedule" />}</Label>
-              {!planKnown && frequency === "daily" ? <output id="schedule-frequency" className="block text-sm text-gray-700">Every day</output> : <select id="schedule-frequency" className={select} value={frequency} onChange={(e) => (drafts.set(tenantId, { enabled, frequency: e.target.value as "daily" | "weekly", time, weekday }), setFrequency(e.target.value as "daily" | "weekly"))}>
-                {planKnown && <option value="daily" disabled={community}>{community ? "Every day (Pro)" : "Every day"}</option>}
-                <option value="weekly">Every week</option>
-              </select>}
-            </div>
-            {frequency === "weekly" && (
-              <div className="space-y-1.5">
-                <Label htmlFor="schedule-weekday" className="block">Day</Label>
-                <div className="flex gap-1" role="group" aria-label="Day of the week">
-                  {WEEKDAYS.map((day, index) => (
-                    <button
-                      key={day}
-                      type="button"
-                      aria-pressed={weekday === index}
-                      aria-label={day}
-                      onClick={() => (drafts.set(tenantId, { enabled, frequency, time, weekday: index }), setWeekday(index))}
-                      className={`flex size-10 items-center justify-center rounded-full border text-sm ${weekday === index ? "border-coral-500 bg-coral-500 text-white" : "border-gray-300 bg-white text-gray-700"}`}
-                    >
-                      {day.slice(0, 2)}
-                    </button>
-                  ))}
-                </div>
-                <select id="schedule-weekday" className="sr-only" value={weekday} onChange={(e) => (drafts.set(tenantId, { enabled, frequency, time, weekday: Number(e.target.value) }), setWeekday(Number(e.target.value)))} tabIndex={-1} aria-hidden="true">
-                  {WEEKDAYS.map((day, index) => (
-                    <option key={day} value={index}>
-                      {day}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-            <div className="space-y-1.5">
-              <Label htmlFor="schedule-time" className="block">Time ({Intl.DateTimeFormat().resolvedOptions().timeZone})</Label>
-              <input ref={timeInput} id="schedule-time" type="time" className={select} value={time} aria-invalid={timeError || undefined} aria-describedby={timeError ? "schedule-time-error" : undefined} onChange={(e) => (drafts.set(tenantId, { enabled, frequency, time: e.target.value, weekday }), setTime(e.target.value), setTimeError(false))} />
-              {timeError && <p id="schedule-time-error" className="text-xs text-red-600">Choose a time, for example 07:45.</p>}
-            </div>
-          </div>
-        )}
+        {enabled && <fieldset disabled={saving} className="min-w-0">
+          <ScheduleFields id="schedule" draft={draft} onChange={updateDraft} community={community} allowBlackout attempted={attempted}
+            planMessage={!planKnown ? license ? "Plan not verified" : "Checking plan" : undefined} />
+        </fieldset>}
 
-        <div className="space-y-2">
-          <div className="flex items-center gap-3">
-            <Button disabled={!dirty || saving || schedulesLoading || !!schedulesError || (enabled && frequency === "daily" && !planKnown)} onClick={() => void save()}>
+        <div className="space-y-2 border-t border-gray-100 pt-4">
+          <div className="flex flex-wrap items-center gap-3">
+            <Button disabled={!dirty || saving || schedulesLoading || !!schedulesError || (enabled && !planKnown && !!checked.schedule && !isCommunitySchedule(checked.schedule))} onClick={() => void save()}>
               {saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               Save
             </Button>
-            {current && (!dirty || !enabled) && <span className="text-sm text-gray-500">{describeSchedule(!enabled ? { ...current, enabled: true } : current)}</span>}
+            <ScheduleCaption text={caption ?? ""} />
+            {attempted && enabled && checked.error && <p id="schedule-validation" role="alert" className="text-sm text-red-600">{checked.error}</p>}
           </div>
-          {current && runner?.installed === false && <p className="text-xs text-gray-500">Background restart is not installed. Backups run while TenuVault is running.</p>}
+          {showUpgradeNote && <UpgradeNote feature="dailySchedule" tenantId={tenantId} />}
+          {draftRuns.length > 0 && <div className="rounded-2xl bg-gray-50 px-4 py-3 text-xs text-gray-700">
+            <p className="font-medium text-gray-900">Next runs</p>
+            <RunTimes runs={draftRuns} timeZone={checked.schedule?.timeZone} />
+          </div>}
+          {current?.enabled && runner && <p className="text-xs text-gray-500">{runner.active
+            ? "Runs on this computer, also when TenuVault is closed."
+            : "Runs while TenuVault is running. Manage background backups in Settings."}</p>}
         </div>
 
-        {dailyExplained && <UpgradeNote feature="dailySchedule" />}
-        {weeklyMessage && <p className="text-sm text-gray-500">{weeklyMessage}</p>}
+        {!showUpgradeNote && weeklyMessage && <p className="text-sm text-gray-500">{weeklyMessage}</p>}
 
         {license && !tenantPlan(license) && <NoticeCard summary="Automatic backups need an active license."
           action={<Link to="/license" className={noticeActionClass}>Open License</Link>} />}
 
-        {nextComputerRuns.length > 0 && (
-          <div className="rounded-3xl bg-gray-50 px-5 py-4 text-sm text-gray-700">
-            <p className="font-medium text-gray-900">Upcoming backups on this computer</p>
-            <ul className="mt-1 space-y-0.5">
-              {nextComputerRuns.map((run) => (
-                <li key={run.toISOString()}>
-                  {run.toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
-
         <div className="flex gap-3 rounded-3xl bg-gray-50 px-5 py-4 text-sm text-gray-700">
           <Info className="mt-0.5 h-4 w-4 flex-shrink-0" />
           <p>
-            Backups run while TenuVault is running: in the window or in the system tray after you close it. A backup missed
-            while the computer was off runs as soon as TenuVault starts again. Times follow this computer’s local timezone, including daylight saving and timezone changes.
+            {runner?.active
+              ? "On this computer, missed backups run at the next background check after the computer wakes or you sign in."
+              : "On this computer, missed backups run when TenuVault is running again, in the window or the tray."}{" "}
+            Schedules use the time zone selected above, or this computer’s time zone by default.
           </p>
         </div>
         <div className="space-y-2 border-t border-gray-100 pt-5 text-sm text-gray-700">
@@ -345,8 +324,8 @@ function TenantSchedule({ tenantId, tenantName, tenant: tenantProp, onStorageCha
           </p>
         </div>
         <div className="space-y-2 border-t border-gray-100 pt-5 text-sm text-gray-700">
-          <h3 className="font-medium text-gray-900">Background runner</h3>
-          <Link to={settingsHref("background")} className="font-medium underline">Settings &gt; Background runner</Link>
+          <h3 className="font-medium text-gray-900">Background backups</h3>
+          <Link to={settingsHref("background")} className="font-medium underline">Settings &gt; Background backups</Link>
           {prefs && <>
             <p className="text-xs text-gray-500">Saved automatically for all tenants.</p>
             <label className="flex items-center gap-3">
@@ -362,11 +341,11 @@ function TenantSchedule({ tenantId, tenantName, tenant: tenantProp, onStorageCha
               />
               Keep running in the tray when I close the window
             </label>
-            {prefsSaveError && <p role="alert" className="text-xs text-red-600">Could not save the background runner setting: {prefsSaveError}</p>}
+            {prefsSaveError && <p role="alert" className="text-xs text-red-600">Could not save the background backup setting: {prefsSaveError}</p>}
           </>}
           {prefsError && (
             <div className="flex flex-wrap items-center gap-3">
-              <p role="alert" className="text-xs text-red-600">Could not load the background runner settings: {prefsError}</p>
+              <p role="alert" className="text-xs text-red-600">Could not load the background backup settings: {prefsError}</p>
               <Button variant="outline" size="sm" onClick={loadPrefs}>Try again</Button>
             </div>
           )}
@@ -424,8 +403,12 @@ function TenantSchedule({ tenantId, tenantName, tenant: tenantProp, onStorageCha
           </div>
           <div>
             <dt className="text-xs text-gray-500">Next backup</dt>
-            <dd className="mt-0.5 text-base text-gray-900">{azurePaused ? "Paused: Azure storage needs Pro" : current?.pausedReason ?? formatWhen(current?.nextRunAt)}</dd>
+            <dd className="mt-0.5 text-base text-gray-900">{azurePaused ? "Paused: Azure storage needs Pro" : current?.pausedReason ?? formatWhen(current?.nextRunAt, effective?.timeZone)}</dd>
           </div>
+          {runnerKind === "computer" && nextComputerRuns.length > 0 && <div>
+            <dt className="text-xs text-gray-500">Upcoming backups on this computer</dt>
+            <dd><RunTimes runs={nextComputerRuns} timeZone={effective?.timeZone} /></dd>
+          </div>}
           <div>
             <dt className="text-xs text-gray-500">{current?.lastStatus === "Cancelled" ? "Last automatic backup cancelled" : current?.lastStatus === "Failed" ? "Last automatic backup attempt failed" : "Last automatic backup"}</dt>
             <dd className="mt-0.5 flex items-start gap-2 text-base text-gray-900">

@@ -5,7 +5,7 @@ description: Every control on the Settings page, what it does and when to use it
 
 **Settings** holds sign-in, backup storage, encryption, background backups, notifications, PDF branding, import and export, and updates for this computer. Open it from the bottom of the sidebar.
 
-Choose a section in the list on the left to open it: **Sign-in**, **Services and permissions**, **Storage and recovery**, **Background runner**, **Notifications**, **PDF branding**, **Import and export**, **Updates**, **Appearance** and **About**. One section shows at a time, starting with **Sign-in**. When no tenant on this computer is on Pro or MSP, **Notifications** and **PDF branding** carry a **Pro** badge in the list; both sections still open. **Notifications** links to the [Alerts](/notifications/) page in the sidebar, where alerts, channels, change watching and deliveries are set up. On a narrow window the list becomes a row above the section.
+Choose a section in the list on the left to open it: **Sign-in**, **Services and permissions**, **Storage and recovery**, **Background backups**, **Notifications**, **PDF branding**, **Import and export**, **Updates**, **Appearance** and **About**. One section shows at a time, starting with **Sign-in**. When no tenant on this computer is on Pro or MSP, **Notifications** and **PDF branding** carry a **Pro** badge in the list; both sections still open. **Notifications** links to the [Alerts](/notifications/) page in the sidebar, where alerts, channels, change watching and deliveries are set up. On a narrow window the list becomes a row above the section.
 
 Settings apply to this computer only. Other admins who use TenuVault have their own settings. To give another admin the same settings, or to keep a copy of yours, use [Import and export](#import-and-export).
 
@@ -149,38 +149,17 @@ Use the admin center named in the confirmation to check the target tenant before
   <figcaption>Storage and recovery keeps the local folder, ZIP import and recovery-key controls together. Example folder; no recovery key is shown. Select the image to view it full size.</figcaption>
 </figure>
 
-## Background runner
+## Background backups
 
-Automatic backups run while TenuVault is running, in the window or in the menu bar on macOS and the tray on Windows.
+**Run scheduled backups when TenuVault is closed** is on by default. On an installed Windows or macOS build, enabling a tenant’s automatic schedule activates a per-user Windows Task Scheduler task or macOS LaunchAgent. It checks for due backups at sign-in and every 15 minutes. When TenuVault is closed, a check runs the due backups without opening a window and exits when they finish.
 
-### Restart TenuVault for scheduled backups
+The computer must be awake and you must be signed in to Windows or macOS. Locking the screen is fine. A missed backup runs at the next check after the computer wakes or you sign in. To run backups with nobody signed in, use [Cloud backups in Azure](/backups/cloud/).
 
-| Control | What it does |
-| --- | --- |
-| **Install background launch** | Adds a LaunchAgent for your user account on macOS or a scheduled task for your user account on Windows. The background runner can reopen TenuVault in the menu bar or tray within five minutes while you are signed in to the computer. It never brings an open TenuVault window to the front. |
-| **Remove background launch** | Removes the background runner. Your backup schedules stay unchanged. |
-| **Retry check** | Requests the runner status again after a failed check. Installation stays disabled until a check succeeds. |
-
-The state appears beside the install or remove button:
-
-| State | Meaning |
-| --- | --- |
-| **Checking...** | TenuVault is checking the background runner status. The install or remove button is disabled. |
-| **Installed** | The status check reports that the background runner is installed. This does not confirm that a backup can run. |
-| **Not installed** | The status check reports that the background runner is not installed. |
-| **Unable to check** | The status request failed. **Could not check background startup. Try again.** stays visible with **Retry check** until a check succeeds. |
-
-While a change is running, the button shows **Installing...** or **Removing...** and is disabled.
-
-The background runner only helps while you are signed in to the computer. It does not run while you are signed out, or while the computer is asleep or off, and it does not wake the computer. Backups still need a valid Microsoft sign-in (or a verified [Backup Reader](#backup-reader) for scheduled backups), plan access and available storage. The button is disabled with **Available in installed Windows and macOS builds.** when TenuVault is not an installed build.
-
-Backups need an awake computer and a signed in session. Locking the screen does not sign you out; closing a laptop lid may put it to sleep.
-
-To stop automatic restarts completely, select **Remove background launch** and turn off start at login before you quit TenuVault. If you move the app, install the background runner again.
+Clear the checkbox to stop closed-app backups. If Settings reports an error, select **Retry** to update the operating system scheduler again.
 
 ### Backup Reader
 
-Below the background runner card, the **Backup Reader** card sets up the optional read-only identity that keeps scheduled backups running when a Conditional Access sign-in frequency policy ends your Microsoft session. It is available on Pro and MSP in the installed Windows and macOS apps, per tenant and per computer. When several tenants are connected, a **Tenant** selector appears at the top of the card.
+Below the Background backups card, the **Backup Reader** card sets up the optional read-only identity that keeps scheduled backups running when a Conditional Access sign-in frequency policy ends your Microsoft session. It is available on Pro and MSP in the installed Windows and macOS apps, per tenant and per computer. When several tenants are connected, a **Tenant** selector appears at the top of the card.
 
 Setup cannot be finished in the app alone: an Entra administrator creates the app registration with a script, and for Azure backups an Azure administrator grants the storage role. The card walks through your half in order (**Set up the Backup Reader**, **Save certificate**, copy or save the setup script and the request for your administrator, enter the application ID, **Verify**) and afterwards shows the application ID, the certificate with the thumbprint Entra ID shows, its expiry, the verified permissions and confidence checks (last read test, storage check and last run), with **Test now**, **Renew certificate**, **Verify again** and **Remove**. The **Setup guide** link at the top of the card opens the full guide in every state. From 30 days before the certificate expires, the card shows a warning. When the reader's permissions in Entra ID differ from the ones you verified, the card says what was added or removed and asks you to verify again; scheduled backups keep running with the verified permissions meanwhile.
 
@@ -195,7 +174,7 @@ On macOS, these Settings labels say **menu bar**. On Windows, they say **tray**.
 | **Start TenuVault in the menu bar/tray when I sign in to this computer** | Off | Starts TenuVault hidden in the menu bar or tray when you sign in. |
 | **Keep running in the menu bar/tray when I close the window** | On | Closing the window hides TenuVault instead of quitting, so schedules keep running. The first time, a notification says **TenuVault is still running**. When off, closing the window quits TenuVault on Windows; on macOS, TenuVault keeps running until you quit it. |
 
-The menu bar or tray icon menu has **Open TenuVault**, **Back up all tenants now**, the next scheduled backup (or **No scheduled backups**) and **Quit TenuVault**. When the background runner is installed, a disabled row directly above Quit says **Background restart may reopen TenuVault within five minutes**. Quit stops the current process, but the runner may reopen it.
+The menu bar or tray icon menu has **Open TenuVault**, **Back up all tenants now**, the next scheduled backup (or **No scheduled backups**) and **Quit TenuVault**. When background backups are active, a row above Quit says **Backups also run when TenuVault is closed**.
 
 ### Keep backups for
 
@@ -211,9 +190,9 @@ See [Backup storage and retention](/backups/storage/) and [Schedule backups](/ba
 
 <figure class="docs-screenshot">
   <a href="/images/screenshots/settings-background.webp" aria-label="Open full-size screenshot: settings background">
-    <img src="/images/screenshots/settings-background.webp" alt="Background runner contains startup preferences, retention and Backup Reader setup" width="2880" height="2000" loading="lazy" decoding="async" />
+    <img src="/images/screenshots/settings-background.webp" alt="Background backups contains startup preferences, retention and Backup Reader setup" width="2880" height="2000" loading="lazy" decoding="async" />
   </a>
-  <figcaption>Background runner contains startup preferences, retention and Backup Reader setup. Example preferences. Select the image to view it full size.</figcaption>
+  <figcaption>Background backups contains startup preferences, retention and Backup Reader setup. Example preferences. Select the image to view it full size.</figcaption>
 </figure>
 
 ## PDF branding

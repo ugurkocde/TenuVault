@@ -1,24 +1,25 @@
 ---
 title: "Schedule backups"
-description: Back up each tenant automatically, keep TenuVault running in the menu bar or tray, and relaunch it in the background.
+description: Back up each tenant automatically, run backups even after quitting TenuVault.
 ---
 
-import { Tabs, TabItem } from '@astrojs/starlight/components';
 
-TenuVault can back up each tenant automatically, daily or weekly, at a time you choose. The **Schedule** tab walks through the three decisions in order:
+TenuVault can back up each tenant automatically on a schedule you choose. The **Schedule** tab walks through the three decisions in order:
 
 1. **Where backups are stored**: encrypted on this device, or in your own Azure storage account (Pro and MSP). Backups never go to a TenuVault server. See [Backup storage and retention](/backups/storage/).
 2. **What to back up**: the tenant's saved backup choice.
 3. **Where backups run**: on this computer, inside the TenuVault app as you (this page), or in Azure, as a runbook in your own Automation account with a managed identity, so no computer has to be on or signed in (see [Cloud backups in Azure](/backups/cloud/)). Both runners can be on at once; the tab says so when they are, because each then makes its own backups into the same storage.
 
-This page covers backups on this computer: how to set up the schedule and how to keep TenuVault running so the schedule is met.
+This page covers backups on this computer: how to set up a schedule and run it even after quitting TenuVault.
 
 ## How scheduled backups run
 
-* Each tenant has its own schedule: daily or weekly, at a time in your computer's local timezone. Daylight saving and timezone changes are followed. A time skipped by the spring clock change moves forward by the clock change. A repeated autumn time uses its first occurrence, with one attempt budget for both occurrences.
-* Backups run while TenuVault is running, in the window or in the system tray (the menu bar on macOS) after you close the window.
+* Community includes one weekly start time in the computer's time zone. Pro and MSP support daily, weekly, monthly and hourly interval schedules. Choose up to four times for daily, weekly and monthly schedules. Weekly schedules can use several weekdays. Monthly schedules can run on a day from 1 through 28 or the last day of the month. Hourly interval schedules repeat every 1, 2, 3, 4, 6, 8 or 12 hours from the chosen anchor time.
+* Flexible schedules can use a named time zone such as `Europe/Berlin`. During the spring clock change, a skipped time runs at the first valid instant after the gap. A repeated autumn time uses its first occurrence. Legacy single-time schedules in the computer's time zone keep their original spring behavior and shift by the size of the gap.
+* A local blackout can span midnight. A start or retry due during it waits for the blackout to end. If several slots become due, the most recent one runs. Backups already running continue, and **Next backup** reflects the delay.
+* In installed Windows and macOS builds, scheduled backups run even after you quit TenuVault by default. The computer must be awake and you must be signed in.
 * TenuVault checks the schedules every minute. The first check runs 30 seconds after TenuVault starts.
-* If the computer was off or TenuVault was not running at the scheduled time, the missed backup runs once as soon as TenuVault starts again. Only the most recent missed slot runs, not every missed one.
+* After the computer wakes or you sign in, the next check runs the most recent missed slot for each tenant.
 * Existing capture phases run one after another in request order. A large inventory run releases that turn before streaming and waits for queued tenants before requesting each Graph page. Its schedule no longer holds the scheduler tick, so another tenant becoming due later can start on the next check. Only one run of a tenant can be active.
 * A failed scheduled backup is retried after 15 minutes, with up to three attempts in the same slot. Each attempt belongs to the slot when it started. After the third failure, TenuVault waits until the next scheduled time. If that time passed during the failed run, it is due at the next check with a fresh attempt budget. A successful backup resets the attempt count. A backup that saved only some policies counts as a failed attempt: the partial backup stays in storage, and the slot is retried.
 * A failed attempt does not count toward the three when the backup saved nothing, got no answer from Microsoft Graph or Azure Storage, and every failure was a connection failure or timeout. It is still retried 15 minutes later. A sleeping Mac wakes for a few seconds at a time for network upkeep, and a backup that starts in such a wake cannot connect. These wakes no longer use up the slot: once the network is back, the backup runs at the first check at least 15 minutes after the last failed attempt.
@@ -41,13 +42,13 @@ TenuVault confirms with **Schedule saved**. The new schedule starts at 02:00 by 
 
 If the time is empty or invalid, **Choose a time, for example 07:45.** appears beside **Time**. Selecting **Save** moves focus to that field without saving. Your recurrence and weekday stay selected.
 
-To pause automatic backups on any plan, clear the check box and click **Save**. TenuVault confirms with **Automatic backups paused**. The saved recurrence, time, weekday and last result are kept. You can pause an existing daily schedule after moving from Pro or MSP to Community. Its recurrence summary stays visible while it is paused. Enabling daily backups again requires Pro or MSP.
+To pause automatic backups on any plan, clear the check box and click **Save**. TenuVault confirms with **Automatic backups paused**. TenuVault keeps the saved schedule and last result. After a move to Community, an enabled flexible schedule runs weekly at its first time in the computer’s time zone. When Pro or MSP coverage returns, TenuVault resumes the saved recurrence.
 
 :::note
 Daily backups are part of Pro and MSP. Before the tenant's plan information has loaded, **Checking plan** appears beside **Repeat**. If the license check has returned but no plan is available for the tenant, **Plan not verified** appears with the license coverage warning. Daily backups are unavailable in both cases. On Community, **Repeat** offers **Every day (Pro)** as an unavailable option and you schedule weekly backups.
 :::
 
-If a schedule is saved and the background runner is not installed, the summary shows: **Background restart is not installed. Backups run while TenuVault is running.** Under **Background runner**, use **Settings > Background runner** to open Settings, then select **Background runner** to manage automatic restarts.
+The schedule summary shows whether backups can run while TenuVault is closed. Open **Settings > Background backups** to change this for all tenants on this computer.
 
 On Community, when a saved or selected weekly schedule is enabled, the editor shows a muted line: **A weekly schedule can leave up to six days of changes unprotected. Daily backups are included in Pro.** The line has no button and is hidden when no weekly schedule is enabled.
 
@@ -86,7 +87,7 @@ A tenant that never saved a choice uses **Everything except apps**, shown as "(d
 Before every automatic backup, TenuVault checks that:
 
 * your license covers the tenant
-* the plan includes daily backups, for a daily schedule
+* the plan covers the saved recurrence, or TenuVault uses the weekly Community schedule
 * the plan includes Azure storage, when the tenant's backups go to an Azure storage account
 
 If a check fails, the backup does not run. TenuVault shows a notification, records the refusal under **Not backed up because of the license** and shows "Not backed up:" with the reason as the schedule's last result. When the tenant is not licensed, the Schedule tab also says "Your license does not cover" the tenant "right now, so its automatic backups do not run."
@@ -117,11 +118,11 @@ When Microsoft Graph or backup storage stops responding during a backup, the bac
 
 If your sign-in has expired or Conditional Access requires you to sign in again, the backup fails and a banner at the top of the TenuVault window asks you to **Sign in**. Scheduled backups never open a sign-in window by themselves. When a sign-in frequency policy ends your session every night, see [Conditional Access and TenuVault](/security/conditional-access/), add the optional [Backup Reader](/backups/backup-reader/) on Pro and MSP, or move the schedule to [cloud backups](/backups/cloud/) in Azure. The **Sign-in at night** section of the computer runner says which of these this tenant uses.
 
-## Keep TenuVault running
+## Background backups
 
-Scheduled backups only run while TenuVault runs. Three settings help with that. They apply to all tenants and are saved right away.
+These settings apply to all tenants on this computer.
 
-In **Settings** > **Background runner**, these labels say **menu bar** on macOS and **tray** on Windows. The **Schedule** tab uses **tray** on both platforms.
+In **Settings** > **Background backups**, these labels say **menu bar** on macOS and **tray** on Windows. The **Schedule** tab uses **tray** on both platforms.
 
 ### Keep running in the menu bar or tray
 
@@ -138,7 +139,7 @@ Click the menu bar icon on macOS or the tray icon on Windows to open TenuVault. 
 | **Open TenuVault** | Shows the window |
 | **Back up all tenants now** | Backs up every connected tenant one after another with its saved backup choice. The license and plan checks above apply. |
 | **Next backup:** | The next scheduled backup across all tenants, or **No scheduled backups** |
-| **Quit TenuVault** | Quits the current app process and stops scheduled backups. When background launch is installed, the operating system may reopen TenuVault within five minutes. To stop restarts completely, select **Settings** > **Background runner** > **Remove background launch** and turn off **Start TenuVault in the menu bar/tray when I sign in to this computer** before quitting. |
+| **Quit TenuVault** | Quits the app. With background backups active, future scheduled backups still run while you are signed in. |
 
 Backups started from the menu bar or tray icon are shown as **From tray** in the backup history.
 
@@ -146,39 +147,15 @@ Backups started from the menu bar or tray icon are shown as **From tray** in the
 
 **Start TenuVault in the menu bar/tray when I sign in to this computer** opens TenuVault in the menu bar on macOS or the tray on Windows, without a window, when you sign in to your computer. It is off by default.
 
-You find both check boxes on the **Schedule** tab under **Background runner**, and in **Settings** under **Background runner**.
+You find both check boxes on the **Schedule** tab under **Background backups**, and in **Settings** under **Background backups**.
 
-### Background launch
+### Run backups when TenuVault is closed
 
-Background launch registers a task with your operating system that starts TenuVault in the menu bar on macOS or the tray on Windows when you sign in to the computer, and again every five minutes. If TenuVault is not running, it is reopened there within five minutes. Background launch is available in installed Windows and macOS builds.
+**Run scheduled backups when TenuVault is closed** is on by default in installed Windows and macOS builds. When at least one automatic schedule is enabled, TenuVault registers a Windows Task Scheduler task or a macOS LaunchAgent for your user account. It checks at sign-in and every 15 minutes. When TenuVault is closed, the check runs due backups without opening a window, then exits.
 
-1. Open **Settings** and go to **Background runner**.
-2. Under **Restart TenuVault for scheduled backups**, click **Install background launch**.
+The computer must be awake and you must be signed in to Windows or macOS. Locking the screen is fine. Missed backups run at the next check after the computer wakes or you sign in. Backups still need a valid Microsoft sign-in or verified Backup Reader, plan access and available storage.
 
-<Tabs>
-<TabItem label="Windows">
-
-TenuVault creates a Task Scheduler task for your user account, named **TenuVault Background** followed by your account's security identifier. It runs at logon and every five minutes, with your normal (limited) rights. No password is stored.
-
-</TabItem>
-
-<TabItem label="macOS">
-
-TenuVault installs a LaunchAgent for your user account that runs at login and every five minutes and opens TenuVault in the background. No password is stored.
-
-</TabItem>
-</Tabs>
-
-If TenuVault is already running, the task does nothing: TenuVault runs only once.
-
-Background launch has limits:
-
-* It runs only while you are signed in to the computer. It does not run while you are signed out, or while the computer is asleep or off, and it does not wake the computer.
-* Backups still need a valid Microsoft sign-in, a license that covers the tenant and available storage. It does not bypass MFA, Conditional Access, licensing or storage access control.
-* It does not guarantee a backup at the exact scheduled minute. The missed backup runs when TenuVault starts.
-* If you move the TenuVault application, install background launch again.
-
-To stop automatic restarts, open **Settings** > **Background runner**, click **Remove background launch** and turn off **Start TenuVault in the menu bar/tray when I sign in to this computer** before you quit. Removing background launch leaves your schedules unchanged and does not stop a backup that is running.
+Clear the checkbox in **Settings > Background backups** to stop closed-app checks. Scheduled backups then run while TenuVault is open or in the tray. To run scheduled backups with nobody signed in, use [Cloud backups in Azure](/backups/cloud/).
 
 ## Plan requirements
 
@@ -188,7 +165,7 @@ To stop automatic restarts, open **Settings** > **Background runner**, click **R
 | Daily automatic backups | No | Yes | Yes |
 | Automatic backups to your Azure storage account | No | Yes | Yes |
 | [Cloud backups](/backups/cloud/) in your own Azure Automation account | No | Yes | Yes |
-| Menu bar or tray, start at login, background launch | Yes | Yes | Yes |
+| Menu bar or tray, start at login, closed-app backups | Yes | Yes | Yes |
 
 ## Related pages
 
