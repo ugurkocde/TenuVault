@@ -821,7 +821,7 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
                   const entry = newestByFolder.get(type.folder)!
                   return (
                     <div className="flex items-center justify-between gap-3 py-2" key={type.folder}>
-                      <dt>{type.label}</dt>
+                      <dt>{capitalize(type.label)}</dt>
                       <dd className="text-right text-gray-600">
                         {entry.totalPolicies > 0 ? <button type="button" className="underline" onClick={() => { setBackupId(entry.id); setStep("items") }}>{formatDate(entry.timestamp)}</button> : formatDate(entry.timestamp)}
                         {entry.profile && <span className="block text-xs">{entry.profile}</span>}

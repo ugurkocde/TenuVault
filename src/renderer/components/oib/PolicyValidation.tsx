@@ -123,9 +123,9 @@ function DiffTable({ title, items, kind, actions }: { title: string; items: Sett
           {item.accepted && <div className="mt-1">
             <span className="rounded-full bg-green-100 px-2 py-0.5 text-green-800">Accepted</span>
             <span className="block text-gray-600">{new Date(item.accepted.acceptedAt).toLocaleDateString()}{item.accepted.reason && ` · ${item.accepted.reason}`}</span>
-            {actions && <button type="button" className="mt-1 text-blue-700 underline" disabled={actions.busy} onClick={() => actions.undo(item.accepted!.id)}>Undo</button>}
           </div>}
           {item.changedSinceAcceptedAt && <span className="block text-amber-900">Changed since accepted on {new Date(item.changedSinceAcceptedAt).toLocaleDateString()}</span>}
+          {item.accepted && actions && <button type="button" className="mt-1 text-blue-700 underline" disabled={actions.busy} onClick={() => actions.undo(item.accepted!.id)}>Undo</button>}
           {!item.accepted && item.tenantValueHash && actions && <button type="button" className="mt-1 text-blue-700 underline" disabled={actions.busy} onClick={() => actions.accept([item])}>Accept</button>}
           {actions?.fix && <button type="button" className="ml-2 text-blue-700 underline" disabled={actions.busy} onClick={() => actions.fix?.(item)}>Fix drift</button>}
         </td>
