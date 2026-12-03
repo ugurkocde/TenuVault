@@ -150,6 +150,7 @@ export function buildChangeReport(drift: DriftResult, audit: ReportAudit, option
     const source = service === "intune" ? "Intune" : service === "conditionalAccess" ? "Conditional Access" : undefined
     const matching = events.filter((event) => {
       if (!source || event.source !== source) return false
+      if (drift.baselineByFolder && entry.fromBackupTimestamp && Date.parse(event.at) <= Date.parse(entry.fromBackupTimestamp)) return false
       const byId = !!event.resourceId && ids.has(event.resourceId.toLowerCase())
       // A name match only when the event names no ID at all, so two items sharing a name are not mixed up.
       const byName = !event.resourceId && event.resourceName !== null && names.has(event.resourceName.toLowerCase())
@@ -182,6 +183,7 @@ export function buildChangeReport(drift: DriftResult, audit: ReportAudit, option
     generatedAt: options.generatedAt,
     trigger: options.trigger,
     ...(options.cloud ? { cloud: true as const } : {}),
+    ...(drift.profile ? { profile: drift.profile } : {}),
     from: drift.baseline,
     to: drift.comparison,
     summary: {
@@ -195,6 +197,7 @@ export function buildChangeReport(drift: DriftResult, audit: ReportAudit, option
       ordinary: drift.warnings.length ? "incomplete" : "complete",
       ...(drift.unknownTypes?.length ? { unknownTypes: drift.unknownTypes } : {}),
       ...(drift.legacyReadFailure ? { legacyReadFailure: true } : {}),
+      ...(drift.baselineByFolder ? { baselineByFolder: { ...drift.baselineByFolder, ...drift.inventoryBackups?.baselineByFolder } } : {}),
       inventory: (drift.largeFolders ?? []).map(folder => inventory.find(entry => entry.folder === folder) ?? { folder, status: "not-performed", added: 0, modified: 0, deleted: 0, unchanged: 0, examined: 0 }),
     },
     items,
@@ -454,6 +457,6 @@ export function activityLine(event: ReportActivity): string {
 export function changeReportJson(report: ChangeReport): string {
   // Keep the original export schema for ordinary backups; runtime coverage still controls delivery.
   const { comparison, ...ordinary } = report
-  const exported = hasExportCoverage({ comparison }) ? report : ordinary
+  const exported = comparison?.baselineByFolder || hasExportCoverage({ comparison }) ? report : ordinary
   return JSON.stringify({ ...exported, audit: { ...report.audit, note: publicAuditNote(report.audit.note, report.cloud) } }, null, 2)
 }

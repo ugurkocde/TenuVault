@@ -711,3 +711,36 @@ it("selects an ordinary pair past a lone newer large backup and refuses cross-cl
   expect(pair.baseline.name).toBe(folders[2]!.name)
   await expect(selectBackupPair({ ...options, baseline: folders[2]!.name, comparison: folders[0]!.name })).rejects.toMatchObject({ code: "INVALID_PAIR" })
 })
+
+it("compares a weekly profile with the newest earlier capture of each category", async () => {
+  const priorWeekly = "backup-2026-09-16-120000"
+  const compliance = "CompliancePolicies"
+  const configuration = "DeviceConfigurations"
+  const capture = (profile: string, folders: string[], revision: number): FakeBackup => ({
+    metadata: {
+      TenantId: TENANT_A, Status: "Success", Profile: profile, Scope: { Included: folders },
+      Items: Object.fromEntries(folders.map(folder => [`${folder}/a`, { file: "A.json", hash: String(revision) }])),
+    },
+    files: Object.fromEntries(folders.map(folder => [`${folder}/A.json`, policy("a", "A", { revision })])),
+  })
+  fakeStorage({
+    [NEW]: capture("weekly", [compliance, configuration], 3),
+    [OLD]: capture("daily", [compliance], 2),
+    [priorWeekly]: capture("weekly", [compliance, configuration], 1),
+  })
+  const baselineByFolder = { [configuration]: priorWeekly, [compliance]: OLD }
+  const detected = await (await drift(request())).json()
+  expect(detected).toMatchObject({ baselineByFolder, summary: { modified: 2, added: 0, deleted: 0 } })
+  expect(detected.drifts).toEqual(expect.arrayContaining([
+    expect.objectContaining({ backupFile: `${compliance}/A.json`, fromBackup: OLD }),
+    expect.objectContaining({ backupFile: `${configuration}/A.json`, fromBackup: priorWeekly }),
+  ]))
+  const changes = await (await backupChanges(request({ backupId: NEW }))).json()
+  expect(changes).toMatchObject({ baselineByFolder, comparedWith: OLD, changes: expect.arrayContaining([
+    expect.objectContaining({ folder: configuration, fields: [expect.objectContaining({ oldValue: 1, newValue: 3 })] }),
+  ]) })
+  const listing = await (await listBackups(request({ subscriptionId: "local", resourceGroupName: "local" }))).json()
+  expect(listing.backups[0]).toMatchObject({ profile: "weekly", baselineByFolder, changes: { modified: 2 } })
+  const explicit = await (await drift(request({ baseline: OLD, comparison: NEW }))).json()
+  expect(explicit.summary.modified).toBe(1)
+})

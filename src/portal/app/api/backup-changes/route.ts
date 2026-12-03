@@ -4,8 +4,7 @@ import { backupFoldersIn, isFailedItemBackup, parseBackupName } from "../../../.
 import { type NextRequest, NextResponse } from "next/server"
 import { listLargeBackupPages, listOrdinaryBackupPages } from "~/lib/storage/list"
 import { typeForFolder } from "../../../../shared/intune/registry"
-import { comparisonCoverage } from "../../../../shared/intune/backup-read-coverage"
-import { comparable, compareBackups, type BackupFingerprint } from "../../../../shared/intune/backup-changes"
+import { backupChangeSearch, comparable, type BackupFingerprint } from "../../../../shared/intune/backup-changes"
 import { compareObjects } from "../detect-drifts/route"
 import { withoutUnreadAssignments } from "../../../../shared/intune/read"
 import { readOwnedBackup } from "~/lib/policies/backup-owner"
@@ -64,22 +63,19 @@ export async function POST(request: NextRequest) {
       .sort((a, b) => b.timestamp.localeCompare(a.timestamp))
       .map(candidate => candidate.name)
 
-    let previous: { id: string; metadata: BackupFingerprint } | null = null
+    const search = backupChangeSearch(current)
     for (const id of older) {
       // A shared container also holds other tenants' backups; only this tenant's are compared,
       // placed as the backup list places them. A backup that cannot be placed is skipped.
       const candidate = await readOwnedBackup(readBlob, id, tenantId)
       const metadata = candidate.ok ? candidate.metadata as BackupFingerprint | null : null
-      if (metadata && comparable(metadata)) {
-        previous = { id, metadata }
-        break
-      }
+      if (metadata && comparable(metadata) && search.add({ id, metadata })) break
     }
-    if (!previous) {
+    const { changes, comparedWith, baselineByFolder, unknownTypes, legacyReadFailure } = search.result()
+    if (!comparedWith) {
       return NextResponse.json({ backupId, comparedWith: null, changes: [], warnings })
     }
 
-    const changes = compareBackups(previous.metadata, current)
     let detailed = 0
     const items = await Promise.all(
       changes.map(async (change) => {
@@ -88,7 +84,7 @@ export async function POST(request: NextRequest) {
         const base = { ...change, name, typeLabel: type?.label ?? change.folder, area: type?.area ?? "Other" }
         if (change.change !== "modified" || detailed++ >= MAX_DETAILED) return base
         const [before, after] = await Promise.all([
-          read(`${previous!.id}/${change.folder}/${change.previousFile}`),
+          read(`${baselineByFolder[change.folder]}/${change.folder}/${change.previousFile}`),
           read(`${backupId}/${change.folder}/${change.file}`),
         ])
         if (!before || !after) return base
@@ -99,8 +95,7 @@ export async function POST(request: NextRequest) {
     )
     const order = { removed: 0, modified: 1, added: 2 }
     items.sort((a, b) => order[a.change] - order[b.change] || a.typeLabel.localeCompare(b.typeLabel) || a.name.localeCompare(b.name))
-    const { unknown, legacyReadFailure } = comparisonCoverage(previous.metadata, current)
-    return NextResponse.json({ backupId, comparedWith: previous.id, changes: items, warnings, ...(unknown.length ? { unknownTypes: unknown } : {}), ...(legacyReadFailure ? { legacyReadFailure } : {}) })
+    return NextResponse.json({ backupId, comparedWith, baselineByFolder, changes: items, warnings, ...(unknownTypes.length ? { unknownTypes } : {}), ...(legacyReadFailure ? { legacyReadFailure } : {}) })
   } catch (error) {
     return NextResponse.json({ error: error instanceof Error ? error.message : "Changes could not be listed." }, { status: 500 })
   }
