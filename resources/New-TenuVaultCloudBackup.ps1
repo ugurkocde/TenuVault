@@ -141,6 +141,22 @@
 .PARAMETER Remove
     Remove this tenant's schedule link, schedule and variables, then list the rest.
 
+.PARAMETER Profile
+    Lowercase profile name, up to 24 characters. Pairs with ProfileFolders.
+
+.PARAMETER ProfileFolders
+    Registry folders included in the backup profile. Tenant-level exclusions still apply.
+
+.PARAMETER RemoveProfile
+    Removes the named profile's schedule, link and variables.
+
+.PARAMETER HybridWorkerGroup
+    Existing Hybrid Runbook Worker group in this Automation account.
+
+.PARAMETER GrantToPrincipalId
+    Object ID of a second managed identity receiving the storage and optional Graph grants
+    alongside the Automation account identity.
+
 .EXAMPLE
     ./New-TenuVaultCloudBackup.ps1 -TenantId 11111111-1111-1111-1111-111111111111 -ResourceGroupName rg-tenuvault-backups -StorageAccountName tvbkp1234567890ab -Location westeurope -TimeZone Europe/Berlin -Time 02:00 -AlertEmail ops@contoso.com -GrantGraphRoles
 #>
@@ -171,6 +187,11 @@ param(
     [switch]$GrantGraphRoles,
     [switch]$GraphRolesGranted,
     [switch]$AuditRoleOnly,
+    [Alias("Profile")][string]$BackupProfile,
+    [string[]]$ProfileFolders,
+    [string]$RemoveProfile,
+    [string]$HybridWorkerGroup,
+    [guid]$GrantToPrincipalId,
     [switch]$Remove
 )
 
@@ -185,8 +206,16 @@ $auditContainer = "audit-logs"
 $auditRunbookVersion = "1.5.0"
 $runbookPath = Join-Path $PSScriptRoot "runbooks/Invoke-TenuVaultBackup.ps1"
 $tenantKey = $TenantId.Substring(0, [Math]::Min(8, $TenantId.Length)).ToLowerInvariant()
+$profileName = if ($RemoveProfile) { $RemoveProfile } else { $BackupProfile }
 $scheduleName = "TenuVaultBackup-$tenantKey"
+if ($profileName) { $scheduleName += "-$profileName" }
 $scheduleNames = @($scheduleName, "$scheduleName-2", "$scheduleName-3", "$scheduleName-4")
+
+function Get-TenuVaultProfileMaxGapHours {
+    param([string]$ScheduleFrequency)
+    if ($ScheduleFrequency -eq "Weekly") { return 168 }
+    return 24
+}
 $writerRoleName = "TenuVault Backup Writer"
 
 $graphRoleNames = @(
@@ -218,7 +247,19 @@ $changeReportActorsPassed = $PSBoundParameters.ContainsKey("ChangeReportWithoutA
 # Like the report choice: omitted keeps the saved name, an empty -TenantName clears it.
 $tenantNamePassed = $PSBoundParameters.ContainsKey("TenantName")
 
+$removing = $Remove -or $RemoveProfile
 # Validate every input before the first Azure write.
+if ($profileName -and $profileName -cnotmatch '^[a-z0-9][a-z0-9-]{0,23}\z') {
+    throw "Profile names must be 1 to 24 lowercase letters, digits or hyphens and start with a letter or digit."
+}
+if (($RemoveProfile -and ($Remove -or $BackupProfile -or $AuditRoleOnly)) -or ($BackupProfile -and ($Remove -or $AuditRoleOnly))) {
+    throw "Use -RemoveProfile by itself to remove a profile. Use -Profile for a scheduled setup."
+}
+$ProfileFolders = @($ProfileFolders | ForEach-Object { if ("$_".Trim()) { "$_".Trim() } })
+if (($BackupProfile -and -not $ProfileFolders.Count) -or (-not $BackupProfile -and $ProfileFolders.Count)) {
+    throw "Pass -Profile and a non-empty -ProfileFolders list together."
+}
+
 if ($TenantId -notmatch '^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$') {
     throw "'$TenantId' is not a tenant id. Pass the tenant (directory) id GUID."
 }
@@ -247,13 +288,13 @@ if ($AlertEmail -and $AlertEmail -notmatch "^[^@\s]+@[^@\s]+$") {
 if ($AlertEmail -and $NoFailureAlert) {
     throw "-AlertEmail and -NoFailureAlert contradict each other. Pass only one of them."
 }
-if (-not $Remove -and -not $AuditRoleOnly -and -not $AlertEmail -and -not $NoFailureAlert) {
+if (-not $removing -and -not $AuditRoleOnly -and -not $AlertEmail -and -not $NoFailureAlert) {
     throw "Decide how failed cloud backups will be noticed before anything is created: pass -AlertEmail <address> to create an Azure Monitor failure alert, or -NoFailureAlert to explicitly accept that failed runs are only visible in the Automation job list and in TenuVault. Nothing was written."
 }
 if ($GrantGraphRoles -and $GraphRolesGranted) {
     throw "-GrantGraphRoles and -GraphRolesGranted contradict each other. Pass only one of them."
 }
-if ((-not $Remove) -and -not (Test-Path $runbookPath)) {
+if ((-not $removing) -and -not (Test-Path $runbookPath)) {
     throw "Runbook file not found: $runbookPath. Keep this script next to the runbooks folder from the TenuVault release."
 }
 
@@ -550,6 +591,13 @@ function Remove-TenuVaultLegacyKeyVaultVariable {
     }
 }
 
+function Get-TenuVaultRemovalVariables {
+    if ($RemoveProfile) {
+        return @("TenuVaultProfileFolders-$tenantKey-$RemoveProfile", "TenuVaultProfileMaxGapHours-$tenantKey-$RemoveProfile")
+    }
+    return @($variableNames) + $legacyKeyVaultVariable
+}
+
 # What of this tenant's setup is still in Azure: the schedule link, the schedule and the variables.
 # Left lists what exists; Unknown lists what could not be checked (any lookup error but not found).
 function Get-TenuVaultTenantSetupLeft {
@@ -574,7 +622,7 @@ function Get-TenuVaultTenantSetupLeft {
     }
     # A variable is gone only when one complete list succeeded without it.
     $listed = Get-TenuVaultAutomationVariables
-    foreach ($name in @($variableNames) + $legacyKeyVaultVariable) {
+    foreach ($name in (Get-TenuVaultRemovalVariables)) {
         if ($listed.Error) { $unknown.Add("variable '$name' ($($listed.Error))") }
         elseif ($listed.Variables.ContainsKey($name)) { $left.Add("variable '$name'") }
     }
@@ -613,15 +661,17 @@ function Remove-TenuVaultCloudBackupSetup {
         Write-Host "Automation account '$AutomationAccountName' was not found in '$ResourceGroupName'. Nothing to remove."
         return
     }
-    $principalId = Get-TenuVaultAutomationPrincipalId
-    $legacyKeyVaults = Get-TenuVaultLegacyKeyVaults
+    if (-not $RemoveProfile) {
+        $principalId = Get-TenuVaultAutomationPrincipalId
+        $legacyKeyVaults = Get-TenuVaultLegacyKeyVaults
+    }
     foreach ($name in $scheduleNames) {
         try { Remove-TenuVaultSchedule -Name $name }
         catch { Write-Warning $_.Exception.Message }
     }
     # Which variables exist comes from the list; when it fails, every one is attempted.
     $listed = Get-TenuVaultAutomationVariables
-    foreach ($name in @($variableNames) + $legacyKeyVaultVariable) {
+    foreach ($name in (Get-TenuVaultRemovalVariables)) {
         if (-not $listed.Error -and -not $listed.Variables.ContainsKey($name)) { continue }
         if ($PSCmdlet.ShouldProcess($name, "Remove Automation variable")) {
             try {
@@ -634,6 +684,12 @@ function Remove-TenuVaultCloudBackupSetup {
     }
     # Read back instead of trusting the prompts: a declined or failed step leaves the setup running.
     $state = Get-TenuVaultTenantSetupLeft
+    if ($RemoveProfile) {
+        if ($state.Left.Count -or $state.Unknown.Count) {
+            Write-Warning "Removal of backup profile '$RemoveProfile' is incomplete or could not be verified: $((@($state.Left) + @($state.Unknown)) -join ', ')."
+        } else { Write-Host "Removed the schedule and variables for backup profile '$RemoveProfile'." }
+        return
+    }
     Write-Host ""
     if ($state.Left.Count) {
         Write-Host "Cloud backups for tenant $TenantId were not fully removed. Still in place: $($state.Left -join ', ')." -ForegroundColor Yellow
@@ -685,13 +741,17 @@ function Assert-TenuVaultAuthorizationActions {
 # Check storage role-management access before the first Azure resource write. The role
 # definition write is only needed when the shared writer role does not yet allow this scope.
 $storageAccount = $null
-if (-not $Remove) {
+if (-not $removing) {
     $storageAccount = Get-AzStorageAccount -ResourceGroupName $ResourceGroupName -Name $StorageAccountName -ErrorAction SilentlyContinue
     if (-not $storageAccount) {
         $storageAccount = Get-AzStorageAccount -ErrorAction SilentlyContinue | Where-Object { $_.StorageAccountName -eq $StorageAccountName } | Select-Object -First 1
     }
     if (-not $storageAccount) {
         throw "Storage account '$StorageAccountName' was not found in this subscription. Create it first, for example with New-TenuVaultStorage.ps1. Nothing was written."
+    }
+    if ($storageAccount.PublicNetworkAccess -eq "Disabled" -or $storageAccount.NetworkRuleSet.DefaultAction -eq "Deny") {
+        if ($HybridWorkerGroup) { Write-Host "Storage is firewalled. The Hybrid Runbook Worker must reach its Blob private endpoint." }
+        else { Write-Warning "Azure Automation cloud jobs cannot reach firewalled storage. Set -HybridWorkerGroup to run on a worker with access." }
     }
     $storageGroupScope = ($storageAccount.Id -split '/providers/')[0]
     $requiredStorageActions = @("Microsoft.Authorization/roleAssignments/write")
@@ -707,7 +767,7 @@ if (-not $Remove) {
 # account, roles and backups stay, because another tenant may use them.
 # ---------------------------------------------------------------------------
 
-if ($Remove) {
+if ($removing) {
     Remove-TenuVaultCloudBackupSetup
     return
 }
@@ -767,6 +827,10 @@ while (-not $principalId -and [DateTime]::UtcNow -lt $deadline -and -not $WhatIf
 if (-not $principalId -and -not $WhatIfPreference) {
     throw "The system assigned identity of '$AutomationAccountName' did not appear within five minutes. Run the script again."
 }
+$backupPrincipalIds = @(@($principalId, [string]$GrantToPrincipalId) | Where-Object { $_ } | Select-Object -Unique)
+if ($GrantToPrincipalId -and [string]$GrantToPrincipalId -ne $principalId) {
+    Write-Host "Also granting backup access to managed identity $GrantToPrincipalId."
+}
 if ($principalId) { Write-Host "Managed identity object (principal) id: $principalId" }
 
 # ---------------------------------------------------------------------------
@@ -790,29 +854,30 @@ if (-not $stateContainer) {
 }
 
 function Initialize-TenuVaultAuditAccess {
+    param([string]$TargetPrincipalId = $principalId)
     try {
         if (-not (Get-AzStorageContainer -Name $auditContainer -Context $storageContext -ErrorAction SilentlyContinue)) {
             if ($PSCmdlet.ShouldProcess($auditContainer, "Create private audit storage container")) {
                 New-AzStorageContainer -Name $auditContainer -Context $storageContext -Permission Off | Out-Null
             }
         }
-        if ($principalId) {
+        if ($TargetPrincipalId) {
             $auditRole = Get-TenuVaultAuditRole $storageGroupScope
             if ($auditRole) {
                 $auditAssignmentScope = "$($storageAccount.Id)/blobServices/default/containers/$auditContainer"
                 $roleId = ([string]$auditRole.Id).Split("/")[-1]
-                $existing = Get-AzRoleAssignment -ObjectId $principalId -RoleDefinitionId $roleId -Scope $auditAssignmentScope |
+                $existing = Get-AzRoleAssignment -ObjectId $TargetPrincipalId -RoleDefinitionId $roleId -Scope $auditAssignmentScope |
                     Where-Object { $_.Scope -eq $auditAssignmentScope }
                 if (-not $existing -and $PSCmdlet.ShouldProcess($auditAssignmentScope, "Assign the create-only audit role to the managed identity")) {
                     # ARM deploys both accounts in the same group and uses the relative container scope.
                     # Keep the principal-specific key for shared storage in another resource group.
-                    $assignmentKey = if (($storageGroupScope -split '/')[-1] -eq $ResourceGroupName) {
+                    $assignmentKey = if ($TargetPrincipalId -eq $principalId -and ($storageGroupScope -split '/')[-1] -eq $ResourceGroupName) {
                         $relativeScope = $auditAssignmentScope.Substring($storageGroupScope.Length + "/providers/".Length).ToLowerInvariant()
                         "$relativeScope-$($AutomationAccountName.ToLowerInvariant())-$($auditRole.Name)"
-                    } else { "$auditAssignmentScope-$principalId-$roleId".ToLowerInvariant() }
+                    } else { "$auditAssignmentScope-$TargetPrincipalId-$roleId".ToLowerInvariant() }
                     $assignmentId = Get-TenuVaultAuditGuid $assignmentKey
                     $payload = @{ properties = @{
-                        principalId = $principalId; principalType = "ServicePrincipal"
+                        principalId = $TargetPrincipalId; principalType = "ServicePrincipal"
                         roleDefinitionId = "$storageGroupScope/providers/Microsoft.Authorization/roleDefinitions/$roleId"
                     } } | ConvertTo-Json -Depth 5 -Compress
                     $response = Invoke-AzRestMethod -Method Put -Path "$auditAssignmentScope/providers/Microsoft.Authorization/roleAssignments/$assignmentId`?api-version=2022-04-01" -Payload $payload
@@ -823,8 +888,8 @@ function Initialize-TenuVaultAuditAccess {
             # the assignments setup manages so the operator can check their effective permissions.
             $backupScope = "$($storageAccount.Id)/blobServices/default/containers/$backupContainer"
             $auditScope = "$($storageAccount.Id)/blobServices/default/containers/$auditContainer"
-            foreach ($assignment in @(Get-AzRoleAssignment -ObjectId $principalId -Scope $auditScope -ErrorAction SilentlyContinue) +
-                @(Get-AzRoleAssignment -ObjectId $principalId -Scope $backupScope -ErrorAction SilentlyContinue)) {
+            foreach ($assignment in @(Get-AzRoleAssignment -ObjectId $TargetPrincipalId -Scope $auditScope -ErrorAction SilentlyContinue) +
+                @(Get-AzRoleAssignment -ObjectId $TargetPrincipalId -Scope $backupScope -ErrorAction SilentlyContinue)) {
                 if (($assignment.Scope -eq $auditScope -and $assignment.RoleDefinitionName -eq $auditRole.Name) -or
                     ($assignment.Scope -eq $backupScope -and $assignment.RoleDefinitionName -eq $writerRoleName)) { continue }
                 Write-Warning -WarningAction Continue "The managed identity also has '$($assignment.RoleDefinitionName)' at $($assignment.Scope). Check its effective backup and audit access."
@@ -837,7 +902,7 @@ function Initialize-TenuVaultAuditAccess {
 }
 
 if ($AuditRoleOnly) {
-    Initialize-TenuVaultAuditAccess
+    foreach ($targetPrincipal in $backupPrincipalIds) { Initialize-TenuVaultAuditAccess $targetPrincipal }
     return
 }
 
@@ -896,13 +961,15 @@ if ($principalId) {
         }
     }
     if ($role) {
-        Add-TenuVaultRoleAssignment -ObjectId $principalId -RoleName $writerRoleName `
-            -RoleDefinitionId ([string]$role.Id) `
-            -Scope "$($storageAccount.Id)/blobServices/default/containers/$backupContainer" -Target "the cloud backup identity"
-        # Write only there too: the runbook can add result notes but not delete or read others away.
-        Add-TenuVaultRoleAssignment -ObjectId $principalId -RoleName $writerRoleName `
-            -RoleDefinitionId ([string]$role.Id) `
-            -Scope "$($storageAccount.Id)/blobServices/default/containers/$outcomeContainer" -Target "the cloud backup identity (result notes)"
+        foreach ($targetPrincipal in $backupPrincipalIds) {
+            Add-TenuVaultRoleAssignment -ObjectId $targetPrincipal -RoleName $writerRoleName `
+                -RoleDefinitionId ([string]$role.Id) `
+                -Scope "$($storageAccount.Id)/blobServices/default/containers/$backupContainer" -Target "the cloud backup identity"
+            # Write only there too: the runbook can add result notes but not delete or read others away.
+            Add-TenuVaultRoleAssignment -ObjectId $targetPrincipal -RoleName $writerRoleName `
+                -RoleDefinitionId ([string]$role.Id) `
+                -Scope "$($storageAccount.Id)/blobServices/default/containers/$outcomeContainer" -Target "the cloud backup identity (result notes)"
+        }
     }
 }
 
@@ -915,9 +982,20 @@ $runbook = Publish-TenuVaultRunbook
 Write-Host "Writing Automation variables for this tenant (suffix -$tenantKey)..."
 Set-TenuVaultAutomationVariable -Name "TenuVaultTenantId-$tenantKey" -Value $TenantId
 Set-TenuVaultAutomationVariable -Name "TenuVaultStorageAccount-$tenantKey" -Value $StorageAccountName
-Set-TenuVaultAutomationVariable -Name "TenuVaultScope-$tenantKey" -Value $Scope
-Set-TenuVaultAutomationVariable -Name "TenuVaultExcludedFolders-$tenantKey" -Value $ExcludedFolders
-Set-TenuVaultAutomationVariable -Name "TenuVaultAppOnlyExcluded-$tenantKey" -Value $appOnlyExcluded
+if (-not $BackupProfile -or $PSBoundParameters.ContainsKey("Scope")) { Set-TenuVaultAutomationVariable -Name "TenuVaultScope-$tenantKey" -Value $Scope }
+if (-not $BackupProfile -or $PSBoundParameters.ContainsKey("ExcludedFolders")) { Set-TenuVaultAutomationVariable -Name "TenuVaultExcludedFolders-$tenantKey" -Value $ExcludedFolders }
+if (-not $BackupProfile -or $IncludeDeviceCategories -or -not (Get-AzAutomationVariable -ResourceGroupName $ResourceGroupName -AutomationAccountName $AutomationAccountName -Name "TenuVaultAppOnlyExcluded-$tenantKey" -ErrorAction SilentlyContinue)) {
+    Set-TenuVaultAutomationVariable -Name "TenuVaultAppOnlyExcluded-$tenantKey" -Value $appOnlyExcluded
+}
+if ($BackupProfile) {
+    Set-TenuVaultAutomationVariable -Name "TenuVaultProfileFolders-$tenantKey-$BackupProfile" -Value ($ProfileFolders -join ",")
+    Set-TenuVaultAutomationVariable -Name "TenuVaultProfileMaxGapHours-$tenantKey-$BackupProfile" -Value ([string](Get-TenuVaultProfileMaxGapHours $Frequency))
+}
+if ($HybridWorkerGroup) {
+    Set-TenuVaultAutomationVariable -Name "TenuVaultHybridWorkerGroup-$tenantKey" -Value $HybridWorkerGroup
+    Write-Host "The backup worker needs PowerShell 7.2 and network access to the Blob private endpoint, login.microsoftonline.com and graph.microsoft.com."
+    Write-Host "The runbook uses IDENTITY_ENDPOINT when provided, otherwise the worker's managed identity endpoint (IMDS). Grant the Graph roles and storage roles to the identity that supplies the token. Use -GrantToPrincipalId for the worker identity when it supplies the token."
+}
 if ($changeReportPassed) { Set-TenuVaultAutomationVariable -Name "TenuVaultChangeReport-$tenantKey" -Value $ChangeReport.ToLowerInvariant() }
 if ($tenantNamePassed) {
     # Cleared to the tenant id, never to an empty value, which the runbook would skip for an
@@ -1003,7 +1081,7 @@ if ($AlertEmail) {
 # schedule stays unlinked, because every run would fail the same way.
 # ---------------------------------------------------------------------------
 
-$consentReceipt = $null
+$consentReceipts = @()
 if ($GrantGraphRoles) {
     if (-not $principalId) { throw "Cannot grant Graph roles: the managed identity principal id is unknown." }
     if (-not (Get-Module -ListAvailable -Name Microsoft.Graph.Authentication)) {
@@ -1013,27 +1091,29 @@ if ($GrantGraphRoles) {
     Import-Module Microsoft.Graph.Authentication
     Connect-MgGraph -Scopes "AppRoleAssignment.ReadWrite.All", "Application.Read.All" -TenantId $TenantId -NoWelcome
     $mgContext = Get-MgContext
-    $graphSpUri = "https://graph.microsoft.com/v1.0/servicePrincipals?%24filter=$([uri]::EscapeDataString("appId eq '00000003-0000-0000-c000-000000000000'"))"
+    $graphSpUri = "https://graph.microsoft.com/beta/servicePrincipals?%24filter=$([uri]::EscapeDataString("appId eq '00000003-0000-0000-c000-000000000000'"))"
     $graphSp = @((Invoke-MgGraphRequest -Method Get -Uri $graphSpUri).value) | Select-Object -First 1
     if (-not $graphSp) { throw "The Microsoft Graph service principal was not found in tenant $TenantId." }
-    $assignmentsUri = "https://graph.microsoft.com/v1.0/servicePrincipals/$principalId/appRoleAssignments"
-    $existingAssignments = @((Invoke-MgGraphRequest -Method Get -Uri $assignmentsUri).value)
-    foreach ($roleName in $graphRoleNames) {
-        $role = @($graphSp.appRoles) | Where-Object { $_.value -eq $roleName -and @($_.allowedMemberTypes) -contains "Application" } | Select-Object -First 1
-        if (-not $role) { throw "Graph application role '$roleName' was not found on the Microsoft Graph service principal." }
-        $already = @($existingAssignments | Where-Object { $_.appRoleId -eq $role.id -and $_.resourceId -eq $graphSp.id }).Count -gt 0
-        if ($already) {
-            Write-Host "Graph role '$roleName' is already assigned."
-        } elseif ($PSCmdlet.ShouldProcess($principalId, "Assign Graph role '$roleName'")) {
-            $body = @{ principalId = $principalId; resourceId = $graphSp.id; appRoleId = $role.id } | ConvertTo-Json -Compress
-            Invoke-MgGraphRequest -Method Post -Uri $assignmentsUri -Body $body -ContentType "application/json" | Out-Null
-            Write-Host "Graph role '$roleName' assigned."
+    $consentReceipts = foreach ($targetPrincipal in $backupPrincipalIds) {
+        $assignmentsUri = "https://graph.microsoft.com/beta/servicePrincipals/$targetPrincipal/appRoleAssignments"
+        $existingAssignments = @((Invoke-MgGraphRequest -Method Get -Uri $assignmentsUri).value)
+        foreach ($roleName in $graphRoleNames) {
+            $role = @($graphSp.appRoles) | Where-Object { $_.value -eq $roleName -and @($_.allowedMemberTypes) -contains "Application" } | Select-Object -First 1
+            if (-not $role) { throw "Graph application role '$roleName' was not found on the Microsoft Graph service principal." }
+            $already = @($existingAssignments | Where-Object { $_.appRoleId -eq $role.id -and $_.resourceId -eq $graphSp.id }).Count -gt 0
+            if ($already) {
+                Write-Host "Graph role '$roleName' is already assigned."
+            } elseif ($PSCmdlet.ShouldProcess($targetPrincipal, "Assign Graph role '$roleName'")) {
+                $body = @{ principalId = $targetPrincipal; resourceId = $graphSp.id; appRoleId = $role.id } | ConvertTo-Json -Compress
+                Invoke-MgGraphRequest -Method Post -Uri $assignmentsUri -Body $body -ContentType "application/json" | Out-Null
+                Write-Host "Graph role '$roleName' assigned."
+            }
         }
-    }
-    $consentReceipt = [pscustomobject][ordered]@{
-        Actor = $mgContext.Account; TenantId = $TenantId; PrincipalId = $principalId
-        Roles = $graphRoleNames
-        Timestamp = [DateTime]::UtcNow.ToString("yyyy-MM-ddTHH:mm:ss.fffZ", [Globalization.CultureInfo]::InvariantCulture)
+        [pscustomobject][ordered]@{
+            Actor = $mgContext.Account; TenantId = $TenantId; PrincipalId = $targetPrincipal
+            Roles = $graphRoleNames
+            Timestamp = [DateTime]::UtcNow.ToString("yyyy-MM-ddTHH:mm:ss.fffZ", [Globalization.CultureInfo]::InvariantCulture)
+        }
     }
 }
 
@@ -1075,6 +1155,13 @@ function Get-TenuVaultScheduleStart {
 
 $linked = $false
 if ($GrantGraphRoles -or $GraphRolesGranted) {
+    if ($BackupProfile -and -not $WhatIfPreference -and (-not $runbook.Version -or [version]$runbook.Version -lt [version]"1.9.0")) {
+        throw "Publish runbook 1.9.0 or later before linking a profile."
+    }
+    $linkParameters = @{ TenantKey = $tenantKey }
+    if ($BackupProfile) { $linkParameters.BackupProfile = $BackupProfile }
+    $workerParameters = @{}
+    if ($HybridWorkerGroup) { $workerParameters.RunOn = $HybridWorkerGroup }
     $linkedCount = 0
     for ($i = 0; $i -lt $scheduleNames.Count; $i++) {
         $name = $scheduleNames[$i]
@@ -1099,9 +1186,9 @@ if ($GrantGraphRoles -or $GraphRolesGranted) {
             }
             [void](New-AzAutomationSchedule @scheduleParams)
             if ($PSCmdlet.ShouldProcess($runbookName, "Link runbook to schedule '$name'")) {
-                Register-AzAutomationScheduledRunbook -ResourceGroupName $ResourceGroupName `
+                Register-AzAutomationScheduledRunbook @workerParameters -ResourceGroupName $ResourceGroupName `
                     -AutomationAccountName $AutomationAccountName -RunbookName $runbookName `
-                    -ScheduleName $name -Parameters @{ TenantKey = $tenantKey } | Out-Null
+                    -ScheduleName $name -Parameters $linkParameters | Out-Null
                 $linkedCount++
             }
         }
@@ -1110,7 +1197,7 @@ if ($GrantGraphRoles -or $GraphRolesGranted) {
 }
 
 # Give required backup setup first use of shared Azure RBAC quota.
-Initialize-TenuVaultAuditAccess
+foreach ($targetPrincipal in $backupPrincipalIds) { Initialize-TenuVaultAuditAccess $targetPrincipal }
 
 # ---------------------------------------------------------------------------
 # Summary and next steps. The block between the markers is read by the desktop
@@ -1150,7 +1237,7 @@ $scheduleSummary = if ($linked) {
 Write-Host "  Schedule:            $scheduleSummary"
 Write-Host "  Scope:               $(if ($ExcludedFolders) { "custom, leaving out $ExcludedFolders" } else { $Scope })$(if ($appOnlyExcluded) { "; cloud backups leave out $appOnlyExcluded (no device inventory permission)" })"
 
-if ($consentReceipt) {
+foreach ($consentReceipt in $consentReceipts) {
     Write-Host ""
     Write-Host "Consent receipt (keep with your change record):"
     Write-Host "  Actor:      $($consentReceipt.Actor)"
@@ -1169,6 +1256,8 @@ if (-not $linked) {
     foreach ($role in $graphRoleNames) { Write-Host "  * $role" -ForegroundColor Yellow }
 } else {
     Write-TenuVaultTestRunHint -Runbook $runbook
+    if ($BackupProfile) { Write-Host "Set BACKUPPROFILE to '$BackupProfile' for a manual run of this profile." }
+    if ($HybridWorkerGroup) { Write-Host "Select Hybrid Worker and choose '$HybridWorkerGroup' when starting a manual test." }
 }
 
 Write-TenuVaultLegacyKeyVaultNote $legacyKeyVaults -KeptBecause $runbook.Reason
@@ -1181,6 +1270,7 @@ Write-Host "resourceGroup=$ResourceGroupName"
 Write-Host "automationAccount=$AutomationAccountName"
 Write-Host "storageAccount=$StorageAccountName"
 Write-Host "scheduleName=$scheduleName"
+if ($BackupProfile) { Write-Host "profile=$BackupProfile" }
 Write-Host "frequency=$($Frequency.ToLowerInvariant())"
 Write-Host "time=$Time"
 Write-Host "weekDay=$WeekDay"

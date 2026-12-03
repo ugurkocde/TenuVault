@@ -150,6 +150,7 @@ export function SetupWizard({ tenant, data, onClose, onChanged }: { tenant: Tena
   const [choices, setChoices] = useState<SetupChoices>(DEFAULT_SETUP_CHOICES)
   const [azure, setAzure] = useState<"later" | "native" | "advanced">(activeDeploy ? "native" : "later")
   const [alertEmail, setAlertEmail] = useState(activeDeploy?.plan.alertEmail ?? "")
+  const [hybridWorkerGroup, setHybridWorkerGroup] = useState(activeDeploy?.plan.hybridWorkerGroup ?? "")
   const [noFailureAlert, setNoFailureAlert] = useState(activeDeploy?.plan.noFailureAlert ?? false)
   const resourceValue = (value: string | undefined) => value && value !== "local" ? value : ""
   const [subscriptionId, setSubscriptionId] = useState(activeDeploy?.plan.subscriptionId ?? resourceValue(tenant.resources?.subscriptionId))
@@ -209,10 +210,11 @@ export function SetupWizard({ tenant, data, onClose, onChanged }: { tenant: Tena
     location: location.trim() || undefined,
     alertEmail: (alertEmail || mailRecipient).trim() || undefined,
     noFailureAlert,
+    hybridWorkerGroup,
     destinationKinds: deployDestinationKind ? [deployDestinationKind] : [],
     needsConditionalAccess: needs.conditionalAccess,
     createIfMissing: true,
-  }), [subscriptionId, resourceGroupName, automationAccountName, location, alertEmail, mailRecipient, noFailureAlert, deployDestinationKind, needs.conditionalAccess])
+  }), [subscriptionId, resourceGroupName, automationAccountName, location, alertEmail, mailRecipient, noFailureAlert, hybridWorkerGroup, deployDestinationKind, needs.conditionalAccess])
 
   const runPreflight = async (force = false) => {
     const key = JSON.stringify(deployPlanInput)
@@ -539,6 +541,10 @@ export function SetupWizard({ tenant, data, onClose, onChanged }: { tenant: Tena
                     <Input className="mt-1" autoComplete="off" spellCheck={false} placeholder="Filled from the resource group" value={location} onChange={(event) => { setLocation(event.target.value); setPreflight(null) }} />
                   </label>
                 </div>
+                <label className="block text-sm text-gray-800">
+                  Hybrid Runbook Worker group (optional)
+                  <Input className="mt-1" autoComplete="off" spellCheck={false} value={hybridWorkerGroup} onChange={(event) => { setHybridWorkerGroup(event.target.value); setPreflight(null) }} />
+                </label>
                 <p className="text-xs text-gray-600">Storage account: <strong>{storageAccount}</strong>, from this tenant's backup settings. The check confirms it really is in that subscription before anything is created.</p>
                 <label className="block text-sm text-gray-800">
                   If the watcher itself breaks, email

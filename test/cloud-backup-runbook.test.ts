@@ -1071,7 +1071,8 @@ describe("New-TenuVaultCloudBackup.ps1", () => {
 
   it("links the schedule with TENANTKEY only and grants no role on the Automation account", () => {
     // The link is registered as on main: only TENANTKEY, which every runbook version accepts.
-    expect(setup).toContain("-ScheduleName $name -Parameters @{ TenantKey = $tenantKey } | Out-Null")
+    expect(setup).toContain("-ScheduleName $name -Parameters $linkParameters | Out-Null")
+    expect(setup).toContain("$linkParameters.BackupProfile = $BackupProfile")
     expect(setup.match(/Register-AzAutomationScheduledRunbook/g)).toHaveLength(1)
     expect(setup).not.toMatch(/Trigger\s*=|TenuVaultScheduleSetsTrigger|TenuVaultAutomationAccountId|acdd72a7-3385-48ef-bd42-f606fba81ae7|RoleName "Reader"|automationAccountId/)
     // The test run it prints is started by hand; the hint depends on the published runbook (tested below).
@@ -1098,8 +1099,8 @@ describe("New-TenuVaultCloudBackup.ps1", () => {
     expect(removal).toBeGreaterThan(setup.indexOf("$runbook = Publish-TenuVaultRunbook"))
     expect(setup).toContain("Publish-AzAutomationRunbook")
     // -Remove deletes it too and, like a rerun, names the old vault before it is gone.
-    expect(setup).toContain("foreach ($name in @($variableNames) + $legacyKeyVaultVariable)")
-    expect(setup).toContain("if ($Remove) {\n    Remove-TenuVaultCloudBackupSetup\n    return\n}")
+    expect(setup).toContain("foreach ($name in (Get-TenuVaultRemovalVariables))")
+    expect(setup).toContain("if ($removing) {\n    Remove-TenuVaultCloudBackupSetup\n    return\n}")
     const removeMode = setup.slice(setup.indexOf("function Remove-TenuVaultCloudBackupSetup"), setup.indexOf("function Assert-TenuVaultAuthorizationActions"))
     expect(removeMode.indexOf("$legacyKeyVaults = Get-TenuVaultLegacyKeyVaults")).toBeLessThan(removeMode.indexOf("Remove-AzAutomationVariable"))
     expect(removeMode).toContain("Write-TenuVaultLegacyKeyVaultNote $legacyKeyVaults")
@@ -1444,7 +1445,12 @@ describe("azuredeploy.json", () => {
   it("links the schedule with TENANTKEY only, writes no account id and grants nothing on the Automation account", () => {
     const resources = template.resources as unknown as Array<{ type: string; scope?: string; properties: Record<string, unknown> }>
     const jobSchedule = resources.find((resource) => resource.type === "Microsoft.Automation/automationAccounts/jobSchedules")!
-    expect(jobSchedule.properties.parameters).toEqual({ TenantKey: "[variables('tenantKey')]" })
+    expect(jobSchedule.properties.parameters).toBe("[if(empty(parameters('profileName')), createObject('TenantKey', variables('tenantKey')), createObject('TenantKey', variables('tenantKey'), 'BackupProfile', parameters('profileName')))]")
+    expect(jobSchedule.properties.runOn).toContain("parameters('hybridWorkerGroup')")
+    expect(template.parameters).toMatchObject({
+      profileName: { defaultValue: "" }, profileFolders: { defaultValue: [] }, hybridWorkerGroup: { defaultValue: "" },
+    })
+    expect(template.variables.scheduleName).toContain("variables('profileSuffix')")
     expect(resources.filter((resource) => resource.type === "Microsoft.Authorization/roleAssignments").every((resource) => resource.scope?.startsWith("[concat('Microsoft.Storage/storageAccounts/"))).toBe(true)
     const text = JSON.stringify(template)
     for (const absent of ["TenuVaultAutomationAccountId", "TenuVaultScheduleSetsTrigger", "acdd72a7-3385-48ef-bd42-f606fba81ae7", "readerRoleId", "Trigger"]) expect(text, absent).not.toContain(absent)

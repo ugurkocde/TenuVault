@@ -51,6 +51,8 @@ class FakeArm {
     this.accountExists = options.accountExists ?? true
   }
 
+  hybridWorkerGroup = ""
+
   call = async (_tenant: string, request: ArmRequest): Promise<ArmResponse> => {
     this.calls.push(request)
     const path = request.path
@@ -97,7 +99,7 @@ class FakeArm {
       return ok({ value: [value("TenuVaultTenantId", JSON.stringify(TENANT_A)), value("TenuVaultStorageAccount", JSON.stringify("tvbkp1234567890ab")), value("TenuVaultWatchConditionalAccess", "true")] })
     }
     if (path.includes("/automationAccounts/aa-tenuvault-notifications/runbooks/")) return this.accountExists ? ok({ properties: { state: "Published" } }) : ok({ error: { message: "not found" } }, 404)
-    if (path.includes("/automationAccounts/aa-tenuvault-notifications/jobSchedules")) return ok({ value: this.scheduleLinked ? [{ properties: { runbook: { name: "Invoke-TenuVaultNotificationCheck" }, schedule: { name: "TenuVaultNotificationCheck" } } }] : [] })
+    if (path.includes("/automationAccounts/aa-tenuvault-notifications/jobSchedules")) return ok({ value: this.scheduleLinked ? [{ properties: { runbook: { name: "Invoke-TenuVaultNotificationCheck" }, schedule: { name: "TenuVaultNotificationCheck" }, runOn: this.hybridWorkerGroup } }] : [] })
     if (path.includes("/automationAccounts/aa-tenuvault-notifications/schedules")) return ok({ value: [{ name: "TenuVaultNotificationCheck", properties: { isEnabled: true, nextRun: "2026-11-07T12:15:00.000Z", expiryTime: "9999-12-31T00:00:00.000Z" } }] })
     if (path.includes("/automationAccounts/aa-tenuvault-notifications")) {
       if (this.accountStatus !== 200) return ok({ error: { message: "temporarily unavailable" } }, this.accountStatus)
@@ -213,6 +215,15 @@ describe("watcher deployment preflight", () => {
       expect.objectContaining({ severity: "block", code: "subscription-tenant" }),
       expect.objectContaining({ severity: "block", code: "storage-firewall" }),
     ]))
+  })
+
+  it("permits firewalled storage when the watcher schedule uses a Hybrid Runbook Worker", async () => {
+    const w = await world()
+    w.arm.storageFirewall = true
+    w.arm.hybridWorkerGroup = "private-workers"
+    const result = await call(w.api, PATH, { tenantId: TENANT_A, action: "watcher-preflight", ...planBody })
+    expect(result.body.plan.hybridWorkerGroup).toBe("private-workers")
+    expect(result.body.findings).not.toEqual(expect.arrayContaining([expect.objectContaining({ code: "storage-firewall" })]))
   })
 
   it("treats a transient account read as incomplete discovery, never as absence", async () => {

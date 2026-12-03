@@ -177,6 +177,10 @@
     Remove the schedule link, schedule, runbook and Automation variables, then list
     the Graph application roles to revoke manually.
 
+.PARAMETER HybridWorkerGroup
+    Existing Hybrid Runbook Worker group that can reach the backup storage endpoint.
+    Link the watcher to it when the storage firewall blocks Azure Automation cloud jobs.
+
 .EXAMPLE
     ./New-TenuVaultNotificationWatcher.ps1 -TenantId 11111111-1111-1111-1111-111111111111 -StorageAccountName tvbkp1234567890ab -Location westeurope -TeamsWebhookUrl "https://..." -AlertEmail ops@contoso.com
 
@@ -191,6 +195,7 @@ param(
     [string]$ResourceGroupName = "rg-tenuvault-backups",
     [string]$Location,
     [string]$AutomationAccountName = "aa-tenuvault-notifications",
+    [string]$HybridWorkerGroup,
     [string]$TenantName,
     [ValidateRange(1, 168)][int]$ScheduleIntervalHours = 1,
     [ValidateSet(15, 20, 30, 60)][int]$ScheduleIntervalMinutes = 60,
@@ -801,14 +806,23 @@ for ($slot = 0; $slot -lt $scheduleSlotNames.Count; $slot++) {
     if ($PSCmdlet.ShouldProcess($runbookName, "Link runbook to schedule '$slotName'")) {
         $alreadyLinked = $false
         try {
-            $alreadyLinked = [bool](Get-AzAutomationScheduledRunbook -ResourceGroupName $ResourceGroupName `
+            $link = Get-AzAutomationScheduledRunbook -ResourceGroupName $ResourceGroupName `
                 -AutomationAccountName $AutomationAccountName -RunbookName $runbookName `
-                -ScheduleName $slotName -ErrorAction Stop)
+                -ScheduleName $slotName -ErrorAction Stop
+            $alreadyLinked = [bool]$link
         } catch { $alreadyLinked = $false }
+        if ($alreadyLinked -and $HybridWorkerGroup -and $link.RunOn -ne $HybridWorkerGroup) {
+            Unregister-AzAutomationScheduledRunbook -ResourceGroupName $ResourceGroupName `
+                -AutomationAccountName $AutomationAccountName -RunbookName $runbookName `
+                -ScheduleName $slotName -Force | Out-Null
+            $alreadyLinked = $false
+        }
         if ($alreadyLinked) {
             Write-Host "Runbook is already linked to schedule '$slotName'."
         } else {
-            Register-AzAutomationScheduledRunbook -ResourceGroupName $ResourceGroupName `
+            $workerParameters = @{}
+            if ($HybridWorkerGroup) { $workerParameters.RunOn = $HybridWorkerGroup }
+            Register-AzAutomationScheduledRunbook @workerParameters -ResourceGroupName $ResourceGroupName `
                 -AutomationAccountName $AutomationAccountName -RunbookName $runbookName `
                 -ScheduleName $slotName | Out-Null
             Write-Host "Runbook linked to schedule '$slotName'."

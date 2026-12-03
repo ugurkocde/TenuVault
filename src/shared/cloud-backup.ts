@@ -23,6 +23,7 @@ export interface CloudBackupConfig extends CloudRecurrence {
    * Vault. Current setups create no vault and print no keyVault line.
    */
   keyVault?: string
+  profile?: string
   scheduleName: string
   /** Local time in `timeZone`, "HH:MM". Empty when the template path could not report it. */
   time: string
@@ -130,6 +131,7 @@ export function parseCloudSetup(text: string): CloudBackupConfig | null {
     automationAccount,
     storageAccount,
     ...(get("keyvault") ? { keyVault: get("keyvault") } : {}),
+    ...(PROFILE_NAME.test(get("profile")) ? { profile: get("profile") } : {}),
     scheduleName: get("schedulename") || `TenuVaultBackup-${cloudTenantKey(tenantId)}`,
     frequency,
     time: schedule?.time ?? time,

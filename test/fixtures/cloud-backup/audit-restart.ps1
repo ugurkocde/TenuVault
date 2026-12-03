@@ -19,8 +19,11 @@ $script:statusUri = "$script:backupBase/cloud-backup-status-11111111.json"
 # Skip retry backoff in the fixture, but keep the runbook's retry loops and HTTP parsing.
 function Start-Sleep { param([double]$Seconds) }
 $script:identityCalls = 0
+$env:IDENTITY_ENDPOINT = $null
+$env:IDENTITY_HEADER = $null
 function Invoke-RestMethod {
     param([string]$Uri, [hashtable]$Headers, [string]$Method, [int]$TimeoutSec)
+    if ($Uri -notlike "http://169.254.169.254/metadata/identity/oauth2/token?*" -or $Headers.Metadata -ne "true") { throw "Expected an IMDS request." }
     $script:identityCalls++
     if ($script:identityCalls -lt 3) { throw "Identity endpoint temporarily unavailable" }
     return @{ access_token = "token" }

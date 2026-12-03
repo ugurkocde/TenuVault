@@ -6,6 +6,9 @@
     "author": "Ugur Koc"
   },
   "parameters": {
+    "profileName": { "type": "string", "defaultValue": "", "maxLength": 24 },
+    "profileFolders": { "type": "array", "defaultValue": [] },
+    "hybridWorkerGroup": { "type": "string", "defaultValue": "" },
     "tenantId": {
       "type": "string",
       "metadata": { "description": "Entra tenant (directory) id GUID whose Intune configuration is backed up." }
@@ -128,7 +131,16 @@
     "tenantKey": "[take(toLower(parameters('tenantId')), 8)]",
     "runbookName": "Invoke-TenuVaultBackup",
     "selectedWeekDays": "[if(empty(parameters('weekDays')), createArray(parameters('weekDay')), parameters('weekDays'))]",
-    "scheduleName": "[concat('TenuVaultBackup-', variables('tenantKey'))]",
+    "profileSuffix": "[if(empty(parameters('profileName')), '', concat('-', parameters('profileName')))]",
+    "profileVariables": [
+      { "name": "[concat('TenuVaultProfileFolders-', variables('tenantKey'), variables('profileSuffix'))]", "value": "[join(parameters('profileFolders'), ',')]" },
+      { "name": "[concat('TenuVaultProfileMaxGapHours-', variables('tenantKey'), variables('profileSuffix'))]", "value": "[if(equals(parameters('frequency'), 'Week'), '168', '24')]" }
+    ],
+    "workerVariables": [
+      { "name": "[concat('TenuVaultHybridWorkerGroup-', variables('tenantKey'))]", "value": "[parameters('hybridWorkerGroup')]" }
+    ],
+    "allVariableValues": "[concat(variables('variableValues'), if(empty(parameters('profileName')), json('[]'), variables('profileVariables')), if(empty(parameters('hybridWorkerGroup')), json('[]'), variables('workerVariables')))]",
+    "scheduleName": "[concat('TenuVaultBackup-', variables('tenantKey'), variables('profileSuffix'))]",
     "jobScheduleId": "[guid(resourceId('Microsoft.Automation/automationAccounts', parameters('automationAccountName')), variables('scheduleName'), variables('runbookName'), parameters('baseTime'))]",
     "requestedStartEpoch": "[dateTimeToEpoch(parameters('scheduleStartTime'))]",
     "earliestStartEpoch": "[dateTimeToEpoch(dateTimeAdd(parameters('baseTime'), 'PT15M'))]",
@@ -321,14 +333,14 @@
       "condition": "[not(parameters('auditOnly'))]",
       "copy": {
         "name": "automationVariables",
-        "count": "[length(variables('variableValues'))]"
+        "count": "[length(variables('allVariableValues'))]"
       },
       "type": "Microsoft.Automation/automationAccounts/variables",
       "apiVersion": "2023-11-01",
-      "name": "[concat(parameters('automationAccountName'), '/', variables('variableValues')[copyIndex()].name)]",
+      "name": "[concat(parameters('automationAccountName'), '/', variables('allVariableValues')[copyIndex()].name)]",
       "dependsOn": ["[resourceId('Microsoft.Automation/automationAccounts', parameters('automationAccountName'))]"],
       "properties": {
-        "value": "[concat('\"', variables('variableValues')[copyIndex()].value, '\"')]",
+        "value": "[concat('\"', variables('allVariableValues')[copyIndex()].value, '\"')]",
         "isEncrypted": false
       }
     },
@@ -355,12 +367,14 @@
       "name": "[concat(parameters('automationAccountName'), '/', variables('jobScheduleId'))]",
       "dependsOn": [
         "[resourceId('Microsoft.Automation/automationAccounts/runbooks', parameters('automationAccountName'), variables('runbookName'))]",
-        "[resourceId('Microsoft.Automation/automationAccounts/schedules', parameters('automationAccountName'), variables('scheduleName'))]"
+        "[resourceId('Microsoft.Automation/automationAccounts/schedules', parameters('automationAccountName'), variables('scheduleName'))]",
+        "automationVariables"
       ],
       "properties": {
         "runbook": { "name": "[variables('runbookName')]" },
         "schedule": { "name": "[variables('scheduleName')]" },
-        "parameters": { "TenantKey": "[variables('tenantKey')]" }
+        "parameters": "[if(empty(parameters('profileName')), createObject('TenantKey', variables('tenantKey')), createObject('TenantKey', variables('tenantKey'), 'BackupProfile', parameters('profileName')))]",
+        "runOn": "[if(empty(parameters('hybridWorkerGroup')), json('null'), parameters('hybridWorkerGroup'))]"
       }
     }
   ],

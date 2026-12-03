@@ -648,7 +648,7 @@ async function advanceTestRun(deps: FeatureDeps, tenant: string, record: Stored<
   const submitted = saveDeploy(deps, tenant, record, { automationJobId: jobId, jobSubmittedAt: deps.now().toISOString(), jobStatus: "Submitting", steps: stepsWith(record, "test-run", "running", "Starting") }, actor, "Watcher test run submitting")
   let response: Awaited<ReturnType<typeof arm>>
   try {
-    response = await arm(tenant, { method: "PUT", path: `${accountBase(record)}/jobs/${enc(jobId)}?api-version=2023-11-01`, body: { properties: { runbook: { name: RUNBOOK }, parameters: {} } } })
+    response = await arm(tenant, { method: "PUT", path: `${accountBase(record)}/jobs/${enc(jobId)}?api-version=2023-11-01`, body: { properties: { runbook: { name: RUNBOOK }, parameters: {}, ...(record.plan.hybridWorkerGroup ? { runOn: record.plan.hybridWorkerGroup } : {}) } } })
   } catch (error) {
     if (error instanceof FetchPreconditionError) {
       const saved = saveDeploy(deps, tenant, submitted, { automationJobId: null, jobSubmittedAt: null, jobStatus: null }, actor, "Watcher test run was not sent")

@@ -70,6 +70,7 @@ $storageGroupScope = "/subscriptions/demo/resourceGroups/$ResourceGroupName"
 $storageAccount = @{ Id = "$storageGroupScope/providers/Microsoft.Storage/storageAccounts/$StorageAccountName" }
 $storageContext = @{}
 $principalId = "00000000-0000-0000-0000-00000000aaaa"
+$backupPrincipalIds = @($principalId)
 $TimeZone = "UTC"
 $Frequency = "Daily"
 $WeekDay = [DayOfWeek]::Sunday
