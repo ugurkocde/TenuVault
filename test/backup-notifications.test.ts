@@ -6,21 +6,24 @@ import { transformSync } from "esbuild"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { NetworkUnreachableError } from "../src/main/api/network-error"
 import { BackupEngine, type BackupJob } from "../src/main/backup/engine"
-import { backupTenantLabel, notifyBackupFailure } from "../src/main/backup/notifications"
+import { instanceAction, isToastEmbeddingLaunch } from "../src/main/backup/headless-run"
+import { backupTenantLabel, navigateToBackupSchedule, notifyBackupFailure } from "../src/main/backup/notifications"
 import { RefusalLog, refuseUnlicensedBackup } from "../src/main/backup/refusals"
 import { BackupScheduler, notifiedStatus, reportsResult, runUnattended, scheduledResult, type ScheduledRunResult } from "../src/main/backup/scheduler"
 import { isLocalAccount } from "../src/main/storage/blob-emulator"
+import { BACKUP_TOAST_PROTOCOL, backupToastArgument, backupToastXml, parseBackupToastArgument, parseBackupToastArgv, parseForwardedBackupToast } from "../src/shared/backup-toast"
+import { isGuid } from "../src/shared/security"
 import { localStorageAccountName } from "../src/shared/constants"
 import type { BackupRefusal } from "../src/shared/ipc"
 import { allows, PlanRequired } from "../src/shared/plans"
 import { memoryStore } from "./helpers"
 
-const notifications = vi.hoisted(() => ({ supported: true, created: [] as Array<{ title: string; body: string; click: () => void; show: ReturnType<typeof vi.fn<() => void>> }> }))
+const notifications = vi.hoisted(() => ({ supported: true, created: [] as Array<{ title: string; body: string; toastXml?: string; click: () => void; show: ReturnType<typeof vi.fn<() => void>> }> }))
 vi.mock("electron", () => ({
   Notification: class {
     static isSupported() { return notifications.supported }
     entry: typeof notifications.created[number]
-    constructor(options: { title: string; body: string }) {
+    constructor(options: { title: string; body: string; toastXml?: string }) {
       this.entry = { ...options, click: () => undefined, show: vi.fn() }
       notifications.created.push(this.entry)
     }
@@ -65,7 +68,7 @@ function unattendedFixture(getToken: () => Promise<string>) {
     mainWindow: null,
     tenantProfile: tenantProfileFixture({ name: tenant.name }),
     isLocalAccount,
-    scheduler: { list: () => [] },
+    scheduler: { stored: () => [] },
     PlanRequired,
     allows,
     license: { requireEntitlement: async () => "msp" },
@@ -92,6 +95,8 @@ function unattendedFixture(getToken: () => Promise<string>) {
     emitBackupOutcome: vi.fn(async () => ({ created: 0, localCreated: false })),
     connections: { needsSignInMethod: () => false },
     featureDeps: {},
+    finishRunWork: () => undefined,
+    notifyAndOpen: () => undefined,
   }
   const run = new Function(...Object.keys(dependencies), transformSync(source, { loader: "ts" }).code + "\nreturn runScheduledBackup;")(
     ...Object.values(dependencies),
@@ -141,7 +146,7 @@ describe("backup failure notifications", () => {
 
   it.each(["scheduled", "tray"] as const)("names the %s trigger and opens the affected schedule on click", (trigger) => {
     const { window, webContents } = windowFixture()
-    const openWindow = vi.fn(() => window)
+    const openWindow = vi.fn(() => navigateToBackupSchedule(window, `/portal/backup?tab=schedule&tenant=${tenant.tenantId}`))
     notifyBackupFailure(tenant, "Sign in to this tenant first.", trigger, openWindow)
     const notification = notifications.created[0]!
     expect(notification.title).toBe(`${trigger === "tray" ? "Tray" : "Scheduled"} backup of Contoso failed`)
@@ -149,14 +154,14 @@ describe("backup failure notifications", () => {
     expect(notification.show).toHaveBeenCalledOnce()
     expect(openWindow).not.toHaveBeenCalled()
     notification.click()
-    expect(openWindow).toHaveBeenCalledOnce()
+    expect(openWindow).toHaveBeenCalledExactlyOnceWith(tenant.tenantId, undefined)
+    expect(notification.toastXml).toBeUndefined()
     expect(webContents.executeJavaScript).toHaveBeenCalledWith(routeScript)
   })
 
   it("waits for a recreated window to finish loading before navigating", () => {
     const { window, webContents } = windowFixture(true)
-    notifyBackupFailure(tenant, "Storage unavailable.", "scheduled", () => window)
-    notifications.created[0]!.click()
+    navigateToBackupSchedule(window, `/portal/backup?tab=schedule&tenant=${tenant.tenantId}`)
     expect(webContents.executeJavaScript).not.toHaveBeenCalled()
     webContents.emit("did-finish-load")
     expect(webContents.executeJavaScript).toHaveBeenCalledWith(routeScript)
@@ -164,21 +169,275 @@ describe("backup failure notifications", () => {
     expect(webContents.executeJavaScript).toHaveBeenCalledOnce()
   })
 
-  it("ignores a window closed while loading and an unavailable window", () => {
+  it("ignores a window closed while loading", () => {
     const { window, webContents } = windowFixture(true)
-    notifyBackupFailure(tenant, "Storage unavailable.", "tray", () => window)
-    notifications.created[0]!.click()
+    navigateToBackupSchedule(window, `/portal/backup?tab=schedule&tenant=${tenant.tenantId}`)
     window.isDestroyed = () => true
     webContents.emit("did-finish-load")
     expect(webContents.executeJavaScript).not.toHaveBeenCalled()
-    notifyBackupFailure(tenant, "Storage unavailable.", "tray", () => null)
-    expect(() => notifications.created[1]!.click()).not.toThrow()
   })
 
   it("does not create a notification when the platform does not support it", () => {
     notifications.supported = false
     notifyBackupFailure(tenant, "Storage unavailable.", "scheduled", vi.fn())
     expect(notifications.created).toEqual([])
+  })
+})
+
+describe("Windows backup toast activation", () => {
+  const toastId = "22222222-2222-2222-2222-222222222222"
+  const argument = backupToastArgument(tenant.tenantId, toastId)
+
+  it("round-trips the schedule activation", () => {
+    expect(parseBackupToastArgument(argument)).toEqual({ tenantId: tenant.tenantId, toastId })
+  })
+
+  it.each([
+    `"${argument}"`,
+    encodeURIComponent(argument),
+    `"${encodeURIComponent(argument)}"`,
+    encodeURIComponent(`"${argument}"`),
+    argument.replace("&", "%26"),
+  ])("accepts a wrapped activation %j", (value) => {
+    expect(parseBackupToastArgument(value)).toEqual({ tenantId: tenant.tenantId, toastId })
+  })
+
+  it.each([
+    "",
+    argument.replace("v1", "v2"),
+    argument.replace("open-schedule", "open-dashboard"),
+    argument.replace(tenant.tenantId, "invalid"),
+    argument.replace(toastId, "invalid"),
+    argument + "&extra=1",
+    argument + "&id=" + toastId,
+    argument + "\n",
+    encodeURIComponent(argument + "&extra=1"),
+    encodeURIComponent(encodeURIComponent(argument)),
+    `""${argument}""`,
+    argument + "%ZZ",
+  ])("rejects invalid activation %j", (value) => {
+    expect(parseBackupToastArgument(value)).toBeUndefined()
+  })
+
+  it("accepts a forwarded schedule activation", () => {
+    expect(parseForwardedBackupToast({ backupToastArgument: argument })).toEqual({ tenantId: tenant.tenantId, toastId })
+  })
+
+  it("rejects malformed or oversized forwarded activations", () => {
+    const invalid = [
+      undefined, null, argument, [argument], {}, { backupToastArgument: 1 },
+      Object.create({ backupToastArgument: argument }),
+      Object.assign([], { backupToastArgument: argument }),
+      { backupToastArgument: argument.replace("open-schedule", "open-dashboard") },
+      { backupToastArgument: argument.replace(toastId, "invalid") },
+      { backupToastArgument: argument + "x".repeat(4096) },
+    ]
+    for (const data of invalid) expect(parseForwardedBackupToast(data)).toBeUndefined()
+  })
+
+  it("escapes the title, body and launch argument", () => {
+    expect(backupToastXml(`Title <>&"'`, `Body <>&"'`, argument)).toBe(
+      `<toast launch="${argument.replace("&", "&amp;")}"><visual><binding template="ToastGeneric">` +
+      "<text>Title &lt;&gt;&amp;&quot;&apos;</text><text>Body &lt;&gt;&amp;&quot;&apos;</text></binding></visual></toast>",
+    )
+  })
+
+  const registrationSource = index.slice(index.indexOf("const useToastActivator ="), index.indexOf("// Route code"))
+  const secondInstanceSource = index.slice(index.indexOf('app.on("second-instance"'), index.indexOf('app.on("before-quit", () => {\n  quitting'))
+  const startupSource = index.slice(index.indexOf("if (shouldStart) void app.whenReady()"))
+
+  function activationFixture(connected: boolean, interactiveReady: boolean, earlyClick?: string, launchArg?: string, ownsLock = true) {
+    const { window, webContents } = windowFixture()
+    let activate!: (details: { type: string; arguments: string }) => void
+    const app = Object.assign(new EventEmitter(), {
+      isPackaged: true, setAppUserModelId: vi.fn(), setToastActivatorCLSID: vi.fn(),
+      requestSingleInstanceLock: vi.fn((_data?: unknown) => ownsLock),
+      exit: vi.fn(),
+      getPath: () => "logs",
+    })
+    const log = vi.fn()
+    const dependencies = {
+      app,
+      process: { platform: "win32", argv: launchArg ? ["TenuVault", launchArg] : ["TenuVault"] },
+      __TV_LAB_BUILD__: false,
+      connectedTenantIds: () => connected ? [tenant.tenantId] : [],
+      isGuid,
+      instanceAction,
+      isToastEmbeddingLaunch,
+      backupToastArgument,
+      parseBackupToastArgument,
+      parseBackupToastArgv,
+      parseForwardedBackupToast,
+      scheduledRunLog: () => log,
+      Notification: { handleActivation: (callback: typeof activate) => { activate = callback } },
+      navigateToBackupSchedule,
+      createWindow: vi.fn(),
+    }
+    const activationSource = index.slice(index.indexOf("  const openedBackupToasts"), index.indexOf("  const notifyFailure ="))
+    const windowSource = index.slice(index.indexOf("function showWindow()"), index.indexOf("/**\n * After a sign-in"))
+    const source = `
+      let pendingBackupSchedule, openRequested, startInteractive
+      let interactiveReady = initiallyReady
+      const mainWindow = initiallyReady ? runningWindow : null
+      ${registrationSource}
+      deliverEarlyClick()
+      ${activationSource}
+      ${windowSource}
+      ${secondInstanceSource}
+      return { openBackupSchedule, finishStartup: () => { interactiveReady = true; if (openRequested) showWindow() } }
+    `
+    Object.assign(window, { show: vi.fn(), focus: vi.fn(), isMinimized: () => false })
+    const { openBackupSchedule, finishStartup } = new Function(
+      ...Object.keys(dependencies), "initiallyReady", "runningWindow", "deliverEarlyClick", transformSync(source, { loader: "ts" }).code,
+    )(...Object.values(dependencies), interactiveReady, window, () => {
+      if (earlyClick !== undefined) activate({ type: "click", arguments: earlyClick })
+    }) as {
+      openBackupSchedule: (tenantId: string, toastId?: string) => void
+      finishStartup: () => void
+    }
+    return { app, activate, openBackupSchedule, finishStartup, createWindow: dependencies.createWindow, webContents, log }
+  }
+
+  it("gives a cold-start window the schedule as its initial route", () => {
+    const { finishStartup, createWindow } = activationFixture(true, false, argument)
+    expect(createWindow).not.toHaveBeenCalled()
+    finishStartup()
+    expect(createWindow).toHaveBeenCalledExactlyOnceWith(`/portal/backup?tab=schedule&tenant=${tenant.tenantId}`)
+  })
+
+  it("routes a forwarded click in the running primary", () => {
+    const { app, webContents } = activationFixture(true, true)
+    app.emit("second-instance", {}, ["TenuVault", "-Embedding"], "", { backupToastArgument: argument })
+    expect(webContents.executeJavaScript).toHaveBeenCalledExactlyOnceWith(routeScript)
+  })
+
+  it("uses the schedule as the initial route on a protocol launch", () => {
+    const { app, finishStartup, createWindow, log } = activationFixture(true, false, undefined, argument)
+    expect(app.requestSingleInstanceLock).toHaveBeenCalledExactlyOnceWith({ backupToastArgument: argument })
+    expect(log).toHaveBeenCalledWith("protocol-launch")
+    finishStartup()
+    expect(createWindow).toHaveBeenCalledExactlyOnceWith(`/portal/backup?tab=schedule&tenant=${tenant.tenantId}`)
+  })
+
+  it("routes the protocol launch data to the existing window", () => {
+    const secondary = activationFixture(true, false, undefined, argument, false)
+    expect(secondary.app.exit).toHaveBeenCalledExactlyOnceWith(0)
+    secondary.finishStartup()
+    expect(secondary.createWindow).not.toHaveBeenCalled()
+    const { app, log, webContents } = activationFixture(true, true)
+    app.emit("second-instance", {}, ["TenuVault"], "", secondary.app.requestSingleInstanceLock.mock.calls[0]?.[0])
+    expect(log).toHaveBeenCalledWith("protocol-activation-received")
+    expect(webContents.executeJavaScript).toHaveBeenCalledExactlyOnceWith(routeScript)
+  })
+
+  it("ignores an executable name or launch argument that cannot be a schedule link", () => {
+    const invalid = argument.replace("open-schedule", "open-dashboard")
+    expect(parseBackupToastArgv([argument, "--flag", invalid])).toBeUndefined()
+    const { app, finishStartup, createWindow } = activationFixture(true, false, undefined, invalid)
+    finishStartup()
+    expect(app.requestSingleInstanceLock).toHaveBeenCalledExactlyOnceWith(undefined)
+    expect(createWindow).not.toHaveBeenCalled()
+  })
+
+  it("uses Windows protocol activation for the toast body when the protocol is registered", () => {
+    notifyBackupFailure(tenant, "Storage unavailable.", "scheduled", vi.fn(), undefined, true, true)
+    const xml = notifications.created[0]?.toastXml
+    expect(xml).toContain('<toast activationType="protocol" launch="tenuvault:')
+    const launch = xml?.match(/launch="([^"]+)"/)?.[1]?.replace("&amp;", "&")
+    expect(parseBackupToastArgument(launch)?.tenantId).toBe(tenant.tenantId)
+  })
+
+  function embeddingFixture(ownsLock: boolean) {
+    let ready!: () => void
+    const whenReady = new Promise<void>(resolve => { ready = resolve })
+    const app = {
+      isPackaged: true, setAppUserModelId: vi.fn(), setToastActivatorCLSID: vi.fn(),
+      requestSingleInstanceLock: vi.fn(() => ownsLock), whenReady: () => whenReady, exit: vi.fn(), getPath: () => "logs",
+      setAsDefaultProtocolClient: vi.fn(() => true),
+    }
+    let activate!: (details: { type: string; arguments: string }) => void
+    const bootstrap = vi.fn()
+    const isSupported = vi.fn(() => true)
+    const dependencies = {
+      app, process: { platform: "win32", argv: ["TenuVault", "-Embedding"] }, __TV_LAB_BUILD__: false,
+      Notification: { isSupported, handleActivation: (callback: typeof activate) => { activate = callback } },
+      BACKUP_TOAST_PROTOCOL, backupToastArgument, parseBackupToastArgument, parseBackupToastArgv,
+      instanceAction, isToastEmbeddingLaunch, bootstrap, scheduledRunLog: () => vi.fn(),
+    }
+    const setActivationHandler = new Function(...Object.keys(dependencies), transformSync(
+      registrationSource + startupSource + "\nreturn handler => { handleToastActivation = handler }",
+      { loader: "ts" },
+    ).code)(
+      ...Object.values(dependencies),
+    ) as (handler: (activation: ReturnType<typeof parseBackupToastArgument>) => void) => void
+    return { ready, click: (value = argument) => activate({ type: "click", arguments: value }), app, bootstrap, isSupported, setActivationHandler }
+  }
+
+  it.each([true, false])("forwards the embedding click received before readiness (%s)", async (early) => {
+    const { ready, click, app, bootstrap, isSupported } = embeddingFixture(false)
+    if (early) click()
+    expect(app.requestSingleInstanceLock).not.toHaveBeenCalled()
+    expect(isSupported).not.toHaveBeenCalled()
+    ready()
+    await Promise.resolve()
+    expect(isSupported).toHaveBeenCalledOnce()
+    if (!early) {
+      expect(app.requestSingleInstanceLock).not.toHaveBeenCalled()
+      click("")
+      await Promise.resolve()
+      expect(app.requestSingleInstanceLock).not.toHaveBeenCalled()
+      click(encodeURIComponent(argument))
+    }
+    await vi.waitFor(() => expect(app.exit).toHaveBeenCalledExactlyOnceWith(0))
+    expect(app.requestSingleInstanceLock).toHaveBeenCalledExactlyOnceWith({ backupToastArgument: argument })
+    expect(app.setAsDefaultProtocolClient).not.toHaveBeenCalled()
+    expect(bootstrap).not.toHaveBeenCalled()
+  })
+
+  it("starts the primary after timeout and routes a late activation", async () => {
+    vi.useFakeTimers()
+    try {
+      const { ready, app, bootstrap, click, setActivationHandler } = embeddingFixture(true)
+      const handleActivation = vi.fn()
+      bootstrap.mockImplementation(() => setActivationHandler(handleActivation))
+      ready()
+      await vi.advanceTimersByTimeAsync(4999)
+      expect(app.requestSingleInstanceLock).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1)
+      expect(app.requestSingleInstanceLock).toHaveBeenCalledExactlyOnceWith(undefined)
+      expect(bootstrap).toHaveBeenCalledOnce()
+      expect(app.setAsDefaultProtocolClient).toHaveBeenCalledExactlyOnceWith("tenuvault")
+      click()
+      expect(handleActivation).toHaveBeenCalledExactlyOnceWith({ tenantId: tenant.tenantId, toastId })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it.each([true, false])("navigates once with both delivery paths (COM first: %s)", (comFirst) => {
+    const { activate, openBackupSchedule, webContents } = activationFixture(true, true)
+    const comClick = () => activate({ type: "click", arguments: argument })
+    notifyBackupFailure(tenant, "Storage unavailable.", "scheduled", openBackupSchedule, undefined, true)
+    const notification = notifications.created[0]!
+    const launch = notification.toastXml?.match(/launch="([^"]+)"/)?.[1]?.replace("&amp;", "&")
+    expect(parseBackupToastArgument(launch ?? "")?.tenantId).toBe(tenant.tenantId)
+    const matchingComClick = () => activate({ type: "click", arguments: launch! })
+    if (comFirst) matchingComClick()
+    notification.click()
+    if (!comFirst) matchingComClick()
+    expect(webContents.executeJavaScript).toHaveBeenCalledExactlyOnceWith(routeScript)
+    comClick()
+    expect(webContents.executeJavaScript).toHaveBeenCalledTimes(2)
+  })
+
+  it.each([
+    { connected: false, value: argument },
+    { connected: true, value: "" },
+  ])("opens the default route with connected=$connected and argument $value", ({ connected, value }) => {
+    const { activate, finishStartup, createWindow } = activationFixture(connected, false)
+    activate({ type: "click", arguments: value })
+    finishStartup()
+    expect(createWindow).toHaveBeenCalledExactlyOnceWith(undefined)
   })
 })
 

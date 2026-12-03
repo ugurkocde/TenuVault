@@ -297,7 +297,7 @@ Off by default. When you add a webhook under **Operations** > **Health review** 
 * **Secret header:** an optional header value you enter is sent only to your URL, stored encrypted on your machine and never shown again in the app.
 * **Retries:** up to 3 attempts for network errors, timeouts, HTTP 408, 429 and 5xx. Failures are shown on the endpoint and do not create further notifications.
 
-A local notification option shows a system notification on your machine and makes no network connection. Notifications are sent only while TenuVault runs and, for backup checks, while you are signed in. A closed or asleep computer sends nothing.
+A local notification option shows a system notification on your machine and makes no network connection. Scheduled backups can send notifications after you quit TenuVault when background backups are active. The computer must be awake and you must be signed in to Windows or macOS.
 
 ## Links that open in your browser
 

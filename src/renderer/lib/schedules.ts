@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react"
 import type { BackupRefusal, BackupSchedule } from "../../shared/ipc"
+import { describeSchedule as describeSharedSchedule, VALID_TIME } from "../../shared/schedule-slots"
+import { describeCloudSchedule as describeSharedCloudSchedule } from "../../shared/cloud-backup"
 import { bridge } from "./bridge"
 
 function errorMessage(error: unknown): string {
@@ -70,16 +72,30 @@ export function useRefusals(tenantId: string): RefusalsState {
 
 export const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
 
+const timeOptions = { hour: "2-digit", minute: "2-digit" } as const
+const scheduleTimeFormatter = new Intl.DateTimeFormat(undefined, { ...timeOptions, timeZone: "UTC" })
+
+function formatScheduleTime(time: string): string {
+  // A schedule stores a wall-clock time. Use UTC to format it without shifting it.
+  return VALID_TIME.test(time) ? scheduleTimeFormatter.format(new Date(`2000-01-01T${time}:00Z`)) : time
+}
+
+export function describeRecurrence(schedule: Parameters<typeof describeSharedSchedule>[0]): string {
+  return describeSharedSchedule(schedule, formatScheduleTime)
+}
+
+export function describeCloudSchedule(config: Parameters<typeof describeSharedCloudSchedule>[0]): string {
+  return describeSharedCloudSchedule(config, formatScheduleTime)
+}
+
 export function describeSchedule(schedule: BackupSchedule): string {
   if (!schedule.enabled) return "Off"
   if (schedule.pausedReason) return schedule.pausedReason
-  if (schedule.fallbackWeekday !== undefined) return `Every ${WEEKDAYS[schedule.fallbackWeekday]} at ${schedule.time} on Community`
-  return schedule.frequency === "daily"
-    ? `Daily at ${schedule.time}`
-    : `Every ${WEEKDAYS[schedule.weekday ?? 0]} at ${schedule.time}`
+  if (schedule.fallbackWeekday !== undefined) return `Every ${WEEKDAYS[schedule.fallbackWeekday]} at ${formatScheduleTime(schedule.time)} on Community`
+  return describeRecurrence(schedule)
 }
 
-export function formatWhen(iso: string | null | undefined): string {
+export function formatWhen(iso: string | null | undefined, timeZone?: string, includeZone = true): string {
   if (!iso || !Number.isFinite(new Date(iso).getTime())) return "Not scheduled"
-  return new Date(iso).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZoneName: "short" })
+  return new Date(iso).toLocaleString(undefined, { timeZone, weekday: "short", day: "numeric", month: "short", ...timeOptions, timeZoneName: includeZone ? "short" : undefined })
 }

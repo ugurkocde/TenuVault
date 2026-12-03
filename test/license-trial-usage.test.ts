@@ -30,7 +30,7 @@ it("uses the highest four counts with plurals and no zeroes", () => {
 })
 it("uses the tally instead of the latest schedule result", () => {
   app.set("backup.schedules", JSON.stringify({ [tenant]: { tenantId: tenant, frequency: "weekly", lastRunAt: at } }))
-  expect(trialUsageSummary(app, workspace, tenant, since, until, { dailyBackups: 12, fullRestores: 2, azureBackups: 3, driftReverts: 1 })).toBe("During your trial: 12 daily backups, 3 backups to Azure storage, 2 full restores, 1 drift revert.")
+  expect(trialUsageSummary(app, workspace, tenant, since, until, { dailyBackups: 12, fullRestores: 2, azureBackups: 3, driftReverts: 1 })).toBe("During your trial: 12 backups on daily or flexible schedules, 3 backups to Azure storage, 2 full restores, 1 drift revert.")
   expect(trialUsageSummary(app, workspace, tenant, since, until)).toBeNull()
 })
 it("counts alert events once across channels and falls back to record identity", () => {

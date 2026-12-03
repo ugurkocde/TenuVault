@@ -4,7 +4,7 @@ import type { Plan } from "../../shared/plans"
 import type { ScheduleInput } from "../../shared/ipc"
 import { bridge } from "../lib/bridge"
 import { showFeaturePlanError } from "../lib/plan-dialog"
-import { describeSchedule } from "../lib/schedules"
+import { describeRecurrence, describeSchedule } from "../lib/schedules"
 
 /** The schedule the guided setup offers: weekly on Community, daily on the paid plans, at 02:00. */
 export function suggestedSchedule(tenantId: string, plan: Plan | null): ScheduleInput {
@@ -47,7 +47,7 @@ export function FirstBackupNextSteps({ tenantId, plan, local }: { tenantId: stri
     try {
       const list = await bridge.schedules.set(suggestion)
       const saved = list.find((item) => item.tenantId === tenantId.toLowerCase())
-      setSchedule(saved ? describeSchedule(saved) : suggestion.frequency === "daily" ? "Daily at 02:00" : "Every Sunday at 02:00")
+      setSchedule(saved ? describeSchedule(saved) : describeRecurrence(suggestion))
     } catch (error) {
       showFeaturePlanError(error, [])
       setScheduleError(error instanceof Error ? error.message : String(error))

@@ -816,11 +816,11 @@ await check("settings sidebar switches sections and names the section in the URL
   const nav = `document.querySelector('nav[aria-label="Settings sections"]')`
   assert(await waitForCondition(`${nav}?.querySelectorAll("a").length === 10`), "settings sidebar does not list ten sections")
   assert(await evaluate(`document.getElementById("settings-storage").hidden === true`), "storage section visible on the default sign-in section")
-  await evaluate(`[...${nav}.querySelectorAll("a")].find(a => a.textContent.trim() === "Background runner").click()`)
+  await evaluate(`[...${nav}.querySelectorAll("a")].find(a => a.textContent.trim() === "Background backups").click()`)
   assert(await waitForText("Keep backups for"), "background section did not appear after clicking its sidebar entry")
   assert(await evaluate(`location.hash === "#/portal/settings?section=background"`), "section not named in the URL")
   assert(await evaluate(`document.getElementById("settings-signin").hidden === true && !document.body.innerText.includes("Backups on this device")`), "only the clicked section should be visible")
-  assert(await evaluate(`${nav}.querySelector('[aria-current="page"]')?.textContent.trim() === "Background runner"`), "active sidebar entry not marked")
+  assert(await evaluate(`${nav}.querySelector('[aria-current="page"]')?.textContent.trim() === "Background backups"`), "active sidebar entry not marked")
   await evaluate(`[...${nav}.querySelectorAll("a")].find(a => a.textContent.trim() === "Sign-in").click()`)
   assert(await waitForCondition(`document.getElementById("settings-signin").hidden === false && location.hash === "#/portal/settings?section=signin"`), "sign-in section did not come back")
   // Unsaved input in a panel survives switching away and back.
@@ -981,9 +981,11 @@ await check("policy pack frameworks keep the coverage notice collapsed", async (
 })
 
 await check("settings show background backups, retention and updates", async () => {
-  await go("#/portal/settings?section=background", "Background runner")
+  await go("#/portal/settings?section=background", "Background backups")
   assert(await waitForText("Keep backups for"), "retention setting missing")
-  assert(await evaluate(`document.body.innerText.includes("or a verified Backup Reader for scheduled backups")`), "background runner copy still claims a sign-in is always required")
+  const background = `document.getElementById("settings-background")`
+  assert(await waitForCondition(`!${background}.hidden && ${background}.querySelector('[role="status"]')?.textContent !== "Checking..." && Boolean(${background}.querySelector('[role="status"]')?.textContent)`), "background backup status did not load")
+  assert(await waitForText("Run scheduled backups when TenuVault is closed"), "closed-app backup setting missing")
   await go("#/portal/settings?section=updates", "Download and install updates automatically")
   assert(await waitForText("Get nightly builds"), "nightly update setting missing")
   const prefs = await evaluate(`window.tenuvault.preferences.set({ nightlyUpdates: true })`)
@@ -991,12 +993,15 @@ await check("settings show background backups, retention and updates", async () 
   await evaluate(`window.tenuvault.preferences.set({ nightlyUpdates: false })`)
 })
 
-for (const [platform, installed] of [["darwin", false], ["win32", true]]) {
-  await check(`background runner status recovery and progress on ${platform}`, async () => {
+for (const [platform, scheduler] of [["darwin", "a LaunchAgent"], ["win32", "Windows Task Scheduler"]]) {
+  await check(`background backup status recovery and progress on ${platform}`, async () => {
     try {
       await evaluate(`(async () => {
         const status = await window.tenuvault.license.status()
-        window.__runner = { calls: 0, installCalls: 0, removeCalls: 0 }
+        const prefs = { ...await window.tenuvault.preferences.get(), closedAppBackups: true }
+        window.__runner = { statusCalls: 0, retryCalls: 0, preferenceChanges: [] }
+        const failed = { supported: true, installed: false, active: false, error: "Could not register background backups." }
+        const ready = () => ({ supported: true, installed: prefs.closedAppBackups, active: prefs.closedAppBackups })
         const frame = document.createElement("iframe")
         frame.style.cssText = "position: fixed; inset: 0; width: 100%; height: 100%; border: 0; z-index: 9999;"
         document.body.appendChild(frame)
@@ -1009,18 +1014,21 @@ for (const [platform, installed] of [["darwin", false], ["win32", true]]) {
           ...window.tenuvault,
           app: { ...window.tenuvault.app, info: () => Promise.resolve({ version: "0.2.0", platform: ${JSON.stringify(platform)}, trayIconLoaded: true }) },
           license: { ...window.tenuvault.license, status: () => Promise.resolve({ ...status, hasKey: true }) },
+          preferences: {
+            ...window.tenuvault.preferences,
+            get: async () => ({ ...prefs }),
+            set: async changes => {
+              window.__runner.preferenceChanges.push(changes)
+              return { ...Object.assign(prefs, changes) }
+            },
+          },
           backgroundLaunch: {
-            status: () => {
-              if (++window.__runner.calls <= 2) return Promise.reject(new Error("Smoke runner status failure"))
-              return new Promise(resolve => { window.__runner.resolveStatus = () => resolve({ supported: true, installed: ${installed} }) })
-            },
-            install: () => {
-              window.__runner.installCalls++
-              return new Promise(resolve => { window.__runner.resolveChange = () => resolve({ supported: true, installed: true }) })
-            },
-            remove: () => {
-              window.__runner.removeCalls++
-              return new Promise(resolve => { window.__runner.resolveChange = () => resolve({ supported: true, installed: false }) })
+            status: async () => ++window.__runner.statusCalls === 1 ? failed : ready(),
+            retry: () => {
+              const attempt = ++window.__runner.retryCalls
+              return new Promise(resolve => {
+                window.__runner.resolveRetry = () => resolve(attempt === 1 ? failed : ready())
+              })
             },
           },
         }
@@ -1031,42 +1039,35 @@ for (const [platform, installed] of [["darwin", false], ["win32", true]]) {
         frame.contentDocument.head.appendChild(script)
       })()`)
       const section = `window.__runnerFrame.contentDocument.getElementById("settings-background")`
-      const message = "Could not check background startup. Try again."
-      const button = label => `[...${section}.querySelectorAll("button")].find(b => b.textContent.trim() === ${JSON.stringify(label)})`
+      const message = "Could not register background backups."
+      const retry = `[...${section}.querySelectorAll("button")].find(b => b.textContent.trim() === "Retry")`
+      const toggle = `[...${section}.querySelectorAll("label")].find(l => l.textContent.trim() === "Run scheduled backups when TenuVault is closed")?.querySelector('input[type="checkbox"]')`
       const state = text => `${section}?.querySelector('[role="status"]')?.textContent === ${JSON.stringify(text)}`
-      assert(await waitForCondition(`${state("Unable to check")} && ${section}.innerText.includes(${JSON.stringify(message)})`), "persistent status error missing")
+      const hasError = `${section}?.querySelector('[role="alert"]')?.textContent === ${JSON.stringify(message)}`
+      assert(await waitForCondition(`${hasError} && ${retry}?.disabled === false`), "launcher status error and Retry did not appear")
+      assert(await evaluate(`${toggle}?.checked === true`), "closed-app backup preference did not load")
       await evaluate(`${section}.scrollIntoView({ block: "start" })`)
-      assert(await evaluate(`${button("Install background launch")}.disabled && !${button("Retry check")}.disabled`), "error did not disable installation or offer Retry check")
-      await evaluate(`(() => { const retry = ${button("Retry check")}; retry.click(); retry.click() })()`)
-      assert(await evaluate("window.__runner.calls === 2"), "repeated Retry check clicks submitted overlapping status requests")
-      assert(await waitForCondition(`window.__runner.calls === 2 && ${state("Unable to check")}`), "Retry check did not re-request status or preserve a repeated failure")
       await screenshot(`runner-status-error-${platform}`)
-      await evaluate(`(() => { const retry = ${button("Retry check")}; retry.click(); retry.click() })()`)
-      assert(await evaluate("window.__runner.calls === 3"), "repeated Retry check clicks submitted overlapping status requests")
-      assert(await waitForCondition(`window.__runner.calls === 3 && ${state("Checking...")}`), "pending retry did not show checking state")
-      assert(await evaluate(`${section}.innerText.includes(${JSON.stringify(message)}) && ${button("Retry check")}.disabled && ${button("Install background launch")}.disabled`), "retry lost the persistent error or enabled installation before success")
-      await evaluate("window.__runner.resolveStatus()")
-      assert(await waitForCondition(state(installed ? "Installed" : "Not installed")), "successful retry did not show the explicit runner state")
-      assert(await evaluate("window.__runner.calls === 3"), "repeated Retry check clicks submitted overlapping status requests")
-      assert(await evaluate(`!${section}.innerText.includes(${JSON.stringify(message)}) && !${button("Retry check")}`), "successful retry did not replace the error and Retry check")
+      const active = `Active: ${scheduler} checks for due backups every 15 minutes while you are signed in.`
+      for (const attempt of [1, 2]) {
+        await evaluate(`${retry}.click()`)
+        assert(await waitForCondition(`${state("Checking...")} && ${toggle}?.disabled === true && !${retry}`), "pending retry did not show progress and prevent overlapping actions")
+        assert(await evaluate(`window.__runner.retryCalls === ${attempt} && window.__runner.statusCalls === 1`), "Retry did not call the launcher retry operation once")
+        await evaluate("window.__runner.resolveRetry()")
+        if (attempt === 1) {
+          assert(await waitForCondition(`${hasError} && ${retry}?.disabled === false`), "failed retry did not restore the error and Retry")
+        }
+      }
+      assert(await waitForCondition(`${state(active)} && ${toggle}?.disabled === false && !${section}.querySelector('[role="alert"]') && !${retry}`), "successful retry did not clear the error and show the active scheduler")
       await screenshot(`runner-status-success-${platform}`)
       const location = platform === "darwin" ? "menu bar" : "tray"
-      const artifact = platform === "darwin" ? "Adds a LaunchAgent for your user account" : "Adds a scheduled task for your user account"
-      assert(await evaluate(`${section}.innerText.includes(${JSON.stringify(artifact)}) && ${section}.innerText.includes(${JSON.stringify(`Keep running in the ${location} when I close the window`)}) && ${section}.innerText.includes(${JSON.stringify(`Start TenuVault in the ${location} when I sign in to this computer`)})`), "platform artifact or icon wording missing")
-      assert(await evaluate(`${section}.innerText.includes("Backups need an awake computer and a signed in session. Locking the screen does not sign you out; closing a laptop lid may put it to sleep.")`), "power and session explanation missing")
-      for (const removing of [installed, !installed]) {
-        const label = removing ? "Remove background launch" : "Install background launch"
-        const progress = removing ? "Removing..." : "Installing..."
-        await evaluate(`(() => { const change = ${button(label)}; change.click(); change.click() })()`)
-        assert(await waitForCondition(`Boolean(${button(progress)}?.disabled)`), `${progress} did not appear on a disabled button`)
-        const calls = removing ? "removeCalls" : "installCalls"
-        assert(await evaluate(`window.__runner.${calls} === 1`), `repeated ${label} clicks submitted overlapping requests`)
-        await screenshot(`runner-${removing ? "removing" : "installing"}-${platform}`)
-        await evaluate("window.__runner.resolveChange()")
-        assert(await waitForCondition(`${state(removing ? "Not installed" : "Installed")} && ${button(removing ? "Install background launch" : "Remove background launch")}?.disabled === false`), "completed change did not update the state and re-enable the button")
-        assert(await evaluate(`window.__runner.${calls} === 1`), "completed change left an overlapping request pending")
+      assert(await evaluate(`${section}.innerText.includes(${JSON.stringify(`Keep running in the ${location} when I close the window`)}) && ${section}.innerText.includes(${JSON.stringify(`Start TenuVault in the ${location} when I sign in to this computer`)})`), "platform icon wording missing")
+      assert(await evaluate(`${section}.innerText.includes("Backups need an awake computer and you signed in to Windows or macOS. Locking the screen is fine.")`), "power and session explanation missing")
+      for (const enabled of [false, true]) {
+        await evaluate(`${toggle}.click()`)
+        assert(await waitForCondition(`${state(enabled ? active : "Off")} && ${toggle}?.checked === ${enabled} && ${toggle}?.disabled === false`), "checkbox change did not refresh the displayed scheduler state")
       }
-      assert(await evaluate("window.__runner.installCalls === 1 && window.__runner.removeCalls === 1"), "change controls did not call the matching operation once")
+      assert(await evaluate(`JSON.stringify(window.__runner.preferenceChanges) === '[{"closedAppBackups":false},{"closedAppBackups":true}]' && window.__runner.statusCalls === 3 && window.__runner.retryCalls === 2`), "checkbox changes did not each save the preference and refresh launcher status once")
     } finally {
       await evaluate("window.__runnerFrame?.remove(); delete window.__runnerFrame; delete window.__runner")
     }

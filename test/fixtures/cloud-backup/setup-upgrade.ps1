@@ -5,7 +5,7 @@
     content, and writes one JSON line per scenario.
 #>
 [CmdletBinding(SupportsShouldProcess)]
-param([string]$SetupPath, [switch]$RbacQuota, [switch]$AuditRoleOnly)
+param([string]$SetupPath, [switch]$RbacQuota, [switch]$AuditRoleOnly, [switch]$FlexibleSchedules)
 
 $ErrorActionPreference = "Stop"
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "../../..")).Path
@@ -30,6 +30,7 @@ $scheduleEnd = $text.IndexOf('# Summary and next steps.')
 $scheduleParameters = @'
 [CmdletBinding(SupportsShouldProcess)]
 param([string]$Time = "02:00", [switch]$GraphRolesGranted)
+$selectedTimes = @($Time)
 '@
 $scheduleStep = [scriptblock]::Create($scheduleParameters + "`n" + $text.Substring($scheduleStart, $scheduleEnd - $scheduleStart))
 
@@ -40,6 +41,8 @@ $runbookPath = Join-Path (Split-Path -Parent $SetupPath) "runbooks/Invoke-TenuVa
 $TenantId = "11111111-2222-3333-4444-555555555555"
 $tenantKey = "11111111"
 $scheduleName = "TenuVaultBackup-$tenantKey"
+$scheduleNames = @($scheduleName, "$scheduleName-2", "$scheduleName-3", "$scheduleName-4")
+$tz = [TimeZoneInfo]::Utc
 $StorageAccountName = "stcontoso"
 $Scope = "policies"
 $ExcludedFolders = ""
@@ -160,14 +163,14 @@ function Get-AzAutomationScheduledRunbook {
     [CmdletBinding()]
     param($ResourceGroupName, $AutomationAccountName, $RunbookName, $ScheduleName)
     if ($script:failLookups) { Write-MockError $PSCmdlet (New-OutageException); return }
-    if (-not $script:link) { Write-MockError $PSCmdlet ([ResourceNotFoundException]::new("Job schedule for $RunbookName and $ScheduleName not found.")); return }
+    if (-not $script:link -or $ScheduleName -ne $scheduleNames[0]) { Write-MockError $PSCmdlet ([ResourceNotFoundException]::new("Job schedule for $RunbookName and $ScheduleName not found.")); return }
     [pscustomobject]@{ RunbookName = $RunbookName; ScheduleName = $ScheduleName }
 }
 function Get-AzAutomationSchedule {
     [CmdletBinding()]
     param($ResourceGroupName, $AutomationAccountName, $Name)
     if ($script:failLookups) { Write-MockError $PSCmdlet (New-OutageException); return }
-    if ($script:schedule) {
+    if ($script:schedule -and $Name -eq $scheduleName) {
         return $script:scheduleSettings
     }
     Write-MockError $PSCmdlet ([ResourceNotFoundException]::new("Schedule $Name not found."))
@@ -286,8 +289,8 @@ function Write-Scenario {
     } | ConvertTo-Json -Compress -Depth 5)
 }
 
-if ($RbacQuota) {
-    # Run the full setup against a new tenant setup with just enough quota for main's grants.
+if ($RbacQuota -or $FlexibleSchedules) {
+    # Run the full setup with mocked Azure commands.
     function Get-Module { param([switch]$ListAvailable, $Name) $true }
     function Get-AzContext { @{ Subscription = @{ Name = "Demo"; Id = "demo" }; Tenant = @{ Id = $TenantId } } }
     function Get-AzResourceGroup { param($Name, $ErrorAction) @{ Location = "westus" } }
@@ -299,6 +302,49 @@ if ($RbacQuota) {
     $script:roleSlots = 2
     $arguments = @{ TenantId = $TenantId; StorageAccountName = $StorageAccountName; GraphRolesGranted = $true; NoFailureAlert = $true }
     if ($AuditRoleOnly) { $arguments.AuditRoleOnly = $true }
+    if ($FlexibleSchedules) {
+        $script:roleSlots = 20
+        $script:schedules = @{}
+        $script:links = @{}
+        function Get-AzAutomationSchedule {
+            [CmdletBinding()]
+            param($ResourceGroupName, $AutomationAccountName, $Name)
+            if ($script:schedules.ContainsKey($Name)) { return $script:schedules[$Name] }
+            Write-MockError $PSCmdlet ([ResourceNotFoundException]::new("Schedule $Name not found."))
+        }
+        function New-AzAutomationSchedule {
+            param($ResourceGroupName, $AutomationAccountName, $Name, $StartTime, $TimeZone, $DayInterval, $WeekInterval,
+                $DaysOfWeek, $MonthInterval, $DaysOfMonth, $HourInterval)
+            $script:schedules[$Name] = @{ time = $StartTime.ToString("HH:mm"); weekInterval = $WeekInterval
+                weekdays = @($DaysOfWeek | ForEach-Object { [string]$_ }); monthInterval = $MonthInterval
+                monthDays = $DaysOfMonth; hourInterval = $HourInterval }
+        }
+        function Register-AzAutomationScheduledRunbook {
+            param($ResourceGroupName, $AutomationAccountName, $RunbookName, $ScheduleName, $Parameters)
+            $script:links[$ScheduleName] = $Parameters
+        }
+        function Unregister-AzAutomationScheduledRunbook {
+            [CmdletBinding(SupportsShouldProcess)]
+            param($ResourceGroupName, $AutomationAccountName, $RunbookName, $ScheduleName, [switch]$Force)
+            $script:links.Remove($ScheduleName)
+        }
+        function Remove-AzAutomationSchedule {
+            [CmdletBinding(SupportsShouldProcess)]
+            param($ResourceGroupName, $AutomationAccountName, $Name, [switch]$Force)
+            $script:schedules.Remove($Name)
+        }
+        $cases = @(
+            @{ Frequency = "Weekly"; Times = @("14:00", "02:00", "08:00", "20:00"); WeekDays = @("Friday", "Monday") }
+            @{ Frequency = "Monthly"; Time = "03:00"; MonthDay = -1 }
+            @{ Frequency = "Hourly"; Time = "07:20"; IntervalHours = 6 }
+        )
+        foreach ($case in $cases) {
+            $output = @(. $SetupPath @arguments @case 3>&1 6>&1)
+            @{ schedules = $script:schedules; links = $script:links
+                output = @($output | ForEach-Object { [string]$_ }) } | ConvertTo-Json -Compress -Depth 6
+        }
+        return
+    }
     $output = @(. $SetupPath @arguments 3>&1 6>&1)
     @{ actions = @($script:actions); published = [bool]$script:published; schedule = $script:schedule; linked = $script:link
         output = @($output | ForEach-Object { [string]$_ }) } | ConvertTo-Json -Compress

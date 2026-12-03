@@ -279,11 +279,18 @@ export interface BackupScopeSetting {
 export interface ScheduleInput {
   tenantId: string
   enabled: boolean
-  frequency: "daily" | "weekly"
-  /** Local time, "HH:MM". */
+  frequency: "interval" | "daily" | "weekly" | "monthly"
+  /** "HH:MM", the first run time or the anchor for an interval. */
   time: string
-  /** 0 = Sunday. Required for weekly schedules. */
+  times?: string[]
+  /** 0 = Sunday. Legacy single weekday. */
   weekday?: number
+  weekdays?: number[]
+  intervalHours?: 1 | 2 | 3 | 4 | 6 | 8 | 12
+  /** -1 is the last day of the month. */
+  monthDay?: number
+  timeZone?: string
+  blackout?: { start: string; end: string }
 }
 
 export interface BackupSchedule extends ScheduleInput {
@@ -356,7 +363,16 @@ export type RendererSetupEvent =
   | { name: "script_saved" }
   | { name: "storage"; props: { kind: "local" | "azure" } }
 
+export interface BackgroundLaunchStatus {
+  supported: boolean
+  installed: boolean
+  active: boolean
+  error?: string
+}
+
 export interface AppPreferences {
+  /** Check for scheduled backups even after quitting TenuVault. */
+  closedAppBackups: boolean
   /** Start TenuVault (hidden, in the tray) when the admin signs in to the computer. */
   startAtLogin: boolean
   /** Keep running in the tray when the window closes, so schedules keep working. */
@@ -683,9 +699,8 @@ export interface TenuVaultBridge {
     onRefusalsChanged: (listener: () => void) => () => void
   }
   backgroundLaunch: {
-    status: () => Promise<{ supported: boolean; installed: boolean }>
-    install: () => Promise<{ supported: boolean; installed: boolean }>
-    remove: () => Promise<{ supported: boolean; installed: boolean }>
+    status: () => Promise<BackgroundLaunchStatus>
+    retry: () => Promise<BackgroundLaunchStatus>
   }
   preferences: {
     get: () => Promise<AppPreferences>

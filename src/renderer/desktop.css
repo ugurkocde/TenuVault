@@ -331,3 +331,23 @@ html:has([data-flow-shell]) {
   .sync-link stop, .sync-fill { transition: none; }
   .sync-pulse, .sync-ring, .sync-skeleton::after { display: none; }
 }
+
+@keyframes schedule-caption-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes schedule-caption-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+.schedule-caption-out {
+  opacity: 0;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .schedule-caption-in { animation: schedule-caption-in 200ms ease-out; }
+  .schedule-caption-out { animation: schedule-caption-out 200ms ease-out; }
+}

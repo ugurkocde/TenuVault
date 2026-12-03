@@ -33,7 +33,7 @@ After a successful first backup, the step offers two things:
 
 When a schedule is already on or the key is already saved, the step says so instead.
 
-Starting TenuVault when you sign in to your computer is off by default. To enable it, open **Settings > Background runner**.
+Starting TenuVault when you sign in to your computer is off by default. To enable it, open **Settings > Background backups**.
 
 ## Run it from Backup & Restore
 
@@ -90,7 +90,7 @@ After a successful manual backup on Community, a line beside the completion resu
 TenuVault is set up. Next:
 
 * [Schedule backups](/backups/schedules/), if you did not turn on automatic backups in **Next steps**. Community tenants can back up weekly; Pro and MSP can also back up daily.
-* Keep TenuVault running in the menu bar on macOS or the tray on Windows so schedules run. See [Settings reference](/settings/#background-runner).
+* Keep TenuVault running in the menu bar on macOS or the tray on Windows so schedules run. See [Settings reference](/settings/#background-backups).
 * Learn how to [restore supported configuration](/restore/) and [detect drift](/drift/).
 
 Once you have a successful backup, practice a restore before you need one in an incident: [run a recovery drill](/restore/recovery-drill/) (Pro and MSP), or restore an item as a copy.

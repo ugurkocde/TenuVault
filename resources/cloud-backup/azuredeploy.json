@@ -2,7 +2,7 @@
   "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
   "contentVersion": "1.0.0.0",
   "metadata": {
-    "description": "Deploys the TenuVault cloud backup runner into your own subscription: an Azure Automation account with a managed identity, the Invoke-TenuVaultBackup runbook, the container scoped backup writer role, and one tenant schedule. When linking is enabled, each deployment creates a link under a new ID, so a deployment that failed earlier, or one for the same tenant in another Automation account, does not collide with an ID Azure already used. Set linkSchedule to false in an incremental deployment when this tenant's schedule is already linked. The deployment leaves the existing link in place and omits the paste block. Backups are written as plain JSON: Azure encrypts the storage account at rest and your role assignments decide who can read it, so no Key Vault or recovery key is needed. Setups made before runbook 1.2.0 also created a Key Vault (kv-tenuvault-<suffix>) for the recovery key: run New-TenuVaultCloudBackup.ps1 again with the same resource group and Automation account to upgrade one, and delete the vault once no TenuVault setup in this or any other Automation account still has a TenuVaultKeyVault variable. The template cannot grant Microsoft Graph application roles (no ARM resource can): a Global Administrator assigns the five read-only DeviceManagement roles listed in the deployment outputs to the managed identity, or runs New-TenuVaultCloudBackup.ps1 with -GrantGraphRoles instead. The setup script is the fuller path (it also creates the failure alert and computes the first schedule occurrence); this template is the portal friendly bootstrap that produces the same resources.",
+    "description": "Deploys the TenuVault cloud backup runner into your own subscription: an Azure Automation account with a managed identity, the Invoke-TenuVaultBackup runbook, the container scoped backup writer role, and one schedule time for the tenant. Use the setup script to schedule several times. When linking is enabled, each deployment creates a link under a new ID, so a deployment that failed earlier, or one for the same tenant in another Automation account, does not collide with an ID Azure already used. Set linkSchedule to false in an incremental deployment when this tenant's schedule is already linked. The deployment leaves the existing link in place and omits the paste block. Backups are written as plain JSON: Azure encrypts the storage account at rest and your role assignments decide who can read it, so no Key Vault or recovery key is needed. Setups made before runbook 1.2.0 also created a Key Vault (kv-tenuvault-<suffix>) for the recovery key: run New-TenuVaultCloudBackup.ps1 again with the same resource group and Automation account to upgrade one, and delete the vault once no TenuVault setup in this or any other Automation account still has a TenuVaultKeyVault variable. The template cannot grant Microsoft Graph application roles (no ARM resource can): a Global Administrator assigns the five read-only DeviceManagement roles listed in the deployment outputs to the managed identity, or runs New-TenuVaultCloudBackup.ps1 with -GrantGraphRoles instead. The setup script is the fuller path (it also creates the failure alert and computes the first schedule occurrence); this template is the portal friendly bootstrap that produces the same resources.",
     "author": "Ugur Koc"
   },
   "parameters": {
@@ -61,7 +61,7 @@
     },
     "frequency": {
       "type": "string",
-      "allowedValues": ["Day", "Week"],
+      "allowedValues": ["Hour", "Day", "Week", "Month"],
       "defaultValue": "Day",
       "metadata": { "description": "Schedule frequency." }
     },
@@ -70,6 +70,25 @@
       "allowedValues": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"],
       "defaultValue": "Sunday",
       "metadata": { "description": "Day of the week, for a weekly schedule." }
+    },
+    "intervalHours": {
+      "type": "int",
+      "defaultValue": 1,
+      "allowedValues": [1, 2, 3, 4, 6, 8, 12],
+      "metadata": { "description": "Hours between runs when frequency is Hour." }
+    },
+    "weekDays": {
+      "type": "array",
+      "defaultValue": [],
+      "maxLength": 7,
+      "metadata": { "description": "Day names for a weekly schedule. Leave empty to use weekDay." }
+    },
+    "monthDays": {
+      "type": "array",
+      "defaultValue": [1],
+      "minLength": 1,
+      "maxLength": 1,
+      "metadata": { "description": "For Month, enter one day from 1 through 28 or -1 for the last day. Use the setup script for several times of day." }
     },
     "scheduleStartTime": {
       "type": "string",
@@ -109,6 +128,7 @@
   "variables": {
     "tenantKey": "[take(toLower(parameters('tenantId')), 8)]",
     "runbookName": "Invoke-TenuVaultBackup",
+    "selectedWeekDays": "[if(empty(parameters('weekDays')), createArray(parameters('weekDay')), parameters('weekDays'))]",
     "scheduleName": "[concat('TenuVaultBackup-', variables('tenantKey'))]",
     "jobScheduleId": "[guid(resourceId('Microsoft.Automation/automationAccounts', parameters('automationAccountName')), variables('scheduleName'), variables('runbookName'), parameters('baseTime'))]",
     "requestedStartEpoch": "[dateTimeToEpoch(parameters('scheduleStartTime'))]",
@@ -323,10 +343,10 @@
         "description": "[concat('TenuVault cloud backup for tenant ', parameters('tenantId'))]",
         "startTime": "[variables('scheduleStart')]",
         "expiryTime": "9999-12-31T23:59:59.9999999+00:00",
-        "interval": 1,
+        "interval": "[if(equals(parameters('frequency'), 'Hour'), parameters('intervalHours'), 1)]",
         "frequency": "[parameters('frequency')]",
         "timeZone": "[parameters('timeZone')]",
-        "advancedSchedule": "[if(equals(parameters('frequency'), 'Week'), createObject('weekDays', createArray(parameters('weekDay'))), json('null'))]"
+        "advancedSchedule": "[if(equals(parameters('frequency'), 'Week'), createObject('weekDays', variables('selectedWeekDays')), if(equals(parameters('frequency'), 'Month'), createObject('monthDays', parameters('monthDays')), json('null')))]"
       }
     },
     {
@@ -361,7 +381,7 @@
     "pasteIntoTenuVault": {
       "condition": "[and(not(parameters('auditOnly')), parameters('linkSchedule'))]",
       "type": "string",
-      "value": "[concat('tenantId=', parameters('tenantId'), '\nsubscriptionId=', subscription().subscriptionId, '\nresourceGroup=', resourceGroup().name, '\nautomationAccount=', parameters('automationAccountName'), '\nstorageAccount=', parameters('storageAccountName'), '\nscheduleName=', variables('scheduleName'), '\nfrequency=', if(equals(parameters('frequency'), 'Week'), 'weekly', 'daily'), '\ntime=', substring(parameters('scheduleStartTime'), 11, 5), '\nweekDay=', parameters('weekDay'), '\ntimeZone=', parameters('timeZone'), '\ntenantKey=', variables('tenantKey'), '\nlinked=true')]",
+      "value": "[concat('tenantId=', parameters('tenantId'), '\nsubscriptionId=', subscription().subscriptionId, '\nresourceGroup=', resourceGroup().name, '\nautomationAccount=', parameters('automationAccountName'), '\nstorageAccount=', parameters('storageAccountName'), '\nscheduleName=', variables('scheduleName'), '\nfrequency=', if(equals(parameters('frequency'), 'Week'), 'weekly', if(equals(parameters('frequency'), 'Hour'), 'hourly', if(equals(parameters('frequency'), 'Month'), 'monthly', 'daily'))), '\ntime=', substring(parameters('scheduleStartTime'), 11, 5), '\nweekDay=', first(variables('selectedWeekDays')), if(equals(parameters('frequency'), 'Week'), concat('\nweekDays=', join(variables('selectedWeekDays'), ',')), ''), if(equals(parameters('frequency'), 'Hour'), concat('\nintervalHours=', string(parameters('intervalHours'))), ''), if(equals(parameters('frequency'), 'Month'), concat('\nmonthDay=', string(first(parameters('monthDays')))), ''), '\ntimeZone=', parameters('timeZone'), '\ntenantKey=', variables('tenantKey'), '\nlinked=true')]",
       "metadata": { "description": "Paste this block into TenuVault (Backup and Restore > Schedule > Where backups run > In Azure) so the app can show the cloud runner and its status." }
     }
   }

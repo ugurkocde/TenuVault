@@ -105,7 +105,7 @@ Turn on **Make a report after every scheduled backup and send it**. After each s
 * Without recipients, reports are saved but not sent.
 * The outcome of the last automatic report shows under **Email and automation**.
 
-Like the scheduled backups themselves, this runs only while TenuVault is running on this computer, and it needs your sign-in to the tenant: a backup made with the [Backup Reader](/backups/backup-reader/) still gets a report only while you are signed in.
+The report runs after the scheduled backup and needs your Microsoft sign-in to the tenant, including when a [Backup Reader](/backups/backup-reader/) runs the backup. When TenuVault is closed, email reports use a Markdown attachment.
 
 ## Reports for cloud backups
 
