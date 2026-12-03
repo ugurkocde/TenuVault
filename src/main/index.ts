@@ -97,7 +97,8 @@ import { BackupScopes } from "./backup/scopes"
 import { includedTypes, normalizeScope, type BackupScope } from "../shared/intune/scope"
 import { RefusalLog, refuseUnlicensedBackup } from "./backup/refusals"
 import { FailedAttemptLog, recordPlanRefusal } from "./backup/failed-attempts"
-import { backupTenantLabel, notifyBackupFailure } from "./backup/notifications"
+import { parseBackupToastArgument } from "../shared/backup-toast"
+import { backupTenantLabel, navigateToBackupSchedule, notifyBackupFailure } from "./backup/notifications"
 import { BackupKeys } from "./backup/keys"
 import { readBackupSettings } from "./backup/settings"
 import { folderToOpen, localInventoryProblem } from "./backup/local-inventory"
@@ -171,12 +172,14 @@ import { ConnectionHealth, selectedTenant } from "./connection-health/service"
 const RENDERER_STORAGE_PREFIX = "renderer."
 const LOCAL_FOLDER_KEY = "backup.localFolder"
 
+const useToastActivator = process.platform === "win32" && app.isPackaged && !__TV_LAB_BUILD__
+
 if (__TV_LAB_BUILD__) {
   app.setName("TenuVault Lab")
   app.setAppUserModelId("com.tenuvault.desktop.lab")
   app.setPath("userData", join(app.getPath("appData"), "TenuVault Lab"))
   app.setPath("sessionData", app.getPath("userData"))
-} else if (process.platform === "win32" && app.isPackaged) {
+} else if (useToastActivator) {
   app.setAppUserModelId("com.tenuvault.desktop")
   app.setToastActivatorCLSID("{DA355A15-77F2-40D3-AB4C-19A7C416B97F}")
 }
@@ -198,7 +201,7 @@ const startedHidden = headless || process.argv.includes("--hidden") || app.getLo
 let openRequested = false
 let tickRequested = false
 let startInteractive: (() => void) | undefined
-let interactiveOpening: Promise<void> | undefined
+let pendingBackupSchedule: string | undefined
 let tickScheduler: (() => void) | undefined
 let closedAppBackupsActive = false
 let logScheduledRun: ReturnType<typeof scheduledRunLog> | undefined
@@ -279,9 +282,6 @@ const chromiumFetch: typeof fetch = rejectProxyAuthResponses(createChromiumFetch
 
 async function bootstrap(): Promise<void> {
   const startedScheduled = headless
-  if (process.platform === "win32" && app.isPackaged && !__TV_LAB_BUILD__) {
-    Notification.handleActivation(({ type }) => { if (type === "click") showWindow() })
-  }
   if (startedScheduled) {
     app.dock?.hide()
     logScheduledRun = scheduledRunLog(app.getPath("logs"))
@@ -1251,11 +1251,30 @@ async function bootstrap(): Promise<void> {
     notification.show()
   })
 
+  // WinRT can emit an instance click and COM can deliver the launch argument for the same toast.
+  const openedBackupToasts = new Set<string>()
+  const openBackupSchedule = (tenantId: string, toastId?: string) => {
+    if (toastId) {
+      if (openedBackupToasts.has(toastId)) return
+      openedBackupToasts.add(toastId)
+      if (openedBackupToasts.size > 128) openedBackupToasts.delete(openedBackupToasts.values().next().value!)
+    }
+    const tenant = tenantId.toLowerCase()
+    if (isGuid(tenant) && connectedTenantIds().some(id => id.toLowerCase() === tenant)) {
+      pendingBackupSchedule = `/portal/backup?tab=schedule&tenant=${tenant}`
+    }
+    showWindow()
+  }
+  if (useToastActivator) {
+    Notification.handleActivation(details => {
+      if (details.type !== "click") return
+      const activation = parseBackupToastArgument(details.arguments)
+      if (activation) openBackupSchedule(activation.tenantId, activation.toastId)
+      else showWindow()
+    })
+  }
   const notifyFailure = (tenantId: string, name: string, message: string, trigger: "scheduled" | "tray") => {
-    notifyBackupFailure({ tenantId, name }, message, trigger, () => {
-      showWindow()
-      return mainWindow ?? interactiveOpening?.then(() => mainWindow) ?? null
-    }, showBackupNotice)
+    notifyBackupFailure({ tenantId, name }, message, trigger, openBackupSchedule, showBackupNotice, useToastActivator)
   }
 
   const refusals = new RefusalLog(appStore, () => mainWindow?.webContents.send("schedules:refusalsChanged"))
@@ -2735,7 +2754,7 @@ async function bootstrap(): Promise<void> {
     startInteractive = undefined
     headless = false
     app.dock?.show().catch(() => undefined)
-    interactiveOpening = prepareInteractive().then(ready => {
+    void prepareInteractive().then(ready => {
       if (!ready) return
       interactiveReady = true
       if (openRequested) showWindow()
@@ -2783,7 +2802,11 @@ function showWindow(): void {
     startInteractive?.()
     return
   }
-  if (!mainWindow) createWindow()
+  const schedule = pendingBackupSchedule
+  pendingBackupSchedule = undefined
+  // Start HashRouter on the schedule so the default Home redirect never runs.
+  if (!mainWindow) createWindow(schedule)
+  else if (schedule) navigateToBackupSchedule(mainWindow, schedule)
   mainWindow?.show()
   if (mainWindow?.isMinimized()) mainWindow.restore()
   mainWindow?.focus()
@@ -2852,7 +2875,7 @@ async function writeSelectedFile(path: string, content: string | Uint8Array, opt
   else await writeFile(path, content, options)
 }
 
-function createWindow(): void {
+function createWindow(schedule?: string): void {
   mainWindow = new BrowserWindow({
     width: 1440,
     height: 920,
@@ -2914,9 +2937,11 @@ function createWindow(): void {
   })
 
   if (!app.isPackaged && process.env.ELECTRON_RENDERER_URL) {
-    void mainWindow.loadURL(process.env.ELECTRON_RENDERER_URL)
+    const url = new URL(process.env.ELECTRON_RENDERER_URL)
+    if (schedule) url.hash = schedule
+    void mainWindow.loadURL(url.href)
   } else {
-    void mainWindow.loadFile(join(import.meta.dirname, "../renderer/index.html"))
+    void mainWindow.loadFile(join(import.meta.dirname, "../renderer/index.html"), schedule ? { hash: schedule } : undefined)
   }
   mainWindow.on("closed", () => {
     mainWindow = null
