@@ -61,6 +61,22 @@ const template = JSON.parse(readFileSync(new URL("../resources/cloud-backup/azur
   outputs: Record<string, unknown>
 }
 
+describe("Runbook Automation variables", () => {
+  it.runIf(Boolean(pwsh))("explains unreadable Linux worker assets and keeps Windows and sandbox lookups", () => {
+    const script = fileURLToPath(new URL("./fixtures/cloud-backup/automation-variables.ps1", import.meta.url))
+    const result = JSON.parse(execFileSync(pwsh!, ["-NoProfile", "-File", script], { encoding: "utf8" }))
+    const message = "This runbook could not read its Automation variables on this Linux Hybrid Runbook Worker. Use a Windows Hybrid Runbook Worker for TenuVault cloud backups."
+    expect(result).toEqual({
+      missingCommand: message,
+      failedLookup: `${message} Automation variable lookup failed: Automation asset service is unavailable.`,
+      local: "local-tenant",
+      windowsMissing: "Automation variable TenuVaultTenantId is not set. Run New-TenuVaultCloudBackup.ps1 again.",
+      windows: "worker-tenant",
+      sandbox: "sandbox-tenant",
+    })
+  })
+})
+
 describe("Cloud audit contract", () => {
   it.runIf(Boolean(pwsh))("round trips runbook audit files through the TypeScript reader once, including early failure", async () => {
     for (const [index, status] of [[0, "completed"], [1, "failed"], [2, "failed"], [4, "warnings"]] as const) {

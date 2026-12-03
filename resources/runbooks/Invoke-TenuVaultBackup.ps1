@@ -347,14 +347,16 @@ function Get-TvManagedIdentityToken {
 }
 
 function Get-TvAutomationVariable {
-    param([Parameter(Mandatory)][string]$Name, [switch]$ExactName)
+    param([Parameter(Mandatory)][string]$Name, [switch]$ExactName, [ref]$LookupError)
     $names = if ($TenantKey -and -not $ExactName) { @("$Name-$TenantKey", $Name) } else { @($Name) }
     foreach ($candidate in $names) {
         if (Get-Command Get-AutomationVariable -ErrorAction SilentlyContinue) {
             try {
                 $value = Get-AutomationVariable -Name $candidate -ErrorAction Stop
                 if ($null -ne $value -and "$value" -ne "") { return [string]$value }
-            } catch { }
+            } catch {
+                if ($LookupError -and -not $LookupError.Value) { $LookupError.Value = $_.Exception.Message }
+            }
         }
         $envValue = [Environment]::GetEnvironmentVariable($candidate)
         if ($envValue) { return $envValue }
@@ -384,8 +386,18 @@ function Get-TvRunTrigger {
 
 function Get-TvRequiredVariable {
     param([Parameter(Mandatory)][string]$Name)
-    $value = Get-TvAutomationVariable $Name
-    if (-not $value) { throw "Automation variable $Name is not set. Run New-TenuVaultCloudBackup.ps1 again." }
+    $lookupError = $null
+    $value = Get-TvAutomationVariable $Name -LookupError ([ref]$lookupError)
+    if (-not $value) {
+        # The Azure Automation sandbox for this runbook runs on Windows. The Linux worker
+        # can expose the variable cmdlet without being able to read its assets.
+        if ($IsLinux -and $Name -eq "TenuVaultTenantId") {
+            $message = "This runbook could not read its Automation variables on this Linux Hybrid Runbook Worker. Use a Windows Hybrid Runbook Worker for TenuVault cloud backups."
+            if ($lookupError) { $message += " Automation variable lookup failed: $(Get-TvSafeError $lookupError)" }
+            throw $message
+        }
+        throw "Automation variable $Name is not set. Run New-TenuVaultCloudBackup.ps1 again."
+    }
     return $value
 }
 

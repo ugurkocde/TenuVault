@@ -169,7 +169,7 @@ Use the same resource group, Automation account and storage account as the origi
 
 To move an existing profile to or from a Hybrid Runbook Worker, rerun `New-TenuVaultCloudBackup.ps1` with `-HybridWorkerGroup` (it replaces the links), or remove the old link in the portal after the redeploy; otherwise both links run. Pass an empty string for the group to move the profile back to the Azure sandbox.
 
-For storage behind a firewall or reachable only via a private endpoint, link the runbook to an existing Hybrid Runbook Worker group in the Automation account. Pass `-HybridWorkerGroup` to the cloud backup setup, or set `hybridWorkerGroup` in the ARM template. For a manual test, choose the same group under **Run on**.
+For storage behind a firewall or reachable only via a private endpoint, link the runbook to an existing Windows Hybrid Runbook Worker group in the Automation account. Pass `-HybridWorkerGroup` to the cloud backup setup, or set `hybridWorkerGroup` in the ARM template. For a manual test, choose the same group under **Run on**.
 
 * The backup runbook uses the PowerShell 7.2 runtime. The watcher uses Windows PowerShell 5.1. Install the runtime for each job on its worker.
 * The worker needs network access and DNS resolution for the Blob private endpoint and outbound HTTPS to `login.microsoftonline.com` and `graph.microsoft.com`.

@@ -178,7 +178,7 @@
     the Graph application roles to revoke manually.
 
 .PARAMETER HybridWorkerGroup
-    Existing Hybrid Runbook Worker group that can reach the backup storage endpoint.
+    Existing Windows Hybrid Runbook Worker group that can reach the backup storage endpoint.
     Link the watcher to it when the storage firewall blocks Azure Automation cloud jobs.
 
 .EXAMPLE

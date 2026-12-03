@@ -151,7 +151,8 @@
     Removes the named profile's schedules, links, variables and status blob.
 
 .PARAMETER HybridWorkerGroup
-    Existing Hybrid Runbook Worker group in this Automation account.
+    Existing Windows Hybrid Runbook Worker group in this Automation account.
+    When recreating a profile schedule, pass an empty string to run it in the Azure sandbox.
 
 .PARAMETER GrantToPrincipalId
     Object ID of a second managed identity receiving the storage and optional Graph grants

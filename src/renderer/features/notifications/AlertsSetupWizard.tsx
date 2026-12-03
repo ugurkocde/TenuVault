@@ -542,7 +542,7 @@ export function SetupWizard({ tenant, data, onClose, onChanged }: { tenant: Tena
                   </label>
                 </div>
                 <label className="block text-sm text-gray-800">
-                  Hybrid Runbook Worker group (optional)
+                  Windows Hybrid Runbook Worker group (optional)
                   <Input className="mt-1" autoComplete="off" spellCheck={false} value={hybridWorkerGroup} onChange={(event) => { setHybridWorkerGroup(event.target.value); setPreflight(null) }} />
                 </label>
                 <p className="text-xs text-gray-600">Storage account: <strong>{storageAccount}</strong>, from this tenant's backup settings. The check confirms it really is in that subscription before anything is created.</p>

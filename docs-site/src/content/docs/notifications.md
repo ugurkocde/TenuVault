@@ -255,7 +255,7 @@ The watcher checks the tenant's newest backup and each [backup profile](/backups
 
 When you [remove a backup profile](/backups/cloud/#scoped-backup-profiles), the setup script deletes its status blob so the watcher stops checking its schedule. If the script warns that deletion failed, delete the named blob from the `intune-backups` container or ask a storage administrator to do so.
 
-For a storage account with private access, use `-HybridWorkerGroup` in the watcher setup script or `hybridWorkerGroup` in the template. The Azure check in the Alerts setup can verify the worker group on a linked schedule. The worker needs access to the Blob endpoint.
+For a storage account with private access, use a Windows Hybrid Runbook Worker group. Set it with `-HybridWorkerGroup` in the watcher setup script or `hybridWorkerGroup` in the template. The Azure check in the Alerts setup can verify the worker group on a linked schedule. The worker needs access to the Blob endpoint.
 
 ### Alerts in the watcher
 
