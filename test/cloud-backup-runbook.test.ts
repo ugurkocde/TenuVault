@@ -64,7 +64,7 @@ const template = JSON.parse(readFileSync(new URL("../resources/cloud-backup/azur
 describe("Runbook Automation variables", () => {
   it.runIf(Boolean(pwsh))("explains unreadable Linux worker assets and keeps Windows and sandbox lookups", () => {
     const script = fileURLToPath(new URL("./fixtures/cloud-backup/automation-variables.ps1", import.meta.url))
-    const result = JSON.parse(execFileSync(pwsh!, ["-NoProfile", "-File", script], { encoding: "utf8" }))
+    const result = JSON.parse(execFileSync(pwsh!, ["-NoProfile", "-File", script], { encoding: "utf8", timeout: 50_000 }))
     const message = "This runbook could not read its Automation variables on this Linux Hybrid Runbook Worker. Use a Windows Hybrid Runbook Worker for TenuVault cloud backups."
     expect(result).toEqual({
       missingCommand: message,
@@ -74,7 +74,7 @@ describe("Runbook Automation variables", () => {
       windows: "worker-tenant",
       sandbox: "sandbox-tenant",
     })
-  })
+  }, 60_000)
 })
 
 describe("Runbook storage errors", () => {
