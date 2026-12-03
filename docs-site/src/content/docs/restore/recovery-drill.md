@@ -1,6 +1,6 @@
 ---
 title: "Run a recovery drill"
-description: Rehearse an Intune recovery in TenuVault. A drill restores chosen policies as unassigned copies, times the restore, checks every copy against the backup and saves a PDF log as evidence.
+description: "Rehearse an Intune recovery: a drill restores chosen policies as unassigned copies, times the restore, checks each copy against the backup and saves a PDF log."
 faq:
   - question: "Does a recovery drill change my production policies?"
     answer: "No. A drill only creates new copies named [Drill] followed by the policy name. Copies are never assigned, so they reach no users or devices, and the policies in the backup are not touched. Delete drill copies removes the copies when you are done."
