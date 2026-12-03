@@ -53,7 +53,38 @@
       "type": "securestring",
       "defaultValue": "",
       "metadata": {
-        "description": "Optional HMAC signing key for webhook posts: each post then carries X-TenuVault-Timestamp and X-TenuVault-Signature headers. Stored as an encrypted Automation variable."
+        "description": "Optional secret for webhook posts. Without webhookHeaderName it is the HMAC signing key: each post then carries X-TenuVault-Timestamp and X-TenuVault-Signature headers. With webhookHeaderName it is sent in that header (a Splunk HEC token, a Datadog API key). Stored as an encrypted Automation variable."
+      }
+    },
+    "webhookFormat": {
+      "type": "string",
+      "defaultValue": "",
+      "allowedValues": ["", "envelope-v1", "flat-json", "cef"],
+      "metadata": {
+        "description": "Webhook body format: envelope-v1 (Standard JSON, the default), flat-json (one flat object per event) or cef (one ArcSight CEF line)."
+      }
+    },
+    "webhookPreset": {
+      "type": "string",
+      "defaultValue": "",
+      "allowedValues": ["", "generic", "splunk-raw", "datadog", "sumo", "elastic-agent"],
+      "metadata": {
+        "description": "Webhook destination preset, as chosen on the TenuVault webhook channel. splunk-raw puts \"Splunk \" in front of the secret, datadog sends the Datadog log array, sumo sends no secret."
+      }
+    },
+    "webhookHeaderName": {
+      "type": "string",
+      "defaultValue": "",
+      "maxLength": 64,
+      "metadata": {
+        "description": "Optional header that carries webhookSecret, for example Authorization for Splunk HEC or DD-API-KEY for Datadog. Leave empty to use the secret as the HMAC signing key."
+      }
+    },
+    "webhookSignRequests": {
+      "type": "bool",
+      "defaultValue": false,
+      "metadata": {
+        "description": "With webhookHeaderName set: also sign each post with HMAC, using webhookSecret as the key."
       }
     },
     "mailSender": {
@@ -216,6 +247,22 @@
       {
         "name": "TenuVaultTeamsCardLayout",
         "value": "[parameters('teamsCardLayout')]"
+      },
+      {
+        "name": "TenuVaultWebhookFormat",
+        "value": "[parameters('webhookFormat')]"
+      },
+      {
+        "name": "TenuVaultWebhookPreset",
+        "value": "[parameters('webhookPreset')]"
+      },
+      {
+        "name": "TenuVaultWebhookHeaderName",
+        "value": "[parameters('webhookHeaderName')]"
+      },
+      {
+        "name": "TenuVaultWebhookSignRequests",
+        "value": "[if(parameters('webhookSignRequests'), 'true', 'false')]"
       },
       {
         "name": "TenuVaultAlertRules",

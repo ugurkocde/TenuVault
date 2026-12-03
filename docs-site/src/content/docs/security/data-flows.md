@@ -24,6 +24,7 @@ All connections use HTTPS on TCP port 443. TenuVault opens no inbound ports. Dur
 | `github.com`, `release-assets.githubusercontent.com`, `objects.githubusercontent.com` | App updates | No |
 | `api.github.com`, `raw.githubusercontent.com` | OpenIntuneBaseline content for the OpenIntuneBaseline section and My baselines | No |
 | A webhook URL you configure (optional) | Health review notifications | Counts, severities, finding keys and timestamps only |
+| A webhook address you configure for [Alerts](/notifications/#webhook) (optional): any https endpoint, Splunk HEC, Datadog logs intake, a Sumo Logic HTTP source or an Elastic Agent | Alert events, as Standard JSON, flat JSON or one CEF line | No configuration or backups. Names, ids, counts, statuses, timestamps and the names of changed settings, as listed under [Notifications](/notifications/#webhook) |
 
 TenuVault contains no analytics or crash reporting. Apart from the destinations above, it sends nothing. Feedback goes to tenuvault.com only when you click **Send feedback**. Setup diagnostics are sent only when a new install chooses **Share** after the first backup or enables sharing in Settings, and only for 30 days after that.
 

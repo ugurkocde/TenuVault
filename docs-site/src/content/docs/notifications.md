@@ -47,6 +47,67 @@ Two optional protections:
 
 Webhook addresses must be public https addresses. Localhost and private network addresses are refused. Only the address as written is checked; a public name that resolves to a private address is not detected.
 
+#### Send to a log platform
+
+**Send to** picks where the webhook posts. A preset fills in the secret header and the body format for you. It never holds a secret: you paste the token or key yourself, and it stays on this computer like any webhook secret.
+
+| Send to | Address | Secret | Body formats |
+| --- | --- | --- | --- |
+| Generic webhook | Any public https address | Optional header of your choice, optional signing | Standard JSON (default), Flat JSON, CEF |
+| Splunk HEC (raw) | `https://<host>:8088/services/collector/raw`, on Splunk Cloud `https://http-inputs-<stack>.splunkcloud.com/services/collector/raw` | HEC token in `Authorization`. Paste the token alone; TenuVault sends `Splunk <token>` | Flat JSON (default), CEF, Standard JSON |
+| Datadog | `https://http-intake.logs.<site>/api/v2/logs`, for example `datadoghq.com` or `datadoghq.eu` | API key in `DD-API-KEY` | Flat JSON |
+| Sumo Logic | The address of an HTTP Logs and Metrics Source | None: the address is the credential, so keep it private | Flat JSON (default), CEF, Standard JSON |
+| Elastic Agent | The address of the Custom HTTP Endpoint Logs integration | A secret header, `X-Elastic-Secret` by default. Set the same name and value in the integration | Flat JSON (default), Standard JSON |
+
+For Splunk, add `?sourcetype=_json` to the address when you send JSON, so Splunk extracts the fields, and turn indexer acknowledgment off for the token. For Elastic Agent, leave the integration's own HMAC check off: TenuVault signs the timestamp and the body together, which that check does not expect. Datadog gets each event as a log with `ddsource` and `service` set to `tenuvault`, `ddtags` with the tenant id and event type, and the title as `message`.
+
+**Body format** decides what the request body is:
+
+* **Standard JSON**: the full event, schema `tenuvault.notification/v1`, as described above. Channels set up before body formats existed keep sending exactly this.
+* **Flat JSON**: one flat object per event with no nested lists, easy to index. See [Flat JSON fields](#flat-json-fields).
+* **CEF**: one ArcSight Common Event Format line, sent as `text/plain`. See [CEF fields](#cef-fields).
+
+Request signing works with every format and always covers the exact body that is sent. **Send test** and **Preview event** use the channel's format, and **View** on the **Deliveries** tab shows a webhook delivery as it was sent: the body byte for byte and the headers, with secrets and the path of the address hidden.
+
+#### Flat JSON fields
+
+| Field | Value |
+| --- | --- |
+| `schema` | `tenuvault.notification.flat/v1` |
+| `eventId` | The event id, the same on every retry and in the `X-TenuVault-Event-Id` header |
+| `eventType` | The event type, for example `backup.failed` or `intune.change` |
+| `severity` | `info`, `warning` or `critical` |
+| `tenantId` | The tenant id |
+| `tenantName` | The tenant name, or `null` when unknown |
+| `occurredAt` | When it happened, ISO 8601 in UTC with milliseconds |
+| `title`, `summary` | The title and summary of the event |
+| `source` | `desktop` or `azure-watcher` |
+| `test` | `true` for a test send, else `false` |
+| `itemCount` | How many lines the event lists |
+| `moreCount` | How many further lines were left out |
+| `items` | The listed lines as one text, separated by `; `, at most 2,000 characters (UTF-16 code units), ending in `(+N more)` when lines were left out |
+| `detail_<name>` | One field per detail line of the event, named after its label in lower case with other characters as `_`, for example `detail_policies_saved`. A repeated name gets `_2`, `_3` |
+
+#### CEF fields
+
+The header is `CEF:0|UgurLabs|TenuVault|<version>|<event type>|<title>|<severity>`, where the version is the app version, or the runbook version when the Azure watcher sends it. Severity maps `info` to 3 (Low), `warning` to 6 (Medium) and `critical` to 9 (Very-High).
+
+| Key | Value |
+| --- | --- |
+| `rt` | When it happened, in milliseconds since 1970 |
+| `externalId` | The event id |
+| `cat` | The event family, for example `backup`, `restore`, `drift` or `intune` |
+| `msg` | The summary |
+| `cnt` | Lines listed plus lines left out, when the event has lines |
+| `cs1` (`cs1Label=Tenant ID`) | The tenant id |
+| `cs2` (`cs2Label=Tenant name`) | The tenant name, when known |
+| `cs3` (`cs3Label=Source`) | `desktop` or `azure-watcher` |
+| `cs4` (`cs4Label=Details`) | The detail lines as `Label: value` pairs separated by `; ` |
+| `cs5` (`cs5Label=Items`) | The listed lines, as in flat JSON |
+| `cs6` (`cs6Label=Flags`) | `test` for a test send, `truncated` when the line was shortened, or `test,truncated` |
+
+In header fields, `\` is sent as `\\` and `|` as `\|`. In extension values, `\` is sent as `\\`, `=` as `\=` and a line break as `\n`. One line is at most 4,096 bytes in UTF-8, the default payload limit of QRadar. When an event is longer, TenuVault leaves out lines from the end first, then detail lines, then shortens the summary and finally the title, and sets `cs6` to `truncated`.
+
 ### Teams channel (Workflows)
 
 Teams notifications use a Workflows incoming webhook, the supported replacement for the retired Office 365 connectors:
@@ -248,6 +309,8 @@ One full setup run looks like this. The storage account is the one from the back
   -MailSender notifications@contoso.com `
   -MailRecipients team@contoso.com
 ```
+
+The watcher webhook sends the same bodies as the desktop app (runbook 1.6.0 and later). `-WebhookFormat` picks `envelope-v1` (Standard JSON, the default), `flat-json` or `cef`, `-WebhookPreset` names the preset (`splunk-raw`, `datadog`, `sumo` or `elastic-agent`), and `-WebhookHeaderName` sends `-WebhookSecret` in that header, for example `Authorization` for Splunk or `DD-API-KEY` for Datadog. Without `-WebhookHeaderName`, `-WebhookSecret` stays the signing key, as before; add `-WebhookSignRequests` to sign as well as send the header. A watcher created from the app copies all of this from the webhook channel you pick. To change an existing watcher, run the setup script again with these parameters: **Update watcher** sends alerts, not destinations.
 
 ### Alerts in the watcher
 

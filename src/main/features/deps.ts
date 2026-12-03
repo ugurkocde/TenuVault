@@ -54,6 +54,8 @@ export interface FeatureDeps {
    * recovery authorization as `graph`.
    */
   api: (path: string, tenantId: string, body?: Record<string, unknown>, options?: { recovery?: RecoveryScope }) => Promise<Response>
+  /** The app version, sent as the CEF Device Version of webhook deliveries. */
+  appVersion?: string
   /** fetch for customer-configured endpoints (notification webhooks); never Graph or storage. */
   externalFetch: typeof fetch
   /** A system notification on this computer. */

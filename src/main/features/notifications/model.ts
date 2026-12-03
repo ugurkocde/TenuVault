@@ -2,6 +2,8 @@ import type { CardLayout } from "../../../shared/notifications/layout"
 import type { AlertConditions, AlertDelivery } from "../../../shared/notifications/alerts"
 import type { ExistingWatcher, WatcherDeployAck, WatcherDeployCapabilities, WatcherDeployMode, WatcherDeployPlan, WatcherDeployState, WatcherDeployStep, WatcherDeployStepId, WatcherFinding, WatcherGraphRoleStatus } from "../../../shared/notifications/watcher-deploy"
 import { NOTIFICATION_EVENT_TYPES, type NotificationEnvelope, type NotificationEventType, type NotificationSeverity } from "../../../shared/notifications/envelope"
+import type { WebhookFormat } from "../../../shared/notifications/formats"
+import type { WebhookPreset } from "../../../shared/notifications/webhook-presets"
 
 /** Stored notification records. Secret values live only in these records and never reach the renderer. */
 
@@ -33,9 +35,23 @@ export interface ChannelRecord {
   /** Static header value, also used as the HMAC signing secret when signRequests is on. */
   headerValue: string | null
   signRequests: boolean
+  /**
+   * Webhook body format. Missing on channels saved before formats existed, which read as
+   * envelope-v1 and send the same bytes as before (see channelFormat).
+   */
+  format?: WebhookFormat
+  /** Webhook preset that filled in the header and format. Missing reads as generic. */
+  preset?: WebhookPreset
   recipients: EmailRecipient[]
   lastDelivery: DeliveryResult | null
   deliveries: DeliveryResult[]
+}
+
+/** How a webhook delivery was built, kept so the Deliveries view rebuilds the same body. */
+export interface SentAs {
+  format: WebhookFormat
+  preset: WebhookPreset
+  deviceVersion: string
 }
 
 export interface RuleRecord {
@@ -76,6 +92,8 @@ export interface OutboxRecord {
   lastError: string | null
   lastStatus: number | null
   sentAt: string | null
+  /** Webhooks only: the format of the last attempt. */
+  sentAs?: SentAs
 }
 
 /** Conditional Access change watching: its own position in the Entra audit log. */

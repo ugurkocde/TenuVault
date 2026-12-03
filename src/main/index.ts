@@ -841,6 +841,7 @@ async function bootstrap(): Promise<void> {
       tenantProfile: (tenantId) => tenantProfile(tenantId),
       restoreAccessRecentlyVerified: tenant => restoreAccessRecentlyVerified(tenant),
     }),
+    appVersion: app.getVersion(),
     // Outside the bridge: only customer-configured endpoints use it.
     externalFetch: withNetworkErrors(chromiumFetch),
     get printPdf(): FeatureDeps["printPdf"] {
