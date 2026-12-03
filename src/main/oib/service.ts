@@ -9,14 +9,14 @@ import { writeBlocker } from "../../shared/intune/restore-plan"
 import { normalizeScope } from "../../shared/intune/scope"
 import { policySettingIndex, VALIDATED_FOLDERS, validatePolicy } from "../../shared/oib/compare"
 import { extractOibId } from "../../shared/oib/manifest"
-import { compareToTenant } from "../../shared/oib/match"
+import { compareToTenant, policyVersion } from "../../shared/oib/match"
 import { definitionIdsOf, describePolicy, policyChanges, type OibPolicyChanges, type OibPolicySettings } from "../../shared/oib/policy-settings"
 import { replaceTenantVariables } from "../../shared/oib/variables"
 import { AssignmentSpecError, REPORTS_SET_AS_DIRECT, alreadyTargeted, assignmentKey, assignmentsFor, excludesFor, assignsAnything, conflictingGroups, directAssignments, emptySpec, groupOf, mergeAssignments, oibScope, parseSpec, sameAssignments, writableAssignment, type OibAssignmentSpec } from "../../shared/oib/assignments"
 import { isFullValidation, OIB_BACKUP_REUSE_MINUTES, OIB_PLATFORMS, type DeployItem, type OibApproval, type ReassignedObject, type RunObject, type UpdatedObject, type OibAssignMode, type OibPolicyAssignments, type OibBackupChoice, type OibBackupOptions, type OibComparison, type OibPlatform, type OibProgress, type OibRecentBackup, type OibRun, type PolicyValidation, type TenantPolicy, type UndoResult, type ValidationRun } from "../../shared/oib/types"
 import { backupGaps, describeMissing, describeStatus, folderLabel } from "../backup/completeness"
 import { oibIdentity } from "../../shared/oib/identity"
-import { activeOibCustomizations, annotateValidation, settingValueHash } from "./acceptance"
+import { activeOibCustomizations, annotateValidation, settingValueHash, tenantContentHash, versionAcceptance } from "./acceptance"
 import { createCustomization, listCustomizations, retireCustomization } from "../features/standards/service"
 import { apiBody, type FeatureDeps } from "../features/deps"
 import { withTenantWrite } from "../features/write-lock"
@@ -323,8 +323,25 @@ async function compare(body: RecordJson): Promise<OibComparison> {
   const tenant = tenantOf(body.tenantId)
   const pack = await loadPack(platform, body.commit, body.tag)
   const { token } = await tokenFor(body)
-  const tenantPolicies = await inventory(graphCaller(token), packFolders(pack))
+  const graph = graphCaller(token)
+  const tenantPolicies = await inventory(graph, packFolders(pack))
   const { matches, deprecated } = compareToTenant(pack.catalog.policies, pack.catalog.deprecated, tenantPolicies)
+  const now = features?.now() ?? new Date()
+  const records = features ? listCustomizations(features, tenant) : []
+  const candidates = matches.filter(match => match.status === "outdated" && match.tenant &&
+    activeOibCustomizations(records, { platform, oibId: match.tenant.oibId, policyBaseName: oibIdentity(platform, match.tenant.name, undefined).policyBaseName }, now)
+      .some(entry => entry.kind === "policy-version" && entry.tenantPolicyVersion === match.tenantVersion))
+  for (let i = 0; i < candidates.length; i += 2) {
+    await Promise.all(candidates.slice(i, i + 2).map(async match => {
+      const target = match.tenant!
+      try {
+        const observed = await versionEvidence(graph, platform, target)
+        if (observed.version === match.tenantVersion) match.accepted = versionAcceptance(records, observed.identity, observed.version, observed.hash, now)
+      } catch {
+        // An unreadable policy cannot be confirmed as accepted.
+      }
+    }))
+  }
   return {
     tenantId: tenant, platform, commit: pack.catalog.commit, reference: pack.catalog.reference,
     comparedAt: new Date().toISOString(), tenantPolicyCount: tenantPolicies.length, matches, deprecated,
@@ -1320,6 +1337,41 @@ async function acceptSettings(body: RecordJson) {
   return annotateValidation(policy, listCustomizations(deps, tenant), deps.now())
 }
 
+async function versionEvidence(graph: GraphCall, platform: OibPlatform, target: TenantPolicy) {
+  const type = typeForFolder(target.folder)!
+  const live = await readLive(graph, type, target.id)
+  const name = live?.[type.nameKey]
+  if (!live || typeof name !== "string") throw new FrameworkError("The tenant policy could not be read. Compare again.", 409)
+  return { name, identity: oibIdentity(platform, name, live.description), version: policyVersion(name), hash: tenantContentHash(target.folder, live) }
+}
+
+async function acceptVersion(body: RecordJson) {
+  const { tenant, deps, owner } = acceptanceContext(body)
+  const options = acceptanceOptions(body, deps.now())
+  const platform = platformOf(body.platform)
+  const pack = await loadPack(platform, body.commit, body.tag)
+  const { token } = await tokenFor(body)
+  const graph = graphCaller(token)
+  const inventoryItems = await inventory(graph, packFolders(pack))
+  const { matches } = compareToTenant(pack.catalog.policies, pack.catalog.deprecated, inventoryItems)
+  const match = matches.find(match => match.source === body.source && match.tenant?.id === body.targetId && match.status === "outdated")
+  if (!match?.tenant) throw new FrameworkError("This policy no longer has an update available. Compare again.", 409)
+  const { name, identity, version, hash } = await versionEvidence(graph, platform, match.tenant)
+  if (version !== match.tenantVersion || (version ?? null) !== (body.tenantVersion ?? null)) throw new FrameworkError("The tenant version changed. Compare again.", 409)
+  const existing = listCustomizations(deps, tenant)
+  const active = versionAcceptance(existing, identity, version, hash, deps.now())
+  if (active) return active
+  for (const entry of activeOibCustomizations(existing, identity, deps.now()).filter(entry => entry.kind === "policy-version")) {
+    retireCustomization(deps, tenant, entry.id, "Accepted the current policy version.", owner || null)
+  }
+  const created = createCustomization(deps, tenant, {
+    ...options, ...identity, source: "oib", kind: "policy-version", tenantPolicyVersion: version, tenantContentHash: hash,
+    title: name, settingKey: "Policy version", value: version ?? null, installId: null, baselineReference: pack.catalog.reference,
+    policyName: name, owner,
+  }, owner || null)
+  return versionAcceptance([created], identity, version, hash, deps.now())
+}
+
 function unaccept(body: RecordJson) {
   const { tenant, deps, owner } = acceptanceContext(body)
   const entry = listCustomizations(deps, tenant).find(entry => entry.id === body.id && entry.source === "oib")
@@ -1388,7 +1440,7 @@ export async function handleOib(body: RecordJson): Promise<unknown> {
       return progress.get(body.scope === "validate" ? `${tenant}:validate` : tenant) ?? null
     }
     case "oib-accept":
-      return acceptSettings(body)
+      return body.kind === "policy-version" ? acceptVersion(body) : acceptSettings(body)
     case "oib-unaccept":
       return unaccept(body)
     case "oib-validate":

@@ -32,7 +32,7 @@ export function ambiguousReason(match: PolicyMatch): string {
 export function StatusBadge({ match }: { match: PolicyMatch }) {
   const versions = match.status === "outdated" || match.status === "newer" ? versionText(match) : ""
   return <span className="flex flex-wrap gap-2 text-xs">
-    <span className={cn("inline-flex items-center gap-1 rounded-full px-2 py-0.5", STATUS_TONES[match.status])}>{match.status === "duplicate" && <AlertTriangle className="h-3 w-3" aria-hidden="true" />}{STATUS_LABELS[match.status]}{versions && `: ${versions}`}</span>
+    <span className={cn("inline-flex items-center gap-1 rounded-full px-2 py-0.5", match.accepted ? STATUS_TONES.current : STATUS_TONES[match.status])}>{match.status === "duplicate" && <AlertTriangle className="h-3 w-3" aria-hidden="true" />}{match.accepted ? "Accepted" : STATUS_LABELS[match.status]}{versions && `: ${versions}`}</span>
     {match.method && <span className="rounded-full bg-white px-2 py-0.5 text-gray-600" title={match.method === "oibid" ? "Matched by the OIBID in the policy description" : "Matched by policy name (no OIBID available)"}>{match.method === "oibid" ? "OIBID" : "Name"}</span>}
   </span>
 }

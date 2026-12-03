@@ -7,7 +7,7 @@ import { policyTypeName } from "../../../shared/oib/licensing"
 import type { ReportPayload } from "../../../shared/oib/report"
 import { OIB_PLATFORMS, type MatchStatus, type OibPlatform } from "../../../shared/oib/types"
 import { PlanBadge } from "../UpgradeNote"
-import { button, card, PlatformPicker, platformsLabel, primary, StatCard, useOibTenant, versionsLabel, type LoadedPlatform, type Selections } from "./common"
+import { button, card, errorText, oibRequest, PlatformPicker, platformsLabel, primary, StatCard, useOibTenant, versionsLabel, type LoadedPlatform, type Selections } from "./common"
 import { RunsList } from "./DeployPanel"
 import { batchFor } from "./deploy-sequence"
 import { ActionBar, FlowShell } from "./FlowShell"
@@ -23,12 +23,13 @@ import { ReviewDeploy, type DeployJob, type DeployOutcome } from "./ReviewDeploy
 export { joinRows, MatchNotes, StatusBadge }
 
 type Mode = "create" | "update"
-type Filter = "all" | MatchStatus | "legacy"
+type Filter = "all" | MatchStatus | "legacy" | "accepted"
 type Step = "platforms" | "compare" | "review"
 
 const STEPS = [{ id: "platforms", label: "Platforms" }, { id: "compare", label: "Compare" }, { id: "review", label: "Review and deploy" }]
-const FILTERS: Filter[] = ["all", "outdated", "missing", "newer", "current", "duplicate", "legacy"]
-const filterLabel = (f: Filter) => f === "all" ? "All" : f === "legacy" ? "Other copies" : STATUS_LABELS[f]
+const FILTERS: Filter[] = ["all", "outdated", "accepted", "missing", "newer", "current", "duplicate", "legacy"]
+const filterLabel = (f: Filter) => f === "all" ? "All" : f === "legacy" ? "Other copies" : f === "accepted" ? "Accepted" : STATUS_LABELS[f]
+const displayStatus = (r: MatchRow) => r.match.accepted ? "accepted" : r.match.status
 const selectable = (r: MatchRow) => r.match.status === "missing" || r.match.status === "outdated"
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
@@ -44,19 +45,19 @@ const chosenPlatforms = new Map<string, OibPlatform[]>()
 
 function comparisonReport(loaded: LoadedPlatform[], tenantId: string, tenantName: string): ReportPayload {
   const rows = joinRows(loaded)
-  const order: MatchStatus[] = ["outdated", "missing", "duplicate", "newer", "current"]
+  const order = ["accepted", "outdated", "missing", "duplicate", "newer", "current"] as const
   return {
     tenantId,
     title: "OpenIntuneBaseline deployment comparison",
     eyebrow: "OpenIntuneBaseline comparison",
     subtitle: `OpenIntuneBaseline ${versionsLabel(loaded.map(l => l.catalog))}`,
     meta: [["Tenant", tenantName], ["Compared", formatReportDate(loaded[0]?.comparison.comparedAt ?? new Date().toISOString())], ["Tenant policies read", String(loaded.reduce((sum, l) => sum + l.comparison.tenantPolicyCount, 0))], ["Matching", "OIBID in the policy description, then policy name without version. Settings are not compared; see Policy Validation."]],
-    summary: order.map(status => [STATUS_LABELS[status], String(rows.filter(r => r.match.status === status).length)]),
+    summary: order.map(status => [filterLabel(status), String(rows.filter(r => displayStatus(r) === status).length)]),
     sections: [
       ...order.map(status => ({
-        heading: STATUS_LABELS[status],
+        heading: filterLabel(status),
         columns: ["Platform", "Type", "OIB policy", "Tenant policy", "Versions", "Match"],
-        rows: rows.filter(r => r.match.status === status).map(r => [OIB_PLATFORMS[r.platform].label, policyTypeName(r.policy.policyType), r.policy.name,
+        rows: rows.filter(r => displayStatus(r) === status).map(r => [OIB_PLATFORMS[r.platform].label, policyTypeName(r.policy.policyType), r.policy.name,
           r.match.tenant?.name ?? r.match.matches?.map(m => `${m.name} (${m.id})`).join("\n") ?? "", versionText(r.match), r.match.method === "oibid" ? "OIBID" : r.match.method === "name" ? "Name" : ""]),
       })),
       { heading: "Other copies still deployed", note: "Older versions or extra copies next to the matched policy. They keep applying until removed.", columns: ["OIB policy", "Other copy in the tenant"], rows: rows.flatMap(r => r.match.legacy.map(l => [r.policy.name, `${l.name} (${l.id})`])) },
@@ -75,6 +76,10 @@ export function ExistingDeployment({ selections }: { selections: Selections }) {
   const loader = usePlatformLoader(tenant, selections, platforms)
   const [filter, setFilter] = useState<Filter>("all")
   const [selected, setSelected] = useState<Map<string, Mode>>(new Map())
+  const [accepting, setAccepting] = useState<string | null>(null)
+  const [reasonInput, setReason] = useState("")
+  const [acceptanceBusy, setAcceptanceBusy] = useState(false)
+  const [acceptanceError, setAcceptanceError] = useState("")
   const pdf = useSaveNotice()
   const exportButton = useRef<HTMLButtonElement>(null)
   // An undo finished while the review was open; the comparison is read again on the way back.
@@ -115,11 +120,11 @@ export function ExistingDeployment({ selections }: { selections: Selections }) {
     else setStep(next as Step)
   }
 
-  const count = (f: Filter) => f === "all" ? rows.length : f === "legacy" ? rows.filter(r => r.match.legacy.length).length : rows.filter(r => r.match.status === f).length
-  const shown = rows.filter(r => filter === "all" || (filter === "legacy" ? r.match.legacy.length > 0 : r.match.status === filter))
+  const count = (f: Filter) => f === "all" ? rows.length : f === "legacy" ? rows.filter(r => r.match.legacy.length).length : rows.filter(r => displayStatus(r) === f).length
+  const shown = rows.filter(r => filter === "all" || (filter === "legacy" ? r.match.legacy.length > 0 : displayStatus(r) === filter))
   const chosen = rows.filter(r => selected.has(rowKey(r)))
   const hidden = chosen.length - shown.filter(r => selected.has(rowKey(r))).length
-  const open = rows.filter(r => selectable(r) && !selected.has(rowKey(r)))
+  const open = rows.filter(r => selectable(r) && !r.match.accepted && !selected.has(rowKey(r)))
   const toggle = (r: MatchRow) => setSelected(s => { const next = new Map(s); next.has(rowKey(r)) ? next.delete(rowKey(r)) : next.set(rowKey(r), defaultMode(r)); return next })
   // Pro updates outdated policies in place by default (assignments kept); otherwise the new version is created alongside.
   const defaultMode = (r: MatchRow): Mode => canUpdate && r.match.status === "outdated" && r.match.tenant ? "update" : "create"
@@ -129,6 +134,29 @@ export function ExistingDeployment({ selections }: { selections: Selections }) {
     : { source: r.policy.source, mode: "create" as const }))).filter(b => b.items.length)
   const alongside = chosen.filter(r => r.match.status === "outdated" && selected.get(rowKey(r)) === "create")
   const loading = loader.busy || (loader.failed.length > 0 && !loader.loaded.length)
+
+  async function changeAcceptance(row: MatchRow) {
+    const catalog = loader.loaded.find(l => l.catalog.platform === row.platform)?.catalog
+    if (!catalog || !tenant) return
+    setAcceptanceBusy(true)
+    setAcceptanceError("")
+    try {
+      if (row.match.accepted) {
+        await oibRequest({ action: "oib-unaccept", tenantId: tenant.tenantId, id: row.match.accepted.id })
+      } else {
+        await oibRequest({ action: "oib-accept", kind: "policy-version", tenantId: tenant.tenantId, appId: tenant.appId,
+          platform: row.platform, commit: catalog.commit, tag: catalog.tag, source: row.policy.source, targetId: row.match.tenant?.id,
+          tenantVersion: row.match.tenantVersion, reason: reasonInput })
+        setSelected(current => { const next = new Map(current); next.delete(rowKey(row)); return next })
+      }
+      setAccepting(null)
+      loader.retry(row.platform)
+    } catch (error) {
+      setAcceptanceError(errorText(error))
+    } finally {
+      setAcceptanceBusy(false)
+    }
+  }
 
   function next(finishedJob: DeployJob) {
     const changed = (finishedJob.result ?? []).some(o => o.run && (o.run.created.length || o.run.updated.length))
@@ -158,7 +186,7 @@ export function ExistingDeployment({ selections }: { selections: Selections }) {
       </> : <>
         {loader.failed.length > 0 && <div className="mb-5"><LoadProgress loader={loader} platforms={loader.failed} selections={selections} /></div>}
         <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-6">
-          <StatCard label="Up to date" value={count("current")} tone="green" />
+          <StatCard label="Up to date" value={count("current") + count("accepted")} detail={count("accepted") ? `${count("accepted")} accepted` : undefined} tone="green" />
           <StatCard label="Update available" value={count("outdated")} tone="amber" />
           <StatCard label="New policies" value={count("missing")} tone="blue" />
           <StatCard label="Newer than OIB" value={count("newer")} />
@@ -174,6 +202,7 @@ export function ExistingDeployment({ selections }: { selections: Selections }) {
           <button type="button" className={button} onClick={compare}><RefreshCw className="h-4 w-4" aria-hidden="true" />Compare again</button>
           <button ref={exportButton} type="button" className={button} disabled={pdf.saving || !rows.length} onClick={() => void pdf.save(() => savePdf(comparisonReport(loader.loaded, tenant.tenantId, tenant.name), `OIB existing deployment comparison ${tenant.name} ${new Date().toISOString().slice(0, 10)}`))}><FileText className="h-4 w-4" aria-hidden="true" />Export PDF</button>
         </div>
+        {acceptanceError && <p role="alert" className="mt-3 text-sm text-red-800">{acceptanceError}</p>}
         <ul className="mt-4 divide-y divide-gray-100 overflow-hidden rounded-2xl bg-gray-50">{shown.map(r => {
           const k = rowKey(r), mode = selected.get(k), reason = disabledReason(r)
           const catalog = loader.loaded.find(l => l.catalog.platform === r.platform)?.catalog
@@ -186,6 +215,22 @@ export function ExistingDeployment({ selections }: { selections: Selections }) {
               <p className="text-gray-900">{r.policy.name}<span className="ml-2 text-xs text-gray-500">{OIB_PLATFORMS[r.platform].label} · {policyTypeName(r.policy.policyType)}</span></p>
               {r.match.tenant && <p className="mt-1 text-xs text-gray-600">Tenant policy: {r.match.tenant.name}</p>}
               <div className="mt-1"><StatusBadge match={r.match} /></div>
+              {r.match.status === "outdated" && <div className="mt-2 text-xs">
+                {r.match.accepted ? <>
+                  <span>{new Date(r.match.accepted.acceptedAt).toLocaleDateString()}{r.match.accepted.reason && ` · ${r.match.accepted.reason}`}</span>
+                  <button type="button" className="ml-2 text-blue-700 underline" disabled={acceptanceBusy} onClick={() => void changeAcceptance(r)}>Undo</button>
+                </> : accepting === k ? <form aria-label="Confirm keeping this version" className="space-y-2 rounded-xl bg-white p-3" onSubmit={event => {
+                  event.preventDefault()
+                  void changeAcceptance(r)
+                }}>
+                  <p>This policy counts as up to date until its version or settings change.</p>
+                  <label className="block">Reason (optional)<input className="mt-1 block w-full rounded border p-2" value={reasonInput} maxLength={700} onChange={event => setReason(event.target.value)} /></label>
+                  <div className="flex gap-2">
+                    <button type="button" className={button} disabled={acceptanceBusy} onClick={() => setAccepting(null)}>Cancel</button>
+                    <button type="submit" className={primary} disabled={acceptanceBusy}>Keep this version</button>
+                  </div>
+                </form> : <button type="button" className={button} disabled={acceptanceBusy} onClick={() => { setReason(""); setAccepting(k) }}>Keep this version</button>}
+              </div>}
               {reason && r.match.status !== "current" && <p className="mt-1 text-xs text-gray-600">{reason}</p>}
               {r.match.legacy.length > 0 && <div className="mt-1 text-xs text-amber-800"><p>{r.match.legacy.length === 1 ? "Another copy" : "Other copies"} of this policy also deployed (older versions or extra copies), review for removal; {r.match.legacy.length === 1 ? "it keeps" : "they keep"} applying until removed:</p><ul className="mt-1 list-disc space-y-0.5 pl-5">{r.match.legacy.map(l => <li key={l.id}>{l.name}<span className="ml-2 font-mono opacity-80">{l.id}</span></li>)}</ul></div>}
               {r.policy.status === "deprecated" && <p className="mt-1 text-xs text-amber-800">Deprecated{r.policy.replacements.length ? `; replaced by ${r.policy.replacements.map(x => x.name).join(", ")}` : ""}.</p>}

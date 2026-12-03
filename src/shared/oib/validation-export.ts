@@ -23,4 +23,3 @@ export function validationDeviations(result: PolicyValidation): string[][] {
     ...result.result.tenantOnly.map(d => [d.accepted ? "Accepted" : "Only in tenant", d.label, "(not set)", d.tenantValue ?? "(configured)", note(d)]),
   ]
 }
-

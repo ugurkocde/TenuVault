@@ -135,6 +135,7 @@ export interface TenantPolicy {
 export type MatchStatus = "missing" | "current" | "outdated" | "newer" | "duplicate"
 
 export interface PolicyMatch {
+  accepted?: OibAcceptance
   source: string
   status: MatchStatus
   method?: "oibid" | "name"

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { annotateValidation, settingValueHash, type Customization } from "../src/main/oib/acceptance"
+import { annotateValidation, settingValueHash, tenantContentHash, versionAcceptance, type Customization } from "../src/main/oib/acceptance"
 import { oibIdentity, sameOibIdentity } from "../src/shared/oib/identity"
 import type { PolicyValidation } from "../src/shared/oib/types"
 import { validationDeviations } from "../src/shared/oib/validation-export"
@@ -47,4 +47,12 @@ describe("OIB setting acceptance", () => {
     expect(sameOibIdentity({ ...identity, oibId: "x" }, oibIdentity("windows", "Baseline - v4.0", ""))).toBe(true)
     expect(sameOibIdentity(identity, { ...identity, platform: "macos" })).toBe(false)
   })
+})
+
+it("accepts only the recorded policy version and content", () => {
+  const hash = tenantContentHash("CompliancePolicies", { passwordRequired: false, displayName: "Baseline - v3.4" })
+  const record = { ...accepted, kind: "policy-version", tenantPolicyVersion: "3.4", tenantContentHash: hash } as Customization
+  expect(versionAcceptance([record], identity, "3.4", hash, now)?.id).toBe(record.id)
+  expect(versionAcceptance([record], identity, "3.5", hash, now)).toBeUndefined()
+  expect(versionAcceptance([record], identity, "3.4", tenantContentHash("CompliancePolicies", { passwordRequired: true }), now)).toBeUndefined()
 })
