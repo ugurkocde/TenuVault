@@ -1,6 +1,7 @@
 import { isGuid } from "./security"
 
-const SCHEDULE_PREFIX = "tenuvault:v1:open-schedule?tenant="
+export const BACKUP_TOAST_PROTOCOL = "tenuvault"
+const SCHEDULE_PREFIX = `${BACKUP_TOAST_PROTOCOL}:v1:open-schedule?tenant=`
 const SCHEDULE_ARGUMENT_LENGTH = SCHEDULE_PREFIX.length + 36 * 2 + "&id=".length
 
 export function backupToastArgument(tenantId: string, toastId: string): string {
@@ -30,11 +31,19 @@ export function parseForwardedBackupToast(data: unknown): ReturnType<typeof pars
   return parseBackupToastArgument(field?.value)
 }
 
+export function parseBackupToastArgv(argv: readonly string[]): ReturnType<typeof parseBackupToastArgument> {
+  for (const arg of argv.slice(1)) {
+    const activation = parseBackupToastArgument(arg)
+    if (activation) return activation
+  }
+}
+
 function escapeXml(value: string): string {
   return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;").replaceAll("'", "&apos;").replaceAll("\r", "&#13;")
 }
 
-export function backupToastXml(title: string, body: string, argument: string): string {
-  return `<toast launch="${escapeXml(argument)}"><visual><binding template="ToastGeneric"><text>${escapeXml(title)}</text><text>${escapeXml(body)}</text></binding></visual></toast>`
+export function backupToastXml(title: string, body: string, argument: string, useProtocol = false): string {
+  const activation = useProtocol ? ' activationType="protocol"' : ""
+  return `<toast${activation} launch="${escapeXml(argument)}"><visual><binding template="ToastGeneric"><text>${escapeXml(title)}</text><text>${escapeXml(body)}</text></binding></visual></toast>`
 }

@@ -97,7 +97,7 @@ import { BackupScopes } from "./backup/scopes"
 import { includedTypes, normalizeScope, type BackupScope } from "../shared/intune/scope"
 import { RefusalLog, refuseUnlicensedBackup } from "./backup/refusals"
 import { FailedAttemptLog, recordPlanRefusal } from "./backup/failed-attempts"
-import { backupToastArgument, parseBackupToastArgument, parseForwardedBackupToast } from "../shared/backup-toast"
+import { BACKUP_TOAST_PROTOCOL, backupToastArgument, parseBackupToastArgument, parseBackupToastArgv, parseForwardedBackupToast } from "../shared/backup-toast"
 import { backupTenantLabel, navigateToBackupSchedule, notifyBackupFailure } from "./backup/notifications"
 import { BackupKeys } from "./backup/keys"
 import { readBackupSettings } from "./backup/settings"
@@ -174,6 +174,7 @@ const LOCAL_FOLDER_KEY = "backup.localFolder"
 
 const useToastActivator = process.platform === "win32" && app.isPackaged && !__TV_LAB_BUILD__
 const logToastActivation = useToastActivator ? scheduledRunLog(app.getPath("logs"), "backup-toast.log") : undefined
+let backupToastProtocolRegistered = false
 let resolveEmbeddingActivation: ((argument: string) => void) | undefined
 const embeddingActivation = useToastActivator && isToastEmbeddingLaunch(process.argv)
   ? new Promise<string>(resolve => { resolveEmbeddingActivation = resolve })
@@ -210,8 +211,16 @@ if (__TV_LAB_BUILD__) {
   })
 }
 
+const launchedFromBackupToast = useToastActivator && instanceAction(process.argv) === "open"
+  ? parseBackupToastArgv(process.argv)
+  : undefined
+const protocolLaunchData = launchedFromBackupToast
+  ? { backupToastArgument: backupToastArgument(launchedFromBackupToast.tenantId, launchedFromBackupToast.toastId) }
+  : undefined
+if (launchedFromBackupToast) logToastActivation?.("protocol-launch")
 // A second instance would share the encrypted stores and overwrite the first one's changes.
-const shouldStart = !!embeddingActivation || app.requestSingleInstanceLock()
+const shouldStart = !!embeddingActivation || app.requestSingleInstanceLock(protocolLaunchData)
+if (shouldStart && launchedFromBackupToast) routeToastActivation(launchedFromBackupToast)
 if (!shouldStart) app.exit(0)
 
 // Route code that calls its own API (audit logging) builds URLs from this origin.
@@ -1301,7 +1310,7 @@ async function bootstrap(): Promise<void> {
   if (embeddingActivation || pending.length) logToastActivation?.(`pending-activations-drained count=${pending.length}`)
   for (const activation of pending) handleToastActivation(activation)
   const notifyFailure = (tenantId: string, name: string, message: string, trigger: "scheduled" | "tray") => {
-    notifyBackupFailure({ tenantId, name }, message, trigger, openBackupSchedule, showBackupNotice, useToastActivator)
+    notifyBackupFailure({ tenantId, name }, message, trigger, openBackupSchedule, showBackupNotice, useToastActivator, backupToastProtocolRegistered)
   }
 
   const refusals = new RefusalLog(appStore, () => mainWindow?.webContents.send("schedules:refusalsChanged"))
@@ -2985,7 +2994,7 @@ app.on("second-instance", (_event, argv, _cwd, additionalData) => {
   if (action === "open") {
     const activation = useToastActivator ? parseForwardedBackupToast(additionalData) : undefined
     if (activation) {
-      logToastActivation?.("forwarded-activation-received")
+      logToastActivation?.(isToastEmbeddingLaunch(argv) ? "forwarded-activation-received" : "protocol-activation-received")
       routeToastActivation(activation)
     } else showWindow()
   }
@@ -3037,6 +3046,11 @@ if (shouldStart) void app.whenReady().then(async () => {
       app.exit(0)
       return
     }
+  }
+  if (useToastActivator) {
+    // Register for the current Windows user, including when a scheduled run posts the first toast.
+    backupToastProtocolRegistered = app.setAsDefaultProtocolClient(BACKUP_TOAST_PROTOCOL)
+    logToastActivation?.(`protocol-registration registered=${backupToastProtocolRegistered}`)
   }
   await bootstrap()
 }).catch((error: unknown) => {

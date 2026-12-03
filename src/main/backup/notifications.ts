@@ -26,6 +26,7 @@ export function notifyBackupFailure(
   openSchedule: (tenantId: string, toastId?: string) => void,
   display: (notification: Notification) => void = notification => notification.show(),
   useToastActivator = false,
+  useProtocol = false,
 ): void {
   if (!Notification.isSupported()) return
   const title = `${trigger === "tray" ? "Tray" : "Scheduled"} backup of ${backupTenantLabel(tenant)} failed`
@@ -33,7 +34,7 @@ export function notifyBackupFailure(
   const notification = new Notification({
     title,
     body: message,
-    ...(toastId && { toastXml: backupToastXml(title, message, backupToastArgument(tenant.tenantId, toastId)) }),
+    ...(toastId && { toastXml: backupToastXml(title, message, backupToastArgument(tenant.tenantId, toastId), useProtocol) }),
   })
   notification.on("click", () => openSchedule(tenant.tenantId, toastId))
   display(notification)
