@@ -1,17 +1,24 @@
 import { isGuid } from "./security"
 
 const SCHEDULE_PREFIX = "tenuvault:v1:open-schedule?tenant="
+const SCHEDULE_ARGUMENT_LENGTH = SCHEDULE_PREFIX.length + 36 * 2 + "&id=".length
 
 export function backupToastArgument(tenantId: string, toastId: string): string {
   return `${SCHEDULE_PREFIX}${tenantId}&id=${toastId}`
 }
 
-export function parseBackupToastArgument(argument: string): { tenantId: string; toastId: string } | undefined {
-  if (!argument.startsWith(SCHEDULE_PREFIX)) return
+export function parseBackupToastArgument(argument: unknown): { tenantId: string; toastId: string } | undefined {
+  if (typeof argument !== "string" || argument.length !== SCHEDULE_ARGUMENT_LENGTH || !argument.startsWith(SCHEDULE_PREFIX)) return
   const [tenantId, toastId] = argument.slice(SCHEDULE_PREFIX.length).split("&id=")
   if (isGuid(tenantId) && isGuid(toastId) && argument === backupToastArgument(tenantId, toastId)) {
     return { tenantId: tenantId.toLowerCase(), toastId: toastId.toLowerCase() }
   }
+}
+
+export function parseForwardedBackupToast(data: unknown): ReturnType<typeof parseBackupToastArgument> {
+  if (!data || typeof data !== "object" || Array.isArray(data)) return
+  const field = Object.getOwnPropertyDescriptor(data, "backupToastArgument")
+  return parseBackupToastArgument(field?.value)
 }
 
 function escapeXml(value: string): string {

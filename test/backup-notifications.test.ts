@@ -6,11 +6,12 @@ import { transformSync } from "esbuild"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { NetworkUnreachableError } from "../src/main/api/network-error"
 import { BackupEngine, type BackupJob } from "../src/main/backup/engine"
+import { instanceAction, isToastEmbeddingLaunch } from "../src/main/backup/headless-run"
 import { backupTenantLabel, navigateToBackupSchedule, notifyBackupFailure } from "../src/main/backup/notifications"
 import { RefusalLog, refuseUnlicensedBackup } from "../src/main/backup/refusals"
 import { BackupScheduler, notifiedStatus, reportsResult, runUnattended, scheduledResult, type ScheduledRunResult } from "../src/main/backup/scheduler"
 import { isLocalAccount } from "../src/main/storage/blob-emulator"
-import { backupToastArgument, backupToastXml, parseBackupToastArgument } from "../src/shared/backup-toast"
+import { backupToastArgument, backupToastXml, parseBackupToastArgument, parseForwardedBackupToast } from "../src/shared/backup-toast"
 import { isGuid } from "../src/shared/security"
 import { localStorageAccountName } from "../src/shared/constants"
 import type { BackupRefusal } from "../src/shared/ipc"
@@ -204,6 +205,22 @@ describe("Windows backup toast activation", () => {
     expect(parseBackupToastArgument(value)).toBeUndefined()
   })
 
+  it("accepts a forwarded schedule activation", () => {
+    expect(parseForwardedBackupToast({ backupToastArgument: argument })).toEqual({ tenantId: tenant.tenantId, toastId })
+  })
+
+  it("rejects malformed or oversized forwarded activations", () => {
+    const invalid = [
+      undefined, null, argument, [argument], {}, { backupToastArgument: 1 },
+      Object.create({ backupToastArgument: argument }),
+      Object.assign([], { backupToastArgument: argument }),
+      { backupToastArgument: argument.replace("open-schedule", "open-dashboard") },
+      { backupToastArgument: argument.replace(toastId, "invalid") },
+      { backupToastArgument: argument + "x".repeat(4096) },
+    ]
+    for (const data of invalid) expect(parseForwardedBackupToast(data)).toBeUndefined()
+  })
+
   it("escapes the title, body and launch argument", () => {
     expect(backupToastXml(`Title <>&"'`, `Body <>&"'`, argument)).toBe(
       `<toast launch="${argument.replace("&", "&amp;")}"><visual><binding template="ToastGeneric">` +
@@ -211,14 +228,27 @@ describe("Windows backup toast activation", () => {
     )
   })
 
-  function activationFixture(connected: boolean, interactiveReady: boolean) {
+  const registrationSource = index.slice(index.indexOf("const useToastActivator ="), index.indexOf("// Route code"))
+  const secondInstanceSource = index.slice(index.indexOf('app.on("second-instance"'), index.indexOf('app.on("before-quit", () => {\n  quitting'))
+  const startupSource = index.slice(index.indexOf("if (shouldStart) void app.whenReady()"))
+
+  function activationFixture(connected: boolean, interactiveReady: boolean, earlyClick?: string) {
     const { window, webContents } = windowFixture()
     let activate!: (details: { type: string; arguments: string }) => void
+    const app = Object.assign(new EventEmitter(), {
+      isPackaged: true, setAppUserModelId: vi.fn(), setToastActivatorCLSID: vi.fn(),
+      requestSingleInstanceLock: () => true,
+    })
     const dependencies = {
+      app,
+      process: { platform: "win32", argv: ["TenuVault"] },
+      __TV_LAB_BUILD__: false,
       connectedTenantIds: () => connected ? [tenant.tenantId] : [],
       isGuid,
+      instanceAction,
+      isToastEmbeddingLaunch,
       parseBackupToastArgument,
-      useToastActivator: true,
+      parseForwardedBackupToast,
       Notification: { handleActivation: (callback: typeof activate) => { activate = callback } },
       navigateToBackupSchedule,
       createWindow: vi.fn(),
@@ -229,26 +259,86 @@ describe("Windows backup toast activation", () => {
       let pendingBackupSchedule, openRequested, startInteractive
       let interactiveReady = initiallyReady
       const mainWindow = initiallyReady ? runningWindow : null
+      ${registrationSource}
+      deliverEarlyClick()
       ${activationSource}
       ${windowSource}
+      ${secondInstanceSource}
       return { openBackupSchedule, finishStartup: () => { interactiveReady = true; if (openRequested) showWindow() } }
     `
     Object.assign(window, { show: vi.fn(), focus: vi.fn(), isMinimized: () => false })
     const { openBackupSchedule, finishStartup } = new Function(
-      ...Object.keys(dependencies), "initiallyReady", "runningWindow", transformSync(source, { loader: "ts" }).code,
-    )(...Object.values(dependencies), interactiveReady, window) as {
+      ...Object.keys(dependencies), "initiallyReady", "runningWindow", "deliverEarlyClick", transformSync(source, { loader: "ts" }).code,
+    )(...Object.values(dependencies), interactiveReady, window, () => {
+      if (earlyClick !== undefined) activate({ type: "click", arguments: earlyClick })
+    }) as {
       openBackupSchedule: (tenantId: string, toastId?: string) => void
       finishStartup: () => void
     }
-    return { activate, openBackupSchedule, finishStartup, createWindow: dependencies.createWindow, webContents }
+    return { app, activate, openBackupSchedule, finishStartup, createWindow: dependencies.createWindow, webContents }
   }
 
   it("gives a cold-start window the schedule as its initial route", () => {
-    const { activate, finishStartup, createWindow } = activationFixture(true, false)
-    activate({ type: "click", arguments: argument })
+    const { finishStartup, createWindow } = activationFixture(true, false, argument)
     expect(createWindow).not.toHaveBeenCalled()
     finishStartup()
     expect(createWindow).toHaveBeenCalledExactlyOnceWith(`/portal/backup?tab=schedule&tenant=${tenant.tenantId}`)
+  })
+
+  it("routes a forwarded click in the running primary", () => {
+    const { app, webContents } = activationFixture(true, true)
+    app.emit("second-instance", {}, ["TenuVault", "-Embedding"], "", { backupToastArgument: argument })
+    expect(webContents.executeJavaScript).toHaveBeenCalledExactlyOnceWith(routeScript)
+  })
+
+  function embeddingFixture(ownsLock: boolean) {
+    let ready!: () => void
+    const whenReady = new Promise<void>(resolve => { ready = resolve })
+    const app = {
+      isPackaged: true, setAppUserModelId: vi.fn(), setToastActivatorCLSID: vi.fn(),
+      requestSingleInstanceLock: vi.fn(() => ownsLock), whenReady: () => whenReady, exit: vi.fn(),
+    }
+    let activate!: (details: { type: string; arguments: string }) => void
+    const bootstrap = vi.fn()
+    const dependencies = {
+      app, process: { platform: "win32", argv: ["TenuVault", "-Embedding"] }, __TV_LAB_BUILD__: false,
+      Notification: { handleActivation: (callback: typeof activate) => { activate = callback } },
+      parseBackupToastArgument, isToastEmbeddingLaunch, bootstrap,
+    }
+    new Function(...Object.keys(dependencies), transformSync(registrationSource + startupSource, { loader: "ts" }).code)(
+      ...Object.values(dependencies),
+    )
+    return { ready, click: () => activate({ type: "click", arguments: argument }), app, bootstrap }
+  }
+
+  it.each([true, false])("forwards the embedding click received before readiness (%s)", async (early) => {
+    const { ready, click, app, bootstrap } = embeddingFixture(false)
+    if (early) click()
+    expect(app.requestSingleInstanceLock).not.toHaveBeenCalled()
+    ready()
+    await Promise.resolve()
+    if (!early) {
+      expect(app.requestSingleInstanceLock).not.toHaveBeenCalled()
+      click()
+    }
+    await vi.waitFor(() => expect(app.exit).toHaveBeenCalledExactlyOnceWith(0))
+    expect(app.requestSingleInstanceLock).toHaveBeenCalledExactlyOnceWith({ backupToastArgument: argument })
+    expect(bootstrap).not.toHaveBeenCalled()
+  })
+
+  it("starts the primary after the embedding wait expires", async () => {
+    vi.useFakeTimers()
+    try {
+      const { ready, app, bootstrap } = embeddingFixture(true)
+      ready()
+      await vi.advanceTimersByTimeAsync(2999)
+      expect(app.requestSingleInstanceLock).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1)
+      expect(app.requestSingleInstanceLock).toHaveBeenCalledExactlyOnceWith(undefined)
+      expect(bootstrap).toHaveBeenCalledOnce()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it.each([true, false])("navigates once with both delivery paths (COM first: %s)", (comFirst) => {

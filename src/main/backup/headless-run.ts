@@ -6,6 +6,10 @@ export function instanceAction(argv: readonly string[]): "tick" | "ignore" | "op
   return argv.includes("--hidden") ? "ignore" : "open"
 }
 
+export function isToastEmbeddingLaunch(argv: readonly string[]): boolean {
+  return instanceAction(argv) === "open" && argv.slice(1).some(arg => arg.toLowerCase() === "-embedding")
+}
+
 interface HeadlessRun {
   tick: () => Promise<void>
   drain: () => Promise<void>

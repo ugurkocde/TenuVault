@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest"
-import { instanceAction, runHeadless } from "../src/main/backup/headless-run"
+import { instanceAction, isToastEmbeddingLaunch, runHeadless } from "../src/main/backup/headless-run"
 
 describe("scheduled launch arguments", () => {
   it.each([
@@ -10,6 +10,17 @@ describe("scheduled launch arguments", () => {
     [["--scheduled-run-extra"], "open"],
   ] as const)("handles %j as %s", (argv, action) => {
     expect(instanceAction(["TenuVault", ...argv])).toBe(action)
+  })
+
+  it.each([
+    [[], false],
+    [["-Embedding"], true],
+    [["-embedding"], true],
+    [["-Embedding-extra"], false],
+    [["-Embedding", "--scheduled-run"], false],
+    [["-Embedding", "--hidden"], false],
+  ] as const)("defers the toast embedding launch %j only when interactive (%s)", (argv, deferred) => {
+    expect(isToastEmbeddingLaunch(["TenuVault", ...argv])).toBe(deferred)
   })
 })
 

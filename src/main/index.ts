@@ -92,12 +92,12 @@ import { announceCommunityChoice, prepareScheduledCoverage, scheduledCoverage } 
 import { isCommunitySchedule } from "../shared/schedule-slots"
 import { prepareScheduleInput } from "./backup/schedule-input"
 import { BackgroundLaunch } from "./backup/background-launch"
-import { instanceAction, runHeadless, scheduledRunLog } from "./backup/headless-run"
+import { instanceAction, isToastEmbeddingLaunch, runHeadless, scheduledRunLog } from "./backup/headless-run"
 import { BackupScopes } from "./backup/scopes"
 import { includedTypes, normalizeScope, type BackupScope } from "../shared/intune/scope"
 import { RefusalLog, refuseUnlicensedBackup } from "./backup/refusals"
 import { FailedAttemptLog, recordPlanRefusal } from "./backup/failed-attempts"
-import { parseBackupToastArgument } from "../shared/backup-toast"
+import { parseBackupToastArgument, parseForwardedBackupToast } from "../shared/backup-toast"
 import { backupTenantLabel, navigateToBackupSchedule, notifyBackupFailure } from "./backup/notifications"
 import { BackupKeys } from "./backup/keys"
 import { readBackupSettings } from "./backup/settings"
@@ -173,6 +173,19 @@ const RENDERER_STORAGE_PREFIX = "renderer."
 const LOCAL_FOLDER_KEY = "backup.localFolder"
 
 const useToastActivator = process.platform === "win32" && app.isPackaged && !__TV_LAB_BUILD__
+let resolveEmbeddingActivation: ((argument: string | undefined) => void) | undefined
+const embeddingActivation = useToastActivator && isToastEmbeddingLaunch(process.argv)
+  ? new Promise<string | undefined>(resolve => { resolveEmbeddingActivation = resolve })
+  : undefined
+const TOAST_ACTIVATION_TIMEOUT_MS = 3_000
+type BackupToastActivation = ReturnType<typeof parseBackupToastArgument>
+const pendingToastActivations: BackupToastActivation[] = []
+let handleToastActivation: ((activation: BackupToastActivation) => void) | undefined
+
+function routeToastActivation(activation: BackupToastActivation): void {
+  if (handleToastActivation) handleToastActivation(activation)
+  else pendingToastActivations.push(activation)
+}
 
 if (__TV_LAB_BUILD__) {
   app.setName("TenuVault Lab")
@@ -182,11 +195,17 @@ if (__TV_LAB_BUILD__) {
 } else if (useToastActivator) {
   app.setAppUserModelId("com.tenuvault.desktop")
   app.setToastActivatorCLSID("{DA355A15-77F2-40D3-AB4C-19A7C416B97F}")
+  Notification.handleActivation(details => {
+    if (details.type !== "click") return
+    const activation = parseBackupToastArgument(details.arguments)
+    routeToastActivation(activation)
+    resolveEmbeddingActivation?.(activation ? details.arguments : undefined)
+  })
 }
 
 // A second instance would share the encrypted stores and overwrite the first one's changes.
-const isPrimaryInstance = app.requestSingleInstanceLock()
-if (!isPrimaryInstance) app.exit(0)
+const shouldStart = !!embeddingActivation || app.requestSingleInstanceLock()
+if (!shouldStart) app.exit(0)
 
 // Route code that calls its own API (audit logging) builds URLs from this origin.
 process.env.NEXT_PUBLIC_APP_URL = INTERNAL_API_ORIGIN
@@ -1265,14 +1284,11 @@ async function bootstrap(): Promise<void> {
     }
     showWindow()
   }
-  if (useToastActivator) {
-    Notification.handleActivation(details => {
-      if (details.type !== "click") return
-      const activation = parseBackupToastArgument(details.arguments)
-      if (activation) openBackupSchedule(activation.tenantId, activation.toastId)
-      else showWindow()
-    })
+  handleToastActivation = activation => {
+    if (activation) openBackupSchedule(activation.tenantId, activation.toastId)
+    else showWindow()
   }
+  for (const activation of pendingToastActivations.splice(0)) handleToastActivation(activation)
   const notifyFailure = (tenantId: string, name: string, message: string, trigger: "scheduled" | "tray") => {
     notifyBackupFailure({ tenantId, name }, message, trigger, openBackupSchedule, showBackupNotice, useToastActivator)
   }
@@ -2949,9 +2965,13 @@ function createWindow(schedule?: string): void {
 }
 
 // Starting TenuVault again (or clicking the dock icon) shows the window hidden in the tray.
-app.on("second-instance", (_event, argv) => {
+app.on("second-instance", (_event, argv, _cwd, additionalData) => {
   const action = instanceAction(argv)
-  if (action === "open") showWindow()
+  if (action === "open") {
+    const activation = useToastActivator ? parseForwardedBackupToast(additionalData) : undefined
+    if (activation) routeToastActivation(activation)
+    else showWindow()
+  }
   if (action === "tick") {
     if (tickScheduler) tickScheduler()
     else tickRequested = true
@@ -2980,7 +3000,21 @@ app.on("web-contents-created", (_event, contents) => {
   contents.on("will-attach-webview", (event) => event.preventDefault())
 })
 
-if (isPrimaryInstance) void app.whenReady().then(bootstrap).catch((error: unknown) => {
+if (shouldStart) void app.whenReady().then(async () => {
+  if (embeddingActivation) {
+    // COM delivers the click to this process. Give it time to arrive before asking for the lock.
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const timeout = new Promise<undefined>(resolve => { timer = setTimeout(() => resolve(undefined), TOAST_ACTIVATION_TIMEOUT_MS) })
+    const argument = await Promise.race([embeddingActivation, timeout])
+    resolveEmbeddingActivation = undefined
+    clearTimeout(timer)
+    if (!app.requestSingleInstanceLock(argument ? { backupToastArgument: argument } : undefined)) {
+      app.exit(0)
+      return
+    }
+  }
+  await bootstrap()
+}).catch((error: unknown) => {
   logScheduledRun?.("Run failed during startup; quitting")
   console.error("[app] Failed to start:", error)
   quitting = true
