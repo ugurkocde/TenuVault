@@ -1,8 +1,11 @@
+import * as fs from "node:fs/promises"
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { BackgroundLaunch, launchAgent, WINDOWS_TASK } from "../src/main/backup/background-launch"
+
+vi.mock("node:fs/promises", { spy: true })
 
 const label = "com.tenuvault.desktop.background"
 const executable = "/Applications/TenuVault.app/Contents/MacOS/TenuVault"
@@ -100,6 +103,25 @@ it("replaces a legacy reopen helper and reloads when the executable moves", asyn
   expect(operations().filter(op => op === "bootstrap")).toHaveLength(2)
   expect(await runner(moved).reconcile(false, true)).toEqual(inactive)
   await expect(readFile(plist)).rejects.toMatchObject({ code: "ENOENT" })
+})
+
+it("restores the previous agent when writing its replacement fails", async () => {
+  const old = launchAgent(executable).replace("--scheduled-run", "--hidden")
+  await mkdir(dirname(plist), { recursive: true })
+  await writeFile(plist, old)
+  const { runner, operations } = mac(old)
+  using warning = vi.spyOn(console, "warn").mockImplementation(() => undefined)
+  const write = vi.mocked(fs.writeFile)
+  write.mockRejectedValue(new Error("Could not write replacement"))
+  try {
+    expect(await runner().reconcile(true, true)).toMatchObject({ ...inactive, error: "Could not update background backups." })
+  } finally {
+    write.mockReset()
+  }
+
+  expect(warning).toHaveBeenCalledOnce()
+  expect(await readFile(plist, "utf8")).toBe(old)
+  expect(operations()).toEqual(["print", "bootout", "bootstrap"])
 })
 
 it("disables a direct-launch legacy job without booting out the live app", async () => {

@@ -33,23 +33,49 @@ describe("headless lifecycle", () => {
     const drain = vi.fn(() => pending)
     const quit = vi.fn()
     const log = vi.fn()
-    const done = runHeadless({ tick, drain, isHeadless: () => headless, quit, log })
+    const retryAudit = vi.fn(async () => undefined)
+    const done = runHeadless({ tick, drain, retryAudit, isHeadless: () => headless, quit, log })
     await Promise.resolve()
     expect(tick).toHaveBeenCalledOnce()
     expect(drain).toHaveBeenCalledOnce()
     expect(quit).not.toHaveBeenCalled()
+    expect(retryAudit).not.toHaveBeenCalled()
     headless = !promoted
     release()
     await done
+    expect(retryAudit).toHaveBeenCalledTimes(promoted ? 0 : 1)
     expect(quit).toHaveBeenCalledTimes(promoted ? 0 : 1)
     expect(log).toHaveBeenCalledWith(promoted ? "Run completed; opened interactively" : "Run completed; quitting")
+  })
+
+  it("quits after a bounded wait for one audit retry", async () => {
+    vi.useFakeTimers()
+    try {
+      const quit = vi.fn()
+      const retryAudit = vi.fn(() => new Promise<void>(() => {}))
+      const done = runHeadless({
+        tick: async () => undefined, drain: async () => undefined,
+        retryAudit, isHeadless: () => true, quit, log: vi.fn(),
+      })
+      await vi.advanceTimersByTimeAsync(4_999)
+      expect(retryAudit).toHaveBeenCalledOnce()
+      expect(quit).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1)
+      await done
+      expect(quit).toHaveBeenCalledOnce()
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it("drains work and logs a failure even when a tick throws", async () => {
     const drain = vi.fn(async () => undefined)
     const quit = vi.fn()
     const log = vi.fn()
-    await runHeadless({ tick: async () => { throw new Error("private details") }, drain, isHeadless: () => true, quit, log })
+    const retryAudit = vi.fn(async () => undefined)
+    await runHeadless({ tick: async () => { throw new Error("private details") }, drain, retryAudit, isHeadless: () => true, quit, log })
+    expect(retryAudit).toHaveBeenCalledOnce()
     expect(drain).toHaveBeenCalledOnce()
     expect(quit).toHaveBeenCalledOnce()
     expect(log).toHaveBeenCalledWith("Run failed; quitting")

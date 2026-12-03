@@ -103,10 +103,10 @@ export class BackgroundLaunch {
       if (previous !== null) await rm(this.plist, { force: true })
       return
     }
-    await mkdir(dirname(this.plist), { recursive: true, mode: 0o700 })
-    await writeFile(this.plist, next, { mode: 0o600 })
     const bootstrap = () => this.execute('/bin/launchctl', ['bootstrap', domain, this.plist])
     try {
+      await mkdir(dirname(this.plist), { recursive: true, mode: 0o700 })
+      await writeFile(this.plist, next, { mode: 0o600 })
       await this.execute('/bin/launchctl', ['enable', target])
       // launchd can briefly refuse to bootstrap a label after bootout.
       await bootstrap().catch(async () => {
@@ -115,7 +115,10 @@ export class BackgroundLaunch {
       })
     } catch (error) {
       if (previous !== null) {
-        await writeFile(this.plist, previous, { mode: 0o600 })
+        // If the write failed without changing the file, reload it even if it is unwritable.
+        if (await readFile(this.plist, 'utf8').catch(() => null) !== previous) {
+          await writeFile(this.plist, previous, { mode: 0o600 })
+        }
         if (service !== null) await bootstrap().catch(() => undefined)
       } else {
         await rm(this.plist, { force: true })
