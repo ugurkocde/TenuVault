@@ -157,7 +157,7 @@ With Deploy to Azure, set `profileName` and `profileFolders` on each deployment.
 ./New-TenuVaultCloudBackup.ps1 -TenantId $tenantId -StorageAccountName $storageAccount -RemoveProfile daily-compliance
 ```
 
-Use the same resource group and Automation account as the original setup. This removes the profile's schedule, link and two variables. Backups and their profile labels remain in history. If the watcher monitors that profile, have a storage administrator remove its retired `cloud-backup-status-<TenantKey>-<profile>.json` blob to stop late alerts for it.
+Use the same resource group, Automation account and storage account as the original setup. The script removes the profile's schedule, link, two variables and status blob. Backups and their profile labels remain in history. If blob deletion fails, the script prints its exact name. Ask a storage administrator to delete that blob from `intune-backups` to stop late alerts for the profile.
 
 ## Hybrid Runbook Worker
 

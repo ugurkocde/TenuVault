@@ -1491,3 +1491,37 @@ it.runIf(Boolean(pwsh))("fails closed when the profile scope is missing and reco
     profile: "daily", expectedEveryHours: 24, lastStatus: "Failed",
   })
 })
+
+describe("cloud backup profile setup", () => {
+  function run(scenario: string) {
+    const script = fileURLToPath(new URL("./fixtures/cloud-backup/profile-setup.ps1", import.meta.url))
+    const output = execFileSync(pwsh!, ["-NoProfile", "-File", script, "-Scenario", scenario], { encoding: "utf8", timeout: 15_000 })
+    return JSON.parse(output.trim().split("\n").at(-1)!) as {
+      error: string | null; contextReads: number; deletes: string[]; warnings: string[]
+    }
+  }
+
+  it.runIf(Boolean(pwsh))("rejects unknown and incorrectly cased folders before contacting Azure", () => {
+    const result = run("unknown")
+    expect(result.contextReads).toBe(0)
+    expect(result.error).toContain("Unknown -ProfileFolders value(s): compliancepolicies, UnknownFolder")
+    expect(result.error).toMatch(/Valid folders: .*CompliancePolicies/)
+  })
+
+  it.runIf(Boolean(pwsh))("accepts valid folders and silently removes duplicates", () => {
+    expect(run("duplicates")).toMatchObject({
+      error: "Reached Azure context with folders: CompliancePolicies,DeviceConfigurations",
+      contextReads: 1,
+      warnings: [],
+    })
+  })
+
+  it.runIf(Boolean(pwsh)).each(["remove", "whatif", "missing", "denied"])("handles profile status removal in the %s scenario", scenario => {
+    const blob = "cloud-backup-status-11111111-daily.json"
+    expect(run(scenario)).toMatchObject({
+      error: null,
+      deletes: scenario === "whatif" ? [] : [`teststorage/intune-backups/${blob}`],
+      warnings: scenario === "denied" ? [expect.stringContaining(`Could not remove '${blob}'`)] : [],
+    })
+  })
+})

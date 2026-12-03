@@ -148,7 +148,7 @@
     Registry folders included in the backup profile. Tenant-level exclusions still apply.
 
 .PARAMETER RemoveProfile
-    Removes the named profile's schedule, link and variables.
+    Removes the named profile's schedule, link, variables and status blob.
 
 .PARAMETER HybridWorkerGroup
     Existing Hybrid Runbook Worker group in this Automation account.
@@ -321,6 +321,18 @@ if ((-not $removing) -and -not (Test-Path $runbookPath)) {
     throw "Runbook file not found: $runbookPath. Keep this script next to the runbooks folder from the TenuVault release."
 }
 
+if ($BackupProfile) {
+    $knownFolders = & {
+        . $runbookPath -LibraryOnly
+        (Get-TvTypes).Folder
+    }
+    $unknownFolders = @($ProfileFolders | Where-Object { $knownFolders -cnotcontains $_ } | Select-Object -Unique)
+    if ($unknownFolders.Count) {
+        throw "Unknown -ProfileFolders value(s): $($unknownFolders -join ', '). Valid folders: $($knownFolders -join ', ')."
+    }
+    $ProfileFolders = @($ProfileFolders | Select-Object -Unique)
+}
+
 foreach ($module in "Az.Accounts", "Az.Resources", "Az.Automation", "Az.Storage") {
     if (-not (Get-Module -ListAvailable -Name $module)) {
         Write-Host "Installing $module for the current user..."
@@ -488,6 +500,7 @@ function Test-TenuVaultNotFound {
     param([Parameter(Mandatory)][System.Management.Automation.ErrorRecord]$ErrorRecord)
     for ($exception = $ErrorRecord.Exception; $exception; $exception = $exception.InnerException) {
         if ($exception.GetType().Name -eq "ResourceNotFoundException") { return $true }
+        if ($exception.StatusCode -eq 404 -or $exception.Status -eq 404 -or $exception.RequestInformation.HttpStatusCode -eq 404) { return $true }
         $response = $exception.PSObject.Properties["Response"]
         if ($response -and $response.Value -and [int]$response.Value.StatusCode -eq 404) { return $true }
     }
@@ -675,13 +688,39 @@ function Remove-TenuVaultSchedule {
     }
 }
 
+function Remove-TenuVaultProfileStatus {
+    [CmdletBinding(SupportsShouldProcess)]
+    param()
+    $blob = "cloud-backup-status-$tenantKey-$RemoveProfile.json"
+    if ($PSCmdlet.ShouldProcess("$StorageAccountName/$backupContainer/$blob", "Remove backup profile status blob")) {
+        try {
+            $storageContext = New-AzStorageContext -StorageAccountName $StorageAccountName -UseConnectedAccount -ErrorAction Stop
+            Remove-AzStorageBlob -Container $backupContainer -Blob $blob -Context $storageContext -Confirm:$false -ErrorAction Stop | Out-Null
+        } catch {
+            if (-not (Test-TenuVaultNotFound $_)) {
+                Write-Warning "Could not remove '$blob'. Delete this blob from '$backupContainer' in storage account '$StorageAccountName' to stop late alerts for the retired profile. $($_.Exception.Message)"
+            }
+        }
+    }
+}
+
 # -Remove: this tenant's schedule link, schedule and variables go away, then what is left is read back.
 function Remove-TenuVaultCloudBackupSetup {
     [CmdletBinding(SupportsShouldProcess)]
     param()
-    $account = Get-AzAutomationAccount -ResourceGroupName $ResourceGroupName -Name $AutomationAccountName -ErrorAction SilentlyContinue
+    $account = $null
+    if ($RemoveProfile) {
+        try {
+            $account = Get-AzAutomationAccount -ResourceGroupName $ResourceGroupName -Name $AutomationAccountName -ErrorAction Stop
+        } catch {
+            if (-not (Test-TenuVaultNotFound $_)) { throw }
+        }
+    } else {
+        $account = Get-AzAutomationAccount -ResourceGroupName $ResourceGroupName -Name $AutomationAccountName -ErrorAction SilentlyContinue
+    }
     if (-not $account) {
-        Write-Host "Automation account '$AutomationAccountName' was not found in '$ResourceGroupName'. Nothing to remove."
+        Write-Host "Automation account '$AutomationAccountName' was not found in '$ResourceGroupName'."
+        if ($RemoveProfile) { Remove-TenuVaultProfileStatus }
         return
     }
     if (-not $RemoveProfile) {
@@ -710,7 +749,10 @@ function Remove-TenuVaultCloudBackupSetup {
     if ($RemoveProfile) {
         if ($state.Left.Count -or $state.Unknown.Count) {
             Write-Warning "Removal of backup profile '$RemoveProfile' is incomplete or could not be verified: $((@($state.Left) + @($state.Unknown)) -join ', ')."
-        } else { Write-Host "Removed the schedule and variables for backup profile '$RemoveProfile'." }
+        } else {
+            Write-Host "Removed the schedule and variables for backup profile '$RemoveProfile'."
+            Remove-TenuVaultProfileStatus
+        }
         return
     }
     Write-Host ""
@@ -1118,11 +1160,11 @@ if ($GrantGraphRoles) {
     Import-Module Microsoft.Graph.Authentication
     Connect-MgGraph -Scopes "AppRoleAssignment.ReadWrite.All", "Application.Read.All" -TenantId $TenantId -NoWelcome
     $mgContext = Get-MgContext
-    $graphSpUri = "https://graph.microsoft.com/beta/servicePrincipals?%24filter=$([uri]::EscapeDataString("appId eq '00000003-0000-0000-c000-000000000000'"))"
+    $graphSpUri = "https://graph.microsoft.com/v1.0/servicePrincipals?%24filter=$([uri]::EscapeDataString("appId eq '00000003-0000-0000-c000-000000000000'"))"
     $graphSp = @((Invoke-MgGraphRequest -Method Get -Uri $graphSpUri).value) | Select-Object -First 1
     if (-not $graphSp) { throw "The Microsoft Graph service principal was not found in tenant $TenantId." }
     $consentReceipts = foreach ($targetPrincipal in $backupPrincipalIds) {
-        $assignmentsUri = "https://graph.microsoft.com/beta/servicePrincipals/$targetPrincipal/appRoleAssignments"
+        $assignmentsUri = "https://graph.microsoft.com/v1.0/servicePrincipals/$targetPrincipal/appRoleAssignments"
         $existingAssignments = @((Invoke-MgGraphRequest -Method Get -Uri $assignmentsUri).value)
         foreach ($roleName in $graphRoleNames) {
             $role = @($graphSp.appRoles) | Where-Object { $_.value -eq $roleName -and @($_.allowedMemberTypes) -contains "Application" } | Select-Object -First 1

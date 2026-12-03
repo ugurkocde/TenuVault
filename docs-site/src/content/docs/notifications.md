@@ -253,6 +253,8 @@ One full setup run looks like this. The storage account is the one from the back
 
 The watcher checks the tenant's newest backup and each [backup profile](/backups/cloud/#scoped-backup-profiles) separately. It reads a profile's expected hours from its status blob. If the profile goes beyond its expected gap plus the larger of six hours or 25% of that gap, the watcher sends **No recent backup** with the profile name. Repeated failures do not reset the clock, and the watcher sends one missed alert for the same lapse. A daily profile is late after 30 hours. A weekly profile is late after 210 hours.
 
+When you [remove a backup profile](/backups/cloud/#scoped-backup-profiles), the setup script deletes its status blob so the watcher stops checking its schedule. If the script warns that deletion failed, delete the named blob from the `intune-backups` container or ask a storage administrator to do so.
+
 For a storage account with private access, use `-HybridWorkerGroup` in the watcher setup script or `hybridWorkerGroup` in the template. The Azure check in the Alerts setup can verify the worker group on a linked schedule. The worker needs access to the Blob endpoint.
 
 ### Alerts in the watcher

@@ -3570,9 +3570,9 @@ function Invoke-TvBackup {
             $included = Get-TvFolderList (Get-TvAutomationVariable $name -ExactName)
             if (-not $included.Count) { throw "Backup profile '$BackupProfile' requires a non-empty $name variable." }
             foreach ($folder in $included) {
-                if ($known -notcontains $folder) { Write-Warning "Ignoring unknown backup folder '$folder' in profile '$BackupProfile'." }
+                if ($known -cnotcontains $folder) { Write-Warning "Ignoring unknown backup folder '$folder' in profile '$BackupProfile'." }
             }
-            $excluded = @($excluded) + @($known | Where-Object { $included -notcontains $_ })
+            $excluded = @($excluded) + @($known | Where-Object { $included -cnotcontains $_ })
         }
         $excluded = @($known | Where-Object { $excluded -contains $_ })
         $notReadable = @($known | Where-Object { $appOnlyExcluded -contains $_ -and $excluded -notcontains $_ })
@@ -3789,7 +3789,7 @@ function Invoke-TvBackup {
             Coverage       = if ($failedTypes.Count -or $skippedTypes.Count) { "Incomplete" } else { "Complete" }
             AuthMode       = "app-only"
         }
-        if ($BackupProfile) { $metadata.Profile = $BackupProfile; $metadata.Scope.Excluded = @($excluded) + @($notReadable) }
+        if ($BackupProfile) { $metadata.Profile = $BackupProfile }
         if ($notReadable.Count) { $metadata.AppOnlyExcludedTypes = $notReadable }
         if ($maskedItems.Count) { $metadata.MaskedSecretItems = @($maskedItems) }
         $metadata.Items = $sortedItems
@@ -3831,7 +3831,7 @@ function Invoke-TvBackup {
                 Outcomes = @($outcomes.Values); Coverage = "Incomplete"
                 AuthMode = "app-only"; Items = $sortedItems; Error = $reason
             }
-            if ($BackupProfile) { $failed.Profile = $BackupProfile; $failed.Scope.Excluded = @($excluded) + @($notReadable) }
+            if ($BackupProfile) { $failed.Profile = $BackupProfile }
             if ($notReadable.Count) { $failed.AppOnlyExcludedTypes = $notReadable }
             if ($maskedItems.Count) { $failed.MaskedSecretItems = @($maskedItems) }
             Set-TvBlob $storageAccount "$backupFolder/metadata.json" ($failed | ConvertTo-Json -Depth 100) $storageToken -CreateOnly
