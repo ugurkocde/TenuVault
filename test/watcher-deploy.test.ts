@@ -27,6 +27,7 @@ class FakeArm {
   accountExists: boolean
   tenantId = TENANT_A
   storageFirewall = false
+  archivePolicy = false
   failureAlert = true
   failureAlertEnabled = true
   failureAlertOperator = "Include"
@@ -64,6 +65,12 @@ class FakeArm {
         return ok({ value: [], nextLink: `https://management.azure.com/subscriptions/${SUBSCRIPTION}/providers/Microsoft.Storage/storageAccounts?api-version=2023-05-01&$skiptoken=page2` })
       }
       return ok({ value: [{ id: `/subscriptions/${SUBSCRIPTION}/resourceGroups/rg-tenuvault-backups/providers/Microsoft.Storage/storageAccounts/tvbkp1234567890ab`, name: "tvbkp1234567890ab", location: "westeurope", properties: { publicNetworkAccess: "Enabled", networkAcls: { defaultAction: this.storageFirewall ? "Deny" : "Allow" } } }] })
+    }
+    if (path.includes("/managementPolicies/default?")) {
+      return this.archivePolicy ? ok({ properties: { policy: { rules: [{ enabled: true, definition: {
+        filters: { prefixMatch: ["intune-backups-large/"], blobTypes: ["blockBlob"] },
+        actions: { baseBlob: { tierToArchive: { daysAfterModificationGreaterThan: 30 } } },
+      } }] } } }) : ok({}, 404)
     }
     if (path.includes("/providers/Microsoft.Authorization/permissions")) {
       return ok({ value: [this.roles ? { actions: ["*"], notActions: [], dataActions: ["*"], notDataActions: [] } : { actions: ["*/read"], notActions: [], dataActions: [], notDataActions: [] }] })
@@ -224,6 +231,13 @@ describe("watcher deployment preflight", () => {
     const result = await call(w.api, PATH, { tenantId: TENANT_A, action: "watcher-preflight", ...planBody })
     expect(result.body.plan.hybridWorkerGroup).toBe("private-workers")
     expect(result.body.findings).not.toEqual(expect.arrayContaining([expect.objectContaining({ code: "storage-firewall" })]))
+  })
+
+  it("warns when a lifecycle policy archives backups", async () => {
+    const w = await world()
+    w.arm.archivePolicy = true
+    const result = await call(w.api, PATH, { tenantId: TENANT_A, action: "watcher-preflight", ...planBody })
+    expect(result.body.findings).toEqual(expect.arrayContaining([expect.objectContaining({ severity: "warn", code: "storage-archive-tier" })]))
   })
 
   it("treats a transient account read as incomplete discovery, never as absence", async () => {

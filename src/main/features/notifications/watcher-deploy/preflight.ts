@@ -1,3 +1,4 @@
+import { BACKUP_ARCHIVE_WARNING, backupArchiveRisk } from "../../../../shared/backup-storage-tier"
 import type { FeatureDeps } from "../../deps"
 import { armErrorMessage, type ArmResponse } from "../../../azure/arm"
 import {
@@ -366,6 +367,10 @@ export async function watcherPreflight(deps: FeatureDeps, tenantId: string, inpu
       const acls = asRecord(properties.networkAcls)
       storageFirewalled = properties.publicNetworkAccess === "Disabled" || acls.defaultAction === "Deny"
       if (typeof storage.id === "string") {
+        const lifecycle = await armGet(deps, tenant, `${storage.id}/managementPolicies/default?api-version=2023-05-01`)
+        if (backupArchiveRisk(properties.accessTier, asRecord(asRecord(lifecycle.body).properties).policy)) {
+          findings.push({ severity: "warn", code: "storage-archive-tier", message: BACKUP_ARCHIVE_WARNING })
+        }
         const storagePermissions = await armGetListAll(deps, tenant, `${storage.id}/blobServices/default/containers/tenuvault-notification-state/providers/Microsoft.Authorization/permissions?api-version=2022-04-01`)
         const storageGrants = storagePermissions.items
         if (!storagePermissions.incomplete && storageGrants.length) {

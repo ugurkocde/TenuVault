@@ -299,6 +299,7 @@ if ($RbacQuota -or $FlexibleSchedules) {
         param($ResourceGroupName, $Name, $ErrorAction)
         @{ Id = "/subscriptions/demo/resourceGroups/$ResourceGroupName/providers/Microsoft.Storage/storageAccounts/$Name" }
     }
+    function Get-AzStorageAccountManagementPolicy { return $null }
     function New-AzStorageContext { param($StorageAccountName, [switch]$UseConnectedAccount) @{} }
     $script:roleSlots = 2
     $arguments = @{ TenantId = $TenantId; StorageAccountName = $StorageAccountName; GraphRolesGranted = $true; NoFailureAlert = $true }
