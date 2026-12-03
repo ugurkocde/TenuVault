@@ -1,5 +1,5 @@
 import { isLargeBackup } from "../backup-storage"
-import { categoryBaselineSearch } from "./category-baselines"
+import { categoryBaselineSearch, MAX_CATEGORY_BASELINE_MANIFESTS } from "./category-baselines"
 import { comparisonCoverage } from "./backup-read-coverage"
 import { isFailedItemBackup } from "./backup-names"
 /**
@@ -271,7 +271,7 @@ export async function selectBackupPair(options: {
   const explicit = options.baseline !== undefined && options.baseline !== null && options.baseline !== ""
   const explicitComparison = options.comparison !== undefined && options.comparison !== null && options.comparison !== ""
 
-  const scopedPair = async (comparison: SelectedBackup, baseline: SelectedBackup, older: Iterable<BackupFolder>, budget: number): Promise<DriftPair> => {
+  const scopedPair = async (comparison: SelectedBackup, baseline: SelectedBackup, older: Iterable<BackupFolder>, budget = MAX_CATEGORY_BASELINE_MANIFESTS): Promise<DriftPair> => {
     if (!options.categoryBaselines) return { baseline, comparison }
     const search = categoryBaselineSearch(comparison.metadata)
     const groups: CategoryPair["groups"] = []
@@ -281,10 +281,12 @@ export async function selectBackupPair(options: {
     }
     add(baseline)
     let checked = 0
+    let manifests = 0
     for (const folder of older) {
-      if (search.complete || checked >= budget) break
+      if (search.complete || checked >= budget || manifests >= MAX_CATEGORY_BASELINE_MANIFESTS) break
       if (isLargeBackup(folder.name) !== isLargeBackup(comparison.name) || Date.parse(folder.timestamp) >= Date.parse(comparison.timestamp)) continue
       signal?.throwIfAborted()
+      manifests++
       const metadata = await candidate(folder.name)
       if (isFailedItemBackup(folder.name, metadata)) continue
       checked++
@@ -345,7 +347,7 @@ export async function selectBackupPair(options: {
       if (Date.parse(folder.timestamp) >= comparisonTime) continue
       const previous = await candidate(folder.name)
       if (previous && !isFailedItemBackup(folder.name, previous) && backupCompleteness(statusOf(previous)) === "complete" && belongsTo(previous, tenantId)) {
-        return scopedPair({ ...comparisonFolder, metadata }, { ...folder, metadata: previous }, folders.slice(index + offset + 2), Infinity)
+        return scopedPair({ ...comparisonFolder, metadata }, { ...folder, metadata: previous }, folders.slice(index + offset + 2))
       }
     }
     throw new DriftPairError(`There is no complete backup before ${comparisonFolder.name} to compare it with.`, "INSUFFICIENT_BACKUPS", 409)

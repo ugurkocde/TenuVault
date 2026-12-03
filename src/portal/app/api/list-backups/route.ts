@@ -648,23 +648,27 @@ export async function POST(request: NextRequest, runStatus?: RunStatus) {
     // History can open item-only captures. Consumers of the ordinary list use it as tenant evidence.
     const captures = backups.filter(backup => !backup.failedItemsOnly)
     const retryBackups = backups.filter(backup => backup.failedItemsOnly)
-    // Each backup is compared with the newest older backup that can be compared.
-    for (let i = 0; i < captures.length; i++) {
-      const current = captures[i]!
-      if (!current.fingerprint || !comparable(current.fingerprint)) continue
-      const search = backupChangeSearch(current.fingerprint)
-      for (let j = i + 1; j < captures.length; j++) {
-        const previous = captures[j]!
-        if (isLargeBackup(previous.id) !== isLargeBackup(current.id) || !previous.fingerprint || !comparable(previous.fingerprint)) continue
-        if (search.add({ id: previous.id, metadata: previous.fingerprint })) break
+    // Build the two comparable histories once. Each search only visits the same storage class.
+    const comparableCaptures = captures.flatMap(backup => {
+      const metadata = backup.fingerprint
+      return metadata && comparable(metadata) ? [{ backup, metadata }] : []
+    })
+    for (const large of [false, true]) {
+      const history = comparableCaptures.filter(({ backup }) => isLargeBackup(backup.id) === large)
+      for (const [index, { backup: current, metadata }] of history.entries()) {
+        const search = backupChangeSearch(metadata)
+        for (let older = index + 1; older < history.length; older++) {
+          const previous = history[older]!
+          if (search.add({ id: previous.backup.id, metadata: previous.metadata })) break
+        }
+        const result = search.result()
+        if (!result.comparedWith) continue
+        current.changes = summarize(result.changes)
+        current.comparedWith = result.comparedWith
+        current.baselineByFolder = result.baselineByFolder
+        if (result.unknownTypes.length) current.unknownTypes = result.unknownTypes
+        if (result.legacyReadFailure) current.legacyReadFailure = true
       }
-      const result = search.result()
-      if (!result.comparedWith) continue
-      current.changes = summarize(result.changes)
-      current.comparedWith = result.comparedWith
-      current.baselineByFolder = result.baselineByFolder
-      if (result.unknownTypes.length) current.unknownTypes = result.unknownTypes
-      if (result.legacyReadFailure) current.legacyReadFailure = true
     }
     for (const backup of backups) {
       delete backup.ownSize

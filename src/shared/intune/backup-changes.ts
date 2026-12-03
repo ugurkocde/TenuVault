@@ -91,7 +91,7 @@ export function backupChangeSearch(current: BackupFingerprint) {
         previous ??= candidate.id
         changes.push(...compareBackups(candidate.metadata, current, new Set(assigned)))
       }
-      return search.complete
+      return search.complete || search.exhausted
     },
     result() {
       const legacy = first && !first.metadata.Profile && !current.Profile ? comparisonCoverage(first.metadata, current) : undefined
