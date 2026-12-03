@@ -531,7 +531,8 @@ function Test-TenuVaultNotFound {
     param([Parameter(Mandatory)][System.Management.Automation.ErrorRecord]$ErrorRecord)
     for ($exception = $ErrorRecord.Exception; $exception; $exception = $exception.InnerException) {
         if ($exception.GetType().Name -eq "ResourceNotFoundException") { return $true }
-        if ($exception.StatusCode -eq 404 -or $exception.Status -eq 404 -or $exception.RequestInformation.HttpStatusCode -eq 404) { return $true }
+        if ($exception.StatusCode -eq 404 -or $exception.Status -eq 404 -or $exception.HttpStatus -eq 404 -or
+            $exception.RequestInformation.HttpStatusCode -eq 404) { return $true }
         $response = $exception.PSObject.Properties["Response"]
         if ($response -and $response.Value -and [int]$response.Value.StatusCode -eq 404) { return $true }
     }
@@ -875,7 +876,13 @@ if (-not $removing) {
         else { Write-Warning "Azure Automation cloud jobs cannot reach firewalled storage. Set -HybridWorkerGroup to run on a worker with access." }
     }
     $policy = Get-TenuVaultSetupResource "the management policy for storage account '$StorageAccountName'" -AllowNotFound -Lookup {
-        Get-AzStorageAccountManagementPolicy -ResourceGroupName $storageAccount.ResourceGroupName -StorageAccountName $StorageAccountName -ErrorAction Stop
+        try {
+            Get-AzStorageAccountManagementPolicy -ResourceGroupName $storageAccount.ResourceGroupName -StorageAccountName $StorageAccountName -ErrorAction Stop
+        } catch {
+            if ($_.Exception.Body.Code -ne "ManagementPolicyNotFound" -and
+                $_.Exception.ErrorCode -ne "ManagementPolicyNotFound" -and
+                $_.Exception.Message -notmatch '\bManagementPolicyNotFound\b') { throw }
+        }
     }
     if (Test-TenuVaultBackupArchiveRisk -DefaultTier $storageAccount.AccessTier -Rules $policy.Rules) {
         Write-Warning "Archived backups cannot be read until rehydrated, which can take hours. Restore, drift and change reports that need those backups will fail. Use Hot, Cool or Cold and keep backup blobs out of Archive."
@@ -905,11 +912,14 @@ if ($removing) {
 # Resource group and Automation account
 # ---------------------------------------------------------------------------
 
-$resourceGroup = Get-TenuVaultSetupResource "resource group '$ResourceGroupName'" -AllowNotFound -Lookup {
-    Get-AzResourceGroup -Name $ResourceGroupName -ErrorAction Stop
+# The named lookup can replace Azure failures with a generic missing-group error.
+$resourceGroup = Get-TenuVaultSetupResource "resource group '$ResourceGroupName'" -Lookup {
+    Get-AzResourceGroup -ErrorAction Stop | Where-Object ResourceGroupName -eq $ResourceGroupName
 }
-$automationAccount = Get-TenuVaultSetupResource "Automation account '$AutomationAccountName'" -AllowNotFound -Lookup {
-    Get-AzAutomationAccount -ResourceGroupName $ResourceGroupName -Name $AutomationAccountName -ErrorAction Stop
+$automationAccount = if ($resourceGroup) {
+    Get-TenuVaultSetupResource "Automation account '$AutomationAccountName'" -AllowNotFound -Lookup {
+        Get-AzAutomationAccount -ResourceGroupName $ResourceGroupName -Name $AutomationAccountName -ErrorAction Stop
+    }
 }
 $existingPrincipalId = if ($automationAccount) {
     Get-TenuVaultSetupResource "the managed identity for Automation account '$AutomationAccountName'" -AllowNotFound -Lookup {

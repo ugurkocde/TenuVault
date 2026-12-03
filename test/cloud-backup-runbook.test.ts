@@ -1039,7 +1039,7 @@ describe("New-TenuVaultCloudBackup.ps1", () => {
     const script = fileURLToPath(new URL("./fixtures/cloud-backup/setup-lookup.ps1", import.meta.url))
     const output = execFileSync(pwsh!, ["-NoProfile", "-File", script, "-Scenario", scenario], { encoding: "utf8" })
     return JSON.parse(output.split(/\r?\n/).find((line) => line.startsWith("{"))!) as {
-      error: string | null; lookups: string[]; writes: string[]
+      error: string | null; lookups: string[]; writes: string[]; warnings: string[]
     }
   }
 
@@ -1049,11 +1049,15 @@ describe("New-TenuVaultCloudBackup.ps1", () => {
       ["StorageListDenied", "storage accounts in the subscription", "AuthorizationFailed"],
       ["RoleAuth", "role definition", "SharedTokenCacheCredential authentication unavailable"],
       ["AutomationAuth", "Automation account", "SharedTokenCacheCredential authentication unavailable"],
+      ["GroupAuth", "resource group", "AuthorizationFailed"],
+      ["PolicyAuth", "the management policy", "Forbidden"],
+      ["IdentityAuth", "the managed identity", "AuthorizationFailed"],
     ] as const) {
       const result = setupLookup(scenario)
       expect(result.error).toContain(`Could not read ${lookup}`)
       expect(result.error).toContain(detail)
       expect(result.error).toContain("Run Connect-AzAccount -Tenant 11111111-2222-3333-4444-555555555555")
+      expect(result.error).toContain("Nothing was written.")
       expect(result.writes).toEqual([])
       if (scenario === "StorageAuth") expect(result.lookups).toEqual(["storage by name"])
     }
@@ -1064,6 +1068,7 @@ describe("New-TenuVaultCloudBackup.ps1", () => {
       error: "Storage account 'stbackupfixture' was not found in this subscription. Create it first, for example with New-TenuVaultStorage.ps1. Nothing was written.",
       lookups: ["storage by name", "storage list"],
       writes: [],
+      warnings: [],
     })
   })
 
@@ -1075,6 +1080,25 @@ describe("New-TenuVaultCloudBackup.ps1", () => {
         "/subscriptions/demo/resourceGroups/rg-storage/providers/Microsoft.Authorization/permissions?api-version=2015-07-01",
       ],
       writes: [],
+      warnings: [],
+    })
+  })
+
+  it.runIf(Boolean(pwsh)).each(["GroupMissing", "PolicyMissing", "PolicyCodeOnly"])(
+    "continues setup without warnings when a resource is absent (%s)",
+    (scenario) => {
+      expect(setupLookup(scenario)).toMatchObject({
+        error: null,
+        writes: ["create resource group", "create Automation account"],
+        warnings: [],
+      })
+    },
+  )
+
+  it.runIf(Boolean(pwsh))("continues to identity assignment when the ARM resource lookup returns 404", () => {
+    expect(setupLookup("IdentityMissing")).toMatchObject({
+      error: "Stopped after identity assignment was requested",
+      writes: ["assign system identity"],
     })
   })
 

@@ -308,7 +308,7 @@ if ($RbacQuota -or $FlexibleSchedules -or $ProfileSchedules) {
     # Run the full setup with mocked Azure commands.
     function Get-Module { param([switch]$ListAvailable, $Name) $true }
     function Get-AzContext { @{ Subscription = @{ Name = "Demo"; Id = "demo" }; Tenant = @{ Id = $TenantId } } }
-    function Get-AzResourceGroup { param($Name, $ErrorAction) @{ Location = "westus" } }
+    function Get-AzResourceGroup { param($ErrorAction) @{ ResourceGroupName = $ResourceGroupName; Location = "westus" } }
     function Get-AzStorageAccount {
         param($ResourceGroupName, $Name, $ErrorAction)
         @{ Id = "/subscriptions/demo/resourceGroups/$ResourceGroupName/providers/Microsoft.Storage/storageAccounts/$Name" }
