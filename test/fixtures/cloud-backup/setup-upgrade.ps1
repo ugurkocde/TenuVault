@@ -338,6 +338,7 @@ if ($RbacQuota -or $FlexibleSchedules -or $ProfileSchedules) {
         }
         function Register-AzAutomationScheduledRunbook {
             param($ResourceGroupName, $AutomationAccountName, $RunbookName, $ScheduleName, $Parameters, $RunOn)
+            if ($script:links.ContainsKey($ScheduleName)) { throw "Unregister the existing link before registering $ScheduleName." }
             $script:links[$ScheduleName] = $Parameters
             if ($RunOn) { $script:links[$ScheduleName].RunOn = $RunOn }
         }
@@ -372,12 +373,12 @@ if ($RbacQuota -or $FlexibleSchedules -or $ProfileSchedules) {
                 param($Container, $Blob, $Context)
                 $script:statusDeletes += $Blob
             }
-            $commonProfile = @{ ProfileFolders = @("CompliancePolicies"); HybridWorkerGroup = "test-worker" }
+            $commonProfile = @{ ProfileFolders = @("CompliancePolicies") }
             $cases = @(
                 $cases[0]
-                ($cases[2] + $commonProfile + @{ Profile = "hourly" })
+                ($cases[2] + $commonProfile + @{ Profile = "hourly"; HybridWorkerGroup = "test-worker" })
                 ($cases[0] + $commonProfile + @{ Profile = "scoped" })
-                ($cases[1] + $commonProfile + @{ Profile = "scoped" })
+                ($cases[1] + $commonProfile + @{ Profile = "scoped"; HybridWorkerGroup = "test-worker" })
                 ($cases[0] + $commonProfile + @{ Profile = "scoped" })
                 @{ RemoveProfile = "scoped" }
                 @{ Remove = $true }

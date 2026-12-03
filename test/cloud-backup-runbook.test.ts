@@ -1142,7 +1142,7 @@ describe("New-TenuVaultCloudBackup.ps1", () => {
       schedules: Record<string, unknown>; links: Record<string, unknown>; variables: Record<string, string>
       statusDeletes: string[]; output: string[]
     }
-    const [normal, hourly, weekly, monthly, , removed, tenantRemoved] = execFileSync(
+    const [normal, hourly, weekly, monthly, returnedToSandbox, removed, tenantRemoved] = execFileSync(
       pwsh!, ["-NoProfile", "-File", script, "-ProfileSchedules"], { encoding: "utf8", timeout: 30_000 },
     ).trim().split(/\r?\n/).map(line => JSON.parse(line) as Setup)
     const base = "TenuVaultBackup-11111111"
@@ -1155,10 +1155,11 @@ describe("New-TenuVaultCloudBackup.ps1", () => {
     expect(hourly!.variables["TenuVaultProfileMaxGapHours-11111111-hourly"]).toBe("6")
     expect(weekly!.links).toEqual({
       ...preservedLinks,
-      ...Object.fromEntries(profileNames.map(name => [name, { TenantKey: "11111111", BackupProfile: "scoped", RunOn: "test-worker" }])),
+      ...Object.fromEntries(profileNames.map(name => [name, { TenantKey: "11111111", BackupProfile: "scoped" }])),
     })
     expect(weekly!.variables[profileGap]).toBe("78")
-    expect(monthly!.links).toEqual({ ...preservedLinks, [profile]: weekly!.links[profile] })
+    expect(monthly!.links).toEqual({ ...preservedLinks, [profile]: { TenantKey: "11111111", BackupProfile: "scoped", RunOn: "test-worker" } })
+    expect(returnedToSandbox!.links).toEqual(weekly!.links)
     expect(monthly!.schedules[profile]).toMatchObject({ monthInterval: 1, monthDays: ["LastDay"] })
     expect(monthly!.variables[profileGap]).toBe("744")
     for (const [result, name] of [[hourly!, "hourly"], [weekly!, "scoped"], [monthly!, "scoped"]] as const) {
@@ -1490,7 +1491,7 @@ describe("azuredeploy.json", () => {
     expect(template.parameters.baseTime).toMatchObject({ type: "string", defaultValue: "[utcNow()]" })
     expect(template.parameters.linkSchedule).toMatchObject({ type: "bool", defaultValue: true })
     expect(template.parameters.scheduleStartTime).toMatchObject({ type: "string" })
-    expect(template.variables.jobScheduleId).toBe("[guid(resourceId('Microsoft.Automation/automationAccounts', parameters('automationAccountName')), variables('scheduleName'), variables('runbookName'), parameters('baseTime'))]")
+    expect(template.variables.jobScheduleId).toBe("[guid(resourceId('Microsoft.Automation/automationAccounts', parameters('automationAccountName')), variables('scheduleName'), variables('runbookName'), parameters('baseTime'), parameters('profileName'), toLower(parameters('hybridWorkerGroup')))]")
     expect(template.resources.find(resource => resource.type === "Microsoft.Automation/automationAccounts/jobSchedules")).toMatchObject({
       name: "[concat(parameters('automationAccountName'), '/', variables('jobScheduleId'))]",
       condition: "[and(not(parameters('auditOnly')), parameters('linkSchedule'))]",
