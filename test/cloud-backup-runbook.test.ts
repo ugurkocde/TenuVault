@@ -435,7 +435,7 @@ describe("Cloud audit contract", () => {
       if (resource.type !== "Microsoft.Authorization/roleAssignments") expect(resource.dependsOn).toContain("automationVariables")
     }
     expect(resources.filter(resource => !audit.includes(resource)).every(resource => resource.condition?.includes("not(parameters('auditOnly'))"))).toBe(true)
-    expect(template.outputs.pasteIntoTenuVault).toMatchObject({ condition: "[and(not(parameters('auditOnly')), parameters('linkSchedule'))]" })
+    expect(template.outputs.pasteIntoTenuVault).toMatchObject({ condition: "[and(not(parameters('auditOnly')), parameters('linkSchedule'), empty(parameters('profileName')))]" })
     expect(template.parameters.auditOnly).toMatchObject({ type: "bool", defaultValue: false })
     expect(template.parameters.scheduleStartTime).not.toHaveProperty("defaultValue")
     expect(template.parameters.frequency).toMatchObject({ allowedValues: ["Hour", "Day", "Week", "Month"] })
@@ -1069,8 +1069,54 @@ describe("New-TenuVaultCloudBackup.ps1", () => {
     expect(hourly!.output).toContain(`  Schedule:            Every 6 hours from 07:20 UTC ('${base}')`)
   })
 
-  it("links the schedule with TENANTKEY only and grants no role on the Automation account", () => {
-    // The link is registered as on main: only TENANTKEY, which every runbook version accepts.
+  it.runIf(Boolean(pwsh))("isolates profile links and removes all numbered schedules for the selected scope", () => {
+    const script = fileURLToPath(new URL("./fixtures/cloud-backup/setup-upgrade.ps1", import.meta.url))
+    type Setup = {
+      schedules: Record<string, unknown>; links: Record<string, unknown>; variables: Record<string, string>
+      statusDeletes: string[]; output: string[]
+    }
+    const [normal, hourly, weekly, monthly, , removed, tenantRemoved] = execFileSync(
+      pwsh!, ["-NoProfile", "-File", script, "-ProfileSchedules"], { encoding: "utf8", timeout: 30_000 },
+    ).trim().split(/\r?\n/).map(line => JSON.parse(line) as Setup)
+    const base = "TenuVaultBackup-11111111"
+    const profile = `${base}-scoped`
+    const profileNames = [profile, `${profile}-2`, `${profile}-3`, `${profile}-4`]
+    const profileGap = "TenuVaultProfileMaxGapHours-11111111-scoped"
+    const profileFolders = "TenuVaultProfileFolders-11111111-scoped"
+    const preservedLinks = { ...normal!.links, [`${base}-hourly`]: { TenantKey: "11111111", BackupProfile: "hourly", RunOn: "test-worker" } }
+    expect(hourly!.links).toEqual(preservedLinks)
+    expect(hourly!.variables["TenuVaultProfileMaxGapHours-11111111-hourly"]).toBe("6")
+    expect(weekly!.links).toEqual({
+      ...preservedLinks,
+      ...Object.fromEntries(profileNames.map(name => [name, { TenantKey: "11111111", BackupProfile: "scoped", RunOn: "test-worker" }])),
+    })
+    expect(weekly!.variables[profileGap]).toBe("78")
+    expect(monthly!.links).toEqual({ ...preservedLinks, [profile]: weekly!.links[profile] })
+    expect(monthly!.schedules[profile]).toMatchObject({ monthInterval: 1, monthDays: ["LastDay"] })
+    expect(monthly!.variables[profileGap]).toBe("744")
+    for (const [result, name] of [[hourly!, "hourly"], [weekly!, "scoped"], [monthly!, "scoped"]] as const) {
+      expect(result.output).toContain(`Backup profile '${name}' runs in Azure; nothing to paste into TenuVault.`)
+      expect(parseCloudSetup(result.output.join("\n"))).toBeNull()
+    }
+    expect(removed!.links).toEqual(preservedLinks)
+    expect(Object.keys(removed!.schedules).sort()).toEqual(Object.keys(preservedLinks).sort())
+    expect(removed!.variables).not.toHaveProperty(profileGap)
+    expect(removed!.variables).not.toHaveProperty(profileFolders)
+    expect(removed!.statusDeletes).toEqual(["cloud-backup-status-11111111-scoped.json"])
+    expect(Object.keys(tenantRemoved!.links)).toEqual(["TenuVaultBackup-22222222-other"])
+    expect(Object.keys(tenantRemoved!.schedules)).toEqual(["TenuVaultBackup-22222222-other"])
+    expect(tenantRemoved!.variables).toEqual({ "TenuVaultProfileFolders-22222222-other": "CompliancePolicies" })
+    expect(tenantRemoved!.output).toContain("All backup profile schedules, links and variables for this tenant were also removed.")
+  })
+
+  it.runIf(Boolean(pwsh))("rounds up the longest profile schedule gap including the wraparound", () => {
+    const script = fileURLToPath(new URL("./fixtures/cloud-backup/setup-upgrade.ps1", import.meta.url))
+    const result = execFileSync(pwsh!, ["-NoProfile", "-File", script, "-ProfileGaps"], { encoding: "utf8" })
+    expect(JSON.parse(result)).toEqual([6, 24, 17, 7, 168, 89, 744])
+  })
+
+  it("adds profile parameters only for profile links and grants no Automation account role", () => {
+    expect(setup).toContain("$linkParameters = @{ TenantKey = $tenantKey }")
     expect(setup).toContain("-ScheduleName $name -Parameters $linkParameters | Out-Null")
     expect(setup).toContain("$linkParameters.BackupProfile = $BackupProfile")
     expect(setup.match(/Register-AzAutomationScheduledRunbook/g)).toHaveLength(1)
@@ -1099,7 +1145,7 @@ describe("New-TenuVaultCloudBackup.ps1", () => {
     expect(removal).toBeGreaterThan(setup.indexOf("$runbook = Publish-TenuVaultRunbook"))
     expect(setup).toContain("Publish-AzAutomationRunbook")
     // -Remove deletes it too and, like a rerun, names the old vault before it is gone.
-    expect(setup).toContain("foreach ($name in (Get-TenuVaultRemovalVariables))")
+    expect(setup).toContain("foreach ($name in (Get-TenuVaultRemovalVariables $listed))")
     expect(setup).toContain("if ($removing) {\n    Remove-TenuVaultCloudBackupSetup\n    return\n}")
     const removeMode = setup.slice(setup.indexOf("function Remove-TenuVaultCloudBackupSetup"), setup.indexOf("function Assert-TenuVaultAuthorizationActions"))
     expect(removeMode.indexOf("$legacyKeyVaults = Get-TenuVaultLegacyKeyVaults")).toBeLessThan(removeMode.indexOf("Remove-AzAutomationVariable"))
@@ -1289,7 +1335,7 @@ describe("New-TenuVaultCloudBackup.ps1", () => {
     const run = setupRun("remove-whatif-lookups-fail")
     expect(run).toMatchObject({ schedule: true, link: true, legacyVariableKept: true })
     const text = run.output.join(" ")
-    expect(text).toContain("The removal could not be verified. Could not check: the link of 'Invoke-TenuVaultBackup' to 'TenuVaultBackup-11111111' (The SSL connection could not be established.); schedule 'TenuVaultBackup-11111111'")
+    expect(text).toContain("The removal could not be verified. Could not check: profile schedules (The SSL connection could not be established.); the link of 'Invoke-TenuVaultBackup' to 'TenuVaultBackup-11111111' (The SSL connection could not be established.); schedule 'TenuVaultBackup-11111111'")
     expect(text).toContain("variable 'TenuVaultKeyVault-11111111' (The SSL connection could not be established.)")
     expect(text).toContain("Keep Key Vault kv-tenuvault-abc123: the removal of this tenant's cloud backup setup could not be verified")
     expect(text).not.toContain("removed.")
@@ -1382,7 +1428,7 @@ describe("azuredeploy.json", () => {
       name: "[concat(parameters('automationAccountName'), '/', variables('jobScheduleId'))]",
       condition: "[and(not(parameters('auditOnly')), parameters('linkSchedule'))]",
     })
-    expect(template.outputs.pasteIntoTenuVault).toMatchObject({ condition: "[and(not(parameters('auditOnly')), parameters('linkSchedule'))]" })
+    expect(template.outputs.pasteIntoTenuVault).toMatchObject({ condition: "[and(not(parameters('auditOnly')), parameters('linkSchedule'), empty(parameters('profileName')))]" })
     expect(template.resources.find(resource => resource.type === "Microsoft.Automation/automationAccounts/schedules")).toMatchObject({
       properties: { startTime: "[variables('scheduleStart')]" },
     })
@@ -1451,6 +1497,11 @@ describe("azuredeploy.json", () => {
       profileName: { defaultValue: "" }, profileFolders: { defaultValue: [] }, hybridWorkerGroup: { defaultValue: "" },
     })
     expect(template.variables.scheduleName).toContain("variables('profileSuffix')")
+    expect(template.variables.profileVariables).toContainEqual({
+      name: expect.stringContaining("TenuVaultProfileMaxGapHours-"),
+      value: "[if(equals(parameters('frequency'), 'Hour'), string(parameters('intervalHours')), if(equals(parameters('frequency'), 'Week'), '168', if(equals(parameters('frequency'), 'Month'), '744', '24')))]",
+    })
+    expect(template.outputs.pasteIntoTenuVault).toMatchObject({ condition: expect.stringContaining("empty(parameters('profileName'))") })
     expect(resources.filter((resource) => resource.type === "Microsoft.Authorization/roleAssignments").every((resource) => resource.scope?.startsWith("[concat('Microsoft.Storage/storageAccounts/"))).toBe(true)
     const text = JSON.stringify(template)
     for (const absent of ["TenuVaultAutomationAccountId", "TenuVaultScheduleSetsTrigger", "acdd72a7-3385-48ef-bd42-f606fba81ae7", "readerRoleId", "Trigger"]) expect(text, absent).not.toContain(absent)
@@ -1514,6 +1565,14 @@ describe("cloud backup profile setup", () => {
       contextReads: 1,
       warnings: [],
     })
+  })
+
+  it.runIf(Boolean(pwsh)).each([
+    ["hourly-times", "Choose one starting time for an hourly schedule"],
+    ["month-day", "MonthDay"],
+    ["reserved-name", "These suffixes are used for additional schedule times"],
+  ])("rejects invalid %s profile inputs before contacting Azure", (scenario, error) => {
+    expect(run(scenario)).toMatchObject({ contextReads: 0, error: expect.stringContaining(error) })
   })
 
   it.runIf(Boolean(pwsh)).each(["remove", "whatif", "missing", "denied"])("handles profile status removal in the %s scenario", scenario => {

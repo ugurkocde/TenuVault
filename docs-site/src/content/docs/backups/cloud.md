@@ -127,7 +127,7 @@ Azure Automation does not tell a runbook whether its schedule or a person starte
 
 ## Scoped backup profiles
 
-Use one runbook and give each profile its own category list and schedule. For example, back up compliance policies every day and everything the runbook supports once a week. Choose different start times so the runs do not claim the same timestamped folder.
+Use one runbook and give each profile its own category list and schedule. For example, back up compliance policies every day and the remaining categories on the last day of every month. Choose different start times so the runs do not claim the same timestamped folder.
 
 Run these commands from the setup script directory. Set `$tenantId`, `$storageAccount` and `$alertAddress` for your setup. This example assumes the Automation identity already has the required Graph roles.
 
@@ -141,15 +141,21 @@ $setup = @{
 ./New-TenuVaultCloudBackup.ps1 @setup -Profile daily-compliance -ProfileFolders CompliancePolicies -Frequency Daily -Time 02:00
 
 . ./runbooks/Invoke-TenuVaultBackup.ps1 -LibraryOnly
-$weeklyFolders = (Get-TvTypes).Folder
-./New-TenuVaultCloudBackup.ps1 @setup -Profile weekly-everything -ProfileFolders $weeklyFolders -Frequency Weekly -WeekDay Sunday -Time 04:00
+$monthlyFolders = (Get-TvTypes).Folder | Where-Object { $_ -ne "CompliancePolicies" }
+./New-TenuVaultCloudBackup.ps1 @setup -Profile monthly-other -ProfileFolders $monthlyFolders -Frequency Monthly -MonthDay -1 -Time 04:00
 ```
 
-Profile names use lowercase letters, digits and hyphens, start with a letter or digit, and contain at most 24 characters. Each schedule is named `TenuVaultBackup-<TenantKey>-<profile>` and passes `TenantKey` and `BackupProfile` to the runbook. In a manual test set **BACKUPPROFILE** to the same name. An existing schedule that passes only `TenantKey` uses the tenant's normal backup scope.
+For a category that needs more frequent backups, this example runs every six hours, starting at 01:15 UTC.
+
+```powershell
+./New-TenuVaultCloudBackup.ps1 @setup -Profile frequent-config -ProfileFolders DeviceConfigurations -Frequency Hourly -IntervalHours 6 -Time 01:15
+```
+
+Profile names use lowercase letters, digits and hyphens, start with a letter or digit, and contain at most 24 characters. The names `2`, `3` and `4` and the endings `-2`, `-3` and `-4` are reserved for additional schedule times. The first schedule is named `TenuVaultBackup-<TenantKey>-<profile>`. Additional times append `-2`, `-3` and `-4`. Every link passes `TenantKey` and `BackupProfile` to the runbook. In a manual test set **BACKUPPROFILE** to the same name. An existing schedule that passes only `TenantKey` uses the tenant's normal backup scope.
 
 * `TenuVaultProfileFolders-<TenantKey>-<profile>` holds the comma-separated registry folders to include. Tenant exclusions, app-only exclusions and the Conditional Access opt-in still apply. The job fails if the profile's list is missing or it has no readable categories left.
-* `TenuVaultProfileMaxGapHours-<TenantKey>-<profile>` holds the expected gap for the watcher. Setup sets 24 for daily and 168 for weekly.
-* The runbook records the profile and category scope in each backup's `metadata.json`. The setup output includes `profile=<name>`. The Schedule tab's last-run status covers all runs for the tenant.
+* `TenuVaultProfileMaxGapHours-<TenantKey>-<profile>` holds the expected gap for the watcher. The script uses the hourly interval, the longest gap in the daily or weekly cycle rounded up to whole hours, or 744 hours for monthly schedules. The ARM template uses the hourly interval, 24 hours for daily, 168 hours for weekly even with several weekdays, or 744 hours for monthly.
+* The runbook records the profile and category scope in each backup's `metadata.json`. Profiles are configured in Azure and have no setup block to paste into the desktop app. The Schedule tab's last-run status covers all runs for the tenant.
 
 With Deploy to Azure, set `profileName` and `profileFolders` on each deployment. To change one profile with PowerShell, rerun setup with that name and its new settings. To remove it, run:
 
@@ -157,7 +163,7 @@ With Deploy to Azure, set `profileName` and `profileFolders` on each deployment.
 ./New-TenuVaultCloudBackup.ps1 -TenantId $tenantId -StorageAccountName $storageAccount -RemoveProfile daily-compliance
 ```
 
-Use the same resource group, Automation account and storage account as the original setup. The script removes the profile's schedule, link, two variables and status blob. Backups and their profile labels remain in history. If blob deletion fails, the script prints its exact name. Ask a storage administrator to delete that blob from `intune-backups` to stop late alerts for the profile.
+Use the same resource group, Automation account and storage account as the original setup. The script removes the profile's schedules, links, two variables and status blob. Tenant-wide `-Remove` also removes the tenant’s profile schedules, links and variables. Backups and their profile labels remain in history. If blob deletion fails, the script prints its exact name. Ask a storage administrator to delete that blob from `intune-backups` to stop late alerts for the profile.
 
 ## Hybrid Runbook Worker
 

@@ -134,7 +134,7 @@
     "profileSuffix": "[if(empty(parameters('profileName')), '', concat('-', parameters('profileName')))]",
     "profileVariables": [
       { "name": "[concat('TenuVaultProfileFolders-', variables('tenantKey'), variables('profileSuffix'))]", "value": "[join(parameters('profileFolders'), ',')]" },
-      { "name": "[concat('TenuVaultProfileMaxGapHours-', variables('tenantKey'), variables('profileSuffix'))]", "value": "[if(equals(parameters('frequency'), 'Week'), '168', '24')]" }
+      { "name": "[concat('TenuVaultProfileMaxGapHours-', variables('tenantKey'), variables('profileSuffix'))]", "value": "[if(equals(parameters('frequency'), 'Hour'), string(parameters('intervalHours')), if(equals(parameters('frequency'), 'Week'), '168', if(equals(parameters('frequency'), 'Month'), '744', '24')))]" }
     ],
     "workerVariables": [
       { "name": "[concat('TenuVaultHybridWorkerGroup-', variables('tenantKey'))]", "value": "[parameters('hybridWorkerGroup')]" }
@@ -392,7 +392,7 @@
       "metadata": { "description": "Read-only Microsoft Graph application roles for the managed identity. Until they are assigned every run fails with access denied, on purpose." }
     },
     "pasteIntoTenuVault": {
-      "condition": "[and(not(parameters('auditOnly')), parameters('linkSchedule'))]",
+      "condition": "[and(not(parameters('auditOnly')), parameters('linkSchedule'), empty(parameters('profileName')))]",
       "type": "string",
       "value": "[concat('tenantId=', parameters('tenantId'), '\nsubscriptionId=', subscription().subscriptionId, '\nresourceGroup=', resourceGroup().name, '\nautomationAccount=', parameters('automationAccountName'), '\nstorageAccount=', parameters('storageAccountName'), '\nscheduleName=', variables('scheduleName'), '\nfrequency=', if(equals(parameters('frequency'), 'Week'), 'weekly', if(equals(parameters('frequency'), 'Hour'), 'hourly', if(equals(parameters('frequency'), 'Month'), 'monthly', 'daily'))), '\ntime=', substring(parameters('scheduleStartTime'), 11, 5), '\nweekDay=', first(variables('selectedWeekDays')), if(equals(parameters('frequency'), 'Week'), concat('\nweekDays=', join(variables('selectedWeekDays'), ',')), ''), if(equals(parameters('frequency'), 'Hour'), concat('\nintervalHours=', string(parameters('intervalHours'))), ''), if(equals(parameters('frequency'), 'Month'), concat('\nmonthDay=', string(parameters('monthDay'))), ''), '\ntimeZone=', parameters('timeZone'), '\ntenantKey=', variables('tenantKey'), '\nlinked=true')]",
       "metadata": { "description": "Paste this block into TenuVault (Backup and Restore > Schedule > Where backups run > In Azure) so the app can show the cloud runner and its status." }

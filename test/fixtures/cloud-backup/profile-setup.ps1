@@ -1,4 +1,4 @@
-param([ValidateSet("unknown", "duplicates", "remove", "whatif", "missing", "denied")][string]$Scenario)
+param([ValidateSet("unknown", "duplicates", "remove", "whatif", "missing", "denied", "hourly-times", "month-day", "reserved-name")][string]$Scenario)
 
 $ErrorActionPreference = "Stop"
 $setup = Join-Path $PSScriptRoot "../../../resources/New-TenuVaultCloudBackup.ps1"
@@ -43,6 +43,12 @@ try {
     if ($Scenario -in @("unknown", "duplicates")) {
         $folders = if ($Scenario -eq "unknown") { @("compliancepolicies", "UnknownFolder") } else { @("CompliancePolicies", " CompliancePolicies ", "DeviceConfigurations") }
         & $setup @params -Profile daily -ProfileFolders $folders
+    } elseif ($Scenario -eq "hourly-times") {
+        & $setup @params -Profile frequent -ProfileFolders CompliancePolicies -Frequency Hourly -Times @("02:00", "04:00")
+    } elseif ($Scenario -eq "month-day") {
+        & $setup @params -Profile monthly -ProfileFolders CompliancePolicies -Frequency Monthly -MonthDay 31
+    } elseif ($Scenario -eq "reserved-name") {
+        & $setup @params -Profile weekly-2 -ProfileFolders CompliancePolicies
     } else {
         $output = @(& $setup @params -RemoveProfile daily -WhatIf:($Scenario -eq "whatif") 3>&1 6>&1)
     }

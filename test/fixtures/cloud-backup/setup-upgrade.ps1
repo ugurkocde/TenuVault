@@ -5,7 +5,7 @@
     content, and writes one JSON line per scenario.
 #>
 [CmdletBinding(SupportsShouldProcess)]
-param([string]$SetupPath, [switch]$RbacQuota, [switch]$AuditRoleOnly, [switch]$FlexibleSchedules)
+param([string]$SetupPath, [switch]$RbacQuota, [switch]$AuditRoleOnly, [switch]$FlexibleSchedules, [switch]$ProfileSchedules, [switch]$ProfileGaps)
 
 $ErrorActionPreference = "Stop"
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "../../..")).Path
@@ -171,7 +171,8 @@ function Get-AzAutomationSchedule {
     [CmdletBinding()]
     param($ResourceGroupName, $AutomationAccountName, $Name)
     if ($script:failLookups) { Write-MockError $PSCmdlet (New-OutageException); return }
-    if ($script:schedule -and $Name -eq $scheduleName) {
+    if (-not $Name -and -not $script:schedule) { return }
+    if ($script:schedule -and (-not $Name -or $Name -eq $scheduleName)) {
         return $script:scheduleSettings
     }
     Write-MockError $PSCmdlet ([ResourceNotFoundException]::new("Schedule $Name not found."))
@@ -290,7 +291,20 @@ function Write-Scenario {
     } | ConvertTo-Json -Compress -Depth 5)
 }
 
-if ($RbacQuota -or $FlexibleSchedules) {
+if ($ProfileGaps) {
+    @(
+        Get-TenuVaultProfileMaxGapHours Hourly -Hours 6
+        Get-TenuVaultProfileMaxGapHours Daily -ClockTimes "04:00"
+        Get-TenuVaultProfileMaxGapHours Daily -ClockTimes @("02:00", "09:15")
+        Get-TenuVaultProfileMaxGapHours Daily -ClockTimes @("18:00", "06:00", "00:00", "11:30")
+        Get-TenuVaultProfileMaxGapHours Weekly -ClockTimes "02:00" -Days Sunday
+        Get-TenuVaultProfileMaxGapHours Weekly -ClockTimes @("02:00", "09:15") -Days @("Friday", "Monday")
+        Get-TenuVaultProfileMaxGapHours Monthly
+    ) | ConvertTo-Json -Compress
+    return
+}
+
+if ($RbacQuota -or $FlexibleSchedules -or $ProfileSchedules) {
     # Run the full setup with mocked Azure commands.
     function Get-Module { param([switch]$ListAvailable, $Name) $true }
     function Get-AzContext { @{ Subscription = @{ Name = "Demo"; Id = "demo" }; Tenant = @{ Id = $TenantId } } }
@@ -304,26 +318,33 @@ if ($RbacQuota -or $FlexibleSchedules) {
     $script:roleSlots = 2
     $arguments = @{ TenantId = $TenantId; StorageAccountName = $StorageAccountName; GraphRolesGranted = $true; NoFailureAlert = $true }
     if ($AuditRoleOnly) { $arguments.AuditRoleOnly = $true }
-    if ($FlexibleSchedules) {
+    if ($FlexibleSchedules -or $ProfileSchedules) {
         $script:roleSlots = 20
         $script:schedules = @{}
         $script:links = @{}
         function Get-AzAutomationSchedule {
             [CmdletBinding()]
             param($ResourceGroupName, $AutomationAccountName, $Name)
+            if (-not $Name) { return $script:schedules.Values }
             if ($script:schedules.ContainsKey($Name)) { return $script:schedules[$Name] }
             Write-MockError $PSCmdlet ([ResourceNotFoundException]::new("Schedule $Name not found."))
         }
         function New-AzAutomationSchedule {
             param($ResourceGroupName, $AutomationAccountName, $Name, $StartTime, $TimeZone, $DayInterval, $WeekInterval,
                 $DaysOfWeek, $MonthInterval, $DaysOfMonth, $HourInterval)
-            $script:schedules[$Name] = @{ time = $StartTime.ToString("HH:mm"); weekInterval = $WeekInterval
+            $script:schedules[$Name] = @{ Name = $Name; time = $StartTime.ToString("HH:mm"); weekInterval = $WeekInterval
                 weekdays = @($DaysOfWeek | ForEach-Object { [string]$_ }); monthInterval = $MonthInterval
                 monthDays = $DaysOfMonth; hourInterval = $HourInterval }
         }
         function Register-AzAutomationScheduledRunbook {
-            param($ResourceGroupName, $AutomationAccountName, $RunbookName, $ScheduleName, $Parameters)
+            param($ResourceGroupName, $AutomationAccountName, $RunbookName, $ScheduleName, $Parameters, $RunOn)
             $script:links[$ScheduleName] = $Parameters
+            if ($RunOn) { $script:links[$ScheduleName].RunOn = $RunOn }
+        }
+        function Get-AzAutomationScheduledRunbook {
+            [CmdletBinding()]
+            param($ResourceGroupName, $AutomationAccountName, $RunbookName, $ScheduleName)
+            $script:links[$ScheduleName]
         }
         function Unregister-AzAutomationScheduledRunbook {
             [CmdletBinding(SupportsShouldProcess)]
@@ -340,10 +361,32 @@ if ($RbacQuota -or $FlexibleSchedules) {
             @{ Frequency = "Monthly"; Time = "03:00"; MonthDay = -1 }
             @{ Frequency = "Hourly"; Time = "07:20"; IntervalHours = 6 }
         )
+        if ($ProfileSchedules) {
+            $otherTenant = "TenuVaultBackup-22222222-other"
+            $script:schedules[$otherTenant] = @{ Name = $otherTenant }
+            $script:links[$otherTenant] = @{ TenantKey = "22222222"; BackupProfile = "other" }
+            $script:variables["TenuVaultProfileFolders-22222222-other"] = "CompliancePolicies"
+            $script:statusDeletes = @()
+            function Remove-AzStorageBlob {
+                [CmdletBinding(SupportsShouldProcess)]
+                param($Container, $Blob, $Context)
+                $script:statusDeletes += $Blob
+            }
+            $commonProfile = @{ ProfileFolders = @("CompliancePolicies"); HybridWorkerGroup = "test-worker" }
+            $cases = @(
+                $cases[0]
+                ($cases[2] + $commonProfile + @{ Profile = "hourly" })
+                ($cases[0] + $commonProfile + @{ Profile = "scoped" })
+                ($cases[1] + $commonProfile + @{ Profile = "scoped" })
+                ($cases[0] + $commonProfile + @{ Profile = "scoped" })
+                @{ RemoveProfile = "scoped" }
+                @{ Remove = $true }
+            )
+        }
         foreach ($case in $cases) {
             $output = @(. $SetupPath @arguments @case 3>&1 6>&1)
-            @{ schedules = $script:schedules; links = $script:links
-                output = @($output | ForEach-Object { [string]$_ }) } | ConvertTo-Json -Compress -Depth 6
+            @{ schedules = $script:schedules; links = $script:links; variables = $script:variables
+                statusDeletes = @($script:statusDeletes); output = @($output | ForEach-Object { [string]$_ }) } | ConvertTo-Json -Compress -Depth 6
         }
         return
     }

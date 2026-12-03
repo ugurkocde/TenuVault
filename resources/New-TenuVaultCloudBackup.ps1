@@ -148,7 +148,7 @@
     Registry folders included in the backup profile. Tenant-level exclusions still apply.
 
 .PARAMETER RemoveProfile
-    Removes the named profile's schedule, link, variables and status blob.
+    Removes the named profile's schedules, links, variables and status blob.
 
 .PARAMETER HybridWorkerGroup
     Existing Hybrid Runbook Worker group in this Automation account.
@@ -235,9 +235,35 @@ function Test-TenuVaultBackupArchiveRisk {
 }
 
 function Get-TenuVaultProfileMaxGapHours {
-    param([string]$ScheduleFrequency)
-    if ($ScheduleFrequency -eq "Weekly") { return 168 }
-    return 24
+    param(
+        [string]$ScheduleFrequency,
+        [int]$Hours,
+        [string[]]$ClockTimes,
+        [DayOfWeek[]]$Days
+    )
+    if ($ScheduleFrequency -eq "Hourly") { return $Hours }
+    if ($ScheduleFrequency -eq "Monthly") { return 744 }
+
+    $cycleDays = @(0)
+    $cycleMinutes = 1440
+    if ($ScheduleFrequency -eq "Weekly") {
+        $cycleDays = $Days
+        $cycleMinutes *= 7
+    }
+    $occurrences = @(foreach ($day in $cycleDays) {
+        foreach ($clockTime in $ClockTimes) {
+            $hour, $minute = $clockTime -split ":"
+            [int]$day * 1440 + [int]$hour * 60 + [int]$minute
+        }
+    })
+    $occurrences = @($occurrences | Sort-Object)
+    $previous = $occurrences[-1] - $cycleMinutes
+    $largestGap = 0
+    foreach ($occurrence in $occurrences) {
+        $largestGap = [Math]::Max($largestGap, $occurrence - $previous)
+        $previous = $occurrence
+    }
+    return [int][Math]::Ceiling($largestGap / 60)
 }
 $writerRoleName = "TenuVault Backup Writer"
 
@@ -274,6 +300,10 @@ $removing = $Remove -or $RemoveProfile
 # Validate every input before the first Azure write.
 if ($profileName -and $profileName -cnotmatch '^[a-z0-9][a-z0-9-]{0,23}\z') {
     throw "Profile names must be 1 to 24 lowercase letters, digits or hyphens and start with a letter or digit."
+}
+# Numbered schedule slots are shared with the existing default naming scheme.
+if ($profileName -match '(^|-)[2-4]$') {
+    throw "Profile names cannot be 2, 3 or 4 or end in -2, -3 or -4. These suffixes are used for additional schedule times."
 }
 if (($RemoveProfile -and ($Remove -or $BackupProfile -or $AuditRoleOnly)) -or ($BackupProfile -and ($Remove -or $AuditRoleOnly))) {
     throw "Use -RemoveProfile by itself to remove a profile. Use -Profile for a scheduled setup."
@@ -628,15 +658,20 @@ function Remove-TenuVaultLegacyKeyVaultVariable {
 }
 
 function Get-TenuVaultRemovalVariables {
+    param($Listed)
     if ($RemoveProfile) {
         return @("TenuVaultProfileFolders-$tenantKey-$RemoveProfile", "TenuVaultProfileMaxGapHours-$tenantKey-$RemoveProfile")
     }
-    return @($variableNames) + $legacyKeyVaultVariable
+    $profileVariables = @($Listed.Variables.Keys | Where-Object {
+        $_ -like "TenuVaultProfileFolders-$tenantKey-*" -or $_ -like "TenuVaultProfileMaxGapHours-$tenantKey-*"
+    })
+    return @($variableNames) + $legacyKeyVaultVariable + "TenuVaultHybridWorkerGroup-$tenantKey" + $profileVariables
 }
 
 # What of this tenant's setup is still in Azure: the schedule link, the schedule and the variables.
 # Left lists what exists; Unknown lists what could not be checked (any lookup error but not found).
 function Get-TenuVaultTenantSetupLeft {
+    param([string[]]$Names, [string]$ScheduleListError)
     $left = [System.Collections.Generic.List[string]]::new()
     $unknown = [System.Collections.Generic.List[string]]::new()
     $probe = {
@@ -647,7 +682,8 @@ function Get-TenuVaultTenantSetupLeft {
             if (-not (Test-TenuVaultNotFound $_)) { $unknown.Add("$Label ($($_.Exception.Message))") }
         }
     }
-    foreach ($name in $scheduleNames) {
+    if ($ScheduleListError) { $unknown.Add("profile schedules ($ScheduleListError)") }
+    foreach ($name in $Names) {
         & $probe "the link of '$runbookName' to '$name'" {
             Get-AzAutomationScheduledRunbook -ResourceGroupName $ResourceGroupName -AutomationAccountName $AutomationAccountName `
                 -RunbookName $runbookName -ScheduleName $name -ErrorAction Stop
@@ -658,7 +694,7 @@ function Get-TenuVaultTenantSetupLeft {
     }
     # A variable is gone only when one complete list succeeded without it.
     $listed = Get-TenuVaultAutomationVariables
-    foreach ($name in (Get-TenuVaultRemovalVariables)) {
+    foreach ($name in (Get-TenuVaultRemovalVariables $listed)) {
         if ($listed.Error) { $unknown.Add("variable '$name' ($($listed.Error))") }
         elseif ($listed.Variables.ContainsKey($name)) { $left.Add("variable '$name'") }
     }
@@ -723,17 +759,27 @@ function Remove-TenuVaultCloudBackupSetup {
         if ($RemoveProfile) { Remove-TenuVaultProfileStatus }
         return
     }
+    $removalScheduleNames = $scheduleNames
+    $scheduleListError = $null
     if (-not $RemoveProfile) {
+        try {
+            $profileSchedules = @(Get-AzAutomationSchedule -ResourceGroupName $ResourceGroupName `
+                -AutomationAccountName $AutomationAccountName -ErrorAction Stop |
+                Where-Object Name -Like "$scheduleName-*" | ForEach-Object Name)
+            $removalScheduleNames = @($scheduleNames + $profileSchedules | Select-Object -Unique)
+        } catch {
+            $scheduleListError = $_.Exception.Message
+        }
         $principalId = Get-TenuVaultAutomationPrincipalId
         $legacyKeyVaults = Get-TenuVaultLegacyKeyVaults
     }
-    foreach ($name in $scheduleNames) {
+    foreach ($name in $removalScheduleNames) {
         try { Remove-TenuVaultSchedule -Name $name }
         catch { Write-Warning $_.Exception.Message }
     }
     # Which variables exist comes from the list; when it fails, every one is attempted.
     $listed = Get-TenuVaultAutomationVariables
-    foreach ($name in (Get-TenuVaultRemovalVariables)) {
+    foreach ($name in (Get-TenuVaultRemovalVariables $listed)) {
         if (-not $listed.Error -and -not $listed.Variables.ContainsKey($name)) { continue }
         if ($PSCmdlet.ShouldProcess($name, "Remove Automation variable")) {
             try {
@@ -745,12 +791,12 @@ function Remove-TenuVaultCloudBackupSetup {
         }
     }
     # Read back instead of trusting the prompts: a declined or failed step leaves the setup running.
-    $state = Get-TenuVaultTenantSetupLeft
+    $state = Get-TenuVaultTenantSetupLeft -Names $removalScheduleNames -ScheduleListError $scheduleListError
     if ($RemoveProfile) {
         if ($state.Left.Count -or $state.Unknown.Count) {
             Write-Warning "Removal of backup profile '$RemoveProfile' is incomplete or could not be verified: $((@($state.Left) + @($state.Unknown)) -join ', ')."
         } else {
-            Write-Host "Removed the schedule and variables for backup profile '$RemoveProfile'."
+            Write-Host "Removed the schedules, links and variables for backup profile '$RemoveProfile'."
             Remove-TenuVaultProfileStatus
         }
         return
@@ -766,6 +812,7 @@ function Remove-TenuVaultCloudBackupSetup {
     }
     if (-not $state.Left.Count -and -not $state.Unknown.Count) {
         Write-Host "Cloud backup schedule and variables for tenant $TenantId removed." -ForegroundColor Green
+        Write-Host "All backup profile schedules, links and variables for this tenant were also removed."
     }
     Write-Host "Left in place on purpose: Automation account '$AutomationAccountName' and runbook '$runbookName'"
     Write-Host "(other tenants may use them), storage account '$StorageAccountName' with every backup,"
@@ -1058,7 +1105,7 @@ if (-not $BackupProfile -or $IncludeDeviceCategories -or -not (Get-AzAutomationV
 }
 if ($BackupProfile) {
     Set-TenuVaultAutomationVariable -Name "TenuVaultProfileFolders-$tenantKey-$BackupProfile" -Value ($ProfileFolders -join ",")
-    Set-TenuVaultAutomationVariable -Name "TenuVaultProfileMaxGapHours-$tenantKey-$BackupProfile" -Value ([string](Get-TenuVaultProfileMaxGapHours $Frequency))
+    Set-TenuVaultAutomationVariable -Name "TenuVaultProfileMaxGapHours-$tenantKey-$BackupProfile" -Value ([string](Get-TenuVaultProfileMaxGapHours -ScheduleFrequency $Frequency -Hours $IntervalHours -ClockTimes $selectedTimes -Days $selectedDays))
 }
 if ($HybridWorkerGroup) {
     Set-TenuVaultAutomationVariable -Name "TenuVaultHybridWorkerGroup-$tenantKey" -Value $HybridWorkerGroup
@@ -1332,6 +1379,10 @@ if (-not $linked) {
 Write-TenuVaultLegacyKeyVaultNote $legacyKeyVaults -KeptBecause $runbook.Reason
 
 Write-Host ""
+if ($BackupProfile) {
+    Write-Host "Backup profile '$BackupProfile' runs in Azure; nothing to paste into TenuVault."
+    return
+}
 Write-Host "--- TenuVault cloud backup setup (paste into TenuVault) ---"
 Write-Host "tenantId=$TenantId"
 Write-Host "subscriptionId=$($context.Subscription.Id)"
@@ -1339,7 +1390,6 @@ Write-Host "resourceGroup=$ResourceGroupName"
 Write-Host "automationAccount=$AutomationAccountName"
 Write-Host "storageAccount=$StorageAccountName"
 Write-Host "scheduleName=$scheduleName"
-if ($BackupProfile) { Write-Host "profile=$BackupProfile" }
 Write-Host "frequency=$($Frequency.ToLowerInvariant())"
 Write-Host "time=$Time"
 Write-Host "weekDay=$WeekDay"
