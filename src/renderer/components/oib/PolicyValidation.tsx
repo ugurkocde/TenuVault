@@ -7,7 +7,7 @@ import { invalidateScores } from "../../features/scores/invalidate"
 import { VALIDATED_FOLDERS } from "../../../shared/oib/compare"
 import { formatReportDate } from "../../../shared/compliance/presentation"
 import { policyTypeName } from "../../../shared/oib/licensing"
-import { validationJson } from "../../../shared/oib/validation-export"
+import { validationDeviations, validationJson } from "../../../shared/oib/validation-export"
 import { toCsv, type ReportPayload } from "../../../shared/oib/report"
 import { isFullValidation, OIB_PLATFORMS, type OibCatalog, type OibPlatform, type PolicyValidation as Validation, type SettingDiff, type ValidationRun } from "../../../shared/oib/types"
 import { NO_VALIDATION_FILTER, validationFilterView, type ValidationFilter, type ValidationFilterItem, type ValidationResultFilter } from "../../../shared/oib/validation-filter"
@@ -35,6 +35,7 @@ interface ValidateAll { platforms: OibPlatform[]; runs: ValidationRun[] }
 const key = (platform: OibPlatform, source: string) => `${platform}\n${source}`
 const STATUS: Record<Validation["status"], { label: string; tone: string }> = {
   compliant: { label: "Matches the baseline", tone: "bg-green-100 text-green-800" },
+  accepted: { label: "Accepted", tone: "bg-green-100 text-green-800" },
   drifted: { label: "Drift detected", tone: "bg-amber-100 text-amber-900" },
   unsupported: { label: "Not validated", tone: "bg-gray-100 text-gray-700" },
   error: { label: "Validation error", tone: "bg-red-100 text-red-800" },
@@ -42,31 +43,23 @@ const STATUS: Record<Validation["status"], { label: string; tone: string }> = {
 const STEPS = [{ id: "platforms", label: "Platforms" }, { id: "results", label: "Results" }]
 const today = () => new Date().toISOString().slice(0, 10)
 const count = (results: Validation[], status: Validation["status"]) => results.filter(r => r.status === status).length
+const greenCount = (results: Validation[]) => count(results, "compliant") + count(results, "accepted")
+const acceptedDetail = (results: Validation[]) => count(results, "accepted") ? `${count(results, "accepted")} accepted` : undefined
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
 /** "Validated 13 policies: 6 match, 5 drift, 2 errors" */
 const validatedText = (results: Validation[]) =>
-  `Validated ${plural(results.length, "policy", "policies")}: ${count(results, "compliant")} match, ${count(results, "drifted")} drift, ${plural(count(results, "error"), "error", "errors")}`
+  `Validated ${plural(results.length, "policy", "policies")}: ${greenCount(results)} match${acceptedDetail(results) ? ` (${acceptedDetail(results)})` : ""}, ${count(results, "drifted")} drift, ${plural(count(results, "error"), "error", "errors")}`
 
 /** The tenant policy's name; the service stores the object ID when it could not read the policy. */
 const tenantName = (r: Validation, names?: Map<string, string>) =>
   r.tenantPolicyName && !GUID.test(r.tenantPolicyName) && r.tenantPolicyName !== r.tenantPolicyId ? r.tenantPolicyName : names?.get(r.tenantPolicyId) ?? "Name not read (the policy could not be opened)"
 
-function deviations(result: Validation): string[][] {
-  if (result.status === "error") return [["Error", "", "", result.error ?? ""]]
-  if (!result.result) return []
-  return [
-    ...result.result.mismatches.map(d => ["Value mismatch", `${d.label}${d.path ? ` (${d.path})` : ""}`, d.oibValue ?? "", d.tenantValue ?? ""]),
-    ...result.result.oibOnly.map(d => ["Missing in tenant", d.label, d.oibValue ?? "(configured)", "(not set)"]),
-    ...result.result.tenantOnly.map(d => ["Only in tenant", d.label, "(not set)", d.tenantValue ?? "(configured)"]),
-  ]
-}
-
 function csvOf(results: Shown[]): string {
-  const rows = [["Platform", "OIB policy", "Tenant policy", "Status", "Deviation", "Setting", "OIB value", "Tenant value"]]
+  const rows = [["Platform", "OIB policy", "Tenant policy", "Status", "Deviation", "Setting", "OIB value", "Tenant value", "Acceptance"]]
   for (const r of results) {
-    const found = deviations(r)
-    if (!found.length) rows.push([OIB_PLATFORMS[r.platform].label, r.name, r.tenantPolicyName, STATUS[r.status].label, "", "", "", ""])
+    const found = validationDeviations(r)
+    if (!found.length) rows.push([OIB_PLATFORMS[r.platform].label, r.name, r.tenantPolicyName, STATUS[r.status].label, "", "", "", "", ""])
     for (const d of found) rows.push([OIB_PLATFORMS[r.platform].label, r.name, r.tenantPolicyName, STATUS[r.status].label, ...d])
   }
   return toCsv(rows)
@@ -79,10 +72,10 @@ function pdfOf(results: Shown[], tenantId: string, tenantName: string, reference
     eyebrow: "OpenIntuneBaseline validation",
     subtitle: reference,
     meta: [["Tenant", tenantName], ["Validated", formatReportDate(validatedAt)], ["Policies", String(results.length)], ["Scope", "Setting-level comparison of matched policies. Read-only: nothing was changed in the tenant."]],
-    summary: [["Match the baseline", String(count(results, "compliant"))], ["Drift detected", String(count(results, "drifted"))], ["Not validated", String(count(results, "unsupported"))], ["Errors", String(count(results, "error"))]],
+    summary: [["Match the baseline", String(greenCount(results))], ["Accepted", String(count(results, "accepted"))], ["Drift detected", String(count(results, "drifted"))], ["Not validated", String(count(results, "unsupported"))], ["Errors", String(count(results, "error"))]],
     sections: [
       { heading: "Summary", columns: ["Platform", "OIB policy", "Tenant policy", "Status", "Settings matched"], rows: results.map(r => [OIB_PLATFORMS[r.platform].label, r.name, r.tenantPolicyName, STATUS[r.status].label, r.result ? `${r.result.matched} of ${r.result.totalOib}` : ""]) },
-      ...results.filter(r => r.status === "drifted" || r.status === "error").map(r => ({ heading: r.name, note: `Tenant policy: ${r.tenantPolicyName}`, columns: ["Deviation", "Setting", "OIB value", "Tenant value"], rows: deviations(r) })),
+      ...results.filter(r => r.status === "drifted" || r.status === "accepted" || r.status === "error").map(r => ({ heading: r.name, note: `Tenant policy: ${r.tenantPolicyName}`, columns: ["Deviation", "Setting", "OIB value", "Tenant value", "Acceptance"], rows: validationDeviations(r) })),
     ],
     attribution: "OpenIntuneBaseline content: SkipToTheEndpoint and contributors, GPL-3.0.",
   }
@@ -110,15 +103,29 @@ const requestValidation = (tenant: OibTenant, catalog: OibCatalog, rows: Row[], 
   items: rows.map(r => ({ source: r.policy.source, targetId: r.match.tenant!.id })), save, selection,
 })
 
-function DiffTable({ title, items, kind }: { title: string; items: SettingDiff[]; kind: "mismatch" | "oib" | "tenant" }) {
-  const [open, setOpen] = useState(kind === "mismatch")
+interface AcceptanceActions {
+  accept: (items: SettingDiff[]) => void
+  undo: (id: string) => void
+  busy: boolean
+}
+
+function DiffTable({ title, items, kind, actions }: { title: string; items: SettingDiff[]; kind: "mismatch" | "oib" | "tenant"; actions?: AcceptanceActions }) {
+  const [open, setOpen] = useState(kind === "mismatch" || !!actions)
   if (!items.length) return null
   return <div className="mt-3">
     <button type="button" className="flex items-center gap-1 text-xs font-medium text-gray-700" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}{title} ({items.length})</button>
     {open && <div className="mt-2 overflow-x-auto"><table className="w-full table-fixed text-left text-xs">
       <thead><tr className="text-gray-500"><th className="w-2/5 py-1 pr-2 font-medium">Setting</th>{kind !== "tenant" && <th className="py-1 pr-2 font-medium">OIB value</th>}{kind !== "oib" && <th className="py-1 font-medium">Tenant value</th>}</tr></thead>
       <tbody>{items.map((item, i) => <tr key={i} className="border-t border-gray-100 align-top">
-        <td className="break-words py-1 pr-2" title={item.settingDefinitionId}>{item.label}{item.path && <span className="block text-gray-500">{item.path}</span>}</td>
+        <td className="break-words py-1 pr-2" title={item.settingDefinitionId}>{item.label}{item.path && <span className="block text-gray-500">{item.path}</span>}
+          {item.accepted && <div className="mt-1">
+            <span className="rounded-full bg-green-100 px-2 py-0.5 text-green-800">Accepted</span>
+            <span className="block text-gray-600">{new Date(item.accepted.acceptedAt).toLocaleDateString()}{item.accepted.reason && ` · ${item.accepted.reason}`}</span>
+            {actions && <button type="button" className="mt-1 text-blue-700 underline" disabled={actions.busy} onClick={() => actions.undo(item.accepted!.id)}>Undo</button>}
+          </div>}
+          {item.changedSinceAcceptedAt && <span className="block text-amber-900">Changed since accepted on {new Date(item.changedSinceAcceptedAt).toLocaleDateString()}</span>}
+          {!item.accepted && item.tenantValueHash && actions && <button type="button" className="mt-1 text-blue-700 underline" disabled={actions.busy} onClick={() => actions.accept([item])}>Accept</button>}
+        </td>
         {kind !== "tenant" && <td className="break-all py-1 pr-2 font-mono">{item.oibValue}</td>}
         {kind !== "oib" && <td className="break-all py-1 font-mono">{item.tenantValue}</td>}
       </tr>)}</tbody>
@@ -127,7 +134,7 @@ function DiffTable({ title, items, kind }: { title: string; items: SettingDiff[]
 }
 
 const RESULT_FILTERS: Array<{ value: ValidationResultFilter; label: string }> = [
-  { value: "all", label: "All" }, { value: "compliant", label: "Matches" }, { value: "drifted", label: "Drift" }, { value: "error", label: "Errors" }, { value: "other", label: "Not validated" },
+  { value: "all", label: "All" }, { value: "compliant", label: "Matches" }, { value: "accepted", label: "Accepted" }, { value: "drifted", label: "Drift" }, { value: "error", label: "Errors" }, { value: "other", label: "Not validated" },
 ]
 const describeShown = (r: Shown): ValidationFilterItem => ({ text: [r.name, r.tenantPolicyName, OIB_PLATFORMS[r.platform].label], platform: r.platform, status: r.status })
 
@@ -145,14 +152,16 @@ function ValidationFilterBar({ view, total, filter, onChange }: { view: ReturnTy
   </div>
 }
 
-function ResultDetails({ result }: { result: Validation }) {
+function ResultDetails({ result, actions }: { result: Validation; actions?: AcceptanceActions }) {
   if (result.status === "error" || result.status === "unsupported") return <p className="mt-2 text-xs text-gray-600">{result.error}</p>
   if (!result.result) return null
   if (result.result.compliant) return <p className="mt-2 text-xs text-green-800">All {result.result.totalOib} settings match the OIB baseline.</p>
+  const pending = [...result.result.mismatches, ...result.result.oibOnly, ...result.result.tenantOnly].filter(diff => !diff.accepted && diff.tenantValueHash)
   return <div>
-    <DiffTable title="Value mismatches" items={result.result.mismatches} kind="mismatch" />
-    <DiffTable title="Missing in tenant" items={result.result.oibOnly} kind="oib" />
-    <DiffTable title="Only in tenant" items={result.result.tenantOnly} kind="tenant" />
+    {!!pending.length && actions && <button type="button" className={cn(button, "mt-3")} disabled={actions.busy} onClick={() => actions.accept(pending)}>Accept all differences in this policy</button>}
+    <DiffTable title="Value mismatches" items={result.result.mismatches} kind="mismatch" actions={actions} />
+    <DiffTable title="Missing in tenant" items={result.result.oibOnly} kind="oib" actions={actions} />
+    <DiffTable title="Only in tenant" items={result.result.tenantOnly} kind="tenant" actions={actions} />
   </div>
 }
 
@@ -177,6 +186,9 @@ export function PolicyValidation({ selections }: { selections: Selections }) {
   const [deleting, setDeleting] = useState<{ runId: string; busy?: boolean } | null>(null)
   const [historyError, setHistoryError] = useState("")
   const [fixing, setFixing] = useState<{ row: Row; catalog: OibCatalog; changes: number } | null>(null)
+  const [accepting, setAccepting] = useState<{ row: Row; items: SettingDiff[] } | null>(null)
+  const [reason, setReason] = useState("")
+  const [changingAcceptance, setChangingAcceptance] = useState(false)
   const [notice, setNotice] = useState("")
   const [filter, setFilter] = useState<ValidationFilter>(NO_VALIDATION_FILTER)
   const [error, setError] = useState("")
@@ -256,6 +268,36 @@ export function PolicyValidation({ selections }: { selections: Selections }) {
     }
   }
 
+  async function changeAcceptance(row: Row, items: SettingDiff[], id?: string) {
+    const catalog = loader.loaded.find(l => l.catalog.platform === row.platform)?.catalog
+    if (!catalog || !tenant) return
+    setChangingAcceptance(true)
+    setError("")
+    try {
+      if (id) {
+        await oibRequest({ action: "oib-unaccept", tenantId: tenant.tenantId, id })
+        await validateOne(row, catalog)
+      } else {
+        const result = await oibRequest<Validation>({
+          action: "oib-accept", tenantId: tenant.tenantId, appId: tenant.appId, platform: row.platform,
+          commit: catalog.commit, tag: catalog.tag, source: row.policy.source, targetId: row.match.tenant!.id,
+          settings: items.map(item => ({ key: item.settingDefinitionId, hash: item.tenantValueHash })), reason,
+        })
+        setSingles(current => [...current, {
+          runId: crypto.randomUUID(), tenantId: tenant.tenantId, platform: row.platform, commit: catalog.commit,
+          reference: catalog.reference, validatedAt: new Date().toISOString(), selection: "single", results: [result],
+        }])
+        setAccepting(null)
+        invalidateScores(queryClient)
+        void refreshHistory()
+      }
+    } catch (e) {
+      setError(errorText(e))
+    } finally {
+      setChangingAcceptance(false)
+    }
+  }
+
   function openFix(row: Row) {
     const catalog = loader.loaded.find(l => l.catalog.platform === row.platform)?.catalog
     const result = results.get(key(row.platform, row.policy.source))?.result
@@ -321,10 +363,10 @@ export function PolicyValidation({ selections }: { selections: Selections }) {
         {loader.failed.length > 0 && <div className="mt-5"><LoadProgress loader={loader} platforms={loader.failed} selections={selections} /></div>}
         <MatchNotes loaded={loader.loaded} />
         {current.length > 0 ? <div className="mt-5 grid gap-3 sm:grid-cols-4">
-          <StatCard label="Match the baseline" value={count(current, "compliant")} tone="green" />
+          <StatCard label="Match the baseline" value={greenCount(current)} detail={acceptedDetail(current)} tone="green" />
           <StatCard label="Drift detected" value={count(current, "drifted")} tone="amber" />
           <StatCard label="Errors" value={count(current, "error")} tone="red" />
-          <StatCard label="Validated" value={loader.loaded.length ? `${count(current, "compliant") + count(current, "drifted")}/${supported.length}` : count(current, "compliant") + count(current, "drifted")} />
+          <StatCard label="Validated" value={loader.loaded.length ? `${greenCount(current) + count(current, "drifted")}/${supported.length}` : greenCount(current) + count(current, "drifted")} />
         </div> : !validating && supported.length > 0 && <div className="mt-5 flex flex-wrap items-center gap-4 rounded-2xl bg-blue-50 p-5">
           <ShieldCheck className="h-6 w-6 shrink-0 text-blue-700" aria-hidden="true" />
           <p className="min-w-0 flex-1 text-sm text-gray-800"><strong className="font-medium">Next: select Validate all</strong> to compare the {plural(supported.length, "matched policy", "matched policies")} setting by setting. Nothing in the tenant changes, and the result is kept under Saved validations.</p>
@@ -360,7 +402,22 @@ export function PolicyValidation({ selections }: { selections: Selections }) {
               </div>
             </div>
             {!isSupported && <p className="mt-2 text-xs text-gray-500">This policy type is not validated setting by setting.</p>}
-            {result && expanded.has(k) && <ResultDetails result={result} />}
+            {result && expanded.has(k) && <ResultDetails result={result} actions={{
+              accept: items => { setReason(""); setAccepting({ row, items }) },
+              undo: id => void changeAcceptance(row, [], id),
+              busy: busy || changingAcceptance,
+            }} />}
+            {accepting && key(accepting.row.platform, accepting.row.policy.source) === k ? <form className="mt-3 space-y-3 rounded-xl bg-white p-3" aria-label="Confirm acceptance" onSubmit={event => {
+              event.preventDefault()
+              void changeAcceptance(row, accepting.items)
+            }}>
+              <p>Accepted settings count as matching. If the setting changes again, it shows as drift.</p>
+              <label className="block text-xs">Reason (optional)<input className="mt-1 block w-full rounded border p-2" value={reason} maxLength={700} onChange={event => setReason(event.target.value)} /></label>
+              <div className="flex gap-2">
+                <button type="button" className={button} disabled={changingAcceptance} onClick={() => setAccepting(null)}>Cancel</button>
+                <button type="submit" className={primary} disabled={changingAcceptance}>Accept</button>
+              </div>
+            </form> : null}
           </li>
         })}{!matched.length && currentView.shown.map(r => {
           // The packs are still loading after a return: the results so far, without the row actions.
@@ -395,7 +452,7 @@ export function PolicyValidation({ selections }: { selections: Selections }) {
       {step === "saved" && saved && <>
         <p role="status" className="rounded-2xl bg-blue-50 px-4 py-3 text-sm text-gray-800">A saved result of {OIB_PLATFORMS[saved.platform].label} ({saved.reference}), not current tenant evidence. Validate again for current results.</p>
         <div className="mt-4 grid gap-3 sm:grid-cols-3">
-          <StatCard label="Match the baseline" value={count(saved.results, "compliant")} tone="green" />
+          <StatCard label="Match the baseline" value={greenCount(saved.results)} detail={acceptedDetail(saved.results)} tone="green" />
           <StatCard label="Drift detected" value={count(saved.results, "drifted")} tone="amber" />
           <StatCard label="Errors" value={count(saved.results, "error")} tone="red" />
         </div>

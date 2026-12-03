@@ -167,9 +167,9 @@ export const compareCatalog = (tenant: OibTenant, catalog: OibCatalog) =>
 /** "Windows v4.0 · macOS v1.0 · BYOD main @ 1cc71a9" */
 export const selectionSummary = (value: Selections) => (Object.keys(OIB_PLATFORMS) as OibPlatform[]).map(p => `${OIB_PLATFORMS[p].label} ${selectionLabel(value[p])}`).join(" · ")
 
-export function StatCard({ label, value, tone = "gray" }: { label: string; value: number | string; tone?: "gray" | "green" | "amber" | "red" | "blue" }) {
+export function StatCard({ label, value, detail, tone = "gray" }: { label: string; value: number | string; detail?: string; tone?: "gray" | "green" | "amber" | "red" | "blue" }) {
   const tones = { gray: "bg-gray-50", green: "bg-green-50", amber: "bg-amber-50", red: "bg-red-50", blue: "bg-blue-50" }
-  return <div className={cn("rounded-2xl px-4 py-3", tones[tone])}><p className="text-2xl font-semibold text-gray-900">{value}</p><p className="text-xs text-gray-600">{label}</p></div>
+  return <div className={cn("rounded-2xl px-4 py-3", tones[tone])}><p className="text-2xl font-semibold text-gray-900">{value}</p><p className="text-xs text-gray-600">{label}</p>{detail && <p className="text-xs text-green-800">{detail}</p>}</div>
 }
 
 export function Toggle({ checked, onChange, disabled, label, children }: { checked: boolean; onChange: (value: boolean) => void; disabled?: boolean; label: string; children?: ReactNode }) {

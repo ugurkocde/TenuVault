@@ -7,7 +7,7 @@ import { normalizeBackupStatus } from "../../portal/lib/backup-health"
 import { INTUNE_TYPES, typeForFolder, type Item } from "../../shared/intune/registry"
 import { writeBlocker } from "../../shared/intune/restore-plan"
 import { normalizeScope } from "../../shared/intune/scope"
-import { VALIDATED_FOLDERS, validatePolicy } from "../../shared/oib/compare"
+import { policySettingIndex, VALIDATED_FOLDERS, validatePolicy } from "../../shared/oib/compare"
 import { extractOibId } from "../../shared/oib/manifest"
 import { compareToTenant } from "../../shared/oib/match"
 import { definitionIdsOf, describePolicy, policyChanges, type OibPolicyChanges, type OibPolicySettings } from "../../shared/oib/policy-settings"
@@ -15,7 +15,10 @@ import { replaceTenantVariables } from "../../shared/oib/variables"
 import { AssignmentSpecError, REPORTS_SET_AS_DIRECT, alreadyTargeted, assignmentKey, assignmentsFor, excludesFor, assignsAnything, conflictingGroups, directAssignments, emptySpec, groupOf, mergeAssignments, oibScope, parseSpec, sameAssignments, writableAssignment, type OibAssignmentSpec } from "../../shared/oib/assignments"
 import { isFullValidation, OIB_BACKUP_REUSE_MINUTES, OIB_PLATFORMS, type DeployItem, type OibApproval, type ReassignedObject, type RunObject, type UpdatedObject, type OibAssignMode, type OibPolicyAssignments, type OibBackupChoice, type OibBackupOptions, type OibComparison, type OibPlatform, type OibProgress, type OibRecentBackup, type OibRun, type PolicyValidation, type TenantPolicy, type UndoResult, type ValidationRun } from "../../shared/oib/types"
 import { backupGaps, describeMissing, describeStatus, folderLabel } from "../backup/completeness"
-import { apiBody } from "../features/deps"
+import { oibIdentity } from "../../shared/oib/identity"
+import { activeOibCustomizations, annotateValidation, settingValueHash } from "./acceptance"
+import { createCustomization, listCustomizations, retireCustomization } from "../features/standards/service"
+import { apiBody, type FeatureDeps } from "../features/deps"
 import { withTenantWrite } from "../features/write-lock"
 import { backupBeforeWrite } from "../backup/before-write"
 import type { KeyValueStore } from "../storage/secure-store"
@@ -56,6 +59,12 @@ export const OIB_BACKUP_POLLING = { intervalMs: 2000 }
 const DRIVER_LICENSE_NOTE = "Driver update profiles need a Windows license with the Autopatch entitlement (Microsoft 365 Business Premium, E3, E5, F3, A3 or A5)."
 const failure = (folder: string, error: string) =>
   folder === "DriverUpdateProfiles" && /^An error has occurred|forbidden/i.test(error) ? `${error.replace(/\.?\s*$/, ".")} ${DRIVER_LICENSE_NOTE}` : error
+
+let features: FeatureDeps | undefined
+
+export function setOibFeatures(deps: FeatureDeps | undefined): void {
+  features = deps
+}
 
 let store: KeyValueStore | null = null
 const progress = new Map<string, OibProgress>()
@@ -1221,6 +1230,7 @@ async function validate(body: RecordJson): Promise<ValidationRun & { saved: bool
   const key = `${tenant}:validate`
   const report = tracker(key, "validate")
   const results: PolicyValidation[] = []
+  const customizations = features ? listCustomizations(features, tenant) : []
   try {
     for (let i = 0; i < targets.length; i += 2) {
       report({ stage: "Validating settings", done: i, total: targets.length })
@@ -1238,7 +1248,13 @@ async function validate(body: RecordJson): Promise<ValidationRun & { saved: bool
           if (!live) return { ...countedBase, status: "error", error: "The tenant policy no longer exists. Compare again." }
           const name = live[type.nameKey] ?? live.displayName ?? live.name
           const result = validatePolicy(policy.folder, wanted, live)!
-          return { ...countedBase, tenantPolicyName: typeof name === "string" ? name : targetId, status: result.compliant ? "compliant" : "drifted", result }
+          const liveSettings = policySettingIndex(policy.folder, live)
+          for (const diff of [...result.mismatches, ...result.oibOnly, ...result.tenantOnly]) {
+            diff.tenantValueHash = settingValueHash(liveSettings?.get(diff.settingDefinitionId)?.value)
+          }
+          const tenantPolicyName = typeof name === "string" ? name : targetId
+          const identity = oibIdentity(platform, tenantPolicyName, live.description)
+          return annotateValidation({ ...countedBase, identity, tenantPolicyName, status: result.compliant ? "compliant" : "drifted", result }, customizations, new Date())
         } catch (error) {
           return { ...countedBase, status: "error", error: message(error) }
         }
@@ -1252,6 +1268,72 @@ async function validate(body: RecordJson): Promise<ValidationRun & { saved: bool
   // Re-checking a single policy is not kept as a separate history entry.
   const saved = body.save !== false && saveValidations(tenant, [run, ...readValidations(tenant)], run.runId)
   return { ...run, saved }
+}
+
+function acceptanceContext(body: RecordJson) {
+  const tenant = tenantOf(body.tenantId)
+  if (!features) throw new FrameworkError("Customization storage is unavailable.", 503)
+  return { tenant, deps: features, owner: features.actor(tenant)?.id ?? "" }
+}
+
+function acceptanceOptions(body: RecordJson, now: Date) {
+  const { reason, expiresAt } = body
+  if (reason != null && (typeof reason !== "string" || reason.length > 700)) throw new FrameworkError("Enter a reason of up to 700 characters.")
+  if (expiresAt != null && (typeof expiresAt !== "string" || !Number.isFinite(Date.parse(expiresAt)) || Date.parse(expiresAt) <= now.getTime())) {
+    throw new FrameworkError("Choose an expiry in the future.")
+  }
+  return { reason: typeof reason === "string" ? reason.trim() : "", expiresAt: typeof expiresAt === "string" ? new Date(expiresAt).toISOString() : null }
+}
+
+async function acceptSettings(body: RecordJson) {
+  const { tenant, deps, owner } = acceptanceContext(body)
+  const options = acceptanceOptions(body, deps.now())
+  if (typeof body.source !== "string" || typeof body.targetId !== "string") throw new FrameworkError("Choose a policy from a current validation.")
+  const settings = body.settings
+  if (!Array.isArray(settings) || !settings.length || settings.length > 1500 ||
+    settings.some(entry => !record(entry) || typeof entry.key !== "string" || typeof entry.hash !== "string" || !/^[a-f0-9]{64}$/.test(entry.hash))) {
+    throw new FrameworkError("Choose settings from a current validation.")
+  }
+  const run = await validate({ ...body, items: [{ source: body.source, targetId: body.targetId }], save: false })
+  const policy = run.results[0]!
+  if (!policy.identity || !policy.result || policy.result.compliant) throw new FrameworkError("Validate this policy again before accepting differences.", 409)
+  const diffs = new Map([...policy.result.mismatches, ...policy.result.oibOnly, ...policy.result.tenantOnly].map(diff => [diff.settingDefinitionId, diff]))
+  const requested = new Map<string, string>()
+  for (const entry of settings) {
+    if (record(entry) && typeof entry.key === "string" && typeof entry.hash === "string") requested.set(entry.key, entry.hash)
+  }
+  for (const [key, hash] of requested) {
+    if (diffs.get(key)?.tenantValueHash !== hash) throw new FrameworkError("The setting changed. Validate this policy again before accepting differences.", 409)
+  }
+  const existing = activeOibCustomizations(listCustomizations(deps, tenant), policy.identity, deps.now())
+  for (const [settingKey, valueHash] of requested) {
+    if (existing.some(entry => !entry.kind && entry.settingKey === settingKey && entry.valueHash === valueHash)) continue
+    const diff = diffs.get(settingKey)!
+    for (const entry of existing.filter(entry => !entry.kind && entry.settingKey === settingKey)) {
+      retireCustomization(deps, tenant, entry.id, "Accepted the current value.", owner || null)
+    }
+    createCustomization(deps, tenant, {
+      ...options, ...policy.identity, source: "oib", title: diff.label, settingKey, valueHash, value: null,
+      installId: null, baselineReference: run.reference, policyName: policy.tenantPolicyName, owner,
+    }, owner || null)
+  }
+  return annotateValidation(policy, listCustomizations(deps, tenant), deps.now())
+}
+
+function unaccept(body: RecordJson) {
+  const { tenant, deps, owner } = acceptanceContext(body)
+  const entry = listCustomizations(deps, tenant).find(entry => entry.id === body.id && entry.source === "oib")
+  if (!entry) throw new FrameworkError("This acceptance does not exist.", 404)
+  if (entry.status === "active") retireCustomization(deps, tenant, entry.id, "Acceptance undone.", owner || null)
+  return { id: entry.id }
+}
+
+function annotatedHistory(tenant: string): ValidationRun[] {
+  const saved = readValidations(tenant)
+  if (!features) return saved
+  const records = listCustomizations(features, tenant)
+  const now = features.now()
+  return saved.map(run => ({ ...run, results: run.results.map(policy => annotateValidation(policy, records, now)) }))
 }
 
 export async function handleOib(body: RecordJson): Promise<unknown> {
@@ -1305,14 +1387,18 @@ export async function handleOib(body: RecordJson): Promise<unknown> {
       const tenant = tenantOf(body.tenantId)
       return progress.get(body.scope === "validate" ? `${tenant}:validate` : tenant) ?? null
     }
+    case "oib-accept":
+      return acceptSettings(body)
+    case "oib-unaccept":
+      return unaccept(body)
     case "oib-validate":
       return validate(body)
     case "oib-validations":
-      return { runs: readValidations(tenantOf(body.tenantId)) }
+      return { runs: annotatedHistory(tenantOf(body.tenantId)) }
     case "oib-validation-delete": {
       const tenant = tenantOf(body.tenantId)
       saveValidations(tenant, readValidations(tenant).filter((run) => run.runId !== body.runId))
-      return { runs: readValidations(tenant) }
+      return { runs: annotatedHistory(tenant) }
     }
     default:
       throw new FrameworkError("Unknown OpenIntuneBaseline action.")

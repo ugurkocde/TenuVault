@@ -1,3 +1,4 @@
+import type { OibIdentity } from "./identity"
 import type { Item } from "../intune/registry"
 import type { OibAssignmentSpec } from "./assignments"
 
@@ -164,7 +165,17 @@ export interface OibComparison {
   deprecated: DeprecatedMatch[]
 }
 
+export interface OibAcceptance {
+  id: string
+  acceptedAt: string
+  reason: string
+  owner: string
+}
+
 export interface SettingDiff {
+  tenantValueHash?: string
+  accepted?: OibAcceptance
+  changedSinceAcceptedAt?: string
   settingDefinitionId: string
   label: string
   path?: string
@@ -187,12 +198,14 @@ export interface ValidationResult {
 }
 
 export interface PolicyValidation {
+  identity?: OibIdentity
+  acceptedCount?: number
   source: string
   name: string
   folder: string
   tenantPolicyId: string
   tenantPolicyName: string
-  status: "compliant" | "drifted" | "unsupported" | "error"
+  status: "compliant" | "accepted" | "drifted" | "unsupported" | "error"
   /** Expected root settings, retained even when the live policy cannot be read. */
   expectedSettings?: number
   error?: string

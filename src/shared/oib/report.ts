@@ -30,6 +30,7 @@ export type StatusTone = "good" | "different" | "missing" | "conflict" | "neutra
 const STATUS_TONES: Record<string, StatusTone> = {
   "Matches the baseline": "good",
   "Match the baseline": "good",
+  Accepted: "good",
   "Up to date": "good",
   "Drift detected": "different",
   "Value mismatch": "different",
