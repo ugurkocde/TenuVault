@@ -31,12 +31,9 @@ export default defineConfig({
 				{ tag: 'link', attrs: { rel: 'apple-touch-icon', href: '/apple-touch-icon.png' } },
 				{ tag: 'meta', attrs: { name: 'theme-color', content: '#fdfcfb', media: '(prefers-color-scheme: light)' } },
 				{ tag: 'meta', attrs: { name: 'theme-color', content: '#111010', media: '(prefers-color-scheme: dark)' } },
-				{ tag: 'meta', attrs: { property: 'og:image', content: 'https://docs.tenuvault.com/og-image.png' } },
-				{ tag: 'meta', attrs: { property: 'og:image:width', content: '1200' } },
-				{ tag: 'meta', attrs: { property: 'og:image:height', content: '630' } },
-				{ tag: 'meta', attrs: { property: 'og:image:alt', content: 'TenuVault Desktop: OpenIntuneBaseline, backup, restore and drift detection for Windows and macOS' } },
+				// og:image, twitter:image, twitter:title and twitter:description are set per page in
+				// src/components/Head.astro, pointing at the card from src/pages/og/[...slug].png.ts.
 				{ tag: 'meta', attrs: { name: 'twitter:card', content: 'summary_large_image' } },
-				{ tag: 'meta', attrs: { name: 'twitter:image', content: 'https://docs.tenuvault.com/og-image.png' } },
 				// Plausible, served through the first-party paths rewritten in vercel.json so ad blockers
 				// that block plausible.io do not drop docs visits. The site specific script for tenuvault.com
 				// (subdomains share it) reads the event endpoint from init, so the snippet is two tags.
