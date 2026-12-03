@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react"
 import { AlertTriangle, ArrowRight, FileText, RefreshCw } from "lucide-react"
 import { cn } from "~/lib/utils"
+import { queryClient } from "~/lib/query-client"
 import { formatReportDate } from "../../../shared/compliance/presentation"
 import { VALIDATED_FOLDERS } from "../../../shared/oib/compare"
 import { policyTypeName } from "../../../shared/oib/licensing"
-import type { ReportPayload } from "../../../shared/oib/report"
+import { toCsv, type ReportPayload } from "../../../shared/oib/report"
 import { OIB_PLATFORMS, type MatchStatus, type OibPlatform } from "../../../shared/oib/types"
 import { PlanBadge } from "../UpgradeNote"
 import { button, card, errorText, oibRequest, PlatformPicker, platformsLabel, primary, StatCard, useOibTenant, versionsLabel, type LoadedPlatform, type Selections } from "./common"
@@ -14,9 +15,10 @@ import { ActionBar, FlowShell } from "./FlowShell"
 import { clearJob, useOibJob } from "./jobs"
 import { LoadProgress, usePlatformLoader } from "./LoadProgress"
 import { joinRows, MatchNotes, rowKey, STATUS_LABELS, StatusBadge, ambiguousReason, versionText, type MatchRow } from "./match-ui"
-import { Notice, savePdf, useSaveNotice } from "./notices"
+import { Notice, savePdf, saveText, useSaveNotice } from "./notices"
 import { PolicyChanges, PolicySettings } from "./PolicySettings"
 import { ChangeVersions } from "./Versions"
+import { AcceptanceDialog } from "./AcceptanceDialog"
 import { ReviewDeploy, type DeployJob, type DeployOutcome } from "./ReviewDeploy"
 
 // PolicyValidation imports these from here.
@@ -56,9 +58,9 @@ function comparisonReport(loaded: LoadedPlatform[], tenantId: string, tenantName
     sections: [
       ...order.map(status => ({
         heading: filterLabel(status),
-        columns: ["Platform", "Type", "OIB policy", "Tenant policy", "Versions", "Match"],
+        columns: ["Platform", "Type", "OIB policy", "Tenant policy", "Versions", "Match", "Acceptance"],
         rows: rows.filter(r => displayStatus(r) === status).map(r => [OIB_PLATFORMS[r.platform].label, policyTypeName(r.policy.policyType), r.policy.name,
-          r.match.tenant?.name ?? r.match.matches?.map(m => `${m.name} (${m.id})`).join("\n") ?? "", versionText(r.match), r.match.method === "oibid" ? "OIBID" : r.match.method === "name" ? "Name" : ""]),
+          r.match.tenant?.name ?? r.match.matches?.map(m => `${m.name} (${m.id})`).join("\n") ?? "", versionText(r.match), r.match.method === "oibid" ? "OIBID" : r.match.method === "name" ? "Name" : "", r.match.accepted ? [r.match.accepted.reason, r.match.accepted.acceptedAt.slice(0, 10)].filter(Boolean).join(" · ") : ""]),
       })),
       { heading: "Other copies still deployed", note: "Older versions or extra copies next to the matched policy. They keep applying until removed.", columns: ["OIB policy", "Other copy in the tenant"], rows: rows.flatMap(r => r.match.legacy.map(l => [r.policy.name, `${l.name} (${l.id})`])) },
       { heading: "Deprecated policies in the tenant", columns: ["Tenant policy", "Replacement"], rows: loaded.flatMap(l => l.comparison.deprecated).map(d => [d.tenant.name, d.replacements.map(r => `${r.name}${r.deployed ? " (deployed)" : ""}`).join("\n")]) },
@@ -76,7 +78,7 @@ export function ExistingDeployment({ selections }: { selections: Selections }) {
   const loader = usePlatformLoader(tenant, selections, platforms)
   const [filter, setFilter] = useState<Filter>("all")
   const [selected, setSelected] = useState<Map<string, Mode>>(new Map())
-  const [accepting, setAccepting] = useState<string | null>(null)
+  const [accepting, setAccepting] = useState<MatchRow | null>(null)
   const [reasonInput, setReason] = useState("")
   const [acceptanceBusy, setAcceptanceBusy] = useState(false)
   const [acceptanceError, setAcceptanceError] = useState("")
@@ -150,6 +152,7 @@ export function ExistingDeployment({ selections }: { selections: Selections }) {
         setSelected(current => { const next = new Map(current); next.delete(rowKey(row)); return next })
       }
       setAccepting(null)
+      void queryClient.invalidateQueries({ queryKey: ["customizations", tenant.tenantId] })
       loader.retry(row.platform)
     } catch (error) {
       setAcceptanceError(errorText(error))
@@ -200,6 +203,12 @@ export function ExistingDeployment({ selections }: { selections: Selections }) {
           </div>
           <span className="flex-1" />
           <button type="button" className={button} onClick={compare}><RefreshCw className="h-4 w-4" aria-hidden="true" />Compare again</button>
+          <button type="button" className={button} disabled={pdf.saving || !rows.length} onClick={() => void pdf.save(() => {
+            const report = comparisonReport(loader.loaded, tenant.tenantId, tenant.name)
+            const sections = report.sections.filter(section => section.columns.length === 7)
+            const csv = toCsv([["Status", ...(sections[0]?.columns ?? [])], ...sections.flatMap(section => section.rows.map(row => [section.heading, ...row]))])
+            return saveText(csv, "OIB existing deployment comparison.csv")
+          })}>Export CSV</button>
           <button ref={exportButton} type="button" className={button} disabled={pdf.saving || !rows.length} onClick={() => void pdf.save(() => savePdf(comparisonReport(loader.loaded, tenant.tenantId, tenant.name), `OIB existing deployment comparison ${tenant.name} ${new Date().toISOString().slice(0, 10)}`))}><FileText className="h-4 w-4" aria-hidden="true" />Export PDF</button>
         </div>
         {acceptanceError && <p role="alert" className="mt-3 text-sm text-red-800">{acceptanceError}</p>}
@@ -219,17 +228,7 @@ export function ExistingDeployment({ selections }: { selections: Selections }) {
                 {r.match.accepted ? <>
                   <span>{new Date(r.match.accepted.acceptedAt).toLocaleDateString()}{r.match.accepted.reason && ` · ${r.match.accepted.reason}`}</span>
                   <button type="button" className="ml-2 text-blue-700 underline" disabled={acceptanceBusy} onClick={() => void changeAcceptance(r)}>Undo</button>
-                </> : accepting === k ? <form aria-label="Confirm keeping this version" className="space-y-2 rounded-xl bg-white p-3" onSubmit={event => {
-                  event.preventDefault()
-                  void changeAcceptance(r)
-                }}>
-                  <p>This policy counts as up to date until its version or settings change.</p>
-                  <label className="block">Reason (optional)<input className="mt-1 block w-full rounded border p-2" value={reasonInput} maxLength={700} onChange={event => setReason(event.target.value)} /></label>
-                  <div className="flex gap-2">
-                    <button type="button" className={button} disabled={acceptanceBusy} onClick={() => setAccepting(null)}>Cancel</button>
-                    <button type="submit" className={primary} disabled={acceptanceBusy}>Keep this version</button>
-                  </div>
-                </form> : <button type="button" className={button} disabled={acceptanceBusy} onClick={() => { setReason(""); setAccepting(k) }}>Keep this version</button>}
+                </> : <button type="button" className={button} disabled={acceptanceBusy} onClick={() => { setReason(""); setAcceptanceError(""); setAccepting(r) }}>Keep this version</button>}
               </div>}
               {reason && r.match.status !== "current" && <p className="mt-1 text-xs text-gray-600">{reason}</p>}
               {r.match.legacy.length > 0 && <div className="mt-1 text-xs text-amber-800"><p>{r.match.legacy.length === 1 ? "Another copy" : "Other copies"} of this policy also deployed (older versions or extra copies), review for removal; {r.match.legacy.length === 1 ? "it keeps" : "they keep"} applying until removed:</p><ul className="mt-1 list-disc space-y-0.5 pl-5">{r.match.legacy.map(l => <li key={l.id}>{l.name}<span className="ml-2 font-mono opacity-80">{l.id}</span></li>)}</ul></div>}
@@ -246,7 +245,7 @@ export function ExistingDeployment({ selections }: { selections: Selections }) {
                 </select>
               </label>
               {mode === "create" && <p className="mt-1 flex items-start gap-1 text-amber-800"><AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" />The old version stays in the tenant and keeps applying until you remove it.</p>}
-              {mode === "update" && <p className="mt-1 text-gray-600">Replaces the settings of {r.match.tenant?.name ?? "the tenant policy"}; assignments stay.</p>}
+              {mode === "update" && <p className="mt-1 text-gray-600">Review which settings to keep or update. Assignments stay.</p>}
               {!canUpdate && <span className="mt-1 flex items-center gap-1">Updating in place keeps assignments <PlanBadge feature="replaceRestore" /></span>}
             </div>}
           </li>
@@ -266,6 +265,10 @@ export function ExistingDeployment({ selections }: { selections: Selections }) {
           <ul className="mt-2 list-disc space-y-0.5 pl-5 text-xs">{alongside.map(r => <li key={rowKey(r)}>{r.match.tenant?.name ?? r.policy.name} stays next to {r.policy.name}</li>)}</ul>
         </div>} />}
     </FlowShell>
+    <AcceptanceDialog open={!!accepting} label="Keep this version" description="This policy counts as up to date until its version or settings change."
+      reason={reasonInput} onReason={setReason} busy={acceptanceBusy} error={acceptanceError} onCancel={() => setAccepting(null)}
+      onConfirm={() => { if (accepting) void changeAcceptance(accepting) }} />
+
     {step !== "platforms" && <section className={cn(card, "mt-5")} aria-label="Deployment runs"><RunsList tenant={tenant} flow="existing" onChanged={() => { if (step === "compare" || job) refresh(); else stale.current = true }} empty="No runs in this tenant can be undone yet." /></section>}
   </>
 }

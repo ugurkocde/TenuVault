@@ -237,11 +237,28 @@ export function isFullValidation(run: Pick<ValidationRun, "selection" | "results
   return run.selection ? run.selection === "all" : run.results.length > 1
 }
 
+export type OibSettingChoice = "local" | "upstream"
+
+export interface OibMergeReview {
+  source: string
+  name: string
+  fingerprint: string
+  baseKnown: boolean
+  kept: number
+  updated: number
+  conflicts: { key: string; label: string; mine: string | null; upstream: string | null; note: string | null; defaultChoice: OibSettingChoice }[]
+  removed: { key: string; label: string }[]
+  warnings: string[]
+  blockers: string[]
+}
+
 export interface DeployItem {
   source: string
   mode: "create" | "update"
   /** The tenant policy an update replaces. */
   targetId?: string
+  fixSetting?: string
+  mergeReview?: { fingerprint: string; choices: Record<string, OibSettingChoice> }
 }
 
 export interface RunObject {

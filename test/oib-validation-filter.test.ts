@@ -20,6 +20,13 @@ describe("Policy Validation filter", () => {
     expect(validationResultOf(undefined)).toBe("other")
   })
 
+  it("counts and filters accepted results separately", () => {
+    const accepted: Item = { ...items[1]!, status: "accepted" }
+    const view = validationFilterView([...items, accepted], { ...NO_VALIDATION_FILTER, result: "accepted" }, describe_)
+    expect(view.count("accepted")).toBe(1)
+    expect(view.shown).toEqual([accepted])
+  })
+
   it("shows every policy without a filter", () => {
     expect(validationFilterActive(NO_VALIDATION_FILTER)).toBe(false)
     expect(filterValidations(items, NO_VALIDATION_FILTER, describe_)).toEqual(items)

@@ -25,6 +25,7 @@ import { LoadProgress, usePlatformLoader } from "./LoadProgress"
 import { Notice, savePdf, saveText, useSaveNotice } from "./notices"
 import { ReviewDeploy, type DeployOutcome } from "./ReviewDeploy"
 import { ChangeVersions } from "./Versions"
+import { AcceptanceDialog } from "./AcceptanceDialog"
 
 type Row = ReturnType<typeof joinRows>[number]
 type Shown = Validation & { platform: OibPlatform }
@@ -106,6 +107,7 @@ const requestValidation = (tenant: OibTenant, catalog: OibCatalog, rows: Row[], 
 interface AcceptanceActions {
   accept: (items: SettingDiff[]) => void
   undo: (id: string) => void
+  fix?: (setting: SettingDiff) => void
   busy: boolean
 }
 
@@ -125,6 +127,7 @@ function DiffTable({ title, items, kind, actions }: { title: string; items: Sett
           </div>}
           {item.changedSinceAcceptedAt && <span className="block text-amber-900">Changed since accepted on {new Date(item.changedSinceAcceptedAt).toLocaleDateString()}</span>}
           {!item.accepted && item.tenantValueHash && actions && <button type="button" className="mt-1 text-blue-700 underline" disabled={actions.busy} onClick={() => actions.accept([item])}>Accept</button>}
+          {actions?.fix && <button type="button" className="ml-2 text-blue-700 underline" disabled={actions.busy} onClick={() => actions.fix?.(item)}>Fix drift</button>}
         </td>
         {kind !== "tenant" && <td className="break-all py-1 pr-2 font-mono">{item.oibValue}</td>}
         {kind !== "oib" && <td className="break-all py-1 font-mono">{item.tenantValue}</td>}
@@ -185,7 +188,7 @@ export function PolicyValidation({ selections }: { selections: Selections }) {
   const [viewing, setViewing] = useState<{ run: ValidationRun; from: Step } | null>(null)
   const [deleting, setDeleting] = useState<{ runId: string; busy?: boolean } | null>(null)
   const [historyError, setHistoryError] = useState("")
-  const [fixing, setFixing] = useState<{ row: Row; catalog: OibCatalog; changes: number } | null>(null)
+  const [fixing, setFixing] = useState<{ row: Row; catalog: OibCatalog; changes: number; setting?: SettingDiff } | null>(null)
   const [accepting, setAccepting] = useState<{ row: Row; items: SettingDiff[] } | null>(null)
   const [reason, setReason] = useState("")
   const [changingAcceptance, setChangingAcceptance] = useState(false)
@@ -276,6 +279,8 @@ export function PolicyValidation({ selections }: { selections: Selections }) {
     try {
       if (id) {
         await oibRequest({ action: "oib-unaccept", tenantId: tenant.tenantId, id })
+        invalidateScores(queryClient)
+        void refreshHistory()
         await validateOne(row, catalog)
       } else {
         const result = await oibRequest<Validation>({
@@ -294,15 +299,16 @@ export function PolicyValidation({ selections }: { selections: Selections }) {
     } catch (e) {
       setError(errorText(e))
     } finally {
+      void queryClient.invalidateQueries({ queryKey: ["customizations", tenant.tenantId] })
       setChangingAcceptance(false)
     }
   }
 
-  function openFix(row: Row) {
+  function openFix(row: Row, setting?: SettingDiff) {
     const catalog = loader.loaded.find(l => l.catalog.platform === row.platform)?.catalog
     const result = results.get(key(row.platform, row.policy.source))?.result
     if (!catalog) return
-    setFixing({ row, catalog, changes: result ? result.mismatches.length + result.oibOnly.length + result.tenantOnly.length : 0 })
+    setFixing({ row, catalog, setting, changes: setting ? 1 : result ? result.mismatches.length + result.oibOnly.length + result.tenantOnly.length : 0 })
     setStep("fix")
   }
 
@@ -403,21 +409,11 @@ export function PolicyValidation({ selections }: { selections: Selections }) {
             </div>
             {!isSupported && <p className="mt-2 text-xs text-gray-500">This policy type is not validated setting by setting.</p>}
             {result && expanded.has(k) && <ResultDetails result={result} actions={{
-              accept: items => { setReason(""); setAccepting({ row, items }) },
+              accept: items => { setReason(""); setError(""); setAccepting({ row, items }) },
               undo: id => void changeAcceptance(row, [], id),
+              fix: canFix ? setting => openFix(row, setting) : undefined,
               busy: busy || changingAcceptance,
             }} />}
-            {accepting && key(accepting.row.platform, accepting.row.policy.source) === k ? <form className="mt-3 space-y-3 rounded-xl bg-white p-3" aria-label="Confirm acceptance" onSubmit={event => {
-              event.preventDefault()
-              void changeAcceptance(row, accepting.items)
-            }}>
-              <p>Accepted settings count as matching. If the setting changes again, it shows as drift.</p>
-              <label className="block text-xs">Reason (optional)<input className="mt-1 block w-full rounded border p-2" value={reason} maxLength={700} onChange={event => setReason(event.target.value)} /></label>
-              <div className="flex gap-2">
-                <button type="button" className={button} disabled={changingAcceptance} onClick={() => setAccepting(null)}>Cancel</button>
-                <button type="submit" className={primary} disabled={changingAcceptance}>Accept</button>
-              </div>
-            </form> : null}
           </li>
         })}{!matched.length && currentView.shown.map(r => {
           // The packs are still loading after a return: the results so far, without the row actions.
@@ -440,8 +436,8 @@ export function PolicyValidation({ selections }: { selections: Selections }) {
       </>)}
 
       {step === "fix" && <ReviewDeploy kind="fix" flow="validate" backLabel="Back to the results" onBack={() => { setFixing(null); goto("results") }}
-        batches={fixing ? [batchFor(fixing.catalog, [{ source: fixing.row.policy.source, mode: "update", targetId: fixing.row.match.tenant!.id, targetName: fixing.row.match.tenant!.name }])] : []}
-        notes={fixing && <p className="text-sm text-gray-700">{plural(fixing.changes, "deviation is", "deviations are")} replaced with the OIB configuration of {fixing.row.policy.name}, including settings that exist only in the tenant. Assignments stay.</p>}
+        batches={fixing ? [batchFor(fixing.catalog, [{ source: fixing.row.policy.source, mode: "update", targetId: fixing.row.match.tenant!.id, targetName: fixing.row.match.tenant!.name, fixSetting: fixing.setting?.settingDefinitionId }])] : []}
+        notes={fixing && <p className="text-sm text-gray-700">{fixing.setting ? `Reset ${fixing.setting.label} to the baseline and retire its acceptance after the reset succeeds.` : <>{plural(fixing.changes, "deviation is", "deviations are")} replaced with the OIB configuration of {fixing.row.policy.name}, including settings that exist only in the tenant. Assignments stay.</>}</p>}
         onFinished={done => {
           // Re-read the fixed platforms so the row labels are current, then check the policy again.
           for (const platform of new Set((done.result ?? []).map(o => o.platform))) if (loader.status[platform]) loader.retry(platform)
@@ -469,6 +465,10 @@ export function PolicyValidation({ selections }: { selections: Selections }) {
         </ActionBar>
       </>}
     </FlowShell>
+
+    <AcceptanceDialog open={!!accepting} label="Accept drift" description="Accepted settings count as matching. If the setting changes again, it shows as drift."
+      reason={reason} onReason={setReason} busy={changingAcceptance} error={error} onCancel={() => setAccepting(null)}
+      onConfirm={() => { if (accepting) void changeAcceptance(accepting.row, accepting.items) }} />
 
     {history.length > 0 && <section className={cn(card, "mt-6")} aria-labelledby="saved-validations">
       <div className="flex flex-wrap items-center justify-between gap-3">

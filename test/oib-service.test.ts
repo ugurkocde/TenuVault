@@ -1,8 +1,11 @@
+import { fakeDeps } from "./feature-helpers"
+import { listCustomizations } from "../src/main/features/standards/service"
+import { listInstalls } from "../src/main/features/baseline-upgrades/service"
 import { GROUP_CHECK_REQUIRED } from "../src/shared/group-access"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { handleOib, migrateLegacyOibRuns, OIB_BACKUP_POLLING, setOibStore } from "../src/main/oib/service"
+import { handleOib, migrateLegacyOibRuns, OIB_BACKUP_POLLING, setOibFeatures, setOibStore } from "../src/main/oib/service"
 import { packFolder, packItems, parsePackFile, resetOibSource } from "../src/main/oib/source"
-import type { OibBackupOptions, OibCatalog, OibComparison, OibProgress, OibRun, UndoResult, ValidationRun } from "../src/shared/oib/types"
+import type { OibBackupOptions, OibCatalog, OibComparison, OibMergeReview, OibProgress, PolicyValidation, OibRun, UndoResult, ValidationRun } from "../src/shared/oib/types"
 import { ApiHost } from "../src/main/api/host"
 import { createBridgedFetch } from "../src/main/api/fetch-bridge"
 import { planGuard } from "../src/main/api/plan-gates"
@@ -144,7 +147,7 @@ function world(state: Tenant, writes: string[]) {
 
 let store: ReturnType<typeof memoryStore>
 beforeEach(() => { store = memoryStore(); setOibStore(store); resetOibSource(); OIB_BACKUP_POLLING.intervalMs = 0 })
-afterEach(() => { vi.unstubAllGlobals(); setOibStore(null) })
+afterEach(() => { vi.unstubAllGlobals(); setOibStore(null); setOibFeatures(undefined) })
 
 async function source() {
   const { commit: resolved } = await handleOib({ action: "oib-source" }) as { commit: string }
@@ -920,6 +923,65 @@ describe("Policy Validation", () => {
     const all = await handleOib({ ...base, action: "oib-validate", commit, selection: "all", items: [{ source: SC, targetId: EXISTING }] }) as ValidationRun & { saved: boolean }
     expect(all).toMatchObject({ saved: true, selection: "all" })
     expect((await handleOib({ action: "oib-validations", tenantId }) as { runs: ValidationRun[] }).runs[0]!.runId).toBe(all.runId)
+  })
+
+  it("stores an older policy version as accepted until its content changes", async () => {
+    const deps = fakeDeps({ actor: () => null })
+    setOibFeatures(deps)
+    const state: Tenant = { policies: [{ id: EXISTING, name: "Win - OIB - SC - Test - v3.1", value: 7, description: `OIBID:${OIB_OLD}` }] }
+    const writes: string[] = []
+    vi.stubGlobal("fetch", world(state, writes))
+    await source()
+    const request = { ...base, commit }
+    const accepted = await handleOib({ ...request, action: "oib-accept", kind: "policy-version", source: SC, targetId: EXISTING, tenantVersion: "3.1" })
+    expect(accepted).toMatchObject({ id: expect.any(String) })
+    const compareNow = async () => (await handleOib({ ...request, action: "oib-compare" }) as OibComparison).matches.find(match => match.source === SC)
+    expect(await compareNow()).toMatchObject({ status: "outdated", accepted })
+    state.policies[0]!.value = 9
+    expect((await compareNow())?.accepted).toBeUndefined()
+    expect(writes).toEqual([])
+  })
+
+  it("records a newly deployed policy as an installed baseline", async () => {
+    const deps = fakeDeps({ actor: () => null })
+    setOibFeatures(deps)
+    vi.stubGlobal("fetch", world({ policies: [] }, []))
+    await source()
+    const deployed = await handleOib({ ...base, commit, backup: { mode: "none" }, action: "oib-deploy",
+      items: [{ source: SC, mode: "create" }] }) as OibRun
+    expect(deployed).toMatchObject({ failed: [], created: [{ id: CREATED }] })
+    expect(listInstalls(deps, tenantId)).toMatchObject([{ commit, origin: { runId: deployed.runId }, policies: [{ objectId: CREATED, supported: true }] }])
+  })
+
+  it("carries an accepted setting into the new policy, records its install, and retires it when reset", async () => {
+    const deps = fakeDeps({ actor: () => null })
+    setOibFeatures(deps)
+    const state: Tenant = { policies: [{ id: EXISTING, name: "Win - OIB - SC - Test - v3.1", value: 7, description: `OIBID:${OIB_OLD}` }] }
+    vi.stubGlobal("fetch", world(state, []))
+    await source()
+    const request = { ...base, commit, backup: { mode: "none" } }
+    const selection = { source: SC, targetId: EXISTING }
+    const validated = await handleOib({ ...request, action: "oib-validate", items: [selection] }) as ValidationRun
+    const diff = validated.results[0]!.result!.mismatches[0]!
+    const accepted = await handleOib({ ...request, ...selection, action: "oib-accept",
+      settings: [{ key: diff.settingDefinitionId, hash: diff.tenantValueHash! }] }) as PolicyValidation
+    expect(accepted.status).toBe("accepted")
+    const item = { ...selection, mode: "update" }
+    const { reviews } = await handleOib({ ...request, action: "oib-review-update", items: [item] }) as { reviews: OibMergeReview[] }
+    expect(reviews[0]).toMatchObject({ baseKnown: false, conflicts: [{ key: diff.settingDefinitionId, defaultChoice: "local" }] })
+    const deployed = await handleOib({ ...request, action: "oib-deploy",
+      items: [{ ...item, mergeReview: { fingerprint: reviews[0]!.fingerprint, choices: {} } }] }) as OibRun
+    expect(deployed).toMatchObject({ failed: [], updated: [{ id: EXISTING }] })
+    expect(state.policies[0]?.value).toBe(7)
+    const install = listInstalls(deps, tenantId)[0]!
+    expect(install).toMatchObject({ commit, origin: { runId: deployed.runId }, policies: [{ objectId: EXISTING, supported: true }] })
+    expect(listCustomizations(deps, tenantId)[0]).toMatchObject({ installId: install.id, status: "active", oibId: OIB_A, oibVersion: "3.8", version: 2 })
+    state.policies[0]!.description = `OIBID:${OIB_A}`
+    const checked = await handleOib({ ...request, action: "oib-validate", items: [selection] }) as ValidationRun
+    expect(checked.results[0]?.status).toBe("accepted")
+    await handleOib({ ...request, action: "oib-fix", items: [{ ...item, fixSetting: diff.settingDefinitionId }] })
+    expect(state.policies[0]?.value).toBe(1)
+    expect(listCustomizations(deps, tenantId)[0]?.status).toBe("retired")
   })
 
   it("resets a drifted policy with Fix drift and records it as an undoable run", async () => {

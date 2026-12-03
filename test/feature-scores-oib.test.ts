@@ -28,6 +28,14 @@ describe("saved OIB score projections", () => {
     expect(detail.unassessedNote).toContain("Selected deployed policies only")
   })
 
+  it("counts accepted expected settings as matching and removes them from the gaps", () => {
+    const validated = policy()
+    validated.result!.mismatches[0]!.accepted = { id: "accepted", acceptedAt: NOW.toISOString(), reason: "", owner: "" }
+    const detail = oibFrameworkDetail(run({ results: [validated] }), NOW)
+    expect(detail.score).toMatchObject({ counts: { matching: 3, different: 0, missing: 1 }, score: 75 })
+    expect(detail.gaps[0]?.settings).toMatchObject([{ result: "missing" }])
+  })
+
   it("labels BYOD gaps with the platform of the policy folder", () => {
     const ios = oibFrameworkDetail(run({ platform: "byod", results: [policy({ folder: "AppProtectionIOS" })] }), NOW)
     expect(ios.gaps[0]?.platform).toBe("ios")
