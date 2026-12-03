@@ -21,7 +21,7 @@ If there are not enough complete backups, the page says **Two complete backups a
 1. Select the tenant in the tenant switcher.
 2. Open **Drift Detection** in the sidebar.
 
-The first time you open the page for a tenant, TenuVault compares its two newest complete backups in the background. After that, the page shows the last result straight away, without comparing again.
+The first time you open the page for a tenant, TenuVault compares the newest complete backup in the background. Each category uses the newest earlier complete backup that read it. After that, the page shows the last result straight away, without comparing again.
 
 ### Pick the backups to compare
 
@@ -34,7 +34,7 @@ Each list offers only the backups that can be compared, with their date and time
 
 When only two backups can be compared, they are already chosen, and the page says so and offers **Back up now**. A backup started there is added to the lists when it finishes, even if you open another page meanwhile, so you can compare it with an older one.
 
-Click **Compare** to compare the chosen pair, or to compare the shown pair again. When another pair is chosen, **Use the latest two backups** under the lists picks the two newest complete backups, for example after a new backup.
+Click **Compare** to run the comparison. When you select both backups, TenuVault compares the categories both read in full. Choose **Use latest category baselines** to return to the automatic comparison.
 
 ### Scans run in the background
 
@@ -98,7 +98,7 @@ A change marked **Reverted** was already reverted with TenuVault. A change marke
 
 ## What drift detection compares
 
-* Types read in full by both backups. When either backup excluded a type or did not confirm a complete read, the results list it under **Types not compared** and leave it out of added, modified and deleted totals. See [What gets backed up](/backups/coverage/).
+* Categories that the current backup and their baselines both read in full. The results list categories without readable coverage under **Types not compared** and leave them out of added, modified and deleted totals. See [What gets backed up](/backups/coverage/).
 * Policy assignments are compared only when the policy type was read in full. If Microsoft Graph leaves assignments out of a policy response, TenuVault reads them separately where Graph supports it. A failed read or an assignment entry with a missing ID makes the type unread. A valid empty assignment list can show assignments that were removed.
 * Changes to IDs, version numbers, creation and modification times, the description and the reference IDs of encrypted values are ignored.
 * Items whose fingerprint (recorded in each backup) is the same in both backups are unchanged and are not read again, so comparisons of large tenants finish faster. Backups made by earlier versions without fingerprints are compared file by file.

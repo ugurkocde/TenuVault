@@ -98,6 +98,14 @@ If the check fails, TenuVault explains why:
 | "Storage account ... could not be reached." | Check your network connection and the storage account name |
 | "No storage accounts found that your account can see." | Ask an Azure administrator to create one and give you access |
 
+### Storage tiers and lifecycle rules
+
+Use Hot, Cool or Cold for backup blobs. Archive requires rehydration before a blob can be read, which can take hours. Restore, drift and change reports that need archived backups fail until the blobs are online again.
+
+Review lifecycle rules for current blobs, previous versions and snapshots. Keep `intune-backups/` and `intune-backups-large/` outside rules that move blobs to Archive. A rule with no prefix filter can apply to both containers. Storage setup, cloud backup setup and the watcher check warn when they detect a matching Archive rule.
+
+For private-endpoint-only storage, connect the desktop to a network that can resolve and reach the Blob private endpoint. Run scheduled cloud backups and the Azure watcher on a [Hybrid Runbook Worker](/backups/cloud/#hybrid-runbook-worker) with that access.
+
 ### What is stored in the storage account
 
 | Container | Contents |
