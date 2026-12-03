@@ -416,6 +416,7 @@ $script:HttpClient.Timeout = [TimeSpan]::FromSeconds(90)
 
 class TvHttpError : System.Exception {
     [int]$Status
+    [string]$StorageCode
     TvHttpError([int]$status, [string]$message) : base($message) { $this.Status = $status }
 }
 
@@ -520,6 +521,12 @@ function Invoke-TvHttp {
             }
         }
         $status = [int]$response.StatusCode
+        $storageForbidden = $status -eq 403 -and ([uri]$Uri).Host.EndsWith(".blob.core.windows.net")
+        $storageCode = $null
+        if ($storageForbidden) {
+            $codes = $null
+            if ($response.Headers.TryGetValues("x-ms-error-code", [ref]$codes)) { $storageCode = @($codes)[0] }
+        }
         $retryAfter = if ($response.Headers.RetryAfter -and $response.Headers.RetryAfter.Delta) { $response.Headers.RetryAfter.Delta } else { $null }
         $bodyMs = if ($BudgetMs) { [Math]::Max(1, $BudgetMs - [int]$clock.ElapsedMilliseconds) } else { $script:BodyReadSeconds * 1000 }
         try {
@@ -554,10 +561,23 @@ function Invoke-TvHttp {
             if ($detail) { $message = "HTTP $status $($detail)" }
         } catch {
             # Azure Storage answers errors as XML, not JSON.
-            $code = [regex]::Match($bodyText, "<Code>([^<]+)</Code>").Groups[1].Value
-            if ($code) { $message = "HTTP $status $code" }
+            $code = [regex]::Match($bodyText, '<Code>([A-Za-z][A-Za-z0-9_]{0,63})</Code>').Groups[1].Value
+            if ($code) {
+                $message = "HTTP $status $code"
+                if ($storageForbidden -and -not $storageCode) { $storageCode = $code }
+            }
+        }
+        switch -CaseSensitive ($storageCode) {
+            "AuthorizationFailure" {
+                $message = "The storage account refused this job's network location. If the account uses a firewall or private endpoint, run the backup on a Windows Hybrid Runbook Worker with access (New-TenuVaultCloudBackup.ps1 -HybridWorkerGroup), or allow the network. (HTTP 403, AuthorizationFailure)"
+            }
+            "AuthorizationPermissionMismatch" {
+                $message = "The cloud backup identity lacks permission for this storage operation. Run the cloud backup setup again to grant it. (HTTP 403, AuthorizationPermissionMismatch)"
+            }
+            default { $storageCode = $null }
         }
         $lastError = [TvHttpError]::new($status, (Get-TvSafeError $message))
+        $lastError.StorageCode = $storageCode
         if ($retryable -and $attempt -lt $attempts) {
             $delay = $attempt
             if ($retryAfter) { $delay = [Math]::Ceiling($retryAfter.TotalSeconds) }
@@ -659,7 +679,8 @@ function Send-TvBackupOutcome {
     } catch [TvHttpError] {
         $code = $_.Exception.Status
         if ($code -eq 404) { Write-Output "No $script:OutcomeContainer container in this storage account, so no backup alert is sent. Run the cloud backup setup again to create it." }
-        elseif ($code -eq 403) { Write-Output "The cloud backup identity cannot write to $script:OutcomeContainer, so no backup alert is sent. Run the cloud backup setup again to grant it." }
+        elseif ($_.Exception.StorageCode -eq "AuthorizationFailure") { Write-Output "No backup alert is sent. $($_.Exception.Message)" }
+        elseif ($_.Exception.StorageCode -eq "AuthorizationPermissionMismatch") { Write-Output "The cloud backup identity cannot write to $script:OutcomeContainer, so no backup alert is sent. Run the cloud backup setup again to grant it. (HTTP 403, AuthorizationPermissionMismatch)" }
         elseif ($code -in @(409, 412)) { Write-Output "The result for this backup was already left for the notification watcher." }
         else { Write-Output "Could not leave the result for the notification watcher: $(Get-TvSafeError $_.Exception.Message)" }
     } catch {
@@ -3739,6 +3760,7 @@ function Invoke-TvBackup {
                     $items["$($type.Folder)/$id"] = $record
                     $counts[$type.Folder]++
                 } catch {
+                    if ($_.Exception -is [TvHttpError] -and $_.Exception.StorageCode) { throw }
                     $failures++
                     $reason = Get-TvGraphReadError $_.Exception
                     if (-not $failedTypes.Contains([string]$type.Folder)) {

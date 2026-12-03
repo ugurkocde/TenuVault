@@ -77,6 +77,24 @@ describe("Runbook Automation variables", () => {
   })
 })
 
+describe("Runbook storage errors", () => {
+  it.runIf(Boolean(pwsh))("distinguishes a blocked network from a missing data-plane role", () => {
+    const script = fileURLToPath(new URL("./fixtures/cloud-backup/storage-errors.ps1", import.meta.url))
+    const [header, xml, role, unknown] = execFileSync(pwsh!, ["-NoProfile", "-File", script], { encoding: "utf8" })
+      .trim().split(/\r?\n/).map(line => JSON.parse(line) as { error: string; output: string })
+    const network = "The storage account refused this job's network location. If the account uses a firewall or private endpoint, run the backup on a Windows Hybrid Runbook Worker with access (New-TenuVaultCloudBackup.ps1 -HybridWorkerGroup), or allow the network. (HTTP 403, AuthorizationFailure)"
+    expect(header).toEqual({ error: network, output: `No backup alert is sent. ${network}` })
+    expect(xml).toEqual(header)
+    expect(role!.error).toContain("Run the cloud backup setup again to grant it. (HTTP 403, AuthorizationPermissionMismatch)")
+    expect(role!.output).toContain("cannot write to tenuvault-backup-results")
+    expect(role!.output).toContain("Run the cloud backup setup again to grant it. (HTTP 403, AuthorizationPermissionMismatch)")
+    expect(unknown).toEqual({ error: "HTTP 403", output: "Could not leave the result for the notification watcher: HTTP 403" })
+    expect(parseCloudStatus({
+      TenantId: TENANT, Source: "TenuVault Cloud Backup", LastStatus: "Failed", LastMessage: xml!.error,
+    }, TENANT)).toMatchObject({ lastStatus: "Failed", lastMessage: network })
+  })
+})
+
 describe("Cloud audit contract", () => {
   it.runIf(Boolean(pwsh))("round trips runbook audit files through the TypeScript reader once, including early failure", async () => {
     for (const [index, status] of [[0, "completed"], [1, "failed"], [2, "failed"], [4, "warnings"]] as const) {
