@@ -160,6 +160,22 @@ describe("settings file export", () => {
 })
 
 describe("settings file round trip", () => {
+  it("shows a pause window change on the schedule preview", () => {
+    const b = machine([{ tenantId: TENANT, storage: "local" }])
+    const schedule = { enabled: true, frequency: "daily", time: "07:00" } as const
+    b.scheduler.set({ tenantId: TENANT, ...schedule, blackout: { start: "22:00", end: "06:00" } })
+
+    const preview = b.transfer.open(file({
+      tenants: [{ tenantId: TENANT, schedule: { ...schedule, blackout: { start: "23:00", end: "06:00" } } }],
+    }), "system")
+
+    expect(find(preview, `${TENANT}:schedule`)).toMatchObject({
+      status: "change",
+      current: "Daily at 07:00, pause window 22:00 to 06:00",
+      next: "Daily at 07:00, pause window 23:00 to 06:00",
+    })
+  })
+
   it("applies every item to another computer with the same tenant, and only what was chosen", () => {
     const a = configured()
     const text = a.transfer.exportFile({ app: true, tenantIds: [TENANT], connection: false, appearance: "dark" })
