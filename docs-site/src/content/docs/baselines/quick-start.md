@@ -52,6 +52,7 @@ The platforms, their versions and development status come from the upstream `rel
 | | Community | Pro | MSP |
 | --- | --- | --- | --- |
 | New Deployment, Existing Deployment comparison and Policy Validation, every platform | Yes | Yes | Yes |
+| Accept intentional drift or keep a policy version | Yes | Yes | Yes |
 | Deploy new policies, with undo | Yes | Yes | Yes |
 | Assign new policies to device and user groups when you deploy them | Yes | Yes | Yes |
 | Update outdated policies in place | | Yes | Yes |
@@ -113,26 +114,29 @@ Tenant policies are matched on the `OIBID` in the policy description first, then
 | --- | --- |
 | **Up to date** | The tenant has the current OIB version of the policy. |
 | **Update available** | The tenant has an older OIB version. |
+| **Accepted** | An admin chose to keep the current tenant version and settings. |
 | **New** | The OIB policy is not in the tenant. |
 | **Newer than OIB** | The tenant policy has a newer version than the selected OIB version. |
 | **Ambiguous** | More than one tenant policy matches. Review it manually. |
 
 The comparison counts ambiguous matches, extra copies and deprecated OIB policies still deployed. Open **Details** on each notice to see policy names and IDs, and any replacements. Review extra copies and deprecated policies in Intune before removing them.
 
+To keep an outdated policy, choose **Keep this version** and optionally enter a reason. The policy appears under **Accepted** and counts in the green total. If the tenant version or settings change, compare again to see the update. You can undo the acceptance or select the policy for an upgrade at any time.
+
 Select missing and outdated policies to deploy them. For an outdated policy, choose:
 
 * **Create the new version alongside:** the new version is created as a new policy. The old one stays unchanged.
-* **Update the existing policy in place** (Pro and MSP): the policy's settings are replaced with the OIB version. Assignments, assignment filters and scope tags stay.
+* **Update the existing policy in place** (Pro and MSP): review which settings to keep and which to take from the new version. Assignments, assignment filters and scope tags stay.
 
 **Show what changes** on a policy marked **Update available** reads the tenant policy as it is now and compares it with the selected OIB version, setting by setting:
 
 * **Changed** lists each setting with its value in the tenant now and in the OIB version.
 * **Added by OIB** lists settings the OIB version has and the tenant policy does not.
-* **Only in** the tenant policy lists settings the OIB version does not have, such as settings an earlier OIB version had or settings added in Intune since. Updating a Settings Catalog policy or an administrative template in place removes them, because all of its settings are replaced. Other policy types are updated with the OIB values, which may leave some of these settings set; the list says so, and you can check them in Intune after updating.
+* **Only in** the tenant policy lists settings the selected OIB version does not have.
 
-Updating in place applies the changed and added settings; creating the new version alongside leaves the tenant policy unchanged. Each time you open Show what changes, the tenant policy is read again. Show what changes covers the policy types Policy Validation checks setting by setting. For other policy types, and for every other policy in the list, **Show settings** lists the OIB settings instead. Both only read the tenant.
+**Review and deploy** shows what an in-place update will keep or change. Each time you open Show what changes, the tenant policy is read again. Show what changes covers the policy types Policy Validation checks setting by setting. For other policy types, and for every other policy in the list, **Show settings** lists the OIB settings instead. Both only read the tenant.
 
-**Export PDF** saves the comparison as a PDF report: a cover with the counts at a glance, a contents page with bookmarks, a summary, one table per status with the platform, type, OIB policy, tenant policy, versions and match method, and the OpenIntuneBaseline attribution. Pro and MSP can brand it with their own name, logo and colors in [Settings](/settings/#pdf-branding).
+**Export CSV** saves the policy rows and their statuses. **Export PDF** saves the comparison as a PDF report with a cover with the counts at a glance, a contents page with bookmarks, a summary, one table per status with the platform, type, OIB policy, tenant policy, versions and match method, and the OpenIntuneBaseline attribution. Pro and MSP can brand it with their own name, logo and colors in [Settings](/settings/#pdf-branding).
 
 ## Policy Validation
 
@@ -140,10 +144,12 @@ Policy Validation checks deployed OIB policies setting by setting against the ba
 
 It covers matched Settings Catalog and Endpoint security policies, compliance policies, update rings, driver updates, Endpoint Analytics and administrative templates. Other policy types show "This policy type is not validated setting by setting." Each policy shows whether it matches the baseline or has drift, with value mismatches, settings missing in the tenant and settings only in the tenant.
 
-* Narrow the list with **Search OIB or tenant policy** (every word you type must match the OIB policy name, the tenant policy name or the platform, in any order), the result buttons **All**, **Matches**, **Drift**, **Errors** and **Not validated** (policies not validated yet and policy types that are not validated setting by setting), and **All platforms** when more than one platform is loaded. The result counts follow the search and platform, and **Clear filters** shows every policy again. A saved validation has the same filters.
-* **Export CSV** and **Export PDF** save the results. The PDF report has the same layout as the comparison report, with a summary table of every validated policy and its status, and a table of value mismatches, settings missing in the tenant and settings only in the tenant for each drifted policy. Both always hold every validated policy, whatever the filters show.
+Open **Details** for a validated policy and choose **Accept** beside a setting, or **Accept all differences in this policy**. Add a reason if you want to record why. Accepted settings count as matching, and policies with every difference accepted appear as **Accepted**. A setting that changes again shows as drift after validation. Choose **Undo** to retire the acceptance. These choices do not change Intune.
+
+* Narrow the list with **Search OIB or tenant policy** (every word you type must match the OIB policy name, the tenant policy name or the platform, in any order), the result buttons **All**, **Matches**, **Accepted**, **Drift**, **Errors** and **Not validated** (policies not validated yet and policy types that are not validated setting by setting), and **All platforms** when more than one platform is loaded. The result counts follow the search and platform, and **Clear filters** shows every policy again. A saved validation has the same filters.
+* **Export CSV** and **Export PDF** save the results. The PDF report has the same layout as the comparison report, with a summary of validated policies and tables of their differences, including accepted settings and their reasons. Both always hold every validated policy, whatever the filters show.
 * **Saved validations** keeps the latest 50 validations per tenant, encrypted on this device. Only **Validate all** sets the OpenIntuneBaseline score in [Governance](/governance/#openintunebaseline-scores); a single policy check is saved and marked as not part of the score. When the history is full, the oldest single policy checks are removed first, and a full validation is never removed to make room for a single policy check. If every saved validation is a full validation, a new single policy check is not saved and the notice says so; export the results to keep it, or delete older saved validations to make room.
-* **Fix drift** (Pro and MSP) resets a drifted policy to its OIB configuration in place. Assignments stay. The tenant is always backed up first, and the fix can be undone.
+* **Fix drift** (Pro and MSP) resets a setting or the whole policy to the OIB configuration. A successful reset retires the affected acceptances. Assignments stay, and the fix can be undone.
 
 <figure class="docs-screenshot">
   <a href="/images/screenshots/oib-validate.webp" aria-label="Open full-size screenshot: oib validate">
@@ -209,6 +215,12 @@ The backup choice is the same as for deployments. Each change is recorded as a r
 * Assignments stored in the source files are never deployed. Scope tags are set to Default.
 * New policies are created unassigned, or assigned to the groups you choose. See [Assign when you deploy](#assign-when-you-deploy).
 
+### Review an in-place update
+
+For Settings Catalog, Endpoint security, compliance, device configuration and driver update policies, TenuVault compares the installed release, the tenant policy and the new release. Each policy shows how many customizations are kept, how many settings take the new value and which differences need a choice. For a setting that changed on both sides, choose **Keep mine** or **Take new**. Accepted values default to **Keep mine**. Other conflicts default to **Take new**.
+
+If TenuVault cannot find the installed release, accepted customizations guide the default choices. Review those choices before continuing. The review lists accepted settings removed from the baseline. Their records are retired after a confirmed update succeeds. Administrative templates take the new version in full, and the review lists documented customizations that will be replaced.
+
 ### Backup first
 
 A full backup of the tenant runs before anything changes. If the backup cannot start, fails or does not finish within an hour, nothing is changed.
@@ -246,7 +258,7 @@ Pro and MSP: **Customize** under **Your own baseline** stores a platform at the 
 
 ## Baseline upgrades
 
-Pro and MSP: in **Changes**, **Baseline upgrades** records an OpenIntuneBaseline deployment as an installed baseline, then compares three ways between the deployed version, your tenant and the platform's latest OIB release (or `main` for a platform without releases).
+Deployments from the OpenIntuneBaseline page are recorded automatically as installed baselines. After an in-place update, kept customizations follow the new baseline. In **Changes** > **Baseline upgrades**, Pro and MSP can compare an installed baseline with the tenant and a newer OIB release. Older deployments can still be recorded from their saved runs.
 
 ## Runs from Quick Start
 
