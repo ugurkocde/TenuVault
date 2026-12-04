@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest"
-import { existsSync, rmSync, utimesSync, writeFileSync } from "node:fs"
+import { rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import type { GraphCall } from "../src/portal/lib/policies/graph-restore"
-import { catalogNames, CHECK_INTERVAL, loadSettingsCatalog, resetSettingsCatalog, RETRY_INTERVAL, setSettingsCatalogDir, setSettingsCatalogSource, settingsCatalogSettled } from "../src/main/settings-catalog/catalog"
+import { catalogNames, loadSettingsCatalog, resetSettingsCatalog, setSettingsCatalogSource } from "../src/main/settings-catalog/catalog"
 import { labelsOnly, resolveSettingNames } from "../src/main/settings-catalog/names"
-import { catalogFiles, tempDir, writeCatalog, type CatalogContent } from "./settings-catalog-fixture"
+import { tempDir, writeCatalog, type CatalogContent } from "./settings-catalog-fixture"
 
 const report = vi.hoisted(() => vi.fn())
 vi.mock("../src/portal/lib/drift/setting-names", async (original) => ({ ...await original<object>(), readSettingNamesReport: report }))
@@ -27,30 +27,12 @@ const dirs: string[] = []
 const dir = () => { const path = tempDir(); dirs.push(path); return path }
 let warn: MockInstance<typeof console.warn>
 
-/** A published catalog served over https; `files` can be changed between requests. */
-function served(files: { meta: unknown; gzip: Uint8Array } | { status: number }) {
-  const state = { files }
-  const fetch = vi.fn(async (input: RequestInfo | URL) => {
-    const url = String(input)
-    if ("status" in state.files) return new Response(null, { status: state.files.status })
-    if (url === `${URL_ROOT}v1/en-US/meta.json`) return Response.json(state.files.meta)
-    if (url === `${URL_ROOT}v1/en-US/catalog.json.gz`) return new Response(state.files.gzip as BodyInit)
-    return new Response(null, { status: 404 })
-  })
-  vi.stubGlobal("fetch", fetch)
-  return { fetch, state }
-}
-
-/** Requests made to the catalog URLs, by file. */
-const requested = (fetch: { mock: { calls: unknown[][] } }) => fetch.mock.calls.map(([url]) => String(url).replace(`${URL_ROOT}v1/en-US/`, ""))
-
 beforeEach(() => {
   resetSettingsCatalog()
   report.mockReset()
   warn = vi.spyOn(console, "warn").mockImplementation(() => undefined)
 })
-afterEach(async () => {
-  await settingsCatalogSettled()
+afterEach(() => {
   resetSettingsCatalog()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
@@ -60,9 +42,7 @@ afterEach(async () => {
 describe("Settings Catalog loader", () => {
   it("reads names, descriptions, category paths and options in Intune's order", async () => {
     const source = dir()
-    const cache = dir()
     writeCatalog(source, CONTENT)
-    setSettingsCatalogDir(cache)
     setSettingsCatalogSource(source)
     const result = await catalogNames([CLOUD, LEVEL, "group", "unnamed", "newer", CLOUD])
     expect(result).toEqual({
@@ -77,24 +57,31 @@ describe("Settings Catalog loader", () => {
       missing: ["newer"],
       generatedAt: "2026-09-01T00:00:00.000Z",
     })
-    // The catalog read from the source is saved for the next start.
-    expect(existsSync(join(cache, "v1", "en-US", "catalog.json.gz"))).toBe(true)
   })
 
-  it("answers from the saved catalog without a source and downloads nothing", async () => {
-    const { fetch } = served({ status: 500 })
-    const cache = dir()
-    writeCatalog(cache, CONTENT)
-    setSettingsCatalogDir(cache)
-    expect((await catalogNames([CLOUD]))!.names.settings).toEqual({ [CLOUD]: "Allow Cloud Protection" })
-    expect(fetch).not.toHaveBeenCalled()
+  it("uses the same in-memory load after files change", async () => {
+    const source = dir()
+    const { dir: folder } = writeCatalog(source, CONTENT)
+    setSettingsCatalogSource(source)
+    const loading = loadSettingsCatalog()
+    expect(loadSettingsCatalog()).toBe(loading)
+    expect(await loading).not.toBeNull()
+    rmSync(folder, { recursive: true })
+    expect((await catalogNames([CLOUD]))?.names.settings[CLOUD]).toBe("Allow Cloud Protection")
   })
 
-  it("has no names without a saved catalog or a source", async () => {
-    const { fetch } = served({ status: 500 })
-    setSettingsCatalogDir(dir())
+  it("rejects a remote source without fetching it", async () => {
+    const fetch = vi.fn()
+    vi.stubGlobal("fetch", fetch)
+    setSettingsCatalogSource(URL_ROOT)
     expect(await catalogNames([CLOUD])).toBeNull()
     expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it("falls back quietly when the bundled catalog is missing", async () => {
+    setSettingsCatalogSource(dir())
+    expect(await loadSettingsCatalog()).toBeNull()
+    expect(warn).not.toHaveBeenCalled()
   })
 
   it.each([
@@ -121,79 +108,6 @@ describe("Settings Catalog loader", () => {
     expect(warn).toHaveBeenCalledTimes(2)
   })
 
-  it("downloads the published catalog, saves it and asks again only once a day", async () => {
-    const files = catalogFiles(CONTENT)
-    const { fetch, state } = served(files)
-    const cache = dir()
-    setSettingsCatalogDir(cache)
-    setSettingsCatalogSource(URL_ROOT)
-    const start = Date.now()
-    expect((await catalogNames([CLOUD]))!.names.settings[CLOUD]).toBe("Allow Cloud Protection")
-    expect(requested(fetch)).toEqual(["meta.json", "catalog.json.gz"])
-    expect(existsSync(join(cache, "v1", "en-US", "meta.json"))).toBe(true)
-
-    await loadSettingsCatalog()
-    expect(fetch).toHaveBeenCalledTimes(2)
-
-    // A day later the saved catalog answers at once and the description is checked in the background.
-    const day = start + CHECK_INTERVAL + 60_000
-    const now = vi.spyOn(Date, "now").mockReturnValue(day)
-    expect(await loadSettingsCatalog()).not.toBeNull()
-    await settingsCatalogSettled()
-    expect(requested(fetch).slice(2)).toEqual(["meta.json"])
-
-    // A newer catalog replaces the one in use once it is downloaded.
-    state.files = catalogFiles({ settings: { [CLOUD]: { n: "Allow cloud protection (renamed)" } } }, "2026-09-08T00:00:00.000Z")
-    now.mockReturnValue(day + CHECK_INTERVAL)
-    expect((await catalogNames([CLOUD]))!.names.settings[CLOUD]).toBe("Allow Cloud Protection")
-    await settingsCatalogSettled()
-    expect(await catalogNames([CLOUD])).toMatchObject({ names: { settings: { [CLOUD]: "Allow cloud protection (renamed)" } }, generatedAt: "2026-09-08T00:00:00.000Z" })
-    expect(requested(fetch).slice(3)).toEqual(["meta.json", "catalog.json.gz"])
-
-    // The next start reads the newer catalog from disk.
-    resetSettingsCatalog()
-    setSettingsCatalogDir(cache)
-    expect((await catalogNames([CLOUD]))!.names.settings[CLOUD]).toBe("Allow cloud protection (renamed)")
-  })
-
-  it("keeps the saved catalog when GitHub fails and asks again after an hour, not before", async () => {
-    const { fetch } = served({ status: 404 })
-    const cache = dir()
-    writeCatalog(cache, CONTENT)
-    // Checked two days ago: the next read asks the source.
-    const old = new Date(Date.now() - 2 * CHECK_INTERVAL)
-    utimesSync(join(cache, "v1", "en-US", "meta.json"), old, old)
-    setSettingsCatalogDir(cache)
-    setSettingsCatalogSource(URL_ROOT)
-    const start = Date.now()
-    expect((await catalogNames([CLOUD]))!.names.settings[CLOUD]).toBe("Allow Cloud Protection")
-    await settingsCatalogSettled()
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining("GitHub returned 404."))
-    expect(fetch).toHaveBeenCalledTimes(1)
-
-    const now = vi.spyOn(Date, "now").mockReturnValue(start + RETRY_INTERVAL - 1000)
-    await loadSettingsCatalog()
-    expect(fetch).toHaveBeenCalledTimes(1)
-
-    now.mockReturnValue(start + RETRY_INTERVAL + 1000)
-    expect((await catalogNames([CLOUD]))!.names.settings[CLOUD]).toBe("Allow Cloud Protection")
-    await settingsCatalogSettled()
-    expect(fetch).toHaveBeenCalledTimes(2)
-  })
-
-  it("waits for the first download at most the given time", async () => {
-    let release: (response: Response) => void = () => undefined
-    const fetch = vi.fn(() => new Promise<Response>((resolve) => { release = resolve }))
-    vi.stubGlobal("fetch", fetch)
-    setSettingsCatalogSource(URL_ROOT)
-    const started = Date.now()
-    expect(await loadSettingsCatalog(30)).toBeNull()
-    expect(Date.now() - started).toBeLessThan(5000)
-    expect(fetch).toHaveBeenCalledTimes(1)
-    release(new Response(null, { status: 503 }))
-    await settingsCatalogSettled()
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining("GitHub returned 503."))
-  })
 })
 
 describe("resolveSettingNames", () => {

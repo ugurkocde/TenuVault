@@ -1,73 +1,92 @@
 name: Settings Catalog names
 
-# Builds the slim Settings Catalog that TenuVault uses for friendly setting names
-# (.github/scripts/settings-catalog.mjs) and publishes it to the settings-catalog branch as a single
-# commit, which the app downloads from raw.githubusercontent.com (src/main/settings-catalog). The
-# branch only changes when the catalog does.
-#
-# Reads Microsoft Graph as an app registration with only the DeviceManagementConfiguration.Read.All
-# application permission. Repository secrets: SETTINGS_CATALOG_TENANT_ID, SETTINGS_CATALOG_CLIENT_ID,
-# and SETTINGS_CATALOG_CLIENT_SECRET unless the app registration has a federated credential for this
-# repository's main branch.
 on:
   schedule:
     - cron: "17 5 * * 1"
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
+  id-token: write
+  pull-requests: write
 
 concurrency:
   group: settings-catalog
   cancel-in-progress: false
 
 jobs:
-  publish:
-    name: Build and publish the catalog
+  refresh:
+    name: Refresh the bundled catalog
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    permissions:
-      contents: write
-      id-token: write
+    env:
+      SETTINGS_CATALOG_TENANT_ID: ${{ vars.SETTINGS_CATALOG_TENANT_ID }}
+      SETTINGS_CATALOG_CLIENT_ID: ${{ vars.SETTINGS_CATALOG_CLIENT_ID }}
     steps:
+      - name: Check catalog configuration
+        id: configuration
+        run: |
+          if [[ -z "$SETTINGS_CATALOG_TENANT_ID" || -z "$SETTINGS_CATALOG_CLIENT_ID" ]]; then
+            echo "::notice::Set SETTINGS_CATALOG_TENANT_ID and SETTINGS_CATALOG_CLIENT_ID repository variables to enable catalog refreshes."
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.configuration.outputs.enabled == 'true'
         with:
-          persist-credentials: false
-          sparse-checkout: .github/scripts
+          ref: ${{ github.event.repository.default_branch }}
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: steps.configuration.outputs.enabled == 'true'
         with:
           node-version: 22
 
       - name: Test the catalog script
+        if: steps.configuration.outputs.enabled == 'true'
         run: node --test .github/scripts/settings-catalog.test.mjs
 
       - name: Build the catalog
         id: build
-        env:
-          SETTINGS_CATALOG_TENANT_ID: ${{ secrets.SETTINGS_CATALOG_TENANT_ID }}
-          SETTINGS_CATALOG_CLIENT_ID: ${{ secrets.SETTINGS_CATALOG_CLIENT_ID }}
-          SETTINGS_CATALOG_CLIENT_SECRET: ${{ secrets.SETTINGS_CATALOG_CLIENT_SECRET }}
+        if: steps.configuration.outputs.enabled == 'true'
         run: node .github/scripts/settings-catalog.mjs "$RUNNER_TEMP/catalog" --stats
 
-      - name: Publish to the settings-catalog branch
-        working-directory: ${{ runner.temp }}/catalog
+      - name: Open or update the catalog refresh pull request
+        if: steps.configuration.outputs.enabled == 'true'
         env:
-          GITHUB_TOKEN: ${{ github.token }}
-          REPOSITORY: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+          BASE_BRANCH: ${{ github.event.repository.default_branch }}
           SHA256: ${{ steps.build.outputs.sha256 }}
         run: |
-          remote="https://x-access-token:${GITHUB_TOKEN}@github.com/${REPOSITORY}.git"
-          git init -q -b settings-catalog
-          if git fetch -q --depth 1 "$remote" settings-catalog 2>/dev/null; then
-            published=$(git show FETCH_HEAD:v1/en-US/meta.json | jq -r .sha256)
-            if [ "$published" = "$SHA256" ]; then
-              echo "The published catalog is up to date."
-              exit 0
-            fi
+          catalog=resources/settings-catalog/v1/en-US
+          title="chore(catalog): refresh the Intune settings catalog"
+          if [[ -f "$catalog/meta.json" && "$(jq -r .sha256 "$catalog/meta.json")" == "$SHA256" ]]; then
+            echo "The bundled catalog is up to date."
+            exit 0
           fi
-          git add -A
+
+          existing=$(gh pr list --base "$BASE_BRANCH" --state open --limit 100 --json headRefName,title,isCrossRepository \
+            --jq '[.[] | select(.isCrossRepository | not) | select(.headRefName | startswith("chore/settings-catalog-"))] | first | .headRefName // ""')
+          if [[ -n "$existing" ]]; then
+            branch=$existing
+            git fetch --no-tags origin "$branch"
+            git switch -c "$branch" FETCH_HEAD
+          else
+            branch="chore/settings-catalog-$(date -u +%F)"
+            git switch -c "$branch"
+          fi
+          if [[ -f "$catalog/meta.json" && "$(jq -r .sha256 "$catalog/meta.json")" == "$SHA256" ]]; then
+            echo "The open refresh already contains this catalog."
+            exit 0
+          fi
+
+          mkdir -p "$catalog"
+          cp "$RUNNER_TEMP/catalog/v1/en-US/"{meta.json,catalog.json.gz} "$catalog/"
+          git add -- "$catalog"
           git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
-            commit -q -m "Settings Catalog names $(date -u +%Y-%m-%d)"
-          git push -q --force "$remote" HEAD:settings-catalog
-          echo "Published catalog $SHA256."
+            commit -m "$title"
+          git push origin "HEAD:refs/heads/$branch"
+          if [[ -z "$existing" ]]; then
+            gh pr create --base "$BASE_BRANCH" --head "$branch" --title "$title" \
+              --body "Refreshes the Intune settings catalog bundled with TenuVault."
+          fi

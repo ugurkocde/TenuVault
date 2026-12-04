@@ -62,7 +62,6 @@ test("writes the gzipped catalog with a meta file that verifies it", () => {
       format: 1, locale: "en-US", generatedAt: "2025-01-02T03:04:05.000Z", file: "catalog.json.gz",
       sha256: createHash("sha256").update(gzip).digest("hex"), size: gzip.length, settings: 1, categories: 1,
     })
-    assert.match(readFileSync(join(dir, "README.md"), "utf8"), /Do not edit/)
     assert.equal(writeCatalog(dir, catalog, "2026-01-01T00:00:00.000Z").sha256, meta.sha256)
   } finally {
     rmSync(dir, { recursive: true, force: true })
@@ -118,35 +117,32 @@ test("builds the catalog from categories and definitions", async () => {
   assert.ok(stats.namesOnly.json < stats.full.json)
 })
 
-test("signs in with a client secret, or with a GitHub federated credential", async () => {
+test("signs in with a GitHub federated credential", async () => {
   const requests = []
   const fetchImpl = async (url, init) => {
     requests.push({ url: String(url), init })
     if (String(url).startsWith("https://actions.example")) return json({ value: "github-jwt" })
     return json({ access_token: "graph-token" })
   }
-  const base = { SETTINGS_CATALOG_TENANT_ID: "contoso.onmicrosoft.com", SETTINGS_CATALOG_CLIENT_ID: "client" }
-  assert.equal(await acquireToken({ ...base, SETTINGS_CATALOG_CLIENT_SECRET: "secret" }, fetchImpl), "graph-token")
-  assert.equal(requests[0].url, "https://login.microsoftonline.com/contoso.onmicrosoft.com/oauth2/v2.0/token")
-  const secretForm = requests[0].init.body
-  assert.equal(secretForm.get("client_secret"), "secret")
-  assert.equal(secretForm.get("scope"), "https://graph.microsoft.com/.default")
-
-  requests.length = 0
+  const base = { SETTINGS_CATALOG_TENANT_ID: "catalog.example", SETTINGS_CATALOG_CLIENT_ID: "client" }
   assert.equal(await acquireToken({ ...base, ACTIONS_ID_TOKEN_REQUEST_URL: "https://actions.example/token?x=1", ACTIONS_ID_TOKEN_REQUEST_TOKEN: "req" }, fetchImpl), "graph-token")
   assert.equal(new URL(requests[0].url).searchParams.get("audience"), "api://AzureADTokenExchange")
   assert.equal(requests[0].init.headers.authorization, "Bearer req")
+  assert.equal(requests[1].url, "https://login.microsoftonline.com/catalog.example/oauth2/v2.0/token")
+  assert.equal(requests[1].init.body.get("scope"), "https://graph.microsoft.com/.default")
   assert.equal(requests[1].init.body.get("client_assertion"), "github-jwt")
   assert.equal(requests[1].init.body.has("client_secret"), false)
 })
 
 test("refuses to sign in without credentials and reports the sign-in error", async () => {
   await assert.rejects(acquireToken({}), /SETTINGS_CATALOG_TENANT_ID/)
-  await assert.rejects(acquireToken({ SETTINGS_CATALOG_TENANT_ID: "t/../x", SETTINGS_CATALOG_CLIENT_ID: "c", SETTINGS_CATALOG_CLIENT_SECRET: "s" }), /tenant ID or domain/)
-  await assert.rejects(acquireToken({ SETTINGS_CATALOG_TENANT_ID: "t", SETTINGS_CATALOG_CLIENT_ID: "c" }), /CLIENT_SECRET/)
-  const denied = async () => json({ error: "invalid_client", error_description: "AADSTS7000215: Invalid client secret.\r\nTrace ID: x" }, { status: 401 })
+  await assert.rejects(acquireToken({ SETTINGS_CATALOG_TENANT_ID: "t/../x", SETTINGS_CATALOG_CLIENT_ID: "c" }), /tenant ID or domain/)
+  await assert.rejects(acquireToken({ SETTINGS_CATALOG_TENANT_ID: "t", SETTINGS_CATALOG_CLIENT_ID: "c" }), /federated credential/)
+  const denied = async (url) => String(url).startsWith("https://actions.example")
+    ? json({ value: "github-jwt" })
+    : json({ error: "invalid_client", error_description: "No matching federated credential.\r\nTrace ID: x" }, { status: 401 })
   await assert.rejects(
-    acquireToken({ SETTINGS_CATALOG_TENANT_ID: "t", SETTINGS_CATALOG_CLIENT_ID: "c", SETTINGS_CATALOG_CLIENT_SECRET: "s" }, denied),
-    /Sign-in failed with HTTP 401 \(invalid_client: AADSTS7000215: Invalid client secret.\)/,
+    acquireToken({ SETTINGS_CATALOG_TENANT_ID: "t", SETTINGS_CATALOG_CLIENT_ID: "c", ACTIONS_ID_TOKEN_REQUEST_URL: "https://actions.example/token", ACTIONS_ID_TOKEN_REQUEST_TOKEN: "req" }, denied),
+    /Sign-in failed with HTTP 401 \(invalid_client: No matching federated credential.\)/,
   )
 })

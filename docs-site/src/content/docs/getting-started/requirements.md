@@ -64,7 +64,7 @@ TenuVault connects to the global Microsoft cloud endpoints below over HTTPS (TCP
 | `manage.microsoft.com`, `*.manage.microsoft.com` | [App Backup](/apps/app-backup/): Intune's device content service and the installer download, at addresses the Intune agent on the PC and Intune supply | Only to capture an installer, on the enrolled Windows PC |
 | `*.blob.core.windows.net` | [App Backup](/apps/app-backup/): upload of the installer to the storage address Intune returns. This is not your own storage account | Only for **Restore to tenant** |
 | `github.com`, `release-assets.githubusercontent.com`, `objects.githubusercontent.com` | Automatic updates | For updates |
-| `api.github.com`, `raw.githubusercontent.com` | OpenIntuneBaseline content for the OpenIntuneBaseline section and My baselines, and the Settings Catalog names they show | For OpenIntuneBaseline |
+| `api.github.com`, `raw.githubusercontent.com` | OpenIntuneBaseline content for the OpenIntuneBaseline section and My baselines | For OpenIntuneBaseline |
 
 TenuVault uses the device's proxy settings, including a proxy auto-config (PAC) file, and the operating system's trusted certificates. Behind HTTPS inspection, it works when the inspection certificate is trusted by Windows or macOS, as it is for Microsoft Edge.
 
@@ -83,3 +83,5 @@ If your storage account uses firewall rules, the computer running TenuVault must
 ## Next step
 
 [Install TenuVault](/getting-started/install/).
+
+The Intune settings catalog ships with TenuVault and needs no download.

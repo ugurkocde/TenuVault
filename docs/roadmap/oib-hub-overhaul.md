@@ -15,7 +15,7 @@ from here.
 | 1 | OIB icon, sub-menu, routes and redirects, page split | Done (screenshot refresh deferred) |
 | 2 | `conflicts` in PolicyManifest.json and conflict flagging | Done |
 | 3 | Overview page with cached status and stats | Done |
-| 4 | Friendly setting names from an offline catalog | Done in code; needs the owner to add the workflow secrets and run it once (see Phase 4) |
+| 4 | Friendly setting names from an offline catalog | Bundled delivery and weekly refresh PR workflow (see Phase 4) |
 | 5 | Explicit tenant-setting conflict scans on Overview | Done in code; live-tenant acceptance pending |
 | Follow-up | Customise names a baseline before creating it; delete undeployed and archive deployed baselines | Done |
 
@@ -127,8 +127,7 @@ loads assignments; Overview shows "not yet read" with a Refresh until then.
 - Source: the **Settings Catalog names** workflow (`.github/workflows/settings-catalog.yml`,
   Mondays 05:17 UTC and on dispatch) runs `.github/scripts/settings-catalog.mjs`, which reads Graph
   beta `deviceManagement/configurationSettings` and `configurationCategories` and writes a slim
-  catalog. It publishes it as a single force-pushed commit to the orphan `settings-catalog` branch,
-  only when the sha256 changed. Not a copy of third-party catalogs.
+  catalog. When the SHA-256 changes, it opens or updates a pull request with the bundled files.
 - Format v1, keyed by format and locale: `v1/en-US/meta.json`
   (`{ format, locale, generatedAt, file, sha256, size, settings, categories }`) and
   `v1/en-US/catalog.json.gz`
@@ -139,12 +138,9 @@ loads assignments; Overview shows "not yet read" with a Refresh until then.
   13,067 with a description), 32,831 option labels, 1,035 categories. The full catalog is 14.4 MB of
   JSON, about 2.0 MB gzipped; without descriptions it would be 0.67 MB gzipped, and names and
   options only 0.57 MB. Descriptions were kept.
-- Delivery (`src/main/settings-catalog/catalog.ts`): downloaded from
-  `raw.githubusercontent.com/ugurkocde/TenuVault/settings-catalog/` on first use. Size and sha256
-  are verified before gunzip (16 MB compressed and 128 MB JSON caps). It is cached in
-  `<userData>/settings-catalog`, and the meta is checked at most every 24 hours (1 hour after a
-  failure) in the background while the cached copy answers. The first use waits at most 10
-  seconds for a download.
+- Delivery (`src/main/settings-catalog/catalog.ts`): TenuVault ships the catalog in
+  `resources/settings-catalog` and loads it into memory on first use. The loader verifies size and
+  SHA-256 before decompressing (16 MB compressed and 128 MB JSON caps).
 - Lookup order (`src/main/settings-catalog/names.ts`, `resolveSettingNames`): catalog, then Graph
   `readSettingNamesReport` only for IDs the catalog lacks (the token is requested only then), then
   the derived name. Catalog names never enter Graph's verified-definition cache.
@@ -172,9 +168,8 @@ loads assignments; Overview shows "not yet read" with a Refresh until then.
 - English only (`en-US`). TenuVault has no UI localisation and the OS locale is only used for
   date and number formatting. Whether Graph localises names through Accept-Language is not
   verified.
-- Development: an unpackaged build reads `TENUVAULT_SETTINGS_CATALOG_URL` (an https branch root or
-  a local folder with the same `v1/en-US/` layout) instead of the published URL. Packaged builds
-  ignore it.
+- Development: an unpackaged build can use `TENUVAULT_SETTINGS_CATALOG_URL` to point to a local
+  folder with the same `v1/en-US/` layout.
 
 ## Phases
 
@@ -226,8 +221,8 @@ loads assignments; Overview shows "not yet read" with a Refresh until then.
 
 - [x] Size spike on a full Graph export (numbers under Decisions)
 - [x] Build script with tests (`.github/scripts/settings-catalog.mjs`, run in CI) and the
-      **Settings Catalog names** workflow that publishes to the `settings-catalog` branch
-- [x] `settings-catalog` loader: download, verify, disk cache, daily meta check, locale key
+      **Settings Catalog names** workflow that opens refresh pull requests
+- [x] `settings-catalog` loader: bundled file, integrity checks, lazy memory cache, locale key
       (`src/main/settings-catalog/catalog.ts`), and the catalog-then-Graph resolver (`names.ts`)
 - [x] Apply to the custom baseline editor, compare/rebase and deploy review
 - [x] Apply to the OIB flows (Show settings, Show what changes, Policy Validation) and search by
@@ -239,30 +234,21 @@ loads assignments; Overview shows "not yet read" with a Refresh until then.
 - [x] Regression tests cover multi-option numeric choices, saving and reloading them, invalid
       option rejection, immutable earlier versions and concurrent save protection.
 - [x] Update the `settingLabel` comment in `src/main/features/custom-baselines/model.ts`
-- [x] Docs: data flows (new download), requirements, OIB quick start, My baselines, Settings
+- [x] Docs: data flows (bundled catalog), requirements, OIB quick start, My baselines, Settings
       network summary
-- [ ] **Owner action:** create the app registration and secrets, then run the workflow once (see
-      below). Until the branch exists, OIB names come from Graph and custom baselines and
-      validation show derived names, as before.
+Configure weekly refreshes (repository owner)
 
-Publishing the catalog (repository owner):
+1. Grant the catalog app registration the Microsoft Graph application permission
+   `DeviceManagementConfiguration.Read.All`.
+2. Set repository variables `SETTINGS_CATALOG_TENANT_ID` and `SETTINGS_CATALOG_CLIENT_ID`.
+3. Configure the app's federated credential with issuer `https://token.actions.githubusercontent.com`,
+   subject `repo:ugurkocde/TenuVault:ref:refs/heads/main` and audience `api://AzureADTokenExchange`.
+4. Run **Actions** > **Settings Catalog names** on `main` to check for changes and open a refresh PR.
 
-1. In a tenant you control, register an app with the **application** permission
-   `DeviceManagementConfiguration.Read.All` (Microsoft Graph) and grant admin consent. Nothing
-   else is needed.
-2. Add repository secrets `SETTINGS_CATALOG_TENANT_ID` and `SETTINGS_CATALOG_CLIENT_ID`. Then
-   either add `SETTINGS_CATALOG_CLIENT_SECRET`, or (preferred, no secret) add a federated
-   credential on the app registration for this repository's `main` branch (issuer
-   `https://token.actions.githubusercontent.com`, subject `repo:ugurkocde/TenuVault:ref:refs/heads/main`,
-   audience `api://AzureADTokenExchange`).
-3. Run **Actions** > **Settings Catalog names** > **Run workflow** on `main`. It creates the
-   `settings-catalog` branch; later weekly runs push only when the catalog changed.
-4. Check `https://raw.githubusercontent.com/ugurkocde/TenuVault/settings-catalog/v1/en-US/meta.json`.
-
-Local testing without the branch: build a catalog with
-`node --env-file=.env.settings-catalog .github/scripts/settings-catalog.mjs <folder> --stats`
-(`.env.settings-catalog` is gitignored and holds the three `SETTINGS_CATALOG_*` values), then
-start the dev app with `TENUVAULT_SETTINGS_CATALOG_URL=<folder>`.
+To build a local copy with a short-lived app-only Graph token in the
+`SETTINGS_CATALOG_GRAPH_TOKEN` environment variable, run
+`node .github/scripts/settings-catalog.mjs <folder> --stats`. Start an unpackaged build with
+`TENUVAULT_SETTINGS_CATALOG_URL=<folder>` to load it.
 
 Verification: the existing local seed passed the loader's size/hash checks (18,664 settings,
 2,069,998 compressed bytes). Its Notify Malicious name, description and category matched the
@@ -364,8 +350,7 @@ Phase 3:
    with the time and OIB reference of that read; unreadable policies remain reported separately.
 4. Open a custom baseline marked with a newer OIB release. Its OIB updates section opens directly.
 
-Phase 4 (with the branch published, or `TENUVAULT_SETTINGS_CATALOG_URL` pointing to a local
-catalog):
+Phase 4 (with the bundled catalog or a local development override):
 
 1. Deploy → **Show settings** on a Settings Catalog policy. Settings show Intune names, a category
    caption and a description; **Filter settings** finds a setting by a word of its description
@@ -377,9 +362,8 @@ catalog):
 3. Deploy the baseline and open the change set: the review shows readable names and values. Compare
    with the tenant: differences show names above the IDs.
 4. Run Policy Validation on a drifted policy: mismatches use Intune names.
-5. Block `raw.githubusercontent.com` (or point the override to an empty folder) and delete
-   `<userData>/settings-catalog`. Show settings falls back to Graph names; the baseline editor says
-   the names could not be loaded and shows derived names.
+5. Point an unpackaged build at an empty local folder. Show settings falls back to Graph names
+   and the baseline editor shows derived names.
 
 Phase 5:
 

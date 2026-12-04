@@ -61,7 +61,7 @@ function Failure({ error, onRetry }: { error: string; onRetry: () => void }) {
   return <p role="alert" className="mt-2 text-xs text-red-700">{error} <button type="button" className="font-medium underline" onClick={onRetry}>Retry</button></p>
 }
 
-const NamesNote = ({ onRetry }: { onRetry: () => void }) => <p className="mt-2 text-xs text-gray-600">Some settings are not in the Settings Catalog names TenuVault downloads, and their names could not be read from Microsoft Graph, so those names are derived from the setting IDs. <button type="button" className="font-medium underline" onClick={onRetry}>Try again</button></p>
+const NamesNote = ({ onRetry }: { onRetry: () => void }) => <p className="mt-2 text-xs text-gray-600">Some settings are not in the bundled Settings Catalog, and their names could not be read from Microsoft Graph, so those names are derived from the setting IDs. <button type="button" className="font-medium underline" onClick={onRetry}>Try again</button></p>
 
 const Lines = ({ lines }: { lines: string[] }) => <span className="block whitespace-pre-wrap break-words">{lines.join("\n")}</span>
 
