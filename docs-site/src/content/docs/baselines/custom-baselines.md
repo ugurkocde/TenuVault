@@ -7,7 +7,7 @@ description: Keep your own Settings Catalog baseline, customized from OpenIntune
 
 ## Where to find it
 
-Open **Frameworks** in the sidebar and select **My baselines** at the top of the framework list. To start from OpenIntuneBaseline, expand **OpenIntuneBaseline** in the sidebar, select **Customise**, choose a platform under **Your own baseline** and select **Customize**. See [OpenIntuneBaseline](/baselines/quick-start/#your-own-baseline).
+Open **Frameworks** in the sidebar and select **My baselines** at the top of the framework list. To start from OpenIntuneBaseline, expand **OpenIntuneBaseline** in the sidebar, select **Customise**, choose a platform under **Your own baseline**, select **Customize**, name the baseline and select **Create baseline**. See [OpenIntuneBaseline](/baselines/quick-start/#your-own-baseline).
 
 <figure class="docs-screenshot">
   <a href="/images/screenshots/custom-baselines.webp" aria-label="Open full-size screenshot: custom baselines">
@@ -20,7 +20,7 @@ Open **Frameworks** in the sidebar and select **My baselines** at the top of the
 
 | | Community | Pro | MSP |
 | --- | --- | --- | --- |
-| Create, edit, deploy, rebase and compare baselines | No | Yes | Yes |
+| Create, edit, deploy, rebase, compare, delete and archive baselines | No | Yes | Yes |
 | Read baselines, versions, deployments and comparisons stored earlier | Yes | Yes | Yes |
 | Deploy into another tenant | No | The other tenant of the same license, or another Pro trial tenant when the source runs a trial | Any connected MSP tenant |
 
@@ -30,7 +30,7 @@ The free **Custom Baselines** framework (import policy JSON on the Frameworks pa
 
 ## Create a baseline
 
-- **Customize** in the OpenIntuneBaseline section stores the chosen platform of the current OIB version as your baseline, version 1. TenuVault records the platform and the exact `main` commit the section resolved, so later OIB versions can be compared three ways. Only Settings Catalog policies are part of a baseline; other policy types of the pack are listed as not included.
+- **Customize** in the OpenIntuneBaseline section asks for a name, suggested from the platform and version, and stores the chosen platform of the current OIB version as your baseline, version 1, only when you select **Create baseline**. **Cancel** stores nothing. TenuVault records the platform and the exact `main` commit the section resolved, so later OIB versions can be compared three ways. Only Settings Catalog policies are part of a baseline; other policy types of the pack are listed as not included.
 - **Company baseline from a backup** uses the Settings Catalog policies of a complete backup (status Success, every Settings Catalog file readable). IDs, assignments and scope tags are removed.
 
 ## Edit settings in versions
@@ -57,3 +57,10 @@ For a customized OIB baseline, **OIB updates** offers the platform's latest OIB 
 
 - **With the tenant**: deviations between the version and the tenant's Settings Catalog policies, from the latest complete backup or a live read.
 - **With a framework**: OpenIntuneBaseline (the latest `main` commit), UK NCSC, your saved Microsoft, STIG or Custom packs, and the native framework comparisons (NIST, ISO 27001, Essential Eight, Cyber Essentials and others). These comparisons use the baseline instead of the tenant and are labelled "compared with baseline <name> v<n>, not with the live tenant". A baseline holds no assignments and no other policy types, so anything that depends on them is shown as unknown, never as matching or missing.
+
+## Delete or archive
+
+Open a baseline to remove it from your list. Neither action reads or changes the tenant.
+
+- **Delete** appears while the baseline was never deployed. It removes the baseline with all its versions, OIB updates and comparisons after you confirm, and cannot be undone.
+- **Archive** replaces Delete once a deployment of the baseline was planned, even one you rejected, so the deployment history keeps its baseline. An archived baseline is read-only: it cannot be edited, deployed or rebased, but its change sets can still be reviewed, applied and rolled back, and it can still be compared. It moves to **Archived** at the bottom of the list and is left out of the OpenIntuneBaseline Overview. **Restore** makes it active again.

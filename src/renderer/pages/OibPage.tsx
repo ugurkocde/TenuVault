@@ -6,6 +6,8 @@ import { useSelectedTenant } from "~/contexts/TenantContext"
 import { OIB_PLATFORMS, OIB_REPO, type OibPlatform, type OibSelection, type OibVersions } from "../../shared/oib/types"
 import { defaultSelection, platformStatus, selectionLabel } from "../../shared/oib/versions"
 import { GatedButton } from "../components/PlanGate"
+import { Button } from "~/components/ui/button"
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "~/components/ui/dialog"
 import { NavPlanBadge } from "../components/NavPlanBadge"
 import { customizeOib } from "../features/custom-baselines/api"
 import { ExistingDeployment } from "../components/oib/ExistingDeployment"
@@ -134,14 +136,21 @@ export default function OibPage() {
   </div>
 }
 
-/** Customize an editable baseline from the version selected for a platform (Pro and MSP). */
+/** Customize an editable baseline from the version selected for a platform (Pro and MSP), after the admin names it. */
 export function CustomizeCard({ selections, versions }: { selections: Selections | null; versions: OibVersions | null }) {
   const { selectedTenant } = useSelectedTenant()
   const { plan } = useOibTenant()
   const navigate = useNavigate()
   const task = useTask()
   const [platform, setPlatform] = useState<OibPlatform>("windows")
+  const [naming, setNaming] = useState(false)
+  const [name, setName] = useState("")
   const selection = selections?.[platform]
+  const create = () => void task.run("Creating your baseline", async () => {
+    const { baseline } = await customizeOib(selectedTenant!, platform, selection!.commit, name.trim(), selection!.tag)
+    setNaming(false)
+    navigate(`/portal/baselines/${baseline.id}`)
+  })
   return <section className={`${card} mt-6`} aria-labelledby="customize-title">
     <div className="flex flex-wrap items-center gap-3">
       <span className="flex size-10 items-center justify-center rounded-full bg-secondary text-foreground" aria-hidden="true"><PencilRuler className="h-[18px] w-[18px]" /></span>
@@ -155,12 +164,31 @@ export function CustomizeCard({ selections, versions }: { selections: Selections
         </select>
       </label>
       {selection && <span className="text-sm text-gray-600">Version {selectionLabel(selection)}</span>}
-      <GatedButton feature="customBaselines" plan={plan} variant="outline" className="h-10 rounded-full" disabled={!!task.busy || !selectedTenant || !selection} title="Create your organization's own editable baseline from this platform and version" onClick={() => void task.run("Creating your baseline", async () => {
-        const { baseline } = await customizeOib(selectedTenant!, platform, selection!.commit, undefined, selection!.tag)
-        navigate(`/portal/baselines/${baseline.id}`)
-      })}>Customize</GatedButton>
+      <GatedButton feature="customBaselines" plan={plan} variant="outline" className="h-10 rounded-full" disabled={!!task.busy || !selectedTenant || !selection} title="Create your organization's own editable baseline from this platform and version" onClick={() => {
+        task.setError("")
+        setName(`My OpenIntuneBaseline ${OIB_PLATFORMS[platform].label} ${selectionLabel(selection!)}`)
+        setNaming(true)
+      }}>Customize</GatedButton>
       <Link to="/portal/baselines" className={button}>My baselines<NavPlanBadge features={["customBaselines"]} /></Link>
     </div>
-    <Status busy={task.busy} error={task.error} />
+    {!naming && <Status busy={task.busy} error={task.error} />}
+    <Dialog open={naming} onOpenChange={open => { if (!open && !task.busy) setNaming(false) }}>
+      <DialogContent>
+        <form className="space-y-4" onSubmit={event => { event.preventDefault(); create() }}>
+          <DialogHeader>
+            <DialogTitle>Name your baseline</DialogTitle>
+            <DialogDescription>TenuVault stores the Settings Catalog policies of {OIB_PLATFORMS[platform].label} {selection ? selectionLabel(selection) : ""} as version 1 of a new baseline under My baselines. Nothing is read from or written to the tenant. A baseline you never deploy can be deleted later.</DialogDescription>
+          </DialogHeader>
+          <label className="block text-sm text-gray-700">Name
+            <input autoFocus value={name} maxLength={200} disabled={!!task.busy} onChange={event => setName(event.target.value)} className="mt-1 h-10 w-full rounded-full border border-gray-300 bg-white px-4 text-sm" />
+          </label>
+          <Status busy={task.busy} error={task.error} />
+          <DialogFooter>
+            <Button type="button" variant="outline" disabled={!!task.busy} onClick={() => setNaming(false)}>Cancel</Button>
+            <Button type="submit" disabled={!!task.busy || !name.trim()}>Create baseline</Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
   </section>
 }

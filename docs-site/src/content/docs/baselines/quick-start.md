@@ -134,6 +134,49 @@ Updating in place applies the changed and added settings; creating the new versi
 
 **Export PDF** saves the comparison as a PDF report: a cover with the counts at a glance, a contents page with bookmarks, a summary, one table per status with the platform, type, OIB policy, tenant policy, versions and match method, and the OpenIntuneBaseline attribution. Pro and MSP can brand it with their own name, logo and colors in [Settings](/settings/#pdf-branding).
 
+## Policy conflicts on Overview
+
+The **Policy conflicts** card keeps manifest-declared OIB-to-OIB warnings separate from
+**Non-OIB setting overlaps**. Select **Scan tenant** to compare the actual settings of deployed
+OIB policies with other policies, including known custom-baseline deployments. It does not
+compare against the version selected in the header, and it never changes policies or blocks
+deployment.
+
+Different values are **potential conflicts**; identical values are **duplicates**. The counts
+are setting/policy pairs, not affected devices. Open a category to review both policies, setting
+names and values, identification evidence, assignment targets, filters and policy-set inheritance.
+You can search and switch between potential conflicts and duplicates.
+
+| Category | Meaning |
+| --- | --- |
+| Both assigned: shared include target | Both include the same group, All users or All devices. Filters, exclusions and applicability still need review. |
+| Both assigned: overlap unconfirmed | Both are assigned, but no shared include target was established. Different groups can still overlap. |
+| One or neither assigned | At least one policy has no include assignments. |
+| Assignment status unknown | Assignments could not be read or include an unsupported target. This is not counted as unassigned. |
+
+The last result and scan time are saved encrypted on this device, per tenant. Opening Overview
+or selecting **Refresh** only reloads that result. **Rescan tenant** reads Graph again; a fatal
+failure leaves the earlier result intact. A scan can take several minutes in a large tenant.
+
+**Coverage and limitations** lists policy types and data that were not assessed. The scan
+compares native identifiers within compatible Settings Catalog, administrative template, legacy
+intent, OMA-URI, device configuration, Windows update and app-protection formats. It does not
+guess equivalence between different formats. Collections/grouped rules, secret/reference values,
+opaque payloads and unsupported types (including app configuration, compliance and scripts)
+require manual review. Unreadable or omitted settings are never counted as clean.
+Explicit **Not configured** values are excluded when identifiable; numeric option IDs are not
+assumed to mean Not configured. Flat profiles can include defaults returned by Graph.
+
+OIB identity comes from the description's OIBID or local stock deployment/comparison history.
+Verified custom-baseline writes override older stock history and retained markers. Copies or
+customisations made outside this device that retain OIBIDs cannot always be distinguished.
+For older stock policies without markers, compare them in **Manage** before scanning.
+
+The review retains up to 10,000 pairs and reports any omitted pairs. Values are shortened after
+500 characters, but equality uses the complete comparable value. Group membership, effective
+device applicability and app scopes are not evaluated; identical values alone do not mean a
+policy can safely be removed.
+
 ## Policy Validation
 
 Policy Validation checks deployed OIB policies setting by setting against the baseline. It only reads the tenant.
@@ -238,7 +281,7 @@ Failed writes follow the same safety rules as restores. A write with an unknown 
 
 ## Your own baseline
 
-Pro and MSP: **Customize** on the **Customise** screen under **Your own baseline** stores a platform at the version selected in the header as your organization's own editable baseline under **My baselines**. There you edit settings in versions, compare them with and rebase them onto the latest OIB release, and deploy them through a reviewed change set. Customize does not change the tenant. See [My baselines](/baselines/custom-baselines/).
+Pro and MSP: **Customize** on the **Customise** screen under **Your own baseline** asks you to name the baseline, then stores a platform at the version selected in the header as your organization's own editable baseline under **My baselines**. There you edit settings in versions, compare them with and rebase them onto the latest OIB release, and deploy them through a reviewed change set. Customize does not change the tenant. A baseline you never deploy can be deleted; a deployed one can be archived. See [My baselines](/baselines/custom-baselines/).
 
 ## Baseline upgrades
 

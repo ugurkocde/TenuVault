@@ -9,7 +9,7 @@ import { useLicense, useTenantPlan } from "../lib/license"
 import { canUse, GatedButton, LockedPreview } from "../components/PlanGate"
 import { showFeaturePlanError } from "../lib/plan-dialog"
 import { toast } from "../lib/toast"
-import { createFromSnapshot, listCustomBaselines, listSnapshots, type SnapshotOption } from "../features/custom-baselines/api"
+import { createFromSnapshot, listCustomBaselines, listSnapshots, type Baseline, type SnapshotOption } from "../features/custom-baselines/api"
 
 const BaselineDetail = lazy(() => import("../features/custom-baselines/BaselineDetail"))
 
@@ -38,7 +38,8 @@ export default function BaselinesPage() {
   const licenseKnown = useLicense().status !== null
   const navigate = useNavigate()
   const list = useQuery({ queryKey: ["custom-baselines", tenantId], queryFn: () => listCustomBaselines(selectedTenant!), enabled: !!tenantId, retry: false })
-  const baselines = list.data?.baselines ?? []
+  const baselines = (list.data?.baselines ?? []).filter((baseline) => baseline.status !== "archived")
+  const archived = (list.data?.baselines ?? []).filter((baseline) => baseline.status === "archived")
 
   if (!selectedTenant) return <div className="mx-auto max-w-6xl p-6 lg:p-8"><p className="rounded-3xl bg-card p-6 text-sm text-gray-600">Connect or select a tenant to see its baselines.</p></div>
 
@@ -73,26 +74,39 @@ export default function BaselinesPage() {
             <h2 className="text-lg font-medium text-gray-900 dark:text-gray-100">{allowed ? "Baselines" : "Stored baselines (read-only)"}</h2>
             {list.isLoading && <div className="h-16 animate-pulse rounded-2xl bg-gray-100 dark:bg-gray-800" />}
             {list.error && <p role="alert" className="text-sm text-red-700 dark:text-red-400">{list.error instanceof Error ? list.error.message : "Baselines could not be loaded."}</p>}
-            {list.data && !baselines.length && <p className="text-sm text-gray-600 dark:text-gray-400">No baseline yet.</p>}
-            <ul className="divide-y divide-gray-100 dark:divide-gray-800">
-              {baselines.map((baseline) => (
-                <li key={baseline.id}>
-                  <Link to={`/portal/baselines/${baseline.id}`} className="flex flex-wrap items-center gap-3 rounded-2xl px-2 py-3 hover:bg-gray-50 focus-visible:outline focus-visible:outline-2 dark:hover:bg-gray-900">
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-sm font-medium text-gray-900 dark:text-gray-100">{baseline.name}</span>
-                      <span className="block text-xs text-gray-500">{baseline.summary}</span>
-                    </span>
-                    <Chip tone="neutral">{baseline.origin === "oib" ? "from OIB" : "from snapshot"}</Chip>
-                    <Chip tone="coral">v{baseline.currentVersion}</Chip>
-                    {baseline.latestKnownRelease && <Chip tone="warning">newer OIB version</Chip>}
-                  </Link>
-                </li>
-              ))}
-            </ul>
+            {list.data && !baselines.length && <p className="text-sm text-gray-600 dark:text-gray-400">{archived.length ? "No active baseline." : "No baseline yet."}</p>}
+            <BaselineList baselines={baselines} />
+            {archived.length > 0 && (
+              <details className="pt-2">
+                <summary className="cursor-pointer text-sm font-medium text-gray-700 dark:text-gray-300">Archived ({archived.length})</summary>
+                <p className="mt-2 text-xs text-gray-500">Archived baselines are read-only; their deployments still work. Open one to restore it.</p>
+                <BaselineList baselines={archived} />
+              </details>
+            )}
           </section>
         </>
       )}
     </div>
+  )
+}
+
+function BaselineList({ baselines }: { baselines: Baseline[] }) {
+  return (
+    <ul className="divide-y divide-gray-100 dark:divide-gray-800">
+      {baselines.map((baseline) => (
+        <li key={baseline.id}>
+          <Link to={`/portal/baselines/${baseline.id}`} className="flex flex-wrap items-center gap-3 rounded-2xl px-2 py-3 hover:bg-gray-50 focus-visible:outline focus-visible:outline-2 dark:hover:bg-gray-900">
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-sm font-medium text-gray-900 dark:text-gray-100">{baseline.name}</span>
+              <span className="block text-xs text-gray-500">{baseline.summary}</span>
+            </span>
+            <Chip tone="neutral">{baseline.origin === "oib" ? "from OIB" : "from snapshot"}</Chip>
+            <Chip tone="coral">v{baseline.currentVersion}</Chip>
+            {baseline.status !== "archived" && baseline.latestKnownRelease && <Chip tone="warning">newer OIB version</Chip>}
+          </Link>
+        </li>
+      ))}
+    </ul>
   )
 }
 

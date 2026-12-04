@@ -77,7 +77,7 @@ describe("requiredFeature", () => {
   })
 
   it("keeps every OIBDeployer flow in Community and gates in-place updates, drift fixes and other tenants", () => {
-    for (const action of ["oib-source", "oib-versions", "oib-downloads", "oib-load", "oib-compare", "oib-validate", "oib-validations", "oib-runs", "oib-undo", "oib-progress", "oib-backup-options", "oib-groups", "oib-group-lookup", "oib-filters", "oib-assignments-read"]) {
+    for (const action of ["oib-source", "oib-versions", "oib-downloads", "oib-load", "oib-compare", "oib-validate", "oib-validations", "oib-runs", "oib-undo", "oib-progress", "oib-backup-options", "oib-groups", "oib-group-lookup", "oib-filters", "oib-assignments-read", "oib-conflict-scan", "oib-conflict-scan-saved"]) {
       expect(requiredFeature("/api/oib", { action, platform: "macos" })).toBeNull()
     }
     expect(requiredFeature("/api/oib", { action: "oib-deploy", platform: "macos", items: [{ source: "a", mode: "create" }] })).toBeNull()

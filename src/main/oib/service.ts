@@ -25,6 +25,9 @@ import { catalogNames } from "../settings-catalog/catalog"
 import { resolveSettingNames } from "../settings-catalog/names"
 import { loadPack, oibDownloads, oibVersions, resolveMain, type LoadedPack } from "./source"
 import { groupCounts } from "./group-counts"
+import type { TenantRecords } from "../features/records"
+import { isTenantConflictScan, type TenantConflictScan } from "../../shared/oib/tenant-conflicts"
+import { scanTenantConflicts } from "./tenant-conflicts"
 import { checkSpec, listFilters, lookupGroups, readCurrentAssignments, searchGroups } from "./assignments"
 
 /**
@@ -59,11 +62,14 @@ const failure = (folder: string, error: string) =>
   folder === "DriverUpdateProfiles" && /^An error has occurred|forbidden/i.test(error) ? `${error.replace(/\.?\s*$/, ".")} ${DRIVER_LICENSE_NOTE}` : error
 
 let store: KeyValueStore | null = null
+let workflowRecords: TenantRecords | null = null
+const conflictScans = new Set<string>()
 const progress = new Map<string, OibProgress>()
 
 /** The encrypted app store that keeps runs and validation history; set once at startup. */
-export function setOibStore(value: KeyValueStore | null): void {
+export function setOibStore(value: KeyValueStore | null, records: TenantRecords | null = null): void {
   store = value
+  workflowRecords = records
 }
 
 /** The commit Quick Start deployed when no other release was chosen. */
@@ -204,6 +210,33 @@ function saveAssignmentSnapshot(snapshot: OibAssignmentSnapshot): void {
 
 export function listAssignmentSnapshots(tenantId: unknown): OibAssignmentSnapshot[] {
   return readAssignmentSnapshots(tenantOf(tenantId))
+}
+
+const conflictScanKey = (tenant: string) => `oib:tenant-conflicts:${tenant}`
+
+function savedConflictScan(tenant: string): TenantConflictScan | null {
+  const raw = requireStore().get(conflictScanKey(tenant))
+  if (!raw) return null
+  let result: unknown
+  try { result = JSON.parse(raw) } catch { throw new FrameworkError("The saved conflict scan could not be read. Run a new scan.", 500) }
+  if (!isTenantConflictScan(result) || result.tenantId !== tenant) throw new FrameworkError("The saved conflict scan could not be read. Run a new scan.", 500)
+  return result
+}
+
+async function conflictScan(body: RecordJson): Promise<TenantConflictScan> {
+  const tenant = tenantOf(body.tenantId)
+  const targetStore = requireStore()
+  if (!workflowRecords) throw new FrameworkError("Custom-baseline deployment history is unavailable; policy origins cannot be checked.", 500)
+  if (conflictScans.has(tenant)) throw new FrameworkError("A conflict scan is already running for this tenant.", 409)
+  conflictScans.add(tenant)
+  try {
+    const graph = graphCaller((await tokenFor(body)).token)
+    const scan = await scanTenantConflicts(graph, tenant, workflowRecords, readComparisons(tenant), readRuns(tenant))
+    targetStore.set(conflictScanKey(tenant), JSON.stringify(scan))
+    return scan
+  } finally {
+    conflictScans.delete(tenant)
+  }
 }
 
 async function assignmentSnapshot(body: RecordJson): Promise<OibAssignmentSnapshot> {
@@ -1138,6 +1171,10 @@ export async function handleOib(body: RecordJson): Promise<unknown> {
       return compare(body)
     case "oib-comparisons":
       return { comparisons: listComparisons(body.tenantId) }
+    case "oib-conflict-scan":
+      return conflictScan(body)
+    case "oib-conflict-scan-saved":
+      return { scan: savedConflictScan(tenantOf(body.tenantId)) }
     case "oib-assignment-snapshot":
       return assignmentSnapshot(body)
     case "oib-assignment-snapshots":

@@ -428,7 +428,6 @@ async function bootstrap(): Promise<void> {
   if (canEncrypt()) setNativeFrameworkStore(appStore)
   // Quick Start runs from earlier versions move into the OpenIntuneBaseline history, so they stay undoable.
   migrateLegacyOibRuns(appStore)
-  setOibStore(appStore)
   // Public OpenIntuneBaseline content by commit, so packs are downloaded once rather than every session.
   setOibCacheDir(join(userData, "oib-cache"))
   // Settings Catalog names, descriptions and categories, published by the settings-catalog workflow.
@@ -438,6 +437,7 @@ async function bootstrap(): Promise<void> {
   setAuditOutboxStore(canEncrypt() ? appStore : undefined)
   // Roadmap workflow records.
   const records = new TenantRecords(workspaceStore)
+  setOibStore(appStore, records)
   // Backups that failed before saving anything, counted on the Dashboard on every plan.
   const failedAttempts = new FailedAttemptLog(appStore)
   // The Backup Reader's tokens reach only the backup engine: never the fetch bridge, tokenFor or a
