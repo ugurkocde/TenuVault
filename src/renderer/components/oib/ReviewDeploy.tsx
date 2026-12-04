@@ -325,7 +325,7 @@ export function ReviewDeploy({ batches: given, flow, kind = "deploy", onBack, ba
       {updates.length > 0 && <Row label={createUnassigned ? "Unassigned copies" : "Updated in place"}><Names summary={updateSummary} names={updateNames} /></Row>}
       <Row label="Backup">{backup.loading ? "Checking the latest backup" : backupLabel}</Row>
     </dl>
-    {updates.length > 0 && <div className="mt-4"><ExistingPolicyActionSelect value={existingPolicyAction} onChange={setExistingPolicyAction} replaceFeature={kind === "fix" ? "driftRevert" : "replaceRestore"} plan={plan} /></div>}
+    {updates.length > 0 && <div className="mt-4"><ExistingPolicyActionSelect value={existingPolicyAction} onChange={setExistingPolicyAction} feature={kind === "fix" ? "driftRevert" : "replaceRestore"} plan={plan} /></div>}
     {checking && <p role="status" className="mt-4 text-sm text-gray-600 text-pretty">{kind === "fix" ? "Checking for existing copies." : "Comparing customizations with the new version."}</p>}
     {reviewError && <p role="alert" className="mt-4 text-sm text-red-800 text-pretty">{errorText(reviewError)} <button type="button" className="underline" onClick={() => { for (const review of reviews) if (review.isError) void review.refetch() }}>Retry</button></p>}
     {skippedCopies.map(copy => <p key={copy.source} role="status" className="mt-2 text-sm text-amber-900 text-pretty">{copy.reason}</p>)}

@@ -827,18 +827,19 @@ describe("folding sidebar groups", () => {
   })
 })
 
-it("leaves Settings Explorer open and marks only the paid replace option for Community", async () => {
+it("leaves Settings Explorer open and marks both existing-policy actions as Pro for Community", async () => {
   const { ExistingPolicyActionSelect } = await import("../../src/renderer/components/oib/ExistingPolicyActionSelect")
   selectTenant()
   licenseStatus.current = statusFor("community")
   const community = await render(createElement(DesktopLayout))
   expect(sidebarLink(community, "/portal/settings-explorer").textContent).toBe("Settings Explorer")
-  const replace = (plan: "community" | "pro" | null) => createElement(ExistingPolicyActionSelect, {
-    value: "new-unassigned", onChange: () => undefined, replaceFeature: "replaceRestore", plan,
+  const selectAction = (plan: "community" | "pro" | null) => createElement(ExistingPolicyActionSelect, {
+    value: "new-unassigned", onChange: () => undefined, feature: "replaceRestore", plan,
   })
-  const locked = await render(replace("community"))
+  const locked = await render(selectAction("community"))
   expect(locked.querySelectorAll("label")[0]?.textContent?.trim()).toBe("Create a new, unassigned policy")
-  expect(locked.querySelectorAll("label")[1]?.textContent?.trim()).toBe("Replace the existing policy Pro")
-  expect((await render(replace("pro"))).textContent).not.toContain("Pro")
-  expect((await render(replace(null))).textContent).not.toContain("Pro")
+  expect(locked.querySelectorAll("label")[1]?.textContent?.trim()).toBe("Replace the existing policy")
+  expect(locked.querySelector("legend")?.textContent?.trim()).toBe("Existing policies Pro")
+  expect((await render(selectAction("pro"))).textContent).not.toContain("Pro")
+  expect((await render(selectAction(null))).textContent).not.toContain("Pro")
 })
