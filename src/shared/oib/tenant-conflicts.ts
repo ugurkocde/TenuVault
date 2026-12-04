@@ -135,7 +135,7 @@ export function conflictAssignments(assignments: Item[] | undefined, error?: str
     return {
       kind, ...(id ? { id } : {}),
       ...(filterId && filterId !== "00000000-0000-0000-0000-000000000000" && filterMode !== "none" ? { filterId, filterMode: filterMode || "unknown" } : {}),
-      inherited: object(assignment) && (assignment.source === "policySets" || !!assignment.sourceId),
+      inherited: object(assignment) && text(assignment.source).toLowerCase() === "policysets",
     }
   })
   return { state: targets.some(target => target.kind === "unknown") ? "unknown" : targets.some(target => target.kind !== "exclude") ? "assigned" : "unassigned", targets }

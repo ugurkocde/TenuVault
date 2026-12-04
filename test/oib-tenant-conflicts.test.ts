@@ -133,6 +133,18 @@ describe("native tenant setting comparisons", () => {
 })
 
 describe("assignment categories", () => {
+  it.each<{ provenance: Item; inherited: boolean }>([
+    { provenance: { source: "direct", sourceId: "stock" }, inherited: false },
+    { provenance: { sourceId: "stock" }, inherited: false },
+    { provenance: { source: "policySets", sourceId: "set" }, inherited: true },
+    { provenance: { source: "POLICYSETS" }, inherited: true },
+  ])("classifies group assignment inheritance from the source: %j", ({ inherited, provenance }) => {
+    expect(conflictAssignments([{ ...provenance, ...assigned() }])).toEqual({
+      state: "assigned",
+      targets: [{ kind: "group", id: "group", inherited }],
+    })
+  })
+
   it("recognises case-insensitive shared groups, All users variants and inherited assignments", () => {
     const result = assignmentRisk(conflictAssignments([{ ...assigned("GROUP"), source: "policySets", sourceId: "set" }]), conflictAssignments([assigned("group")]))
     expect(result).toMatchObject({ risk: "overlapping", evidence: ["Shared group: group", "Includes assignments reported as inherited from a policy set."] })
@@ -211,8 +223,10 @@ function customWrite(status = "verified", at = "2026-12-02T10:00:00Z") {
 
 describe("live tenant conflict scan and cache", () => {
   it("reads deployed values and assignment evidence, persists a tenant-isolated result and keeps cache reads offline", async () => {
+    assignmentLists.stock = [{ ...assigned(), source: "direct", sourceId: "stock" }]
+    assignmentLists.external = [{ ...assigned(), source: "direct", sourceId: "external" }]
     const result = await handleOib({ action: "oib-conflict-scan", tenantId, appId }) as TenantConflictScan
-    expect(result.findings).toMatchObject([{ oibValue: "7", otherValue: "2", risk: "overlapping", kind: "conflict" }])
+    expect(result.findings).toMatchObject([{ oibValue: "7", otherValue: "2", risk: "overlapping", kind: "conflict", evidence: ["Shared group: group"] }])
     expect(result.coverage.find(entry => entry.folder === folder)).toMatchObject({ listed: 2, read: 2, settings: 2, status: "read" })
     expect(result.coverage.find(entry => entry.folder === "AppConfigurationPolicies")?.status).toBe("unsupported")
     expect(isTenantConflictScan(result)).toBe(true)
