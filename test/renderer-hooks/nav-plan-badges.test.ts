@@ -826,3 +826,19 @@ describe("folding sidebar groups", () => {
     for (const row of container.querySelectorAll("[data-nav-row]")) expect(row.className, row.textContent ?? "").not.toMatch(/\btransition(-colors|-all)?\b/)
   })
 })
+
+it("leaves Settings Explorer open and marks only the paid replace option for Community", async () => {
+  const { ExistingPolicyActionSelect } = await import("../../src/renderer/components/oib/ExistingPolicyActionSelect")
+  selectTenant()
+  licenseStatus.current = statusFor("community")
+  const community = await render(createElement(DesktopLayout))
+  expect(sidebarLink(community, "/portal/settings-explorer").textContent).toBe("Settings Explorer")
+  const replace = (plan: "community" | "pro" | null) => createElement(ExistingPolicyActionSelect, {
+    value: "new-unassigned", onChange: () => undefined, replaceFeature: "replaceRestore", plan,
+  })
+  const locked = await render(replace("community"))
+  expect(locked.querySelectorAll("label")[0]?.textContent?.trim()).toBe("Create a new, unassigned policy")
+  expect(locked.querySelectorAll("label")[1]?.textContent?.trim()).toBe("Replace the existing policy Pro")
+  expect((await render(replace("pro"))).textContent).not.toContain("Pro")
+  expect((await render(replace(null))).textContent).not.toContain("Pro")
+})

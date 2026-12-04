@@ -148,7 +148,7 @@ export function ChangeSetFlow({ changeSet, actions, tenantName, onChanged, rollb
                     {live?.blockers.map((line, index) => <p key={`b${index}`} className="text-red-700 dark:text-red-400">{line}</p>)}
                     {live?.warnings.map((line, index) => <p key={`w${index}`} className="text-amber-800 dark:text-amber-300">{line}</p>)}
                     <p className="text-xs text-gray-500">{live ? "Difference against the live tenant now:" : "Difference recorded when the change set was created:"}</p>
-                    <DiffList friendly={!!settingNames || changeSet.origin.workflow === "custom-baseline" || changeSet.origin.workflow === "baseline-upgrade"} entries={live?.diff ?? operation.diff} truncated={live?.diffTruncated ?? operation.diffTruncated} {...(settingNames ? { names: settingNames } : {})} />
+                    <DiffList friendly={changeSet.origin?.workflow === "custom-baseline" || changeSet.origin?.workflow === "baseline-upgrade"} entries={live?.diff ?? operation.diff} truncated={live?.diffTruncated ?? operation.diffTruncated} {...(settingNames ? { names: settingNames } : {})} />
                   </div>
                 )}
               </li>

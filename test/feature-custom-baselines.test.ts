@@ -282,7 +282,7 @@ describe("/api/custom-baselines", () => {
 
       const deployed = await context.post({ action: "deploy", id: baseline.id })
       const detail = await context.post({ action: "get", kind: "deployment", id: deployed.body.deployment.id })
-      expect(detail.body.settingNames).toEqual({ settings: { [ARCHIVE]: "Allow Archive Scanning" }, options: { [`${ARCHIVE}_0`]: "Not allowed", [`${ARCHIVE}_1`]: "Allowed" } })
+      expect(detail.body.settingNames).toMatchObject({ categories: { [ARCHIVE]: "Scan" }, settings: { [ARCHIVE]: "Allow Archive Scanning" }, options: { [`${ARCHIVE}_0`]: "Not allowed", [`${ARCHIVE}_1`]: "Allowed" } })
       context.tenantA.addPolicy({ ...policy(DEFENDER, [setting(ARCHIVE, `${ARCHIVE}_0`)]), name: DEFENDER })
       const compared = await context.post({ action: "compare-tenant", id: baseline.id, source: "live" })
       expect(compared.status).toBe(200)

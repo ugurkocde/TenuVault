@@ -1,4 +1,5 @@
-import { parseSettingValue, SettingName, settingValueText } from "~/components/settings/setting-display"
+import { SettingName } from "~/components/settings/setting-display"
+import { parseSettingValue, settingValueText } from "../../../shared/intune/setting-display"
 import { useEffect, useRef, useState } from "react"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "~/components/ui/dialog"
 import { type ConflictPolicy, type TenantConflictScan, type TenantSettingConflict } from "../../../shared/oib/tenant-conflicts"
@@ -18,7 +19,7 @@ export function conflictSentence(finding: TenantSettingConflict, stock?: Conflic
       : finding.risk === "unconfirmed" ? "both are assigned and their targets may overlap"
         : finding.risk === "inactive" ? "at least one is unassigned" : "assignment status is unknown"
   return finding.kind === "duplicate"
-    ? `Also set to ${value(finding.oibValue)} in '${name}' and ${stockName} (${assignment}).`
+    ? `Also set to the same value (${value(finding.oibValue)}) in '${name}' as in ${stockName} (${assignment}).`
     : `${stockName} sets ${value(finding.oibValue)} and '${name}' sets ${value(finding.otherValue)} (${assignment}).`
 }
 
@@ -95,7 +96,7 @@ export function TenantConflictPanel({ tenant, refreshKey = 0 }: { tenant: OibTen
       {findings.length > 0 && <button type="button" className={`${button} mt-3`} onClick={review}>Review settings</button>}
       <details className="mt-4 text-sm text-gray-600">
         <summary className="cursor-pointer font-medium">What this scan covers</summary>
-        {scan.omittedFindings > 0 && <p className="mt-2 text-amber-800">The scan found more overlaps than can be shown here.</p>}
+        {scan.omittedFindings > 0 && <p className="mt-2 text-amber-800">{scan.omittedFindings.toLocaleString()} additional findings could not be shown.</p>}
         <ul className="mt-2 list-disc space-y-1 pl-5">{scan.limitations.map(note => <li key={note}>{note}</li>)}</ul>
         <ul className="mt-3 space-y-2">{scan.coverage.map(entry => <li key={entry.folder}>
           <strong className="font-medium">{entry.label}</strong>: {entry.status}{entry.status !== "unsupported" && ` (${entry.read} of ${entry.listed} policies read, ${entry.settings} comparable settings)`}
@@ -125,7 +126,7 @@ export function TenantConflictPanel({ tenant, refreshKey = 0 }: { tenant: OibTen
                 const stock = policies.get(finding.oibKey)
                 const other = policies.get(finding.otherKey)
                 return <div key={`${finding.oibKey}:${finding.otherKey}`} className="mb-2">
-                  {JSON.stringify({ oib: stock, other, evidence: finding.evidence }, null, 2)}
+                  {JSON.stringify({ oib: stock, other, values: { oib: finding.oibValue, other: finding.otherValue }, evidence: finding.evidence }, null, 2)}
                 </div>
               })
             } />

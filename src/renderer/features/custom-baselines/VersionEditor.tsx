@@ -76,9 +76,9 @@ export function VersionEditor({ tenant, baseline, version, draft, allowed, onVie
   const editor = (policyKey: string, setting: SettingView, leaf: Leaf) => {
     const key = editKey(policyKey, setting.key, leaf.path)
     const pending = values[key]
-    const label = `${leaf.label} (${leaf.definitionId})`
+    const label = leaf.label
     if (!allowed || !current || removedSettings.has(`${policyKey}\u0000${setting.key}`)) {
-      if (leaf.valueLabel) return <span className="text-gray-700 dark:text-gray-300" >{leaf.valueLabel}</span>
+      if (leaf.valueLabel) return <span className="text-gray-700 dark:text-gray-300">{leaf.valueLabel}</span>
       return <span className="font-mono text-gray-700 dark:text-gray-300">{leaf.kind === "secret" ? "(secret, not stored)" : <SettingValue value={leaf.value} />}</span>
     }
     if (leaf.choices && (leaf.kind === "boolean-choice" || leaf.kind === "choice")) {
@@ -115,6 +115,7 @@ export function VersionEditor({ tenant, baseline, version, draft, allowed, onVie
         </label>
       </div>
 
+      {version.namesMissing && <p className="text-xs text-gray-500">The Settings Catalog names could not be loaded. Some names are derived from setting IDs.</p>}
       <label className="flex flex-col gap-1 text-xs text-gray-500">Search settings
         <input type="search" className={inputClass} value={query} maxLength={200} onChange={(event) => { setQuery(event.target.value); setClosed(new Set()) }} placeholder="Name, setting ID, description, category or value" />
       </label>

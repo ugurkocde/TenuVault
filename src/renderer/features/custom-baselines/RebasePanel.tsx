@@ -1,4 +1,4 @@
-import { SettingValue } from "~/components/settings/setting-display"
+import { SettingName, SettingValue } from "~/components/settings/setting-display"
 import { showFeaturePlanError } from "../../lib/plan-dialog"
 import { useState } from "react"
 import { ChevronDown, ChevronRight } from "lucide-react"
@@ -8,7 +8,6 @@ import { Chip } from "~/components/dashboard/tiles"
 import { toast } from "../../lib/toast"
 import { KIND_LABEL } from "../baseline-upgrades/api"
 import { applyRebase, checkReleases, compareRebase, discardRebase, resolveRebase, type Baseline, type Rebase } from "./api"
-import { SettingName } from "./SettingName"
 import type { SettingNames } from "../../../shared/intune/drift"
 
 const card = "space-y-4 rounded-3xl bg-card p-6 shadow-[0_1px_2px_rgba(22,21,20,0.04)]"

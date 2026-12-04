@@ -223,6 +223,28 @@ describe("live tenant conflict scan and cache", () => {
     expect(fetch).not.toHaveBeenCalled()
   })
 
+  it("looks up settings that have no OIB overlap from the encrypted tenant scan cache", async () => {
+    const external = snapshots[folder]![1]!
+    external.settings = [
+      simple("only-external", true),
+      { settingInstance: {
+        settingDefinitionId: "hidden", simpleSettingValue: { "@odata.type": "#microsoft.graph.deviceManagementConfigurationSecretSettingValue", value: "fixture secret" },
+      } },
+    ]
+    const usage = (id: string, selectedTenant = tenantId) => handleOib({ action: "settings-explorer-usage", tenantId: selectedTenant, id })
+    expect(await usage("only-external")).toEqual({ policies: [], scannedAt: null, partial: false })
+    const result = await handleOib({ action: "oib-conflict-scan", tenantId, appId }) as TenantConflictScan
+    expect(result.findings).toEqual([])
+    expect(result).not.toHaveProperty("settings")
+    const fetch = vi.mocked(globalThis.fetch)
+    fetch.mockClear()
+    expect(await usage("only-external")).toMatchObject({ policies: [{ name: "external", assignment: "assigned", values: ["Enabled"] }] })
+    expect(await usage("hidden")).toMatchObject({ policies: [{ values: ["Value hidden"] }] })
+    expect(store.get(`oib:tenant-conflicts:${tenantId}`)).not.toContain("fixture secret")
+    expect(await usage("only-external", appId)).toEqual({ policies: [], scannedAt: null, partial: false })
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
   it("uses verified custom deployments ahead of markers and older stock records, but not unexecuted proposals", async () => {
     snapshots[folder]![1]!.description = marker
     customWrite("pending")

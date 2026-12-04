@@ -24,13 +24,13 @@ function SettingValues({ values, side }: { values: ReadableSettingValues; side: 
  * A bounded list of configuration differences; values are shortened, never secrets. With
  * `names`, Settings Catalog differences read by setting and option name, with the raw path below.
  */
-export function DiffList({ entries, truncated, names, friendly = !!names }: { entries: DiffEntry[]; truncated?: boolean; names?: SettingNames; friendly?: boolean }) {
+export function DiffList({ entries, truncated, names, friendly = false }: { entries: DiffEntry[]; truncated?: boolean; names?: SettingNames; friendly?: boolean }) {
   if (!entries.length) return <p className="text-sm text-gray-500">No configuration differences.</p>
   return (
     <div className="space-y-1">
-      <ul className={`max-h-72 space-y-1 overflow-y-auto rounded-2xl bg-gray-50 p-3 text-xs dark:bg-gray-900 ${friendly ? "" : "font-mono"}`}>
+      <ul className={`max-h-72 space-y-1 overflow-y-auto rounded-2xl bg-gray-50 p-3 text-xs dark:bg-gray-900 ${friendly || names ? "" : "font-mono"}`}>
         {entries.map((entry, index) => {
-          const shown = friendly ? readableDiffEntry(entry, names) : { label: entry.path, before: entry.before, after: entry.after }
+          const shown = friendly || names ? readableDiffEntry(entry, names) : { label: entry.path, before: entry.before, after: entry.after }
           return (
             <li key={index} className="break-all">
               <span className={entry.change === "added" ? "text-green-700 dark:text-green-400" : entry.change === "removed" ? "text-red-700 dark:text-red-400" : "text-amber-800 dark:text-amber-300"}>
@@ -41,12 +41,13 @@ export function DiffList({ entries, truncated, names, friendly = !!names }: { en
               {"afterValues" in shown && shown.afterValues && <SettingValues values={shown.afterValues} side="after" />}
               {shown.before !== undefined && <span className="text-gray-500">: {friendly ? <SettingValue value={shown.before} serialized /> : shown.before}</span>}
               {shown.after !== undefined && <span className="text-gray-700 dark:text-gray-300">{shown.before !== undefined ? " to " : ": "}{friendly ? <SettingValue value={shown.after} serialized /> : shown.after}</span>}
+              {names && !friendly && <span className="block font-mono text-[11px] text-gray-400">{entry.path}</span>}
             </li>
           )
         })}
       </ul>
       {truncated && <p className="text-xs text-gray-500">More differences exist than are listed here.</p>}
-      {names && omittedSettingValues(entries) > 0 && <p className="text-xs font-medium text-amber-800 dark:text-amber-300">{omittedSettingValues(entries)} setting values of this operation are not listed here.</p>}
+      {(names || friendly) && omittedSettingValues(entries) > 0 && <p className="text-xs font-medium text-amber-800 dark:text-amber-300">{omittedSettingValues(entries)} setting values of this operation are not listed here.</p>}
     </div>
   )
 }

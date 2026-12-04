@@ -1,7 +1,7 @@
 import { act, createElement } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { TenantConflictPanel } from "../../src/renderer/components/oib/TenantConflictPanel"
+import { conflictSentence, TenantConflictPanel } from "../../src/renderer/components/oib/TenantConflictPanel"
 import { CONFLICT_RISKS, type ConflictRisk, type TenantConflictScan } from "../../src/shared/oib/tenant-conflicts"
 
 vi.mock("../../src/renderer/lib/bridge", () => ({ bridge: {} }))
@@ -12,11 +12,12 @@ const fixture = (): TenantConflictScan => ({
   version: 1, tenantId: tenant.tenantId, scannedAt: "2026-12-04T10:00:00Z", startedAt: "2026-12-04T09:59:00Z",
   policies: [
     { key: "stock", id: "stock", name: "Stock protection", folder: "ConfigurationPolicies", origin: "oib", identity: "OIBID:stock", assignments: { state: "assigned", targets: [{ kind: "group", id: "pilot", inherited: false }] } },
+    { key: "inactive", id: "inactive", name: "Unassigned policy", folder: "ConfigurationPolicies", origin: "other", identity: "", assignments: { state: "unassigned", targets: [] } },
     { key: "custom", id: "custom", name: "Custom protection", folder: "ConfigurationPolicies", origin: "other", identity: "Custom-baseline deployment recorded", assignments: { state: "assigned", targets: [{ kind: "group", id: "pilot", inherited: true, filterId: "filter", filterMode: "include" }] } },
   ],
   findings: (Object.keys(CONFLICT_RISKS) as ConflictRisk[]).flatMap(risk => [
-    { oibKey: "stock", otherKey: "custom", settingId: `setting_${risk}`, label: `Protection ${risk}`, category: "Defender", oibValue: "High", otherValue: "High Plus", kind: "conflict" as const, risk, evidence: ["Shared group: pilot", "Filters require review"] },
-    { oibKey: "stock", otherKey: "custom", settingId: `duplicate_${risk}`, label: `Duplicate ${risk}`, oibValue: "Enabled", otherValue: "Enabled", kind: "duplicate" as const, risk, evidence: ["Shared group: pilot"] },
+    { oibKey: "stock", otherKey: risk === "inactive" ? "inactive" : "custom", settingId: `setting_${risk}`, label: `Protection ${risk}`, category: "Defender", oibValue: "High", otherValue: "High Plus", kind: "conflict" as const, risk, evidence: ["Shared group: pilot", "Filters require review"] },
+    { oibKey: "stock", otherKey: risk === "inactive" ? "inactive" : "custom", settingId: `duplicate_${risk}`, label: `Duplicate ${risk}`, oibValue: "Enabled", otherValue: "Enabled", kind: "duplicate" as const, risk, evidence: ["Shared group: pilot"] },
   ]),
   coverage: [
     { folder: "ConfigurationPolicies", label: "Settings Catalog", status: "partial", listed: 2, read: 2, settings: 8, notes: ["A grouped rule was not comparable"] },
@@ -71,27 +72,44 @@ describe("OIB tenant conflict review", () => {
     await click("Scan tenant")
     expect(requests.at(-1)).toMatchObject({ action: "oib-conflict-scan", tenantId: tenant.tenantId, appId: tenant.appId })
     expect(container.textContent).toContain("Saved scan:")
-    expect(container.textContent).toContain("Partial coverage")
-    expect(container.textContent).toContain("1 incomplete, 1 unsupported types")
+    expect(container.textContent).toContain("4 settings conflict with other policies, 4 are duplicates.")
+    const coverage = container.querySelector("details")!
+    expect(coverage.open).toBe(false)
+    expect(coverage.querySelector("summary")?.textContent).toBe("What this scan covers")
+    expect(coverage.textContent).toContain("App configuration: unsupported")
   })
 
-  it("opens category counts into a searchable detail view with separate duplicates and assignment evidence", async () => {
+  it("groups findings and shows one readable sentence per policy with assigned and duplicate filters", async () => {
     saved = fixture()
+    saved.findings.push({ ...saved.findings[0]!, otherKey: "inactive", otherValue: "Low", risk: "inactive", evidence: [] })
     await render()
-    await click(CONFLICT_RISKS.overlapping)
+    await click("Review settings")
     const dialog = document.querySelector('[role="dialog"]')!
-    expect(dialog.textContent).toContain("Protection overlapping")
+    expect(dialog.textContent?.match(/Protection overlapping/g)).toHaveLength(1)
+    expect(dialog.textContent).toContain("'Stock protection' sets High and 'Custom protection' sets High Plus (both include the same group).")
+    const details = dialog.querySelector("details")!
+    expect(details.open).toBe(false)
+    expect(details.textContent).toContain("Shared group: pilot")
+    await act(async () => dialog.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click())
     expect(dialog.textContent).not.toContain("Protection inactive")
-    for (const evidence of ["Stock protection", "Custom protection", "High Plus", "Custom-baseline deployment recorded", "include filter: filter", "policy set", "Shared group: pilot"]) expect(dialog.textContent).toContain(evidence)
     await click("Duplicates")
     expect(dialog.textContent).toContain("Duplicate overlapping")
+    expect(dialog.textContent).toContain("Also set to the same value (Enabled) in 'Custom protection'")
     expect(dialog.textContent).not.toContain("High Plus")
     const search = dialog.querySelector<HTMLInputElement>('input[type="search"]')!
     act(() => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(search, "nonexistent")
       search.dispatchEvent(new Event("input", { bubbles: true }))
     })
-    expect(dialog.textContent).toContain("No setting overlaps match these filters")
+    expect(dialog.textContent).toContain("No settings match these filters")
+  })
+
+  it("names a shared broad assignment and formats boolean values", () => {
+    const scan = fixture()
+    const finding = { ...scan.findings[0]!, oibValue: "true", otherValue: "false", evidence: ["Both include All devices."] }
+    expect(conflictSentence(finding, scan.policies[0], scan.policies[2])).toBe(
+      "'Stock protection' sets Enabled and 'Custom protection' sets Disabled (both include All devices).",
+    )
   })
 
   it("retains the saved results and timestamp after a failed rescan", async () => {
@@ -102,7 +120,7 @@ describe("OIB tenant conflict review", () => {
     expect(container.querySelector('[role="alert"]')?.textContent).toContain("Tenant read denied")
     expect(container.textContent).toContain("previous saved scan remains unchanged")
     expect(container.querySelector("time")?.dateTime).toBe(saved.scannedAt)
-    expect(container.textContent).toContain("Review setting overlaps (8)")
+    expect(container.textContent).toContain("Review settings")
   })
 
   it("does not show a late tenant-A result after switching to tenant B", async () => {
@@ -114,16 +132,15 @@ describe("OIB tenant conflict review", () => {
     await render({ ...tenant, tenantId: "tenant-b", name: "Tenant B" })
     await act(async () => finish(Response.json(fixture())))
     expect(container.textContent).toContain("Not scanned yet")
-    expect(container.textContent).not.toContain("Review setting overlaps")
+    expect(container.textContent).not.toContain("Review settings")
     expect(requests.at(-1)).toMatchObject({ action: "oib-conflict-scan-saved", tenantId: "tenant-b" })
   })
 
   it("does not present an empty or truncated scan as a clean assessment", async () => {
     saved = { ...fixture(), policies: [], findings: [], omittedFindings: 3 }
     await render()
-    expect(container.textContent).toContain("No deployed OIB policies were identified")
-    expect(container.textContent).toContain("not a clean conflict assessment")
-    expect(container.textContent).toContain("3 additional setting/policy pairs are not retained")
+    expect(container.textContent).toContain("The scan found no deployed OIB policies to compare")
+    expect(container.querySelector("details")?.textContent).toContain("3 additional findings could not be shown")
     expect(container.textContent).not.toContain("No overlaps found")
   })
 })

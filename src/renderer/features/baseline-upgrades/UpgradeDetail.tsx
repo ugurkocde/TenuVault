@@ -100,7 +100,7 @@ export function UpgradeDetail({ tenant, upgrade, comparison, changeSets, setting
                                 <td className="break-words py-1 pr-2 text-gray-600 dark:text-gray-400"><SettingValue value={setting.upstream} settingKey={setting.key} names={settingNames} serialized /></td>
                                 <td className="py-1">
                                   {setting.needsResolution ? (
-                                    <select aria-label={`Resolution for ${setting.key}`} disabled={!editable || !!policy.batch} value={chosen ?? ""} onChange={(event) => setSettings({ ...settings, [policy.key]: { ...settings[policy.key], [setting.key]: event.target.value as Choice } })} className="rounded-full border border-gray-200 bg-white px-2 py-1 dark:border-gray-700 dark:bg-gray-900">
+                                    <select aria-label="Choose value" disabled={!editable || !!policy.batch} value={chosen ?? ""} onChange={(event) => setSettings({ ...settings, [policy.key]: { ...settings[policy.key], [setting.key]: event.target.value as Choice } })} className="rounded-full border border-gray-200 bg-white px-2 py-1 dark:border-gray-700 dark:bg-gray-900">
                                       <option value="" disabled>choose</option>
                                       <option value="local">keep tenant value</option>
                                       <option value="upstream">take release value</option>

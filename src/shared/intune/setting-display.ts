@@ -3,8 +3,9 @@ import { definitionLabel, formatValue, humanize } from "./drift-format"
 
 export function parseSettingValue(value: string | null | undefined): unknown {
   if (value == null || value === "(not set)" || value === "absent") return undefined
-  if (/^[{\["]|^(?:true|false|null)$/.test(value)) {
-    try { return JSON.parse(value) } catch { return /^[{\[]/.test(value) ? { unavailable: true } : value }
+  const structured = value.startsWith("{") || value.startsWith("[")
+  if (structured || value.startsWith('"') || value === "true" || value === "false" || value === "null") {
+    try { return JSON.parse(value) } catch { return structured ? { unavailable: true } : value }
   }
   return value
 }
@@ -37,4 +38,3 @@ export function settingValueText(value: unknown, id?: string, names?: SettingNam
   }
   return formatValue(value, id, names, property).text
 }
-

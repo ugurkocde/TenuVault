@@ -51,7 +51,7 @@ export function SettingsExplorer({ tenant }: { tenant: OibTenant | null }) {
         {results.isError && <p className="mt-4 text-sm text-red-700" role="alert">The catalog could not be loaded. <button className="underline" onClick={() => void results.refetch()}>Try again</button></p>}
         {data && !data.available && <p className="mt-4 text-sm text-muted-foreground">The bundled catalog could not be opened.</p>}
         {data?.available && <>
-          <p role="status" className="mt-3 text-xs text-muted-foreground">{data.total ? `${data.total.toLocaleString()} settings` : "No settings match your search."}</p>
+          <p role="status" className="mt-3 text-xs text-muted-foreground">{data.total ? `${data.total.toLocaleString()} ${data.total === 1 ? "setting" : "settings"}` : "No settings match your search."}</p>
           <ul className="mt-1 max-h-[34rem] divide-y divide-border overflow-y-auto" aria-busy={results.isFetching}>
             {data.entries.map(setting => <li key={setting.id}>
               <button type="button" aria-pressed={selection?.id === setting.id} className="block w-full rounded-lg px-2 py-2 text-left hover:bg-accent aria-pressed:bg-accent focus-visible:outline focus-visible:outline-2" onClick={() => setSelection(setting)}>

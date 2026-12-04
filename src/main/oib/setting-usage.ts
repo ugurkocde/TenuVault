@@ -1,5 +1,6 @@
 import { settingValueText } from "../../shared/intune/setting-display"
 import type { SettingNames } from "../../shared/intune/drift"
+import { redactText } from "../../shared/compliance/export"
 import type { Item } from "../../shared/intune/registry"
 import type { CachedSettingUsage, TenantConflictScan } from "../../shared/oib/tenant-conflicts"
 import type { ExplorerTenantSettings } from "../../shared/intune/settings-explorer"
@@ -17,7 +18,6 @@ export function settingUsage(settings: unknown): Item[] {
   const visit = (value: unknown, depth: number) => {
     if (depth > 20 || !object(value) || typeof value.settingDefinitionId !== "string") return
     const id = value.settingDefinitionId
-    const type = String(value["@odata.type"] ?? "")
     const key = VALUE_KEYS.find(candidate => Object.hasOwn(value, candidate))
     const payload = key ? value[key] : undefined
     const hidden = (entry: Item) => entry.isEncrypted === true || /secret|reference/i.test(String(entry["@odata.type"] ?? ""))
@@ -29,19 +29,19 @@ export function settingUsage(settings: unknown): Item[] {
       if (!object(entry) || hidden(entry)) return "Value hidden"
       const field = entry.value
       if (typeof field === "string") {
-        if (field === "****" || field.includes("[redacted by TenuVault]")) return "Value hidden"
-        return field.slice(0, MAX_VALUE)
+        if (field === "****" || field.includes("[redacted by TenuVault]") || /(?:passphrase|password|credential|secret|privatekey|presharedkey|token)$/i.test(id)) return "Value hidden"
+        return redactText(field).slice(0, MAX_VALUE)
       }
       return typeof field === "boolean" || typeof field === "number" ? field : null
     }
-    if (!key || /secret|reference/i.test(type)) roots.push({ id, value: "Value hidden" })
+    if (!key) roots.push({ id, value: "Value hidden" })
     else if (object(payload) && Array.isArray(payload.children)) {
-      roots.push({ id, value: key === "groupSettingValue" ? "Configured" : display(payload) })
+      roots.push({ id, choice: key === "choiceSettingValue", value: key === "groupSettingValue" ? "Configured" : display(payload) })
       payload.children.forEach(child => visit(child, depth + 1))
     } else if (Array.isArray(payload)) {
       roots.push({ id, value: key === "groupSettingCollectionValue" ? `${payload.length} groups` : payload.slice(0, 5).map(display) })
       for (const entry of payload) if (object(entry) && Array.isArray(entry.children)) entry.children.forEach(child => visit(child, depth + 1))
-    } else roots.push({ id, value: display(payload) })
+    } else roots.push({ id, choice: key === "choiceSettingValue", value: display(payload) })
   }
   if (Array.isArray(settings)) for (const entry of settings) if (object(entry)) visit(entry.settingInstance, 0)
   return roots
@@ -55,7 +55,7 @@ export function cachedSettingUsage(items: Array<{ policyKey: string; settings: I
     for (const entry of item.settings) {
       const id = String(entry.id)
       const value = settingValueText(entry.value, id, names).slice(0, MAX_VALUE)
-      if (/^not[ _-]?(configured|set)$/i.test(value.trim())) continue
+      if (entry.choice && /^not[ _-]?(configured|set)$/i.test(value.trim())) continue
       const cached = { policyKey: item.policyKey, id, value }
       const key = JSON.stringify(cached)
       if (seen.has(key)) continue

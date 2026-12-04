@@ -8,7 +8,7 @@ import { assignmentsFor, assignsAnything, describeAssignment, excludesFor, merge
 import { deployedConflictPairs, overlappingConflictAssignments } from "../../../shared/oib/conflicts"
 import { policyTypeName } from "../../../shared/oib/licensing"
 import { OIB_PLATFORMS, type OibAssignMode, type OibAssignmentSnapshot, type OibPlatform, type OibPolicyAssignments, type OibRun } from "../../../shared/oib/types"
-import { NavPlanBadge } from "../NavPlanBadge"
+import { PlanBadge } from "../UpgradeNote"
 import { AssignmentEditor, assignmentReady, assignmentSummary, assignmentTargets, groupNames, newAssignment, specFor, unknownGroups, type AssignmentData } from "./AssignmentEditor"
 import { button, card, errorText, listJoin, minutesAgo, oibRequest, PlatformPicker, platformsLabel, primary, Toggle, useOibTenant, versionsLabel, type Selections } from "./common"
 import { RunsList } from "./DeployPanel"
@@ -42,7 +42,7 @@ const chosenPlatforms = new Map<string, OibPlatform[]>()
 interface Current { policies: OibPolicyAssignments[]; groupNames: Record<string, string>; filterNames: Record<string, string>; groupsReadable: boolean }
 
 export function ManageAssignments({ selections }: { selections: Selections }) {
-  const { tenant, can } = useOibTenant()
+  const { tenant, can, plan } = useOibTenant()
   const job = useOibJob<DeployOutcome[]>(tenant?.tenantId, { kind: "assign", flow: "assign" })
   const [step, setStep] = useState<Step>(job ? "review" : "platforms")
   const [platforms, setPlatformsState] = useState<OibPlatform[]>(() => (tenant && chosenPlatforms.get(tenant.tenantId)) ?? [])
@@ -215,7 +215,7 @@ export function ManageAssignments({ selections }: { selections: Selections }) {
           status={loader.line} back={{ onClick: () => goTo("platforms") }}>
           <button type="button" className={button} disabled={!selected.size} onClick={() => setSelected(new Set())}>Clear selection</button>
           <button type="button" className={button} disabled={!rows.length || selected.size === rows.length} onClick={() => setSelected(new Set(rows.map(rowKey)))}>Select all ({rows.length})</button>
-          <button type="button" className={primary} disabled={!batches.length || !allowed} onClick={() => setStep("review")}>Review assignment changes ({chosen.length})<NavPlanBadge features={["replaceRestore"]} /><ArrowRight className="h-4 w-4" aria-hidden="true" /></button>
+          <button type="button" className={primary} disabled={!batches.length || !allowed} onClick={() => setStep("review")}>Review assignment changes ({chosen.length}){plan && !allowed && <PlanBadge feature="replaceRestore" />}<ArrowRight className="h-4 w-4" aria-hidden="true" /></button>
         </ActionBar>
       </>)}
 

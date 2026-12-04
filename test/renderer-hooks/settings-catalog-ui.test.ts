@@ -169,10 +169,10 @@ describe("catalog-backed baseline screens", () => {
   it("offers all named options in catalog order and saves the raw choice ID", async () => {
     await render(baselinePage())
     await click(policy.name)
-    const dropdown = container.querySelector<HTMLSelectElement>(`select[aria-label="Cloud Block Level (${CLOUD})"]`)!
+    const dropdown = container.querySelector<HTMLSelectElement>(`select[aria-label="Cloud Block Level"]`)!
     expect([...dropdown.options].map((option) => [option.value, option.text])).toEqual([["0", "Default State"], ["2", "High"], ["4", "High Plus"], ["6", "Zero Tolerance"]].map(([value, label]) => [`${CLOUD}_${value}`, label]))
     expect(dropdown.value).toBe(`${CLOUD}_0`)
-    const toggle = container.querySelector<HTMLSelectElement>(`select[aria-label="Notify Malicious (${NOTIFY})"]`)!
+    const toggle = container.querySelector<HTMLSelectElement>(`select[aria-label="Notify Malicious"]`)!
     expect([...toggle.options].map((option) => option.text)).toEqual(["Disabled", "Enabled"])
     await act(async () => { dropdown.value = `${CLOUD}_4`; dropdown.dispatchEvent(new Event("change", { bubbles: true })) })
     input([...container.querySelectorAll("label")].find((label) => label.textContent?.startsWith("Change note"))!.querySelector("input")!, "Use High Plus")
@@ -193,16 +193,20 @@ describe("catalog-backed baseline screens", () => {
     await click("Compare")
     await click("Saved tenant comparison")
     const compared = container.querySelector('section[aria-label="Comparison"] tbody td')!
-    expect(compared.textContent).toBe(`Notify Malicious${NOTIFY}#1`)
+    expect(compared.textContent).toContain("Notify Malicious")
+    expect(compared.querySelector("details")?.open).toBe(false)
+    expect(compared.querySelector("details")?.textContent).toContain(`${NOTIFY}#1`)
     await click("OIB updates")
     await click(policy.name)
     const rebased = container.querySelector('section[aria-label="Saved OIB update"] tbody td')!
-    expect(rebased.textContent).toBe(`Notify Malicious${NOTIFY}`)
+    expect(rebased.textContent).toContain("Notify Malicious")
+    expect(rebased.querySelector("details")?.textContent).toContain(NOTIFY)
     await click("Deploy")
     await click("Saved deployment")
     await click("Update protection")
     const reviewed = container.querySelector('section[aria-label="Deployment"]')!
-    expect(reviewed.textContent).toContain("Notify Malicious: Disabled to Enabled")
+    expect(reviewed.textContent).toContain("Notify Malicious")
+    expect(reviewed.textContent).toContain("Disabled to Enabled")
     expect(reviewed.textContent).toContain(diffPath)
     expect(requests.every((request) => ["get", "oib-versions"].includes(String(request.action)))).toBe(true)
   })
@@ -214,13 +218,13 @@ describe("catalog-backed baseline screens", () => {
     expect(container.textContent).toContain("The Settings Catalog names could not be loaded")
     await click(policy.name)
     expect(container.querySelector("tbody")?.textContent).toContain("webthreatdefense notifymalicious")
-    expect(container.querySelector(`select[aria-label$="(${NOTIFY})"]`)).not.toBeNull()
+    expect(container.querySelector(`select[aria-label*="notifymalicious"]`)).not.toBeNull()
     await click("Compare")
     await click("Saved tenant comparison")
-    expect(container.querySelector('section[aria-label="Comparison"] tbody td')?.textContent).toBe(`${NOTIFY}#1`)
+    expect(container.querySelector('section[aria-label="Comparison"] tbody td details')?.textContent).toContain(`${NOTIFY}#1`)
     await click("OIB updates")
     await click(policy.name)
-    expect(container.querySelector('section[aria-label="Saved OIB update"] tbody td')?.textContent).toBe(NOTIFY)
+    expect(container.querySelector('section[aria-label="Saved OIB update"] tbody td details')?.textContent).toContain(NOTIFY)
     await click("Deploy")
     await click("Saved deployment")
     await click("Update protection")

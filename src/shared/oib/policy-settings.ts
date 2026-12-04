@@ -1,3 +1,4 @@
+import { settingValueText } from "../intune/setting-display"
 import { redactSecrets } from "../compliance/export"
 import { settingValueLines } from "../frameworks/setting-summary"
 import type { SettingNames } from "../intune/drift"
@@ -84,15 +85,8 @@ interface Entry extends OibSettingRow {
 const isObject = (value: unknown): value is Item => !!value && typeof value === "object" && !Array.isArray(value)
 const cut = (text: string) => (text.length > MAX_TEXT ? `${text.slice(0, MAX_TEXT)}...` : text)
 
-/** A top-level property value as one line: scalars as they are, lists of scalars joined, anything else as compact JSON. */
-function valueText(value: Json | undefined): string {
-  if (value === undefined || value === null) return "Not set"
-  if (typeof value === "string") return cut(value) || "Not set"
-  if (typeof value === "boolean") return value ? "Enabled" : "Disabled"
-  if (typeof value === "number") return String(value)
-  if (Array.isArray(value) && value.every((entry) => entry === null || typeof entry !== "object")) return cut(value.map(String).join(", "))
-  return "Configured"
-}
+/** Render plain policy values without including raw JSON in the summary. */
+const valueText = (value: Json | undefined) => cut(settingValueText(redactSecrets(value)))
 
 /** "Selected option: Enabled" as "Enabled" and "  Child: Value: 5" as "  Child: 5": the view already says what each line is. */
 const plain = (line: string) => line.replace(/^(\s*)(?:Selected option|Value): /, "$1").replace(/: (?:Selected option|Value): /, ": ")

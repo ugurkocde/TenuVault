@@ -1,4 +1,4 @@
-import { SettingValue } from "~/components/settings/setting-display"
+import { SettingName, SettingValue } from "~/components/settings/setting-display"
 import { showFeaturePlanError } from "../../lib/plan-dialog"
 import { useEffect, useState } from "react"
 import { useQuery } from "@tanstack/react-query"
@@ -10,7 +10,6 @@ import { OIB_PLATFORMS, type OibPlatform, type OibVersions } from "../../../shar
 import { defaultSelection, platformStatus, selectionLabel } from "../../../shared/oib/versions"
 import { toast } from "../../lib/toast"
 import { compareFramework, compareTenant, getComparison, type Baseline, type Comparison, type FrameworkInput, type VersionView } from "./api"
-import { SettingName } from "./SettingName"
 import type { SettingNames } from "../../../shared/intune/drift"
 
 const card = "space-y-4 rounded-3xl bg-card p-6 shadow-[0_1px_2px_rgba(22,21,20,0.04)]"

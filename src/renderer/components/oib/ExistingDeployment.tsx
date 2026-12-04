@@ -8,7 +8,7 @@ import { deployedConflictPairs } from "../../../shared/oib/conflicts"
 import { policyTypeName } from "../../../shared/oib/licensing"
 import { toCsv, type ReportPayload } from "../../../shared/oib/report"
 import { OIB_PLATFORMS, type MatchStatus, type OibPlatform } from "../../../shared/oib/types"
-import { NavPlanBadge } from "../NavPlanBadge"
+import { PlanBadge } from "../UpgradeNote"
 import { button, card, errorText, oibRequest, PlatformPicker, platformsLabel, primary, StatCard, useOibTenant, versionsLabel, type LoadedPlatform, type Selections } from "./common"
 import { RunsList } from "./DeployPanel"
 import { batchFor } from "./deploy-sequence"
@@ -73,15 +73,18 @@ function comparisonReport(loaded: LoadedPlatform[], tenantId: string, tenantName
 
 /** OIBDeployer's Existing Deployment: compare with the selected OIB versions, then deploy missing or outdated policies. */
 export function ExistingDeployment({ selections, updatePlatform, onLeaveUpdate }: { selections: Selections; updatePlatform?: OibPlatform; onLeaveUpdate?: () => void }) {
-  const { tenant, can } = useOibTenant()
+  const { tenant, can, plan } = useOibTenant()
   const job = useOibJob<DeployOutcome[]>(tenant?.tenantId, { kind: "deploy", flow: "existing" })
   const [step, setStep] = useState<Step>(job ? "review" : updatePlatform ? "compare" : "platforms")
   const [platforms, setPlatformsState] = useState<OibPlatform[]>(() => updatePlatform ? [updatePlatform] : (tenant && chosenPlatforms.get(tenant.tenantId)) ?? [])
   const loader = usePlatformLoader(tenant, selections, platforms)
   const openUpdate = useRef(!!updatePlatform && !job)
+  const startedUpdate = useRef(false)
   const canUpdate = can("replaceRestore")
   useEffect(() => {
-    if (openUpdate.current) loader.start()
+    if (!openUpdate.current || startedUpdate.current) return
+    startedUpdate.current = true
+    loader.start()
   }, [])
   const [filter, setFilter] = useState<Filter>(updatePlatform ? "outdated" : "all")
   const [selected, setSelected] = useState<Map<string, Mode>>(new Map())
@@ -102,7 +105,7 @@ export function ExistingDeployment({ selections, updatePlatform, onLeaveUpdate }
   const currentConflicts = deployedConflictPairs(allPolicies, deployedOibIds)
 
   useEffect(() => {
-    if (!openUpdate.current || !loader.settled) return
+    if (!openUpdate.current || !loader.settled || plan === null) return
     if (!loader.loaded.length) return
     const updates = rows.filter(row => row.match.status === "outdated" && !row.match.accepted && selectable(row))
     openUpdate.current = false
@@ -110,7 +113,7 @@ export function ExistingDeployment({ selections, updatePlatform, onLeaveUpdate }
       setSelected(new Map(updates.map(row => [rowKey(row), "update"])))
       setStep("review")
     }
-  }, [loader.settled, canUpdate])
+  }, [loader.settled, canUpdate, plan])
 
   // After a reload, drop selections that are no longer deployable (deployed meanwhile); a failed backup leaves them selectable, so they stay.
   useEffect(() => {
@@ -271,7 +274,7 @@ export function ExistingDeployment({ selections, updatePlatform, onLeaveUpdate }
                 </label>
                 <label className="flex items-center gap-2">
                   <input type="radio" name={`update-mode-${k}`} className="h-4 min-h-0 w-4" checked={mode === "update"} disabled={!canUpdate} onChange={() => setMode(r, "update")} />
-                  Update the existing policy in place <NavPlanBadge features={["replaceRestore"]} />
+                  Update the existing policy in place {plan && !canUpdate && <PlanBadge feature="replaceRestore" />}
                 </label>
               </fieldset>
               {mode === "create" && <p className="mt-1 flex items-start gap-1 text-amber-800"><AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" />The old version stays in the tenant and keeps applying until you remove it.</p>}

@@ -14,7 +14,7 @@ import { assignsAnything, specGroupIds } from "../../../shared/oib/assignments"
 import { OIB_BACKUP_REUSE_MINUTES, OIB_PLATFORMS, type ExistingPolicyAction, type OibBackupOptions, type OibMergeReview, type OibSettingChoice, type OibRecentBackup, type OibRun } from "../../../shared/oib/types"
 import { ExistingPolicyActionSelect } from "./ExistingPolicyActionSelect"
 import { AssignmentEditor, assignmentReady, assignmentSummary, assignmentTargets, newAssignment, specFor, type AssignmentData } from "./AssignmentEditor"
-import { NavPlanBadge } from "../NavPlanBadge"
+import { PlanBadge } from "../UpgradeNote"
 import { button, errorText, listJoin, minutesAgo, oibRequest, primary, Toggle, useOibTenant, versionsLabel, type OibTenant } from "./common"
 import { batchFolders, deployItem, deployToTenant, type BackupRequest, type BatchOutcome, type DeployBatch } from "./deploy-sequence"
 import { ActionBar, useFocusOnChange } from "./FlowShell"
@@ -108,7 +108,7 @@ export function ReviewDeploy({ batches: given, flow, kind = "deploy", onBack, ba
   notes?: ReactNode
   keepMine?: boolean
 }) {
-  const { tenant, can } = useOibTenant()
+  const { tenant, can, plan } = useOibTenant()
   const tenants = useTenants()
   const job = useOibJob<DeployOutcome[]>(tenant?.tenantId, { kind, flow })
   const blocking = useBlockingJob(tenant?.tenantId, kind)
@@ -320,7 +320,7 @@ export function ReviewDeploy({ batches: given, flow, kind = "deploy", onBack, ba
       {updates.length > 0 && <Row label={createUnassigned ? "Unassigned copies" : "Updated in place"}><Names summary={updateSummary} names={updateNames} /></Row>}
       <Row label="Backup">{backup.loading ? "Checking the latest backup" : backupLabel}</Row>
     </dl>
-    {updates.length > 0 && <div className="mt-4"><ExistingPolicyActionSelect value={existingPolicyAction} onChange={setExistingPolicyAction} replaceFeature={kind === "fix" ? "driftRevert" : "replaceRestore"} /></div>}
+    {updates.length > 0 && <div className="mt-4"><ExistingPolicyActionSelect value={existingPolicyAction} onChange={setExistingPolicyAction} replaceFeature={kind === "fix" ? "driftRevert" : "replaceRestore"} plan={plan} /></div>}
     {kind === "deploy" && updates.length > 0 && <section className="mt-4 space-y-3" aria-label="Review customizations">
       {reviews.some(review => review.isFetching) && <p role="status" className="text-sm text-gray-600">Comparing customizations with the new version.</p>}
       {reviewError && <p role="alert" className="text-sm text-red-800">{errorText(reviewError)} <button type="button" className="underline" onClick={() => { for (const review of reviews) if (review.isError) void review.refetch() }}>Retry</button></p>}
@@ -363,7 +363,7 @@ export function ReviewDeploy({ batches: given, flow, kind = "deploy", onBack, ba
         <AssignmentEditor state={{ tenant, data: assignment, update: setAssignment }} targets={targets} accessMissing={primaryMissing} accessContext={hasGroups(assignment) ? groupCheckNotice : "You can still deploy. The new policies will be unassigned."} />
       </section>}
       {kind === "deploy" && !updates.length && <div className={cn("rounded-2xl border border-gray-200 p-4", !bulk && "opacity-60")}>
-        <p className="flex items-center gap-2 text-sm font-medium text-gray-800">Also deploy to<NavPlanBadge features={["bulkActions"]} /></p>
+        <p className="flex items-center gap-2 text-sm font-medium text-gray-800">Also deploy to{plan && !bulk && <PlanBadge feature="bulkActions" />}</p>
         <p className="mt-1 text-xs leading-5 text-gray-500">Create the same policies in other connected tenants after {tenant.name}, one tenant at a time. Groups exist per tenant: choose them for each tenant below, or leave its policies unassigned.{mode !== "none" && " Each tenant backs up its affected policy types first."}</p>
         {bulk && (others.length
           ? <div className="mt-3 max-h-48 space-y-2 overflow-auto" role="group" aria-label="Also deploy to">{others.map(t => <label key={t.id} className="flex items-center gap-3 text-sm text-gray-800">
