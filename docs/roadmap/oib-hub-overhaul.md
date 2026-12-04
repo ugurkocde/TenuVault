@@ -243,7 +243,8 @@ Configure weekly refreshes (repository owner)
 2. Set repository variables `SETTINGS_CATALOG_TENANT_ID` and `SETTINGS_CATALOG_CLIENT_ID`.
 3. Configure the app's federated credential with issuer `https://token.actions.githubusercontent.com`,
    subject `repo:ugurkocde/TenuVault:ref:refs/heads/main` and audience `api://AzureADTokenExchange`.
-4. Run **Actions** > **Settings Catalog names** on `main` to check for changes and open a refresh PR.
+4. Under **Settings** > **Actions** > **General**, enable **Allow GitHub Actions to create and approve pull requests** so the workflow token can open refresh PRs.
+5. Run **Actions** > **Settings Catalog names** on `main` to check for changes and open a refresh PR.
 
 To build a local copy with a short-lived app-only Graph token in the
 `SETTINGS_CATALOG_GRAPH_TOKEN` environment variable, run
