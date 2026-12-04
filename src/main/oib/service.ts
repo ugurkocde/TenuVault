@@ -1,3 +1,4 @@
+import { explorerTenantSettings } from "./setting-usage"
 import { approvalMessage } from "../../shared/intune/approval"
 import { randomUUID } from "node:crypto"
 import { graphCaller, readLive, requesterContext, Restorer, type ApprovalContext, type GraphCall, type RestoreOutcome } from "../../portal/lib/policies/graph-restore"
@@ -32,7 +33,7 @@ import type { KeyValueStore } from "../storage/secure-store"
 import { approvalCompletionWarning, onApprovalSettled, restoreApprovals, type ApprovalCompletion, type OibApprovalLink } from "../storage/restore-approvals"
 import { FrameworkError, tokenFor } from "../frameworks/service"
 import { settingNameOf } from "../../shared/intune/drift-format"
-import { catalogNames } from "../settings-catalog/catalog"
+import { catalogNames, searchSettingsCatalog } from "../settings-catalog/catalog"
 import { resolveSettingNames } from "../settings-catalog/names"
 import { loadPack, oibDownloads, oibVersions, resolveMain, type LoadedPack } from "./source"
 import { groupCounts } from "./group-counts"
@@ -1699,10 +1700,26 @@ export async function handleOib(body: RecordJson): Promise<unknown> {
       return compare(body)
     case "oib-comparisons":
       return { comparisons: listComparisons(body.tenantId) }
-    case "oib-conflict-scan":
-      return conflictScan(body)
-    case "oib-conflict-scan-saved":
-      return { scan: savedConflictScan(tenantOf(body.tenantId)) }
+    case "oib-conflict-scan": {
+      const { settings: _settings, settingsLimited: _limited, ...scan } = await conflictScan(body)
+      return scan
+    }
+    case "oib-conflict-scan-saved": {
+      const saved = savedConflictScan(tenantOf(body.tenantId))
+      if (!saved) return { scan: null }
+      const { settings: _settings, settingsLimited: _limited, ...scan } = saved
+      return { scan }
+    }
+    case "settings-explorer-search":
+      return searchSettingsCatalog(
+        typeof body.query === "string" ? body.query.slice(0, 200) : "",
+        typeof body.category === "string" ? body.category.slice(0, 1000) : "",
+        typeof body.page === "number" && Number.isSafeInteger(body.page) ? body.page : 0,
+      )
+    case "settings-explorer-usage": {
+      if (typeof body.id !== "string" || !body.id || body.id.length > 1000) throw new FrameworkError("Choose a setting.")
+      return explorerTenantSettings(savedConflictScan(tenantOf(body.tenantId)), body.id)
+    }
     case "oib-assignment-snapshot":
       return assignmentSnapshot(body)
     case "oib-assignment-snapshots":

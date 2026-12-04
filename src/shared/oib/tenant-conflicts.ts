@@ -55,6 +55,12 @@ export interface ConflictCoverage {
   settings: number
   notes: string[]
 }
+export interface CachedSettingUsage {
+  policyKey: string
+  id: string
+  value: string
+}
+
 export interface TenantConflictScan {
   version: 1
   tenantId: string
@@ -62,6 +68,8 @@ export interface TenantConflictScan {
   startedAt: string
   policies: ConflictPolicy[]
   findings: TenantSettingConflict[]
+  settings?: CachedSettingUsage[]
+  settingsLimited?: boolean
   coverage: ConflictCoverage[]
   limitations: string[]
   omittedFindings: number
@@ -101,9 +109,12 @@ export function isTenantConflictScan(value: unknown): value is TenantConflictSca
   if (!value.policies.every(policy => object(policy) && ["key", "id", "folder", "name", "identity"].every(key => typeof policy[key] === "string") &&
     ["oib", "other"].includes(text(policy.origin)) && assignments(policy.assignments))) return false
   const keys = new Set(value.policies.map(policy => object(policy) ? policy.key : undefined))
+  if (value.settingsLimited !== undefined && typeof value.settingsLimited !== "boolean") return false
+  if (value.settings !== undefined && (!Array.isArray(value.settings) || !value.settings.every(setting =>
+    object(setting) && keys.has(setting.policyKey) && typeof setting.id === "string" && typeof setting.value === "string"))) return false
   return value.findings.every(finding => object(finding) && keys.has(finding.oibKey) && keys.has(finding.otherKey) &&
     ["oibKey", "otherKey", "settingId", "label", "oibValue", "otherValue"].every(key => typeof finding[key] === "string") &&
-    (finding.category === undefined || typeof finding.category === "string") && ["conflict", "duplicate"].includes(text(finding.kind)) &&
+    (finding.category === undefined || typeof finding.category === "string") && (finding.description === undefined || typeof finding.description === "string") && ["conflict", "duplicate"].includes(text(finding.kind)) &&
     Object.hasOwn(CONFLICT_RISKS, text(finding.risk)) && strings(finding.evidence)) &&
     value.coverage.every(entry => object(entry) && typeof entry.folder === "string" && typeof entry.label === "string" &&
       ["read", "partial", "unreadable", "unsupported"].includes(text(entry.status)) && count(entry.listed) && count(entry.read) && count(entry.settings) && strings(entry.notes))

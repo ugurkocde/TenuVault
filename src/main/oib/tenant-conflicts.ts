@@ -1,3 +1,4 @@
+import { cachedSettingUsage, settingUsage } from "./setting-usage"
 import { readLive, type GraphCall } from "../../portal/lib/policies/graph-restore"
 import { INTUNE_TYPES, type IntuneType, type Item } from "../../shared/intune/registry"
 import { mapLimit } from "../../shared/map-limit"
@@ -95,6 +96,7 @@ export async function scanTenantConflicts(
   }
   const known = identities(tenantId, comparisons, runs, records)
   const items: ConflictScanInput[] = []
+  const usages: Array<{ policyKey: string; settings: Item[] }> = []
   const coverage: ConflictCoverage[] = []
   const types = INTUNE_TYPES.filter(type => (CONFLICT_FOLDERS as readonly string[]).includes(type.folder))
   for (const type of types) {
@@ -109,7 +111,7 @@ export async function scanTenantConflicts(
       covered.notes.push(message(error))
       continue
     }
-    const results = await mapLimit(policies, 4, async (entry): Promise<{ item?: ConflictScanInput; notes: string[] }> => {
+    const results = await mapLimit(policies, 4, async (entry): Promise<{ item?: ConflictScanInput; usage?: Item[]; notes: string[] }> => {
       const id = String(entry.id)
       const name = String(entry[type.nameKey])
       const notes: string[] = []
@@ -132,6 +134,7 @@ export async function scanTenantConflicts(
         const native = nativeConflictSettings(type.folder, snapshot)
         if (native.skipped) notes.push(`${name}: ${native.skipped} setting(s) or shapes were not comparable (structured, repeated, masked, missing metadata or unsupported).`)
         return {
+          ...(type.folder === "ConfigurationPolicies" ? { usage: settingUsage(snapshot.settings) } : {}),
           item: {
             policy: { key, folder: type.folder, id, name: String(snapshot[type.nameKey] ?? name), origin, identity: identity?.evidence ?? (marker ? `OIBID:${marker} in the current policy description.` : "No OIB marker or recorded stock identity."), assignments },
             native,
@@ -143,7 +146,12 @@ export async function scanTenantConflicts(
       }
     })
     for (const result of results) {
-      if (result.item) { items.push(result.item); covered.read++; covered.settings += result.item.native.settings.size }
+      if (result.item) {
+        items.push(result.item)
+        covered.read++
+        covered.settings += result.item.native.settings.size
+        if (result.usage) usages.push({ policyKey: result.item.policy.key, settings: result.usage })
+      }
       covered.notes.push(...result.notes)
     }
     if (covered.notes.length || covered.read < covered.listed) covered.status = "partial"
@@ -157,7 +165,7 @@ export async function scanTenantConflicts(
       : "This type has no compatible native-setting comparison. Compliance evaluates device state. Scripts and opaque payloads require manual review."
     coverage.push({ folder: type.folder, label: type.label, status: "unsupported", listed: 0, read: 0, settings: 0, notes: [note] })
   }
-  const ids = items.flatMap(item => [...item.native.settings.values()].filter(setting => setting.catalog).map(setting => setting.id))
+  const ids = usages.flatMap(item => item.settings.map(setting => String(setting.id)))
   const names = ids.length ? await catalogNames(ids) : null
   for (const { policy, native } of items) {
     let unconfigured = 0
@@ -180,5 +188,5 @@ export async function scanTenantConflicts(
     covered.status = "partial"
   }
   const limitations = [...CONFLICT_LIMITATIONS, ...(!names && ids.length ? ["Settings Catalog display names were unavailable; derived labels and option labels are shown."] : names?.missing.length ? [`${names.missing.length} Settings Catalog definitions were not in the display-name catalog; their labels are derived from identifiers.`] : [])]
-  return { version: 1, tenantId, startedAt, scannedAt: new Date().toISOString(), policies: items.map(item => item.policy), coverage, limitations, ...compareTenantSettings(items, names?.names) }
+  return { version: 1, tenantId, startedAt, scannedAt: new Date().toISOString(), policies: items.map(item => item.policy), coverage, limitations, ...compareTenantSettings(items, names?.names), ...cachedSettingUsage(usages, names?.names) }
 }

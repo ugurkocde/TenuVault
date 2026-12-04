@@ -1,10 +1,11 @@
+import { EXPLORER_PAGE_SIZE, type ExplorerCatalogPage, type ExplorerSetting } from "../../shared/intune/settings-explorer"
 import { createHash } from "node:crypto"
 import { open } from "node:fs/promises"
 import { join } from "node:path"
 import { promisify } from "node:util"
 import { gunzip } from "node:zlib"
 import type { SettingNames } from "../../shared/intune/drift"
-import { GENERIC_GROUP_NAME } from "../../shared/intune/drift-format"
+import { definitionLabel, GENERIC_GROUP_NAME } from "../../shared/intune/drift-format"
 
 export const CATALOG_FORMAT = 1
 export const CATALOG_LOCALE = "en-US"
@@ -159,4 +160,41 @@ export async function catalogNames(ids: Iterable<string>): Promise<CatalogNames 
     }
   }
   return { names: { settings, options, descriptions, categories, choices }, missing, generatedAt: loaded.meta.generatedAt }
+}
+
+interface SearchEntry {
+  setting: ExplorerSetting
+  text: string
+}
+
+const searchIndex = new WeakMap<CatalogFile, { entries: SearchEntry[]; categories: string[] }>()
+
+function indexOf(catalog: CatalogFile) {
+  const cached = searchIndex.get(catalog)
+  if (cached) return cached
+  const paths = new Map<string, string>()
+  const entries = Object.entries(catalog.settings).flatMap(([id, entry]): SearchEntry[] => {
+    if (!isRecord(entry)) return []
+    const categoryId = typeof entry.c === "string" ? entry.c : ""
+    const category = paths.get(categoryId) ?? categoryPath(catalog, categoryId) ?? ""
+    paths.set(categoryId, category)
+    const name = typeof entry.n === "string" && entry.n && entry.n !== GENERIC_GROUP_NAME ? entry.n : definitionLabel(id)
+    const description = typeof entry.d === "string" ? entry.d : ""
+    const options = isRecord(entry.o) ? Object.values(entry.o).filter((label): label is string => typeof label === "string" && !!label) : []
+    return [{ setting: { id, name, category, description, options }, text: [id, name, category, description].join("\n").toLowerCase() }]
+  }).sort((a, b) => a.setting.name.localeCompare(b.setting.name) || a.setting.id.localeCompare(b.setting.id))
+  const index = { entries, categories: [...new Set(entries.map(entry => entry.setting.category).filter(Boolean))].sort((a, b) => a.localeCompare(b)) }
+  searchIndex.set(catalog, index)
+  return index
+}
+
+export async function searchSettingsCatalog(query: string, category: string, requestedPage: number): Promise<ExplorerCatalogPage> {
+  const loaded = await loadSettingsCatalog()
+  if (!loaded) return { available: false, entries: [], categories: [], total: 0, page: 0 }
+  const { entries, categories } = indexOf(loaded.catalog)
+  const words = query.toLowerCase().trim().split(/\s+/).filter(Boolean)
+  const matches = entries.filter(entry => (!category || entry.setting.category === category) && words.every(word => entry.text.includes(word)))
+  const page = Math.max(0, Math.min(requestedPage, Math.ceil(matches.length / EXPLORER_PAGE_SIZE) - 1))
+  const start = page * EXPLORER_PAGE_SIZE
+  return { available: true, entries: matches.slice(start, start + EXPLORER_PAGE_SIZE).map(entry => entry.setting), categories, total: matches.length, page }
 }

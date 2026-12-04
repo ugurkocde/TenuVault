@@ -14,6 +14,7 @@ import {
   GitPullRequest,
   ArrowRight,
   Building2,
+  BookOpen,
   ChevronDown,
   CircleHelp,
   Clock,
@@ -98,7 +99,7 @@ const navigationGroups: NavGroup[] = [
     { name: "Alerts", href: "/portal/alerts", icon: Siren, hint: "Teams, email and webhook alerts for backups and policy changes" },
   ] },
   // OpenIntuneBaseline, CIS Benchmarks and Frameworks are rendered by their own components after these items.
-  { label: "Baselines", items: [] },
+  { label: "Baselines", items: [{ name: "Settings Explorer", href: "/portal/settings-explorer", icon: BookOpen }] },
   { label: "Oversight", items: [
     { name: "Reports", href: "/portal/reports", icon: FileText, hint: "What changed, setting by setting, and who changed it" },
     { name: "Audit Log", href: "/portal/audit", icon: Shield, hint: "What TenuVault did, when, and did it work" },
