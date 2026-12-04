@@ -79,7 +79,7 @@ function differences(oib: Json | undefined, tenant: Json | undefined, path: stri
 /** Whether Policy Validation would report a difference between two canonical values. */
 export function sameSettingValue(a: Json | undefined, b: Json | undefined): boolean {
   const found: Array<{ path: string; oibValue: string; tenantValue: string }> = []
-  differences(a, b, "", found)
+  differences(a, b, "", found, settingLabel)
   return found.length === 0
 }
 
