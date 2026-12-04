@@ -1,3 +1,4 @@
+import { SettingName } from "~/components/settings/setting-display"
 import { useState, type ReactNode } from "react"
 import { ChevronDown, ChevronRight, ExternalLink, LoaderCircle } from "lucide-react"
 import type { OibPolicyChanges, OibPolicySettings, OibSettingRow } from "../../../shared/oib/policy-settings"
@@ -65,12 +66,8 @@ const NamesNote = ({ onRetry }: { onRetry: () => void }) => <p className="mt-2 t
 
 const Lines = ({ lines }: { lines: string[] }) => <span className="block whitespace-pre-wrap break-words">{lines.join("\n")}</span>
 
-/** A setting's name with its Intune category above it and its description below, when the Settings Catalog lists them. */
-const SettingCaption = ({ row }: { row: { id: string; label: string; category?: string; description?: string } }) => <>
-  {row.category && <span className="block text-[11px] font-normal text-gray-500">{row.category}</span>}
-  <span className="font-medium">{row.label}</span>
-  {row.description && <span className="mt-0.5 block line-clamp-2 font-normal text-gray-600" title={row.description}>{row.description}</span>}
-</>
+const SettingCaption = ({ row }: { row: { id: string; label: string; category?: string; description?: string; technical?: string } }) =>
+  <SettingName settingKey={row.id} label={row.label} category={row.category} description={row.description} technical={row.technical} />
 
 /** Rows of settings matching every word of the query in the name, ID, category, description or value. */
 function filterRows<T extends { id: string; label: string; category?: string; description?: string }>(rows: T[], query: string, text: (row: T) => string[]): T[] {
@@ -92,7 +89,7 @@ function SettingList({ rows, total, label }: { rows: OibSettingRow[]; total: num
     </div>}
     {shown.length ? <dl className="divide-y divide-gray-100 rounded-2xl bg-white px-4 text-xs">
       {shown.map(row => <div key={row.id} className="grid gap-1 py-2 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] sm:gap-4">
-        <dt className="break-words text-gray-800" title={row.id}><SettingCaption row={row} /></dt>
+        <dt className="break-words text-gray-800"><SettingCaption row={row} /></dt>
         <dd className="text-gray-700"><Lines lines={row.lines} /></dd>
       </div>)}
     </dl> : <p className="py-3 text-xs text-gray-500">No settings match the filter.</p>}
@@ -164,7 +161,7 @@ export function PolicyChanges({ tenant, catalog, source, targetId, targetName }:
           {changed.length ? <div className="mt-1 overflow-x-auto rounded-2xl bg-white px-4"><table className="w-full table-fixed text-left text-xs">
             <thead><tr className="text-gray-500"><th className="w-2/5 py-2 pr-3 font-medium">Setting</th><th className="py-2 pr-3 font-medium">In the tenant now</th><th className="py-2 font-medium">{version}</th></tr></thead>
             <tbody>{changed.map(change => <tr key={change.id} className="border-t border-gray-100 align-top">
-              <td className="break-words py-2 pr-3 text-gray-800" title={change.id}><SettingCaption row={change} /></td>
+              <td className="break-words py-2 pr-3 text-gray-800"><SettingCaption row={change} /></td>
               <td className="py-2 pr-3 text-gray-700"><Lines lines={change.before} /></td>
               <td className="py-2 text-gray-900"><Lines lines={change.after} /></td>
             </tr>)}</tbody>

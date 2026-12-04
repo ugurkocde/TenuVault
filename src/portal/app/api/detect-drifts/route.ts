@@ -20,7 +20,7 @@ import { REDACTED, redactSecrets } from "../../../../shared/compliance/export"
 import { backupFoldersIn, isBackupName } from "../../../../shared/intune/backup-names"
 import { definitionIdsIn } from "../../../../shared/intune/drift-format"
 import { graphCaller } from "~/lib/policies/graph-restore"
-import { readSettingNames } from "~/lib/drift/setting-names"
+import { resolveSettingNames } from "../../../../main/settings-catalog/names"
 import { type NextRequest, NextResponse } from "next/server"
 
 interface PolicyFile {
@@ -283,7 +283,7 @@ export async function POST(request: NextRequest) {
       report({ phase: "history", detail: "Reading setting names", done: stats.compared, total: stats.compared })
       try {
         const token = () => getGraphToken(tenantId, appId, clientSecret, signal)
-        settingNames = await readSettingNames(definitionIds, graphCaller(await token(), fetch, { refreshToken: token }), signal)
+        settingNames = (await resolveSettingNames(definitionIds, async () => graphCaller(await token(), fetch, { refreshToken: token }), signal)).names
       } catch (error) {
         if (signal?.aborted) throw error
         console.error("Failed to read setting names:", error)

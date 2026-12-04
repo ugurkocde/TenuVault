@@ -7,7 +7,7 @@ import { normalizeBackupStatus } from "../../portal/lib/backup-health"
 import { INTUNE_TYPES, typeForFolder, type Item } from "../../shared/intune/registry"
 import { writeBlocker } from "../../shared/intune/restore-plan"
 import { normalizeScope } from "../../shared/intune/scope"
-import { policySettingIndex, settingLabel, VALIDATED_FOLDERS, validatePolicy, type SettingLabeler } from "../../shared/oib/compare"
+import { policySettingIndex, settingLabel, VALIDATED_FOLDERS, validatePolicy } from "../../shared/oib/compare"
 import { conflictPairs } from "../../shared/oib/conflicts"
 import { extractOibId } from "../../shared/oib/manifest"
 import { compareToTenant, policyVersion } from "../../shared/oib/match"
@@ -511,16 +511,6 @@ async function namesFor(graph: () => Promise<GraphCall>, folder: string, ...poli
   }
 }
 
-/**
- * Names validation results with the published Settings Catalog. Only the catalog is read, so
- * validation makes no extra Graph calls; without it, settings keep the names derived from their IDs.
- */
-async function catalogLabeler(folder: string, ...policies: Item[]): Promise<SettingLabeler | undefined> {
-  if (folder !== "ConfigurationPolicies") return undefined
-  const names = (await catalogNames(definitionIdsOf(...policies)).catch(() => null))?.names
-  return names ? (id) => settingNameOf(id, names) ?? settingLabel(id) : undefined
-}
-
 /** The settings of one OIB policy, to read before deploying it. The tenant is only read for setting names. */
 async function policySettings(body: RecordJson): Promise<OibPolicySettings> {
   const { policy } = await packPolicy(body)
@@ -863,7 +853,8 @@ async function reviewUpdates(body: RecordJson): Promise<{ reviews: OibMergeRevie
     const before = await readLive(graph, typeForFolder(policy.folder)!, item.targetId!)
     if (!before) throw new FrameworkError("The tenant policy no longer exists. Compare again.", 409)
     const { preview, name } = await planUpdate(tenant, pack, item, before)
-    reviews.push({ source: item.source, name, ...preview })
+    const settingNames = policy.folder === "ConfigurationPolicies" ? (await catalogNames(definitionIdsOf(policy.snapshot, before)))?.names : undefined
+    reviews.push({ source: item.source, name, ...preview, ...(settingNames ? { settingNames } : {}) })
   }
   return { reviews }
 }
@@ -1567,7 +1558,9 @@ async function validate(body: RecordJson): Promise<ValidationRun & { saved: bool
           const live = await readLive(graph, type, targetId)
           if (!live) return { ...countedBase, status: "error", error: "The tenant policy no longer exists. Compare again." }
           const name = live[type.nameKey] ?? live.displayName ?? live.name
-          const result = validatePolicy(policy.folder, wanted, live, await catalogLabeler(policy.folder, wanted, live))!
+          const settingNames = policy.folder === "ConfigurationPolicies" ? (await catalogNames(definitionIdsOf(wanted, live)))?.names : undefined
+          const result = validatePolicy(policy.folder, wanted, live, settingNames ? id => settingNameOf(id, settingNames) ?? settingLabel(id) : undefined)!
+          if (settingNames && !result.compliant) result.settingNames = settingNames
           const liveSettings = policySettingIndex(policy.folder, live)
           for (const diff of [...result.mismatches, ...result.oibOnly, ...result.tenantOnly]) {
             diff.tenantValueHash = settingValueHash(liveSettings?.get(diff.settingDefinitionId)?.value)

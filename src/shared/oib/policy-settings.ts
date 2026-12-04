@@ -1,3 +1,4 @@
+import { redactSecrets } from "../compliance/export"
 import { settingValueLines } from "../frameworks/setting-summary"
 import type { SettingNames } from "../intune/drift"
 import { addDefinitionIds, definitionLabel, MAX_DEFINITIONS } from "../intune/drift-format"
@@ -23,6 +24,7 @@ export interface OibSettingRow {
   /** What the setting does and where Intune lists it, when read from the published Settings Catalog. */
   description?: string
   category?: string
+  technical?: string
 }
 
 export interface OibPolicySettings {
@@ -45,6 +47,7 @@ export interface OibSettingChange {
   after: string[]
   description?: string
   category?: string
+  technical?: string
 }
 
 export interface OibPolicyChanges {
@@ -85,9 +88,10 @@ const cut = (text: string) => (text.length > MAX_TEXT ? `${text.slice(0, MAX_TEX
 function valueText(value: Json | undefined): string {
   if (value === undefined || value === null) return "Not set"
   if (typeof value === "string") return cut(value) || "Not set"
-  if (typeof value === "number" || typeof value === "boolean") return String(value)
+  if (typeof value === "boolean") return value ? "Enabled" : "Disabled"
+  if (typeof value === "number") return String(value)
   if (Array.isArray(value) && value.every((entry) => entry === null || typeof entry !== "object")) return cut(value.map(String).join(", "))
-  return cut(JSON.stringify(value))
+  return "Configured"
 }
 
 /** "Selected option: Enabled" as "Enabled" and "  Child: Value: 5" as "  Child: 5": the view already says what each line is. */
@@ -134,7 +138,8 @@ function entriesOf(folder: string, policy: Item, names?: SettingNames): Entry[] 
   return flatEntries(flatIndex(policy))
 }
 
-const row = ({ id, label, lines, description, category }: Entry): OibSettingRow => ({ id, label, lines, ...(description ? { description } : {}), ...(category ? { category } : {}) })
+const technical = (value: string) => cut(JSON.stringify(redactSecrets(JSON.parse(value))))
+const row = ({ id, label, lines, description, category, key }: Entry): OibSettingRow => ({ id, label, lines, technical: technical(key), ...(description ? { description } : {}), ...(category ? { category } : {}) })
 
 /** The settings of an OIB policy, at most MAX_SETTING_ROWS of them. */
 export function describePolicy(item: { source: string; name: string; folder: string; snapshot: Item }, names?: SettingNames): OibPolicySettings {
@@ -160,7 +165,7 @@ export function policyChanges(item: { source: string; name: string; folder: stri
     const now = current.get(entry.id)
     if (!now) added.push(entry)
     else if (now.key === entry.key) unchanged++
-    else changed.push({ ...aboutOf(entry.id, names), id: entry.id, label: entry.label, before: now.lines, after: entry.lines })
+    else changed.push({ ...aboutOf(entry.id, names), id: entry.id, label: entry.label, before: now.lines, after: entry.lines, technical: `Before: ${technical(now.key)}\nAfter: ${technical(entry.key)}` })
   }
   const wanted = new Set(next.map((entry) => entry.id))
   const removed = [...current.values()].filter((entry) => !wanted.has(entry.id))

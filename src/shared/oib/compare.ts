@@ -55,30 +55,30 @@ export function settingLabel(id: string): string {
 export type SettingLabeler = (id: string) => string
 
 /** Leaf differences between two canonical values; child settings are paired by definition ID. */
-function differences(oib: Json | undefined, tenant: Json | undefined, path: string, out: Array<{ path: string; oibValue: string; tenantValue: string }>, label: SettingLabeler): void {
+function differences(oib: Json | undefined, tenant: Json | undefined, path: string, out: Array<{ path: string; oibValue: string; tenantValue: string; displayDefinitionId?: string }>, label: SettingLabeler, displayDefinitionId?: string): void {
   if (JSON.stringify(oib) === JSON.stringify(tenant) || out.length >= 50) return
   if (isObject(oib) && isObject(tenant)) {
-    for (const key of new Set([...Object.keys(oib), ...Object.keys(tenant)])) differences(oib[key], tenant[key], path ? `${path}.${key}` : key, out, label)
+    for (const key of new Set([...Object.keys(oib), ...Object.keys(tenant)])) differences(oib[key], tenant[key], path ? `${path}.${key}` : key, out, label, displayDefinitionId)
     return
   }
   if (Array.isArray(oib) && Array.isArray(tenant)) {
     if ([...oib, ...tenant].every((entry) => definitionOf(entry))) {
       const left = new Map(oib.map((entry) => [definitionOf(entry)!, entry]))
       const right = new Map(tenant.map((entry) => [definitionOf(entry)!, entry]))
-      for (const id of new Set([...left.keys(), ...right.keys()])) differences(left.get(id), right.get(id), `${path} › ${label(id)}`, out, label)
+      for (const id of new Set([...left.keys(), ...right.keys()])) differences(left.get(id), right.get(id), `${path} › ${label(id)}`, out, label, id)
       return
     }
     if (oib.length === tenant.length) {
-      oib.forEach((entry, index) => differences(entry, tenant[index], `${path}[${index}]`, out, label))
+      oib.forEach((entry, index) => differences(entry, tenant[index], `${path}[${index}]`, out, label, displayDefinitionId))
       return
     }
   }
-  out.push({ path, oibValue: show(oib), tenantValue: show(tenant) })
+  out.push({ path, oibValue: show(oib), tenantValue: show(tenant), ...(displayDefinitionId ? { displayDefinitionId } : {}) })
 }
 
 /** Whether Policy Validation would report a difference between two canonical values. */
 export function sameSettingValue(a: Json | undefined, b: Json | undefined): boolean {
-  const found: Array<{ path: string; oibValue: string; tenantValue: string }> = []
+  const found: Array<{ path: string; oibValue: string; tenantValue: string; displayDefinitionId?: string }> = []
   differences(a, b, "", found, settingLabel)
   return found.length === 0
 }
@@ -102,7 +102,7 @@ function compareMaps(oib: SettingIndex, tenant: SettingIndex, label: SettingLabe
       if (oibOnly.length < MAX_DIFFS) oibOnly.push({ settingDefinitionId: id, label: wanted.label, oibValue: show(wanted.value) })
       continue
     }
-    const found: Array<{ path: string; oibValue: string; tenantValue: string }> = []
+    const found: Array<{ path: string; oibValue: string; tenantValue: string; displayDefinitionId?: string }> = []
     differences(wanted.value, live.value, "", found, label)
     if (!found.length) matched++
     else {

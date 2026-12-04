@@ -39,6 +39,7 @@ export interface TenantSettingConflict {
   settingId: string
   label: string
   category?: string
+  description?: string
   oibValue: string
   otherValue: string
   kind: "conflict" | "duplicate"
@@ -260,10 +261,12 @@ export function compareTenantSettings(items: ConflictScanInput[], names?: Settin
         added++
         const id = oib.setting.id
         const category = oib.setting.catalog ? names?.categories?.[id] : undefined
+        const description = oib.setting.catalog ? names?.descriptions?.[id] : undefined
         findings.push({
           oibKey: oib.policy.key, otherKey: other.policy.key, settingId: id,
           label: oib.setting.catalog ? definitionLabel(id, names) : oib.setting.label,
           ...(category ? { category } : {}),
+          ...(description ? { description } : {}),
           oibValue: display(oib.setting), otherValue: display(other.setting),
           kind: JSON.stringify(canonical(oib.setting.value)) === JSON.stringify(canonical(other.setting.value)) ? "duplicate" : "conflict",
           ...assignmentRisk(oib.policy.assignments, other.policy.assignments),

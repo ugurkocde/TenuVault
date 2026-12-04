@@ -1,3 +1,4 @@
+import { SettingName } from "~/components/settings/setting-display"
 import { useEffect, useRef, useState } from "react"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "~/components/ui/dialog"
 import { CONFLICT_RISKS, type ConflictAssignments, type ConflictPolicy, type ConflictRisk, type TenantConflictScan } from "../../../shared/oib/tenant-conflicts"
@@ -109,9 +110,7 @@ export function TenantConflictPanel({ tenant, refreshKey = 0 }: { tenant: OibTen
         <SearchInput label="Search setting overlaps" value={query} onChange={value => { setQuery(value); setPage(0) }} placeholder="Policy, setting, ID or value" />
         <p role="status" className="text-xs text-gray-500">{filtered.length} matching setting/policy pairs{filtered.length > PAGE_SIZE ? `; showing ${page * PAGE_SIZE + 1}-${Math.min((page + 1) * PAGE_SIZE, filtered.length)}` : ""}.</p>
         <ul className="space-y-4">{shown.map((finding, index) => <li key={`${page}:${index}`} className="rounded-2xl border border-gray-200 p-4 text-sm">
-          <h4 className="font-medium text-gray-900">{finding.label}</h4>
-          {finding.category && <p className="text-xs text-gray-500">{finding.category}</p>}
-          <p className="break-all font-mono text-xs text-gray-500">{finding.settingId}</p>
+          <SettingName settingKey={finding.settingId} label={finding.label} category={finding.category} description={finding.description} />
           <p className="mt-2 font-medium text-gray-700">{CONFLICT_RISKS[finding.risk]}</p>
           <div className="mt-3 grid gap-4 sm:grid-cols-2">
             <PolicyEvidence policy={policies.get(finding.oibKey)} label="Deployed OIB" value={finding.oibValue} />

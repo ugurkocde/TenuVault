@@ -1,3 +1,4 @@
+import { SettingValue } from "~/components/settings/setting-display"
 import { showFeaturePlanError } from "../../lib/plan-dialog"
 import { useState } from "react"
 import { ChevronDown, ChevronRight } from "lucide-react"
@@ -107,11 +108,11 @@ export function RebasePanel({ tenant, baseline, rebases, settingNames, allowed, 
                               <tbody>
                                 {entry.comparison.settings.filter((setting) => setting.kind !== "unchanged").map((setting) => (
                                   <tr key={setting.key} className="border-t border-gray-100 align-top dark:border-gray-800">
-                                    <td className="py-1 pr-2"><SettingName settingKey={setting.key} names={settingNames} /></td>
+                                    <td className="py-1 pr-2"><SettingName settingKey={setting.key} names={settingNames} technical={[setting.base, setting.local, setting.upstream].filter(value => value != null).join("\n")} /></td>
                                     <td className="py-1 pr-2"><Chip tone={SETTING_TONE(setting.kind)} title={setting.note ?? undefined}>{(KIND_LABEL[setting.kind] ?? setting.kind).replace("your customization", "your edit")}</Chip></td>
-                                    <td className="break-all py-1 pr-2 font-mono text-gray-600 dark:text-gray-400">{setting.base ?? "absent"}</td>
-                                    <td className="break-all py-1 pr-2 font-mono text-gray-600 dark:text-gray-400">{setting.local ?? "absent"}</td>
-                                    <td className="break-all py-1 pr-2 font-mono text-gray-600 dark:text-gray-400">{setting.upstream ?? "absent"}</td>
+                                    <td className="break-words py-1 pr-2 text-gray-600 dark:text-gray-400"><SettingValue value={setting.base} settingKey={setting.key} names={settingNames} serialized /></td>
+                                    <td className="break-words py-1 pr-2 text-gray-600 dark:text-gray-400"><SettingValue value={setting.local} settingKey={setting.key} names={settingNames} serialized /></td>
+                                    <td className="break-words py-1 pr-2 text-gray-600 dark:text-gray-400"><SettingValue value={setting.upstream} settingKey={setting.key} names={settingNames} serialized /></td>
                                     <td className="py-1">
                                       {setting.needsResolution ? (
                                         <select aria-label={`Decision for ${setting.key}`} disabled={!editable} value={settings[entry.key]?.[setting.key] ?? entry.resolutions[setting.key] ?? ""} onChange={(event) => setSettings({ ...settings, [entry.key]: { ...settings[entry.key], [setting.key]: event.target.value as "local" | "upstream" } })} className="rounded-full border border-gray-200 bg-white px-2 py-1 dark:border-gray-700 dark:bg-gray-900">

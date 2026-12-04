@@ -1,3 +1,5 @@
+import { SettingName, SettingValue } from "~/components/settings/setting-display"
+import type { SettingNames } from "../../../shared/intune/drift"
 import { showFeaturePlanError } from "../../lib/plan-dialog"
 import { useState } from "react"
 import { ChevronDown, ChevronRight } from "lucide-react"
@@ -19,7 +21,7 @@ const SETTING_TONE = (kind: string): "neutral" | "coral" | "success" | "warning"
  * changed data types and unattributable differences, then a change set reviewed, applied and
  * rolled back here. Without the plan it is read-only.
  */
-export function UpgradeDetail({ tenant, upgrade, comparison, changeSets, allowed, onChanged }: { tenant: Tenant; upgrade: Upgrade; comparison: Comparison; changeSets: ChangeSet[]; allowed: boolean; onChanged: () => void }) {
+export function UpgradeDetail({ tenant, upgrade, comparison, changeSets, settingNames, allowed, onChanged }: { tenant: Tenant; upgrade: Upgrade; comparison: Comparison; changeSets: ChangeSet[]; settingNames?: SettingNames; allowed: boolean; onChanged: () => void }) {
   const [open, setOpen] = useState<string | null>(null)
   const [settings, setSettings] = useState<Record<string, Record<string, Choice>>>({})
   const [policyChoices, setPolicyChoices] = useState<Record<string, string>>({})
@@ -91,11 +93,11 @@ export function UpgradeDetail({ tenant, upgrade, comparison, changeSets, allowed
                             const chosen = settings[policy.key]?.[setting.key] ?? policy.resolutions[setting.key]
                             return (
                               <tr key={setting.key} className="border-t border-gray-100 align-top dark:border-gray-800">
-                                <td className="break-all py-1 pr-2 font-mono text-gray-800 dark:text-gray-200">{setting.key}{policy.documented.includes(setting.key) ? <span className="ml-1 font-sans text-gray-500">(documented)</span> : null}</td>
+                                <td className="break-words py-1 pr-2 text-gray-800 dark:text-gray-200"><SettingName settingKey={setting.key} names={settingNames} technical={[setting.base, setting.local, setting.upstream].filter(value => value != null).join("\n")} />{policy.documented.includes(setting.key) ? <span className="ml-1 font-sans text-gray-500">(documented)</span> : null}</td>
                                 <td className="py-1 pr-2"><Chip tone={SETTING_TONE(setting.kind)} title={setting.note ?? undefined}>{KIND_LABEL[setting.kind] ?? setting.kind}</Chip></td>
-                                <td className="break-all py-1 pr-2 font-mono text-gray-600 dark:text-gray-400">{setting.base ?? "absent"}</td>
-                                <td className="break-all py-1 pr-2 font-mono text-gray-600 dark:text-gray-400">{setting.local ?? "absent"}</td>
-                                <td className="break-all py-1 pr-2 font-mono text-gray-600 dark:text-gray-400">{setting.upstream ?? "absent"}</td>
+                                <td className="break-words py-1 pr-2 text-gray-600 dark:text-gray-400"><SettingValue value={setting.base} settingKey={setting.key} names={settingNames} serialized /></td>
+                                <td className="break-words py-1 pr-2 text-gray-600 dark:text-gray-400"><SettingValue value={setting.local} settingKey={setting.key} names={settingNames} serialized /></td>
+                                <td className="break-words py-1 pr-2 text-gray-600 dark:text-gray-400"><SettingValue value={setting.upstream} settingKey={setting.key} names={settingNames} serialized /></td>
                                 <td className="py-1">
                                   {setting.needsResolution ? (
                                     <select aria-label={`Resolution for ${setting.key}`} disabled={!editable || !!policy.batch} value={chosen ?? ""} onChange={(event) => setSettings({ ...settings, [policy.key]: { ...settings[policy.key], [setting.key]: event.target.value as Choice } })} className="rounded-full border border-gray-200 bg-white px-2 py-1 dark:border-gray-700 dark:bg-gray-900">
@@ -131,7 +133,7 @@ export function UpgradeDetail({ tenant, upgrade, comparison, changeSets, allowed
 
       {changeSets.map((changeSet) => (
         <div key={changeSet.id} className="rounded-3xl border border-gray-100 p-4 dark:border-gray-800">
-          <ChangeSetFlow changeSet={changeSet} actions={allowed ? workflowChangeActions("/api/baseline-upgrades", "", tenant, upgrade.id, changeSet.id) : null} tenantName={tenant.name} onChanged={onChanged} rollbackHint="Rollback change set created. Review and apply it below." />
+          <ChangeSetFlow changeSet={changeSet} settingNames={settingNames} actions={allowed ? workflowChangeActions("/api/baseline-upgrades", "", tenant, upgrade.id, changeSet.id) : null} tenantName={tenant.name} onChanged={onChanged} rollbackHint="Rollback change set created. Review and apply it below." />
         </div>
       ))}
     </div>

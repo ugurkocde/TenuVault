@@ -1,3 +1,4 @@
+import { SettingName, SettingValue } from "~/components/settings/setting-display"
 import { useQueries } from "@tanstack/react-query"
 import { groupAccessMissing } from "../GroupAccess"
 import { RestoreAccess, RestoreTargetAccess, useRestoreAccess } from "../RestoreAccess"
@@ -328,12 +329,12 @@ export function ReviewDeploy({ batches: given, flow, kind = "deploy", onBack, ba
           {review.blockers.map(blocker => <p role="alert" key={blocker} className="mt-2 text-red-800">{blocker}</p>)}
           {review.warnings.map(warning => <p key={warning} className="mt-2 text-amber-900">{warning}</p>)}
           {review.removed.length > 0 && <p className="mt-2 text-amber-900">No longer in the baseline.{!createUnassigned && " Acceptances are retired after a successful update."}</p>}
-          {review.removed.length > 0 && <ul className="list-disc pl-5">{review.removed.map(setting => <li key={setting.key}>{setting.label}</li>)}</ul>}
+          {review.removed.length > 0 && <ul className="list-disc pl-5">{review.removed.map(setting => <li key={setting.key}><SettingName settingKey={setting.key} label={setting.label} names={review.settingNames} /></li>)}</ul>}
           {review.conflicts.map(conflict => <div key={conflict.key} className="mt-2 grid gap-2 rounded-xl bg-white p-3 sm:grid-cols-[1fr_auto]">
             <div className="min-w-0">
-              <p className="break-all font-medium">{conflict.label}</p>
+              <SettingName settingKey={conflict.key} label={conflict.label} names={review.settingNames} technical={[conflict.mine, conflict.upstream].filter(value => value != null).join("\n")} />
               <p className="text-xs text-gray-600">{conflict.note}</p>
-              <p className="break-all text-xs text-gray-700">Mine: {conflict.mine ?? "(not set)"} · New: {conflict.upstream ?? "(not set)"}</p>
+              <p className="break-all text-xs text-gray-700">Mine: <SettingValue value={conflict.mine} settingKey={conflict.key} names={review.settingNames} serialized /> · New: <SettingValue value={conflict.upstream} settingKey={conflict.key} names={review.settingNames} serialized /></p>
             </div>
             <select className="self-start rounded border bg-white p-2" aria-label={`Choice for ${conflict.label}`}
               value={selected[conflict.key] ?? conflict.defaultChoice}

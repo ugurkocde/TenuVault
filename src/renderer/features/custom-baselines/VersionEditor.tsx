@@ -1,3 +1,4 @@
+import { SettingName, SettingValue } from "~/components/settings/setting-display"
 import { showFeaturePlanError } from "../../lib/plan-dialog"
 import { useState } from "react"
 import { ChevronDown, ChevronRight, Trash2, Undo2 } from "lucide-react"
@@ -77,8 +78,8 @@ export function VersionEditor({ tenant, baseline, version, draft, allowed, onVie
     const pending = values[key]
     const label = `${leaf.label} (${leaf.definitionId})`
     if (!allowed || !current || removedSettings.has(`${policyKey}\u0000${setting.key}`)) {
-      if (leaf.valueLabel) return <span className="text-gray-700 dark:text-gray-300" title={String(leaf.value ?? "")}>{leaf.valueLabel}</span>
-      return <span className="font-mono text-gray-700 dark:text-gray-300">{leaf.kind === "secret" ? "(secret, not stored)" : String(leaf.value ?? "(not shown)")}</span>
+      if (leaf.valueLabel) return <span className="text-gray-700 dark:text-gray-300" >{leaf.valueLabel}</span>
+      return <span className="font-mono text-gray-700 dark:text-gray-300">{leaf.kind === "secret" ? "(secret, not stored)" : <SettingValue value={leaf.value} />}</span>
     }
     if (leaf.choices && (leaf.kind === "boolean-choice" || leaf.kind === "choice")) {
       return (
@@ -113,7 +114,7 @@ export function VersionEditor({ tenant, baseline, version, draft, allowed, onVie
           </select>
         </label>
       </div>
-      <p className="text-xs text-gray-500">{version.namesMissing ? "The Settings Catalog names could not be loaded, so setting names are derived from the setting ID and choices show the option after the setting ID." : "Names, descriptions and choices come from the Microsoft Intune Settings Catalog. A setting it does not list shows a name derived from its ID; the setting ID is shown under every name."}</p>
+
       <label className="flex flex-col gap-1 text-xs text-gray-500">Search settings
         <input type="search" className={inputClass} value={query} maxLength={200} onChange={(event) => { setQuery(event.target.value); setClosed(new Set()) }} placeholder="Name, setting ID, description, category or value" />
       </label>
@@ -153,10 +154,9 @@ export function VersionEditor({ tenant, baseline, version, draft, allowed, onVie
                         return setting.leaves.map((leaf, index) => (
                           <tr key={`${setting.key}:${leaf.path}`} className="border-t border-gray-100 align-top dark:border-gray-800">
                             <td className={`py-1.5 pr-2 ${index ? "pl-4" : ""}`}>
-                              {index === 0 && setting.category && <span className="block text-[11px] text-gray-500">{setting.category}</span>}
-                              <span className={removedSetting ? "text-gray-400 line-through" : "text-gray-900 dark:text-gray-100"}>{leaf.label}</span>
-                              {leaf.description && <span className="block line-clamp-2 max-w-prose text-gray-600 dark:text-gray-400" title={leaf.description}>{leaf.description}</span>}
-                              <span className="block break-all font-mono text-[11px] text-gray-500">{leaf.definitionId}</span>
+                              <div className={removedSetting ? "text-gray-400 line-through" : "text-gray-900 dark:text-gray-100"}>
+                                <SettingName settingKey={leaf.definitionId} label={leaf.label} category={index === 0 ? setting.category : undefined} description={leaf.description} technical={leaf.raw} />
+                              </div>
                               {index === 0 && setting.nonPortable && <span className="block text-amber-800 dark:text-amber-300">{setting.nonPortable.note}</span>}
                             </td>
                             <td className="py-1.5 pr-2">{editor(policy.key, setting, leaf)}</td>

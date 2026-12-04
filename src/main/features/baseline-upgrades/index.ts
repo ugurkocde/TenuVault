@@ -1,3 +1,4 @@
+import { catalogLabels, changeSetSettingIds } from "../custom-baselines/service"
 import type { RouteModule } from "../../api/host"
 import { isGraphId } from "../../../shared/security"
 import type { SignalProvider } from "../contracts"
@@ -65,12 +66,15 @@ export function routes(deps: FeatureDeps, sources: BaselineSources = defaultSour
       const upgrades = listUpgrades(deps, tenantId).map((upgrade) => syncUpgrade(deps, tenantId, upgrade.id))
       return { installs: listInstalls(deps, tenantId).map(plain), upgrades: upgrades.map(plain) }
     },
-    get: ({ tenantId, body }) => {
+    get: async ({ tenantId, body }) => {
       const id = idOf(body)
       if (body.kind === "install") return { install: getInstall(deps, tenantId, id) }
       const upgrade = syncUpgrade(deps, tenantId, id)
       const changeSets = listChangeSets(deps, tenantId).filter((entry) => entry.origin.workflow === "baseline-upgrade" && entry.origin.recordId === id)
-      return { upgrade, comparison: plain(getComparison(deps, tenantId, upgrade.comparisonId)), changeSets }
+      const comparison = plain(getComparison(deps, tenantId, upgrade.comparisonId))
+      const settingKeys = comparison.policies.flatMap(policy => policy.comparison?.settings.map(setting => setting.key.replace(/#\d+$/, "")) ?? [])
+      const settingNames = await catalogLabels([...settingKeys, ...changeSetSettingIds(changeSets)])
+      return { upgrade, comparison, changeSets, settingNames }
     },
 
     /** OpenIntuneBaseline deployment runs of this tenant (including migrated Quick Start runs) that can be recorded as installed baselines. */

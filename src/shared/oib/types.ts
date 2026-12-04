@@ -1,3 +1,4 @@
+import type { SettingNames } from "../intune/drift"
 import type { OibIdentity } from "./identity"
 import type { Item } from "../intune/registry"
 import type { OibAssignmentSpec } from "./assignments"
@@ -206,6 +207,7 @@ export interface SettingDiff {
   accepted?: OibAcceptance
   changedSinceAcceptedAt?: string
   settingDefinitionId: string
+  displayDefinitionId?: string
   label: string
   path?: string
   oibValue?: string
@@ -213,6 +215,7 @@ export interface SettingDiff {
 }
 
 export interface ValidationResult {
+  settingNames?: SettingNames
   totalOib: number
   totalTenant: number
   matched: number
@@ -268,6 +271,7 @@ export function isFullValidation(run: Pick<ValidationRun, "selection" | "results
 export type OibSettingChoice = "local" | "upstream"
 
 export interface OibMergeReview {
+  settingNames?: SettingNames
   source: string
   name: string
   fingerprint: string

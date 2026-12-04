@@ -13,7 +13,7 @@ import { replaceTenantVariables } from "../../../shared/oib/variables"
 import type { SettingNames } from "../../../shared/intune/drift"
 import { settingDefinitionIds } from "../../../shared/intune/settings-catalog"
 import { diffDefinitionIds } from "../../../shared/frameworks/cis-display"
-import { labelsOnly, resolveSettingNames } from "../../settings-catalog/names"
+import { resolveSettingNames } from "../../settings-catalog/names"
 import type { ListedRecord } from "../contracts"
 import type { FeatureDeps } from "../deps"
 import { DOMAINS } from "../domains"
@@ -281,7 +281,7 @@ export async function namedVersionView(version: VersionRecord) {
 /** Setting names and option labels for the setting IDs a record lists, or undefined when the catalog names none of them. */
 export async function catalogLabels(ids: Iterable<string>): Promise<SettingNames | undefined> {
   const { names } = await resolveSettingNames(ids)
-  return Object.keys(names.settings).length || Object.keys(names.options).length ? labelsOnly(names) : undefined
+  return Object.keys(names.settings).length || Object.keys(names.options).length || Object.keys(names.descriptions ?? {}).length || Object.keys(names.categories ?? {}).length ? names : undefined
 }
 
 /** The root setting IDs of setting keys (`<id>`, or `<id>#<index>` for a repeated setting). */

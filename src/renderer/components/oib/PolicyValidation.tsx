@@ -1,3 +1,5 @@
+import { SettingName, SettingValue } from "~/components/settings/setting-display"
+import type { SettingNames } from "../../../shared/intune/drift"
 import { useEffect, useState } from "react"
 import { Link } from "react-router-dom"
 import { ChevronDown, ChevronRight, Download, FileText, History, LoaderCircle, RotateCcw, ShieldCheck, Trash2 } from "lucide-react"
@@ -113,7 +115,7 @@ interface AcceptanceActions {
   busy: boolean
 }
 
-function DiffTable({ title, items, kind, actions }: { title: string; items: SettingDiff[]; kind: "mismatch" | "oib" | "tenant"; actions?: AcceptanceActions }) {
+function DiffTable({ title, items, kind, actions, names }: { title: string; items: SettingDiff[]; kind: "mismatch" | "oib" | "tenant"; actions?: AcceptanceActions; names?: SettingNames }) {
   const [open, setOpen] = useState(kind === "mismatch" || !!actions)
   if (!items.length) return null
   return <div className="mt-3">
@@ -121,7 +123,7 @@ function DiffTable({ title, items, kind, actions }: { title: string; items: Sett
     {open && <div className="mt-2 overflow-x-auto"><table className="w-full table-fixed text-left text-xs">
       <thead><tr className="text-gray-500"><th className="w-2/5 py-1 pr-2 font-medium">Setting</th>{kind !== "tenant" && <th className="py-1 pr-2 font-medium">OIB value</th>}{kind !== "oib" && <th className="py-1 font-medium">Tenant value</th>}</tr></thead>
       <tbody>{items.map((item, i) => <tr key={i} className="border-t border-gray-100 align-top">
-        <td className="break-words py-1 pr-2" title={item.settingDefinitionId}>{item.label}{item.path && <span className="block text-gray-500">{item.path}</span>}
+        <td className="break-words py-1 pr-2"><SettingName settingKey={item.displayDefinitionId ?? item.settingDefinitionId} names={names} label={item.displayDefinitionId ? undefined : item.label} technical={[item.path, item.oibValue, item.tenantValue].filter(Boolean).join("\n")} />
           {item.accepted && <div className="mt-1">
             <span className="rounded-full bg-green-100 px-2 py-0.5 text-green-800">Accepted</span>
             <span className="block text-gray-600">{new Date(item.accepted.acceptedAt).toLocaleDateString()}{item.accepted.reason && ` · ${item.accepted.reason}`}</span>
@@ -131,8 +133,8 @@ function DiffTable({ title, items, kind, actions }: { title: string; items: Sett
           {!item.accepted && item.tenantValueHash && actions && <button type="button" className="mt-1 text-blue-700 underline" disabled={actions.busy} onClick={() => actions.accept([item])}>Accept</button>}
           {actions?.fix && <button type="button" className="ml-2 text-blue-700 underline" disabled={actions.busy} onClick={() => actions.fix?.(item)}>Fix drift</button>}
         </td>
-        {kind !== "tenant" && <td className="break-all py-1 pr-2 font-mono">{item.oibValue}</td>}
-        {kind !== "oib" && <td className="break-all py-1 font-mono">{item.tenantValue}</td>}
+        {kind !== "tenant" && <td className="break-words py-1 pr-2"><SettingValue value={item.oibValue} settingKey={item.displayDefinitionId ?? item.settingDefinitionId} names={names} serialized /></td>}
+        {kind !== "oib" && <td className="break-words py-1"><SettingValue value={item.tenantValue} settingKey={item.displayDefinitionId ?? item.settingDefinitionId} names={names} serialized /></td>}
       </tr>)}</tbody>
     </table></div>}
   </div>
@@ -164,9 +166,9 @@ function ResultDetails({ result, actions }: { result: Validation; actions?: Acce
   const pending = [...result.result.mismatches, ...result.result.oibOnly, ...result.result.tenantOnly].filter(diff => !diff.accepted && diff.tenantValueHash)
   return <div>
     {!!pending.length && actions && <button type="button" className={cn(button, "mt-3")} disabled={actions.busy} onClick={() => actions.accept(pending)}>Accept all differences in this policy</button>}
-    <DiffTable title="Value mismatches" items={result.result.mismatches} kind="mismatch" actions={actions} />
-    <DiffTable title="Missing in tenant" items={result.result.oibOnly} kind="oib" actions={actions} />
-    <DiffTable title="Only in tenant" items={result.result.tenantOnly} kind="tenant" actions={actions} />
+    <DiffTable title="Value mismatches" items={result.result.mismatches} kind="mismatch" actions={actions} names={result.result.settingNames} />
+    <DiffTable title="Missing in tenant" items={result.result.oibOnly} kind="oib" actions={actions} names={result.result.settingNames} />
+    <DiffTable title="Only in tenant" items={result.result.tenantOnly} kind="tenant" actions={actions} names={result.result.settingNames} />
   </div>
 }
 
@@ -311,6 +313,8 @@ export function PolicyValidation({ selections }: { selections: Selections }) {
     }
   }
 
+  const fixResult = fixing && current.find(result => result.platform === fixing.catalog.platform && result.source === fixing.row.policy.source)?.result
+
   function openFix(row: Row, setting?: SettingDiff) {
     const catalog = loader.loaded.find(l => l.catalog.platform === row.platform)?.catalog
     const result = results.get(key(row.platform, row.policy.source))?.result
@@ -446,7 +450,13 @@ export function PolicyValidation({ selections }: { selections: Selections }) {
 
       {step === "fix" && <ReviewDeploy kind="fix" flow="validate" backLabel="Back to the results" onBack={() => { setFixing(null); goto("results") }}
         batches={fixing ? [batchFor(fixing.catalog, [{ source: fixing.row.policy.source, mode: "update", targetId: fixing.row.match.tenant!.id, targetName: fixing.row.match.tenant!.name, fixSetting: fixing.setting?.settingDefinitionId }])] : []}
-        notes={fixing && <p className="text-sm text-gray-700">{fixing.setting ? `Reset ${fixing.setting.label} to the baseline and retire its acceptance after the reset succeeds.` : <>{plural(fixing.changes, "deviation is", "deviations are")} replaced with the OIB configuration of {fixing.row.policy.name}, including settings that exist only in the tenant. Assignments stay.</>}</p>}
+        notes={fixing && <><p className="text-sm text-gray-700">{fixing.setting ? `Reset ${fixing.setting.label} to the baseline and retire its acceptance after the reset succeeds.` : <>{plural(fixing.changes, "deviation is", "deviations are")} replaced with the OIB configuration of {fixing.row.policy.name}, including settings that exist only in the tenant. Assignments stay.</>}</p>
+          {fixResult && <>
+            <DiffTable title="Value mismatches" items={fixResult.mismatches.filter(item => !fixing.setting || fixing.setting.settingDefinitionId === item.settingDefinitionId)} kind="mismatch" names={fixResult.settingNames} />
+            <DiffTable title="Missing in tenant" items={fixResult.oibOnly.filter(item => !fixing.setting || fixing.setting.settingDefinitionId === item.settingDefinitionId)} kind="oib" names={fixResult.settingNames} />
+            <DiffTable title="Only in tenant" items={fixResult.tenantOnly.filter(item => !fixing.setting || fixing.setting.settingDefinitionId === item.settingDefinitionId)} kind="tenant" names={fixResult.settingNames} />
+          </>}
+        </>}
         onFinished={done => {
           // Re-read the fixed platforms so the row labels are current, then check the policy again.
           for (const platform of new Set((done.result ?? []).map(o => o.platform))) if (loader.status[platform]) loader.retry(platform)
