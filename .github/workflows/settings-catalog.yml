@@ -17,6 +17,7 @@ concurrency:
 jobs:
   refresh:
     name: Refresh the bundled catalog
+    if: github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -65,7 +66,7 @@ jobs:
             exit 0
           fi
 
-          existing=$(gh pr list --base "$BASE_BRANCH" --state open --limit 100 --json headRefName,title,isCrossRepository \
+          existing=$(gh pr list --base "$BASE_BRANCH" --state open --limit 100 --json headRefName,isCrossRepository \
             --jq '[.[] | select(.isCrossRepository | not) | select(.headRefName | startswith("chore/settings-catalog-"))] | first | .headRefName // ""')
           if [[ -n "$existing" ]]; then
             branch=$existing

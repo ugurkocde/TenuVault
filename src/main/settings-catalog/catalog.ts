@@ -40,7 +40,11 @@ let loadedCatalog: Promise<Loaded | null> | null = null
 /** Configures the resource directory before the first lookup. */
 export function setSettingsCatalogSource(value: string | null | undefined): void {
   const local = value?.trim()
-  source = local && !/^[a-z][a-z\d+.-]*:\/\//i.test(local) ? local : null
+  const next = local && !/^[a-z][a-z\d+.-]*:\/\//i.test(local) ? local : null
+  if (next !== source) {
+    source = next
+    loadedCatalog = null
+  }
 }
 
 export function resetSettingsCatalog(): void {
