@@ -43,6 +43,9 @@ export default function BaselineDetail({ tenant, baselineId, allowed, deployment
   const archived = baseline.status === "archived"
   const deployed = baseline.deployments.length > 0 || deployments.length > 0
   const editable = allowed && !archived
+  const deployedVersions = new Set([...baseline.deployments, ...deployments]
+    .filter(entry => entry.status === "applied" || entry.status === "partial" || entry.status === "rolled-back")
+    .map(entry => entry.version))
 
   const act = async (action: () => Promise<void>, failure: string) => {
     setBusy(true)
@@ -105,18 +108,18 @@ export default function BaselineDetail({ tenant, baselineId, allowed, deployment
         ))}
       </nav>
 
-      {section === "settings" && <VersionEditor key={version.version} tenant={tenant} baseline={baseline} version={version} allowed={editable && version.version === baseline.currentVersion} onViewVersion={setViewing} onSaved={() => { setViewing(null); refresh() }} />}
+      {section === "settings" && <VersionEditor key={version.version} tenant={tenant} baseline={baseline} version={version} draft={!deployedVersions.has(version.version)} allowed={editable && version.version === baseline.currentVersion} onViewVersion={setViewing} onSaved={() => { setViewing(null); refresh() }} />}
       {section === "deploy" && <DeployPanel tenant={tenant} baseline={baseline} version={version} allowed={allowed} deployments={deployments} onChanged={refresh} />}
       {section === "updates" && <RebasePanel tenant={tenant} baseline={baseline} rebases={rebases} settingNames={settingNames} allowed={editable} onChanged={() => { setViewing(null); refresh() }} />}
       {section === "compare" && <ComparePanel tenant={tenant} baseline={baseline} version={version} allowed={allowed} comparisons={comparisons} onChanged={refresh} />}
       {section === "history" && (
         <section aria-label="Version history" className="space-y-3 rounded-3xl bg-card p-6 shadow-[0_1px_2px_rgba(22,21,20,0.04)]">
           <h3 className="text-lg font-medium text-gray-900 dark:text-gray-100">Versions</h3>
-          <p className="text-sm text-gray-500">Every save is a new version; earlier versions never change.</p>
+          <p className="text-sm text-gray-500">Every save creates a new version. You can save drafts before deploying any version.</p>
           <ul className="divide-y divide-gray-100 dark:divide-gray-800">
             {[...baseline.versions].reverse().map((entry) => (
               <li key={entry.version} className="flex flex-wrap items-center gap-3 py-2 text-sm">
-                <Chip tone={entry.version === baseline.currentVersion ? "coral" : "neutral"}>v{entry.version}</Chip>
+                <Chip tone={entry.version === baseline.currentVersion ? "coral" : "neutral"}>v{entry.version}{!deployedVersions.has(entry.version) ? " · Draft" : ""}</Chip>
                 <span className="min-w-0 flex-1 text-gray-900 dark:text-gray-100">{entry.note}<span className="block text-xs text-gray-500">{entry.name}. {entry.policies} policies. {new Date(entry.createdAt).toLocaleString()}{entry.actor ? ` by ${entry.actor}` : ""}. Base: {entry.base.reference}.</span></span>
                 <button type="button" className="text-sm text-blue-700 hover:underline dark:text-blue-400" onClick={() => { setViewing(entry.version); setSection("settings") }}>View</button>
               </li>

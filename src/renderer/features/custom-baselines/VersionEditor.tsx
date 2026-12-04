@@ -24,7 +24,7 @@ const searchText = (setting: SettingView) => [setting.label, setting.definitionI
  * or policies removed; saving creates a new version with a change note. Secret and
  * tenant-specific values are never editable.
  */
-export function VersionEditor({ tenant, baseline, version, allowed, onViewVersion, onSaved }: { tenant: Tenant; baseline: Baseline; version: VersionView; allowed: boolean; onViewVersion: (version: number | null) => void; onSaved: () => void }) {
+export function VersionEditor({ tenant, baseline, version, draft, allowed, onViewVersion, onSaved }: { tenant: Tenant; baseline: Baseline; version: VersionView; draft?: boolean; allowed: boolean; onViewVersion: (version: number | null) => void; onSaved: () => void }) {
   const [open, setOpen] = useState<string | null>(null)
   const [query, setQuery] = useState("")
   // While searching every policy with a match is open, unless it is closed here.
@@ -104,7 +104,7 @@ export function VersionEditor({ tenant, baseline, version, allowed, onViewVersio
     <section aria-label="Settings" className={card}>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h3 className="text-lg font-medium text-gray-900 dark:text-gray-100">Version {version.version}{current ? " (current)" : " (read-only)"}</h3>
+          <h3 className="text-lg font-medium text-gray-900 dark:text-gray-100">Version {version.version}{draft ? " · Draft" : ""}{current ? " (current)" : " (read-only)"}</h3>
           <p className="text-sm text-gray-500">{version.note}</p>
         </div>
         <label className="flex items-center gap-2 text-sm text-gray-600 dark:text-gray-400">Version

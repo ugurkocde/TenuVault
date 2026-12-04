@@ -300,7 +300,7 @@ describe("/api/custom-baselines", () => {
     }
   })
 
-  it("saves edits as immutable versions with notes and history", async () => {
+  it("saves versions 2 and 3 as drafts before any deployment and preserves earlier versions", async () => {
     const context = setup()
     const baseline = await customize(context)
     const v1 = (await version(context, baseline.id)).version
@@ -317,8 +317,9 @@ describe("/api/custom-baselines", () => {
     expect((await context.post({ action: "save-version", id: baseline.id, fromVersion: 1, note: "Late", edits: [{ type: "remove-policy", policyKey: firewall.key }] })).status).toBe(409)
     expect((await context.post({ action: "save-version", id: baseline.id, fromVersion: 2, note: "Bad", edits: [{ type: "set", policyKey: defender.key, settingKey: "n", path: "", value: "x" }] })).status).toBe(400)
     expect((await context.post({ action: "save-version", id: baseline.id, fromVersion: 2, note: "Nothing", edits: [] })).status).toBe(400)
-    const renamed = await context.post({ action: "save-version", id: baseline.id, fromVersion: 2, name: "Contoso Windows standard", note: "Rename and drop firewall", edits: [{ type: "remove-policy", policyKey: firewall.key }] })
-    expect(renamed.body.baseline).toMatchObject({ currentVersion: 3, name: "Contoso Windows standard" })
+    expect(context.tenantA.calls).toEqual([])
+    const renamed = await context.post({ action: "save-version", id: baseline.id, fromVersion: 2, name: "Windows standard", note: "Rename and drop firewall", edits: [{ type: "remove-policy", policyKey: firewall.key }] })
+    expect(renamed.body.baseline).toMatchObject({ currentVersion: 3, name: "Windows standard" })
     expect(renamed.body.baseline.versions.map((entry: { version: number; note: string }) => [entry.version, entry.note])).toEqual([[1, `Created from ${oldPack.reference}.`], [2, "Tighten Defender"], [3, "Rename and drop firewall"]])
     const first = (await version(context, baseline.id, 1)).version
     expect(first.policies).toHaveLength(2)
