@@ -379,8 +379,7 @@ export function PolicyValidation({ selections }: { selections: Selections }) {
         {loader.loaded.length > 0 && <p className="text-sm text-gray-600">Validating against OpenIntuneBaseline {versionsLabel(loader.loaded.map(l => l.catalog))}. Settings Catalog, Endpoint security, compliance, update rings, driver updates, Endpoint Analytics and administrative templates are compared setting by setting. Duplicates are skipped.</p>}
         {loader.failed.length > 0 && <div className="mt-5"><LoadProgress loader={loader} platforms={loader.failed} selections={selections} /></div>}
         <MatchNotes loaded={loader.loaded} />
-        <div className="mt-4"><ConflictNotice entries={currentConflicts.map(conflict => ({ conflict }))} title="Conflicting policies in the tenant"
-          description="Both policies in each pair are present in the tenant. Validation compares their settings individually; this warning flags their combined deployment." /></div>
+        <div className="mt-4"><ConflictNotice entries={currentConflicts.map(conflict => ({ conflict }))} title="Conflicting policies in the tenant" /></div>
         {current.length > 0 ? <div className="mt-5 grid gap-3 sm:grid-cols-4">
           <StatCard label="Match the baseline" value={greenCount(current)} detail={acceptedDetail(current)} tone="green" />
           <StatCard label="Drift detected" value={count(current, "drifted")} tone="amber" />

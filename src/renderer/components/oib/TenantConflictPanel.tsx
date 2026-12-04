@@ -1,12 +1,26 @@
-import { SettingName } from "~/components/settings/setting-display"
+import { parseSettingValue, SettingName, settingValueText } from "~/components/settings/setting-display"
 import { useEffect, useRef, useState } from "react"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "~/components/ui/dialog"
-import { CONFLICT_RISKS, type ConflictAssignments, type ConflictPolicy, type ConflictRisk, type TenantConflictScan } from "../../../shared/oib/tenant-conflicts"
+import { type ConflictPolicy, type TenantConflictScan, type TenantSettingConflict } from "../../../shared/oib/tenant-conflicts"
 import { FilterChips, SearchInput } from "../FilterControls"
 import { button, errorText, oibRequest, type OibTenant } from "./common"
 
 const PAGE_SIZE = 50
-const RISKS = Object.keys(CONFLICT_RISKS) as ConflictRisk[]
+const assigned = (policy?: ConflictPolicy) => policy?.assignments.state === "assigned"
+
+export function conflictSentence(finding: TenantSettingConflict, stock?: ConflictPolicy, other?: ConflictPolicy): string {
+  const name = other?.name ?? "another policy"
+  const stockName = stock?.name ? `'${stock.name}'` : "OIB"
+  const value = (text: string) => settingValueText(parseSettingValue(text), finding.settingId)
+  const sharedTargets = ["All devices", "All users"].filter(target => finding.evidence.includes(`Both include ${target}.`))
+  const assignment = sharedTargets.length ? `both include ${sharedTargets.join(" and ")}`
+    : finding.risk === "overlapping" ? "both include the same group"
+      : finding.risk === "unconfirmed" ? "both are assigned and their targets may overlap"
+        : finding.risk === "inactive" ? "at least one is unassigned" : "assignment status is unknown"
+  return finding.kind === "duplicate"
+    ? `Also set to ${value(finding.oibValue)} in '${name}' and ${stockName} (${assignment}).`
+    : `${stockName} sets ${value(finding.oibValue)} and '${name}' sets ${value(finding.otherValue)} (${assignment}).`
+}
 
 export function TenantConflictPanel({ tenant, refreshKey = 0 }: { tenant: OibTenant; refreshKey?: number }) {
   const [scan, setScan] = useState<TenantConflictScan | null>(null)
@@ -14,7 +28,7 @@ export function TenantConflictPanel({ tenant, refreshKey = 0 }: { tenant: OibTen
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
   const [open, setOpen] = useState(false)
-  const [risk, setRisk] = useState<ConflictRisk | "all">("all")
+  const [assignedOnly, setAssignedOnly] = useState(false)
   const [kind, setKind] = useState<"conflict" | "duplicate">("conflict")
   const [query, setQuery] = useState("")
   const [page, setPage] = useState(0)
@@ -49,43 +63,39 @@ export function TenantConflictPanel({ tenant, refreshKey = 0 }: { tenant: OibTen
   }
   const findings = scan?.findings ?? []
   const policies = new Map(scan?.policies.map(policy => [policy.key, policy]))
-  const conflicts = findings.filter(finding => finding.kind === "conflict").length
-  const duplicates = findings.length - conflicts
+  const conflicts = new Set(findings.filter(finding => finding.kind === "conflict").map(finding => finding.settingId)).size
+  const duplicates = new Set(findings.filter(finding => finding.kind === "duplicate").map(finding => finding.settingId)).size
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
-  const filtered = findings.filter(finding => finding.kind === kind && (risk === "all" || finding.risk === risk) && words.every(word => [
-    finding.label, finding.settingId, finding.category, finding.oibValue, finding.otherValue,
-    policies.get(finding.oibKey)?.name, policies.get(finding.otherKey)?.name,
-  ].join(" ").toLowerCase().includes(word)))
-  const shown = filtered.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE)
-  const incomplete = scan?.coverage.filter(entry => entry.status === "partial" || entry.status === "unreadable") ?? []
-  const unsupported = scan?.coverage.filter(entry => entry.status === "unsupported") ?? []
-  const review = (selectedRisk: ConflictRisk | "all") => { setRisk(selectedRisk); setPage(0); setQuery(""); setOpen(true) }
+  const groups = new Map<string, TenantSettingConflict[]>()
+  for (const finding of findings) {
+    if (finding.kind !== kind || (assignedOnly && !(assigned(policies.get(finding.oibKey)) && assigned(policies.get(finding.otherKey))))) continue
+    const text = [finding.label, finding.settingId, finding.category, finding.oibValue, finding.otherValue, policies.get(finding.oibKey)?.name, policies.get(finding.otherKey)?.name].join(" ").toLowerCase()
+    if (!words.every(word => text.includes(word))) continue
+    const group = groups.get(finding.settingId) ?? []
+    group.push(finding)
+    groups.set(finding.settingId, group)
+  }
+  const shown = [...groups.values()].slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE)
+  const review = () => { setKind(conflicts ? "conflict" : "duplicate"); setAssignedOnly(false); setPage(0); setQuery(""); setOpen(true) }
 
   return <div className="mt-5 border-t border-gray-100 pt-5">
     <div className="flex flex-wrap items-center justify-between gap-3">
-      <h4 className="font-medium text-gray-900">Non-OIB setting overlaps</h4>
+      <h4 className="font-medium text-gray-900">Tenant conflict scan</h4>
       <button type="button" className={button} onClick={() => void rescan()} disabled={busy} aria-busy={busy}>{busy ? "Scanning tenant policies..." : scan ? "Rescan tenant" : "Scan tenant"}</button>
     </div>
-    <p className="mt-1 text-sm text-gray-600">Compare non-OIB policies with actual settings in deployed OIB policies. Scanning reads Microsoft Graph; opening this page or Refresh only loads the saved result. Nothing is changed in the tenant.</p>
+    <p className="mt-1 text-sm text-gray-600">Check whether other policies set the same settings as your deployed OIB policies. The scan is read-only.</p>
     {busy && <p role="status" className="mt-2 text-sm text-blue-700">Reading policies and assignments. Large tenants can take several minutes.{scan ? " Previous results remain below until the scan finishes." : ""}</p>}
     {error && <p role="alert" className="mt-3 rounded-2xl bg-red-50 p-3 text-sm text-red-800">{error}</p>}
     {loading && <p role="status" className="mt-2 text-sm text-gray-500">Loading saved setting overlaps...</p>}
     {!scan && !loading && !error && <p className="mt-2 text-sm text-gray-500">Not scanned yet. Run a scan to check for potential conflicts and duplicate settings.</p>}
     {scan && <>
-      <p className="mt-3 text-xs text-gray-500">Saved scan: <time dateTime={scan.scannedAt}>{new Date(scan.scannedAt).toLocaleString()}</time>. {scan.policies.filter(policy => policy.origin === "oib").length} OIB policies and {scan.policies.filter(policy => policy.origin === "other").length} non-OIB policies read. Counts are setting/policy pairs, not affected devices.</p>
-      {!scan.policies.some(policy => policy.origin === "oib") && <p role="status" className="mt-2 text-sm text-amber-800">No deployed OIB policies were identified among the policies read. This is not a clean conflict assessment. Older policies without OIBIDs can be identified by comparing them in Manage first.</p>}
-      {incomplete.length > 0 && <p role="status" className="mt-2 text-sm text-amber-800">Partial coverage: {incomplete.length} policy types have unreadable data or settings that were not compared. Review coverage below.</p>}
-      {scan.omittedFindings > 0 && <p role="status" className="mt-2 text-sm text-amber-800">{scan.omittedFindings} additional setting/policy pairs are not retained. Counts and review cover only the {findings.length} retained pairs.</p>}
-      <div className="mt-3 grid gap-2 sm:grid-cols-2">
-        {RISKS.map(entry => <button key={entry} type="button" className="rounded-2xl border border-gray-200 p-3 text-left hover:bg-gray-50" onClick={() => review(entry)}>
-          <span className="block text-sm font-medium text-gray-900">{CONFLICT_RISKS[entry]}</span>
-          <span className="block text-xs text-gray-600">{findings.filter(finding => finding.risk === entry && finding.kind === "conflict").length} potential conflicts · {findings.filter(finding => finding.risk === entry && finding.kind === "duplicate").length} duplicates</span>
-        </button>)}
-      </div>
-      <button type="button" className={`${button} mt-3`} onClick={() => review("all")}>Review setting overlaps ({findings.length})</button>
-      {!findings.length && scan.policies.some(policy => policy.origin === "oib") && <p className="mt-2 text-sm text-gray-600">No overlaps found within the settings successfully compared. Unsupported and unreadable coverage is not assessed.</p>}
+      <p className="mt-3 text-sm font-medium">{conflicts} {conflicts === 1 ? "setting conflicts" : "settings conflict"} with other policies, {duplicates} {duplicates === 1 ? "is a duplicate" : "are duplicates"}.</p>
+      <p className="mt-1 text-xs text-gray-500">Saved scan: <time dateTime={scan.scannedAt}>{new Date(scan.scannedAt).toLocaleString()}</time></p>
+      {!scan.policies.some(policy => policy.origin === "oib") && <p role="status" className="mt-2 text-sm text-amber-800">The scan found no deployed OIB policies to compare. For older deployments, compare policies in Manage and scan again.</p>}
+      {findings.length > 0 && <button type="button" className={`${button} mt-3`} onClick={review}>Review settings</button>}
       <details className="mt-4 text-sm text-gray-600">
-        <summary className="cursor-pointer font-medium">Coverage and limitations ({incomplete.length} incomplete, {unsupported.length} unsupported types)</summary>
+        <summary className="cursor-pointer font-medium">What this scan covers</summary>
+        {scan.omittedFindings > 0 && <p className="mt-2 text-amber-800">The scan found more overlaps than can be shown here.</p>}
         <ul className="mt-2 list-disc space-y-1 pl-5">{scan.limitations.map(note => <li key={note}>{note}</li>)}</ul>
         <ul className="mt-3 space-y-2">{scan.coverage.map(entry => <li key={entry.folder}>
           <strong className="font-medium">{entry.label}</strong>: {entry.status}{entry.status !== "unsupported" && ` (${entry.read} of ${entry.listed} policies read, ${entry.settings} comparable settings)`}
@@ -97,53 +107,37 @@ export function TenantConflictPanel({ tenant, refreshKey = 0 }: { tenant: OibTen
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogContent className="max-h-[90vh] max-w-5xl overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>Tenant setting overlaps</DialogTitle>
-          <DialogDescription>Potential conflicts use different values; duplicates use identical values. Assignment evidence does not establish effective device overlap. These findings do not block deployment.</DialogDescription>
+          <DialogTitle>Tenant conflicts and duplicates</DialogTitle>
+          <DialogDescription>Conflicts use different values. Duplicates use the same value. Check the assignments to see which devices or users may be affected.</DialogDescription>
         </DialogHeader>
-        <FilterChips label="Overlap kind" value={kind} onChange={value => { setKind(value); setPage(0) }} options={[{ value: "conflict", label: "Potential conflicts", count: conflicts }, { value: "duplicate", label: "Duplicates", count: duplicates }]} />
-        <label className="text-sm text-gray-600">Assignment category
-          <select className="ml-2 max-w-full rounded-full border border-gray-200 bg-white px-3 py-2" value={risk} onChange={event => { setRisk(event.target.value as ConflictRisk | "all"); setPage(0) }}>
-            <option value="all">All categories</option>
-            {RISKS.map(entry => <option key={entry} value={entry}>{CONFLICT_RISKS[entry]}</option>)}
-          </select>
+        <FilterChips label="Finding type" value={kind} onChange={value => { setKind(value); setPage(0) }} options={[{ value: "conflict", label: "Conflicts", count: conflicts }, { value: "duplicate", label: "Duplicates", count: duplicates }]} />
+        <label className="flex items-center gap-2 text-sm text-gray-600">
+          <input type="checkbox" className="h-4 min-h-0 w-4" checked={assignedOnly} onChange={event => { setAssignedOnly(event.target.checked); setPage(0) }} />
+          Assigned only
         </label>
-        <SearchInput label="Search setting overlaps" value={query} onChange={value => { setQuery(value); setPage(0) }} placeholder="Policy, setting, ID or value" />
-        <p role="status" className="text-xs text-gray-500">{filtered.length} matching setting/policy pairs{filtered.length > PAGE_SIZE ? `; showing ${page * PAGE_SIZE + 1}-${Math.min((page + 1) * PAGE_SIZE, filtered.length)}` : ""}.</p>
-        <ul className="space-y-4">{shown.map((finding, index) => <li key={`${page}:${index}`} className="rounded-2xl border border-gray-200 p-4 text-sm">
-          <SettingName settingKey={finding.settingId} label={finding.label} category={finding.category} description={finding.description} />
-          <p className="mt-2 font-medium text-gray-700">{CONFLICT_RISKS[finding.risk]}</p>
-          <div className="mt-3 grid gap-4 sm:grid-cols-2">
-            <PolicyEvidence policy={policies.get(finding.oibKey)} label="Deployed OIB" value={finding.oibValue} />
-            <PolicyEvidence policy={policies.get(finding.otherKey)} label="Non-OIB" value={finding.otherValue} />
-          </div>
-          <ul className="mt-3 list-disc pl-5 text-xs text-gray-600">{finding.evidence.map(note => <li key={note}>{note}</li>)}</ul>
-        </li>)}</ul>
-        {!shown.length && <p className="text-sm text-gray-500">No setting overlaps match these filters.</p>}
-        {filtered.length > PAGE_SIZE && <div className="flex gap-2">
+        <SearchInput label="Search findings" value={query} onChange={value => { setQuery(value); setPage(0) }} placeholder="Policy, setting or value" />
+        <p role="status" className="text-xs text-gray-500">{groups.size} matching {groups.size === 1 ? "setting" : "settings"}.</p>
+        <ul className="space-y-4">{shown.map(group => {
+          const first = group[0]!
+          return <li key={first.settingId} className="space-y-2 rounded-2xl border border-gray-200 p-4 text-sm">
+            <SettingName settingKey={first.settingId} label={first.label} category={first.category} description={first.description} technical={
+              group.map(finding => {
+                const stock = policies.get(finding.oibKey)
+                const other = policies.get(finding.otherKey)
+                return <div key={`${finding.oibKey}:${finding.otherKey}`} className="mb-2">
+                  {JSON.stringify({ oib: stock, other, evidence: finding.evidence }, null, 2)}
+                </div>
+              })
+            } />
+            <ul className="space-y-1">{group.map((finding, index) => <li key={index}>{conflictSentence(finding, policies.get(finding.oibKey), policies.get(finding.otherKey))}</li>)}</ul>
+          </li>
+        })}</ul>
+        {!shown.length && <p className="text-sm text-gray-500">No settings match these filters.</p>}
+        {groups.size > PAGE_SIZE && <div className="flex gap-2">
           <button type="button" className={button} disabled={page === 0} onClick={() => setPage(page - 1)}>Previous</button>
-          <button type="button" className={button} disabled={(page + 1) * PAGE_SIZE >= filtered.length} onClick={() => setPage(page + 1)}>Next</button>
+          <button type="button" className={button} disabled={(page + 1) * PAGE_SIZE >= groups.size} onClick={() => setPage(page + 1)}>Next</button>
         </div>}
       </DialogContent>
     </Dialog>
-  </div>
-}
-
-function AssignmentEvidence({ assignments }: { assignments: ConflictAssignments }) {
-  return <div className="mt-2 text-xs text-gray-600">
-    <p>Assignments: {assignments.state}{assignments.error ? ` - ${assignments.error}` : ""}</p>
-    <ul>{assignments.targets.map((target, index) => <li key={index} className="break-words">
-      {target.kind === "all-devices" ? "All devices" : target.kind === "all-users" ? "All users" : target.kind === "exclude" ? "Excluded group" : target.kind === "group" ? "Group" : "Unsupported target"}{target.id ? `: ${target.id}` : ""}
-      {target.filterId ? `; ${target.filterMode} filter: ${target.filterId}` : ""}{target.inherited ? "; policy set" : ""}
-    </li>)}</ul>
-  </div>
-}
-
-function PolicyEvidence({ policy, label, value }: { policy: ConflictPolicy | undefined; label: string; value: string }) {
-  return <div className="min-w-0 rounded-xl bg-gray-50 p-3">
-    <p className="text-xs text-gray-500">{label}</p>
-    <p className="break-words font-medium text-gray-900">{policy?.name ?? "Policy details unavailable"}</p>
-    <p className="break-all text-xs text-gray-500">{policy?.folder} · {policy?.id}</p>
-    <p className="mt-2 whitespace-pre-wrap break-words text-gray-900">Value: {value}</p>
-    {policy && <><p className="mt-2 text-xs text-gray-500">{policy.identity}</p><AssignmentEvidence assignments={policy.assignments} /></>}
   </div>
 }

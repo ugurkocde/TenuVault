@@ -212,16 +212,8 @@ export function OibOverview({ tenant, versions, checkingVersions, onRefreshVersi
         <h3 id="oib-conflicts-title" className="text-lg font-medium text-gray-900">Policy conflicts</h3>
         <Link to={OIB_ROUTES.existing} className="text-sm text-blue-700 hover:underline">Compare in Manage <ArrowRight className="inline h-4 w-4" aria-hidden="true" /></Link>
       </div>
-      <p className="mt-1 text-sm text-gray-600">Manifest-declared OIB conflicts below were both present when their platform was last compared. These warnings do not block deployment.</p>
       {errors.comparisons && <SourceError message={errors.comparisons} />}
-      {data.comparisons === null && !errors.comparisons && <p role="status" className="mt-3 text-sm text-gray-500">Loading saved comparisons…</p>}
-      {data.comparisons !== null && (conflicts.size
-        ? <div className="mt-3"><ConflictNotice entries={[...conflicts.values()].map(conflict => ({ conflict }))} title="Conflicting policies in the tenant" description="Both policies in each pair were present at the time of the latest saved comparison." />
-          <p className="mt-2 text-xs text-gray-500">Latest comparison {relativeAge(new Date(Math.max(...comparisons.map(comparison => Date.parse(comparison.comparedAt) || 0))).toISOString())}.</p>
-        </div>
-        : <p role="status" className="mt-3 text-sm text-gray-500">{comparisons.length ? (comparisons.some(comparison => comparison.manifestListsConflicts !== false) && "No deployed manifest-declared conflicts were found in the latest saved comparisons.") : "No comparisons are saved yet."}</p>)}
-      {comparisons.filter(comparison => comparison.manifestListsConflicts === false).map(comparison =>
-        <p key={comparison.platform} className="mt-2 text-xs text-gray-500">{OIB_PLATFORMS[comparison.platform].label}: this platform’s manifest does not list conflicts.</p>)}
+      {conflicts.size > 0 && <div className="mt-3"><ConflictNotice entries={[...conflicts.values()].map(conflict => ({ conflict }))} title="OIB policies that conflict" /></div>}
       <TenantConflictPanel key={tenant.tenantId} tenant={tenant} refreshKey={runsRefreshKey} />
     </section>
 

@@ -166,8 +166,7 @@ export function NewDeployment({ selections }: { selections: Selections }) {
           {counts.gated > 0 && <label className="flex items-center gap-2 text-sm text-gray-700"><input type="checkbox" checked={showGated} onChange={e => toggleGated(e.target.checked)} className="h-4 min-h-0 w-4" />Show {plural(counts.gated, "policy that does not suit this tenant", "policies that do not suit this tenant")}</label>}
           {search.trim() && <span role="status" className="text-sm text-gray-500">Showing {shown.length} of {counts.available}</span>}
         </div>
-        <div className="mt-4"><ConflictNotice entries={selectedConflicts.map(conflict => ({ conflict }))} title="Conflicting policies selected"
-          description="OIB flags these policies as conflicting. You can still deploy them; review the conflict before continuing." /></div>
+        <div className="mt-4"><ConflictNotice entries={selectedConflicts.map(conflict => ({ conflict }))} title="Conflicting policies selected" /></div>
         <PolicyGroups tenant={tenant} catalogs={new Map(loader.loaded.map(l => [l.catalog.platform, l.catalog]))} rows={shown} selected={selected} onToggle={k => setSelected(s => { const next = new Set(s); next.has(k) ? next.delete(k) : next.add(k); return next })} />
         <ActionBar summary={`${selected.size} selected`} error={loadError} back={{ onClick: () => go("types") }}>
           <button type="button" className={button} disabled={!selected.size} onClick={() => setSelected(new Set())}>Clear</button>

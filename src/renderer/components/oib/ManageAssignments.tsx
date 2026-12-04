@@ -192,9 +192,8 @@ export function ManageAssignments({ selections }: { selections: Selections }) {
           {conflictRead.key === conflictTargetKey && !conflictRead.busy && conflictRead.error && <p role="alert" className="rounded-2xl bg-red-50 p-4 text-sm text-red-800">Could not fully check assignment overlap for conflicting policies. {conflictRead.error}</p>}
           {conflictRead.key === conflictTargetKey && <ConflictNotice entries={overlappingConflictAssignments(currentConflicts, conflictRead.assignments).map(({ conflict, targets }) => ({
             conflict,
-            detail: targets.map(target => target === "all-users" ? "both target all users" : target === "all-devices" ? "both target all devices" : `both target ${conflictRead.groupNames[target.slice("group:".length)] ?? target.slice("group:".length)}`).join(", "),
-          }))} title="Conflicting policies share assigned targets"
-          description="These conflicting policies are assigned to at least one of the same groups or broad targets." />}
+            detail: "Both target " + targets.map(target => target === "all-users" ? "All users" : target === "all-devices" ? "All devices" : conflictRead.groupNames[target.slice("group:".length)] ?? "the same group").join(", "),
+          }))} title="Conflicting policies share assigned targets" />}
         </div>}
         {snapshotRead.key === snapshotKey && snapshotRead.busy && <p role="status" className="mb-3 text-sm text-gray-600">Saving the assignment status for the Overview…</p>}
         {snapshotRead.key === snapshotKey && snapshotRead.error && <p role="alert" className="mb-3 rounded-2xl bg-red-50 p-4 text-sm text-red-800">{snapshotRead.error} The Overview will keep showing the previous saved assignment status.</p>}

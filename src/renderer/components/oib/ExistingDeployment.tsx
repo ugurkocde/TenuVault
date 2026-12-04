@@ -205,8 +205,7 @@ export function ExistingDeployment({ selections }: { selections: Selections }) {
           <StatCard label="With other copies" value={count("legacy")} />
         </div>
         <MatchNotes loaded={loader.loaded} legacy />
-        <div className="mt-4"><ConflictNotice entries={currentConflicts.map(conflict => ({ conflict }))} title="Conflicting policies in the tenant"
-          description="Both policies in each pair are present in the tenant and may apply conflicting settings. This does not block deployment." /></div>
+        <div className="mt-4"><ConflictNotice entries={currentConflicts.map(conflict => ({ conflict }))} title="Conflicting policies in the tenant" /></div>
         <div className="mt-5 flex flex-wrap items-center gap-2">
           <div className="flex flex-wrap gap-2" role="group" aria-label="Filter policies">
             {FILTERS.map(f => <button key={f} type="button" aria-pressed={filter === f} onClick={() => setFilter(f)} className={cn("rounded-full border px-4 py-2 text-sm transition-colors", filter === f ? "border-transparent bg-primary text-primary-foreground" : "border-gray-200 text-gray-600 hover:bg-gray-50")}>{filterLabel(f)} ({count(f)})</button>)}
