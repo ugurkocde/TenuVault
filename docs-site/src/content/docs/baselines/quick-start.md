@@ -163,11 +163,10 @@ or selecting **Refresh** only reloads that result. **Rescan tenant** reads Graph
 failure leaves the earlier result intact. A scan can take several minutes in a large tenant.
 
 **Coverage and limitations** lists policy types and data that were not assessed. The scan
-compares native identifiers within compatible Settings Catalog, administrative template, legacy
-intent, OMA-URI, device configuration, Windows update and app-protection formats. It does not
-guess equivalence between different formats. Collections/grouped rules, secret/reference values,
-opaque payloads and unsupported types (including app configuration, compliance and scripts)
-require manual review. Unreadable or omitted settings are never counted as clean.
+matches native setting IDs across Settings Catalog and modern Endpoint Security policies with
+the same platform set. It also compares compatible administrative template, OMA-URI, device
+configuration, Windows update and app-protection formats. Legacy Endpoint Security intents,
+app configuration, compliance, scripts, grouped rules and secret or opaque values require manual review.
 Explicit **Not configured** values are excluded when identifiable; numeric option IDs are not
 assumed to mean Not configured. Flat profiles can include defaults returned by Graph.
 
@@ -261,6 +260,8 @@ The backup choice is the same as for deployments. Each change is recorded as a r
 ### Review an in-place update
 
 For Settings Catalog, Endpoint security, compliance, device configuration and driver update policies, TenuVault compares the installed release, the tenant policy and the new release. Each policy shows how many customizations are kept, how many settings take the new value and which differences need a choice. For a setting that changed on both sides, choose **Keep mine** or **Take new**. Accepted values default to **Keep mine**. Other conflicts default to **Take new**.
+
+In the update review and **Fix drift**, **Create a new, unassigned policy** is selected by default. It creates a policy under the release name and keeps the original policy and its assignments intact. Choose **Replace the existing policy** to apply the reviewed settings in place.
 
 If TenuVault cannot find the installed release, accepted customizations guide the default choices. Review those choices before continuing. The review lists accepted settings removed from the baseline. Their records are retired after a confirmed update succeeds. Administrative templates take the new version in full, and the review lists documented customizations that will be replaced.
 

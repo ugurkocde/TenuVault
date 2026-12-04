@@ -1,3 +1,4 @@
+import type { ExistingPolicyAction } from "../../../shared/oib/types"
 import { typeForFolder, type Item } from "../../../shared/intune/registry"
 import { parsePolicies, type BaselinePolicy } from "../../../shared/frameworks/policies"
 import { frameworks, type Framework } from "../../../shared/frameworks/catalog"
@@ -458,7 +459,7 @@ export function archiveBaseline(deps: FeatureDeps, tenantId: string, id: string,
  * different platform or template are left out and reported. Deploying a baseline of another
  * tenant needs that tenant in `targetTenants`; both tenants need an active Pro or MSP entitlement, including Pro trials.
  */
-export async function deployVersion(deps: FeatureDeps, context: { tenantId: string; targetTenants: string[] }, input: { baselineId: string; sourceTenantId: string | null; version: number | null; policyKeys: string[] | null; title: string | null; ticket: string | null }, actor: Actor): Promise<{ deployment: Stored<DeploymentRecord>; changeSet: Stored<ChangeSetRecord> }> {
+export async function deployVersion(deps: FeatureDeps, context: { tenantId: string; targetTenants: string[] }, input: { baselineId: string; sourceTenantId: string | null; version: number | null; policyKeys: string[] | null; existingPolicyAction?: ExistingPolicyAction; title: string | null; ticket: string | null }, actor: Actor): Promise<{ deployment: Stored<DeploymentRecord>; changeSet: Stored<ChangeSetRecord> }> {
   const target = context.tenantId
   const owner = input.sourceTenantId && input.sourceTenantId.toLowerCase() !== target ? requireSourceTenant({ ...context, deps }, input.sourceTenantId) : target
   const baseline = getBaseline(deps, owner, input.baselineId)
@@ -486,7 +487,10 @@ export async function deployVersion(deps: FeatureDeps, context: { tenantId: stri
       blocked(`${policy.nonPortable.length} setting${policy.nonPortable.length === 1 ? "" : "s"} cannot be deployed (secret or tenant-specific values). Remove them in the editor first.`)
       continue
     }
-    const matches = existing.filter((entry) => typeof entry.name === "string" && keyOf(entry.name) === policy.key)
+    const createUnassigned = input.existingPolicyAction === "new-unassigned"
+    const matches = existing.filter((entry) => typeof entry.name === "string" && (createUnassigned
+      ? entry.name.toLowerCase() === policy.name.toLowerCase()
+      : keyOf(entry.name) === policy.key))
     if (matches.length > 1) {
       blocked(`${matches.length} tenant policies have this name; rename or remove duplicates in Intune first.`)
       continue
@@ -510,13 +514,18 @@ export async function deployVersion(deps: FeatureDeps, context: { tenantId: stri
     }
     const sanitized = sanitizeSnapshot(type, live)
     const blocker = updateBlocker(policy.snapshot, sanitized.snapshot) ?? (sanitized.redacted || containsRedaction(sanitized.snapshot) ? "The tenant policy holds values Intune masks; it cannot be overwritten automatically." : null)
-    if (blocker) {
+    if (blocker && !createUnassigned) {
       blocked(blocker)
       continue
     }
     const body = proposedBody(policy, sanitized.snapshot)
     if (policyHash(replaceTenantVariables(body, target)) === policyHash(sanitized.snapshot)) {
       planned.push({ key: policy.key, name: policy.name, action: "unchanged", reason: "The tenant policy already matches this version.", outcome: null })
+      continue
+    }
+    if (createUnassigned) {
+      operations.push({ policyKey: policy.key, folder: FOLDER, action: "create", proposed: proposedBody(policy, null), assignments: null, source })
+      planned.push({ key: policy.key, name: policy.name, action: "create", reason: null, outcome: "pending" })
       continue
     }
     operations.push({ policyKey: policy.key, folder: FOLDER, action: "update", targetId: id, proposed: body, assignments: null, source })

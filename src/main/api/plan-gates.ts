@@ -18,7 +18,7 @@ function isBulk(body: Record<string, unknown>): boolean {
  * changing assignments are paid, and a drift fix needs drift revert.
  */
 function oibApprovalFeatures(link: OibApprovalLink): Feature[] {
-  if (link.kind === "undo" || link.action === "create") return []
+  if (link.kind === "undo" || (link.action === "create" && !link.fromExistingPolicy)) return []
   return [link.kind === "fix" ? "driftRevert" : "replaceRestore"]
 }
 

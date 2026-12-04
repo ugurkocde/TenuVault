@@ -367,7 +367,7 @@ describe("/api/custom-baselines", () => {
     const context = setup()
     const baseline = await customize(context)
     const existing = context.tenantA.addPolicy({ ...(policy(`${FIREWALL} - v3.7`, [setting("f", "f_OLD")]) as Item & { name: string }), roleScopeTagIds: ["7"], assignments: [{ id: "a1", target: { "@odata.type": "#microsoft.graph.groupAssignmentTarget", groupId: "44444444-4444-4444-4444-444444444444" } }] })
-    const deployed = await context.post({ action: "deploy", id: baseline.id })
+    const deployed = await context.post({ action: "deploy", id: baseline.id, existingPolicyAction: "replace" })
     expect(deployed.status).toBe(200)
     const { deployment, changeSet } = deployed.body
     expect(changeSet.origin).toEqual({ workflow: "custom-baseline", recordId: deployment.id })
@@ -400,6 +400,26 @@ describe("/api/custom-baselines", () => {
     expect(rolled.body.changeSet.status).toBe("applied")
     expect(rolled.body.record.status).toBe("rolled-back")
     expect(context.tenantA.policies.has(created.id as string)).toBe(false)
+  })
+
+  it("creates an unassigned release alongside an older policy and records the deployment", async () => {
+    const context = setup()
+    const baseline = await customize(context)
+    const existing = context.tenantA.addPolicy({ ...(policy(`${FIREWALL} - v3.7`, [setting("f", "f_OLD")]) as Item & { name: string }),
+      assignments: [{ target: { "@odata.type": "#microsoft.graph.allDevicesAssignmentTarget" } }],
+    })
+    const before = structuredClone(existing)
+    const planned = await context.post({ action: "deploy", id: baseline.id, existingPolicyAction: "new-unassigned" })
+    expect(planned.status).toBe(200)
+    const { changeSet, deployment } = planned.body
+    expect(changeSet.operations.map((entry: { action: string }) => entry.action)).toEqual(["create", "create"])
+    const applied = await approveAndApply(context, deployment.id, changeSet.id)
+    expect(applied.body.changeSet.status).toBe("applied")
+    expect(context.tenantA.policies.get(String(existing.id))).toEqual(before)
+    const copy = [...context.tenantA.policies.values()].find(entry => entry.id !== existing.id && String(entry.name).startsWith(FIREWALL))
+    expect(copy).toMatchObject({ name: expect.stringMatching(/v3\.8$/), assignments: [] })
+    expect(context.tenantA.writeCount(entry => entry.path.includes("/assign"))).toBe(0)
+    expect((await context.post({ action: "list" })).body.deployments[0]).toMatchObject({ id: deployment.id, status: "applied" })
   })
 
   it("deletes a baseline that was never deployed with its versions, rebases and comparisons, keeping shared sources", async () => {

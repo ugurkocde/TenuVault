@@ -115,6 +115,11 @@ describe("planGuard for frameworks and OpenIntuneBaseline", () => {
     const fix = () => oib({ action: "oib-fix", platform: "windows", items: [{ source: "a", mode: "update", targetId: "x" }] })
     expect((await community(deploy("update")))?.status).toBe(402)
     expect((await community(fix()))?.status).toBe(402)
+    for (const action of ["oib-deploy", "oib-fix"]) {
+      const alongside = () => oib({ action, existingPolicyAction: "new-unassigned", items: [{ source: "a", mode: "update", targetId: "x" }] })
+      expect((await community(alongside()))?.status).toBe(402)
+      expect(await pro(alongside())).toBeNull()
+    }
     expect(await community(deploy("create"))).toBeNull()
     expect(await pro(deploy("update"))).toBeNull()
     expect(await pro(fix())).toBeNull()

@@ -280,6 +280,8 @@ export interface OibMergeReview {
   blockers: string[]
 }
 
+export type ExistingPolicyAction = "replace" | "new-unassigned"
+
 export interface DeployItem {
   source: string
   mode: "create" | "update"

@@ -43,9 +43,13 @@ Change set reviews, tenant comparisons and OIB updates of a baseline show the sa
 
 Secret values are never stored. A setting with a secret value, or one that references a tenant-specific reusable setting, is marked **not portable** and cannot be deployed until you remove it from the baseline.
 
+You can save draft versions before any deployment. Earlier saved versions stay available in version history.
+
 ## Deploy
 
-**Deploy** plans the change against the target tenant: a policy with the same name (without its version suffix) is updated in place and keeps its assignments and scope tags; any other policy is created unassigned with the Default scope tag. TenuVault then shows a change set to review, approve and apply. A backup runs before anything is written, every write is read back, and a rollback is available as a new reviewed change set. Assignments are never written. A change set holds at most 25 policies.
+**Deploy** plans the change against the target tenant. By default, **Create a new, unassigned policy** creates the version's policy with the Default scope tag. Existing policies keep their settings and assignments. **Replace the existing policy** matches by name without the version suffix and keeps the existing assignments and scope tags.
+
+TenuVault shows a change set to review, approve and apply. A backup runs before writes, every write is read back, and a rollback is available as a new reviewed change set. A change set holds up to 25 policies.
 
 OIB placeholders such as `%OrganizationId%` use the target tenant ID for deployment and tenant comparisons; saved sources and baseline versions keep the placeholder.
 

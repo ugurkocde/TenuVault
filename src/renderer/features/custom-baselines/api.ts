@@ -1,3 +1,4 @@
+import type { ExistingPolicyAction } from "../../../shared/oib/types"
 import type { Tenant } from "~/contexts/TenantContext"
 import { featureCall } from "../../lib/feature-api"
 import type { BaselineRecord, ComparisonRecord, DeploymentRecord, RebaseRecord, VersionRecord } from "../../../main/features/custom-baselines/service"
@@ -56,9 +57,9 @@ export const discardRebase = (tenant: Tenant, rebaseId: string) => featureCall<{
  * Deploys a version into `target`. For a baseline of another tenant the owner is named as
  * `sourceTenantId` and in `targetTenants`, so the main process checks both licenses.
  */
-export const deployBaseline = (target: Tenant, owner: string, id: string, version: number, policyKeys: string[] | null) => {
+export const deployBaseline = (target: Tenant, owner: string, id: string, version: number, policyKeys: string[] | null, existingPolicyAction: ExistingPolicyAction) => {
   const own = target.credentials?.tenantId.toLowerCase() === owner.toLowerCase()
-  return featureCall<{ deployment: Deployment; changeSet: ChangeSet }>(PATH, target, "deploy", { id, version, policyKeys, ...(own ? {} : { sourceTenantId: owner, targetTenants: [{ tenantId: owner }] }) })
+  return featureCall<{ deployment: Deployment; changeSet: ChangeSet }>(PATH, target, "deploy", { id, version, policyKeys, existingPolicyAction, ...(own ? {} : { sourceTenantId: owner, targetTenants: [{ tenantId: owner }] }) })
 }
 export const compareTenant = (tenant: Tenant, id: string, version: number, source: "backup" | "live") => featureCall<{ comparison: Comparison }>(PATH, tenant, "compare-tenant", { id, version, source })
 export const compareFramework = (tenant: Tenant, id: string, version: number, framework: FrameworkInput) => featureCall<{ comparison: Comparison }>(PATH, tenant, "compare-framework", { id, version, framework })

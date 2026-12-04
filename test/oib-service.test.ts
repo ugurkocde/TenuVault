@@ -370,7 +370,7 @@ describe("deployments", () => {
     vi.stubGlobal("fetch", world(state, writes))
     await source()
     // Undo uses the previous version saved in the run, so an update may skip the backup.
-    const run = await handleOib({ ...base, storageAccountName: null, action: "oib-deploy", commit, backup: { mode: "none" }, items: [{ source: SC, mode: "update", targetId: EXISTING }] }) as OibRun
+    const run = await handleOib({ ...base, storageAccountName: null, action: "oib-deploy", commit, backup: { mode: "none" }, existingPolicyAction: "replace", items: [{ source: SC, mode: "update", targetId: EXISTING }] }) as OibRun
     expect(run).toMatchObject({ backupMode: "none", commit, failed: [], created: [], updated: [{ id: EXISTING, name: "Win - OIB - SC - Test - v3.8", previousName: "Win - OIB - SC - Test - v3.1" }] })
     expect(run.backupFolder).toBeUndefined()
     expect(run.updated[0]).not.toHaveProperty("before")
@@ -385,6 +385,29 @@ describe("deployments", () => {
     expect(undone).toMatchObject({ run: null, results: [{ action: "restored", done: true, name: "Win - OIB - SC - Test - v3.1" }] })
     expect(state.policies[0]).toMatchObject({ name: "Win - OIB - SC - Test - v3.1", value: 7 })
     expect(await handleOib({ action: "oib-runs", tenantId })).toEqual({ runs: [] })
+  })
+
+  it.each(["oib-deploy", "oib-fix"] as const)("%s can create an unassigned copy under the release name", async action => {
+    const writes: string[] = []
+    const original = { id: EXISTING, name: "Win - OIB - SC - Test - v3.1", value: 7, tags: ["12"] }
+    const assignments = [{ target: { groupId: DEVICES } }]
+    const state: Tenant = { policies: [structuredClone(original)], assignments: { [EXISTING]: structuredClone(assignments) } }
+    vi.stubGlobal("fetch", world(state, writes))
+    await source()
+    const run = await handleOib({ ...base, storageAccountName: null, action, commit, backup: { mode: "none" },
+      existingPolicyAction: "new-unassigned", items: [{ source: SC, mode: "update", targetId: EXISTING,
+        ...(action === "oib-fix" && { fixSetting: "device_vendor_msft_test" }) }],
+    }) as OibRun
+    expect(run).toMatchObject({ updated: [], failed: [], created: [{ id: CREATED, name: "Win - OIB - SC - Test - v3.8" }] })
+    expect(writes).toHaveLength(1)
+    expect(writes[0]).toMatch(/^POST deviceManagement\/configurationPolicies /)
+    const created = JSON.parse(writes[0]!.slice(writes[0]!.indexOf(" {") + 1))
+    expect(created.name).toBe("Win - OIB - SC - Test - v3.8")
+    expect(created.settings[0].settingInstance.simpleSettingValue.value).toBe(1)
+    expect(created).not.toHaveProperty("assignments")
+    expect(state.policies).toEqual([original])
+    expect(state.assignments).toEqual({ [EXISTING]: assignments })
+    expect(await handleOib({ action: "oib-runs", tenantId })).toMatchObject({ runs: [{ runId: run.runId, created: [{ id: CREATED }] }] })
   })
 
   it("undo leaves a policy the admin deleted since the run deleted and reports it, instead of recreating it", async () => {
@@ -1023,7 +1046,7 @@ describe("Policy Validation", () => {
     const state: Tenant = { policies: [{ id: EXISTING, name: "Win - OIB - SC - Test - v3.8", value: 3 }] }
     vi.stubGlobal("fetch", world(state, writes))
     await source()
-    const run = await handleOib({ ...base, action: "oib-fix", commit, backup: { mode: "new" }, items: [{ source: SC, mode: "update", targetId: EXISTING }] }) as OibRun
+    const run = await handleOib({ ...base, action: "oib-fix", commit, backup: { mode: "new" }, existingPolicyAction: "replace", items: [{ source: SC, mode: "update", targetId: EXISTING }] }) as OibRun
     expect(run).toMatchObject({ kind: "fix", backupMode: "new", backupFolder: "backup-1", updated: [{ id: EXISTING }] })
     expect(state.policies[0]!.value).toBe(1)
     const validation = await handleOib({ ...base, action: "oib-validate", commit, save: false, items: [{ source: SC, targetId: EXISTING }] }) as ValidationRun

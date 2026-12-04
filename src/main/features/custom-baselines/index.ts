@@ -233,7 +233,11 @@ export function routes(deps: FeatureDeps, sources: CustomBaselineSources = defau
       if (body.policyKeys !== undefined && body.policyKeys !== null && (!Array.isArray(body.policyKeys) || body.policyKeys.length > 200)) throw new FeatureError("Invalid policies")
       const policyKeys = Array.isArray(body.policyKeys) ? body.policyKeys.map((entry) => key(entry, "policy")) : null
       const sourceTenantId = body.sourceTenantId === undefined || body.sourceTenantId === null ? null : text(body, "sourceTenantId", 100)
-      const result = await deployVersion(deps, { tenantId, targetTenants }, { baselineId: idOf(body), sourceTenantId, version: versionOf(body), policyKeys, title: optionalText(body, "title", 200), ticket: optionalText(body, "ticket", 200) }, actor)
+      const existingPolicyAction = body.existingPolicyAction
+      if (existingPolicyAction !== undefined && existingPolicyAction !== "replace" && existingPolicyAction !== "new-unassigned") {
+        throw new FeatureError("Choose how to deploy updates to existing policies.")
+      }
+      const result = await deployVersion(deps, { tenantId, targetTenants }, { baselineId: idOf(body), sourceTenantId, version: versionOf(body), policyKeys, existingPolicyAction, title: optionalText(body, "title", 200), ticket: optionalText(body, "ticket", 200) }, actor)
       return { deployment: plainOf(result.deployment), changeSet: result.changeSet }
     },
 

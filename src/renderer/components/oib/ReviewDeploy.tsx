@@ -10,7 +10,8 @@ import { settingsHref } from "../../lib/settings-section"
 import { cn } from "~/lib/utils"
 import { queryClient } from "~/lib/query-client"
 import { assignsAnything, specGroupIds } from "../../../shared/oib/assignments"
-import { OIB_BACKUP_REUSE_MINUTES, OIB_PLATFORMS, type OibBackupOptions, type OibMergeReview, type OibSettingChoice, type OibRecentBackup, type OibRun } from "../../../shared/oib/types"
+import { OIB_BACKUP_REUSE_MINUTES, OIB_PLATFORMS, type ExistingPolicyAction, type OibBackupOptions, type OibMergeReview, type OibSettingChoice, type OibRecentBackup, type OibRun } from "../../../shared/oib/types"
+import { ExistingPolicyActionSelect } from "./ExistingPolicyActionSelect"
 import { AssignmentEditor, assignmentReady, assignmentSummary, assignmentTargets, newAssignment, specFor, type AssignmentData } from "./AssignmentEditor"
 import { PlanBadge } from "../UpgradeNote"
 import { button, errorText, listJoin, minutesAgo, oibRequest, primary, Toggle, useOibTenant, versionsLabel, type OibTenant } from "./common"
@@ -78,7 +79,7 @@ const undoText = (kind: "deploy" | "fix") => kind === "fix" ? "Undo puts back th
 const skipText = (kind: "deploy" | "fix") => `${undoText(kind)} Those saved versions are kept on this device only, for the most recent runs; without a backup they are the only copy.`
 
 /** What the latest deployment of a tenant, kind and flow was started with: lets a failed backup be retried and a returning flow know its platforms. */
-interface Attempt { batches: DeployBatch[]; choice: BackupRequest["mode"]; assignment: AssignmentData; extraAssignments: Record<string, AssignmentData>; alsoDeploy: string[] }
+interface Attempt { batches: DeployBatch[]; choice: BackupRequest["mode"]; assignment: AssignmentData; extraAssignments: Record<string, AssignmentData>; alsoDeploy: string[]; existingPolicyAction: ExistingPolicyAction }
 const attempts = new Map<string, Attempt>()
 const attemptKey = (tenantId: string, kind: "deploy" | "fix", flow: OibFlow) => `${tenantId}\n${kind}\n${flow}`
 
@@ -109,6 +110,7 @@ export function ReviewDeploy({ batches: given, flow, kind = "deploy", onBack, ba
   const tenants = useTenants()
   const job = useOibJob<DeployOutcome[]>(tenant?.tenantId, { kind, flow })
   const blocking = useBlockingJob(tenant?.tenantId, kind)
+  const [existingPolicyAction, setExistingPolicyAction] = useState<ExistingPolicyAction>("new-unassigned")
   const [phase, setPhase] = useState<"review" | "confirm">("review")
   const [assignment, setAssignment] = useState<AssignmentData>(() => newAssignment())
   // Groups exist per tenant, so each tenant of Also deploy to gets its own choices.
@@ -138,6 +140,10 @@ export function ReviewDeploy({ batches: given, flow, kind = "deploy", onBack, ba
 
   const items = batches.flatMap(b => b.items)
   const creates = items.filter(i => i.mode === "create"), updates = items.filter(i => i.mode === "update")
+  const createUnassigned = updates.length > 0 && existingPolicyAction === "new-unassigned"
+  const updateSummary = createUnassigned ? plural(updates.length, "unassigned copy", "unassigned copies") : plural(updates.length, "update in place", "updates in place")
+  const undoDescription = createUnassigned ? "Undo deletes the policies created in this run." : undoText(kind)
+  const deployVerb = createUnassigned ? "create unassigned" : kind === "fix" ? "reset" : "deploy"
   const storage = !!tenant?.storageAccountName
   const bulk = can("bulkActions")
   // Updates point at policies of this tenant, so only new policies can go to other tenants.
@@ -191,7 +197,7 @@ export function ReviewDeploy({ batches: given, flow, kind = "deploy", onBack, ba
   const request: BackupRequest = mode === "reuse" ? { mode, folder: backup.recent!.folder } : { mode }
   const noun = kind === "fix" ? "drift fix" : "deployment"
   const backupLabel = mode === "reuse" ? `Use the backup from ${minutesAgo(backup.recent!.ageMinutes)}` : mode === "new" ? "Back up the affected policy types first" : "No backup"
-  const updateNames = updates.map(u => u.targetName && u.targetName !== u.name ? `${u.targetName}, updating to ${u.name ?? u.source}` : u.name ?? u.source)
+  const updateNames = updates.map(u => !createUnassigned && u.targetName && u.targetName !== u.name ? `${u.targetName}, updating to ${u.name ?? u.source}` : u.name ?? u.source)
 
   function deploy() {
     setError("")
@@ -211,7 +217,7 @@ export function ReviewDeploy({ batches: given, flow, kind = "deploy", onBack, ba
             context.update({ detail: targets.length > 1 || batches.length > 1 ? `${target.name}, ${OIB_PLATFORMS[batch.platform].label}` : undefined })
             const spec = specOf(target, index, batch)
             const run = await oibRequest<OibRun>({ action: kind === "fix" ? "oib-fix" : "oib-deploy", tenantId: target.tenantId, appId: target.appId, storageAccountName: target.storageAccountName,
-              ...(justification.trim() ? { justification: justification.trim() } : {}), platform: batch.platform, commit: batch.commit, ...(batch.tag ? { tag: batch.tag } : {}), items: batch.items.map(deployItem), backup: backupRequest,
+              ...(justification.trim() ? { justification: justification.trim() } : {}), platform: batch.platform, commit: batch.commit, ...(batch.tag ? { tag: batch.tag } : {}), items: batch.items.map(deployItem), backup: backupRequest, existingPolicyAction,
               ...(spec && batch.items.some(i => i.mode === "create") ? { assignments: spec } : {}), ...(index > 0 ? { bulk: true } : {}) })
             live.push({ tenantId: target.tenantId, tenantName: target.name, platform: batch.platform, run, backup: backupRequest })
             context.setResult([...outcomes, ...live])
@@ -226,7 +232,7 @@ export function ReviewDeploy({ batches: given, flow, kind = "deploy", onBack, ba
         }
         return outcomes
       })
-      attempts.set(attemptKey(tenant!.tenantId, kind, flow), { batches: reviewedBatches, choice: mode, assignment, extraAssignments, alsoDeploy })
+      attempts.set(attemptKey(tenant!.tenantId, kind, flow), { batches: reviewedBatches, choice: mode, assignment, extraAssignments, alsoDeploy, existingPolicyAction })
       setPhase("review"); setAcknowledged(false); setRetry(null)
     } catch (e) {
       setError(errorText(e))
@@ -250,7 +256,7 @@ export function ReviewDeploy({ batches: given, flow, kind = "deploy", onBack, ba
     const skipped = notDeployed.filter(o => o.tenantId === tenant.tenantId).map(o => o.platform)
     const again = attempt ? nothingDeployed ? attempt.batches : attempt.batches.filter(b => skipped.includes(b.platform)) : []
     const retryWith = (to: "review" | "confirm") => () => {
-      setRetry(again); setChoice(attempt!.choice); setAssignment(attempt!.assignment); setExtraAssignments(attempt!.extraAssignments); setAlsoDeploy(nothingDeployed ? attempt!.alsoDeploy : []); setAcknowledged(false); setPhase(to)
+      setRetry(again); setExistingPolicyAction(attempt!.existingPolicyAction); setChoice(attempt!.choice); setAssignment(attempt!.assignment); setExtraAssignments(attempt!.extraAssignments); setAlsoDeploy(nothingDeployed ? attempt!.alsoDeploy : []); setAcknowledged(false); setPhase(to)
     }
     const actions: NextAction[] = view !== "result" ? [] : again.length
       ? [{ label: "Try again", onClick: retryWith("confirm"), primary: true }, { label: "Choose a different backup option", onClick: retryWith("review") }, ...next(job!).filter(a => !a.primary)]
@@ -273,25 +279,27 @@ export function ReviewDeploy({ batches: given, flow, kind = "deploy", onBack, ba
       ? `In ${name}: ${assignmentSummary(data, targets).join("; ")}.${missing ? ` ${groupCheckNotice}` : ""}`
       : `In ${name} they stay unassigned.`
     const sentences = [
-      `${kind === "fix" ? "Reset" : "Change"} ${tenant.name}${extras.length ? ` and ${plural(extras.length, "other tenant", "other tenants")} (${listJoin(extras.map(t => t.name))}), one after another` : ""}, using OpenIntuneBaseline ${versionsLabel(batches)}.`,
+      `${kind === "fix" && !createUnassigned ? "Reset policies in" : "Deploy to"} ${tenant.name}${extras.length ? ` and ${plural(extras.length, "other tenant", "other tenants")} (${listJoin(extras.map(t => t.name))}), one after another` : ""}, using OpenIntuneBaseline ${versionsLabel(batches)}.`,
       creates.length ? `Create ${plural(creates.length, "policy", "policies")}${extras.length ? ` in each tenant` : ""}. ${[assignedIn(tenant.name, assignment, primaryMissing), ...extras.map(t => assignedIn(t.name, extraAssignment(t.tenantId), !!extraMissing.get(t.tenantId)))].join(" ")}` : "",
-      updates.length ? `${kind === "fix" ? "Reset the selected drift" : `Apply the reviewed update to ${plural(updates.length, "existing policy", "existing policies")}`}. Assignments, filters and scope tags stay as they are.` : "",
+      updates.length && (createUnassigned
+        ? `Create ${updateSummary} with the reviewed settings. The existing policies keep their settings and assignments.`
+        : `${kind === "fix" ? "Reset the selected drift" : `Apply the reviewed update to ${plural(updates.length, "existing policy", "existing policies")}`}. Assignments, filters and scope tags stay as they are.`),
       mode === "reuse" ? `No new backup: the complete backup from ${minutesAgo(backup.recent!.ageMinutes)} (${backup.recent!.folder}) is used.`
         : mode === "new" ? `First back up the policy types this ${noun} changes${extras.length ? " in each tenant" : ""}. If the backup fails, nothing is changed.`
-        : `No backup is taken. ${undoText(kind)}`,
+        : `No backup is taken. ${undoDescription}`,
     ].filter(Boolean)
     return <div>
       {title}
       <ul className="mt-4 space-y-2 rounded-2xl bg-gray-50 p-5 text-sm text-gray-800">{sentences.map(s => <li key={s}>{s}</li>)}</ul>
       {notes && <div className="mt-4">{notes}</div>}
       {approval && <div className="mt-5"><JustificationField value={justification} onChange={setJustification} /></div>}
-      {updates.length > 0 && <div className="mt-5"><Toggle checked={acknowledged} onChange={setAcknowledged} label={kind === "fix" ? "Reset the selected settings to the OIB values" : "Apply the reviewed settings to the existing policies"}>
-        {mergeReviews.some(review => review.removed.length > 0) ? "Accepted customizations listed as no longer in the baseline are retired after the update succeeds." : undefined}
+      {updates.length > 0 && <div className="mt-5"><Toggle checked={acknowledged} onChange={setAcknowledged} label={createUnassigned ? "Create unassigned policies with the reviewed settings" : kind === "fix" ? "Reset the selected settings to the OIB values" : "Apply the reviewed settings to the existing policies"}>
+        {!createUnassigned && mergeReviews.some(review => review.removed.length > 0) ? "Accepted customizations listed as no longer in the baseline are retired after the update succeeds." : undefined}
       </Toggle></div>}
       <ActionBar summary={blocking ? `${blocking.label} is still running. Wait for it to finish first.` : undefined} error={error} back={{ label: "Back to the review", onClick: () => setPhase("review") }}>
         <button type="button" className={primary} disabled={!!blocking || !mergeReady || !assignmentsReady || accessIssues.length > 0 || accessPending || extrasBlocked || (updates.length > 0 && !acknowledged) || (approval && !justification.trim())} onClick={deploy}>
           {kind === "fix" ? <RotateCcw className="h-4 w-4" aria-hidden="true" /> : <Rocket className="h-4 w-4" aria-hidden="true" />}
-          {mode === "new" ? `Back up and ${kind === "fix" ? "reset" : "deploy"}` : kind === "fix" ? "Reset the policy" : "Deploy"}{extras.length ? ` to ${extras.length + 1} tenants` : ""}
+          {mode === "new" ? `Back up and ${deployVerb}` : createUnassigned ? "Create unassigned" : kind === "fix" ? "Reset the policy" : "Deploy"}{extras.length ? ` to ${extras.length + 1} tenants` : ""}
         </button>
       </ActionBar>
     </div>
@@ -303,9 +311,10 @@ export function ReviewDeploy({ batches: given, flow, kind = "deploy", onBack, ba
       <Row label="Tenant">{tenant.name}{extras.length > 0 && <span className="text-gray-600">, then {listJoin(extras.map(t => t.name))}</span>}</Row>
       <Row label="Version">{versionsLabel(batches)}</Row>
       {creates.length > 0 && <Row label="New policies"><Names summary={plural(creates.length, "policy is created", "policies are created")} names={creates.map(c => c.name ?? c.source)} /></Row>}
-      {updates.length > 0 && <Row label="Updated in place"><Names summary={plural(updates.length, "policy to update", "policies to update")} names={updateNames} /></Row>}
+      {updates.length > 0 && <Row label={createUnassigned ? "Unassigned copies" : "Updated in place"}><Names summary={updateSummary} names={updateNames} /></Row>}
       <Row label="Backup">{backup.loading ? "Checking the latest backup" : backupLabel}</Row>
     </dl>
+    {updates.length > 0 && <div className="mt-4"><ExistingPolicyActionSelect value={existingPolicyAction} onChange={setExistingPolicyAction} /></div>}
     {kind === "deploy" && updates.length > 0 && <section className="mt-4 space-y-3" aria-label="Review customizations">
       {reviews.some(review => review.isFetching) && <p role="status" className="text-sm text-gray-600">Comparing customizations with the new version.</p>}
       {reviewError && <p role="alert" className="text-sm text-red-800">{errorText(reviewError)} <button type="button" className="underline" onClick={() => { for (const review of reviews) if (review.isError) void review.refetch() }}>Retry</button></p>}
@@ -318,7 +327,7 @@ export function ReviewDeploy({ batches: given, flow, kind = "deploy", onBack, ba
           {!review.baseKnown && !review.warnings.length && <p className="mt-2 text-gray-600">The installed release could not be found. Accepted customizations default to Keep mine and other differences default to Take new.</p>}
           {review.blockers.map(blocker => <p role="alert" key={blocker} className="mt-2 text-red-800">{blocker}</p>)}
           {review.warnings.map(warning => <p key={warning} className="mt-2 text-amber-900">{warning}</p>)}
-          {review.removed.length > 0 && <p className="mt-2 text-amber-900">No longer in the baseline. Acceptances are retired after a successful update.</p>}
+          {review.removed.length > 0 && <p className="mt-2 text-amber-900">No longer in the baseline.{!createUnassigned && " Acceptances are retired after a successful update."}</p>}
           {review.removed.length > 0 && <ul className="list-disc pl-5">{review.removed.map(setting => <li key={setting.key}>{setting.label}</li>)}</ul>}
           {review.conflicts.map(conflict => <div key={conflict.key} className="mt-2 grid gap-2 rounded-xl bg-white p-3 sm:grid-cols-[1fr_auto]">
             <div className="min-w-0">
@@ -341,7 +350,7 @@ export function ReviewDeploy({ batches: given, flow, kind = "deploy", onBack, ba
     {notes && <div className="mt-4">{notes}</div>}
     {credentials && accessIssues.length > 0 && <div className="mt-4"><RestoreAccess credentials={credentials} issues={accessIssues} checking={access.checking} error={access.error} onCheck={() => access.refresh(true)} /></div>}
     <div className="mt-5 space-y-5">
-      <BackupChoice storage={storage} backup={backup} mode={mode} onChoose={setChoice} noun={noun} skip={skipText(kind)} />
+      <BackupChoice storage={storage} backup={backup} mode={mode} onChoose={setChoice} noun={noun} skip={createUnassigned ? undoDescription : skipText(kind)} />
       {assigning && <section className="rounded-2xl border border-gray-200 p-4" aria-labelledby="oib-assignments-heading">
         <h4 id="oib-assignments-heading" className="text-sm font-medium text-gray-800">Assignments for new policies{extras.length ? ` in ${tenant.name}` : ""}</h4>
         <p className="mb-4 mt-1 text-xs leading-5 text-gray-500">OpenIntuneBaseline marks each policy as a device or user policy. Device groups go to device policies, user groups to user policies. Without groups the new policies stay unassigned, and nothing reaches devices until a policy is assigned. Start with a pilot group.</p>
@@ -369,11 +378,11 @@ export function ReviewDeploy({ batches: given, flow, kind = "deploy", onBack, ba
         {extras.map(t => <div key={`access-${t.tenantId}`} className="mt-4"><RestoreTargetAccess credentials={{ tenantId: t.tenantId, appId: t.appId }} folders={folders} name={t.name} onBlockedChange={reportExtraBlocked(t.tenantId)} /></div>)}
       </div>}
     </div>
-    <ActionBar summary={accessIssues.length || extrasBlocked ? "Add restore access first." : [creates.length && plural(creates.length, "new policy", "new policies"), updates.length && plural(updates.length, "update in place", "updates in place")].filter(Boolean).join(", ")} status={backup.loading ? "Checking the latest backup" : null} error={error}
+    <ActionBar summary={accessIssues.length || extrasBlocked ? "Add restore access first." : [creates.length && plural(creates.length, "new policy", "new policies"), updates.length && updateSummary].filter(Boolean).join(", ")} status={backup.loading ? "Checking the latest backup" : null} error={error}
       back={onBack ? { label: backLabel, onClick: () => { setRetry(null); onBack() } } : undefined}>
       <button type="button" className={primary} disabled={!items.length || !mergeReady || !assignmentsReady || backup.loading || accessIssues.length > 0 || accessPending || extrasBlocked} onClick={() => {
         setAcknowledged(false); setPhase("confirm")
-        if (approval && !justification.trim()) setJustification(`OpenIntuneBaseline ${versionsLabel(batches)}: ${[creates.length && plural(creates.length, "new policy", "new policies"), updates.length && plural(updates.length, "update in place", "updates in place")].filter(Boolean).join(", ")}`.slice(0, 700))
+        if (approval && !justification.trim()) setJustification(`OpenIntuneBaseline ${versionsLabel(batches)}: ${[creates.length && plural(creates.length, "new policy", "new policies"), updates.length && updateSummary].filter(Boolean).join(", ")}`.slice(0, 700))
       }}>Continue</button>
     </ActionBar>
   </div>
@@ -426,7 +435,7 @@ function backupUsed(outcome: DeployOutcome, kind: "deploy" | "fix"): string {
   const mode = run?.backupMode ?? outcome.backup?.mode
   if (mode === "reuse") return `Backup used: ${run?.backupFolder ?? (outcome.backup as { folder: string }).folder}, taken earlier.`
   if (mode === "new" && run?.backupFolder) return `Backed up first: ${run.backupFolder}.`
-  return `No backup was taken. ${undoText(kind)}`
+  return `No backup was taken. ${kind === "fix" && run?.created.length ? "Undo deletes the policy created by this run." : undoText(kind)}`
 }
 
 /** Per tenant and platform: what was created, updated, skipped or failed, and the backup used. */
@@ -445,7 +454,7 @@ export function DeployResult({ outcomes, kind = "deploy" }: { outcomes: DeployOu
     const attention = run.failed.length || run.approvals?.length
     return <div key={index} className={cn("rounded-2xl p-4 text-sm", attention ? "bg-amber-50 text-amber-950" : "bg-green-50 text-green-950")}>
       <p className="flex items-center gap-2 font-medium">{attention ? <AlertTriangle className="h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" /> : <CheckCircle2 className="h-4 w-4 shrink-0 text-green-700" aria-hidden="true" />}{name}: {runSummary(run)}</p>
-      <p className="mt-1 text-xs leading-5 opacity-90">{run.reference}. {backupUsed(outcome, kind)}{kind === "deploy" ? createdAssignments(run) : ""}</p>
+      <p className="mt-1 text-xs leading-5 opacity-90">{run.reference}. {backupUsed(outcome, kind)}{createdAssignments(run)}</p>
       {list.length > 0 && <ul className="mt-2 max-h-56 space-y-0.5 overflow-auto text-xs">{list.map((item, i) => <li key={i} className={item.tone}>{item.text}</li>)}</ul>}
     </div>
   })}</div>

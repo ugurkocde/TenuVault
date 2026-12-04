@@ -794,7 +794,9 @@ interface CustomizationOutcome {
 }
 
 async function saveInstall(run: OibRun, pack?: LoadedPack): Promise<string | null> {
-  if (!features || run.kind !== "deploy" || ![...run.created, ...run.updated].some(entry => !entry.partial)) return null
+  if (!features || (run.kind !== "deploy" && run.kind !== "fix")) return null
+  const recorded = run.kind === "fix" ? run.created : [...run.created, ...run.updated]
+  if (!recorded.some(entry => !entry.partial)) return null
   const sources = {
     ...defaultSources,
     runs: () => [run],
@@ -870,6 +872,11 @@ async function deploy(body: RecordJson, kind: OibRun["kind"]): Promise<OibRun> {
   const platform = platformOf(body.platform)
   const tenant = tenantOf(body.tenantId)
   const items = deployItems(body.items, kind)
+  const existingPolicyAction = body.existingPolicyAction
+  if (existingPolicyAction !== undefined && existingPolicyAction !== "replace" && existingPolicyAction !== "new-unassigned") {
+    throw new FrameworkError("Choose how to deploy updates to existing policies.")
+  }
+  const createUnassigned = existingPolicyAction === "new-unassigned"
   const spec = deploySpec(body, kind)
   const justification = justificationOf(body.justification)
   // Undo puts back the previous version saved in the run, so an update may skip the backup too.
@@ -913,11 +920,12 @@ async function deploy(body: RecordJson, kind: OibRun["kind"]): Promise<OibRun> {
       const existing = creates.length ? await inventory(graph, creates.map((item) => item.policy.folder)) : []
       const creator = new Restorer(graph, { mode: "copy", prefix: "", assignments: !!checked && assignsAnything(checked.spec), approvalContext })
       // A policy deleted after it was read is reported, never recreated under an ID the run would not record.
+      const unassignedCreator = createUnassigned ? new Restorer(graph, { mode: "copy", prefix: "", assignments: false, approvalContext }) : null
       const replacer = new Restorer(graph, { mode: "replace", assignments: false, recreateMissing: false, approvalContext })
       const changes: CustomizationOutcome[] = []
       for (const [index, item] of chosen.entries()) {
         const { policy } = item
-        report({ stage: `${item.mode === "create" ? "Creating" : "Updating"} ${policy.name}`, done: index, total: chosen.length })
+        report({ stage: `${item.mode === "create" || createUnassigned ? "Creating" : "Updating"} ${policy.name}`, done: index, total: chosen.length })
         let snapshot = replaceTenantVariables(policy.snapshot, tenant)
         const path = `oib/${policy.folder}/${policy.source.split("/").pop()}`
         if (item.mode === "create") {
@@ -990,6 +998,21 @@ async function deploy(body: RecordJson, kind: OibRun["kind"]): Promise<OibRun> {
             }
           } catch (error) {
             run.failed.push({ name: policy.name, error: message(error) })
+            continue
+          }
+          if (unassignedCreator) {
+            const link: OibApprovalLink = { runId: run.runId, key: randomUUID(), action: "create", kind, name: policy.name, folder: policy.folder, fromExistingPolicy: true }
+            const { id: _existingId, roleScopeTagIds: _existingTags, ...copy } = snapshot
+            const outcome = await unassignedCreator.restore(path, {
+              ...copy, [type.nameKey]: policy.name, ...(Array.isArray(policy.snapshot.roleScopeTagIds) && { roleScopeTagIds: policy.snapshot.roleScopeTagIds }), assignments: [],
+            }, link)
+            if (outcome.policyId) {
+              run.created.push({ folder: policy.folder, id: outcome.policyId, name: policy.name,
+                ...(outcome.partial ? { partial: true } : {}), ...(outcome.warnings?.length ? { warnings: outcome.warnings } : {}) })
+              saveRun(run)
+            }
+            if (awaiting(run, outcome, link)) saveRun(run)
+            else if (!outcome.success) run.failed.push({ name: policy.name, error: heldElsewhere(outcome) ?? outcome.error ?? "Creation failed; check Intune before retrying." })
             continue
           }
           // The pack's Default scope tag is for new policies; an update keeps the tenant's own tags.
