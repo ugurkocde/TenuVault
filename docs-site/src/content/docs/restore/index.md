@@ -57,6 +57,8 @@ The **Service** filter is disabled while a restore runs. Changing the service th
 
 **Choose a backup** lists every backup for the selected tenant that holds at least one item and is not still running. Each entry shows the date and time, the number of items, the size and the backup status (**Complete**, **Completed with warnings**, **Failed**, **Cancelled**, **Incomplete** or **Status unknown**). A backup that left some types out also shows its scope.
 
+A scoped cloud backup shows its profile name in the list and in **Backup History**. Expand **Newest backup per category** to see the date and profile of the latest backup that read each category in full. Select the date to open that backup when it has items to restore.
+
 Backups that stopped early are listed too, because they still hold complete snapshots of the items they saved. When you choose one, step 2 shows: "This backup did not complete fully, so some items may be missing from it." For a backup you cancelled, it shows in grey: "Cancelled: this backup was cancelled before it finished, so some items may be missing from it." For a backup whose status is unknown, step 2 shows why its details could not be read and that some items may be missing.
 
 If no backup qualifies, the wizard shows **No backups to restore from** and asks you to run a backup first.

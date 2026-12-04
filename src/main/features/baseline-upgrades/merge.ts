@@ -121,6 +121,7 @@ export function unsupportedSetting(instance: Item | undefined): string | null {
 }
 
 const same = (a: Item | undefined, b: Item | undefined): boolean => canonicalJson(normalize(a ?? null)) === canonicalJson(normalize(b ?? null))
+type SettingEquality = typeof same
 
 function preview(instance: Item | undefined): string | null {
   if (!instance) return null
@@ -139,7 +140,7 @@ function valueOnly(instance: Item): Json {
  * Classifies one setting. `base` undefined with `hasBase` false means the installed source is
  * unknown (manual comparison).
  */
-export function classifySetting(key: string, base: Item | undefined, local: Item | undefined, upstream: Item | undefined, hasBase: boolean): SettingDecision {
+export function classifySetting(key: string, base: Item | undefined, local: Item | undefined, upstream: Item | undefined, hasBase: boolean, equal: SettingEquality = same): SettingDecision {
   const decision = (kind: SettingKind, note: string | null = null): SettingDecision => ({
     key,
     kind,
@@ -152,16 +153,16 @@ export function classifySetting(key: string, base: Item | undefined, local: Item
   const unsupported = unsupportedSetting(base) ?? unsupportedSetting(local) ?? unsupportedSetting(upstream)
   if (unsupported) return decision("unsupported", `${unsupported} The tenant value is kept.`)
   if (!hasBase) {
-    if (same(local, upstream)) return decision("unchanged")
+    if (equal(local, upstream)) return decision("unchanged")
     return decision("unknown-base", "The installed source is unknown, so this difference cannot be attributed to the tenant or the release.")
   }
-  const upstreamChanged = !same(base, upstream)
-  const localChanged = !same(base, local)
-  if (!upstreamChanged) return decision(localChanged ? "local-kept" : "unchanged")
   const typeChanged = !!base && !!upstream && dataType(base) !== dataType(upstream)
   if (typeChanged) return decision("type-changed", `The release changed the data type from ${dataType(base)} to ${dataType(upstream)}.`)
+  const upstreamChanged = !equal(base, upstream)
+  const localChanged = !equal(base, local)
+  if (!upstreamChanged) return decision(localChanged ? "local-kept" : "unchanged")
   if (!localChanged) return decision(!base ? "upstream-added" : !upstream ? "upstream-removed" : "upstream-changed")
-  if (same(local, upstream)) return decision("converged")
+  if (equal(local, upstream)) return decision("converged")
   return decision("conflict", !local ? "The tenant removed this setting and the release changed it." : !upstream ? "The tenant changed this setting and the release removed it." : "The tenant and the release changed this setting differently.")
 }
 
@@ -185,7 +186,7 @@ const templateOf = (policy: Item | null): string => (policy && isObject(policy.t
  * kept the installed value; otherwise the tenant's text stays. A changed platform, technology or
  * template cannot be merged into the existing policy and blocks it.
  */
-export function comparePolicy(base: Item | null, local: Item, upstream: Item): PolicyComparison {
+export function comparePolicy(base: Item | null, local: Item, upstream: Item, equal: SettingEquality = same): PolicyComparison {
   const hasBase = base !== null
   const blockers: string[] = []
   for (const field of ["platforms", "technologies"] as const) {
@@ -194,7 +195,7 @@ export function comparePolicy(base: Item | null, local: Item, upstream: Item): P
   if (templateOf(local) !== templateOf(upstream)) blockers.push("The release uses a different template; Intune cannot change the template of an existing policy.")
   const [b, l, u] = [settingsByKey(base), settingsByKey(local), settingsByKey(upstream)]
   const keys = [...u.keys(), ...[...l.keys(), ...b.keys()].filter((key) => !u.has(key))].filter((key, index, all) => all.indexOf(key) === index)
-  const settings = keys.map((key) => classifySetting(key, b.get(key), l.get(key), u.get(key), hasBase))
+  const settings = keys.map((key) => classifySetting(key, b.get(key), l.get(key), u.get(key), hasBase, equal))
   const counts = emptyCounts()
   for (const setting of settings) counts[setting.kind] += 1
   return { settings, fields: [classifyField("name", base, local, upstream, hasBase), classifyField("description", base, local, upstream, hasBase)], blockers, counts }
@@ -211,8 +212,7 @@ export function unresolvedKeys(comparison: PolicyComparison, resolutions: Record
  * Assignments are never part of the result; they are left untouched by the change set.
  * Throws when a setting still needs a resolution, so an unresolved conflict never reaches a write.
  */
-export function mergePolicy(base: Item | null, local: Item, upstream: Item, resolutions: Record<string, Choice>): Item {
-  const comparison = comparePolicy(base, local, upstream)
+export function mergePolicy(base: Item | null, local: Item, upstream: Item, resolutions: Record<string, Choice>, comparison = comparePolicy(base, local, upstream)): Item {
   if (comparison.blockers.length) throw new Error(comparison.blockers.join(" "))
   const missing = unresolvedKeys(comparison, resolutions)
   if (missing.length) throw new Error(`${missing.length} setting${missing.length === 1 ? "" : "s"} still need a resolution.`)

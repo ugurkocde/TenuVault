@@ -55,7 +55,7 @@ export function batchFolders(batches: DeployBatch[]): string[] {
 }
 
 /** The item as the main process takes it. */
-export const deployItem = ({ source, mode, targetId }: DeployEntry): DeployItem => mode === "update" ? { source, mode, targetId } : { source, mode }
+export const deployItem = ({ source, mode, targetId, fixSetting, mergeReview }: DeployEntry): DeployItem => mode === "update" ? { source, mode, targetId, ...(fixSetting && { fixSetting }), ...(mergeReview && { mergeReview }) } : { source, mode }
 
 /**
  * Deploys the batches (one per platform) to one tenant, in order. With "reuse" every batch uses

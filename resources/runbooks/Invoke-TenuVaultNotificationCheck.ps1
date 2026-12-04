@@ -1181,12 +1181,22 @@ function New-TenuVaultMissedBackupEvent {
         [Parameter(Mandatory)][object]$OccurredAt,
         [AllowNull()][object]$LastBackupAt,
         [Parameter(Mandatory)][int]$ThresholdHours,
+        [string]$BackupProfile,
+        [int]$ExpectedEveryHours,
         [string]$Source = "azure-watcher"
     )
     $occurredIso = ConvertTo-TvIso $OccurredAt
     if (-not $occurredIso) { throw "OccurredAt is not a valid timestamp." }
     $lastIso = if ($null -ne $LastBackupAt -and "$LastBackupAt") { ConvertTo-TvIso $LastBackupAt } else { $null }
     if ($null -ne $LastBackupAt -and "$LastBackupAt" -and -not $lastIso) { $lastIso = [string]$LastBackupAt }
+    if ($BackupProfile) {
+        return New-TvEnvelope -Type "backup.missed" -Severity "critical" `
+            -TenantId $TenantId -TenantName $TenantName -OccurredAt $occurredIso `
+            -NaturalKey "missed:profile:${BackupProfile}:${lastIso}:$ExpectedEveryHours" `
+            -Title "No recent backup for profile '$BackupProfile'" `
+            -Summary "Backup profile '$BackupProfile' has not completed since $lastIso (expected every $ExpectedEveryHours hours)." `
+            -Details @([pscustomobject][ordered]@{ label = "Backup profile"; value = $BackupProfile }) -Source $Source
+    }
     $tenantLabel = if ($TenantName) { [string]$TenantName } else { "your tenant" }
     $summary = if ($lastIso) {
         "The newest backup is from $lastIso, older than the $ThresholdHours hour threshold."
@@ -1389,6 +1399,7 @@ function New-TenuVaultBackupEvent {
         [object]$TenantName,
         [Parameter(Mandatory)][ValidateSet("Success", "CompletedWithWarnings", "Failed")][string]$Status,
         [AllowNull()][string]$BackupFolder,
+        [string]$BackupProfile,
         [AllowNull()][string]$NaturalKey,
         [Parameter(Mandatory)][string]$OccurredAt,
         [AllowNull()][object]$TotalPolicies,
@@ -1401,6 +1412,7 @@ function New-TenuVaultBackupEvent {
     $type = switch ($Status) { "Failed" { "backup.failed" } "CompletedWithWarnings" { "backup.warning" } default { "backup.succeeded" } }
     $details = [System.Collections.Generic.List[object]]::new()
     if ($BackupFolder) { $details.Add([pscustomobject][ordered]@{ label = "Backup"; value = $BackupFolder }) }
+    if ($BackupProfile) { $details.Add([pscustomobject][ordered]@{ label = "Backup profile"; value = $BackupProfile }) }
     $details.Add([pscustomobject][ordered]@{ label = "Result"; value = $Status })
     if ($null -ne $TotalPolicies) { $details.Add([pscustomobject][ordered]@{ label = "Policies saved"; value = [string]$TotalPolicies }) }
     if ($Failures) { $details.Add([pscustomobject][ordered]@{ label = "Item failures"; value = [string]$Failures }) }
@@ -1511,6 +1523,7 @@ function ConvertFrom-TenuVaultBackupOutcome {
     $failures = Get-TvNoteCount (Get-TvNoteField $Note "failures").Value
     # Runbooks from 1.4.0 on say how the run started; a note without it, or with anything but
     # "manual", counts as scheduled, as every note did before.
+    $profileName = (Get-TvNoteField $Note "profile").Value
     $trigger = (Get-TvNoteField $Note "trigger").Value
     $typeList = (Get-TvNoteField $Note "failedTypes").Value
     $failedTypes = @(@(if ($typeList -is [array]) { $typeList }) | Where-Object { $_ -is [string] -and $_ -cmatch '^[A-Za-z]{1,64}\z' } | Select-Object -First 10)
@@ -1518,6 +1531,7 @@ function ConvertFrom-TenuVaultBackupOutcome {
         status = [string]$status
         runId = [string]$runId
         backupFolder = $folder
+        profile = if ($profileName -is [string] -and $profileName -cmatch '^[a-z0-9][a-z0-9-]{0,23}\z') { $profileName } else { $null }
         finishedAt = $finished
         totalPolicies = Get-TvNoteCount (Get-TvNoteField $Note "totalPolicies").Value
         failures = if ($null -ne $failures) { $failures } else { 0 }
@@ -1615,7 +1629,7 @@ function New-TenuVaultCloudOutcomeEvent {
     param([Parameter(Mandatory)][object]$Outcome, [Parameter(Mandatory)][string]$TenantId, [object]$TenantName)
     $key = if ($Outcome.backupFolder) { [string]$Outcome.backupFolder } else { "run:$($Outcome.runId)" }
     return New-TenuVaultBackupEvent -TenantId $TenantId -TenantName $TenantName -Status $Outcome.status `
-        -BackupFolder $Outcome.backupFolder -NaturalKey $key -OccurredAt $Outcome.finishedAt `
+        -BackupFolder $Outcome.backupFolder -BackupProfile $Outcome.profile -NaturalKey $key -OccurredAt $Outcome.finishedAt `
         -TotalPolicies $Outcome.totalPolicies -Failures $Outcome.failures -FailedTypes @($Outcome.failedTypes) `
         -Trigger $script:TvOutcomeTrigger[[string]$Outcome.trigger] -Message $script:TvOutcomeSummary[[string]$Outcome.status]
 }
@@ -2050,6 +2064,61 @@ function Get-TvBlobText {
         if ($_.Exception.Response -and [int]$_.Exception.Response.StatusCode -eq 404) { return $null }
         throw
     }
+}
+
+# Track the last completion, or the first failure if the watcher has never seen a completion.
+# Repeated failures must not keep pushing the expected completion time forward.
+function Read-TvProfileFreshness {
+    param(
+        [string]$ContainerUri, [string]$Token, [string]$TenantId, [string]$TenantName,
+        [DateTime]$Now, [object]$Previous, [scriptblock]$RenewLease
+    )
+    $prefix = "cloud-backup-status-$($TenantId.Substring(0, 8).ToLowerInvariant())-"
+    $pattern = '^' + [regex]::Escape($prefix) + '([a-z0-9][a-z0-9-]{0,23})\.json$'
+    $profiles = [ordered]@{}
+    $events = [System.Collections.Generic.List[object]]::new()
+    $marker = $null
+    do {
+        & $RenewLease
+        $listUri = "$ContainerUri`?restype=container&comp=list&prefix=$([uri]::EscapeDataString($prefix))&maxresults=500"
+        if ($marker) { $listUri += "&marker=$([uri]::EscapeDataString($marker))" }
+        $text = [string](Invoke-TvStorageRequest -Uri $listUri -Method Get -Token $Token).Content
+        $xmlStart = $text.IndexOf("<")
+        if ($xmlStart -gt 0) { $text = $text.Substring($xmlStart) }
+        [xml]$listing = $text
+        foreach ($blob in @($listing.EnumerationResults.Blobs.Blob)) {
+            $name = [string]$blob.Name
+            if ($name -cnotmatch $pattern) { continue }
+            $profileName = $Matches[1]
+            $length = 0L
+            if ([long]::TryParse([string]$blob.Properties.'Content-Length', [ref]$length) -and $length -gt 8192) { continue }
+            & $RenewLease
+            $statusText = Get-TvBlobText -Uri "$ContainerUri/$name" -Token $Token
+            if (-not $statusText) { continue }
+            try { $status = ConvertFrom-TvJson $statusText } catch { continue }
+            if ($status.TenantId -ne $TenantId -or $status.Source -cne "TenuVault Cloud Backup" -or $status.Profile -cne $profileName) { continue }
+            if ($status.LastStatus -cnotin @("Success", "CompletedWithWarnings", "Failed")) { continue }
+            $expected = $status.ExpectedEveryHours
+            if (($expected -isnot [int] -and $expected -isnot [long]) -or $expected -le 0 -or $expected -gt [int]::MaxValue) { continue }
+            $lastRun = ConvertTo-TvIso $status.LastRunAt
+            if (-not $lastRun) { continue }
+            $saved = Get-TvProp $Previous $profileName
+            $savedAnchor = ConvertTo-TvIso (Get-TvProp $saved "anchor")
+            $anchor = if ($status.LastStatus -eq "Failed" -and $savedAnchor -and $savedAnchor -le $lastRun) { $savedAnchor } else { $lastRun }
+            $key = "missed:profile:${profileName}:${anchor}:$expected"
+            $lastMissed = Get-TvProp $saved "lastMissedKey"
+            $grace = [Math]::Max(6, $expected / 4.0)
+            $age = ($Now - [DateTimeOffset]::Parse($anchor).UtcDateTime).TotalHours
+            if ($age -gt ($expected + $grace) -and $lastMissed -ne $key) {
+                $events.Add((New-TenuVaultMissedBackupEvent -TenantId $TenantId -TenantName $TenantName -OccurredAt $Now `
+                    -LastBackupAt $anchor -ThresholdHours $expected -ExpectedEveryHours $expected -BackupProfile $profileName))
+                $lastMissed = $key
+            }
+            $profiles[$profileName] = [ordered]@{ anchor = $anchor; lastMissedKey = $lastMissed }
+        }
+        $marker = [string]$listing.EnumerationResults.NextMarker
+    } while ($marker)
+    return @{ Profiles = $profiles; Events = $events }
 }
 
 function ConvertFrom-TvJson {
@@ -3042,6 +3111,7 @@ try {
             if ($entryText) { $sentEventIds.Add($entryText) }
         }
     }
+    $profileFreshness = Get-TvProp $state "profileFreshness"
     $lastMissedKey = if ($state) { Get-TvText (Get-TvProp $state "lastMissedKey") } else { $null }
     # Backup folders a cloud backup reported as Failed. The missed backup check does not count
     # them, so a backup that fails every day still raises "No recent backup".
@@ -3103,6 +3173,7 @@ try {
             recentAuditIds = $recentTrimmed
             sentEventIds = $sentArr
             lastMissedKey = $lastMissedKey
+            profileFreshness = $profileFreshness
             failedBackupFolders = @($failedBackupFolders.ToArray() | Sort-Object -Descending | Select-Object -First 200)
             # Never trimmed: Send-TvChangeReports keeps it at 200 names by holding new reports back.
             deliveredReports = @($deliveredReports.ToArray())
@@ -3346,6 +3417,18 @@ try {
             -OccurredAt $runAtIso -LastBackupAt $newestBackupIso -ThresholdHours $missedBackupHours
         $missedKeyToSet = "missed:$(if ($newestBackupIso) { $newestBackupIso } else { 'none' }):$missedBackupHours"
         $candidateEnvelopes.Add($missedEvent)
+    }
+
+    try {
+        $profileCheck = Read-TvProfileFreshness -ContainerUri "https://$storageAccount.blob.core.windows.net/intune-backups" `
+            -Token $storageToken -TenantId $tenantId -TenantName $tenantName -Now $runAt -Previous $profileFreshness -RenewLease $renewLease
+        $profileFreshness = $profileCheck.Profiles
+        foreach ($event in $profileCheck.Events) { $candidateEnvelopes.Add($event) }
+    } catch {
+        $missedCheckFailed = $true
+        $profileError = "Backup profile freshness check failed: $(Get-TvSafeError $_.Exception.Message)"
+        Write-Output $profileError
+        if (-not $lastError) { $lastError = $profileError }
     }
 
     # --- Ingest into the outbox, then mark sources consumed and SAVE --------------

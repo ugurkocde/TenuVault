@@ -134,7 +134,7 @@ import { knownFeedbackPage, type FeedbackSendResult, type FeedbackSnapshot } fro
 import { planGuard } from "./api/plan-gates"
 import { cisGuard } from "./api/cis-gate"
 import { DisclaimerAcknowledgements, disclaimerGuard } from "./disclaimer"
-import { migrateLegacyOibRuns, setOibStore } from "./oib/service"
+import { migrateLegacyOibRuns, setOibFeatures, setOibStore } from "./oib/service"
 import { setOibCacheDir } from "./oib/source"
 import { setFrameworkStore } from "./frameworks/workspaces"
 import { internalCisBenchmarksEnabled, isAdmittedAssessStatus, setCisBenchmarksPlanProvider, setCisEntitlementProvider, setFrameworkExportSaver, setInternalCisBenchmarksProvider } from "./frameworks/service"
@@ -919,6 +919,7 @@ async function bootstrap(): Promise<void> {
     },
     now: () => new Date(),
   }
+  setOibFeatures(featureDeps)
   // Every change to a tenant waits until the admin accepted the disclaimer for that tenant.
   const disclaimer = new DisclaimerAcknowledgements(appStore)
   const checkDisclaimer = disclaimerGuard(disclaimer)

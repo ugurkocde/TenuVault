@@ -6,6 +6,7 @@
     "author": "Ugur Koc"
   },
   "parameters": {
+    "hybridWorkerGroup": { "type": "string", "defaultValue": "" },
     "tenantName": {
       "type": "string",
       "defaultValue": "",
@@ -420,7 +421,8 @@
         "schedule": {
           "name": "[if(equals(copyIndex(), 0), variables('scheduleName'), concat(variables('scheduleName'), '-', add(copyIndex(), 1)))]"
         },
-        "parameters": {}
+        "parameters": {},
+        "runOn": "[if(empty(parameters('hybridWorkerGroup')), json('null'), parameters('hybridWorkerGroup'))]"
       }
     },
     {

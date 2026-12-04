@@ -108,7 +108,8 @@ export function buildDeviations(input: {
   for (const record of input.customizations) {
     if (record.status !== "active") continue
     const expiresAt = record.expiresAt ?? null
-    entries.push({ id: `customization:${record.id}`, kind: "customization", title: record.title, settingKey: record.settingKey, policyName: record.policyName, owner: record.owner, reason: record.reason, status: record.status, decidedAt: record.updatedAt, evidenceAt: null, expiresAt, expired: expired(expiresAt), link: "/portal/governance/customizations" })
+    const link = record.source === "oib" ? `/portal/oib/${record.kind === "policy-version" ? "existing" : "validate"}` : "/portal/governance/customizations"
+    entries.push({ id: `customization:${record.id}`, kind: "customization", title: record.title, settingKey: record.settingKey, policyName: record.policyName, owner: record.owner, reason: record.reason, status: record.status, decidedAt: record.updatedAt, evidenceAt: null, expiresAt, expired: expired(expiresAt), link })
   }
   for (const finding of input.findings) {
     if (finding.status !== "acknowledged" && finding.status !== "false-positive") continue

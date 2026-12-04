@@ -1,3 +1,4 @@
+import { BACKUP_ARCHIVE_WARNING, backupArchiveRisk } from "../../../../shared/backup-storage-tier"
 import type { FeatureDeps } from "../../deps"
 import { armErrorMessage, type ArmResponse } from "../../../azure/arm"
 import {
@@ -47,6 +48,7 @@ export function normalizeWatcherDeployPlan(deps: FeatureDeps, tenantId: string, 
     resourceGroupName: (input.resourceGroupName || profile?.resourceGroupName || "").trim(),
     automationAccountName: (input.automationAccountName || profile?.automationAccountName || "aa-tenuvault-notifications").trim(),
     storageAccountName: (profile?.storageAccountName ?? "").trim().toLowerCase(),
+    ...(input.hybridWorkerGroup?.trim() ? { hybridWorkerGroup: input.hybridWorkerGroup.trim() } : {}),
     location: (input.location || profile?.location || "").trim().toLowerCase().replace(/\s+/g, ""),
     alertEmail: (input.alertEmail ?? "").trim().toLowerCase(),
     noFailureAlert: input.noFailureAlert === true,
@@ -149,6 +151,7 @@ interface Inspected {
   status: number
   /** Why discovery could not classify this account, when it could not. */
   incomplete: string | null
+  hybridWorkerGroup?: string
 }
 
 async function variablesFor(deps: FeatureDeps, tenantId: string, base: string): Promise<{ variables: Map<string, string | null>; incomplete: boolean }> {
@@ -242,9 +245,9 @@ async function inspectAccount(deps: FeatureDeps, tenantId: string, subscriptionI
   const variables = variablesResult.variables
   const schedules = new Map(schedulesList.items.map((entry) => [String(entry.name ?? ""), asRecord(entry.properties)]))
   const now = deps.now().getTime()
-  const scheduleLinked = linksList.incomplete || schedulesList.incomplete
+  const activeLinks = linksList.incomplete || schedulesList.incomplete
     ? null
-    : linksList.items.some((link) => {
+    : linksList.items.filter((link) => {
         const properties = asRecord(link.properties)
         const runbook = asRecord(properties.runbook)
         const schedule = asRecord(properties.schedule)
@@ -255,10 +258,13 @@ async function inspectAccount(deps: FeatureDeps, tenantId: string, subscriptionI
         const expiry = typeof found.expiryTime === "string" ? Date.parse(found.expiryTime) : NaN
         return (Number.isNaN(next) || next > now) && (Number.isNaN(expiry) || expiry > now)
       })
+  const assignedGroups = new Set(activeLinks?.map((link) => textOf(asRecord(link.properties).runOn) ?? "") ?? [])
+  const hybridWorkerGroup = assignedGroups.size === 1 ? [...assignedGroups][0] : undefined
   const ca = variables.get("TenuVaultWatchConditionalAccess")
   return {
     status: 200,
     variables,
+    hybridWorkerGroup,
     incomplete: variablesResult.incomplete ? `The variables of Automation account ${accountName} could not be read completely.` : null,
     existing: {
       found: true,
@@ -268,7 +274,7 @@ async function inspectAccount(deps: FeatureDeps, tenantId: string, subscriptionI
       principalId: textOf(identity.principalId),
       identityTenantMatches: typeof identity.tenantId === "string" ? identity.tenantId.toLowerCase() === tenantId.toLowerCase() : null,
       runbookPublished: runbookResponse.status === 200 ? asRecord(asRecord(runbookResponse.body).properties).state === "Published" : runbookResponse.status === 404 ? false : null,
-      scheduleLinked,
+      scheduleLinked: activeLinks === null ? null : activeLinks.length > 0,
       failureAlert,
       watchConditionalAccess: ca === undefined || ca === null ? null : ca.toLowerCase() === "true",
       heartbeatRunAt: null,
@@ -354,14 +360,17 @@ export async function watcherPreflight(deps: FeatureDeps, tenantId: string, inpu
     } else if (!storage) {
       findings.push({ severity: "block", code: "storage-missing", message: `Storage account ${plan.storageAccountName} is not in that subscription, so it is not the subscription this tenant's backups use.` })
     }
+    let storageFirewalled = false
     if (storage) {
       storageGroup = resourceGroupOf(storage.id)
       const properties = asRecord(storage.properties)
       const acls = asRecord(properties.networkAcls)
-      if (properties.publicNetworkAccess === "Disabled" || acls.defaultAction === "Deny") {
-        findings.push({ severity: "block", code: "storage-firewall", message: "The backup storage account is behind a firewall. An Azure Automation cloud runbook cannot reach it, so this watcher cannot run there." })
-      }
+      storageFirewalled = properties.publicNetworkAccess === "Disabled" || acls.defaultAction === "Deny"
       if (typeof storage.id === "string") {
+        const lifecycle = await armGet(deps, tenant, `${storage.id}/managementPolicies/default?api-version=2023-05-01`)
+        if (backupArchiveRisk(properties.accessTier, asRecord(asRecord(lifecycle.body).properties).policy)) {
+          findings.push({ severity: "warn", code: "storage-archive-tier", message: BACKUP_ARCHIVE_WARNING })
+        }
         const storagePermissions = await armGetListAll(deps, tenant, `${storage.id}/blobServices/default/containers/tenuvault-notification-state/providers/Microsoft.Authorization/permissions?api-version=2022-04-01`)
         const storageGrants = storagePermissions.items
         if (!storagePermissions.incomplete && storageGrants.length) {
@@ -414,6 +423,12 @@ export async function watcherPreflight(deps: FeatureDeps, tenantId: string, inpu
       }
     }
     existing = inspected.existing
+    if (existing.found && inspected.hybridWorkerGroup) {
+      plan.hybridWorkerGroup = inspected.hybridWorkerGroup
+    }
+    if (storageFirewalled && !(existing.found ? inspected.hybridWorkerGroup : plan.hybridWorkerGroup)) {
+      findings.push({ severity: "block", code: "storage-firewall", message: "The storage firewall blocks Azure Automation cloud jobs. Link the watcher schedule to a Windows Hybrid Runbook Worker group with access to the Blob endpoint." })
+    }
     variables = inspected.variables
     if (existing.found) {
       plan.resourceGroupName = existing.resourceGroupName ?? plan.resourceGroupName

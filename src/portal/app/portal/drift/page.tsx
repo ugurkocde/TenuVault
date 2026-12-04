@@ -185,6 +185,7 @@ export default function DriftDetectionPage() {
   const { addJob } = useBackupProgress()
   const [backingUp, setBackingUp] = useState(false)
   const canBackUp = !!selectedTenant?.credentials && !!storageAccountName
+  const [latestMode, setLatestMode] = useState(true)
   const [pair, setPair] = useState<{ baseline: string | null; comparison: string | null }>({ baseline: null, comparison: null })
   // Set once the admin picks a backup, so loading the list or a result does not override the choice.
   const pairTouched = useRef(false)
@@ -233,6 +234,7 @@ export default function DriftDetectionPage() {
     startedHere.current = false
     setRevealedJobId(null)
     pairTouched.current = false
+    setLatestMode(true)
     setPair({ baseline: null, comparison: null })
     setError("")
     setSelectedDrift(null)
@@ -245,9 +247,12 @@ export default function DriftDetectionPage() {
   // The picker shows the pair of the shown result, or the default pair: the two newest complete backups.
   useEffect(() => {
     if (pairTouched.current) return
-    if (result) setPair({ baseline: result.baseline.id, comparison: result.comparison.id })
+    if (result) {
+      setLatestMode(Boolean(result.baselineByFolder))
+      setPair({ baseline: result.baseline.id, comparison: result.comparison.id })
+    }
     else if (completeBackups.length >= 2) setPair({ baseline: completeBackups[1]!.id, comparison: completeBackups[0]!.id })
-  }, [result?.baseline.id, result?.comparison.id, backups])
+  }, [result?.baseline.id, result?.comparison.id, result?.baselineByFolder, backups])
 
   // A tenant without a saved result is compared once in the background when the page opens.
   useEffect(() => {
@@ -281,7 +286,8 @@ export default function DriftDetectionPage() {
   const insufficient = !running && !result && (backupsLoaded ? completeBackups.length < 2 : failedJob?.code === "INSUFFICIENT_BACKUPS")
   const showResult = !!result && !!selectedTenant
   const hasCoverageNotice = Boolean(result?.unknownTypes?.length || result?.legacyReadFailure || result?.largeFolders?.length)
-  const noDriftText = result?.largeFolders?.length ? "No policy drift. Compare inventory in pages below." : hasCoverageNotice ? "No drift found in the types compared." : result ? `No drift between ${formatDate(result.baseline.timestamp)} and ${formatDate(result.comparison.timestamp)}` : ""
+  const multipleBaselines = new Set(Object.values(result?.baselineByFolder ?? {})).size > 1
+  const noDriftText = result?.largeFolders?.length ? "No policy drift. Compare inventory in pages below." : hasCoverageNotice || multipleBaselines ? "No drift found in the types compared." : result ? `No drift between ${formatDate(result.baseline.timestamp)} and ${formatDate(result.comparison.timestamp)}` : ""
   const counts = {
     added: drifts.filter(d => d.changeType === "added").length,
     modified: drifts.filter(d => d.changeType === "modified").length,
@@ -705,9 +711,18 @@ export default function DriftDetectionPage() {
           baseline={pair.baseline}
           comparison={pair.comparison}
           busy={running}
-          latest={latestPair}
-          onChange={(next) => { pairTouched.current = true; setPair(next) }}
-          onCompare={() => { if (pair.baseline && pair.comparison) void startScan({ baseline: pair.baseline, comparison: pair.comparison }) }}
+          latest={latestMode ? null : latestPair}
+          onLatest={() => {
+            if (!latestPair) return
+            pairTouched.current = true
+            setLatestMode(true)
+            setPair(latestPair)
+          }}
+          onChange={(next) => { pairTouched.current = true; setLatestMode(false); setPair(next) }}
+          onCompare={() => {
+            if (latestMode) void startScan()
+            else if (pair.baseline && pair.comparison) void startScan({ baseline: pair.baseline, comparison: pair.comparison })
+          }}
           onBackUp={canBackUp ? () => setBackingUp(true) : undefined}
         />
       )}
@@ -750,10 +765,11 @@ export default function DriftDetectionPage() {
           {/* The compared pair and what changed */}
           <div id="drift-results-summary" tabIndex={-1} className={cn("space-y-3 rounded-3xl bg-white px-6 py-5 text-sm text-gray-700 outline-none", result.jobId === revealedJobId && "run-results-reveal")}>
             <p>
-              <span className="text-gray-500">Baseline:</span> <span className="font-medium text-gray-900">{backupLabel(result.baseline)}</span>
+              <span className="text-gray-500">{multipleBaselines ? "Newest baseline:" : "Baseline:"}</span> <span className="font-medium text-gray-900">{backupLabel(result.baseline)}</span>
               <span className="mx-2 text-gray-400" aria-label="compared with">→</span>
               <span className="text-gray-500">Comparison:</span> <span className="font-medium text-gray-900">{backupLabel(result.comparison)}</span>
             </p>
+            {multipleBaselines && <p>Each category uses the newest earlier backup that covered it.</p>}
             <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
               <span className="font-medium text-gray-900">{drifts.length} {drifts.length === 1 ? "change" : "changes"}</span>
               {(["added", "modified", "deleted"] as const).map(change => (
@@ -775,7 +791,7 @@ export default function DriftDetectionPage() {
             </p>
           )}
 
-          {!!result.largeFolders?.length && selectedTenant && <LargeComparison key={`${tenantId}/${storageAccountName}/${result.baseline.id}/${result.comparison.id}`} credentials={{ ...selectedTenant.credentials, storageAccountName }} baseline={result.baseline.id} backupId={result.comparison.id} folders={result.largeFolders} />}
+          {!!result.largeFolders?.length && selectedTenant && <LargeComparison key={`${tenantId}/${storageAccountName}/${result.baseline.id}/${result.comparison.id}`} credentials={{ ...selectedTenant.credentials, storageAccountName }} baseline={result.baseline.id} backupId={result.comparison.id} baselineByFolder={result.baselineByFolder} folders={result.largeFolders} />}
           <UnknownComparisonTypes folders={result.unknownTypes} legacyReadFailure={result.legacyReadFailure} warnings={result.warnings} />
           {counts.added > 50 && <NoticeCard summary="This comparison found many new policies."
             details="Older backups may not provide a full baseline. Compare two consecutive backups for a more accurate picture." />}

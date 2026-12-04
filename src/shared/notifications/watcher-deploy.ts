@@ -34,6 +34,7 @@ export const WATCHER_DEPLOY_STEPS: Array<{ id: WatcherDeployStepId; label: strin
 export interface WatcherDeployPlanInput {
   subscriptionId?: string
   resourceGroupName?: string
+  hybridWorkerGroup?: string
   automationAccountName?: string
   location?: string
   alertEmail?: string
@@ -47,6 +48,7 @@ export interface WatcherDeployPlan {
   subscriptionId: string
   resourceGroupName: string
   automationAccountName: string
+  hybridWorkerGroup?: string
   storageAccountName: string
   location: string
   alertEmail: string

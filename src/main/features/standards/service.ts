@@ -1,3 +1,4 @@
+import type { OibIdentity } from "../../../shared/oib/identity"
 import { typeForFolder, type Item } from "../../../shared/intune/registry"
 import { isGraphId } from "../../../shared/security"
 import { replaceTenantVariables } from "../../../shared/oib/variables"
@@ -49,7 +50,13 @@ const policyType = () => typeForFolder(FOLDER)!
 // ---------------------------------------------------------------------------------------------
 // Organization customizations (Pro)
 
-export interface CustomizationRecord extends ListedRecord {
+export interface CustomizationRecord extends ListedRecord, OibIdentity {
+  source?: "oib"
+  valueHash?: string
+  oibVersion?: string
+  kind?: "policy-version"
+  tenantPolicyVersion?: string
+  tenantContentHash?: string
   status: "active" | "retired"
   /** The installed baseline (#144) it deviates from, when known. */
   installId: string | null

@@ -224,7 +224,7 @@ export function storeBaselineSource(deps: FeatureDeps, tenantId: string, input: 
  * so the base of later comparisons is the content that was actually deployed. When the commit
  * is unknown, the install is recorded with unknown provenance and later comparisons are manual.
  */
-export async function recordQuickStartInstall(deps: FeatureDeps, sources: BaselineSources, tenantId: string, runId: string, actor: Actor): Promise<Stored<BaselineInstallRecord>> {
+export async function recordQuickStartInstall(deps: FeatureDeps, sources: BaselineSources, tenantId: string, runId: string, actor: Actor, synchronize = false): Promise<Stored<BaselineInstallRecord>> {
   let runs
   try {
     runs = sources.runs(tenantId)
@@ -233,7 +233,8 @@ export async function recordQuickStartInstall(deps: FeatureDeps, sources: Baseli
   }
   const run = runs.find((entry) => entry.runId === runId)
   if (!run || run.tenantId.toLowerCase() !== tenantId) throw new FeatureError("This OpenIntuneBaseline deployment is not recorded for this tenant on this device.", 404)
-  if (listInstalls(deps, tenantId).some((install) => install.origin.type === "quickstart" && install.origin.runId === runId)) throw new FeatureError("This deployment is already recorded as an installed baseline.", 409)
+  const existing = listInstalls(deps, tenantId).find(install => install.origin.type === "quickstart" && install.origin.runId === runId)
+  if (existing && !synchronize) throw new FeatureError("This deployment is already recorded as an installed baseline.", 409)
   const commit = resolveRunCommit(run)
   // Policies the run created, and those it updated in place to the OIB version.
   const created = [...run.created, ...run.updated].map((item) => ({ ...item, key: `${item.folder}:${policyMatchKey(item.name)}` }))
@@ -265,7 +266,7 @@ export async function recordQuickStartInstall(deps: FeatureDeps, sources: Baseli
     }
   })
   const unknown = !source
-  return deps.records.create<BaselineInstallRecord>(INSTALLS, tenantId, {
+  const install: BaselineInstallRecord = {
     kind: "install",
     title: run.reference,
     status: unknown ? "unknown-provenance" : "tracked",
@@ -280,7 +281,13 @@ export async function recordQuickStartInstall(deps: FeatureDeps, sources: Baseli
     customizationHash: null,
     latestKnownRelease: null,
     lastUpgradeId: null,
-  }, { actor, reason: unknown ? "Recorded an installed baseline with unknown provenance" : `Recorded the installed baseline ${run.reference}` })
+  }
+  const meta = { actor, reason: unknown ? "Recorded an installed baseline with unknown provenance" : `Recorded the installed baseline ${run.reference}` }
+  const current = synchronize && listInstalls(deps, tenantId).find(entry => entry.origin.type === "quickstart" && entry.origin.runId === runId)
+  if (current) return deps.records.update<BaselineInstallRecord>(INSTALLS, tenantId, current.id, record => ({
+    ...record, policies: install.policies, sourceId: install.sourceId, status: install.status, summary: install.summary,
+  }), meta)!
+  return deps.records.create<BaselineInstallRecord>(INSTALLS, tenantId, install, meta)
 }
 
 /**
@@ -363,12 +370,12 @@ async function readLocal(deps: FeatureDeps, tenantId: string, objectId: string):
   }
 }
 
-interface Customization { status: string; settingKey: string; policyName: string | null; installId: string | null }
+interface Customization { expiresAt?: string | null; kind?: "policy-version"; status: string; settingKey: string; policyName: string | null; installId: string | null }
 
 /** Active documented customizations (#148) of this tenant, by setting key. */
 function documentedKeys(deps: FeatureDeps, tenantId: string, installId: string, policyName: string): Set<string> {
   const records = deps.records.list<Customization>(DOMAINS.customizations, tenantId)
-  return new Set(records.filter((record) => record.status === "active" && (record.installId === null || record.installId === installId) && (!record.policyName || policyMatchKey(record.policyName) === policyMatchKey(policyName))).map((record) => record.settingKey))
+  return new Set(records.filter((record) => record.status === "active" && record.kind !== "policy-version" && (!record.expiresAt || Date.parse(record.expiresAt) > deps.now().getTime()) && (record.installId === null || record.installId === installId) && (!record.policyName || policyMatchKey(record.policyName) === policyMatchKey(policyName))).map((record) => record.settingKey))
 }
 
 /**

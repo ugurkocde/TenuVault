@@ -73,6 +73,13 @@ function differences(oib: Json | undefined, tenant: Json | undefined, path: stri
   out.push({ path, oibValue: show(oib), tenantValue: show(tenant) })
 }
 
+/** Whether Policy Validation would report a difference between two canonical values. */
+export function sameSettingValue(a: Json | undefined, b: Json | undefined): boolean {
+  const found: Array<{ path: string; oibValue: string; tenantValue: string }> = []
+  differences(a, b, "", found)
+  return found.length === 0
+}
+
 /** A policy's settings keyed by setting (definition ID, property or ADMX definition), with canonical values. */
 export type SettingIndex = Map<string, { label: string; value: Json | undefined }>
 
@@ -170,15 +177,21 @@ export const VALIDATED_FOLDERS = ["ConfigurationPolicies", "CompliancePolicies",
 
 /** Compares an OIB policy with the live tenant policy, or undefined for a type that is not validated. */
 export function validatePolicy(folder: string, oib: Item, tenant: Item): ValidationResult | undefined {
+  const expected = policySettingIndex(folder, oib)
+  const actual = policySettingIndex(folder, tenant)
+  return expected && actual ? compareMaps(expected, actual) : undefined
+}
+
+export function policySettingIndex(folder: string, policy: Item): SettingIndex | undefined {
   switch (folder) {
     case "ConfigurationPolicies":
-      return compareSettings(oib.settings, tenant.settings)
+      return catalogIndex(policy.settings)
     case "CompliancePolicies":
     case "DeviceConfigurations":
     case "DriverUpdateProfiles":
-      return compareFlat(oib, tenant)
+      return flatIndex(policy)
     case "GroupPolicyConfigurations":
-      return compareAdminTemplate(oib, tenant)
+      return adminTemplateIndex(policy)
     default:
       return undefined
   }

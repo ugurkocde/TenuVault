@@ -1,3 +1,4 @@
+import type { OibIdentity } from "./identity"
 import type { Item } from "../intune/registry"
 import type { OibAssignmentSpec } from "./assignments"
 
@@ -134,6 +135,7 @@ export interface TenantPolicy {
 export type MatchStatus = "missing" | "current" | "outdated" | "newer" | "duplicate"
 
 export interface PolicyMatch {
+  accepted?: OibAcceptance
   source: string
   status: MatchStatus
   method?: "oibid" | "name"
@@ -164,7 +166,17 @@ export interface OibComparison {
   deprecated: DeprecatedMatch[]
 }
 
+export interface OibAcceptance {
+  id: string
+  acceptedAt: string
+  reason: string
+  owner: string
+}
+
 export interface SettingDiff {
+  tenantValueHash?: string
+  accepted?: OibAcceptance
+  changedSinceAcceptedAt?: string
   settingDefinitionId: string
   label: string
   path?: string
@@ -187,12 +199,14 @@ export interface ValidationResult {
 }
 
 export interface PolicyValidation {
+  identity?: OibIdentity
+  acceptedCount?: number
   source: string
   name: string
   folder: string
   tenantPolicyId: string
   tenantPolicyName: string
-  status: "compliant" | "drifted" | "unsupported" | "error"
+  status: "compliant" | "accepted" | "drifted" | "unsupported" | "error"
   /** Expected root settings, retained even when the live policy cannot be read. */
   expectedSettings?: number
   error?: string
@@ -223,11 +237,28 @@ export function isFullValidation(run: Pick<ValidationRun, "selection" | "results
   return run.selection ? run.selection === "all" : run.results.length > 1
 }
 
+export type OibSettingChoice = "local" | "upstream"
+
+export interface OibMergeReview {
+  source: string
+  name: string
+  fingerprint: string
+  baseKnown: boolean
+  kept: number
+  updated: number
+  conflicts: { key: string; label: string; mine: string | null; upstream: string | null; note: string | null; defaultChoice: OibSettingChoice }[]
+  removed: { key: string; label: string }[]
+  warnings: string[]
+  blockers: string[]
+}
+
 export interface DeployItem {
   source: string
   mode: "create" | "update"
   /** The tenant policy an update replaces. */
   targetId?: string
+  fixSetting?: string
+  mergeReview?: { fingerprint: string; choices: Record<string, OibSettingChoice> }
 }
 
 export interface RunObject {

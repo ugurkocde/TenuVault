@@ -23,6 +23,7 @@ export interface CloudBackupConfig extends CloudRecurrence {
    * Vault. Current setups create no vault and print no keyVault line.
    */
   keyVault?: string
+  profile?: string
   scheduleName: string
   /** Local time in `timeZone`, "HH:MM". Empty when the template path could not report it. */
   time: string
@@ -35,6 +36,8 @@ export interface CloudBackupConfig extends CloudRecurrence {
 }
 
 export interface CloudBackupStatus {
+  profile?: string
+  expectedEveryHours?: number
   lastRunAt: string
   lastStatus: string
   lastMessage: string
@@ -58,8 +61,11 @@ export function cloudTenantKey(tenantId: string): string {
 }
 
 /** The status blob the runbook writes at the end of every run. */
-export function cloudStatusBlobName(tenantId: string): string {
-  return `cloud-backup-status-${cloudTenantKey(tenantId)}.json`
+const PROFILE_NAME = /^[a-z0-9][a-z0-9-]{0,23}$/
+
+export function cloudStatusBlobName(tenantId: string, profile?: string): string {
+  if (profile && !PROFILE_NAME.test(profile)) throw new Error("Invalid backup profile name")
+  return `cloud-backup-status-${cloudTenantKey(tenantId)}${profile ? `-${profile}` : ""}.json`
 }
 
 export function cloudAuditStatusBlobName(value: unknown, tenantId: string): string | null {
@@ -125,6 +131,7 @@ export function parseCloudSetup(text: string): CloudBackupConfig | null {
     automationAccount,
     storageAccount,
     ...(get("keyvault") ? { keyVault: get("keyvault") } : {}),
+    ...(PROFILE_NAME.test(get("profile")) ? { profile: get("profile") } : {}),
     scheduleName: get("schedulename") || `TenuVaultBackup-${cloudTenantKey(tenantId)}`,
     frequency,
     time: schedule?.time ?? time,
@@ -151,6 +158,9 @@ export function parseCloudStatus(value: unknown, tenantId: string, auditStatus?:
     : typeof record.RunId === "string" && auditRecord?.RunId === record.RunId && auditRecord.TenantId === record.TenantId
       ? auditRecord : null
   return {
+    ...(PROFILE_NAME.test(text("Profile")) ? { profile: text("Profile") } : {}),
+    ...(typeof record.ExpectedEveryHours === "number" && Number.isSafeInteger(record.ExpectedEveryHours) && record.ExpectedEveryHours > 0
+      ? { expectedEveryHours: record.ExpectedEveryHours } : {}),
     lastRunAt: text("LastRunAt"),
     lastStatus: text("LastStatus"),
     lastMessage: text("LastMessage"),
@@ -174,7 +184,7 @@ export function parseCloudStatus(value: unknown, tenantId: string, auditStatus?:
 export const PLAIN_CLOUD_RUNBOOK = "1.2.0"
 
 /** The minimum runbook that backs up the latest supported Intune types. */
-export const COVERAGE_CLOUD_RUNBOOK = "1.8.0"
+export const COVERAGE_CLOUD_RUNBOOK = "1.9.0"
 
 /** Whether the reported runbook predates the minimum version. Unknown versions are not flagged. */
 export function cloudRunbookNeedsUpgrade(version: string, minimum = COVERAGE_CLOUD_RUNBOOK): boolean {

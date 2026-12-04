@@ -144,7 +144,7 @@ export function PolicyChanges({ tenant, catalog, source, targetId, targetName }:
         <p className="text-xs text-gray-600">{none
           ? `The settings of ${data.tenantPolicyName} already match ${version}.`
           : `${data.tenantPolicyName} as it is in the tenant now, compared with ${version}. ${plural(data.unchanged, "setting stays", "settings stay")} the same.`}
-          {" "}Update in place applies these changes and keeps its assignments; Create alongside leaves it unchanged.</p>
+          {" "}Review and deploy shows which settings an update in place will keep or replace.</p>
         {data.namesMissing && !view.loading && <NamesNote onRetry={() => void view.retry()} />}
         <ChangeGroup title="Changed" count={data.counts.changed} shown={data.changed.length}>
           <div className="mt-1 overflow-x-auto rounded-2xl bg-white px-4"><table className="w-full table-fixed text-left text-xs">
@@ -158,9 +158,7 @@ export function PolicyChanges({ tenant, catalog, source, targetId, targetName }:
         </ChangeGroup>
         <ChangeGroup title={`Added by ${version}`} count={data.counts.added} shown={data.added.length}><SettingList rows={data.added} total={data.added.length} label={`settings added by ${version}`} /></ChangeGroup>
         <ChangeGroup title={`Only in ${data.tenantPolicyName}, not in ${version}`} count={data.counts.removed} shown={data.removed.length}>
-          <p className="mt-1 text-xs text-gray-600">{data.removal === "removed"
-            ? "Update in place removes these, because it replaces all settings of the policy."
-            : `Update in place sends the ${version} values and may leave some of these set. Check them in Intune after updating.`}</p>
+          <p className="mt-1 text-xs text-gray-600">Review and deploy shows which of these settings stay with the policy.</p>
           <SettingList rows={data.removed} total={data.removed.length} label={`settings only in ${data.tenantPolicyName}`} /></ChangeGroup>
       </>}
     </div>}

@@ -62,11 +62,20 @@ beforeEach(() => {
   container = document.body.appendChild(document.createElement("div"))
   root = createRoot(container)
   client = new QueryClient()
+  vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body)) as { action?: string }
+    if (body.action !== "oib-review-update") throw new Error("Unexpected request")
+    return Response.json({ reviews: [{
+      source: batches[0]!.items[0]!.source, name: "Device Security", fingerprint: "a".repeat(64), baseKnown: true,
+      conflicts: [], kept: 1, updated: 1, removed: [], warnings: [], blockers: [],
+    }] })
+  }))
 })
 afterEach(() => {
   act(() => root.unmount())
   client.clear()
   container.remove()
+  vi.unstubAllGlobals()
 })
 
 async function review(selection: DeployBatch[] = batches) {

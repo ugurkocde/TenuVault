@@ -274,6 +274,17 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
   const mspOnlyTenants = proCopy ? copyCandidates.filter((target) => target.tenantId.toLowerCase() !== otherTenant?.tenantId.toLowerCase()) : []
   // A backup that stopped early still holds complete snapshots of the items it saved.
   const restorable = backups.filter((backup) => statusKind(backup.status) !== "running" && backup.totalPolicies > 0)
+  const newestByFolder = useMemo(() => {
+    const result = new Map<string, BackupSummary>()
+    const byDate = [...backups].sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp))
+    for (const entry of byDate) {
+      if (entry.failedItemsOnly || ["running", "failed", "cancelled"].includes(statusKind(entry.status))) continue
+      for (const folder of entry.readableTypes ?? []) {
+        if (!result.has(folder)) result.set(folder, entry)
+      }
+    }
+    return result
+  }, [backups])
   const [step, setStep] = useState<Step>(initialBackupId ? "items" : "backup")
   const [backupId, setBackupId] = useState<string | null>(initialBackupId)
   const backup = backups.find((entry) => entry.id === backupId) ?? null
@@ -802,6 +813,25 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
         <div className={card}>
           <h2 className="text-xl font-medium tracking-tight text-gray-900">Choose a backup</h2>
           <p className="mt-1 text-sm text-gray-500">Restore brings back items as they were when the backup ran.</p>
+          {newestByFolder.size > 0 && (
+            <details className="mt-4 rounded-2xl border px-4 py-3 text-sm">
+              <summary className="cursor-pointer font-medium text-gray-900">Newest backup per category</summary>
+              <dl className="mt-2 max-h-56 divide-y overflow-y-auto">
+                {INTUNE_TYPES.filter(type => newestByFolder.has(type.folder)).map(type => {
+                  const entry = newestByFolder.get(type.folder)!
+                  return (
+                    <div className="flex items-center justify-between gap-3 py-2" key={type.folder}>
+                      <dt>{capitalize(type.label)}</dt>
+                      <dd className="text-right text-gray-600">
+                        {entry.totalPolicies > 0 ? <button type="button" className="underline" onClick={() => { setBackupId(entry.id); setStep("items") }}>{formatDate(entry.timestamp)}</button> : formatDate(entry.timestamp)}
+                        {entry.profile && <span className="block text-xs">{entry.profile}</span>}
+                      </dd>
+                    </div>
+                  )
+                })}
+              </dl>
+            </details>
+          )}
           {restorable.length === 0 ? (
             <div className="flex flex-col items-center py-10 text-center">
               <Upload className="mb-3 h-6 w-6 text-gray-500" />
@@ -827,6 +857,7 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
                     <span>
                       <span className="block text-sm font-medium text-gray-900">{formatDate(entry.timestamp)}</span>
                       <span className="mt-0.5 block text-xs text-gray-500">
+                        {entry.profile && `Profile: ${entry.profile}, `}
                         {entry.totalPolicies} items, {formatSize(entry.size)}
                         {entry.scope && (entry.failedItemsOnly || entry.scope.excluded.length > 0) && `, ${entry.scope.description.toLowerCase()}`}
                       </span>

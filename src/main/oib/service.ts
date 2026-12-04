@@ -7,15 +7,24 @@ import { normalizeBackupStatus } from "../../portal/lib/backup-health"
 import { INTUNE_TYPES, typeForFolder, type Item } from "../../shared/intune/registry"
 import { writeBlocker } from "../../shared/intune/restore-plan"
 import { normalizeScope } from "../../shared/intune/scope"
-import { VALIDATED_FOLDERS, validatePolicy } from "../../shared/oib/compare"
+import { policySettingIndex, VALIDATED_FOLDERS, validatePolicy } from "../../shared/oib/compare"
 import { extractOibId } from "../../shared/oib/manifest"
-import { compareToTenant } from "../../shared/oib/match"
+import { compareToTenant, policyVersion } from "../../shared/oib/match"
 import { definitionIdsOf, describePolicy, policyChanges, type OibPolicyChanges, type OibPolicySettings } from "../../shared/oib/policy-settings"
 import { replaceTenantVariables } from "../../shared/oib/variables"
 import { AssignmentSpecError, REPORTS_SET_AS_DIRECT, alreadyTargeted, assignmentKey, assignmentsFor, excludesFor, assignsAnything, conflictingGroups, directAssignments, emptySpec, groupOf, mergeAssignments, oibScope, parseSpec, sameAssignments, writableAssignment, type OibAssignmentSpec } from "../../shared/oib/assignments"
-import { isFullValidation, OIB_BACKUP_REUSE_MINUTES, OIB_PLATFORMS, type DeployItem, type OibApproval, type ReassignedObject, type RunObject, type UpdatedObject, type OibAssignMode, type OibPolicyAssignments, type OibBackupChoice, type OibBackupOptions, type OibComparison, type OibPlatform, type OibProgress, type OibRecentBackup, type OibRun, type PolicyValidation, type TenantPolicy, type UndoResult, type ValidationRun } from "../../shared/oib/types"
+import { isFullValidation, OIB_BACKUP_REUSE_MINUTES, OIB_PLATFORMS, type DeployItem, type OibApproval, type ReassignedObject, type RunObject, type UpdatedObject, type OibAssignMode, type OibPolicyAssignments, type OibBackupChoice, type OibBackupOptions, type OibComparison, type OibMergeReview, type OibPlatform, type OibProgress, type OibRecentBackup, type OibRun, type PolicyValidation, type TenantPolicy, type UndoResult, type ValidationRun } from "../../shared/oib/types"
 import { backupGaps, describeMissing, describeStatus, folderLabel } from "../backup/completeness"
-import { apiBody } from "../features/deps"
+import { oibIdentity, sameOibIdentity, type OibIdentity } from "../../shared/oib/identity"
+import { activeOibCustomizations, annotateValidation, settingValueHash, tenantContentHash, versionAcceptance } from "./acceptance"
+import { installedSnapshot, prepareUpgrade, resetSetting } from "./upgrade"
+import { hashOf } from "../features/change-sets/model"
+import { DOMAINS } from "../features/domains"
+import { listInstalls, recordQuickStartInstall } from "../features/baseline-upgrades/service"
+import { defaultSources } from "../features/baseline-upgrades/sources"
+import type { CustomizationRecord } from "../features/standards/service"
+import { createCustomization, listCustomizations, retireCustomization } from "../features/standards/service"
+import { apiBody, type FeatureDeps } from "../features/deps"
 import { withTenantWrite } from "../features/write-lock"
 import { backupBeforeWrite } from "../backup/before-write"
 import type { KeyValueStore } from "../storage/secure-store"
@@ -56,6 +65,12 @@ export const OIB_BACKUP_POLLING = { intervalMs: 2000 }
 const DRIVER_LICENSE_NOTE = "Driver update profiles need a Windows license with the Autopatch entitlement (Microsoft 365 Business Premium, E3, E5, F3, A3 or A5)."
 const failure = (folder: string, error: string) =>
   folder === "DriverUpdateProfiles" && /^An error has occurred|forbidden/i.test(error) ? `${error.replace(/\.?\s*$/, ".")} ${DRIVER_LICENSE_NOTE}` : error
+
+let features: FeatureDeps | undefined
+
+export function setOibFeatures(deps: FeatureDeps | undefined): void {
+  features = deps
+}
 
 let store: KeyValueStore | null = null
 const progress = new Map<string, OibProgress>()
@@ -188,7 +203,18 @@ export function applyApprovedChange(run: OibRun, link: OibApprovalLink, outcome:
 onApprovalSettled({
   completed(record, outcome) {
     const link = record.oib
-    if (link) updateRun(record.tenantId, link.runId, (run) => applyApprovedChange(run, link, outcome), false)
+    if (link) updateRun(record.tenantId, link.runId, (run) => {
+      applyApprovedChange(run, link, outcome)
+      if (!outcome.success || outcome.approvalId || (link.action !== "create" && link.action !== "update")) return
+      const change = (link.entry as { customization?: CustomizationOutcome } | undefined)?.customization
+      void saveInstall(run).then(installId => {
+        if (change) saveCustomizationOutcome(run, change, installId)
+      }).catch(() => {
+        updateRun(record.tenantId, link.runId, saved => {
+          saved.failed.push({ name: link.name, error: "The approved change finished but its baseline or customizations could not be recorded." })
+        }, false)
+      })
+    }, false)
   },
   completedOutside(record) {
     const link = record.oib
@@ -314,8 +340,25 @@ async function compare(body: RecordJson): Promise<OibComparison> {
   const tenant = tenantOf(body.tenantId)
   const pack = await loadPack(platform, body.commit, body.tag)
   const { token } = await tokenFor(body)
-  const tenantPolicies = await inventory(graphCaller(token), packFolders(pack))
+  const graph = graphCaller(token)
+  const tenantPolicies = await inventory(graph, packFolders(pack))
   const { matches, deprecated } = compareToTenant(pack.catalog.policies, pack.catalog.deprecated, tenantPolicies)
+  const now = features?.now() ?? new Date()
+  const records = features ? listCustomizations(features, tenant) : []
+  const candidates = matches.filter(match => match.status === "outdated" && match.tenant &&
+    activeOibCustomizations(records, { platform, oibId: match.tenant.oibId, policyBaseName: oibIdentity(platform, match.tenant.name, undefined).policyBaseName }, now)
+      .some(entry => entry.kind === "policy-version" && entry.tenantPolicyVersion === match.tenantVersion))
+  for (let i = 0; i < candidates.length; i += 2) {
+    await Promise.all(candidates.slice(i, i + 2).map(async match => {
+      const target = match.tenant!
+      try {
+        const observed = await versionEvidence(graph, platform, target)
+        if (observed.version === match.tenantVersion) match.accepted = versionAcceptance(records, observed.identity, observed.version, observed.hash, now)
+      } catch {
+        // An unreadable policy cannot be confirmed as accepted.
+      }
+    }))
+  }
   return {
     tenantId: tenant, platform, commit: pack.catalog.commit, reference: pack.catalog.reference,
     comparedAt: new Date().toISOString(), tenantPolicyCount: tenantPolicies.length, matches, deprecated,
@@ -582,7 +625,15 @@ function deployItems(value: unknown, kind: OibRun["kind"]): DeployItem[] {
     if (typeof entry.targetId !== "string" || !OBJECT_ID.test(entry.targetId)) throw new FrameworkError("Choose the tenant policy to update.")
     if (targets.has(entry.targetId.toLowerCase())) throw new FrameworkError("Two policies would update the same tenant policy.")
     targets.add(entry.targetId.toLowerCase())
-    return { source: entry.source, mode: "update", targetId: entry.targetId }
+    const review = entry.mergeReview
+    if (review != null && (!record(review) || typeof review.fingerprint !== "string" || !/^[a-f0-9]{64}$/.test(review.fingerprint) ||
+      !record(review.choices) || Object.values(review.choices).some(choice => choice !== "local" && choice !== "upstream"))) {
+      throw new FrameworkError("Review the update choices again.")
+    }
+    const fixSetting = entry.fixSetting
+    if (fixSetting != null && (kind !== "fix" || typeof fixSetting !== "string" || !fixSetting || fixSetting.length > 500)) throw new FrameworkError("Choose a setting to reset.")
+    return { source: entry.source, mode: "update", targetId: entry.targetId,
+      ...(review != null && { mergeReview: review as DeployItem["mergeReview"] }), ...(typeof fixSetting === "string" && { fixSetting }) }
   })
 }
 
@@ -607,6 +658,87 @@ function deploySpec(body: RecordJson, kind: OibRun["kind"]): OibAssignmentSpec |
   if (kind !== "deploy" || pilot !== undefined) throw new FrameworkError("Assignments are chosen for the new policies of a deployment.")
   // Checked against the tenant even when it assigns nothing, so a wrong group or filter is never accepted.
   return specOf(body.assignments)
+}
+
+interface CustomizationOutcome {
+  kept: { id: string; version: number }[]
+  retired: { id: string; version: number }[]
+  identity: OibIdentity
+  name: string
+  reference: string
+}
+
+async function saveInstall(run: OibRun, pack?: LoadedPack): Promise<string | null> {
+  if (!features || run.kind !== "deploy" || ![...run.created, ...run.updated].some(entry => !entry.partial)) return null
+  const sources = {
+    ...defaultSources,
+    runs: () => [run],
+    ...(pack && { pack: async () => ({ ...pack.catalog, items: [...pack.items.values()] }) }),
+  }
+  const install = await recordQuickStartInstall(features, sources, run.tenantId, run.runId, features.actor(run.tenantId)?.id ?? null, true)
+  return install.id
+}
+
+function saveCustomizationOutcome(run: OibRun, change: CustomizationOutcome, installId: string | null) {
+  if (!features) return
+  const actor = features.actor(run.tenantId)?.id ?? null
+  const records = new Map(listCustomizations(features, run.tenantId).map(record => [record.id, record]))
+  for (const entry of change.retired) {
+    const current = records.get(entry.id)
+    if (current?.status === "active" && current.version === entry.version) {
+      retireCustomization(features, run.tenantId, entry.id, run.kind === "fix" ? "Reset to the baseline." : "The baseline no longer contains this setting.", actor)
+    }
+  }
+  for (const entry of change.kept) {
+    const current = records.get(entry.id)
+    if (current?.status !== "active" || current.version !== entry.version) continue
+    features.records.update<CustomizationRecord>(DOMAINS.customizations, run.tenantId, entry.id, record => ({
+      ...record, ...(record.source === "oib" && { ...change.identity, oibVersion: policyVersion(change.name) }), policyName: change.name,
+      baselineReference: change.reference, installId: installId ?? record.installId, version: record.version + 1,
+    }), { actor, reason: "Carried the customization into the new baseline version." })
+  }
+}
+
+async function planUpdate(tenant: string, pack: LoadedPack, item: DeployItem, before: Item) {
+  const policy = pack.items.get(item.source)!
+  const meta = pack.catalog.policies.find(entry => entry.source === item.source)!
+  const snapshot = replaceTenantVariables(policy.snapshot, tenant)
+  const type = typeForFolder(policy.folder)!
+  const platform = pack.catalog.platform
+  const localName = String(before[type.nameKey] ?? before.displayName ?? before.name ?? item.targetId)
+  const identity = oibIdentity(platform, localName, before.description)
+  const deps = features
+  const now = deps?.now() ?? new Date()
+  const all = deps ? listCustomizations(deps, tenant) : []
+  const records = activeOibCustomizations(all, identity, now)
+  if (deps) {
+    const installIds = new Set(listInstalls(deps, tenant).filter(install => install.policies.some(entry => entry.objectId === item.targetId)).map(install => install.id))
+    records.push(...all.filter(record => !record.source && record.status === "active" &&
+      (!record.expiresAt || Date.parse(record.expiresAt) > now.getTime()) &&
+      (!record.installId || installIds.has(record.installId)) &&
+      !!record.policyName && sameOibIdentity(oibIdentity(platform, record.policyName, undefined), identity)))
+  }
+  const base = await installedSnapshot(platform, meta, item.targetId!, localName, before, tenant, listRuns(tenant))
+  const plan = prepareUpgrade(policy.folder, base, before, snapshot, records, item.mergeReview?.choices)
+  return { ...plan, records, name: policy.name }
+}
+
+async function reviewUpdates(body: RecordJson): Promise<{ reviews: OibMergeReview[] }> {
+  const tenant = tenantOf(body.tenantId)
+  const pack = await loadPack(platformOf(body.platform), body.commit, body.tag)
+  const items = deployItems(body.items, "deploy")
+  const graph = graphCaller((await tokenFor(body)).token)
+  const reviews: OibMergeReview[] = []
+  for (const item of items) {
+    if (item.mode !== "update") continue
+    const policy = pack.items.get(item.source)
+    if (!policy) throw new FrameworkError("This policy is not part of the selected OIB pack.")
+    const before = await readLive(graph, typeForFolder(policy.folder)!, item.targetId!)
+    if (!before) throw new FrameworkError("The tenant policy no longer exists. Compare again.", 409)
+    const { preview, name } = await planUpdate(tenant, pack, item, before)
+    reviews.push({ source: item.source, name, ...preview })
+  }
+  return { reviews }
 }
 
 async function deploy(body: RecordJson, kind: OibRun["kind"]): Promise<OibRun> {
@@ -657,10 +789,11 @@ async function deploy(body: RecordJson, kind: OibRun["kind"]): Promise<OibRun> {
       const creator = new Restorer(graph, { mode: "copy", prefix: "", assignments: !!checked && assignsAnything(checked.spec), approvalContext })
       // A policy deleted after it was read is reported, never recreated under an ID the run would not record.
       const replacer = new Restorer(graph, { mode: "replace", assignments: false, recreateMissing: false, approvalContext })
+      const changes: CustomizationOutcome[] = []
       for (const [index, item] of chosen.entries()) {
         const { policy } = item
         report({ stage: `${item.mode === "create" ? "Creating" : "Updating"} ${policy.name}`, done: index, total: chosen.length })
-        const snapshot = replaceTenantVariables(policy.snapshot, tenant)
+        let snapshot = replaceTenantVariables(policy.snapshot, tenant)
         const path = `oib/${policy.folder}/${policy.source.split("/").pop()}`
         if (item.mode === "create") {
           // A policy the tenant already has (same OIBID, or same type and name) is left alone rather than duplicated.
@@ -703,11 +836,45 @@ async function deploy(body: RecordJson, kind: OibRun["kind"]): Promise<OibRun> {
             continue
           }
           const previous = before[type.nameKey] ?? before.displayName ?? before.name
+          const previousName = typeof previous === "string" ? previous : item.targetId!
+          const nextIdentity = oibIdentity(platform, policy.name, snapshot.description)
+          const change: CustomizationOutcome = { kept: [], retired: [], identity: nextIdentity, name: policy.name, reference: pack.catalog.reference }
+          const ids = (records: { id: string; version: number }[]) => records.map(({ id, version }) => ({ id, version }))
+          try {
+            if (kind === "deploy") {
+              const plan = await planUpdate(tenant, pack, item, before)
+              if (plan.preview.blockers.length) throw new Error(plan.preview.blockers.join(" "))
+              if (item.mergeReview && (item.mergeReview.fingerprint !== plan.preview.fingerprint ||
+                Object.keys(item.mergeReview.choices).some(key => !plan.preview.conflicts.some(setting => setting.key === key)))) {
+                throw new Error("This policy or its customizations changed since the review. Review the update again.")
+              }
+              if (!item.mergeReview && (plan.removed.length || (plan.preview.baseKnown && plan.preview.conflicts.length) ||
+                plan.records.some(record => !record.kind) || policy.folder === "GroupPolicyConfigurations")) {
+                throw new Error("Review the update and its customizations before deploying.")
+              }
+              snapshot = plan.snapshot
+              change.kept = ids(plan.kept)
+              change.retired = ids(plan.removed)
+              if (policy.folder !== "GroupPolicyConfigurations") change.retired.push(...ids(plan.records.filter(record => record.kind === "policy-version")))
+            } else {
+              if (item.fixSetting) snapshot = resetSetting(policy.folder, before, snapshot, item.fixSetting)
+              if (features) {
+                const records = activeOibCustomizations(listCustomizations(features, tenant), oibIdentity(platform, previousName, before.description), features.now())
+                change.retired = ids(records.filter(record => item.fixSetting ? !record.kind && record.settingKey === item.fixSetting : true))
+              }
+            }
+          } catch (error) {
+            run.failed.push({ name: policy.name, error: message(error) })
+            continue
+          }
           // The pack's Default scope tag is for new policies; an update keeps the tenant's own tags.
           const { roleScopeTagIds: _packTags, ...content } = snapshot
-          const previousName = typeof previous === "string" ? previous : item.targetId!
-          const link: OibApprovalLink = { runId: run.runId, key: randomUUID(), action: "update", kind, name: policy.name, folder: policy.folder, entry: { previousName, before } }
-          const outcome = await replacer.restore(path, { ...content, ...(Array.isArray(before.roleScopeTagIds) ? { roleScopeTagIds: before.roleScopeTagIds } : {}), id: item.targetId! }, link)
+          const link: OibApprovalLink = { runId: run.runId, key: randomUUID(), action: "update", kind, name: policy.name, folder: policy.folder, entry: { previousName, before, customization: change } }
+          const preimage = hashOf(before)
+          const outcome = await replacer.restore(path, { ...content, ...(Array.isArray(before.roleScopeTagIds) ? { roleScopeTagIds: before.roleScopeTagIds } : {}), id: item.targetId! }, link, current => {
+            if (hashOf(current) !== preimage) throw new Error("The tenant policy changed before it could be updated. Review it again.")
+          })
+          if (outcome.success && !outcome.partial && !outcome.approvalId) changes.push(change)
           if (outcome.action === "unchanged") {
             run.skipped!.push({ name: policy.name, reason: "Already matches the baseline." })
             continue
@@ -720,6 +887,20 @@ async function deploy(body: RecordJson, kind: OibRun["kind"]): Promise<OibRun> {
           if (awaiting(run, outcome, link)) saveRun(run)
           else if (outcome.missing) run.failed.push({ name: policy.name, error: "The tenant policy no longer exists. Compare again." })
           else if (!outcome.success) run.failed.push({ name: policy.name, error: heldElsewhere(outcome) ?? outcome.error ?? "The update failed; check Intune before retrying." })
+        }
+      }
+      saveRun(run)
+      let installId: string | null = null
+      try {
+        installId = await saveInstall(run, pack)
+      } catch {
+        run.failed.push({ name: "Baseline upgrades", error: "The deployment finished but the baseline install could not be recorded." })
+      }
+      for (const change of changes) {
+        try {
+          saveCustomizationOutcome(run, change, installId)
+        } catch {
+          run.failed.push({ name: change.name, error: "The policy was updated but its documented customizations could not be saved." })
         }
       }
       saveRun(run)
@@ -1221,6 +1402,7 @@ async function validate(body: RecordJson): Promise<ValidationRun & { saved: bool
   const key = `${tenant}:validate`
   const report = tracker(key, "validate")
   const results: PolicyValidation[] = []
+  const customizations = features ? listCustomizations(features, tenant) : []
   try {
     for (let i = 0; i < targets.length; i += 2) {
       report({ stage: "Validating settings", done: i, total: targets.length })
@@ -1238,7 +1420,13 @@ async function validate(body: RecordJson): Promise<ValidationRun & { saved: bool
           if (!live) return { ...countedBase, status: "error", error: "The tenant policy no longer exists. Compare again." }
           const name = live[type.nameKey] ?? live.displayName ?? live.name
           const result = validatePolicy(policy.folder, wanted, live)!
-          return { ...countedBase, tenantPolicyName: typeof name === "string" ? name : targetId, status: result.compliant ? "compliant" : "drifted", result }
+          const liveSettings = policySettingIndex(policy.folder, live)
+          for (const diff of [...result.mismatches, ...result.oibOnly, ...result.tenantOnly]) {
+            diff.tenantValueHash = settingValueHash(liveSettings?.get(diff.settingDefinitionId)?.value)
+          }
+          const tenantPolicyName = typeof name === "string" ? name : targetId
+          const identity = oibIdentity(platform, tenantPolicyName, live.description)
+          return annotateValidation({ ...countedBase, identity, tenantPolicyName, status: result.compliant ? "compliant" : "drifted", result }, customizations, features?.now() ?? new Date())
         } catch (error) {
           return { ...countedBase, status: "error", error: message(error) }
         }
@@ -1252,6 +1440,108 @@ async function validate(body: RecordJson): Promise<ValidationRun & { saved: bool
   // Re-checking a single policy is not kept as a separate history entry.
   const saved = body.save !== false && saveValidations(tenant, [run, ...readValidations(tenant)], run.runId)
   return { ...run, saved }
+}
+
+function acceptanceContext(body: RecordJson) {
+  const tenant = tenantOf(body.tenantId)
+  if (!features) throw new FrameworkError("Customization storage is unavailable.", 503)
+  return { tenant, deps: features, owner: features.actor(tenant)?.id ?? "" }
+}
+
+function acceptanceOptions(body: RecordJson, now: Date) {
+  const { reason, expiresAt } = body
+  if (reason != null && (typeof reason !== "string" || reason.length > 700)) throw new FrameworkError("Enter a reason of up to 700 characters.")
+  if (expiresAt != null && (typeof expiresAt !== "string" || !Number.isFinite(Date.parse(expiresAt)) || Date.parse(expiresAt) <= now.getTime())) {
+    throw new FrameworkError("Choose an expiry in the future.")
+  }
+  return { reason: typeof reason === "string" ? reason.trim() : "", expiresAt: typeof expiresAt === "string" ? new Date(expiresAt).toISOString() : null }
+}
+
+async function acceptSettings(body: RecordJson) {
+  const { tenant, deps, owner } = acceptanceContext(body)
+  const options = acceptanceOptions(body, deps.now())
+  if (typeof body.source !== "string" || typeof body.targetId !== "string") throw new FrameworkError("Choose a policy from a current validation.")
+  const settings = body.settings
+  if (!Array.isArray(settings) || !settings.length || settings.length > 1500 ||
+    settings.some(entry => !record(entry) || typeof entry.key !== "string" || typeof entry.hash !== "string" || !/^[a-f0-9]{64}$/.test(entry.hash))) {
+    throw new FrameworkError("Choose settings from a current validation.")
+  }
+  const run = await validate({ ...body, items: [{ source: body.source, targetId: body.targetId }], save: false })
+  const policy = run.results[0]!
+  if (!policy.identity || !policy.result || policy.result.compliant) throw new FrameworkError("Validate this policy again before accepting differences.", 409)
+  const diffs = new Map([...policy.result.mismatches, ...policy.result.oibOnly, ...policy.result.tenantOnly].map(diff => [diff.settingDefinitionId, diff]))
+  const requested = new Map<string, string>()
+  for (const entry of settings) {
+    if (record(entry) && typeof entry.key === "string" && typeof entry.hash === "string") requested.set(entry.key, entry.hash)
+  }
+  for (const [key, hash] of requested) {
+    if (diffs.get(key)?.tenantValueHash !== hash) throw new FrameworkError("The setting changed. Validate this policy again before accepting differences.", 409)
+  }
+  const existing = activeOibCustomizations(listCustomizations(deps, tenant), policy.identity, deps.now())
+  const installId = listInstalls(deps, tenant).find(install => install.policies.some(entry => entry.objectId === policy.tenantPolicyId))?.id ?? null
+  for (const [settingKey, valueHash] of requested) {
+    if (existing.some(entry => !entry.kind && entry.settingKey === settingKey && entry.valueHash === valueHash)) continue
+    const diff = diffs.get(settingKey)!
+    for (const entry of existing.filter(entry => !entry.kind && entry.settingKey === settingKey)) {
+      retireCustomization(deps, tenant, entry.id, "Accepted the current value.", owner || null)
+    }
+    createCustomization(deps, tenant, {
+      ...options, ...policy.identity, oibVersion: policyVersion(policy.tenantPolicyName), source: "oib", title: diff.label, settingKey, valueHash, value: null,
+      installId, baselineReference: run.reference, policyName: policy.tenantPolicyName, owner,
+    }, owner || null)
+  }
+  return annotateValidation(policy, listCustomizations(deps, tenant), deps.now())
+}
+
+async function versionEvidence(graph: GraphCall, platform: OibPlatform, target: TenantPolicy) {
+  const type = typeForFolder(target.folder)!
+  const live = await readLive(graph, type, target.id)
+  const name = live?.[type.nameKey]
+  if (!live || typeof name !== "string") throw new FrameworkError("The tenant policy could not be read. Compare again.", 409)
+  return { name, identity: oibIdentity(platform, name, live.description), version: policyVersion(name), hash: tenantContentHash(target.folder, live) }
+}
+
+async function acceptVersion(body: RecordJson) {
+  const { tenant, deps, owner } = acceptanceContext(body)
+  const options = acceptanceOptions(body, deps.now())
+  const platform = platformOf(body.platform)
+  const pack = await loadPack(platform, body.commit, body.tag)
+  const { token } = await tokenFor(body)
+  const graph = graphCaller(token)
+  const inventoryItems = await inventory(graph, packFolders(pack))
+  const { matches } = compareToTenant(pack.catalog.policies, pack.catalog.deprecated, inventoryItems)
+  const match = matches.find(match => match.source === body.source && match.tenant?.id === body.targetId && match.status === "outdated")
+  if (!match?.tenant) throw new FrameworkError("This policy no longer has an update available. Compare again.", 409)
+  const { name, identity, version, hash } = await versionEvidence(graph, platform, match.tenant)
+  if (version !== match.tenantVersion || (version ?? null) !== (body.tenantVersion ?? null)) throw new FrameworkError("The tenant version changed. Compare again.", 409)
+  const existing = listCustomizations(deps, tenant)
+  const active = versionAcceptance(existing, identity, version, hash, deps.now())
+  if (active) return active
+  for (const entry of activeOibCustomizations(existing, identity, deps.now()).filter(entry => entry.kind === "policy-version")) {
+    retireCustomization(deps, tenant, entry.id, "Accepted the current policy version.", owner || null)
+  }
+  const created = createCustomization(deps, tenant, {
+    ...options, ...identity, source: "oib", kind: "policy-version", tenantPolicyVersion: version, tenantContentHash: hash,
+    title: name, settingKey: "Policy version", value: version ?? null, installId: null, baselineReference: pack.catalog.reference,
+    policyName: name, owner,
+  }, owner || null)
+  return versionAcceptance([created], identity, version, hash, deps.now())
+}
+
+function unaccept(body: RecordJson) {
+  const { tenant, deps, owner } = acceptanceContext(body)
+  const entry = listCustomizations(deps, tenant).find(entry => entry.id === body.id && entry.source === "oib")
+  if (!entry) throw new FrameworkError("This acceptance does not exist.", 404)
+  if (entry.status === "active") retireCustomization(deps, tenant, entry.id, "Acceptance undone.", owner || null)
+  return { id: entry.id }
+}
+
+function annotatedHistory(tenant: string): ValidationRun[] {
+  const saved = readValidations(tenant)
+  if (!features) return saved
+  const records = listCustomizations(features, tenant)
+  const now = features.now()
+  return saved.map(run => ({ ...run, results: run.results.map(policy => annotateValidation(policy, records, now)) }))
 }
 
 export async function handleOib(body: RecordJson): Promise<unknown> {
@@ -1270,6 +1560,8 @@ export async function handleOib(body: RecordJson): Promise<unknown> {
       return policySettings(body)
     case "oib-policy-changes":
       return policyChangesFor(body)
+    case "oib-review-update":
+      return reviewUpdates(body)
     case "oib-deploy":
       return deploy(body, "deploy")
     case "oib-fix":
@@ -1305,14 +1597,18 @@ export async function handleOib(body: RecordJson): Promise<unknown> {
       const tenant = tenantOf(body.tenantId)
       return progress.get(body.scope === "validate" ? `${tenant}:validate` : tenant) ?? null
     }
+    case "oib-accept":
+      return body.kind === "policy-version" ? acceptVersion(body) : acceptSettings(body)
+    case "oib-unaccept":
+      return unaccept(body)
     case "oib-validate":
       return validate(body)
     case "oib-validations":
-      return { runs: readValidations(tenantOf(body.tenantId)) }
+      return { runs: annotatedHistory(tenantOf(body.tenantId)) }
     case "oib-validation-delete": {
       const tenant = tenantOf(body.tenantId)
       saveValidations(tenant, readValidations(tenant).filter((run) => run.runId !== body.runId))
-      return { runs: readValidations(tenant) }
+      return { runs: annotatedHistory(tenant) }
     }
     default:
       throw new FrameworkError("Unknown OpenIntuneBaseline action.")

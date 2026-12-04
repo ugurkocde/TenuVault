@@ -8,8 +8,9 @@ import { AlertTriangle, CheckCircle2, Rocket, RotateCcw, XCircle } from "lucide-
 import { useTenants } from "~/contexts/TenantContext"
 import { settingsHref } from "../../lib/settings-section"
 import { cn } from "~/lib/utils"
+import { queryClient } from "~/lib/query-client"
 import { assignsAnything, specGroupIds } from "../../../shared/oib/assignments"
-import { OIB_BACKUP_REUSE_MINUTES, OIB_PLATFORMS, type OibBackupOptions, type OibRecentBackup, type OibRun } from "../../../shared/oib/types"
+import { OIB_BACKUP_REUSE_MINUTES, OIB_PLATFORMS, type OibBackupOptions, type OibMergeReview, type OibSettingChoice, type OibRecentBackup, type OibRun } from "../../../shared/oib/types"
 import { AssignmentEditor, assignmentReady, assignmentSummary, assignmentTargets, newAssignment, specFor, type AssignmentData } from "./AssignmentEditor"
 import { PlanBadge } from "../UpgradeNote"
 import { button, errorText, listJoin, minutesAgo, oibRequest, primary, Toggle, useOibTenant, versionsLabel, type OibTenant } from "./common"
@@ -150,6 +151,24 @@ export function ReviewDeploy({ batches: given, flow, kind = "deploy", onBack, ba
   const updateExtra = (tenantId: string) => (change: (data: AssignmentData) => AssignmentData) => setExtraAssignments(current => ({ ...current, [tenantId]: change(current[tenantId] ?? newAssignment()) }))
   const assigning = kind === "deploy" && creates.length > 0
   const permissionStatuses = useQueries({ queries: [tenant, ...extras].map(target => servicesStatusOptions(assigning ? target : null)) })
+  const reviewBatches = batches.filter(batch => batch.items.some(item => item.mode === "update"))
+  const reviews = useQueries({ queries: reviewBatches.map(batch => {
+    const items = batch.items.filter(item => item.mode === "update").map(({ source, mode, targetId }) => ({ source, mode, targetId }))
+    return {
+      queryKey: ["oib-review-update", tenant?.tenantId, batch.platform, batch.commit, batch.tag, items],
+      queryFn: () => oibRequest<{ reviews: OibMergeReview[] }>({ action: "oib-review-update", tenantId: tenant!.tenantId,
+        appId: tenant!.appId, platform: batch.platform, commit: batch.commit, tag: batch.tag, items }),
+      enabled: !!tenant && kind === "deploy" && !job,
+      retry: false,
+      refetchOnWindowFocus: false,
+    }
+  }) })
+  const mergeReviews = kind === "deploy" ? reviewBatches.flatMap((batch, index) =>
+    (reviews[index]?.data?.reviews ?? []).map(review => ({ ...review, platform: batch.platform }))) : []
+  const [choices, setChoices] = useState<Record<string, Record<string, OibSettingChoice>>>({})
+  const choiceKey = (review: OibMergeReview) => `${review.source}:${review.fingerprint}`
+  const mergeReady = kind === "fix" || (mergeReviews.length === updates.length && mergeReviews.every(review => !review.blockers.length) && !reviews.some(review => review.isFetching || review.isError))
+  const reviewError = kind === "deploy" && reviews.find(review => review.error)?.error
   if (!tenant) return null
   // A successful group lookup is stronger evidence than the optional permission status.
   const accessMissing = (data: AssignmentData, index: number) => data.readable !== true &&
@@ -172,11 +191,15 @@ export function ReviewDeploy({ batches: given, flow, kind = "deploy", onBack, ba
   const request: BackupRequest = mode === "reuse" ? { mode, folder: backup.recent!.folder } : { mode }
   const noun = kind === "fix" ? "drift fix" : "deployment"
   const backupLabel = mode === "reuse" ? `Use the backup from ${minutesAgo(backup.recent!.ageMinutes)}` : mode === "new" ? "Back up the affected policy types first" : "No backup"
-  const updateNames = updates.map(u => u.targetName && u.targetName !== u.name ? `${u.targetName}, replaced with ${u.name ?? u.source}` : u.name ?? u.source)
+  const updateNames = updates.map(u => u.targetName && u.targetName !== u.name ? `${u.targetName}, updating to ${u.name ?? u.source}` : u.name ?? u.source)
 
   function deploy() {
     setError("")
     const targets = [tenant!, ...extras]
+    const reviewedBatches = batches.map(batch => ({ ...batch, items: batch.items.map(item => {
+      const review = mergeReviews.find(review => review.platform === batch.platform && review.source === item.source)
+      return review ? { ...item, mergeReview: { fingerprint: review.fingerprint, choices: choices[choiceKey(review)] ?? {} } } : item
+    }) }))
     try {
       void startJob<DeployOutcome[]>({ tenantId: tenant!.tenantId, tenantName: tenant!.name, kind, flow, label: kind === "fix" ? `Fixing drift in ${tenant!.name}` : `Deploying to ${targets.length > 1 ? `${targets.length} tenants` : tenant!.name}` }, async context => {
         const outcomes: DeployOutcome[] = []
@@ -184,7 +207,7 @@ export function ReviewDeploy({ batches: given, flow, kind = "deploy", onBack, ba
           context.poll(target.tenantId)
           const live: DeployOutcome[] = []
           // The recent backup belongs to the first tenant; other tenants back up their own affected folders.
-          const results = await deployToTenant(batches, { backup: index === 0 || request.mode === "none" ? request : { mode: "new" }, storage: !!target.storageAccountName }, async (batch, backupRequest) => {
+          const results = await deployToTenant(reviewedBatches, { backup: index === 0 || request.mode === "none" ? request : { mode: "new" }, storage: !!target.storageAccountName }, async (batch, backupRequest) => {
             context.update({ detail: targets.length > 1 || batches.length > 1 ? `${target.name}, ${OIB_PLATFORMS[batch.platform].label}` : undefined })
             const spec = specOf(target, index, batch)
             const run = await oibRequest<OibRun>({ action: kind === "fix" ? "oib-fix" : "oib-deploy", tenantId: target.tenantId, appId: target.appId, storageAccountName: target.storageAccountName,
@@ -194,12 +217,16 @@ export function ReviewDeploy({ batches: given, flow, kind = "deploy", onBack, ba
             context.setResult([...outcomes, ...live])
             return run
           })
+          if (live.some(outcome => outcome.run?.created.length || outcome.run?.updated.length)) {
+            void queryClient.invalidateQueries({ queryKey: ["baseline-upgrades", target.tenantId] })
+            void queryClient.invalidateQueries({ queryKey: ["customizations", target.tenantId] })
+          }
           outcomes.push(...results.map(r => ({ ...r, tenantId: target.tenantId, tenantName: target.name })))
           context.setResult([...outcomes])
         }
         return outcomes
       })
-      attempts.set(attemptKey(tenant!.tenantId, kind, flow), { batches, choice: mode, assignment, extraAssignments, alsoDeploy })
+      attempts.set(attemptKey(tenant!.tenantId, kind, flow), { batches: reviewedBatches, choice: mode, assignment, extraAssignments, alsoDeploy })
       setPhase("review"); setAcknowledged(false); setRetry(null)
     } catch (e) {
       setError(errorText(e))
@@ -248,7 +275,7 @@ export function ReviewDeploy({ batches: given, flow, kind = "deploy", onBack, ba
     const sentences = [
       `${kind === "fix" ? "Reset" : "Change"} ${tenant.name}${extras.length ? ` and ${plural(extras.length, "other tenant", "other tenants")} (${listJoin(extras.map(t => t.name))}), one after another` : ""}, using OpenIntuneBaseline ${versionsLabel(batches)}.`,
       creates.length ? `Create ${plural(creates.length, "policy", "policies")}${extras.length ? ` in each tenant` : ""}. ${[assignedIn(tenant.name, assignment, primaryMissing), ...extras.map(t => assignedIn(t.name, extraAssignment(t.tenantId), !!extraMissing.get(t.tenantId)))].join(" ")}` : "",
-      updates.length ? `Replace ${plural(updates.length, "existing policy", "existing policies")} with the OIB version. Assignments, filters and scope tags stay as they are.` : "",
+      updates.length ? `${kind === "fix" ? "Reset the selected drift" : `Apply the reviewed update to ${plural(updates.length, "existing policy", "existing policies")}`}. Assignments, filters and scope tags stay as they are.` : "",
       mode === "reuse" ? `No new backup: the complete backup from ${minutesAgo(backup.recent!.ageMinutes)} (${backup.recent!.folder}) is used.`
         : mode === "new" ? `First back up the policy types this ${noun} changes${extras.length ? " in each tenant" : ""}. If the backup fails, nothing is changed.`
         : `No backup is taken. ${undoText(kind)}`,
@@ -258,11 +285,11 @@ export function ReviewDeploy({ batches: given, flow, kind = "deploy", onBack, ba
       <ul className="mt-4 space-y-2 rounded-2xl bg-gray-50 p-5 text-sm text-gray-800">{sentences.map(s => <li key={s}>{s}</li>)}</ul>
       {notes && <div className="mt-4">{notes}</div>}
       {approval && <div className="mt-5"><JustificationField value={justification} onChange={setJustification} /></div>}
-      {updates.length > 0 && <div className="mt-5"><Toggle checked={acknowledged} onChange={setAcknowledged} label={`I understand ${updates.length === 1 ? "1 existing policy is" : `${updates.length} existing policies are`} replaced with the OIB version`}>
-        Settings added or changed in Intune since the policy was deployed are replaced.
+      {updates.length > 0 && <div className="mt-5"><Toggle checked={acknowledged} onChange={setAcknowledged} label={kind === "fix" ? "Reset the selected settings to the OIB values" : "Apply the reviewed settings to the existing policies"}>
+        {mergeReviews.some(review => review.removed.length > 0) ? "Accepted customizations listed as no longer in the baseline are retired after the update succeeds." : undefined}
       </Toggle></div>}
       <ActionBar summary={blocking ? `${blocking.label} is still running. Wait for it to finish first.` : undefined} error={error} back={{ label: "Back to the review", onClick: () => setPhase("review") }}>
-        <button type="button" className={primary} disabled={!!blocking || !assignmentsReady || accessIssues.length > 0 || accessPending || extrasBlocked || (updates.length > 0 && !acknowledged) || (approval && !justification.trim())} onClick={deploy}>
+        <button type="button" className={primary} disabled={!!blocking || !mergeReady || !assignmentsReady || accessIssues.length > 0 || accessPending || extrasBlocked || (updates.length > 0 && !acknowledged) || (approval && !justification.trim())} onClick={deploy}>
           {kind === "fix" ? <RotateCcw className="h-4 w-4" aria-hidden="true" /> : <Rocket className="h-4 w-4" aria-hidden="true" />}
           {mode === "new" ? `Back up and ${kind === "fix" ? "reset" : "deploy"}` : kind === "fix" ? "Reset the policy" : "Deploy"}{extras.length ? ` to ${extras.length + 1} tenants` : ""}
         </button>
@@ -276,9 +303,41 @@ export function ReviewDeploy({ batches: given, flow, kind = "deploy", onBack, ba
       <Row label="Tenant">{tenant.name}{extras.length > 0 && <span className="text-gray-600">, then {listJoin(extras.map(t => t.name))}</span>}</Row>
       <Row label="Version">{versionsLabel(batches)}</Row>
       {creates.length > 0 && <Row label="New policies"><Names summary={plural(creates.length, "policy is created", "policies are created")} names={creates.map(c => c.name ?? c.source)} /></Row>}
-      {updates.length > 0 && <Row label="Updated in place"><Names summary={plural(updates.length, "policy is replaced", "policies are replaced")} names={updateNames} /></Row>}
+      {updates.length > 0 && <Row label="Updated in place"><Names summary={plural(updates.length, "policy to update", "policies to update")} names={updateNames} /></Row>}
       <Row label="Backup">{backup.loading ? "Checking the latest backup" : backupLabel}</Row>
     </dl>
+    {kind === "deploy" && updates.length > 0 && <section className="mt-4 space-y-3" aria-label="Review customizations">
+      {reviews.some(review => review.isFetching) && <p role="status" className="text-sm text-gray-600">Comparing customizations with the new version.</p>}
+      {reviewError && <p role="alert" className="text-sm text-red-800">{errorText(reviewError)} <button type="button" className="underline" onClick={() => { for (const review of reviews) if (review.isError) void review.refetch() }}>Retry</button></p>}
+      {mergeReviews.map(review => {
+        const key = choiceKey(review)
+        const selected = choices[key] ?? {}
+        const adjustment = review.conflicts.reduce((total, conflict) => selected[conflict.key] && selected[conflict.key] !== conflict.defaultChoice ? total + (selected[conflict.key] === "local" ? 1 : -1) : total, 0)
+        return <details key={key} className="rounded-2xl bg-gray-50 p-4 text-sm" open={review.conflicts.length > 0 || review.removed.length > 0 || review.warnings.length > 0 || review.blockers.length > 0}>
+          <summary className="cursor-pointer font-medium">{review.name}<span className="ml-2 font-normal text-gray-600">{review.kept + adjustment} customizations kept, {review.updated - adjustment} updated from the new version, {review.conflicts.length} need a choice</span></summary>
+          {!review.baseKnown && !review.warnings.length && <p className="mt-2 text-gray-600">The installed release could not be found. Accepted customizations default to Keep mine and other differences default to Take new.</p>}
+          {review.blockers.map(blocker => <p role="alert" key={blocker} className="mt-2 text-red-800">{blocker}</p>)}
+          {review.warnings.map(warning => <p key={warning} className="mt-2 text-amber-900">{warning}</p>)}
+          {review.removed.length > 0 && <p className="mt-2 text-amber-900">No longer in the baseline. Acceptances are retired after a successful update.</p>}
+          {review.removed.length > 0 && <ul className="list-disc pl-5">{review.removed.map(setting => <li key={setting.key}>{setting.label}</li>)}</ul>}
+          {review.conflicts.map(conflict => <div key={conflict.key} className="mt-2 grid gap-2 rounded-xl bg-white p-3 sm:grid-cols-[1fr_auto]">
+            <div className="min-w-0">
+              <p className="break-all font-medium">{conflict.label}</p>
+              <p className="text-xs text-gray-600">{conflict.note}</p>
+              <p className="break-all text-xs text-gray-700">Mine: {conflict.mine ?? "(not set)"} · New: {conflict.upstream ?? "(not set)"}</p>
+            </div>
+            <select className="self-start rounded border bg-white p-2" aria-label={`Choice for ${conflict.label}`}
+              value={selected[conflict.key] ?? conflict.defaultChoice}
+              onChange={event => {
+                const value = event.target.value as OibSettingChoice
+                setChoices(current => ({ ...current, [key]: { ...current[key], [conflict.key]: value } }))
+              }}>
+              <option value="local">Keep mine</option><option value="upstream">Take new</option>
+            </select>
+          </div>)}
+        </details>
+      })}
+    </section>}
     {notes && <div className="mt-4">{notes}</div>}
     {credentials && accessIssues.length > 0 && <div className="mt-4"><RestoreAccess credentials={credentials} issues={accessIssues} checking={access.checking} error={access.error} onCheck={() => access.refresh(true)} /></div>}
     <div className="mt-5 space-y-5">
@@ -312,7 +371,7 @@ export function ReviewDeploy({ batches: given, flow, kind = "deploy", onBack, ba
     </div>
     <ActionBar summary={accessIssues.length || extrasBlocked ? "Add restore access first." : [creates.length && plural(creates.length, "new policy", "new policies"), updates.length && plural(updates.length, "update in place", "updates in place")].filter(Boolean).join(", ")} status={backup.loading ? "Checking the latest backup" : null} error={error}
       back={onBack ? { label: backLabel, onClick: () => { setRetry(null); onBack() } } : undefined}>
-      <button type="button" className={primary} disabled={!items.length || !assignmentsReady || backup.loading || accessIssues.length > 0 || accessPending || extrasBlocked} onClick={() => {
+      <button type="button" className={primary} disabled={!items.length || !mergeReady || !assignmentsReady || backup.loading || accessIssues.length > 0 || accessPending || extrasBlocked} onClick={() => {
         setAcknowledged(false); setPhase("confirm")
         if (approval && !justification.trim()) setJustification(`OpenIntuneBaseline ${versionsLabel(batches)}: ${[creates.length && plural(creates.length, "new policy", "new policies"), updates.length && plural(updates.length, "update in place", "updates in place")].filter(Boolean).join(", ")}`.slice(0, 700))
       }}>Continue</button>

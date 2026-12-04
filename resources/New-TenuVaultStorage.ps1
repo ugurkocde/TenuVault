@@ -98,6 +98,29 @@ param(
     [ValidateRange(1, 3650)][int]$VersionRetentionDays = 30
 )
 
+# Keep this check aligned with backupArchiveRisk in src/shared/backup-storage-tier.ts.
+# Both setup scripts are distributed as standalone downloads.
+function Test-TenuVaultBackupArchiveRisk {
+    param([string]$DefaultTier, [object[]]$Rules)
+    if ($DefaultTier -eq "Archive") { return $true }
+    $backupPrefixes = @("intune-backups/", "intune-backups-large/")
+    foreach ($rule in $Rules) {
+        if (-not $rule -or $rule.Enabled -eq $false) { continue }
+        $actions = $rule.Definition.Actions
+        if ($null -eq $actions.BaseBlob.TierToArchive -and $null -eq $actions.Version.TierToArchive -and $null -eq $actions.Snapshot.TierToArchive) { continue }
+        $filters = $rule.Definition.Filters
+        if ($filters.BlobTypes.Count -and $filters.BlobTypes -cnotcontains "blockBlob") { continue }
+        if (-not $filters.PrefixMatch.Count) { return $true }
+        foreach ($prefix in $filters.PrefixMatch) {
+            if ($prefix -isnot [string]) { continue }
+            foreach ($backup in $backupPrefixes) {
+                if ($backup.StartsWith($prefix, [StringComparison]::Ordinal) -or $prefix.StartsWith($backup, [StringComparison]::Ordinal)) { return $true }
+            }
+        }
+    }
+    return $false
+}
+
 $ErrorActionPreference = "Stop"
 
 # Validate every input before the first Azure write, so a typo cannot leave a
@@ -195,9 +218,6 @@ if (-not $account) {
     if ($account.Sku.Name -ne $Sku) {
         Write-Warning "Existing redundancy is $($account.Sku.Name); the requested $Sku is not applied to an existing account and was left unchanged."
     }
-    if ($account.AccessTier -ne "Hot") {
-        Write-Warning "Existing access tier is $($account.AccessTier); it was left unchanged. TenuVault retention deletes and rewrites blobs often, which suits the Hot tier."
-    }
     $needsSecureSettings = $account.MinimumTlsVersion -ne "TLS1_2" -or $account.AllowBlobPublicAccess -ne $false -or `
         $account.AllowSharedKeyAccess -ne $false -or $account.EnableHttpsTrafficOnly -ne $true
     if ($needsSecureSettings -and $PSCmdlet.ShouldProcess($StorageAccountName, "Apply required storage settings")) {
@@ -209,6 +229,11 @@ if (-not $account) {
 if (-not $account) {
     Write-Host "What if: nothing was changed. Run again without -WhatIf to create the storage account, soft delete settings and role assignments."
     return
+}
+
+$policy = Get-AzStorageAccountManagementPolicy -ResourceGroupName $ResourceGroupName -StorageAccountName $StorageAccountName -ErrorAction SilentlyContinue
+if (Test-TenuVaultBackupArchiveRisk -DefaultTier $account.AccessTier -Rules $policy.Rules) {
+    Write-Warning "Archived backups cannot be read until rehydrated, which can take hours. Restore, drift and change reports that need those backups will fail. Use Hot, Cool or Cold and keep backup blobs out of Archive."
 }
 
 $blobService = Get-AzStorageBlobServiceProperty -ResourceGroupName $ResourceGroupName -StorageAccountName $StorageAccountName
@@ -397,7 +422,6 @@ if ($BackupReaderAppId) {
     }
     # Only previous versions age out; current backups are never deleted by the lifecycle rule.
     $ruleName = "tenuvault-previous-versions"
-    $policy = Get-AzStorageAccountManagementPolicy -ResourceGroupName $ResourceGroupName -StorageAccountName $StorageAccountName -ErrorAction SilentlyContinue
     $rules = @($policy.Rules | Where-Object { $_.Name -ne $ruleName })
     $current = $policy.Rules | Where-Object { $_.Name -eq $ruleName }
     if ((-not $current -or $current.Definition.Actions.Version.Delete.DaysAfterCreationGreaterThan -ne $VersionRetentionDays -or

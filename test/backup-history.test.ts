@@ -11,6 +11,7 @@ import { BackupEngine } from "../src/main/backup/engine"
 import { BackupRunHistory } from "../src/main/backup/run-history"
 import { selectBackupPair } from "../src/shared/intune/drift"
 import { parseBackupName } from "../src/shared/intune/backup-names"
+import { MAX_CATEGORY_BASELINE_MANIFESTS } from "../src/shared/intune/category-baselines"
 
 const args = { tenantId: "tenant", appId: "app", clientSecret: "test", storageAccountName: "store", subscriptionId: "local", resourceGroupName: "local" }
 const request = (body: object) => new NextRequest("http://tenuvault.internal/api/test", { method: "POST", body: JSON.stringify({ ...args, ...body }) })
@@ -53,6 +54,45 @@ const blobs = {
   // A backup that stopped days ago without writing metadata.
   ["backup-2026-09-20-020000/DeviceConfigurations/X.json"]: { id: "x" },
 }
+
+describe("category baseline lookback", () => {
+  const count = MAX_CATEGORY_BASELINE_MANIFESTS + 2
+  const ids = Array.from({ length: count + 1 }, (_, index) => `backup-2026-09-25-0200${String(count - index).padStart(2, "0")}`)
+  const primary = "CompliancePolicies"
+  const missing = "DeviceConfigurations"
+  const neverCovered = "Apps"
+  const manifest = (...included: string[]) => ({
+    TenantId: args.tenantId, Status: "Success", Profile: "scheduled", Scope: { Included: included }, Items: {},
+  })
+  const metadata = ids.map((_, index) => {
+    if (index === 0) return manifest(primary, missing, neverCovered)
+    if (index === count) return manifest(primary, missing)
+    return manifest(primary)
+  })
+  const folders = ids.map(id => parseBackupName(id)!)
+  const expected = { comparedWith: ids[1], baselineByFolder: { [primary]: ids[1] }, unknownTypes: expect.arrayContaining([missing, neverCovered]) }
+
+  it.each([undefined, ids[0]])("bounds drift metadata reads when comparison is %s", async comparison => {
+    const load = vi.fn(async (id: string) => metadata[ids.indexOf(id)]!)
+    const pair = await selectBackupPair({ folders, tenantId: args.tenantId, load, comparison, categoryBaselines: true })
+    expect(pair.categories).toMatchObject({ baselineByFolder: expected.baselineByFolder, unknown: expected.unknownTypes })
+    expect(load.mock.calls.flat()).toEqual(ids.slice(0, 2 + MAX_CATEGORY_BASELINE_MANIFESTS))
+  })
+
+  it("bounds metadata reads for backup changes", async () => {
+    storage(Object.fromEntries(ids.map((id, index) => [`${id}/metadata.json`, metadata[index]])))
+    const detail = await (await backupChanges(request({ backupId: ids[0] }))).json()
+    expect(detail).toMatchObject(expected)
+    const reads = vi.mocked(fetch).mock.calls.map(([url]) => String(url)).filter(url => url.endsWith("/metadata.json"))
+    expect(reads.map(url => url.split("/").at(-2))).toEqual(ids.slice(0, 2 + MAX_CATEGORY_BASELINE_MANIFESTS))
+  })
+
+  it("limits history changes to the first baseline and 30 older comparable manifests", async () => {
+    storage(Object.fromEntries(ids.map((id, index) => [`${id}/metadata.json`, metadata[index]])))
+    const { backups } = await (await listBackups(request({ appId: "lookback-fixture" }))).json()
+    expect(backups[0]).toMatchObject({ id: ids[0], ...expected })
+  })
+})
 
 describe("backup history", () => {
   it.each([false, true])("keeps item-only retries out of the latest backup and comparison chain (summary=%s)", async summary => {

@@ -98,7 +98,7 @@ Both apply to reports generated after you change them.
 
 ## A report after every scheduled backup
 
-Turn on **Make a report after every scheduled backup and send it**. After each scheduled backup that completes, TenuVault compares it with the backup before it, saves the report and sends it to the recipients.
+Turn on **Make a report after every scheduled backup and send it**. After each scheduled backup that completes, TenuVault compares each category with the newest earlier complete backup that read it, saves the report and sends it to the recipients. Categories without a readable baseline appear under **Types not compared**.
 
 * With **Send nothing when nothing changed** on (the default), a report with no changes is saved but not sent.
 * A backup that completed with warnings is not compared, so it gets no report.
@@ -109,7 +109,7 @@ The report runs after the scheduled backup and needs your Microsoft sign-in to t
 
 ## Reports for cloud backups
 
-[Cloud backups](/backups/cloud/) that run in Azure can produce the same report with no computer on: the backup runbook builds it and the [Azure watcher](/notifications/#alerts-while-this-computer-is-off-the-azure-watcher) emails it, with the report attached as HTML and Markdown. The content is the same as in the app, apart from the wording of the audit log note described above. Those reports are emailed only; they do not appear in the **Reports** list. See [Change reports by email](/backups/cloud/#change-reports-by-email) for how to turn them on and what to know first.
+[Cloud backups](/backups/cloud/) that run in Azure can produce the same report with no computer on: the backup runbook compares each category with its newest readable baseline and the [Azure watcher](/notifications/#alerts-while-this-computer-is-off-the-azure-watcher) emails it, with the report attached as HTML and Markdown. The content is the same as in the app, apart from the wording of the audit log note described above. Those reports are emailed only; they do not appear in the **Reports** list. See [Change reports by email](/backups/cloud/#change-reports-by-email) for how to turn them on and what to know first.
 
 ## Related pages
 

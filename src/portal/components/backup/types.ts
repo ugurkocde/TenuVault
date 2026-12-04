@@ -4,6 +4,7 @@ import type { BackupCoverageIssue } from "../../../shared/tenant-connection"
 export interface BackupSummary {
   id: string
   timestamp: string
+  profile?: string
   /** How the backup started; null for backups made before this was recorded. */
   type: "manual" | "scheduled" | "tray" | null
   status: string
@@ -39,6 +40,7 @@ export interface BackupSummary {
   /** Compared with the newest older comparable backup; null when there is none. */
   changes: { added: number; modified: number; removed: number } | null
   comparedWith: string | null
+  baselineByFolder?: Record<string, string>
   unknownTypes?: string[]
   legacyReadFailure?: boolean
   /** Why the metadata could not be read, when it could not. */

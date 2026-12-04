@@ -351,11 +351,11 @@ export class Restorer {
   }
 
   /** `link` ties approval requests this restore pauses on to an OpenIntuneBaseline run change. */
-  async restore(path: string, snapshot: Item, link?: OibApprovalLink): Promise<RestoreOutcome> {
+  async restore(path: string, snapshot: Item, link?: OibApprovalLink, verifyCurrent?: (current: Item) => void): Promise<RestoreOutcome> {
     this.writeDispatched = false
     this.link = link ?? this.options.approvalLink
     try {
-      return withAdminLink(path, { ...await this.restoreOnce(path, snapshot), auditSourceId: typeof snapshot.id === "string" ? snapshot.id : undefined }, snapshot)
+      return withAdminLink(path, { ...await this.restoreOnce(path, snapshot, verifyCurrent), auditSourceId: typeof snapshot.id === "string" ? snapshot.id : undefined }, snapshot)
     } finally {
       this.link = undefined
     }
@@ -382,7 +382,7 @@ export class Restorer {
     }
   }
 
-  private async restoreOnce(path: string, snapshot: Item): Promise<RestoreOutcome> {
+  private async restoreOnce(path: string, snapshot: Item, verifyCurrent?: (current: Item) => void): Promise<RestoreOutcome> {
     const folder = path.split("/")[1] ?? ""
     const type = typeForFolder(folder === "DeviceCompliancePolicies" ? "CompliancePolicies" : folder)
     if (!type) return { success: false, path, error: "This backup file is not an Intune type TenuVault can restore." }
@@ -400,6 +400,7 @@ export class Restorer {
       : outcome
     try {
       const current = this.options.mode === "replace" && typeof snapshot.id === "string" ? await this.current(type, snapshot.id) : undefined
+      if (current) verifyCurrent?.(current)
       if (current && this.matches(snapshot, current, assignments)) {
         const name = type.singleton?.name ?? current[type.nameKey] ?? current.displayName ?? current.name
         return withNote({ success: true, path, policyId: snapshot.id as string, policyName: typeof name === "string" ? name : undefined, action: "unchanged" })

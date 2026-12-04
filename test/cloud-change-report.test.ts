@@ -331,7 +331,7 @@ describe.runIf(Boolean(pwsh))("cloud change reports match the desktop app", () =
     // record failures or no completed status, belong to another tenant, name no tenant or an
     // invalid one: all skipped. The one whose marker names another tenant is skipped unread.
     expect(note.email.details[0]).toEqual({ label: "From backup", value: "backup-2026-11-05-020000" })
-    expect(run.output).toContain("Skipped 1 newer backup(s) sealed before plain Azure backups: TenuVault in Azure cannot open them. Comparing with backup-2026-11-05-020000.")
+    expect(run.output).toContain("Skipped 1 earlier sealed backup(s).")
     expect(manifestReads(run)).toEqual(["backup-2026-11-05-220000", "backup-2026-11-05-210000", "backup-2026-11-05-200000", "backup-2026-11-05-180000", "backup-2026-11-05-120000", "backup-2026-11-05-115000", "backup-2026-11-05-110000", "backup-2026-11-05-020000"])
     expect(note.files.map((file: { name: string }) => file.name)).toEqual(["change-report-contoso-m-ller-co-2026-11-06.html", "change-report-contoso-m-ller-co-2026-11-06.md"])
     expect(write!.body).not.toMatch(/hunter2|old-key|new-key|old-secret|new-secret/)
@@ -339,6 +339,24 @@ describe.runIf(Boolean(pwsh))("cloud change reports match the desktop app", () =
     expect(note.files[1].content).toContain("| Allow Cloud Protection | Allowed. Turns on Cloud Protection. | Not allowed. Turns off Cloud Protection. |")
     // Read past the empty first audit page Graph answers with: the changes still have actors.
     expect(run.output.join("\n")).toContain("Left a change report for the notification watcher: 8 changed, 2 added, 1 deleted; 4 of 11 with matching audit events.")
+  }, 60_000)
+
+  it("uses the newest readable baseline for each folder in a profiled backup", () => {
+    const daily = "backup-2026-11-05-230000"
+    const weekly = "backup-2026-11-05-020000"
+    const run = runReport("profiles")
+    expect(run.writes).toHaveLength(1)
+    const note = JSON.parse(run.writes[0]!.body)
+    expect(note).toMatchObject({
+      profile: "weekly",
+      baselineByFolder: { CompliancePolicies: daily, DeviceConfigurations: weekly },
+    })
+    expect(note.email.details).toEqual(expect.arrayContaining([
+      { label: "From backup", value: daily },
+      { label: "Backup profile", value: "weekly" },
+    ]))
+    expect(note.files[1].content).toContain(`CompliancePolicies from backup ${daily}`)
+    expect(note.files[1].content).toContain(`DeviceConfigurations from backup ${weekly}`)
   }, 60_000)
 
   it("accepts an earlier backup recorded as Succeeded with no failures, like the app's status normalizer", () => {
