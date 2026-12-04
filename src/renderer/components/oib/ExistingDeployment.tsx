@@ -8,7 +8,7 @@ import { deployedConflictPairs } from "../../../shared/oib/conflicts"
 import { policyTypeName } from "../../../shared/oib/licensing"
 import { toCsv, type ReportPayload } from "../../../shared/oib/report"
 import { OIB_PLATFORMS, type MatchStatus, type OibPlatform } from "../../../shared/oib/types"
-import { PlanBadge } from "../UpgradeNote"
+import { NavPlanBadge } from "../NavPlanBadge"
 import { button, card, errorText, oibRequest, PlatformPicker, platformsLabel, primary, StatCard, useOibTenant, versionsLabel, type LoadedPlatform, type Selections } from "./common"
 import { RunsList } from "./DeployPanel"
 import { batchFor } from "./deploy-sequence"
@@ -247,15 +247,19 @@ export function ExistingDeployment({ selections }: { selections: Selections }) {
                 : <PolicySettings tenant={tenant} catalog={catalog} source={r.policy.source} name={r.policy.name} />)}
             </div>
             {mode && r.match.status === "outdated" && <div className="w-full text-xs text-gray-700 sm:w-80">
-              <label>How to update
-                <select value={mode} onChange={e => setMode(r, e.target.value as Mode)} className="mt-1 block h-9 w-full rounded-full border border-gray-300 bg-white px-3 text-sm">
-                  <option value="create">Create the new version alongside</option>
-                  <option value="update" disabled={!canUpdate}>Update the existing policy in place{canUpdate ? "" : " (Pro)"}</option>
-                </select>
-              </label>
+              <fieldset className="space-y-1">
+                <legend className="mb-1 font-medium">How to update</legend>
+                <label className="flex items-center gap-2">
+                  <input type="radio" name={`update-mode-${k}`} className="h-4 min-h-0 w-4" checked={mode === "create"} onChange={() => setMode(r, "create")} />
+                  Create the new version alongside
+                </label>
+                <label className="flex items-center gap-2">
+                  <input type="radio" name={`update-mode-${k}`} className="h-4 min-h-0 w-4" checked={mode === "update"} disabled={!canUpdate} onChange={() => setMode(r, "update")} />
+                  Update the existing policy in place <NavPlanBadge features={["replaceRestore"]} />
+                </label>
+              </fieldset>
               {mode === "create" && <p className="mt-1 flex items-start gap-1 text-amber-800"><AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" />The old version stays in the tenant and keeps applying until you remove it.</p>}
               {mode === "update" && <p className="mt-1 text-gray-600">Review which settings to keep or update. Assignments stay.</p>}
-              {!canUpdate && <span className="mt-1 flex items-center gap-1">Updating in place keeps assignments <PlanBadge feature="replaceRestore" /></span>}
             </div>}
           </li>
         })}{!shown.length && <li className="p-6 text-center text-sm text-gray-500">No policies in this category.</li>}</ul>

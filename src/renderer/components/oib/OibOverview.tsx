@@ -127,6 +127,8 @@ export function OibOverview({ tenant, versions, checkingVersions, onRefreshVersi
       </button>
     </div>
 
+    <p className="text-sm text-gray-600">Free: validate, compare, deploy new policies and accept drift. Pro: update or replace deployed policies, fix drift, change assignments and custom baselines. MSP: multi-tenant runs.</p>
+
     {jobs.length > 0 && <section className="grid gap-2 sm:grid-cols-2" aria-label="OpenIntuneBaseline jobs for this tenant">
       {jobs.map(job => <OibJobCard key={job.id} job={job} onDismiss={job.finishedAt ? () => markSeen(job.id) : undefined} />)}
     </section>}

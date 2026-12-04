@@ -16,7 +16,7 @@ import { isFullValidation, OIB_PLATFORMS, type OibCatalog, type OibPlatform, typ
 import { NO_VALIDATION_FILTER, validationFilterView, type ValidationFilter, type ValidationFilterItem, type ValidationResultFilter } from "../../../shared/oib/validation-filter"
 import { FilterChips, FilterSelect, SearchInput } from "../FilterControls"
 import { settingsHref } from "../../lib/settings-section"
-import { PlanBadge } from "../UpgradeNote"
+import type { Plan } from "../../../shared/plans"
 import { GatedButton } from "../PlanGate"
 import { RunsList } from "./DeployPanel"
 import { joinRows, MatchNotes, StatusBadge } from "./ExistingDeployment"
@@ -112,6 +112,7 @@ interface AcceptanceActions {
   accept: (items: SettingDiff[]) => void
   undo: (id: string) => void
   fix?: (setting: SettingDiff) => void
+  plan?: Plan | null
   busy: boolean
 }
 
@@ -131,7 +132,7 @@ function DiffTable({ title, items, kind, actions, names }: { title: string; item
           {item.changedSinceAcceptedAt && <span className="block text-amber-900">Changed since accepted on {new Date(item.changedSinceAcceptedAt).toLocaleDateString()}</span>}
           {item.accepted && actions && <button type="button" className="mt-1 text-blue-700 underline" disabled={actions.busy} onClick={() => actions.undo(item.accepted!.id)}>Undo</button>}
           {!item.accepted && item.tenantValueHash && actions && <button type="button" className="mt-1 text-blue-700 underline" disabled={actions.busy} onClick={() => actions.accept([item])}>Accept</button>}
-          {actions?.fix && <button type="button" className="ml-2 text-blue-700 underline" disabled={actions.busy} onClick={() => actions.fix?.(item)}>Fix drift</button>}
+          {actions?.fix && <GatedButton feature="driftRevert" plan={actions.plan ?? null} variant="ghost" size="sm" className="ml-1 text-xs" disabled={actions.busy} onClick={() => actions.fix?.(item)}>Fix drift</GatedButton>}
         </td>
         {kind !== "tenant" && <td className="break-words py-1 pr-2"><SettingValue value={item.oibValue} settingKey={item.displayDefinitionId ?? item.settingDefinitionId} names={names} serialized /></td>}
         {kind !== "oib" && <td className="break-words py-1"><SettingValue value={item.tenantValue} settingKey={item.displayDefinitionId ?? item.settingDefinitionId} names={names} serialized /></td>}
@@ -395,7 +396,7 @@ export function PolicyValidation({ selections }: { selections: Selections }) {
           <button type="button" className={button} disabled={busy || exports.saving} onClick={() => exportPdf(current, `session ${today()}`, reference, validatedAt)}><FileText className="h-4 w-4" aria-hidden="true" />Export PDF</button>
         </div>}
         <div className={cn("mt-4 rounded-2xl border border-gray-200 p-4", !canFix && "opacity-70")}>
-          <p className="flex items-center gap-2 text-sm font-medium text-gray-800">Fix drift{!canFix && <PlanBadge feature="driftRevert" />}</p>
+          <p className="flex items-center gap-2 text-sm font-medium text-gray-800">Fix drift</p>
           <p className="mt-1 text-xs leading-5 text-gray-500">Resets a drifted policy to its OIB configuration in place. You review the change and choose the backup before anything happens. Assignments stay; the run can be undone.</p>
           {canFix && !storage && <p className="mt-2 text-xs leading-5 text-amber-900">This tenant has no backup storage, so a fix runs without a backup; undo then puts back the previous version saved in the run. <Link to={settingsHref("signin")} className="text-blue-700 underline">Choose backup storage in Settings</Link>.</p>}
         </div>
@@ -423,7 +424,7 @@ export function PolicyValidation({ selections }: { selections: Selections }) {
             {result && expanded.has(k) && <ResultDetails result={result} actions={{
               accept: items => { setReason(""); setError(""); setAccepting({ row, items }) },
               undo: id => void changeAcceptance(row, [], id),
-              fix: canFix ? setting => openFix(row, setting) : undefined,
+              fix: setting => openFix(row, setting), plan,
               busy: busy || changingAcceptance,
             }} />}
           </li>

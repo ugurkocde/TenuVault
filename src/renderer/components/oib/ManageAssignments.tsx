@@ -8,7 +8,7 @@ import { assignmentsFor, assignsAnything, describeAssignment, excludesFor, merge
 import { deployedConflictPairs, overlappingConflictAssignments } from "../../../shared/oib/conflicts"
 import { policyTypeName } from "../../../shared/oib/licensing"
 import { OIB_PLATFORMS, type OibAssignMode, type OibAssignmentSnapshot, type OibPlatform, type OibPolicyAssignments, type OibRun } from "../../../shared/oib/types"
-import { PlanBadge } from "../UpgradeNote"
+import { NavPlanBadge } from "../NavPlanBadge"
 import { AssignmentEditor, assignmentReady, assignmentSummary, assignmentTargets, groupNames, newAssignment, specFor, unknownGroups, type AssignmentData } from "./AssignmentEditor"
 import { button, card, errorText, listJoin, minutesAgo, oibRequest, PlatformPicker, platformsLabel, primary, Toggle, useOibTenant, versionsLabel, type Selections } from "./common"
 import { RunsList } from "./DeployPanel"
@@ -211,11 +211,11 @@ export function ManageAssignments({ selections }: { selections: Selections }) {
             </div>
           </li>
         })}{!rows.length && <li className="p-6 text-center text-sm text-gray-500">No deployed OpenIntuneBaseline policies were found for these platforms. Deploy them first with New Deployment or Existing Deployment.</li>}</ul>
-        <ActionBar summary={!allowed ? <span className="flex flex-wrap items-center gap-2">Changing the assignments of deployed policies is part of <PlanBadge feature="replaceRestore" /></span> : chosen.length ? `${chosen.length} selected` : "Select the policies to assign"}
+        <ActionBar summary={chosen.length ? `${chosen.length} selected` : "Select the policies to assign"}
           status={loader.line} back={{ onClick: () => goTo("platforms") }}>
           <button type="button" className={button} disabled={!selected.size} onClick={() => setSelected(new Set())}>Clear selection</button>
           <button type="button" className={button} disabled={!rows.length || selected.size === rows.length} onClick={() => setSelected(new Set(rows.map(rowKey)))}>Select all ({rows.length})</button>
-          <button type="button" className={primary} disabled={!batches.length || !allowed} onClick={() => setStep("review")}>Review assignments ({chosen.length})<ArrowRight className="h-4 w-4" aria-hidden="true" /></button>
+          <button type="button" className={primary} disabled={!batches.length || !allowed} onClick={() => setStep("review")}>Review assignment changes ({chosen.length})<NavPlanBadge features={["replaceRestore"]} /><ArrowRight className="h-4 w-4" aria-hidden="true" /></button>
         </ActionBar>
       </>)}
 
