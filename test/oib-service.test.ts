@@ -1,6 +1,7 @@
+import { defaultSources } from "../src/main/features/baseline-upgrades/sources"
 import { fakeDeps } from "./feature-helpers"
 import { listCustomizations } from "../src/main/features/standards/service"
-import { listInstalls } from "../src/main/features/baseline-upgrades/service"
+import { listInstalls, recordQuickStartInstall } from "../src/main/features/baseline-upgrades/service"
 import { GROUP_CHECK_REQUIRED } from "../src/shared/group-access"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { handleOib, migrateLegacyOibRuns, OIB_BACKUP_POLLING, setOibFeatures, setOibStore } from "../src/main/oib/service"
@@ -41,8 +42,8 @@ const settingsCatalog = (name: string, value = 1) => ({
 const compliance = { "@odata.type": "#microsoft.graph.windows10CompliancePolicy", id: "c", displayName: "Win - OIB - Compliance - Password - v3.1", passwordRequired: true,
   scheduledActionsForRule: [{ ruleName: "PasswordRequired", scheduledActionConfigurations: [{ actionType: "block", gracePeriodHours: 0 }] }] }
 const manifest = { oibVersion: "3.8", policies: [
-  { oibId: OIB_A, name: "Win - OIB - SC - Test - v3.8", policyType: "SettingsCatalog", scope: "Device", previousVersions: [OIB_OLD] },
-  { oibId: "BDE95674-F4F0-4E6E-A49A-D0197BE56560", name: "Win - OIB - Compliance - Password - v3.1", policyType: "CompliancePolicies", scope: "User", licenseRequirements: "" },
+  { oibId: OIB_A, name: "Win - OIB - SC - Test - v3.8", policyType: "SettingsCatalog", scope: "Device", previousVersions: [OIB_OLD], conflicts: ["BDE95674-F4F0-4E6E-A49A-D0197BE56560"] },
+  { oibId: "BDE95674-F4F0-4E6E-A49A-D0197BE56560", name: "Win - OIB - Compliance - Password - v3.1", policyType: "CompliancePolicies", scope: "User", licenseRequirements: "", conflicts: [OIB_A] },
 ] }
 
 interface Tenant {
@@ -247,6 +248,40 @@ describe("OIB source failures", () => {
 })
 
 describe("Existing Deployment comparison", () => {
+  it("saves resolved conflicts and whether both policies were deployed for Overview", async () => {
+    const inner = world({ policies: [
+      { id: EXISTING, name: "Win - OIB - SC - Test - v3.8", description: `OIBID:${OIB_A}` },
+    ] }, [])
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => String(input).includes("deviceCompliancePolicies?")
+      ? Response.json({ value: [{ id: "77777777-7777-7777-7777-777777777777", displayName: "Win - OIB - Compliance - Password - v3.1" }] })
+      : inner(input, init)))
+    await source()
+    const comparison = await handleOib({ ...base, action: "oib-compare", commit }) as OibComparison
+    expect(comparison.conflicts).toEqual([{
+      first: { oibId: OIB_A, name: "Win - OIB - SC - Test - v3.8" },
+      second: { oibId: "BDE95674-F4F0-4E6E-A49A-D0197BE56560", name: "Win - OIB - Compliance - Password - v3.1" },
+      deployed: true,
+    }])
+    expect(await handleOib({ action: "oib-comparisons", tenantId })).toMatchObject({ comparisons: [{ conflicts: [{ deployed: true }] }] })
+  })
+
+  it("saves the latest assignment status per platform for the Overview", async () => {
+    const writes: string[] = []
+    const state: Tenant = { policies: [{ id: EXISTING, name: "Win - OIB - SC - Test - v3.8", description: `OIBID:${OIB_A}` }], assignments: { [EXISTING]: [] } }
+    vi.stubGlobal("fetch", world(state, writes))
+    await source()
+
+    const read = () => handleOib({ ...base, action: "oib-assignment-snapshot", commit, items: [{ source: SC, targetId: EXISTING }] })
+    const empty = await read()
+    expect(empty).toMatchObject({ platform: "windows", deployed: 1, assigned: 0, unassigned: 1, unreadable: 0 })
+
+    state.assignments![EXISTING] = [{ id: "assignment", target: { "@odata.type": "#microsoft.graph.groupAssignmentTarget", groupId: "prod" } }]
+    const assigned = await read()
+    expect(assigned).toMatchObject({ platform: "windows", deployed: 1, assigned: 1, unassigned: 0, unreadable: 0 })
+    expect(await handleOib({ action: "oib-assignment-snapshots", tenantId })).toMatchObject({ snapshots: [assigned] })
+    expect(writes).toEqual([])
+  })
+
   it("matches tenant policies on the OIBID in their description", async () => {
     vi.stubGlobal("fetch", world({ policies: [{ id: EXISTING, name: "Win - OIB - SC - Test - v3.1", description: `OIBID:${OIB_OLD}` }] }, []))
     await source()
@@ -336,7 +371,7 @@ describe("deployments", () => {
     vi.stubGlobal("fetch", world(state, writes))
     await source()
     // Undo uses the previous version saved in the run, so an update may skip the backup.
-    const run = await handleOib({ ...base, storageAccountName: null, action: "oib-deploy", commit, backup: { mode: "none" }, items: [{ source: SC, mode: "update", targetId: EXISTING }] }) as OibRun
+    const run = await handleOib({ ...base, storageAccountName: null, action: "oib-deploy", commit, backup: { mode: "none" }, existingPolicyAction: "replace", items: [{ source: SC, mode: "update", targetId: EXISTING }] }) as OibRun
     expect(run).toMatchObject({ backupMode: "none", commit, failed: [], created: [], updated: [{ id: EXISTING, name: "Win - OIB - SC - Test - v3.8", previousName: "Win - OIB - SC - Test - v3.1" }] })
     expect(run.backupFolder).toBeUndefined()
     expect(run.updated[0]).not.toHaveProperty("before")
@@ -351,6 +386,55 @@ describe("deployments", () => {
     expect(undone).toMatchObject({ run: null, results: [{ action: "restored", done: true, name: "Win - OIB - SC - Test - v3.1" }] })
     expect(state.policies[0]).toMatchObject({ name: "Win - OIB - SC - Test - v3.1", value: 7 })
     expect(await handleOib({ action: "oib-runs", tenantId })).toEqual({ runs: [] })
+  })
+
+  it.each(["oib-deploy", "oib-fix"] as const)("%s can create an unassigned copy under the release name", async action => {
+    const writes: string[] = []
+    const original = { id: EXISTING, name: "Win - OIB - SC - Test - v3.1", value: 7, tags: ["12"] }
+    const assignments = [{ target: { groupId: DEVICES } }]
+    const state: Tenant = { policies: [structuredClone(original)], assignments: { [EXISTING]: structuredClone(assignments) } }
+    vi.stubGlobal("fetch", world(state, writes))
+    await source()
+    const run = await handleOib({ ...base, storageAccountName: null, action, commit, backup: { mode: "none" },
+      existingPolicyAction: "new-unassigned", items: [{ source: SC, mode: "update", targetId: EXISTING,
+        ...(action === "oib-fix" && { fixSetting: "device_vendor_msft_test" }) }],
+    }) as OibRun
+    expect(run).toMatchObject({ updated: [], failed: [], created: [{ id: CREATED, name: "Win - OIB - SC - Test - v3.8" }] })
+    expect(writes).toHaveLength(1)
+    expect(writes[0]).toMatch(/^POST deviceManagement\/configurationPolicies /)
+    const created = JSON.parse(writes[0]!.slice(writes[0]!.indexOf(" {") + 1))
+    expect(created.name).toBe("Win - OIB - SC - Test - v3.8")
+    expect(created.settings[0].settingInstance.simpleSettingValue.value).toBe(1)
+    expect(created).not.toHaveProperty("assignments")
+    expect(state.policies).toEqual([original])
+    expect(state.assignments).toEqual({ [EXISTING]: assignments })
+    expect(await handleOib({ action: "oib-runs", tenantId })).toMatchObject({ runs: [{ runId: run.runId, created: [{ id: CREATED }] }] })
+  })
+
+  it("reports an existing unassigned copy in the review and skips a second Fix drift", async () => {
+    const writes: string[] = []
+    const state: Tenant = { policies: [{ id: EXISTING, name: "Win - OIB - SC - Test - v3.1", value: 7 }] }
+    const fetch = world(state, writes)
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const result = await fetch(input, init)
+      if (init?.method === "POST" && String(input).endsWith("/deviceManagement/configurationPolicies") && result.ok) {
+        const { name, description } = JSON.parse(String(init.body))
+        state.policies.push({ id: CREATED, name, description })
+      }
+      return result
+    })
+    await source()
+    const request = { ...base, commit, backup: { mode: "none" }, existingPolicyAction: "new-unassigned",
+      items: [{ source: SC, mode: "update", targetId: EXISTING }] }
+    expect(await handleOib({ ...request, action: "oib-fix" })).toMatchObject({ created: [{ id: CREATED }] })
+    const reason = "An unassigned copy named Win - OIB - SC - Test - v3.8 already exists"
+    expect(await handleOib({ ...request, action: "oib-review-update", kind: "fix" })).toEqual({ reviews: [], skipped: [{ source: SC, reason }] })
+    expect(await handleOib({ ...request, action: "oib-fix" })).toMatchObject({ created: [], updated: [], failed: [], skipped: [{ reason }] })
+    expect(writes).toHaveLength(1)
+    state.policies[1]!.name = "Renamed copy"
+    expect(await handleOib({ ...request, action: "oib-review-update" })).toMatchObject({
+      skipped: [{ reason: "An unassigned copy named Renamed copy already exists" }],
+    })
   })
 
   it("undo leaves a policy the admin deleted since the run deleted and reports it, instead of recreating it", async () => {
@@ -413,7 +497,7 @@ describe("deployments", () => {
     await expect(handleOib({ ...base, action: "oib-deploy", commit, items: [{ source: SC, mode: "update" }] })).rejects.toThrow("tenant policy to update")
     await expect(handleOib({ ...base, action: "oib-deploy", commit, items: [{ source: SC, mode: "create" }, { source: SC, mode: "create" }] })).rejects.toThrow("selected twice")
     await expect(handleOib({ ...base, action: "oib-deploy", commit, items: [{ source: SC, mode: "create" }], pilotGroupId: "All devices" })).rejects.toThrow("object ID")
-    await expect(handleOib({ ...base, action: "oib-fix", commit, items: [{ source: SC, mode: "create" }] })).rejects.toThrow("updates an existing policy")
+    await expect(handleOib({ ...base, action: "oib-fix", commit, items: [{ source: SC, mode: "create" }] })).rejects.toThrow("Choose a deployed policy to fix.")
     await expect(handleOib({ ...base, action: "oib-deploy", commit, backup: false, items: [{ source: "WINDOWS/elsewhere.json", mode: "create" }] })).rejects.toThrow("not part of this OIB pack")
   })
 })
@@ -953,6 +1037,49 @@ describe("Policy Validation", () => {
     expect(listInstalls(deps, tenantId)).toMatchObject([{ commit, origin: { runId: deployed.runId }, policies: [{ objectId: CREATED, supported: true }] }])
   })
 
+  it.each(["oib-fix", "oib-deploy"] as const)("%s keeps the original install and customizations when creating a copy", async action => {
+    const deps = fakeDeps({ actor: () => null })
+    setOibFeatures(deps)
+    const original = { id: EXISTING, name: "Win - OIB - SC - Test - v3.1", value: 7, description: `OIBID:${OIB_OLD}` }
+    const assignments = [{ target: { groupId: DEVICES } }]
+    const state: Tenant = { policies: [structuredClone(original)], assignments: { [EXISTING]: assignments } }
+    const installation: OibRun = {
+      runId: "original-install", kind: "deploy", tenantId, platform: "windows", reference: "OpenIntuneBaseline v3.1",
+      createdAt: "2026-09-01T00:00:00Z", created: [{ folder: "ConfigurationPolicies", id: EXISTING, name: original.name }], updated: [], failed: [],
+    }
+    store.set(`oib:runs:${tenantId}`, JSON.stringify([installation]))
+    const install = await recordQuickStartInstall(deps, defaultSources, tenantId, installation.runId, null)
+    vi.stubGlobal("fetch", world(state, []))
+    await source()
+    const request = { ...base, commit, backup: { mode: "none" } }
+    const selection = { source: SC, targetId: EXISTING }
+    const validation = await handleOib({ ...request, action: "oib-validate", items: [selection] }) as ValidationRun
+    const diff = validation.results[0]!.result!.mismatches[0]!
+    await handleOib({ ...request, ...selection, action: "oib-accept",
+      settings: [{ key: diff.settingDefinitionId, hash: diff.tenantValueHash! }] })
+    const customizations = listCustomizations(deps, tenantId)
+    expect(customizations).toMatchObject([{ installId: install.id, status: "active", oibId: OIB_OLD }])
+
+    const item = { ...selection, mode: "update" }
+    const review = async () => (await handleOib({ ...request, action: "oib-review-update", items: [item] }) as { reviews: OibMergeReview[] }).reviews[0]!
+    const { fingerprint } = await review()
+    const copied = await handleOib({ ...request, action, existingPolicyAction: "new-unassigned",
+      items: [{ ...item, mergeReview: { fingerprint, choices: {} } }] }) as OibRun
+    expect(copied).toMatchObject({ failed: [], updated: [], created: [{
+      id: CREATED, name: "Win - OIB - SC - Test - v3.8", unassignedCopyOf: { id: EXISTING, name: original.name },
+    }] })
+    expect(state.policies).toEqual([original])
+    expect(state.assignments).toEqual({ [EXISTING]: assignments })
+    expect(listInstalls(deps, tenantId)).toEqual([install])
+    await expect(recordQuickStartInstall(deps, defaultSources, tenantId, copied.runId, null)).rejects.toMatchObject({ status: 409 })
+    expect(listCustomizations(deps, tenantId)).toEqual(customizations)
+    expect(await handleOib({ action: "oib-runs", tenantId })).toMatchObject({ runs: [{ runId: copied.runId, created: copied.created }, { runId: installation.runId }] })
+    state.policies.push({ id: CREATED, name: copied.created[0]!.name, description: `OIBID:${OIB_A}` })
+    const comparison = await handleOib({ ...request, action: "oib-compare" }) as OibComparison
+    expect(comparison.matches.find(match => match.source === SC)).toMatchObject({ status: "outdated", tenant: { id: EXISTING } })
+    expect(await review()).toMatchObject({ conflicts: [{ key: diff.settingDefinitionId, defaultChoice: "local" }] })
+  })
+
   it("carries an accepted setting into the new policy, records its install, and retires it when reset", async () => {
     const deps = fakeDeps({ actor: () => null })
     setOibFeatures(deps)
@@ -989,7 +1116,7 @@ describe("Policy Validation", () => {
     const state: Tenant = { policies: [{ id: EXISTING, name: "Win - OIB - SC - Test - v3.8", value: 3 }] }
     vi.stubGlobal("fetch", world(state, writes))
     await source()
-    const run = await handleOib({ ...base, action: "oib-fix", commit, backup: { mode: "new" }, items: [{ source: SC, mode: "update", targetId: EXISTING }] }) as OibRun
+    const run = await handleOib({ ...base, action: "oib-fix", commit, backup: { mode: "new" }, existingPolicyAction: "replace", items: [{ source: SC, mode: "update", targetId: EXISTING }] }) as OibRun
     expect(run).toMatchObject({ kind: "fix", backupMode: "new", backupFolder: "backup-1", updated: [{ id: EXISTING }] })
     expect(state.policies[0]!.value).toBe(1)
     const validation = await handleOib({ ...base, action: "oib-validate", commit, save: false, items: [{ source: SC, targetId: EXISTING }] }) as ValidationRun

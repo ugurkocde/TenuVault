@@ -2,7 +2,7 @@ import type { Item, Json } from "../../shared/intune/registry"
 import { canonical, policySettingIndex, sameSettingValue } from "../../shared/oib/compare"
 import { oibIdentity, sameOibIdentity } from "../../shared/oib/identity"
 import { policyVersion } from "../../shared/oib/match"
-import type { OibMergeReview, OibPlatform, OibPolicy, OibRun, OibSettingChoice } from "../../shared/oib/types"
+import { installedRunObjects, type OibMergeReview, type OibPlatform, type OibPolicy, type OibRun, type OibSettingChoice } from "../../shared/oib/types"
 import { replaceTenantVariables } from "../../shared/oib/variables"
 import { classifySetting, comparePolicy, mergePolicy, settingsByKey, type SettingDecision } from "../features/baseline-upgrades/merge"
 import { hashOf } from "../features/change-sets/model"
@@ -15,7 +15,7 @@ const ADMIN_TEMPLATES = "GroupPolicyConfigurations"
 export async function installedSnapshot(platform: OibPlatform, policy: OibPolicy, targetId: string, localName: string, local: Item, tenant: string, runs: OibRun[]): Promise<Item | null> {
   const identity = oibIdentity(platform, localName, local.description)
   const recorded = runs.find(run => run.platform === platform && run.kind === "deploy" &&
-    [...run.created, ...run.updated].some(entry => entry.folder === policy.folder && entry.id === targetId && !entry.partial))
+    installedRunObjects(run).some(entry => entry.folder === policy.folder && entry.id === targetId && !entry.partial))
   async function snapshot(commit: string, tag?: string, recordedName?: string): Promise<Item | null> {
     const pack = await loadPack(platform, commit, tag)
     const candidates = pack.catalog.policies.filter(candidate => {
@@ -30,7 +30,7 @@ export async function installedSnapshot(platform: OibPlatform, policy: OibPolicy
     return found ? replaceTenantVariables(found.snapshot, tenant) : null
   }
   if (recorded?.commit && /^[a-f0-9]{40}$/i.test(recorded.commit)) {
-    const installed = [...recorded.created, ...recorded.updated].find(entry => entry.id === targetId && entry.folder === policy.folder)
+    const installed = installedRunObjects(recorded).find(entry => entry.id === targetId && entry.folder === policy.folder)
     try {
       rememberCommit(recorded.commit)
       const base = await snapshot(recorded.commit, undefined, installed?.name)

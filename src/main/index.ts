@@ -136,6 +136,7 @@ import { cisGuard } from "./api/cis-gate"
 import { DisclaimerAcknowledgements, disclaimerGuard } from "./disclaimer"
 import { migrateLegacyOibRuns, setOibFeatures, setOibStore } from "./oib/service"
 import { setOibCacheDir } from "./oib/source"
+import { setSettingsCatalogSource } from "./settings-catalog/catalog"
 import { setFrameworkStore } from "./frameworks/workspaces"
 import { internalCisBenchmarksEnabled, isAdmittedAssessStatus, setCisBenchmarksPlanProvider, setCisEntitlementProvider, setFrameworkExportSaver, setInternalCisBenchmarksProvider } from "./frameworks/service"
 import { setCisContentEnvOverrideAllowed, setCisContentFallbackBaseUrl } from "./frameworks/cis-content"
@@ -683,12 +684,20 @@ async function bootstrap(): Promise<void> {
   // OpenIntuneBaseline runs keep the IDs they created and what they replaced, so they can be undone after a restart.
   if (canEncrypt()) setFrameworkStore(appStore)
   if (canEncrypt()) setNativeFrameworkStore(appStore)
-  setOibStore(appStore)
   // Public OpenIntuneBaseline content by commit, so packs are downloaded once rather than every session.
   setOibCacheDir(join(userData, "oib-cache"))
+  // Settings Catalog names, descriptions and categories, published by the settings-catalog workflow.
+  // An unpackaged build can read another URL or a local folder built by the workflow's script.
+  const catalogOverride = process.env.TENUVAULT_SETTINGS_CATALOG_URL?.trim()
+  setSettingsCatalogSource(app.isPackaged
+    ? join(process.resourcesPath, "settings-catalog")
+    : catalogOverride && !/^[a-z][a-z\d+.-]*:\/\//i.test(catalogOverride)
+      ? catalogOverride
+      : join(app.getAppPath(), "resources", "settings-catalog"))
   setAuditOutboxStore(canEncrypt() ? appStore : undefined)
   // Roadmap workflow records.
   const records = new TenantRecords(workspaceStore)
+  setOibStore(appStore, records)
   // Backups that failed before saving anything, counted on the Dashboard on every plan.
   const failedAttempts = new FailedAttemptLog(appStore)
   const runHistory = new BackupRunHistory(appStore)

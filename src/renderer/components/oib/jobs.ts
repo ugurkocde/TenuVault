@@ -3,8 +3,9 @@ import type { OibProgress } from "../../../shared/oib/types"
 import { createJobPoller } from "../../lib/job-store"
 import { errorText, oibRequest } from "./common"
 import type { Progress } from "./FlowShell"
+import { OIB_ROOT, OIB_ROUTES, type OibFlow } from "./routes"
 
-export type OibFlow = "new" | "existing" | "validate" | "assign"
+export type { OibFlow }
 export type OibJobKind = "deploy" | "fix" | "undo" | "validate" | "assign"
 
 /** A deployment, drift fix, undo or validation that keeps running when its page unmounts. */
@@ -183,4 +184,4 @@ const DONE: Record<OibJobKind, string> = { deploy: "Deployment", fix: "Drift fix
 export const jobTitle = (job: OibJob) => job.finishedAt ? `${DONE[job.kind]} ${job.error ? "failed" : "finished"} in ${job.tenantName}` : job.label
 
 /** The route of the workflow that started the job. */
-export const jobRoute = (job: OibJob) => job.flow ? `/portal/oib/${job.flow}` : "/portal/oib"
+export const jobRoute = (job: OibJob) => job.flow ? OIB_ROUTES[job.flow] : OIB_ROOT

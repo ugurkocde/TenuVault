@@ -46,6 +46,7 @@ module.exports = {
   extraResources: [
     { from: "resources/framework-NOTICES.txt", to: "framework-NOTICES.txt" },
     { from: "resources/licenses", to: "licenses" },
+    { from: "resources/settings-catalog", to: "settings-catalog" },
     { from: "EULA.txt", to: "EULA.txt" },
   ],
   // Native modules cannot load from inside the asar archive.

@@ -76,6 +76,7 @@ const FEEDBACK_PAGES: ReadonlyArray<readonly [prefix: string, label: string]> = 
   ["/portal/frameworks/cis-benchmarks", "CIS Benchmarks"],
   ["/portal/frameworks", "Frameworks"],
   ["/portal/baselines", "My baselines"],
+  ["/portal/settings-explorer", "Settings Explorer"],
   ["/portal/settings", "Settings"],
   ["/portal/onboarding", "Setup"],
   ["/license", "License"],

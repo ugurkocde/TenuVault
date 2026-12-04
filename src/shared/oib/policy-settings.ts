@@ -1,3 +1,5 @@
+import { settingValueText } from "../intune/setting-display"
+import { redactSecrets } from "../compliance/export"
 import { settingValueLines } from "../frameworks/setting-summary"
 import type { SettingNames } from "../intune/drift"
 import { addDefinitionIds, definitionLabel, MAX_DEFINITIONS } from "../intune/drift-format"
@@ -20,6 +22,10 @@ export interface OibSettingRow {
   label: string
   /** The value first; child settings follow, indented with two spaces per level. */
   lines: string[]
+  /** What the setting does and where Intune lists it, when read from the published Settings Catalog. */
+  description?: string
+  category?: string
+  technical?: string
 }
 
 export interface OibPolicySettings {
@@ -29,7 +35,7 @@ export interface OibPolicySettings {
   settings: OibSettingRow[]
   /** All settings of the policy; more than `settings.length` when the list was cut. */
   total: number
-  /** Setting names could not be read from Graph, so names are derived from the setting IDs. */
+  /** Some setting names could not be read, so those names are derived from the setting IDs. */
   namesMissing?: boolean
 }
 
@@ -40,6 +46,9 @@ export interface OibSettingChange {
   before: string[]
   /** The value in the selected OIB version. */
   after: string[]
+  description?: string
+  category?: string
+  technical?: string
 }
 
 export interface OibPolicyChanges {
@@ -76,14 +85,8 @@ interface Entry extends OibSettingRow {
 const isObject = (value: unknown): value is Item => !!value && typeof value === "object" && !Array.isArray(value)
 const cut = (text: string) => (text.length > MAX_TEXT ? `${text.slice(0, MAX_TEXT)}...` : text)
 
-/** A top-level property value as one line: scalars as they are, lists of scalars joined, anything else as compact JSON. */
-function valueText(value: Json | undefined): string {
-  if (value === undefined || value === null) return "Not set"
-  if (typeof value === "string") return cut(value) || "Not set"
-  if (typeof value === "number" || typeof value === "boolean") return String(value)
-  if (Array.isArray(value) && value.every((entry) => entry === null || typeof entry !== "object")) return cut(value.map(String).join(", "))
-  return cut(JSON.stringify(value))
-}
+/** Render plain policy values without including raw JSON in the summary. */
+const valueText = (value: Json | undefined) => cut(settingValueText(redactSecrets(value)))
 
 /** "Selected option: Enabled" as "Enabled" and "  Child: Value: 5" as "  Child: 5": the view already says what each line is. */
 const plain = (line: string) => line.replace(/^(\s*)(?:Selected option|Value): /, "$1").replace(/: (?:Selected option|Value): /, ": ")
@@ -97,8 +100,15 @@ function catalogEntries(policy: Item, names?: SettingNames): Entry[] {
   }
   const label = (id: string) => definitionLabel(id, names)
   return [...catalogIndex(policy.settings)].map(([id, { value }]) => ({
-    id, label: label(id), lines: settingValueLines(instances.get(id), names, label).map(plain), key: JSON.stringify(value ?? null),
+    id, label: label(id), lines: settingValueLines(instances.get(id), names, label).map(plain), key: JSON.stringify(value ?? null), ...aboutOf(id, names),
   }))
+}
+
+/** The description and category of a setting, when the names carry them. */
+function aboutOf(id: string, names?: SettingNames): Pick<OibSettingRow, "description" | "category"> {
+  const description = names?.descriptions && Object.hasOwn(names.descriptions, id) ? names.descriptions[id] : undefined
+  const category = names?.categories && Object.hasOwn(names.categories, id) ? names.categories[id] : undefined
+  return { ...(description ? { description } : {}), ...(category ? { category } : {}) }
 }
 
 function adminEntries(index: SettingIndex): Entry[] {
@@ -122,7 +132,8 @@ function entriesOf(folder: string, policy: Item, names?: SettingNames): Entry[] 
   return flatEntries(flatIndex(policy))
 }
 
-const row = ({ id, label, lines }: Entry): OibSettingRow => ({ id, label, lines })
+const technical = (value: string) => cut(JSON.stringify(redactSecrets(JSON.parse(value))))
+const row = ({ id, label, lines, description, category, key }: Entry): OibSettingRow => ({ id, label, lines, technical: technical(key), ...(description ? { description } : {}), ...(category ? { category } : {}) })
 
 /** The settings of an OIB policy, at most MAX_SETTING_ROWS of them. */
 export function describePolicy(item: { source: string; name: string; folder: string; snapshot: Item }, names?: SettingNames): OibPolicySettings {
@@ -148,7 +159,7 @@ export function policyChanges(item: { source: string; name: string; folder: stri
     const now = current.get(entry.id)
     if (!now) added.push(entry)
     else if (now.key === entry.key) unchanged++
-    else changed.push({ id: entry.id, label: entry.label, before: now.lines, after: entry.lines })
+    else changed.push({ ...aboutOf(entry.id, names), id: entry.id, label: entry.label, before: now.lines, after: entry.lines, technical: `Before: ${technical(now.key)}\nAfter: ${technical(entry.key)}` })
   }
   const wanted = new Set(next.map((entry) => entry.id))
   const removed = [...current.values()].filter((entry) => !wanted.has(entry.id))

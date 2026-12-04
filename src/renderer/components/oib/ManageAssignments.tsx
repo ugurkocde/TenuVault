@@ -5,8 +5,9 @@ import { AlertTriangle, ArrowRight, CheckCircle2, RefreshCw, Users, XCircle } fr
 import { cn } from "~/lib/utils"
 import { typeForFolder, type Item } from "../../../shared/intune/registry"
 import { assignmentsFor, assignsAnything, describeAssignment, excludesFor, mergeAssignments, REPORTS_SET_AS_DIRECT, sameAssignments } from "../../../shared/oib/assignments"
+import { deployedConflictPairs, overlappingConflictAssignments } from "../../../shared/oib/conflicts"
 import { policyTypeName } from "../../../shared/oib/licensing"
-import { OIB_PLATFORMS, type OibAssignMode, type OibPlatform, type OibPolicyAssignments, type OibRun } from "../../../shared/oib/types"
+import { OIB_PLATFORMS, type OibAssignMode, type OibAssignmentSnapshot, type OibPlatform, type OibPolicyAssignments, type OibRun } from "../../../shared/oib/types"
 import { PlanBadge } from "../UpgradeNote"
 import { AssignmentEditor, assignmentReady, assignmentSummary, assignmentTargets, groupNames, newAssignment, specFor, unknownGroups, type AssignmentData } from "./AssignmentEditor"
 import { button, card, errorText, listJoin, minutesAgo, oibRequest, PlatformPicker, platformsLabel, primary, Toggle, useOibTenant, versionsLabel, type Selections } from "./common"
@@ -19,6 +20,7 @@ import { joinRows, rowKey, StatusBadge, type MatchRow } from "./match-ui"
 import { BackupChoice, runSummary, useRecentBackup, type DeployOutcome } from "./ReviewDeploy"
 import { ChangeVersions } from "./Versions"
 import { approvalText, JustificationField, useMultiAdminApproval } from "./approvals"
+import { ConflictNotice } from "./ConflictNotice"
 
 /**
  * Manage assignments: assign deployed OpenIntuneBaseline policies to device and user groups, add
@@ -40,16 +42,105 @@ const chosenPlatforms = new Map<string, OibPlatform[]>()
 interface Current { policies: OibPolicyAssignments[]; groupNames: Record<string, string>; filterNames: Record<string, string>; groupsReadable: boolean }
 
 export function ManageAssignments({ selections }: { selections: Selections }) {
-  const { tenant, can } = useOibTenant()
+  const { tenant, can, plan } = useOibTenant()
   const job = useOibJob<DeployOutcome[]>(tenant?.tenantId, { kind: "assign", flow: "assign" })
   const [step, setStep] = useState<Step>(job ? "review" : "platforms")
   const [platforms, setPlatformsState] = useState<OibPlatform[]>(() => (tenant && chosenPlatforms.get(tenant.tenantId)) ?? [])
   const loader = usePlatformLoader(tenant, selections, platforms)
   const [selected, setSelected] = useState<Set<string>>(new Set())
+  const [snapshotRead, setSnapshotRead] = useState<{ key: string; busy: boolean; snapshots: OibAssignmentSnapshot[]; error: string }>({ key: "", busy: false, snapshots: [], error: "" })
   const stale = useRef(false)
   const rows = joinRows(loader.loaded).filter(assignable)
+  const snapshotTargets = loader.loaded.map(({ catalog, comparison }) => ({
+    catalog,
+    items: catalog.policies.flatMap(policy => {
+      const match = comparison.matches.find(item => item.source === policy.source)
+      return match?.tenant && match.tenant.folder === policy.folder && ["current", "outdated", "newer"].includes(match.status)
+        ? [{ source: policy.source, targetId: match.tenant.id }]
+        : []
+    }),
+  }))
+  const snapshotKey = JSON.stringify(snapshotTargets.map(({ catalog, items }) => [catalog.platform, catalog.commit, catalog.tag, items]))
+  const allPolicies = loader.loaded.flatMap(({ catalog }) => catalog.policies)
+  const deployedOibIds = new Set(loader.loaded.flatMap(({ catalog, comparison }) => {
+    const deployedSources = new Set(comparison.matches.filter(match => match.status !== "missing").map(match => match.source))
+    return catalog.policies.filter(policy => policy.oibId && deployedSources.has(policy.source)).map(policy => policy.oibId!)
+  }))
+  const currentConflicts = deployedConflictPairs(allPolicies, deployedOibIds)
+  const conflictTargets = loader.loaded.flatMap(({ catalog, comparison }) => catalog.policies.flatMap(policy => {
+    const match = comparison.matches.find(item => item.source === policy.source)
+    return policy.oibId && match?.tenant && match.status !== "missing"
+      ? [{ oibId: policy.oibId, source: policy.source, targetId: match.tenant.id, platform: catalog.platform, commit: catalog.commit, tag: catalog.tag }]
+      : []
+  })).filter((target, index, targets) => currentConflicts.some(pair => pair.first.oibId === target.oibId || pair.second.oibId === target.oibId)
+    && targets.findIndex(other => other.oibId === target.oibId) === index)
+  const resolvedConflictIds = new Set(conflictTargets.map(target => target.oibId.toUpperCase()))
+  const unresolvedConflictIds = [...new Set(currentConflicts.flatMap(pair => [pair.first.oibId, pair.second.oibId])
+    .filter(id => !resolvedConflictIds.has(id.toUpperCase())))]
+  const conflictTargetKey = JSON.stringify([conflictTargets.map(({ oibId, source, targetId, platform, commit, tag }) => [oibId, source, targetId, platform, commit, tag]), unresolvedConflictIds])
+  const conflictTargetsRef = useRef({ targets: conflictTargets, unresolved: unresolvedConflictIds })
+  conflictTargetsRef.current = { targets: conflictTargets, unresolved: unresolvedConflictIds }
+  const [conflictRead, setConflictRead] = useState<{ key: string; busy: boolean; assignments: Map<string, Item[]>; groupNames: Record<string, string>; error: string }>({
+    key: "", busy: false, assignments: new Map(), groupNames: {}, error: "",
+  })
   const allowed = can("replaceRestore")
   const accessMissing = useGroupAccessMissing(tenant, null)
+
+  useEffect(() => {
+    const { targets, unresolved } = conflictTargetsRef.current
+    if (!tenant || !targets.length) {
+      setConflictRead({ key: conflictTargetKey, busy: false, assignments: new Map(), groupNames: {},
+        error: unresolved.length ? `Could not identify a single deployed policy for OIBID${unresolved.length === 1 ? "" : "s"} ${unresolved.join(", ")}.` : "" })
+      return
+    }
+    let active = true
+    setConflictRead({ key: conflictTargetKey, busy: true, assignments: new Map(), groupNames: {}, error: "" })
+    const batches = new Map<OibPlatform, typeof targets>()
+    for (const target of targets) batches.set(target.platform, [...(batches.get(target.platform) ?? []), target])
+    void Promise.all([...batches].map(async ([platform, items]) => {
+      const { commit, tag } = items[0]!
+      const result = await oibRequest<{ policies: OibPolicyAssignments[]; groupNames: Record<string, string> }>({
+        action: "oib-assignments-read", tenantId: tenant.tenantId, appId: tenant.appId, platform, commit, ...(tag ? { tag } : {}),
+        items: items.map(({ source, targetId }) => ({ source, targetId })),
+      })
+      return { result, items }
+    })).then(parts => {
+      if (!active) return
+      const assignments = new Map<string, Item[]>()
+      const groupNames = Object.assign({}, ...parts.map(part => part.result.groupNames))
+      const errors = [...unresolved.map(id => `Could not identify a single deployed policy for OIBID ${id}.`), ...parts.flatMap(part => part.items.flatMap(target => {
+        const policy = part.result.policies.find(item => item.source === target.source && item.targetId === target.targetId)
+        if (policy?.error) return [`${policy.name}: ${policy.error}`]
+        if (!policy?.assignments) return [`${target.oibId}: assignments were not returned.`]
+        assignments.set(target.oibId, policy.assignments)
+        return []
+      }))]
+      setConflictRead({ key: conflictTargetKey, busy: false, assignments, groupNames, error: errors.join(" ") })
+    }).catch(error => {
+      if (active) setConflictRead({ key: conflictTargetKey, busy: false, assignments: new Map(), groupNames: {}, error: errorText(error, "The policy conflict assignments could not be read.") })
+    })
+    return () => { active = false }
+  }, [tenant?.tenantId, tenant?.appId, conflictTargetKey])
+
+  useEffect(() => {
+    if (!loader.settled || !tenant || !snapshotTargets.length) return
+    let active = true
+    setSnapshotRead({ key: snapshotKey, busy: true, snapshots: [], error: "" })
+    void Promise.all(snapshotTargets.map(({ catalog, items }) => oibRequest<OibAssignmentSnapshot>({
+      action: "oib-assignment-snapshot",
+      tenantId: tenant.tenantId,
+      appId: tenant.appId,
+      platform: catalog.platform,
+      commit: catalog.commit,
+      ...(catalog.tag ? { tag: catalog.tag } : {}),
+      items,
+    }))).then(snapshots => {
+      if (active) setSnapshotRead({ key: snapshotKey, busy: false, snapshots, error: "" })
+    }).catch(error => {
+      if (active) setSnapshotRead({ key: snapshotKey, busy: false, snapshots: [], error: errorText(error, "Assignment status could not be saved.") })
+    })
+    return () => { active = false }
+  }, [tenant?.tenantId, tenant?.appId, loader.settled, snapshotKey])
 
   // After a reload, drop selections that are no longer deployed.
   useEffect(() => {
@@ -96,8 +187,18 @@ export function ManageAssignments({ selections }: { selections: Selections }) {
         <ActionBar status={loader.line} back={{ onClick: () => goTo("platforms") }} />
       </> : <>
         {loader.failed.length > 0 && <div className="mb-5"><LoadProgress loader={loader} platforms={loader.failed} selections={selections} /></div>}
+        {currentConflicts.length > 0 && <div className="mb-4 space-y-3">
+          {conflictRead.key === conflictTargetKey && conflictRead.busy && <p role="status" className="text-sm text-gray-600 text-pretty">Checking assignments for conflicting policies…</p>}
+          {conflictRead.key === conflictTargetKey && !conflictRead.busy && conflictRead.error && <p role="alert" className="rounded-2xl bg-red-50 p-4 text-sm text-red-800 text-pretty">Could not fully check assignment overlap for conflicting policies. {conflictRead.error}</p>}
+          {conflictRead.key === conflictTargetKey && <ConflictNotice entries={overlappingConflictAssignments(currentConflicts, conflictRead.assignments).map(({ conflict, targets }) => ({
+            conflict,
+            detail: "Both target " + targets.map(target => target === "all-users" ? "All users" : target === "all-devices" ? "All devices" : conflictRead.groupNames[target.slice("group:".length)] ?? "the same group").join(", "),
+          }))} title="Conflicting policies share assigned targets" />}
+        </div>}
+        {snapshotRead.key === snapshotKey && snapshotRead.busy && <p role="status" className="mb-3 text-sm text-gray-600 text-pretty">Saving the assignment status for the Overview…</p>}
+        {snapshotRead.key === snapshotKey && snapshotRead.error && <p role="alert" className="mb-3 rounded-2xl bg-red-50 p-4 text-sm text-red-800 text-pretty">{snapshotRead.error} The Overview will keep showing the previous saved assignment status.</p>}
         <div className="flex flex-wrap items-center gap-2">
-          <p className="flex-1 text-sm text-gray-600">{plural(rows.length, "deployed OIB policy", "deployed OIB policies")} found. Policies the tenant does not have, or that match more than one tenant policy, are not listed.</p>
+          <p className="flex-1 text-sm text-gray-600 text-pretty">{plural(rows.length, "deployed OIB policy", "deployed OIB policies")} found. Policies the tenant does not have, or that match more than one tenant policy, are not listed.</p>
           <button type="button" className={button} onClick={compare}><RefreshCw className="h-4 w-4" aria-hidden="true" />Compare again</button>
         </div>
         <ul className="mt-4 divide-y divide-gray-100 overflow-hidden rounded-2xl bg-gray-50">{rows.map(r => {
@@ -105,16 +206,16 @@ export function ManageAssignments({ selections }: { selections: Selections }) {
           return <li key={rowKey(r)} className="flex items-start gap-3 p-3 text-sm">
             <input type="checkbox" aria-label={`Select ${r.match.tenant!.name}`} checked={selected.has(rowKey(r))} onChange={() => toggle(r)} className="mt-1 h-4 min-h-0 w-4 shrink-0" />
             <div className="min-w-0 flex-1">
-              <p className="text-gray-900">{r.match.tenant!.name}<span className="ml-2 text-xs text-gray-500">{OIB_PLATFORMS[r.platform].label} · {policyTypeName(r.policy.policyType)}</span></p>
+              <p className="text-gray-900 text-pretty">{r.match.tenant!.name}<span className="ml-2 text-xs text-gray-500">{OIB_PLATFORMS[r.platform].label} · {policyTypeName(r.policy.policyType)}</span></p>
               <div className="mt-1 flex flex-wrap items-center gap-2"><StatusBadge match={r.match} /><span className="rounded-full bg-white px-2 py-0.5 text-xs text-gray-600">{scope ? `${SCOPE_LABEL[scope]} policy` : "Not marked as device or user"}</span></div>
             </div>
           </li>
         })}{!rows.length && <li className="p-6 text-center text-sm text-gray-500">No deployed OpenIntuneBaseline policies were found for these platforms. Deploy them first with New Deployment or Existing Deployment.</li>}</ul>
-        <ActionBar summary={!allowed ? <span className="flex flex-wrap items-center gap-2">Changing the assignments of deployed policies is part of <PlanBadge feature="replaceRestore" /></span> : chosen.length ? `${chosen.length} selected` : "Select the policies to assign"}
+        <ActionBar summary={chosen.length ? `${chosen.length} selected` : "Select the policies to assign"}
           status={loader.line} back={{ onClick: () => goTo("platforms") }}>
           <button type="button" className={button} disabled={!selected.size} onClick={() => setSelected(new Set())}>Clear selection</button>
           <button type="button" className={button} disabled={!rows.length || selected.size === rows.length} onClick={() => setSelected(new Set(rows.map(rowKey)))}>Select all ({rows.length})</button>
-          <button type="button" className={primary} disabled={!batches.length || !allowed} onClick={() => setStep("review")}>Review assignments ({chosen.length})<ArrowRight className="h-4 w-4" aria-hidden="true" /></button>
+          <button type="button" className={primary} disabled={!batches.length || !allowed} onClick={() => setStep("review")}>Review assignment changes ({chosen.length}){plan && !allowed && <PlanBadge feature="replaceRestore" />}<ArrowRight className="h-4 w-4" aria-hidden="true" /></button>
         </ActionBar>
       </>)}
 
@@ -196,7 +297,7 @@ export function ReviewAssign({ batches: given, onBack, onFinished, next }: { bat
     : mode === "add" && !assignsAnything(spec) ? "Add at least one device or user group." : ""
   const ready = !blockedReason && assignmentReady(assignment, targets) && !current.loading && !!known
   const unreadable = known?.policies.filter(p => p.error) ?? []
-  const title = (text: string) => <h3 ref={headingRef} tabIndex={-1} className="scroll-mt-6 text-lg font-medium text-gray-900 outline-none">{text}</h3>
+  const title = (text: string) => <h3 ref={headingRef} tabIndex={-1} className="scroll-mt-6 text-lg font-medium text-gray-900 outline-none text-balance tracking-tight leading-tight">{text}</h3>
 
   /** Each selected policy now and after the change, computed here the way the main process will. */
   const preview = items.map(item => {
@@ -250,7 +351,7 @@ export function ReviewAssign({ batches: given, onBack, onFinished, next }: { bat
     const heading = view === "running" ? job!.label : backupFailed && notDone.length === outcomes.length ? "Nothing was changed: the backup failed" : `Assignment change ${job!.error ? "stopped" : outcomes.some(o => o.error || o.run?.failed.length) ? "finished with problems" : "finished"}`
     return <div>
       {title(heading)}
-      {view === "running" && <p className="mt-2 text-sm text-gray-600">You can leave this page: the change keeps running, and its progress and result stay here and in the sidebar.</p>}
+      {view === "running" && <p className="mt-2 text-sm text-gray-600 text-pretty">You can leave this page: the change keeps running, and its progress and result stay here and in the sidebar.</p>}
       <AssignResult outcomes={outcomes} />
       <ActionBar status={jobProgress(job)} error={job!.error}>
         {view === "result" && again.length > 0 && <button type="button" className={primary} onClick={() => { setRetry(again); setChoice(attempt!.choice); setAssignment(attempt!.assignment); setMode(attempt!.mode); setAcknowledged(false); setPhase("review"); clearJob(job!.id) }}>Try again</button>}
@@ -298,18 +399,18 @@ export function ReviewAssign({ batches: given, onBack, onFinished, next }: { bat
         accessContext={ASSIGNMENT_ACCESS_CONTEXT} onRecheck={() => setGroupReadAttempt(attempt => attempt + 1)} />
     </section>
     <section className="mt-5" aria-labelledby="oib-assign-preview">
-      <h4 id="oib-assign-preview" className="text-sm font-medium text-gray-800">Current and new assignments</h4>
-      {current.loading ? <p role="status" className="mt-2 text-sm text-gray-500">Reading the current assignments…</p>
-        : current.error ? <p role="alert" className="mt-2 rounded-2xl bg-red-50 px-4 py-3 text-sm text-red-800">{current.error}</p>
+      <h4 id="oib-assign-preview" className="text-sm font-medium text-gray-800 text-balance">Current and new assignments</h4>
+      {current.loading ? <p role="status" className="mt-2 text-sm text-gray-500 text-pretty">Reading the current assignments…</p>
+        : current.error ? <p role="alert" className="mt-2 rounded-2xl bg-red-50 px-4 py-3 text-sm text-red-800 text-pretty">{current.error}</p>
         : <ul className="mt-2 max-h-96 divide-y divide-gray-100 overflow-auto rounded-2xl bg-gray-50 text-sm">{preview.map(({ item, live, after, unchanged, blocked }) => <li key={item.targetId} className="p-3">
-          <p className="text-gray-900">{live?.name ?? item.targetName ?? item.name}<span className="ml-2 text-xs text-gray-500">{item.scope ? `${SCOPE_LABEL[item.scope]} policy` : "Not marked"}</span></p>
-          {live?.error ? <p className="mt-1 text-xs text-red-800">{live.error} It is left unchanged.</p> : blocked ? <p className="mt-1 text-xs text-amber-800">{mode === "replace" ? "Replace is not available for app protection policies, because Intune reports their policy set assignments as direct ones. It is left unchanged; add groups to it instead." : "Excluded groups cannot be added to an app protection policy that is already assigned, because an exclusion could remove protection from people a policy set targets. It is left unchanged; add groups without exclusions."}</p> : <>
-            <p className="mt-1 text-xs text-gray-600">Now: {describe(live?.assignments ?? [])}{live?.inherited ? ` (and ${plural(live.inherited, "assignment", "assignments")} from a policy set)` : ""}</p>
+          <p className="text-gray-900 text-pretty">{live?.name ?? item.targetName ?? item.name}<span className="ml-2 text-xs text-gray-500">{item.scope ? `${SCOPE_LABEL[item.scope]} policy` : "Not marked"}</span></p>
+          {live?.error ? <p className="mt-1 text-xs text-red-800 text-pretty">{live.error} It is left unchanged.</p> : blocked ? <p className="mt-1 text-xs text-amber-800 text-pretty">{mode === "replace" ? "Replace is not available for app protection policies, because Intune reports their policy set assignments as direct ones. It is left unchanged; add groups to it instead." : "Excluded groups cannot be added to an app protection policy that is already assigned, because an exclusion could remove protection from people a policy set targets. It is left unchanged; add groups without exclusions."}</p> : <>
+            <p className="mt-1 text-xs text-gray-600 text-pretty">Now: {describe(live?.assignments ?? [])}{live?.inherited ? ` (and ${plural(live.inherited, "assignment", "assignments")} from a policy set)` : ""}</p>
             <p className={cn("mt-0.5 text-xs", unchanged ? "text-gray-500" : "text-gray-900")}>{unchanged ? "No change" : `After: ${describe(after ?? [])}`}</p>
           </>}
         </li>)}</ul>}
-      {known && !known.groupsReadable && <p className="mt-2 text-xs text-gray-500">Group names cannot be read with this app's permissions, so object IDs are shown.</p>}
-      {unreadable.length > 0 && <p className="mt-2 text-xs text-amber-800">{plural(unreadable.length, "policy", "policies")} could not be read and will not be changed.</p>}
+      {known && !known.groupsReadable && <p className="mt-2 text-xs text-gray-500 text-pretty">Group names cannot be read with this app's permissions, so object IDs are shown.</p>}
+      {unreadable.length > 0 && <p className="mt-2 text-xs text-amber-800 text-pretty">{plural(unreadable.length, "policy", "policies")} could not be read and will not be changed.</p>}
     </section>
     {credentials && accessIssues.length > 0 && <div className="mt-5"><RestoreAccess credentials={credentials} issues={accessIssues} checking={access.checking} error={access.error} onCheck={() => access.refresh(true)} /></div>}
     <div className="mt-5"><BackupChoice storage={storage} backup={backup} mode={backupMode} onChoose={setChoice} noun="run" skip="Undo puts back the previous assignments, saved in the run on this device only." /></div>
@@ -338,8 +439,8 @@ function AssignResult({ outcomes }: { outcomes: DeployOutcome[] }) {
     ]
     const attention = run.failed.length || run.approvals?.length
     return <div key={index} className={cn("rounded-2xl p-4 text-sm", attention ? "bg-amber-50 text-amber-950" : "bg-green-50 text-green-950")}>
-      <p className="flex items-center gap-2 font-medium">{attention ? <AlertTriangle className="h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" /> : <CheckCircle2 className="h-4 w-4 shrink-0 text-green-700" aria-hidden="true" />}{name}: {runSummary(run)}</p>
-      <p className="mt-1 text-xs leading-5 opacity-90">{run.backupFolder ? `${run.backupMode === "reuse" ? "Backup used" : "Backed up first"}: ${run.backupFolder}.` : "No backup was taken."} Undo puts back the previous assignments.{run.assignments && groupNamesLine(run)}</p>
+      <p className="flex items-center gap-2 font-medium text-pretty">{attention ? <AlertTriangle className="h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" /> : <CheckCircle2 className="h-4 w-4 shrink-0 text-green-700" aria-hidden="true" />}{name}: {runSummary(run)}</p>
+      <p className="mt-1 text-xs leading-5 opacity-90 text-pretty">{run.backupFolder ? `${run.backupMode === "reuse" ? "Backup used" : "Backed up first"}: ${run.backupFolder}.` : "No backup was taken."} Undo puts back the previous assignments.{run.assignments && groupNamesLine(run)}</p>
       {list.length > 0 && <ul className="mt-2 max-h-56 space-y-0.5 overflow-auto text-xs">{list.map((item, i) => <li key={i} className={item.tone}>{item.text}</li>)}</ul>}
     </div>
   })}</div>

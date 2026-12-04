@@ -1,3 +1,4 @@
+import type { SettingNames } from "../../../shared/intune/drift"
 import type { Tenant } from "~/contexts/TenantContext"
 import type { FeatureRoutePath } from "../../../shared/feature-routes"
 import { featureCall } from "../../lib/feature-api"
@@ -14,7 +15,7 @@ export interface ReleaseOption { platform: string; tag: string; commit: string; 
 const PATH = "/api/baseline-upgrades"
 
 export const listBaselines = (tenant: Tenant) => featureCall<{ installs: Install[]; upgrades: Upgrade[] }>(PATH, tenant, "list")
-export const getUpgrade = (tenant: Tenant, id: string) => featureCall<{ upgrade: Upgrade; comparison: Comparison; changeSets: ChangeSet[] }>(PATH, tenant, "get", { id })
+export const getUpgrade = (tenant: Tenant, id: string) => featureCall<{ upgrade: Upgrade; comparison: Comparison; changeSets: ChangeSet[]; settingNames?: SettingNames }>(PATH, tenant, "get", { id })
 export const baselineSources = (tenant: Tenant) => featureCall<{ runs: RunOption[] }>(PATH, tenant, "sources")
 export const recordInstall = (tenant: Tenant, runId: string) => featureCall<{ install: Install }>(PATH, tenant, "record-install", { origin: "quickstart", runId })
 export const checkReleases = (tenant: Tenant, installId: string) => featureCall<{ releases: ReleaseOption[]; warning?: string }>(PATH, tenant, "releases", { installId })

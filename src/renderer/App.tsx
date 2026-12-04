@@ -20,6 +20,7 @@ import { WhatsNewProvider } from "./lib/whats-new"
 import LicensePage from "./pages/LicensePage"
 import { hasOnboardingDraft } from "./lib/onboarding-draft"
 import { isAppBackupPath } from "./lib/app-backup-route"
+import { OIB_LEGACY_REDIRECTS } from "./components/oib/routes"
 
 const AppBackupPage = lazy(() => import("./pages/AppBackupPage"))
 
@@ -30,6 +31,7 @@ const OverviewPage = lazy(() => import("./pages/OverviewPage"))
 const FrameworksPage = lazy(() => import("./pages/FrameworksPage"))
 const HubPage = lazy(() => import("./pages/HubPage"))
 const BaselinesPage = lazy(() => import("./pages/BaselinesPage"))
+const SettingsExplorerPage = lazy(() => import("./pages/SettingsExplorerPage"))
 const OibPage = lazy(() => import("./pages/OibPage"))
 const SyncPage = lazy(() => import("./pages/SyncPage"))
 
@@ -135,8 +137,13 @@ export function App() {
                         <Route key={hub} path={`${hub}/:tabId?`} element={<HubPage hubId={hub} />} />
                       ))}
                       <Route path="alerts/:tabId?" element={<HubPage hubId="alerts" />} />
+                      <Route path="settings-explorer" element={<SettingsExplorerPage />} />
                       <Route path="oib" element={<IntunePageGuard><OibPage /></IntunePageGuard>} />
+                      {Object.entries(OIB_LEGACY_REDIRECTS).map(([old, target]) => (
+                        <Route key={old} path={`oib/${old}`} element={<Navigate to={target} replace />} />
+                      ))}
                       <Route path="oib/:flow" element={<IntunePageGuard><OibPage /></IntunePageGuard>} />
+                      <Route path="oib/:flow/:tab" element={<IntunePageGuard><OibPage /></IntunePageGuard>} />
                     </Route>
                   </Route>
                   <Route path="*" element={<Home />} />

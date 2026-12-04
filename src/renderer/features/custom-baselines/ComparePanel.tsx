@@ -1,3 +1,4 @@
+import { SettingName, SettingValue } from "~/components/settings/setting-display"
 import { showFeaturePlanError } from "../../lib/plan-dialog"
 import { useEffect, useState } from "react"
 import { useQuery } from "@tanstack/react-query"
@@ -9,6 +10,7 @@ import { OIB_PLATFORMS, type OibPlatform, type OibVersions } from "../../../shar
 import { defaultSelection, platformStatus, selectionLabel } from "../../../shared/oib/versions"
 import { toast } from "../../lib/toast"
 import { compareFramework, compareTenant, getComparison, type Baseline, type Comparison, type FrameworkInput, type VersionView } from "./api"
+import type { SettingNames } from "../../../shared/intune/drift"
 
 const card = "space-y-4 rounded-3xl bg-card p-6 shadow-[0_1px_2px_rgba(22,21,20,0.04)]"
 const select = "h-10 rounded-full border border-gray-200 bg-white px-3 text-sm dark:border-gray-700 dark:bg-gray-900"
@@ -112,14 +114,14 @@ export function ComparePanel({ tenant, baseline, version, allowed, comparisons, 
         </ul>
       </section>
 
-      {detail.data && <ComparisonView comparison={detail.data.comparison} />}
+      {detail.data && <ComparisonView comparison={detail.data.comparison} names={detail.data.settingNames} />}
     </div>
   )
 }
 
 const deviations = (policy: NonNullable<Comparison["tenantPolicies"]>[number]) => policy.differences.filter((difference) => difference.kind !== "unsupported").length
 
-function ComparisonView({ comparison }: { comparison: Comparison }) {
+function ComparisonView({ comparison, names }: { comparison: Comparison; names?: SettingNames | undefined }) {
   const [filter, setFilter] = useState("All")
   const findings = (comparison.findings ?? []).filter((finding) => filter === "All" || finding.status === filter)
   return (
@@ -140,7 +142,7 @@ function ComparisonView({ comparison }: { comparison: Comparison }) {
               {policy.differences.length > 0 && (
                 <table className="mt-2 w-full text-left text-xs">
                   <thead className="text-gray-500"><tr><th className="py-1 pr-2 font-medium">Setting</th><th className="py-1 pr-2 font-medium">Baseline</th><th className="py-1 font-medium">Tenant</th></tr></thead>
-                  <tbody>{policy.differences.map((difference) => <tr key={difference.key} className="border-t border-gray-100 align-top dark:border-gray-800"><td className="break-all py-1 pr-2 font-mono">{difference.key}{difference.kind === "unsupported" ? <span className="block font-sans text-gray-500">not comparable: {difference.note}</span> : null}</td><td className="break-all py-1 pr-2 font-mono text-gray-600 dark:text-gray-400">{difference.base ?? "absent"}</td><td className="break-all py-1 font-mono text-gray-600 dark:text-gray-400">{difference.local ?? "absent"}</td></tr>)}</tbody>
+                  <tbody>{policy.differences.map((difference) => <tr key={difference.key} className="border-t border-gray-100 align-top dark:border-gray-800"><td className="py-1 pr-2"><SettingName settingKey={difference.key} names={names} technical={[difference.base, difference.local].filter(value => value != null).join("\n")} />{difference.kind === "unsupported" ? <span className="block text-gray-500">not comparable: {difference.note}</span> : null}</td><td className="break-words py-1 pr-2 text-gray-600 dark:text-gray-400"><SettingValue value={difference.base} settingKey={difference.key} names={names} serialized /></td><td className="break-words py-1 text-gray-600 dark:text-gray-400"><SettingValue value={difference.local} settingKey={difference.key} names={names} serialized /></td></tr>)}</tbody>
                 </table>
               )}
             </li>
@@ -157,7 +159,7 @@ function ComparisonView({ comparison }: { comparison: Comparison }) {
           </div>
           <p className="text-xs text-gray-500">Present means the baseline configures the recommended value; it says nothing about assignments or devices. Review means the pack holds alternatives or the baseline value is masked.</p>
           <ul className="max-h-[32rem] space-y-1 overflow-auto text-sm">
-            {findings.slice(0, 500).map((finding) => <li key={finding.key} className="flex flex-wrap items-center gap-2"><Chip tone={STATUS_TONE[finding.status] ?? "neutral"}>{finding.status}</Chip><span className="text-gray-900 dark:text-gray-100">{finding.policyName}</span><span className="break-all font-mono text-xs text-gray-500">{finding.settingId}</span></li>)}
+            {findings.slice(0, 500).map((finding) => { return <li key={finding.key} className="flex flex-wrap items-center gap-2"><Chip tone={STATUS_TONE[finding.status] ?? "neutral"}>{finding.status}</Chip><span className="text-gray-900 dark:text-gray-100">{finding.policyName}</span><SettingName settingKey={finding.settingId} names={names} /></li> })}
           </ul>
           {findings.length > 500 && <p className="text-xs text-gray-500">The first 500 of {findings.length} findings are shown.</p>}
         </>

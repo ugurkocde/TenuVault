@@ -106,11 +106,18 @@ export interface DriftWarning {
 
 /**
  * Display names of the Settings Catalog settings the changes mention, read from Graph's setting
- * definitions: setting definition ID to name, and choice option ID to its label.
+ * definitions: setting definition ID to name, and choice option ID to its label. Names read from
+ * the published Settings Catalog (src/main/settings-catalog) also carry descriptions, category
+ * paths and the options of each choice setting; Graph lookups and saved results do not.
  */
 export interface SettingNames {
   settings: Record<string, string>
   options: Record<string, string>
+  descriptions?: Record<string, string>
+  /** Category path by setting definition ID, outermost first, such as "Microsoft Edge › Extensions". */
+  categories?: Record<string, string>
+  /** Option IDs of each choice setting, in the order Intune lists them. */
+  choices?: Record<string, string[]>
 }
 
 /** What /api/detect-drifts answers, and what the background scan saves per tenant. */

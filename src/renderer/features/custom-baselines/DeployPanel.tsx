@@ -1,3 +1,5 @@
+import type { ExistingPolicyAction } from "../../../shared/oib/types"
+import { ExistingPolicyActionSelect } from "../../components/oib/ExistingPolicyActionSelect"
 import { showFeaturePlanError } from "../../lib/plan-dialog"
 import { useState } from "react"
 import { useQuery } from "@tanstack/react-query"
@@ -19,12 +21,14 @@ const card = "space-y-4 rounded-3xl bg-card p-6 shadow-[0_1px_2px_rgba(22,21,20,
  * Assignments are never written; created policies are unassigned.
  */
 export function DeployPanel({ tenant, baseline, version, allowed, deployments, onChanged }: { tenant: Tenant; baseline: Baseline; version: VersionView; allowed: boolean; deployments: Deployment[]; onChanged: () => void }) {
+  const archived = baseline.status === "archived"
   const tenants = useTenants()
   const owner = baseline.tenantId
   const targets = tenants.filter((entry) => entry.credentials?.tenantId)
   const [targetId, setTargetId] = useState(tenant.credentials?.tenantId ?? "")
   const [selected, setSelected] = useState<string | null>(null)
   const [selection, setSelection] = useState<Set<string>>(new Set())
+  const [existingPolicyAction, setExistingPolicyAction] = useState<ExistingPolicyAction>("new-unassigned")
   const [busy, setBusy] = useState(false)
   const target = targets.find((entry) => entry.credentials?.tenantId === targetId) ?? tenant
   const opened = selected ? JSON.parse(selected) as { tenantId: string; id: string } : null
@@ -37,7 +41,7 @@ export function DeployPanel({ tenant, baseline, version, allowed, deployments, o
     if (!(await confirm({ title: "Plan this deployment?", description: `Plan a deployment of ${baseline.name} v${version.version} into ${target.name}? TenuVault reads its policies and creates a change set for review. Nothing is written until you approve and apply it.`, confirmLabel: "Plan deployment" }))) return
     setBusy(true)
     try {
-      const result = await deployBaseline(target, owner, baseline.id, version.version, selection.size ? [...selection] : null)
+      const result = await deployBaseline(target, owner, baseline.id, version.version, selection.size ? [...selection] : null, existingPolicyAction)
       toast(`Change set created with ${result.changeSet.operations.length} operation(s). Review it below.`, "success")
       setSelected(JSON.stringify({ tenantId: target.credentials!.tenantId, id: result.deployment.id }))
       onChanged()
@@ -57,17 +61,20 @@ export function DeployPanel({ tenant, baseline, version, allowed, deployments, o
   return (
     <div className="space-y-6">
       {confirmDialog}
-      {allowed && (
+      {allowed && !archived && (
         <section aria-label="Deploy" className={card}>
-          <h3 className="text-lg font-medium text-gray-900 dark:text-gray-100">Deploy version {version.version}</h3>
-          <p className="max-w-3xl text-sm text-gray-600 dark:text-gray-400">Policies with the same name (without version suffix) are updated in place and keep their scope tags and assignments; the others are created unassigned with the Default scope tag. Policies with secret or tenant-specific values, several matches or a different platform or template are left out and listed. A change set holds at most 25 operations.</p>
+          <h3 className="text-lg font-medium text-gray-900 dark:text-gray-100 text-balance tracking-tight leading-tight">Deploy version {version.version}</h3>
+          <p className="max-w-3xl text-[13px] text-gray-600 dark:text-gray-400 text-pretty">{existingPolicyAction === "new-unassigned"
+            ? "New policies use the Default scope tag and start unassigned. Existing policies keep their settings and assignments."
+            : "Policies with the same base name are updated in place and keep their scope tags and assignments. Unmatched policies start unassigned with the Default scope tag."} A change set holds up to 25 operations.</p>
+          <ExistingPolicyActionSelect value={existingPolicyAction} onChange={setExistingPolicyAction} />
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="flex flex-col gap-1 text-xs text-gray-500">Target tenant
               <select className="h-10 rounded-full border border-gray-200 bg-white px-3 text-sm dark:border-gray-700 dark:bg-gray-900" value={targetId} onChange={(event) => setTargetId(event.target.value)}>
                 {targets.map((entry) => <option key={entry.id} value={entry.credentials!.tenantId}>{entry.name}{entry.credentials!.tenantId === owner ? " (this baseline's tenant)" : ""}</option>)}
               </select>
             </label>
-            <p className="self-end text-xs text-gray-500">{other ? "Any connected tenant on Pro, a Pro trial or MSP. Both licenses are checked." : "The baseline's own tenant."}</p>
+            <p className="self-end text-xs text-gray-500 text-pretty">{other ? "Any connected tenant on Pro, a Pro trial or MSP. Both licenses are checked." : "The baseline's own tenant."}</p>
           </div>
           <fieldset className="space-y-1">
             <legend className="text-xs text-gray-500">Policies (none selected deploys all)</legend>
@@ -86,8 +93,8 @@ export function DeployPanel({ tenant, baseline, version, allowed, deployments, o
       )}
 
       <section aria-label="Deployments" className={card}>
-        <h3 className="text-lg font-medium text-gray-900 dark:text-gray-100">Deployments into {tenant.name}</h3>
-        {!deployments.length && <p className="text-sm text-gray-600 dark:text-gray-400">No deployment of this baseline into this tenant is recorded.</p>}
+        <h3 className="text-lg font-medium text-gray-900 dark:text-gray-100 text-balance tracking-tight leading-tight">Deployments into {tenant.name}</h3>
+        {!deployments.length && <p className="text-[13px] text-gray-600 dark:text-gray-400 text-pretty">No deployment of this baseline into this tenant is recorded.</p>}
         <ul className="divide-y divide-gray-100 dark:divide-gray-800">
           {deployments.map((entry) => {
             const key = JSON.stringify({ tenantId: tenant.credentials?.tenantId, id: entry.id })
@@ -105,7 +112,7 @@ export function DeployPanel({ tenant, baseline, version, allowed, deployments, o
 
       {detail.data && openedTenant && (
         <section aria-label="Deployment" className={card}>
-          <h3 className="text-lg font-medium text-gray-900 dark:text-gray-100">{detail.data.deployment.title} into {openedTenant.name}</h3>
+          <h3 className="text-lg font-medium text-gray-900 dark:text-gray-100 text-balance tracking-tight leading-tight">{detail.data.deployment.title} into {openedTenant.name}</h3>
           <ul className="space-y-1 text-sm">
             {detail.data.deployment.policies.map((policy) => (
               <li key={policy.key} className="flex flex-wrap items-center gap-2">
@@ -118,7 +125,7 @@ export function DeployPanel({ tenant, baseline, version, allowed, deployments, o
           </ul>
           {detail.data.changeSets.map((changeSet) => (
             <div key={changeSet.id} className="rounded-3xl border border-gray-100 p-4 dark:border-gray-800">
-              <ChangeSetFlow changeSet={changeSet} actions={allowed ? workflowChangeActions(PATH, "", openedTenant, detail.data.deployment.id, changeSet.id) : null} tenantName={openedTenant.name} onChanged={refresh} rollbackHint="Rollback change set created. Review and apply it below." />
+              <ChangeSetFlow changeSet={changeSet} actions={allowed ? workflowChangeActions(PATH, "", openedTenant, detail.data.deployment.id, changeSet.id) : null} tenantName={openedTenant.name} onChanged={refresh} rollbackHint="Rollback change set created. Review and apply it below." {...(detail.data.settingNames ? { settingNames: detail.data.settingNames } : {})} />
             </div>
           ))}
         </section>

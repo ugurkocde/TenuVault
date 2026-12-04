@@ -8,7 +8,7 @@ import { OIB_PLATFORMS, type OibCatalog, type OibComparison, type OibPlatform, t
 import { isPrerelease, pickerReleases, platformStatus, selectionLabel, tagChannel, tagVersion } from "../../../shared/oib/versions"
 import { tenantLicense, tenantPlan, useLicense } from "../../lib/license"
 
-export const button = "inline-flex h-10 items-center justify-center gap-2 rounded-full border border-gray-200 bg-white px-5 text-sm font-medium text-gray-800 transition-colors hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50"
+export const button = "inline-flex h-10 items-center justify-center gap-2 rounded-full border border-gray-200 bg-white px-5 text-[13px] font-medium text-gray-800 transition-colors hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50"
 export const primary = cn(button, "border-transparent bg-primary text-primary-foreground hover:bg-primary/90")
 export const card = "rounded-3xl bg-white p-7 shadow-[0_1px_2px_rgba(22,21,20,0.04)]"
 export const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -169,7 +169,7 @@ export const selectionSummary = (value: Selections) => (Object.keys(OIB_PLATFORM
 
 export function StatCard({ label, value, detail, tone = "gray" }: { label: string; value: number | string; detail?: string; tone?: "gray" | "green" | "amber" | "red" | "blue" }) {
   const tones = { gray: "bg-gray-50", green: "bg-green-50", amber: "bg-amber-50", red: "bg-red-50", blue: "bg-blue-50" }
-  return <div className={cn("rounded-2xl px-4 py-3", tones[tone])}><p className="text-2xl font-semibold text-gray-900">{value}</p><p className="text-xs text-gray-600">{label}</p>{detail && <p className="text-xs text-green-800">{detail}</p>}</div>
+  return <div className={cn("rounded-2xl px-4 py-3", tones[tone])}><p className="text-2xl font-medium leading-tight tracking-tight text-gray-900">{value}</p><p className="text-xs text-gray-600">{label}</p>{detail && <p className="text-xs text-green-800">{detail}</p>}</div>
 }
 
 export function Toggle({ checked, onChange, disabled, label, children }: { checked: boolean; onChange: (value: boolean) => void; disabled?: boolean; label: string; children?: ReactNode }) {

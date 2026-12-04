@@ -32,7 +32,8 @@ function fallbackLine(value: unknown): string {
   }
 }
 
-function scalarText(value: unknown): string {
+function scalarText(value: unknown, plainBooleans = false): string {
+  if (plainBooleans && typeof value === "boolean") return value ? "Enabled" : "Disabled"
   if (typeof value === "string") return truncate(value)
   if (typeof value === "boolean" || typeof value === "number" || typeof value === "bigint") return String(value)
   if (value === null) return "null"
@@ -69,6 +70,7 @@ interface Format {
   more: string
   /** Each item of a group collection under its own "Item n" line, its settings indented. */
   itemize: boolean
+  plainBooleans?: boolean
 }
 
 const summaryFormat = (names?: SettingNames): Format => ({ names, label: (id) => settingNameOf(id, names) ?? shortLabel(id), maxLines: MAX_LINES, more: FURTHER_NESTED_LINE, itemize: false })
@@ -98,13 +100,13 @@ function valueLines(record: RecordValue, definitionId: string | undefined, depth
       lines.push(`Selected option: ${choiceText(choice.value, definitionId, names)}`)
       lines.push(...childLines(choice.children, depth, format))
     } else {
-      lines.push(`Selected option: ${scalarText(choice)}`)
+      lines.push(`Selected option: ${scalarText(choice, format.plainBooleans)}`)
     }
   }
   if ("simpleSettingValue" in record) {
     const simple = record.simpleSettingValue
-    if (isRecord(simple) && "value" in simple) lines.push(`Value: ${scalarText(simple.value)}`)
-    else lines.push(`Value: ${scalarText(simple)}`)
+    if (isRecord(simple) && "value" in simple) lines.push(`Value: ${scalarText(simple.value, format.plainBooleans)}`)
+    else lines.push(`Value: ${scalarText(simple, format.plainBooleans)}`)
   }
   if ("choiceSettingCollectionValue" in record) {
     const collection = record.choiceSettingCollectionValue
@@ -114,7 +116,7 @@ function valueLines(record: RecordValue, definitionId: string | undefined, depth
           lines.push(`Selected option: ${choiceText(entry.value, definitionId, names)}`)
           lines.push(...childLines(entry.children, depth, format))
         } else {
-          lines.push(`Selected option: ${scalarText(entry)}`)
+          lines.push(`Selected option: ${scalarText(entry, format.plainBooleans)}`)
         }
       }
     } else {
@@ -125,8 +127,8 @@ function valueLines(record: RecordValue, definitionId: string | undefined, depth
     const collection = record.simpleSettingCollectionValue
     if (Array.isArray(collection)) {
       for (const entry of collection) {
-        if (isRecord(entry) && "value" in entry) lines.push(`Value: ${scalarText(entry.value)}`)
-        else lines.push(`Value: ${scalarText(entry)}`)
+        if (isRecord(entry) && "value" in entry) lines.push(`Value: ${scalarText(entry.value, format.plainBooleans)}`)
+        else lines.push(`Value: ${scalarText(entry, format.plainBooleans)}`)
       }
     } else {
       lines.push(fallbackLine(collection))
@@ -198,7 +200,7 @@ export const MAX_VALUE_LINES = 500
  * no name from the setting definitions.
  */
 export function settingValueLines(instance: unknown, names: SettingNames | undefined, label: (definitionId: string) => string): string[] {
-  const format: Format = { names, label: (id) => settingNameOf(id, names) ?? label(id), maxLines: MAX_VALUE_LINES, more: "More values are not shown.", itemize: true }
+  const format: Format = { names, label: (id) => settingNameOf(id, names) ?? label(id), maxLines: MAX_VALUE_LINES, more: "More values are not shown.", itemize: true, plainBooleans: true }
   try {
     if (!isRecord(instance) || !hasValueKey(instance)) return [fallbackLine(instance)]
     const definitionId = typeof instance.settingDefinitionId === "string" && instance.settingDefinitionId ? instance.settingDefinitionId : undefined

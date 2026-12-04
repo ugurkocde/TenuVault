@@ -1,7 +1,7 @@
 import { typeForFolder, type Item } from "../../../shared/intune/registry"
 import { CIS_FRAMEWORKS } from "../../../shared/plans"
 import { isGraphId } from "../../../shared/security"
-import type { OibPlatform } from "../../../shared/oib/types"
+import { installedRunObjects, type OibPlatform } from "../../../shared/oib/types"
 import { replaceTenantVariables } from "../../../shared/oib/variables"
 import type { ListedRecord, WorkSignal } from "../contracts"
 import type { FeatureDeps } from "../deps"
@@ -237,7 +237,8 @@ export async function recordQuickStartInstall(deps: FeatureDeps, sources: Baseli
   if (existing && !synchronize) throw new FeatureError("This deployment is already recorded as an installed baseline.", 409)
   const commit = resolveRunCommit(run)
   // Policies the run created, and those it updated in place to the OIB version.
-  const created = [...run.created, ...run.updated].map((item) => ({ ...item, key: `${item.folder}:${policyMatchKey(item.name)}` }))
+  const created = installedRunObjects(run).map((item) => ({ ...item, key: `${item.folder}:${policyMatchKey(item.name)}` }))
+  if (!created.length && run.created.some(entry => entry.unassignedCopyOf)) throw new FeatureError("This run only created unassigned copies. Track the original policies as the installed baseline.", 409)
   let source: Stored<BaselineSourceRecord> | null = null
   let note: string | null = null
   if (commit) {

@@ -10,12 +10,17 @@ import { EditError, type Edit } from "./model"
 import { listSnapshots } from "./snapshot"
 import {
   applyRebase,
+  archiveBaseline,
+  catalogLabels,
+  changeSetSettingIds,
   checkReleases,
   compareRebase,
+  comparisonSettingIds,
   compareWithFramework,
   compareWithTenant,
   customizeOib,
   defaultSources,
+  deleteBaseline,
   deployVersion,
   discardRebase,
   fromSnapshot,
@@ -28,11 +33,12 @@ import {
   listComparisons,
   listDeployments,
   listRebases,
+  namedVersionView,
   plainOf,
+  rebaseSettingIds,
   resolveRebase,
   saveVersion,
   syncDeployment,
-  versionView,
   WORKFLOW,
   type CustomBaselineSources,
   type FrameworkTarget,
@@ -115,9 +121,9 @@ function frameworkOf(value: unknown): FrameworkTarget {
 }
 
 /** EditError is the admin's input; everything else passes through. */
-function editing<T>(action: () => T): T {
+async function editing<T>(action: () => Promise<T>): Promise<T> {
   try {
-    return action()
+    return await action()
   } catch (error) {
     if (error instanceof EditError) throw new FeatureError(error.message)
     throw error
@@ -133,9 +139,13 @@ const comparisonSummary = (record: ReturnType<typeof listComparisons>[number]) =
 /**
  * /api/custom-baselines (Pro and MSP, feature customBaselines). `list` and `get` return stored
  * records on every plan (after bookkeeping of change-set outcomes), so baselines, versions,
- * deployments and comparisons stay readable after a downgrade. Deployments are change sets with
- * origin "custom-baseline", reviewed, applied, retried and rolled back through this route's
- * `change-...` actions (named by the deployment `id`). Assignments are never written.
+ * deployments and comparisons stay readable after a downgrade. `get` adds setting names from the
+ * published Settings Catalog (`settingNames`, and named version settings); it never calls Graph.
+ * Deployments are change sets with origin "custom-baseline", reviewed, applied, retried and
+ * rolled back through this route's `change-...` actions (named by the deployment `id`).
+ * Assignments are never written. `delete` removes a baseline that was never deployed (409
+ * otherwise); `archive` with `archived: true | false` archives or restores one. Both change
+ * local records only.
  *
  * Tenant isolation: a baseline belongs to the tenant it was created in. `deploy` into another
  * tenant runs with that tenant as `tenantId`, names the baseline's tenant in `sourceTenantId`
@@ -168,16 +178,21 @@ export function routes(deps: FeatureDeps, sources: CustomBaselineSources = defau
       deployments: listDeployments(deps, tenantId).map((entry) => plainOf(syncDeployment(deps, tenantId, entry.id))),
       comparisons: listComparisons(deps, tenantId).map(comparisonSummary),
     }),
-    get: ({ tenantId, body }) => {
+    get: async ({ tenantId, body }) => {
       const id = idOf(body)
       if (body.kind === "deployment") {
         const deployment = syncDeployment(deps, tenantId, id)
-        return { deployment, changeSets: listChangeSets(deps, tenantId).filter((entry) => entry.origin.workflow === WORKFLOW && entry.origin.recordId === id) }
+        const changeSets = listChangeSets(deps, tenantId).filter((entry) => entry.origin.workflow === WORKFLOW && entry.origin.recordId === id)
+        return { deployment, changeSets, settingNames: await catalogLabels(changeSetSettingIds(changeSets)) }
       }
-      if (body.kind === "comparison") return { comparison: plainOf(getComparison(deps, tenantId, id)) }
+      if (body.kind === "comparison") {
+        const comparison = plainOf(getComparison(deps, tenantId, id))
+        return { comparison, settingNames: await catalogLabels(comparisonSettingIds(comparison)) }
+      }
       if (body.kind === "rebase") return { rebase: plainOf(getRebase(deps, tenantId, id)) }
       const baseline = getBaseline(deps, tenantId, id)
-      return { baseline, version: versionView(getVersion(deps, tenantId, baseline, versionOf(body))), rebases: listRebases(deps, tenantId, id).map(plainOf) }
+      const rebases = listRebases(deps, tenantId, id).map(plainOf)
+      return { baseline, version: await namedVersionView(getVersion(deps, tenantId, baseline, versionOf(body))), rebases, settingNames: await catalogLabels(rebaseSettingIds(rebases)) }
     },
 
     customize: async ({ tenantId, body, actor }) => ({ baseline: plainOf(await customizeOib(deps, sources, tenantId, { platform: platformOf(body.platform), commit: commitOf(body), name: optionalText(body, "name", 200), releaseTag: optionalText(body, "releaseTag", 100) ?? undefined }, actor)) }),
@@ -187,10 +202,15 @@ export function routes(deps: FeatureDeps, sources: CustomBaselineSources = defau
       if (!/^[A-Za-z0-9._-]+$/.test(backupId)) throw new FeatureError("Invalid backup")
       return { baseline: plainOf(await fromSnapshot(deps, tenantId, { backupId, name: optionalText(body, "name", 200) }, actor)) }
     },
-    "save-version": ({ tenantId, body, actor }) => {
+    "save-version": async ({ tenantId, body, actor }) => {
       if (typeof body.fromVersion !== "number" || !Number.isSafeInteger(body.fromVersion)) throw new FeatureError("fromVersion is required")
       const input = { fromVersion: body.fromVersion, name: optionalText(body, "name", 200), note: text(body, "note", 1000), edits: editsOf(body.edits) }
-      return { baseline: plainOf(editing(() => saveVersion(deps, tenantId, idOf(body), input, actor))) }
+      return { baseline: plainOf(await editing(() => saveVersion(deps, tenantId, idOf(body), input, actor))) }
+    },
+    delete: ({ tenantId, body }) => deleteBaseline(deps, tenantId, idOf(body)),
+    archive: ({ tenantId, body, actor }) => {
+      if (typeof body.archived !== "boolean") throw new FeatureError("archived must be true or false")
+      return { baseline: plainOf(archiveBaseline(deps, tenantId, idOf(body), body.archived, actor)) }
     },
 
     releases: ({ tenantId, body, actor }) => checkReleases(deps, sources, tenantId, idOf(body), actor),
@@ -213,7 +233,11 @@ export function routes(deps: FeatureDeps, sources: CustomBaselineSources = defau
       if (body.policyKeys !== undefined && body.policyKeys !== null && (!Array.isArray(body.policyKeys) || body.policyKeys.length > 200)) throw new FeatureError("Invalid policies")
       const policyKeys = Array.isArray(body.policyKeys) ? body.policyKeys.map((entry) => key(entry, "policy")) : null
       const sourceTenantId = body.sourceTenantId === undefined || body.sourceTenantId === null ? null : text(body, "sourceTenantId", 100)
-      const result = await deployVersion(deps, { tenantId, targetTenants }, { baselineId: idOf(body), sourceTenantId, version: versionOf(body), policyKeys, title: optionalText(body, "title", 200), ticket: optionalText(body, "ticket", 200) }, actor)
+      const existingPolicyAction = body.existingPolicyAction
+      if (existingPolicyAction !== undefined && existingPolicyAction !== "replace" && existingPolicyAction !== "new-unassigned") {
+        throw new FeatureError("Choose how to deploy updates to existing policies.")
+      }
+      const result = await deployVersion(deps, { tenantId, targetTenants }, { baselineId: idOf(body), sourceTenantId, version: versionOf(body), policyKeys, existingPolicyAction, title: optionalText(body, "title", 200), ticket: optionalText(body, "ticket", 200) }, actor)
       return { deployment: plainOf(result.deployment), changeSet: result.changeSet }
     },
 
