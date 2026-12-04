@@ -23,9 +23,11 @@ export function SettingsExplorer({ tenant }: { tenant: OibTenant | null }) {
   const [page, setPage] = useState(0)
   const [selection, setSelection] = useState<ExplorerSetting>()
   useEffect(() => {
-    const timer = setTimeout(() => { setSearch(query.trim()); setPage(0) }, 200)
+    const nextSearch = query.trim()
+    if (nextSearch === search) return
+    const timer = setTimeout(() => { setSearch(nextSearch); setPage(0) }, 200)
     return () => clearTimeout(timer)
-  }, [query])
+  }, [query, search])
 
   const results = useQuery({
     queryKey: ["settings-explorer-search", search, category, page],
