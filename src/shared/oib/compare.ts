@@ -51,22 +51,25 @@ export function settingLabel(id: string): string {
   return parts.length > 2 ? parts.slice(-2).join(" › ") : id
 }
 
+/** Names a Settings Catalog definition ID; the setting names read for the policy, else settingLabel. */
+export type SettingLabeler = (id: string) => string
+
 /** Leaf differences between two canonical values; child settings are paired by definition ID. */
-function differences(oib: Json | undefined, tenant: Json | undefined, path: string, out: Array<{ path: string; oibValue: string; tenantValue: string }>): void {
+function differences(oib: Json | undefined, tenant: Json | undefined, path: string, out: Array<{ path: string; oibValue: string; tenantValue: string }>, label: SettingLabeler): void {
   if (JSON.stringify(oib) === JSON.stringify(tenant) || out.length >= 50) return
   if (isObject(oib) && isObject(tenant)) {
-    for (const key of new Set([...Object.keys(oib), ...Object.keys(tenant)])) differences(oib[key], tenant[key], path ? `${path}.${key}` : key, out)
+    for (const key of new Set([...Object.keys(oib), ...Object.keys(tenant)])) differences(oib[key], tenant[key], path ? `${path}.${key}` : key, out, label)
     return
   }
   if (Array.isArray(oib) && Array.isArray(tenant)) {
     if ([...oib, ...tenant].every((entry) => definitionOf(entry))) {
       const left = new Map(oib.map((entry) => [definitionOf(entry)!, entry]))
       const right = new Map(tenant.map((entry) => [definitionOf(entry)!, entry]))
-      for (const id of new Set([...left.keys(), ...right.keys()])) differences(left.get(id), right.get(id), `${path} › ${settingLabel(id)}`, out)
+      for (const id of new Set([...left.keys(), ...right.keys()])) differences(left.get(id), right.get(id), `${path} › ${label(id)}`, out, label)
       return
     }
     if (oib.length === tenant.length) {
-      oib.forEach((entry, index) => differences(entry, tenant[index], `${path}[${index}]`, out))
+      oib.forEach((entry, index) => differences(entry, tenant[index], `${path}[${index}]`, out, label))
       return
     }
   }
@@ -84,7 +87,7 @@ export function sameSettingValue(a: Json | undefined, b: Json | undefined): bool
 export type SettingIndex = Map<string, { label: string; value: Json | undefined }>
 
 /** Compares two keyed sets of canonical settings. */
-function compareMaps(oib: SettingIndex, tenant: SettingIndex): ValidationResult {
+function compareMaps(oib: SettingIndex, tenant: SettingIndex, label: SettingLabeler = settingLabel): ValidationResult {
   const mismatches: SettingDiff[] = []
   const oibOnly: SettingDiff[] = []
   const tenantOnly: SettingDiff[] = []
@@ -100,7 +103,7 @@ function compareMaps(oib: SettingIndex, tenant: SettingIndex): ValidationResult 
       continue
     }
     const found: Array<{ path: string; oibValue: string; tenantValue: string }> = []
-    differences(wanted.value, live.value, "", found)
+    differences(wanted.value, live.value, "", found, label)
     if (!found.length) matched++
     else {
       different++
@@ -120,18 +123,18 @@ function compareMaps(oib: SettingIndex, tenant: SettingIndex): ValidationResult 
 const list = (value: Json | undefined): Item[] => (Array.isArray(value) ? value.filter(isObject) : [])
 
 /** Settings Catalog (and Endpoint security) settings, keyed by root setting definition. */
-export function catalogIndex(settings: Json | undefined): SettingIndex {
+export function catalogIndex(settings: Json | undefined, label: SettingLabeler = settingLabel): SettingIndex {
   const map: SettingIndex = new Map()
   for (const setting of list(settings)) {
     const instance = setting.settingInstance
     const id = definitionOf(instance)
-    if (id) map.set(id, { label: settingLabel(id), value: canonical(instance) })
+    if (id) map.set(id, { label: label(id), value: canonical(instance) })
   }
   return map
 }
 
-export function compareSettings(oib: Json | undefined, tenant: Json | undefined): ValidationResult {
-  return compareMaps(catalogIndex(oib), catalogIndex(tenant))
+export function compareSettings(oib: Json | undefined, tenant: Json | undefined, label: SettingLabeler = settingLabel): ValidationResult {
+  return compareMaps(catalogIndex(oib, label), catalogIndex(tenant, label), label)
 }
 
 /** Settings of policies whose settings are top-level properties: compliance, device configuration, update profiles, app protection. */
@@ -176,16 +179,16 @@ export function compareAdminTemplate(oib: Item, tenant: Item): ValidationResult 
 export const VALIDATED_FOLDERS = ["ConfigurationPolicies", "CompliancePolicies", "DeviceConfigurations", "DriverUpdateProfiles", "GroupPolicyConfigurations"]
 
 /** Compares an OIB policy with the live tenant policy, or undefined for a type that is not validated. */
-export function validatePolicy(folder: string, oib: Item, tenant: Item): ValidationResult | undefined {
-  const expected = policySettingIndex(folder, oib)
-  const actual = policySettingIndex(folder, tenant)
-  return expected && actual ? compareMaps(expected, actual) : undefined
+export function validatePolicy(folder: string, oib: Item, tenant: Item, label: SettingLabeler = settingLabel): ValidationResult | undefined {
+  const expected = policySettingIndex(folder, oib, label)
+  const actual = policySettingIndex(folder, tenant, label)
+  return expected && actual ? compareMaps(expected, actual, label) : undefined
 }
 
-export function policySettingIndex(folder: string, policy: Item): SettingIndex | undefined {
+export function policySettingIndex(folder: string, policy: Item, label: SettingLabeler = settingLabel): SettingIndex | undefined {
   switch (folder) {
     case "ConfigurationPolicies":
-      return catalogIndex(policy.settings)
+      return catalogIndex(policy.settings, label)
     case "CompliancePolicies":
     case "DeviceConfigurations":
     case "DriverUpdateProfiles":

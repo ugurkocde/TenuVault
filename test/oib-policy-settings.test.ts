@@ -1,9 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { rmSync } from "node:fs"
 import { clearSettingNames } from "../src/portal/lib/drift/setting-names"
 import { handleOib, setOibStore } from "../src/main/oib/service"
 import { resetOibSource } from "../src/main/oib/source"
+import { resetSettingsCatalog, setSettingsCatalogSource } from "../src/main/settings-catalog/catalog"
 import { definitionIdsOf, describePolicy, MAX_SETTING_ROWS, policyChanges, type OibPolicyChanges, type OibPolicySettings } from "../src/shared/oib/policy-settings"
 import { memoryStore } from "./helpers"
+import { tempDir, writeCatalog } from "./settings-catalog-fixture"
 
 const simple = (id: string, value: unknown) => ({ id: "0", settingInstance: { "@odata.type": "#microsoft.graph.deviceManagementConfigurationSimpleSettingInstance", settingDefinitionId: id, settingInstanceTemplateReference: null, simpleSettingValue: { "@odata.type": "#microsoft.graph.deviceManagementConfigurationIntegerSettingValue", value } } })
 const choice = (id: string, value: string, children: unknown[] = []) => ({ settingInstance: { "@odata.type": "#microsoft.graph.deviceManagementConfigurationChoiceSettingInstance", settingDefinitionId: id, choiceSettingValue: { value, children } } })
@@ -155,6 +158,34 @@ describe("oib-policy-settings and oib-policy-changes", () => {
     expect(view.settings[0]).toMatchObject({ label: "Allow Cloud Protection", lines: ["Allowed"] })
     expect(view.settings[1]!.lines).toEqual([tenantId])
     expect(requests).toEqual(["POST $batch"])
+  })
+
+  it("names settings from the published Settings Catalog without a token or Graph call", async () => {
+    const source = tempDir()
+    try {
+      writeCatalog(source, {
+        categories: { av: { n: "Microsoft Defender Antivirus" } },
+        settings: {
+          [CLOUD]: { n: "Allow Cloud Protection", d: "Turns on cloud-delivered protection.", c: "av", o: { [`${CLOUD}_0`]: "Not allowed", [`${CLOUD}_1`]: "Allowed" } },
+          device_vendor_msft_policy_config_defender_tenant: { n: "Tenant ID" },
+        },
+      })
+      setSettingsCatalogSource(source)
+      const requests: string[] = []
+      const fetch = world(requests)
+      vi.stubGlobal("fetch", fetch)
+      await handleOib({ action: "oib-source" })
+      const view = await handleOib({ ...base, action: "oib-policy-settings", source: SC }) as OibPolicySettings
+      expect(view.namesMissing).toBeUndefined()
+      expect(view.settings[0]).toMatchObject({ label: "Allow Cloud Protection", lines: ["Allowed"], description: "Turns on cloud-delivered protection.", category: "Microsoft Defender Antivirus" })
+      expect(view.settings[1]).toMatchObject({ label: "Tenant ID", lines: [tenantId] })
+      expect(view.settings[1]).not.toHaveProperty("description")
+      expect(requests).toEqual([])
+      expect(fetch.mock.calls.some(([url]) => String(url).includes("oauth2"))).toBe(false)
+    } finally {
+      resetSettingsCatalog()
+      rmSync(source, { recursive: true, force: true })
+    }
   })
 
   it("still lists the settings when Graph cannot give the names", async () => {

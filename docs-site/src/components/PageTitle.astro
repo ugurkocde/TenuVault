@@ -1,13 +1,27 @@
 ---
 // Page title with the frontmatter description as a muted subtitle directly under it.
 // The id must stay "_top": Starlight's skip link and table of contents point at it.
-const { title, description } = Astro.locals.starlightRoute.entry.data;
+import oibMark from "../assets/oib-mark.svg?raw";
+const route = Astro.locals.starlightRoute;
+const { title, description } = route.entry.data;
+// The OpenIntuneBaseline page carries the OIB glyph, drawn in the title colour.
+const showOibMark = route.entry.id.replace(/\.mdx?$/, "") === "baselines/quick-start";
 ---
 
-<h1 id="_top">{title}</h1>
+<h1 id="_top">{showOibMark && <span class="oib-mark" aria-hidden="true" set:html={oibMark} />}{title}</h1>
 {description && <p class="page-description">{description}</p>}
 
 <style>
+	.oib-mark {
+		display: inline-block;
+		margin-right: 0.3em;
+		vertical-align: -0.08em;
+	}
+	.oib-mark :global(svg) {
+		display: block;
+		width: 0.85em;
+		height: 0.85em;
+	}
 	h1 {
 		margin-top: 0.5rem;
 		font-size: clamp(2.25rem, 1.75rem + 2vw, 3.25rem);

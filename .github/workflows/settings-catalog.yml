@@ -1,0 +1,73 @@
+name: Settings Catalog names
+
+# Builds the slim Settings Catalog that TenuVault uses for friendly setting names
+# (.github/scripts/settings-catalog.mjs) and publishes it to the settings-catalog branch as a single
+# commit, which the app downloads from raw.githubusercontent.com (src/main/settings-catalog). The
+# branch only changes when the catalog does.
+#
+# Reads Microsoft Graph as an app registration with only the DeviceManagementConfiguration.Read.All
+# application permission. Repository secrets: SETTINGS_CATALOG_TENANT_ID, SETTINGS_CATALOG_CLIENT_ID,
+# and SETTINGS_CATALOG_CLIENT_SECRET unless the app registration has a federated credential for this
+# repository's main branch.
+on:
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: settings-catalog
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Build and publish the catalog
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+
+      - name: Test the catalog script
+        run: node --test .github/scripts/settings-catalog.test.mjs
+
+      - name: Build the catalog
+        id: build
+        env:
+          SETTINGS_CATALOG_TENANT_ID: ${{ secrets.SETTINGS_CATALOG_TENANT_ID }}
+          SETTINGS_CATALOG_CLIENT_ID: ${{ secrets.SETTINGS_CATALOG_CLIENT_ID }}
+          SETTINGS_CATALOG_CLIENT_SECRET: ${{ secrets.SETTINGS_CATALOG_CLIENT_SECRET }}
+        run: node .github/scripts/settings-catalog.mjs "$RUNNER_TEMP/catalog" --stats
+
+      - name: Publish to the settings-catalog branch
+        working-directory: ${{ runner.temp }}/catalog
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          SHA256: ${{ steps.build.outputs.sha256 }}
+        run: |
+          remote="https://x-access-token:${GITHUB_TOKEN}@github.com/${REPOSITORY}.git"
+          git init -q -b settings-catalog
+          if git fetch -q --depth 1 "$remote" settings-catalog 2>/dev/null; then
+            published=$(git show FETCH_HEAD:v1/en-US/meta.json | jq -r .sha256)
+            if [ "$published" = "$SHA256" ]; then
+              echo "The published catalog is up to date."
+              exit 0
+            fi
+          fi
+          git add -A
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -q -m "Settings Catalog names $(date -u +%Y-%m-%d)"
+          git push -q --force "$remote" HEAD:settings-catalog
+          echo "Published catalog $SHA256."

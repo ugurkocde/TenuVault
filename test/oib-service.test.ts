@@ -41,8 +41,8 @@ const settingsCatalog = (name: string, value = 1) => ({
 const compliance = { "@odata.type": "#microsoft.graph.windows10CompliancePolicy", id: "c", displayName: "Win - OIB - Compliance - Password - v3.1", passwordRequired: true,
   scheduledActionsForRule: [{ ruleName: "PasswordRequired", scheduledActionConfigurations: [{ actionType: "block", gracePeriodHours: 0 }] }] }
 const manifest = { oibVersion: "3.8", policies: [
-  { oibId: OIB_A, name: "Win - OIB - SC - Test - v3.8", policyType: "SettingsCatalog", scope: "Device", previousVersions: [OIB_OLD] },
-  { oibId: "BDE95674-F4F0-4E6E-A49A-D0197BE56560", name: "Win - OIB - Compliance - Password - v3.1", policyType: "CompliancePolicies", scope: "User", licenseRequirements: "" },
+  { oibId: OIB_A, name: "Win - OIB - SC - Test - v3.8", policyType: "SettingsCatalog", scope: "Device", previousVersions: [OIB_OLD], conflicts: ["BDE95674-F4F0-4E6E-A49A-D0197BE56560"] },
+  { oibId: "BDE95674-F4F0-4E6E-A49A-D0197BE56560", name: "Win - OIB - Compliance - Password - v3.1", policyType: "CompliancePolicies", scope: "User", licenseRequirements: "", conflicts: [OIB_A] },
 ] }
 
 interface Tenant {
@@ -247,6 +247,40 @@ describe("OIB source failures", () => {
 })
 
 describe("Existing Deployment comparison", () => {
+  it("saves resolved conflicts and whether both policies were deployed for Overview", async () => {
+    const inner = world({ policies: [
+      { id: EXISTING, name: "Win - OIB - SC - Test - v3.8", description: `OIBID:${OIB_A}` },
+    ] }, [])
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => String(input).includes("deviceCompliancePolicies?")
+      ? Response.json({ value: [{ id: "77777777-7777-7777-7777-777777777777", displayName: "Win - OIB - Compliance - Password - v3.1" }] })
+      : inner(input, init)))
+    await source()
+    const comparison = await handleOib({ ...base, action: "oib-compare", commit }) as OibComparison
+    expect(comparison.conflicts).toEqual([{
+      first: { oibId: OIB_A, name: "Win - OIB - SC - Test - v3.8" },
+      second: { oibId: "BDE95674-F4F0-4E6E-A49A-D0197BE56560", name: "Win - OIB - Compliance - Password - v3.1" },
+      deployed: true,
+    }])
+    expect(await handleOib({ action: "oib-comparisons", tenantId })).toMatchObject({ comparisons: [{ conflicts: [{ deployed: true }] }] })
+  })
+
+  it("saves the latest assignment status per platform for the Overview", async () => {
+    const writes: string[] = []
+    const state: Tenant = { policies: [{ id: EXISTING, name: "Win - OIB - SC - Test - v3.8", description: `OIBID:${OIB_A}` }], assignments: { [EXISTING]: [] } }
+    vi.stubGlobal("fetch", world(state, writes))
+    await source()
+
+    const read = () => handleOib({ ...base, action: "oib-assignment-snapshot", commit, items: [{ source: SC, targetId: EXISTING }] })
+    const empty = await read()
+    expect(empty).toMatchObject({ platform: "windows", deployed: 1, assigned: 0, unassigned: 1, unreadable: 0 })
+
+    state.assignments![EXISTING] = [{ id: "assignment", target: { "@odata.type": "#microsoft.graph.groupAssignmentTarget", groupId: "prod" } }]
+    const assigned = await read()
+    expect(assigned).toMatchObject({ platform: "windows", deployed: 1, assigned: 1, unassigned: 0, unreadable: 0 })
+    expect(await handleOib({ action: "oib-assignment-snapshots", tenantId })).toMatchObject({ snapshots: [assigned] })
+    expect(writes).toEqual([])
+  })
+
   it("matches tenant policies on the OIBID in their description", async () => {
     vi.stubGlobal("fetch", world({ policies: [{ id: EXISTING, name: "Win - OIB - SC - Test - v3.1", description: `OIBID:${OIB_OLD}` }] }, []))
     await source()

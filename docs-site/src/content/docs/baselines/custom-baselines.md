@@ -7,7 +7,7 @@ description: Keep your own Settings Catalog baseline, customized from OpenIntune
 
 ## Where to find it
 
-Open **Frameworks** in the sidebar and select **My baselines** at the top of the framework list. To start from OpenIntuneBaseline, select **OpenIntuneBaseline** in the sidebar, choose a platform under **Your own baseline** and select **Customize**. See [OpenIntuneBaseline](/baselines/quick-start/#your-own-baseline).
+Open **Frameworks** in the sidebar and select **My baselines** at the top of the framework list. To start from OpenIntuneBaseline, expand **OpenIntuneBaseline** in the sidebar, select **Customise**, choose a platform under **Your own baseline** and select **Customize**. See [OpenIntuneBaseline](/baselines/quick-start/#your-own-baseline).
 
 <figure class="docs-screenshot">
   <a href="/images/screenshots/custom-baselines.webp" aria-label="Open full-size screenshot: custom baselines">
@@ -35,7 +35,11 @@ The free **Custom Baselines** framework (import policy JSON on the Frameworks pa
 
 ## Edit settings in versions
 
-Each policy lists its settings with a name derived from the setting ID (the full ID is shown next to it). You can change choice values, text and whole numbers, remove settings or whole policies and rename the baseline. Saving needs a change note and creates a new version; earlier versions never change and stay in **History**.
+Each policy lists its settings with the name, description and category Intune shows, and the full setting ID next to it. **Search settings** finds settings by name, ID, value, description, category or policy name; every word you type must match. The names come from the [Settings Catalog names](/security/data-flows/#settings-catalog-names) TenuVault publishes, so opening a baseline needs no sign-in to Microsoft Graph. When they cannot be downloaded, every name is derived from the setting ID and the editor says so. A setting newer than the published copy also shows a derived name.
+
+You can change choice values, text and whole numbers, remove settings or whole policies and rename the baseline. A choice offers the options Intune lists for the setting, by name and in catalog order. For example, **Cloud Block Level** offers Default State, High, High Plus and Zero Tolerance, even when its current value is Default State (`0`). The selected option is checked against the locally available catalog when saved. Without catalog options, boolean-like choices keep their two-option control and other choices are typed by option name. Changing a choice does not add or remove the child settings that belong to an option. Saving needs a change note and creates a new version; earlier versions never change and stay in **History**.
+
+Change set reviews, tenant comparisons and OIB updates of a baseline show the same names next to the setting IDs.
 
 Secret values are never stored. A setting with a secret value, or one that references a tenant-specific reusable setting, is marked **not portable** and cannot be deployed until you remove it from the baseline.
 

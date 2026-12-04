@@ -20,6 +20,9 @@ export interface OibSettingRow {
   label: string
   /** The value first; child settings follow, indented with two spaces per level. */
   lines: string[]
+  /** What the setting does and where Intune lists it, when read from the published Settings Catalog. */
+  description?: string
+  category?: string
 }
 
 export interface OibPolicySettings {
@@ -29,7 +32,7 @@ export interface OibPolicySettings {
   settings: OibSettingRow[]
   /** All settings of the policy; more than `settings.length` when the list was cut. */
   total: number
-  /** Setting names could not be read from Graph, so names are derived from the setting IDs. */
+  /** Some setting names could not be read, so those names are derived from the setting IDs. */
   namesMissing?: boolean
 }
 
@@ -40,6 +43,8 @@ export interface OibSettingChange {
   before: string[]
   /** The value in the selected OIB version. */
   after: string[]
+  description?: string
+  category?: string
 }
 
 export interface OibPolicyChanges {
@@ -97,8 +102,15 @@ function catalogEntries(policy: Item, names?: SettingNames): Entry[] {
   }
   const label = (id: string) => definitionLabel(id, names)
   return [...catalogIndex(policy.settings)].map(([id, { value }]) => ({
-    id, label: label(id), lines: settingValueLines(instances.get(id), names, label).map(plain), key: JSON.stringify(value ?? null),
+    id, label: label(id), lines: settingValueLines(instances.get(id), names, label).map(plain), key: JSON.stringify(value ?? null), ...aboutOf(id, names),
   }))
+}
+
+/** The description and category of a setting, when the names carry them. */
+function aboutOf(id: string, names?: SettingNames): Pick<OibSettingRow, "description" | "category"> {
+  const description = names?.descriptions && Object.hasOwn(names.descriptions, id) ? names.descriptions[id] : undefined
+  const category = names?.categories && Object.hasOwn(names.categories, id) ? names.categories[id] : undefined
+  return { ...(description ? { description } : {}), ...(category ? { category } : {}) }
 }
 
 function adminEntries(index: SettingIndex): Entry[] {
@@ -122,7 +134,7 @@ function entriesOf(folder: string, policy: Item, names?: SettingNames): Entry[] 
   return flatEntries(flatIndex(policy))
 }
 
-const row = ({ id, label, lines }: Entry): OibSettingRow => ({ id, label, lines })
+const row = ({ id, label, lines, description, category }: Entry): OibSettingRow => ({ id, label, lines, ...(description ? { description } : {}), ...(category ? { category } : {}) })
 
 /** The settings of an OIB policy, at most MAX_SETTING_ROWS of them. */
 export function describePolicy(item: { source: string; name: string; folder: string; snapshot: Item }, names?: SettingNames): OibPolicySettings {
@@ -148,7 +160,7 @@ export function policyChanges(item: { source: string; name: string; folder: stri
     const now = current.get(entry.id)
     if (!now) added.push(entry)
     else if (now.key === entry.key) unchanged++
-    else changed.push({ id: entry.id, label: entry.label, before: now.lines, after: entry.lines })
+    else changed.push({ ...aboutOf(entry.id, names), id: entry.id, label: entry.label, before: now.lines, after: entry.lines })
   }
   const wanted = new Set(next.map((entry) => entry.id))
   const removed = [...current.values()].filter((entry) => !wanted.has(entry.id))

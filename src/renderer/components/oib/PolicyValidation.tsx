@@ -5,6 +5,7 @@ import { cn } from "~/lib/utils"
 import { queryClient } from "~/lib/query-client"
 import { invalidateScores } from "../../features/scores/invalidate"
 import { VALIDATED_FOLDERS } from "../../../shared/oib/compare"
+import { deployedConflictPairs } from "../../../shared/oib/conflicts"
 import { formatReportDate } from "../../../shared/compliance/presentation"
 import { policyTypeName } from "../../../shared/oib/licensing"
 import { validationDeviations, validationJson } from "../../../shared/oib/validation-export"
@@ -26,6 +27,7 @@ import { Notice, savePdf, saveText, useSaveNotice } from "./notices"
 import { ReviewDeploy, type DeployOutcome } from "./ReviewDeploy"
 import { ChangeVersions } from "./Versions"
 import { AcceptanceDialog } from "./AcceptanceDialog"
+import { ConflictNotice } from "./ConflictNotice"
 
 type Row = ReturnType<typeof joinRows>[number]
 type Shown = Validation & { platform: OibPlatform }
@@ -205,6 +207,11 @@ export function PolicyValidation({ selections }: { selections: Selections }) {
   const validating = !!job && !job.finishedAt
   const matched = joinRows(loader.loaded).filter(r => r.match.tenant && ["current", "outdated", "newer"].includes(r.match.status))
   const supported = matched.filter(r => VALIDATED_FOLDERS.includes(r.policy.folder))
+  const deployedOibIds = new Set(loader.loaded.flatMap(({ catalog, comparison }) => {
+    const deployedSources = new Set(comparison.matches.filter(match => match.status !== "missing").map(match => match.source))
+    return catalog.policies.filter(policy => policy.oibId && deployedSources.has(policy.source)).map(policy => policy.oibId!)
+  }))
+  const currentConflicts = deployedConflictPairs(loader.loaded.flatMap(({ catalog }) => catalog.policies), deployedOibIds)
   const names = new Map(matched.map(r => [r.match.tenant!.id, r.match.tenant!.name]))
   // Validate all and single checks of this session, oldest first, so the newest result of a policy wins.
   const runs = [...(job?.result?.runs ?? []), ...singles].sort((a, b) => a.validatedAt.localeCompare(b.validatedAt))
@@ -368,6 +375,8 @@ export function PolicyValidation({ selections }: { selections: Selections }) {
         {loader.loaded.length > 0 && <p className="text-sm text-gray-600">Validating against OpenIntuneBaseline {versionsLabel(loader.loaded.map(l => l.catalog))}. Settings Catalog, Endpoint security, compliance, update rings, driver updates, Endpoint Analytics and administrative templates are compared setting by setting. Duplicates are skipped.</p>}
         {loader.failed.length > 0 && <div className="mt-5"><LoadProgress loader={loader} platforms={loader.failed} selections={selections} /></div>}
         <MatchNotes loaded={loader.loaded} />
+        <div className="mt-4"><ConflictNotice entries={currentConflicts.map(conflict => ({ conflict }))} title="Conflicting policies in the tenant"
+          description="Both policies in each pair are present in the tenant. Validation compares their settings individually; this warning flags their combined deployment." /></div>
         {current.length > 0 ? <div className="mt-5 grid gap-3 sm:grid-cols-4">
           <StatCard label="Match the baseline" value={greenCount(current)} detail={acceptedDetail(current)} tone="green" />
           <StatCard label="Drift detected" value={count(current, "drifted")} tone="amber" />

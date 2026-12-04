@@ -118,7 +118,7 @@ export function DeployPanel({ tenant, baseline, version, allowed, deployments, o
           </ul>
           {detail.data.changeSets.map((changeSet) => (
             <div key={changeSet.id} className="rounded-3xl border border-gray-100 p-4 dark:border-gray-800">
-              <ChangeSetFlow changeSet={changeSet} actions={allowed ? workflowChangeActions(PATH, "", openedTenant, detail.data.deployment.id, changeSet.id) : null} tenantName={openedTenant.name} onChanged={refresh} rollbackHint="Rollback change set created. Review and apply it below." />
+              <ChangeSetFlow changeSet={changeSet} actions={allowed ? workflowChangeActions(PATH, "", openedTenant, detail.data.deployment.id, changeSet.id) : null} tenantName={openedTenant.name} onChanged={refresh} rollbackHint="Rollback change set created. Review and apply it below." {...(detail.data.settingNames ? { settingNames: detail.data.settingNames } : {})} />
             </div>
           ))}
         </section>

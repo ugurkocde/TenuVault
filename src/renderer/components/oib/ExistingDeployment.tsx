@@ -4,6 +4,7 @@ import { cn } from "~/lib/utils"
 import { queryClient } from "~/lib/query-client"
 import { formatReportDate } from "../../../shared/compliance/presentation"
 import { VALIDATED_FOLDERS } from "../../../shared/oib/compare"
+import { deployedConflictPairs } from "../../../shared/oib/conflicts"
 import { policyTypeName } from "../../../shared/oib/licensing"
 import { toCsv, type ReportPayload } from "../../../shared/oib/report"
 import { OIB_PLATFORMS, type MatchStatus, type OibPlatform } from "../../../shared/oib/types"
@@ -19,6 +20,7 @@ import { Notice, savePdf, saveText, useSaveNotice } from "./notices"
 import { PolicyChanges, PolicySettings } from "./PolicySettings"
 import { ChangeVersions } from "./Versions"
 import { AcceptanceDialog } from "./AcceptanceDialog"
+import { ConflictNotice } from "./ConflictNotice"
 import { ReviewDeploy, type DeployJob, type DeployOutcome } from "./ReviewDeploy"
 
 // PolicyValidation imports these from here.
@@ -87,6 +89,12 @@ export function ExistingDeployment({ selections }: { selections: Selections }) {
   // An undo finished while the review was open; the comparison is read again on the way back.
   const stale = useRef(false)
   const rows = joinRows(loader.loaded)
+  const allPolicies = loader.loaded.flatMap(({ catalog }) => catalog.policies)
+  const deployedOibIds = new Set(loader.loaded.flatMap(({ catalog, comparison }) => {
+    const deployedSources = new Set(comparison.matches.filter(match => match.status !== "missing").map(match => match.source))
+    return catalog.policies.filter(policy => policy.oibId && deployedSources.has(policy.source)).map(policy => policy.oibId!)
+  }))
+  const currentConflicts = deployedConflictPairs(allPolicies, deployedOibIds)
 
   // After a reload, drop selections that are no longer deployable (deployed meanwhile); a failed backup leaves them selectable, so they stay.
   useEffect(() => {
@@ -197,6 +205,8 @@ export function ExistingDeployment({ selections }: { selections: Selections }) {
           <StatCard label="With other copies" value={count("legacy")} />
         </div>
         <MatchNotes loaded={loader.loaded} legacy />
+        <div className="mt-4"><ConflictNotice entries={currentConflicts.map(conflict => ({ conflict }))} title="Conflicting policies in the tenant"
+          description="Both policies in each pair are present in the tenant and may apply conflicting settings. This does not block deployment." /></div>
         <div className="mt-5 flex flex-wrap items-center gap-2">
           <div className="flex flex-wrap gap-2" role="group" aria-label="Filter policies">
             {FILTERS.map(f => <button key={f} type="button" aria-pressed={filter === f} onClick={() => setFilter(f)} className={cn("rounded-full border px-4 py-2 text-sm transition-colors", filter === f ? "border-transparent bg-primary text-primary-foreground" : "border-gray-200 text-gray-600 hover:bg-gray-50")}>{filterLabel(f)} ({count(f)})</button>)}

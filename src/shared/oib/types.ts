@@ -86,6 +86,16 @@ export interface OibReplacement {
   name: string
 }
 
+export interface OibPolicyConflict {
+  first: OibReplacement
+  second: OibReplacement
+}
+
+export interface OibConflict extends OibPolicyConflict {
+  /** Both policies were present in the tenant at comparison time. */
+  deployed: boolean
+}
+
 /** One policy of an OIB pack, without its content (the main process keeps the content). */
 export interface OibPolicy {
   /** Repository path; identifies the policy within a loaded pack. */
@@ -98,6 +108,7 @@ export interface OibPolicy {
   oibId?: string
   previousVersions: string[]
   replacements: OibReplacement[]
+  conflicts: OibReplacement[]
   skuRequirements: string
   licenseRequirements: string
   status: string
@@ -164,6 +175,21 @@ export interface OibComparison {
   tenantPolicyCount: number
   matches: PolicyMatch[]
   deprecated: DeprecatedMatch[]
+  /** Conflict relationships and whether both policies were present at comparison time. */
+  conflicts?: OibConflict[]
+}
+
+/** Cached summary of assignments read in Manage, never current tenant evidence after `readAt`. */
+export interface OibAssignmentSnapshot {
+  tenantId: string
+  platform: OibPlatform
+  commit: string
+  reference: string
+  readAt: string
+  deployed: number
+  assigned: number
+  unassigned: number
+  unreadable: number
 }
 
 export interface OibAcceptance {

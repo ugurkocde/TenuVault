@@ -7,13 +7,14 @@ import { normalizeBackupStatus } from "../../portal/lib/backup-health"
 import { INTUNE_TYPES, typeForFolder, type Item } from "../../shared/intune/registry"
 import { writeBlocker } from "../../shared/intune/restore-plan"
 import { normalizeScope } from "../../shared/intune/scope"
-import { policySettingIndex, VALIDATED_FOLDERS, validatePolicy } from "../../shared/oib/compare"
+import { policySettingIndex, settingLabel, VALIDATED_FOLDERS, validatePolicy, type SettingLabeler } from "../../shared/oib/compare"
+import { conflictPairs } from "../../shared/oib/conflicts"
 import { extractOibId } from "../../shared/oib/manifest"
 import { compareToTenant, policyVersion } from "../../shared/oib/match"
 import { definitionIdsOf, describePolicy, policyChanges, type OibPolicyChanges, type OibPolicySettings } from "../../shared/oib/policy-settings"
 import { replaceTenantVariables } from "../../shared/oib/variables"
 import { AssignmentSpecError, REPORTS_SET_AS_DIRECT, alreadyTargeted, assignmentKey, assignmentsFor, excludesFor, assignsAnything, conflictingGroups, directAssignments, emptySpec, groupOf, mergeAssignments, oibScope, parseSpec, sameAssignments, writableAssignment, type OibAssignmentSpec } from "../../shared/oib/assignments"
-import { isFullValidation, OIB_BACKUP_REUSE_MINUTES, OIB_PLATFORMS, type DeployItem, type OibApproval, type ReassignedObject, type RunObject, type UpdatedObject, type OibAssignMode, type OibPolicyAssignments, type OibBackupChoice, type OibBackupOptions, type OibComparison, type OibMergeReview, type OibPlatform, type OibProgress, type OibRecentBackup, type OibRun, type PolicyValidation, type TenantPolicy, type UndoResult, type ValidationRun } from "../../shared/oib/types"
+import { isFullValidation, OIB_BACKUP_REUSE_MINUTES, OIB_PLATFORMS, type DeployItem, type OibApproval, type ReassignedObject, type RunObject, type UpdatedObject, type OibAssignmentSnapshot, type OibAssignMode, type OibPolicyAssignments, type OibBackupChoice, type OibBackupOptions, type OibComparison, type OibMergeReview, type OibPlatform, type OibProgress, type OibRecentBackup, type OibRun, type PolicyValidation, type TenantPolicy, type UndoResult, type ValidationRun } from "../../shared/oib/types"
 import { backupGaps, describeMissing, describeStatus, folderLabel } from "../backup/completeness"
 import { oibIdentity, sameOibIdentity, type OibIdentity } from "../../shared/oib/identity"
 import { activeOibCustomizations, annotateValidation, settingValueHash, tenantContentHash, versionAcceptance } from "./acceptance"
@@ -30,7 +31,9 @@ import { backupBeforeWrite } from "../backup/before-write"
 import type { KeyValueStore } from "../storage/secure-store"
 import { approvalCompletionWarning, onApprovalSettled, restoreApprovals, type ApprovalCompletion, type OibApprovalLink } from "../storage/restore-approvals"
 import { FrameworkError, tokenFor } from "../frameworks/service"
-import { readSettingNamesReport } from "../../portal/lib/drift/setting-names"
+import { settingNameOf } from "../../shared/intune/drift-format"
+import { catalogNames } from "../settings-catalog/catalog"
+import { resolveSettingNames } from "../settings-catalog/names"
 import { loadPack, oibDownloads, oibVersions, resolveMain, type LoadedPack } from "./source"
 import { groupCounts } from "./group-counts"
 import { checkSpec, listFilters, lookupGroups, readCurrentAssignments, searchGroups } from "./assignments"
@@ -335,6 +338,71 @@ async function inventory(graph: GraphCall, folders: string[]): Promise<TenantPol
 
 const packFolders = (pack: LoadedPack) => [...new Set([...pack.items.values()].map((item) => item.folder))]
 
+const comparisonsKey = (tenant: string) => `oib:comparisons:${tenant}`
+
+function readComparisons(tenant: string): OibComparison[] {
+  try {
+    const comparisons: unknown = JSON.parse(requireStore().get(comparisonsKey(tenant)) ?? "[]")
+    return Array.isArray(comparisons) ? comparisons as OibComparison[] : []
+  } catch {
+    return []
+  }
+}
+
+function saveComparison(comparison: OibComparison): void {
+  const comparisons = readComparisons(comparison.tenantId).filter(saved => saved.platform !== comparison.platform)
+  comparisons.push(comparison)
+  requireStore().set(comparisonsKey(comparison.tenantId), JSON.stringify(comparisons.sort((a, b) => a.comparedAt.localeCompare(b.comparedAt))))
+}
+
+export function listComparisons(tenantId: unknown): OibComparison[] {
+  return readComparisons(tenantOf(tenantId))
+}
+
+const assignmentSnapshotsKey = (tenant: string) => `oib:assignment-snapshots:${tenant}`
+
+function readAssignmentSnapshots(tenant: string): OibAssignmentSnapshot[] {
+  try {
+    const snapshots: unknown = JSON.parse(requireStore().get(assignmentSnapshotsKey(tenant)) ?? "[]")
+    return Array.isArray(snapshots) ? snapshots as OibAssignmentSnapshot[] : []
+  } catch {
+    return []
+  }
+}
+
+function saveAssignmentSnapshot(snapshot: OibAssignmentSnapshot): void {
+  const snapshots = readAssignmentSnapshots(snapshot.tenantId).filter(saved => saved.platform !== snapshot.platform)
+  snapshots.push(snapshot)
+  requireStore().set(assignmentSnapshotsKey(snapshot.tenantId), JSON.stringify(snapshots.sort((a, b) => a.platform.localeCompare(b.platform))))
+}
+
+export function listAssignmentSnapshots(tenantId: unknown): OibAssignmentSnapshot[] {
+  return readAssignmentSnapshots(tenantOf(tenantId))
+}
+
+async function assignmentSnapshot(body: RecordJson): Promise<OibAssignmentSnapshot> {
+  const tenant = tenantOf(body.tenantId)
+  const platform = platformOf(body.platform)
+  if (!Array.isArray(body.items) || body.items.length > 200) throw new FrameworkError("The assignment snapshot selection is invalid.")
+  const targets = body.items.length ? assignTargets(body.items) : []
+  const pack = await loadPack(platform, body.commit, body.tag)
+  const assignments = targets.length ? await readAssignments(body) : { policies: [], groupNames: {}, filterNames: {}, groupsReadable: true }
+  const policies = assignments.policies
+  const snapshot: OibAssignmentSnapshot = {
+    tenantId: tenant,
+    platform,
+    commit: pack.catalog.commit,
+    reference: pack.catalog.reference,
+    readAt: new Date().toISOString(),
+    deployed: targets.length,
+    assigned: policies.filter(policy => policy.assignments && (policy.assignments.length > 0 || policy.inherited > 0)).length,
+    unassigned: policies.filter(policy => policy.assignments && policy.assignments.length === 0 && policy.inherited === 0).length,
+    unreadable: targets.length - policies.filter(policy => policy.assignments !== undefined && !policy.error).length,
+  }
+  saveAssignmentSnapshot(snapshot)
+  return snapshot
+}
+
 async function compare(body: RecordJson): Promise<OibComparison> {
   const platform = platformOf(body.platform)
   const tenant = tenantOf(body.tenantId)
@@ -359,10 +427,22 @@ async function compare(body: RecordJson): Promise<OibComparison> {
       }
     }))
   }
-  return {
+  const deployedOibIds = new Set(tenantPolicies.flatMap(policy => policy.oibId ? [policy.oibId] : []))
+  const policyBySource = new Map(pack.catalog.policies.map(policy => [policy.source, policy]))
+  for (const match of matches) {
+    const policy = policyBySource.get(match.source)
+    if (policy?.oibId && match.status !== "missing") deployedOibIds.add(policy.oibId)
+  }
+  const comparison: OibComparison = {
     tenantId: tenant, platform, commit: pack.catalog.commit, reference: pack.catalog.reference,
     comparedAt: new Date().toISOString(), tenantPolicyCount: tenantPolicies.length, matches, deprecated,
+    conflicts: conflictPairs(pack.catalog.policies).map(pair => ({
+      ...pair,
+      deployed: deployedOibIds.has(pair.first.oibId) && deployedOibIds.has(pair.second.oibId),
+    })),
   }
+  saveComparison(comparison)
+  return comparison
 }
 
 // Policy settings, read only
@@ -380,20 +460,31 @@ async function packPolicy(body: RecordJson) {
 }
 
 /**
- * Display names of the Settings Catalog settings in the policies. Names only make the list easier
- * to read, so a failed lookup is not an error: `missing` says that some or all names could not be
- * read, and those settings fall back to names from their IDs.
+ * Display names of the Settings Catalog settings in the policies: from the published catalog,
+ * then Graph for what it does not hold. Names only make the list easier to read, so a failed
+ * lookup is not an error: `missing` says that some or all names could not be read, and those
+ * settings fall back to names from their IDs. Graph (and so a token) is only used when needed.
  */
 async function namesFor(graph: () => Promise<GraphCall>, folder: string, ...policies: Item[]) {
   if (folder !== "ConfigurationPolicies") return { names: undefined, missing: false }
   const ids = definitionIdsOf(...policies)
   if (!ids.length) return { names: undefined, missing: false }
   try {
-    const { names, failed } = await readSettingNamesReport(ids, await graph())
+    const { names, failed } = await resolveSettingNames(ids, graph)
     return { names, missing: failed }
   } catch {
     return { names: undefined, missing: true }
   }
+}
+
+/**
+ * Names validation results with the published Settings Catalog. Only the catalog is read, so
+ * validation makes no extra Graph calls; without it, settings keep the names derived from their IDs.
+ */
+async function catalogLabeler(folder: string, ...policies: Item[]): Promise<SettingLabeler | undefined> {
+  if (folder !== "ConfigurationPolicies") return undefined
+  const names = (await catalogNames(definitionIdsOf(...policies)).catch(() => null))?.names
+  return names ? (id) => settingNameOf(id, names) ?? settingLabel(id) : undefined
 }
 
 /** The settings of one OIB policy, to read before deploying it. The tenant is only read for setting names. */
@@ -1419,7 +1510,7 @@ async function validate(body: RecordJson): Promise<ValidationRun & { saved: bool
           const live = await readLive(graph, type, targetId)
           if (!live) return { ...countedBase, status: "error", error: "The tenant policy no longer exists. Compare again." }
           const name = live[type.nameKey] ?? live.displayName ?? live.name
-          const result = validatePolicy(policy.folder, wanted, live)!
+          const result = validatePolicy(policy.folder, wanted, live, await catalogLabeler(policy.folder, wanted, live))!
           const liveSettings = policySettingIndex(policy.folder, live)
           for (const diff of [...result.mismatches, ...result.oibOnly, ...result.tenantOnly]) {
             diff.tenantValueHash = settingValueHash(liveSettings?.get(diff.settingDefinitionId)?.value)
@@ -1556,6 +1647,12 @@ export async function handleOib(body: RecordJson): Promise<unknown> {
       return (await loadPack(platformOf(body.platform), body.commit, body.tag)).catalog
     case "oib-compare":
       return compare(body)
+    case "oib-comparisons":
+      return { comparisons: listComparisons(body.tenantId) }
+    case "oib-assignment-snapshot":
+      return assignmentSnapshot(body)
+    case "oib-assignment-snapshots":
+      return { snapshots: listAssignmentSnapshots(body.tenantId) }
     case "oib-policy-settings":
       return policySettings(body)
     case "oib-policy-changes":

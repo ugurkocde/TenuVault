@@ -136,6 +136,7 @@ import { cisGuard } from "./api/cis-gate"
 import { DisclaimerAcknowledgements, disclaimerGuard } from "./disclaimer"
 import { migrateLegacyOibRuns, setOibFeatures, setOibStore } from "./oib/service"
 import { setOibCacheDir } from "./oib/source"
+import { setSettingsCatalogDir, setSettingsCatalogSource, SETTINGS_CATALOG_URL } from "./settings-catalog/catalog"
 import { setFrameworkStore } from "./frameworks/workspaces"
 import { internalCisBenchmarksEnabled, isAdmittedAssessStatus, setCisBenchmarksPlanProvider, setCisEntitlementProvider, setFrameworkExportSaver, setInternalCisBenchmarksProvider } from "./frameworks/service"
 import { setCisContentEnvOverrideAllowed, setCisContentFallbackBaseUrl } from "./frameworks/cis-content"
@@ -686,6 +687,10 @@ async function bootstrap(): Promise<void> {
   setOibStore(appStore)
   // Public OpenIntuneBaseline content by commit, so packs are downloaded once rather than every session.
   setOibCacheDir(join(userData, "oib-cache"))
+  // Settings Catalog names, descriptions and categories, published by the settings-catalog workflow.
+  // An unpackaged build can read another URL or a local folder built by the workflow's script.
+  setSettingsCatalogDir(join(userData, "settings-catalog"))
+  setSettingsCatalogSource((!app.isPackaged && process.env.TENUVAULT_SETTINGS_CATALOG_URL) || SETTINGS_CATALOG_URL)
   setAuditOutboxStore(canEncrypt() ? appStore : undefined)
   // Roadmap workflow records.
   const records = new TenantRecords(workspaceStore)
