@@ -335,6 +335,8 @@ Stable installs follow stable by default. Enable **Get nightly builds** to recei
 | **License** | Opens the License page. See [Activate and manage your license](/licensing/manage/). |
 | **Website and support** | Opens [tenuvault.com/desktop](https://tenuvault.com/desktop) in your browser. |
 
+The Intune settings catalog ships with TenuVault and needs no download.
+
 ## Review scan persistence
 
 Hygiene scan findings and health review finding reconciliation are saved together before returning, reducing repeated encryption and disk writes. A failed batch leaves the previous records intact.
@@ -344,5 +346,3 @@ Hygiene scan findings and health review finding reconciliation are saved togethe
 ### Backup audit access
 
 The **Backup Reader** card shows a separate audit storage access test and pending audit deliveries. Use the same Azure storage setup values when upgrading its role. Cloud schedule status shows whether its runbook records audit events and whether delivery needs attention. See [Audit Log](/audit-log/) for plan access and storage details.
-
-The Intune settings catalog ships with TenuVault and needs no download.
