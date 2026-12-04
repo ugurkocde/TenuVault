@@ -7,8 +7,9 @@ import { errorText, oibRequest, versionLabel, type OibTenant } from "./common"
 
 /**
  * "Show settings" for an OIB policy before it is deployed, and "Show what changes" for a tenant
- * policy an OIB update would replace in place. Both only read: the pack from this device, and
- * the tenant for setting names and the current policy.
+ * policy an OIB update would replace in place. Both only read: the pack from this device, setting
+ * names from the Settings Catalog TenuVault downloads (or the tenant, for settings it does not
+ * list), and the tenant for the current policy.
  */
 
 /** The OIB docs page of each platform, which explains why the baseline sets what it sets. */
@@ -60,15 +61,22 @@ function Failure({ error, onRetry }: { error: string; onRetry: () => void }) {
   return <p role="alert" className="mt-2 text-xs text-red-700">{error} <button type="button" className="font-medium underline" onClick={onRetry}>Retry</button></p>
 }
 
-const NamesNote = ({ onRetry }: { onRetry: () => void }) => <p className="mt-2 text-xs text-gray-600">Some setting names could not be read from Microsoft Graph, so those names are derived from the setting IDs. <button type="button" className="font-medium underline" onClick={onRetry}>Try again</button></p>
+const NamesNote = ({ onRetry }: { onRetry: () => void }) => <p className="mt-2 text-xs text-gray-600">Some settings are not in the Settings Catalog names TenuVault downloads, and their names could not be read from Microsoft Graph, so those names are derived from the setting IDs. <button type="button" className="font-medium underline" onClick={onRetry}>Try again</button></p>
 
 const Lines = ({ lines }: { lines: string[] }) => <span className="block whitespace-pre-wrap break-words">{lines.join("\n")}</span>
 
-/** Rows of settings matching every word of the query in the name, ID or value. */
-function filterRows<T extends { id: string; label: string }>(rows: T[], query: string, text: (row: T) => string[]): T[] {
+/** A setting's name with its Intune category above it and its description below, when the Settings Catalog lists them. */
+const SettingCaption = ({ row }: { row: { id: string; label: string; category?: string; description?: string } }) => <>
+  {row.category && <span className="block text-[11px] font-normal text-gray-500">{row.category}</span>}
+  <span className="font-medium">{row.label}</span>
+  {row.description && <span className="mt-0.5 block line-clamp-2 font-normal text-gray-600" title={row.description}>{row.description}</span>}
+</>
+
+/** Rows of settings matching every word of the query in the name, ID, category, description or value. */
+function filterRows<T extends { id: string; label: string; category?: string; description?: string }>(rows: T[], query: string, text: (row: T) => string[]): T[] {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean)
   if (!words.length) return rows
-  return rows.filter(row => { const haystack = [row.label, row.id, ...text(row)].join("\n").toLowerCase(); return words.every(word => haystack.includes(word)) })
+  return rows.filter(row => { const haystack = [row.label, row.id, row.category ?? "", row.description ?? "", ...text(row)].join("\n").toLowerCase(); return words.every(word => haystack.includes(word)) })
 }
 
 /** Long lists get a filter. */
@@ -84,7 +92,7 @@ function SettingList({ rows, total, label }: { rows: OibSettingRow[]; total: num
     </div>}
     {shown.length ? <dl className="divide-y divide-gray-100 rounded-2xl bg-white px-4 text-xs">
       {shown.map(row => <div key={row.id} className="grid gap-1 py-2 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] sm:gap-4">
-        <dt className="break-words font-medium text-gray-800" title={row.id}>{row.label}</dt>
+        <dt className="break-words text-gray-800" title={row.id}><SettingCaption row={row} /></dt>
         <dd className="text-gray-700"><Lines lines={row.lines} /></dd>
       </div>)}
     </dl> : <p className="py-3 text-xs text-gray-500">No settings match the filter.</p>}
@@ -131,7 +139,9 @@ function ChangeGroup({ title, count, shown, children }: { title: string; count: 
 /** "Show what changes": the tenant policy's settings now, next to the selected OIB version, for the settings that differ. */
 export function PolicyChanges({ tenant, catalog, source, targetId, targetName }: { tenant: OibTenant; catalog: OibCatalog; source: string; targetId: string; targetName: string }) {
   const view = useOnDemand(() => oibRequest<OibPolicyChanges>(request(tenant, catalog, { action: "oib-policy-changes", source, targetId })), undefined, true)
+  const [query, setQuery] = useState("")
   const data = view.data
+  const changed = filterRows(data?.changed ?? [], query, row => [...row.before, ...row.after])
   const version = `OIB ${versionLabel(catalog)}`
   const none = data?.supported && !data.counts.changed && !data.counts.added && !data.counts.removed
   return <div className="mt-2">
@@ -147,14 +157,18 @@ export function PolicyChanges({ tenant, catalog, source, targetId, targetName }:
           {" "}Update in place applies these changes and keeps its assignments; Create alongside leaves it unchanged.</p>
         {data.namesMissing && !view.loading && <NamesNote onRetry={() => void view.retry()} />}
         <ChangeGroup title="Changed" count={data.counts.changed} shown={data.changed.length}>
-          <div className="mt-1 overflow-x-auto rounded-2xl bg-white px-4"><table className="w-full table-fixed text-left text-xs">
+          {(data.changed.length >= FILTER_FROM || query) && <div className="my-2 flex flex-wrap items-center gap-3">
+            <SearchInput label={`Filter changed settings of ${targetName}`} value={query} onChange={setQuery} placeholder="Filter settings" />
+            {query.trim() && <span role="status" className="text-xs text-gray-500">{changed.length} of {plural(data.changed.length, "setting", "settings")}</span>}
+          </div>}
+          {changed.length ? <div className="mt-1 overflow-x-auto rounded-2xl bg-white px-4"><table className="w-full table-fixed text-left text-xs">
             <thead><tr className="text-gray-500"><th className="w-2/5 py-2 pr-3 font-medium">Setting</th><th className="py-2 pr-3 font-medium">In the tenant now</th><th className="py-2 font-medium">{version}</th></tr></thead>
-            <tbody>{data.changed.map(change => <tr key={change.id} className="border-t border-gray-100 align-top">
-              <td className="break-words py-2 pr-3 font-medium text-gray-800" title={change.id}>{change.label}</td>
+            <tbody>{changed.map(change => <tr key={change.id} className="border-t border-gray-100 align-top">
+              <td className="break-words py-2 pr-3 text-gray-800" title={change.id}><SettingCaption row={change} /></td>
               <td className="py-2 pr-3 text-gray-700"><Lines lines={change.before} /></td>
               <td className="py-2 text-gray-900"><Lines lines={change.after} /></td>
             </tr>)}</tbody>
-          </table></div>
+          </table></div> : <p className="py-3 text-xs text-gray-500">No settings match the filter.</p>}
         </ChangeGroup>
         <ChangeGroup title={`Added by ${version}`} count={data.counts.added} shown={data.added.length}><SettingList rows={data.added} total={data.added.length} label={`settings added by ${version}`} /></ChangeGroup>
         <ChangeGroup title={`Only in ${data.tenantPolicyName}, not in ${version}`} count={data.counts.removed} shown={data.removed.length}>

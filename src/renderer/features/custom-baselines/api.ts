@@ -4,6 +4,7 @@ import type { BaselineRecord, ComparisonRecord, DeploymentRecord, RebaseRecord, 
 import type { NonPortable, SettingView } from "../../../main/features/custom-baselines/model"
 import type { SnapshotOption } from "../../../main/features/custom-baselines/snapshot"
 import type { ChangeSet } from "../shared/change-set"
+import type { SettingNames } from "../../../shared/intune/drift"
 
 type Stored<T> = T & { id: string; tenantId: string; createdAt: string; updatedAt: string }
 export type Baseline = Stored<BaselineRecord>
@@ -20,7 +21,7 @@ export interface VersionPolicyView {
   nonPortable: NonPortable[]
   settings: SettingView[]
 }
-export type VersionView = Omit<Stored<VersionRecord>, "policies"> & { policies: VersionPolicyView[] }
+export type VersionView = Omit<Stored<VersionRecord>, "policies"> & { policies: VersionPolicyView[]; namesMissing?: true }
 
 export type EditInput =
   | { type: "set"; policyKey: string; settingKey: string; path: string; value: string | number }
@@ -36,9 +37,9 @@ export type FrameworkInput =
 export const PATH = "/api/custom-baselines" as const
 
 export const listCustomBaselines = (tenant: Tenant) => featureCall<{ baselines: Baseline[]; deployments: Deployment[]; comparisons: Comparison[] }>(PATH, tenant, "list")
-export const getCustomBaseline = (tenant: Tenant, id: string, version?: number) => featureCall<{ baseline: Baseline; version: VersionView; rebases: Rebase[] }>(PATH, tenant, "get", { id, ...(version ? { version } : {}) })
-export const getDeployment = (tenant: Tenant, id: string) => featureCall<{ deployment: Deployment; changeSets: ChangeSet[] }>(PATH, tenant, "get", { kind: "deployment", id })
-export const getComparison = (tenant: Tenant, id: string) => featureCall<{ comparison: Comparison }>(PATH, tenant, "get", { kind: "comparison", id })
+export const getCustomBaseline = (tenant: Tenant, id: string, version?: number) => featureCall<{ baseline: Baseline; version: VersionView; rebases: Rebase[]; settingNames?: SettingNames }>(PATH, tenant, "get", { id, ...(version ? { version } : {}) })
+export const getDeployment = (tenant: Tenant, id: string) => featureCall<{ deployment: Deployment; changeSets: ChangeSet[]; settingNames?: SettingNames }>(PATH, tenant, "get", { kind: "deployment", id })
+export const getComparison = (tenant: Tenant, id: string) => featureCall<{ comparison: Comparison; settingNames?: SettingNames }>(PATH, tenant, "get", { kind: "comparison", id })
 export const customizeOib = (tenant: Tenant, platform: string, commit: string, name?: string, releaseTag?: string) => featureCall<{ baseline: Baseline }>(PATH, tenant, "customize", { platform, commit, ...(name ? { name } : {}), ...(releaseTag ? { releaseTag } : {}) })
 export const listSnapshots = (tenant: Tenant) => featureCall<{ snapshots: SnapshotOption[] }>(PATH, tenant, "snapshots")
 export const createFromSnapshot = (tenant: Tenant, backupId: string, name?: string) => featureCall<{ baseline: Baseline }>(PATH, tenant, "from-snapshot", { backupId, ...(name ? { name } : {}) })

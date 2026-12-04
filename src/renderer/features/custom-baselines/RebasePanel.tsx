@@ -7,6 +7,8 @@ import { Chip } from "~/components/dashboard/tiles"
 import { toast } from "../../lib/toast"
 import { KIND_LABEL } from "../baseline-upgrades/api"
 import { applyRebase, checkReleases, compareRebase, discardRebase, resolveRebase, type Baseline, type Rebase } from "./api"
+import { SettingName } from "./SettingName"
+import type { SettingNames } from "../../../shared/intune/drift"
 
 const card = "space-y-4 rounded-3xl bg-card p-6 shadow-[0_1px_2px_rgba(22,21,20,0.04)]"
 const SETTING_TONE = (kind: string): "neutral" | "coral" | "success" | "warning" | "danger" => (kind === "conflict" || kind === "type-changed" || kind === "unknown-base" ? "danger" : kind === "local-kept" ? "coral" : kind.startsWith("upstream") ? "success" : kind === "unsupported" ? "warning" : "neutral")
@@ -18,7 +20,7 @@ const POLICY_LABEL: Record<string, string> = { matched: "compared", added: "new 
  * and policies whose platform or template changed need a decision; the result is a new version
  * based on the new release. No tenant is read or changed.
  */
-export function RebasePanel({ tenant, baseline, rebases, allowed, onChanged }: { tenant: Tenant; baseline: Baseline; rebases: Rebase[]; allowed: boolean; onChanged: () => void }) {
+export function RebasePanel({ tenant, baseline, rebases, settingNames, allowed, onChanged }: { tenant: Tenant; baseline: Baseline; rebases: Rebase[]; settingNames?: SettingNames | undefined; allowed: boolean; onChanged: () => void }) {
   const [releases, setReleases] = useState<Array<{ tag: string; commit: string; reference: string }> | null>(null)
   const [busy, setBusy] = useState(false)
   const [open, setOpen] = useState<string | null>(null)
@@ -105,7 +107,7 @@ export function RebasePanel({ tenant, baseline, rebases, allowed, onChanged }: {
                               <tbody>
                                 {entry.comparison.settings.filter((setting) => setting.kind !== "unchanged").map((setting) => (
                                   <tr key={setting.key} className="border-t border-gray-100 align-top dark:border-gray-800">
-                                    <td className="break-all py-1 pr-2 font-mono text-gray-800 dark:text-gray-200">{setting.key}</td>
+                                    <td className="py-1 pr-2"><SettingName settingKey={setting.key} names={settingNames} /></td>
                                     <td className="py-1 pr-2"><Chip tone={SETTING_TONE(setting.kind)} title={setting.note ?? undefined}>{(KIND_LABEL[setting.kind] ?? setting.kind).replace("your customization", "your edit")}</Chip></td>
                                     <td className="break-all py-1 pr-2 font-mono text-gray-600 dark:text-gray-400">{setting.base ?? "absent"}</td>
                                     <td className="break-all py-1 pr-2 font-mono text-gray-600 dark:text-gray-400">{setting.local ?? "absent"}</td>

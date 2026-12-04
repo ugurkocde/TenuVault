@@ -1,9 +1,13 @@
 import { describe, expect, it } from "vitest"
+import { rmSync } from "node:fs"
 import { routes } from "../src/main/features/custom-baselines"
 import { applyEdits, baselineEvidence, customPolicy, EditError, settingLabel, settingViews, stripForBaseline } from "../src/main/features/custom-baselines/model"
 import type { CustomBaselineSources } from "../src/main/features/custom-baselines/service"
 import type { OibPack } from "../src/main/oib/source"
 import type { Item } from "../src/shared/intune/registry"
+import type { SettingNames } from "../src/shared/intune/drift"
+import { resetSettingsCatalog, setSettingsCatalogSource } from "../src/main/settings-catalog/catalog"
+import { tempDir, writeCatalog } from "./settings-catalog-fixture"
 import { REDACTED } from "../src/main/features/change-sets/model"
 import { createEvidenceManifest, frameworkRulesetSha256 } from "../src/shared/compliance/manifest"
 import { ISO_27001, SOC_2, NIST_800_53 } from "../src/shared/compliance"
@@ -155,6 +159,39 @@ describe("custom baseline model", () => {
     expect(views.find((view) => view.key === ARCHIVE)!.leaves[0]!.value).toBe("0")
     expect(settingViews(policies[0]!).find((view) => view.key === "n")!.leaves[0]!.value).toBe(5)
   })
+
+  it("shows the Settings Catalog's names, descriptions and categories, and only options that can be stored", () => {
+    const LEVEL = "scan_level"
+    const names: SettingNames = {
+      settings: { [ARCHIVE]: "Allow Archive Scanning", [LEVEL]: "Scan level" },
+      options: { [`${ARCHIVE}_0`]: "Not allowed", [`${ARCHIVE}_1`]: "Allowed", [`${LEVEL}_high`]: "High", [`${LEVEL}_low`]: "Low", other_1: "Foreign" },
+      descriptions: { [ARCHIVE]: "Scans archive files." },
+      categories: { [ARCHIVE]: "Microsoft Defender Antivirus › Scan" },
+      // An option with a space or another setting's prefix cannot be stored, so it is not offered.
+      choices: { [ARCHIVE]: [`${ARCHIVE}_0`, `${ARCHIVE}_1`], [LEVEL]: [`${LEVEL}_high`, `${LEVEL}_odd value`, "other_1", `${LEVEL}_low`] },
+    }
+    const [archive, level, toggle, free, number] = settingViews(customPolicy("P", policy("P", [setting(ARCHIVE, `${ARCHIVE}_1`), setting(LEVEL, `${LEVEL}_custom`), setting("toggle", "toggle_true"), setting("free", "free_a"), integer("n", 5)])), names)
+    expect(archive).toMatchObject({ label: "Allow Archive Scanning", description: "Scans archive files.", category: "Microsoft Defender Antivirus › Scan" })
+    expect(archive!.leaves[0]).toMatchObject({ kind: "boolean-choice", label: "Allow Archive Scanning", description: "Scans archive files.", valueLabel: "Allowed", choices: [{ value: `${ARCHIVE}_0`, label: "Not allowed" }, { value: `${ARCHIVE}_1`, label: "Allowed" }] })
+    // The current value stays selectable even when the catalog no longer lists it.
+    expect(level!.leaves[0]!.choices).toEqual([{ value: `${LEVEL}_custom`, label: "custom" }, { value: `${LEVEL}_high`, label: "High" }, { value: `${LEVEL}_low`, label: "Low" }])
+    expect(level!.leaves[0]!.valueLabel).toBeUndefined()
+    expect(level).not.toHaveProperty("category")
+    // Settings the catalog lists no options for keep the editor's own inputs and derived names.
+    expect(toggle!.leaves[0]).toMatchObject({ kind: "boolean-choice", label: "toggle", options: ["toggle_true", "toggle_false"] })
+    expect(toggle!.leaves[0]).not.toHaveProperty("choices")
+    expect(free!.leaves[0]).not.toHaveProperty("choices")
+    expect(number).toMatchObject({ label: "n", leaves: [{ kind: "integer", label: "n" }] })
+  })
+
+  it("does not infer a boolean from a numeric option when the catalog lists a multi-option choice", () => {
+    const id = "device_vendor_msft_policy_config_defender_cloudblocklevel"
+    const values = [0, 2, 4, 6].map((value) => `${id}_${value}`)
+    const labels = ["Default State", "High", "High Plus", "Zero Tolerance"]
+    const names: SettingNames = { settings: { [id]: "Cloud Block Level" }, options: Object.fromEntries(values.map((value, index) => [value, labels[index]!])), choices: { [id]: values } }
+    const view = settingViews(customPolicy("Defender", policy("Defender", [setting(id, values[0]!)])), names)[0]!
+    expect(view.leaves[0]).toMatchObject({ kind: "choice", choices: values.map((value, index) => ({ value, label: labels[index] })) })
+  })
 })
 
 describe("/api/custom-baselines", () => {
@@ -220,6 +257,43 @@ describe("/api/custom-baselines", () => {
     expect((await context.post({ action: "customize", platform: "windows", commit: "d".repeat(40) })).status).toBe(502)
   })
 
+  it("names stored settings from the published Settings Catalog without asking Graph", async () => {
+    const context = setup()
+    const baseline = await customize(context)
+    // No catalog could be read: the names are derived from the IDs, and the view says so.
+    const derived = (await version(context, baseline.id)).version
+    expect(derived.namesMissing).toBe(true)
+    expect(derived.policies[0].settings.find((entry: { key: string }) => entry.key === ARCHIVE).label).toBe("defender allowarchivescanning")
+
+    const source = tempDir()
+    try {
+      writeCatalog(source, { categories: { scan: { n: "Scan" } }, settings: { [ARCHIVE]: { n: "Allow Archive Scanning", c: "scan", o: { [`${ARCHIVE}_0`]: "Not allowed", [`${ARCHIVE}_1`]: "Allowed" } } } })
+      setSettingsCatalogSource(source)
+      const named = (await version(context, baseline.id)).version
+      expect(named).not.toHaveProperty("namesMissing")
+      expect(named.policies[0].settings.find((entry: { key: string }) => entry.key === ARCHIVE)).toMatchObject({ label: "Allow Archive Scanning", category: "Scan", leaves: [{ valueLabel: "Allowed" }] })
+      expect(named.policies[0].settings.find((entry: { key: string }) => entry.key === "n").label).toBe("n")
+
+      const deployed = await context.post({ action: "deploy", id: baseline.id })
+      const detail = await context.post({ action: "get", kind: "deployment", id: deployed.body.deployment.id })
+      expect(detail.body.settingNames).toEqual({ settings: { [ARCHIVE]: "Allow Archive Scanning" }, options: { [`${ARCHIVE}_0`]: "Not allowed", [`${ARCHIVE}_1`]: "Allowed" } })
+      context.tenantA.addPolicy({ ...policy(DEFENDER, [setting(ARCHIVE, `${ARCHIVE}_0`)]), name: DEFENDER })
+      const compared = await context.post({ action: "compare-tenant", id: baseline.id, source: "live" })
+      expect(compared.status).toBe(200)
+      const beforeGet = context.tenantA.calls.length
+      const comparisonDetail = await context.post({ action: "get", kind: "comparison", id: compared.body.comparison.id })
+      expect(comparisonDetail.body.settingNames.settings[ARCHIVE]).toBe("Allow Archive Scanning")
+      expect((await context.post({ action: "rebase-compare", id: baseline.id, commit: NEWEST })).status).toBe(200)
+      const rebaseDetail = await version(context, baseline.id)
+      expect(rebaseDetail.settingNames.settings[ARCHIVE]).toBe("Allow Archive Scanning")
+      expect(context.tenantA.calls).toHaveLength(beforeGet)
+      expect(context.tenantA.calls.filter((entry) => entry.method !== "GET")).toHaveLength(0)
+    } finally {
+      resetSettingsCatalog()
+      rmSync(source, { recursive: true, force: true })
+    }
+  })
+
   it("saves edits as immutable versions with notes and history", async () => {
     const context = setup()
     const baseline = await customize(context)
@@ -246,6 +320,40 @@ describe("/api/custom-baselines", () => {
     const second = (await version(context, baseline.id, 2)).version
     expect(second.policies[0].settings.find((entry: { key: string }) => entry.key === "n").leaves[0].value).toBe(9)
     expect(second.policies[0].settings.some((entry: { key: string }) => entry.key === "c")).toBe(false)
+  })
+
+  it("saves catalog choices beyond 0 and 1 and reloads them without changing the earlier version", async () => {
+    const context = setup()
+    const baseline = await customize(context)
+    const source = tempDir()
+    try {
+      writeCatalog(source, { settings: { f: { n: "Firewall mode", o: { f_0: "Off", f_1: "On", f_2: "Audit" } } } })
+      setSettingsCatalogSource(source)
+      const first = (await version(context, baseline.id)).version
+      const firewall = first.policies.find((entry: { name: string }) => entry.name.includes("Firewall"))
+      const result = await context.post({ action: "save-version", id: baseline.id, fromVersion: 1, note: "Audit first", edits: [
+        { type: "set", policyKey: firewall.key, settingKey: "f", path: "", value: "f_2" },
+      ] })
+      expect(result.status).toBe(200)
+      const saved = (await version(context, baseline.id)).version
+      expect(saved.version).toBe(2)
+      expect(saved.policies.find((entry: { key: string }) => entry.key === firewall.key).settings[0].leaves[0]).toMatchObject({ raw: "f_2", valueLabel: "Audit" })
+      expect((await version(context, baseline.id, 1)).version.policies).toEqual(first.policies)
+      const save = (value: string) => context.post({ action: "save-version", id: baseline.id, fromVersion: 2, note: "Change mode", edits: [
+        { type: "set", policyKey: firewall.key, settingKey: "f", path: "", value },
+      ] })
+      const invalid = await save("f_99")
+      expect(invalid.status).toBe(400)
+      expect(invalid.body.error).toContain("choose one of the listed options")
+      // A catalog lookup must not let concurrent saves overwrite one another.
+      const concurrent = await Promise.all([save("f_1"), save("f_0")])
+      expect(concurrent.map((result) => result.status).sort()).toEqual([200, 409])
+      expect((await version(context, baseline.id)).version.version).toBe(3)
+      expect(context.tenantA.calls).toHaveLength(0)
+    } finally {
+      resetSettingsCatalog()
+      rmSync(source, { recursive: true, force: true })
+    }
   })
 
   it("deploys through the engine: creates and updates, never writes assignments, records version and tenant", async () => {

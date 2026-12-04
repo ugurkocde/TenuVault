@@ -13,6 +13,7 @@ export interface ManifestEntry {
   addedIn?: string
   previousVersions: string[]
   supersededBy: string[]
+  conflicts: string[]
   skuRequirements: string
   licenseRequirements: string
 }
@@ -48,6 +49,7 @@ export function parseManifest(value: unknown): Manifest {
       addedIn: text(entry.addedIn) || undefined,
       previousVersions: ids(entry.previousVersions),
       supersededBy: ids(entry.supersededBy),
+      conflicts: ids(entry.conflicts),
       skuRequirements: text(entry.skuRequirements),
       licenseRequirements: text(entry.licenseRequirements),
     }]
@@ -92,6 +94,11 @@ export function catalogPolicies(
       const replacement = byId.get(id)
       return replacement ? [{ oibId: id, name: replacement.name }] : []
     })
+  const conflicts = (entry: ManifestEntry) =>
+    entry.conflicts.flatMap((id) => {
+      const conflict = byId.get(id)
+      return conflict ? [{ oibId: id, name: conflict.name }] : []
+    })
   const policies = items.map((item): OibPolicy => {
     const entry = byName.get(item.name.trim().toLowerCase()) ?? byName.get(fileName(item.source))
     return {
@@ -102,6 +109,7 @@ export function catalogPolicies(
       oibId: entry?.oibId,
       previousVersions: entry?.previousVersions ?? [],
       replacements: entry ? replacements(entry) : [],
+      conflicts: entry ? conflicts(entry) : [],
       skuRequirements: entry?.skuRequirements ?? "",
       licenseRequirements: entry?.licenseRequirements ?? "",
       status: entry?.status ?? "active",

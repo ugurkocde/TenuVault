@@ -22,7 +22,7 @@ All connections use HTTPS on TCP port 443. TenuVault opens no inbound ports. Dur
 | `www.tenuvault.com/api/desktop-events` | [Setup diagnostics](#setup-diagnostics), only on a new install that chose to share them, for 30 days after you agree | No. Setup steps, Microsoft error codes, app version, operating system and a random ID that links the steps. The ID is deleted from your computer after 30 days, and the events are deleted from tenuvault.com after 180 days |
 | `www.tenuvault.com/api/app-backup/capture-policy` | [Capture check](#capture-check) of App Backup, on Windows, each time you start an installer capture | No. One random value made for that request. No Microsoft token, tenant ID, license key or installation ID |
 | `github.com`, `release-assets.githubusercontent.com`, `objects.githubusercontent.com` | App updates | No |
-| `api.github.com`, `raw.githubusercontent.com` | OpenIntuneBaseline content for the OpenIntuneBaseline section and My baselines | No |
+| `api.github.com`, `raw.githubusercontent.com` | OpenIntuneBaseline content for the OpenIntuneBaseline section and My baselines, and the [Settings Catalog names](#settings-catalog-names) they show | No |
 | A webhook URL you configure (optional) | Health review notifications | Counts, severities, finding keys and timestamps only |
 
 TenuVault contains no analytics or crash reporting. Apart from the destinations above, it sends nothing. Feedback goes to tenuvault.com only when you click **Send feedback**. Setup diagnostics are sent only when a new install chooses **Share setup diagnostics**, and only for 30 days after that.
@@ -278,6 +278,16 @@ If these hosts are blocked, update checks and downloads fail. The installed vers
 These requests download public files from the OpenIntuneBaseline repository. They send no tenant data and no tokens. TenuVault only loads commits it resolved itself, never a URL supplied by the app's interface. Loading a pack and deploying it to your tenant are separate steps; the deployment itself goes to Microsoft Graph.
 
 If these hosts are blocked, packs that are not already loaded in the current session cannot load. Backups and restores are not affected.
+
+### Settings Catalog names
+
+| Destination | What it is used for |
+| --- | --- |
+| `raw.githubusercontent.com` | Downloads the Settings Catalog names, descriptions, categories and option labels that TenuVault publishes on the `settings-catalog` branch of `ugurkocde/TenuVault`: a small description file and, when it changed, the catalog itself (about 2 MB). |
+
+Microsoft's Settings Catalog is the same in every tenant, so a TenuVault workflow reads it from Microsoft Graph once a week and publishes it, and the app reads that copy instead of asking Graph for each setting. TenuVault downloads it the first time the OpenIntuneBaseline section or My baselines shows setting names, keeps it on this device and checks for a newer copy at most once a day. Each download is checked against the size and SHA-256 hash in the description file. The requests send no tenant data and no tokens.
+
+If the host is blocked, **Show settings** and **Show what changes** in the OpenIntuneBaseline section read the names from Microsoft Graph instead, and Policy Validation and My baselines show names derived from the setting IDs. Nothing else changes.
 
 ## Health review notifications (optional)
 

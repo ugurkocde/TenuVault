@@ -24,7 +24,6 @@ import {
   KeyRound,
   LayoutDashboard,
   LayoutGrid,
-  Layers,
   LifeBuoy,
   MessageSquareHeart,
   Copy,
@@ -63,6 +62,7 @@ import { TenantAccessNotice } from "./TenantAccessNotice"
 import { CisBenchmarksNavigation } from "./CisBenchmarksNavigation"
 import { NAV_PLAN_FEATURES, NavPlanBadge } from "./NavPlanBadge"
 import { FrameworkNavigation } from "./FrameworkNavigation"
+import { OibNavigation, isOibPath } from "./OibNavigation"
 import { OibJobIndicator } from "./oib/JobIndicator"
 import { NavFoldGroup, useFoldedGroups, useHoverPill } from "./SidebarNavigation"
 import { firstConnected } from "../lib/return-focus"
@@ -94,10 +94,8 @@ const navigationGroups: NavGroup[] = [
     { name: "Copy to Tenants", href: "/portal/sync", icon: Copy, hint: "Copy settings from one tenant to others" },
     { name: "Alerts", href: "/portal/alerts", icon: Siren, hint: "Teams, email and webhook alerts for backups and policy changes" },
   ] },
-  // CIS Benchmarks and Frameworks follow OpenIntuneBaseline in this group.
-  { label: "Baselines", items: [
-    { name: "OpenIntuneBaseline", href: "/portal/oib", icon: Layers },
-  ] },
+  // OpenIntuneBaseline, CIS Benchmarks and Frameworks are rendered by their own components after these items.
+  { label: "Baselines", items: [] },
   { label: "Oversight", items: [
     { name: "Reports", href: "/portal/reports", icon: FileText, hint: "What changed, setting by setting, and who changed it" },
     { name: "Audit Log", href: "/portal/audit", icon: Shield, hint: "What TenuVault did, when, and did it work" },
@@ -526,10 +524,10 @@ export function DesktopLayout() {
   // Measured on the mounted nav, so a sidebar that appears after the first-run setup is watched too.
   const navOverflowing = useOverflowing(hoverPill.nav)
   const { folded, toggle: toggleGroup } = useFoldedGroups()
-  // Baselines also holds CIS Benchmarks, the framework catalog and custom baselines.
+  // Baselines also holds OpenIntuneBaseline, CIS Benchmarks, the framework catalog and custom baselines.
   const holdsActive = (group: NavGroup) =>
     group.items.some((item) => item.href && pathname.startsWith(item.href)) ||
-    (group.label === "Baselines" && /^\/portal\/(frameworks|baselines)(\/|$)/.test(pathname))
+    (group.label === "Baselines" && (isOibPath(pathname) || /^\/portal\/(frameworks|baselines)(\/|$)/.test(pathname)))
 
   const toggle = (name: string) =>
     setExpanded((prev) => {
@@ -591,7 +589,8 @@ export function DesktopLayout() {
 
   return (
     <div className="min-h-screen bg-background">
-      {/* Floating white panel on the warm canvas, 12px from the window edge; the content column starts at 16rem. */}
+      {/* Floating white panel on the warm canvas, 12px from the window edge; the content column starts at 17.5rem.
+          The panel is wide enough for "OpenIntuneBaseline" with its fold marker, "Pro" badges and the nav's scrollbar. */}
       {focus ? (
         <header className="flex items-center justify-between gap-4 px-6 pt-5 lg:px-8">
           <div className="flex items-center gap-3">
@@ -606,7 +605,7 @@ export function DesktopLayout() {
           </nav>
         </header>
       ) : (
-      <aside className="tv-sidebar fixed bottom-3 left-3 top-3 z-40 flex w-[15.25rem] flex-col rounded-3xl bg-card shadow-[0_1px_2px_rgba(22,21,20,0.04)]">
+      <aside className="tv-sidebar fixed bottom-3 left-3 top-3 z-40 flex w-[16.75rem] flex-col rounded-3xl bg-card shadow-[0_1px_2px_rgba(22,21,20,0.04)]">
         <div className="flex items-center gap-3 px-5 pb-3 pt-4">
           <BrandMark className="size-9" />
           <div className="text-lg font-semibold tracking-tight text-foreground">TenuVault</div>
@@ -623,7 +622,7 @@ export function DesktopLayout() {
           {groups.map((group) => group.label ? (
             <NavFoldGroup key={group.label} label={group.label} open={!folded.has(group.label)} holdsActive={holdsActive(group)} onToggle={() => toggleGroup(group.label!)}>
               {group.items.map((item) => renderItem(item))}
-              {group.label === "Baselines" && <><CisBenchmarksNavigation linkClass={(active) => linkClass(active)} /><FrameworkNavigation /></>}
+              {group.label === "Baselines" && <><OibNavigation /><CisBenchmarksNavigation linkClass={(active) => linkClass(active)} /><FrameworkNavigation /></>}
             </NavFoldGroup>
           ) : (
             <div key="start" className="space-y-px">{group.items.map((item) => renderItem(item))}</div>
@@ -647,7 +646,7 @@ export function DesktopLayout() {
       </aside>
       )}
 
-      <div className={focus ? undefined : "pl-64"}>
+      <div className={focus ? undefined : "pl-70"}>
         {!appBackupPage && <TenantTrialNotices showWelcome={pathname !== "/portal/onboarding" && pathname !== "/license"} />}
         {!appBackupPage && !trialEndVisible(licenseStatus) && <CommunityChoiceBanner />}
         {!appBackupPage && !focus && <LicenseBanner />}

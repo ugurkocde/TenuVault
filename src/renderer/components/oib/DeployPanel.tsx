@@ -30,7 +30,7 @@ export function DeployPanel({ batches, onDeployed }: { batches: DeployBatch[]; o
  * in the job store (so it survives leaving the page) and is disabled while any job runs for the tenant.
  * The list refreshes when a job of the tenant finishes; `onChanged` runs after an undo.
  */
-export function RunsList({ tenant, empty, flow, onChanged }: { tenant: OibTenant; empty?: string; flow?: OibFlow; onChanged?: () => void }) {
+export function RunsList({ tenant, empty, flow, onChanged, refreshKey = 0, onLoaded }: { tenant: OibTenant; empty?: string; flow?: OibFlow; onChanged?: () => void; refreshKey?: number; onLoaded?: (runs: OibRun[] | null, error?: string) => void }) {
   const [runs, setRuns] = useState<OibRun[]>([])
   const [confirming, setConfirming] = useState<string | null>(null)
   const [error, setError] = useState("")
@@ -51,13 +51,18 @@ export function RunsList({ tenant, empty, flow, onChanged }: { tenant: OibTenant
       if (shownTenant.current === id) {
         setRuns(response.runs)
         setLoadError("")
+        onLoaded?.(response.runs)
       }
     } catch (error) {
-      if (shownTenant.current === id) setLoadError(errorText(error))
+      if (shownTenant.current === id) {
+        const message = errorText(error)
+        setLoadError(message)
+        onLoaded?.(null, message)
+      }
     } finally {
       if (shownTenant.current === id) setLoading(false)
     }
-  }, [tenant.tenantId])
+  }, [onLoaded, tenant.tenantId])
   useEffect(() => {
     if (loadedTenant.current !== tenant.tenantId) {
       loadedTenant.current = tenant.tenantId
@@ -65,7 +70,7 @@ export function RunsList({ tenant, empty, flow, onChanged }: { tenant: OibTenant
       setLoadError("")
     }
     void refresh()
-  }, [tenant.tenantId, finished, refresh])
+  }, [tenant.tenantId, finished, refreshKey, refresh])
   useJobFinished(undo, () => onChanged?.())
 
   function start(run: OibRun) {

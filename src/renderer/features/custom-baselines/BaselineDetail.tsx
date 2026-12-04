@@ -1,5 +1,6 @@
 import { useState } from "react"
 import { useQuery } from "@tanstack/react-query"
+import { useSearchParams } from "react-router-dom"
 import type { Tenant } from "~/contexts/TenantContext"
 import { Chip } from "~/components/dashboard/tiles"
 import { cn } from "~/lib/utils"
@@ -18,7 +19,8 @@ type Section = (typeof SECTIONS)[number][0]
  * comparisons. Without the plan every section is read-only and shows stored records only.
  */
 export default function BaselineDetail({ tenant, baselineId, allowed, plan, deployments, comparisons, onChanged }: { tenant: Tenant; baselineId: string; allowed: boolean; plan: Plan | null; deployments: Deployment[]; comparisons: Comparison[]; onChanged: () => void }) {
-  const [section, setSection] = useState<Section>("settings")
+  const [searchParams] = useSearchParams()
+  const [section, setSection] = useState<Section>(() => SECTIONS.find(([id]) => id === searchParams.get("section"))?.[0] ?? "settings")
   const [viewing, setViewing] = useState<number | null>(null)
   const detail = useQuery({ queryKey: ["custom-baselines", tenant.credentials?.tenantId, baselineId, viewing], queryFn: () => getCustomBaseline(tenant, baselineId, viewing ?? undefined) })
   const refresh = () => {
@@ -27,7 +29,7 @@ export default function BaselineDetail({ tenant, baselineId, allowed, plan, depl
   }
   if (detail.isLoading) return <div className="h-24 animate-pulse rounded-3xl bg-card" />
   if (detail.error || !detail.data) return <p role="alert" className="rounded-3xl bg-red-50 p-4 text-sm text-red-800 dark:bg-red-950/40 dark:text-red-300">{detail.error instanceof Error ? detail.error.message : "The baseline could not be loaded."}</p>
-  const { baseline, version, rebases } = detail.data
+  const { baseline, version, rebases, settingNames } = detail.data
   const provenance = baseline.provenance
 
   return (
@@ -58,7 +60,7 @@ export default function BaselineDetail({ tenant, baselineId, allowed, plan, depl
 
       {section === "settings" && <VersionEditor key={version.version} tenant={tenant} baseline={baseline} version={version} allowed={allowed && version.version === baseline.currentVersion} onViewVersion={setViewing} onSaved={() => { setViewing(null); refresh() }} />}
       {section === "deploy" && <DeployPanel tenant={tenant} baseline={baseline} version={version} allowed={allowed} plan={plan} deployments={deployments} onChanged={refresh} />}
-      {section === "updates" && <RebasePanel tenant={tenant} baseline={baseline} rebases={rebases} allowed={allowed} onChanged={() => { setViewing(null); refresh() }} />}
+      {section === "updates" && <RebasePanel tenant={tenant} baseline={baseline} rebases={rebases} settingNames={settingNames} allowed={allowed} onChanged={() => { setViewing(null); refresh() }} />}
       {section === "compare" && <ComparePanel tenant={tenant} baseline={baseline} version={version} allowed={allowed} comparisons={comparisons} onChanged={refresh} />}
       {section === "history" && (
         <section aria-label="Version history" className="space-y-3 rounded-3xl bg-card p-6 shadow-[0_1px_2px_rgba(22,21,20,0.04)]">

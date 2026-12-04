@@ -62,6 +62,9 @@ vi.mock("../../src/renderer/lib/appearance", () => ({ getAppearance: () => "ligh
 import { DesktopLayout } from "../../src/renderer/components/DesktopLayout"
 import { feedbackPageLabel } from "../../src/shared/feedback"
 import { FrameworkNavigation } from "../../src/renderer/components/FrameworkNavigation"
+import { OibNavigation } from "../../src/renderer/components/OibNavigation"
+import { jobRoute, type OibJob } from "../../src/renderer/components/oib/jobs"
+import { OIB_LEGACY_REDIRECTS, type OibFlow } from "../../src/renderer/components/oib/routes"
 import { CustomizeCard } from "../../src/renderer/pages/OibPage"
 import { SettingsSectionNav } from "../../src/renderer/pages/SettingsPage"
 import { ViewAllActivityButton } from "../../src/portal/app/portal/dashboard/page"
@@ -233,6 +236,41 @@ describe("sidebar plan badges for paid screens", () => {
     expect((await myBaselines()).textContent).toBe("My baselines")
     licenseStatus.current = null
     expect((await myBaselines()).textContent).toBe("My baselines")
+  })
+})
+
+describe("OpenIntuneBaseline sub-menu", () => {
+  const links = async (route: string) => {
+    selectTenant()
+    licenseStatus.current = statusFor("community")
+    return [...(await render(createElement(OibNavigation), route)).querySelectorAll("a")]
+  }
+
+  it("opens the overview from the entry and lists Deploy, Manage, Validate and Customise beneath it", async () => {
+    expect((await links("/portal/dashboard")).map((link) => [link.textContent, link.getAttribute("href")])).toEqual([
+      ["OpenIntuneBaseline", "/portal/oib"],
+      ["Deploy", "/portal/oib/deploy"],
+      ["Manage", "/portal/oib/manage/existing"],
+      ["Validate", "/portal/oib/validate"],
+      ["CustomisePro", "/portal/oib/customise"],
+    ])
+  })
+
+  it("fills one entry for the open screen, and Manage on both of its tabs", async () => {
+    const filled = async (route: string) => (await links(route)).filter((link) => link.getAttribute("aria-current") === "page" || link.className.includes("bg-primary")).map((link) => link.getAttribute("href"))
+    expect(await filled("/portal/dashboard")).toEqual([])
+    expect(await filled("/portal/oib")).toEqual(["/portal/oib"])
+    expect(await filled("/portal/oib/deploy")).toEqual(["/portal/oib/deploy"])
+    expect(await filled("/portal/oib/manage/existing")).toEqual(["/portal/oib/manage/existing"])
+    expect(await filled("/portal/oib/manage/assignments")).toEqual(["/portal/oib/manage/existing"])
+    expect(await filled("/portal/oib/customise")).toEqual(["/portal/oib/customise"])
+  })
+
+  it("sends the old routes to the screen that a job of the same workflow returns to", () => {
+    const job = (flow: OibFlow) => ({ flow }) as OibJob
+    expect(OIB_LEGACY_REDIRECTS).toEqual({ new: jobRoute(job("new")), existing: jobRoute(job("existing")), assign: jobRoute(job("assign")), manage: jobRoute(job("existing")) })
+    expect(jobRoute(job("validate"))).toBe("/portal/oib/validate")
+    expect(jobRoute({} as OibJob)).toBe("/portal/oib")
   })
 })
 

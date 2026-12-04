@@ -19,6 +19,7 @@ import { WhatsNewProvider } from "./lib/whats-new"
 import LicensePage from "./pages/LicensePage"
 import { hasOnboardingDraft } from "./lib/onboarding-draft"
 import { isAppBackupPath } from "./lib/app-backup-route"
+import { OIB_LEGACY_REDIRECTS } from "./components/oib/routes"
 
 const AppBackupPage = lazy(() => import("./pages/AppBackupPage"))
 
@@ -131,7 +132,11 @@ export function App() {
                       ))}
                       <Route path="alerts/:tabId?" element={<HubPage hubId="alerts" />} />
                       <Route path="oib" element={<OibPage />} />
+                      {Object.entries(OIB_LEGACY_REDIRECTS).map(([old, target]) => (
+                        <Route key={old} path={`oib/${old}`} element={<Navigate to={target} replace />} />
+                      ))}
                       <Route path="oib/:flow" element={<OibPage />} />
+                      <Route path="oib/:flow/:tab" element={<OibPage />} />
                     </Route>
                   </Route>
                   <Route path="*" element={<Home />} />

@@ -4,8 +4,8 @@
 
 Lets an organization keep its own Settings Catalog baseline in TenuVault. Route:
 `POST /api/custom-baselines` (feature `customBaselines`). Screen: **Frameworks > My baselines**
-(`/portal/baselines`), plus a **Customize** button under **Your own baseline** in the OpenIntuneBaseline section
-(`/portal/oib`).
+(`/portal/baselines`), plus a **Customize** button under **Your own baseline** on the **Customise** screen of the
+OpenIntuneBaseline section (`/portal/oib/customise`).
 
 1. Customize OIB (`customize`): choose an OIB platform; the content is taken from the `main` commit
    the OpenIntuneBaseline section resolved for the session. That exact content is frozen as a
@@ -18,12 +18,17 @@ Lets an organization keep its own Settings Catalog baseline in TenuVault. Route:
    readable) of the selected tenant. Its Settings Catalog policies become version 1 (source
    origin `snapshot`, `backupFolder` recorded). IDs, timestamps, assignments, scope tags and
    Graph annotations are removed.
-3. Editor (`get`, `save-version`): every policy and setting with a readable name (derived from the
-   setting definition ID; the packs carry no display names and no online lookup is made; the full
-   ID is always shown). Choice values (boolean-like choices as a toggle, other choices by option
-   name), text and whole numbers can be edited, settings and whole policies removed, and the
+3. Editor (`get`, `save-version`): every policy and setting with Intune's name, description,
+   category and option labels from the published Settings Catalog (`src/main/settings-catalog`,
+   catalog only, never Graph, so `get` needs no token); a setting the catalog lacks, or every
+   setting when no catalog could be read (`namesMissing`), shows a name derived from the setting
+   definition ID. The full ID is always shown. Choice values (boolean-like choices as a toggle,
+   other choices from the catalog's storable options, or by option name when it lists none), text
+   and whole numbers can be edited, settings and whole policies removed, and the
    baseline renamed. Every save needs a change note and creates an immutable new version; saving
-   from an older version than the current one is refused (409).
+   from an older version than the current one is refused (409). `get` also returns `settingNames`
+   (names and option labels only) for a deployment's change sets, a comparison's differences and
+   findings, and a baseline's rebase settings.
 4. Deploy (`deploy`, `change-...`): plans create and update operations against the target
    tenant's Settings Catalog policies, matched by name without version suffix (`policyMatchKey`),
    and freezes them in a change set (origin `custom-baseline`). Review, approval, apply with
@@ -80,9 +85,11 @@ Lets an organization keep its own Settings Catalog baseline in TenuVault. Route:
   (unknown), never as deviations or matches.
 - A policy kept in a rebase although the release dropped it is offered again (kept by default)
   in every later rebase.
-- Setting names are derived from the definition ID, not the Intune display name.
-- Other choice options than boolean-like ones are typed by option name; Microsoft Graph validates
-  the value on write and the engine's read-back reports a mismatch.
+- Setting names come from the published Settings Catalog only; a setting newer than the
+  published copy keeps a name derived from its definition ID.
+- Choices the catalog lists no options for are typed by option name; Microsoft Graph validates
+  the value on write and the engine's read-back reports a mismatch. Changing a choice does not add
+  or remove the child settings of an option.
 - A change set holds at most 25 operations; deploy larger baselines by selecting policies.
 - At most 50 versions and 200 policies per baseline.
 - Deployment status on the baseline is updated when the target tenant's records are synchronized
@@ -103,7 +110,7 @@ Reads and writes use the Graph beta endpoint and the delegated scope
 
 ## Manual verification
 
-1. Pro tenant: OpenIntuneBaseline > Your own baseline, choose Windows, select **Customize**. The app opens My baselines with version 1; the tenant is unchanged (no audit
+1. Pro tenant: OpenIntuneBaseline > Customise > Your own baseline, choose Windows, select **Customize**. The app opens My baselines with version 1; the tenant is unchanged (no audit
    entries, no new policies).
 2. Settings: expand a policy, change a boolean choice, an integer and a text value, remove a
    setting, rename the baseline, enter a note and save. Version 2 appears in History; version 1

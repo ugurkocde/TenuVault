@@ -4,8 +4,9 @@ import { AlertTriangle, ArrowRight, CheckCircle2, RefreshCw, Users, XCircle } fr
 import { cn } from "~/lib/utils"
 import { typeForFolder, type Item } from "../../../shared/intune/registry"
 import { assignmentsFor, assignsAnything, describeAssignment, excludesFor, mergeAssignments, REPORTS_SET_AS_DIRECT, sameAssignments } from "../../../shared/oib/assignments"
+import { deployedConflictPairs, overlappingConflictAssignments } from "../../../shared/oib/conflicts"
 import { policyTypeName } from "../../../shared/oib/licensing"
-import { OIB_PLATFORMS, type OibAssignMode, type OibPlatform, type OibPolicyAssignments, type OibRun } from "../../../shared/oib/types"
+import { OIB_PLATFORMS, type OibAssignMode, type OibAssignmentSnapshot, type OibPlatform, type OibPolicyAssignments, type OibRun } from "../../../shared/oib/types"
 import { PlanBadge } from "../UpgradeNote"
 import { AssignmentEditor, assignmentReady, assignmentSummary, assignmentTargets, groupNames, newAssignment, specFor, unknownGroups, type AssignmentData } from "./AssignmentEditor"
 import { button, card, errorText, listJoin, minutesAgo, oibRequest, PlatformPicker, platformsLabel, primary, Toggle, useOibTenant, versionsLabel, type Selections } from "./common"
@@ -17,6 +18,7 @@ import { LoadProgress, usePlatformLoader } from "./LoadProgress"
 import { joinRows, rowKey, StatusBadge, type MatchRow } from "./match-ui"
 import { BackupChoice, runSummary, useRecentBackup, type DeployOutcome } from "./ReviewDeploy"
 import { ChangeVersions } from "./Versions"
+import { ConflictNotice } from "./ConflictNotice"
 
 /**
  * Manage assignments: assign deployed OpenIntuneBaseline policies to device and user groups, add
@@ -44,10 +46,99 @@ export function ManageAssignments({ selections }: { selections: Selections }) {
   const [platforms, setPlatformsState] = useState<OibPlatform[]>(() => (tenant && chosenPlatforms.get(tenant.tenantId)) ?? [])
   const loader = usePlatformLoader(tenant, selections, platforms)
   const [selected, setSelected] = useState<Set<string>>(new Set())
+  const [snapshotRead, setSnapshotRead] = useState<{ key: string; busy: boolean; snapshots: OibAssignmentSnapshot[]; error: string }>({ key: "", busy: false, snapshots: [], error: "" })
   const stale = useRef(false)
   const rows = joinRows(loader.loaded).filter(assignable)
+  const snapshotTargets = loader.loaded.map(({ catalog, comparison }) => ({
+    catalog,
+    items: catalog.policies.flatMap(policy => {
+      const match = comparison.matches.find(item => item.source === policy.source)
+      return match?.tenant && match.tenant.folder === policy.folder && ["current", "outdated", "newer"].includes(match.status)
+        ? [{ source: policy.source, targetId: match.tenant.id }]
+        : []
+    }),
+  }))
+  const snapshotKey = JSON.stringify(snapshotTargets.map(({ catalog, items }) => [catalog.platform, catalog.commit, catalog.tag, items]))
+  const allPolicies = loader.loaded.flatMap(({ catalog }) => catalog.policies)
+  const deployedOibIds = new Set(loader.loaded.flatMap(({ catalog, comparison }) => {
+    const deployedSources = new Set(comparison.matches.filter(match => match.status !== "missing").map(match => match.source))
+    return catalog.policies.filter(policy => policy.oibId && deployedSources.has(policy.source)).map(policy => policy.oibId!)
+  }))
+  const currentConflicts = deployedConflictPairs(allPolicies, deployedOibIds)
+  const conflictTargets = loader.loaded.flatMap(({ catalog, comparison }) => catalog.policies.flatMap(policy => {
+    const match = comparison.matches.find(item => item.source === policy.source)
+    return policy.oibId && match?.tenant && match.status !== "missing"
+      ? [{ oibId: policy.oibId, source: policy.source, targetId: match.tenant.id, platform: catalog.platform, commit: catalog.commit, tag: catalog.tag }]
+      : []
+  })).filter((target, index, targets) => currentConflicts.some(pair => pair.first.oibId === target.oibId || pair.second.oibId === target.oibId)
+    && targets.findIndex(other => other.oibId === target.oibId) === index)
+  const resolvedConflictIds = new Set(conflictTargets.map(target => target.oibId.toUpperCase()))
+  const unresolvedConflictIds = [...new Set(currentConflicts.flatMap(pair => [pair.first.oibId, pair.second.oibId])
+    .filter(id => !resolvedConflictIds.has(id.toUpperCase())))]
+  const conflictTargetKey = JSON.stringify([conflictTargets.map(({ oibId, source, targetId, platform, commit, tag }) => [oibId, source, targetId, platform, commit, tag]), unresolvedConflictIds])
+  const conflictTargetsRef = useRef({ targets: conflictTargets, unresolved: unresolvedConflictIds })
+  conflictTargetsRef.current = { targets: conflictTargets, unresolved: unresolvedConflictIds }
+  const [conflictRead, setConflictRead] = useState<{ key: string; busy: boolean; assignments: Map<string, Item[]>; groupNames: Record<string, string>; error: string }>({
+    key: "", busy: false, assignments: new Map(), groupNames: {}, error: "",
+  })
   const allowed = can("replaceRestore")
   const accessMissing = useGroupAccessMissing(tenant, null)
+
+  useEffect(() => {
+    const { targets, unresolved } = conflictTargetsRef.current
+    if (!tenant || !targets.length) {
+      setConflictRead({ key: conflictTargetKey, busy: false, assignments: new Map(), groupNames: {},
+        error: unresolved.length ? `Could not identify a single deployed policy for OIBID${unresolved.length === 1 ? "" : "s"} ${unresolved.join(", ")}.` : "" })
+      return
+    }
+    let active = true
+    setConflictRead({ key: conflictTargetKey, busy: true, assignments: new Map(), groupNames: {}, error: "" })
+    const batches = new Map<OibPlatform, typeof targets>()
+    for (const target of targets) batches.set(target.platform, [...(batches.get(target.platform) ?? []), target])
+    void Promise.all([...batches].map(async ([platform, items]) => {
+      const { commit, tag } = items[0]!
+      const result = await oibRequest<{ policies: OibPolicyAssignments[]; groupNames: Record<string, string> }>({
+        action: "oib-assignments-read", tenantId: tenant.tenantId, appId: tenant.appId, platform, commit, ...(tag ? { tag } : {}),
+        items: items.map(({ source, targetId }) => ({ source, targetId })),
+      })
+      return { result, items }
+    })).then(parts => {
+      if (!active) return
+      const assignments = new Map<string, Item[]>()
+      const groupNames = Object.assign({}, ...parts.map(part => part.result.groupNames))
+      const errors = [...unresolved.map(id => `Could not identify a single deployed policy for OIBID ${id}.`), ...parts.flatMap(part => part.items.flatMap(target => {
+        const policy = part.result.policies.find(item => item.source === target.source && item.targetId === target.targetId)
+        if (policy?.error) return [`${policy.name}: ${policy.error}`]
+        if (!policy?.assignments) return [`${target.oibId}: assignments were not returned.`]
+        assignments.set(target.oibId, policy.assignments)
+        return []
+      }))]
+      setConflictRead({ key: conflictTargetKey, busy: false, assignments, groupNames, error: errors.join(" ") })
+    }).catch(error => {
+      if (active) setConflictRead({ key: conflictTargetKey, busy: false, assignments: new Map(), groupNames: {}, error: errorText(error, "The policy conflict assignments could not be read.") })
+    })
+    return () => { active = false }
+  }, [tenant?.tenantId, tenant?.appId, conflictTargetKey])
+
+  useEffect(() => {
+    if (!loader.settled || !tenant || !snapshotTargets.length) return
+    let active = true
+    setSnapshotRead({ key: snapshotKey, busy: true, snapshots: [], error: "" })
+    void Promise.all(snapshotTargets.map(({ catalog, items }) => oibRequest<OibAssignmentSnapshot>({
+      action: "oib-assignment-snapshot",
+      tenantId: tenant.tenantId,
+      appId: tenant.appId,
+      platform: catalog.platform,
+      commit: catalog.commit,
+      ...(catalog.tag ? { tag: catalog.tag } : {}),
+      items,
+    }))).then(snapshots => {
+      if (active) setSnapshotRead({ key: snapshotKey, busy: false, snapshots, error: "" })
+    }).catch(error => {
+      if (active) setSnapshotRead({ key: snapshotKey, busy: false, snapshots: [], error: errorText(error, "Assignment status could not be saved.") })
+    })
+    return () => { active = false }
+  }, [tenant?.tenantId, tenant?.appId, loader.settled, snapshotKey])
 
   // After a reload, drop selections that are no longer deployed.
   useEffect(() => {
@@ -94,6 +185,17 @@ export function ManageAssignments({ selections }: { selections: Selections }) {
         <ActionBar status={loader.line} back={{ onClick: () => goTo("platforms") }} />
       </> : <>
         {loader.failed.length > 0 && <div className="mb-5"><LoadProgress loader={loader} platforms={loader.failed} selections={selections} /></div>}
+        {currentConflicts.length > 0 && <div className="mb-4 space-y-3">
+          {conflictRead.key === conflictTargetKey && conflictRead.busy && <p role="status" className="text-sm text-gray-600">Checking assignments for conflicting policies…</p>}
+          {conflictRead.key === conflictTargetKey && !conflictRead.busy && conflictRead.error && <p role="alert" className="rounded-2xl bg-red-50 p-4 text-sm text-red-800">Could not fully check assignment overlap for conflicting policies. {conflictRead.error}</p>}
+          {conflictRead.key === conflictTargetKey && <ConflictNotice entries={overlappingConflictAssignments(currentConflicts, conflictRead.assignments).map(({ conflict, targets }) => ({
+            conflict,
+            detail: targets.map(target => target === "all-users" ? "both target all users" : target === "all-devices" ? "both target all devices" : `both target ${conflictRead.groupNames[target.slice("group:".length)] ?? target.slice("group:".length)}`).join(", "),
+          }))} title="Conflicting policies share assigned targets"
+          description="These conflicting policies are assigned to at least one of the same groups or broad targets." />}
+        </div>}
+        {snapshotRead.key === snapshotKey && snapshotRead.busy && <p role="status" className="mb-3 text-sm text-gray-600">Saving the assignment status for the Overview…</p>}
+        {snapshotRead.key === snapshotKey && snapshotRead.error && <p role="alert" className="mb-3 rounded-2xl bg-red-50 p-4 text-sm text-red-800">{snapshotRead.error} The Overview will keep showing the previous saved assignment status.</p>}
         <div className="flex flex-wrap items-center gap-2">
           <p className="flex-1 text-sm text-gray-600">{plural(rows.length, "deployed OIB policy", "deployed OIB policies")} found. Policies the tenant does not have, or that match more than one tenant policy, are not listed.</p>
           <button type="button" className={button} onClick={compare}><RefreshCw className="h-4 w-4" aria-hidden="true" />Compare again</button>

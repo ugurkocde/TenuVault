@@ -796,7 +796,7 @@ try {
   await screenshot("oib-versions")
   await click("Done")
 
-  await go("#/portal/oib/new", "Select the operating systems")
+  await go("#/portal/oib/deploy", "Select the operating systems")
   await click("Windows 11 devices")
   await sleep(300)
   await screenshot("oib-new-platforms")
@@ -822,7 +822,7 @@ try {
   await screenshot("oib-new-deploy")
 
   await go("#/portal/oib", "Deployment history")
-  await go("#/portal/oib/existing", "All OpenIntuneBaseline workflows")
+  await go("#/portal/oib/manage/existing", "OpenIntuneBaseline overview")
   await click("Windows 11 devices")
   await click("Compare")
   await assertText("Update available", 90000)
@@ -831,7 +831,7 @@ try {
   await screenshot("oib-existing")
 
   await go("#/portal/oib", "Deployment history")
-  await go("#/portal/oib/validate", "All OpenIntuneBaseline workflows")
+  await go("#/portal/oib/validate", "OpenIntuneBaseline overview")
   await click("Windows 11 devices")
   await click("Continue")
   await assertText("Validate all", 90000)

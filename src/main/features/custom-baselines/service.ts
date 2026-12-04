@@ -9,6 +9,10 @@ import { assessPolicySet } from "../../frameworks/service"
 import { loadNcsc } from "../../frameworks/ncsc"
 import { OIB_REPO, type OibPlatform } from "../../../shared/oib/types"
 import { replaceTenantVariables } from "../../../shared/oib/variables"
+import type { SettingNames } from "../../../shared/intune/drift"
+import { settingDefinitionIds } from "../../../shared/intune/settings-catalog"
+import { diffDefinitionIds } from "../../../shared/frameworks/cis-display"
+import { labelsOnly, resolveSettingNames } from "../../settings-catalog/names"
 import type { ListedRecord } from "../contracts"
 import type { FeatureDeps } from "../deps"
 import { DOMAINS } from "../domains"
@@ -245,10 +249,37 @@ export function getComparison(deps: FeatureDeps, tenantId: string, id: string): 
   return record
 }
 
-/** A version with its editor view (readable settings and value kinds). */
-export function versionView(version: VersionRecord) {
-  return { ...plainOf(version as VersionRecord & { history?: unknown }), policies: version.policies.map((policy) => ({ key: policy.key, name: policy.name, platforms: policy.snapshot.platforms ?? null, technologies: policy.snapshot.technologies ?? null, nonPortable: policy.nonPortable, settings: settingViews(policy) })) }
+/** A version with its editor view (readable settings and value kinds), named from `names` when given. */
+export function versionView(version: VersionRecord, names?: SettingNames) {
+  return { ...plainOf(version as VersionRecord & { history?: unknown }), policies: version.policies.map((policy) => ({ key: policy.key, name: policy.name, platforms: policy.snapshot.platforms ?? null, technologies: policy.snapshot.technologies ?? null, nonPortable: policy.nonPortable, settings: settingViews(policy, names) })) }
 }
+
+// Names for stored records come from the published Settings Catalog only, never from Graph, so
+// reading a baseline, comparison or deployment needs no token. Unnamed settings keep derived names.
+
+const versionNames = (version: VersionRecord) => resolveSettingNames(settingDefinitionIds(version.policies.map((policy) => policy.snapshot.settings)))
+
+/**
+ * A version's editor view with Intune's setting names, descriptions, categories and option
+ * labels. `namesMissing` says the catalog could not be read, so every name is derived.
+ */
+export async function namedVersionView(version: VersionRecord) {
+  const { names, failed } = await versionNames(version)
+  return { ...versionView(version, names), ...(failed ? { namesMissing: true as const } : {}) }
+}
+
+/** Setting names and option labels for the setting IDs a record lists, or undefined when the catalog names none of them. */
+export async function catalogLabels(ids: Iterable<string>): Promise<SettingNames | undefined> {
+  const { names } = await resolveSettingNames(ids)
+  return Object.keys(names.settings).length || Object.keys(names.options).length ? labelsOnly(names) : undefined
+}
+
+/** The root setting IDs of setting keys (`<id>`, or `<id>#<index>` for a repeated setting). */
+const idsOfKeys = (keys: string[]) => keys.map((key) => key.replace(/#.*$/, "")).filter(Boolean)
+
+export const rebaseSettingIds = (rebases: RebaseRecord[]) => idsOfKeys(rebases.flatMap((rebase) => rebase.entries.flatMap((entry) => entry.comparison?.settings.map((setting) => setting.key) ?? [])))
+export const comparisonSettingIds = (comparison: ComparisonRecord) => [...idsOfKeys((comparison.tenantPolicies ?? []).flatMap((policy) => policy.differences.map((difference) => difference.key))), ...(comparison.findings ?? []).map((finding) => finding.settingId)]
+export const changeSetSettingIds = (changeSets: ChangeSetRecord[]) => changeSets.flatMap((changeSet) => changeSet.operations.flatMap((operation) => operation.diff.flatMap(diffDefinitionIds)))
 
 // ---------------------------------------------------------------------------------------------
 // Creating baselines and versions
@@ -355,11 +386,13 @@ export async function fromSnapshot(deps: FeatureDeps, tenantId: string, input: {
  * Saves edits as a new immutable version. `fromVersion` must be the current version, so two
  * editors never overwrite each other's work silently. A rename alone is a version too.
  */
-export function saveVersion(deps: FeatureDeps, tenantId: string, id: string, input: { fromVersion: number; name: string | null; note: string; edits: Edit[] }, actor: Actor): Stored<BaselineRecord> {
+export async function saveVersion(deps: FeatureDeps, tenantId: string, id: string, input: { fromVersion: number; name: string | null; note: string; edits: Edit[] }, actor: Actor): Promise<Stored<BaselineRecord>> {
+  const current = getVersion(deps, tenantId, getBaseline(deps, tenantId, id), null)
+  const { names } = await versionNames(current)
+  // Re-read after the catalog lookup: another editor may have saved while it was in flight.
   const baseline = getBaseline(deps, tenantId, id)
-  if (input.fromVersion !== baseline.currentVersion) throw new FeatureError(`Version ${baseline.currentVersion} was saved after you started editing version ${input.fromVersion}. Reload and apply your edits again.`, 409)
-  const current = getVersion(deps, tenantId, baseline, null)
-  const policies = applyEdits(current.policies, input.edits)
+  if (input.fromVersion !== current.version || input.fromVersion !== baseline.currentVersion) throw new FeatureError(`Version ${baseline.currentVersion} was saved after you started editing version ${input.fromVersion}. Reload and apply your edits again.`, 409)
+  const policies = applyEdits(current.policies, input.edits, names)
   const name = input.name ?? current.name
   if (name === current.name && contentHash(policies) === current.contentHash) throw new FeatureError("Nothing changed; no version was saved.")
   return addVersion(deps, tenantId, baseline, { name, note: input.note, policies, base: current.base }, actor)
