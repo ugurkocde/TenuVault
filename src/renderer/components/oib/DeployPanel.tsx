@@ -112,6 +112,9 @@ export function RunsList({ tenant, empty, flow, onChanged, refreshKey = 0, onLoa
           <span>{run.kind === "fix" ? "Drift reset · " : run.kind === "assign" ? "Assignments · " : ""}{run.reference}<span className="ml-2 text-xs text-gray-500">{new Date(run.createdAt).toLocaleString()} · {runSummary(run)}</span></span>
           <button type="button" className={button} disabled={!!running || confirming === run.runId} title={running ? `${running.label} is still running` : undefined} aria-expanded={confirming === run.runId} onClick={() => { setConfirming(run.runId); setJustification(`Undo OpenIntuneBaseline run of ${new Date(run.createdAt).toLocaleString()}`) }}><Undo2 className="h-4 w-4" aria-hidden="true" />Undo</button>
         </div>
+        {run.created.filter(policy => policy.unassignedCopyOf).map(policy => <p key={policy.id} className="mt-1 text-gray-600">
+          {policy.name} (unassigned copy{policy.unassignedCopyOf && policy.unassignedCopyOf !== true ? ` of ${policy.unassignedCopyOf.name}` : ""})
+        </p>)}
         {confirming === run.runId && <div role="group" aria-label="Confirm undo" className="mt-3 flex flex-wrap items-center gap-3 rounded-2xl bg-amber-50 p-4 text-amber-950">
           <p className="min-w-0 flex-1">Undo this run in <strong className="font-medium">{tenant.name}</strong>: it {parts || "changes nothing"}. Nothing else is changed.{run.approvals?.length ? ` ${run.approvals.length === 1 ? "1 change still waits" : `${run.approvals.length} changes still wait`} for approval and ${run.approvals.length === 1 ? "is" : "are"} not undone; withdraw ${run.approvals.length === 1 ? "it" : "them"} in Waiting for approval.` : ""}</p>
           {approval && <div className="basis-full bg-white/60"><JustificationField value={justification} onChange={setJustification} /></div>}

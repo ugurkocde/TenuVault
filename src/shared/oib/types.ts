@@ -306,6 +306,8 @@ export interface RunObject {
   name: string
   warnings?: string[]
   partial?: boolean
+  /** Original policy of an unassigned copy. Older pending approvals may lack its name and ID. */
+  unassignedCopyOf?: { id: string; name: string } | true
   /** The groups a created or reassigned policy was assigned to, counted; absent when it stayed unassigned. */
   assignment?: { include: number; exclude: number }
   /** A created policy that should have been assigned, but whose creation did not finish cleanly: it may or may not be assigned. */
@@ -374,6 +376,11 @@ export interface OibRun {
   skipped?: { name: string; reason: string }[]
   /** Changes waiting for Multi Admin Approval; the run is kept while any is open. */
   approvals?: OibApproval[]
+}
+
+/** Run objects that can be tracked as installed baseline policies. */
+export function installedRunObjects(run: OibRun): RunObject[] {
+  return [...run.created.filter(policy => !policy.unassignedCopyOf), ...run.updated]
 }
 
 export interface UndoResult {

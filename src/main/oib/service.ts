@@ -15,7 +15,7 @@ import { compareToTenant, policyVersion } from "../../shared/oib/match"
 import { definitionIdsOf, describePolicy, policyChanges, type OibPolicyChanges, type OibPolicySettings } from "../../shared/oib/policy-settings"
 import { replaceTenantVariables } from "../../shared/oib/variables"
 import { AssignmentSpecError, REPORTS_SET_AS_DIRECT, alreadyTargeted, assignmentKey, assignmentsFor, excludesFor, assignsAnything, conflictingGroups, directAssignments, emptySpec, groupOf, mergeAssignments, oibScope, parseSpec, sameAssignments, writableAssignment, type OibAssignmentSpec } from "../../shared/oib/assignments"
-import { isFullValidation, OIB_BACKUP_REUSE_MINUTES, OIB_PLATFORMS, type DeployItem, type OibApproval, type ReassignedObject, type RunObject, type UpdatedObject, type OibAssignmentSnapshot, type OibAssignMode, type OibPolicyAssignments, type OibBackupChoice, type OibBackupOptions, type OibComparison, type OibUpdateReview, type OibPlatform, type OibProgress, type OibRecentBackup, type OibRun, type PolicyValidation, type TenantPolicy, type UndoResult, type ValidationRun } from "../../shared/oib/types"
+import { installedRunObjects, isFullValidation, OIB_BACKUP_REUSE_MINUTES, OIB_PLATFORMS, type DeployItem, type OibApproval, type ReassignedObject, type RunObject, type UpdatedObject, type OibAssignmentSnapshot, type OibAssignMode, type OibPolicyAssignments, type OibBackupChoice, type OibBackupOptions, type OibComparison, type OibUpdateReview, type OibPlatform, type OibProgress, type OibRecentBackup, type OibRun, type PolicyValidation, type TenantPolicy, type UndoResult, type ValidationRun } from "../../shared/oib/types"
 import { backupGaps, describeMissing, describeStatus, folderLabel } from "../backup/completeness"
 import { oibIdentity, sameOibIdentity, type OibIdentity } from "../../shared/oib/identity"
 import { activeOibCustomizations, annotateValidation, settingValueHash, tenantContentHash, versionAcceptance } from "./acceptance"
@@ -184,7 +184,8 @@ export function applyApprovedChange(run: OibRun, link: OibApprovalLink, outcome:
     case "create": {
       const planned = (link.entry as { assignment?: RunObject["assignment"] } | undefined)?.assignment
       const assigned = planned ? outcome.success ? { assignment: planned } : outcome.approvalId ? {} : { assignmentUnknown: true } : {}
-      upsert(run.created, { folder: link.folder, id, name: link.name, ...(partial ? { partial: true } : {}), ...warnings, ...assigned })
+      const copyOf = link.unassignedCopyOf ?? (link.fromExistingPolicy ? true as const : undefined)
+      upsert(run.created, { folder: link.folder, id, name: link.name, ...(copyOf && { unassignedCopyOf: copyOf }), ...(partial ? { partial: true } : {}), ...warnings, ...assigned })
       break
     }
     case "update": {
@@ -215,7 +216,7 @@ onApprovalSettled({
     const link = record.oib
     if (link) updateRun(record.tenantId, link.runId, (run) => {
       applyApprovedChange(run, link, outcome)
-      if (!outcome.success || outcome.approvalId || (link.action !== "create" && link.action !== "update")) return
+      if (!outcome.success || outcome.approvalId || link.fromExistingPolicy || (link.action !== "create" && link.action !== "update")) return
       const change = (link.entry as { customization?: CustomizationOutcome } | undefined)?.customization
       void saveInstall(run).then(installId => {
         if (change) saveCustomizationOutcome(run, change, installId)
@@ -463,7 +464,7 @@ async function compare(body: RecordJson): Promise<OibComparison> {
   const { token } = await tokenFor(body)
   const graph = graphCaller(token)
   const tenantPolicies = await inventory(graph, packFolders(pack))
-  const { matches, deprecated } = compareToTenant(pack.catalog.policies, pack.catalog.deprecated, tenantPolicies)
+  const { matches, deprecated } = compareToTenant(pack.catalog.policies, pack.catalog.deprecated, managedPolicies(tenant, tenantPolicies))
   const now = features?.now() ?? new Date()
   const records = features ? listCustomizations(features, tenant) : []
   const candidates = matches.filter(match => match.status === "outdated" && match.tenant &&
@@ -565,6 +566,13 @@ function readRuns(tenant: string): OibRun[] {
   } catch {
     return []
   }
+}
+
+/** Copies belong to deployment history and should not become the target of an update or drift fix. */
+function managedPolicies(tenant: string, policies: TenantPolicy[]): TenantPolicy[] {
+  const copies = new Set(readRuns(tenant).flatMap(run => run.created.filter(policy => policy.unassignedCopyOf)
+    .map(policy => `${policy.folder}:${policy.id.toLowerCase()}`)))
+  return policies.filter(policy => !copies.has(`${policy.folder}:${policy.id.toLowerCase()}`))
 }
 
 /**
@@ -805,7 +813,7 @@ interface CustomizationOutcome {
 
 async function saveInstall(run: OibRun, pack?: LoadedPack): Promise<string | null> {
   if (!features || (run.kind !== "deploy" && run.kind !== "fix")) return null
-  const recorded = run.kind === "fix" ? run.created : [...run.created, ...run.updated]
+  const recorded = run.kind === "fix" ? run.created.filter(entry => !entry.unassignedCopyOf) : installedRunObjects(run)
   if (!recorded.some(entry => !entry.partial)) return null
   const sources = {
     ...defaultSources,
@@ -1038,14 +1046,15 @@ async function deploy(body: RecordJson, kind: OibRun["kind"]): Promise<OibRun> {
             continue
           }
           if (unassignedCreator) {
-            const link: OibApprovalLink = { runId: run.runId, key: randomUUID(), action: "create", kind, name: policy.name, folder: policy.folder, fromExistingPolicy: true }
+            const unassignedCopyOf = { id: item.targetId!, name: previousName }
+            const link: OibApprovalLink = { runId: run.runId, key: randomUUID(), action: "create", kind, name: policy.name, folder: policy.folder, fromExistingPolicy: true, unassignedCopyOf }
             const { id: _existingId, roleScopeTagIds: _existingTags, ...copy } = snapshot
             const outcome = await unassignedCreator.restore(path, {
               ...copy, [type.nameKey]: policy.name, ...(Array.isArray(policy.snapshot.roleScopeTagIds) && { roleScopeTagIds: policy.snapshot.roleScopeTagIds }), assignments: [],
             }, link)
             if (outcome.policyId) {
               existing.push({ folder: policy.folder, id: outcome.policyId, name: policy.name, oibId: item.meta?.oibId })
-              run.created.push({ folder: policy.folder, id: outcome.policyId, name: policy.name,
+              run.created.push({ folder: policy.folder, id: outcome.policyId, name: policy.name, unassignedCopyOf,
                 ...(outcome.partial ? { partial: true } : {}), ...(outcome.warnings?.length ? { warnings: outcome.warnings } : {}) })
               saveRun(run)
             }
@@ -1123,8 +1132,8 @@ function assignTargets(value: unknown, reviewed = false): Array<{ source: string
  * current inventory: a target that is no longer the match (a newer copy appeared, or the match
  * became ambiguous) is not changed.
  */
-async function currentMatches(graph: GraphCall, pack: LoadedPack, folders: string[]): Promise<Map<string, string>> {
-  const { matches } = compareToTenant(pack.catalog.policies, pack.catalog.deprecated, await inventory(graph, folders))
+async function currentMatches(graph: GraphCall, tenant: string, pack: LoadedPack, folders: string[]): Promise<Map<string, string>> {
+  const { matches } = compareToTenant(pack.catalog.policies, pack.catalog.deprecated, managedPolicies(tenant, await inventory(graph, folders)))
   return new Map(matches.flatMap((match) => (match.tenant ? [[match.source, match.tenant.id.toLowerCase()] as const] : [])))
 }
 
@@ -1141,11 +1150,11 @@ function assignableType(folder: string) {
 /** The current direct assignments of deployed policies, with group and filter names where they can be read. */
 async function readAssignments(body: RecordJson): Promise<{ policies: OibPolicyAssignments[]; groupNames: Record<string, string>; filterNames: Record<string, string>; groupsReadable: boolean }> {
   const platform = platformOf(body.platform)
-  tenantOf(body.tenantId)
+  const tenant = tenantOf(body.tenantId)
   const targets = assignTargets(body.items)
   const pack = await loadPack(platform, body.commit, body.tag)
   const graph = graphCaller((await tokenFor(body)).token)
-  const matched = await currentMatches(graph, pack, [...new Set(targets.flatMap(({ source }) => pack.items.get(source)?.folder ?? []))])
+  const matched = await currentMatches(graph, tenant, pack, [...new Set(targets.flatMap(({ source }) => pack.items.get(source)?.folder ?? []))])
   const policies: OibPolicyAssignments[] = []
   for (const { source, targetId } of targets) {
     const policy = pack.items.get(source)
@@ -1219,7 +1228,7 @@ async function assign(body: RecordJson): Promise<OibRun> {
       const backupFolder = await backupStage(body, tenant, backup, written, report)
       // Matched right before the writes, so a copy added during the backup is seen.
       report({ stage: "Checking the deployed policies" })
-      const matched = await currentMatches(graph, pack, written)
+      const matched = await currentMatches(graph, tenant, pack, written)
       // The run's own record is the journal of these writes: the restore write journal would replay an
       // old answer for an identical later write instead of sending it.
       // A token taken now, after the backup: the writer never refreshes and resends (see noRetry).
@@ -1697,7 +1706,7 @@ async function acceptVersion(body: RecordJson) {
   const { token } = await tokenFor(body)
   const graph = graphCaller(token)
   const inventoryItems = await inventory(graph, packFolders(pack))
-  const { matches } = compareToTenant(pack.catalog.policies, pack.catalog.deprecated, inventoryItems)
+  const { matches } = compareToTenant(pack.catalog.policies, pack.catalog.deprecated, managedPolicies(tenant, inventoryItems))
   const match = matches.find(match => match.source === body.source && match.tenant?.id === body.targetId && match.status === "outdated")
   if (!match?.tenant) throw new FrameworkError("This policy no longer has an update available. Compare again.", 409)
   const { name, identity, version, hash } = await versionEvidence(graph, platform, match.tenant)

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import { ArrowRight, Clock3, RefreshCw } from "lucide-react"
 import { Link } from "react-router-dom"
 import { useSelectedTenant } from "~/contexts/TenantContext"
-import { isFullValidation, OIB_PLATFORMS, type OibAssignmentSnapshot, type OibComparison, type OibPlatform, type OibRun, type OibVersions, type ValidationRun } from "../../../shared/oib/types"
+import { installedRunObjects, isFullValidation, OIB_PLATFORMS, type OibAssignmentSnapshot, type OibComparison, type OibPlatform, type OibRun, type OibVersions, type ValidationRun } from "../../../shared/oib/types"
 import { platformStatus } from "../../../shared/oib/versions"
 import { listCustomBaselines, type Baseline } from "../../features/custom-baselines/api"
 import { EarlierComparisons } from "./EarlierComparisons"
@@ -117,7 +117,7 @@ export function OibOverview({ tenant, versions, checkingVersions, onRefreshVersi
   const recentRuns = (data.runs ?? []).slice(0, 5)
 
   const stockUpdates = versions ? platforms.flatMap(platform => {
-    const run = data.runs?.find(run => run.platform === platform && run.kind === "deploy" && [...run.created, ...run.updated].some(policy => !policy.partial))
+    const run = data.runs?.find(run => run.platform === platform && run.kind === "deploy" && installedRunObjects(run).some(policy => !policy.partial))
     const release = availablePolicyUpdate(versions, platform, comparisonByPlatform.get(platform), run)
     return release ? [{ platform, release }] : []
   }) : []

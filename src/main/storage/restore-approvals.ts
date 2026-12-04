@@ -16,6 +16,7 @@ export interface OibApprovalLink {
   kind: "deploy" | "fix" | "assign" | "undo"
   /** Creates an unassigned copy from a paid update or drift fix. */
   fromExistingPolicy?: boolean
+  unassignedCopyOf?: { id: string; name: string }
   name: string
   folder: string
   /** What the run records once the change is applied (an update's previous version, an assignment change's lists). */

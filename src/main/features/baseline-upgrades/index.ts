@@ -1,3 +1,4 @@
+import { installedRunObjects } from "../../../shared/oib/types"
 import { catalogLabels, changeSetSettingIds } from "../custom-baselines/service"
 import type { RouteModule } from "../../api/host"
 import { isGraphId } from "../../../shared/security"
@@ -86,7 +87,10 @@ export function routes(deps: FeatureDeps, sources: BaselineSources = defaultSour
         runs = []
       }
       const recorded = new Set(listInstalls(deps, tenantId).flatMap((install) => (install.origin.type === "quickstart" ? [install.origin.runId] : [])))
-      return { runs: runs.map((run) => ({ runId: run.runId, platform: run.platform, reference: run.reference, createdAt: run.createdAt, policies: run.created.length + run.updated.length, recorded: recorded.has(run.runId) })) }
+      return { runs: runs.flatMap(run => {
+        const policies = installedRunObjects(run).length
+        return policies ? [{ runId: run.runId, platform: run.platform, reference: run.reference, createdAt: run.createdAt, policies, recorded: recorded.has(run.runId) }] : []
+      }) }
     },
     "record-install": async ({ tenantId, body, actor }) => {
       if (body.origin === "quickstart") return { install: await recordQuickStartInstall(deps, sources, tenantId, idOf(body, "runId"), actor) }
