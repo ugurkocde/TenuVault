@@ -81,22 +81,22 @@ export function TenantConflictPanel({ tenant, refreshKey = 0 }: { tenant: OibTen
 
   return <div className="mt-5 border-t border-gray-100 pt-5">
     <div className="flex flex-wrap items-center justify-between gap-3">
-      <h4 className="font-medium text-gray-900">Tenant conflict scan</h4>
+      <h4 className="font-medium text-gray-900 text-balance">Tenant conflict scan</h4>
       <button type="button" className={button} onClick={() => void rescan()} disabled={busy} aria-busy={busy}>{busy ? "Scanning tenant policies..." : scan ? "Rescan tenant" : "Scan tenant"}</button>
     </div>
-    <p className="mt-1 text-sm text-gray-600">Check whether other policies set the same settings as your deployed OIB policies. The scan is read-only.</p>
-    {busy && <p role="status" className="mt-2 text-sm text-blue-700">Reading policies and assignments. Large tenants can take several minutes.{scan ? " Previous results remain below until the scan finishes." : ""}</p>}
-    {error && <p role="alert" className="mt-3 rounded-2xl bg-red-50 p-3 text-sm text-red-800">{error}</p>}
-    {loading && <p role="status" className="mt-2 text-sm text-gray-500">Loading saved setting overlaps...</p>}
-    {!scan && !loading && !error && <p className="mt-2 text-sm text-gray-500">Not scanned yet. Run a scan to check for potential conflicts and duplicate settings.</p>}
+    <p className="mt-1 text-sm text-gray-600 text-pretty">Check whether other policies set the same settings as your deployed OIB policies. The scan is read-only.</p>
+    {busy && <p role="status" className="mt-2 text-sm text-blue-700 text-pretty">Reading policies and assignments. Large tenants can take several minutes.{scan ? " Previous results remain below until the scan finishes." : ""}</p>}
+    {error && <p role="alert" className="mt-3 rounded-2xl bg-red-50 p-3 text-sm text-red-800 text-pretty">{error}</p>}
+    {loading && <p role="status" className="mt-2 text-sm text-gray-500 text-pretty">Loading saved setting overlaps...</p>}
+    {!scan && !loading && !error && <p className="mt-2 text-sm text-gray-500 text-pretty">Not scanned yet. Run a scan to check for potential conflicts and duplicate settings.</p>}
     {scan && <>
-      <p className="mt-3 text-sm font-medium">{conflicts} {conflicts === 1 ? "setting conflicts" : "settings conflict"} with other policies, {duplicates} {duplicates === 1 ? "is a duplicate" : "are duplicates"}.</p>
-      <p className="mt-1 text-xs text-gray-500">Saved scan: <time dateTime={scan.scannedAt}>{new Date(scan.scannedAt).toLocaleString()}</time></p>
-      {!scan.policies.some(policy => policy.origin === "oib") && <p role="status" className="mt-2 text-sm text-amber-800">The scan found no deployed OIB policies to compare. For older deployments, compare policies in Manage and scan again.</p>}
+      <p className="mt-3 text-sm text-pretty">{conflicts} {conflicts === 1 ? "setting conflicts" : "settings conflict"} with other policies, {duplicates} {duplicates === 1 ? "is a duplicate" : "are duplicates"}.</p>
+      <p className="mt-1 text-xs text-gray-500 text-pretty">Saved scan: <time dateTime={scan.scannedAt}>{new Date(scan.scannedAt).toLocaleString()}</time></p>
+      {!scan.policies.some(policy => policy.origin === "oib") && <p role="status" className="mt-2 text-sm text-amber-800 text-pretty">The scan found no deployed OIB policies to compare. For older deployments, compare policies in Manage and scan again.</p>}
       {findings.length > 0 && <button type="button" className={`${button} mt-3`} onClick={review}>Review settings</button>}
       <details className="mt-4 text-sm text-gray-600">
         <summary className="cursor-pointer font-medium">What this scan covers</summary>
-        {scan.omittedFindings > 0 && <p className="mt-2 text-amber-800">{scan.omittedFindings.toLocaleString()} additional findings could not be shown.</p>}
+        {scan.omittedFindings > 0 && <p className="mt-2 text-amber-800 text-pretty">{scan.omittedFindings.toLocaleString()} additional findings could not be shown.</p>}
         <ul className="mt-2 list-disc space-y-1 pl-5">{scan.limitations.map(note => <li key={note}>{note}</li>)}</ul>
         <ul className="mt-3 space-y-2">{scan.coverage.map(entry => <li key={entry.folder}>
           <strong className="font-medium">{entry.label}</strong>: {entry.status}{entry.status !== "unsupported" && ` (${entry.read} of ${entry.listed} policies read, ${entry.settings} comparable settings)`}
@@ -108,8 +108,8 @@ export function TenantConflictPanel({ tenant, refreshKey = 0 }: { tenant: OibTen
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogContent className="max-h-[90vh] max-w-5xl overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>Tenant conflicts and duplicates</DialogTitle>
-          <DialogDescription>Conflicts use different values. Duplicates use the same value. Check the assignments to see which devices or users may be affected.</DialogDescription>
+          <DialogTitle className="text-balance font-medium tracking-tight">Tenant conflicts and duplicates</DialogTitle>
+          <DialogDescription className="text-pretty">Conflicts use different values. Duplicates use the same value. Check the assignments to see which devices or users may be affected.</DialogDescription>
         </DialogHeader>
         <FilterChips label="Finding type" value={kind} onChange={value => { setKind(value); setPage(0) }} options={[{ value: "conflict", label: "Conflicts", count: conflicts }, { value: "duplicate", label: "Duplicates", count: duplicates }]} />
         <label className="flex items-center gap-2 text-sm text-gray-600">
@@ -117,10 +117,10 @@ export function TenantConflictPanel({ tenant, refreshKey = 0 }: { tenant: OibTen
           Assigned only
         </label>
         <SearchInput label="Search findings" value={query} onChange={value => { setQuery(value); setPage(0) }} placeholder="Policy, setting or value" />
-        <p role="status" className="text-xs text-gray-500">{groups.size} matching {groups.size === 1 ? "setting" : "settings"}.</p>
+        <p role="status" className="text-xs text-gray-500 text-pretty">{groups.size} matching {groups.size === 1 ? "setting" : "settings"}.</p>
         <ul className="space-y-4">{shown.map(group => {
           const first = group[0]!
-          return <li key={first.settingId} className="space-y-2 rounded-2xl border border-gray-200 p-4 text-sm">
+          return <li key={first.settingId} className="space-y-2 rounded-2xl border border-gray-200 p-4 text-[13px]">
             <SettingName settingKey={first.settingId} label={first.label} category={first.category} description={first.description} technical={
               group.map(finding => {
                 const stock = policies.get(finding.oibKey)
@@ -130,10 +130,10 @@ export function TenantConflictPanel({ tenant, refreshKey = 0 }: { tenant: OibTen
                 </div>
               })
             } />
-            <ul className="space-y-1">{group.map((finding, index) => <li key={index}>{conflictSentence(finding, policies.get(finding.oibKey), policies.get(finding.otherKey))}</li>)}</ul>
+            <ul className="space-y-1 text-pretty">{group.map((finding, index) => <li key={index}>{conflictSentence(finding, policies.get(finding.oibKey), policies.get(finding.otherKey))}</li>)}</ul>
           </li>
         })}</ul>
-        {!shown.length && <p className="text-sm text-gray-500">No settings match these filters.</p>}
+        {!shown.length && <p className="text-sm text-gray-500 text-pretty">No settings match these filters.</p>}
         {groups.size > PAGE_SIZE && <div className="flex gap-2">
           <button type="button" className={button} disabled={page === 0} onClick={() => setPage(page - 1)}>Previous</button>
           <button type="button" className={button} disabled={(page + 1) * PAGE_SIZE >= groups.size} onClick={() => setPage(page + 1)}>Next</button>

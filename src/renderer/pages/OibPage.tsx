@@ -91,11 +91,10 @@ export default function OibPage() {
 
   return <div className="mx-auto max-w-6xl p-6 lg:p-8">
     <div className="mb-6">
-      <p className="mb-3 text-xs font-medium text-gray-500">Baseline deployment and validation</p>
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <h1 className="text-4xl font-medium tracking-tight text-gray-900">OpenIntuneBaseline</h1>
-          <p className="mt-3 max-w-2xl text-lg text-gray-500">Deploy, compare, validate and assign the community OpenIntuneBaseline security policies in {tenant?.name ?? "your tenant"}.</p>
+          <h1 className="text-4xl font-medium tracking-tight text-gray-900 text-balance leading-tight">OpenIntuneBaseline</h1>
+          <p className="mt-3 max-w-2xl text-sm text-gray-500 text-pretty">Deploy, compare, validate and assign the community OpenIntuneBaseline security policies in {tenant?.name ?? "your tenant"}.</p>
         </div>
         <a href={`https://github.com/${OIB_REPO}`} target="_blank" rel="noreferrer" className={button}>Source <ExternalLink className="h-4 w-4" aria-hidden="true" /></a>
       </div>
@@ -103,17 +102,17 @@ export default function OibPage() {
         {selections ? <p>
           Versions: {selectionsLabel(selections)}.{" "}
           {workflow ? "Change them in the first step of the workflow." : !picking && <button type="button" className="underline" onClick={() => setPicking(true)}>Change versions</button>}
-        </p> : error ? !workflow && <p role="alert" className="text-red-800">{error} {retryButton()}</p> : <p role="status">Checking the OpenIntuneBaseline releases…</p>}
+        </p> : error ? !workflow && <p role="alert" className="text-red-800 text-pretty">{error} {retryButton()}</p> : <p role="status">Checking the OpenIntuneBaseline releases…</p>}
         {/* Retrying inside a workflow could change the versions and restart it, so only the overview and Customise offer it. */}
         {versions?.warning && <NoticeCard className="mt-2" summary="Showing previously loaded OpenIntuneBaseline versions." tone="warning" details={versions.warning} action={!workflow && retryButton()} />}
         {/* Workflows show these notes for their platforms next to Change versions. */}
-        {!workflow && notes?.info && <p className="mt-2">{notes.info}</p>}
+        {!workflow && notes?.info && <p className="mt-2 text-pretty">{notes.info}</p>}
         {!workflow && notes?.warning && <NoticeCard className="mt-2" tone="warning" summary="Test the selected baseline versions in a pilot tenant." details={notes.warning} />}
-        <p className="mt-2">Content: SkipToTheEndpoint and contributors, <a href={`https://github.com/${OIB_REPO}/blob/main/LICENSE`} target="_blank" rel="noreferrer" className="underline">GPL-3.0</a>.</p>
+        <p className="mt-2 text-pretty">Content: SkipToTheEndpoint and contributors, <a href={`https://github.com/${OIB_REPO}/blob/main/LICENSE`} target="_blank" rel="noreferrer" className="underline">GPL-3.0</a>.</p>
       </div>
       {picking && !workflow && versions && selections && <VersionsPanel className="mt-4 rounded-3xl border-0 p-7 shadow-[0_1px_2px_rgba(22,21,20,0.04)]" versions={versions} selections={selections} allowPrerelease={allowPrerelease} onAllowPrereleaseChange={setAllowPrerelease} onCancel={() => setPicking(false)} onDone={value => { choose(value); setPicking(false) }} />}
     </div>
-    {!tenant && <p role="status" className="rounded-3xl bg-amber-50 px-6 py-5 text-sm text-amber-950">Choose a connected tenant using the sidebar.</p>}
+    {!tenant && <p role="status" className="rounded-3xl bg-amber-50 px-6 py-5 text-sm text-amber-950 text-pretty">Choose a connected tenant using the sidebar.</p>}
     {tenant && !page && <>
       <div className="mb-6 empty:hidden"><OibApprovals tenantId={tenant.tenantId} /></div>
       <OibOverview key={tenant.tenantId} tenant={tenant} versions={versions} checkingVersions={checking} onRefreshVersions={() => loadVersions(true)} />
@@ -126,12 +125,12 @@ export default function OibPage() {
       </nav>}
       {page === "customise" ? <CustomizeCard selections={selections} versions={versions} />
         : !selections ? error
-        ? <section className={card} aria-labelledby="versions-error"><h2 id="versions-error" className="text-lg font-medium text-gray-900">The OpenIntuneBaseline versions could not be loaded</h2>
+        ? <section className={card} aria-labelledby="versions-error"><h2 id="versions-error" className="text-lg font-medium text-gray-900 text-balance tracking-tight leading-tight">The OpenIntuneBaseline versions could not be loaded</h2>
           <NoticeCard className="mt-3" tone="error" summary="OpenIntuneBaseline versions could not be loaded." details={error} />
-          <p className="mt-3 text-sm text-gray-600">The workflow needs the list of published releases from GitHub to continue.</p>
+          <p className="mt-3 text-sm text-gray-600 text-pretty">The workflow needs the list of published releases from GitHub to continue.</p>
           <button type="button" className={`${button} mt-5`} disabled={checking} aria-busy={checking} onClick={() => loadVersions(true)}><RotateCcw className={checking ? "h-4 w-4 animate-spin" : "h-4 w-4"} aria-hidden="true" />{checking ? "Retrying…" : "Retry"}</button>
         </section>
-        : <p role="status" className="text-sm text-gray-500">Checking the OpenIntuneBaseline releases…</p>
+        : <p role="status" className="text-sm text-gray-500 text-pretty">Checking the OpenIntuneBaseline releases…</p>
         : <VersionsContext.Provider value={{ versions: versions!, selections, choose, allowPrerelease, setAllowPrerelease }}>
           <div key={`${tenant.tenantId}:${JSON.stringify(selections)}`}>
             {page === "deploy" && <NewDeployment selections={selections} />}
@@ -162,9 +161,9 @@ export function CustomizeCard({ selections, versions }: { selections: Selections
   return <section className={`${card} mt-6`} aria-labelledby="customize-title">
     <div className="flex flex-wrap items-center gap-3">
       <span className="flex size-10 items-center justify-center rounded-full bg-secondary text-foreground" aria-hidden="true"><PencilRuler className="h-[18px] w-[18px]" /></span>
-      <h2 id="customize-title" className="text-lg font-medium">Your own baseline</h2>
+      <h2 id="customize-title" className="text-lg font-medium text-balance tracking-tight leading-tight">Your own baseline</h2>
     </div>
-    <p className="mt-2 text-sm text-gray-600">Customize stores the supported Settings Catalog policies of a platform, at the version selected above, as your organization's own baseline under <Link to="/portal/baselines" className="text-blue-700 hover:underline">My baselines</Link>, where you edit settings in versions, compare them with newer OIB versions and deploy them through a reviewed change set. It does not change the tenant.</p>
+    <p className="mt-2 text-sm text-gray-600 text-pretty">Customize stores the supported Settings Catalog policies of a platform, at the version selected above, as your organization's own baseline under <Link to="/portal/baselines" className="text-blue-700 hover:underline">My baselines</Link>, where you edit settings in versions, compare them with newer OIB versions and deploy them through a reviewed change set. It does not change the tenant.</p>
     <div className="mt-4 flex flex-wrap items-center gap-3">
       <label className="text-sm text-gray-700">Platform
         <select value={platform} disabled={!!task.busy} onChange={e => setPlatform(e.target.value as OibPlatform)} className="ml-2 h-10 rounded-full border border-gray-300 bg-white px-4 text-sm">

@@ -49,13 +49,13 @@ export function RebasePanel({ tenant, baseline, rebases, settingNames, allowed, 
   }
   const pending = Object.values(settings).some((entry) => Object.keys(entry).length) || Object.keys(policies).length > 0
 
-  if (baseline.origin !== "oib") return <section className={card}><p className="text-sm text-gray-600 dark:text-gray-400">This company baseline comes from a tenant snapshot and has no upstream release. Compare it with frameworks under Compare.</p></section>
+  if (baseline.origin !== "oib") return <section className={card}><p className="text-[13px] text-gray-600 dark:text-gray-400 text-pretty">This company baseline comes from a tenant snapshot and has no upstream release. Compare it with frameworks under Compare.</p></section>
 
   return (
     <div className="space-y-6">
       <section aria-label="Releases" className={card}>
-        <h3 className="text-lg font-medium text-gray-900 dark:text-gray-100">1. Review changes</h3>
-        <p className="text-sm text-gray-600 dark:text-gray-400">Compare your baseline with a newer OIB release. Your edits carry forward. When both versions changed the same setting, you choose which value to use.</p>
+        <h3 className="text-lg font-medium text-gray-900 dark:text-gray-100 text-balance tracking-tight leading-tight">1. Review changes</h3>
+        <p className="text-[13px] text-gray-600 dark:text-gray-400 text-pretty">Compare your baseline with a newer OIB release. Your edits carry forward. When both versions changed the same setting, you choose which value to use.</p>
         {allowed && (
           <div className="flex flex-wrap items-center gap-2">
             <Button type="button" variant="outline" disabled={busy} onClick={() => void run(async () => {
@@ -76,8 +76,8 @@ export function RebasePanel({ tenant, baseline, rebases, settingNames, allowed, 
           <section key={rebase.id} aria-label={rebase.title} className={card}>
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
-                <h3 className="text-lg font-medium text-gray-900 dark:text-gray-100">{editable ? "2. Choose what to keep" : rebase.title}</h3>
-                <p className="text-sm text-gray-500">{editable ? "Choose your value or the new release value wherever they differ, then save an updated version." : rebase.summary}</p>
+                <h3 className="text-lg font-medium text-gray-900 dark:text-gray-100 text-balance tracking-tight leading-tight">{editable ? "2. Choose what to keep" : rebase.title}</h3>
+                <p className="text-sm text-gray-500 text-pretty">{editable ? "Choose your value or the new release value wherever they differ, then save an updated version." : rebase.summary}</p>
               </div>
               <Chip tone={rebase.status === "applied" ? "success" : rebase.status === "review" ? "warning" : rebase.status === "discarded" ? "neutral" : "coral"}>{rebase.status}</Chip>
             </div>
@@ -95,7 +95,7 @@ export function RebasePanel({ tenant, baseline, rebases, settingNames, allowed, 
                     </button>
                     {expanded && (
                       <div className="mt-3 space-y-3">
-                        {entry.blockers.map((blocker) => <p key={blocker} className="rounded-2xl bg-amber-50 p-2 text-xs text-amber-900 dark:bg-amber-950/40 dark:text-amber-200">{blocker}</p>)}
+                        {entry.blockers.map((blocker) => <p key={blocker} className="rounded-2xl bg-amber-50 p-2 text-xs text-amber-900 dark:bg-amber-950/40 dark:text-amber-200 text-pretty">{blocker}</p>)}
                         {choices.length > 0 && (
                           <label className="flex flex-wrap items-center gap-2 text-xs text-gray-700 dark:text-gray-300">Decision
                             <select disabled={!editable} value={policies[entry.key] ?? entry.choice ?? ""} onChange={(event) => setPolicies({ ...policies, [entry.key]: event.target.value })} className="rounded-full border border-gray-200 bg-white px-2 py-1 dark:border-gray-700 dark:bg-gray-900">
@@ -129,7 +129,7 @@ export function RebasePanel({ tenant, baseline, rebases, settingNames, allowed, 
                                 ))}
                               </tbody>
                             </table>
-                            {entry.comparison.counts.unchanged > 0 && <p className="mt-1 text-xs text-gray-500">{entry.comparison.counts.unchanged} unchanged settings are not listed.</p>}
+                            {entry.comparison.counts.unchanged > 0 && <p className="mt-1 text-xs text-gray-500 text-pretty">{entry.comparison.counts.unchanged} unchanged settings are not listed.</p>}
                           </div>
                         )}
                       </div>
@@ -149,8 +149,8 @@ export function RebasePanel({ tenant, baseline, rebases, settingNames, allowed, 
         )
       })}
       <section aria-label="Deploy the updated version" className={card}>
-        <h3 className="text-lg font-medium text-gray-900 dark:text-gray-100">3. Deploy</h3>
-        <p className="text-sm text-gray-600 dark:text-gray-400">New policies start unassigned by default. Review the deployment before applying it.</p>
+        <h3 className="text-lg font-medium text-gray-900 dark:text-gray-100 text-balance tracking-tight leading-tight">3. Deploy</h3>
+        <p className="text-[13px] text-gray-600 dark:text-gray-400 text-pretty">New policies start unassigned by default. Review the deployment before applying it.</p>
         {allowed && <Button type="button" variant="outline" disabled={!readyToDeploy || !!active || busy} onClick={onDeploy}>Review deployment</Button>}
       </section>
     </div>

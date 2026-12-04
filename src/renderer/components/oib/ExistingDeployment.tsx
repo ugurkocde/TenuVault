@@ -239,7 +239,7 @@ export function ExistingDeployment({ selections, updatePlatform, onLeaveUpdate }
           })}>Export CSV</button>
           <button ref={exportButton} type="button" className={button} disabled={pdf.saving || !rows.length} onClick={() => void pdf.save(() => savePdf(comparisonReport(loader.loaded, tenant.tenantId, tenant.name), `OIB existing deployment comparison ${tenant.name} ${new Date().toISOString().slice(0, 10)}`))}><FileText className="h-4 w-4" aria-hidden="true" />Export PDF</button>
         </div>
-        {acceptanceError && <p role="alert" className="mt-3 text-sm text-red-800">{acceptanceError}</p>}
+        {acceptanceError && <p role="alert" className="mt-3 text-sm text-red-800 text-pretty">{acceptanceError}</p>}
         <ul className="mt-4 divide-y divide-gray-100 overflow-hidden rounded-2xl bg-gray-50">{shown.map(r => {
           const k = rowKey(r), mode = selected.get(k), reason = disabledReason(r)
           const catalog = loader.loaded.find(l => l.catalog.platform === r.platform)?.catalog
@@ -249,8 +249,8 @@ export function ExistingDeployment({ selections, updatePlatform, onLeaveUpdate }
           return <li key={k} className="flex flex-wrap items-start gap-3 p-3 text-sm">
             <input type="checkbox" aria-label={`Select ${r.policy.name}`} checked={!!mode} disabled={!!reason} title={reason} onChange={() => toggle(r)} className="mt-1 h-4 min-h-0 w-4 shrink-0" />
             <div className="min-w-0 flex-1">
-              <p className="text-gray-900">{r.policy.name}<span className="ml-2 text-xs text-gray-500">{OIB_PLATFORMS[r.platform].label} · {policyTypeName(r.policy.policyType)}</span></p>
-              {r.match.tenant && <p className="mt-1 text-xs text-gray-600">Tenant policy: {r.match.tenant.name}</p>}
+              <p className="text-gray-900 text-pretty">{r.policy.name}<span className="ml-2 text-xs text-gray-500">{OIB_PLATFORMS[r.platform].label} · {policyTypeName(r.policy.policyType)}</span></p>
+              {r.match.tenant && <p className="mt-1 text-xs text-gray-600 text-pretty">Tenant policy: {r.match.tenant.name}</p>}
               <div className="mt-1"><StatusBadge match={r.match} /></div>
               {r.match.status === "outdated" && <div className="mt-2 text-xs">
                 {r.match.accepted ? <>
@@ -258,9 +258,9 @@ export function ExistingDeployment({ selections, updatePlatform, onLeaveUpdate }
                   <button type="button" className="ml-2 text-blue-700 underline" disabled={acceptanceBusy} onClick={() => void changeAcceptance(r)}>Undo</button>
                 </> : <button type="button" className={button} disabled={acceptanceBusy} onClick={() => { setReason(""); setAcceptanceError(""); setAccepting(r) }}>Keep this version</button>}
               </div>}
-              {reason && r.match.status !== "current" && <p className="mt-1 text-xs text-gray-600">{reason}</p>}
+              {reason && r.match.status !== "current" && <p className="mt-1 text-xs text-gray-600 text-pretty">{reason}</p>}
               {r.match.legacy.length > 0 && <div className="mt-1 text-xs text-amber-800"><p>{r.match.legacy.length === 1 ? "Another copy" : "Other copies"} of this policy also deployed (older versions or extra copies), review for removal; {r.match.legacy.length === 1 ? "it keeps" : "they keep"} applying until removed:</p><ul className="mt-1 list-disc space-y-0.5 pl-5">{r.match.legacy.map(l => <li key={l.id}>{l.name}<span className="ml-2 font-mono opacity-80">{l.id}</span></li>)}</ul></div>}
-              {r.policy.status === "deprecated" && <p className="mt-1 text-xs text-amber-800">Deprecated{r.policy.replacements.length ? `; replaced by ${r.policy.replacements.map(x => x.name).join(", ")}` : ""}.</p>}
+              {r.policy.status === "deprecated" && <p className="mt-1 text-xs text-amber-800 text-pretty">Deprecated{r.policy.replacements.length ? `; replaced by ${r.policy.replacements.map(x => x.name).join(", ")}` : ""}.</p>}
               {catalog && (changes
                 ? <PolicyChanges tenant={tenant} catalog={catalog} source={r.policy.source} targetId={changes.id} targetName={changes.name} />
                 : <PolicySettings tenant={tenant} catalog={catalog} source={r.policy.source} name={r.policy.name} />)}
@@ -277,8 +277,8 @@ export function ExistingDeployment({ selections, updatePlatform, onLeaveUpdate }
                   Update the existing policy in place {plan && !canUpdate && <PlanBadge feature="replaceRestore" />}
                 </label>
               </fieldset>
-              {mode === "create" && <p className="mt-1 flex items-start gap-1 text-amber-800"><AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" />The old version stays in the tenant and keeps applying until you remove it.</p>}
-              {mode === "update" && <p className="mt-1 text-gray-600">Review which settings to keep or update. Assignments stay.</p>}
+              {mode === "create" && <p className="mt-1 flex items-start gap-1 text-amber-800 text-pretty"><AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" />The old version stays in the tenant and keeps applying until you remove it.</p>}
+              {mode === "update" && <p className="mt-1 text-gray-600 text-pretty">Review which settings to keep or update. Assignments stay.</p>}
             </div>}
           </li>
         })}{!shown.length && <li className="p-6 text-center text-sm text-gray-500">No policies in this category.</li>}</ul>
@@ -292,8 +292,8 @@ export function ExistingDeployment({ selections, updatePlatform, onLeaveUpdate }
 
       {step === "review" && <ReviewDeploy flow="existing" keepMine={!!updatePlatform} batches={batches} onBack={toCompare} onFinished={() => platforms.length && refresh()} next={next}
         notes={alongside.length > 0 && <div role="note" className="rounded-2xl bg-amber-50 p-4 text-sm text-amber-950">
-          <p className="flex items-center gap-2 font-medium"><AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />{plural(alongside.length, "policy is", "policies are")} created alongside {alongside.length === 1 ? "its" : "their"} old version.</p>
-          <p className="mt-1 text-xs leading-5">The old {alongside.length === 1 ? "version stays" : "versions stay"} in the tenant with {alongside.length === 1 ? "its" : "their"} assignments and {alongside.length === 1 ? "keeps" : "keep"} applying settings until you remove {alongside.length === 1 ? "it" : "them"} in Intune. Compare again afterwards lists {alongside.length === 1 ? "it" : "them"} under Other copies to review.</p>
+          <p className="flex items-center gap-2 font-medium text-pretty"><AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />{plural(alongside.length, "policy is", "policies are")} created alongside {alongside.length === 1 ? "its" : "their"} old version.</p>
+          <p className="mt-1 text-xs leading-5 text-pretty">The old {alongside.length === 1 ? "version stays" : "versions stay"} in the tenant with {alongside.length === 1 ? "its" : "their"} assignments and {alongside.length === 1 ? "keeps" : "keep"} applying settings until you remove {alongside.length === 1 ? "it" : "them"} in Intune. Compare again afterwards lists {alongside.length === 1 ? "it" : "them"} under Other copies to review.</p>
           <ul className="mt-2 list-disc space-y-0.5 pl-5 text-xs">{alongside.map(r => <li key={rowKey(r)}>{r.match.tenant?.name ?? r.policy.name} stays next to {r.policy.name}</li>)}</ul>
         </div>} />}
     </FlowShell>

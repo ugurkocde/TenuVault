@@ -26,7 +26,7 @@ function SettingHelp({ description }: { description: string }) {
       onClick={show} onKeyDown={event => { if (event.key === "Escape") hide() }}>
       <Info className="h-3.5 w-3.5" aria-hidden="true" />
     </button>
-    <span ref={tooltip} id={id} role="tooltip" popover="manual" className="pointer-events-none fixed right-auto m-0 max-h-[45vh] w-64 max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-lg bg-gray-900 p-2 text-left text-xs font-normal text-white">{description}</span>
+    <span ref={tooltip} id={id} role="tooltip" popover="manual" className="pointer-events-none fixed right-auto m-0 max-h-[45vh] w-64 max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-lg bg-gray-900 p-2 text-left text-xs leading-snug text-pretty font-normal text-white">{description}</span>
   </span>
 }
 
@@ -50,7 +50,7 @@ export function SettingName({ settingKey, names, label, category, description, t
   const help = description ?? names?.descriptions?.[id]
   return <div>
     <span className="inline-flex max-w-full items-baseline gap-1">
-      <span className="break-words font-medium">{settingNameOf(id, names) ?? label ?? definitionLabel(id)}</span>
+      <span className="break-words text-balance font-medium">{settingNameOf(id, names) ?? label ?? definitionLabel(id)}</span>
       {help && <SettingHelp description={help} />}
     </span>
     {caption && <span className="block text-[11px] font-normal text-gray-500 dark:text-gray-400">{caption}</span>}
@@ -67,5 +67,5 @@ export function SettingValue({ value, serialized, settingKey, names, property }:
 }) {
   const id = settingKey?.replace(/#\d+$/, "")
   const text = settingValueText(serialized && typeof value === "string" ? parseSettingValue(value) : value, id, names, property)
-  return <span className="whitespace-pre-wrap break-words">{text}</span>
+  return <span className="whitespace-pre-wrap break-words text-pretty">{text}</span>
 }

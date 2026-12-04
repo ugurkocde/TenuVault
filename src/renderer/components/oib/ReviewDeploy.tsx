@@ -254,7 +254,7 @@ export function ReviewDeploy({ batches: given, flow, kind = "deploy", onBack, ba
     : view === "result" ? backupFailed ? nothingDeployed ? `Nothing was ${kind === "fix" ? "reset" : "deployed"}: the backup failed` : "Some platforms were not deployed"
       : `${kind === "fix" ? "Drift fix" : "Deployment"} ${job!.error ? "stopped" : job!.result?.some(o => o.error || o.run?.failed.length) ? "finished with problems" : "finished"}`
     : view === "confirm" ? `Confirm the ${noun}` : `Review the ${noun}`
-  const title = <h3 ref={headingRef} tabIndex={-1} className="scroll-mt-6 text-lg font-medium text-gray-900 outline-none">{heading}</h3>
+  const title = <h3 ref={headingRef} tabIndex={-1} className="scroll-mt-6 text-lg font-medium text-gray-900 outline-none text-balance tracking-tight leading-tight">{heading}</h3>
 
   if (view === "running" || view === "result") {
     // Try again repeats what was not deployed with the same backup choice: all of it, or this tenant's skipped platforms.
@@ -269,10 +269,10 @@ export function ReviewDeploy({ batches: given, flow, kind = "deploy", onBack, ba
       : next(job!)
     return <div>
       {title}
-      {view === "running" && <p className="mt-2 text-sm text-gray-600">You can leave this page: the {noun} keeps running, and its progress and result stay here and in the sidebar.</p>}
-      {backupFailed && <p className="mt-2 text-sm text-gray-700">{nothingDeployed ? "Nothing in the tenant was changed." : "The platforms below that were not deployed are unchanged."} The reason is shown below{again.length ? "; fix it or choose a different backup option, then try again" : ""}.</p>}
+      {view === "running" && <p className="mt-2 text-sm text-gray-600 text-pretty">You can leave this page: the {noun} keeps running, and its progress and result stay here and in the sidebar.</p>}
+      {backupFailed && <p className="mt-2 text-sm text-gray-700 text-pretty">{nothingDeployed ? "Nothing in the tenant was changed." : "The platforms below that were not deployed are unchanged."} The reason is shown below{again.length ? "; fix it or choose a different backup option, then try again" : ""}.</p>}
       <DeployResult outcomes={outcomes} kind={kind} />
-      {view === "running" && !outcomes.length && kind !== "fix" && <p className="mt-4 text-sm text-gray-500">Results appear here as each platform finishes.</p>}
+      {view === "running" && !outcomes.length && kind !== "fix" && <p className="mt-4 text-sm text-gray-500 text-pretty">Results appear here as each platform finishes.</p>}
       <ActionBar status={jobProgress(job)} error={job!.error} summary={view === "result" ? resultSummary(outcomes) : undefined}>
         {actions.map(action => <button key={action.label} type="button" className={action.primary ? primary : button} onClick={() => { action.onClick(); clearJob(job!.id) }}>{action.label}</button>)}
       </ActionBar>
@@ -322,24 +322,24 @@ export function ReviewDeploy({ batches: given, flow, kind = "deploy", onBack, ba
     </dl>
     {updates.length > 0 && <div className="mt-4"><ExistingPolicyActionSelect value={existingPolicyAction} onChange={setExistingPolicyAction} replaceFeature={kind === "fix" ? "driftRevert" : "replaceRestore"} plan={plan} /></div>}
     {kind === "deploy" && updates.length > 0 && <section className="mt-4 space-y-3" aria-label="Review customizations">
-      {reviews.some(review => review.isFetching) && <p role="status" className="text-sm text-gray-600">Comparing customizations with the new version.</p>}
-      {reviewError && <p role="alert" className="text-sm text-red-800">{errorText(reviewError)} <button type="button" className="underline" onClick={() => { for (const review of reviews) if (review.isError) void review.refetch() }}>Retry</button></p>}
+      {reviews.some(review => review.isFetching) && <p role="status" className="text-sm text-gray-600 text-pretty">Comparing customizations with the new version.</p>}
+      {reviewError && <p role="alert" className="text-sm text-red-800 text-pretty">{errorText(reviewError)} <button type="button" className="underline" onClick={() => { for (const review of reviews) if (review.isError) void review.refetch() }}>Retry</button></p>}
       {mergeReviews.map(review => {
         const key = choiceKey(review)
         const selected = choicesFor(review)
         const adjustment = review.conflicts.reduce((total, conflict) => selected[conflict.key] && selected[conflict.key] !== conflict.defaultChoice ? total + (selected[conflict.key] === "local" ? 1 : -1) : total, 0)
         return <details key={key} className="rounded-2xl bg-gray-50 p-4 text-sm" open={review.conflicts.length > 0 || review.removed.length > 0 || review.warnings.length > 0 || review.blockers.length > 0}>
           <summary className="cursor-pointer font-medium">{review.name}<span className="ml-2 font-normal text-gray-600">{review.kept + adjustment} customizations kept, {review.updated - adjustment} updated from the new version, {review.conflicts.length} need a choice</span></summary>
-          {!review.baseKnown && !review.warnings.length && <p className="mt-2 text-gray-600">The installed release could not be found. {keepMine ? "Differences default to Keep mine." : "Accepted customizations default to Keep mine and other differences default to Take new."}</p>}
-          {review.blockers.map(blocker => <p role="alert" key={blocker} className="mt-2 text-red-800">{blocker}</p>)}
-          {review.warnings.map(warning => <p key={warning} className="mt-2 text-amber-900">{warning}</p>)}
-          {review.removed.length > 0 && <p className="mt-2 text-amber-900">No longer in the baseline.{!createUnassigned && " Acceptances are retired after a successful update."}</p>}
+          {!review.baseKnown && !review.warnings.length && <p className="mt-2 text-gray-600 text-pretty">The installed release could not be found. {keepMine ? "Differences default to Keep mine." : "Accepted customizations default to Keep mine and other differences default to Take new."}</p>}
+          {review.blockers.map(blocker => <p role="alert" key={blocker} className="mt-2 text-red-800 text-pretty">{blocker}</p>)}
+          {review.warnings.map(warning => <p key={warning} className="mt-2 text-amber-900 text-pretty">{warning}</p>)}
+          {review.removed.length > 0 && <p className="mt-2 text-amber-900 text-pretty">No longer in the baseline.{!createUnassigned && " Acceptances are retired after a successful update."}</p>}
           {review.removed.length > 0 && <ul className="list-disc pl-5">{review.removed.map(setting => <li key={setting.key}><SettingName settingKey={setting.key} label={setting.label} names={review.settingNames} /></li>)}</ul>}
           {review.conflicts.map(conflict => <div key={conflict.key} className="mt-2 grid gap-2 rounded-xl bg-white p-3 sm:grid-cols-[1fr_auto]">
             <div className="min-w-0">
               <SettingName settingKey={conflict.key} label={conflict.label} names={review.settingNames} technical={[conflict.mine, conflict.upstream].filter(value => value != null).join("\n")} />
-              <p className="text-xs text-gray-600">{conflict.note}</p>
-              <p className="break-all text-xs text-gray-700">Mine: <SettingValue value={conflict.mine} settingKey={conflict.key} names={review.settingNames} serialized /> · New: <SettingValue value={conflict.upstream} settingKey={conflict.key} names={review.settingNames} serialized /></p>
+              <p className="text-xs text-gray-600 text-pretty">{conflict.note}</p>
+              <p className="break-all text-xs text-gray-700 text-pretty">Mine: <SettingValue value={conflict.mine} settingKey={conflict.key} names={review.settingNames} serialized /> · New: <SettingValue value={conflict.upstream} settingKey={conflict.key} names={review.settingNames} serialized /></p>
             </div>
             <select className="self-start rounded border bg-white p-2" aria-label={`Choice for ${conflict.label}`}
               value={selected[conflict.key] ?? conflict.defaultChoice}
@@ -358,19 +358,19 @@ export function ReviewDeploy({ batches: given, flow, kind = "deploy", onBack, ba
     <div className="mt-5 space-y-5">
       <BackupChoice storage={storage} backup={backup} mode={mode} onChoose={setChoice} noun={noun} skip={createUnassigned ? undoDescription : skipText(kind)} />
       {assigning && <section className="rounded-2xl border border-gray-200 p-4" aria-labelledby="oib-assignments-heading">
-        <h4 id="oib-assignments-heading" className="text-sm font-medium text-gray-800">Assignments for new policies{extras.length ? ` in ${tenant.name}` : ""}</h4>
-        <p className="mb-4 mt-1 text-xs leading-5 text-gray-500">OpenIntuneBaseline marks each policy as a device or user policy. Device groups go to device policies, user groups to user policies. Without groups the new policies stay unassigned, and nothing reaches devices until a policy is assigned. Start with a pilot group.</p>
+        <h4 id="oib-assignments-heading" className="text-sm font-medium text-gray-800 text-balance">Assignments for new policies{extras.length ? ` in ${tenant.name}` : ""}</h4>
+        <p className="mb-4 mt-1 text-xs leading-5 text-gray-500 text-pretty">OpenIntuneBaseline marks each policy as a device or user policy. Device groups go to device policies, user groups to user policies. Without groups the new policies stay unassigned, and nothing reaches devices until a policy is assigned. Start with a pilot group.</p>
         <AssignmentEditor state={{ tenant, data: assignment, update: setAssignment }} targets={targets} accessMissing={primaryMissing} accessContext={hasGroups(assignment) ? groupCheckNotice : "You can still deploy. The new policies will be unassigned."} />
       </section>}
       {kind === "deploy" && !updates.length && <div className={cn("rounded-2xl border border-gray-200 p-4", !bulk && "opacity-60")}>
-        <p className="flex items-center gap-2 text-sm font-medium text-gray-800">Also deploy to{plan && !bulk && <PlanBadge feature="bulkActions" />}</p>
-        <p className="mt-1 text-xs leading-5 text-gray-500">Create the same policies in other connected tenants after {tenant.name}, one tenant at a time. Groups exist per tenant: choose them for each tenant below, or leave its policies unassigned.{mode !== "none" && " Each tenant backs up its affected policy types first."}</p>
+        <p className="flex items-center gap-2 text-sm font-medium text-gray-800 text-pretty">Also deploy to{plan && !bulk && <PlanBadge feature="bulkActions" />}</p>
+        <p className="mt-1 text-xs leading-5 text-gray-500 text-pretty">Create the same policies in other connected tenants after {tenant.name}, one tenant at a time. Groups exist per tenant: choose them for each tenant below, or leave its policies unassigned.{mode !== "none" && " Each tenant backs up its affected policy types first."}</p>
         {bulk && (others.length
           ? <div className="mt-3 max-h-48 space-y-2 overflow-auto" role="group" aria-label="Also deploy to">{others.map(t => <label key={t.id} className="flex items-center gap-3 text-sm text-gray-800">
             <input type="checkbox" checked={alsoDeploy.includes(t.credentials!.tenantId)} onChange={e => { const id = t.credentials!.tenantId; setAlsoDeploy(current => e.target.checked ? [...current, id] : current.filter(value => value !== id)) }} className="h-4 min-h-0 w-4 shrink-0" />
             <span>{t.name}{mode !== "none" && !t.resources?.storageAccountName && <span className="ml-2 text-xs text-amber-800">(no backup storage: skipped unless you skip the backup)</span>}</span>
           </label>)}</div>
-          : <p className="mt-3 text-xs text-gray-500">Connect another tenant to deploy to it as well.</p>)}
+          : <p className="mt-3 text-xs text-gray-500 text-pretty">Connect another tenant to deploy to it as well.</p>)}
         {extras.map(t => {
           const data = extraAssignment(t.tenantId)
           const missing = !!extraMissing.get(t.tenantId)
@@ -409,7 +409,7 @@ export function BackupChoice({ storage, backup, mode, onChoose, noun, skip }: { 
         {backup.usable && option("reuse", `Use the backup from ${minutesAgo(backup.recent!.ageMinutes)}`, `Completed ${new Date(backup.recent!.completedAt).toLocaleString()} without errors and covers every policy type this ${noun} changes. Nothing is backed up again.`)}
         {option("new", "Back up the affected policy types now", `Backs up only the policy types this ${noun} changes before anything else happens. If the backup fails, nothing is changed.`)}
         {option("none", "Skip the backup", skip)}
-        {backup.reason && <p className="text-xs text-gray-500">The latest backup ({minutesAgo(backup.recent!.ageMinutes)}) cannot be used: {backup.reason}</p>}
+        {backup.reason && <p className="text-xs text-gray-500 text-pretty">The latest backup ({minutesAgo(backup.recent!.ageMinutes)}) cannot be used: {backup.reason}</p>}
       </>}
     </div>
   </fieldset>
@@ -459,8 +459,8 @@ export function DeployResult({ outcomes, kind = "deploy" }: { outcomes: DeployOu
     ]
     const attention = run.failed.length || run.approvals?.length
     return <div key={index} className={cn("rounded-2xl p-4 text-sm", attention ? "bg-amber-50 text-amber-950" : "bg-green-50 text-green-950")}>
-      <p className="flex items-center gap-2 font-medium">{attention ? <AlertTriangle className="h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" /> : <CheckCircle2 className="h-4 w-4 shrink-0 text-green-700" aria-hidden="true" />}{name}: {runSummary(run)}</p>
-      <p className="mt-1 text-xs leading-5 opacity-90">{run.reference}. {backupUsed(outcome, kind)}{createdAssignments(run)}</p>
+      <p className="flex items-center gap-2 font-medium text-pretty">{attention ? <AlertTriangle className="h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" /> : <CheckCircle2 className="h-4 w-4 shrink-0 text-green-700" aria-hidden="true" />}{name}: {runSummary(run)}</p>
+      <p className="mt-1 text-xs leading-5 opacity-90 text-pretty">{run.reference}. {backupUsed(outcome, kind)}{createdAssignments(run)}</p>
       {list.length > 0 && <ul className="mt-2 max-h-56 space-y-0.5 overflow-auto text-xs">{list.map((item, i) => <li key={i} className={item.tone}>{item.text}</li>)}</ul>}
     </div>
   })}</div>

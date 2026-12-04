@@ -50,9 +50,9 @@ export function UpgradeDetail({ tenant, upgrade, comparison, changeSets, setting
     <div className="space-y-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h3 className="text-lg font-medium text-gray-900 dark:text-gray-100">{upgrade.title}</h3>
-          <p className="text-sm text-gray-500">{upgrade.summary}</p>
-          <p className="text-xs text-gray-500">
+          <h3 className="text-lg font-medium text-gray-900 dark:text-gray-100 text-balance tracking-tight leading-tight">{upgrade.title}</h3>
+          <p className="text-sm text-gray-500 text-pretty">{upgrade.summary}</p>
+          <p className="text-xs text-gray-500 text-pretty">
             Customization version {upgrade.customizationVersionFrom}{upgrade.customizationVersionTo ? ` to ${upgrade.customizationVersionTo}` : ""}. Compared {new Date(upgrade.comparedAt).toLocaleString()}.
             {upgrade.mode === "manual" ? " Manual comparison: the installed source is unknown, so every difference needs your decision." : ""}
           </p>
@@ -75,7 +75,7 @@ export function UpgradeDetail({ tenant, upgrade, comparison, changeSets, setting
               </button>
               {expanded && (
                 <div className="mt-3 space-y-3">
-                  {policy.blockers.map((blocker) => <p key={blocker} className="rounded-2xl bg-amber-50 p-2 text-xs text-amber-900 dark:bg-amber-950/40 dark:text-amber-200">{blocker}</p>)}
+                  {policy.blockers.map((blocker) => <p key={blocker} className="rounded-2xl bg-amber-50 p-2 text-xs text-amber-900 dark:bg-amber-950/40 dark:text-amber-200 text-pretty">{blocker}</p>)}
                   {(policy.kind === "added" || policy.kind === "removed") && (
                     <label className="flex flex-wrap items-center gap-2 text-xs text-gray-700 dark:text-gray-300">
                       {policy.kind === "added" ? "New in the release:" : "Removed by the release:"}
@@ -112,7 +112,7 @@ export function UpgradeDetail({ tenant, upgrade, comparison, changeSets, setting
                           })}
                         </tbody>
                       </table>
-                      {compared.counts.unchanged > 0 && <p className="mt-1 text-xs text-gray-500">{compared.counts.unchanged} unchanged settings are not listed.</p>}
+                      {compared.counts.unchanged > 0 && <p className="mt-1 text-xs text-gray-500 text-pretty">{compared.counts.unchanged} unchanged settings are not listed.</p>}
                     </div>
                   )}
                 </div>
@@ -129,7 +129,7 @@ export function UpgradeDetail({ tenant, upgrade, comparison, changeSets, setting
           {!upgrade.batches.length && <Button type="button" variant="outline" disabled={busy} onClick={() => void run(() => discardUpgrade(tenant, upgrade.id, "Discarded by the admin"), "Upgrade discarded.")}>Discard</Button>}
         </div>
       )}
-      <p className="text-xs text-gray-500">Assignments are never changed by an upgrade. Unresolved settings stop the upgrade; nothing is written until a change set is approved and applied with its pre-change backup.</p>
+      <p className="text-xs text-gray-500 text-pretty">Assignments are never changed by an upgrade. Unresolved settings stop the upgrade; nothing is written until a change set is approved and applied with its pre-change backup.</p>
 
       {changeSets.map((changeSet) => (
         <div key={changeSet.id} className="rounded-3xl border border-gray-100 p-4 dark:border-gray-800">

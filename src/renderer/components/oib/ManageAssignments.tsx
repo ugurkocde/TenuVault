@@ -188,17 +188,17 @@ export function ManageAssignments({ selections }: { selections: Selections }) {
       </> : <>
         {loader.failed.length > 0 && <div className="mb-5"><LoadProgress loader={loader} platforms={loader.failed} selections={selections} /></div>}
         {currentConflicts.length > 0 && <div className="mb-4 space-y-3">
-          {conflictRead.key === conflictTargetKey && conflictRead.busy && <p role="status" className="text-sm text-gray-600">Checking assignments for conflicting policies…</p>}
-          {conflictRead.key === conflictTargetKey && !conflictRead.busy && conflictRead.error && <p role="alert" className="rounded-2xl bg-red-50 p-4 text-sm text-red-800">Could not fully check assignment overlap for conflicting policies. {conflictRead.error}</p>}
+          {conflictRead.key === conflictTargetKey && conflictRead.busy && <p role="status" className="text-sm text-gray-600 text-pretty">Checking assignments for conflicting policies…</p>}
+          {conflictRead.key === conflictTargetKey && !conflictRead.busy && conflictRead.error && <p role="alert" className="rounded-2xl bg-red-50 p-4 text-sm text-red-800 text-pretty">Could not fully check assignment overlap for conflicting policies. {conflictRead.error}</p>}
           {conflictRead.key === conflictTargetKey && <ConflictNotice entries={overlappingConflictAssignments(currentConflicts, conflictRead.assignments).map(({ conflict, targets }) => ({
             conflict,
             detail: "Both target " + targets.map(target => target === "all-users" ? "All users" : target === "all-devices" ? "All devices" : conflictRead.groupNames[target.slice("group:".length)] ?? "the same group").join(", "),
           }))} title="Conflicting policies share assigned targets" />}
         </div>}
-        {snapshotRead.key === snapshotKey && snapshotRead.busy && <p role="status" className="mb-3 text-sm text-gray-600">Saving the assignment status for the Overview…</p>}
-        {snapshotRead.key === snapshotKey && snapshotRead.error && <p role="alert" className="mb-3 rounded-2xl bg-red-50 p-4 text-sm text-red-800">{snapshotRead.error} The Overview will keep showing the previous saved assignment status.</p>}
+        {snapshotRead.key === snapshotKey && snapshotRead.busy && <p role="status" className="mb-3 text-sm text-gray-600 text-pretty">Saving the assignment status for the Overview…</p>}
+        {snapshotRead.key === snapshotKey && snapshotRead.error && <p role="alert" className="mb-3 rounded-2xl bg-red-50 p-4 text-sm text-red-800 text-pretty">{snapshotRead.error} The Overview will keep showing the previous saved assignment status.</p>}
         <div className="flex flex-wrap items-center gap-2">
-          <p className="flex-1 text-sm text-gray-600">{plural(rows.length, "deployed OIB policy", "deployed OIB policies")} found. Policies the tenant does not have, or that match more than one tenant policy, are not listed.</p>
+          <p className="flex-1 text-sm text-gray-600 text-pretty">{plural(rows.length, "deployed OIB policy", "deployed OIB policies")} found. Policies the tenant does not have, or that match more than one tenant policy, are not listed.</p>
           <button type="button" className={button} onClick={compare}><RefreshCw className="h-4 w-4" aria-hidden="true" />Compare again</button>
         </div>
         <ul className="mt-4 divide-y divide-gray-100 overflow-hidden rounded-2xl bg-gray-50">{rows.map(r => {
@@ -206,7 +206,7 @@ export function ManageAssignments({ selections }: { selections: Selections }) {
           return <li key={rowKey(r)} className="flex items-start gap-3 p-3 text-sm">
             <input type="checkbox" aria-label={`Select ${r.match.tenant!.name}`} checked={selected.has(rowKey(r))} onChange={() => toggle(r)} className="mt-1 h-4 min-h-0 w-4 shrink-0" />
             <div className="min-w-0 flex-1">
-              <p className="text-gray-900">{r.match.tenant!.name}<span className="ml-2 text-xs text-gray-500">{OIB_PLATFORMS[r.platform].label} · {policyTypeName(r.policy.policyType)}</span></p>
+              <p className="text-gray-900 text-pretty">{r.match.tenant!.name}<span className="ml-2 text-xs text-gray-500">{OIB_PLATFORMS[r.platform].label} · {policyTypeName(r.policy.policyType)}</span></p>
               <div className="mt-1 flex flex-wrap items-center gap-2"><StatusBadge match={r.match} /><span className="rounded-full bg-white px-2 py-0.5 text-xs text-gray-600">{scope ? `${SCOPE_LABEL[scope]} policy` : "Not marked as device or user"}</span></div>
             </div>
           </li>
@@ -297,7 +297,7 @@ export function ReviewAssign({ batches: given, onBack, onFinished, next }: { bat
     : mode === "add" && !assignsAnything(spec) ? "Add at least one device or user group." : ""
   const ready = !blockedReason && assignmentReady(assignment, targets) && !current.loading && !!known
   const unreadable = known?.policies.filter(p => p.error) ?? []
-  const title = (text: string) => <h3 ref={headingRef} tabIndex={-1} className="scroll-mt-6 text-lg font-medium text-gray-900 outline-none">{text}</h3>
+  const title = (text: string) => <h3 ref={headingRef} tabIndex={-1} className="scroll-mt-6 text-lg font-medium text-gray-900 outline-none text-balance tracking-tight leading-tight">{text}</h3>
 
   /** Each selected policy now and after the change, computed here the way the main process will. */
   const preview = items.map(item => {
@@ -351,7 +351,7 @@ export function ReviewAssign({ batches: given, onBack, onFinished, next }: { bat
     const heading = view === "running" ? job!.label : backupFailed && notDone.length === outcomes.length ? "Nothing was changed: the backup failed" : `Assignment change ${job!.error ? "stopped" : outcomes.some(o => o.error || o.run?.failed.length) ? "finished with problems" : "finished"}`
     return <div>
       {title(heading)}
-      {view === "running" && <p className="mt-2 text-sm text-gray-600">You can leave this page: the change keeps running, and its progress and result stay here and in the sidebar.</p>}
+      {view === "running" && <p className="mt-2 text-sm text-gray-600 text-pretty">You can leave this page: the change keeps running, and its progress and result stay here and in the sidebar.</p>}
       <AssignResult outcomes={outcomes} />
       <ActionBar status={jobProgress(job)} error={job!.error}>
         {view === "result" && again.length > 0 && <button type="button" className={primary} onClick={() => { setRetry(again); setChoice(attempt!.choice); setAssignment(attempt!.assignment); setMode(attempt!.mode); setAcknowledged(false); setPhase("review"); clearJob(job!.id) }}>Try again</button>}
@@ -399,18 +399,18 @@ export function ReviewAssign({ batches: given, onBack, onFinished, next }: { bat
         accessContext={ASSIGNMENT_ACCESS_CONTEXT} onRecheck={() => setGroupReadAttempt(attempt => attempt + 1)} />
     </section>
     <section className="mt-5" aria-labelledby="oib-assign-preview">
-      <h4 id="oib-assign-preview" className="text-sm font-medium text-gray-800">Current and new assignments</h4>
-      {current.loading ? <p role="status" className="mt-2 text-sm text-gray-500">Reading the current assignments…</p>
-        : current.error ? <p role="alert" className="mt-2 rounded-2xl bg-red-50 px-4 py-3 text-sm text-red-800">{current.error}</p>
+      <h4 id="oib-assign-preview" className="text-sm font-medium text-gray-800 text-balance">Current and new assignments</h4>
+      {current.loading ? <p role="status" className="mt-2 text-sm text-gray-500 text-pretty">Reading the current assignments…</p>
+        : current.error ? <p role="alert" className="mt-2 rounded-2xl bg-red-50 px-4 py-3 text-sm text-red-800 text-pretty">{current.error}</p>
         : <ul className="mt-2 max-h-96 divide-y divide-gray-100 overflow-auto rounded-2xl bg-gray-50 text-sm">{preview.map(({ item, live, after, unchanged, blocked }) => <li key={item.targetId} className="p-3">
-          <p className="text-gray-900">{live?.name ?? item.targetName ?? item.name}<span className="ml-2 text-xs text-gray-500">{item.scope ? `${SCOPE_LABEL[item.scope]} policy` : "Not marked"}</span></p>
-          {live?.error ? <p className="mt-1 text-xs text-red-800">{live.error} It is left unchanged.</p> : blocked ? <p className="mt-1 text-xs text-amber-800">{mode === "replace" ? "Replace is not available for app protection policies, because Intune reports their policy set assignments as direct ones. It is left unchanged; add groups to it instead." : "Excluded groups cannot be added to an app protection policy that is already assigned, because an exclusion could remove protection from people a policy set targets. It is left unchanged; add groups without exclusions."}</p> : <>
-            <p className="mt-1 text-xs text-gray-600">Now: {describe(live?.assignments ?? [])}{live?.inherited ? ` (and ${plural(live.inherited, "assignment", "assignments")} from a policy set)` : ""}</p>
+          <p className="text-gray-900 text-pretty">{live?.name ?? item.targetName ?? item.name}<span className="ml-2 text-xs text-gray-500">{item.scope ? `${SCOPE_LABEL[item.scope]} policy` : "Not marked"}</span></p>
+          {live?.error ? <p className="mt-1 text-xs text-red-800 text-pretty">{live.error} It is left unchanged.</p> : blocked ? <p className="mt-1 text-xs text-amber-800 text-pretty">{mode === "replace" ? "Replace is not available for app protection policies, because Intune reports their policy set assignments as direct ones. It is left unchanged; add groups to it instead." : "Excluded groups cannot be added to an app protection policy that is already assigned, because an exclusion could remove protection from people a policy set targets. It is left unchanged; add groups without exclusions."}</p> : <>
+            <p className="mt-1 text-xs text-gray-600 text-pretty">Now: {describe(live?.assignments ?? [])}{live?.inherited ? ` (and ${plural(live.inherited, "assignment", "assignments")} from a policy set)` : ""}</p>
             <p className={cn("mt-0.5 text-xs", unchanged ? "text-gray-500" : "text-gray-900")}>{unchanged ? "No change" : `After: ${describe(after ?? [])}`}</p>
           </>}
         </li>)}</ul>}
-      {known && !known.groupsReadable && <p className="mt-2 text-xs text-gray-500">Group names cannot be read with this app's permissions, so object IDs are shown.</p>}
-      {unreadable.length > 0 && <p className="mt-2 text-xs text-amber-800">{plural(unreadable.length, "policy", "policies")} could not be read and will not be changed.</p>}
+      {known && !known.groupsReadable && <p className="mt-2 text-xs text-gray-500 text-pretty">Group names cannot be read with this app's permissions, so object IDs are shown.</p>}
+      {unreadable.length > 0 && <p className="mt-2 text-xs text-amber-800 text-pretty">{plural(unreadable.length, "policy", "policies")} could not be read and will not be changed.</p>}
     </section>
     {credentials && accessIssues.length > 0 && <div className="mt-5"><RestoreAccess credentials={credentials} issues={accessIssues} checking={access.checking} error={access.error} onCheck={() => access.refresh(true)} /></div>}
     <div className="mt-5"><BackupChoice storage={storage} backup={backup} mode={backupMode} onChoose={setChoice} noun="run" skip="Undo puts back the previous assignments, saved in the run on this device only." /></div>
@@ -439,8 +439,8 @@ function AssignResult({ outcomes }: { outcomes: DeployOutcome[] }) {
     ]
     const attention = run.failed.length || run.approvals?.length
     return <div key={index} className={cn("rounded-2xl p-4 text-sm", attention ? "bg-amber-50 text-amber-950" : "bg-green-50 text-green-950")}>
-      <p className="flex items-center gap-2 font-medium">{attention ? <AlertTriangle className="h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" /> : <CheckCircle2 className="h-4 w-4 shrink-0 text-green-700" aria-hidden="true" />}{name}: {runSummary(run)}</p>
-      <p className="mt-1 text-xs leading-5 opacity-90">{run.backupFolder ? `${run.backupMode === "reuse" ? "Backup used" : "Backed up first"}: ${run.backupFolder}.` : "No backup was taken."} Undo puts back the previous assignments.{run.assignments && groupNamesLine(run)}</p>
+      <p className="flex items-center gap-2 font-medium text-pretty">{attention ? <AlertTriangle className="h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" /> : <CheckCircle2 className="h-4 w-4 shrink-0 text-green-700" aria-hidden="true" />}{name}: {runSummary(run)}</p>
+      <p className="mt-1 text-xs leading-5 opacity-90 text-pretty">{run.backupFolder ? `${run.backupMode === "reuse" ? "Backup used" : "Backed up first"}: ${run.backupFolder}.` : "No backup was taken."} Undo puts back the previous assignments.{run.assignments && groupNamesLine(run)}</p>
       {list.length > 0 && <ul className="mt-2 max-h-56 space-y-0.5 overflow-auto text-xs">{list.map((item, i) => <li key={i} className={item.tone}>{item.text}</li>)}</ul>}
     </div>
   })}</div>

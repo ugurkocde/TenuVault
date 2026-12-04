@@ -38,8 +38,8 @@ export function SettingsExplorer({ tenant }: { tenant: OibTenant | null }) {
 
   return <main className="mx-auto max-w-7xl space-y-5 p-6 lg:p-8">
     <header>
-      <h1 className="flex items-center gap-2 text-2xl font-semibold"><BookOpen className="h-6 w-6" aria-hidden="true" />Settings Explorer</h1>
-      <p className="mt-1 text-sm text-muted-foreground">Browse Intune settings and see which policies configure them.</p>
+      <h1 className="flex items-center gap-2 text-2xl font-medium text-balance tracking-tight leading-tight"><BookOpen className="h-6 w-6" aria-hidden="true" />Settings Explorer</h1>
+      <p className="mt-1 text-sm text-muted-foreground text-pretty">Browse Intune settings and see which policies configure them.</p>
     </header>
     <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
       <section className={panel} aria-label="Catalog search">
@@ -47,17 +47,17 @@ export function SettingsExplorer({ tenant }: { tenant: OibTenant | null }) {
           <SearchInput className="flex-1 sm:w-auto" label="Search settings" value={query} onChange={value => setQuery(value.slice(0, 200))} placeholder="Search settings" />
           {data?.categories.length ? <FilterSelect label="Category" value={category} onChange={value => { setCategory(value); setPage(0) }} options={[{ value: "", label: "All categories" }, ...data.categories.map(path => ({ value: path, label: path }))]} /> : null}
         </div>
-        {results.isPending && <p className="mt-4 text-sm text-muted-foreground" role="status">Loading the catalog...</p>}
-        {results.isError && <p className="mt-4 text-sm text-red-700" role="alert">The catalog could not be loaded. <button className="underline" onClick={() => void results.refetch()}>Try again</button></p>}
-        {data && !data.available && <p className="mt-4 text-sm text-muted-foreground">The bundled catalog could not be opened.</p>}
+        {results.isPending && <p className="mt-4 text-[13px] text-muted-foreground text-pretty" role="status">Loading the catalog...</p>}
+        {results.isError && <p className="mt-4 text-[13px] text-red-700 text-pretty" role="alert">The catalog could not be loaded. <button className="underline" onClick={() => void results.refetch()}>Try again</button></p>}
+        {data && !data.available && <p className="mt-4 text-[13px] text-muted-foreground text-pretty">The bundled catalog could not be opened.</p>}
         {data?.available && <>
-          <p role="status" className="mt-3 text-xs text-muted-foreground">{data.total ? `${data.total.toLocaleString()} ${data.total === 1 ? "setting" : "settings"}` : "No settings match your search."}</p>
+          <p role="status" className="mt-3 text-xs text-muted-foreground text-pretty">{data.total ? `${data.total.toLocaleString()} ${data.total === 1 ? "setting" : "settings"}` : "No settings match your search."}</p>
           <ul className="mt-1 max-h-[34rem] divide-y divide-border overflow-y-auto" aria-busy={results.isFetching}>
             {data.entries.map(setting => <li key={setting.id}>
               <button type="button" aria-pressed={selection?.id === setting.id} className="block w-full rounded-lg px-2 py-2 text-left hover:bg-accent aria-pressed:bg-accent focus-visible:outline focus-visible:outline-2" onClick={() => setSelection(setting)}>
-                <span className="block break-words text-sm font-medium">{setting.name}</span>
+                <span className="block break-words text-[13px] font-medium">{setting.name}</span>
                 {setting.category && <span className="block text-xs text-muted-foreground">{setting.category}</span>}
-                {setting.description && <span className="block truncate text-xs text-muted-foreground">{setting.description}</span>}
+                {setting.description && <span className="block line-clamp-2 text-pretty text-xs text-muted-foreground">{setting.description}</span>}
               </button>
             </li>)}
           </ul>
@@ -68,7 +68,7 @@ export function SettingsExplorer({ tenant }: { tenant: OibTenant | null }) {
           </div>}
         </>}
       </section>
-      {selection ? <SettingExplorerDetail key={selection.id} setting={selection} tenant={tenant} /> : <section className={panel}><p className="text-sm text-muted-foreground">Choose a setting to see its details.</p></section>}
+      {selection ? <SettingExplorerDetail key={selection.id} setting={selection} tenant={tenant} /> : <section className={panel}><p className="text-[13px] text-muted-foreground text-pretty">Choose a setting to see its details.</p></section>}
     </div>
   </main>
 }
@@ -83,25 +83,25 @@ function SettingExplorerDetail({ setting, tenant }: { setting: ExplorerSetting; 
   }
   return <section className={`${panel} space-y-4`} aria-label="Setting details">
     <div>
-      <h2 className="break-words text-lg font-semibold">{setting.name}</h2>
-      {setting.category && <p className="text-xs text-muted-foreground">{setting.category}</p>}
-      {setting.description && <p className="mt-2 whitespace-pre-wrap text-sm">{setting.description}</p>}
+      <h2 className="break-words text-lg font-medium text-balance tracking-tight leading-tight">{setting.name}</h2>
+      {setting.category && <p className="text-xs text-muted-foreground text-pretty">{setting.category}</p>}
+      {setting.description && <p className="mt-2 whitespace-pre-wrap text-[13px] text-pretty">{setting.description}</p>}
     </div>
     {!!setting.options.length && <div>
-      <h3 className="text-sm font-medium">Options</h3>
-      <ul className="mt-1 list-disc pl-5 text-sm">{setting.options.map((option, index) => <li key={index}>{option}</li>)}</ul>
+      <h3 className="text-sm font-medium text-balance">Options</h3>
+      <ul className="mt-1 list-disc pl-5 text-[13px]">{setting.options.map((option, index) => <li key={index}>{option}</li>)}</ul>
     </div>}
     <div>
-      <h3 className="text-sm font-medium">Setting ID</h3>
+      <h3 className="text-sm font-medium text-balance">Setting ID</h3>
       <div className="mt-1 flex items-start gap-2">
         <code className="min-w-0 flex-1 break-all rounded-lg bg-muted p-2 text-xs">{setting.id}</code>
         <Button type="button" variant="outline" size="sm" onClick={() => void copyId()} aria-label="Copy setting ID"><Copy className="h-4 w-4" aria-hidden="true" />Copy</Button>
       </div>
-      {copyStatus && <p role="status" className="mt-1 text-xs text-muted-foreground">{copyStatus}</p>}
+      {copyStatus && <p role="status" className="mt-1 text-xs text-muted-foreground text-pretty">{copyStatus}</p>}
     </div>
     {tenant
       ? <TenantSettingUsage key={tenant.tenantId} tenant={tenant} settingId={setting.id} />
-      : <section className="border-t pt-4"><h3 className="text-sm font-medium">Where this is configured in your tenant</h3><p className="mt-2 text-sm text-muted-foreground">Connect or select a tenant to see its policies.</p></section>}
+      : <section className="border-t pt-4"><h3 className="text-sm font-medium text-balance">Where this is configured in your tenant</h3><p className="mt-2 text-[13px] text-muted-foreground text-pretty">Connect or select a tenant to see its policies.</p></section>}
   </section>
 }
 
@@ -126,26 +126,26 @@ function TenantSettingUsage({ tenant, settingId }: { tenant: OibTenant; settingI
   const data = usage.data
   return <section className="border-t pt-4">
     <div className="flex flex-wrap items-center justify-between gap-2">
-      <h3 className="text-sm font-medium">Where this is configured in your tenant</h3>
+      <h3 className="text-sm font-medium text-balance">Where this is configured in your tenant</h3>
       <Button type="button" size="sm" variant="outline" disabled={scanning} onClick={() => void scan()}>{scanning ? "Scanning tenant..." : "Scan tenant"}</Button>
     </div>
-    <p className="mt-1 text-xs text-muted-foreground">Settings Catalog and modern Endpoint Security policies</p>
-    {usage.isPending && <p role="status" className="mt-2 text-sm text-muted-foreground">Loading saved policies...</p>}
-    {(error || usage.isError) && <p role="alert" className="mt-2 text-sm text-red-700">{error || errorText(usage.error)}</p>}
-    {data && !data.scannedAt && <p className="mt-2 text-sm text-muted-foreground">Scan the tenant to see where this setting is configured.</p>}
+    <p className="mt-1 text-xs text-muted-foreground text-pretty">Settings Catalog and modern Endpoint Security policies</p>
+    {usage.isPending && <p role="status" className="mt-2 text-[13px] text-muted-foreground text-pretty">Loading saved policies...</p>}
+    {(error || usage.isError) && <p role="alert" className="mt-2 text-[13px] text-red-700 text-pretty">{error || errorText(usage.error)}</p>}
+    {data && !data.scannedAt && <p className="mt-2 text-[13px] text-muted-foreground text-pretty">Scan the tenant to see where this setting is configured.</p>}
     {data?.scannedAt && <>
-      <p className="mt-2 text-xs text-muted-foreground">Saved scan: <time dateTime={data.scannedAt}>{new Date(data.scannedAt).toLocaleString()}</time></p>
-      {data.partial && <p className="mt-1 text-xs text-amber-800">Some policies could not be read or shown.</p>}
+      <p className="mt-2 text-xs text-muted-foreground text-pretty">Saved scan: <time dateTime={data.scannedAt}>{new Date(data.scannedAt).toLocaleString()}</time></p>
+      {data.partial && <p className="mt-1 text-xs text-amber-800 text-pretty">Some policies could not be read or shown.</p>}
       {!!data.policies.length && <ul className="mt-2 max-h-80 divide-y divide-border overflow-y-auto">
-        {data.policies.map((policy, index) => <li key={index} className="py-2 text-sm">
+        {data.policies.map((policy, index) => <li key={index} className="py-2 text-[13px]">
           <div className="flex flex-wrap justify-between gap-2">
-            <span className="font-medium">{policy.name}</span>
+            <span className="text-[13px] font-medium text-balance">{policy.name}</span>
             <span className="text-xs text-muted-foreground">{assignmentText[policy.assignment]}</span>
           </div>
-          <ul className="text-sm text-muted-foreground">{policy.values.map(value => <li key={value}><SettingValue value={value} /></li>)}</ul>
+          <ul className="text-[13px] text-muted-foreground">{policy.values.map(value => <li key={value}><SettingValue value={value} /></li>)}</ul>
         </li>)}
       </ul>}
-      {!data.policies.length && <p className="mt-2 text-sm text-muted-foreground">No policies in the saved scan configure this setting.</p>}
+      {!data.policies.length && <p className="mt-2 text-[13px] text-muted-foreground text-pretty">No policies in the saved scan configure this setting.</p>}
     </>}
   </section>
 }

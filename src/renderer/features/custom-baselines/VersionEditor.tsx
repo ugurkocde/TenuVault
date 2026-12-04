@@ -105,17 +105,17 @@ export function VersionEditor({ tenant, baseline, version, draft, allowed, onVie
     <section aria-label="Settings" className={card}>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h3 className="text-lg font-medium text-gray-900 dark:text-gray-100">Version {version.version}{draft ? " · Draft" : ""}{current ? " (current)" : " (read-only)"}</h3>
-          <p className="text-sm text-gray-500">{version.note}</p>
+          <h3 className="text-lg font-medium text-gray-900 dark:text-gray-100 text-balance tracking-tight leading-tight">Version {version.version}{draft ? " · Draft" : ""}{current ? " (current)" : " (read-only)"}</h3>
+          <p className="text-sm text-gray-500 text-pretty">{version.note}</p>
         </div>
-        <label className="flex items-center gap-2 text-sm text-gray-600 dark:text-gray-400">Version
+        <label className="flex items-center gap-2 text-[13px] text-gray-600 dark:text-gray-400">Version
           <select className="h-9 rounded-full border border-gray-200 bg-white px-3 dark:border-gray-700 dark:bg-gray-900" value={version.version} onChange={(event) => onViewVersion(Number(event.target.value) === baseline.currentVersion ? null : Number(event.target.value))}>
             {[...baseline.versions].reverse().map((entry) => <option key={entry.version} value={entry.version}>v{entry.version}</option>)}
           </select>
         </label>
       </div>
 
-      {version.namesMissing && <p className="text-xs text-gray-500">The Settings Catalog names could not be loaded. Some names are derived from setting IDs.</p>}
+      {version.namesMissing && <p className="text-xs text-gray-500 text-pretty">The Settings Catalog names could not be loaded. Some names are derived from setting IDs.</p>}
       <label className="flex flex-col gap-1 text-xs text-gray-500">Search settings
         <input type="search" className={inputClass} value={query} maxLength={200} onChange={(event) => { setQuery(event.target.value); setClosed(new Set()) }} placeholder="Name, setting ID, description, category or value" />
       </label>
@@ -177,7 +177,7 @@ export function VersionEditor({ tenant, baseline, version, draft, allowed, onVie
           )
         })}
       </ul>
-      {term && !shown.length && <p className="text-sm text-gray-600 dark:text-gray-400">No settings in this version match the search.</p>}
+      {term && !shown.length && <p className="text-[13px] text-gray-600 dark:text-gray-400 text-pretty">No settings in this version match the search.</p>}
 
       {allowed && current && (
         <div className="grid gap-3 rounded-2xl bg-gray-50 p-4 sm:grid-cols-2 dark:bg-gray-900">

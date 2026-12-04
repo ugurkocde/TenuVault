@@ -161,9 +161,9 @@ function ValidationFilterBar({ view, total, filter, onChange }: { view: ReturnTy
 }
 
 function ResultDetails({ result, actions }: { result: Validation; actions?: AcceptanceActions }) {
-  if (result.status === "error" || result.status === "unsupported") return <p className="mt-2 text-xs text-gray-600">{result.error}</p>
+  if (result.status === "error" || result.status === "unsupported") return <p className="mt-2 text-xs text-gray-600 text-pretty">{result.error}</p>
   if (!result.result) return null
-  if (result.result.compliant) return <p className="mt-2 text-xs text-green-800">All {result.result.totalOib} settings match the OIB baseline.</p>
+  if (result.result.compliant) return <p className="mt-2 text-xs text-green-800 text-pretty">All {result.result.totalOib} settings match the OIB baseline.</p>
   const pending = [...result.result.mismatches, ...result.result.oibOnly, ...result.result.tenantOnly].filter(diff => !diff.accepted && diff.tenantValueHash)
   return <div>
     {!!pending.length && actions && <button type="button" className={cn(button, "mt-3")} disabled={actions.busy} onClick={() => actions.accept(pending)}>Accept all differences in this policy</button>}
@@ -342,7 +342,7 @@ export function PolicyValidation({ selections }: { selections: Selections }) {
   const exportPdf = (list: Shown[], label: string, ref: string, at: string) => void exports.save(() => savePdf(pdfOf(list, tenant.tenantId, tenant.name, ref, at), `OIB validation ${tenant.name} ${label}`))
   const barSummary = (text?: string) => (text || exports.result || exports.saving) ? <div className="space-y-2">
     {text && <p>{text}</p>}
-    {exports.saving && <p className="flex items-center gap-2 text-blue-700"><LoaderCircle className="h-4 w-4 animate-spin" aria-hidden="true" />Preparing the export</p>}
+    {exports.saving && <p className="flex items-center gap-2 text-blue-700 text-pretty"><LoaderCircle className="h-4 w-4 animate-spin" aria-hidden="true" />Preparing the export</p>}
     <Notice result={exports.result} onDismiss={exports.clear} />
   </div> : undefined
 
@@ -365,7 +365,7 @@ export function PolicyValidation({ selections }: { selections: Selections }) {
     <FlowShell title="Policy Validation" steps={steps} step={step} focusKey={step === "saved" ? `saved:${saved?.runId}` : step} focusOnMount={initial.step !== "platforms"} onStep={id => goto(id as Step)} locked={loader.busy || busy || !!(fixJob && !fixJob.finishedAt)}
       heading={step === "platforms" ? "Choose the platforms to validate" : step === "results" ? "Validation results" : step === "saved" && saved ? `Saved validation of ${new Date(saved.validatedAt).toLocaleString()}` : undefined}>
       {step === "platforms" && <>
-        <p className="text-sm text-gray-600">Check deployed OpenIntuneBaseline policies for setting-level drift against the baseline. Validation only reads the tenant.</p>
+        <p className="text-sm text-gray-600 text-pretty">Check deployed OpenIntuneBaseline policies for setting-level drift against the baseline. Validation only reads the tenant.</p>
         <div className="mt-5"><PlatformPicker value={platforms} onChange={setPlatforms} /></div>
         <ChangeVersions platforms={platforms} />
         <ActionBar summary={platforms.length ? `${platformsLabel(platforms)} selected` : "Select at least one platform"}>
@@ -377,7 +377,7 @@ export function PolicyValidation({ selections }: { selections: Selections }) {
         <LoadProgress loader={loader} platforms={platforms} selections={selections} />
         <ActionBar status={loader.line} error={failedOnly ? "Nothing could be loaded. Retry a platform above or go back." : undefined} back={{ onClick: () => goto("platforms") }} />
       </> : <>
-        {loader.loaded.length > 0 && <p className="text-sm text-gray-600">Validating against OpenIntuneBaseline {versionsLabel(loader.loaded.map(l => l.catalog))}. Settings Catalog, Endpoint security, compliance, update rings, driver updates, Endpoint Analytics and administrative templates are compared setting by setting. Duplicates are skipped.</p>}
+        {loader.loaded.length > 0 && <p className="text-sm text-gray-600 text-pretty">Validating against OpenIntuneBaseline {versionsLabel(loader.loaded.map(l => l.catalog))}. Settings Catalog, Endpoint security, compliance, update rings, driver updates, Endpoint Analytics and administrative templates are compared setting by setting. Duplicates are skipped.</p>}
         {loader.failed.length > 0 && <div className="mt-5"><LoadProgress loader={loader} platforms={loader.failed} selections={selections} /></div>}
         <MatchNotes loaded={loader.loaded} />
         <div className="mt-4"><ConflictNotice entries={currentConflicts.map(conflict => ({ conflict }))} title="Conflicting policies in the tenant" /></div>
@@ -388,7 +388,7 @@ export function PolicyValidation({ selections }: { selections: Selections }) {
           <StatCard label="Validated" value={loader.loaded.length ? `${greenCount(current) + count(current, "drifted")}/${supported.length}` : greenCount(current) + count(current, "drifted")} />
         </div> : !validating && supported.length > 0 && <div className="mt-5 flex flex-wrap items-center gap-4 rounded-2xl bg-blue-50 p-5">
           <ShieldCheck className="h-6 w-6 shrink-0 text-blue-700" aria-hidden="true" />
-          <p className="min-w-0 flex-1 text-sm text-gray-800"><strong className="font-medium">Next: select Validate all</strong> to compare the {plural(supported.length, "matched policy", "matched policies")} setting by setting. Nothing in the tenant changes, and the result is kept under Saved validations.</p>
+          <p className="min-w-0 flex-1 text-sm text-gray-800 text-pretty"><strong className="font-medium">Next: select Validate all</strong> to compare the {plural(supported.length, "matched policy", "matched policies")} setting by setting. Nothing in the tenant changes, and the result is kept under Saved validations.</p>
         </div>}
         {current.length > 0 && <div className="mt-4 flex flex-wrap gap-2">
           <button type="button" className={button} disabled={busy || exports.saving || !runs.length} onClick={() => exportJson(runs, `session ${today()}`)}><Download className="h-4 w-4" aria-hidden="true" />Export session JSON</button>
@@ -396,9 +396,9 @@ export function PolicyValidation({ selections }: { selections: Selections }) {
           <button type="button" className={button} disabled={busy || exports.saving} onClick={() => exportPdf(current, `session ${today()}`, reference, validatedAt)}><FileText className="h-4 w-4" aria-hidden="true" />Export PDF</button>
         </div>}
         <div className={cn("mt-4 rounded-2xl border border-gray-200 p-4", !canFix && "opacity-70")}>
-          <p className="flex items-center gap-2 text-sm font-medium text-gray-800">Fix drift</p>
-          <p className="mt-1 text-xs leading-5 text-gray-500">Resets a drifted policy to its OIB configuration in place. You review the change and choose the backup before anything happens. Assignments stay; the run can be undone.</p>
-          {canFix && !storage && <p className="mt-2 text-xs leading-5 text-amber-900">This tenant has no backup storage, so a fix runs without a backup; undo then puts back the previous version saved in the run. <Link to={settingsHref("signin")} className="text-blue-700 underline">Choose backup storage in Settings</Link>.</p>}
+          <p className="flex items-center gap-2 text-sm font-medium text-gray-800 text-pretty">Fix drift</p>
+          <p className="mt-1 text-xs leading-5 text-gray-500 text-pretty">Resets a drifted policy to its OIB configuration in place. You review the change and choose the backup before anything happens. Assignments stay; the run can be undone.</p>
+          {canFix && !storage && <p className="mt-2 text-xs leading-5 text-amber-900 text-pretty">This tenant has no backup storage, so a fix runs without a backup; undo then puts back the previous version saved in the run. <Link to={settingsHref("signin")} className="text-blue-700 underline">Choose backup storage in Settings</Link>.</p>}
         </div>
         {listTotal > 0 && <ValidationFilterBar view={listView} total={listTotal} filter={filter} onChange={setFilter} />}
         <ul className="mt-4 divide-y divide-gray-100 overflow-hidden rounded-2xl bg-gray-50">{rowView.shown.map(row => {
@@ -408,8 +408,8 @@ export function PolicyValidation({ selections }: { selections: Selections }) {
           return <li key={k} className="p-3 text-sm">
             <div className="flex flex-wrap items-start gap-3">
               <div className="min-w-0 flex-1">
-                <p className="text-gray-900">{row.policy.name}<span className="ml-2 text-xs text-gray-500">{OIB_PLATFORMS[row.platform].label}, {policyTypeName(row.policy.policyType)}</span></p>
-                <p className="mt-1 text-xs text-gray-600">Tenant policy: {row.match.tenant!.name}</p>
+                <p className="text-gray-900 text-pretty">{row.policy.name}<span className="ml-2 text-xs text-gray-500">{OIB_PLATFORMS[row.platform].label}, {policyTypeName(row.policy.policyType)}</span></p>
+                <p className="mt-1 text-xs text-gray-600 text-pretty">Tenant policy: {row.match.tenant!.name}</p>
                 <div className="mt-1 flex flex-wrap gap-2"><StatusBadge match={row.match} />{result && <span className={cn("rounded-full px-2 py-0.5 text-xs", STATUS[result.status].tone)}>{STATUS[result.status].label}{result.result && result.status === "drifted" ? `, ${result.result.matched} of ${result.result.totalOib} settings match` : ""}</span>}</div>
               </div>
               <div className="flex flex-wrap gap-2">
@@ -420,7 +420,7 @@ export function PolicyValidation({ selections }: { selections: Selections }) {
                 {result?.status === "drifted" && <GatedButton feature="driftRevert" plan={plan} variant="outline" className="h-10 rounded-full" disabled={busy} onClick={() => openFix(row)}><RotateCcw className="h-4 w-4" aria-hidden="true" />Fix drift</GatedButton>}
               </div>
             </div>
-            {!isSupported && <p className="mt-2 text-xs text-gray-500">This policy type is not validated setting by setting.</p>}
+            {!isSupported && <p className="mt-2 text-xs text-gray-500 text-pretty">This policy type is not validated setting by setting.</p>}
             {result && expanded.has(k) && <ResultDetails result={result} actions={{
               accept: items => { setReason(""); setError(""); setAccepting({ row, items }) },
               undo: id => void changeAcceptance(row, [], id),
@@ -434,8 +434,8 @@ export function PolicyValidation({ selections }: { selections: Selections }) {
           return <li key={k} className="p-3 text-sm">
             <div className="flex flex-wrap items-start gap-3">
               <div className="min-w-0 flex-1">
-                <p className="text-gray-900">{r.name}<span className="ml-2 text-xs text-gray-500">{OIB_PLATFORMS[r.platform].label}</span></p>
-                <p className="mt-1 text-xs text-gray-600">Tenant policy: {r.tenantPolicyName}</p>
+                <p className="text-gray-900 text-pretty">{r.name}<span className="ml-2 text-xs text-gray-500">{OIB_PLATFORMS[r.platform].label}</span></p>
+                <p className="mt-1 text-xs text-gray-600 text-pretty">Tenant policy: {r.tenantPolicyName}</p>
                 <span className={cn("mt-1 inline-block rounded-full px-2 py-0.5 text-xs", STATUS[r.status].tone)}>{STATUS[r.status].label}</span>
               </div>
               {r.status !== "unsupported" && <button type="button" className={button} aria-expanded={expanded.has(k)} onClick={() => setExpanded(s => { const next = new Set(s); next.has(k) ? next.delete(k) : next.add(k); return next })}>{expanded.has(k) ? "Hide" : "Details"}</button>}
@@ -450,7 +450,7 @@ export function PolicyValidation({ selections }: { selections: Selections }) {
 
       {step === "fix" && <ReviewDeploy kind="fix" flow="validate" backLabel="Back to the results" onBack={() => { setFixing(null); goto("results") }}
         batches={fixing ? [batchFor(fixing.catalog, [{ source: fixing.row.policy.source, mode: "update", targetId: fixing.row.match.tenant!.id, targetName: fixing.row.match.tenant!.name, fixSetting: fixing.setting?.settingDefinitionId }])] : []}
-        notes={fixing && <><p className="text-sm text-gray-700">{fixing.setting ? `Reset ${fixing.setting.label} to the baseline and retire its acceptance after the reset succeeds.` : <>{plural(fixing.changes, "deviation is", "deviations are")} replaced with the OIB configuration of {fixing.row.policy.name}, including settings that exist only in the tenant. Assignments stay.</>}</p>
+        notes={fixing && <><p className="text-sm text-gray-700 text-pretty">{fixing.setting ? `Reset ${fixing.setting.label} to the baseline and retire its acceptance after the reset succeeds.` : <>{plural(fixing.changes, "deviation is", "deviations are")} replaced with the OIB configuration of {fixing.row.policy.name}, including settings that exist only in the tenant. Assignments stay.</>}</p>
           {fixResult && <>
             <DiffTable title="Value mismatches" items={fixResult.mismatches.filter(item => !fixing.setting || fixing.setting.settingDefinitionId === item.settingDefinitionId)} kind="mismatch" names={fixResult.settingNames} />
             <DiffTable title="Missing in tenant" items={fixResult.oibOnly.filter(item => !fixing.setting || fixing.setting.settingDefinitionId === item.settingDefinitionId)} kind="oib" names={fixResult.settingNames} />
@@ -465,7 +465,7 @@ export function PolicyValidation({ selections }: { selections: Selections }) {
         next={() => [{ label: "Back to the results", primary: true, onClick: () => { setFixing(null); goto("results") } }]} />}
 
       {step === "saved" && saved && <>
-        <p role="status" className="rounded-2xl bg-blue-50 px-4 py-3 text-sm text-gray-800">A saved result of {OIB_PLATFORMS[saved.platform].label} ({saved.reference}), not current tenant evidence. Validate again for current results.</p>
+        <p role="status" className="rounded-2xl bg-blue-50 px-4 py-3 text-sm text-gray-800 text-pretty">A saved result of {OIB_PLATFORMS[saved.platform].label} ({saved.reference}), not current tenant evidence. Validate again for current results.</p>
         <div className="mt-4 grid gap-3 sm:grid-cols-3">
           <StatCard label="Match the baseline" value={greenCount(saved.results)} detail={acceptedDetail(saved.results)} tone="green" />
           <StatCard label="Drift detected" value={count(saved.results, "drifted")} tone="amber" />
@@ -473,7 +473,7 @@ export function PolicyValidation({ selections }: { selections: Selections }) {
         </div>
         {savedResults.length > 0 && <ValidationFilterBar view={savedView} total={savedResults.length} filter={filter} onChange={setFilter} />}
         <ul className="mt-4 divide-y divide-gray-100 overflow-hidden rounded-2xl bg-gray-50">{savedResults.length > 0 && !savedView.shown.length && noMatch}{savedView.shown.map(r => <li key={r.source} className="p-3 text-sm">
-          <p className="text-gray-900">{r.name}</p><p className="mt-1 text-xs text-gray-600">Tenant policy: {r.tenantPolicyName}</p>
+          <p className="text-gray-900 text-pretty">{r.name}</p><p className="mt-1 text-xs text-gray-600 text-pretty">Tenant policy: {r.tenantPolicyName}</p>
           <span className={cn("mt-1 inline-block rounded-full px-2 py-0.5 text-xs", STATUS[r.status].tone)}>{STATUS[r.status].label}</span>
           <ResultDetails result={r} />
         </li>)}</ul>
@@ -491,11 +491,11 @@ export function PolicyValidation({ selections }: { selections: Selections }) {
 
     {history.length > 0 && <section className={cn(card, "mt-6")} aria-labelledby="saved-validations">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 id="saved-validations" className="flex items-center gap-2 text-lg font-medium"><History className="h-4 w-4" aria-hidden="true" />Saved validations</h2>
+        <h2 id="saved-validations" className="flex items-center gap-2 text-lg font-medium text-balance tracking-tight leading-tight"><History className="h-4 w-4" aria-hidden="true" />Saved validations</h2>
         <button type="button" className={button} disabled={exports.saving} onClick={() => exportJson(history, `history ${today()}`)}><Download className="h-4 w-4" aria-hidden="true" />Export all (JSON)</button>
       </div>
-      <p className="mt-1 text-xs text-gray-500">Kept in encrypted storage on this device (latest 50). Validate all and single policy checks are both saved. Only Validate all sets the OIB baseline score.</p>
-      {historyError && <p role="alert" className="mt-3 rounded-2xl bg-red-50 px-4 py-3 text-sm text-red-800">{historyError}</p>}
+      <p className="mt-1 text-xs text-gray-500 text-pretty">Kept in encrypted storage on this device (latest 50). Validate all and single policy checks are both saved. Only Validate all sets the OIB baseline score.</p>
+      {historyError && <p role="alert" className="mt-3 rounded-2xl bg-red-50 px-4 py-3 text-sm text-red-800 text-pretty">{historyError}</p>}
       <ul className="mt-2 divide-y divide-gray-100">{history.map(run => <li key={run.runId} className="py-3 text-sm">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <span>{new Date(run.validatedAt).toLocaleString()}, {run.reference}<span className="text-xs text-gray-500">{". "}{plural(run.results.length, "policy", "policies")}: {count(run.results, "compliant")} match, {count(run.results, "drifted")} drift, {plural(count(run.results, "error"), "error", "errors")}{isFullValidation(run) ? "" : ". Single policy check, not part of the baseline score"}</span></span>
@@ -505,14 +505,14 @@ export function PolicyValidation({ selections }: { selections: Selections }) {
           </span>
         </div>
         {deleting?.runId === run.runId && <div role="group" aria-label="Confirm delete" className="mt-3 flex flex-wrap items-center gap-3 rounded-2xl bg-gray-50 p-4">
-          <p className="min-w-0 flex-1 text-gray-800">Delete the saved validation of {new Date(run.validatedAt).toLocaleString()} from this device? The tenant is not changed.</p>
+          <p className="min-w-0 flex-1 text-gray-800 text-pretty">Delete the saved validation of {new Date(run.validatedAt).toLocaleString()} from this device? The tenant is not changed.</p>
           <button type="button" className={button} disabled={deleting.busy} onClick={() => setDeleting(null)}>Cancel</button>
           <button type="button" className={primary} disabled={deleting.busy} onClick={() => void deleteSaved(run.runId)}>{deleting.busy ? <><LoaderCircle className="h-4 w-4 animate-spin" aria-hidden="true" />Deleting</> : <><Trash2 className="h-4 w-4" aria-hidden="true" />Delete</>}</button>
         </div>}
       </li>)}</ul>
     </section>}
 
-    <section className={cn(card, "mt-6")} aria-label="Deployment runs"><h2 className="text-lg font-medium">Drift fixes and deployments</h2>
+    <section className={cn(card, "mt-6")} aria-label="Deployment runs"><h2 className="text-lg font-medium text-balance tracking-tight leading-tight">Drift fixes and deployments</h2>
       <RunsList tenant={tenant} flow="validate" empty="No runs that can be undone are recorded for this tenant." onChanged={() => { for (const p of platforms) if (loader.status[p]) loader.retry(p) }} />
     </section>
   </>

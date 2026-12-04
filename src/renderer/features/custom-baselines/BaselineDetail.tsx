@@ -38,7 +38,7 @@ export default function BaselineDetail({ tenant, baselineId, allowed, deployment
     onChanged()
   }
   if (detail.isLoading) return <div className="h-24 animate-pulse rounded-3xl bg-card" />
-  if (detail.error || !detail.data) return <p role="alert" className="rounded-3xl bg-red-50 p-4 text-sm text-red-800 dark:bg-red-950/40 dark:text-red-300">{detail.error instanceof Error ? detail.error.message : "The baseline could not be loaded."}</p>
+  if (detail.error || !detail.data) return <p role="alert" className="rounded-3xl bg-red-50 p-4 text-sm text-red-800 dark:bg-red-950/40 dark:text-red-300 text-pretty">{detail.error instanceof Error ? detail.error.message : "The baseline could not be loaded."}</p>
   const { baseline, version, rebases, settingNames } = detail.data
   const provenance = baseline.provenance
   const archived = baseline.status === "archived"
@@ -82,7 +82,7 @@ export default function BaselineDetail({ tenant, baselineId, allowed, deployment
       {confirmDialog}
       <section className="space-y-2 rounded-3xl bg-card p-6 shadow-[0_1px_2px_rgba(22,21,20,0.04)]" aria-label="Baseline">
         <div className="flex flex-wrap items-center gap-2">
-          <h2 className="min-w-0 flex-1 text-2xl font-light text-gray-900 dark:text-gray-100">{baseline.name}</h2>
+          <h2 className="min-w-0 flex-1 text-2xl font-medium text-gray-900 dark:text-gray-100 text-balance tracking-tight leading-tight">{baseline.name}</h2>
           {archived && <Chip tone="warning">archived</Chip>}
           <Chip tone="neutral">{baseline.origin === "oib" ? "customized OIB" : "company baseline from a snapshot"}</Chip>
           <Chip tone="coral">current v{baseline.currentVersion}</Chip>
@@ -90,8 +90,8 @@ export default function BaselineDetail({ tenant, baselineId, allowed, deployment
           {allowed && !archived && deployed && <Button type="button" variant="outline" size="sm" disabled={busy} title="Deployed baselines are archived, not deleted, so their deployment history stays" onClick={() => void archive(true)}><Archive className="mr-2 h-4 w-4" aria-hidden="true" />Archive</Button>}
           {allowed && !deployed && <Button type="button" variant="outline" size="sm" disabled={busy} className="text-red-700 hover:text-red-800 dark:text-red-400" onClick={() => void remove()}><Trash2 className="mr-2 h-4 w-4" aria-hidden="true" />Delete</Button>}
         </div>
-        {archived && <p role="status" className="rounded-2xl bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:bg-amber-950/40 dark:text-amber-200">This baseline is archived and read-only. Its deployments and change sets still work; restore it to edit, deploy or rebase it.</p>}
-        <p className="text-sm text-gray-600 dark:text-gray-400">
+        {archived && <p role="status" className="rounded-2xl bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:bg-amber-950/40 dark:text-amber-200 text-pretty">This baseline is archived and read-only. Its deployments and change sets still work; restore it to edit, deploy or rebase it.</p>}
+        <p className="text-sm text-gray-600 dark:text-gray-400 text-pretty">
           Based on {provenance.reference}{provenance.commit ? ` (commit ${provenance.commit.slice(0, 7)})` : ""}{provenance.collectedAt ? `, taken ${new Date(provenance.collectedAt).toLocaleString()}` : ""}.
           {baseline.latestKnownRelease ? ` A newer OpenIntuneBaseline version is available: ${baseline.latestKnownRelease.reference}.` : ""}
         </p>
@@ -115,8 +115,8 @@ export default function BaselineDetail({ tenant, baselineId, allowed, deployment
       {section === "compare" && <ComparePanel tenant={tenant} baseline={baseline} version={version} allowed={allowed} comparisons={comparisons} onChanged={refresh} />}
       {section === "history" && (
         <section aria-label="Version history" className="space-y-3 rounded-3xl bg-card p-6 shadow-[0_1px_2px_rgba(22,21,20,0.04)]">
-          <h3 className="text-lg font-medium text-gray-900 dark:text-gray-100">Versions</h3>
-          <p className="text-sm text-gray-500">Every save creates a new version. You can save drafts before deploying any version.</p>
+          <h3 className="text-lg font-medium text-gray-900 dark:text-gray-100 text-balance tracking-tight leading-tight">Versions</h3>
+          <p className="text-sm text-gray-500 text-pretty">Every save creates a new version. You can save drafts before deploying any version.</p>
           <ul className="divide-y divide-gray-100 dark:divide-gray-800">
             {[...baseline.versions].reverse().map((entry) => (
               <li key={entry.version} className="flex flex-wrap items-center gap-3 py-2 text-sm">
@@ -128,7 +128,7 @@ export default function BaselineDetail({ tenant, baselineId, allowed, deployment
           </ul>
           {baseline.deployments.length > 0 && (
             <>
-              <h3 className="pt-2 text-lg font-medium text-gray-900 dark:text-gray-100">Deployments</h3>
+              <h3 className="pt-2 text-lg font-medium text-gray-900 dark:text-gray-100 text-balance tracking-tight leading-tight">Deployments</h3>
               <ul className="space-y-1 text-sm text-gray-700 dark:text-gray-300">
                 {[...baseline.deployments].reverse().map((entry) => <li key={entry.deploymentId}>v{entry.version} to tenant {entry.targetTenantId}: {entry.status} ({new Date(entry.at).toLocaleString()})</li>)}
               </ul>
