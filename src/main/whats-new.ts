@@ -5,9 +5,9 @@ import { compareVersions, RELEASE_FEED } from "./update-provider"
 
 /**
  * Release notes for the What's new views, read from the GitHub releases the updater already
- * follows. Notes are generated per release from pull request titles (release-notes.sh), so
- * this only parses and presents them: stable builds see stable releases, nightly builds see
- * both channels. The newest version whose notes were shown is remembered on this machine;
+ * follows. The release script includes curated highlights when available. Stable builds
+ * see stable releases and nightly builds see both channels. The newest version whose
+ * notes were shown is remembered on this machine;
  * the first run seeds it to the installed version, so notes announce future updates only.
  */
 
@@ -51,27 +51,33 @@ function parseBullet(line: string): WhatsNewChange | null {
 }
 
 /**
- * The Changes and Issues resolved bullets of generated release notes. The downloads
- * table and other sections are page furniture of the GitHub release, not notes.
+ * Prefer curated highlights when present, with generated changes as a fallback.
+ * Resolved issues use their own section.
  */
 export function parseReleaseNotes(body: string): { changes: WhatsNewChange[]; issues: WhatsNewChange[] } {
+  const highlights: WhatsNewChange[] = []
   const changes: WhatsNewChange[] = []
   const issues: WhatsNewChange[] = []
-  let section: "changes" | "issues" | "other" | null = null
+  let target: WhatsNewChange[] | undefined
   for (const line of body.split(/\r?\n/)) {
     const heading = /^##\s+(.+?)\s*$/.exec(line)
     if (heading) {
       const name = heading[1]!.toLowerCase()
-      section = name === "changes" || name === "source changes" ? "changes" : name === "issues resolved" ? "issues" : "other"
+      switch (name) {
+        case "highlights": target = highlights; break
+        case "changes":
+        case "source changes": target = changes; break
+        case "issues resolved": target = issues; break
+        default: target = undefined
+      }
       continue
     }
-    if ((section === "changes" || section === "issues") && line.startsWith("- ")) {
+    if (target && target.length < MAX_CHANGES && line.startsWith("- ")) {
       const bullet = parseBullet(line)
-      const target = section === "changes" ? changes : issues
-      if (bullet && target.length < MAX_CHANGES) target.push(bullet)
+      if (bullet) target.push(bullet)
     }
   }
-  return { changes, issues }
+  return { changes: highlights.length ? highlights : changes, issues }
 }
 
 function parseRelease(value: unknown): RawRelease | null {

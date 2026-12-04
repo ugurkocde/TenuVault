@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs"
 import { describe, expect, it, vi } from "vitest"
 import { WhatsNew, parseReleaseNotes } from "../src/main/whats-new"
 import { memoryStore } from "./helpers"
@@ -46,6 +47,18 @@ function service(currentVersion: string, seen?: string, fetchImpl: typeof fetch 
 }
 
 describe("parseReleaseNotes", () => {
+  it("shows the curated 0.6.3 highlights and keeps the release credit on GitHub", () => {
+    const notes = readFileSync(".github/release-notes/v0.6.3.md", "utf8")
+    const parsed = parseReleaseNotes(`${notes}\n${BODY}`)
+
+    expect(parsed.changes.map((change) => change.text)).toEqual(
+      notes.split("\n").filter((line) => line.startsWith("- ")).map((line) => line.slice(2)),
+    )
+    expect(parsed.changes[0]?.text).toContain("backup profiles")
+    expect(parsed.changes.some((change) => change.text.includes("James Robinson"))).toBe(false)
+    expect(parsed.issues).toEqual(parseReleaseNotes(BODY).issues)
+  })
+
   it("keeps changes and issues with their links, and drops downloads", () => {
     const parsed = parseReleaseNotes(BODY)
     expect(parsed.changes).toEqual([
