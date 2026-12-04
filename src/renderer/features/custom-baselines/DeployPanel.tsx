@@ -19,6 +19,7 @@ const card = "space-y-4 rounded-3xl bg-card p-6 shadow-[0_1px_2px_rgba(22,21,20,
  * Assignments are never written; created policies are unassigned.
  */
 export function DeployPanel({ tenant, baseline, version, allowed, deployments, onChanged }: { tenant: Tenant; baseline: Baseline; version: VersionView; allowed: boolean; deployments: Deployment[]; onChanged: () => void }) {
+  const archived = baseline.status === "archived"
   const tenants = useTenants()
   const owner = baseline.tenantId
   const targets = tenants.filter((entry) => entry.credentials?.tenantId)
@@ -57,7 +58,7 @@ export function DeployPanel({ tenant, baseline, version, allowed, deployments, o
   return (
     <div className="space-y-6">
       {confirmDialog}
-      {allowed && (
+      {allowed && !archived && (
         <section aria-label="Deploy" className={card}>
           <h3 className="text-lg font-medium text-gray-900 dark:text-gray-100">Deploy version {version.version}</h3>
           <p className="max-w-3xl text-sm text-gray-600 dark:text-gray-400">Policies with the same name (without version suffix) are updated in place and keep their scope tags and assignments; the others are created unassigned with the Default scope tag. Policies with secret or tenant-specific values, several matches or a different platform or template are left out and listed. A change set holds at most 25 operations.</p>

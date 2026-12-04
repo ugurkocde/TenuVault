@@ -47,6 +47,8 @@ describe("tenantWriteTargets", () => {
       ["/api/detect-drifts", {}],
       ["/api/oib", { action: "oib-compare" }],
       ["/api/oib", { action: "oib-validate" }],
+      ["/api/oib", { action: "oib-conflict-scan" }],
+      ["/api/oib", { action: "oib-conflict-scan-saved" }],
       ["/api/oib", { action: "oib-progress" }],
       ["/api/frameworks", { action: "assess" }],
       ["/api/frameworks", { action: "native-pdf" }],

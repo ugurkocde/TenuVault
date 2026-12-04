@@ -16,6 +16,8 @@ from here.
 | 2 | `conflicts` in PolicyManifest.json and conflict flagging | Done |
 | 3 | Overview page with cached status and stats | Done |
 | 4 | Friendly setting names from an offline catalog | Done in code; needs the owner to add the workflow secrets and run it once (see Phase 4) |
+| 5 | Explicit tenant-setting conflict scans on Overview | Done in code; live-tenant acceptance pending |
+| Follow-up | Customise names a baseline before creating it; delete undeployed and archive deployed baselines | Done |
 
 ## Decisions
 
@@ -77,6 +79,28 @@ The internal job flow ids (`new`, `existing`, `validate`, `assign`) are unchange
   whether both policies were present; encrypted local storage keeps the latest comparison per tenant
   and platform for the Overview card.
 - The public manifests do not carry `conflicts` yet; build against a fixture.
+
+### Tenant-setting conflicts (confirmed scope)
+
+- Keep manifest-declared OIB-to-OIB conflicts separate. Add an explicit **Scan tenant** /
+  **Rescan tenant** in Overview, comparing actual deployed stock-OIB settings with non-OIB
+  policies. Changing the selected upstream release does not change this scan.
+- Different values are **potential conflicts**, identical values are **duplicates**. Neither
+  blocks deployment, proves device impact, or authorises deleting a policy.
+- Categories: both assigned with a shared include target; both assigned with overlap
+  unconfirmed; one or neither assigned; assignment status unknown. Show include/exclude target
+  IDs, filters and policy-set inheritance. Do not resolve memberships or claim effective
+  overlap from assignments alone.
+- Match only native setting identities in compatible formats. Cross-format mappings are
+  intentionally not guessed. Coverage must disclose unreadable data and unsupported shapes/types.
+- Identify stock OIB by an OIBID or saved stock comparison/deployment identity. A verified custom
+  baseline write overrides an older stock identity or retained OIBID. A later stock deployment
+  can supersede it; a later comparison cannot. Proposals without verified writes do not count.
+  Expose this evidence and the inability to distinguish external copies that retain OIBIDs.
+- Keep the latest completed result per tenant in encrypted local storage. Loading Overview
+  and Refresh read only that cache; only Scan/Rescan obtains a token and reads Graph.
+- Summary counts open a searchable, paginated detail view with both policies, setting names,
+  values and assignment evidence. Counts describe setting/policy pairs, not affected devices.
 
 ### Overview
 
@@ -262,6 +286,54 @@ Follow-ups (not in Phase 4):
 - Screenshots that show setting lists (`oib-new-select`, custom baseline editor) predate the
   names.
 
+### Phase 5: tenant-setting conflict review
+
+- [x] Shared native-setting and assignment comparison model:
+      `src/shared/oib/tenant-conflicts.ts`.
+- [x] Read-only scanner: `src/main/oib/tenant-conflicts.ts`. Reuse registry readers with
+      secret decryption disabled; read assignments separately so failure marks them unknown.
+      Four concurrent policy reads per type; reject incomplete/malformed/repeated paging.
+- [x] Compare Settings Catalog scalar/choice settings and uniquely keyed children; administrative
+      template enabled states and scalar presentations; legacy intent scalar definitions;
+      OMA-URI scalars; scalar legacy device/update/app-protection properties. Settings Catalog
+      requires the same platform set, and legacy device profiles the same subtype.
+- [x] Omit repeated definitions, grouped/collection rules, encrypted/secret/reference values,
+      opaque payloads and missing identities. Explicitly list unsupported policy types, including
+      app configuration, compliance and scripts. No plaintext secret retrieval or raw snapshot
+      persistence. Graph-returned flat defaults remain a disclosed limitation.
+      Explicit Not configured options are omitted when identifiable from their native value or
+      catalog label; numeric option suffixes are never guessed to mean Not configured.
+- [x] Inject workspace `TenantRecords` for custom-baseline provenance. Cache uses
+      `oib:tenant-conflicts:<tenant>` in the app store. Reject simultaneous same-tenant scans;
+      retain the previous cache on fatal failure. Partial results show coverage warnings.
+- [x] Bounded results: 5,000 policies per type, 1,000 list pages, 10,000 retained setting/policy
+      pairs, 500-character displayed values. Omitted pairs and incomplete coverage are explicit.
+- [x] Overview summary/detail UI with assignment categories, conflict/duplicate filters, search,
+      50 pairs per review page, saved scan time, and tenant-switch isolation.
+- [x] Focused model/service and renderer tests for live values, identity precedence, supported
+      shapes, assignment uncertainty, pagination failures, secrets, caching and UI behavior.
+- [x] Related regression checks, type-check, lint and build. Lint retains four existing warnings
+      outside this change. Documentation covers scan behavior and incomplete coverage.
+- [ ] Live-tenant acceptance: verify Graph coverage and assignment evidence with real policies.
+      Automated verification uses Graph fixtures; no live tenant scan has been performed.
+
+### Follow-up: custom baseline lifecycle
+
+Previously **Customize** created a baseline on click, so an abandoned start left an entry in My
+baselines that could not be removed.
+
+- [x] Customize opens a name dialog (suggested `My OpenIntuneBaseline <platform> <version>`);
+      nothing is stored until **Create baseline**.
+- [x] `delete` removes a never-deployed baseline with its versions, rebases and comparisons in one
+      records batch; shared source records stay. Any planned deployment, whatever its outcome,
+      makes it 409 so deployment history keeps its baseline.
+- [x] `archive` (`archived: true | false`) archives or restores. Archived baselines refuse edit,
+      deploy and rebase (409) but keep change-set review, apply and rollback, comparisons and
+      reads. The UI lists them under **Archived** and Overview leaves them out.
+- [x] Both actions keep the route's `customBaselines` plan gate, like `rebase-discard`.
+- [x] Service/route tests and a renderer test for the name dialog; docs updated
+      (`custom-baselines.md`, `quick-start.md`, `docs/roadmap/custom-baselines.md`).
+
 ## Limits
 
 - No change to how deployments are planned, applied or rolled back.
@@ -308,3 +380,16 @@ catalog):
 5. Block `raw.githubusercontent.com` (or point the override to an empty folder) and delete
    `<userData>/settings-catalog`. Show settings falls back to Graph names; the baseline editor says
    the names could not be loaded and shows derived names.
+
+Phase 5:
+
+1. Open Overview without scanning: only the saved result loads. Scan explicitly, then check a
+   known pair with a different value and a pair with the same value. Review both policies and
+   assignment evidence; no tenant writes should occur.
+2. Rescan with assigned, unassigned and overlapping-group examples, including filters and
+   exclusions. Unknown assignment reads must not count as unassigned.
+3. Confirm a verified custom-baseline deployment retaining OIBID is non-OIB; confirm matching
+   native settings from incompatible formats do not produce guessed conflicts.
+4. Review coverage for unsupported types, grouped settings and denied reads. Leave and reopen
+   Overview to confirm the scan time and results persist without another Graph scan.
+5. Start a scan, switch tenant, and confirm no late result appears under the new tenant.

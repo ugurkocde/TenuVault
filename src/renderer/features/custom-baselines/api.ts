@@ -44,6 +44,9 @@ export const customizeOib = (tenant: Tenant, platform: string, commit: string, n
 export const listSnapshots = (tenant: Tenant) => featureCall<{ snapshots: SnapshotOption[] }>(PATH, tenant, "snapshots")
 export const createFromSnapshot = (tenant: Tenant, backupId: string, name?: string) => featureCall<{ baseline: Baseline }>(PATH, tenant, "from-snapshot", { backupId, ...(name ? { name } : {}) })
 export const saveVersion = (tenant: Tenant, id: string, input: { fromVersion: number; name?: string; note: string; edits: EditInput[] }) => featureCall<{ baseline: Baseline }>(PATH, tenant, "save-version", { id, ...input })
+/** Deletes a baseline that was never deployed; a deployed one answers 409 and is archived instead. */
+export const deleteBaseline = (tenant: Tenant, id: string) => featureCall<{ id: string; removed: number }>(PATH, tenant, "delete", { id })
+export const archiveBaseline = (tenant: Tenant, id: string, archived: boolean) => featureCall<{ baseline: Baseline }>(PATH, tenant, "archive", { id, archived })
 export const checkReleases = (tenant: Tenant, id: string) => featureCall<{ releases: Array<{ tag: string; commit: string; reference: string }>; warning?: string }>(PATH, tenant, "releases", { id })
 export const compareRebase = (tenant: Tenant, id: string, commit: string) => featureCall<{ rebase: Rebase }>(PATH, tenant, "rebase-compare", { id, commit })
 export const resolveRebase = (tenant: Tenant, rebaseId: string, settings: Array<{ policyKey: string; settingKey: string; choice: "local" | "upstream" }>, policies: Array<{ policyKey: string; choice: string }>) => featureCall<{ rebase: Rebase }>(PATH, tenant, "rebase-resolve", { rebaseId, settings, policies })

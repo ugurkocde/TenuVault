@@ -10,6 +10,7 @@ import { EditError, type Edit } from "./model"
 import { listSnapshots } from "./snapshot"
 import {
   applyRebase,
+  archiveBaseline,
   catalogLabels,
   changeSetSettingIds,
   checkReleases,
@@ -19,6 +20,7 @@ import {
   compareWithTenant,
   customizeOib,
   defaultSources,
+  deleteBaseline,
   deployVersion,
   discardRebase,
   fromSnapshot,
@@ -141,7 +143,9 @@ const comparisonSummary = (record: ReturnType<typeof listComparisons>[number]) =
  * published Settings Catalog (`settingNames`, and named version settings); it never calls Graph.
  * Deployments are change sets with origin "custom-baseline", reviewed, applied, retried and
  * rolled back through this route's `change-...` actions (named by the deployment `id`).
- * Assignments are never written.
+ * Assignments are never written. `delete` removes a baseline that was never deployed (409
+ * otherwise); `archive` with `archived: true | false` archives or restores one. Both change
+ * local records only.
  *
  * Tenant isolation: a baseline belongs to the tenant it was created in. `deploy` into another
  * tenant runs with that tenant as `tenantId`, names the baseline's tenant in `sourceTenantId`
@@ -202,6 +206,11 @@ export function routes(deps: FeatureDeps, sources: CustomBaselineSources = defau
       if (typeof body.fromVersion !== "number" || !Number.isSafeInteger(body.fromVersion)) throw new FeatureError("fromVersion is required")
       const input = { fromVersion: body.fromVersion, name: optionalText(body, "name", 200), note: text(body, "note", 1000), edits: editsOf(body.edits) }
       return { baseline: plainOf(await editing(() => saveVersion(deps, tenantId, idOf(body), input, actor))) }
+    },
+    delete: ({ tenantId, body }) => deleteBaseline(deps, tenantId, idOf(body)),
+    archive: ({ tenantId, body, actor }) => {
+      if (typeof body.archived !== "boolean") throw new FeatureError("archived must be true or false")
+      return { baseline: plainOf(archiveBaseline(deps, tenantId, idOf(body), body.archived, actor)) }
     },
 
     releases: ({ tenantId, body, actor }) => checkReleases(deps, sources, tenantId, idOf(body), actor),

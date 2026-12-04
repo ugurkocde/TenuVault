@@ -60,6 +60,10 @@ import { readSnapshot } from "./snapshot"
  * - DOMAINS.customBaselineDeployments (under the target tenant): which version was deployed,
  *   with its change set.
  * - DOMAINS.customBaselineComparisons: frozen comparisons with the tenant or a framework.
+ *
+ * A baseline that was never deployed can be deleted with its versions, rebases and
+ * comparisons. A deployed one is archived instead (read-only, restorable), so its deployment
+ * records and change sets keep their context.
  */
 
 type Actor = string | null
@@ -112,7 +116,8 @@ export interface DeploymentSummary {
 
 export interface BaselineRecord extends ListedRecord {
   kind: "baseline"
-  status: "active"
+  /** Archived baselines are read-only until restored; their deployments keep working. */
+  status: "active" | "archived"
   origin: "oib" | "snapshot"
   name: string
   provenance: Provenance
@@ -209,6 +214,10 @@ export function getBaseline(deps: FeatureDeps, tenantId: string, id: string): St
   const record = deps.records.get<BaselineRecord>(BASELINES, tenantId, id)
   if (!record || record.kind !== "baseline") throw new FeatureError("This baseline does not exist for this tenant.", 404)
   return record
+}
+
+function requireActive(baseline: BaselineRecord, action: string) {
+  if (baseline.status === "archived") throw new FeatureError(`This baseline is archived. Restore it to ${action}.`, 409)
 }
 
 export function getVersion(deps: FeatureDeps, tenantId: string, baseline: BaselineRecord, version: number | null): Stored<VersionRecord> {
@@ -387,15 +396,55 @@ export async function fromSnapshot(deps: FeatureDeps, tenantId: string, input: {
  * editors never overwrite each other's work silently. A rename alone is a version too.
  */
 export async function saveVersion(deps: FeatureDeps, tenantId: string, id: string, input: { fromVersion: number; name: string | null; note: string; edits: Edit[] }, actor: Actor): Promise<Stored<BaselineRecord>> {
-  const current = getVersion(deps, tenantId, getBaseline(deps, tenantId, id), null)
+  const before = getBaseline(deps, tenantId, id)
+  requireActive(before, "edit it")
+  const current = getVersion(deps, tenantId, before, null)
   const { names } = await versionNames(current)
-  // Re-read after the catalog lookup: another editor may have saved while it was in flight.
+  // Re-read after the catalog lookup: another editor may have saved or archived it meanwhile.
   const baseline = getBaseline(deps, tenantId, id)
+  requireActive(baseline, "edit it")
   if (input.fromVersion !== current.version || input.fromVersion !== baseline.currentVersion) throw new FeatureError(`Version ${baseline.currentVersion} was saved after you started editing version ${input.fromVersion}. Reload and apply your edits again.`, 409)
   const policies = applyEdits(current.policies, input.edits, names)
   const name = input.name ?? current.name
   if (name === current.name && contentHash(policies) === current.contentHash) throw new FeatureError("Nothing changed; no version was saved.")
   return addVersion(deps, tenantId, baseline, { name, note: input.note, policies, base: current.base }, actor)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Deleting and archiving
+
+/**
+ * True once a deployment of the baseline was planned, whatever its outcome: listed on the
+ * baseline, or a deployment record in its own tenant (one whose change set could not be
+ * created is not listed on the baseline).
+ */
+export function wasDeployed(deps: FeatureDeps, tenantId: string, baseline: BaselineRecord & { id: string }): boolean {
+  return baseline.deployments.length > 0 || listDeployments(deps, tenantId).some((entry) => entry.baselineId === baseline.id)
+}
+
+/**
+ * Deletes a baseline that was never deployed, with its versions, rebases and comparisons, in
+ * one write. Frozen source records stay, as other baselines and upgrades may share them.
+ */
+export function deleteBaseline(deps: FeatureDeps, tenantId: string, id: string): { id: string; removed: number } {
+  const baseline = getBaseline(deps, tenantId, id)
+  if (wasDeployed(deps, tenantId, baseline)) throw new FeatureError("This baseline was deployed, so it is kept with its deployment history. Archive it instead.", 409)
+  const owned = deps.records.current<{ kind: string; baselineId?: string }>(BASELINES, tenantId, (record) => record.kind !== "baseline" && record.baselineId === id)
+  const comparisons = deps.records.current<ComparisonRecord>(COMPARISONS, tenantId, (record) => record.baselineId === id)
+  deps.records.batch(() => {
+    for (const record of owned) deps.records.remove(BASELINES, tenantId, record.id)
+    for (const record of comparisons) deps.records.remove(COMPARISONS, tenantId, record.id)
+    deps.records.remove(BASELINES, tenantId, id)
+  })
+  return { id, removed: owned.length + comparisons.length + 1 }
+}
+
+/** Archives a baseline (read-only, its deployments keep working) or restores it. */
+export function archiveBaseline(deps: FeatureDeps, tenantId: string, id: string, archived: boolean, actor: Actor): Stored<BaselineRecord> {
+  const baseline = getBaseline(deps, tenantId, id)
+  const status: BaselineRecord["status"] = archived ? "archived" : "active"
+  if (baseline.status === status) return baseline
+  return deps.records.update<BaselineRecord>(BASELINES, tenantId, id, (current) => ({ ...current, status }), { actor, reason: archived ? "Archived" : "Restored from the archive" })!
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -413,6 +462,7 @@ export async function deployVersion(deps: FeatureDeps, context: { tenantId: stri
   const target = context.tenantId
   const owner = input.sourceTenantId && input.sourceTenantId.toLowerCase() !== target ? requireSourceTenant({ ...context, deps }, input.sourceTenantId) : target
   const baseline = getBaseline(deps, owner, input.baselineId)
+  requireActive(baseline, "deploy it")
   const version = getVersion(deps, owner, baseline, input.version)
   const open = listDeployments(deps, target).filter((entry) => entry.baselineId === baseline.id && entry.baselineTenantId === owner).map((entry) => syncDeployment(deps, target, entry.id)).find((entry) => entry.status === "change-set")
   if (open) throw new FeatureError(`A deployment of this baseline is still open ("${open.title}"). Apply or reject its change set first.`, 409)
@@ -566,6 +616,7 @@ function unresolvedOf(entry: RebaseEntry): number {
  */
 export async function compareRebase(deps: FeatureDeps, sources: CustomBaselineSources, tenantId: string, id: string, commit: string, actor: Actor): Promise<Stored<RebaseRecord>> {
   const baseline = getBaseline(deps, tenantId, id)
+  requireActive(baseline, "rebase it")
   if (baseline.origin !== "oib" || !baseline.provenance.platform) throw new FeatureError("Only baselines customized from OpenIntuneBaseline can be rebased onto a release.", 409)
   if (listRebases(deps, tenantId, id).some((rebase) => rebase.status === "review" || rebase.status === "ready")) throw new FeatureError("A rebase of this baseline is already open. Apply or discard it first.", 409)
   const version = getVersion(deps, tenantId, baseline, null)
@@ -645,6 +696,7 @@ export function applyRebase(deps: FeatureDeps, tenantId: string, id: string, not
   const rebase = getRebase(deps, tenantId, id)
   if (rebase.status !== "ready") throw new FeatureError(rebase.status === "review" ? "Resolve every open decision first." : "This rebase was already applied or discarded.", 409)
   const baseline = getBaseline(deps, tenantId, rebase.baselineId)
+  requireActive(baseline, "apply a rebase")
   if (baseline.currentVersion !== rebase.fromVersion) throw new FeatureError(`Version ${baseline.currentVersion} was saved after this comparison. Discard it and compare again.`, 409)
   const version = getVersion(deps, tenantId, baseline, null)
   const upstream = getBaselineSource(deps, tenantId, rebase.upstream.sourceId!)

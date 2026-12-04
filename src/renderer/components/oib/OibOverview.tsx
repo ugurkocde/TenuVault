@@ -7,6 +7,7 @@ import { defaultSelection, platformStatus } from "../../../shared/oib/versions"
 import { listCustomBaselines, type Baseline } from "../../features/custom-baselines/api"
 import { EarlierComparisons } from "./EarlierComparisons"
 import { ConflictNotice } from "./ConflictNotice"
+import { TenantConflictPanel } from "./TenantConflictPanel"
 import { RunsList } from "./DeployPanel"
 import { OibJobCard } from "./JobIndicator"
 import { markSeen, useOibJobs } from "./jobs"
@@ -112,14 +113,14 @@ export function OibOverview({ tenant, versions, checkingVersions, onRefreshVersi
   const conflicts = new Map((data.comparisons ?? []).flatMap(comparison => (comparison.conflicts ?? [])
     .filter(conflict => conflict.deployed)
     .map(conflict => [`${conflict.first.oibId.toUpperCase()}|${conflict.second.oibId.toUpperCase()}`, conflict] as const)))
-  const baselines = data.baselines ?? []
+  const baselines = (data.baselines ?? []).filter(baseline => baseline.status !== "archived")
   const recentRuns = (data.runs ?? []).slice(0, 5)
 
   return <div className="mt-6 space-y-6">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div>
         <h2 className="text-2xl font-medium tracking-tight text-gray-900">Overview</h2>
-        <p className="mt-1 text-sm text-gray-600">Saved local results and the last assignment status read in Manage. This page does not read your tenant.</p>
+        <p className="mt-1 text-sm text-gray-600">Saved local results and the last assignment status read in Manage. Your tenant is read only when you explicitly run a conflict scan.</p>
       </div>
       <button type="button" className={button} disabled={refreshing || checkingVersions} aria-busy={refreshing || checkingVersions} onClick={refreshAll}>
         <RefreshCw className={`h-4 w-4 ${refreshing || checkingVersions ? "animate-spin" : ""}`} aria-hidden="true" />
@@ -212,14 +213,15 @@ export function OibOverview({ tenant, versions, checkingVersions, onRefreshVersi
         <h3 id="oib-conflicts-title" className="text-lg font-medium text-gray-900">Policy conflicts</h3>
         <Link to={OIB_ROUTES.existing} className="text-sm text-blue-700 hover:underline">Compare in Manage <ArrowRight className="inline h-4 w-4" aria-hidden="true" /></Link>
       </div>
-      <p className="mt-1 text-sm text-gray-600">Conflicts below were both present when their platform was last compared. This warning does not block deployment.</p>
+      <p className="mt-1 text-sm text-gray-600">Manifest-declared OIB conflicts below were both present when their platform was last compared. These warnings do not block deployment.</p>
       {errors.comparisons && <SourceError message={errors.comparisons} />}
       {data.comparisons === null && !errors.comparisons && <p role="status" className="mt-3 text-sm text-gray-500">Loading saved comparisons…</p>}
       {data.comparisons !== null && (conflicts.size
         ? <div className="mt-3"><ConflictNotice entries={[...conflicts.values()].map(conflict => ({ conflict }))} title="Conflicting policies in the tenant" description="Both policies in each pair were present at the time of the latest saved comparison." />
           <p className="mt-2 text-xs text-gray-500">Latest comparison {relativeAge(new Date(Math.max(...comparisons.map(comparison => Date.parse(comparison.comparedAt) || 0))).toISOString())}.</p>
         </div>
-        : <p role="status" className="mt-3 text-sm text-gray-500">{comparisons.length ? "No deployed conflicts were found in the latest saved comparisons." : "No comparisons are saved yet."}</p>)}
+        : <p role="status" className="mt-3 text-sm text-gray-500">{comparisons.length ? "No deployed manifest-declared conflicts were found in the latest saved comparisons." : "No comparisons are saved yet."}</p>)}
+      <TenantConflictPanel key={tenant.tenantId} tenant={tenant} refreshKey={runsRefreshKey} />
     </section>
 
     <section className={card} aria-labelledby="oib-custom-baselines-title">
@@ -240,7 +242,7 @@ export function OibOverview({ tenant, versions, checkingVersions, onRefreshVersi
             <Link to={`/portal/baselines/${baseline.id}${rebaseAvailable ? "?section=updates" : ""}`} className="text-xs font-medium text-blue-700 hover:underline">{rebaseAvailable ? "Review rebase" : "Open baseline"}</Link>
           </li>
         })}</ul>
-        : <p role="status" className="mt-3 text-sm text-gray-500">No custom baselines have been saved for this tenant.</p>)}
+        : <p role="status" className="mt-3 text-sm text-gray-500">No active custom baselines have been saved for this tenant.</p>)}
       {baselines.length > 5 && <p className="mt-2 text-xs text-gray-500">Showing 5 of {baselines.length} baselines.</p>}
     </section>
 

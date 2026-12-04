@@ -47,6 +47,7 @@ The app sends tenant requests for Entra ID and Intune directly from your machine
 
 * Backups read the configuration and inventories you enable. Conditional Access is an Entra ID backup area, and Intune policies keep assignment references where supported.
 * Supported restores and drift reverts write the objects you choose to your tenant. OpenIntuneBaseline and Framework coverage are Intune workflows.
+* **Scan tenant** in OpenIntuneBaseline's Policy conflicts card reads policy settings and assignments from Graph without changing them or requesting decrypted secret values. The latest comparison evidence is saved encrypted on this device, per tenant. Opening the card or selecting **Refresh** only loads the saved result; **Rescan tenant** reads Graph again. Unsupported settings and unreadable data are reported as gaps.
 * The tenant overview reads your organization's name and verified domains, policy counts, and your managed device count and compliance rate.
 * [App Backup](#app-backup) reads the tenant's Win32 apps with their settings, scripts and assignments, and the tenant's Intune account ID. **Assignment check for this PC** also reads the groups this PC's Entra device belongs to, the names and visibility of the assigned groups, and the assignment filters. **Restore to tenant** creates a new Win32 app in the tenant you choose.
 

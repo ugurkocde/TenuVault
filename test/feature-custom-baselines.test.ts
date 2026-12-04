@@ -401,6 +401,54 @@ describe("/api/custom-baselines", () => {
     expect(context.tenantA.policies.has(created.id as string)).toBe(false)
   })
 
+  it("deletes a baseline that was never deployed with its versions, rebases and comparisons, keeping shared sources", async () => {
+    const context = setup()
+    const discarded = await customize(context)
+    const kept = await customize(context)
+    expect((await context.post({ action: "save-version", id: discarded.id, fromVersion: 1, name: "Renamed", note: "Rename", edits: [] })).status).toBe(200)
+    expect((await context.post({ action: "rebase-compare", id: discarded.id, commit: NEW })).status).toBe(200)
+    expect((await context.post({ action: "compare-tenant", id: discarded.id, source: "live" })).status).toBe(200)
+    expect((await context.post({ action: "compare-tenant", id: kept.id, source: "live" })).status).toBe(200)
+    const sources = context.deps.records.list(DOMAINS.baselineInstalls, TENANT_A).length
+
+    const deleted = await context.post({ action: "delete", id: discarded.id })
+    expect(deleted.status).toBe(200)
+    expect(deleted.body).toEqual({ id: discarded.id, removed: 5 })
+    const listed = await context.post({ action: "list" })
+    expect(listed.body.baselines.map((entry: { id: string }) => entry.id)).toEqual([kept.id])
+    expect(listed.body.comparisons.map((entry: { baselineId: string }) => entry.baselineId)).toEqual([kept.id])
+    expect(context.deps.records.list<{ baselineId?: string }>(DOMAINS.customBaselines, TENANT_A).filter((record) => record.id === discarded.id || record.baselineId === discarded.id)).toEqual([])
+    expect(context.deps.records.list(DOMAINS.baselineInstalls, TENANT_A)).toHaveLength(sources)
+    expect((await version(context, kept.id)).version.policies).toHaveLength(2)
+    expect((await context.post({ action: "get", id: discarded.id })).status).toBe(404)
+    expect((await context.post({ action: "delete", id: discarded.id })).status).toBe(404)
+    expect(context.tenantA.writeCount()).toBe(0)
+  })
+
+  it("archives a deployed baseline instead of deleting it: read-only until restored, its change set still applies", async () => {
+    const context = setup()
+    const baseline = await customize(context)
+    const { deployment, changeSet } = (await context.post({ action: "deploy", id: baseline.id })).body
+    const refused = await context.post({ action: "delete", id: baseline.id })
+    expect(refused.status).toBe(409)
+    expect(refused.body.error).toContain("Archive it instead")
+    expect((await context.post({ action: "archive", id: baseline.id })).status).toBe(400)
+
+    const archived = await context.post({ action: "archive", id: baseline.id, archived: true })
+    expect(archived.status).toBe(200)
+    expect(archived.body.baseline.status).toBe("archived")
+    for (const body of [{ action: "save-version", fromVersion: 1, name: "Renamed", note: "Rename", edits: [] }, { action: "deploy" }, { action: "rebase-compare", commit: NEW }]) {
+      const blocked = await context.post({ ...body, id: baseline.id })
+      expect(blocked.status).toBe(409)
+      expect(blocked.body.error).toContain("archived")
+    }
+    expect((await approveAndApply(context, deployment.id, changeSet.id)).body.changeSet.status).toBe("applied")
+    expect((await context.post({ action: "list" })).body.baselines[0]).toMatchObject({ id: baseline.id, status: "archived" })
+
+    expect((await context.post({ action: "archive", id: baseline.id, archived: false })).body.baseline.status).toBe("active")
+    expect((await context.post({ action: "save-version", id: baseline.id, fromVersion: 1, name: "Renamed", note: "Rename", edits: [] })).status).toBe(200)
+  })
+
   it("rebases onto a newer release with conflicts, without touching the tenant", async () => {
     const context = setup()
     const baseline = await customize(context)
@@ -600,7 +648,7 @@ describe("/api/custom-baselines", () => {
     Object.assign(downgraded.deps, { records: context.deps.records })
     const community = routes(downgraded.deps)
     const post = (body: Record<string, unknown>) => call(community, PATH, { tenantId: TENANT_A, ...body })
-    for (const action of ["customize", "from-snapshot", "deploy", "save-version", "rebase-compare", "compare-framework", "compare-tenant", "snapshots", "change-apply"]) {
+    for (const action of ["customize", "from-snapshot", "deploy", "save-version", "rebase-compare", "compare-framework", "compare-tenant", "snapshots", "change-apply", "delete", "archive"]) {
       expect((await post({ action, id: baseline.id, platform: "windows", commit: OLD })).status).toBe(402)
     }
     const listed = await post({ action: "list" })
