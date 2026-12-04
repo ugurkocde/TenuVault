@@ -16,7 +16,6 @@ import { ManageAssignments } from "../components/oib/ManageAssignments"
 import { OibApprovals } from "../components/oib/approvals"
 import { NewDeployment } from "../components/oib/NewDeployment"
 import { PolicyValidation } from "../components/oib/PolicyValidation"
-import { TenantJobs } from "../components/oib/JobIndicator"
 import { OibOverview } from "../components/oib/OibOverview"
 import { OIB_CUSTOMISE_ROUTE, OIB_ROOT, OIB_ROUTES } from "../components/oib/routes"
 import { mainNotes, selectionsLabel, VersionsContext, VersionsPanel } from "../components/oib/Versions"
@@ -112,9 +111,8 @@ export default function OibPage() {
     </div>
     {!tenant && <p role="status" className="rounded-3xl bg-amber-50 px-6 py-5 text-sm text-amber-950">Choose a connected tenant using the sidebar.</p>}
     {tenant && !page && <>
-      <TenantJobs tenantId={tenant.tenantId} />
       <div className="mb-6 empty:hidden"><OibApprovals tenantId={tenant.tenantId} /></div>
-      <OibOverview tenant={tenant} versions={versions} checkingVersions={checking} onRefreshVersions={() => loadVersions(true)} />
+      <OibOverview key={tenant.tenantId} tenant={tenant} versions={versions} checkingVersions={checking} onRefreshVersions={() => loadVersions(true)} />
     </>}
     {tenant && page && <>
       <Link to={OIB_ROOT} className="mb-4 inline-flex items-center gap-1 text-sm text-blue-700 hover:underline"><ArrowLeft className="h-4 w-4" aria-hidden="true" />OpenIntuneBaseline overview</Link>

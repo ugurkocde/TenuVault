@@ -7,6 +7,7 @@ import { Button } from "~/components/ui/button"
 import { Chip } from "~/components/dashboard/tiles"
 import { useLicense, useTenantPlan } from "../lib/license"
 import { canUse, GatedButton, LockedPreview } from "../components/PlanGate"
+import { OIB_CUSTOMISE_ROUTE } from "../components/oib/routes"
 import { showFeaturePlanError } from "../lib/plan-dialog"
 import { toast } from "../lib/toast"
 import { createFromSnapshot, listCustomBaselines, listSnapshots, type Baseline, type SnapshotOption } from "../features/custom-baselines/api"
@@ -64,7 +65,7 @@ export default function BaselinesPage() {
               <div className="space-y-2 rounded-2xl border border-gray-100 p-4 dark:border-gray-800">
                 <p className="text-sm font-medium text-gray-900 dark:text-gray-100">Customize OpenIntuneBaseline</p>
                 <p className="text-sm text-gray-600 dark:text-gray-400">Choose a platform under Your own baseline in the OpenIntuneBaseline section and select Customize. The exact OIB commit is recorded as the base of later upgrades.</p>
-                <Button type="button" variant="outline" onClick={() => navigate("/portal/oib")}>Open OpenIntuneBaseline</Button>
+                <Button type="button" variant="outline" onClick={() => navigate(OIB_CUSTOMISE_ROUTE)}>Open OpenIntuneBaseline</Button>
               </div>
               <SnapshotCreator key={selectedTenant.id} tenant={selectedTenant} allowed={allowed} plan={plan} onCreated={(id) => { void list.refetch(); navigate(`/portal/baselines/${id}`) }} />
             </div>

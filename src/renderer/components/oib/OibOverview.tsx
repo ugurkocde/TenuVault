@@ -76,9 +76,8 @@ export function OibOverview({ tenant, versions, checkingVersions, onRefreshVersi
         : Promise.reject(new Error("Select a tenant to load custom baseline status.")),
     ] as const)
     if (request !== generation.current) return
-    const next: OverviewData = {
+    const next: Omit<OverviewData, "runs"> = {
       comparisons: results[0].status === "fulfilled" ? results[0].value.comparisons : null,
-      runs: null,
       validations: results[1].status === "fulfilled" ? results[1].value.runs : null,
       assignments: results[2].status === "fulfilled" ? results[2].value.snapshots : null,
       baselines: results[3].status === "fulfilled" ? results[3].value : null,
@@ -87,7 +86,7 @@ export function OibOverview({ tenant, versions, checkingVersions, onRefreshVersi
     const failures = Object.fromEntries(results.flatMap((result, index) => result.status === "rejected"
       ? [[keys[index]!, errorText(result.reason, "Saved status could not be loaded.")]]
       : [])) as OverviewErrors
-    setData(next)
+    setData(current => ({ ...next, runs: current.runs }))
     setErrors(current => ({ ...failures, ...(current.runs ? { runs: current.runs } : {}) }))
     setRefreshing(false)
   }, [selectedTenant, tenant.tenantId])

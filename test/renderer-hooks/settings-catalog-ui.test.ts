@@ -19,7 +19,7 @@ import { tempDir, writeCatalog } from "../settings-catalog-fixture"
 vi.mock("../../src/renderer/lib/bridge", () => ({ bridge: {} }))
 vi.mock("../../src/renderer/lib/toast", () => ({ toast: vi.fn() }))
 vi.mock("../../src/renderer/lib/plan-dialog", () => ({ showFeaturePlanError: () => false }))
-vi.mock("../../src/portal/contexts/TenantContext", () => ({ useTenants: () => [tenant] }))
+vi.mock("../../src/portal/contexts/TenantContext", () => ({ useTenants: () => [tenant], useTenantById: () => undefined }))
 
 import BaselineDetail from "../../src/renderer/features/custom-baselines/BaselineDetail"
 import { PolicyChanges, PolicySettings } from "../../src/renderer/components/oib/PolicySettings"
@@ -145,7 +145,7 @@ function input(element: HTMLInputElement, value: string) {
     element.dispatchEvent(new Event("input", { bubbles: true }))
   })
 }
-const baselinePage = (allowed = true) => createElement(BaselineDetail, { tenant, baselineId: baseline.id, allowed, plan: "pro", deployments: [deployment], comparisons: [comparison], onChanged: () => undefined })
+const baselinePage = (allowed = true) => createElement(BaselineDetail, { tenant, baselineId: baseline.id, allowed, deployments: [deployment], comparisons: [comparison], onChanged: () => undefined })
 
 describe("catalog-backed baseline screens", () => {
   it("filters by category, description, friendly name and ID, expands matches and restores settings when cleared", async () => {
