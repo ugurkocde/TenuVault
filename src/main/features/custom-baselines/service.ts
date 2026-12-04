@@ -513,13 +513,14 @@ export async function deployVersion(deps: FeatureDeps, context: { tenantId: stri
       continue
     }
     const sanitized = sanitizeSnapshot(type, live)
-    const blocker = updateBlocker(policy.snapshot, sanitized.snapshot) ?? (sanitized.redacted || containsRedaction(sanitized.snapshot) ? "The tenant policy holds values Intune masks; it cannot be overwritten automatically." : null)
-    if (blocker && !createUnassigned) {
-      blocked(blocker)
+    const blocker = updateBlocker(policy.snapshot, sanitized.snapshot)
+    const masked = sanitized.redacted || containsRedaction(sanitized.snapshot)
+    if (blocker || (masked && !createUnassigned)) {
+      blocked(blocker ?? "The tenant policy holds values Intune masks; it cannot be overwritten automatically.")
       continue
     }
     const body = proposedBody(policy, sanitized.snapshot)
-    if (policyHash(replaceTenantVariables(body, target)) === policyHash(sanitized.snapshot)) {
+    if (!masked && policyHash(replaceTenantVariables(body, target)) === policyHash(sanitized.snapshot)) {
       planned.push({ key: policy.key, name: policy.name, action: "unchanged", reason: "The tenant policy already matches this version.", outcome: null })
       continue
     }

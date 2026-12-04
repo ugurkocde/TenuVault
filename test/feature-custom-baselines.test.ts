@@ -422,6 +422,40 @@ describe("/api/custom-baselines", () => {
     expect((await context.post({ action: "list" })).body.deployments[0]).toMatchObject({ id: deployment.id, status: "applied" })
   })
 
+  it.each([
+    [{ platforms: "macOS" }, "platforms"],
+    [{ technologies: "configManager" }, "technologies"],
+    [{ templateReference: { templateId: "different-template" } }, "different template"],
+  ] as const)("blocks a custom baseline copy when the policy has %j", async (extra, reason) => {
+    const context = setup()
+    const baseline = await customize(context)
+    const { version: current } = await version(context, baseline.id)
+    const firewall = current.policies.find((entry: { name: string }) => entry.name.startsWith(FIREWALL))
+    context.tenantA.addPolicy({ name: firewall.name, ...policy(firewall.name, [setting("f", "f_1"), setting("g", "g_1")], extra) })
+    const result = await context.post({ action: "deploy", id: baseline.id, policyKeys: [firewall.key], existingPolicyAction: "new-unassigned" })
+    expect(result.status).toBe(409)
+    expect(result.body.error).toContain(reason)
+    expect((await context.post({ action: "list" })).body.deployments).toEqual([])
+  })
+
+  it("allows a copy when the matching custom baseline policy contains masked values", async () => {
+    const context = setup()
+    const baseline = await customize(context)
+    const { version: current } = await version(context, baseline.id)
+    const firewall = current.policies.find((entry: { name: string }) => entry.name.startsWith(FIREWALL))
+    context.tenantA.addPolicy({ name: firewall.name, ...policy(firewall.name, [
+      { ...setting("f", "f_1"), readOnlyMetadata: { "@odata.type": "#microsoft.graph.deviceManagementConfigurationSecretSettingValue", value: "****" } },
+      setting("g", "g_1"),
+    ]) })
+    const request = { action: "deploy", id: baseline.id, policyKeys: [firewall.key] }
+    const replace = await context.post({ ...request, existingPolicyAction: "replace" })
+    expect(replace.status).toBe(409)
+    expect(replace.body.error).toContain("values Intune masks")
+    const copied = await context.post({ ...request, existingPolicyAction: "new-unassigned" })
+    expect(copied.status).toBe(200)
+    expect(copied.body.changeSet.operations).toMatchObject([{ action: "create", setsAssignments: false }])
+  })
+
   it("deletes a baseline that was never deployed with its versions, rebases and comparisons, keeping shared sources", async () => {
     const context = setup()
     const discarded = await customize(context)
