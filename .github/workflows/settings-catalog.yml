@@ -68,25 +68,22 @@ jobs:
 
           existing=$(gh pr list --base "$BASE_BRANCH" --state open --limit 100 --json headRefName,isCrossRepository \
             --jq '[.[] | select(.isCrossRepository | not) | select(.headRefName | startswith("chore/settings-catalog-"))] | first | .headRefName // ""')
-          if [[ -n "$existing" ]]; then
-            branch=$existing
+          branch=${existing:-"chore/settings-catalog-$(date -u +%F)"}
+          # Reuse a branch left by a run whose push succeeded but PR creation failed.
+          if [[ -n "$(git ls-remote --heads origin "refs/heads/$branch")" ]]; then
             git fetch --no-tags origin "$branch"
             git switch -c "$branch" FETCH_HEAD
           else
-            branch="chore/settings-catalog-$(date -u +%F)"
             git switch -c "$branch"
           fi
-          if [[ -f "$catalog/meta.json" && "$(jq -r .sha256 "$catalog/meta.json")" == "$SHA256" ]]; then
-            echo "The open refresh already contains this catalog."
-            exit 0
+          if [[ ! -f "$catalog/meta.json" || "$(jq -r .sha256 "$catalog/meta.json")" != "$SHA256" ]]; then
+            mkdir -p "$catalog"
+            cp "$RUNNER_TEMP/catalog/v1/en-US/"{meta.json,catalog.json.gz} "$catalog/"
+            git add -- "$catalog"
+            git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              commit -m "$title"
+            git push origin "HEAD:refs/heads/$branch"
           fi
-
-          mkdir -p "$catalog"
-          cp "$RUNNER_TEMP/catalog/v1/en-US/"{meta.json,catalog.json.gz} "$catalog/"
-          git add -- "$catalog"
-          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
-            commit -m "$title"
-          git push origin "HEAD:refs/heads/$branch"
           if [[ -z "$existing" ]]; then
             gh pr create --base "$BASE_BRANCH" --head "$branch" --title "$title" \
               --body "Refreshes the Intune settings catalog bundled with TenuVault."
