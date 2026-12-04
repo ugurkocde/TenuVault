@@ -44,8 +44,8 @@ export function SettingsExplorer({ tenant }: { tenant: OibTenant | null }) {
     <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
       <section className={panel} aria-label="Catalog search">
         <div className="flex flex-wrap gap-2">
-          <SearchInput className="flex-1 sm:w-auto" label="Search settings" value={query} onChange={value => setQuery(value.slice(0, 200))} placeholder="Search settings" />
-          {data?.categories.length ? <FilterSelect label="Category" value={category} onChange={value => { setCategory(value); setPage(0) }} options={[{ value: "", label: "All categories" }, ...data.categories.map(path => ({ value: path, label: path }))]} /> : null}
+          <SearchInput className="min-w-0 flex-1 basis-52 sm:w-auto" label="Search settings" value={query} onChange={value => setQuery(value.slice(0, 200))} placeholder="Search settings" />
+          {data?.categories.length ? <div className="min-w-0 max-w-full sm:max-w-[45%] [&>select]:max-w-full"><FilterSelect label="Category" value={category} onChange={value => { setCategory(value); setPage(0) }} options={[{ value: "", label: "All categories" }, ...data.categories.map(path => ({ value: path, label: path }))]} /></div> : null}
         </div>
         {results.isPending && <p className="mt-4 text-[13px] text-muted-foreground text-pretty" role="status">Loading the catalog...</p>}
         {results.isError && <p className="mt-4 text-[13px] text-red-700 text-pretty" role="alert">The catalog could not be loaded. <button className="underline" onClick={() => void results.refetch()}>Try again</button></p>}

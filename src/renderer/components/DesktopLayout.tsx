@@ -646,7 +646,7 @@ export function DesktopLayout() {
         <OibJobIndicator />
         <div className="space-y-0.5 px-3 pb-3 pt-1">
           <UpdateSidebarLabel />
-          <Link to="/portal/settings" className={linkClass(pathname.startsWith("/portal/settings"))}>
+          <Link to="/portal/settings" className={linkClass(pathname === "/portal/settings" || pathname.startsWith("/portal/settings/"))}>
             <Settings className="h-[18px] w-[18px]" />
             Settings
           </Link>
