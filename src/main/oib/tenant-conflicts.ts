@@ -152,7 +152,10 @@ export async function scanTenantConflicts(
     throw new FrameworkError("No policy settings could be read. The previous conflict scan was kept. Check tenant access and retry.", 502)
   }
   for (const type of INTUNE_TYPES.filter(type => ["Device configuration", "Endpoint security", "Windows updates", "App protection and configuration", "Compliance", "Scripts and remediations"].includes(type.area) && !(CONFLICT_FOLDERS as readonly string[]).includes(type.folder))) {
-    coverage.push({ folder: type.folder, label: type.label, status: "unsupported", listed: 0, read: 0, settings: 0, notes: ["Not scanned: no compatible native-setting comparison for this type. Compliance evaluates state rather than configuring it; scripts and opaque payloads require manual review."] })
+    const note = type.folder === "EndpointSecurityIntents"
+      ? "Legacy Endpoint Security intents do not share the modern setting definitions and are outside scan coverage."
+      : "This type has no compatible native-setting comparison. Compliance evaluates device state. Scripts and opaque payloads require manual review."
+    coverage.push({ folder: type.folder, label: type.label, status: "unsupported", listed: 0, read: 0, settings: 0, notes: [note] })
   }
   const ids = items.flatMap(item => [...item.native.settings.values()].filter(setting => setting.catalog).map(setting => setting.id))
   const names = ids.length ? await catalogNames(ids) : null

@@ -67,13 +67,13 @@ export interface TenantConflictScan {
 }
 
 export const CONFLICT_FOLDERS = [
-  "ConfigurationPolicies", "DeviceConfigurations", "GroupPolicyConfigurations", "EndpointSecurityIntents",
+  "ConfigurationPolicies", "DeviceConfigurations", "GroupPolicyConfigurations",
   "FeatureUpdateProfiles", "QualityUpdateProfiles", "QualityUpdatePolicies", "DriverUpdateProfiles",
   "AppProtectionIOS", "AppProtectionAndroid", "AppProtectionWindows",
 ] as const
 
 export const CONFLICT_LIMITATIONS = [
-  "Only matching native setting identifiers within compatible policy formats are compared. Settings Catalog requires the same platform set; legacy profiles require the same subtype. Cross-format equivalents (for example Settings Catalog versus legacy templates or OMA-URI) are not mapped.",
+  "Settings Catalog and modern Endpoint Security policies share a setting identity when their platform sets and native setting IDs match. Legacy Endpoint Security intents are outside scan coverage. Legacy device profiles require the same subtype.",
   "Collections, repeated/grouped rules, reusable references, secrets and opaque payloads are not compared. Coverage lists the policies with omitted settings.",
   "Assignments are evidence of potential overlap, not proof of an effective device conflict. Group membership, filters, exclusions, applicability rules and app targeting are not evaluated.",
   "OIBID markers and local stock deployment/comparison records identify OIB. Recorded custom-baseline writes take precedence. Copies that retain OIB markers and customisations made outside this device cannot always be distinguished.",
@@ -212,16 +212,6 @@ export function nativeConflictSettings(folder: string, snapshot: Item): NativeCo
       const index = adminTemplateIndex({ definitionValues: [definition.enabled ? definition : { ...definition, presentationValues: [] }] })
       if (!index.size) skipped++
       for (const [id, entry] of index) add(id, id, entry.label, entry.value)
-    }
-  } else if (folder === "EndpointSecurityIntents") {
-    if (!Array.isArray(snapshot.settings)) return { namespace, settings, skipped: 1 }
-    for (const setting of snapshot.settings) {
-      if (!object(setting) || !text(setting.definitionId) || !safe(setting)) { skipped++; continue }
-      let value: unknown
-      try { value = JSON.parse(text(setting.valueJson)) } catch { skipped++; continue }
-      if (!scalar(value)) { skipped++; continue }
-      const id = text(setting.definitionId)
-      add(id, id, text(setting.displayName) || id, value)
     }
   } else {
     if (folder === "DeviceConfigurations" && !subtype) return { namespace, settings, skipped: 1 }

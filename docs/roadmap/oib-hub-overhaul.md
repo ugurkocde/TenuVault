@@ -279,13 +279,13 @@ Follow-ups (not in Phase 4):
 - [x] Read-only scanner: `src/main/oib/tenant-conflicts.ts`. Reuse registry readers with
       secret decryption disabled; read assignments separately so failure marks them unknown.
       Four concurrent policy reads per type; reject incomplete/malformed/repeated paging.
-- [x] Compare Settings Catalog scalar/choice settings and uniquely keyed children; administrative
-      template enabled states and scalar presentations; legacy intent scalar definitions;
+- [x] Compare Settings Catalog and modern Endpoint Security scalar/choice settings and uniquely keyed
+      children across both types; administrative template enabled states and scalar presentations;
       OMA-URI scalars; scalar legacy device/update/app-protection properties. Settings Catalog
       requires the same platform set, and legacy device profiles the same subtype.
 - [x] Omit repeated definitions, grouped/collection rules, encrypted/secret/reference values,
       opaque payloads and missing identities. Explicitly list unsupported policy types, including
-      app configuration, compliance and scripts. No plaintext secret retrieval or raw snapshot
+      legacy Endpoint Security intents, app configuration, compliance and scripts. No plaintext secret retrieval or raw snapshot
       persistence. Graph-returned flat defaults remain a disclosed limitation.
       Explicit Not configured options are omitted when identifiable from their native value or
       catalog label; numeric option suffixes are never guessed to mean Not configured.

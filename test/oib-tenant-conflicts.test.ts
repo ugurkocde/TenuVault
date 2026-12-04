@@ -48,6 +48,24 @@ describe("native tenant setting comparisons", () => {
     expect(compareTenantSettings(items, undefined, 1)).toMatchObject({ findings: [expect.anything()], omittedFindings: 1 })
   })
 
+  it("matches BitLocker across Settings Catalog and modern Endpoint Security", () => {
+    const id = "device_vendor_msft_bitlocker_requiredeviceencryption"
+    const stock = { ...profile("stock"), settings: [choice(id, `${id}_1`)] }
+    const endpoint = { ...profile("endpoint"), templateReference: { templateId: "disk-encryption" }, settings: [choice(id, `${id}_0`)] }
+    const intents = { ...endpoint, settings: [{ definitionId: id, valueJson: "false" }] }
+    const result = compareTenantSettings([
+      input("stock", "oib", stock),
+      input("endpoint", "other", endpoint),
+      input("duplicate", "other", { ...endpoint, settings: stock.settings }),
+      input("intent", "other", intents, "EndpointSecurityIntents"),
+    ])
+    expect(result.findings).toMatchObject([
+      { settingId: id, kind: "conflict", otherKey: "ConfigurationPolicies:endpoint" },
+      { settingId: id, kind: "duplicate", otherKey: "ConfigurationPolicies:duplicate" },
+    ])
+    expect(CONFLICT_FOLDERS).not.toContain("EndpointSecurityIntents")
+  })
+
   it("requires compatible formats and platforms, and never matches unrelated legacy profile subtypes", () => {
     expect(compareTenantSettings([
       input("oib", "oib", profile("oib")),
@@ -104,17 +122,13 @@ describe("native tenant setting comparisons", () => {
     expect(JSON.stringify([...result.settings.values()])).not.toContain("do-not-retain")
   })
 
-  it("compares ADMX definition identities and legacy intent scalars without treating lists or missing state as configured", () => {
+  it("compares ADMX definition identities without treating lists or missing state as configured", () => {
     const definition = { definition: { id: "guid", displayName: "Admin setting" }, enabled: true, presentationValues: [{ presentation: { id: "value" }, value: 5 }] }
     expect([...nativeConflictSettings("GroupPolicyConfigurations", { definitionValues: [definition] }).settings.keys()]).toEqual(["guid"])
     expect(nativeConflictSettings("GroupPolicyConfigurations", { definitionValues: [
       { ...definition, enabled: null }, { ...definition, presentationValues: [{ values: ["one", "two"] }] },
     ] }).settings.size).toBe(0)
-    const intents = nativeConflictSettings("EndpointSecurityIntents", { settings: [
-      { definitionId: "enabled", valueJson: "true" }, { definitionId: "list", valueJson: "[1,2]" }, { definitionId: "invalid", valueJson: "invalid" },
-    ] })
-    expect([...intents.settings.values()]).toEqual([{ id: "enabled", label: "enabled", value: true, catalog: false }])
-    expect(intents.skipped).toBe(2)
+
   })
 })
 
