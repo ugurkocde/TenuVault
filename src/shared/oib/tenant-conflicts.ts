@@ -75,6 +75,10 @@ export interface TenantConflictScan {
   omittedFindings: number
 }
 
+export type TenantConflictScanResult = TenantConflictScan & (
+  { saved: true } | { saved: false; warning: string }
+)
+
 export const CONFLICT_FOLDERS = [
   "ConfigurationPolicies", "DeviceConfigurations", "GroupPolicyConfigurations",
   "FeatureUpdateProfiles", "QualityUpdateProfiles", "QualityUpdatePolicies", "DriverUpdateProfiles",

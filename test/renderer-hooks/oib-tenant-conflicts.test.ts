@@ -36,7 +36,7 @@ beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
   requests = []
   saved = null
-  live = async () => Response.json(fixture())
+  live = async () => Response.json({ ...fixture(), saved: true })
   vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
     const body = JSON.parse(String(init.body)) as Record<string, unknown>
     requests.push(body)
@@ -123,6 +123,17 @@ describe("OIB tenant conflict review", () => {
     expect(container.textContent).toContain("Review settings")
   })
 
+  it("shows a coverage warning and keeps the previous results after an incomplete rescan", async () => {
+    saved = fixture()
+    const warning = "This scan could not read everything, so the previous complete scan was kept."
+    live = async () => Response.json({ ...fixture(), scannedAt: "2026-12-05T10:00:00Z", findings: [], saved: false, warning })
+    await render()
+    await click("Rescan tenant")
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe(warning)
+    expect(container.querySelector("time")?.dateTime).toBe(saved.scannedAt)
+    expect(container.textContent).toContain("4 settings conflict with other policies")
+  })
+
   it("does not show a late tenant-A result after switching to tenant B", async () => {
     let finish!: (value: Response) => void
     live = () => new Promise(resolve => { finish = resolve })
@@ -130,7 +141,7 @@ describe("OIB tenant conflict review", () => {
     await click("Scan tenant")
     expect(container.textContent).toContain("Scanning tenant policies")
     await render({ ...tenant, tenantId: "tenant-b", name: "Tenant B" })
-    await act(async () => finish(Response.json(fixture())))
+    await act(async () => finish(Response.json({ ...fixture(), saved: true })))
     expect(container.textContent).toContain("Not scanned yet")
     expect(container.textContent).not.toContain("Review settings")
     expect(requests.at(-1)).toMatchObject({ action: "oib-conflict-scan-saved", tenantId: "tenant-b" })

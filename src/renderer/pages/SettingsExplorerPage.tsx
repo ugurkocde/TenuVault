@@ -4,6 +4,7 @@ import { BookOpen, Copy } from "lucide-react"
 import { Button } from "~/components/ui/button"
 import { SettingValue } from "~/components/settings/setting-display"
 import { EXPLORER_PAGE_SIZE, type ExplorerCatalogPage, type ExplorerSetting, type ExplorerTenantSettings } from "../../shared/intune/settings-explorer"
+import type { TenantConflictScanResult } from "../../shared/oib/tenant-conflicts"
 import { FilterSelect, SearchInput } from "../components/FilterControls"
 import { errorText, oibRequest, useOibTenant, type OibTenant } from "../components/oib/common"
 
@@ -118,8 +119,9 @@ function TenantSettingUsage({ tenant, settingId }: { tenant: OibTenant; settingI
     setScanning(true)
     setError("")
     try {
-      await oibRequest({ action: "oib-conflict-scan", tenantId: tenant.tenantId, appId: tenant.appId })
-      await queryClient.invalidateQueries({ queryKey: ["settings-explorer-usage", tenant.tenantId] })
+      const result = await oibRequest<TenantConflictScanResult>({ action: "oib-conflict-scan", tenantId: tenant.tenantId, appId: tenant.appId })
+      if (result.saved) await queryClient.invalidateQueries({ queryKey: ["settings-explorer-usage", tenant.tenantId] })
+      else setError(result.warning)
     } catch (reason) { setError(errorText(reason, "The tenant could not be scanned.")) }
     finally { setScanning(false) }
   }

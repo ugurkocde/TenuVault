@@ -225,7 +225,8 @@ describe("live tenant conflict scan and cache", () => {
   it("reads deployed values and assignment evidence, persists a tenant-isolated result and keeps cache reads offline", async () => {
     assignmentLists.stock = [{ ...assigned(), source: "direct", sourceId: "stock" }]
     assignmentLists.external = [{ ...assigned(), source: "direct", sourceId: "external" }]
-    const result = await handleOib({ action: "oib-conflict-scan", tenantId, appId }) as TenantConflictScan
+    const { saved, ...result } = await handleOib({ action: "oib-conflict-scan", tenantId, appId }) as TenantConflictScan & { saved: boolean }
+    expect(saved).toBe(true)
     expect(result.findings).toMatchObject([{ oibValue: "7", otherValue: "2", risk: "overlapping", kind: "conflict", evidence: ["Shared group: group"] }])
     expect(result.coverage.find(entry => entry.folder === folder)).toMatchObject({ listed: 2, read: 2, settings: 2, status: "read" })
     expect(result.coverage.find(entry => entry.folder === "AppConfigurationPolicies")?.status).toBe("unsupported")
@@ -341,8 +342,39 @@ describe("live tenant conflict scan and cache", () => {
     expect((await scan()).coverage.find(entry => entry.folder === folder)?.notes).toContainEqual(expect.stringContaining("did not finish"))
   })
 
+  it("refreshes the token and retries a scan read after a 401", async () => {
+    const fetch = vi.mocked(globalThis.fetch)
+    const original = fetch.getMockImplementation()!
+    fetch.mockImplementation(async (url, init) => {
+      if (String(url).includes("oauth2") && String(init?.body).includes("force_refresh=true")) return Response.json({ access_token: "renewed" })
+      if (url === `${baseUrl}${path}?$select=id,name` && new Headers(init?.headers).get("Authorization") !== "Bearer renewed") {
+        return Response.json({ error: "Expired" }, { status: 401 })
+      }
+      return original(url, init)
+    })
+    expect(await handleOib({ action: "oib-conflict-scan", tenantId, appId })).toMatchObject({
+      saved: true, coverage: expect.arrayContaining([expect.objectContaining({ folder, status: "read", read: 2 })]),
+    })
+  })
+
+  it.each(["unreadable", "fewer policies"])("keeps the saved scan when a type is %s", async regression => {
+    snapshots[folder]!.push(profile("third", 3))
+    const request = { action: "oib-conflict-scan", tenantId, appId }
+    const savedRequest = { action: "oib-conflict-scan-saved", tenantId }
+    await handleOib(request)
+    const previous = await handleOib(savedRequest)
+    if (regression === "unreadable") responses.set(`${path}?$select=id,name`, { status: 403, body: {} })
+    else snapshots[folder] = snapshots[folder]!.slice(0, 1)
+    expect(await handleOib(request)).toMatchObject({
+      saved: false, warning: "This scan could not read everything, so the previous complete scan was kept.",
+      coverage: expect.arrayContaining([expect.objectContaining({ folder, read: regression === "unreadable" ? 0 : 1 })]),
+    })
+    expect(await handleOib(savedRequest)).toEqual(previous)
+  })
+
   it("keeps the previous saved scan after fatal failure and reports corrupt cache without overwriting it", async () => {
-    const previous = await handleOib({ action: "oib-conflict-scan", tenantId, appId }) as TenantConflictScan
+    await handleOib({ action: "oib-conflict-scan", tenantId, appId })
+    const previous = (await handleOib({ action: "oib-conflict-scan-saved", tenantId }) as { scan: TenantConflictScan }).scan
     for (const type of INTUNE_TYPES.filter(type => (CONFLICT_FOLDERS as readonly string[]).includes(type.folder))) responses.set(`${type.path}?$select=id,${type.nameKey}`, { status: 403, body: {} })
     await expect(handleOib({ action: "oib-conflict-scan", tenantId, appId })).rejects.toThrow("previous conflict scan was kept")
     expect(await handleOib({ action: "oib-conflict-scan-saved", tenantId })).toEqual({ scan: previous })
@@ -359,7 +391,7 @@ describe("live tenant conflict scan and cache", () => {
     vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(resolve => { release = resolve })))
     const first = handleOib({ action: "oib-conflict-scan", tenantId, appId })
     await expect(handleOib({ action: "oib-conflict-scan", tenantId, appId })).rejects.toMatchObject({ status: 409 })
-    release(Response.json({ error: "Denied" }, { status: 401 }))
+    release(Response.json({ error: "Denied" }, { status: 403 }))
     await expect(first).rejects.toThrow()
     await expect(handleOib({ action: "oib-conflict-scan", tenantId, appId: "invalid" })).rejects.toThrow("signed-in tenant")
   })

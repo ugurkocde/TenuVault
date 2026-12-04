@@ -2,7 +2,7 @@ import { SettingName } from "~/components/settings/setting-display"
 import { parseSettingValue, settingValueText } from "../../../shared/intune/setting-display"
 import { useEffect, useRef, useState } from "react"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "~/components/ui/dialog"
-import { type ConflictPolicy, type TenantConflictScan, type TenantSettingConflict } from "../../../shared/oib/tenant-conflicts"
+import { type ConflictPolicy, type TenantConflictScan, type TenantConflictScanResult, type TenantSettingConflict } from "../../../shared/oib/tenant-conflicts"
 import { FilterChips, SearchInput } from "../FilterControls"
 import { button, errorText, oibRequest, type OibTenant } from "./common"
 
@@ -53,8 +53,11 @@ export function TenantConflictPanel({ tenant, refreshKey = 0 }: { tenant: OibTen
     scanning.current = true
     setBusy(true); setLoading(false); setError("")
     try {
-      const result = await oibRequest<TenantConflictScan>({ action: "oib-conflict-scan", tenantId: tenant.tenantId, appId: tenant.appId })
-      if (request === generation.current) { setScan(result); setPage(0) }
+      const result = await oibRequest<TenantConflictScanResult>({ action: "oib-conflict-scan", tenantId: tenant.tenantId, appId: tenant.appId })
+      if (request === generation.current) {
+        if (result.saved) { setScan(result); setPage(0) }
+        else setError(result.warning)
+      }
     } catch (reason) {
       if (request === generation.current) setError(`${errorText(reason, "The tenant scan failed.")} Any previous saved scan remains unchanged.`)
     } finally {

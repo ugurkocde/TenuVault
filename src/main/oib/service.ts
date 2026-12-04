@@ -38,7 +38,7 @@ import { resolveSettingNames } from "../settings-catalog/names"
 import { loadPack, oibDownloads, oibVersions, resolveMain, type LoadedPack } from "./source"
 import { groupCounts } from "./group-counts"
 import type { TenantRecords } from "../features/records"
-import { isTenantConflictScan, type TenantConflictScan } from "../../shared/oib/tenant-conflicts"
+import { isTenantConflictScan, type TenantConflictScan, type TenantConflictScanResult } from "../../shared/oib/tenant-conflicts"
 import { scanTenantConflicts } from "./tenant-conflicts"
 import { checkSpec, listFilters, lookupGroups, readCurrentAssignments, searchGroups } from "./assignments"
 
@@ -398,17 +398,36 @@ function savedConflictScan(tenant: string): TenantConflictScan | null {
   return result
 }
 
-async function conflictScan(body: RecordJson): Promise<TenantConflictScan> {
+function conflictCoverageRegressed(previous: TenantConflictScan, scan: TenantConflictScan): boolean {
+  const coverage = new Map(scan.coverage.map(entry => [entry.folder, entry]))
+  return previous.coverage.some(entry => {
+    const current = coverage.get(entry.folder)
+    return (entry.status === "read" && (!current || current.status === "unreadable")) ||
+      (current?.read ?? 0) * 2 < entry.read
+  })
+}
+
+async function conflictScan(body: RecordJson): Promise<TenantConflictScanResult> {
   const tenant = tenantOf(body.tenantId)
   const targetStore = requireStore()
   if (!workflowRecords) throw new FrameworkError("Custom-baseline deployment history is unavailable; policy origins cannot be checked.", 500)
   if (conflictScans.has(tenant)) throw new FrameworkError("A conflict scan is already running for this tenant.", 409)
   conflictScans.add(tenant)
   try {
-    const graph = graphCaller((await tokenFor(body)).token)
+    const graph = graphCaller((await tokenFor(body)).token, fetch, { tenant, refreshToken: async () => (await tokenFor(body, true)).token })
     const scan = await scanTenantConflicts(graph, tenant, workflowRecords, readComparisons(tenant), readRuns(tenant))
+    let previous: TenantConflictScan | null = null
+    try {
+      previous = savedConflictScan(tenant)
+    } catch (error) {
+      // A fresh scan can replace an invalid cache.
+      if (!(error instanceof FrameworkError)) throw error
+    }
+    if (previous && conflictCoverageRegressed(previous, scan)) {
+      return { ...scan, saved: false, warning: "This scan could not read everything, so the previous complete scan was kept." }
+    }
     targetStore.set(conflictScanKey(tenant), JSON.stringify(scan))
-    return scan
+    return { ...scan, saved: true }
   } finally {
     conflictScans.delete(tenant)
   }

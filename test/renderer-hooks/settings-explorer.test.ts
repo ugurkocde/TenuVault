@@ -39,7 +39,7 @@ beforeEach(() => {
     if (body.action === "settings-explorer-search") return Response.json(await searchSettingsCatalog(body.query, body.category, body.page))
     if (body.action === "oib-conflict-scan") {
       scanned = true
-      return Response.json({})
+      return Response.json({ saved: true })
     }
     if (body.action === "settings-explorer-usage") return Response.json(scanned && body.tenantId === tenant.tenantId
       ? { scannedAt: "2026-12-01T10:00:00Z", partial: false, policies: [{ name: "Example policy", assignment: "assigned", values: ["High Plus"] }] }
