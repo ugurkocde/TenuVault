@@ -1,0 +1,57 @@
+{
+  "manifestVersion": "1.0",
+  "oibVersion": "v4.0.1",
+  "platform": "Windows",
+  "generatedDate": "2026-11-05",
+  "policies": [
+    {
+      "oibId": "981FA7C5-6F4F-4338-9802-F9985B6EC3DD",
+      "name": "Win - OIB - ES - Encryption - U - Personal Data Encryption - v3.4",
+      "platform": "Windows",
+      "policyType": "EndpointSecurity",
+      "scope": "User",
+      "addedIn": "3.4",
+      "status": "deprecated",
+      "supersededBy": [],
+      "conflicts": [
+        "445BF199-4BB1-49B3-AB70-FFE4B243AEDC"
+      ],
+      "skuRequirements": "Enterprise",
+      "licenseRequirements": "",
+      "tags": [],
+      "previousVersions": []
+    },
+    {
+      "oibId": "445BF199-4BB1-49B3-AB70-FFE4B243AEDC",
+      "name": "Win - OIB - SC - Windows User Experience - D - Automatic Restart Sign-On - v3.8",
+      "platform": "Windows",
+      "policyType": "SettingsCatalog",
+      "scope": "Device",
+      "addedIn": "3.8",
+      "status": "active",
+      "supersededBy": [],
+      "conflicts": [
+        "981FA7C5-6F4F-4338-9802-F9985B6EC3DD"
+      ],
+      "skuRequirements": "",
+      "licenseRequirements": "",
+      "tags": [],
+      "previousVersions": []
+    },
+    {
+      "oibId": "92CE33B8-FF64-4604-A18D-35555F26C4BE",
+      "name": "Win - OIB - ES - Attack Surface Reduction - D - ASR Rules (Audit Mode) - v3.1",
+      "platform": "Windows",
+      "policyType": "EndpointSecurity",
+      "scope": "Device",
+      "addedIn": "3.1",
+      "status": "active",
+      "supersededBy": [],
+      "conflicts": [],
+      "skuRequirements": "",
+      "licenseRequirements": "",
+      "tags": [],
+      "previousVersions": []
+    }
+  ]
+}

@@ -469,6 +469,7 @@ async function compare(body: RecordJson): Promise<OibComparison> {
   const comparison: OibComparison = {
     tenantId: tenant, platform, commit: pack.catalog.commit, reference: pack.catalog.reference,
     comparedAt: new Date().toISOString(), tenantPolicyCount: tenantPolicies.length, matches, deprecated,
+    manifestListsConflicts: pack.catalog.manifestListsConflicts,
     conflicts: conflictPairs(pack.catalog.policies).map(pair => ({
       ...pair,
       deployed: deployedOibIds.has(pair.first.oibId) && deployedOibIds.has(pair.second.oibId),

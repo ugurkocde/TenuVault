@@ -132,6 +132,7 @@ export interface OibCatalog {
   license: string
   /** Whether a PolicyManifest.json was found; without it matching falls back to names. */
   manifest: boolean
+  manifestListsConflicts?: boolean
   policies: OibPolicy[]
   deprecated: OibDeprecated[]
 }
@@ -176,6 +177,7 @@ export interface OibComparison {
   matches: PolicyMatch[]
   deprecated: DeprecatedMatch[]
   /** Conflict relationships and whether both policies were present at comparison time. */
+  manifestListsConflicts?: boolean
   conflicts?: OibConflict[]
 }
 

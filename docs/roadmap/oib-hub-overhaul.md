@@ -78,7 +78,7 @@ The internal job flow ids (`new`, `existing`, `validate`, `assign`) are unchange
 - Conflict warnings never block deployment. Comparison records save the resolved conflict pairs and
   whether both policies were present; encrypted local storage keeps the latest comparison per tenant
   and platform for the Overview card.
-- The public manifests do not carry `conflicts` yet; build against a fixture.
+- The public Windows manifest lists a reciprocal pair. BYOD lists no conflicts, and platforms without a manifest show no conflict warnings.
 
 ### Tenant-setting conflicts (confirmed scope)
 

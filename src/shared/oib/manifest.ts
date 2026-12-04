@@ -54,6 +54,8 @@ export function parseManifest(value: unknown): Manifest {
       licenseRequirements: text(entry.licenseRequirements),
     }]
   })
+  const knownIds = new Set(entries.map(entry => entry.oibId))
+  for (const entry of entries) entry.conflicts = entry.conflicts.filter(id => id !== entry.oibId && knownIds.has(id))
   const version = text(value.oibVersion)
   return { version: version ? `v${version.replace(/^v/i, "")}` : undefined, entries }
 }

@@ -1,3 +1,4 @@
+import windowsManifest from "./fixtures/oib/windows-conflicts-manifest.json"
 import { describe, expect, it } from "vitest"
 import { compareAdminTemplate, compareFlat, compareSettings, validatePolicy } from "../src/shared/oib/compare"
 import { policyGate, typeGate, type TenantProfile } from "../src/shared/oib/licensing"
@@ -29,7 +30,7 @@ describe("PolicyManifest.json", () => {
     ] })
     expect(manifest.version).toBe("v3.8")
     expect(manifest.entries).toHaveLength(2)
-    expect(manifest.entries[0]).toMatchObject({ oibId: A, name: "Win - OIB - SC - A - v3.8", previousVersions: [B, C], supersededBy: [], conflicts: [B, C], skuRequirements: "Enterprise" })
+    expect(manifest.entries[0]).toMatchObject({ oibId: A, name: "Win - OIB - SC - A - v3.8", previousVersions: [B, C], supersededBy: [], conflicts: [], skuRequirements: "Enterprise" })
     expect(manifest.entries[1]).toMatchObject({ status: "deprecated", supersededBy: [A] })
     expect(() => parseManifest({})).toThrow()
   })
@@ -55,6 +56,20 @@ describe("PolicyManifest.json", () => {
     expect(policies[1]).toMatchObject({ oibId: C, policyType: "CompliancePolicies" })
     expect(policies[2]).toMatchObject({ oibId: undefined, policyType: "EndpointSecurity" })
     expect(deprecated).toEqual([{ oibId: D, name: "Win - OIB - SC - Retired - v3.0", replacements: [{ oibId: A, name: "Win - OIB - ES - Firewall - v3.1" }] }])
+  })
+
+  it("resolves the Windows manifest's deployed conflict even if the deprecated policy has no file", () => {
+    const [deprecated, active, unrelated] = windowsManifest.policies
+    const manifest = parseManifest({ ...windowsManifest, policies: [
+      deprecated,
+      { ...active, conflicts: [deprecated!.oibId.toLowerCase(), "00000000-0000-0000-0000-000000000000"] },
+      { ...unrelated, conflicts: undefined },
+    ] })
+    const { policies } = catalogPolicies([{ source: "policy.json", name: active!.name, folder: "ConfigurationPolicies" }], manifest)
+    expect(policies[0]?.conflicts).toEqual([{ oibId: deprecated!.oibId, name: deprecated!.name }])
+    expect(deployedConflictPairs(policies, new Set([active!.oibId.toLowerCase(), deprecated!.oibId]))).toHaveLength(1)
+    expect(manifest.entries[2]?.conflicts).toEqual([])
+    expect(catalogPolicies([{ source: "policy.json", name: active!.name, folder: "ConfigurationPolicies" }], null).policies[0]?.conflicts).toEqual([])
   })
 
   describe("OIB policy conflicts", () => {
