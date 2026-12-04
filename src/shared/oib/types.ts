@@ -284,6 +284,11 @@ export interface OibMergeReview {
   blockers: string[]
 }
 
+export interface OibUpdateReview {
+  reviews: OibMergeReview[]
+  skipped: { source: string; reason: string }[]
+}
+
 export type ExistingPolicyAction = "replace" | "new-unassigned"
 
 export interface DeployItem {

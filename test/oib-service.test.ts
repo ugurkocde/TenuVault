@@ -410,6 +410,32 @@ describe("deployments", () => {
     expect(await handleOib({ action: "oib-runs", tenantId })).toMatchObject({ runs: [{ runId: run.runId, created: [{ id: CREATED }] }] })
   })
 
+  it("reports an existing unassigned copy in the review and skips a second Fix drift", async () => {
+    const writes: string[] = []
+    const state: Tenant = { policies: [{ id: EXISTING, name: "Win - OIB - SC - Test - v3.1", value: 7 }] }
+    const fetch = world(state, writes)
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const result = await fetch(input, init)
+      if (init?.method === "POST" && String(input).endsWith("/deviceManagement/configurationPolicies") && result.ok) {
+        const { name, description } = JSON.parse(String(init.body))
+        state.policies.push({ id: CREATED, name, description })
+      }
+      return result
+    })
+    await source()
+    const request = { ...base, commit, backup: { mode: "none" }, existingPolicyAction: "new-unassigned",
+      items: [{ source: SC, mode: "update", targetId: EXISTING }] }
+    expect(await handleOib({ ...request, action: "oib-fix" })).toMatchObject({ created: [{ id: CREATED }] })
+    const reason = "An unassigned copy named Win - OIB - SC - Test - v3.8 already exists"
+    expect(await handleOib({ ...request, action: "oib-review-update", kind: "fix" })).toEqual({ reviews: [], skipped: [{ source: SC, reason }] })
+    expect(await handleOib({ ...request, action: "oib-fix" })).toMatchObject({ created: [], updated: [], failed: [], skipped: [{ reason }] })
+    expect(writes).toHaveLength(1)
+    state.policies[1]!.name = "Renamed copy"
+    expect(await handleOib({ ...request, action: "oib-review-update" })).toMatchObject({
+      skipped: [{ reason: "An unassigned copy named Renamed copy already exists" }],
+    })
+  })
+
   it("undo leaves a policy the admin deleted since the run deleted and reports it, instead of recreating it", async () => {
     const writes: string[] = []
     const state: Tenant = { policies: [{ id: EXISTING, name: "Win - OIB - SC - Test - v3.1", value: 7 }] }

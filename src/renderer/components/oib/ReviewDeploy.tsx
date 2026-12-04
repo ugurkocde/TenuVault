@@ -11,7 +11,7 @@ import { settingsHref } from "../../lib/settings-section"
 import { cn } from "~/lib/utils"
 import { queryClient } from "~/lib/query-client"
 import { assignsAnything, specGroupIds } from "../../../shared/oib/assignments"
-import { OIB_BACKUP_REUSE_MINUTES, OIB_PLATFORMS, type ExistingPolicyAction, type OibBackupOptions, type OibMergeReview, type OibSettingChoice, type OibRecentBackup, type OibRun } from "../../../shared/oib/types"
+import { OIB_BACKUP_REUSE_MINUTES, OIB_PLATFORMS, type ExistingPolicyAction, type OibBackupOptions, type OibMergeReview, type OibUpdateReview, type OibSettingChoice, type OibRecentBackup, type OibRun } from "../../../shared/oib/types"
 import { ExistingPolicyActionSelect } from "./ExistingPolicyActionSelect"
 import { AssignmentEditor, assignmentReady, assignmentSummary, assignmentTargets, newAssignment, specFor, type AssignmentData } from "./AssignmentEditor"
 import { PlanBadge } from "../UpgradeNote"
@@ -163,10 +163,10 @@ export function ReviewDeploy({ batches: given, flow, kind = "deploy", onBack, ba
   const reviews = useQueries({ queries: reviewBatches.map(batch => {
     const items = batch.items.filter(item => item.mode === "update").map(({ source, mode, targetId }) => ({ source, mode, targetId }))
     return {
-      queryKey: ["oib-review-update", tenant?.tenantId, batch.platform, batch.commit, batch.tag, items],
-      queryFn: () => oibRequest<{ reviews: OibMergeReview[] }>({ action: "oib-review-update", tenantId: tenant!.tenantId,
-        appId: tenant!.appId, platform: batch.platform, commit: batch.commit, tag: batch.tag, items }),
-      enabled: !!tenant && kind === "deploy" && !job,
+      queryKey: ["oib-review-update", tenant?.tenantId, batch.platform, batch.commit, batch.tag, kind, existingPolicyAction, items],
+      queryFn: () => oibRequest<OibUpdateReview>({ action: "oib-review-update", tenantId: tenant!.tenantId,
+        appId: tenant!.appId, platform: batch.platform, commit: batch.commit, tag: batch.tag, kind, existingPolicyAction, items }),
+      enabled: !!tenant && (kind === "deploy" || createUnassigned) && !job,
       retry: false,
       refetchOnWindowFocus: false,
     }
@@ -179,8 +179,11 @@ export function ReviewDeploy({ batches: given, flow, kind = "deploy", onBack, ba
     ...Object.fromEntries(keepMine ? review.conflicts.map(conflict => [conflict.key, "local" as const]) : []),
     ...choices[choiceKey(review)],
   })
-  const mergeReady = kind === "fix" || (mergeReviews.length === updates.length && mergeReviews.every(review => !review.blockers.length) && !reviews.some(review => review.isFetching || review.isError))
-  const reviewError = kind === "deploy" && reviews.find(review => review.error)?.error
+  const skippedCopies = reviews.flatMap(review => review.data?.skipped ?? [])
+  const checking = reviews.some(review => review.isFetching)
+  const reviewError = reviews.find(review => review.error)?.error
+  const mergeReady = (!createUnassigned && kind === "fix") || (!checking && !reviewError &&
+    (kind === "fix" || (mergeReviews.length + skippedCopies.length === updates.length && mergeReviews.every(review => !review.blockers.length))))
   if (!tenant) return null
   // A successful group lookup is stronger evidence than the optional permission status.
   const accessMissing = (data: AssignmentData, index: number) => data.readable !== true &&
@@ -323,9 +326,10 @@ export function ReviewDeploy({ batches: given, flow, kind = "deploy", onBack, ba
       <Row label="Backup">{backup.loading ? "Checking the latest backup" : backupLabel}</Row>
     </dl>
     {updates.length > 0 && <div className="mt-4"><ExistingPolicyActionSelect value={existingPolicyAction} onChange={setExistingPolicyAction} replaceFeature={kind === "fix" ? "driftRevert" : "replaceRestore"} plan={plan} /></div>}
+    {checking && <p role="status" className="mt-4 text-sm text-gray-600 text-pretty">{kind === "fix" ? "Checking for existing copies." : "Comparing customizations with the new version."}</p>}
+    {reviewError && <p role="alert" className="mt-4 text-sm text-red-800 text-pretty">{errorText(reviewError)} <button type="button" className="underline" onClick={() => { for (const review of reviews) if (review.isError) void review.refetch() }}>Retry</button></p>}
+    {skippedCopies.map(copy => <p key={copy.source} role="status" className="mt-2 text-sm text-amber-900 text-pretty">{copy.reason}</p>)}
     {kind === "deploy" && updates.length > 0 && <section className="mt-4 space-y-3" aria-label="Review customizations">
-      {reviews.some(review => review.isFetching) && <p role="status" className="text-sm text-gray-600 text-pretty">Comparing customizations with the new version.</p>}
-      {reviewError && <p role="alert" className="text-sm text-red-800 text-pretty">{errorText(reviewError)} <button type="button" className="underline" onClick={() => { for (const review of reviews) if (review.isError) void review.refetch() }}>Retry</button></p>}
       {mergeReviews.map(review => {
         const key = choiceKey(review)
         const selected = choicesFor(review)

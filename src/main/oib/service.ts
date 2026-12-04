@@ -15,7 +15,7 @@ import { compareToTenant, policyVersion } from "../../shared/oib/match"
 import { definitionIdsOf, describePolicy, policyChanges, type OibPolicyChanges, type OibPolicySettings } from "../../shared/oib/policy-settings"
 import { replaceTenantVariables } from "../../shared/oib/variables"
 import { AssignmentSpecError, REPORTS_SET_AS_DIRECT, alreadyTargeted, assignmentKey, assignmentsFor, excludesFor, assignsAnything, conflictingGroups, directAssignments, emptySpec, groupOf, mergeAssignments, oibScope, parseSpec, sameAssignments, writableAssignment, type OibAssignmentSpec } from "../../shared/oib/assignments"
-import { isFullValidation, OIB_BACKUP_REUSE_MINUTES, OIB_PLATFORMS, type DeployItem, type OibApproval, type ReassignedObject, type RunObject, type UpdatedObject, type OibAssignmentSnapshot, type OibAssignMode, type OibPolicyAssignments, type OibBackupChoice, type OibBackupOptions, type OibComparison, type OibMergeReview, type OibPlatform, type OibProgress, type OibRecentBackup, type OibRun, type PolicyValidation, type TenantPolicy, type UndoResult, type ValidationRun } from "../../shared/oib/types"
+import { isFullValidation, OIB_BACKUP_REUSE_MINUTES, OIB_PLATFORMS, type DeployItem, type OibApproval, type ReassignedObject, type RunObject, type UpdatedObject, type OibAssignmentSnapshot, type OibAssignMode, type OibPolicyAssignments, type OibBackupChoice, type OibBackupOptions, type OibComparison, type OibUpdateReview, type OibPlatform, type OibProgress, type OibRecentBackup, type OibRun, type PolicyValidation, type TenantPolicy, type UndoResult, type ValidationRun } from "../../shared/oib/types"
 import { backupGaps, describeMissing, describeStatus, folderLabel } from "../backup/completeness"
 import { oibIdentity, sameOibIdentity, type OibIdentity } from "../../shared/oib/identity"
 import { activeOibCustomizations, annotateValidation, settingValueHash, tenantContentHash, versionAcceptance } from "./acceptance"
@@ -860,23 +860,41 @@ async function planUpdate(tenant: string, pack: LoadedPack, item: DeployItem, be
   return { ...plan, records, name: policy.name }
 }
 
-async function reviewUpdates(body: RecordJson): Promise<{ reviews: OibMergeReview[] }> {
+function duplicateCopyReason(existing: TenantPolicy[], policy: { folder: string; name: string; snapshot: Item }, manifestId: string | undefined, targetId: string): string | undefined {
+  const oibId = manifestId ?? extractOibId(policy.snapshot.description)
+  const clash = existing.find(entry => entry.folder === policy.folder && entry.id.toLowerCase() !== targetId.toLowerCase() &&
+    (entry.name.toLowerCase() === policy.name.toLowerCase() || (oibId && entry.oibId === oibId)))
+  if (clash) return `An unassigned copy named ${clash.name} already exists`
+}
+
+async function reviewUpdates(body: RecordJson): Promise<OibUpdateReview> {
   const tenant = tenantOf(body.tenantId)
   const pack = await loadPack(platformOf(body.platform), body.commit, body.tag)
-  const items = deployItems(body.items, "deploy")
-  const graph = graphCaller((await tokenFor(body)).token)
-  const reviews: OibMergeReview[] = []
-  for (const item of items) {
-    if (item.mode !== "update") continue
+  const kind = body.kind === "fix" ? "fix" : "deploy"
+  const items = deployItems(body.items, kind).filter(item => item.mode === "update").map(item => {
     const policy = pack.items.get(item.source)
     if (!policy) throw new FrameworkError("This policy is not part of the selected OIB pack.")
+    const oibId = pack.catalog.policies.find(entry => entry.source === item.source)?.oibId
+    return { item, policy, oibId }
+  })
+  const graph = graphCaller((await tokenFor(body)).token)
+  const createUnassigned = body.existingPolicyAction === "new-unassigned"
+  const existing = createUnassigned ? await inventory(graph, items.map(({ policy }) => policy.folder)) : []
+  const result: OibUpdateReview = { reviews: [], skipped: [] }
+  for (const { item, policy, oibId } of items) {
+    const reason = createUnassigned ? duplicateCopyReason(existing, policy, oibId, item.targetId!) : undefined
+    if (reason) {
+      result.skipped.push({ source: item.source, reason })
+      continue
+    }
+    if (kind === "fix") continue
     const before = await readLive(graph, typeForFolder(policy.folder)!, item.targetId!)
     if (!before) throw new FrameworkError("The tenant policy no longer exists. Compare again.", 409)
     const { preview, name } = await planUpdate(tenant, pack, item, before)
     const settingNames = policy.folder === "ConfigurationPolicies" ? (await catalogNames(definitionIdsOf(policy.snapshot, before)))?.names : undefined
-    reviews.push({ source: item.source, name, ...preview, ...(settingNames ? { settingNames } : {}) })
+    result.reviews.push({ source: item.source, name, ...preview, ...(settingNames ? { settingNames } : {}) })
   }
-  return { reviews }
+  return result
 }
 
 async function deploy(body: RecordJson, kind: OibRun["kind"]): Promise<OibRun> {
@@ -926,9 +944,9 @@ async function deploy(body: RecordJson, kind: OibRun["kind"]): Promise<OibRun> {
       // Tokens of an interactive sign-in name the admin, who can then request Multi Admin Approval.
       const approvalContext = requesterContext(token, tenant, justification)
       report({ stage: "Checking existing policies" })
-      const creates = chosen.filter((item) => item.mode === "create")
+      const creates = chosen.filter((item) => item.mode === "create" || createUnassigned)
       // The refresh-capable caller: the token from before a long pre-deploy backup may have expired since.
-      const existing = creates.length ? await inventory(graph, creates.map((item) => item.policy.folder)) : []
+      const existing = await inventory(graph, creates.map((item) => item.policy.folder))
       const creator = new Restorer(graph, { mode: "copy", prefix: "", assignments: !!checked && assignsAnything(checked.spec), approvalContext })
       // A policy deleted after it was read is reported, never recreated under an ID the run would not record.
       const unassignedCreator = createUnassigned ? new Restorer(graph, { mode: "copy", prefix: "", assignments: false, approvalContext }) : null
@@ -957,6 +975,7 @@ async function deploy(body: RecordJson, kind: OibRun["kind"]): Promise<OibRun> {
             ...(planned?.include ? { entry: { assignment: { include: planned.include, exclude: planned.exclude } } } : {}) }
           const outcome = await creator.restore(path, { ...snapshot, assignments: planned?.assignments ?? [] }, link)
           if (outcome.policyId) {
+            existing.push({ folder: policy.folder, id: outcome.policyId, name: policy.name, oibId: item.meta?.oibId })
             const warnings = [...(outcome.warnings ?? []), ...(planned?.notes ?? [])]
             // Counted only when every step succeeded: a partial creation may have stopped before the assignments.
             const assigned = planned?.include ? outcome.success ? { assignment: { include: planned.include, exclude: planned.exclude } } : { assignmentUnknown: true } : {}
@@ -967,6 +986,13 @@ async function deploy(body: RecordJson, kind: OibRun["kind"]): Promise<OibRun> {
           if (awaiting(run, outcome, link)) saveRun(run)
           else if (!outcome.success) run.failed.push({ name: policy.name, error: heldElsewhere(outcome) ?? failure(policy.folder, outcome.error ?? "Creation failed; check Intune before retrying.") })
         } else {
+          if (unassignedCreator) {
+            const reason = duplicateCopyReason(existing, policy, item.meta?.oibId, item.targetId!)
+            if (reason) {
+              run.skipped!.push({ name: policy.name, reason })
+              continue
+            }
+          }
           const type = typeForFolder(policy.folder)!
           let before: Item | undefined
           try {
@@ -1018,6 +1044,7 @@ async function deploy(body: RecordJson, kind: OibRun["kind"]): Promise<OibRun> {
               ...copy, [type.nameKey]: policy.name, ...(Array.isArray(policy.snapshot.roleScopeTagIds) && { roleScopeTagIds: policy.snapshot.roleScopeTagIds }), assignments: [],
             }, link)
             if (outcome.policyId) {
+              existing.push({ folder: policy.folder, id: outcome.policyId, name: policy.name, oibId: item.meta?.oibId })
               run.created.push({ folder: policy.folder, id: outcome.policyId, name: policy.name,
                 ...(outcome.partial ? { partial: true } : {}), ...(outcome.warnings?.length ? { warnings: outcome.warnings } : {}) })
               saveRun(run)
