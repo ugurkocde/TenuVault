@@ -133,7 +133,7 @@ export function OibOverview({ tenant, versions, checkingVersions, onRefreshVersi
         <h2 className="text-2xl font-medium tracking-tight text-gray-900 text-balance leading-tight">Overview</h2>
         <p className="mt-1 text-sm text-gray-600 text-pretty">Saved local results and the last assignment status read in Manage. Your tenant is read only when you explicitly run a conflict scan.</p>
       </div>
-      <button type="button" className={button} disabled={refreshing || checkingVersions} aria-busy={refreshing || checkingVersions} onClick={refreshAll}>
+      <button type="button" className={button} data-testid="oib-overview-refresh" disabled={refreshing || checkingVersions} aria-busy={refreshing || checkingVersions} onClick={refreshAll}>
         <RefreshCw className={`h-4 w-4 ${refreshing || checkingVersions ? "animate-spin" : ""}`} aria-hidden="true" />
         {refreshing || checkingVersions ? "Refreshing…" : "Refresh"}
       </button>
