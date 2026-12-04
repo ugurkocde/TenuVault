@@ -21,13 +21,17 @@ const POLICY_LABEL: Record<string, string> = { matched: "compared", added: "new 
  * and policies whose platform or template changed need a decision; the result is a new version
  * based on the new release. No tenant is read or changed.
  */
-export function RebasePanel({ tenant, baseline, rebases, settingNames, allowed, onChanged }: { tenant: Tenant; baseline: Baseline; rebases: Rebase[]; settingNames?: SettingNames | undefined; allowed: boolean; onChanged: () => void }) {
+export function RebasePanel({ tenant, baseline, rebases, settingNames, allowed, suggestedCommit, onDeploy, onChanged }: { tenant: Tenant; baseline: Baseline; rebases: Rebase[]; settingNames?: SettingNames | undefined; allowed: boolean; suggestedCommit?: string | null; onDeploy: () => void; onChanged: () => void }) {
   const [releases, setReleases] = useState<Array<{ tag: string; commit: string; reference: string }> | null>(null)
   const [busy, setBusy] = useState(false)
   const [open, setOpen] = useState<string | null>(null)
   const [settings, setSettings] = useState<Record<string, Record<string, "local" | "upstream">>>({})
   const [policies, setPolicies] = useState<Record<string, string>>({})
   const active = rebases.find((entry) => entry.status === "review" || entry.status === "ready") ?? null
+
+  const suggested = baseline.latestKnownRelease ?? (suggestedCommit && /^[0-9a-f]{40}$/i.test(suggestedCommit) ? { commit: suggestedCommit, tag: "" } : null)
+  const choicesOfRelease = releases ?? (suggested && suggested.commit !== baseline.provenance.commit ? [suggested] : [])
+  const readyToDeploy = rebases.some(entry => entry.status === "applied" && entry.upstream.commit === baseline.provenance.commit)
 
   const run = async (action: () => Promise<unknown>, success?: string) => {
     setBusy(true)
@@ -51,17 +55,17 @@ export function RebasePanel({ tenant, baseline, rebases, settingNames, allowed, 
   return (
     <div className="space-y-6">
       <section aria-label="Releases" className={card}>
-        <h3 className="text-lg font-medium text-gray-900 dark:text-gray-100">Latest OpenIntuneBaseline version</h3>
-        <p className="text-sm text-gray-600 dark:text-gray-400">Current base: {baseline.provenance.reference}. Rebasing onto the latest OpenIntuneBaseline main commit keeps your edits, takes upstream changes you did not touch, and asks you to decide where both changed. The exact commit is recorded as the new base.</p>
+        <h3 className="text-lg font-medium text-gray-900 dark:text-gray-100">1. Review changes</h3>
+        <p className="text-sm text-gray-600 dark:text-gray-400">Compare your baseline with a newer OIB release. Your edits carry forward. When both versions changed the same setting, you choose which value to use.</p>
         {allowed && (
           <div className="flex flex-wrap items-center gap-2">
             <Button type="button" variant="outline" disabled={busy} onClick={() => void run(async () => {
               const result = await checkReleases(tenant, baseline.id)
               setReleases(result.releases)
               if (!result.releases.length) toast(result.warning ?? "The baseline is already based on the latest OpenIntuneBaseline version.", "info")
-            })}>Check the latest OpenIntuneBaseline version</Button>
-            {(releases ?? []).map((release) => (
-              <Button key={release.commit} type="button" disabled={busy || !!active} onClick={() => void run(() => compareRebase(tenant, baseline.id, release.commit), "Compared. Review the decisions below.")}>Compare with {release.tag}</Button>
+            })}>Check for updates</Button>
+            {choicesOfRelease.map((release) => (
+              <Button key={release.commit} type="button" disabled={busy || !!active} onClick={() => void run(() => compareRebase(tenant, baseline.id, release.commit), "Changes are ready to review.")}>Review changes{release.tag ? ` in ${release.tag}` : ""}</Button>
             ))}
           </div>
         )}
@@ -73,8 +77,8 @@ export function RebasePanel({ tenant, baseline, rebases, settingNames, allowed, 
           <section key={rebase.id} aria-label={rebase.title} className={card}>
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
-                <h3 className="text-lg font-medium text-gray-900 dark:text-gray-100">{rebase.title}</h3>
-                <p className="text-sm text-gray-500">{rebase.summary}</p>
+                <h3 className="text-lg font-medium text-gray-900 dark:text-gray-100">{editable ? "2. Choose what to keep" : rebase.title}</h3>
+                <p className="text-sm text-gray-500">{editable ? "Choose your value or the new release value wherever they differ, then save an updated version." : rebase.summary}</p>
               </div>
               <Chip tone={rebase.status === "applied" ? "success" : rebase.status === "review" ? "warning" : rebase.status === "discarded" ? "neutral" : "coral"}>{rebase.status}</Chip>
             </div>
@@ -96,7 +100,7 @@ export function RebasePanel({ tenant, baseline, rebases, settingNames, allowed, 
                         {choices.length > 0 && (
                           <label className="flex flex-wrap items-center gap-2 text-xs text-gray-700 dark:text-gray-300">Decision
                             <select disabled={!editable} value={policies[entry.key] ?? entry.choice ?? ""} onChange={(event) => setPolicies({ ...policies, [entry.key]: event.target.value })} className="rounded-full border border-gray-200 bg-white px-2 py-1 dark:border-gray-700 dark:bg-gray-900">
-                              <option value="" disabled>choose</option>
+                              <option value="" disabled>Choose</option>
                               {choices.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
                             </select>
                           </label>
@@ -115,10 +119,10 @@ export function RebasePanel({ tenant, baseline, rebases, settingNames, allowed, 
                                     <td className="break-words py-1 pr-2 text-gray-600 dark:text-gray-400"><SettingValue value={setting.upstream} settingKey={setting.key} names={settingNames} serialized /></td>
                                     <td className="py-1">
                                       {setting.needsResolution ? (
-                                        <select aria-label={`Decision for ${setting.key}`} disabled={!editable} value={settings[entry.key]?.[setting.key] ?? entry.resolutions[setting.key] ?? ""} onChange={(event) => setSettings({ ...settings, [entry.key]: { ...settings[entry.key], [setting.key]: event.target.value as "local" | "upstream" } })} className="rounded-full border border-gray-200 bg-white px-2 py-1 dark:border-gray-700 dark:bg-gray-900">
-                                          <option value="" disabled>choose</option>
-                                          <option value="local">keep your value</option>
-                                          <option value="upstream">take release value</option>
+                                        <select aria-label="Choose value" disabled={!editable} value={settings[entry.key]?.[setting.key] ?? entry.resolutions[setting.key] ?? ""} onChange={(event) => setSettings({ ...settings, [entry.key]: { ...settings[entry.key], [setting.key]: event.target.value as "local" | "upstream" } })} className="rounded-full border border-gray-200 bg-white px-2 py-1 dark:border-gray-700 dark:bg-gray-900">
+                                          <option value="" disabled>Choose</option>
+                                          <option value="local">Keep mine</option>
+                                          <option value="upstream">Take new</option>
                                         </select>
                                       ) : <span className="text-gray-500">{setting.kind === "local-kept" || setting.kind === "unsupported" ? "yours" : "release"}</span>}
                                     </td>
@@ -138,13 +142,18 @@ export function RebasePanel({ tenant, baseline, rebases, settingNames, allowed, 
             {editable && (
               <div className="flex flex-wrap gap-2">
                 <Button type="button" variant="outline" disabled={busy || !pending} onClick={() => void run(() => resolveRebase(tenant, rebase.id, Object.entries(settings).flatMap(([policyKey, entries]) => Object.entries(entries).map(([settingKey, choice]) => ({ policyKey, settingKey, choice }))), Object.entries(policies).map(([policyKey, choice]) => ({ policyKey, choice }))), "Decisions saved.")}>Save decisions</Button>
-                <Button type="button" disabled={busy || pending || rebase.status !== "ready"} onClick={() => void run(() => applyRebase(tenant, rebase.id), "Rebased version saved. Deploy it when you are ready.")}>Create rebased version</Button>
+                <Button type="button" disabled={busy || pending || rebase.status !== "ready"} onClick={() => void run(() => applyRebase(tenant, rebase.id), "Updated version saved.")}>Save updated version</Button>
                 <Button type="button" variant="outline" disabled={busy} onClick={() => void run(() => discardRebase(tenant, rebase.id), "Discarded.")}>Discard</Button>
               </div>
             )}
           </section>
         )
       })}
+      <section aria-label="Deploy the updated version" className={card}>
+        <h3 className="text-lg font-medium text-gray-900 dark:text-gray-100">3. Deploy</h3>
+        <p className="text-sm text-gray-600 dark:text-gray-400">New policies start unassigned by default. Review the deployment before applying it.</p>
+        {allowed && <Button type="button" variant="outline" disabled={!readyToDeploy || !!active || busy} onClick={onDeploy}>Review deployment</Button>}
+      </section>
     </div>
   )
 }

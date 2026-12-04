@@ -1,6 +1,6 @@
 import { NoticeCard } from "../components/NoticeCard"
 import { useEffect, useState } from "react"
-import { Link, Navigate, useNavigate, useParams } from "react-router-dom"
+import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import { ArrowLeft, ExternalLink, PencilRuler, RotateCcw } from "lucide-react"
 import { cn } from "~/lib/utils"
 import { useSelectedTenant } from "~/contexts/TenantContext"
@@ -45,6 +45,7 @@ let chosenPrerelease = false
 
 export default function OibPage() {
   const { flow, tab } = useParams()
+  const [search, setSearch] = useSearchParams()
   const { tenant } = useOibTenant()
   const [versions, setVersions] = useState<OibVersions | null>(null)
   const [overrides, setOverrides] = useState<Partial<Selections>>(chosen)
@@ -68,7 +69,10 @@ export default function OibPage() {
     if (selection && v.releases.some(r => r.platform === platform && r.tag === selection.tag && r.commit === selection.commit)) return selection
     return defaultSelection(v, platform, allowPrerelease)
   }
-  const selections = versions ? Object.fromEntries((Object.keys(OIB_PLATFORMS) as OibPlatform[]).map(p => [p, resolve(versions, p, overrides[p])])) as Selections : null
+  const update = search.get("update")
+  const updatePlatform = versions && page === "manage" && manageTab === "existing" && update &&
+    Object.hasOwn(OIB_PLATFORMS, update) && platformStatus(versions, update as OibPlatform) === "available" ? update as OibPlatform : undefined
+  const selections = versions ? Object.fromEntries((Object.keys(OIB_PLATFORMS) as OibPlatform[]).map(p => [p, updatePlatform === p ? defaultSelection(versions, p) : resolve(versions, p, overrides[p])])) as Selections : null
   // Only choices that differ from the default are kept, so a platform left alone follows new releases.
   // chosenPrerelease (not state) so a toggle applied with Done counts immediately.
   const choose = (value: Partial<Selections>) => {
@@ -131,7 +135,7 @@ export default function OibPage() {
         : <VersionsContext.Provider value={{ versions: versions!, selections, choose, allowPrerelease, setAllowPrerelease }}>
           <div key={`${tenant.tenantId}:${JSON.stringify(selections)}`}>
             {page === "deploy" && <NewDeployment selections={selections} />}
-            {page === "manage" && manageTab === "existing" && <ExistingDeployment selections={selections} />}
+            {page === "manage" && manageTab === "existing" && <ExistingDeployment key={updatePlatform ?? "compare"} selections={selections} updatePlatform={updatePlatform} onLeaveUpdate={() => setSearch({}, { replace: true })} />}
             {page === "manage" && manageTab === "assignments" && <ManageAssignments selections={selections} />}
             {page === "validate" && <PolicyValidation selections={selections} />}
           </div>

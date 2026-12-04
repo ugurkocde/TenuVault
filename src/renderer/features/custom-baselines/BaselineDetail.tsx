@@ -25,10 +25,11 @@ type Section = (typeof SECTIONS)[number][0]
  * keeps its deployments workable but stops editing, deploying and rebasing until restored.
  */
 export default function BaselineDetail({ tenant, baselineId, allowed, deployments, comparisons, onChanged }: { tenant: Tenant; baselineId: string; allowed: boolean; deployments: Deployment[]; comparisons: Comparison[]; onChanged: () => void }) {
-  const [searchParams] = useSearchParams()
+  const [searchParams, setSearchParams] = useSearchParams()
   const navigate = useNavigate()
   const { confirm, confirmDialog } = useConfirm()
-  const [section, setSection] = useState<Section>(() => SECTIONS.find(([id]) => id === searchParams.get("section"))?.[0] ?? "settings")
+  const section = SECTIONS.find(([id]) => id === searchParams.get("section"))?.[0] ?? "settings"
+  const setSection = (next: Section) => setSearchParams(next === "settings" ? {} : { section: next })
   const [viewing, setViewing] = useState<number | null>(null)
   const [busy, setBusy] = useState(false)
   const detail = useQuery({ queryKey: ["custom-baselines", tenant.credentials?.tenantId, baselineId, viewing], queryFn: () => getCustomBaseline(tenant, baselineId, viewing ?? undefined) })
@@ -110,7 +111,7 @@ export default function BaselineDetail({ tenant, baselineId, allowed, deployment
 
       {section === "settings" && <VersionEditor key={version.version} tenant={tenant} baseline={baseline} version={version} draft={!deployedVersions.has(version.version)} allowed={editable && version.version === baseline.currentVersion} onViewVersion={setViewing} onSaved={() => { setViewing(null); refresh() }} />}
       {section === "deploy" && <DeployPanel tenant={tenant} baseline={baseline} version={version} allowed={allowed} deployments={deployments} onChanged={refresh} />}
-      {section === "updates" && <RebasePanel tenant={tenant} baseline={baseline} rebases={rebases} settingNames={settingNames} allowed={editable} onChanged={() => { setViewing(null); refresh() }} />}
+      {section === "updates" && <RebasePanel tenant={tenant} baseline={baseline} rebases={rebases} settingNames={settingNames} allowed={editable} suggestedCommit={searchParams.get("release")} onDeploy={() => { setViewing(null); setSection("deploy") }} onChanged={() => { setViewing(null); refresh() }} />}
       {section === "compare" && <ComparePanel tenant={tenant} baseline={baseline} version={version} allowed={allowed} comparisons={comparisons} onChanged={refresh} />}
       {section === "history" && (
         <section aria-label="Version history" className="space-y-3 rounded-3xl bg-card p-6 shadow-[0_1px_2px_rgba(22,21,20,0.04)]">

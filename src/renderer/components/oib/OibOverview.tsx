@@ -3,7 +3,7 @@ import { ArrowRight, Clock3, RefreshCw } from "lucide-react"
 import { Link } from "react-router-dom"
 import { useSelectedTenant } from "~/contexts/TenantContext"
 import { isFullValidation, OIB_PLATFORMS, type OibAssignmentSnapshot, type OibComparison, type OibPlatform, type OibRun, type OibVersions, type ValidationRun } from "../../../shared/oib/types"
-import { defaultSelection, platformStatus } from "../../../shared/oib/versions"
+import { platformStatus } from "../../../shared/oib/versions"
 import { listCustomBaselines, type Baseline } from "../../features/custom-baselines/api"
 import { EarlierComparisons } from "./EarlierComparisons"
 import { ConflictNotice } from "./ConflictNotice"
@@ -13,6 +13,7 @@ import { OibJobCard } from "./JobIndicator"
 import { markSeen, useOibJobs } from "./jobs"
 import { button, card, errorText, oibRequest, type OibTenant } from "./common"
 import { OIB_ROUTES } from "./routes"
+import { availableBaselineUpdate, availablePolicyUpdate } from "./update-availability"
 
 interface OverviewData {
   comparisons: OibComparison[] | null
@@ -115,6 +116,17 @@ export function OibOverview({ tenant, versions, checkingVersions, onRefreshVersi
   const baselines = (data.baselines ?? []).filter(baseline => baseline.status !== "archived")
   const recentRuns = (data.runs ?? []).slice(0, 5)
 
+  const stockUpdates = versions ? platforms.flatMap(platform => {
+    const run = data.runs?.find(run => run.platform === platform && run.kind === "deploy" && [...run.created, ...run.updated].some(policy => !policy.partial))
+    const release = availablePolicyUpdate(versions, platform, comparisonByPlatform.get(platform), run)
+    return release ? [{ platform, release }] : []
+  }) : []
+  const baselineUpdates = baselines.flatMap(baseline => {
+    if (baseline.origin !== "oib") return []
+    const candidate = baseline.latestKnownRelease ?? availableBaselineUpdate(versions, baseline.provenance)
+    return candidate && candidate.commit !== baseline.provenance.commit ? [{ baseline, release: candidate }] : []
+  })
+
   return <div className="mt-6 space-y-6">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div>
@@ -133,6 +145,20 @@ export function OibOverview({ tenant, versions, checkingVersions, onRefreshVersi
       {jobs.map(job => <OibJobCard key={job.id} job={job} onDismiss={job.finishedAt ? () => markSeen(job.id) : undefined} />)}
     </section>}
 
+    {(stockUpdates.length > 0 || baselineUpdates.length > 0) && <section className={card} aria-labelledby="oib-update-title">
+      <h3 id="oib-update-title" className="text-lg font-medium text-gray-900">Update available</h3>
+      <ul className="mt-2 divide-y divide-gray-100 text-sm">
+        {stockUpdates.map(({ platform, release }) => <li key={platform} className="flex flex-wrap items-center justify-between gap-2 py-2">
+          <span>{OIB_PLATFORMS[platform].label} deployed policies</span>
+          <Link className="font-medium text-blue-700 hover:underline" to={`${OIB_ROUTES.existing}?update=${platform}`} aria-label={`Review ${OIB_PLATFORMS[platform].label} update to ${release.tag}`}>Review update <ArrowRight className="inline h-4 w-4" aria-hidden="true" /></Link>
+        </li>)}
+        {baselineUpdates.map(({ baseline, release }) => <li key={baseline.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+          <span>{baseline.name}</span>
+          <Link className="font-medium text-blue-700 hover:underline" to={`/portal/baselines/${baseline.id}?section=updates&release=${release.commit}`} aria-label={`Review OIB updates for ${baseline.name}`}>Review OIB updates <ArrowRight className="inline h-4 w-4" aria-hidden="true" /></Link>
+        </li>)}
+      </ul>
+    </section>}
+
     <section className={card} aria-labelledby="oib-deployment-status">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h3 id="oib-deployment-status" className="text-lg font-medium text-gray-900">Deployment status</h3>
@@ -144,11 +170,6 @@ export function OibOverview({ tenant, versions, checkingVersions, onRefreshVersi
       {data.comparisons !== null && <ul className="mt-3 divide-y divide-gray-100">
         {platforms.map(platform => {
           const comparison = comparisonByPlatform.get(platform)
-          const latest = versions ? defaultSelection(versions, platform) : null
-          const versionDiffers = !!comparison && !!latest && comparison.commit !== latest.commit
-          const comparedRelease = comparison && versions?.releases.find(release => release.platform === platform && release.commit === comparison.commit)
-          const latestRelease = latest && versions?.releases.find(release => release.platform === platform && release.commit === latest.commit)
-          const hasNewer = !!comparedRelease && !!latestRelease && Date.parse(latestRelease.releaseDate) > Date.parse(comparedRelease.releaseDate)
           const counts = comparison ? comparison.matches.reduce((total, match) => {
             total[match.status]++
             return total
@@ -161,7 +182,6 @@ export function OibOverview({ tenant, versions, checkingVersions, onRefreshVersi
                 : "Not compared yet"}
               {comparison && <> · <time dateTime={comparison.comparedAt} title={new Date(comparison.comparedAt).toLocaleString()}>Compared {relativeAge(comparison.comparedAt)}</time></>}
             </span>
-            {versionDiffers && <Link to={OIB_ROUTES.existing} className="text-xs font-medium text-blue-700 hover:underline">{hasNewer ? "Newer release available" : "Compare current version"}</Link>}
           </li>
         })}
         {!platforms.length && <li className="py-3 text-sm text-gray-500">No platform baselines are currently available.</li>}
@@ -228,15 +248,12 @@ export function OibOverview({ tenant, versions, checkingVersions, onRefreshVersi
       {errors.baselines && <SourceError message={errors.baselines} />}
       {data.baselines === null && !errors.baselines && <p role="status" className="mt-3 text-sm text-gray-500">Loading saved baselines…</p>}
       {data.baselines !== null && (baselines.length
-        ? <ul className="mt-3 divide-y divide-gray-100">{baselines.slice(0, 5).map(baseline => {
-          const rebaseAvailable = baseline.origin === "oib" && !!baseline.latestKnownRelease && baseline.latestKnownRelease.commit !== baseline.provenance.commit
-          return <li key={baseline.id} className="flex flex-wrap items-center gap-3 py-3 text-sm">
-            <span className="min-w-0 flex-1"><strong className="font-medium text-gray-900">{baseline.name}</strong><span className="ml-2 text-xs text-gray-500">v{baseline.currentVersion} · {baseline.origin === "oib" ? "customized OIB" : "from backup"}</span>
-              {rebaseAvailable && <span className="mt-1 block text-xs text-amber-800">Rebase available: {baseline.latestKnownRelease!.reference}</span>}
-            </span>
-            <Link to={`/portal/baselines/${baseline.id}${rebaseAvailable ? "?section=updates" : ""}`} className="text-xs font-medium text-blue-700 hover:underline">{rebaseAvailable ? "Review rebase" : "Open baseline"}</Link>
+        ? <ul className="mt-3 divide-y divide-gray-100">{baselines.slice(0, 5).map(baseline => (
+          <li key={baseline.id} className="flex flex-wrap items-center gap-3 py-3 text-sm">
+            <span className="min-w-0 flex-1"><strong className="font-medium text-gray-900">{baseline.name}</strong><span className="ml-2 text-xs text-gray-500">v{baseline.currentVersion} · {baseline.origin === "oib" ? "customized OIB" : "from backup"}</span></span>
+            <Link to={`/portal/baselines/${baseline.id}`} className="text-xs font-medium text-blue-700 hover:underline">Open baseline</Link>
           </li>
-        })}</ul>
+        ))}</ul>
         : <p role="status" className="mt-3 text-sm text-gray-500">No active custom baselines have been saved for this tenant.</p>)}
       {baselines.length > 5 && <p className="mt-2 text-xs text-gray-500">Showing 5 of {baselines.length} baselines.</p>}
     </section>

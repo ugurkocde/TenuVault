@@ -93,7 +93,7 @@ export const startedBatches = (tenantId: string, kind: "deploy" | "fix", flow: O
  * this kind and flow exists for the tenant, its progress or result is shown instead of the review.
  * Renders its own ActionBar; place it as the content of a FlowShell step.
  */
-export function ReviewDeploy({ batches: given, flow, kind = "deploy", onBack, backLabel = "Change selection", next, onFinished, notes }: {
+export function ReviewDeploy({ batches: given, flow, kind = "deploy", onBack, backLabel = "Change selection", next, onFinished, notes, keepMine = false }: {
   batches: DeployBatch[]
   flow: OibFlow
   kind?: "deploy" | "fix"
@@ -106,6 +106,7 @@ export function ReviewDeploy({ batches: given, flow, kind = "deploy", onBack, ba
   onFinished?: (job: DeployJob) => void
   /** Extra warnings for the review and confirmation, for example about copies left alongside. */
   notes?: ReactNode
+  keepMine?: boolean
 }) {
   const { tenant, can } = useOibTenant()
   const tenants = useTenants()
@@ -174,6 +175,10 @@ export function ReviewDeploy({ batches: given, flow, kind = "deploy", onBack, ba
     (reviews[index]?.data?.reviews ?? []).map(review => ({ ...review, platform: batch.platform }))) : []
   const [choices, setChoices] = useState<Record<string, Record<string, OibSettingChoice>>>({})
   const choiceKey = (review: OibMergeReview) => `${review.source}:${review.fingerprint}`
+  const choicesFor = (review: OibMergeReview) => ({
+    ...Object.fromEntries(keepMine ? review.conflicts.map(conflict => [conflict.key, "local" as const]) : []),
+    ...choices[choiceKey(review)],
+  })
   const mergeReady = kind === "fix" || (mergeReviews.length === updates.length && mergeReviews.every(review => !review.blockers.length) && !reviews.some(review => review.isFetching || review.isError))
   const reviewError = kind === "deploy" && reviews.find(review => review.error)?.error
   if (!tenant) return null
@@ -205,7 +210,7 @@ export function ReviewDeploy({ batches: given, flow, kind = "deploy", onBack, ba
     const targets = [tenant!, ...extras]
     const reviewedBatches = batches.map(batch => ({ ...batch, items: batch.items.map(item => {
       const review = mergeReviews.find(review => review.platform === batch.platform && review.source === item.source)
-      return review ? { ...item, mergeReview: { fingerprint: review.fingerprint, choices: choices[choiceKey(review)] ?? {} } } : item
+      return review ? { ...item, mergeReview: { fingerprint: review.fingerprint, choices: choicesFor(review) } } : item
     }) }))
     try {
       void startJob<DeployOutcome[]>({ tenantId: tenant!.tenantId, tenantName: tenant!.name, kind, flow, label: kind === "fix" ? `Fixing drift in ${tenant!.name}` : `Deploying to ${targets.length > 1 ? `${targets.length} tenants` : tenant!.name}` }, async context => {
@@ -321,11 +326,11 @@ export function ReviewDeploy({ batches: given, flow, kind = "deploy", onBack, ba
       {reviewError && <p role="alert" className="text-sm text-red-800">{errorText(reviewError)} <button type="button" className="underline" onClick={() => { for (const review of reviews) if (review.isError) void review.refetch() }}>Retry</button></p>}
       {mergeReviews.map(review => {
         const key = choiceKey(review)
-        const selected = choices[key] ?? {}
+        const selected = choicesFor(review)
         const adjustment = review.conflicts.reduce((total, conflict) => selected[conflict.key] && selected[conflict.key] !== conflict.defaultChoice ? total + (selected[conflict.key] === "local" ? 1 : -1) : total, 0)
         return <details key={key} className="rounded-2xl bg-gray-50 p-4 text-sm" open={review.conflicts.length > 0 || review.removed.length > 0 || review.warnings.length > 0 || review.blockers.length > 0}>
           <summary className="cursor-pointer font-medium">{review.name}<span className="ml-2 font-normal text-gray-600">{review.kept + adjustment} customizations kept, {review.updated - adjustment} updated from the new version, {review.conflicts.length} need a choice</span></summary>
-          {!review.baseKnown && !review.warnings.length && <p className="mt-2 text-gray-600">The installed release could not be found. Accepted customizations default to Keep mine and other differences default to Take new.</p>}
+          {!review.baseKnown && !review.warnings.length && <p className="mt-2 text-gray-600">The installed release could not be found. {keepMine ? "Differences default to Keep mine." : "Accepted customizations default to Keep mine and other differences default to Take new."}</p>}
           {review.blockers.map(blocker => <p role="alert" key={blocker} className="mt-2 text-red-800">{blocker}</p>)}
           {review.warnings.map(warning => <p key={warning} className="mt-2 text-amber-900">{warning}</p>)}
           {review.removed.length > 0 && <p className="mt-2 text-amber-900">No longer in the baseline.{!createUnassigned && " Acceptances are retired after a successful update."}</p>}

@@ -72,13 +72,18 @@ function comparisonReport(loaded: LoadedPlatform[], tenantId: string, tenantName
 }
 
 /** OIBDeployer's Existing Deployment: compare with the selected OIB versions, then deploy missing or outdated policies. */
-export function ExistingDeployment({ selections }: { selections: Selections }) {
+export function ExistingDeployment({ selections, updatePlatform, onLeaveUpdate }: { selections: Selections; updatePlatform?: OibPlatform; onLeaveUpdate?: () => void }) {
   const { tenant, can } = useOibTenant()
   const job = useOibJob<DeployOutcome[]>(tenant?.tenantId, { kind: "deploy", flow: "existing" })
-  const [step, setStep] = useState<Step>(job ? "review" : "platforms")
-  const [platforms, setPlatformsState] = useState<OibPlatform[]>(() => (tenant && chosenPlatforms.get(tenant.tenantId)) ?? [])
+  const [step, setStep] = useState<Step>(job ? "review" : updatePlatform ? "compare" : "platforms")
+  const [platforms, setPlatformsState] = useState<OibPlatform[]>(() => updatePlatform ? [updatePlatform] : (tenant && chosenPlatforms.get(tenant.tenantId)) ?? [])
   const loader = usePlatformLoader(tenant, selections, platforms)
-  const [filter, setFilter] = useState<Filter>("all")
+  const openUpdate = useRef(!!updatePlatform && !job)
+  const canUpdate = can("replaceRestore")
+  useEffect(() => {
+    if (openUpdate.current) loader.start()
+  }, [])
+  const [filter, setFilter] = useState<Filter>(updatePlatform ? "outdated" : "all")
   const [selected, setSelected] = useState<Map<string, Mode>>(new Map())
   const [accepting, setAccepting] = useState<MatchRow | null>(null)
   const [reasonInput, setReason] = useState("")
@@ -96,6 +101,17 @@ export function ExistingDeployment({ selections }: { selections: Selections }) {
   }))
   const currentConflicts = deployedConflictPairs(allPolicies, deployedOibIds)
 
+  useEffect(() => {
+    if (!openUpdate.current || !loader.settled) return
+    if (!loader.loaded.length) return
+    const updates = rows.filter(row => row.match.status === "outdated" && !row.match.accepted && selectable(row))
+    openUpdate.current = false
+    if (canUpdate && updates.length) {
+      setSelected(new Map(updates.map(row => [rowKey(row), "update"])))
+      setStep("review")
+    }
+  }, [loader.settled, canUpdate])
+
   // After a reload, drop selections that are no longer deployable (deployed meanwhile); a failed backup leaves them selectable, so they stay.
   useEffect(() => {
     if (loader.busy || !loader.settled) return
@@ -111,7 +127,6 @@ export function ExistingDeployment({ selections }: { selections: Selections }) {
   useEffect(() => { if (pdf.result) requestAnimationFrame(() => exportButton.current?.scrollIntoView({ block: "nearest" })) }, [pdf.result])
 
   if (!tenant) return null
-  const canUpdate = can("replaceRestore")
   const setPlatforms = (value: OibPlatform[]) => {
     chosenPlatforms.set(tenant.tenantId, value); setPlatformsState(value)
     // Selections of platforms no longer chosen go too.
@@ -126,6 +141,7 @@ export function ExistingDeployment({ selections }: { selections: Selections }) {
   const goTo = (next: string) => {
     // A finished result would hide the next review; leaving the step clears it.
     if (step === "review" && job?.finishedAt) clearJob(job.id)
+    if (next === "platforms" && updatePlatform) onLeaveUpdate?.()
     if (next === "compare") toCompare()
     else setStep(next as Step)
   }
@@ -271,7 +287,7 @@ export function ExistingDeployment({ selections }: { selections: Selections }) {
         </ActionBar>
       </>)}
 
-      {step === "review" && <ReviewDeploy flow="existing" batches={batches} onBack={toCompare} onFinished={() => platforms.length && refresh()} next={next}
+      {step === "review" && <ReviewDeploy flow="existing" keepMine={!!updatePlatform} batches={batches} onBack={toCompare} onFinished={() => platforms.length && refresh()} next={next}
         notes={alongside.length > 0 && <div role="note" className="rounded-2xl bg-amber-50 p-4 text-sm text-amber-950">
           <p className="flex items-center gap-2 font-medium"><AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />{plural(alongside.length, "policy is", "policies are")} created alongside {alongside.length === 1 ? "its" : "their"} old version.</p>
           <p className="mt-1 text-xs leading-5">The old {alongside.length === 1 ? "version stays" : "versions stay"} in the tenant with {alongside.length === 1 ? "its" : "their"} assignments and {alongside.length === 1 ? "keeps" : "keep"} applying settings until you remove {alongside.length === 1 ? "it" : "them"} in Intune. Compare again afterwards lists {alongside.length === 1 ? "it" : "them"} under Other copies to review.</p>
