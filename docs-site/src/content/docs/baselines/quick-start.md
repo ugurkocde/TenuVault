@@ -49,6 +49,8 @@ The platforms, their versions and development status come from the upstream `rel
 
 ## What your plan includes
 
+**Free:** validate, compare, deploy new policies and accept drift. **Pro:** update or replace deployed policies, fix drift, change assignments and custom baselines. **MSP:** multi-tenant runs.
+
 | | Community | Pro | MSP |
 | --- | --- | --- | --- |
 | New Deployment, Existing Deployment comparison and Policy Validation, every platform | Yes | Yes | Yes |
@@ -90,7 +92,7 @@ Use New Deployment the first time you deploy OIB to a tenant.
 
 Every policy in the list has **Show settings**. It lists each setting the policy configures in the selected OIB version, with its value, so you can read the baseline without importing it into a tenant first. Child settings are listed under the setting they belong to, and each item of a group setting (such as a list of rules) under its own **Item** line. When a policy has ten settings or more, **Filter settings** narrows the list by setting name, setting ID, value, description or category.
 
-* Settings Catalog settings show their names, choices, descriptions and categories as Intune does, for example **Notify Malicious** under **Smart Screen › Enhanced Phishing Protection** for `device_vendor_msft_policy_config_webthreatdefense_notifymalicious`. They come from the [Settings Catalog names](/security/data-flows/#settings-catalog-names) bundled with TenuVault. Settings newer than that copy are read from the setting definitions in Microsoft Graph. If some names cannot be read, the list says so and shows names derived from the setting IDs for those settings.
+* Settings Catalog settings show their names, choices, descriptions and categories as Intune does, for example **Notify Malicious** under **Smart Screen › Enhanced Phishing Protection** for `device_vendor_msft_policy_config_webthreatdefense_notifymalicious`. Open the info icon for the description or **Show technical details** for the ID and raw value. They come from the [Settings Catalog names](/security/data-flows/#settings-catalog-names) bundled with TenuVault. Settings newer than that copy are read from the setting definitions in Microsoft Graph. If some names cannot be read, the list says so and shows names derived from the setting IDs for those settings.
 * Compliance policies, update rings, driver updates, device configuration and app protection policies list their configured properties. Administrative templates list each setting as **Enabled** or **Disabled** with its values.
 * `%OrganizationId%` is shown as the tenant ID, as it is deployed.
 * **Why OIB sets them** opens the platform's page in the [OpenIntuneBaseline documentation](https://docs.openintunebaseline.com), which explains the reasoning behind the settings.
@@ -140,51 +142,19 @@ Select missing and outdated policies to deploy them. For an outdated policy, cho
 
 ## Policy conflicts on Overview
 
-The **Policy conflicts** card keeps manifest-declared OIB-to-OIB warnings separate from
-**Non-OIB setting overlaps**. Select **Scan tenant** to compare the actual settings of deployed
-OIB policies with other policies, including known custom-baseline deployments. It does not
-compare against the version selected in the header, and it never changes policies or blocks
-deployment.
+In **Policy conflicts**, select **Scan tenant** to check whether other policies configure the same settings as your deployed OIB policies. The scan reads your current policies and assignments. It saves the result on this device for the selected tenant. Opening Overview or selecting **Refresh** loads the saved result. Use **Rescan tenant** after policy changes.
 
-Different values are **potential conflicts**; identical values are **duplicates**. The counts
-are setting/policy pairs, not affected devices. Open a category to review both policies, setting
-names and values, identification evidence, assignment targets, filters and policy-set inheritance.
-You can search and switch between potential conflicts and duplicates.
+The summary counts settings. Open **Review settings** and choose **Conflicts** for different values or **Duplicates** for the same value. Use **Assigned only** to show findings where both policies are assigned. A shared target can still be affected by filters, exclusions or group membership.
 
-| Category | Meaning |
-| --- | --- |
-| Both assigned: shared include target | Both include the same group, All users or All devices. Filters, exclusions and applicability still need review. |
-| Both assigned: overlap unconfirmed | Both are assigned, but no shared include target was established. Different groups can still overlap. |
-| One or neither assigned | At least one policy has no include assignments. |
-| Assignment status unknown | Assignments could not be read or include an unsupported target. This is not counted as unassigned. |
+Open **What this scan covers** to see unsupported policy types, including legacy Endpoint Security intents, and any policies that could not be read. The scan compares settings it can identify reliably. Some grouped rules, secrets and values stored in formats the scan does not understand are outside its comparison. **Show technical details** exposes the recorded IDs and assignment evidence for a finding.
 
-The last result and scan time are saved encrypted on this device, per tenant. Opening Overview
-or selecting **Refresh** only reloads that result. **Rescan tenant** reads Graph again; a fatal
-failure leaves the earlier result intact. A scan can take several minutes in a large tenant.
-
-**Coverage and limitations** lists policy types and data that were not assessed. The scan
-matches native setting IDs across Settings Catalog and modern Endpoint Security policies with
-the same platform set. It also compares compatible administrative template, OMA-URI, device
-configuration, Windows update and app-protection formats. Legacy Endpoint Security intents,
-app configuration, compliance, scripts, grouped rules and secret or opaque values require manual review.
-Explicit **Not configured** values are excluded when identifiable; numeric option IDs are not
-assumed to mean Not configured. Flat profiles can include defaults returned by Graph.
-
-OIB identity comes from the description's OIBID or local stock deployment/comparison history.
-Verified custom-baseline writes override older stock history and retained markers. Copies or
-customisations made outside this device that retain OIBIDs cannot always be distinguished.
-For older stock policies without markers, compare them in **Manage** before scanning.
-
-The review retains up to 10,000 pairs and reports any omitted pairs. Values are shortened after
-500 characters, but equality uses the complete comparable value. Group membership, effective
-device applicability and app scopes are not evaluated; identical values alone do not mean a
-policy can safely be removed.
+The card also warns when two OIB policies are published as incompatible and both are present in the last comparison. Review those policies before deploying them together.
 
 ## Policy Validation
 
 Policy Validation checks deployed OIB policies setting by setting against the baseline. It only reads the tenant.
 
-It covers matched Settings Catalog and Endpoint security policies, compliance policies, update rings, driver updates, Endpoint Analytics and administrative templates. Other policy types show "This policy type is not validated setting by setting." Each policy shows whether it matches the baseline or has drift, with value mismatches, settings missing in the tenant and settings only in the tenant. Settings Catalog settings are named as Intune names them when the [Settings Catalog names](/security/data-flows/#settings-catalog-names) are available, and otherwise by a name derived from the setting ID.
+It covers matched Settings Catalog and Endpoint security policies, compliance policies, update rings, driver updates, Endpoint Analytics and administrative templates. Other policy types show "This policy type is not validated setting by setting." Each policy shows whether it matches the baseline or has drift, with value mismatches, settings missing in the tenant and settings only in the tenant. Settings Catalog settings are named as Intune names them when the [Settings Catalog names](/security/data-flows/#settings-catalog-names) are available, and otherwise by a name derived from the setting ID. The category appears below the name. Hover or focus the info icon for its description, or open **Show technical details** for the ID and raw values. Use [Settings Explorer](/baselines/settings-explorer/) to look up other settings.
 
 Open **Details** for a validated policy and choose **Accept** beside a setting, or **Accept all differences in this policy**. Add a reason if you want to record why. Accepted settings count as matching, and policies with every difference accepted appear as **Accepted**. A setting that changes again shows as drift after validation. Choose **Undo** to retire the acceptance. These choices do not change Intune.
 
@@ -259,7 +229,7 @@ The backup choice is the same as for deployments. Each change is recorded as a r
 
 ### Review an in-place update
 
-For Settings Catalog, Endpoint security, compliance, device configuration and driver update policies, TenuVault compares the installed release, the tenant policy and the new release. Each policy shows how many customizations are kept, how many settings take the new value and which differences need a choice. For a setting that changed on both sides, choose **Keep mine** or **Take new**. Accepted values default to **Keep mine**. Other conflicts default to **Take new**.
+For Settings Catalog, Endpoint security, compliance, device configuration and driver update policies, TenuVault compares the installed release, the tenant policy and the new release. Each policy shows how many customizations are kept, how many settings take the new value and which differences need a choice. For a setting that changed on both sides, choose **Keep mine** or **Take new**. When you start from **Update available** on Overview, choices default to **Keep mine**. When you start from Existing deployment, accepted values default to **Keep mine** and other conflicts default to **Take new**.
 
 In the update review and **Fix drift**, **Create a new, unassigned policy** is selected by default. It creates a policy under the release name and keeps the original policy and its assignments intact. Choose **Replace the existing policy** to apply the reviewed settings in place.
 

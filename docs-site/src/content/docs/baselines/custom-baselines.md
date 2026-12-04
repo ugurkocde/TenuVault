@@ -35,11 +35,11 @@ The free **Custom Baselines** framework (import policy JSON on the Frameworks pa
 
 ## Edit settings in versions
 
-Each policy lists its settings with the name, description and category Intune shows, and the full setting ID next to it. **Search settings** finds settings by name, ID, value, description, category or policy name; every word you type must match. The names come from the [Settings Catalog names](/security/data-flows/#settings-catalog-names) bundled with TenuVault, so opening a baseline needs no sign-in to Microsoft Graph. Settings missing from the bundled catalog show derived names.
+Each policy lists its settings with its Intune name and category. Use the info icon for the description and **Show technical details** for the setting ID. **Search settings** finds settings by name, ID, value, description, category or policy name; every word you type must match. The names come from the [Settings Catalog names](/security/data-flows/#settings-catalog-names) bundled with TenuVault, so opening a baseline needs no sign-in to Microsoft Graph. Settings missing from the bundled catalog show derived names.
 
 You can change choice values, text and whole numbers, remove settings or whole policies and rename the baseline. A choice offers the options Intune lists for the setting, by name and in catalog order. For example, **Cloud Block Level** offers Default State, High, High Plus and Zero Tolerance, even when its current value is Default State (`0`). The selected option is checked against the locally available catalog when saved. Without catalog options, boolean-like choices keep their two-option control and other choices are typed by option name. Changing a choice does not add or remove the child settings that belong to an option. Saving needs a change note and creates a new version; earlier versions never change and stay in **History**.
 
-Change set reviews, tenant comparisons and OIB updates of a baseline show the same names next to the setting IDs.
+Change set reviews, tenant comparisons and OIB updates show the same names and readable values.
 
 Secret values are never stored. A setting with a secret value, or one that references a tenant-specific reusable setting, is marked **not portable** and cannot be deployed until you remove it from the baseline.
 
@@ -55,7 +55,11 @@ OIB placeholders such as `%OrganizationId%` use the target tenant ID for deploym
 
 ## Newer OpenIntuneBaseline versions
 
-For a customized OIB baseline, **OIB updates** offers the platform's latest OIB release (or `main` for a platform without releases) when it differs from the baseline's base commit. **Compare** shows, per setting, the original OIB version, your version and the latest OIB version. OIB changes you did not touch are taken over, your edits are kept, and settings both sides changed need your decision. **Create rebased version** saves a new version based on the latest OIB version. The tenant is not read or changed; deploy the new version when you are ready.
+Open **OIB updates** on a customized baseline, or use **Update available** on the OpenIntuneBaseline Overview.
+
+1. **Review changes.** Choose a newer OIB release to compare with your baseline. Use **Check for updates** to refresh the list.
+2. **Choose what to keep.** Your edits carry forward. For a setting that changed on both sides, choose **Keep mine** or **Take new**. Save your choices, then select **Save updated version** to create a draft.
+3. **Deploy.** Choose **Review deployment** when you are ready. **Create a new, unassigned policy** is selected by default. Review the change set before applying it.
 
 ## Compare
 

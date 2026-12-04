@@ -184,6 +184,7 @@ export default defineConfig({
 						{ label: 'Operations', slug: 'operations' },
 						{ label: 'Alerts', slug: 'notifications' },
 						{ label: 'OpenIntuneBaseline', slug: 'baselines/quick-start' },
+						{ label: 'Settings Explorer', slug: 'baselines/settings-explorer' },
 						{ label: 'My baselines', slug: 'baselines/custom-baselines' },
 						{ label: 'Framework coverage', slug: 'baselines/frameworks' },
 						{ label: 'CIS Benchmarks', slug: 'baselines/cis-benchmarks' },
