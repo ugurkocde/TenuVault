@@ -251,7 +251,7 @@ export function ReviewDeploy({ batches: given, flow, kind = "deploy", onBack, ba
   // A backup that failed (or could not be used) stops a tenant's run before any policy changes.
   const backupFailed = view === "result" && !job!.error && notDeployed.some(o => o.backupFailed)
   const heading = view === "running" ? job!.label
-    : view === "result" ? backupFailed ? nothingDeployed ? `Nothing was ${kind === "fix" ? "reset" : "deployed"}: the backup failed` : "Some platforms were not deployed"
+    : view === "result" ? backupFailed ? nothingDeployed ? "The backup failed before any policy changes" : "Some platforms were not deployed"
       : `${kind === "fix" ? "Drift fix" : "Deployment"} ${job!.error ? "stopped" : job!.result?.some(o => o.error || o.run?.failed.length) ? "finished with problems" : "finished"}`
     : view === "confirm" ? `Confirm the ${noun}` : `Review the ${noun}`
   const title = <h3 ref={headingRef} tabIndex={-1} className="scroll-mt-6 text-lg font-medium text-gray-900 outline-none text-balance tracking-tight leading-tight">{heading}</h3>
@@ -289,7 +289,7 @@ export function ReviewDeploy({ batches: given, flow, kind = "deploy", onBack, ba
       creates.length ? `Create ${plural(creates.length, "policy", "policies")}${extras.length ? ` in each tenant` : ""}. ${[assignedIn(tenant.name, assignment, primaryMissing), ...extras.map(t => assignedIn(t.name, extraAssignment(t.tenantId), !!extraMissing.get(t.tenantId)))].join(" ")}` : "",
       updates.length && (createUnassigned
         ? `Create ${updateSummary} with the reviewed settings. The existing policies keep their settings and assignments.`
-        : `${kind === "fix" ? "Reset the selected drift" : `Apply the reviewed update to ${plural(updates.length, "existing policy", "existing policies")}`}. Assignments, filters and scope tags stay as they are.`),
+        : `${kind === "fix" ? "Apply the OIB settings to the existing policy" : `Apply the reviewed update to ${plural(updates.length, "existing policy", "existing policies")}`}. Assignments, filters and scope tags stay as they are.`),
       mode === "reuse" ? `No new backup: the complete backup from ${minutesAgo(backup.recent!.ageMinutes)} (${backup.recent!.folder}) is used.`
         : mode === "new" ? `First back up the policy types this ${noun} changes${extras.length ? " in each tenant" : ""}. If the backup fails, nothing is changed.`
         : `No backup is taken. ${undoDescription}`,
@@ -300,7 +300,9 @@ export function ReviewDeploy({ batches: given, flow, kind = "deploy", onBack, ba
       {notes && <div className="mt-4">{notes}</div>}
       {approval && <div className="mt-5"><JustificationField value={justification} onChange={setJustification} /></div>}
       {updates.length > 0 && <div className="mt-5"><Toggle checked={acknowledged} onChange={setAcknowledged} label={createUnassigned ? "Create unassigned policies with the reviewed settings" : kind === "fix" ? "Reset the selected settings to the OIB values" : "Apply the reviewed settings to the existing policies"}>
-        {!createUnassigned && mergeReviews.some(review => review.removed.length > 0) ? "Accepted customizations listed as no longer in the baseline are retired after the update succeeds." : undefined}
+        {!createUnassigned && (kind === "fix"
+          ? "Affected acceptances are retired after the replacement succeeds."
+          : mergeReviews.some(review => review.removed.length > 0) && "Accepted customizations listed as no longer in the baseline are retired after the update succeeds.")}
       </Toggle></div>}
       <ActionBar summary={blocking ? `${blocking.label} is still running. Wait for it to finish first.` : undefined} error={error} back={{ label: "Back to the review", onClick: () => setPhase("review") }}>
         <button type="button" className={primary} disabled={!!blocking || !mergeReady || !assignmentsReady || accessIssues.length > 0 || accessPending || extrasBlocked || (updates.length > 0 && !acknowledged) || (approval && !justification.trim())} onClick={deploy}>

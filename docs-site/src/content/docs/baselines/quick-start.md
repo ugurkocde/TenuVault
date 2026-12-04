@@ -57,7 +57,7 @@ The platforms, their versions and development status come from the upstream `rel
 | Accept intentional drift or keep a policy version | Yes | Yes | Yes |
 | Deploy new policies, with undo | Yes | Yes | Yes |
 | Assign new policies to device and user groups when you deploy them | Yes | Yes | Yes |
-| Update outdated policies in place | | Yes | Yes |
+| Review and apply updates to deployed policies | | Yes | Yes |
 | **Assignments**: change the assignments of deployed policies | | Yes | Yes |
 | **Fix drift** in Policy Validation | | Yes | Yes |
 | **Customize**: your own baseline under My baselines | | Yes | Yes |
@@ -68,7 +68,7 @@ Community works in its one licensed tenant. Features that need a higher plan car
 ## Requirements
 
 * The tenant is signed in and licensed.
-* Backup storage is chosen for the tenant if you want the backup before a deployment, and always for in-place updates and drift fixes. See [Choose where backups are stored](/getting-started/choose-storage/).
+* Choose backup storage for the tenant to take or reuse a backup before a deployment or drift fix. See [Choose where backups are stored](/getting-started/choose-storage/).
 * Your account has an Intune role that can read and create the policy types you deploy.
 * The device can reach `api.github.com` and `raw.githubusercontent.com`. See [Network connections and data flows](/security/data-flows/).
 
@@ -136,7 +136,7 @@ Select missing and outdated policies to deploy them. For an outdated policy, cho
 * **Added by OIB** lists settings the OIB version has and the tenant policy does not.
 * **Only in** the tenant policy lists settings the selected OIB version does not have.
 
-**Review and deploy** shows what an in-place update will keep or change. Each time you open Show what changes, the tenant policy is read again. Show what changes covers the policy types Policy Validation checks setting by setting. For other policy types, and for every other policy in the list, **Show settings** lists the OIB settings instead. Both only read the tenant.
+**Review and deploy** shows which settings to keep or change. You can apply them to a new unassigned policy or replace the existing one. Each time you open Show what changes, the tenant policy is read again. Show what changes covers the policy types Policy Validation checks setting by setting. For other policy types, and for every other policy in the list, **Show settings** lists the OIB settings instead. Both only read the tenant.
 
 **Export CSV** saves the policy rows and their statuses. **Export PDF** saves the comparison as a PDF report with a cover with the counts at a glance, a contents page with bookmarks, a summary, one table per status with the platform, type, OIB policy, tenant policy, versions and match method, and the OpenIntuneBaseline attribution. Pro and MSP can brand it with their own name, logo and colors in [Settings](/settings/#pdf-branding).
 
@@ -161,7 +161,7 @@ Open **Details** for a validated policy and choose **Accept** beside a setting, 
 * Narrow the list with **Search OIB or tenant policy** (every word you type must match the OIB policy name, the tenant policy name or the platform, in any order), the result buttons **All**, **Matches**, **Accepted**, **Drift**, **Errors** and **Not validated** (policies not validated yet and policy types that are not validated setting by setting), and **All platforms** when more than one platform is loaded. The result counts follow the search and platform, and **Clear filters** shows every policy again. A saved validation has the same filters.
 * **Export CSV** and **Export PDF** save the results. The PDF report has the same layout as the comparison report, with a summary of validated policies and tables of their differences, including accepted settings and their reasons. Both always hold every validated policy, whatever the filters show.
 * **Saved validations** keeps the latest 50 validations per tenant, encrypted on this device. Only **Validate all** sets the OpenIntuneBaseline score in [Governance](/governance/#openintunebaseline-scores); a single policy check is saved and marked as not part of the score. When the history is full, the oldest single policy checks are removed first, and a full validation is never removed to make room for a single policy check. If every saved validation is a full validation, a new single policy check is not saved and the notice says so; export the results to keep it, or delete older saved validations to make room.
-* **Fix drift** (Pro and MSP) resets a setting or the whole policy to the OIB configuration. A successful reset retires the affected acceptances. Assignments stay, and the fix can be undone.
+* **Fix drift** (Pro and MSP) creates a new, unassigned policy with the OIB values for the selected setting or the whole policy. If you choose **Replace the existing policy**, it keeps its assignments and retires the affected acceptances after the replacement succeeds. Review the change and choose a backup option before applying. You can undo either run.
 
 <figure class="docs-screenshot">
   <a href="/images/screenshots/oib-validate.webp" aria-label="Open full-size screenshot: oib validate">
@@ -227,7 +227,7 @@ The backup choice is the same as for deployments. Each change is recorded as a r
 * Assignments stored in the source files are never deployed. Scope tags are set to Default.
 * New policies are created unassigned, or assigned to the groups you choose. See [Assign when you deploy](#assign-when-you-deploy).
 
-### Review an in-place update
+### Review a policy update
 
 For Settings Catalog, Endpoint security, compliance, device configuration and driver update policies, TenuVault compares the installed release, the tenant policy and the new release. Each policy shows how many customizations are kept, how many settings take the new value and which differences need a choice. For a setting that changed on both sides, choose **Keep mine** or **Take new**. When you start from **Update available** on Overview, choices default to **Keep mine**. When you start from Existing deployment, accepted values default to **Keep mine** and other conflicts default to **Take new**.
 
@@ -237,10 +237,7 @@ If TenuVault cannot find the installed release, accepted customizations guide th
 
 ### Backup first
 
-A full backup of the tenant runs before anything changes. If the backup cannot start, fails or does not finish within an hour, nothing is changed.
-
-* For runs that only create policies, the backup is optional and on by default: **Back up the tenant first (recommended)**.
-* When existing policies are updated in place, or drift is fixed, the backup is always required. The app enforces this; the toggle shows **Back up the tenant first (required to update existing policies)**.
+Before you apply a deployment or drift fix, choose whether to use a recent complete backup, back up the affected policy types now, or skip the backup. If the selected backup cannot be used or completed, the run stops before any policies change.
 
 Only one OpenIntuneBaseline deployment or undo can run per tenant at a time.
 

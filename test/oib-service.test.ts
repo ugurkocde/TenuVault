@@ -470,7 +470,7 @@ describe("deployments", () => {
     await expect(handleOib({ ...base, action: "oib-deploy", commit, items: [{ source: SC, mode: "update" }] })).rejects.toThrow("tenant policy to update")
     await expect(handleOib({ ...base, action: "oib-deploy", commit, items: [{ source: SC, mode: "create" }, { source: SC, mode: "create" }] })).rejects.toThrow("selected twice")
     await expect(handleOib({ ...base, action: "oib-deploy", commit, items: [{ source: SC, mode: "create" }], pilotGroupId: "All devices" })).rejects.toThrow("object ID")
-    await expect(handleOib({ ...base, action: "oib-fix", commit, items: [{ source: SC, mode: "create" }] })).rejects.toThrow("updates an existing policy")
+    await expect(handleOib({ ...base, action: "oib-fix", commit, items: [{ source: SC, mode: "create" }] })).rejects.toThrow("Choose a deployed policy to fix.")
     await expect(handleOib({ ...base, action: "oib-deploy", commit, backup: false, items: [{ source: "WINDOWS/elsewhere.json", mode: "create" }] })).rejects.toThrow("not part of this OIB pack")
   })
 })

@@ -397,8 +397,8 @@ export function PolicyValidation({ selections }: { selections: Selections }) {
         </div>}
         <div className={cn("mt-4 rounded-2xl border border-gray-200 p-4", !canFix && "opacity-70")}>
           <p className="flex items-center gap-2 text-sm font-medium text-gray-800 text-pretty">Fix drift</p>
-          <p className="mt-1 text-xs leading-5 text-gray-500 text-pretty">Resets a drifted policy to its OIB configuration in place. You review the change and choose the backup before anything happens. Assignments stay; the run can be undone.</p>
-          {canFix && !storage && <p className="mt-2 text-xs leading-5 text-amber-900 text-pretty">This tenant has no backup storage, so a fix runs without a backup; undo then puts back the previous version saved in the run. <Link to={settingsHref("signin")} className="text-blue-700 underline">Choose backup storage in Settings</Link>.</p>}
+          <p className="mt-1 text-xs leading-5 text-gray-500 text-pretty">Fix drift creates a new, unassigned policy with the OIB values so you can test it first. You can also replace the existing policy. Review the change and choose a backup option before applying. You can undo either run.</p>
+          {canFix && !storage && <p className="mt-2 text-xs leading-5 text-amber-900 text-pretty">This tenant has no backup storage, so a fix runs without a backup. <Link to={settingsHref("signin")} className="text-blue-700 underline">Choose backup storage in Settings</Link>.</p>}
         </div>
         {listTotal > 0 && <ValidationFilterBar view={listView} total={listTotal} filter={filter} onChange={setFilter} />}
         <ul className="mt-4 divide-y divide-gray-100 overflow-hidden rounded-2xl bg-gray-50">{rowView.shown.map(row => {
@@ -450,7 +450,7 @@ export function PolicyValidation({ selections }: { selections: Selections }) {
 
       {step === "fix" && <ReviewDeploy kind="fix" flow="validate" backLabel="Back to the results" onBack={() => { setFixing(null); goto("results") }}
         batches={fixing ? [batchFor(fixing.catalog, [{ source: fixing.row.policy.source, mode: "update", targetId: fixing.row.match.tenant!.id, targetName: fixing.row.match.tenant!.name, fixSetting: fixing.setting?.settingDefinitionId }])] : []}
-        notes={fixing && <><p className="text-sm text-gray-700 text-pretty">{fixing.setting ? `Reset ${fixing.setting.label} to the baseline and retire its acceptance after the reset succeeds.` : <>{plural(fixing.changes, "deviation is", "deviations are")} replaced with the OIB configuration of {fixing.row.policy.name}, including settings that exist only in the tenant. Assignments stay.</>}</p>
+        notes={fixing && <><p className="text-sm text-gray-700 text-pretty">{fixing.setting ? `Use the baseline value for ${fixing.setting.label}.` : <>Use the full OIB configuration of {fixing.row.policy.name}, which omits settings found only in the tenant. Review {plural(fixing.changes, "difference", "differences")} below.</>}</p>
           {fixResult && <>
             <DiffTable title="Value mismatches" items={fixResult.mismatches.filter(item => !fixing.setting || fixing.setting.settingDefinitionId === item.settingDefinitionId)} kind="mismatch" names={fixResult.settingNames} />
             <DiffTable title="Missing in tenant" items={fixResult.oibOnly.filter(item => !fixing.setting || fixing.setting.settingDefinitionId === item.settingDefinitionId)} kind="oib" names={fixResult.settingNames} />

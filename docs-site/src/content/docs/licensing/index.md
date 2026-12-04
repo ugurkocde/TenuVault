@@ -67,7 +67,7 @@ Eligible nonprofits can use Pro at no cost. Email [support@tenuvault.com](mailto
 | Audit log: view, search, export (JSON, CSV) and remove entries older than 90 days | | Yes | Yes |
 | OpenIntuneBaseline: New Deployment, Existing Deployment comparison and Policy Validation for Windows, macOS, Windows 365 and BYOD | Yes | Yes | Yes |
 | OpenIntuneBaseline: deploy new policies, with undo | Yes | Yes | Yes |
-| OpenIntuneBaseline: update outdated policies in place and **Fix drift** | | Yes | Yes |
+| OpenIntuneBaseline: review and apply policy updates and **Fix drift** | | Yes | Yes |
 | OpenIntuneBaseline: **Customize** your own baseline under My baselines | | Yes | Yes |
 | Native framework comparisons | Yes | Yes | Yes |
 | Framework PDF reports and CSV or JSON exports (except CIS Benchmarks) | Yes | Yes | Yes |

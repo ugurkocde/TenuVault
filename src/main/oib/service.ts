@@ -734,7 +734,7 @@ function deployItems(value: unknown, kind: OibRun["kind"]): DeployItem[] {
   const targets = new Set<string>()
   return value.map((entry): DeployItem => {
     if (!record(entry) || typeof entry.source !== "string" || (entry.mode !== "create" && entry.mode !== "update")) throw new FrameworkError("The policy selection is invalid.")
-    if (kind === "fix" && entry.mode !== "update") throw new FrameworkError("Fix drift updates an existing policy.")
+    if (kind === "fix" && entry.mode !== "update") throw new FrameworkError("Choose a deployed policy to fix.")
     if (sources.has(entry.source)) throw new FrameworkError("A policy is selected twice.")
     sources.add(entry.source)
     if (entry.mode === "create") return { source: entry.source, mode: "create" }

@@ -151,7 +151,7 @@ export function PolicyChanges({ tenant, catalog, source, targetId, targetName }:
         <p className="text-xs text-gray-600 text-pretty">{none
           ? `The settings of ${data.tenantPolicyName} already match ${version}.`
           : `${data.tenantPolicyName} as it is in the tenant now, compared with ${version}. ${plural(data.unchanged, "setting stays", "settings stay")} the same.`}
-          {" "}Review and deploy shows which settings an update in place will keep or replace.</p>
+          {" "}Review and deploy shows which settings to keep or change. You can create an unassigned policy or replace the existing one.</p>
         {data.namesMissing && !view.loading && <NamesNote onRetry={() => void view.retry()} />}
         <ChangeGroup title="Changed" count={data.counts.changed} shown={data.changed.length}>
           {(data.changed.length >= FILTER_FROM || query) && <div className="my-2 flex flex-wrap items-center gap-3">
