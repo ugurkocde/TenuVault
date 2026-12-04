@@ -456,6 +456,39 @@ describe("/api/custom-baselines", () => {
     expect(copied.body.changeSet.operations).toMatchObject([{ action: "create", setsAssignments: false }])
   })
 
+  it.each([{ action: "delete", status: 404 }, { action: "archive", status: 409 }])(
+    "stops planning a deployment if $action wins while inventory is being read", async ({ action, status }) => {
+      const context = setup()
+      const baseline = await customize(context)
+      const graph = context.deps.graph
+      let entered!: () => void
+      let resume!: () => void
+      const reading = new Promise<void>(resolve => { entered = resolve })
+      const paused = new Promise<void>(resolve => { resume = resolve })
+      context.deps.graph = async tenantId => {
+        const caller = await graph(tenantId)
+        return async (...args) => {
+          if (args[1].endsWith("configurationPolicies?$select=id,name")) {
+            entered()
+            await paused
+          }
+          return caller(...args)
+        }
+      }
+      const deploying = context.post({ action: "deploy", id: baseline.id })
+      try {
+        await Promise.race([reading, deploying.then(() => { throw new Error("Inventory read was not reached") })])
+        expect((await context.post({ action, id: baseline.id, archived: true })).status).toBe(200)
+      } finally {
+        resume()
+      }
+      expect((await deploying).status).toBe(status)
+      expect(context.deps.records.list(DOMAINS.customBaselineDeployments, TENANT_A)).toEqual([])
+      expect(context.deps.records.list(DOMAINS.changeSets, TENANT_A)).toEqual([])
+      expect(context.tenantA.writeCount()).toBe(0)
+    },
+  )
+
   it("deletes a baseline that was never deployed with its versions, rebases and comparisons, keeping shared sources", async () => {
     const context = setup()
     const discarded = await customize(context)

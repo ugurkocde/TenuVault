@@ -535,6 +535,7 @@ export async function deployVersion(deps: FeatureDeps, context: { tenantId: stri
   if (!operations.length) throw new FeatureError(planned.some((entry) => entry.action === "blocked") ? `Nothing can be deployed: ${planned.filter((entry) => entry.action === "blocked").map((entry) => `"${entry.name}": ${entry.reason}`).join(" ")}` : "The tenant already matches this version; nothing to write.", 409)
   if (operations.length > MAX_OPERATIONS) throw new FeatureError(`A change set holds at most ${MAX_OPERATIONS} operations; this version needs ${operations.length}. Select up to ${MAX_OPERATIONS} policies and deploy the rest in another change set.`)
 
+  requireActive(getBaseline(deps, owner, baseline.id), "deploy it")
   const deployment = deps.records.create<DeploymentRecord>(DEPLOYMENTS, target, {
     title: `${baseline.name} v${version.version}`,
     status: "change-set",
