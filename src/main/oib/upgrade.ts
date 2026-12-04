@@ -1,5 +1,5 @@
 import type { Item, Json } from "../../shared/intune/registry"
-import { policySettingIndex } from "../../shared/oib/compare"
+import { canonical, policySettingIndex, sameSettingValue } from "../../shared/oib/compare"
 import { oibIdentity, sameOibIdentity } from "../../shared/oib/identity"
 import { policyVersion } from "../../shared/oib/match"
 import type { OibMergeReview, OibPlatform, OibPolicy, OibRun, OibSettingChoice } from "../../shared/oib/types"
@@ -90,8 +90,10 @@ export function prepareUpgrade(folder: string, base: Item | null, local: Item, u
     }
   } else if (localIndex && nextIndex) {
     let decisions: SettingDecision[]
-    if (folder === CATALOG) {
-      const comparison = comparePolicy(base, local, upstream)
+    const comparison = folder === CATALOG
+      ? comparePolicy(base, local, upstream, (a, b) => sameSettingValue(canonical(a), canonical(b)))
+      : undefined
+    if (comparison) {
       preview.blockers = comparison.blockers
       decisions = comparison.settings
     } else {
@@ -116,14 +118,17 @@ export function prepareUpgrade(folder: string, base: Item | null, local: Item, u
         resolutions[key] = side
       }
       selected.set(key, side)
-      if (side === "local" && (kind === "local-kept" || decision.needsResolution || acceptedUpstreamChange || kind === "unsupported")) preview.kept++
+      if (side === "local" && (kind === "local-kept" || decision.needsResolution || acceptedUpstreamChange || kind === "unsupported")) {
+        const customized = !comparison || !baseIndex || !sameSettingValue(baseIndex.get(key)?.value, localIndex.get(key)?.value)
+        if (customized) preview.kept++
+      }
       if (side === "upstream" && kind !== "converged") preview.updated++
       const record = documented.get(key)
       if (record && !removedKeys.has(key) && (side === "local" || kind === "converged")) kept.push(record)
     }
     if (!preview.blockers.length) {
-      if (folder === CATALOG) {
-        const merged = settingsByKey(mergePolicy(base, local, upstream, resolutions))
+      if (comparison) {
+        const merged = settingsByKey(mergePolicy(base, local, upstream, resolutions, comparison))
         const original = settingsByKey(local)
         for (const [key, side] of selected) {
           if (removedKeys.has(key)) merged.delete(key)

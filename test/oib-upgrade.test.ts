@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { policySettingIndex } from "../src/shared/oib/compare"
+import { policySettingIndex, validatePolicy } from "../src/shared/oib/compare"
 import type { Item } from "../src/shared/intune/registry"
 import { prepareUpgrade, resetSetting } from "../src/main/oib/upgrade"
 import { settingValueHash, type Customization } from "../src/main/oib/acceptance"
@@ -19,6 +19,55 @@ const recordFor = (folder: string, local: Item, settingKey: string): Customizati
 const roots = (item: Item) => Object.fromEntries([...policySettingIndex(folder, item)!].map(([key, { value }]) => [key, (value as Item).simpleSettingValue]))
 
 describe("OIB in-place update", () => {
+  it("counts only the accepted Defender customization and applies the release's setting changes", () => {
+    const hide = "device_vendor_msft_defender_configuration_hideexclusionsfromlocalusers"
+    const hash = "device_vendor_msft_defender_configuration_enablefilehashcomputation"
+    const support = "device_vendor_msft_defender_configuration_supportloglocation"
+    const exploit = "device_vendor_msft_policy_config_windowsdefendersecuritycenter_disallowexploitprotectionoverride"
+    const typePrefix = "#microsoft.graph.deviceManagementConfiguration"
+    // OIB exports annotate choice values, while expandable Graph settings omit the nested type.
+    const choice = (settingDefinitionId: string, exported: boolean): Item => ({
+      settingInstance: {
+        "@odata.type": `${typePrefix}ChoiceSettingInstance`,
+        settingDefinitionId,
+        settingInstanceTemplateReference: null,
+        auditRuleInformation: null,
+        choiceSettingValue: {
+          ...(exported ? { "@odata.type": `${typePrefix}ChoiceSettingValue` } : {}),
+          settingValueTemplateReference: null,
+          value: `${settingDefinitionId}_1`,
+          children: [],
+        },
+      },
+    })
+    const supportLog = (value: string): Item => ({
+      settingInstance: {
+        "@odata.type": `${typePrefix}SimpleSettingInstance`,
+        settingDefinitionId: support,
+        simpleSettingValue: { "@odata.type": `${typePrefix}StringSettingValue`, value },
+      },
+    })
+    const baselineLog = supportLog("%ProgramData%\\Microsoft\\IntuneManagementExtension\\Logs")
+    const tenantLog = supportLog("C:\\CustomLogs")
+    const base = { settings: [choice(hide, true), choice(hash, true), baselineLog] }
+    const local = { settings: [choice(hide, false), choice(hash, false), tenantLog] }
+    const upstream = { settings: [choice(hash, true), baselineLog, choice(exploit, true)] }
+    const accepted = recordFor(folder, local, support)
+
+    expect(validatePolicy(folder, base, local)).toMatchObject({
+      matched: 2, different: 1, missing: 0, extra: 0,
+      mismatches: [{ settingDefinitionId: support }],
+    })
+    const result = prepareUpgrade(folder, base, local, upstream, [accepted])
+    expect(result.preview).toMatchObject({ kept: 1, updated: 2, conflicts: [] })
+    expect(result.kept).toEqual([accepted])
+    expect(validatePolicy(folder, upstream, result.snapshot)).toMatchObject({
+      matched: 2, different: 1, missing: 0, extra: 0,
+      mismatches: [{ settingDefinitionId: support, tenantValue: "C:\\CustomLogs" }],
+    })
+    expect(result.snapshot.settings).toContainEqual(choice(exploit, true))
+  })
+
   it("uses the installed catalog release and preserves local settings, with choices for shared changes", () => {
     const base = catalog({ local: 1, upstream: 1, conflict: 1, otherConflict: 1 })
     const local = catalog({ local: 2, upstream: 1, conflict: 2, otherConflict: 2 })

@@ -73,6 +73,13 @@ function differences(oib: Json | undefined, tenant: Json | undefined, path: stri
   out.push({ path, oibValue: show(oib), tenantValue: show(tenant) })
 }
 
+/** Whether Policy Validation would report a difference between two canonical values. */
+export function sameSettingValue(a: Json | undefined, b: Json | undefined): boolean {
+  const found: Array<{ path: string; oibValue: string; tenantValue: string }> = []
+  differences(a, b, "", found)
+  return found.length === 0
+}
+
 /** A policy's settings keyed by setting (definition ID, property or ADMX definition), with canonical values. */
 export type SettingIndex = Map<string, { label: string; value: Json | undefined }>
 
