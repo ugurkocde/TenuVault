@@ -489,10 +489,21 @@ describe("/api/custom-baselines", () => {
     expect(refused.body.error).toContain("Archive it instead")
     expect((await context.post({ action: "archive", id: baseline.id })).status).toBe(400)
 
+    const { rebase } = (await context.post({ action: "rebase-compare", id: baseline.id, commit: NEW })).body
+    expect(rebase).toBeDefined()
     const archived = await context.post({ action: "archive", id: baseline.id, archived: true })
     expect(archived.status).toBe(200)
     expect(archived.body.baseline.status).toBe("archived")
-    for (const body of [{ action: "save-version", fromVersion: 1, name: "Renamed", note: "Rename", edits: [] }, { action: "deploy" }, { action: "rebase-compare", commit: NEW }]) {
+    for (const body of [
+      { action: "save-version", fromVersion: 1, name: "Renamed", note: "Rename", edits: [] },
+      { action: "deploy" },
+      { action: "rebase-compare", commit: NEW },
+      { action: "rebase-resolve", rebaseId: rebase.id, settings: [], policies: [] },
+      { action: "rebase-discard", rebaseId: rebase.id },
+      { action: "releases" },
+      { action: "compare-tenant", source: "live" },
+      { action: "compare-framework", framework: { kind: "oib", platform: "windows", commit: NEW } },
+    ]) {
       const blocked = await context.post({ ...body, id: baseline.id })
       expect(blocked.status).toBe(409)
       expect(blocked.body.error).toContain("archived")

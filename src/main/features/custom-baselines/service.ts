@@ -599,11 +599,13 @@ export function syncDeployment(deps: FeatureDeps, tenantId: string, id: string):
 /** Newer OIB releases of the baseline's platform than its base release; remembers the newest. */
 export async function checkReleases(deps: FeatureDeps, sources: CustomBaselineSources, tenantId: string, id: string, actor: Actor) {
   const baseline = getBaseline(deps, tenantId, id)
+  requireActive(baseline, "check for releases")
   if (baseline.origin !== "oib" || !baseline.provenance.platform) return { releases: [], warning: "Company baselines from a snapshot have no upstream release." }
   const { releases, warning } = await sources.releases()
   const newer = releases.filter((release) => release.platform === baseline.provenance.platform && offeredOver(release, baseline.provenance))
   const newest = newer[0]
   if (newest && newest.commit !== baseline.latestKnownRelease?.commit) {
+    requireActive(getBaseline(deps, tenantId, id), "check for releases")
     deps.records.update<BaselineRecord>(BASELINES, tenantId, id, (current) => ({ ...current, latestKnownRelease: { commit: newest.commit, reference: newest.reference, tag: newest.tag, checkedAt: deps.now().toISOString() } }), { actor, reason: `A newer OpenIntuneBaseline version is available: ${newest.reference}` })
   }
   return { releases: newer, warning }
@@ -637,6 +639,7 @@ export async function compareRebase(deps: FeatureDeps, sources: CustomBaselineSo
   } catch (error) {
     throw new FeatureError(`The release could not be loaded. ${error instanceof Error ? error.message : String(error)}`, 502)
   }
+  requireActive(getBaseline(deps, tenantId, id), "rebase it")
   const upstreamSource = storeBaselineSource(deps, tenantId, { origin: "oib", platform: baseline.provenance.platform, commit: pack.commit, reference: pack.reference, frameworkId: null, policies: sourcePolicies(pack.items) }, actor)
   const baseSource = version.base.sourceId ? getBaselineSource(deps, tenantId, version.base.sourceId) : null
   const fromSource = (source: typeof upstreamSource) => source.policies.filter((policy) => policy.supported && policy.snapshot).map((policy) => setPolicy({ key: policy.key, name: policy.name, snapshot: policy.snapshot! }))
@@ -677,6 +680,7 @@ function rebaseSummary(entries: RebaseEntry[]): string {
 /** Stores setting resolutions and policy choices of a rebase. */
 export function resolveRebase(deps: FeatureDeps, tenantId: string, id: string, input: { settings: Array<{ policyKey: string; settingKey: string; choice: Choice }>; policies: Array<{ policyKey: string; choice: RebaseEntry["choice"] }> }, actor: Actor): Stored<RebaseRecord> {
   const rebase = getRebase(deps, tenantId, id)
+  requireActive(getBaseline(deps, tenantId, rebase.baselineId), "resolve a rebase")
   if (rebase.status !== "review" && rebase.status !== "ready") throw new FeatureError("This rebase can no longer be changed.", 409)
   const entries = structuredClone(rebase.entries)
   for (const setting of input.settings) {
@@ -752,6 +756,7 @@ export function applyRebase(deps: FeatureDeps, tenantId: string, id: string, not
 
 export function discardRebase(deps: FeatureDeps, tenantId: string, id: string, actor: Actor): Stored<RebaseRecord> {
   const rebase = getRebase(deps, tenantId, id)
+  requireActive(getBaseline(deps, tenantId, rebase.baselineId), "discard a rebase")
   if (rebase.status === "applied") throw new FeatureError("An applied rebase stays in the history.", 409)
   return deps.records.update<RebaseRecord>(BASELINES, tenantId, id, (current) => ({ ...current, status: "discarded", summary: "Discarded." }), { actor, reason: "Discarded" })!
 }
@@ -766,6 +771,7 @@ export function discardRebase(deps: FeatureDeps, tenantId: string, id: string, a
  */
 export async function compareWithTenant(deps: FeatureDeps, tenantId: string, input: { baselineId: string; version: number | null; source: "backup" | "live"; backupId: string | null }, actor: Actor): Promise<Stored<ComparisonRecord>> {
   const baseline = getBaseline(deps, tenantId, input.baselineId)
+  requireActive(baseline, "compare it with the tenant")
   const version = getVersion(deps, tenantId, baseline, input.version)
   const type = typeForFolder(FOLDER)!
   let tenantPolicies: Array<{ id: string; name: string; snapshot: Item | null; error?: string }>
@@ -814,6 +820,7 @@ export async function compareWithTenant(deps: FeatureDeps, tenantId: string, inp
   const deviates = (entry: TenantComparisonPolicy) => entry.differences.some((setting) => setting.kind !== "unsupported")
   const counts = { matched: results.filter((entry) => entry.state === "matched").length, deviating: results.filter(deviates).length, unknownSettings: results.reduce((sum, entry) => sum + entry.differences.filter((setting) => setting.kind === "unsupported").length, 0), missing: results.filter((entry) => entry.state === "missing").length, unknown: results.filter((entry) => entry.state === "ambiguous" || entry.state === "unreadable").length, differences: results.reduce((sum, entry) => sum + entry.differences.filter((setting) => setting.kind !== "unsupported").length, 0) }
   const label = `Baseline ${baseline.name} v${version.version} compared with ${source.type === "backup" ? `backup ${source.backupId}` : "the live tenant"}.`
+  requireActive(getBaseline(deps, tenantId, baseline.id), "compare it with the tenant")
   return deps.records.create<ComparisonRecord>(COMPARISONS, tenantId, {
     kind: "tenant",
     title: `${baseline.name} v${version.version} and the tenant`,
@@ -848,6 +855,7 @@ export type FrameworkTarget =
 export async function compareWithFramework(deps: FeatureDeps, sources: CustomBaselineSources, context: { tenantId: string; plan: Plan }, input: { baselineId: string; version: number | null; target: FrameworkTarget }, actor: Actor): Promise<Stored<ComparisonRecord>> {
   const { tenantId } = context
   const baseline = getBaseline(deps, tenantId, input.baselineId)
+  requireActive(baseline, "compare it with a framework")
   const version = getVersion(deps, tenantId, baseline, input.version)
   const label = comparisonLabel(baseline.name, version.version)
   const target = input.target
@@ -880,6 +888,7 @@ export async function compareWithFramework(deps: FeatureDeps, sources: CustomBas
       assessment: { ...manifest.assessment, frameworks: [selected], capabilities: manifest.assessment.capabilities.filter((capability) => ids.has(capability.capability.id)) },
     }
     const counts = comparisonCounts(native)
+    requireActive(getBaseline(deps, tenantId, baseline.id), "compare it with a framework")
     return deps.records.create<ComparisonRecord>(COMPARISONS, tenantId, {
       kind: "framework",
       title,
@@ -915,6 +924,7 @@ export async function compareWithFramework(deps: FeatureDeps, sources: CustomBas
   const findings = maskUnknownFindings(assessment.findings)
   const counts = { Present: 0, Missing: 0, Different: 0, Review: 0 }
   for (const finding of findings) counts[finding.status] += 1
+  requireActive(getBaseline(deps, tenantId, baseline.id), "compare it with a framework")
   return deps.records.create<ComparisonRecord>(COMPARISONS, tenantId, {
     kind: "framework",
     title,
