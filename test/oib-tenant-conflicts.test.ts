@@ -407,6 +407,9 @@ describe("live tenant conflict scan and cache", () => {
     fetch.mockImplementation((...args) => String(args[0]).includes("oauth2") ? token : original(...args))
     const first = handleOib(request)
     const second = handleOib(request)
+    await expect(handleOib({ ...request, appId: "invalid" })).rejects.toMatchObject({
+      status: 400, message: "Select a signed-in tenant first.",
+    })
     expect(fetch).toHaveBeenCalledTimes(1)
     release(Response.json({ access_token: "test" }))
     const [one, two] = await Promise.all([first, second])

@@ -2,7 +2,7 @@ import { rmSync } from "node:fs"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { act, createElement } from "react"
 import { createRoot, type Root } from "react-dom/client"
-import { MemoryRouter, useLocation } from "react-router-dom"
+import { MemoryRouter, useLocation, useNavigate, type NavigateFunction } from "react-router-dom"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { getSettingsCatalogEntry, resetSettingsCatalog, searchSettingsCatalog, setSettingsCatalogSource, settingsCatalogCategories } from "../../src/main/settings-catalog/catalog"
 import { SettingsExplorer } from "../../src/renderer/pages/SettingsExplorerPage"
@@ -19,6 +19,7 @@ let requests: Array<Record<string, unknown>>
 let scanned: boolean
 let runScan: () => Promise<Response>
 let locationSearch: string
+let navigate: NavigateFunction
 let root: Root
 let container: HTMLDivElement
 let client: QueryClient
@@ -77,6 +78,7 @@ async function settle(probe: () => void) {
 
 function ExplorerLocation({ selected }: { selected: typeof tenant | null }) {
   locationSearch = useLocation().search
+  navigate = useNavigate()
   return createElement(SettingsExplorer, { tenant: selected })
 }
 
@@ -88,12 +90,13 @@ async function render(selected: typeof tenant | null, url = "/settings-explorer"
 
 const button = (text: string) => [...container.querySelectorAll("button")].find(entry => entry.textContent?.includes(text))!
 const details = () => container.querySelector('section[aria-label="Setting details"]')!
+const searchInput = () => container.querySelector<HTMLInputElement>('input[type="search"]')!
 async function click(text: string) {
   await act(async () => button(text).click())
 }
 
 function search(value: string) {
-  const input = container.querySelector<HTMLInputElement>('input[type="search"]')!
+  const input = searchInput()
   act(() => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value)
     input.dispatchEvent(new Event("input", { bubbles: true }))
@@ -104,8 +107,9 @@ it("debounces multiword search, filters by category and paginates without readin
   await render(null)
   expect(container.textContent).toContain("Page 1 of 2")
   expect(button("Cloud Block Level").textContent).toContain("Device")
-  expect(button("Cloud Block Level").querySelector("[title]")?.textContent).toBe("… › Defender › Scan")
-  expect(button("Cloud Block Level").querySelector("[title]")?.getAttribute("title")).toBe(category)
+  expect(button("Cloud Block Level").querySelector('[title="Cloud Block Level"]')?.textContent).toBe("Cloud Block Level")
+  expect(button("Cloud Block Level").querySelector(`[aria-hidden="true"][title="${category}"]`)?.textContent).toBe("… › Defender › Scan")
+  expect(button("Cloud Block Level").querySelector(".sr-only")?.textContent).toBe(category)
   expect(button("Cloud Block Level").textContent).not.toContain("Set the cloud protection level.")
   const scroll = vi.fn()
   Object.defineProperty(container.querySelector('section[aria-label="Catalog search"] > div'), "scrollIntoView", { value: scroll })
@@ -129,12 +133,80 @@ it("debounces multiword search, filters by category and paginates without readin
   expect(requests.every(entry => ["settings-explorer-search", "settings-explorer-categories"].includes(String(entry.action)))).toBe(true)
 })
 
+it("replaces a pending search draft when navigating to an earlier query", async () => {
+  await render(null, "/settings-explorer?q=tracking")
+  search(" Test ")
+  await settle(() => expect(new URLSearchParams(locationSearch).get("q")).toBe("Test"))
+  search("pending search")
+  await act(async () => { void navigate("?q=tracking") })
+  expect(searchInput().value).toBe("tracking")
+  await settle(() => expect(button("Tracking prevention")).toBeDefined())
+  expect(locationSearch).toBe("?q=tracking")
+})
+
+it("keeps typing while a debounced URL write is landing", async () => {
+  await render(null, "/settings-explorer?q=tracking&category=Browser")
+  vi.useFakeTimers()
+  try {
+    search("Tes")
+    act(() => {
+      vi.advanceTimersByTime(200)
+      expect(new URLSearchParams(locationSearch).get("q")).toBe("tracking")
+      search("Test")
+    })
+    expect(new URLSearchParams(locationSearch).get("q")).toBe("Tes")
+    expect(searchInput().value).toBe("Test")
+    await act(async () => {
+      button("Tracking prevention").click()
+      vi.advanceTimersByTime(200)
+    })
+    expect(new URLSearchParams(locationSearch)).toEqual(new URLSearchParams("q=Test&category=Browser&setting=browser_tracking"))
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it("resets pagination when the URL search or category changes", async () => {
+  await render(null, "/settings-explorer?q=Test")
+  await click("Next")
+  await settle(() => expect(container.textContent).toContain("Page 2 of 2"))
+  await act(async () => { void navigate("?q=setting") })
+  await settle(() => expect(container.textContent).toContain("Page 1 of 2"))
+  await click("Next")
+  await settle(() => expect(container.textContent).toContain("Page 2 of 2"))
+  await act(async () => { void navigate("?q=setting&category=Browser") })
+  await settle(() => expect(container.textContent).toContain("Page 1 of 2"))
+  expect(requests).toContainEqual({ action: "settings-explorer-search", query: "setting", category: "", page: 0 })
+  expect(requests).toContainEqual({ action: "settings-explorer-search", query: "setting", category: "Browser", page: 0 })
+})
+
+it("removes an unknown category and keeps the URL search", async () => {
+  await render(null, "/settings-explorer?q=tracking&category=Unknown")
+  await settle(() => expect(button("Tracking prevention")).toBeDefined())
+  expect(locationSearch).toBe("?q=tracking")
+  expect(container.querySelector<HTMLSelectElement>('select[aria-label="Category"]')?.value).toBe("")
+})
+
+it("retries the category list when it fails to load", async () => {
+  const fetch = vi.mocked(globalThis.fetch)
+  const original = fetch.getMockImplementation()!
+  fetch.mockImplementation((...args) => JSON.parse(String(args[1]?.body)).action === "settings-explorer-categories"
+    ? Promise.resolve(Response.json({ error: "Categories unavailable" }, { status: 500 }))
+    : original(...args))
+  await render(null)
+  await settle(() => expect(button("Try again")?.type).toBe("button"))
+  fetch.mockImplementation(original)
+  await click("Try again")
+  await settle(() => expect(container.querySelector('select[aria-label="Category"]')).not.toBeNull())
+})
+
 it("shows setting details and cached tenant policies, with a copy button and an explicit scan", async () => {
   const writeText = vi.fn(async (_value: string) => undefined)
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } })
   await render(null)
   await click("Cloud Block Level")
-  await settle(() => expect(details().textContent).toContain("Set the cloud protection level."))
+  expect(details().textContent).toContain("Set the cloud protection level.")
+  expect(requests.some(entry => entry.action === "settings-explorer-get")).toBe(false)
   const detail = details()
   expect(detail.textContent).toContain("Set the cloud protection level.")
   expect(detail.textContent).toContain("Default State")
@@ -159,7 +231,21 @@ it("shows setting details and cached tenant policies, with a copy button and an 
   Reflect.deleteProperty(navigator, "clipboard")
 })
 
-it("keeps a tenant scan running across settings and shows an amber warning for an unsaved scan", async () => {
+it("refreshes usage after a saved scan even when a pre-scan read is still pending", async () => {
+  const fetch = vi.mocked(globalThis.fetch)
+  let release!: (response: Response) => void
+  const staleUsage = new Promise<Response>(resolve => { release = resolve })
+  await render(tenant)
+  fetch.mockImplementationOnce(() => staleUsage)
+  await click("Cloud Block Level")
+  expect(details().textContent).toContain("Loading saved policies")
+  await click("Scan tenant")
+  await settle(() => expect(details().textContent).toContain("Example policy"))
+  await act(async () => release(Response.json({ scannedAt: null, partial: false, policies: [] })))
+  expect(details().textContent).toContain("Example policy")
+})
+
+it("keeps scan state per tenant across settings and shows an amber warning for an unsaved scan", async () => {
   scanned = true
   let release!: (response: Response) => void
   runScan = () => new Promise(resolve => { release = resolve })
@@ -173,6 +259,12 @@ it("keeps a tenant scan running across settings and shows an amber warning for a
   expect(button("Scanning tenant…").getAttribute("aria-busy")).toBe("true")
   expect(details().querySelector('[role="status"]')?.textContent).toContain("You can keep browsing settings.")
   expect(requests.filter(entry => entry.action === "oib-conflict-scan")).toHaveLength(1)
+  await render({ ...tenant, tenantId: "tenant-b" })
+  await settle(() => expect(details().textContent).toContain("Scan the tenant to see where"))
+  expect(button("Scan tenant").disabled).toBe(false)
+  expect(button("Scanning tenant…")).toBeUndefined()
+  await render(tenant)
+  expect(button("Scanning tenant…").disabled).toBe(true)
   const warning = "The previous complete scan was kept."
   await act(async () => release(Response.json({ saved: false, warning, scannedAt })))
   await settle(() => expect(details().textContent).toContain(warning))
@@ -197,4 +289,14 @@ it("opens a linked setting outside the filtered results and keeps the selection 
 it("reports an unknown linked setting", async () => {
   await render(null, "/settings-explorer?setting=unknown")
   await settle(() => expect(details().textContent).toContain("This setting is not in the bundled catalog."))
+})
+
+it("shows the catalog availability message when the linked setting cannot be read", async () => {
+  rmSync(folder, { recursive: true, force: true })
+  await act(async () => root.render(createElement(QueryClientProvider, { client },
+    createElement(MemoryRouter, { initialEntries: ["/settings-explorer?setting=unknown"] },
+      createElement(ExplorerLocation, { selected: null })))))
+  await settle(() => expect(container.textContent).toContain("The bundled catalog could not be opened."))
+  await settle(() => expect(details().textContent).not.toContain("Loading setting details…"))
+  expect(details().textContent).not.toContain("This setting is not in the bundled catalog.")
 })

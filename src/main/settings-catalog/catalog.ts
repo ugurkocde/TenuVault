@@ -222,8 +222,8 @@ export async function searchSettingsCatalog(query: string, category: string, req
   const loaded = await loadSettingsCatalog()
   if (!loaded) return { available: false, entries: [], total: 0, page: 0 }
   const { entries } = indexOf(loaded.catalog)
-  const normalized = query.toLowerCase().trim()
-  const words = normalized ? normalized.split(/\s+/) : []
+  const words = query.toLowerCase().trim().split(/\s+/).filter(Boolean)
+  const normalized = words.join(" ")
   const filtered = entries.filter(entry => (!category || entry.setting.category === category) && words.every(word => entry.text.includes(word)))
   const matches = normalized
     ? filtered.map(entry => ({ entry, rank: relevance(entry, normalized, words) })).sort((a, b) => a.rank - b.rank).map(({ entry }) => entry)

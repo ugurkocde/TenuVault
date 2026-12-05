@@ -20,7 +20,7 @@ describe("bundled settings explorer", () => {
           exact: { n: "Cloud Protection" },
           prefix: { n: "Cloud Protection Level" },
           contains_b: { n: "Zebra protection in the cloud" },
-          contains_a: { n: "Upper cloud protection" },
+          contains_a: { n: "Advanced cloud protection" },
           cloud_protection: { n: "Identifier match" },
           path: { n: "Folder match", c: "matching" },
           description: { n: "About this feature", d: "Cloud protection" },
@@ -37,8 +37,9 @@ describe("bundled settings explorer", () => {
       expect(ids(first)).toHaveLength(40)
       expect(ids(second)).toEqual(Array.from({ length: 7 }, (_, i) => `filler_${33 + i}`))
       expect(await search(0)).toEqual(first)
+      expect(await searchSettingsCatalog("  CLOUD   protection  ", "", 0)).toEqual(first)
       expect(await search(1)).toEqual(second)
-      expect(ids(await searchSettingsCatalog("", "", 0)).slice(0, 5)).toEqual(["description", "exact", "prefix", "path", "cloud_protection"])
+      expect(ids(await searchSettingsCatalog("", "", 0)).slice(0, 6)).toEqual(["description", "contains_a", "exact", "prefix", "path", "cloud_protection"])
       expect(await handleOib({ action: "settings-explorer-search" })).not.toHaveProperty("categories")
       expect(await handleOib({ action: "settings-explorer-categories" })).toEqual({ available: true, categories: ["Browser", "Cloud Protection"] })
       expect(await handleOib({ action: "settings-explorer-get", id: "path" })).toEqual({
