@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query"
 import { BookOpen, Copy } from "lucide-react"
-import { useSearchParams } from "react-router-dom"
+import { useLocation, useSearchParams } from "react-router-dom"
 import { Button } from "~/components/ui/button"
 import { SettingValue } from "~/components/settings/setting-display"
 import { EXPLORER_PAGE_SIZE, settingScope, type ExplorerCatalogCategories, type ExplorerCatalogPage, type ExplorerSetting, type ExplorerTenantSettings } from "../../shared/intune/settings-explorer"
@@ -49,12 +49,12 @@ export default function SettingsExplorerPage() {
 }
 
 export function SettingsExplorer({ tenant }: { tenant: OibTenant | null }) {
+  const location = useLocation()
   const [params, setParams] = useSearchParams()
   const urlQuery = (params.get("q") ?? "").slice(0, 200)
   const category = params.get("category") ?? ""
   const selectedId = params.get("setting") ?? ""
   const [query, setQuery] = useState(urlQuery)
-  const lastWrittenQuery = useRef<string | null>(null)
   const pendingParams = useRef<{ base: URLSearchParams; next: URLSearchParams } | null>(null)
   const search = urlQuery.trim()
   const pageKey = `${search}\u0000${category}`
@@ -78,18 +78,15 @@ export function SettingsExplorer({ tenant }: { tenant: OibTenant | null }) {
   }, [params, setParams])
 
   useLayoutEffect(() => {
-    if (urlQuery === lastWrittenQuery.current) return
-    lastWrittenQuery.current = null
-    setQuery(urlQuery)
-  }, [urlQuery])
+    const pending = pendingParams.current
+    pendingParams.current = null
+    if (pending?.next.toString() !== params.toString()) setQuery(urlQuery)
+  }, [location, params, urlQuery])
 
   useEffect(() => {
     const nextQuery = query.trim()
     if (nextQuery === urlQuery) return
-    const timer = setTimeout(() => {
-      lastWrittenQuery.current = nextQuery
-      setParam("q", nextQuery)
-    }, 200)
+    const timer = setTimeout(() => setParam("q", nextQuery), 200)
     return () => clearTimeout(timer)
   }, [query, urlQuery, setParam])
 
@@ -160,9 +157,9 @@ export function SettingsExplorer({ tenant }: { tenant: OibTenant | null }) {
           {categories.length > 0 && <div className="min-w-0 max-w-full sm:max-w-[45%] [&>select]:max-w-full"><FilterSelect label="Category" value={category} onChange={value => setParam("category", value)} options={[{ value: "", label: "All categories" }, ...categories.map(path => ({ value: path, label: path }))]} /></div>}
         </div>
         {results.isPending && <p className="mt-4 text-[13px] text-muted-foreground text-pretty" role="status">Loading the catalog...</p>}
-        {(results.isError || categoryQuery.isError) && <p className="mt-4 text-[13px] text-red-700 text-pretty" role="alert">
+        {(results.isError || categoryQuery.isError) && <p className="mt-4 text-[13px] text-red-700 dark:text-red-400 text-pretty" role="alert">
           {results.isError ? "The catalog could not be loaded." : "The categories could not be loaded."}{" "}
-          <button type="button" className="underline" onClick={() => {
+          <button type="button" className="text-xs underline" onClick={() => {
             if (results.isError) void results.refetch()
             if (categoryQuery.isError) void categoryQuery.refetch()
           }}>Try again</button>
@@ -195,10 +192,20 @@ export function SettingsExplorer({ tenant }: { tenant: OibTenant | null }) {
       {selection.data
         ? <SettingExplorerDetail key={selection.data.id} setting={selection.data} tenant={tenant} scanState={scanState} scan={scan} />
         : <section className={detailPanel} aria-label="Setting details">
-          {!selectedId && <p className="text-[13px] text-muted-foreground text-pretty">Choose a setting to see its details.</p>}
-          {data?.available && selectedId && (selection.data === null || selectedId.length > 1000) && <p className="text-[13px] text-muted-foreground text-pretty">This setting is not in the bundled catalog.</p>}
-          {selectedId && selectedId.length <= 1000 && selection.isPending && <p role="status" className="text-[13px] text-muted-foreground text-pretty">Loading setting details…</p>}
-          {selection.isError && <p role="alert" className="text-[13px] text-red-700">The setting details could not be loaded. <button type="button" className="underline" onClick={() => void selection.refetch()}>Try again</button></p>}
+          {!selectedId
+            ? <p className="text-[13px] text-muted-foreground text-pretty">Choose a setting to see its details.</p>
+            : data?.available === false || results.isError
+              ? <p role="alert" className="text-[13px] text-red-700 dark:text-red-400 text-pretty">The bundled catalog could not be opened, so this setting cannot be shown.{" "}
+                <button type="button" className="text-xs underline" onClick={() => {
+                  void results.refetch()
+                  if (selectedId.length <= 1000) void selection.refetch()
+                }}>Try again</button>
+              </p>
+              : selection.isError
+                ? <p role="alert" className="text-[13px] text-red-700 dark:text-red-400 text-pretty">The setting details could not be loaded. <button type="button" className="text-xs underline" onClick={() => void selection.refetch()}>Try again</button></p>
+                : data?.available && (selection.data === null || selectedId.length > 1000)
+                  ? <p className="text-[13px] text-muted-foreground text-pretty">This setting is not in the bundled catalog.</p>
+                  : <p role="status" className="text-[13px] text-muted-foreground text-pretty">Loading setting details…</p>}
         </section>}
     </div>
   </main>
@@ -257,7 +264,7 @@ function TenantSettingUsage({ tenant, settingId, scanState, scan }: { tenant: Oi
     <p className="mt-1 text-xs text-muted-foreground text-pretty">Read-only. Reads Settings Catalog and modern Endpoint Security policies from the tenant and saves the result on this device. Nothing in the tenant is changed.</p>
     {scanning && <p role="status" className="mt-2 text-[13px] text-muted-foreground text-pretty">Reading policies from the tenant. This can take a few minutes. You can keep browsing settings.</p>}
     {usage.isPending && <p role="status" className="mt-2 text-[13px] text-muted-foreground text-pretty">Loading saved policies...</p>}
-    {(scanState?.error || usage.isError) && <p role="alert" className="mt-2 text-[13px] text-red-700 text-pretty">{scanState?.error || errorText(usage.error)}</p>}
+    {(scanState?.error || usage.isError) && <p role="alert" className="mt-2 text-[13px] text-red-700 dark:text-red-400 text-pretty">{scanState?.error || errorText(usage.error)}</p>}
     {!scanning && !scanState?.error && result?.saved === false && <p role="status" className="mt-2 rounded-lg bg-amber-500/10 p-2 text-[13px] text-amber-800 text-pretty dark:text-amber-300">{result.warning}</p>}
     {data && !data.scannedAt && <p className="mt-2 text-[13px] text-muted-foreground text-pretty">Scan the tenant to see where this setting is configured.</p>}
     {scannedAt && <p className="mt-2 text-xs text-muted-foreground text-pretty">Saved scan: <time dateTime={scannedAt} title={new Date(scannedAt).toLocaleString()}>{relativeAge(scannedAt)}</time></p>}

@@ -144,6 +144,46 @@ it("replaces a pending search draft when navigating to an earlier query", async 
   expect(locationSearch).toBe("?q=tracking")
 })
 
+it("drops a pending search draft when navigation changes only the selected setting", async () => {
+  await render(null, "/settings-explorer?q=tracking")
+  vi.useFakeTimers()
+  try {
+    search("track")
+    const destination = "?q=tracking&setting=browser_tracking"
+    await act(async () => { void navigate(destination) })
+    await act(async () => vi.advanceTimersByTime(200))
+    expect(searchInput().value).toBe("tracking")
+    expect(locationSearch).toBe(destination)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it.each(["setting", "category"])("keeps a pending search draft after writing the %s", async parameter => {
+  await render(null, "/settings-explorer?q=tracking")
+  vi.useFakeTimers()
+  try {
+    search("Test")
+    const value = parameter === "setting" ? "browser_tracking" : "Browser"
+    if (parameter === "setting") {
+      await click("Tracking prevention")
+    } else {
+      const filter = container.querySelector<HTMLSelectElement>('select[aria-label="Category"]')!
+      await act(async () => {
+        filter.value = value
+        filter.dispatchEvent(new Event("change", { bubbles: true }))
+      })
+    }
+    expect(searchInput().value).toBe("Test")
+    await act(async () => vi.advanceTimersByTime(200))
+    const params = new URLSearchParams(locationSearch)
+    expect(params.get("q")).toBe("Test")
+    expect(params.get(parameter)).toBe(value)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
 it("keeps typing while a debounced URL write is landing", async () => {
   await render(null, "/settings-explorer?q=tracking&category=Browser")
   vi.useFakeTimers()
@@ -291,12 +331,17 @@ it("reports an unknown linked setting", async () => {
   await settle(() => expect(details().textContent).toContain("This setting is not in the bundled catalog."))
 })
 
-it("shows the catalog availability message when the linked setting cannot be read", async () => {
+it("retries the catalog and linked setting when the bundled catalog cannot be opened", async () => {
   rmSync(folder, { recursive: true, force: true })
   await act(async () => root.render(createElement(QueryClientProvider, { client },
-    createElement(MemoryRouter, { initialEntries: ["/settings-explorer?setting=unknown"] },
+    createElement(MemoryRouter, { initialEntries: ["/settings-explorer?setting=x"] },
       createElement(ExplorerLocation, { selected: null })))))
-  await settle(() => expect(container.textContent).toContain("The bundled catalog could not be opened."))
-  await settle(() => expect(details().textContent).not.toContain("Loading setting details…"))
-  expect(details().textContent).not.toContain("This setting is not in the bundled catalog.")
+  await settle(() => expect(details().querySelector('[role="alert"]')?.textContent)
+    .toContain("The bundled catalog could not be opened, so this setting cannot be shown."))
+  await settle(() => expect(client.getQueryData(["settings-explorer-get", "x"])).toBeNull())
+  expect(details().children).toHaveLength(1)
+  expect(button("Try again")?.type).toBe("button")
+  await click("Try again")
+  expect(requests.filter(entry => entry.action === "settings-explorer-search")).toHaveLength(2)
+  expect(requests.filter(entry => entry.action === "settings-explorer-get" && entry.id === "x")).toHaveLength(2)
 })

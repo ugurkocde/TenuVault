@@ -186,7 +186,7 @@ function indexOf(catalog: CatalogFile) {
     const options = isRecord(entry.o) ? Object.values(entry.o).filter((label): label is string => typeof label === "string" && !!label) : []
     return [{
       setting: { id, name, category, description, options },
-      name: name.toLowerCase().trim(), id: id.toLowerCase(), path: category.toLowerCase(),
+      name: name.toLowerCase().replace(/\s+/g, " ").trim(), id: id.toLowerCase(), path: category.toLowerCase(),
       text: [id, name, category, description].join("\n").toLowerCase(),
     }]
   }).sort((a, b) => a.setting.name.localeCompare(b.setting.name) || a.setting.id.localeCompare(b.setting.id))

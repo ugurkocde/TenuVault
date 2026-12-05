@@ -17,7 +17,7 @@ describe("bundled settings explorer", () => {
       writeCatalog(root, {
         categories: { matching: { n: "Cloud Protection" }, other: { n: "Browser" } },
         settings: {
-          exact: { n: "Cloud Protection" },
+          exact: { n: "Cloud  Protection" },
           prefix: { n: "Cloud Protection Level" },
           contains_b: { n: "Zebra protection in the cloud" },
           contains_a: { n: "Advanced cloud protection" },
@@ -33,6 +33,7 @@ describe("bundled settings explorer", () => {
       const first = await search(0)
       const second = await search(1)
       expect(ids(first).slice(0, 7)).toEqual(["exact", "prefix", "contains_a", "contains_b", "cloud_protection", "path", "description"])
+      expect(first.entries[0]?.name).toBe("Cloud  Protection")
       expect(first).toMatchObject({ available: true, page: 0, total: 47 })
       expect(ids(first)).toHaveLength(40)
       expect(ids(second)).toEqual(Array.from({ length: 7 }, (_, i) => `filler_${33 + i}`))
