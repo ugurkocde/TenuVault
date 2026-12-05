@@ -54,6 +54,8 @@ module.exports = {
   artifactName: "${productName}-${version}-${os}-${arch}.${ext}",
 
   win: {
+    // Chromium ships these DLLs unsigned. The Microsoft-signed d3dcompiler_47.dll and dxil.dll keep their signatures.
+    signExts: ["ffmpeg.dll", "vk_swiftshader.dll", "vulkan-1.dll", "dxcompiler.dll", "electron_wer.dll"],
     extraResources: [{ from: "out/helper/TenuVault.Capture.exe", to: "app-backup/TenuVault.Capture.exe" }],
     target: [
       { target: "nsis", arch: ["x64", "arm64"] },
