@@ -311,7 +311,7 @@ jobs:
           export CSC_NAME="$identity"
           unset CSC_LINK CSC_KEY_PASSWORD
           npm run build
-          TENUVAULT_INSTALLERS_ONLY=1 npx electron-builder --config electron-builder.config.cjs --mac -c.forceCodeSigning=true --publish never
+          npx electron-builder --config electron-builder.config.cjs --mac -c.forceCodeSigning=true --publish never
 
       - name: Remove macOS signing key files
         if: always() && runner.os == 'macOS' && github.event_name == 'workflow_dispatch' && inputs.signed_macos
@@ -331,6 +331,10 @@ jobs:
 
       - name: Verify packaged security fuses
         run: node scripts/check-fuses.cjs "${{ matrix.app }}"
+
+      - name: Verify packaged updater configuration
+        shell: bash
+        run: node scripts/check-app-update-config.cjs dist
 
       # The runner's real policy store: managed preferences with sudo on macOS, HKCU on Windows.
       - name: Test the smoke run's update policy harness
