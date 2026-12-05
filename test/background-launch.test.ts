@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
-import { BackgroundLaunch, launchAgent, WINDOWS_TASK } from "../src/main/backup/background-launch"
+import { BackgroundLaunch, launchAgent } from "../src/main/backup/background-launch"
 
 vi.mock("node:fs/promises", { spy: true })
 
@@ -20,18 +20,6 @@ beforeEach(async () => {
 })
 afterEach(async () => rm(root, { recursive: true, force: true }))
 
-it("uses the current Windows user, a login trigger and indefinite 15-minute repetition", () => {
-  expect(WINDOWS_TASK).toContain("'TenuVault Background ' + $identity.User.Value")
-  expect(WINDOWS_TASK).toContain("-LogonType Interactive -RunLevel Limited")
-  expect(WINDOWS_TASK).toContain("-AtLogOn -User $identity.Name")
-  expect(WINDOWS_TASK).toContain("-RepetitionInterval (New-TimeSpan -Minutes 15)")
-  expect(WINDOWS_TASK).toContain("-Execute $AppPath -Argument '--scheduled-run'")
-  expect(WINDOWS_TASK).toContain("-StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries")
-  expect(WINDOWS_TASK).toContain("$existing.Actions.Execute -ieq $AppPath")
-  expect(WINDOWS_TASK).not.toContain("-RepetitionDuration")
-  expect(WINDOWS_TASK).not.toContain("-Password")
-})
-
 it("passes an escaped bundle path by argument and removes the agent after uninstall", () => {
   const agent = launchAgent('/Applications/A"$(x)&B.app/Contents/MacOS/A&B')
   expect(agent).toContain("<key>RunAtLoad</key><true/>")
@@ -45,30 +33,138 @@ it("passes an escaped bundle path by argument and removes the agent after uninst
   expect(agent).toContain(`/bin/launchctl bootout &quot;gui/$(/usr/bin/id -u)/${label}&quot;`)
 })
 
-function windows(current: "absent" | "stale" | "current") {
+const sid = "S-1-5-21-1234"
+const task = `TenuVault Background ${sid}`
+const windowsExe = 'C:\\Tést & "tools"\\TenuVault.exe'
+const taskDefinition = '<Task xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">' +
+  '<Settings><Enabled>true</Enabled></Settings><Actions><Exec>' +
+  '<Command>"c:\\tÉST &amp; &quot;TOOLS&quot;\\tenuvault.exe"</Command>' +
+  '<Arguments>--scheduled-run</Arguments></Exec></Actions></Task>'
+
+function windows(definition: string | Buffer | null = null, listing = '"\\Another task","N/A","Ready"') {
   const ops: string[] = []
-  const exec = vi.fn(async (_command: string, args: string[]) => {
-    const operation = args[args.indexOf("-Operation") + 1]!
-    ops.push(operation)
-    if (operation === "install") current = "current"
-    if (operation === "remove") current = "absent"
-    return { stdout: current }
+  let file: string | undefined
+  let installed: Buffer | undefined
+  vi.mocked(fs.access).mockResolvedValueOnce(undefined)
+  const exec = vi.fn(async (command: string, args: string[]) => {
+    if (command === "D:\\Windows\\System32\\whoami.exe") {
+      expect(args).toEqual(["/user", "/fo", "csv", "/nh"])
+      return { stdout: `"host\\name, ""user""","${sid}"\r\n` }
+    }
+    expect(command).toBe("D:\\Windows\\System32\\schtasks.exe")
+    if (args[1] === "/FO") {
+      ops.push("list")
+      expect(args).toEqual(["/Query", "/FO", "CSV", "/NH"])
+      return { stdout: listing }
+    }
+    expect(args[2]).toBe(task)
+    ops.push(args[0]!)
+    switch (args[0]) {
+      case "/Query":
+        expect(args).toEqual(["/Query", "/TN", task, "/XML"])
+        if (definition === null) throw new Error("Lokalisierter Abfragefehler")
+        return { stdout: definition }
+      case "/Create":
+        file = args[4]!
+        expect(args).toEqual(["/Create", "/TN", task, "/XML", file, "/F"])
+        installed = await readFile(file)
+        // Simulate bytes returned by an OEM console for path characters outside UTF-8.
+        definition = Buffer.from(installed.toString("utf16le").slice(1), "latin1")
+        break
+      case "/Delete":
+        expect(args).toEqual(["/Delete", "/TN", task, "/F"])
+        definition = null
+        break
+      default:
+        throw new Error(`Unexpected scheduler command ${args[0]}`)
+    }
+    return { stdout: "" }
   })
-  const runner = new BackgroundLaunch({ platform: "win32", packaged: true, executable: "C:\\TenuVault.exe", data: root, home: root, exec })
-  return { runner, ops }
+  const runner = new BackgroundLaunch({ platform: "win32", packaged: true, executable: windowsExe, data: root, home: root, systemRoot: "D:\\Windows", exec })
+  return { runner, ops, exec, installed: () => ({ file: file!, bytes: installed! }) }
 }
 
-it.each([[false, false], [true, false], [false, true]])("removes the task with preference %s and enabled schedules %s", async (preference, schedules) => {
-  const { runner, ops } = windows("current")
-  expect(await runner.reconcile(preference, schedules)).toEqual(inactive)
-  expect(ops).toEqual(["status", "remove"])
+afterEach(() => vi.mocked(fs.access).mockReset())
+
+it("writes UTF-16LE task XML and removes it and the legacy script", async () => {
+  using _time = vi.spyOn(Date, "now").mockReturnValue(new Date(2026, 11, 5, 23, 59, 12).getTime())
+  const legacy = join(root, "background-launch.ps1")
+  await writeFile(legacy, "legacy script")
+  const { runner, ops, exec, installed } = windows()
+  expect(await runner.reconcile(true, true)).toEqual(active)
+  const { bytes, file } = installed()
+  expect(bytes.subarray(0, 2)).toEqual(Buffer.from([0xff, 0xfe]))
+  const definition = bytes.subarray(2).toString("utf16le")
+  for (const fragment of [
+    '<?xml version="1.0" encoding="UTF-16"?>',
+    '<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">',
+    `<LogonTrigger><UserId>${sid}</UserId></LogonTrigger>`,
+    "<Repetition><Interval>PT15M</Interval></Repetition><StartBoundary>2026-12-06T00:00:12</StartBoundary>",
+    `<UserId>${sid}</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel>`,
+    "<MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>",
+    "<DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>",
+    "<StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>",
+    "<StartWhenAvailable>true</StartWhenAvailable>",
+    "<Enabled>true</Enabled>",
+    "<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>",
+    '<Command>C:\\Tést &amp; &quot;tools&quot;\\TenuVault.exe</Command><Arguments>--scheduled-run</Arguments>',
+  ]) expect(definition).toContain(fragment)
+  expect(fs.writeFile).toHaveBeenCalledWith(file, bytes, { mode: 0o600 })
+  await expect(readFile(file)).rejects.toMatchObject({ code: "ENOENT" })
+  await expect(readFile(legacy)).rejects.toMatchObject({ code: "ENOENT" })
+  expect(await runner.reconcile(true, true)).toEqual(active)
+  expect(ops).toEqual(["/Query", "list", "/Create", "/Query"])
+  expect(exec.mock.calls.every(([command]) => !command.toLowerCase().includes("powershell"))).toBe(true)
 })
 
-it.each(["absent", "stale"] as const)("registers when the Windows task is %s with an enabled schedule and preference", async (state) => {
-  const { runner, ops } = windows(state)
+it("accepts a UTF-16LE XML query for a non-ASCII path with quotes and different casing", async () => {
+  const { runner, ops } = windows(Buffer.from("\uFEFF" + taskDefinition, "utf16le"))
   expect(await runner.reconcile(true, true)).toEqual(active)
+  expect(ops).toEqual(["/Query"])
+})
+
+it("removes the XML after a failed task registration", async () => {
+  using warning = vi.spyOn(console, "warn").mockImplementation(() => undefined)
+  const { runner, exec, installed } = windows()
+  const execute = exec.getMockImplementation()!
+  exec.mockImplementation(async (file, args) => {
+    const output = await execute(file, args)
+    if (args[0] === "/Create") throw new Error("Cannot register task")
+    return output
+  })
+  expect(await runner.reconcile(true, true)).toEqual({ ...inactive, error: "Could not update background backups." })
+  expect(warning.mock.calls[0]?.[1]).toEqual(new Error("Cannot register task"))
+  await expect(readFile(installed().file)).rejects.toMatchObject({ code: "ENOENT" })
+})
+
+it.each([
+  taskDefinition.replace("tenuvault.exe", "wrong.exe"),
+  taskDefinition.replace("--scheduled-run", "--Scheduled-run"),
+  taskDefinition.replace(">true<", ">false<"),
+  taskDefinition.replace("</Exec>", "</Exec><ComHandler />"),
+])("replaces a stale task", async definition => {
+  const { runner, ops } = windows(definition)
   expect(await runner.reconcile(true, true)).toEqual(active)
-  expect(ops).toEqual(["status", "install", "status"])
+  expect(ops).toEqual(["/Query", "/Create"])
+})
+
+it.each([[false, false], [true, false], [false, true]])("removes the task with preference %s and enabled schedules %s", async (preference, schedules) => {
+  const { runner, ops } = windows(taskDefinition)
+  expect(await runner.reconcile(preference, schedules)).toEqual(inactive)
+  expect(await runner.reconcile(preference, schedules)).toEqual(inactive)
+  expect(ops).toEqual(["/Query", "/Delete", "/Query", "list"])
+})
+
+it.each(["listing fails", "listing contains the task"])("reports a query failure when the %s", async failure => {
+  using warning = vi.spyOn(console, "warn").mockImplementation(() => undefined)
+  const { runner, exec } = windows(null, `"\\${task}","N/A","Ready"`)
+  if (failure === "listing fails") {
+    const execute = exec.getMockImplementation()!
+    exec.mockImplementation((file, args) => args[1] === "/FO" ? Promise.reject(new Error("Cannot list tasks")) : execute(file, args))
+  }
+  expect(await runner.reconcile(true, true)).toEqual({ ...inactive, error: "Could not update background backups." })
+  expect(warning.mock.calls[0]?.[1]).toEqual(new Error(failure === "listing fails" ? "Cannot list tasks" : "Lokalisierter Abfragefehler"))
+  expect(exec).toHaveBeenCalledTimes(3)
 })
 
 it.each([{ platform: "linux", packaged: true }, { platform: "win32", packaged: false }] as const)("leaves unsupported builds alone (%j)", async (build) => {
