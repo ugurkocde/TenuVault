@@ -403,6 +403,7 @@ export type UpdateStatus =
 /** One line of a release's notes, with its pull request or issue link when it has one. */
 export interface WhatsNewChange {
   text: string
+  group?: string
   url: string | null
   /** The link label as written in the notes, such as "#123". */
   reference: string | null

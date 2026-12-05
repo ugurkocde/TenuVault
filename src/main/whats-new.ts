@@ -12,11 +12,12 @@ import { compareVersions, RELEASE_FEED } from "./update-provider"
  */
 
 const SEEN_KEY = "app.whatsNewSeenVersion"
-const CACHE_KEY = "app.whatsNewCache"
+const CACHE_KEY = "app.whatsNewCache.v2"
 const CACHE_TTL_MS = 6 * 60 * 60 * 1000
 const MAX_RELEASES = 40
 const MAX_ENTRIES = 10
 const MAX_CHANGES = 100
+const INTERNAL_SCOPES = new Set(["ci", "release", "docs", "seo", "test", "tests", "build", "deps", "e2e", "lab", "catalog"])
 
 const repository = `${RELEASE_FEED.owner}/${RELEASE_FEED.repo}`
 export const RELEASES_PAGE_URL = `https://github.com/${repository}/releases`
@@ -59,22 +60,47 @@ export function parseReleaseNotes(body: string): { changes: WhatsNewChange[]; is
   const changes: WhatsNewChange[] = []
   const issues: WhatsNewChange[] = []
   let target: WhatsNewChange[] | undefined
+  let group: string | undefined
   for (const line of body.split(/\r?\n/)) {
     const heading = /^##\s+(.+?)\s*$/.exec(line)
     if (heading) {
+      group = undefined
       const name = heading[1]!.toLowerCase()
-      switch (name) {
-        case "highlights": target = highlights; break
-        case "changes":
-        case "source changes": target = changes; break
-        case "issues resolved": target = issues; break
-        default: target = undefined
+      if (name === "highlights" || /^what['’]s new\b/.test(name)) {
+        target = highlights
+      } else {
+        switch (name) {
+          case "changes":
+          case "source changes": target = changes; break
+          case "issues resolved": target = issues; break
+          default: target = undefined
+        }
       }
       continue
     }
-    if (target && target.length < MAX_CHANGES && line.startsWith("- ")) {
-      const bullet = parseBullet(line)
-      if (bullet) target.push(bullet)
+    if (target === highlights) {
+      const subheading = /^###\s+(.+?)\s*$/.exec(line)
+      if (subheading) {
+        group = subheading[1]
+        continue
+      }
+    }
+    if (!target || target.length >= MAX_CHANGES || !line.startsWith("- ")) continue
+    const bullet = parseBullet(line)
+    if (!bullet) continue
+    if (target === issues) {
+      issues.push(bullet)
+      continue
+    }
+    const text = bullet.text.replace(/\*\*|__/g, "").trim()
+    if (!text) continue
+    if (target === highlights) {
+      highlights.push(group ? { ...bullet, text, group } : { ...bullet, text })
+    } else {
+      const subject = /^(?:feat|fix)(?:\(([^()]+)\))?!?:\s+(.+)$/i.exec(text)
+      if (!subject || INTERNAL_SCOPES.has(subject[1]?.trim().toLowerCase() ?? "")) continue
+      const title = subject[2]!
+      changes.push({ text: title.charAt(0).toUpperCase() + title.slice(1), reference: null, url: null })
     }
   }
   return { changes: highlights.length ? highlights : changes, issues }
