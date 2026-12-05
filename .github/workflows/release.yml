@@ -308,6 +308,22 @@ jobs:
       - name: Verify packaged security fuses
         run: node scripts/check-fuses.cjs "${{ matrix.app }}"
 
+      # A promoted nightly can predate the updater configuration check.
+      - name: Check out the workflow's updater configuration check
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .update-config-check
+          sparse-checkout: |
+            scripts
+          persist-credentials: false
+
+      - name: Verify packaged updater configuration
+        shell: bash
+        env:
+          TENUVAULT_RELEASE_CHANNEL: ${{ needs.meta.outputs.channel }}
+        run: node .update-config-check/scripts/check-app-update-config.cjs dist
+
       - name: Smoke test the packaged app
         timeout-minutes: 5
         shell: bash
