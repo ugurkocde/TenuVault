@@ -39,6 +39,13 @@ function ChangeLine({ change }: { change: WhatsNewChange }) {
 
 /** The changes of one release, also shown for a pending update in the update settings. */
 export function WhatsNewEntryNotes({ entry }: { entry: WhatsNewEntry }) {
+  const groups: { name?: string; changes: WhatsNewChange[] }[] = []
+  for (const change of entry.changes) {
+    const previous = groups.at(-1)
+    if (previous && previous.name === change.group) previous.changes.push(change)
+    else groups.push({ name: change.group, changes: [change] })
+  }
+
   return (
     <section aria-label={`TenuVault ${entry.version}`} className="space-y-2">
       <h3 className="flex flex-wrap items-baseline gap-x-2 text-sm font-semibold text-gray-900">
@@ -47,12 +54,16 @@ export function WhatsNewEntryNotes({ entry }: { entry: WhatsNewEntry }) {
         {entry.unseen && <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[11px] font-medium text-blue-700">New</span>}
         {entry.publishedAt && <span className="text-xs font-normal text-gray-500">{day(entry.publishedAt)}</span>}
       </h3>
-      {entry.changes.length > 0 ? (
-        <ul className="space-y-1.5 text-sm text-gray-700">
-          {entry.changes.map((change, index) => <ChangeLine key={index} change={change} />)}
-        </ul>
-      ) : (
-        <p className="text-sm text-gray-500">No changes were listed for this release.</p>
+      {groups.map(({ name, changes }, index) => (
+        <div key={index} className="space-y-2">
+          {name && <h4 className="pt-1 text-xs font-semibold uppercase tracking-wide text-gray-500">{name}</h4>}
+          <ul className="space-y-1.5 text-sm text-gray-700">
+            {changes.map((change, index) => <ChangeLine key={index} change={change} />)}
+          </ul>
+        </div>
+      ))}
+      {groups.length === 0 && (
+        <p className="text-sm text-gray-500">No customer-facing changes in this build.</p>
       )}
       {entry.issues.length > 0 && (
         <>
@@ -105,7 +116,7 @@ export function WhatsNewDialog({ open, onOpenChange, returnFocus }: { open: bool
         <DialogHeader>
           <DialogTitle>What&apos;s new</DialogTitle>
           <DialogDescription>
-            Changes in recent TenuVault releases{state ? `, up to your version ${state.currentVersion}` : ""}.
+            What changed in recent TenuVault releases.{state ? ` You're on version ${state.currentVersion}.` : ""}
           </DialogDescription>
         </DialogHeader>
         {state ? <WhatsNewEntries state={state} /> : <p className="text-sm text-gray-500">Loading the release notes...</p>}

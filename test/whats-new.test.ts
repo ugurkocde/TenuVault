@@ -5,8 +5,15 @@ import { memoryStore } from "./helpers"
 
 const BODY = `## Changes
 
-- Add the thing ([#200](https://github.com/ugurkocde/TenuVault/pull/200))
-- Fix the other thing ([#201](https://github.com/ugurkocde/TenuVault/pull/201))
+- feat(ui): add X ([#200](https://github.com/ugurkocde/TenuVault/pull/200))
+- fix: y ([#201](https://github.com/ugurkocde/TenuVault/pull/201))
+- fix(backups)!: preserve **backup** \`profiles\`
+- chore(release): release TenuVault 0.6.2 ([#436](https://github.com/ugurkocde/TenuVault/pull/436))
+- ci: update release workflow
+- docs: update the handbook
+- feat(seo): add per-page og images to docs
+- fix(ci): repair the release test job
+- Install zsh in the release test job ([#422](https://github.com/ugurkocde/TenuVault/pull/422))
 
 [Compare with 0.3.0](https://github.com/ugurkocde/TenuVault/compare/v0.3.0...v0.3.1)
 
@@ -59,11 +66,45 @@ describe("parseReleaseNotes", () => {
     expect(parsed.issues).toEqual(parseReleaseNotes(BODY).issues)
   })
 
-  it("keeps changes and issues with their links, and drops downloads", () => {
+  it("prefers the grouped 0.6.2 notes to generated PR titles", () => {
+    const notes = readFileSync(".github/release-notes/v0.6.2.md", "utf8")
+    const parsed = parseReleaseNotes(`${notes}\n${BODY}`)
+    const groups = [
+      ...Array(4).fill("Flexible backup schedules"),
+      ...Array(4).fill("Backups when TenuVault is closed"),
+      ...Array(2).fill("Azure cloud backups"),
+      "Windows notifications",
+    ]
+
+    expect(parsed.changes).toEqual(
+      notes.split("\n").filter((line) => line.startsWith("- ")).map((line, index) => ({
+        text: line.slice(2), group: groups[index], reference: null, url: null,
+      })),
+    )
+    expect(parsed.issues).toEqual(parseReleaseNotes(BODY).issues)
+  })
+
+  it("recognizes curly apostrophes and mixed case, and ends each group at the next section", () => {
+    const parsed = parseReleaseNotes(`## WHAT’S NEW
+### Backups
+- Use **named** __profiles__ in \`Settings\`.
+## Downloads
+- Ignore this
+## Highlights
+- Ungrouped note
+`)
+    expect(parsed.changes).toEqual([
+      { text: "Use named profiles in Settings.", group: "Backups", url: null, reference: null },
+      { text: "Ungrouped note", url: null, reference: null },
+    ])
+  })
+
+  it("keeps only customer-facing features and fixes from generated changes, and preserves issue links", () => {
     const parsed = parseReleaseNotes(BODY)
     expect(parsed.changes).toEqual([
-      { text: "Add the thing", url: "https://github.com/ugurkocde/TenuVault/pull/200", reference: "#200" },
-      { text: "Fix the other thing", url: "https://github.com/ugurkocde/TenuVault/pull/201", reference: "#201" },
+      { text: "Add X", url: null, reference: null },
+      { text: "Y", url: null, reference: null },
+      { text: "Preserve backup profiles", url: null, reference: null },
     ])
     expect(parsed.issues).toEqual([
       { text: "Backups stall on large tenants", url: "https://github.com/ugurkocde/TenuVault/issues/55", reference: "#55" },
