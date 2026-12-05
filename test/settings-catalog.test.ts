@@ -1,9 +1,67 @@
+import { rmSync } from "node:fs"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { NextRequest } from "../src/main/api/next-server-shim"
+import { handleOib } from "../src/main/oib/service"
+import { resetSettingsCatalog, searchSettingsCatalog, setSettingsCatalogSource } from "../src/main/settings-catalog/catalog"
 import { POST } from "../src/portal/app/api/settings-catalog-check/route"
 import { buildSettingsCatalog, deprecatedHits, settingDefinitionIds } from "../src/shared/intune/settings-catalog"
+import { settingScope } from "../src/shared/intune/settings-explorer"
+import { tempDir, writeCatalog } from "./settings-catalog-fixture"
 
 afterEach(() => vi.unstubAllGlobals())
+
+describe("bundled settings explorer", () => {
+  it("ranks all six match tiers, preserves alphabetical order and pages the ranked results", async () => {
+    const root = tempDir()
+    try {
+      writeCatalog(root, {
+        categories: { matching: { n: "Cloud Protection" }, other: { n: "Browser" } },
+        settings: {
+          exact: { n: "Cloud Protection" },
+          prefix: { n: "Cloud Protection Level" },
+          contains_b: { n: "Zebra protection in the cloud" },
+          contains_a: { n: "Upper cloud protection" },
+          cloud_protection: { n: "Identifier match" },
+          path: { n: "Folder match", c: "matching" },
+          description: { n: "About this feature", d: "Cloud protection" },
+          ...Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`filler_${i}`, { n: `Setting ${String(i).padStart(2, "0")}`, d: "Cloud protection", c: "other" }])),
+        },
+      })
+      setSettingsCatalogSource(root)
+      const search = (page: number) => searchSettingsCatalog("  CLOUD protection  ", "", page)
+      const ids = (result: Awaited<ReturnType<typeof search>>) => result.entries.map(setting => setting.id)
+      const first = await search(0)
+      const second = await search(1)
+      expect(ids(first).slice(0, 7)).toEqual(["exact", "prefix", "contains_a", "contains_b", "cloud_protection", "path", "description"])
+      expect(first).toMatchObject({ available: true, page: 0, total: 47 })
+      expect(ids(first)).toHaveLength(40)
+      expect(ids(second)).toEqual(Array.from({ length: 7 }, (_, i) => `filler_${33 + i}`))
+      expect(await search(0)).toEqual(first)
+      expect(await search(1)).toEqual(second)
+      expect(ids(await searchSettingsCatalog("", "", 0)).slice(0, 5)).toEqual(["description", "exact", "prefix", "path", "cloud_protection"])
+      expect(await handleOib({ action: "settings-explorer-search" })).not.toHaveProperty("categories")
+      expect(await handleOib({ action: "settings-explorer-categories" })).toEqual({ available: true, categories: ["Browser", "Cloud Protection"] })
+      expect(await handleOib({ action: "settings-explorer-get", id: "path" })).toEqual({
+        id: "path", name: "Folder match", category: "Cloud Protection", description: "", options: [],
+      })
+      for (const id of ["PATH", "unknown", "__proto__"]) expect(await handleOib({ action: "settings-explorer-get", id })).toBeNull()
+      for (const id of ["", 42, "a".repeat(1001)]) await expect(handleOib({ action: "settings-explorer-get", id })).rejects.toMatchObject({ status: 400 })
+    } finally {
+      resetSettingsCatalog()
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it.each([
+    ["device_setting", "Device"],
+    ["user_setting", "User"],
+    ["com.apple.setting", "Apple"],
+    ["linux_setting", "Linux"],
+    ["unknown_setting", null],
+  ])("gets the scope for %s", (id, scope) => {
+    expect(settingScope(id)).toBe(scope)
+  })
+})
 
 describe("settings catalog helpers", () => {
   it("collects definition IDs at any nesting level, each once", () => {

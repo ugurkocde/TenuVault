@@ -253,11 +253,23 @@ describe("live tenant conflict scan and cache", () => {
     expect(result).not.toHaveProperty("settings")
     const fetch = vi.mocked(globalThis.fetch)
     fetch.mockClear()
-    expect(await usage("only-external")).toMatchObject({ policies: [{ name: "external", assignment: "assigned", values: ["Enabled"] }] })
-    expect(await usage("hidden")).toMatchObject({ policies: [{ values: ["Value hidden"] }] })
-    expect(store.get(`oib:tenant-conflicts:${tenantId}`)).not.toContain("fixture secret")
-    expect(await usage("only-external", appId)).toEqual({ policies: [], scannedAt: null, partial: false })
-    expect(fetch).not.toHaveBeenCalled()
+    const raw = store.get(`oib:tenant-conflicts:${tenantId}`)
+    const parse = vi.spyOn(JSON, "parse")
+    try {
+      const cached = await usage("only-external")
+      expect(cached).toMatchObject({ policies: [{ name: "external", assignment: "assigned", values: ["Enabled"] }] })
+      expect(await usage("hidden")).toMatchObject({ policies: [{ values: ["Value hidden"] }] })
+      expect(await usage("only-external")).toEqual(cached)
+      expect(parse.mock.calls.filter(([value]) => value === raw)).toHaveLength(1)
+      expect(raw).not.toContain("fixture secret")
+      expect(await usage("only-external", appId)).toEqual({ policies: [], scannedAt: null, partial: false })
+      expect(fetch).not.toHaveBeenCalled()
+    } finally {
+      parse.mockRestore()
+    }
+    external.settings[0] = simple("only-external", false)
+    await handleOib({ action: "oib-conflict-scan", tenantId, appId })
+    expect(await usage("only-external")).toMatchObject({ policies: [{ values: ["Disabled"] }] })
   })
 
   it("uses verified custom deployments ahead of markers and older stock records, but not unexecuted proposals", async () => {
@@ -386,13 +398,38 @@ describe("live tenant conflict scan and cache", () => {
     }
   })
 
-  it("rejects simultaneous scans for the same tenant and releases the lock after failure", async () => {
+  it("joins simultaneous scans for the same tenant and starts a fresh scan after completion", async () => {
+    const request = { action: "oib-conflict-scan", tenantId, appId }
+    const fetch = vi.mocked(globalThis.fetch)
+    const original = fetch.getMockImplementation()!
+    let release!: (response: Response) => void
+    const token = new Promise<Response>(resolve => { release = resolve })
+    fetch.mockImplementation((...args) => String(args[0]).includes("oauth2") ? token : original(...args))
+    const first = handleOib(request)
+    const second = handleOib(request)
+    expect(fetch).toHaveBeenCalledTimes(1)
+    release(Response.json({ access_token: "test" }))
+    const [one, two] = await Promise.all([first, second])
+    expect(one).toMatchObject({ saved: true })
+    expect(two).toEqual(one)
+
+    fetch.mockClear().mockImplementation(original)
+    await expect(handleOib(request)).resolves.toMatchObject({ saved: true })
+    expect(fetch.mock.calls.filter(([url]) => String(url).includes("oauth2"))).toHaveLength(1)
+  })
+
+  it("releases the running scan after failure", async () => {
     let release!: (response: Response) => void
     vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(resolve => { release = resolve })))
     const first = handleOib({ action: "oib-conflict-scan", tenantId, appId })
-    await expect(handleOib({ action: "oib-conflict-scan", tenantId, appId })).rejects.toMatchObject({ status: 409 })
+    const second = handleOib({ action: "oib-conflict-scan", tenantId, appId })
     release(Response.json({ error: "Denied" }, { status: 403 }))
-    await expect(first).rejects.toThrow()
-    await expect(handleOib({ action: "oib-conflict-scan", tenantId, appId: "invalid" })).rejects.toThrow("signed-in tenant")
+    const failures = await Promise.allSettled([first, second])
+    expect(failures[0]?.status).toBe("rejected")
+    expect(failures[1]).toEqual(failures[0])
+    const fetch = vi.mocked(globalThis.fetch)
+    fetch.mockResolvedValue(Response.json({ error: "Denied" }, { status: 403 }))
+    await expect(handleOib({ action: "oib-conflict-scan", tenantId, appId })).rejects.toThrow()
+    expect(fetch).toHaveBeenCalledTimes(2)
   })
 })
