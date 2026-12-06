@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react"
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react"
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query"
 import { BookOpen, Copy, ExternalLink } from "lucide-react"
 import { Link, useLocation, useSearchParams } from "react-router-dom"
@@ -349,6 +349,8 @@ function TenantSettingUsage({ tenant, settingId, scanState, scan }: { tenant: Oi
   const scanning = scanState?.running ?? false
   const result = scanState?.result
   const scannedAt = data ? data.scannedAt : result?.saved ? result.scannedAt : null
+  const oibPolicies = data?.policies.filter(policy => policy.oib) ?? []
+  const oibValues = [...new Set(oibPolicies.flatMap(policy => policy.values))]
   return <section className="border-t pt-4">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h3 className="text-sm font-medium text-balance">Where this is configured in your tenant</h3>
@@ -362,6 +364,14 @@ function TenantSettingUsage({ tenant, settingId, scanState, scan }: { tenant: Oi
     {data && !data.scannedAt && <p className="mt-2 text-[13px] text-muted-foreground text-pretty">Scan the tenant to see where this setting is configured.</p>}
     {scannedAt && <p className="mt-2 text-xs text-muted-foreground text-pretty">Saved scan: <time dateTime={scannedAt} title={new Date(scannedAt).toLocaleString()}>{relativeAge(scannedAt)}</time></p>}
     {data?.scannedAt && <>
+      <p className="mt-1 text-xs text-pretty">
+        OpenIntuneBaseline: {oibPolicies.length ? <>
+          set to {oibValues.map((value, index) => <Fragment key={value}>
+            {index > 0 && ", "}<SettingValue value={value} />
+          </Fragment>)} by {oibPolicies.length} deployed OIB {oibPolicies.length === 1 ? "policy" : "policies"}.
+        </> : "no deployed OIB policy in the saved scan sets this setting."}
+      </p>
+      <p className="mt-1 text-xs text-muted-foreground text-pretty">Coverage shown here is limited to OIB policies deployed in this tenant when the scan ran.</p>
       {data.partial && <p className="mt-1 text-xs text-amber-800 text-pretty">Some policies could not be read or shown.</p>}
       {!!data.policies.length && <PolicyRows policies={data.policies} settingId={settingId} tenantId={tenant.tenantId} />}
       {!data.policies.length && <p className="mt-2 text-[13px] text-muted-foreground text-pretty">No policies in the saved scan configure this setting.</p>}

@@ -54,11 +54,11 @@ beforeEach(() => {
     if (body.action === "settings-explorer-get") return Response.json(await getSettingsCatalogEntry(body.id))
     if (body.action === "oib-conflict-scan") return runScan()
     if (body.action === "settings-explorer-usage") return Response.json(scanned && body.tenantId === tenant.tenantId
-      ? { scannedAt, partial: false, policies: [
+      ? { scannedAt, partial: false, policies: body.id === id ? [
         { name: "Example policy", assignment: "assigned", values: ["High Plus"], id: "policy-1", folder: "ConfigurationPolicies", oib: true },
         { name: "Second policy", assignment: "assigned", values: ["High Plus"], id: "policy-2", folder: "ConfigurationPolicies", oib: false },
         { name: "Pilot policy", assignment: "unassigned", values: ["Default State"], id: "policy-3", folder: "ConfigurationPolicies", oib: false },
-      ] }
+      ] : [] }
       : { scannedAt: null, partial: false, policies: [] })
     throw new Error("Unexpected request")
   }))
@@ -261,6 +261,7 @@ it("shows setting details and cached tenant policies, with a copy button and an 
   expect(writeText).toHaveBeenCalledWith(id)
   await render(tenant)
   await settle(() => expect(detail.textContent).toContain("Scan the tenant to see where"))
+  expect(detail.textContent).not.toContain("OpenIntuneBaseline:")
   expect(requests.some(entry => entry.action === "oib-conflict-scan")).toBe(false)
   await click("Scan tenant")
   await settle(() => expect(detail.textContent).toContain("Example policy"))
@@ -268,6 +269,9 @@ it("shows setting details and cached tenant policies, with a copy button and an 
   expect(button("Rescan")).toBeDefined()
   expect(detail.querySelector("time")?.dateTime).toBe(scannedAt)
   expect(detail.querySelector("time")?.title).toBe(new Date(scannedAt).toLocaleString())
+  expect(detail.querySelector("time")?.parentElement?.nextElementSibling?.textContent)
+    .toBe("OpenIntuneBaseline: set to High Plus by 1 deployed OIB policy.")
+  expect(detail.textContent).toContain("Coverage shown here is limited to OIB policies deployed in this tenant when the scan ran.")
   expect(requests.filter(entry => entry.action === "oib-conflict-scan")).toEqual([{ action: "oib-conflict-scan", tenantId: tenant.tenantId, appId: tenant.appId }])
   const rows = [...detail.querySelectorAll("li")].filter(row => row.querySelector("code"))
   expect(rows.map(row => row.querySelector("code")?.textContent)).toEqual(["policy-1", "policy-2", "policy-3"])
@@ -283,6 +287,9 @@ it("shows setting details and cached tenant policies, with a copy button and an 
   await render({ ...tenant, tenantId: "tenant-b" })
   await settle(() => expect(detail.textContent).toContain("Scan the tenant to see where"))
   expect(detail.textContent).not.toContain("Example policy")
+  await render(tenant)
+  await click("Test setting 0")
+  await settle(() => expect(details().textContent).toContain("OpenIntuneBaseline: no deployed OIB policy in the saved scan sets this setting."))
   Reflect.deleteProperty(navigator, "clipboard")
 })
 
