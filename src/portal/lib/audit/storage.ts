@@ -640,7 +640,7 @@ export class AuditStorageService {
       if (decodeXml(name).startsWith('job-details/')) continue
       let blobUrl: string
       try { blobUrl = this.blobUrl(decodeXml(name)) } catch { continue }
-      const file = await fetch(blobUrl, { headers: this.getHeaders() })
+      const file = await this.fetch(blobUrl, { headers: this.getHeaders() })
       if (file.status === 404) continue
       if (!file.ok) throw new Error(`An audit file could not be read (${file.status}); nothing more was deleted.`)
       const data = await file.json().catch(() => null)
@@ -650,7 +650,7 @@ export class AuditStorageService {
         kept++
         continue
       }
-      const response = await fetch(blobUrl, { method: 'DELETE', headers: this.getHeaders() })
+      const response = await this.fetch(blobUrl, { method: 'DELETE', headers: this.getHeaders() })
       if (!response.ok && response.status !== 404) throw new Error(`An audit file could not be deleted (${response.status}); ${deleted} older file${deleted === 1 ? ' was' : 's were'} deleted before it.`)
       deleted++
       for (const entry of entries ?? []) {
@@ -660,12 +660,12 @@ export class AuditStorageService {
           this.eventPath(entry) !== decodeXml(name)) continue
         for (let index = 0; index < pages; index++) {
           const detailUrl = this.blobUrl(this.detailPath(entry, index))
-          const page = await fetch(detailUrl, { headers: this.getHeaders() })
+          const page = await this.fetch(detailUrl, { headers: this.getHeaders() })
           if (page.status === 404) continue
           if (!page.ok) throw new Error(`An audit detail page could not be read (${page.status}).`)
           const pageTenant = (await page.json().catch(() => null))?.tenantId
           if (typeof pageTenant !== "string" || pageTenant.toLowerCase() !== tenant) { kept++; continue }
-          const removed = await fetch(detailUrl, { method: 'DELETE', headers: this.getHeaders() })
+          const removed = await this.fetch(detailUrl, { method: 'DELETE', headers: this.getHeaders() })
           if (removed.status === 404) continue
           if (!removed.ok) throw new Error(`An audit detail page could not be deleted (${removed.status}).`)
           deleted++

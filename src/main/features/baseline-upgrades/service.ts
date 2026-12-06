@@ -561,6 +561,9 @@ export async function createUpgradeChangeSet(deps: FeatureDeps, tenantId: string
   const unchanged: string[] = []
   const sourceLabel = { tenantId: null, objectId: null, version: upgrade.to.commit ?? upgrade.to.reference, label: upgrade.to.reference }
   for (const policy of selected) {
+    // Without a selection, a large upgrade is split: this change set takes the first policies that
+    // fill it, and the rest stay waiting for the next one.
+    if (!input.policyKeys && operations.length >= MAX_OPERATIONS) break
     const release = upstream.policies.find((entry) => entry.key === policy.key)
     if (policy.kind === "added") {
       if (!release?.snapshot) throw new FeatureError(`The release content of "${policy.name}" is missing.`, 409)
