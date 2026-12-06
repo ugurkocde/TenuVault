@@ -10,7 +10,12 @@ import type { GraphCall } from "../src/portal/lib/policies/graph-restore"
 import { memoryStore } from "./helpers"
 import { catalogNames } from "../src/main/settings-catalog/catalog"
 
-vi.mock("../src/main/settings-catalog/catalog", () => ({ catalogNames: vi.fn(async () => null) }))
+vi.mock("../src/main/settings-catalog/catalog", () => ({
+  catalogNames: vi.fn(async () => null),
+  // Reports the configured IDs it was given, so tests can see what the saved scan passed on.
+  searchSettingsCatalog: vi.fn(async (_query: string, _category: string, _page: number, filter?: { ids?: ReadonlySet<string> }) =>
+    ({ available: true, entries: [], total: filter?.ids?.size ?? 0, page: 0, ids: [...filter?.ids ?? []] })),
+}))
 
 const tenantId = "11111111-1111-1111-1111-111111111111"
 const appId = "22222222-2222-2222-2222-222222222222"
@@ -248,6 +253,7 @@ describe("live tenant conflict scan and cache", () => {
     ]
     const usage = (id: string, selectedTenant = tenantId) => handleOib({ action: "settings-explorer-usage", tenantId: selectedTenant, id })
     expect(await usage("only-external")).toEqual({ policies: [], scannedAt: null, partial: false })
+    expect(await handleOib({ action: "settings-explorer-search", configured: true, tenantId })).toMatchObject({ scanned: false, total: 0 })
     const result = await handleOib({ action: "oib-conflict-scan", tenantId, appId }) as TenantConflictScan
     expect(result.findings).toEqual([])
     expect(result).not.toHaveProperty("settings")
@@ -257,6 +263,7 @@ describe("live tenant conflict scan and cache", () => {
     const parse = vi.spyOn(JSON, "parse")
     try {
       const cached = await usage("only-external")
+      expect(await handleOib({ action: "settings-explorer-search", configured: true, tenantId })).toMatchObject({ scanned: true, ids: expect.arrayContaining(["only-external", "hidden"]) })
       expect(cached).toMatchObject({ policies: [{ name: "external", assignment: "assigned", values: ["Enabled"], id: external.id, folder, oib: false }] })
       expect(await usage("hidden")).toMatchObject({ policies: [{ values: ["Value hidden"] }] })
       expect(await usage("only-external")).toEqual(cached)

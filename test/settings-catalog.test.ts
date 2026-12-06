@@ -42,6 +42,10 @@ describe("bundled settings explorer", () => {
       expect(await search(1)).toEqual(second)
       expect(ids(await searchSettingsCatalog("", "", 0)).slice(0, 6)).toEqual(["description", "contains_a", "exact", "prefix", "path", "cloud_protection"])
       expect(await handleOib({ action: "settings-explorer-search" })).not.toHaveProperty("categories")
+      const filtered = (filter: Parameters<typeof searchSettingsCatalog>[3]) => searchSettingsCatalog("", "", 0, filter).then(ids)
+      expect(await filtered({ ids: new Set(["exact", "path", "missing"]) })).toEqual(["exact", "path"])
+      expect(await filtered({ scope: "Device" })).toEqual([])
+      expect(await handleOib({ action: "settings-explorer-search", scope: "Other" })).toMatchObject({ total: 47 })
       expect(await handleOib({ action: "settings-explorer-categories" })).toEqual({ available: true, categories: ["Browser", "Cloud Protection"] })
       expect(await handleOib({ action: "settings-explorer-get", id: "path" })).toEqual({
         id: "path", name: "Folder match", category: "Cloud Protection", description: "", options: [],

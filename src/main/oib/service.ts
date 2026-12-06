@@ -1,4 +1,5 @@
-import { explorerTenantSettings } from "./setting-usage"
+import { configuredSettingIds, explorerTenantSettings } from "./setting-usage"
+import { SETTING_SCOPES } from "../../shared/intune/settings-explorer"
 import { approvalMessage } from "../../shared/intune/approval"
 import { randomUUID } from "node:crypto"
 import { graphCaller, readLive, requesterContext, Restorer, type ApprovalContext, type GraphCall, type RestoreOutcome } from "../../portal/lib/policies/graph-restore"
@@ -1774,12 +1775,17 @@ export async function handleOib(body: RecordJson): Promise<unknown> {
       const { settings: _settings, settingsLimited: _limited, ...scan } = saved
       return { scan }
     }
-    case "settings-explorer-search":
-      return searchSettingsCatalog(
+    case "settings-explorer-search": {
+      const scope = SETTING_SCOPES.find(entry => entry === body.scope)
+      const ids = body.configured === true ? configuredSettingIds(savedConflictScan(tenantOf(body.tenantId))) : undefined
+      const result = await searchSettingsCatalog(
         typeof body.query === "string" ? body.query.slice(0, 200) : "",
         typeof body.category === "string" ? body.category.slice(0, 1000) : "",
         typeof body.page === "number" && Number.isSafeInteger(body.page) ? body.page : 0,
+        { ...(scope ? { scope } : {}), ...(ids !== undefined ? { ids: ids ?? new Set<string>() } : {}) },
       )
+      return ids === undefined ? result : { ...result, scanned: ids !== null }
+    }
     case "settings-explorer-categories":
       return settingsCatalogCategories()
     case "settings-explorer-get":

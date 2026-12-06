@@ -97,3 +97,8 @@ export function explorerTenantSettings(scan: TenantConflictScan | null, id: stri
     scan.coverage.some(coverage => coverage.folder === "ConfigurationPolicies" && coverage.status === "unreadable")
   return { scannedAt: scan.scannedAt, partial, policies: policies.slice(0, MAX_DETAIL_POLICIES) }
 }
+
+/** Setting IDs the saved scan found configured in at least one policy, or null without a scan. */
+export function configuredSettingIds(scan: TenantConflictScan | null): ReadonlySet<string> | null {
+  return scan?.settings ? new Set(settingsById(scan).keys()) : null
+}

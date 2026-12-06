@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query"
 import { BookOpen, Copy, ExternalLink } from "lucide-react"
 import { Link, useLocation, useSearchParams } from "react-router-dom"
 import { Button } from "~/components/ui/button"
 import { SettingValue } from "~/components/settings/setting-display"
 import { adminCenterLink, inTenant } from "../../shared/intune/admin-links"
-import { EXPLORER_PAGE_SIZE, settingScope, type ExplorerCatalogCategories, type ExplorerCatalogPage, type ExplorerSetting, type ExplorerTenantSettings, type ExplorerUsage } from "../../shared/intune/settings-explorer"
+import { EXPLORER_PAGE_SIZE, SETTING_SCOPES, settingScope, type ExplorerCatalogCategories, type ExplorerCatalogPage, type ExplorerSetting, type ExplorerTenantSettings, type ExplorerUsage, type SettingScope } from "../../shared/intune/settings-explorer"
 import type { TenantConflictScanResult } from "../../shared/oib/tenant-conflicts"
 import { FilterSelect, SearchInput } from "../components/FilterControls"
 import { errorText, oibRequest, useOibTenant, type OibTenant } from "../components/oib/common"
@@ -44,6 +44,25 @@ function commonValue(policies: ExplorerUsage[]) {
 }
 
 const PLATFORM_BY_SCOPE = { Device: "windows10", User: "windows10", Apple: "macOS", Linux: "linux" } as const
+const SCOPE_LABELS: Record<SettingScope, string> = { Device: "Windows device", User: "Windows user", Apple: "Apple", Linux: "Linux" }
+
+/** A search box over the category paths, which are too many for a plain list. */
+function CategoryPicker({ categories, value, onChange }: { categories: string[]; value: string; onChange: (value: string) => void }) {
+  const [draft, setDraft] = useState(value)
+  const known = useMemo(() => new Set(categories), [categories])
+  useEffect(() => setDraft(value), [value])
+  return <div className="min-w-0 flex-1 basis-52">
+    <input type="search" list="settings-explorer-categories" aria-label="Category" placeholder="All categories" value={draft}
+      className="h-10 w-full rounded-full border border-gray-200 bg-white px-4 text-sm"
+      onChange={event => {
+        const next = event.target.value
+        setDraft(next)
+        if (!next) onChange("")
+        else if (known.has(next)) onChange(next)
+      }} />
+    <datalist id="settings-explorer-categories">{categories.map(path => <option key={path} value={path} />)}</datalist>
+  </div>
+}
 
 function relativeAge(value: string) {
   const minutes = Math.floor(Math.max(0, Date.now() - Date.parse(value)) / 60_000)
@@ -67,10 +86,12 @@ export function SettingsExplorer({ tenant }: { tenant: OibTenant | null }) {
   const urlQuery = (params.get("q") ?? "").slice(0, 200)
   const category = params.get("category") ?? ""
   const selectedId = params.get("setting") ?? ""
+  const scope = SETTING_SCOPES.find(entry => entry === params.get("scope"))
+  const configured = params.get("configured") === "1" && !!tenant
   const [query, setQuery] = useState(urlQuery)
   const pendingParams = useRef<{ base: URLSearchParams; next: URLSearchParams } | null>(null)
   const search = urlQuery.trim()
-  const pageKey = `${search}\u0000${category}`
+  const pageKey = `${search}\u0000${category}\u0000${scope ?? ""}\u0000${configured ? tenant?.tenantId : ""}`
   const [pagination, setPagination] = useState({ key: pageKey, page: 0 })
   const page = pagination.key === pageKey ? pagination.page : 0
   if (pagination.key !== pageKey) setPagination({ key: pageKey, page: 0 })
@@ -78,7 +99,7 @@ export function SettingsExplorer({ tenant }: { tenant: OibTenant | null }) {
   const queryClient = useQueryClient()
   const [tenantScans, setTenantScans] = useState<Record<string, ScanState>>({})
 
-  const setParam = useCallback((name: "q" | "category" | "setting", value: string) => {
+  const setParam = useCallback((name: "q" | "category" | "setting" | "scope" | "configured", value: string) => {
     setParams(previous => {
       // React Router uses the same params for writes made before the location updates.
       const pending = pendingParams.current
@@ -122,6 +143,7 @@ export function SettingsExplorer({ tenant }: { tenant: OibTenant | null }) {
         const usageFilter = { queryKey: ["settings-explorer-usage", tenantId] }
         await queryClient.cancelQueries(usageFilter)
         await queryClient.invalidateQueries(usageFilter)
+        await queryClient.invalidateQueries({ queryKey: ["settings-explorer-search"] })
       }
       update({ running: false, result })
     } catch (reason) {
@@ -149,8 +171,12 @@ export function SettingsExplorer({ tenant }: { tenant: OibTenant | null }) {
     retry: false,
   })
   const results = useQuery({
-    queryKey: ["settings-explorer-search", search, category, page],
-    queryFn: () => oibRequest<ExplorerCatalogPage>({ action: "settings-explorer-search", query: search, category, page }),
+    queryKey: ["settings-explorer-search", search, category, page, scope ?? "", configured ? tenant?.tenantId : ""],
+    queryFn: () => oibRequest<ExplorerCatalogPage>({
+      action: "settings-explorer-search", query: search, category, page,
+      ...(scope ? { scope } : {}),
+      ...(configured && tenant ? { configured: true, tenantId: tenant.tenantId } : {}),
+    }),
     placeholderData: keepPreviousData,
     staleTime: Infinity,
     retry: false,
@@ -167,7 +193,14 @@ export function SettingsExplorer({ tenant }: { tenant: OibTenant | null }) {
       <section className={panel} aria-label="Catalog search">
         <div className="flex flex-wrap gap-2" ref={resultsTop}>
           <SearchInput className="min-w-0 flex-1 basis-52 sm:w-auto" label="Search settings" value={query} onChange={value => setQuery(value.slice(0, 200))} placeholder="Search settings" />
-          {categories.length > 0 && <div className="min-w-0 max-w-full sm:max-w-[45%] [&>select]:max-w-full"><FilterSelect label="Category" value={category} onChange={value => setParam("category", value)} options={[{ value: "", label: "All categories" }, ...categories.map(path => ({ value: path, label: path }))]} /></div>}
+          {categories.length > 0 && <CategoryPicker categories={categories} value={category} onChange={value => setParam("category", value)} />}
+        </div>
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <FilterSelect label="Platform" value={scope ?? ""} onChange={value => setParam("scope", value)} options={[{ value: "", label: "All platforms" }, ...SETTING_SCOPES.map(value => ({ value, label: SCOPE_LABELS[value] }))]} />
+          <label className={`flex items-center gap-2 text-sm ${tenant ? "" : "text-muted-foreground"}`} title={tenant ? undefined : "Select a tenant to use this filter."}>
+            <input type="checkbox" className="h-4 min-h-0 w-4" disabled={!tenant} checked={configured} onChange={event => setParam("configured", event.target.checked ? "1" : "")} />
+            Configured in tenant
+          </label>
         </div>
         {results.isPending && <p className="mt-4 text-[13px] text-muted-foreground text-pretty" role="status">Loading the catalog...</p>}
         {(results.isError || categoryQuery.isError) && <p className="mt-4 text-[13px] text-red-700 dark:text-red-400 text-pretty" role="alert">
@@ -179,7 +212,8 @@ export function SettingsExplorer({ tenant }: { tenant: OibTenant | null }) {
         </p>}
         {data && !data.available && <p className="mt-4 text-[13px] text-muted-foreground text-pretty">The bundled catalog could not be opened.</p>}
         {data?.available && <>
-          <p role="status" className="mt-3 text-xs text-muted-foreground text-pretty">{data.total ? `${data.total.toLocaleString()} ${data.total === 1 ? "setting" : "settings"}` : "No settings match your search."}</p>
+          <p role="status" className="mt-3 text-xs text-muted-foreground text-pretty">{data.total ? `${data.total.toLocaleString()} ${data.total === 1 ? "setting" : "settings"}`
+            : data.scanned === false ? "No saved scan of this tenant yet. Choose a setting and select Scan tenant to use this filter." : "No settings match your search."}</p>
           <ul className="mt-1 divide-y divide-border" aria-busy={results.isFetching}>
             {data.entries.map(setting => <li key={setting.id}>
               <button type="button" aria-pressed={selectedId === setting.id} className="block w-full rounded-lg px-2 py-2 text-left hover:bg-accent aria-pressed:bg-accent aria-pressed:shadow-[inset_2px_0_0_var(--primary)] focus-visible:outline focus-visible:outline-2" onClick={() => {
