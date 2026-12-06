@@ -145,7 +145,7 @@ export function SettingsExplorer({ tenant }: { tenant: OibTenant | null }) {
   const data = results.data
   const pages = Math.ceil((data?.total ?? 0) / EXPLORER_PAGE_SIZE)
 
-  return <main className="mx-auto max-w-7xl space-y-5 p-6 lg:p-8">
+  return <div className="mx-auto max-w-7xl space-y-5 p-6 lg:p-8">
     <header>
       <h1 className="flex items-center gap-2 text-2xl font-medium text-balance tracking-tight leading-tight"><BookOpen className="h-6 w-6" aria-hidden="true" />Settings Explorer</h1>
       <p className="mt-1 text-sm text-muted-foreground text-pretty">Browse Intune settings and see which policies configure them.</p>
@@ -208,7 +208,7 @@ export function SettingsExplorer({ tenant }: { tenant: OibTenant | null }) {
                   : <p role="status" className="text-[13px] text-muted-foreground text-pretty">Loading setting details…</p>}
         </section>}
     </div>
-  </main>
+  </div>
 }
 
 function SettingExplorerDetail({ setting, tenant, scanState, scan }: { setting: ExplorerSetting; tenant: OibTenant | null; scanState?: ScanState; scan: () => Promise<void> }) {

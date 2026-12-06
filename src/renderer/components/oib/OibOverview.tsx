@@ -186,7 +186,7 @@ export function OibOverview({ tenant, versions, checkingVersions, onRefreshVersi
         })}
         {!platforms.length && <li className="py-3 text-[13px] text-gray-500">No platform baselines are currently available.</li>}
       </ul>}
-      {data.comparisons?.length === 0 && <p role="status" className="mt-3 text-[13px] text-gray-500 text-pretty">No OIB comparisons have been saved for this tenant yet.</p>}
+      {data.comparisons?.length === 0 && <p className="mt-3 text-[13px] text-gray-500 text-pretty">No OIB comparisons have been saved for this tenant yet.</p>}
     </section>
 
     <div className="grid gap-6 xl:grid-cols-2">
@@ -204,7 +204,7 @@ export function OibOverview({ tenant, versions, checkingVersions, onRefreshVersi
             <p className="mt-1 text-gray-600 text-pretty">{snapshot.assigned} assigned · {snapshot.unassigned} unassigned · {snapshot.deployed} deployed{snapshot.unreadable ? ` · ${snapshot.unreadable} unreadable` : ""}</p>
             <p className="mt-1 text-xs text-gray-500 text-pretty">{snapshot.reference}</p>
           </li>)}</ul>
-          : <p role="status" className="mt-3 text-[13px] text-gray-500 text-pretty">Not yet read. Open Manage → Assignments and find deployed policies to save a snapshot.</p>)}
+          : <p className="mt-3 text-[13px] text-gray-500 text-pretty">Not yet read. Open Manage → Assignments and find deployed policies to save a snapshot.</p>)}
       </section>
 
       <section className={card} aria-labelledby="oib-validation-status">
@@ -225,14 +225,14 @@ export function OibOverview({ tenant, versions, checkingVersions, onRefreshVersi
               <p className="mt-1 text-gray-600 text-pretty">{compliant} compliant · {drifted} drifted{review ? ` · ${review} need review` : ""}</p>
             </li>
           })}</ul>
-          : <p role="status" className="mt-3 text-[13px] text-gray-500 text-pretty">No full validation has been saved yet.</p>)}
+          : <p className="mt-3 text-[13px] text-gray-500 text-pretty">No full validation has been saved yet.</p>)}
       </section>
     </div>
 
     <section className={card} aria-labelledby="oib-conflicts-title">
       <h3 id="oib-conflicts-title" className="text-lg font-medium text-gray-900 text-balance tracking-tight leading-tight">Policy conflicts</h3>
       {errors.comparisons && <SourceError message={errors.comparisons} />}
-      {conflicts.size > 0 && <div className="mt-3"><ConflictNotice entries={[...conflicts.values()].map(conflict => ({ conflict }))} title="OIB policies that conflict" /></div>}
+      {conflicts.size > 0 && <div className="mt-3"><ConflictNotice entries={[...conflicts.values()].map(conflict => ({ conflict }))} title="OIB policies that conflict" level={4} /></div>}
       <TenantConflictPanel key={tenant.tenantId} tenant={tenant} refreshKey={runsRefreshKey} />
     </section>
 
@@ -251,7 +251,7 @@ export function OibOverview({ tenant, versions, checkingVersions, onRefreshVersi
             <Link to={`/portal/baselines/${baseline.id}`} className="text-xs font-medium text-blue-700 hover:underline">Open baseline</Link>
           </li>
         ))}</ul>
-        : <p role="status" className="mt-3 text-[13px] text-gray-500 text-pretty">No active custom baselines have been saved for this tenant.</p>)}
+        : <p className="mt-3 text-[13px] text-gray-500 text-pretty">No active custom baselines have been saved for this tenant.</p>)}
       {baselines.length > 5 && <p className="mt-2 text-xs text-gray-500 text-pretty">Showing 5 of {baselines.length} baselines.</p>}
     </section>
 
@@ -268,7 +268,7 @@ export function OibOverview({ tenant, versions, checkingVersions, onRefreshVersi
           <span className="text-xs text-gray-500">{new Date(run.createdAt).toLocaleString()}</span>
           <span className={run.failed.length ? "text-xs text-amber-800" : "text-xs text-gray-600"}>{run.failed.length ? `${run.failed.length} failed` : `${run.created.length + run.updated.length + (run.reassigned?.length ?? 0)} changes recorded`}</span>
         </li>)}</ul>
-        : <p role="status" className="mt-3 text-[13px] text-gray-500 text-pretty">No deployment, assignment or drift-fix runs are saved yet.</p>)}
+        : <p className="mt-3 text-[13px] text-gray-500 text-pretty">No deployment, assignment or drift-fix runs are saved yet.</p>)}
     </section>
 
     <section className={card} aria-label="Deployment runs">
