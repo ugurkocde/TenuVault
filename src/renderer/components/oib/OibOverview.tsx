@@ -157,7 +157,14 @@ export function OibOverview({ tenant, versions, checkingVersions, onRefreshVersi
     </section>}
 
     <section className={card} aria-labelledby="oib-platforms-title">
-      <h3 id="oib-platforms-title" className="text-lg font-medium text-gray-900 text-balance tracking-tight leading-tight">Platforms</h3>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h3 id="oib-platforms-title" className="text-lg font-medium text-gray-900 text-balance tracking-tight leading-tight">Platforms</h3>
+        <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
+          <Link to={OIB_ROUTES.existing} className="text-blue-700 hover:underline">Compare in Manage</Link>
+          <Link to={OIB_ROUTES.validate} className="text-blue-700 hover:underline">Validate</Link>
+          <Link to={OIB_ROUTES.assign} className="text-blue-700 hover:underline">Manage assignments</Link>
+        </div>
+      </div>
       <p className="mt-1 text-[13px] text-gray-600 text-pretty">The latest saved comparison, Validate all result and assignment read for each platform. Counts are against the OIB version each comparison used.</p>
       {(["comparisons", "validations", "assignments"] as const).map(key => errors[key] && <SourceError key={key} message={errors[key]!} />)}
       {data.comparisons === null && !errors.comparisons
@@ -245,7 +252,10 @@ export function OibOverview({ tenant, versions, checkingVersions, onRefreshVersi
     </section>
 
     <section className={card} aria-label="Deployment runs">
-      <h3 className="text-lg font-medium text-gray-900 text-balance tracking-tight leading-tight">Deployment history</h3>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h3 className="text-lg font-medium text-gray-900 text-balance tracking-tight leading-tight">Deployment history</h3>
+        <Link to={OIB_ROUTES.new} className="text-xs text-blue-700 hover:underline">Open Deploy <ArrowRight className="inline h-4 w-4" aria-hidden="true" /></Link>
+      </div>
       <p className="mt-1 text-[13px] text-gray-600 text-pretty">Each deployment, drift reset or assignment change is recorded on this device so it can be undone.</p>
       <RunsList tenant={tenant} empty="No deployments that can be undone are recorded for this tenant." refreshKey={runsRefreshKey} onLoaded={onRunsLoaded} />
     </section>

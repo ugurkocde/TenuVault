@@ -67,6 +67,8 @@ it("shows one row per platform with its status and next action", async () => {
   expect(macos.textContent).toContain("Up to date")
   expect(row("iOS").querySelector("a")?.textContent).toContain("Compare")
   expect(container.textContent).not.toContain("Recent runs")
+  const links = [...container.querySelectorAll("a")].map(link => link.getAttribute("href"))
+  for (const href of ["/portal/oib/manage/existing", "/portal/oib/validate", "/portal/oib/manage/assignments", "/portal/oib/deploy"]) expect(links).toContain(href)
 })
 
 it("shows a comparisons error once and does not suggest comparing", async () => {
