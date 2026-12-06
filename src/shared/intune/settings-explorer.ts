@@ -9,9 +9,21 @@ export interface ExplorerSetting {
 export interface ExplorerCatalogPage {
   available: boolean
   entries: ExplorerSetting[]
-  categories: string[]
   total: number
   page: number
+}
+
+export interface ExplorerCatalogCategories {
+  available: boolean
+  categories: string[]
+}
+
+export function settingScope(id: string): "Device" | "User" | "Apple" | "Linux" | null {
+  if (id.startsWith("device_")) return "Device"
+  if (id.startsWith("user_")) return "User"
+  if (id.startsWith("com.apple.")) return "Apple"
+  if (id.startsWith("linux_")) return "Linux"
+  return null
 }
 
 export interface ExplorerUsage {

@@ -1,15 +1,47 @@
-import { useEffect, useState } from "react"
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query"
 import { BookOpen, Copy } from "lucide-react"
+import { useLocation, useSearchParams } from "react-router-dom"
 import { Button } from "~/components/ui/button"
 import { SettingValue } from "~/components/settings/setting-display"
-import { EXPLORER_PAGE_SIZE, type ExplorerCatalogPage, type ExplorerSetting, type ExplorerTenantSettings } from "../../shared/intune/settings-explorer"
+import { EXPLORER_PAGE_SIZE, settingScope, type ExplorerCatalogCategories, type ExplorerCatalogPage, type ExplorerSetting, type ExplorerTenantSettings } from "../../shared/intune/settings-explorer"
 import type { TenantConflictScanResult } from "../../shared/oib/tenant-conflicts"
 import { FilterSelect, SearchInput } from "../components/FilterControls"
 import { errorText, oibRequest, useOibTenant, type OibTenant } from "../components/oib/common"
 
 const panel = "rounded-3xl bg-card p-5 shadow-[0_1px_2px_rgba(22,21,20,0.04)]"
+const detailPanel = `${panel} lg:sticky lg:top-6 lg:max-h-[calc(100vh-3rem)] lg:overflow-y-auto`
 const assignmentText = { assigned: "Assigned", unassigned: "Unassigned", unknown: "Assignment unknown" }
+
+type ScanResult = Pick<TenantConflictScanResult, "scannedAt"> & (
+  { saved: true } | { saved: false; warning: string }
+)
+interface ScanState {
+  running: boolean
+  result?: ScanResult
+  error?: string
+}
+
+function ScopeChip({ id }: { id: string }) {
+  const scope = settingScope(id)
+  return scope && <span className="shrink-0 rounded-full border border-border bg-card px-1.5 text-[11px] text-foreground/80">{scope}</span>
+}
+
+function shortPath(path: string) {
+  const parts = path.split(" › ")
+  return parts.length > 2 ? `… › ${parts.slice(-2).join(" › ")}` : path
+}
+
+function relativeAge(value: string) {
+  const minutes = Math.floor(Math.max(0, Date.now() - Date.parse(value)) / 60_000)
+  if (!Number.isFinite(minutes)) return "at an unknown time"
+  if (minutes < 1) return "just now"
+  if (minutes < 60) return `${minutes} ${minutes === 1 ? "minute" : "minutes"} ago`
+  const hours = Math.floor(minutes / 60)
+  if (hours < 24) return `${hours} ${hours === 1 ? "hour" : "hours"} ago`
+  const days = Math.floor(hours / 24)
+  return `${days} ${days === 1 ? "day" : "days"} ago`
+}
 
 export default function SettingsExplorerPage() {
   const { tenant } = useOibTenant()
@@ -17,18 +49,92 @@ export default function SettingsExplorerPage() {
 }
 
 export function SettingsExplorer({ tenant }: { tenant: OibTenant | null }) {
-  const [query, setQuery] = useState("")
-  const [search, setSearch] = useState("")
-  const [category, setCategory] = useState("")
-  const [page, setPage] = useState(0)
-  const [selection, setSelection] = useState<ExplorerSetting>()
-  useEffect(() => {
-    const nextSearch = query.trim()
-    if (nextSearch === search) return
-    const timer = setTimeout(() => { setSearch(nextSearch); setPage(0) }, 200)
-    return () => clearTimeout(timer)
-  }, [query, search])
+  const location = useLocation()
+  const [params, setParams] = useSearchParams()
+  const urlQuery = (params.get("q") ?? "").slice(0, 200)
+  const category = params.get("category") ?? ""
+  const selectedId = params.get("setting") ?? ""
+  const [query, setQuery] = useState(urlQuery)
+  const pendingParams = useRef<{ base: URLSearchParams; next: URLSearchParams } | null>(null)
+  const search = urlQuery.trim()
+  const pageKey = `${search}\u0000${category}`
+  const [pagination, setPagination] = useState({ key: pageKey, page: 0 })
+  const page = pagination.key === pageKey ? pagination.page : 0
+  if (pagination.key !== pageKey) setPagination({ key: pageKey, page: 0 })
+  const resultsTop = useRef<HTMLDivElement>(null)
+  const queryClient = useQueryClient()
+  const [tenantScans, setTenantScans] = useState<Record<string, ScanState>>({})
 
+  const setParam = useCallback((name: "q" | "category" | "setting", value: string) => {
+    setParams(previous => {
+      // React Router uses the same params for writes made before the location updates.
+      const pending = pendingParams.current
+      const next = new URLSearchParams(pending?.base === params ? pending.next : previous)
+      if (value) next.set(name, value)
+      else next.delete(name)
+      pendingParams.current = { base: params, next }
+      return next
+    }, { replace: true })
+  }, [params, setParams])
+
+  useLayoutEffect(() => {
+    const pending = pendingParams.current
+    pendingParams.current = null
+    if (pending?.next.toString() !== params.toString()) setQuery(urlQuery)
+  }, [location, params, urlQuery])
+
+  useEffect(() => {
+    const nextQuery = query.trim()
+    if (nextQuery === urlQuery) return
+    const timer = setTimeout(() => setParam("q", nextQuery), 200)
+    return () => clearTimeout(timer)
+  }, [query, urlQuery, setParam])
+
+  function turnPage(next: number) {
+    setPagination({ key: pageKey, page: next })
+    resultsTop.current?.scrollIntoView?.({ block: "nearest" })
+  }
+
+  const scanState = tenant ? tenantScans[tenant.tenantId] : undefined
+  async function scan() {
+    if (!tenant || scanState?.running) return
+    const { tenantId, appId } = tenant
+    function update(state: ScanState) {
+      setTenantScans(previous => ({ ...previous, [tenantId]: state }))
+    }
+    update({ running: true, result: scanState?.result })
+    try {
+      const result = await oibRequest<ScanResult>({ action: "oib-conflict-scan", tenantId, appId })
+      if (result.saved) {
+        const usageFilter = { queryKey: ["settings-explorer-usage", tenantId] }
+        await queryClient.cancelQueries(usageFilter)
+        await queryClient.invalidateQueries(usageFilter)
+      }
+      update({ running: false, result })
+    } catch (reason) {
+      update({ running: false, result: scanState?.result, error: errorText(reason, "The tenant could not be scanned.") })
+    }
+  }
+
+  const categoryQuery = useQuery({
+    queryKey: ["settings-explorer-categories"],
+    queryFn: () => oibRequest<ExplorerCatalogCategories>({ action: "settings-explorer-categories" }),
+    staleTime: Infinity,
+    retry: false,
+  })
+  const categories = categoryQuery.data?.categories ?? []
+  useEffect(() => {
+    if (category && categoryQuery.data?.available && !categoryQuery.data.categories.includes(category)) {
+      setParam("category", "")
+    }
+  }, [category, categoryQuery.data, setParam])
+  const selection = useQuery({
+    queryKey: ["settings-explorer-get", selectedId],
+    queryFn: () => oibRequest<ExplorerSetting | null>({ action: "settings-explorer-get", id: selectedId }),
+    enabled: !!selectedId && selectedId.length <= 1000,
+    staleTime: Infinity,
+    retry: false,
+  })
   const results = useQuery({
     queryKey: ["settings-explorer-search", search, category, page],
     queryFn: () => oibRequest<ExplorerCatalogPage>({ action: "settings-explorer-search", query: search, category, page }),
@@ -46,37 +152,66 @@ export function SettingsExplorer({ tenant }: { tenant: OibTenant | null }) {
     </header>
     <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
       <section className={panel} aria-label="Catalog search">
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap gap-2" ref={resultsTop}>
           <SearchInput className="min-w-0 flex-1 basis-52 sm:w-auto" label="Search settings" value={query} onChange={value => setQuery(value.slice(0, 200))} placeholder="Search settings" />
-          {data?.categories.length ? <div className="min-w-0 max-w-full sm:max-w-[45%] [&>select]:max-w-full"><FilterSelect label="Category" value={category} onChange={value => { setCategory(value); setPage(0) }} options={[{ value: "", label: "All categories" }, ...data.categories.map(path => ({ value: path, label: path }))]} /></div> : null}
+          {categories.length > 0 && <div className="min-w-0 max-w-full sm:max-w-[45%] [&>select]:max-w-full"><FilterSelect label="Category" value={category} onChange={value => setParam("category", value)} options={[{ value: "", label: "All categories" }, ...categories.map(path => ({ value: path, label: path }))]} /></div>}
         </div>
         {results.isPending && <p className="mt-4 text-[13px] text-muted-foreground text-pretty" role="status">Loading the catalog...</p>}
-        {results.isError && <p className="mt-4 text-[13px] text-red-700 text-pretty" role="alert">The catalog could not be loaded. <button className="underline" onClick={() => void results.refetch()}>Try again</button></p>}
+        {(results.isError || categoryQuery.isError) && <p className="mt-4 text-[13px] text-red-700 dark:text-red-400 text-pretty" role="alert">
+          {results.isError ? "The catalog could not be loaded." : "The categories could not be loaded."}{" "}
+          <button type="button" className="text-xs underline" onClick={() => {
+            if (results.isError) void results.refetch()
+            if (categoryQuery.isError) void categoryQuery.refetch()
+          }}>Try again</button>
+        </p>}
         {data && !data.available && <p className="mt-4 text-[13px] text-muted-foreground text-pretty">The bundled catalog could not be opened.</p>}
         {data?.available && <>
           <p role="status" className="mt-3 text-xs text-muted-foreground text-pretty">{data.total ? `${data.total.toLocaleString()} ${data.total === 1 ? "setting" : "settings"}` : "No settings match your search."}</p>
-          <ul className="mt-1 max-h-[34rem] divide-y divide-border overflow-y-auto" aria-busy={results.isFetching}>
+          <ul className="mt-1 divide-y divide-border" aria-busy={results.isFetching}>
             {data.entries.map(setting => <li key={setting.id}>
-              <button type="button" aria-pressed={selection?.id === setting.id} className="block w-full rounded-lg px-2 py-2 text-left hover:bg-accent aria-pressed:bg-accent focus-visible:outline focus-visible:outline-2" onClick={() => setSelection(setting)}>
-                <span className="block break-words text-[13px] font-medium">{setting.name}</span>
-                {setting.category && <span className="block text-xs text-muted-foreground">{setting.category}</span>}
-                {setting.description && <span className="block line-clamp-2 text-pretty text-xs text-muted-foreground">{setting.description}</span>}
+              <button type="button" aria-pressed={selectedId === setting.id} className="block w-full rounded-lg px-2 py-2 text-left hover:bg-accent aria-pressed:bg-accent aria-pressed:shadow-[inset_2px_0_0_var(--primary)] focus-visible:outline focus-visible:outline-2" onClick={() => {
+                queryClient.setQueryData(["settings-explorer-get", setting.id], setting)
+                setParam("setting", setting.id)
+              }}>
+                <span className="flex items-center justify-between gap-2">
+                  <span className="min-w-0 truncate text-[13px] font-medium" title={setting.name}>{setting.name}</span>
+                  <ScopeChip id={setting.id} />
+                </span>
+                <span className="block min-h-4 min-w-0 truncate text-xs text-muted-foreground" aria-hidden="true" title={setting.category}>{shortPath(setting.category)}</span>
+                <span className="sr-only">{setting.category}</span>
               </button>
             </li>)}
           </ul>
           {pages > 1 && <div className="mt-3 flex items-center justify-between gap-2 text-xs">
-            <Button type="button" size="sm" variant="outline" disabled={!data.page || results.isFetching} onClick={() => setPage(data.page - 1)}>Previous</Button>
+            <Button type="button" size="sm" variant="outline" disabled={!data.page || results.isFetching} onClick={() => turnPage(data.page - 1)}>Previous</Button>
             <span>Page {data.page + 1} of {pages}</span>
-            <Button type="button" size="sm" variant="outline" disabled={data.page + 1 >= pages || results.isFetching} onClick={() => setPage(data.page + 1)}>Next</Button>
+            <Button type="button" size="sm" variant="outline" disabled={data.page + 1 >= pages || results.isFetching} onClick={() => turnPage(data.page + 1)}>Next</Button>
           </div>}
         </>}
       </section>
-      {selection ? <SettingExplorerDetail key={selection.id} setting={selection} tenant={tenant} /> : <section className={panel}><p className="text-[13px] text-muted-foreground text-pretty">Choose a setting to see its details.</p></section>}
+      {selection.data
+        ? <SettingExplorerDetail key={selection.data.id} setting={selection.data} tenant={tenant} scanState={scanState} scan={scan} />
+        : <section className={detailPanel} aria-label="Setting details">
+          {!selectedId
+            ? <p className="text-[13px] text-muted-foreground text-pretty">Choose a setting to see its details.</p>
+            : data?.available === false || results.isError
+              ? <p role="alert" className="text-[13px] text-red-700 dark:text-red-400 text-pretty">The bundled catalog could not be opened, so this setting cannot be shown.{" "}
+                <button type="button" className="text-xs underline" onClick={() => {
+                  void results.refetch()
+                  if (selectedId.length <= 1000) void selection.refetch()
+                }}>Try again</button>
+              </p>
+              : selection.isError
+                ? <p role="alert" className="text-[13px] text-red-700 dark:text-red-400 text-pretty">The setting details could not be loaded. <button type="button" className="text-xs underline" onClick={() => void selection.refetch()}>Try again</button></p>
+                : data?.available && (selection.data === null || selectedId.length > 1000)
+                  ? <p className="text-[13px] text-muted-foreground text-pretty">This setting is not in the bundled catalog.</p>
+                  : <p role="status" className="text-[13px] text-muted-foreground text-pretty">Loading setting details…</p>}
+        </section>}
     </div>
   </main>
 }
 
-function SettingExplorerDetail({ setting, tenant }: { setting: ExplorerSetting; tenant: OibTenant | null }) {
+function SettingExplorerDetail({ setting, tenant, scanState, scan }: { setting: ExplorerSetting; tenant: OibTenant | null; scanState?: ScanState; scan: () => Promise<void> }) {
   const [copyStatus, setCopyStatus] = useState("")
   async function copyId() {
     try {
@@ -84,9 +219,12 @@ function SettingExplorerDetail({ setting, tenant }: { setting: ExplorerSetting; 
       setCopyStatus("Setting ID copied.")
     } catch { setCopyStatus("Could not copy the setting ID.") }
   }
-  return <section className={`${panel} space-y-4`} aria-label="Setting details">
+  return <section className={`${detailPanel} space-y-4`} aria-label="Setting details">
     <div>
-      <h2 className="break-words text-lg font-medium text-balance tracking-tight leading-tight">{setting.name}</h2>
+      <div className="flex items-center gap-2">
+        <h2 className="min-w-0 break-words text-lg font-medium text-balance tracking-tight leading-tight">{setting.name}</h2>
+        <ScopeChip id={setting.id} />
+      </div>
       {setting.category && <p className="text-xs text-muted-foreground text-pretty">{setting.category}</p>}
       {setting.description && <p className="mt-2 whitespace-pre-wrap text-[13px] text-pretty">{setting.description}</p>}
     </div>
@@ -103,42 +241,34 @@ function SettingExplorerDetail({ setting, tenant }: { setting: ExplorerSetting; 
       {copyStatus && <p role="status" className="mt-1 text-xs text-muted-foreground text-pretty">{copyStatus}</p>}
     </div>
     {tenant
-      ? <TenantSettingUsage key={tenant.tenantId} tenant={tenant} settingId={setting.id} />
+      ? <TenantSettingUsage tenant={tenant} settingId={setting.id} scanState={scanState} scan={scan} />
       : <section className="border-t pt-4"><h3 className="text-sm font-medium text-balance">Where this is configured in your tenant</h3><p className="mt-2 text-[13px] text-muted-foreground text-pretty">Connect or select a tenant to see its policies.</p></section>}
   </section>
 }
 
-function TenantSettingUsage({ tenant, settingId }: { tenant: OibTenant; settingId: string }) {
-  const queryClient = useQueryClient()
-  const [scanning, setScanning] = useState(false)
-  const [error, setError] = useState("")
+function TenantSettingUsage({ tenant, settingId, scanState, scan }: { tenant: OibTenant; settingId: string; scanState?: ScanState; scan: () => Promise<void> }) {
   const usage = useQuery({
     queryKey: ["settings-explorer-usage", tenant.tenantId, settingId],
     queryFn: () => oibRequest<ExplorerTenantSettings>({ action: "settings-explorer-usage", tenantId: tenant.tenantId, id: settingId }),
     retry: false,
   })
-  async function scan() {
-    setScanning(true)
-    setError("")
-    try {
-      const result = await oibRequest<TenantConflictScanResult>({ action: "oib-conflict-scan", tenantId: tenant.tenantId, appId: tenant.appId })
-      if (result.saved) await queryClient.invalidateQueries({ queryKey: ["settings-explorer-usage", tenant.tenantId] })
-      else setError(result.warning)
-    } catch (reason) { setError(errorText(reason, "The tenant could not be scanned.")) }
-    finally { setScanning(false) }
-  }
   const data = usage.data
+  const scanning = scanState?.running ?? false
+  const result = scanState?.result
+  const scannedAt = data ? data.scannedAt : result?.saved ? result.scannedAt : null
   return <section className="border-t pt-4">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h3 className="text-sm font-medium text-balance">Where this is configured in your tenant</h3>
-      <Button type="button" size="sm" variant="outline" disabled={scanning} onClick={() => void scan()}>{scanning ? "Scanning tenant..." : "Scan tenant"}</Button>
+      <Button type="button" size="sm" variant="outline" disabled={scanning} aria-busy={scanning} onClick={() => void scan()}>{scanning ? "Scanning tenant…" : scannedAt ? "Rescan" : "Scan tenant"}</Button>
     </div>
-    <p className="mt-1 text-xs text-muted-foreground text-pretty">Settings Catalog and modern Endpoint Security policies</p>
+    <p className="mt-1 text-xs text-muted-foreground text-pretty">Read-only. Reads Settings Catalog and modern Endpoint Security policies from the tenant and saves the result on this device. Nothing in the tenant is changed.</p>
+    {scanning && <p role="status" className="mt-2 text-[13px] text-muted-foreground text-pretty">Reading policies from the tenant. This can take a few minutes. You can keep browsing settings.</p>}
     {usage.isPending && <p role="status" className="mt-2 text-[13px] text-muted-foreground text-pretty">Loading saved policies...</p>}
-    {(error || usage.isError) && <p role="alert" className="mt-2 text-[13px] text-red-700 text-pretty">{error || errorText(usage.error)}</p>}
+    {(scanState?.error || usage.isError) && <p role="alert" className="mt-2 text-[13px] text-red-700 dark:text-red-400 text-pretty">{scanState?.error || errorText(usage.error)}</p>}
+    {!scanning && !scanState?.error && result?.saved === false && <p role="status" className="mt-2 rounded-lg bg-amber-500/10 p-2 text-[13px] text-amber-800 text-pretty dark:text-amber-300">{result.warning}</p>}
     {data && !data.scannedAt && <p className="mt-2 text-[13px] text-muted-foreground text-pretty">Scan the tenant to see where this setting is configured.</p>}
+    {scannedAt && <p className="mt-2 text-xs text-muted-foreground text-pretty">Saved scan: <time dateTime={scannedAt} title={new Date(scannedAt).toLocaleString()}>{relativeAge(scannedAt)}</time></p>}
     {data?.scannedAt && <>
-      <p className="mt-2 text-xs text-muted-foreground text-pretty">Saved scan: <time dateTime={data.scannedAt}>{new Date(data.scannedAt).toLocaleString()}</time></p>
       {data.partial && <p className="mt-1 text-xs text-amber-800 text-pretty">Some policies could not be read or shown.</p>}
       {!!data.policies.length && <ul className="mt-2 max-h-80 divide-y divide-border overflow-y-auto">
         {data.policies.map((policy, index) => <li key={index} className="py-2 text-[13px]">

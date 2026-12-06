@@ -1,4 +1,4 @@
-import { EXPLORER_PAGE_SIZE, type ExplorerCatalogPage, type ExplorerSetting } from "../../shared/intune/settings-explorer"
+import { EXPLORER_PAGE_SIZE, type ExplorerCatalogCategories, type ExplorerCatalogPage, type ExplorerSetting } from "../../shared/intune/settings-explorer"
 import { createHash } from "node:crypto"
 import { open } from "node:fs/promises"
 import { join } from "node:path"
@@ -164,10 +164,13 @@ export async function catalogNames(ids: Iterable<string>): Promise<CatalogNames 
 
 interface SearchEntry {
   setting: ExplorerSetting
+  name: string
+  id: string
+  path: string
   text: string
 }
 
-const searchIndex = new WeakMap<CatalogFile, { entries: SearchEntry[]; categories: string[] }>()
+const searchIndex = new WeakMap<CatalogFile, { entries: SearchEntry[]; byId: Map<string, ExplorerSetting>; categories: string[] }>()
 
 function indexOf(catalog: CatalogFile) {
   const cached = searchIndex.get(catalog)
@@ -181,20 +184,51 @@ function indexOf(catalog: CatalogFile) {
     const name = typeof entry.n === "string" && entry.n && entry.n !== GENERIC_GROUP_NAME ? entry.n : definitionLabel(id)
     const description = typeof entry.d === "string" ? entry.d : ""
     const options = isRecord(entry.o) ? Object.values(entry.o).filter((label): label is string => typeof label === "string" && !!label) : []
-    return [{ setting: { id, name, category, description, options }, text: [id, name, category, description].join("\n").toLowerCase() }]
+    return [{
+      setting: { id, name, category, description, options },
+      name: name.toLowerCase().replace(/\s+/g, " ").trim(), id: id.toLowerCase(), path: category.toLowerCase(),
+      text: [id, name, category, description].join("\n").toLowerCase(),
+    }]
   }).sort((a, b) => a.setting.name.localeCompare(b.setting.name) || a.setting.id.localeCompare(b.setting.id))
-  const index = { entries, categories: [...new Set(entries.map(entry => entry.setting.category).filter(Boolean))].sort((a, b) => a.localeCompare(b)) }
+  const index = {
+    entries,
+    byId: new Map(entries.map(({ setting }) => [setting.id, setting])),
+    categories: [...new Set(entries.map(entry => entry.setting.category).filter(Boolean))].sort((a, b) => a.localeCompare(b)),
+  }
   searchIndex.set(catalog, index)
   return index
 }
 
+export async function settingsCatalogCategories(): Promise<ExplorerCatalogCategories> {
+  const loaded = await loadSettingsCatalog()
+  return loaded ? { available: true, categories: indexOf(loaded.catalog).categories } : { available: false, categories: [] }
+}
+
+export async function getSettingsCatalogEntry(id: string): Promise<ExplorerSetting | null> {
+  const loaded = await loadSettingsCatalog()
+  return loaded ? indexOf(loaded.catalog).byId.get(id) ?? null : null
+}
+
+function relevance(entry: SearchEntry, query: string, words: string[]): number {
+  if (entry.name === query) return 0
+  if (entry.name.startsWith(query)) return 1
+  if (words.every(word => entry.name.includes(word))) return 2
+  if (words.every(word => entry.id.includes(word))) return 3
+  if (words.every(word => entry.path.includes(word))) return 4
+  return 5
+}
+
 export async function searchSettingsCatalog(query: string, category: string, requestedPage: number): Promise<ExplorerCatalogPage> {
   const loaded = await loadSettingsCatalog()
-  if (!loaded) return { available: false, entries: [], categories: [], total: 0, page: 0 }
-  const { entries, categories } = indexOf(loaded.catalog)
+  if (!loaded) return { available: false, entries: [], total: 0, page: 0 }
+  const { entries } = indexOf(loaded.catalog)
   const words = query.toLowerCase().trim().split(/\s+/).filter(Boolean)
-  const matches = entries.filter(entry => (!category || entry.setting.category === category) && words.every(word => entry.text.includes(word)))
+  const normalized = words.join(" ")
+  const filtered = entries.filter(entry => (!category || entry.setting.category === category) && words.every(word => entry.text.includes(word)))
+  const matches = normalized
+    ? filtered.map(entry => ({ entry, rank: relevance(entry, normalized, words) })).sort((a, b) => a.rank - b.rank).map(({ entry }) => entry)
+    : filtered
   const page = Math.max(0, Math.min(requestedPage, Math.ceil(matches.length / EXPLORER_PAGE_SIZE) - 1))
   const start = page * EXPLORER_PAGE_SIZE
-  return { available: true, entries: matches.slice(start, start + EXPLORER_PAGE_SIZE).map(entry => entry.setting), categories, total: matches.length, page }
+  return { available: true, entries: matches.slice(start, start + EXPLORER_PAGE_SIZE).map(entry => entry.setting), total: matches.length, page }
 }
