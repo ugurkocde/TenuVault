@@ -115,8 +115,7 @@ describe("What's new announcement", () => {
     roots.push(root)
     act(() => root.render(createElement(WhatsNewProvider, null, createElement(WhatsNewDialog, { open: true, onOpenChange: () => undefined }))))
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
-    expect(document.body.querySelector('[role="status"]')?.textContent).toBe(error)
-    expect(document.body.querySelector('[role="alert"]')).toBeNull()
+    expect(document.body.querySelector('p[role="alert"]')?.textContent).toBe(error)
 
     const done = [...document.body.querySelectorAll("button")].find((button) => button.textContent === "Done")!
     await act(async () => { done.click() })

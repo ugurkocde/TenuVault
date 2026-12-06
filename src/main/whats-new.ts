@@ -256,6 +256,9 @@ export class WhatsNew {
         const text = await readTextCapped(response, MAX_RESPONSE_BYTES)
         if (text === null) throw new Error("The Atom feed was larger than expected.")
         releases = parseAtomReleases(text)
+        const atomVersions = new Set(releases.map((release) => release.version))
+        const cached = this.cache ?? this.storedCache()
+        if (cached) releases.push(...cached.releases.filter((release) => !atomVersions.has(release.version)))
       } catch {
         const cached = this.storedCache()
         if (cached) {

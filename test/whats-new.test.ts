@@ -252,6 +252,31 @@ describe("WhatsNew", () => {
     expect(fetchImpl).toHaveBeenCalledTimes(2)
   })
 
+  it("keeps older cached releases when the Atom feed only has newer entries", async () => {
+    const fetchReleases = vi.fn<typeof fetch>().mockResolvedValue(
+      Response.json(RELEASES.filter((entry) => !entry.prerelease)),
+    )
+    const { store, whatsNew } = service("0.3.1", "0.3.0", fetchReleases)
+    await whatsNew.state()
+
+    const feed = `<feed xmlns="http://www.w3.org/2005/Atom"><entry>
+      <link rel="alternate" href="https://github.com/ugurkocde/TenuVault/releases/tag/v0.3.2"/>
+      <title>0.3.2</title>
+      <updated>2026-10-30T03:24:50Z</updated>
+    </entry></feed>`
+    const fetchImpl = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(null, { status: 403 }))
+      .mockResolvedValueOnce(new Response(feed))
+    const state = await new WhatsNew(store, { currentVersion: () => "0.3.1", fetchImpl }).state()
+
+    expect(state.entries.map((entry) => entry.version)).toEqual(["0.3.2", "0.3.1", "0.3.0"])
+    expect(JSON.parse(store.get("app.whatsNewCache.v2") ?? "null")?.releases).toMatchObject([
+      { version: "0.3.2" },
+      { version: "0.3.1" },
+      { version: "0.3.0" },
+    ])
+  })
+
   it("falls back to the cached releases when GitHub cannot be reached", async () => {
     const { store, whatsNew } = service("0.3.1", "0.3.0")
     await whatsNew.state()
