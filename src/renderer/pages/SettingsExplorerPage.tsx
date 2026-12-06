@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query"
-import { BookOpen, Copy } from "lucide-react"
+import { BookOpen, Copy, ExternalLink } from "lucide-react"
 import { useLocation, useSearchParams } from "react-router-dom"
 import { Button } from "~/components/ui/button"
 import { SettingValue } from "~/components/settings/setting-display"
-import { EXPLORER_PAGE_SIZE, settingScope, type ExplorerCatalogCategories, type ExplorerCatalogPage, type ExplorerSetting, type ExplorerTenantSettings } from "../../shared/intune/settings-explorer"
+import { adminCenterLink, inTenant } from "../../shared/intune/admin-links"
+import { EXPLORER_PAGE_SIZE, settingScope, type ExplorerCatalogCategories, type ExplorerCatalogPage, type ExplorerSetting, type ExplorerTenantSettings, type ExplorerUsage } from "../../shared/intune/settings-explorer"
 import type { TenantConflictScanResult } from "../../shared/oib/tenant-conflicts"
 import { FilterSelect, SearchInput } from "../components/FilterControls"
 import { errorText, oibRequest, useOibTenant, type OibTenant } from "../components/oib/common"
+import { OibMark } from "../components/oib/OibMark"
 
 const panel = "rounded-3xl bg-card p-5 shadow-[0_1px_2px_rgba(22,21,20,0.04)]"
 const detailPanel = `${panel} lg:sticky lg:top-6 lg:max-h-[calc(100vh-3rem)] lg:overflow-y-auto`
@@ -31,6 +33,17 @@ function shortPath(path: string) {
   const parts = path.split(" › ")
   return parts.length > 2 ? `… › ${parts.slice(-2).join(" › ")}` : path
 }
+
+/** The value most policies set; rows that set anything else are highlighted. */
+function commonValue(policies: ExplorerUsage[]) {
+  const counts = new Map<string, number>()
+  for (const policy of policies) for (const value of new Set(policy.values)) counts.set(value, (counts.get(value) ?? 0) + 1)
+  const preferred = policies.find(policy => policy.oib)?.values[0]
+  return [...counts].reduce<[string, number] | undefined>((best, entry) =>
+    !best || entry[1] > best[1] || (entry[1] === best[1] && entry[0] === preferred) ? entry : best, undefined)?.[0]
+}
+
+const PLATFORM_BY_SCOPE = { Device: "windows10", User: "windows10", Apple: "macOS", Linux: "linux" } as const
 
 function relativeAge(value: string) {
   const minutes = Math.floor(Math.max(0, Date.now() - Date.parse(value)) / 60_000)
@@ -270,16 +283,41 @@ function TenantSettingUsage({ tenant, settingId, scanState, scan }: { tenant: Oi
     {scannedAt && <p className="mt-2 text-xs text-muted-foreground text-pretty">Saved scan: <time dateTime={scannedAt} title={new Date(scannedAt).toLocaleString()}>{relativeAge(scannedAt)}</time></p>}
     {data?.scannedAt && <>
       {data.partial && <p className="mt-1 text-xs text-amber-800 text-pretty">Some policies could not be read or shown.</p>}
-      {!!data.policies.length && <ul className="mt-2 max-h-80 divide-y divide-border overflow-y-auto">
-        {data.policies.map((policy, index) => <li key={index} className="py-2 text-[13px]">
-          <div className="flex flex-wrap justify-between gap-2">
-            <span className="text-[13px] font-medium text-balance">{policy.name}</span>
-            <span className="text-xs text-muted-foreground">{assignmentText[policy.assignment]}</span>
-          </div>
-          <ul className="text-[13px] text-muted-foreground">{policy.values.map(value => <li key={value}><SettingValue value={value} /></li>)}</ul>
-        </li>)}
-      </ul>}
+      {!!data.policies.length && <PolicyRows policies={data.policies} settingId={settingId} tenantId={tenant.tenantId} />}
       {!data.policies.length && <p className="mt-2 text-[13px] text-muted-foreground text-pretty">No policies in the saved scan configure this setting.</p>}
     </>}
   </section>
+}
+
+function PolicyRows({ policies, settingId, tenantId }: { policies: ExplorerUsage[]; settingId: string; tenantId: string }) {
+  const common = commonValue(policies)
+  const differs = (policy: ExplorerUsage) => policy.values.some(value => value !== common)
+  const mixed = policies.some(differs)
+  const scope = settingScope(settingId)
+  const platforms = scope ? PLATFORM_BY_SCOPE[scope] : "windows10"
+  return <>
+    {mixed && <p className="mt-2 text-xs text-amber-800 text-pretty dark:text-amber-300">These policies set different values. Rows marked Different value set something other than the most common value.</p>}
+    <ul className="mt-2 max-h-80 divide-y divide-border overflow-y-auto">
+      {policies.map((policy, index) => {
+        const link = policy.id ? adminCenterLink(policy.folder, policy.id, { platforms }) : undefined
+        const different = mixed && differs(policy)
+        return <li key={`${policy.id}:${index}`} className={`py-2 pr-1 text-[13px] ${different ? "border-l-2 border-amber-500 pl-2" : ""}`}>
+          <div className="flex flex-wrap justify-between gap-2">
+            <span className="flex min-w-0 flex-wrap items-center gap-1.5">
+              <span className="text-[13px] font-medium text-balance">{policy.name}</span>
+              {policy.oib && <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-border px-1.5 text-[11px] text-foreground/80" title="Deployed from OpenIntuneBaseline"><OibMark className="h-3 w-3" />OIB</span>}
+            </span>
+            <span className="text-xs text-muted-foreground">{assignmentText[policy.assignment]}</span>
+          </div>
+          <ul className="text-[13px] text-muted-foreground">{policy.values.map(value => <li key={value} className={different && value !== common ? "text-amber-800 dark:text-amber-300" : undefined}>
+            <SettingValue value={value} />{different && value !== common && <span className="ml-2 text-xs">Different value</span>}
+          </li>)}</ul>
+          {policy.id && <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
+            <span className="min-w-0 break-all">Policy ID <code>{policy.id}</code></span>
+            {link && <a className="inline-flex items-center gap-1 text-blue-700 hover:underline dark:text-blue-400" href={inTenant(link.url, tenantId)} target="_blank" rel="noreferrer">Open in Intune<ExternalLink className="h-3 w-3" aria-hidden="true" /></a>}
+          </div>}
+        </li>
+      })}
+    </ul>
+  </>
 }

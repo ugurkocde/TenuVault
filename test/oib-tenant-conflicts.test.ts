@@ -257,7 +257,7 @@ describe("live tenant conflict scan and cache", () => {
     const parse = vi.spyOn(JSON, "parse")
     try {
       const cached = await usage("only-external")
-      expect(cached).toMatchObject({ policies: [{ name: "external", assignment: "assigned", values: ["Enabled"] }] })
+      expect(cached).toMatchObject({ policies: [{ name: "external", assignment: "assigned", values: ["Enabled"], id: external.id, folder, oib: false }] })
       expect(await usage("hidden")).toMatchObject({ policies: [{ values: ["Value hidden"] }] })
       expect(await usage("only-external")).toEqual(cached)
       expect(parse.mock.calls.filter(([value]) => value === raw)).toHaveLength(1)

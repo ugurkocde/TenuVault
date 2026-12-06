@@ -50,7 +50,11 @@ beforeEach(() => {
     if (body.action === "settings-explorer-get") return Response.json(await getSettingsCatalogEntry(body.id))
     if (body.action === "oib-conflict-scan") return runScan()
     if (body.action === "settings-explorer-usage") return Response.json(scanned && body.tenantId === tenant.tenantId
-      ? { scannedAt, partial: false, policies: [{ name: "Example policy", assignment: "assigned", values: ["High Plus"] }] }
+      ? { scannedAt, partial: false, policies: [
+        { name: "Example policy", assignment: "assigned", values: ["High Plus"], id: "policy-1", folder: "ConfigurationPolicies", oib: true },
+        { name: "Second policy", assignment: "assigned", values: ["High Plus"], id: "policy-2", folder: "ConfigurationPolicies", oib: false },
+        { name: "Pilot policy", assignment: "unassigned", values: ["Default State"], id: "policy-3", folder: "ConfigurationPolicies", oib: false },
+      ] }
       : { scannedAt: null, partial: false, policies: [] })
     throw new Error("Unexpected request")
   }))
@@ -265,6 +269,16 @@ it("shows setting details and cached tenant policies, with a copy button and an 
   expect(detail.querySelector("time")?.dateTime).toBe(scannedAt)
   expect(detail.querySelector("time")?.title).toBe(new Date(scannedAt).toLocaleString())
   expect(requests.filter(entry => entry.action === "oib-conflict-scan")).toEqual([{ action: "oib-conflict-scan", tenantId: tenant.tenantId, appId: tenant.appId }])
+  const rows = [...detail.querySelectorAll("li")].filter(row => row.querySelector("code"))
+  expect(rows.map(row => row.querySelector("code")?.textContent)).toEqual(["policy-1", "policy-2", "policy-3"])
+  expect(rows[0]!.textContent).toContain("OIB")
+  expect(rows[1]!.textContent).not.toContain("OIB")
+  const link = rows[0]!.querySelector("a")!
+  expect(link.href).toContain(`https://intune.microsoft.com/#@${tenant.tenantId}/view/`)
+  expect(link.href).toContain("policyId/policy-1")
+  expect(link.target).toBe("_blank")
+  expect(rows.map(row => row.textContent?.includes("Different value"))).toEqual([false, false, true])
+  expect(detail.textContent).toContain("These policies set different values.")
   await render({ ...tenant, tenantId: "tenant-b" })
   await settle(() => expect(detail.textContent).toContain("Scan the tenant to see where"))
   expect(detail.textContent).not.toContain("Example policy")

@@ -30,6 +30,11 @@ export interface ExplorerUsage {
   name: string
   assignment: "assigned" | "unassigned" | "unknown"
   values: string[]
+  /** Intune policy ID and registry folder, for the admin center link. */
+  id: string
+  folder: string
+  /** Deployed from OpenIntuneBaseline. */
+  oib: boolean
 }
 
 export interface ExplorerTenantSettings {

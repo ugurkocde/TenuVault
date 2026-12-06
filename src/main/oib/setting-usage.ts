@@ -90,7 +90,7 @@ export function explorerTenantSettings(scan: TenantConflictScan | null, id: stri
   const values = settingsById(scan).get(id)
   const policies = scan.policies.flatMap(policy => {
     const items = values?.get(policy.key)
-    return items ? [{ name: policy.name, assignment: policy.assignments.state, values: items }] : []
+    return items ? [{ name: policy.name, assignment: policy.assignments.state, values: items, id: policy.id, folder: policy.folder, oib: policy.origin === "oib" }] : []
   }).sort((a, b) => a.name.localeCompare(b.name))
   const partial = !!scan.settingsLimited || policies.length > MAX_DETAIL_POLICIES ||
     scan.coverage.some(coverage => coverage.folder === "ConfigurationPolicies" && coverage.read < coverage.listed) ||
