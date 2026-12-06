@@ -562,8 +562,10 @@ export async function createUpgradeChangeSet(deps: FeatureDeps, tenantId: string
   const sourceLabel = { tenantId: null, objectId: null, version: upgrade.to.commit ?? upgrade.to.reference, label: upgrade.to.reference }
   for (const policy of selected) {
     // Without a selection, a large upgrade is split: this change set takes the first policies that
-    // fill it, and the rest stay waiting for the next one.
-    if (!input.policyKeys && operations.length >= MAX_OPERATIONS) break
+    // fill it, and the rest stay waiting for the next one. Matched policies past the cap are still
+    // merged, so one that needs no write is settled now instead of leaving an empty next batch.
+    const full = !input.policyKeys && operations.length >= MAX_OPERATIONS
+    if (full && policy.kind !== "matched") continue
     const release = upstream.policies.find((entry) => entry.key === policy.key)
     if (policy.kind === "added") {
       if (!release?.snapshot) throw new FeatureError(`The release content of "${policy.name}" is missing.`, 409)
@@ -598,11 +600,14 @@ export async function createUpgradeChangeSet(deps: FeatureDeps, tenantId: string
       throw new FeatureError(`"${policy.name}" cannot be merged: ${error instanceof Error ? error.message : String(error)}`, 409)
     }
     merged = replaceTenantVariables(merged, tenantId)
-    deviationsByPolicy[policy.key] = deviations(expected, merged)
+    const policyDeviations = deviations(expected, merged)
     if (policyHash(merged) === policy.localHash) {
+      deviationsByPolicy[policy.key] = policyDeviations
       unchanged.push(policy.key)
       continue
     }
+    if (full) continue
+    deviationsByPolicy[policy.key] = policyDeviations
     operations.push({ policyKey: policy.key, folder: FOLDER, action: "update", targetId: policy.objectId, proposed: merged, assignments: null, source: sourceLabel })
   }
   if (!operations.length) throw new FeatureError(unchanged.length ? "The selected policies already match the merged result; nothing to write." : "Select at least one policy.", 409)
