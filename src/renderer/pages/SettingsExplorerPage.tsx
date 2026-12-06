@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react"
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query"
 import { BookOpen, Copy, ExternalLink } from "lucide-react"
 import { Link, useLocation, useSearchParams } from "react-router-dom"
@@ -124,10 +124,30 @@ export function SettingsExplorer({ tenant }: { tenant: OibTenant | null }) {
     return () => clearTimeout(timer)
   }, [query, urlQuery, setParam])
 
-  function turnPage(next: number) {
+  const searchArea = useRef<HTMLElement>(null)
+  const list = useRef<HTMLUListElement>(null)
+  // After a page turn, focus moves into the new page so keyboard users stay in the list.
+  const pendingFocus = useRef<{ at: "first" | "last"; open: boolean } | null>(null)
+
+  function turnPage(next: number, focus: { at: "first" | "last"; open: boolean } = { at: "first", open: false }) {
+    pendingFocus.current = focus
     setPagination({ key: pageKey, page: next })
     resultsTop.current?.scrollIntoView?.({ block: "nearest" })
   }
+
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key !== "/" || event.ctrlKey || event.metaKey || event.altKey || event.defaultPrevented) return
+      const target = event.target as HTMLElement | null
+      if (target?.closest("input, textarea, select, [contenteditable=''], [contenteditable='true'], [role='dialog']")) return
+      const input = searchArea.current?.querySelector<HTMLInputElement>('input[aria-label="Search settings"]')
+      if (!input) return
+      event.preventDefault()
+      input.focus()
+    }
+    document.addEventListener("keydown", onKeyDown)
+    return () => document.removeEventListener("keydown", onKeyDown)
+  }, [])
 
   const scanState = tenant ? tenantScans[tenant.tenantId] : undefined
   async function scan() {
@@ -183,6 +203,31 @@ export function SettingsExplorer({ tenant }: { tenant: OibTenant | null }) {
   })
   const data = results.data
   const pages = Math.ceil((data?.total ?? 0) / EXPLORER_PAGE_SIZE)
+  const rows = () => [...list.current?.querySelectorAll<HTMLButtonElement>("button[aria-pressed]") ?? []]
+
+  useEffect(() => {
+    const focus = pendingFocus.current
+    if (!focus || !data || results.isPlaceholderData) return
+    pendingFocus.current = null
+    const all = rows()
+    const row = focus.at === "first" ? all[0] : all.at(-1)
+    row?.focus()
+    if (focus.open) row?.click()
+  }, [data, results.isPlaceholderData])
+
+  function onListKeyDown(event: ReactKeyboardEvent<HTMLUListElement>) {
+    if ((event.key !== "ArrowDown" && event.key !== "ArrowUp") || !data) return
+    const all = rows()
+    const index = all.indexOf(document.activeElement as HTMLButtonElement)
+    if (index < 0) return
+    event.preventDefault()
+    const next = index + (event.key === "ArrowDown" ? 1 : -1)
+    if (all[next]) {
+      all[next].focus()
+      all[next].click()
+    } else if (next < 0 && data.page > 0 && !results.isFetching) turnPage(data.page - 1, { at: "last", open: true })
+    else if (next >= all.length && data.page + 1 < pages && !results.isFetching) turnPage(data.page + 1, { at: "first", open: true })
+  }
 
   return <div className="mx-auto max-w-7xl space-y-5 p-6 lg:p-8">
     <header>
@@ -190,7 +235,7 @@ export function SettingsExplorer({ tenant }: { tenant: OibTenant | null }) {
       <p className="mt-1 text-sm text-muted-foreground text-pretty">Browse Intune settings and see which policies configure them.</p>
     </header>
     <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
-      <section className={panel} aria-label="Catalog search">
+      <section className={panel} aria-label="Catalog search" ref={searchArea}>
         <div className="flex flex-wrap gap-2" ref={resultsTop}>
           <SearchInput className="min-w-0 flex-1 basis-52 sm:w-auto" label="Search settings" value={query} onChange={value => setQuery(value.slice(0, 200))} placeholder="Search settings" />
           {categories.length > 0 && <CategoryPicker categories={categories} value={category} onChange={value => setParam("category", value)} />}
@@ -214,7 +259,7 @@ export function SettingsExplorer({ tenant }: { tenant: OibTenant | null }) {
         {data?.available && <>
           <p role="status" className="mt-3 text-xs text-muted-foreground text-pretty">{data.total ? `${data.total.toLocaleString()} ${data.total === 1 ? "setting" : "settings"}`
             : data.scanned === false ? "No saved scan of this tenant yet. Choose a setting and select Scan tenant to use this filter." : "No settings match your search."}</p>
-          <ul className="mt-1 divide-y divide-border" aria-busy={results.isFetching}>
+          <ul ref={list} className="mt-1 divide-y divide-border" aria-busy={results.isFetching} aria-label="Settings" aria-describedby="settings-explorer-keys" onKeyDown={onListKeyDown}>
             {data.entries.map(setting => <li key={setting.id}>
               <button type="button" aria-pressed={selectedId === setting.id} className="block w-full rounded-lg px-2 py-2 text-left hover:bg-accent aria-pressed:bg-accent aria-pressed:shadow-[inset_2px_0_0_var(--primary)] focus-visible:outline focus-visible:outline-2" onClick={() => {
                 queryClient.setQueryData(["settings-explorer-get", setting.id], setting)
@@ -229,6 +274,7 @@ export function SettingsExplorer({ tenant }: { tenant: OibTenant | null }) {
               </button>
             </li>)}
           </ul>
+          <p id="settings-explorer-keys" className="sr-only">Use the up and down arrow keys to move through settings. Press slash to search.</p>
           {pages > 1 && <div className="mt-3 flex items-center justify-between gap-2 text-xs">
             <Button type="button" size="sm" variant="outline" disabled={!data.page || results.isFetching} onClick={() => turnPage(data.page - 1)}>Previous</Button>
             <span>Page {data.page + 1} of {pages}</span>
