@@ -184,7 +184,7 @@ export function parseCloudStatus(value: unknown, tenantId: string, auditStatus?:
 export const PLAIN_CLOUD_RUNBOOK = "1.2.0"
 
 /** The minimum runbook that backs up the latest supported Intune types. */
-export const COVERAGE_CLOUD_RUNBOOK = "1.9.0"
+export const COVERAGE_CLOUD_RUNBOOK = "1.10.0"
 
 /** Whether the reported runbook predates the minimum version. Unknown versions are not flagged. */
 export function cloudRunbookNeedsUpgrade(version: string, minimum = COVERAGE_CLOUD_RUNBOOK): boolean {
