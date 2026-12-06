@@ -2146,8 +2146,13 @@ function ConvertFrom-TvJson {
 function ConvertTo-TvPsObject {
     param([AllowNull()][object]$Value)
     if ($Value -is [System.Collections.IDictionary]) {
+        # psbase.Keys, so a JSON property named Keys cannot hide the key list. Names that differ only
+        # in case are refused, as ConvertFrom-Json does, instead of one silently replacing the other.
         $object = [ordered]@{}
-        foreach ($key in $Value.Keys) { $object[$key] = ConvertTo-TvPsObject $Value[$key] }
+        foreach ($key in $Value.psbase.Keys) {
+            if ($object.Contains($key)) { throw "The JSON names the property '$key' twice with different case." }
+            $object[$key] = ConvertTo-TvPsObject $Value[$key]
+        }
         return [pscustomobject]$object
     }
     if ($Value -is [object[]]) {
