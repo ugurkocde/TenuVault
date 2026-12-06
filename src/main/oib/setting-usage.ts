@@ -90,10 +90,15 @@ export function explorerTenantSettings(scan: TenantConflictScan | null, id: stri
   const values = settingsById(scan).get(id)
   const policies = scan.policies.flatMap(policy => {
     const items = values?.get(policy.key)
-    return items ? [{ name: policy.name, assignment: policy.assignments.state, values: items }] : []
+    return items ? [{ name: policy.name, assignment: policy.assignments.state, values: items, id: policy.id, folder: policy.folder, oib: policy.origin === "oib" }] : []
   }).sort((a, b) => a.name.localeCompare(b.name))
   const partial = !!scan.settingsLimited || policies.length > MAX_DETAIL_POLICIES ||
     scan.coverage.some(coverage => coverage.folder === "ConfigurationPolicies" && coverage.read < coverage.listed) ||
     scan.coverage.some(coverage => coverage.folder === "ConfigurationPolicies" && coverage.status === "unreadable")
   return { scannedAt: scan.scannedAt, partial, policies: policies.slice(0, MAX_DETAIL_POLICIES) }
+}
+
+/** Setting IDs the saved scan found configured in at least one policy, or null without a scan. */
+export function configuredSettingIds(scan: TenantConflictScan | null): ReadonlySet<string> | null {
+  return scan?.settings ? new Set(settingsById(scan).keys()) : null
 }

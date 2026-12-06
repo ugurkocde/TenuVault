@@ -52,12 +52,28 @@ it('masks the error in ZIP metadata for an older failed backup without writing t
   expect(fetcher.mock.calls.every(([input, init]) => new URL(String(input)).hostname.endsWith('.microsoftonline.com') || (init?.method ?? 'GET') === 'GET')).toBe(true)
 })
 
+it("refuses another tenant's backup before listing or counting its files", async () => {
+  const lists: string[] = []
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const url = new URL(String(input))
+    if (url.hostname === 'login.microsoftonline.com') return Response.json({ access_token: 'test' })
+    if (url.searchParams.get('comp') === 'list') { lists.push(url.href); return new Response(`<Blobs>${blob(`${args.backupId}/DeviceConfigurations/A.json`, MAX + 1)}</Blobs>`) }
+    if (url.pathname.endsWith('/metadata.json')) return Response.json({ TenantId: '22222222-2222-2222-2222-222222222222' })
+    return new Response('', { status: 404 })
+  }))
+  const response = await download(request())
+  expect(response.status).toBe(403)
+  expect(JSON.stringify(await response.json())).not.toContain('bytes')
+  expect(lists).toEqual([])
+})
+
 it('refuses an over-limit listing before fetching any file body', async () => {
   const bodyFetches = stubListing(blob(`${args.backupId}/DeviceConfigurations/A.json`, MAX + 1))
   const response = await download(request())
   expect(response.status).toBe(413)
   expect((await response.json()).error).toContain('128 MiB')
-  expect(bodyFetches).toEqual([])
+  // Only the ownership files are read before the refusal, never a snapshot.
+  expect(bodyFetches.filter(path => !/\/(metadata|\.tenuvault-owner)\.json$/.test(path))).toEqual([])
 })
 
 it('refuses a listing over the file count cap when lengths are unavailable', async () => {
@@ -66,7 +82,8 @@ it('refuses a listing over the file count cap when lengths are unavailable', asy
   const response = await download(request())
   expect(response.status).toBe(413)
   expect((await response.json()).error).toContain(String(MAX_BACKUP_ARCHIVE_FILES))
-  expect(bodyFetches).toEqual([])
+  // Only the ownership files are read before the refusal, never a snapshot.
+  expect(bodyFetches.filter(path => !/\/(metadata|\.tenuvault-owner)\.json$/.test(path))).toEqual([])
 })
 
 it('refuses when a fetched body exceeds the limit its listing size understated', async () => {

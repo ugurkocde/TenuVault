@@ -1,4 +1,4 @@
-import { EXPLORER_PAGE_SIZE, type ExplorerCatalogCategories, type ExplorerCatalogPage, type ExplorerSetting } from "../../shared/intune/settings-explorer"
+import { EXPLORER_PAGE_SIZE, settingScope, type ExplorerCatalogCategories, type ExplorerCatalogPage, type ExplorerSetting, type SettingScope } from "../../shared/intune/settings-explorer"
 import { createHash } from "node:crypto"
 import { open } from "node:fs/promises"
 import { join } from "node:path"
@@ -218,13 +218,21 @@ function relevance(entry: SearchEntry, query: string, words: string[]): number {
   return 5
 }
 
-export async function searchSettingsCatalog(query: string, category: string, requestedPage: number): Promise<ExplorerCatalogPage> {
+export interface CatalogFilter {
+  scope?: SettingScope
+  /** Only these setting IDs, such as the ones a saved tenant scan found configured. */
+  ids?: ReadonlySet<string>
+}
+
+export async function searchSettingsCatalog(query: string, category: string, requestedPage: number, filter: CatalogFilter = {}): Promise<ExplorerCatalogPage> {
   const loaded = await loadSettingsCatalog()
   if (!loaded) return { available: false, entries: [], total: 0, page: 0 }
   const { entries } = indexOf(loaded.catalog)
   const words = query.toLowerCase().trim().split(/\s+/).filter(Boolean)
   const normalized = words.join(" ")
-  const filtered = entries.filter(entry => (!category || entry.setting.category === category) && words.every(word => entry.text.includes(word)))
+  const filtered = entries.filter(entry => (!category || entry.setting.category === category) &&
+    (!filter.scope || settingScope(entry.setting.id) === filter.scope) && (!filter.ids || filter.ids.has(entry.setting.id)) &&
+    words.every(word => entry.text.includes(word)))
   const matches = normalized
     ? filtered.map(entry => ({ entry, rank: relevance(entry, normalized, words) })).sort((a, b) => a.rank - b.rank).map(({ entry }) => entry)
     : filtered

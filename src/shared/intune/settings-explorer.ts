@@ -11,6 +11,8 @@ export interface ExplorerCatalogPage {
   entries: ExplorerSetting[]
   total: number
   page: number
+  /** With the configured-in-tenant filter: whether the tenant has a saved scan to filter by. */
+  scanned?: boolean
 }
 
 export interface ExplorerCatalogCategories {
@@ -18,7 +20,10 @@ export interface ExplorerCatalogCategories {
   categories: string[]
 }
 
-export function settingScope(id: string): "Device" | "User" | "Apple" | "Linux" | null {
+export const SETTING_SCOPES = ["Device", "User", "Apple", "Linux"] as const
+export type SettingScope = typeof SETTING_SCOPES[number]
+
+export function settingScope(id: string): SettingScope | null {
   if (id.startsWith("device_")) return "Device"
   if (id.startsWith("user_")) return "User"
   if (id.startsWith("com.apple.")) return "Apple"
@@ -30,6 +35,11 @@ export interface ExplorerUsage {
   name: string
   assignment: "assigned" | "unassigned" | "unknown"
   values: string[]
+  /** Intune policy ID and registry folder, for the admin center link. */
+  id: string
+  folder: string
+  /** Deployed from OpenIntuneBaseline. */
+  oib: boolean
 }
 
 export interface ExplorerTenantSettings {

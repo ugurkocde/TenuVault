@@ -45,12 +45,20 @@ beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => {
     const body = JSON.parse(String(init.body))
     requests.push(body)
-    if (body.action === "settings-explorer-search") return Response.json(await searchSettingsCatalog(body.query, body.category, body.page))
+    if (body.action === "settings-explorer-search") {
+      const configured = body.configured ? (scanned ? new Set([id]) : null) : undefined
+      const result = await searchSettingsCatalog(body.query, body.category, body.page, { scope: body.scope, ...(configured !== undefined ? { ids: configured ?? new Set() } : {}) })
+      return Response.json(configured === undefined ? result : { ...result, scanned: configured !== null })
+    }
     if (body.action === "settings-explorer-categories") return Response.json(await settingsCatalogCategories())
     if (body.action === "settings-explorer-get") return Response.json(await getSettingsCatalogEntry(body.id))
     if (body.action === "oib-conflict-scan") return runScan()
     if (body.action === "settings-explorer-usage") return Response.json(scanned && body.tenantId === tenant.tenantId
-      ? { scannedAt, partial: false, policies: [{ name: "Example policy", assignment: "assigned", values: ["High Plus"] }] }
+      ? { scannedAt, partial: false, policies: body.id === id ? [
+        { name: "Example policy", assignment: "assigned", values: ["High Plus"], id: "policy-1", folder: "ConfigurationPolicies", oib: true },
+        { name: "Second policy", assignment: "assigned", values: ["High Plus"], id: "policy-2", folder: "ConfigurationPolicies", oib: false },
+        { name: "Pilot policy", assignment: "unassigned", values: ["Default State"], id: "policy-3", folder: "ConfigurationPolicies", oib: false },
+      ] : [] }
       : { scannedAt: null, partial: false, policies: [] })
     throw new Error("Unexpected request")
   }))
@@ -95,13 +103,14 @@ async function click(text: string) {
   await act(async () => button(text).click())
 }
 
-function search(value: string) {
-  const input = searchInput()
+function type(input: HTMLInputElement, value: string) {
   act(() => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value)
     input.dispatchEvent(new Event("input", { bubbles: true }))
   })
 }
+const search = (value: string) => type(searchInput(), value)
+const categoryInput = () => container.querySelector<HTMLInputElement>('input[aria-label="Category"]')!
 
 it("debounces multiword search, filters by category and paginates without reading a tenant", async () => {
   await render(null)
@@ -122,11 +131,10 @@ it("debounces multiword search, filters by category and paginates without readin
   await settle(() => expect(container.textContent).toContain("1 setting"))
   expect(new URLSearchParams(locationSearch).get("q")).toBe("CLOUD Scan protection defender_cloudblocklevel")
   expect(container.textContent).not.toContain("Tracking prevention")
-  const filter = container.querySelector<HTMLSelectElement>('select[aria-label="Category"]')!
-  await act(async () => {
-    filter.value = "Browser"
-    filter.dispatchEvent(new Event("change", { bubbles: true }))
-  })
+  expect([...container.querySelectorAll("datalist option")].map(option => option.getAttribute("value"))).toContain("Browser")
+  type(categoryInput(), "Brow")
+  expect(new URLSearchParams(locationSearch).get("category")).toBeNull()
+  type(categoryInput(), "Browser")
   await settle(() => expect(container.textContent).toContain("No settings match your search."))
   expect(new URLSearchParams(locationSearch).get("category")).toBe("Browser")
   expect(requests.filter(entry => entry.action === "settings-explorer-categories")).toHaveLength(1)
@@ -168,11 +176,7 @@ it.each(["setting", "category"])("keeps a pending search draft after writing the
     if (parameter === "setting") {
       await click("Tracking prevention")
     } else {
-      const filter = container.querySelector<HTMLSelectElement>('select[aria-label="Category"]')!
-      await act(async () => {
-        filter.value = value
-        filter.dispatchEvent(new Event("change", { bubbles: true }))
-      })
+      type(categoryInput(), value)
     }
     expect(searchInput().value).toBe("Test")
     await act(async () => vi.advanceTimersByTime(200))
@@ -224,7 +228,7 @@ it("removes an unknown category and keeps the URL search", async () => {
   await render(null, "/settings-explorer?q=tracking&category=Unknown")
   await settle(() => expect(button("Tracking prevention")).toBeDefined())
   expect(locationSearch).toBe("?q=tracking")
-  expect(container.querySelector<HTMLSelectElement>('select[aria-label="Category"]')?.value).toBe("")
+  expect(categoryInput().value).toBe("")
 })
 
 it("retries the category list when it fails to load", async () => {
@@ -237,7 +241,7 @@ it("retries the category list when it fails to load", async () => {
   await settle(() => expect(button("Try again")?.type).toBe("button"))
   fetch.mockImplementation(original)
   await click("Try again")
-  await settle(() => expect(container.querySelector('select[aria-label="Category"]')).not.toBeNull())
+  await settle(() => expect(container.querySelector('input[aria-label="Category"]')).not.toBeNull())
 })
 
 it("shows setting details and cached tenant policies, with a copy button and an explicit scan", async () => {
@@ -257,6 +261,7 @@ it("shows setting details and cached tenant policies, with a copy button and an 
   expect(writeText).toHaveBeenCalledWith(id)
   await render(tenant)
   await settle(() => expect(detail.textContent).toContain("Scan the tenant to see where"))
+  expect(detail.textContent).not.toContain("OpenIntuneBaseline:")
   expect(requests.some(entry => entry.action === "oib-conflict-scan")).toBe(false)
   await click("Scan tenant")
   await settle(() => expect(detail.textContent).toContain("Example policy"))
@@ -264,10 +269,27 @@ it("shows setting details and cached tenant policies, with a copy button and an 
   expect(button("Rescan")).toBeDefined()
   expect(detail.querySelector("time")?.dateTime).toBe(scannedAt)
   expect(detail.querySelector("time")?.title).toBe(new Date(scannedAt).toLocaleString())
+  expect(detail.querySelector("time")?.parentElement?.nextElementSibling?.textContent)
+    .toBe("OpenIntuneBaseline: set to High Plus by 1 deployed OIB policy.")
+  expect(detail.textContent).toContain("Coverage shown here is limited to OIB policies deployed in this tenant when the scan ran.")
   expect(requests.filter(entry => entry.action === "oib-conflict-scan")).toEqual([{ action: "oib-conflict-scan", tenantId: tenant.tenantId, appId: tenant.appId }])
+  const rows = [...detail.querySelectorAll("li")].filter(row => row.querySelector("code"))
+  expect(rows.map(row => row.querySelector("code")?.textContent)).toEqual(["policy-1", "policy-2", "policy-3"])
+  expect(rows[0]!.textContent).toContain("OIB")
+  expect(rows[1]!.textContent).not.toContain("OIB")
+  const link = rows[0]!.querySelector("a")!
+  expect(link.href).toContain(`https://intune.microsoft.com/#@${tenant.tenantId}/view/`)
+  expect(link.href).toContain("policyId/policy-1")
+  expect(link.target).toBe("_blank")
+  expect(rows.map(row => row.textContent?.includes("Different value"))).toEqual([false, false, true])
+  expect(detail.textContent).toContain("These policies set different values.")
+  expect([...detail.querySelectorAll("a")].find(link => link.textContent === "See OIB policy conflicts")?.getAttribute("href")).toBe("/portal/oib")
   await render({ ...tenant, tenantId: "tenant-b" })
   await settle(() => expect(detail.textContent).toContain("Scan the tenant to see where"))
   expect(detail.textContent).not.toContain("Example policy")
+  await render(tenant)
+  await click("Test setting 0")
+  await settle(() => expect(details().textContent).toContain("OpenIntuneBaseline: no deployed OIB policy in the saved scan sets this setting."))
   Reflect.deleteProperty(navigator, "clipboard")
 })
 
@@ -344,4 +366,63 @@ it("retries the catalog and linked setting when the bundled catalog cannot be op
   await click("Try again")
   expect(requests.filter(entry => entry.action === "settings-explorer-search")).toHaveLength(2)
   expect(requests.filter(entry => entry.action === "settings-explorer-get" && entry.id === "x")).toHaveLength(2)
+})
+
+it("filters by platform and by settings configured in the saved tenant scan", async () => {
+  await render(tenant)
+  const platform = container.querySelector<HTMLSelectElement>('select[aria-label="Platform"]')!
+  await act(async () => {
+    platform.value = "Device"
+    platform.dispatchEvent(new Event("change", { bubbles: true }))
+  })
+  await settle(() => expect(container.textContent).toContain("1 setting"))
+  expect(button("Cloud Block Level")).toBeDefined()
+  expect(new URLSearchParams(locationSearch).get("scope")).toBe("Device")
+  expect(requests).toContainEqual({ action: "settings-explorer-search", query: "", category: "", page: 0, scope: "Device" })
+  await act(async () => { platform.value = ""; platform.dispatchEvent(new Event("change", { bubbles: true })) })
+  const configured = [...container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find(input => input.parentElement?.textContent?.includes("Configured in tenant"))!
+  await act(async () => configured.click())
+  await settle(() => expect(container.textContent).toContain("No saved scan of this tenant yet."))
+  expect(requests.at(-1)).toMatchObject({ configured: true, tenantId: tenant.tenantId })
+  // The filtered list is empty, so open the setting from its link to run the scan.
+  await act(async () => { void navigate(`?configured=1&setting=${id}`) })
+  await settle(() => expect(button("Scan tenant")).toBeDefined())
+  await click("Scan tenant")
+  await settle(() => expect(container.textContent).toContain("1 setting"))
+  expect(button("Cloud Block Level")).toBeDefined()
+  expect(new URLSearchParams(locationSearch).get("configured")).toBe("1")
+})
+
+it("disables the configured filter without a tenant", async () => {
+  await render(null, "/settings-explorer?configured=1")
+  const configured = [...container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find(input => input.parentElement?.textContent?.includes("Configured in tenant"))!
+  expect(configured.disabled).toBe(true)
+  expect(configured.checked).toBe(false)
+  expect(requests.filter(entry => entry.action === "settings-explorer-search").every(entry => !("configured" in entry))).toBe(true)
+})
+
+it("moves through results with the arrow keys across pages and focuses search with slash", async () => {
+  await render(null, "/settings-explorer?q=Test")
+  const key = (target: Element, name: string) => act(async () => { target.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true })) })
+  const rows = () => [...container.querySelectorAll<HTMLButtonElement>("ul button[aria-pressed]")]
+  rows()[0]!.focus()
+  await key(rows()[0]!, "ArrowDown")
+  expect(document.activeElement).toBe(rows()[1])
+  await settle(() => expect(rows()[1]!.getAttribute("aria-pressed")).toBe("true"))
+  expect(new URLSearchParams(locationSearch).get("setting")).toBeTruthy()
+  const last = rows().at(-1)!
+  last.focus()
+  await key(last, "ArrowDown")
+  await settle(() => expect(container.textContent).toContain("Page 2 of 2"))
+  await settle(() => expect(document.activeElement).toBe(rows()[0]))
+  await settle(() => expect(rows()[0]!.getAttribute("aria-pressed")).toBe("true"))
+  await key(rows()[0]!, "ArrowUp")
+  await settle(() => expect(container.textContent).toContain("Page 1 of 2"))
+  await settle(() => expect(document.activeElement).toBe(rows().at(-1)))
+  await settle(() => expect(rows().at(-1)!.getAttribute("aria-pressed")).toBe("true"))
+  await key(document.body, "/")
+  expect(document.activeElement).toBe(searchInput())
+  search("Test /")
+  await key(searchInput(), "/")
+  expect(searchInput().value).toBe("Test /")
 })

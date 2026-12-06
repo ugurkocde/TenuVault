@@ -136,6 +136,9 @@ function Get-TenuVaultEventId {
 
 function ConvertTo-TvJsonString {
     param([string]$Value)
+    # Nothing to escape, such as Base64 attachments of a few MB: the same output without the
+    # per-character loop, which Windows PowerShell runs slowly enough to outlast the blob lease.
+    if (-not [regex]::IsMatch($Value, '[\x00-\x1F"\\]')) { return '"' + $Value + '"' }
     $sb = [Text.StringBuilder]::new()
     [void]$sb.Append('"')
     # Compared by code point: a switch on the character compares strings culture aware, and
@@ -2128,7 +2131,36 @@ function ConvertFrom-TvJson {
     if ((Get-Command ConvertFrom-Json).Parameters.ContainsKey("DateKind")) {
         return $Text | ConvertFrom-Json -DateKind String
     }
+    # Windows PowerShell's ConvertFrom-Json refuses JSON over 2 MB, which state.json can reach.
+    # Its own serializer is called with a higher limit, and objects become PSCustomObjects as there.
+    if ($PSVersionTable.PSEdition -eq "Desktop") {
+        Add-Type -AssemblyName System.Web.Extensions
+        $serializer = New-Object System.Web.Script.Serialization.JavaScriptSerializer
+        $serializer.MaxJsonLength = [int]::MaxValue
+        $serializer.RecursionLimit = 100
+        return ConvertTo-TvPsObject $serializer.DeserializeObject($Text)
+    }
     return $Text | ConvertFrom-Json
+}
+
+function ConvertTo-TvPsObject {
+    param([AllowNull()][object]$Value)
+    if ($Value -is [System.Collections.IDictionary]) {
+        # psbase.Keys, so a JSON property named Keys cannot hide the key list. Names that differ only
+        # in case are refused, as ConvertFrom-Json does, instead of one silently replacing the other.
+        $object = [ordered]@{}
+        foreach ($key in $Value.psbase.Keys) {
+            if ($object.Contains($key)) { throw "The JSON names the property '$key' twice with different case." }
+            $object[$key] = ConvertTo-TvPsObject $Value[$key]
+        }
+        return [pscustomobject]$object
+    }
+    if ($Value -is [object[]]) {
+        $items = [System.Collections.Generic.List[object]]::new()
+        foreach ($item in $Value) { $items.Add((ConvertTo-TvPsObject $item)) }
+        return , $items.ToArray()
+    }
+    return $Value
 }
 
 function Set-TvBlobText {

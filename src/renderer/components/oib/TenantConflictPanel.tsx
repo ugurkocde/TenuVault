@@ -1,6 +1,7 @@
 import { SettingName } from "~/components/settings/setting-display"
 import { parseSettingValue, settingValueText } from "../../../shared/intune/setting-display"
 import { useEffect, useRef, useState } from "react"
+import { Link } from "react-router-dom"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "~/components/ui/dialog"
 import { type ConflictPolicy, type TenantConflictScan, type TenantConflictScanResult, type TenantSettingConflict } from "../../../shared/oib/tenant-conflicts"
 import { FilterChips, SearchInput } from "../FilterControls"
@@ -134,6 +135,7 @@ export function TenantConflictPanel({ tenant, refreshKey = 0 }: { tenant: OibTen
               })
             } />
             <ul className="space-y-1 text-pretty">{group.map((finding, index) => <li key={index}>{conflictSentence(finding, policies.get(finding.oibKey), policies.get(finding.otherKey))}</li>)}</ul>
+            {first.category && <Link className="inline-block text-xs font-medium text-blue-700 hover:underline" to={`/portal/settings-explorer?setting=${encodeURIComponent(first.settingId)}`}>Open in Settings Explorer</Link>}
           </li>
         })}</ul>
         {!shown.length && <p className="text-sm text-gray-500 text-pretty">No settings match these filters.</p>}

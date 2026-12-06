@@ -2784,7 +2784,12 @@ async function bootstrap(): Promise<void> {
     if (!__TV_LAB_BUILD__) updates.onLogin((authInfo, callback) => answerProxyLogin("updates", authInfo, callback))
     autoUpdateManaged ||= await updatesDisabledByPolicy()
     await initDiagnostics()
-    applyPreferences(preferences.get())
+    // Like settings:apply: a login item the system refuses must not stop the app from starting.
+    try {
+      applyPreferences(preferences.get())
+    } catch (error) {
+      console.warn("[settings] Could not apply preferences to this computer:", error)
+    }
     tray.create()
     scheduler.start()
     app.on("before-quit", startFeatures(featureDeps))

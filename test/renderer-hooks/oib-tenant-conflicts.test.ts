@@ -1,5 +1,6 @@
 import { act, createElement } from "react"
 import { createRoot, type Root } from "react-dom/client"
+import { MemoryRouter } from "react-router-dom"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { conflictSentence, TenantConflictPanel } from "../../src/renderer/components/oib/TenantConflictPanel"
 import { CONFLICT_RISKS, type ConflictRisk, type TenantConflictScan } from "../../src/shared/oib/tenant-conflicts"
@@ -55,7 +56,7 @@ afterEach(async () => {
 })
 
 async function render(selected = tenant, refreshKey = 0) {
-  await act(async () => root.render(createElement(TenantConflictPanel, { key: selected.tenantId, tenant: selected, refreshKey })))
+  await act(async () => root.render(createElement(MemoryRouter, null, createElement(TenantConflictPanel, { key: selected.tenantId, tenant: selected, refreshKey }))))
 }
 async function click(text: string) {
   const button = [...document.querySelectorAll("button")].find(entry => entry.textContent?.includes(text))
@@ -87,6 +88,8 @@ describe("OIB tenant conflict review", () => {
     const dialog = document.querySelector('[role="dialog"]')!
     expect(dialog.textContent?.match(/Protection overlapping/g)).toHaveLength(1)
     expect(dialog.textContent).toContain("'Stock protection' sets High and 'Custom protection' sets High Plus (both include the same group).")
+    const explorer = [...dialog.querySelectorAll("a")].find(link => link.textContent === "Open in Settings Explorer")
+    expect(explorer?.getAttribute("href")).toBe("/portal/settings-explorer?setting=setting_overlapping")
     const details = dialog.querySelector("details")!
     expect(details.open).toBe(false)
     expect(details.textContent).toContain("Shared group: pilot")

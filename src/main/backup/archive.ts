@@ -63,6 +63,8 @@ export async function reviewArchive(raw: Buffer): Promise<ReviewedArchive> {
   const manifest = parse('tenuvault-manifest.json'), metadata = parse('metadata.json')
   if (!object(manifest) || manifest.version !== 1 || !guid.test(manifest.sourceTenantId) || !/^backup-(?:retry-)?\d{4}-\d{2}-\d{2}-\d{6}$/.test(manifest.backupId)) throw new Error('A TenuVault export manifest with source tenant identity is required')
   if (!object(metadata) || metadata.BackupFolder !== manifest.backupId || metadata.Status !== 'Success' || metadata.Failures !== 0 || !object(metadata.Items) || !object(metadata.ItemCounts)) throw new Error('Only complete backups with item metadata can be imported')
+  // Ownership is read from metadata.TenantId first, so it must name the manifest's tenant.
+  if (metadata.TenantId !== undefined && (typeof metadata.TenantId !== 'string' || metadata.TenantId.toLowerCase() !== manifest.sourceTenantId.toLowerCase())) throw new Error('The backup metadata names another tenant than the export manifest')
   const expected = new Set<string>(); const counts: Record<string, number> = {}
   for (const [identity, item] of Object.entries(metadata.Items)) {
     const [folder, id, ...rest] = identity.split('/')
@@ -84,7 +86,7 @@ export async function importArchive(store: LocalBlobStore, archive: ReviewedArch
   try {
     // Metadata is the completion marker and must be written last.
     for (const [name, content] of [...archive.files].sort(([a], [b]) => Number(a === 'metadata.json') - Number(b === 'metadata.json'))) {
-      const data = name === 'metadata.json' ? Buffer.from(JSON.stringify({ ...JSON.parse(content.toString()), SourceTenantId: archive.tenantId, Import: { sha256: archive.digest, reviewedAt: new Date().toISOString(), provenance: 'User-reviewed ZIP; source identity is not cryptographically verified' } })) : content
+      const data = name === 'metadata.json' ? Buffer.from(JSON.stringify({ ...JSON.parse(content.toString()), TenantId: archive.tenantId, SourceTenantId: archive.tenantId, Import: { sha256: archive.digest, reviewedAt: new Date().toISOString(), provenance: 'User-reviewed ZIP; source identity is not cryptographically verified' } })) : content
       const blob = await store.put(account, container, prefix + name, data, 'application/json', true)
       written.set(blob.name, blob.etag!)
     }

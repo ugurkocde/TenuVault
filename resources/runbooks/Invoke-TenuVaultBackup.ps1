@@ -73,6 +73,9 @@ param(
 )
 
 $script:RunbookVersion = "1.9.0"
+# Managed identity tokens by value, so one that expires during a long run is replaced once.
+$script:TvMintedTokens = @{}
+$script:TvReplacedTokens = @{}
 $script:GraphBeta = "https://graph.microsoft.com/beta"
 $script:Container = "intune-backups"
 # One status blob per tenant, so status blobs never collide when tenants share tooling.
@@ -337,7 +340,9 @@ function Get-TvManagedIdentityToken {
         try {
             $response = Invoke-RestMethod -Uri $uri -Headers $headers -Method Get -TimeoutSec 30
             if (-not $response.access_token) { throw "The identity endpoint returned no access token." }
-            return [string]$response.access_token
+            $token = [string]$response.access_token
+            $script:TvMintedTokens[$token] = @{ Resource = $Resource; At = [DateTime]::UtcNow }
+            return $token
         } catch {
             $lastError = $_
             if ($attempt -lt 3) { Start-Sleep -Seconds (2 * $attempt) }
@@ -490,6 +495,7 @@ function Invoke-TvHttp {
         [long]$MaxBytes = 0,
         [int]$BudgetMs = 0
     )
+    while ($script:TvReplacedTokens.ContainsKey($Token)) { $Token = $script:TvReplacedTokens[$Token] }
     $clock = if ($BudgetMs) { [System.Diagnostics.Stopwatch]::StartNew() }
     $attempts = if ($BudgetMs) { 1 } else { 3 }
     $lastError = $null
@@ -551,6 +557,18 @@ function Invoke-TvHttp {
             throw
         } finally {
             $response.Dispose()
+        }
+        # A managed identity token that expired during a long run: take a new one and send again.
+        $minted = $script:TvMintedTokens[$Token]
+        if ($status -eq 401 -and $minted -and ([DateTime]::UtcNow - $minted.At).TotalMinutes -ge 5) {
+            # The identity endpoint caches tokens, so a 401 for another reason can return the same one.
+            # Only a token never seen before is retried, which also keeps the replacement chain acyclic.
+            $fresh = Get-TvManagedIdentityToken $minted.Resource
+            if ($fresh -cne $Token -and -not $script:TvReplacedTokens.ContainsKey($fresh)) {
+                $script:TvReplacedTokens[$Token] = $fresh
+                $PSBoundParameters["Token"] = $fresh
+                return Invoke-TvHttp @PSBoundParameters
+            }
         }
         $retryable = $status -in @(429, 500, 502, 503, 504)
         $message = "HTTP $status"
@@ -3733,12 +3751,15 @@ function Invoke-TvBackup {
                 $id = [string](Get-TvProp $item "id")
                 $displayName = Get-TvItemName $type $item
                 $fileName = Get-TvUniqueName (Get-TvSafeFileName $displayName) $id $used
+                $uploadFailed = $false
                 try {
                     $outcome = @{ Masked = $false }
                     # A list-only type's list entry already holds everything its snapshot keeps.
                     $detail = if ($type.ListOnly) { Get-TvListSnapshot $type $item } else { Read-TvObject $type $id $graphToken $outcome }
                     $body = $detail | ConvertTo-Json -Depth 100
-                    Set-TvBlob $storageAccount "$backupFolder/$($type.Folder)/$fileName.json" $body $storageToken
+                    # A storage refusal is not a Graph read refusal, so it stays out of the count below.
+                    try { Set-TvBlob $storageAccount "$backupFolder/$($type.Folder)/$fileName.json" $body $storageToken }
+                    catch { $uploadFailed = $true; throw }
                     $record = [ordered]@{ file = "$fileName.json"; hash = Get-TvSnapshotHash $detail }
                     if ($type.Folder -ceq "RoleDefinitions") {
                         $legacyRole = Get-TvRoleAssignmentSnapshot $detail -Legacy
@@ -3759,6 +3780,7 @@ function Invoke-TvBackup {
                     }
                     $items["$($type.Folder)/$id"] = $record
                     $counts[$type.Folder]++
+                    $consecutiveAuth = 0
                 } catch {
                     if ($_.Exception -is [TvHttpError] -and $_.Exception.StorageCode) { throw }
                     $failures++
@@ -3770,7 +3792,8 @@ function Invoke-TvBackup {
                     }
                     if ($_.Exception -is [TvHttpError]) {
                         if ($_.Exception.Status -eq 401) { throw [TvHttpError]::new(401, $reason) }
-                        if ($_.Exception.Status -eq 403) {
+                        if ($uploadFailed) { <# A storage error leaves the Graph refusal count as it is. #> }
+                        elseif ($_.Exception.Status -eq 403) {
                             if (++$consecutiveAuth -ge 5) { throw "Backup stopped: Microsoft Graph refused five reads in a row. Earlier policies in this run were saved; the backup is incomplete." }
                         } else { $consecutiveAuth = 0 }
                     }

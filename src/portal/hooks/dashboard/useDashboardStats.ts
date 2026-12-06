@@ -205,7 +205,14 @@ async function fetchAuditLogs(tenant: any, limit: number = 10): Promise<any[]> {
 async function fetchSchedules(tenant: any): Promise<ScheduleInfo[]> {
   const tenantId = tenant.credentials?.tenantId?.toLowerCase()
   if (!tenantId) return []
-  const schedules = await bridge.schedules.list()
+  let schedules: Awaited<ReturnType<typeof bridge.schedules.list>>
+  try {
+    schedules = await bridge.schedules.list()
+  } catch (error) {
+    // Like the other reads here: the rest of the dashboard still loads.
+    console.error("Error fetching schedules:", error)
+    return []
+  }
   return schedules
     .filter((schedule) => schedule.tenantId === tenantId)
     .map((schedule) => ({
