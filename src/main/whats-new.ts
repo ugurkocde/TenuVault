@@ -5,8 +5,9 @@ import { compareVersions, RELEASE_FEED } from "./update-provider"
 
 /**
  * Release notes for the What's new views, read from the GitHub releases the updater already
- * follows. The release script includes curated highlights when available. Stable builds
- * see stable releases and nightly builds see both channels. The newest version whose
+ * follows, with the Atom feed as a fallback for the releases API. The release script
+ * includes curated highlights when available. Stable builds see stable releases and
+ * nightly builds see both channels. The newest version whose
  * notes were shown is remembered on this machine;
  * the first run seeds it to the installed version, so notes announce future updates only.
  */
@@ -17,6 +18,7 @@ const CACHE_TTL_MS = 6 * 60 * 60 * 1000
 const MAX_RELEASES = 40
 const MAX_ENTRIES = 10
 const MAX_CHANGES = 100
+const MAX_RESPONSE_BYTES = 3_000_000
 const INTERNAL_SCOPES = new Set(["ci", "release", "docs", "seo", "test", "tests", "build", "deps", "e2e", "lab", "catalog"])
 
 const repository = `${RELEASE_FEED.owner}/${RELEASE_FEED.repo}`
@@ -123,6 +125,45 @@ function parseRelease(value: unknown): RawRelease | null {
   }
 }
 
+function decodeEntities(text: string): string {
+  const named: Record<string, string> = { lt: "<", gt: ">", amp: "&", quot: '"', apos: "'" }
+  return text.replace(/&(lt|gt|amp|quot|apos|#\d+|#[xX][\da-fA-F]+);/g, (entity, value: string) => {
+    if (!value.startsWith("#")) return named[value] ?? entity
+    const hex = value[1]?.toLowerCase() === "x"
+    const code = Number.parseInt(value.slice(hex ? 2 : 1), hex ? 16 : 10)
+    return code <= 0x10ffff ? String.fromCodePoint(code) : entity
+  })
+}
+
+function atomNotes(content: string): string {
+  const html = decodeEntities(content)
+  return Array.from(html.matchAll(/<(h[23]|li)\b[^>]*>([\s\S]*?)<\/\1>/g), ([, tag, body]) => {
+    const text = decodeEntities(body!
+      .replace(/<a\b[^>]*?\shref=(["'])(.*?)\1[^>]*>([\s\S]*?)<\/a>/gi, "[$3]($2)")
+      .replace(/<[^>]*>/g, "")).replace(/\s+/g, " ").trim()
+    const prefix = tag === "h2" ? "##" : tag === "h3" ? "###" : "-"
+    return `${prefix} ${text}`
+  }).join("\n")
+}
+
+function parseAtomReleases(feed: string): RawRelease[] {
+  if (!/<feed\b[^>]*>[\s\S]*<\/feed>\s*$/.test(feed)) throw new Error("Invalid Atom feed.")
+  return Array.from(feed.matchAll(/<entry\b[^>]*>([\s\S]*?)<\/entry>/g)).flatMap(([, entry]) => {
+    const xml = entry!
+    const link = Array.from(xml.matchAll(/<link\b([^>]*)>/g), (match) => match[1]!)
+      .find((attributes) => /\srel=(["'])alternate\1/.test(attributes))
+    const href = decodeEntities(/\shref=(["'])(.*?)\1/.exec(link ?? "")?.[2] ?? "")
+    const release = parseRelease({
+      tag_name: /\/releases\/tag\/(v[^/?#]+)$/.exec(href)?.[1],
+      name: decodeEntities(/<title\b[^>]*>([\s\S]*?)<\/title>/.exec(xml)?.[1] ?? ""),
+      published_at: /<updated>([^<]*)<\/updated>/.exec(xml)?.[1]?.trim(),
+      html_url: href,
+      body: atomNotes(/<content\b[^>]*>([\s\S]*?)<\/content>/.exec(xml)?.[1] ?? ""),
+    })
+    return release ? [release] : []
+  })
+}
+
 export class WhatsNew {
   private cache: Cache | null = null
   private loading: Promise<{ releases: RawRelease[]; error: string | null }> | null = null
@@ -187,31 +228,50 @@ export class WhatsNew {
   }
 
   private async load(): Promise<{ releases: RawRelease[]; error: string | null }> {
+    const userAgent = `TenuVault/${this.options.currentVersion()}`
+    let rateLimited = false
+    let releases: RawRelease[]
     try {
       const response = await this.fetchImpl(`https://api.github.com/repos/${repository}/releases?per_page=${MAX_RELEASES}`, {
-        headers: { Accept: "application/vnd.github+json", "User-Agent": `TenuVault/${this.options.currentVersion()}` },
+        headers: { Accept: "application/vnd.github+json", "User-Agent": userAgent },
         signal: AbortSignal.timeout(20_000),
       })
-      if (!response.ok) throw new Error(`GitHub answered ${response.status}.`)
-      const text = await readTextCapped(response, 3_000_000)
+      rateLimited = response.status === 403 || response.status === 429
+      if (!response.ok) throw new Error("GitHub releases request failed.")
+      const text = await readTextCapped(response, MAX_RESPONSE_BYTES)
       if (text === null) throw new Error("The release list was larger than expected.")
       const payload: unknown = JSON.parse(text)
       if (!Array.isArray(payload)) throw new Error("GitHub returned an unexpected release list.")
-      const releases = payload.flatMap((value) => {
+      releases = payload.flatMap((value) => {
         const release = parseRelease(value)
         return release ? [release] : []
-      }).sort((a, b) => compareVersions(b.version, a.version))
-      this.cache = { fetchedAt: this.now(), releases }
-      try { this.store.set(CACHE_KEY, JSON.stringify(this.cache)) } catch { /* The in-memory copy still serves this run. */ }
-      return { releases, error: null }
-    } catch (error) {
-      const cached = this.storedCache()
-      if (cached) {
-        this.cache = cached
-        return { releases: cached.releases, error: null }
+      })
+    } catch {
+      try {
+        const response = await this.fetchImpl(`${RELEASES_PAGE_URL}.atom`, {
+          headers: { Accept: "application/atom+xml", "User-Agent": userAgent },
+          signal: AbortSignal.timeout(20_000),
+        })
+        if (!response.ok) throw new Error("GitHub Atom request failed.")
+        const text = await readTextCapped(response, MAX_RESPONSE_BYTES)
+        if (text === null) throw new Error("The Atom feed was larger than expected.")
+        releases = parseAtomReleases(text)
+      } catch {
+        const cached = this.storedCache()
+        if (cached) {
+          this.cache = cached
+          return { releases: cached.releases, error: null }
+        }
+        const error = rateLimited
+          ? "GitHub is limiting how often the release notes can be loaded. Try again later, or read them on GitHub."
+          : "The release notes could not be loaded right now. You can read them on GitHub."
+        return { releases: [], error }
       }
-      return { releases: [], error: `The release notes could not be loaded. ${error instanceof Error ? error.message : String(error)}` }
     }
+    releases.sort((a, b) => compareVersions(b.version, a.version))
+    this.cache = { fetchedAt: this.now(), releases }
+    try { this.store.set(CACHE_KEY, JSON.stringify(this.cache)) } catch { /* The in-memory copy still serves this run. */ }
+    return { releases, error: null }
   }
 
   private storedCache(): Cache | null {

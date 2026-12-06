@@ -80,12 +80,7 @@ export function WhatsNewEntryNotes({ entry }: { entry: WhatsNewEntry }) {
 /** The notes of the recent releases of this build's channel, newest first. */
 export function WhatsNewEntries({ state }: { state: WhatsNewState }) {
   if (state.error) {
-    return (
-      <div className="space-y-3">
-        <p role="alert" className="text-sm text-red-700">{state.error}</p>
-        <p className="text-sm text-gray-700">Every release and its notes are also on GitHub.</p>
-      </div>
-    )
+    return <p role="status" className="text-sm text-gray-700">{state.error}</p>
   }
   const installed = state.entries.filter((entry) => entry.installed)
   if (!installed.length) return <p className="text-sm text-gray-500">No releases were found.</p>

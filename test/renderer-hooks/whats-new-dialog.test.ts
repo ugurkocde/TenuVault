@@ -99,13 +99,14 @@ describe("What's new announcement", () => {
   })
 
   it("does not mark the version seen when the notes failed to load", async () => {
+    const error = "The release notes could not be loaded right now. You can read them on GitHub."
     mocks.whatsNew.mockResolvedValue({
       currentVersion: "0.3.1",
       lastSeenVersion: "0.3.0",
       entries: [entry(true)],
       hasUnseen: false,
       announceStable: false,
-      error: "The release notes could not be loaded. GitHub answered 503.",
+      error,
     } satisfies WhatsNewState)
     mocks.markSeen.mockResolvedValue(stateWith(false))
     const container = document.createElement("div")
@@ -114,7 +115,8 @@ describe("What's new announcement", () => {
     roots.push(root)
     act(() => root.render(createElement(WhatsNewProvider, null, createElement(WhatsNewDialog, { open: true, onOpenChange: () => undefined }))))
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
-    expect(document.body.textContent).toContain("could not be loaded")
+    expect(document.body.querySelector('[role="status"]')?.textContent).toBe(error)
+    expect(document.body.querySelector('[role="alert"]')).toBeNull()
 
     const done = [...document.body.querySelectorAll("button")].find((button) => button.textContent === "Done")!
     await act(async () => { done.click() })

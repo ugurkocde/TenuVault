@@ -45,6 +45,28 @@ const RELEASES = [
   release("v0.3.0", "2026-10-01T10:00:00Z"),
 ]
 
+const ATOM_FEED = `<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <entry>
+    <link rel="alternate" type="text/html" href="https://github.com/ugurkocde/TenuVault/releases/tag/v0.3.1"/>
+    <title>Backups &amp; schedules</title>
+    <updated>2026-10-21T14:15:11Z</updated>
+    <content type="html">&lt;h2&gt;Highlights&lt;/h2&gt;
+&lt;h3&gt;Backups&lt;/h3&gt;
+&lt;ul&gt;
+&lt;li&gt;Keep the tenant&amp;#39;s &lt;strong&gt;backup&lt;/strong&gt; settings &amp;amp; schedules (&lt;a href=&quot;https://github.com/ugurkocde/TenuVault/pull/123&quot;&gt;#123&lt;/a&gt;)&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h2&gt;Issues resolved&lt;/h2&gt;
+&lt;ul&gt;&lt;li&gt;Fix a stalled backup (&lt;a href=&quot;https://github.com/ugurkocde/TenuVault/issues/55&quot;&gt;#55&lt;/a&gt;)&lt;/li&gt;&lt;/ul&gt;</content>
+  </entry>
+  <entry>
+    <link href="https://github.com/ugurkocde/TenuVault/releases/tag/v0.3.2-nightly.20261030031217" rel="alternate" type="text/html"/>
+    <title></title>
+    <updated>2026-10-30T03:24:50Z</updated>
+    <content type="html">&lt;h2&gt;Changes&lt;/h2&gt;&lt;ul&gt;&lt;li&gt;fix: show &amp;lt;empty&amp;gt; for &amp;#x22;blank&amp;#34; names&lt;/li&gt;&lt;/ul&gt;</content>
+  </entry>
+</feed>`
+
 const fetchOk = () => vi.fn(async () => Response.json(RELEASES))
 
 function service(currentVersion: string, seen?: string, fetchImpl: typeof fetch = fetchOk() as unknown as typeof fetch) {
@@ -183,22 +205,78 @@ describe("WhatsNew", () => {
     expect(store.get("app.whatsNewSeenVersion")).toBe("0.3.1")
   })
 
+  it("uses and caches the Atom feed when the API rate limit is exhausted", async () => {
+    const fetchImpl = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(null, { status: 403, headers: { "x-ratelimit-remaining": "0" } }))
+      .mockResolvedValueOnce(new Response(ATOM_FEED))
+    const { store, whatsNew } = service("0.3.2-nightly.20261030031217", "0.3.0", fetchImpl)
+    const state = await whatsNew.state()
+
+    expect(fetchImpl).toHaveBeenNthCalledWith(1, "https://api.github.com/repos/ugurkocde/TenuVault/releases?per_page=40", expect.any(Object))
+    expect(fetchImpl).toHaveBeenNthCalledWith(2, "https://github.com/ugurkocde/TenuVault/releases.atom", {
+      headers: { Accept: "application/atom+xml", "User-Agent": "TenuVault/0.3.2-nightly.20261030031217" },
+      signal: expect.any(AbortSignal),
+    })
+    expect(state.error).toBeNull()
+    expect(state.entries).toMatchObject([
+      {
+        version: "0.3.2-nightly.20261030031217",
+        channel: "nightly",
+        title: "0.3.2-nightly.20261030031217",
+        changes: [{ text: 'Show <empty> for "blank" names' }],
+      },
+      {
+        version: "0.3.1",
+        channel: "stable",
+        title: "Backups & schedules",
+        publishedAt: "2026-10-21T14:15:11Z",
+        url: "https://github.com/ugurkocde/TenuVault/releases/tag/v0.3.1",
+        changes: [{
+          text: "Keep the tenant's backup settings & schedules",
+          group: "Backups",
+          reference: "#123",
+          url: "https://github.com/ugurkocde/TenuVault/pull/123",
+        }],
+        issues: [{
+          text: "Fix a stalled backup",
+          reference: "#55",
+          url: "https://github.com/ugurkocde/TenuVault/issues/55",
+        }],
+      },
+    ])
+    expect(JSON.parse(store.get("app.whatsNewCache.v2") ?? "null")?.releases).toMatchObject([
+      { version: "0.3.2-nightly.20261030031217" },
+      { version: "0.3.1" },
+    ])
+    expect(await whatsNew.state()).toEqual(state)
+    expect(fetchImpl).toHaveBeenCalledTimes(2)
+  })
+
   it("falls back to the cached releases when GitHub cannot be reached", async () => {
     const { store, whatsNew } = service("0.3.1", "0.3.0")
     await whatsNew.state()
+    const fetchImpl = vi.fn<typeof fetch>().mockRejectedValue(new Error("offline"))
     const offline = new WhatsNew(store, {
       currentVersion: () => "0.3.1",
-      fetchImpl: (async () => { throw new Error("offline") }) as unknown as typeof fetch,
+      fetchImpl,
     })
     const state = await offline.state()
+    expect(fetchImpl).toHaveBeenCalledTimes(2)
     expect(state.entries.filter((entry) => entry.installed).map((entry) => entry.version)).toEqual(["0.3.1", "0.3.0"])
     expect(state.error).toBeNull()
   })
 
-  it("reports when the notes cannot be loaded at all", async () => {
-    const { whatsNew } = service("0.3.1", "0.3.0", (async () => new Response("nope", { status: 503 })) as unknown as typeof fetch)
+  it.each([403, 429, 500])("shows a friendly message when the API returns %i and Atom also fails", async (status) => {
+    const fetchImpl = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(null, { status }))
+      .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    const { whatsNew } = service("0.3.1", "0.3.0", fetchImpl)
     const state = await whatsNew.state()
+    expect(fetchImpl).toHaveBeenCalledTimes(2)
     expect(state.entries).toEqual([])
-    expect(state.error).toMatch(/503|could not/i)
+    expect(state.error).toBe(status === 500
+      ? "The release notes could not be loaded right now. You can read them on GitHub."
+      : "GitHub is limiting how often the release notes can be loaded. Try again later, or read them on GitHub.")
+    expect(state.error).not.toContain(String(status))
   })
 })
