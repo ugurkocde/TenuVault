@@ -279,6 +279,7 @@ it("shows setting details and cached tenant policies, with a copy button and an 
   expect(link.target).toBe("_blank")
   expect(rows.map(row => row.textContent?.includes("Different value"))).toEqual([false, false, true])
   expect(detail.textContent).toContain("These policies set different values.")
+  expect([...detail.querySelectorAll("a")].find(link => link.textContent === "See OIB policy conflicts")?.getAttribute("href")).toBe("/portal/oib")
   await render({ ...tenant, tenantId: "tenant-b" })
   await settle(() => expect(detail.textContent).toContain("Scan the tenant to see where"))
   expect(detail.textContent).not.toContain("Example policy")

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query"
 import { BookOpen, Copy, ExternalLink } from "lucide-react"
-import { useLocation, useSearchParams } from "react-router-dom"
+import { Link, useLocation, useSearchParams } from "react-router-dom"
 import { Button } from "~/components/ui/button"
 import { SettingValue } from "~/components/settings/setting-display"
 import { adminCenterLink, inTenant } from "../../shared/intune/admin-links"
@@ -297,6 +297,7 @@ function PolicyRows({ policies, settingId, tenantId }: { policies: ExplorerUsage
   const platforms = scope ? PLATFORM_BY_SCOPE[scope] : "windows10"
   return <>
     {mixed && <p className="mt-2 text-xs text-amber-800 text-pretty dark:text-amber-300">These policies set different values. Rows marked Different value set something other than the most common value.</p>}
+    {policies.some(policy => policy.oib) && policies.some(policy => !policy.oib) && <p className="mt-1 text-xs text-pretty"><Link className="text-blue-700 hover:underline dark:text-blue-400" to="/portal/oib">See OIB policy conflicts</Link> <span className="text-muted-foreground">for this tenant.</span></p>}
     <ul className="mt-2 max-h-80 divide-y divide-border overflow-y-auto">
       {policies.map((policy, index) => {
         const link = policy.id ? adminCenterLink(policy.folder, policy.id, { platforms }) : undefined
