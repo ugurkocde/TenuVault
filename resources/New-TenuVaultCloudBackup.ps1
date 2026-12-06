@@ -1191,7 +1191,8 @@ if ($AlertEmail) {
                     emailReceivers = @(@{ name = "TenuVaultAdmins"; emailAddress = $AlertEmail; useCommonAlertSchema = $true })
                 }
             } | ConvertTo-Json -Depth 10
-            [void](Invoke-AzRestMethod -Method Put -Path "$actionGroupId`?api-version=2023-01-01" -Payload $actionGroupPayload)
+            $response = Invoke-AzRestMethod -Method Put -Path "$actionGroupId`?api-version=2023-01-01" -Payload $actionGroupPayload
+            if ([int]$response.StatusCode -notin @(200, 201)) { throw "The action group could not be created (Azure status $($response.StatusCode))." }
             $metricAlertPayload = @{
                 location = "global"
                 properties = @{
@@ -1217,7 +1218,8 @@ if ($AlertEmail) {
                 }
             } | ConvertTo-Json -Depth 12
             $metricAlertId = "/subscriptions/$($context.Subscription.Id)/resourceGroups/$ResourceGroupName/providers/microsoft.insights/metricAlerts/$([uri]::EscapeDataString($metricAlertName))"
-            [void](Invoke-AzRestMethod -Method Put -Path "$metricAlertId`?api-version=2018-03-01" -Payload $metricAlertPayload)
+            $response = Invoke-AzRestMethod -Method Put -Path "$metricAlertId`?api-version=2018-03-01" -Payload $metricAlertPayload
+            if ([int]$response.StatusCode -notin @(200, 201)) { throw "The metric alert could not be created (Azure status $($response.StatusCode))." }
             $alertStatus = "action group '$actionGroupName' and metric alert '$metricAlertName' in place for $AlertEmail"
         } catch {
             throw "Creating the failure alert for $AlertEmail failed, so the schedule was not linked. Fix the cause and run this script again, or pass -NoFailureAlert. Cause: $($_.Exception.Message)"

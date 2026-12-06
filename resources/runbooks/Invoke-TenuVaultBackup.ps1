@@ -73,6 +73,9 @@ param(
 )
 
 $script:RunbookVersion = "1.9.0"
+# Managed identity tokens by value, so one that expires during a long run is replaced once.
+$script:TvMintedTokens = @{}
+$script:TvReplacedTokens = @{}
 $script:GraphBeta = "https://graph.microsoft.com/beta"
 $script:Container = "intune-backups"
 # One status blob per tenant, so status blobs never collide when tenants share tooling.
@@ -337,7 +340,9 @@ function Get-TvManagedIdentityToken {
         try {
             $response = Invoke-RestMethod -Uri $uri -Headers $headers -Method Get -TimeoutSec 30
             if (-not $response.access_token) { throw "The identity endpoint returned no access token." }
-            return [string]$response.access_token
+            $token = [string]$response.access_token
+            $script:TvMintedTokens[$token] = @{ Resource = $Resource; At = [DateTime]::UtcNow }
+            return $token
         } catch {
             $lastError = $_
             if ($attempt -lt 3) { Start-Sleep -Seconds (2 * $attempt) }
@@ -490,6 +495,7 @@ function Invoke-TvHttp {
         [long]$MaxBytes = 0,
         [int]$BudgetMs = 0
     )
+    while ($script:TvReplacedTokens.ContainsKey($Token)) { $Token = $script:TvReplacedTokens[$Token] }
     $clock = if ($BudgetMs) { [System.Diagnostics.Stopwatch]::StartNew() }
     $attempts = if ($BudgetMs) { 1 } else { 3 }
     $lastError = $null
@@ -551,6 +557,13 @@ function Invoke-TvHttp {
             throw
         } finally {
             $response.Dispose()
+        }
+        # A managed identity token that expired during a long run: take a new one and send again.
+        $minted = $script:TvMintedTokens[$Token]
+        if ($status -eq 401 -and $minted -and ([DateTime]::UtcNow - $minted.At).TotalMinutes -ge 5) {
+            $script:TvReplacedTokens[$Token] = Get-TvManagedIdentityToken $minted.Resource
+            $PSBoundParameters["Token"] = $script:TvReplacedTokens[$Token]
+            return Invoke-TvHttp @PSBoundParameters
         }
         $retryable = $status -in @(429, 500, 502, 503, 504)
         $message = "HTTP $status"
@@ -3759,6 +3772,7 @@ function Invoke-TvBackup {
                     }
                     $items["$($type.Folder)/$id"] = $record
                     $counts[$type.Folder]++
+                    $consecutiveAuth = 0
                 } catch {
                     if ($_.Exception -is [TvHttpError] -and $_.Exception.StorageCode) { throw }
                     $failures++
