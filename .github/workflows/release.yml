@@ -102,7 +102,7 @@ jobs:
             # by hand for a nightly anyway. Diffing against the last release (not the parent) keeps
             # code from a cancelled nightly.
             if [ "$EVENT" = "workflow_run" ] && base=$(git describe --tags --abbrev=0 --match 'v*' "$sha" 2>/dev/null); then
-              app_paths='^(src|resources|build)/|^(package\.json|package-lock\.json|electron-builder\.config\.cjs|electron\.vite\.config\.ts|tsconfig\.json)$'
+              app_paths='^(src|resources|build|native)/|^(package\.json|package-lock\.json|electron-builder\.config\.cjs|electron\.vite\.config\.ts|tsconfig\.json|EULA\.txt)$|^scripts/(build-app-backup-helper\.mjs|sign-capture-helper\.cjs|license-public-key\.ts|check-framework-rights\.ts)$'
               changed=$(git diff --name-only "$base" "$sha")
               if ! grep -qE "$app_paths" <<< "$changed"; then
                 echo "skip=true" >> "$GITHUB_OUTPUT"
