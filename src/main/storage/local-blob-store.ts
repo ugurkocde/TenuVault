@@ -1047,12 +1047,13 @@ export class LocalBlobStore {
     const { name } = entry
     const folder = backupFolderOf(name)
     const raw = await readFile(join(this.dir(account, container), entry.file))
-    const version = versionOf(raw.subarray(0, MAGIC_LENGTH))
-    if (!version) throw new Error("Invalid backup header")
-    const headerLength = raw.readUInt16BE(MAGIC_LENGTH)
-    const body = raw.subarray(MAGIC_LENGTH + 2 + headerLength)
     const { file: _file, version: _version, stamp: _stamp, ...blob } = entry
     try {
+      // A header damaged in place since it was listed is recorded like a damaged body.
+      const version = versionOf(raw.subarray(0, MAGIC_LENGTH))
+      if (!version) throw new Error("Invalid backup header")
+      const headerLength = raw.readUInt16BE(MAGIC_LENGTH)
+      const body = raw.subarray(MAGIC_LENGTH + 2 + headerLength)
       return { blob, data: this.decrypt(body, bodyAad(version, account, container, name)) }
     } catch (error) {
       // Inventories check headers only, so a damaged body is found when it is read. Retrying cannot
