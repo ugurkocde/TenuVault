@@ -353,7 +353,7 @@ export class AuditStorageService {
       const dayPath = this.getLogFilePath(date)
       const listUrl = `${this.getBaseUrl()}/${AUDIT_CONTAINER}?restype=container&comp=list&include=metadata&prefix=${dayPath.replace('.json', '')}`
       try {
-        const text = await listBlobPages(listUrl, this.credentials.accessToken)
+        const text = await listBlobPages(listUrl, this.credentials.accessToken, undefined, this.fetch)
         return [...text.matchAll(/<Blob>[\s\S]*?<\/Blob>/g)].flatMap((match) => {
           const name = decodeXml(match[0].match(/<Name>([^<]+)<\/Name>/)?.[1] ?? '')
           if (!name) return []
@@ -404,8 +404,8 @@ export class AuditStorageService {
   }
 
   private async readLogBlob(blob: AuditBlob): Promise<AuditLogEntry[]> {
-    let cache = readCaches.get(fetch)
-    if (!cache) { cache = new MetadataCache(() => true); readCaches.set(fetch, cache) }
+    let cache = readCaches.get(this.fetch)
+    if (!cache) { cache = new MetadataCache(() => true); readCaches.set(this.fetch, cache) }
     const key = JSON.stringify([this.credentials.storageAccountName.toLowerCase(), blob.name])
     const load = () => limitRead(this.credentials.storageAccountName, async () => {
       const response = await this.fetch(this.blobUrl(blob.name), { headers: this.getHeaders() })
@@ -623,7 +623,7 @@ export class AuditStorageService {
     const cutoffDate = new Date(Date.now() - retentionDays * 24 * 60 * 60 * 1000)
     let text: string
     try {
-      text = await listBlobPages(`${this.getBaseUrl()}/${AUDIT_CONTAINER}?restype=container&comp=list`, this.credentials.accessToken)
+      text = await listBlobPages(`${this.getBaseUrl()}/${AUDIT_CONTAINER}?restype=container&comp=list`, this.credentials.accessToken, undefined, this.fetch)
     } catch (error) {
       // No audit container yet: nothing to clean.
       if (error instanceof BlobListError && error.status === 404 && error.completedPages === 0) return { deleted: 0, kept: 0 }
