@@ -1,7 +1,9 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { mkdir, readFile, writeFile, rm } from 'node:fs/promises'
-import { join, dirname } from 'node:path'
+import { access, mkdir, mkdtemp, readFile, writeFile, rm } from 'node:fs/promises'
+import { join, dirname, win32 } from 'node:path'
+import { createHash } from 'node:crypto'
+import { DOMParser, onErrorStopParsing, type Element } from '@xmldom/xmldom'
 import type { BackgroundLaunchStatus } from "../../shared/ipc"
 
 const run = promisify(execFile)
@@ -24,38 +26,116 @@ fi
 export function launchAgent(executable: string): string {
   return plist(['/bin/sh', '-c', OPEN_IF_NOT_RUNNING, 'tenuvault-background', bundleOf(executable), executable])
 }
-export const WINDOWS_TASK = `param([ValidateSet('status','install','remove')][string]$Operation, [string]$AppPath)
-$ErrorActionPreference = 'Stop'
-$identity = [System.Security.Principal.WindowsIdentity]::GetCurrent()
-$name = 'TenuVault Background ' + $identity.User.Value
-$existing = Get-ScheduledTask -ErrorAction Stop | Where-Object { $_.TaskName -eq $name }
-if ($Operation -eq 'status') {
-  if (-not $existing) { 'absent' }
-  elseif ($existing.State -ne 'Disabled' -and @($existing.Actions).Count -eq 1 -and $existing.Actions.Execute -ieq $AppPath -and $existing.Actions.Arguments -ceq '--scheduled-run') { 'current' }
-  else { 'stale' }
-  exit 0
+const TASK_NAMESPACE = 'http://schemas.microsoft.com/windows/2004/02/mit/task'
+const SCHEDULED_ARGUMENT = '--scheduled-run'
+const launchFingerprint = (path: string) => 'TenuVault executable SHA-256: ' + createHash('sha256').update(path.toLowerCase()).digest('hex')
+
+function taskXml(sid: string, executable: string): string {
+  const start = new Date(Date.now() + 60_000)
+  const localStart = new Date(start.getTime() - start.getTimezoneOffset() * 60_000).toISOString().slice(0, 19)
+  return `<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="${TASK_NAMESPACE}">
+  <RegistrationInfo><Description>${xml(launchFingerprint(executable))}</Description></RegistrationInfo>
+  <Triggers>
+    <LogonTrigger><UserId>${xml(sid)}</UserId></LogonTrigger>
+    <TimeTrigger><Repetition><Interval>PT15M</Interval></Repetition><StartBoundary>${xml(localStart)}</StartBoundary></TimeTrigger>
+  </Triggers>
+  <Principals><Principal id="CurrentUser">
+    <UserId>${xml(sid)}</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel>
+  </Principal></Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <Enabled>true</Enabled>
+    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+  </Settings>
+  <Actions Context="CurrentUser"><Exec><Command>${xml(executable)}</Command><Arguments>${SCHEDULED_ARGUMENT}</Arguments></Exec></Actions>
+</Task>`
 }
-if ($Operation -eq 'remove') { if ($existing) { Unregister-ScheduledTask -TaskName $name -Confirm:$false }; exit 0 }
-if (-not [System.IO.Path]::IsPathRooted($AppPath) -or -not (Test-Path -LiteralPath $AppPath)) { throw 'Invalid application path' }
-$action = New-ScheduledTaskAction -Execute $AppPath -Argument '--scheduled-run'
-$login = New-ScheduledTaskTrigger -AtLogOn -User $identity.Name
-$periodic = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 15)
-$principal = New-ScheduledTaskPrincipal -UserId $identity.Name -LogonType Interactive -RunLevel Limited
-$settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
-Register-ScheduledTask -TaskName $name -Action $action -Trigger @($login,$periodic) -Principal $principal -Settings $settings -Force | Out-Null
-`
-interface Options { platform: NodeJS.Platform; packaged: boolean; executable: string; home: string; data: string; uid?: number; systemRoot?: string; exec?: (file: string, args: string[]) => Promise<{ stdout: string }> }
+
+const child = (parent: Element | undefined | null, name: string) =>
+  parent && Array.from(parent.children).find(element => element.localName === name && element.namespaceURI === TASK_NAMESPACE)
+
+function currentTask(definition: string, executable: string): boolean {
+  const task = new DOMParser({ onError: onErrorStopParsing })
+    .parseFromString(definition, 'application/xml').documentElement
+  if (task?.localName !== 'Task' || task.namespaceURI !== TASK_NAMESPACE) return false
+  const enabled = child(child(task, 'Settings'), 'Enabled')?.textContent?.trim().toLowerCase()
+  const actions = child(task, 'Actions')
+  const exec = child(actions, 'Exec')
+  const command = child(exec, 'Command')?.textContent?.replace(/^"(.*)"$/, '$1')
+  if (enabled === 'false' || enabled === '0' || actions?.children.length !== 1 ||
+      child(exec, 'Arguments')?.textContent !== SCHEDULED_ARGUMENT || !command) return false
+  if (command.toLowerCase() === executable.toLowerCase()) return true
+  // OEM output can replace Unicode characters. Check the stored path fingerprint and match the surviving ASCII.
+  if (!/[?\uFFFD]/.test(command) || child(child(task, 'RegistrationInfo'), 'Description')?.textContent !== launchFingerprint(executable)) return false
+  const pattern = executable.split(/([^ -~]+)/u).map((part, index) =>
+    index % 2 ? '[^/:]+?' : part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  ).join('')
+  return new RegExp(`^${pattern}$`, 'iu').test(command)
+}
+
+function windowsOutput(stdout: Buffer | string): string {
+  if (typeof stdout === 'string') return stdout.replace(/^\uFEFF/, '')
+  if (stdout[0] === 0xff && stdout[1] === 0xfe) return stdout.subarray(2).toString('utf16le')
+  return stdout.toString('utf8').replace(/^\uFEFF/, '')
+}
+
+const csvField = '"((?:[^"]|"")*)"'
+
+interface Options { platform: NodeJS.Platform; packaged: boolean; executable: string; home: string; data: string; uid?: number; systemRoot?: string; exec?: (file: string, args: string[]) => Promise<{ stdout: string | Buffer }> }
 export class BackgroundLaunch {
   constructor(private readonly options: Options) {}
-  private execute(file: string, args: string[]) { return (this.options.exec ?? ((command, params) => run(command, params, { timeout: 30_000, windowsHide: true })))(file, args) }
+  private async execute(file: string, args: string[]) {
+    const { stdout } = await (this.options.exec ?? ((command, params) => run(command, params, { timeout: 30_000, windowsHide: true })))(file, args)
+    return { stdout: stdout.toString() }
+  }
   get supported() { return this.options.packaged && ['win32', 'darwin'].includes(this.options.platform) }
   private get plist() { return join(this.options.home, 'Library', 'LaunchAgents', `${LABEL}.plist`) }
-  private async windows(operation: string): Promise<string> {
-    const script = join(this.options.data, 'background-launch.ps1')
-    await mkdir(this.options.data, { recursive: true, mode: 0o700 })
-    await writeFile(script, WINDOWS_TASK, { mode: 0o600 })
-    const result = await this.execute(join(this.options.systemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'), ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script, '-Operation', operation, '-AppPath', this.options.executable])
-    return result.stdout.trim()
+
+  private async reconcileWindows(desired: boolean): Promise<void> {
+    const { data, executable, systemRoot = 'C:\\Windows' } = this.options
+    await rm(join(data, 'background-launch.ps1'), { force: true })
+    if (!win32.isAbsolute(systemRoot) || win32.parse(systemRoot).root.length < 2) throw new Error('Invalid Windows system root')
+    const execute = async (binary: string, args: string[]) => {
+      const file = win32.join(systemRoot, 'System32', binary)
+      const { stdout } = await (this.options.exec ?? ((command, params) => run(command, params, {
+        encoding: 'buffer', timeout: 30_000, windowsHide: true
+      })))(file, args)
+      return windowsOutput(stdout)
+    }
+    const identity = await execute('whoami.exe', ['/user', '/fo', 'csv', '/nh'])
+    const sid = new RegExp(`^${csvField},${csvField}$`).exec(identity.trim())?.[2]
+    if (!sid || !/^S-1-[0-9-]+$/.test(sid)) throw new Error('Invalid Windows user SID')
+    const name = `TenuVault Background ${sid}`
+    const schtasks = (args: string[]) => execute('schtasks.exe', args)
+    const definition = await schtasks(['/Query', '/TN', name, '/XML']).catch(async error => {
+      const listing = await schtasks(['/Query', '/FO', 'CSV', '/NH'])
+      const firstColumn = new RegExp(`^${csvField},`)
+      if (listing.split(/\r?\n/).some(line => firstColumn.exec(line)?.[1]?.toLowerCase() === `\\${name.toLowerCase()}`)) {
+        throw error
+      }
+      return null
+    })
+    if (!desired) {
+      if (definition !== null) await schtasks(['/Delete', '/TN', name, '/F'])
+      return
+    }
+    if (definition !== null && currentTask(definition, executable)) return
+
+    if (!win32.isAbsolute(executable) || win32.parse(executable).root.length < 2) throw new Error('Invalid application path')
+    await access(executable)
+    await mkdir(data, { recursive: true, mode: 0o700 })
+    const directory = await mkdtemp(join(data, 'background-task-'))
+    const file = join(directory, 'task.xml')
+    try {
+      await writeFile(file, Buffer.from('\uFEFF' + taskXml(sid, executable), 'utf16le'), { mode: 0o600 })
+      await schtasks(['/Create', '/TN', name, '/XML', file, '/F'])
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
   }
   private async service(): Promise<string | null> {
     try { return (await this.execute('/bin/launchctl', ['print', `gui/${this.options.uid}/${LABEL}`])).stdout }
@@ -67,9 +147,7 @@ export class BackgroundLaunch {
     const desired = preference && hasSchedule
     try {
       if (this.options.platform === 'win32') {
-        const current = await this.windows('status')
-        if (desired && current !== 'current') await this.windows('install')
-        if (!desired && current !== 'absent') await this.windows('remove')
+        await this.reconcileWindows(desired)
       } else {
         await this.reconcileMac(desired)
       }

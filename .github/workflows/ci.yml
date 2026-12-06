@@ -244,6 +244,60 @@ jobs:
           npm run build
           npx electron-builder --config electron-builder.config.cjs ${{ matrix.target }} --publish never
 
+      - name: Smoke test Windows scheduled tasks
+        if: runner.os == 'Windows' && (github.event_name != 'workflow_dispatch' || !inputs.signed_windows)
+        shell: pwsh
+        timeout-minutes: 5
+        run: |
+          node --experimental-transform-types scripts/windows-task-smoke.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'Scheduled task smoke failed for the runner account.' }
+
+          $id = [guid]::NewGuid().ToString('N')
+          $stage = Join-Path $env:PUBLIC "tenuvault-task-smoke-$id"
+          $name = "tvsmoke$($id.Substring(0, 10))"
+          $password = ConvertTo-SecureString ("Aa1!" + [guid]::NewGuid().ToString('N')) -AsPlainText -Force
+          $user = $null
+          try {
+            $user = New-LocalUser -Name $name -Password $password
+            $users = 'S-1-5-32-545'
+            if (-not (Get-LocalGroupMember -SID $users | Where-Object SID -eq $user.SID)) {
+              Add-LocalGroupMember -SID $users -Member $user
+            }
+            New-Item -ItemType Directory -Force -Path "$stage/scripts", "$stage/src/main/backup", "$stage/node_modules/@xmldom" | Out-Null
+            Copy-Item scripts/windows-task-smoke.mjs "$stage/scripts"
+            Copy-Item src/main/backup/background-launch.ts "$stage/src/main/backup"
+            Copy-Item node_modules/@xmldom/xmldom "$stage/node_modules/@xmldom" -Recurse
+            Copy-Item (Get-Command node.exe).Source "$stage/node.exe"
+            Set-Content -LiteralPath "$stage/package.json" -Value '{"type":"module"}'
+            icacls.exe $stage /grant "*$($user.SID):(OI)(CI)M" | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw 'Could not grant the standard user access to the smoke directory.' }
+            $credential = [pscredential]::new(".\$name", $password)
+            try {
+              $child = Start-Process -FilePath "$stage/node.exe" -ArgumentList '--experimental-transform-types', 'scripts/windows-task-smoke.mjs', $user.SID.Value -WorkingDirectory $stage -Credential $credential -LoadUserProfile -Wait -PassThru
+            } catch {
+              $code = $_.Exception.GetBaseException().NativeErrorCode
+              if ($code -notin @(1058, 1314, 1385)) { throw }
+              Write-Warning "Standard-user scheduler smoke skipped: runner could not start a process with alternate credentials (Win32 error $code)."
+              return
+            }
+            $result = Get-Content -LiteralPath "$stage/result.txt" -Raw
+            Write-Output $result
+            if ($child.ExitCode -ne 0) { throw "Standard-user scheduled task smoke failed (exit $($child.ExitCode))." }
+          } finally {
+            try {
+              if ($user) {
+                try {
+                  Get-ScheduledTask -TaskName "TenuVault Background $($user.SID)" -ErrorAction SilentlyContinue |
+                    Unregister-ScheduledTask -Confirm:$false
+                } finally {
+                  Remove-LocalUser -SID $user.SID
+                }
+              }
+            } finally {
+              Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
+            }
+          }
+
       # Signing credentials are never made available to a pull-request build.
       - name: Build signed Windows verification installers
         if: runner.os == 'Windows' && github.event_name == 'workflow_dispatch' && inputs.signed_windows
