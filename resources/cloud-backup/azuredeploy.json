@@ -139,7 +139,7 @@
     "workerVariables": [
       { "name": "[concat('TenuVaultHybridWorkerGroup-', variables('tenantKey'))]", "value": "[parameters('hybridWorkerGroup')]" }
     ],
-    "allVariableValues": "[concat(variables('variableValues'), if(empty(parameters('profileName')), json('[]'), variables('profileVariables')), if(empty(parameters('hybridWorkerGroup')), json('[]'), variables('workerVariables')))]",
+    "allVariableValues": "[concat(if(empty(parameters('profileName')), variables('variableValues'), take(variables('variableValues'), 2)), if(empty(parameters('profileName')), json('[]'), variables('profileVariables')), if(empty(parameters('hybridWorkerGroup')), json('[]'), variables('workerVariables')))]",
     "scheduleName": "[concat('TenuVaultBackup-', variables('tenantKey'), variables('profileSuffix'))]",
     "jobScheduleId": "[guid(resourceId('Microsoft.Automation/automationAccounts', parameters('automationAccountName')), variables('scheduleName'), variables('runbookName'), parameters('baseTime'), parameters('profileName'), toLower(parameters('hybridWorkerGroup')))]",
     "requestedStartEpoch": "[dateTimeToEpoch(parameters('scheduleStartTime'))]",

@@ -57,7 +57,7 @@ const folderOf = (blobs: Map<string, string>) => [...blobs.keys()].find((name) =
 const template = JSON.parse(readFileSync(new URL("../resources/cloud-backup/azuredeploy.json", import.meta.url), "utf8")) as {
   parameters: Record<string, unknown>
   resources: Array<{ type: string }>
-  variables: Record<string, string>
+  variables: Record<string, unknown> & { variableValues: Array<{ name: string }> }
   outputs: Record<string, unknown>
 }
 
@@ -1521,6 +1521,14 @@ describe("New-TenuVaultCloudBackup.ps1", () => {
 })
 
 describe("azuredeploy.json", () => {
+  it("keeps only the tenant ID and storage account from tenant variables in profile deployments", () => {
+    expect(template.variables.allVariableValues).toBe("[concat(if(empty(parameters('profileName')), variables('variableValues'), take(variables('variableValues'), 2)), if(empty(parameters('profileName')), json('[]'), variables('profileVariables')), if(empty(parameters('hybridWorkerGroup')), json('[]'), variables('workerVariables')))]")
+    expect(template.variables.variableValues.slice(0, 2).map(({ name }) => name)).toEqual([
+      "[concat('TenuVaultTenantId-', variables('tenantKey'))]",
+      "[concat('TenuVaultStorageAccount-', variables('tenantKey'))]",
+    ])
+  })
+
   it("uses an optional deployment specific schedule link and a calculated start time", () => {
     expect(template.parameters.baseTime).toMatchObject({ type: "string", defaultValue: "[utcNow()]" })
     expect(template.parameters.linkSchedule).toMatchObject({ type: "bool", defaultValue: true })
