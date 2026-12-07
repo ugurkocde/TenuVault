@@ -18,7 +18,11 @@ Terms of use PDFs and individual acceptances are excluded. MDM and MAM enrollmen
 
 ## Opt-in directory inventories
 
-Turn on **Groups** or **Devices** under **Areas and access** in Settings. Groups include group properties, member and owner IDs, group lifecycle policies and the ownerless group policy. Devices include Entra device inventory. These snapshots can contain personal data, such as device names and the IDs of group members. Inventory counts appear separately from policy counts.
+Open **Settings** > **Services and permissions** > **Entra ID** and expand **Areas and access**. Turn on **Groups** or **Devices** for the tenant. Both are off by default.
+
+Groups include group properties, member and owner IDs, group lifecycle policies and the ownerless group policy. When a read of the unsaved ownerless group policy returns 404, TenuVault records it as unconfigured and leaves it out of the failed read count.
+
+Device inventory includes device names and IDs, operating system details, registration and enrollment details, and management and compliance status. These snapshots can contain personal data, such as device names and the IDs of group members. Inventory counts appear separately from policy counts. Large directory types are saved in pages of up to 1,000 objects per type. The restore wizard lists the inventory page by page.
 
 TenuVault reports changes only when it can compare complete reads for the type in both backups. A permission or role refusal leaves the affected type out and records the coverage gap.
 
