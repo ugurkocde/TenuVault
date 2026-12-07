@@ -213,6 +213,14 @@ describe("watcher deployment preflight", () => {
     expect(w.arm.calls.every((entry) => entry.method === "GET")).toBe(true)
   })
 
+  it("clears the requested worker group when the adopted schedule runs in the cloud", async () => {
+    const w = await world()
+    const result = await call(w.api, PATH, { tenantId: TENANT_A, action: "watcher-preflight", ...planBody, hybridWorkerGroup: "unused-workers" })
+    expect(result.status).toBe(200)
+    expect(result.body.existing.found).toBe(true)
+    expect(result.body.plan.hybridWorkerGroup).toBeUndefined()
+  })
+
   it("blocks a subscription from another directory and a firewalled storage account", async () => {
     const w = await world()
     w.arm.tenantId = "99999999-9999-4999-8999-999999999999"

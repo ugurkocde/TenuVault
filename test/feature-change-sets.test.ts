@@ -396,7 +396,7 @@ describe("change-set engine", () => {
       const retried = (await context.post({ action: "retry", id: record.id, contentHash: preview.contentHash, confirm: true })).body.changeSet as ChangeSetRecord
       expect(retried.status).toBe("uncertain")
       expect(retried.results["op-1"]!.status).toBe("uncertain")
-      expect(retried.results["op-1"]!.message).toContain("may have written part of the update")
+      expect(retried.results["op-1"]!.message).toContain("The configuration matches the review, but the live assignments differ.")
       expect(retried.results["op-1"]!.message).not.toContain("Nothing was written")
     }
 

@@ -681,7 +681,7 @@ async function reconcile(graph: GraphCall, type: IntuneType, operation: ChangeOp
   const reconcileProposed = (id: string, live: Item, previousAssignments: Item[] | null): Reconciled | undefined => {
     if (!matchesProposed(type, entry.body ?? {}, live)) return
     if (entry.assignments === null || sameAssignments(entry.assignments, live.assignments)) return { decision: "verified", objectId: id, readBack: "match", readBackHash: snapshotHash(type, live) }
-    if (!recovery) return
+    if (!recovery) return { decision: "stop", status: "uncertain", message: "The configuration matches the review, but the live assignments differ. Review the assignments in Intune.", objectId: id }
     if (previousAssignments && Array.isArray(live.assignments) && sameAssignments(previousAssignments, live.assignments)) return { decision: "write", resumeAssignmentId: id }
     return { decision: "stop", status: "uncertain", message: "The configuration matches the review, but the live assignments could not be confirmed as unchanged. Review the policy in Intune and restore its assignments manually.", objectId: id }
   }

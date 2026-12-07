@@ -15,8 +15,18 @@ export function restoreGraph(token: () => Promise<string>, fetchImpl: typeof fet
     let bearer: string
     try {
       bearer = await token()
-    } catch (error) { signal.throwIfAborted(); if (error instanceof FetchPreconditionError) throw error; throw new Error("The destination request was interrupted. Retry to reconcile the existing restore; a second app will not be created automatically.") }
-    await authorizeDispatch?.()
+    } catch (error) {
+      signal.throwIfAborted()
+      if (error instanceof FetchPreconditionError) throw error
+      throw new FetchPreconditionError(new Error("Microsoft sign-in for the destination failed before any change was sent. Sign in again and retry this restore."))
+    }
+    try {
+      await authorizeDispatch?.()
+    } catch (error) {
+      signal.throwIfAborted()
+      if (error instanceof FetchPreconditionError) throw error
+      throw new FetchPreconditionError(error)
+    }
     signal.throwIfAborted()
     let response: Response
     try {

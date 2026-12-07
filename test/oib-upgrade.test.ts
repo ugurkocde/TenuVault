@@ -78,7 +78,9 @@ describe("OIB in-place update", () => {
       conflicts: [{ key: "conflict", defaultChoice: "local" }, { key: "otherConflict", defaultChoice: "upstream" }] })
     expect(roots(result.snapshot)).toEqual({ local: { value: 2 }, upstream: { value: 3 }, conflict: { value: 2 }, otherConflict: { value: 3 } })
     expect(result.kept).toEqual([accepted])
-    expect(roots(prepareUpgrade(folder, base, local, upstream, [accepted], { conflict: "upstream" }).snapshot).conflict).toEqual({ value: 3 })
+    const overwritten = prepareUpgrade(folder, base, local, upstream, [accepted], { conflict: "upstream" })
+    expect(roots(overwritten.snapshot).conflict).toEqual({ value: 3 })
+    expect(overwritten.overwritten).toEqual([accepted])
   })
 
   it("merges flat values per property and excludes metadata from the choices", () => {
@@ -107,7 +109,7 @@ describe("OIB in-place update", () => {
     expect(result.kept).toEqual([])
   })
 
-  it("warns before replacing administrative template customizations and leaves their records active", () => {
+  it("warns before replacing administrative template customizations and marks them for retirement", () => {
     const id = "2157c04e-bd27-4756-a2d9-03d7bb360d72"
     const local = { definitionValues: [{ definition: { id, displayName: "Setting" }, enabled: false }] }
     const record = recordFor(template, local, id)
@@ -116,6 +118,7 @@ describe("OIB in-place update", () => {
     expect(result.preview.warnings).toContain("Setting will be replaced.")
     expect(result.snapshot).toBe(upstream)
     expect(result.removed).toEqual([])
+    expect(result.overwritten).toEqual([record])
   })
 
   it("resets a selected root directly to the baseline", () => {

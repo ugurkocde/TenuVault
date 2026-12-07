@@ -1,7 +1,8 @@
 import type { Item, Json } from './registry'
 
 // Service-wide definitions are portable. Tenant objects must have a target mapping.
-const PORTABLE_IDS = new Set(['templateId', 'settingDefinitionId', 'definitionId', 'presentationId', 'bundleId', 'packageId', 'productId'])
+const PORTABLE_IDS = new Set(['templateId', 'settingDefinitionId', 'definitionId', 'presentationId', 'bundleId', 'packageId', 'productId',
+  'settingInstanceTemplateId', 'settingValueTemplateId'])
 
 /** One reference to another tenant object inside an outbound payload. */
 export interface DependencyReference {

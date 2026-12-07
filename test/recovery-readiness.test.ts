@@ -14,6 +14,13 @@ it('rejects unsupported and duplicate mappings', () => {
   expect(() => parseDependencyMappings([{ folder: 'Groups', sourceId, targetId }])).toThrow('supported folder')
   expect(() => parseDependencyMappings([{ folder: 'Apps', sourceId, targetId }, { folder: 'Apps', sourceId, targetId }])).toThrow('unique source')
 })
+it('keeps Settings Catalog template IDs portable', () => {
+  const readiness = recoveryReadiness(typeForFolder('ConfigurationPolicies')!, { settings: [{ settingInstance: {
+    settingInstanceTemplateReference: { settingInstanceTemplateId: sourceId },
+    simpleSettingValue: { settingValueTemplateReference: { settingValueTemplateId: targetId } },
+  } }] })
+  expect(readiness).toMatchObject({ automatic: true, missingMappings: [] })
+})
 it('validates every target mapping before any writes and rejects unavailable objects', async () => {
   const graph = vi.fn(async () => ({ status: 404, body: {} }))
   const restorer = new Restorer(graph, { mode: 'copy', assignments: false, crossTenant: true })

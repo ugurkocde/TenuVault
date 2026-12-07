@@ -438,7 +438,20 @@ describe("/api/custom-baselines", () => {
     expect((await context.post({ action: "list" })).body.deployments).toEqual([])
   })
 
-  it("allows a copy when the matching custom baseline policy contains masked values", async () => {
+  it("blocks an unassigned copy when a same-named tenant policy has different settings", async () => {
+    const context = setup()
+    const baseline = await customize(context)
+    const { version: current } = await version(context, baseline.id)
+    const firewall = current.policies.find((entry: { name: string }) => entry.name.startsWith(FIREWALL))
+    context.tenantA.addPolicy({ name: firewall.name, ...policy(firewall.name, [setting("f", "f_2"), setting("g", "g_1")]) })
+    const result = await context.post({ action: "deploy", id: baseline.id, policyKeys: [firewall.key], existingPolicyAction: "new-unassigned" })
+    expect(result.status).toBe(409)
+    expect(result.body.error).toContain("A tenant policy already has this exact name, so a new copy would duplicate it. Rename the tenant policy in Intune or choose Replace the existing policy.")
+    expect((await context.post({ action: "list" })).body.deployments).toEqual([])
+    expect([...context.tenantA.policies.values()].filter((entry) => entry.name === firewall.name)).toHaveLength(1)
+  })
+
+  it("blocks an unassigned copy when the same-named tenant policy contains masked values", async () => {
     const context = setup()
     const baseline = await customize(context)
     const { version: current } = await version(context, baseline.id)
@@ -451,9 +464,9 @@ describe("/api/custom-baselines", () => {
     const replace = await context.post({ ...request, existingPolicyAction: "replace" })
     expect(replace.status).toBe(409)
     expect(replace.body.error).toContain("values Intune masks")
-    const copied = await context.post({ ...request, existingPolicyAction: "new-unassigned" })
-    expect(copied.status).toBe(200)
-    expect(copied.body.changeSet.operations).toMatchObject([{ action: "create", setsAssignments: false }])
+    const copy = await context.post({ ...request, existingPolicyAction: "new-unassigned" })
+    expect(copy.status).toBe(409)
+    expect(copy.body.error).toContain("A tenant policy already has this exact name, so a new copy would duplicate it. Rename the tenant policy in Intune or choose Replace the existing policy.")
   })
 
   it.each([{ action: "delete", status: 404 }, { action: "archive", status: 409 }])(

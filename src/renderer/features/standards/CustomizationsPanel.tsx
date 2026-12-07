@@ -105,7 +105,11 @@ export function CustomizationsPanel({ tenant, allowed }: { tenant: Tenant; allow
                 event.preventDefault()
                 const text = editing.text.trim()
                 if (!text) return
-                void run(() => (editing.mode === "owner" ? reviseCustomization(tenant, record.id, { owner: text, why: "Owner changed" }) : retireCustomization(tenant, record.id, text)), editing.mode === "owner" ? "New version saved." : "Customization retired.").then(() => setEditing(null))
+                void run(async () => {
+                  if (editing.mode === "owner") await reviseCustomization(tenant, record.id, { owner: text, why: "Owner changed" })
+                  else await retireCustomization(tenant, record.id, text)
+                  setEditing(null)
+                }, editing.mode === "owner" ? "New version saved." : "Customization retired.")
               }}>
                 <input aria-label={editing.mode === "owner" ? "New owner" : "Why it is retired"} className={`${input} max-w-sm`} value={editing.text} placeholder={editing.mode === "owner" ? "New owner" : "Why it is retired"} onChange={(event) => setEditing({ ...editing, text: event.target.value })} />
                 <Button type="submit" size="sm" disabled={busy || !editing.text.trim()}>Save</Button>

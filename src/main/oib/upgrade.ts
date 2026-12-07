@@ -74,8 +74,10 @@ export function prepareUpgrade(folder: string, base: Item | null, local: Item, u
   }
   const resolutions = Object.create(null) as Record<string, OibSettingChoice>
   const kept: Customization[] = []
+  const overwritten: Customization[] = []
   let snapshot = upstream
   if (folder === ADMIN_TEMPLATES) {
+    const changed = (key: string) => settingValueHash(localIndex?.get(key)?.value) !== settingValueHash(nextIndex?.get(key)?.value)
     const lost = new Set(current.map(record => record.settingKey))
     if (baseIndex && localIndex) {
       for (const key of new Set([...baseIndex.keys(), ...localIndex.keys()])) {
@@ -83,8 +85,9 @@ export function prepareUpgrade(folder: string, base: Item | null, local: Item, u
       }
     }
     preview.warnings.push("Administrative templates are replaced with the new version.")
+    overwritten.push(...current.filter(record => changed(record.settingKey)))
     for (const key of lost) {
-      if (settingValueHash(localIndex?.get(key)?.value) !== settingValueHash(nextIndex?.get(key)?.value)) {
+      if (changed(key)) {
         preview.warnings.push(`${localIndex?.get(key)?.label ?? documented.get(key)?.title ?? key} will be replaced.`)
       }
     }
@@ -124,7 +127,10 @@ export function prepareUpgrade(folder: string, base: Item | null, local: Item, u
       }
       if (side === "upstream" && kind !== "converged") preview.updated++
       const record = documented.get(key)
-      if (record && !removedKeys.has(key) && (side === "local" || kind === "converged")) kept.push(record)
+      if (record && !removedKeys.has(key)) {
+        if (side === "local" || kind === "converged") kept.push(record)
+        else overwritten.push(record)
+      }
     }
     if (!preview.blockers.length) {
       if (comparison) {
@@ -151,7 +157,7 @@ export function prepareUpgrade(folder: string, base: Item | null, local: Item, u
     preview.warnings.push("This policy type is replaced with the new version.")
   }
   const fingerprint = hashOf({ folder, base, local, upstream, records: records.map(record => [record.id, record.version, record.valueHash, record.kind]) })
-  return { preview: { ...preview, fingerprint }, snapshot, kept, removed: folder === ADMIN_TEMPLATES ? [] : removed }
+  return { preview: { ...preview, fingerprint }, snapshot, kept, overwritten, removed: folder === ADMIN_TEMPLATES ? [] : removed }
 }
 
 export function resetSetting(folder: string, local: Item, baseline: Item, key: string): Item {

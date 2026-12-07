@@ -46,7 +46,7 @@ const inputClass = "h-9 w-full rounded-full border border-gray-200 bg-white px-3
  * and decision note, for workflows that record neither; `backupSkipped` words the apply for a
  * change set whose stored choice is to apply without a backup.
  */
-export function ChangeSetFlow({ changeSet, actions, tenantName, onChanged, rollbackHint, embedded = false, intro, settingNames, sourceLabel, onApplied, decisionFields = true, backupSkipped = false }: { changeSet: ChangeSet; actions: ChangeSetActions | null; tenantName: string; onChanged: () => void; rollbackHint?: string; embedded?: boolean; intro?: ReactNode; settingNames?: SettingNames; sourceLabel?: string; onApplied?: () => void; decisionFields?: boolean; backupSkipped?: boolean }) {
+export function ChangeSetFlow({ changeSet, actions, tenantName, onChanged, rollbackHint, embedded = false, intro, settingNames, sourceLabel, onApplied, decisionFields = true, backupSkipped = false }: { changeSet: ChangeSet; actions: ChangeSetActions | Pick<ChangeSetActions, "rollbackPreview" | "rollbackCreate"> | null; tenantName: string; onChanged: () => void; rollbackHint?: string; embedded?: boolean; intro?: ReactNode; settingNames?: SettingNames; sourceLabel?: string; onApplied?: () => void; decisionFields?: boolean; backupSkipped?: boolean }) {
   const [preview, setPreview] = useState<ChangeSetPreview | null>(null)
   const [rollback, setRollback] = useState<RollbackPreview | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
@@ -72,20 +72,24 @@ export function ChangeSetFlow({ changeSet, actions, tenantName, onChanged, rollb
     }
   }
 
-  const loadPreview = () => run("preview", async () => { setPreview(await actions!.preview()) })
+  const reviewActions = actions && "preview" in actions ? actions : null
+  const loadPreview = (mode: typeof confirm = null) => run("preview", async () => {
+    setPreview(await reviewActions!.preview())
+    setConfirm(mode)
+  })
   // After an approval the shown review is read again, so it states the approval just stored
   // instead of the one read before it. A failed read only hides the review.
   const refreshPreview = async () => {
-    try { setPreview(await actions!.preview()) } catch { setPreview(null) }
+    try { setPreview(await reviewActions!.preview()) } catch { setPreview(null) }
   }
   const step = stepOf(changeSet, preview)
   // A stale change set is finished; only a new preview of the change creates a reviewable one.
-  const canReview = !!actions && ["in-review", "approved"].includes(changeSet.status)
+  const canReview = !!reviewActions && ["in-review", "approved"].includes(changeSet.status)
   const credentials = useTenantById(changeSet.tenantId)?.credentials
   const access = useRestoreAccess(credentials, Boolean(actions))
   const issues = actions ? access.issuesFor(changeSet.operations.map(operation => operation.folder)) : []
-  const canApply = !!actions && changeSet.status === "approved" && issues.length === 0
-  const canRetry = !!actions && issues.length === 0 && Object.values(changeSet.results).some(result => !(result.status === "approval" && result.partial) && result.status !== "verified") && ["partial", "failed", "uncertain", "applying"].includes(changeSet.status)
+  const canApply = !!reviewActions && changeSet.status === "approved" && issues.length === 0
+  const canRetry = !!reviewActions && issues.length === 0 && Object.values(changeSet.results).some(result => !(result.status === "approval" && result.partial) && result.status !== "verified") && ["partial", "failed", "uncertain", "applying"].includes(changeSet.status)
   const canRollback = !!actions && changeSet.kind === "change" && !!changeSet.preChange
 
   return (
@@ -179,12 +183,12 @@ export function ChangeSetFlow({ changeSet, actions, tenantName, onChanged, rollb
               {decisionFields && <label className="flex flex-col gap-1 text-xs text-gray-500">Decision note<input className={inputClass} value={note} maxLength={2000} onChange={(event) => setNote(event.target.value)} placeholder="Why this change is approved or rejected" /></label>}
               <div className="flex flex-wrap gap-2 sm:col-span-2">
                 {!preview.approval.valid && (
-                  <Button type="button" size="sm" disabled={!!busy} onClick={() => void run("approve", async () => { await actions!.approve({ contentHash: preview.contentHash, targetFingerprint: preview.targetFingerprint, reviewer, note }); await refreshPreview() }, "Approved. The approval is bound to this content and target state.")}>
+                  <Button type="button" size="sm" disabled={!!busy} onClick={() => void run("approve", async () => { await reviewActions!.approve({ contentHash: preview.contentHash, targetFingerprint: preview.targetFingerprint, reviewer, note }); await refreshPreview() }, "Approved. The approval is bound to this content and target state.")}>
                     <ShieldCheck className="h-4 w-4" />
                     Approve this content and target state
                   </Button>
                 )}
-                <Button type="button" size="sm" variant="outline" disabled={!!busy} onClick={() => void run("reject", () => actions!.reject({ reviewer, note }), "Rejected.")}>
+                <Button type="button" size="sm" variant="outline" disabled={!!busy} onClick={() => void run("reject", () => reviewActions!.reject({ reviewer, note }), "Rejected.")}>
                   <XCircle className="h-4 w-4" />
                   Reject
                 </Button>
@@ -203,7 +207,11 @@ export function ChangeSetFlow({ changeSet, actions, tenantName, onChanged, rollb
 
       {(canApply || canRetry) && (
         <div className="flex flex-wrap items-center gap-3">
-          <Button type="button" variant={canApply ? "default" : "outline"} disabled={!!busy} onClick={() => { if (!preview) void loadPreview(); setConfirm(canApply ? "apply" : "retry") }}>
+          <Button type="button" variant={canApply ? "default" : "outline"} disabled={!!busy} onClick={() => {
+            const mode = canApply ? "apply" : "retry"
+            if (preview) setConfirm(mode)
+            else void loadPreview(mode)
+          }}>
             <CheckCircle2 className="h-4 w-4" />
             {canApply ? "Apply to tenant" : "Reconcile and retry"}
           </Button>
@@ -260,7 +268,7 @@ export function ChangeSetFlow({ changeSet, actions, tenantName, onChanged, rollb
       )}
 
       <ConfirmWriteDialog
-        open={confirm !== null && !!preview}
+        open={!!reviewActions && confirm !== null && !!preview}
         onOpenChange={(next) => { if (!next) setConfirm(null) }}
         title={confirm === "retry" ? "Reconcile and retry this change set" : "Apply this change set"}
         tenantName={tenantName}
@@ -272,7 +280,7 @@ export function ChangeSetFlow({ changeSet, actions, tenantName, onChanged, rollb
         onConfirm={() => {
           const hash = changeSet.contentHash
           // The review read before the write is out of date once anything was written, also after a failure.
-          void run("apply", () => (confirm === "retry" ? actions!.retry(hash) : actions!.apply(hash)), "Finished. Check the result of every operation.", onApplied).then(() => { setConfirm(null); setPreview(null) })
+          void run("apply", () => (confirm === "retry" ? reviewActions!.retry(hash) : reviewActions!.apply(hash)), "Finished. Check the result of every operation.", onApplied).then(() => { setConfirm(null); setPreview(null) })
         }}
       />
     </div>

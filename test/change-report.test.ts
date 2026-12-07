@@ -47,6 +47,16 @@ it("includes unread types in the report summary and every export when no changes
 })
 
 describe("change report model", () => {
+  it("redacts bearer tokens and JWTs in JSON exports", () => {
+    const jwt = "eyJabcdefgh.ijklmnop.qrstuv"
+    const report = buildChangeReport(result([drift({ configName: "Policy Bearer test-secret", changes: [{ field: "description", oldValue: "Readable text", newValue: jwt }] })]), { changes: [] }, options)
+    const json = changeReportJson(report)
+    expect(JSON.parse(json).items[0]).toMatchObject({
+      name: "Policy [redacted]", settings: [expect.objectContaining({ before: "Readable text", after: "[redacted]" })],
+    })
+    expect(json).not.toContain(jwt)
+  })
+
   const drifts = [
     drift({ configId: "p-1", configName: "Defender", changes: [{ field: "settings[device_vendor_msft_policy_config_defender_allowcloudprotection].settingInstance.choiceSettingValue.value", oldValue: "device_vendor_msft_policy_config_defender_allowcloudprotection_0", newValue: "device_vendor_msft_policy_config_defender_allowcloudprotection_1" }] }),
     drift({ configId: "p-2", configName: "Old policy", changeType: "deleted", severity: "warning", changes: [{ field: "passwordMinimumLength", oldValue: 8, newValue: undefined }, { field: "displayName", oldValue: "Old policy", newValue: undefined }] }),

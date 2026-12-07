@@ -193,6 +193,7 @@ function normalizeGroupNames(value: unknown): Map<string, string> {
 }
 
 const NO_COMPLIANCE_BLOCK_ACTION = "The assigned compliance policy has no action that blocks non-compliant devices.";
+const COMPLIANCE_ACTIONS_UNAVAILABLE = "Scheduled compliance actions are unavailable; a block action could not be verified.";
 
 function complianceBlockActions(
   config: Record<string, unknown>,
@@ -343,7 +344,7 @@ function evaluateConfiguration(
   const requirementIssue = blockAction === false
     ? actionsKnown
       ? NO_COMPLIANCE_BLOCK_ACTION
-      : "Scheduled compliance actions are unavailable; a block action could not be verified."
+      : COMPLIANCE_ACTIONS_UNAVAILABLE
     : undefined;
   if (kind === "accessPolicy") {
     const ca = config as any;
@@ -571,6 +572,7 @@ function evaluateConfiguration(
 function capabilityStatus(
   evidence: readonly CapabilityEvidence[],
   capability: ComplianceCapability,
+  complianceActionsUnavailable: boolean,
 ): CapabilityStatus {
   const assigned = evidence.filter(
     (item) => item.assignment.state === "assigned",
@@ -616,7 +618,7 @@ function capabilityStatus(
   if (assigned.some((item) => item.verdict === "disabled"))
     return "disabledByPolicy";
   if (assigned.some((item) => item.verdict === "enforced"))
-    return "partialConfiguration";
+    return complianceActionsUnavailable ? "collectionIncomplete" : "partialConfiguration";
   if (evidence.some((item) => item.assignment.state === "unknown"))
     return "assignmentUnknown";
   if (evidence.some((item) => item.verdict === "enforced"))
@@ -714,7 +716,10 @@ export function assessCapabilities(
               : "No supported setting was found after checking the collected policies.",
       });
     }
-    let status = capabilityStatus(evidence, capability);
+    const assignedChecks = checks.filter((check) => check.assignment?.state === "assigned");
+    const missingBlockAction = assignedChecks.some((check) => check.assessmentStatus === "checked" && check.reason === NO_COMPLIANCE_BLOCK_ACTION);
+    const complianceActionsUnavailable = !missingBlockAction && assignedChecks.some((check) => check.reason === COMPLIANCE_ACTIONS_UNAVAILABLE);
+    let status = capabilityStatus(evidence, capability, complianceActionsUnavailable);
     if (status === "noEvidence" && incomplete) status = "collectionIncomplete";
     if (
       scope.platforms &&
@@ -755,9 +760,10 @@ export function assessCapabilities(
               "Mixed policy evidence. Review profile settings and targeting overlap; a device conflict has not been established.",
             ]
           : []),
+        ...(status === "collectionIncomplete" && complianceActionsUnavailable ? [COMPLIANCE_ACTIONS_UNAVAILABLE] : []),
         ...(status === "partialConfiguration"
           ? [
-              checks.some((check) => check.assignment?.state === "assigned" && check.assessmentStatus === "checked" && check.reason === NO_COMPLIANCE_BLOCK_ACTION)
+              missingBlockAction
                 ? NO_COMPLIANCE_BLOCK_ACTION
                 : "Not all required settings are present together on an assigned policy.",
             ]

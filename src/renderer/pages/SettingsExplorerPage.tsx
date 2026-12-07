@@ -258,7 +258,7 @@ export function SettingsExplorer({ tenant }: { tenant: OibTenant | null }) {
         {data && !data.available && <p className="mt-4 text-[13px] text-muted-foreground text-pretty">The bundled catalog could not be opened.</p>}
         {data?.available && <>
           <p role="status" className="mt-3 text-xs text-muted-foreground text-pretty">{data.total ? `${data.total.toLocaleString()} ${data.total === 1 ? "setting" : "settings"}`
-            : data.scanned === false ? "No saved scan of this tenant yet. Choose a setting and select Scan tenant to use this filter." : "No settings match your search."}</p>
+            : data.scanned === false ? "No saved scan of this tenant yet. Clear Configured in tenant, choose a setting, then select Scan tenant." : "No settings match your search."}</p>
           <ul ref={list} className="mt-1 divide-y divide-border" aria-busy={results.isFetching} aria-label="Settings" aria-describedby="settings-explorer-keys" onKeyDown={onListKeyDown}>
             {data.entries.map(setting => <li key={setting.id}>
               <button type="button" aria-pressed={selectedId === setting.id} className="block w-full rounded-lg px-2 py-2 text-left hover:bg-accent aria-pressed:bg-accent aria-pressed:shadow-[inset_2px_0_0_var(--primary)] focus-visible:outline focus-visible:outline-2" onClick={() => {

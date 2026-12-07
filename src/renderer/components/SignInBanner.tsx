@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { KeyRound, Loader2, X } from "lucide-react"
 import { Link } from "react-router-dom"
 import { useTenants } from "~/contexts/TenantContext"
@@ -20,18 +20,23 @@ const promptKey = (event: SignInRequiredEvent) => `${event.tenantId.toLowerCase(
 export function SignInBanner({ hidden = false }: { hidden?: boolean }) {
   const tenants = useTenants()
   const [queue, setQueue] = useState<SignInRequiredEvent[]>([])
+  const queueRef = useRef(queue)
   const [busy, setBusy] = useState(false)
+  const updateQueue = useCallback((update: (current: SignInRequiredEvent[]) => SignInRequiredEvent[]) => {
+    queueRef.current = update(queueRef.current)
+    setQueue(queueRef.current)
+  }, [])
 
   useEffect(() => bridge.auth.onSignInRequired((event) =>
-    setQueue((current) => (current.some((entry) => promptKey(entry) === promptKey(event)) ? current : [...current, event]))), [])
+    updateQueue((current) => (current.some((entry) => promptKey(entry) === promptKey(event)) ? current : [...current, event]))), [updateQueue])
 
   useEffect(() => bridge.auth.onAccountsChanged((tenantId) =>
-    setQueue((current) => current.filter((entry) => entry.tenantId.toLowerCase() !== tenantId.toLowerCase()))), [])
+    updateQueue((current) => current.filter((entry) => entry.tenantId.toLowerCase() !== tenantId.toLowerCase()))), [updateQueue])
 
   const pending = queue[0]
   if (!pending || hidden) return null
   const others = queue.length - 1
-  const resolve = () => setQueue((current) => current.filter((entry) => promptKey(entry) !== promptKey(pending)))
+  const resolve = () => updateQueue((current) => current.filter((entry) => promptKey(entry) !== promptKey(pending)))
   const tenant = tenants.find((t) => t.credentials?.tenantId?.toLowerCase() === pending.tenantId.toLowerCase())
   // The TenuVault app signs in again from the tenant's sign-in method settings, which also cover a consent change.
   const inSettings = pending.clientId.toLowerCase() === TENUVAULT_CLIENT_ID
@@ -42,7 +47,7 @@ export function SignInBanner({ hidden = false }: { hidden?: boolean }) {
       const account = await bridge.auth.reauthenticate(pending.tenantId, pending.clientId, pending.scope)
       resolve()
       // Reloading would drop the prompts still queued, so it waits for the last one.
-      if (others > 0) {
+      if (queueRef.current.length > 0) {
         toast(`Signed in as ${account.username}.`, "success")
       } else {
         toast(`Signed in as ${account.username}. Reloading...`, "success")
