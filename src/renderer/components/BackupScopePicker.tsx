@@ -1,5 +1,6 @@
 import { useState } from "react"
 import { ChevronDown, ChevronRight, Info } from "lucide-react"
+import { Link } from "react-router-dom"
 import { Checkbox } from "~/components/ui/checkbox"
 import { cn } from "~/lib/utils"
 import { DEFAULT_SELECTION, type ServiceSelection } from "../../shared/services/modules"
@@ -142,6 +143,8 @@ export function BackupScopePicker({ selection = DEFAULT_SELECTION, value, onChan
           <p>
             Apps are saved as their Intune details and assignments, which makes them the slowest type to back up. Installer files
             are never downloaded, so Win32 and line-of-business apps cannot be recreated from a backup; store, web and Microsoft 365 apps can.
+            {" "}To back up individual Win32 apps with their installers, use{" "}
+            <Link to="/portal/app-backup" className="font-medium text-blue-700 underline underline-offset-2">App Backup</Link>.
           </p>
         </div>
       )}
