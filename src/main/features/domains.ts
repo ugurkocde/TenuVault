@@ -29,6 +29,7 @@ export const DOMAINS = {
   cisRemediations: "cis-remediations",
   changeReports: "change-reports",
   changeReportSettings: "change-report-settings",
+  driftSettings: "drift-settings",
   syncRuns: "sync-runs",
   syncLinks: "sync-links",
   recoveryDrills: "recovery-drills",

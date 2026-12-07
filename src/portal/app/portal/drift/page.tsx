@@ -45,6 +45,7 @@ import { GatedButton } from "@desktop/components/PlanGate"
 import { alertForPolicyHref } from "@desktop/lib/alert-links"
 import { FilterChips, FilterSelect, SearchInput } from "@desktop/components/FilterControls"
 import { cancelDriftScan, loadDriftResult, onDriftScanFinished, startDriftScan, useDriftJob, useDriftResult, useDriftResultFailure } from "@desktop/lib/drift-jobs"
+import { useDriftAttribution } from "@desktop/lib/drift-attribution"
 import { RunOverlay } from "@desktop/components/RunOverlay"
 import { driftRunHeading, driftRunSteps } from "../../../../shared/intune/drift-run"
 import { refreshBackupList, useBackupList } from "@desktop/lib/backup-list"
@@ -130,6 +131,8 @@ export default function DriftDetectionPage() {
   const storageAccountName = selectedTenant?.resources?.storageAccountName
   const job = useDriftJob(tenantId)
   const { result, loaded } = useDriftResult(tenantId)
+  const attribution = useDriftAttribution(result?.drifts.length ? tenantId : undefined, result?.jobId)
+  const attributionById = useMemo(() => new Map(attribution.items?.map(item => [item.id, item])), [attribution.items])
   const running = job?.status === "running"
   // The running scan shows as a full-page overlay (RunOverlay), like a CIS assessment. It stays
   // up until the finished scan's saved result is the one on screen, then the results summary is
@@ -802,6 +805,21 @@ export default function DriftDetectionPage() {
             </EmptyState>
           )}
 
+          {drifts.length > 0 && (
+            <div className="space-y-1 px-1">
+              <label className="flex items-start gap-2 text-sm text-gray-800">
+                <input type="checkbox" className="mt-0.5 size-4 accent-coral-600"
+                  checked={attribution.includeActors} disabled={attribution.disabled}
+                  onChange={event => void attribution.setIncludeActors(event.target.checked)} />
+                <span>
+                  Show who made each change
+                  <span className="block text-xs text-gray-500">From the audit logs. Names are personal data.</span>
+                </span>
+              </label>
+              {attribution.note && <p className="text-xs text-gray-500">{attribution.note}</p>}
+            </div>
+          )}
+
           {/* Search, change type and policy type */}
           {drifts.length > 0 && (
             <div className="flex flex-wrap items-center gap-3">
@@ -837,6 +855,7 @@ export default function DriftDetectionPage() {
                     const style = CHANGE_STYLE[drift.changeType]
                     const open = selectedDrift === drift.id
                     const settings = changedSettings(drift, result.settingNames)
+                    const activity = attributionById.get(drift.id)
                     // Actions Intune cannot run (such as recreating an app whose installer a backup cannot hold) are greyed out with their reason, as in the restore wizard.
                     const blockers = driftActionBlockers(drift)
                     const revertLabel = drift.changeType === "deleted" ? "Recreate" : "Revert"
@@ -892,6 +911,12 @@ export default function DriftDetectionPage() {
                             {drift.changeType === "modified" && drift.changes && drift.changes.length > 0 && (
                               <span className="block text-sm text-gray-600">
                                 <span className="font-medium text-gray-700">{drift.changes.length} changed setting{drift.changes.length === 1 ? "" : "s"}:</span> {settings}
+                              </span>
+                            )}
+                            {activity && (
+                              <span className="mt-1 block break-words text-xs text-gray-500">
+                                {activity.who ? `Changed by ${activity.who} on ` : "Changed "}
+                                <time dateTime={activity.at}>{new Date(activity.at).toLocaleString()}</time>
                               </span>
                             )}
                           </span>
