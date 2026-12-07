@@ -4,8 +4,8 @@ name: probe-c
 # Signatures are stored in signatures/cla.json on the cla-signatures branch, outside the
 # protected main branch. This workflow never checks out pull request code.
 on:
-  push:
-    branches: [probe/cla-startup]
+  pull_request_target:
+    types: [opened, synchronize]
 
 permissions:
   actions: write
