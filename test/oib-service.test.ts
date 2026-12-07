@@ -982,6 +982,21 @@ describe("backup choice", () => {
 })
 
 describe("Policy Validation", () => {
+  it("refreshes the token when a policy validation read gets a 401", async () => {
+    const inner = world({ policies: [{ id: EXISTING, name: "Policy", value: 1 }] }, [])
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.includes("oauth2") && String(init?.body).includes("force_refresh=true")) return Response.json({ access_token: "renewed" })
+      if (url.startsWith("https://graph.microsoft.com/beta/") && new Headers(init?.headers).get("authorization") !== "Bearer renewed") {
+        return Response.json({ error: { code: "InvalidAuthenticationToken", message: "Access token has expired" } }, { status: 401 })
+      }
+      return inner(input, init)
+    })
+    await source()
+    const run = await handleOib({ ...base, action: "oib-validate", commit, items: [{ source: SC, targetId: EXISTING }] }) as ValidationRun
+    expect(run.results).toMatchObject([{ source: SC, status: "compliant" }])
+  })
+
   it("reports setting drift per policy, keeps history and leaves the tenant unchanged", async () => {
     const writes: string[] = []
     vi.stubGlobal("fetch", world({ policies: [{ id: EXISTING, name: "Win - OIB - SC - Test - v3.8", value: 3 }] }, writes))

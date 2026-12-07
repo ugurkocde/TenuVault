@@ -7,6 +7,7 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import type { BrowserWindowConstructorOptions } from "electron"
 import { REPORT_WINDOW, prepareOibReportFile, printHtmlToPdf, type HtmlPrinter, type ReportWindow } from "../src/main/report-export"
+import { SAVE_FILE_LIMIT } from "../src/main/save-file"
 import type { OibPrintOptions } from "../src/shared/oib/report-html"
 import { handleNativeFramework, setNativeFrameworkAuthorization, setNativeFrameworkStore } from "../src/main/frameworks/native"
 import { handleFramework, type ExportFile } from "../src/main/frameworks/service"
@@ -278,6 +279,14 @@ describe("PDF branding storage and plan enforcement", () => {
 })
 
 describe("PDF exports use the branding of the tenant's plan", () => {
+  it("prepares a generated OIB PDF larger than the IPC limit", async () => {
+    const pdf = Buffer.alloc(SAVE_FILE_LIMIT * 3 / 4 + 1)
+    pdf.write("%PDF-1.7")
+    const result = await prepareOibReportFile(oibComparisonReport(), "Report", async () => pdf)
+    expect(result.name).toBe("Report.pdf")
+    expect(result.content.equals(pdf)).toBe(true)
+  })
+
   it("builds an OIB report in main with branding on Pro and the TenuVault design on Community, then prints it", async () => {
     const plans: Record<string, Plan> = { [TENANT_ID]: "community" }
     const { policy: rules, branding } = policy(plans)

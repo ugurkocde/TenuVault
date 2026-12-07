@@ -423,8 +423,8 @@ export async function watcherPreflight(deps: FeatureDeps, tenantId: string, inpu
       }
     }
     existing = inspected.existing
-    if (existing.found && inspected.hybridWorkerGroup) {
-      plan.hybridWorkerGroup = inspected.hybridWorkerGroup
+    if (existing.found) {
+      plan.hybridWorkerGroup = inspected.hybridWorkerGroup || undefined
     }
     if (storageFirewalled && !(existing.found ? inspected.hybridWorkerGroup : plan.hybridWorkerGroup)) {
       findings.push({ severity: "block", code: "storage-firewall", message: "The storage firewall blocks Azure Automation cloud jobs. Link the watcher schedule to a Windows Hybrid Runbook Worker group with access to the Blob endpoint." })

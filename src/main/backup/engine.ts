@@ -1130,7 +1130,7 @@ export class BackupEngine {
       const inFolder = (folder: string) => !mixed || (typeForFolder(folder)?.volume === "large") === large
       const folderCounts = Object.fromEntries(Object.entries(counts).filter(([folder]) => inFolder(folder)))
       const folderOutcomes = mixed ? outcomes.types.filter(type => inFolder(type.folder)) : outcomes.types
-      const folderFailures = mixed ? results.types.filter(type => inFolder(type.folder)).reduce((sum, type) => sum + type.failed + (failedTypes.includes(type.folder) ? 1 : 0), 0) : failures
+      const folderFailures = mixed ? results.types.filter(type => inFolder(type.folder)).reduce((sum, type) => sum + type.failed + (type.failed === 0 && failedTypes.includes(type.folder) ? 1 : 0), 0) : failures
       const folderSaved = Object.values(folderCounts).reduce((sum, count) => sum + count, 0)
       const folderStatus = mixed ? (folderFailures ? (folderSaved ? "CompletedWithWarnings" : "Failed") : nothingRead(folderOutcomes) ? "Failed" : "Success") : status
       const folderMasks = maskedItems.filter(item => inFolder(item.Folder))

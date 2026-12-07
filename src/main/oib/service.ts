@@ -1042,7 +1042,7 @@ async function deploy(body: RecordJson, kind: OibRun["kind"]): Promise<OibRun> {
               }
               snapshot = plan.snapshot
               change.kept = ids(plan.kept)
-              change.retired = ids(plan.removed)
+              change.retired = ids([...plan.removed, ...plan.overwritten])
               if (policy.folder !== "GroupPolicyConfigurations") change.retired.push(...ids(plan.records.filter(record => record.kind === "policy-version")))
             } else {
               if (item.fixSetting) snapshot = resetSetting(policy.folder, before, snapshot, item.fixSetting)
@@ -1603,7 +1603,7 @@ async function validate(body: RecordJson): Promise<ValidationRun & { saved: bool
   requireStore()
   const pack = await loadPack(platform, body.commit, body.tag)
   const { token } = await tokenFor(body)
-  const graph = graphCaller(token)
+  const graph = graphCaller(token, fetch, { tenant, refreshToken: async () => (await tokenFor(body, true)).token })
   const key = `${tenant}:validate`
   const report = tracker(key, "validate")
   const results: PolicyValidation[] = []
