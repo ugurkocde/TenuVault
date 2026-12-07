@@ -47,6 +47,8 @@ The app sends tenant requests for Entra ID and Intune directly from your machine
 
 * Backups read the configuration and inventories you enable. Conditional Access is an Entra ID backup area, and Intune policies keep assignment references where supported.
 * Supported restores and drift reverts write the objects you choose to your tenant. OpenIntuneBaseline and Framework coverage are Intune workflows.
+* **Scan tenant** in OpenIntuneBaseline's Policy conflicts card reads policy settings and assignments from Graph without changing them or requesting decrypted secret values. The latest comparison evidence is saved encrypted on this device, per tenant. Opening the card or selecting **Refresh** only loads the saved result; **Rescan tenant** reads Graph again. Unsupported settings and unreadable data are reported as gaps.
+* **Settings Explorer** searches the bundled catalog on this device. **Scan tenant** uses the same read-only policy and assignment requests as the OpenIntuneBaseline conflict scan. The shared encrypted scan also saves setting IDs, display-safe values and policy matches for Settings Catalog and modern Endpoint Security. Searching or opening a setting makes no tenant request.
 * The tenant overview reads your organization's name and verified domains, policy counts, and your managed device count and compliance rate.
 * [App Backup](#app-backup) reads the tenant's Win32 apps with their settings, scripts and assignments, and the tenant's Intune account ID. **Assignment check for this PC** also reads the groups this PC's Entra device belongs to, the names and visibility of the assigned groups, and the assignment filters. **Restore to tenant** creates a new Win32 app in the tenant you choose.
 
@@ -286,6 +288,16 @@ If these hosts are blocked, update checks and downloads fail. The installed vers
 These requests download public files from the OpenIntuneBaseline repository. They send no tenant data and no tokens. TenuVault only loads commits it resolved itself, never a URL supplied by the app's interface. Loading a pack and deploying it to your tenant are separate steps; the deployment itself goes to Microsoft Graph.
 
 If these hosts are blocked, packs that are not already loaded in the current session cannot load. Backups and restores are not affected.
+
+### Settings Catalog names
+
+TenuVault ships the Intune settings catalog with the app. It verifies the local file's size and
+SHA-256 before loading names, descriptions, categories and option labels. No catalog download is
+needed. The repository's weekly workflow proposes updates for future app releases.
+
+**Show settings** and **Show what changes** can look up definitions missing from the bundled
+catalog in Microsoft Graph. Policy Validation and My baselines derive names from the setting IDs
+when the catalog has no label.
 
 ## Health review notifications (optional)
 

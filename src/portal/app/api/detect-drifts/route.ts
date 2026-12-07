@@ -20,7 +20,7 @@ import { REDACTED, redactSecrets } from "../../../../shared/compliance/export"
 import { backupFoldersIn, isBackupName } from "../../../../shared/intune/backup-names"
 import { definitionIdsIn } from "../../../../shared/intune/drift-format"
 import { graphCaller } from "~/lib/policies/graph-restore"
-import { readSettingNames } from "~/lib/drift/setting-names"
+import { resolveSettingNames } from "../../../../main/settings-catalog/names"
 import { type NextRequest, NextResponse } from "next/server"
 
 interface PolicyFile {
@@ -159,27 +159,48 @@ export async function POST(request: NextRequest) {
     // Another tenant's backup, and one that cannot be opened here (an older encrypted one without its
     // key, damaged JSON or a damaged marker), is skipped when TenuVault picks the pair; a chosen one fails.
     const unopened = (error: unknown) => error instanceof DriftPairError && (error.code === 'BACKUP_UNREADABLE' || error.code === 'BACKUP_OTHER_TENANT')
-    const pair = await selectBackupPair({ folders: backupFolders, tenantId, baseline, comparison, limit: typeof backupLimit === "number" && backupLimit > 0 ? backupLimit : undefined, load: loadMetadata, unopened, signal })
+    const pair = await selectBackupPair({ folders: backupFolders, tenantId, baseline, comparison, categoryBaselines: true, limit: typeof backupLimit === "number" && backupLimit > 0 ? backupLimit : undefined, load: loadMetadata, unopened, signal })
     const newerBackup = pair.comparison
     const olderBackup = pair.baseline
 
-    // Only types both backups hold are compared: a backup that left apps out has not seen them deleted.
-    const coverage = comparisonCoverage(olderBackup.metadata, newerBackup.metadata)
-    const largeFolders = [...new Set([...Object.keys(largeIndexes(olderBackup.metadata)), ...Object.keys(largeIndexes(newerBackup.metadata))])]
-    const shared = [...coverage.shared].filter(folder => !largeFolders.includes(folder))
+    const coverage = pair.categories ?? comparisonCoverage(olderBackup.metadata, newerBackup.metadata)
+    const groups = pair.categories?.groups ?? [{
+      baseline: olderBackup,
+      folders: [...comparisonCoverage(olderBackup.metadata, newerBackup.metadata).shared],
+    }]
+    const largeFolders = [...new Set([olderBackup, newerBackup, ...groups.map(group => group.baseline)]
+      .flatMap(backup => Object.keys(largeIndexes(backup.metadata))))]
     let listed = 0
-    const listing = () => report({ phase: "listing", detail: `Listing the backed-up policies: ${listed} of 2 backups`, done: listed, total: 2 })
+    const total = groups.length + 1
+    const listing = () => report({ phase: "listing", detail: `Listing the backed-up policies: ${listed} of ${total} backups`, done: listed, total })
     listing()
-    const list = async (backup: string) => {
-      if (!shared.length) return []
-      const files = largeFolders.length ? (await Promise.all(shared.map(folder => fetchPolicyFiles(storageAccountName, backup, accessToken, [folder], signal, folder)))).flat() : await fetchPolicyFiles(storageAccountName, backup, accessToken, shared, signal)
+    const list = async (backup: string, folders: string[]) => {
+      if (!folders.length) return []
+      const files = largeFolders.length ? (await Promise.all(folders.map(folder => fetchPolicyFiles(storageAccountName, backup, accessToken, [folder], signal, folder)))).flat() : await fetchPolicyFiles(storageAccountName, backup, accessToken, folders, signal)
       listed++
       listing()
       return files
     }
-    const [newerPolicies, olderPolicies] = await Promise.all([list(newerBackup.name), list(olderBackup.name)])
-    
-    const { drifts, warnings, stats } = await detectDrifts(newerPolicies, olderPolicies, newerBackup, olderBackup, accessToken, { signal, report, folders: new Set(shared), documentItems })
+    const shared = groups.flatMap(group => group.folders).filter(folder => !largeFolders.includes(folder))
+    const [newerPolicies, ...olderPolicies] = await Promise.all([
+      list(newerBackup.name, shared),
+      ...groups.map(group => list(group.baseline.name, group.folders.filter(folder => !largeFolders.includes(folder)))),
+    ])
+    const drifts: Drift[] = []
+    const warnings: DriftWarning[] = []
+    const stats = { compared: 0, unchanged: 0 }
+    for (const [index, group] of groups.entries()) {
+      const folders = new Set(group.folders.filter(folder => !largeFolders.includes(folder)))
+      const current = newerPolicies.filter(file => {
+        const folder = file.name.split("/")[1]
+        return folders.has(folder === "DeviceCompliancePolicies" ? "CompliancePolicies" : folder!)
+      })
+      const result = await detectDrifts(current, olderPolicies[index]!, newerBackup, group.baseline, accessToken, { signal, report, folders, documentItems })
+      drifts.push(...result.drifts)
+      warnings.push(...result.warnings)
+      stats.compared += result.stats.compared
+      stats.unchanged += result.stats.unchanged
+    }
     warnings.push(...discoveryWarnings.map(message => ({ file: "", backup: "", message })))
     signal?.throwIfAborted()
     
@@ -262,7 +283,7 @@ export async function POST(request: NextRequest) {
       report({ phase: "history", detail: "Reading setting names", done: stats.compared, total: stats.compared })
       try {
         const token = () => getGraphToken(tenantId, appId, clientSecret, signal)
-        settingNames = await readSettingNames(definitionIds, graphCaller(await token(), fetch, { refreshToken: token }), signal)
+        settingNames = (await resolveSettingNames(definitionIds, async () => graphCaller(await token(), fetch, { refreshToken: token }), signal)).names
       } catch (error) {
         if (signal?.aborted) throw error
         console.error("Failed to read setting names:", error)
@@ -283,21 +304,42 @@ export async function POST(request: NextRequest) {
         for (const outcome of outcomes) if (typeof outcome?.Folder === "string") declared.add(outcome.Folder)
       }
       if (documentItems) {
-        const halves = await Promise.all(backups.map(async backup => {
-          const metadata = backup.metadata as Record<string, any>
-          const id = metadata.CompanionBackup
-          if (typeof id !== "string" || !isBackupName(id) || !isLargeBackup(id)) return null
+        const companionOf = async (backup: SelectedBackup) => {
+          const id = backup.metadata.CompanionBackup
+          if (!isBackupName(id) || !isLargeBackup(id)) return null
           try {
-            const other = await loadMetadata(id)
-            if (!other || !matchingCompanions(backup.name, metadata, id, other)) return null
-            for (const folder of Object.keys(largeIndexes(other))) declared.add(folder)
-            return completeHalf(other) ? id : null
+            const metadata = await loadMetadata(id)
+            if (!metadata || !matchingCompanions(backup.name, backup.metadata, id, metadata)) return null
+            for (const folder of Object.keys(largeIndexes(metadata))) declared.add(folder)
+            return completeHalf(metadata) ? { id, metadata } : null
           } catch {
             signal?.throwIfAborted()
             return null
           }
-        }))
-        if (halves[0] && halves[1]) inventoryBackups = { baseline: halves[0], comparison: halves[1] }
+        }
+        const current = await companionOf(newerBackup)
+        if (pair.categories && current) {
+          try {
+            const inventoryPair = await selectBackupPair({
+              folders: backupFolders, tenantId, comparison: current.id, categoryBaselines: true, signal, unopened,
+              load: async id => {
+                if (id === current.id) return current.metadata
+                const metadata = await loadMetadata(id)
+                return completeHalf(metadata) ? metadata : null
+              },
+            })
+            inventoryBackups = {
+              baseline: inventoryPair.baseline.name, comparison: current.id,
+              baselineByFolder: inventoryPair.categories?.baselineByFolder,
+            }
+          } catch (error) {
+            signal?.throwIfAborted()
+            if (!(error instanceof DriftPairError)) throw error
+          }
+        } else {
+          const earlier = await companionOf(olderBackup)
+          if (earlier && current) inventoryBackups = { baseline: earlier.id, comparison: current.id }
+        }
       }
       if (!declared.size && !largeFolders.length && !inventoryBackups && backups.some(backup => (backup.metadata as Record<string, unknown>).CompanionBackup)) {
         declared.add("Large inventory")
@@ -315,7 +357,9 @@ export async function POST(request: NextRequest) {
       ...(largeFolders.length ? { largeFolders } : {}),
       summary: summarizeDrifts(drifts),
       lastScan: new Date().toISOString(),
-      backupsAnalyzed: 2,
+      backupsAnalyzed: Math.max(2, groups.length + 1),
+      ...(pair.categories ? { baselineByFolder: pair.categories.baselineByFolder } : {}),
+      ...(typeof newerBackup.metadata.Profile === "string" && newerBackup.metadata.Profile ? { profile: newerBackup.metadata.Profile } : {}),
       baseline: backupRef(olderBackup),
       comparison: backupRef(newerBackup),
       warnings,

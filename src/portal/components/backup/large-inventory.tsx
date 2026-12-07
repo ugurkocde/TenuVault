@@ -5,11 +5,12 @@ import { typeForFolder } from "../../../shared/intune/registry"
 
 interface Page { changes: Array<{ id: string; change: string }>; examined: number; unchanged: number; next: [number, number] | null }
 /** Inventory browsing reads one bounded window and replaces it on navigation. */
-export function LargeComparison({ credentials, backupId, baseline, folders }: { credentials: Record<string, unknown>; backupId: string; baseline: string; folders: string[] }) {
+export function LargeComparison({ credentials, backupId, baseline, baselineByFolder, folders }: { credentials: Record<string, unknown>; backupId: string; baseline: string; baselineByFolder?: Record<string, string>; folders: string[] }) {
   const [folder, setFolder] = useState(folders[0] ?? "")
   const [cursor, setCursor] = useState<[number, number]>([0, 0])
   const [page, setPage] = useState<Page | null>(null)
   const [error, setError] = useState("")
+  const selectedBaseline = baselineByFolder?.[folder] ?? baseline
   const connection = JSON.stringify(credentials)
   const tenant = credentials.tenantId
   const storage = credentials.storageAccountName
@@ -18,13 +19,13 @@ export function LargeComparison({ credentials, backupId, baseline, folders }: { 
     if (!folder) return
     const controller = new AbortController()
     setPage(null); setError("")
-    void fetch("/api/large-backup-page", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...credentials, backupId, baseline, folder, cursor }), signal: controller.signal }).then(async response => {
+    void fetch("/api/large-backup-page", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...credentials, backupId, baseline: selectedBaseline, folder, cursor }), signal: controller.signal }).then(async response => {
       const result = await response.json()
       if (!response.ok) throw new Error(result.error ?? "Inventory could not be compared")
       if (!controller.signal.aborted) setPage(result)
     }).catch(error => { if (!controller.signal.aborted) setError(error.message) })
     return () => controller.abort()
-  }, [connection, tenant, storage, backupId, baseline, folder, cursor[0], cursor[1]])
+  }, [connection, tenant, storage, backupId, selectedBaseline, folder, cursor[0], cursor[1]])
   if (!folders.length) return null
   return <div className="space-y-3 rounded-2xl bg-blue-50 p-5 text-sm text-blue-900">
     <p className="font-medium">Large inventory comparison</p>

@@ -46,6 +46,7 @@ module.exports = {
   extraResources: [
     { from: "resources/framework-NOTICES.txt", to: "framework-NOTICES.txt" },
     { from: "resources/licenses", to: "licenses" },
+    { from: "resources/settings-catalog", to: "settings-catalog" },
     { from: "EULA.txt", to: "EULA.txt" },
   ],
   // Native modules cannot load from inside the asar archive.
@@ -107,7 +108,8 @@ module.exports = {
 
   // Releases and the auto-update feed live in this repository's GitHub releases: stable builds
   // write latest.yml, nightly builds (TENUVAULT_RELEASE_CHANNEL=nightly) write nightly.yml.
-  publish: env.TENUVAULT_INSTALLERS_ONLY === "1" ? null : {
+  // Verification installers need app-update.yml too. The CLI's --publish never prevents uploads.
+  publish: {
     provider: "github",
     owner: "ugurkocde",
     repo: "TenuVault",

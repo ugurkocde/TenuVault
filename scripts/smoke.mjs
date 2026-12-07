@@ -1795,9 +1795,20 @@ await check("local recovery key notices link to the export action", async () => 
 // Network independent: the landing page renders before the OIB source is read from GitHub.
 await check("OpenIntuneBaseline has its own section and left the framework catalog", async () => {
   assert(await evaluate(`[...document.querySelectorAll("nav a")].some(a => a.getAttribute("href") === "#/portal/oib")`), "sidebar item missing")
-  await go("#/portal/oib", "Existing Deployment")
-  assert(await waitForText("New Deployment") && await waitForText("Policy Validation"), "workflow cards missing")
+  await go("#/portal/oib", "Deployment history")
+  const screens = ["deploy", "manage/existing", "validate", "customise"]
+  assert(await evaluate(`${JSON.stringify(screens)}.every(screen => [...document.querySelectorAll("nav a")].some(a => a.getAttribute("href") === "#/portal/oib/" + screen))`), "sidebar sub-menu missing")
+  const overviewSections = ["Platforms", "Policy conflicts", "Custom baselines", "Deployment history"]
+  assert(await evaluate(`${JSON.stringify(overviewSections)}.every(label => [...document.querySelectorAll("main h3")].some(heading => heading.textContent === label))`), "overview status sections missing")
+  assert(await evaluate(`Boolean(document.querySelector('main button[data-testid="oib-overview-refresh"]'))`), "overview refresh action missing")
+  assert(await evaluate(`["#/portal/oib/manage/existing", "#/portal/oib/manage/assignments", "#/portal/oib/validate", "#/portal/oib/deploy"].every(href => [...document.querySelectorAll("main a")].some(link => link.getAttribute("href") === href))`), "overview workflow links missing")
   await screenshot("10-oib")
+  for (const [old, current] of [["new", "deploy"], ["existing", "manage/existing"], ["assign", "manage/assignments"], ["manage", "manage/existing"]]) {
+    await evaluate(`location.hash = "#/portal/oib/${old}"`)
+    assert(await waitForCondition(`location.hash === "#/portal/oib/${current}"`), `oib/${old} did not redirect to oib/${current}`)
+  }
+  await go("#/portal/oib/customise", "OpenIntuneBaseline overview")
+  assert(await waitForText("Your own baseline"), "Customise screen missing")
   await evaluate(`location.hash = "#/portal/frameworks/oib"`)
   assert(await waitForCondition(`location.hash === "#/portal/oib"`), "frameworks/oib did not redirect")
   await go("#/portal/frameworks", "Frameworks")

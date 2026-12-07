@@ -92,6 +92,18 @@ describe("Teams card editor", () => {
     expect(button(dialog, "Send test to IT Ops alerts")!.disabled).toBe(true)
   })
 
+  it("identifies a validation error on another layout tab", async () => {
+    const dialog = await openEditor()
+    await act(async () => { button(dialog, "Backups")!.click() })
+    await act(async () => { button(dialog, "Customize backups")!.click() })
+    await act(async () => { button(dialog, "SummaryOne sentence about what happened")!.click() })
+    await act(async () => { typeInto(dialog.querySelector<HTMLTextAreaElement>("#card-summary")!, "Hi {oncall}") })
+    await act(async () => { button(dialog, "Default")!.click() })
+    expect(button(dialog, "Save card")!.disabled).toBe(true)
+    expect(button(dialog, "Send test to IT Ops alerts")!.disabled).toBe(true)
+    expect(dialog.querySelector("footer")?.textContent).toContain("Backups · Summary text")
+  })
+
   it("keeps a group on the default layout until it is customized, and tests the unsaved layout", async () => {
     const dialog = await openEditor()
     await act(async () => { button(dialog, "Backups")!.click() })

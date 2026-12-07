@@ -881,8 +881,10 @@ export default function OnboardingPage() {
           {step !== -2 && step !== 3 && (
             <div className={cn("mb-4", step === 2 && "@lg:absolute @lg:top-10 @lg:left-10 @lg:mb-0")}>
               <button type="button" className={cn(onboardingLink, "inline-flex items-center gap-2")} onClick={() => {
-                if (step === 2) setStep(4)
-                else if (step === 4) {
+                if (step === 2) {
+                  setReviewingEntra(true)
+                  setStep(4)
+                } else if (step === 4) {
                   if (method !== "ownApp") {
                     setRetryTenant(account?.tenantId)
                     setPublicTenant(account?.tenantId ?? "")
@@ -1064,7 +1066,7 @@ export default function OnboardingPage() {
                 {publicError && <p role="alert" className="text-sm text-red-700">{publicError}</p>}
                 <div className="flex flex-col items-center gap-3" aria-label="Check actions">
                   {method === "tenuvaultApp" && backupSignInRequired && <Button className={onboardingPrimary} disabled={Boolean(consentBusy)} onClick={() => void adminConsent("request")}>Sign in</Button>}
-                  {!nothingReadable && account && <Button className={onboardingPrimary} onClick={continueToStorage}>{!checkPassed && readable.length ? `Continue with ${names}` : "Continue"}</Button>}
+                  {!nothingReadable && account && <Button className={onboardingPrimary} disabled={Boolean(consentBusy)} onClick={continueToStorage}>{!checkPassed && readable.length ? `Continue with ${names}` : "Continue"}</Button>}
                   {nothingReadable && <>
                     {method === "tenuvaultApp" && <Button className={onboardingPrimary} disabled={Boolean(consentBusy)} onClick={() => void adminConsent("open")}>Open admin consent</Button>}
                     {method === "ownApp" && <Button className={onboardingPrimary} onClick={() => void copyAdminInstructions()}>Copy instructions for my admin</Button>}

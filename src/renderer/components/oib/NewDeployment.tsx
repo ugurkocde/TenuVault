@@ -2,6 +2,7 @@ import { useState } from "react"
 import { useNavigate } from "react-router-dom"
 import { ArrowRight, Search } from "lucide-react"
 import { cn } from "~/lib/utils"
+import { selectionConflictPairs } from "../../../shared/oib/conflicts"
 import { policyTypeName, POLICY_TYPES, typeGate, type TenantProfile } from "../../../shared/oib/licensing"
 import { OIB_PLATFORMS, type OibCatalog, type OibPlatform } from "../../../shared/oib/types"
 import { button, card, listJoin, OptionCard, PlatformPicker, platformsLabel, primary, StatCard, useOibTenant, type OibTenant, type Selections } from "./common"
@@ -14,6 +15,7 @@ import { addShown, availableTypes, buildRows, defaultSelection, inTenantReason, 
 import { PolicySettings } from "./PolicySettings"
 import { ReviewDeploy, startedBatches, type DeployOutcome } from "./ReviewDeploy"
 import { ChangeVersions } from "./Versions"
+import { ConflictNotice } from "./ConflictNotice"
 
 type Step = "platforms" | "licensing" | "types" | "select" | "review"
 type Answers = { licensing?: TenantProfile["licensing"]; defenderAv?: boolean; autopatch?: boolean }
@@ -46,6 +48,13 @@ export function NewDeployment({ selections }: { selections: Selections }) {
   // Until the types are changed by hand, every type that suits the tenant is chosen.
   const chosen = (types ?? available).filter(t => available.includes(t) && !typeGate(t, profile))
   const rows = buildRows(loader.loaded, chosen, profile)
+  const allPolicies = loader.loaded.flatMap(({ catalog }) => catalog.policies)
+  const selectedOibIds = new Set(rows.filter(row => selected.has(row.key)).flatMap(row => row.policy.oibId ? [row.policy.oibId] : []))
+  const deployedOibIds = new Set(loader.loaded.flatMap(({ catalog, comparison }) => {
+    const deployedSources = new Set(comparison.matches.filter(match => match.status !== "missing").map(match => match.source))
+    return catalog.policies.filter(policy => policy.oibId && deployedSources.has(policy.source)).map(policy => policy.oibId!)
+  }))
+  const selectedConflicts = selectionConflictPairs(allPolicies, selectedOibIds, deployedOibIds)
   const shown = shownRows(rows, showGated, search)
   const counts = rowCounts(rows, showGated)
   const steps = [{ id: "platforms", label: "Platforms" }, ...(licensed ? [{ id: "licensing", label: "Licensing" }] : []), { id: "types", label: "Policy types" }, { id: "select", label: "Policies" }, { id: "review", label: "Review and deploy" }]
@@ -157,6 +166,7 @@ export function NewDeployment({ selections }: { selections: Selections }) {
           {counts.gated > 0 && <label className="flex items-center gap-2 text-sm text-gray-700"><input type="checkbox" checked={showGated} onChange={e => toggleGated(e.target.checked)} className="h-4 min-h-0 w-4" />Show {plural(counts.gated, "policy that does not suit this tenant", "policies that do not suit this tenant")}</label>}
           {search.trim() && <span role="status" className="text-sm text-gray-500">Showing {shown.length} of {counts.available}</span>}
         </div>
+        <div className="mt-4"><ConflictNotice entries={selectedConflicts.map(conflict => ({ conflict }))} title="Conflicting policies selected" /></div>
         <PolicyGroups tenant={tenant} catalogs={new Map(loader.loaded.map(l => [l.catalog.platform, l.catalog]))} rows={shown} selected={selected} onToggle={k => setSelected(s => { const next = new Set(s); next.has(k) ? next.delete(k) : next.add(k); return next })} />
         <ActionBar summary={`${selected.size} selected`} error={loadError} back={{ onClick: () => go("types") }}>
           <button type="button" className={button} disabled={!selected.size} onClick={() => setSelected(new Set())}>Clear</button>

@@ -744,6 +744,7 @@ function watcherPlanInput(body: Body): WatcherDeployPlanInput {
     subscriptionId: optionalText(body, "subscriptionId", 100) ?? undefined,
     resourceGroupName: optionalText(body, "resourceGroupName", 120) ?? undefined,
     automationAccountName: optionalText(body, "automationAccountName", 120) ?? undefined,
+    hybridWorkerGroup: optionalText(body, "hybridWorkerGroup", 120) ?? undefined,
     location: optionalText(body, "location", 80) ?? undefined,
     alertEmail: optionalText(body, "alertEmail", 320) ?? undefined,
     noFailureAlert: bool(body, "noFailureAlert"),

@@ -296,12 +296,15 @@ async function compareReportInventories(deps: FeatureDeps, tenant: string, drift
   for (const folder of drift.largeFolders ?? []) {
     const result: ReportInventory = { folder, status: "not-performed", added: 0, modified: 0, deleted: 0, unchanged: 0, examined: 0 }
     results.push(result)
+    const perFolder = drift.inventoryBackups?.baselineByFolder ?? (!drift.inventoryBackups ? drift.baselineByFolder : undefined)
+    if (perFolder && !Object.hasOwn(perFolder, folder)) continue
+    const baseline = perFolder?.[folder] ?? drift.inventoryBackups?.baseline ?? drift.baseline.id
     let cursor: [number, number] = [0, 0]
     try {
       // At most a million entries across the pair, with at least 200 consumed per nonterminal page.
       for (let page = 0; page <= 5000; page++) {
         const response = await deps.api("/api/large-backup-page", tenant, {
-          baseline: drift.inventoryBackups?.baseline ?? drift.baseline.id,
+          baseline,
           backupId: drift.inventoryBackups?.comparison ?? drift.comparison.id, folder, cursor,
         })
         if (!response.ok) break
@@ -330,7 +333,10 @@ const CONDITIONAL_ACCESS_TYPES = /conditional access|named location|authenticati
  * A failed Intune read leaves the whole report without actors; a failed Entra read only those items.
  */
 export async function readAudit(deps: FeatureDeps, tenantId: string, drift: Pick<DriftResult, "baseline" | "comparison" | "drifts">): Promise<ReportAudit> {
-  const from = new Date(drift.baseline.timestamp).toISOString()
+  const from = new Date(drift.drifts.reduce((oldest, entry) => {
+    const timestamp = Date.parse(entry.fromBackupTimestamp ?? "")
+    return Number.isFinite(timestamp) ? Math.min(oldest, timestamp) : oldest
+  }, Date.parse(drift.baseline.timestamp))).toISOString()
   const to = new Date(drift.comparison.timestamp).toISOString()
   let graph: Awaited<ReturnType<FeatureDeps["graph"]>>
   try {

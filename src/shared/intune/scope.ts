@@ -60,7 +60,7 @@ export function describeScope(scope: BackupScope): string {
   const preset = presetOf(scope)
   if (preset === "everything") return "Everything"
   if (preset === "policies") return "Everything except apps"
-  return `${INTUNE_TYPES.length - scope.excluded.length} of ${INTUNE_TYPES.length} types`
+  return `${includedTypes(normalizeScope(scope)).length} of ${INTUNE_TYPES.length} types`
 }
 
 export interface ScopeMetadata {

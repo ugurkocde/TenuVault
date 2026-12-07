@@ -95,10 +95,11 @@ export interface ChangeReport {
   trigger: "manual" | "scheduled"
   /** Made by the cloud backup runbook and sent by email, where nobody can generate it again. */
   cloud?: true
+  profile?: string
   from: DriftBackupRef
   to: DriftBackupRef
   summary: ReportSummary
-  comparison?: { ordinary: "complete" | "incomplete"; inventory: ReportInventory[]; unknownTypes?: string[]; legacyReadFailure?: boolean }
+  comparison?: { ordinary: "complete" | "incomplete"; inventory: ReportInventory[]; unknownTypes?: string[]; legacyReadFailure?: boolean; baselineByFolder?: Record<string, string> }
   items: ReportItem[]
   /** Audit events in the window that matched no backed-up item, such as changes made and undone between the backups. */
   otherActivity: ReportActivity[]
@@ -136,24 +137,30 @@ const SKIPPED_DOCUMENTED = /^(?:@odata\.type|displayName|name|settingCount|isAss
 const ORDER: Record<ReportChange, number> = { deleted: 0, modified: 1, added: 2 }
 const SEVERITY_ORDER: Record<ReportSeverity, number> = { critical: 0, warning: 1, info: 2 }
 
+/** Matches one drift entry to audit events in the comparison window, in input order. */
+export function matchAuditEvents(entry: Drift, events: readonly (AuditChange & { source: string })[], drift: Pick<DriftResult, "baselineByFolder">): Array<AuditChange & { source: string }> {
+  const ids = new Set([entry.configId.toLowerCase()].filter(Boolean))
+  const names = new Set([entry.configName, entry.previousName].filter((name): name is string => Boolean(name)).map((name) => name.toLowerCase()))
+  const folder = entry.backupFile?.split("/").at(-2)
+  const type = folder ? typeForFolder(folder === "DeviceCompliancePolicies" ? "CompliancePolicies" : folder) : INTUNE_TYPES.find(type => type.label.toLowerCase() === entry.type.toLowerCase())
+  const service = type && backupTypeUse(type).auditService
+  const source = service === "intune" ? "Intune" : service === "conditionalAccess" ? "Conditional Access" : undefined
+  return events.filter((event) => {
+    if (!source || event.source !== source) return false
+    if (drift.baselineByFolder && entry.fromBackupTimestamp && Date.parse(event.at) <= Date.parse(entry.fromBackupTimestamp)) return false
+    const byId = !!event.resourceId && ids.has(event.resourceId.toLowerCase())
+    // A name match only when the event names no ID at all, so two items sharing a name are not mixed up.
+    const byName = !event.resourceId && event.resourceName !== null && names.has(event.resourceName.toLowerCase())
+    return byId || byName
+  })
+}
+
 /** The report for one drift comparison and the audit events between its two backups. */
 export function buildChangeReport(drift: DriftResult, audit: ReportAudit, options: ReportOptions, inventory: ReportInventory[] = []): ChangeReport {
   const events = "changes" in audit ? [...audit.changes].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0)) : []
   const used = new Set<string>()
   const items = drift.drifts.map((entry): ReportItem => {
-    const ids = new Set([entry.configId.toLowerCase()].filter(Boolean))
-    const names = new Set([entry.configName, entry.previousName].filter((name): name is string => Boolean(name)).map((name) => name.toLowerCase()))
-    const folder = entry.backupFile?.split("/").at(-2)
-    const type = folder ? typeForFolder(folder === "DeviceCompliancePolicies" ? "CompliancePolicies" : folder) : INTUNE_TYPES.find(type => type.label.toLowerCase() === entry.type.toLowerCase())
-    const service = type && backupTypeUse(type).auditService
-    const source = service === "intune" ? "Intune" : service === "conditionalAccess" ? "Conditional Access" : undefined
-    const matching = events.filter((event) => {
-      if (!source || event.source !== source) return false
-      const byId = !!event.resourceId && ids.has(event.resourceId.toLowerCase())
-      // A name match only when the event names no ID at all, so two items sharing a name are not mixed up.
-      const byName = !event.resourceId && event.resourceName !== null && names.has(event.resourceName.toLowerCase())
-      return byId || byName
-    })
+    const matching = matchAuditEvents(entry, events, drift)
     for (const event of matching) used.add(event.auditId)
     const settings = (entry.changes ?? [])
       .filter((change) => entry.changeType === "modified" || !SKIPPED_DOCUMENTED.test(change.field))
@@ -181,6 +188,7 @@ export function buildChangeReport(drift: DriftResult, audit: ReportAudit, option
     generatedAt: options.generatedAt,
     trigger: options.trigger,
     ...(options.cloud ? { cloud: true as const } : {}),
+    ...(drift.profile ? { profile: drift.profile } : {}),
     from: drift.baseline,
     to: drift.comparison,
     summary: {
@@ -194,6 +202,7 @@ export function buildChangeReport(drift: DriftResult, audit: ReportAudit, option
       ordinary: drift.warnings.length ? "incomplete" : "complete",
       ...(drift.unknownTypes?.length ? { unknownTypes: drift.unknownTypes } : {}),
       ...(drift.legacyReadFailure ? { legacyReadFailure: true } : {}),
+      ...(drift.baselineByFolder ? { baselineByFolder: { ...drift.baselineByFolder, ...drift.inventoryBackups?.baselineByFolder } } : {}),
       inventory: (drift.largeFolders ?? []).map(folder => inventory.find(entry => entry.folder === folder) ?? { folder, status: "not-performed", added: 0, modified: 0, deleted: 0, unchanged: 0, examined: 0 }),
     },
     items,
@@ -449,10 +458,11 @@ export function activityLine(event: ReportActivity): string {
   return `${verb}${event.who ? ` by ${event.who}` : ""}, ${reportTime(event.at)} (${event.source}: ${event.activity})`
 }
 
-/** The report as JSON, with the audit note cleaned like every other export. */
+/** The report as JSON, with token-like strings redacted and the audit note cleaned. */
 export function changeReportJson(report: ChangeReport): string {
   // Keep the original export schema for ordinary backups; runtime coverage still controls delivery.
   const { comparison, ...ordinary } = report
-  const exported = hasExportCoverage({ comparison }) ? report : ordinary
-  return JSON.stringify({ ...exported, audit: { ...report.audit, note: publicAuditNote(report.audit.note, report.cloud) } }, null, 2)
+  const exported = comparison?.baselineByFolder || hasExportCoverage({ comparison }) ? report : ordinary
+  return JSON.stringify({ ...exported, audit: { ...report.audit, note: publicAuditNote(report.audit.note, report.cloud) } },
+    (_key, value) => typeof value === "string" ? redactText(value) : value, 2)
 }

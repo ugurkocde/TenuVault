@@ -29,6 +29,7 @@ export function watcherDeploymentBody(plan: WatcherDeployPlan, values: WatcherDe
         storageAccountName: parameter(plan.storageAccountName),
         location: parameter(plan.location),
         automationAccountName: parameter(plan.automationAccountName),
+        hybridWorkerGroup: parameter(plan.hybridWorkerGroup ?? ""),
         teamsWebhookUrl: parameter(values.teamsWebhookUrl),
         webhookUrl: parameter(values.webhookUrl),
         webhookSecret: parameter(values.webhookSecret),

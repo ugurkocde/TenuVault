@@ -60,6 +60,7 @@ export function BackupPairPicker({
   onBackUp,
   busy,
   latest,
+  onLatest,
   actionLabel = "Compare",
 }: {
   backups: BackupSummary[]
@@ -75,6 +76,7 @@ export function BackupPairPicker({
   busy: boolean
   /** The two newest complete backups, offered when another pair is chosen. */
   latest: { baseline: string; comparison: string } | null
+  onLatest?: () => void
   /** The action button's label; change reports generate instead of comparing. */
   actionLabel?: string
 }) {
@@ -128,9 +130,9 @@ export function BackupPairPicker({
           {actionLabel}
         </Button>
       </div>
-      {latest && (latest.baseline !== baseline || latest.comparison !== comparison) && (
-        <button type="button" className="mt-3 text-xs font-medium text-blue-700 hover:underline disabled:opacity-50" disabled={busy || loading} onClick={() => onChange(latest)}>
-          Use the latest two backups
+      {latest && (onLatest || latest.baseline !== baseline || latest.comparison !== comparison) && (
+        <button type="button" className="mt-3 text-xs font-medium text-blue-700 hover:underline disabled:opacity-50" disabled={busy || loading} onClick={onLatest ?? (() => onChange(latest))}>
+          {onLatest ? "Use latest category baselines" : "Use the latest two backups"}
         </button>
       )}
       {!loading && offered.length > 0 && problem && <p className="mt-3 text-xs text-gray-500">{problem}</p>}

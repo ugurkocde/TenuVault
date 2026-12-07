@@ -57,6 +57,7 @@ export function drillBlocker(folder: string): string | null {
   if (!DRILL_AREAS.has(type.area)) return "Recovery drills cover Intune configuration only."
   if (type.restoreSafety === "identity" || type.inventory || type.volume === "large" || type.singleton) return "This type cannot be restored as a separate copy, so it is not part of a drill."
   if (type.folder === "BuiltInRoleAssignments") return "Built-in role assignments can only be restored in place."
+  if (type.folder === "DerivedCredentials") return "Intune allows one derived credential setting per tenant, so drills leave it out."
   if (restoreCapability(type) !== "create") return "This type is kept for reference only and cannot be restored as a copy."
   if (ACTIVE_WITHOUT_ASSIGNMENT.has(type.folder.toLowerCase())) return "A copy of this type acts on the tenant even without assignments, so drills leave it out."
   return null

@@ -106,7 +106,7 @@ The **Deploy to Azure** button in the app opens the template `resources/cloud-ba
 
 The template supports one time of day through `scheduleStartTime`. Set `frequency` to `Hour`, `Day`, `Week` or `Month`. For `Hour`, set `intervalHours`. For `Week`, set `weekDays` to the chosen day names, or use `weekDay` for one day. For `Month`, set `monthDay` to a number from `1` through `28`, or `-1` for the last day. Use the script to set up several times per day.
 
-If the first run time is in the past or less than 15 minutes away, the template moves it forward in 24-hour increments, so the local time can shift by one hour across a daylight saving change. Every full deployment rewrites the schedule's start time, even with `linkSchedule` set to `false`, so redeploy at least 15 minutes before the next run to avoid moving it to a later day. When linking is enabled, a fresh `baseTime` gives the schedule link a new ID and avoids `A jobSchedule with same id already exists`. The portal's **Redeploy** action reuses the earlier deployment's `baseTime`, keeping the same link ID and reference time. To deploy again, start from **Deploy to Azure** and leave `baseTime` at its default so `utcNow()` is evaluated again. To update a backup whose schedule is already linked, set `linkSchedule` to `false` in an incremental deployment. The deployment leaves the existing link in place and omits the paste block. TenuVault keeps the setup you previously pasted. After redeploying, open **Schedules** in the Automation account, select `TenuVaultBackup-<id>`, and check that `Invoke-TenuVaultBackup` appears under linked runbooks. The setup script replaces the link for you when you pass `-GrantGraphRoles` or `-GraphRolesGranted`.
+If the first run time is in the past or less than 15 minutes away, the template moves it forward in 24-hour increments, so the local time can shift by one hour across a daylight saving change. Every full deployment rewrites the schedule's start time, even with `linkSchedule` set to `false`, so redeploy at least 15 minutes before the next run to avoid moving it to a later day. When linking is enabled, a fresh `baseTime` gives the schedule link a new ID and avoids `A jobSchedule with same id already exists`. The portal's **Redeploy** action reuses the earlier deployment's `baseTime` and reference time. Changing the worker group creates a new link ID even with the same `baseTime`. To deploy again, start from **Deploy to Azure** and leave `baseTime` at its default so `utcNow()` is evaluated again. To update a backup whose schedule is already linked, set `linkSchedule` to `false` in an incremental deployment. The deployment leaves the existing link in place and omits the paste block. TenuVault keeps the setup you previously pasted. After redeploying, open **Schedules** in the Automation account, select `TenuVaultBackup-<id>`, and check that `Invoke-TenuVaultBackup` appears under linked runbooks. The setup script replaces the link for you when you pass `-GrantGraphRoles` or `-GraphRolesGranted`.
 
 If Azure Policy denies the `audit-logs` container, its custom role, or its role assignment, set `enableAudit` to `false` and `auditOnly` to `false` in an incremental deployment. Also set `linkSchedule` to `false` if the earlier attempt already linked the schedule. The template skips those audit resources and their outputs. It still deploys the backup runbook, its storage grants, and the schedule. Until the managed identity has access to `audit-logs`, the runbook reports audit delivery problems in the Automation job output and continues saving backups. To add audit access later, use the audit-only upgrade below with `enableAudit` set to `true`.
 
@@ -119,11 +119,63 @@ Do not wait for the first night. In the portal, open the Automation account, **R
 From runbook 1.4.0 on, the runbook has an optional `TRIGGER` parameter, and Backup History shows each cloud backup as **Manual** or **Scheduled**. An older runbook has no `TRIGGER` field in the Start pane; run the setup script again to update it.
 
 * To record a run you start by hand as **Manual**, start it with `TENANTKEY` and `TRIGGER` set to `Manual` (any case). Its change report then leaves out "after a scheduled backup".
-* A run without `TRIGGER`, or with it empty, is recorded as **Scheduled**. The schedule link passes only `TENANTKEY`, so every scheduled run counts as scheduled, in setups made before 1.4.0 too, and nothing about the schedule changes. A run started by hand without `TRIGGER` also shows as **Scheduled**.
+* A run without `TRIGGER`, or with it empty, is recorded as **Scheduled**. Schedule links omit `TRIGGER`, including links for backup profiles. A run started by hand without `TRIGGER` also shows as **Scheduled**.
 * Any other value is recorded as **Scheduled**, and the job output names the value in a warning. The backup itself is not affected.
 * The setup script's "Test it now" hint says to set `TRIGGER` only when it read the published runbook back as 1.4.0 or later. Otherwise it says the run will show as **Scheduled** and to run the script again so the runbook is published.
 
 Azure Automation does not tell a runbook whether its schedule or a person started it, so the parameter is how a run started by hand says so. Backups made before keep the trigger they recorded.
+
+## Scoped backup profiles
+
+Use one runbook and give each profile its own category list and schedule. For example, back up compliance policies every day and the remaining categories on the last day of every month. Choose different start times so the runs do not claim the same timestamped folder.
+
+Run these commands from the setup script directory. Set `$tenantId`, `$storageAccount` and `$alertAddress` for your setup. This example assumes the Automation identity already has the required Graph roles.
+
+```powershell
+$setup = @{
+    TenantId = $tenantId
+    StorageAccountName = $storageAccount
+    AlertEmail = $alertAddress
+    GraphRolesGranted = $true
+}
+./New-TenuVaultCloudBackup.ps1 @setup -Profile daily-compliance -ProfileFolders CompliancePolicies -Frequency Daily -Time 02:00
+
+. ./runbooks/Invoke-TenuVaultBackup.ps1 -LibraryOnly
+$monthlyFolders = (Get-TvTypes).Folder | Where-Object { $_ -ne "CompliancePolicies" }
+./New-TenuVaultCloudBackup.ps1 @setup -Profile monthly-other -ProfileFolders $monthlyFolders -Frequency Monthly -MonthDay -1 -Time 04:00
+```
+
+For a category that needs more frequent backups, this example runs every six hours, starting at 01:15 UTC.
+
+```powershell
+./New-TenuVaultCloudBackup.ps1 @setup -Profile frequent-config -ProfileFolders DeviceConfigurations -Frequency Hourly -IntervalHours 6 -Time 01:15
+```
+
+Profile names use lowercase letters, digits and hyphens, start with a letter or digit, and contain at most 24 characters. The names `2`, `3` and `4` and the endings `-2`, `-3` and `-4` are reserved for additional schedule times. The first schedule is named `TenuVaultBackup-<TenantKey>-<profile>`. Additional times append `-2`, `-3` and `-4`. Every link passes `TenantKey` and `BackupProfile` to the runbook. In a manual test set **BACKUPPROFILE** to the same name. An existing schedule that passes only `TenantKey` uses the tenant's normal backup scope.
+
+* `TenuVaultProfileFolders-<TenantKey>-<profile>` holds the comma-separated registry folders to include. Tenant exclusions, app-only exclusions and the Conditional Access opt-in still apply. The job fails if the profile's list is missing or it has no readable categories left.
+* `TenuVaultProfileMaxGapHours-<TenantKey>-<profile>` holds the expected gap for the watcher. The script uses the hourly interval, the longest gap in the daily or weekly cycle rounded up to whole hours, or 744 hours for monthly schedules. The ARM template uses the hourly interval, 24 hours for daily, 168 hours for weekly even with several weekdays, or 744 hours for monthly.
+* The runbook records the profile and category scope in each backup's `metadata.json`. Profiles are configured in Azure and have no setup block to paste into the desktop app. The Schedule tab's last-run status covers all runs for the tenant.
+
+With Deploy to Azure, set `profileName` and `profileFolders` on each deployment. To change one profile with PowerShell, rerun setup with that name and its new settings. To remove it, run:
+
+```powershell
+./New-TenuVaultCloudBackup.ps1 -TenantId $tenantId -StorageAccountName $storageAccount -RemoveProfile daily-compliance
+```
+
+Use the same resource group, Automation account and storage account as the original setup. The script removes the profile's schedules, links, two variables and status blob. Tenant-wide `-Remove` also removes the tenant’s profile schedules, links and variables. Backups and their profile labels remain in history. If blob deletion fails, the script prints its exact name. Ask a storage administrator to delete that blob from `intune-backups` to stop late alerts for the profile.
+
+## Hybrid Runbook Worker
+
+To move an existing profile to or from a Hybrid Runbook Worker, rerun `New-TenuVaultCloudBackup.ps1` with `-HybridWorkerGroup` (it replaces the links), or remove the old link in the portal after the redeploy; otherwise both links run. Pass an empty string for the group to move the profile back to the Azure sandbox.
+
+For storage behind a firewall or reachable only via a private endpoint, link the runbook to an existing Windows Hybrid Runbook Worker group in the Automation account. Pass `-HybridWorkerGroup` to the cloud backup setup, or set `hybridWorkerGroup` in the ARM template. For a manual test, choose the same group under **Run on**.
+
+* The backup runbook uses the PowerShell 7.2 runtime. The watcher uses Windows PowerShell 5.1. Install the runtime for each job on its worker.
+* The worker needs network access and DNS resolution for the Blob private endpoint and outbound HTTPS to `login.microsoftonline.com` and `graph.microsoft.com`.
+* Grant the Graph application roles and container-scoped storage roles to the identity that supplies the token. The runbook uses `IDENTITY_ENDPOINT` when available and falls back to the Azure VM's IMDS endpoint when it is absent. An Automation account identity can take precedence over the machine identity on an Azure VM or Arc-enabled worker. When the machine identity supplies the token, pass its object ID with `-GrantToPrincipalId` to grant it storage access and, with `-GrantGraphRoles`, the Graph roles alongside the Automation account identity. [Azure Automation identity guidance](https://learn.microsoft.com/en-us/azure/automation/automation-hrw-run-runbooks)
+
+Run the setup scripts from a network that can reach the storage account. For a watcher that reads the same private storage, also pass `-HybridWorkerGroup` to `New-TenuVaultNotificationWatcher.ps1`. Its group belongs to the watcher's Automation account.
 
 ## How cloud backups show up in TenuVault
 
@@ -162,7 +214,7 @@ A backup with masked OMA-URI values and no capture failures shows **Success** in
 
 ## Change reports by email
 
-A cloud backup can also produce a [change report](/reports/): what changed since the previous complete backup, setting by setting, with who made each change from the Intune audit log. The [Azure watcher](/notifications/#alerts-while-this-computer-is-off-the-azure-watcher) emails it, so the report arrives with no computer on. It is off unless you turn it on.
+A cloud backup can also produce a [change report](/reports/): what changed since each category was last backed up in full, setting by setting, with who made each change from the Intune audit log. The [Azure watcher](/notifications/#alerts-while-this-computer-is-off-the-azure-watcher) emails it, so the report arrives with no computer on. It is off unless you turn it on.
 
 1. In the app, under **Change report by email** next to the schedule, choose **Which settings changed** or **With setting values**, and tick **Leave out who made each change** if you want user names out. The setup command then carries `-ChangeReport Names` or `-ChangeReport Full`, `-ChangeReportWithoutActors` (or `-ChangeReportWithoutActors:$false`), and `-TenantName` with the tenant's name as reports show it. In the template, set `changeReport` to `names` or `full`, `changeReportActors`, and `tenantName`.
 2. Run the setup script (or redeploy the template with `linkSchedule` set to `false`) so the runbook (1.3.0 or later, 1.4.0 for the email wording below) and its settings are updated.
@@ -170,7 +222,7 @@ A cloud backup can also produce a [change report](/reports/): what changed since
 
 The setup script keeps an earlier choice: a rerun without `-ChangeReport` leaves the report level as it was, a rerun without `-ChangeReportWithoutActors` leaves the actors as they were, and a rerun without `-TenantName` keeps the saved name (`-TenantName ''` names the tenant by its id again). The name is kept to 200 characters, and very long policy or tenant names are shortened in the email so the report is still sent. The app's command carries them only when you pick a level in that hand-off (**Keep the current choice** is the default), so pasting a newer command to upgrade the runbook never turns a report off. To turn reports off, choose **Off** (`-ChangeReport Off`). The template always writes both settings, so a template redeploy sets them to its parameters, off by default.
 
-After every cloud backup that completes without warnings, the runbook compares it with the newest earlier complete backup of the tenant in the same storage account, made in the cloud or by the desktop app. Complete means recorded as succeeded with no failures. It only compares with a backup whose `metadata.json` or ownership marker names this tenant, the same rule restore uses. A storage account shared by several tenants is fine: folders whose ownership marker names another tenant are skipped without reading their manifest. The runbook looks at up to 500 earlier folders and reads at most 30 manifests, and reads no backup file larger than 32 MiB, the limit the app uses, or one that does not arrive within 90 seconds: such a manifest is skipped with a line in the job output, and such a policy file is listed under **Not compared** in the report. It reads both backups as plain JSON, reads the readable setting names from Microsoft Graph and the Intune audit events between the two backups (with the permissions it already has), and writes the report to `tenuvault-backup-results/cloud-change-reports/<backup folder>.json`. The watcher sends it on its next run from its verified mailbox, with the report attached as an HTML file (opens in any browser and prints to PDF) and as Markdown, then deletes it.
+After every cloud backup that completes without warnings, the runbook compares each category with the newest earlier complete backup of the same tenant that read that category. It can use cloud or desktop backups from the same storage account. Categories without a readable baseline appear under **Types not compared**. Complete means recorded as succeeded with no failures. It only compares with a backup whose `metadata.json` or ownership marker names this tenant, the same rule restore uses. A storage account shared by several tenants is fine: folders whose ownership marker names another tenant are skipped without reading their manifest. The runbook looks at up to 500 earlier folders and reads at most 30 manifests, and reads no backup file larger than 32 MiB, the limit the app uses, or one that does not arrive within 90 seconds: such a manifest is skipped with a line in the job output, and such a policy file is listed under **Not compared** in the report. It reads both backups as plain JSON, reads the readable setting names from Microsoft Graph and the Intune audit events covering the comparison periods (with the permissions it already has), and writes the report to `tenuvault-backup-results/cloud-change-reports/<backup folder>.json`. The watcher sends it on its next run from its verified mailbox, with the report attached as an HTML file (opens in any browser and prints to PDF) and as Markdown, then deletes it.
 
 What to know before you turn it on:
 
@@ -202,7 +254,9 @@ To stop cloud backups for a tenant, run the setup script with `-Remove`: it dele
 | An older cloud backup does not open | It was made before runbook 1.2.0 and is sealed with the recovery key from the old Key Vault. Import that recovery key in TenuVault. Backups made after the upgrade open without a key. |
 | Two backups in the same second, one fails | The folder claim refused the second writer, by design. It writes nothing and the next slot runs normally. |
 | The app shows no cloud run | The pasted setup points at another storage account than the tenant uses in the app, or no run finished yet. Check the Automation job list first. |
-| The Schedule tab shows an older cloud run than expected | The latest runs could not write their status: no storage token, the identity's role on `intune-backups` removed, the storage firewall rejecting the Automation account, or the storage account unavailable. Open the Automation account's job history and the failure alert: the job output names the storage error ("Could not record the cloud backup status"). Restore the role or allow the Automation account through the firewall, then start the runbook once. |
+| The Schedule tab shows an older cloud run than expected | The latest runs could not write their status: no storage token, the identity's role on `intune-backups` removed, the storage firewall rejecting the Automation account, or the storage account unavailable. Open the Automation account's job history and the failure alert: the job output names the storage error ("Could not record the cloud backup status"). Restore the role or use a Hybrid Runbook Worker with access to the Blob endpoint, then start the runbook once. |
+| A profiled run says its scope is missing or empty | Check the `BackupProfile` and `TenantKey` link parameters and the matching `TenuVaultProfileFolders` variable. Use registry folder names. |
+| A job cannot reach private storage | Check that its schedule links to the intended Hybrid Runbook Worker group. From the worker, verify Blob endpoint DNS and connectivity and check the token identity's storage grant. |
 | No change report arrives | Check the runbook output of the backup: it says when there was no earlier complete plain backup of the tenant (and how many sealed ones it skipped) or the backup completed with warnings. Then check the watcher: reports wait while its mail is not verified, and the heartbeat's last error names a failed send. |
 | Costs | Automation job minutes for one short run per slot and the storage you already pay for. Retention does not run in Azure, so watch container growth. |
 

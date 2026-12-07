@@ -1,3 +1,4 @@
+import { SettingName, SettingValue } from "~/components/settings/setting-display"
 import { useEffect, useState } from "react"
 import { Download, History } from "lucide-react"
 import type { FrameworkWorkspace } from "../../../main/frameworks/workspaces"
@@ -91,14 +92,15 @@ export function EarlierComparisons({ tenant }: { tenant: OibTenant }) {
       <p className="text-xs text-gray-500">{selected.assessment.policyCount} tenant policies read · {new Date(selected.assessment.assessedAt).toLocaleString()} · saved result, not current tenant evidence</p>
       <div className="my-3 flex flex-wrap gap-2" aria-label="Filter findings">{(["All", ...STATUSES] as const).map(status => <button key={status} type="button" aria-pressed={filter === status} onClick={() => { setFilter(status); setPage(0) }} className={`rounded-full border px-4 py-2 text-sm transition-colors ${filter === status ? "border-transparent bg-primary text-primary-foreground" : "border-gray-200 text-gray-600 hover:bg-gray-50"}`}>{status} <span className="ml-1 font-semibold">{selected.assessment.findings.filter(f => status === "All" || f.status === status).length}</span></button>)}</div>
       <div ref={listTop} tabIndex={-1} role="group" className="scroll-mt-6 space-y-2 outline-none" aria-label={`Findings, page ${page + 1}`}>{findings.slice(page * PAGE, (page + 1) * PAGE).map(f => <details key={f.key} className="rounded-2xl bg-gray-50 p-4">
-        <summary className="cursor-pointer text-sm"><span className="font-medium text-gray-800">{f.policyName}</span><span className={`ml-2 inline-block rounded-full px-2.5 py-0.5 text-xs ${COLORS[f.status]}`}>{f.status}</span><span className="mt-1 block break-all font-mono text-xs leading-5 text-gray-500">{f.settingId}</span></summary>
-        <div className="mt-3 grid gap-3 xl:grid-cols-2">
-          <div><p className="mb-2 text-xs font-semibold text-gray-600">Recommended configuration</p><pre className="max-h-72 overflow-auto rounded-2xl bg-white p-3 text-xs">{JSON.stringify(f.recommended, null, 2)}</pre></div>
-          <div><p className="mb-2 text-xs font-semibold text-gray-600">Observed policies and configuration</p><pre className="max-h-72 overflow-auto rounded-2xl bg-white p-3 text-xs">{f.observed.length ? JSON.stringify(f.observed, null, 2) : "No matching root setting found in the assessed policy family."}</pre></div>
+        <summary className="cursor-pointer text-sm"><span className="font-medium text-gray-800">{f.policyName}</span><span className={`ml-2 inline-block rounded-full px-2.5 py-0.5 text-xs ${COLORS[f.status]}`}>{f.status}</span></summary>
+        <div className="mt-3 text-xs"><SettingName settingKey={f.settingId} technical={`${JSON.stringify(f.recommended, null, 2)}\n${JSON.stringify(f.observed, null, 2)}`} /></div>
+        <div className="mt-3 grid gap-3 text-xs xl:grid-cols-2">
+          <div><p className="mb-2 text-xs font-semibold text-gray-600">Recommended configuration</p><SettingValue value={f.recommended} settingKey={f.settingId} /></div>
+          <div><p className="mb-2 text-xs font-semibold text-gray-600">Observed policies and configuration</p><SettingValue value={f.observed.length ? f.observed : "No matching setting found."} settingKey={f.settingId} /></div>
         </div>
       </details>)}</div>
       {findings.length > PAGE && <div className="mt-4 flex items-center justify-between gap-3"><button type="button" className={button} disabled={page === 0} onClick={() => setPage(page - 1)}>Previous</button><span className="text-sm text-gray-500">Page {page + 1} of {Math.ceil(findings.length / PAGE)}</span><button type="button" className={button} disabled={(page + 1) * PAGE >= findings.length} onClick={() => setPage(page + 1)}>Next</button></div>}
-      {!findings.length && <p role="status" className="py-6 text-center text-sm text-gray-500">No findings in this category.</p>}
+      {!findings.length && <p className="py-6 text-center text-sm text-gray-500">No findings in this category.</p>}
       {selected.creation && <div className="mt-4 rounded-2xl bg-gray-50 p-4 text-sm"><p className="font-medium text-gray-800">Policies created from this comparison</p><ul className="mt-2 space-y-1 text-gray-600">{selected.creation.results.map((r, i) => <li key={i}>{r.name}: {r.error || `Created (${r.id})`}</li>)}</ul></div>}
     </div>}
   </section>

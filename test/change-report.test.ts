@@ -1,6 +1,6 @@
 import { ENTRA_5C_TYPES } from "../src/shared/intune/entra"
 import { describe, expect, it } from "vitest"
-import { buildChangeReport, changeReportJson, changeReportMarkdown, describeAssignment, describeValue, publicAuditNote, reportFileName, reportTitle, summaryLine, type ReportAudit } from "../src/shared/reports/change-report"
+import { buildChangeReport, changeReportJson, changeReportMarkdown, describeAssignment, describeValue, matchAuditEvents, publicAuditNote, reportFileName, reportTitle, summaryLine, type ReportAudit } from "../src/shared/reports/change-report"
 import { buildChangeReportDocument } from "../src/shared/reports/change-report-html"
 import { documentItem, redactedChanges } from "../src/portal/app/api/detect-drifts/route"
 import { mapAuditEvent } from "../src/shared/notifications/audit"
@@ -46,7 +46,47 @@ it("includes unread types in the report summary and every export when no changes
   expect(JSON.parse(changeReportJson(report)).comparison.unknownTypes).toEqual(["CompliancePolicies"])
 })
 
+describe("matchAuditEvents", () => {
+  const entry = drift({ configId: "Policy-ID", configName: "New name", previousName: "Old name", fromBackupTimestamp: "2026-11-05T10:00:00Z" })
+  const at = "2026-11-05T11:00:00Z"
+
+  it("matches the ID regardless of name or case", () => {
+    const event = auditEvent("by-id", at, "policy-id", "Different name")
+    expect(matchAuditEvents(entry, [event], {})).toEqual([event])
+  })
+
+  it("matches a current or previous name only when the event has no ID", () => {
+    const current = auditEvent("current", at, null, "NEW NAME")
+    const previous = auditEvent("previous", at, null, "Old name")
+    const other = auditEvent("other", at, "different-id", "New name")
+    expect(matchAuditEvents(entry, [current, other, previous], {})).toEqual([current, previous])
+  })
+
+  it("ignores matching events from another audit source", () => {
+    const event = { ...auditEvent("other-source", at, "policy-id", "New name"), source: "Conditional Access" }
+    expect(matchAuditEvents(entry, [event], {})).toEqual([])
+  })
+
+  it("excludes events at or before the entry's baseline when category baselines apply", () => {
+    const early = auditEvent("early", "2026-11-05T09:00:00Z", "policy-id", null)
+    const boundary = auditEvent("boundary", entry.fromBackupTimestamp!, "policy-id", null)
+    const later = auditEvent("later", at, "policy-id", null)
+    expect(matchAuditEvents(entry, [early, boundary, later], { baselineByFolder: { ConfigurationPolicies: entry.fromBackup } })).toEqual([later])
+    expect(matchAuditEvents(entry, [early, boundary, later], {})).toEqual([early, boundary, later])
+  })
+})
+
 describe("change report model", () => {
+  it("redacts bearer tokens and JWTs in JSON exports", () => {
+    const jwt = "eyJabcdefgh.ijklmnop.qrstuv"
+    const report = buildChangeReport(result([drift({ configName: "Policy Bearer test-secret", changes: [{ field: "description", oldValue: "Readable text", newValue: jwt }] })]), { changes: [] }, options)
+    const json = changeReportJson(report)
+    expect(JSON.parse(json).items[0]).toMatchObject({
+      name: "Policy [redacted]", settings: [expect.objectContaining({ before: "Readable text", after: "[redacted]" })],
+    })
+    expect(json).not.toContain(jwt)
+  })
+
   const drifts = [
     drift({ configId: "p-1", configName: "Defender", changes: [{ field: "settings[device_vendor_msft_policy_config_defender_allowcloudprotection].settingInstance.choiceSettingValue.value", oldValue: "device_vendor_msft_policy_config_defender_allowcloudprotection_0", newValue: "device_vendor_msft_policy_config_defender_allowcloudprotection_1" }] }),
     drift({ configId: "p-2", configName: "Old policy", changeType: "deleted", severity: "warning", changes: [{ field: "passwordMinimumLength", oldValue: 8, newValue: undefined }, { field: "displayName", oldValue: "Old policy", newValue: undefined }] }),

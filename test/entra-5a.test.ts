@@ -78,6 +78,13 @@ describe("Entra 5a declarations and live fixtures", () => {
     if (folder.startsWith("Mdm") || folder.startsWith("Mam")) expect(result.objects[0]?.includedGroups).toEqual(["a", "z"])
   })
 
+  it("classifies a missing ownerless group policy as not configured", async () => {
+    const type = ENTRA_TYPES.find(type => type.folder === "OwnerlessGroupPolicy")!
+    const data = recorded(type.folder)
+    data.responses[`/${graphVersion(type)}/${type.path}`] = { status: 404, body: { error: { code: "UnknownError", message: "ObjectNotFound. Requested object does not exist in Substrate Directory." } } }
+    expect(await readEntraType(type, replay(data, type))).toEqual({ outcome: "notConfigured", objects: [] })
+  })
+
   for (const type of ENTRA_TYPES) it(`${type.folder}: keeps configuration, removes nested secrets and compares changes`, async () => {
     // Supplement empty live lists and app-only refusals with documented object shapes. This is not a live claim.
     const object: Item = { id: "example", displayName: "Example", appliesTo: "selected", isEnabled: true, settings: { password: "fixture password", nested: [{ privateKey: "fixture key", enabled: true }] }, secretKey: "fixture seed", publicCertificate: "-----BEGIN CERTIFICATE-----\nUFVCTElD\n-----END CERTIFICATE-----" }

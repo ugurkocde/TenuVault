@@ -46,7 +46,7 @@ const inputClass = "h-9 w-full rounded-full border border-gray-200 bg-white px-3
  * and decision note, for workflows that record neither; `backupSkipped` words the apply for a
  * change set whose stored choice is to apply without a backup.
  */
-export function ChangeSetFlow({ changeSet, actions, tenantName, onChanged, rollbackHint, embedded = false, intro, settingNames, sourceLabel, onApplied, decisionFields = true, backupSkipped = false }: { changeSet: ChangeSet; actions: ChangeSetActions | null; tenantName: string; onChanged: () => void; rollbackHint?: string; embedded?: boolean; intro?: ReactNode; settingNames?: SettingNames; sourceLabel?: string; onApplied?: () => void; decisionFields?: boolean; backupSkipped?: boolean }) {
+export function ChangeSetFlow({ changeSet, actions, tenantName, onChanged, rollbackHint, embedded = false, intro, settingNames, sourceLabel, onApplied, decisionFields = true, backupSkipped = false }: { changeSet: ChangeSet; actions: ChangeSetActions | Pick<ChangeSetActions, "rollbackPreview" | "rollbackCreate"> | null; tenantName: string; onChanged: () => void; rollbackHint?: string; embedded?: boolean; intro?: ReactNode; settingNames?: SettingNames; sourceLabel?: string; onApplied?: () => void; decisionFields?: boolean; backupSkipped?: boolean }) {
   const [preview, setPreview] = useState<ChangeSetPreview | null>(null)
   const [rollback, setRollback] = useState<RollbackPreview | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
@@ -72,28 +72,32 @@ export function ChangeSetFlow({ changeSet, actions, tenantName, onChanged, rollb
     }
   }
 
-  const loadPreview = () => run("preview", async () => { setPreview(await actions!.preview()) })
+  const reviewActions = actions && "preview" in actions ? actions : null
+  const loadPreview = (mode: typeof confirm = null) => run("preview", async () => {
+    setPreview(await reviewActions!.preview())
+    setConfirm(mode)
+  })
   // After an approval the shown review is read again, so it states the approval just stored
   // instead of the one read before it. A failed read only hides the review.
   const refreshPreview = async () => {
-    try { setPreview(await actions!.preview()) } catch { setPreview(null) }
+    try { setPreview(await reviewActions!.preview()) } catch { setPreview(null) }
   }
   const step = stepOf(changeSet, preview)
   // A stale change set is finished; only a new preview of the change creates a reviewable one.
-  const canReview = !!actions && ["in-review", "approved"].includes(changeSet.status)
+  const canReview = !!reviewActions && ["in-review", "approved"].includes(changeSet.status)
   const credentials = useTenantById(changeSet.tenantId)?.credentials
   const access = useRestoreAccess(credentials, Boolean(actions))
   const issues = actions ? access.issuesFor(changeSet.operations.map(operation => operation.folder)) : []
-  const canApply = !!actions && changeSet.status === "approved" && issues.length === 0
-  const canRetry = !!actions && issues.length === 0 && Object.values(changeSet.results).some(result => !(result.status === "approval" && result.partial) && result.status !== "verified") && ["partial", "failed", "uncertain", "applying"].includes(changeSet.status)
+  const canApply = !!reviewActions && changeSet.status === "approved" && issues.length === 0
+  const canRetry = !!reviewActions && issues.length === 0 && Object.values(changeSet.results).some(result => !(result.status === "approval" && result.partial) && result.status !== "verified") && ["partial", "failed", "uncertain", "applying"].includes(changeSet.status)
   const canRollback = !!actions && changeSet.kind === "change" && !!changeSet.preChange
 
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          {!embedded && <h3 className="text-lg font-medium text-gray-900 dark:text-gray-100">{changeSetTitle(changeSet)}</h3>}
-          <p className="text-sm text-gray-500">
+          {!embedded && <h3 className="text-lg font-medium text-gray-900 dark:text-gray-100 text-balance tracking-tight leading-tight">{changeSetTitle(changeSet)}</h3>}
+          <p className="text-sm text-gray-500 text-pretty">
             {changeSet.kind === "rollback" ? "Rollback change set. " : ""}
             {/* The admin who created it, as recorded; the workflow that created it is an internal name. */}
             {changeSet.ticket ? `Ticket ${changeSet.ticket}. ` : ""}Created {formatDate(changeSet.createdAt)}{changeSetCreator(changeSet) ? ` by ${changeSetCreator(changeSet)}` : ""}. Source version {sourceLabel ?? changeSet.sourceVersion ?? "not recorded"}.
@@ -113,12 +117,12 @@ export function ChangeSetFlow({ changeSet, actions, tenantName, onChanged, rollb
         ))}
       </ol>
 
-      {changeSet.status === "stale" && <p className="rounded-2xl bg-amber-50 p-3 text-sm text-amber-800 dark:bg-amber-950/40 dark:text-amber-300">This change set is stale and can no longer be approved or applied. Preview the change again to create a new change set.</p>}
-      {changeSet.lastError && <p className="rounded-2xl bg-red-50 p-3 text-sm text-red-800 dark:bg-red-950/40 dark:text-red-300">{copyMessage(changeSet.lastError)}</p>}
+      {changeSet.status === "stale" && <p className="rounded-2xl bg-amber-50 p-3 text-sm text-amber-800 dark:bg-amber-950/40 dark:text-amber-300 text-pretty">This change set is stale and can no longer be approved or applied. Preview the change again to create a new change set.</p>}
+      {changeSet.lastError && <p className="rounded-2xl bg-red-50 p-3 text-sm text-red-800 dark:bg-red-950/40 dark:text-red-300 text-pretty">{copyMessage(changeSet.lastError)}</p>}
 
       <section aria-label="Operations" className="space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="text-sm font-medium text-gray-900 dark:text-gray-100">Operations ({changeSet.operations.length})</p>
+          <p className="text-sm font-medium text-gray-900 dark:text-gray-100 text-pretty">Operations ({changeSet.operations.length})</p>
           {canReview && (
             <Button type="button" size="sm" variant="outline" disabled={!!busy} onClick={() => void loadPreview()}>
               <Eye className="h-4 w-4" />
@@ -142,13 +146,13 @@ export function ChangeSetFlow({ changeSet, actions, tenantName, onChanged, rollb
                 </button>
                 {expanded && (
                   <div className="mt-3 space-y-2 pl-6 text-sm">
-                    <p className="text-gray-500">Target object: {(operation.targetId ?? result?.objectId) ? <>{operation.name} <span className="break-all text-xs text-gray-400">{operation.targetId ?? result?.objectId}</span></> : "new object"}. Source: {operation.source?.label ?? "not recorded"}.</p>
+                    <p className="text-gray-500 text-pretty">Target object: {(operation.targetId ?? result?.objectId) ? <>{operation.name} <span className="break-all text-xs text-gray-400">{operation.targetId ?? result?.objectId}</span></> : "new object"}. Source: {operation.source?.label ?? "not recorded"}.</p>
                     {result?.status === "approval" && <a className="text-sm underline" href={inTenant(TENANT_ADMIN("multiAdminApproval").url, changeSet.tenantId)} target="_blank" rel="noreferrer">Open Multi Admin Approval in Intune</a>}
-                    {result?.message && <p className="text-gray-700 dark:text-gray-300">{result.message}</p>}
-                    {live?.blockers.map((line, index) => <p key={`b${index}`} className="text-red-700 dark:text-red-400">{line}</p>)}
-                    {live?.warnings.map((line, index) => <p key={`w${index}`} className="text-amber-800 dark:text-amber-300">{line}</p>)}
-                    <p className="text-xs text-gray-500">{live ? "Difference against the live tenant now:" : "Difference recorded when the change set was created:"}</p>
-                    <DiffList entries={live?.diff ?? operation.diff} truncated={live?.diffTruncated ?? operation.diffTruncated} {...(settingNames ? { names: settingNames } : {})} />
+                    {result?.message && <p className="text-gray-700 dark:text-gray-300 text-pretty">{result.message}</p>}
+                    {live?.blockers.map((line, index) => <p key={`b${index}`} className="text-red-700 dark:text-red-400 text-pretty">{line}</p>)}
+                    {live?.warnings.map((line, index) => <p key={`w${index}`} className="text-amber-800 dark:text-amber-300 text-pretty">{line}</p>)}
+                    <p className="text-xs text-gray-500 text-pretty">{live ? "Difference against the live tenant now:" : "Difference recorded when the change set was created:"}</p>
+                    <DiffList friendly={changeSet.origin?.workflow === "custom-baseline" || changeSet.origin?.workflow === "baseline-upgrade"} entries={live?.diff ?? operation.diff} truncated={live?.diffTruncated ?? operation.diffTruncated} {...(settingNames ? { names: settingNames } : {})} />
                   </div>
                 )}
               </li>
@@ -159,19 +163,19 @@ export function ChangeSetFlow({ changeSet, actions, tenantName, onChanged, rollb
 
       {preview && (
         <section aria-label="Review" className="space-y-3 rounded-2xl bg-gray-50 p-4 text-sm dark:bg-gray-900">
-          <p className="text-gray-700 dark:text-gray-300">Read {formatDate(preview.observedAt)}. {preview.notice}</p>
+          <p className="text-gray-700 dark:text-gray-300 text-pretty">Read {formatDate(preview.observedAt)}. {preview.notice}</p>
           {preview.blockers.length > 0 && <ul className="list-disc pl-5 text-red-700 dark:text-red-400">{preview.blockers.map((line, index) => <li key={index}>{line}</li>)}</ul>}
           {preview.irreversible.length > 0 && (
             <div>
-              <p className="font-medium text-gray-900 dark:text-gray-100">Irreversible steps</p>
+              <p className="font-medium text-gray-900 dark:text-gray-100 text-pretty">Irreversible steps</p>
               <ul className="list-disc pl-5 text-gray-700 dark:text-gray-300">{preview.irreversible.map((line, index) => <li key={index}>{line}</li>)}</ul>
             </div>
           )}
-          <p className="text-gray-600 dark:text-gray-400">Stored approval: {preview.approval.valid ? "valid for this content and target state." : preview.approval.reason}</p>
+          <p className="text-gray-600 dark:text-gray-400 text-pretty">Stored approval: {preview.approval.valid ? "valid for this content and target state." : preview.approval.reason}</p>
           {/* An approval covers the whole content, including setting values a listed difference had to leave out. */}
           {settingNames && (() => {
             const omitted = changeSet.operations.reduce((sum, operation) => sum + omittedSettingValues(preview.operations.find(entry => entry.key === operation.key)?.diff ?? operation.diff), 0)
-            return omitted > 0 && <p role="alert" className="font-medium text-amber-800 dark:text-amber-300">{omitted} setting {omitted === 1 ? "value is" : "values are"} not listed in the differences above. Approving covers them too: inspect the policy content before you approve.</p>
+            return omitted > 0 && <p role="alert" className="font-medium text-amber-800 dark:text-amber-300 text-pretty">{omitted} setting {omitted === 1 ? "value is" : "values are"} not listed in the differences above. Approving covers them too: inspect the policy content before you approve.</p>
           })()}
           {canReview && preview.blockers.length === 0 && (
             <div className="grid gap-2 sm:grid-cols-2">
@@ -179,12 +183,12 @@ export function ChangeSetFlow({ changeSet, actions, tenantName, onChanged, rollb
               {decisionFields && <label className="flex flex-col gap-1 text-xs text-gray-500">Decision note<input className={inputClass} value={note} maxLength={2000} onChange={(event) => setNote(event.target.value)} placeholder="Why this change is approved or rejected" /></label>}
               <div className="flex flex-wrap gap-2 sm:col-span-2">
                 {!preview.approval.valid && (
-                  <Button type="button" size="sm" disabled={!!busy} onClick={() => void run("approve", async () => { await actions!.approve({ contentHash: preview.contentHash, targetFingerprint: preview.targetFingerprint, reviewer, note }); await refreshPreview() }, "Approved. The approval is bound to this content and target state.")}>
+                  <Button type="button" size="sm" disabled={!!busy} onClick={() => void run("approve", async () => { await reviewActions!.approve({ contentHash: preview.contentHash, targetFingerprint: preview.targetFingerprint, reviewer, note }); await refreshPreview() }, "Approved. The approval is bound to this content and target state.")}>
                     <ShieldCheck className="h-4 w-4" />
                     Approve this content and target state
                   </Button>
                 )}
-                <Button type="button" size="sm" variant="outline" disabled={!!busy} onClick={() => void run("reject", () => actions!.reject({ reviewer, note }), "Rejected.")}>
+                <Button type="button" size="sm" variant="outline" disabled={!!busy} onClick={() => void run("reject", () => reviewActions!.reject({ reviewer, note }), "Rejected.")}>
                   <XCircle className="h-4 w-4" />
                   Reject
                 </Button>
@@ -195,7 +199,7 @@ export function ChangeSetFlow({ changeSet, actions, tenantName, onChanged, rollb
       )}
 
       {changeSet.review && (
-        <p className="text-sm text-gray-600 dark:text-gray-400">
+        <p className="text-sm text-gray-600 dark:text-gray-400 text-pretty">
           {changeSet.review.decision === "approved" ? "Approved" : "Rejected"} by {changeSet.review.reviewer ?? changeSet.review.actor ?? "unknown"} on {formatDate(changeSet.review.decidedAt)}{changeSet.review.note ? `: ${changeSet.review.note}` : "."}{" "}
           <Link to={`/portal/audit?q=${encodeURIComponent(changeSet.id)}`} className="font-medium text-gray-900 underline underline-offset-2 dark:text-gray-100">View in Audit Log</Link>
         </p>
@@ -203,17 +207,21 @@ export function ChangeSetFlow({ changeSet, actions, tenantName, onChanged, rollb
 
       {(canApply || canRetry) && (
         <div className="flex flex-wrap items-center gap-3">
-          <Button type="button" variant={canApply ? "default" : "outline"} disabled={!!busy} onClick={() => { if (!preview) void loadPreview(); setConfirm(canApply ? "apply" : "retry") }}>
+          <Button type="button" variant={canApply ? "default" : "outline"} disabled={!!busy} onClick={() => {
+            const mode = canApply ? "apply" : "retry"
+            if (preview) setConfirm(mode)
+            else void loadPreview(mode)
+          }}>
             <CheckCircle2 className="h-4 w-4" />
             {canApply ? "Apply to tenant" : "Reconcile and retry"}
           </Button>
-          <p className="max-w-xl text-xs text-gray-500">{canApply ? "The target is read again first; any change since approval stops the apply and needs a fresh review." : "Verified operations are never written again. Uncertain ones are reconciled from live state before any write."}</p>
+          <p className="max-w-xl text-xs text-gray-500 text-pretty">{canApply ? "The target is read again first; any change since approval stops the apply and needs a fresh review." : "Verified operations are never written again. Uncertain ones are reconciled from live state before any write."}</p>
         </div>
       )}
 
       {changeSet.preChange && (
         <section aria-label="Pre-change evidence" className="space-y-1 text-sm text-gray-600 dark:text-gray-400">
-          <p className="font-medium text-gray-900 dark:text-gray-100">Pre-change evidence</p>
+          <p className="font-medium text-gray-900 dark:text-gray-100 text-pretty">Pre-change evidence</p>
           <p>{changeSet.preChange.backupFolder === null ? "Backup skipped" : `Backup ${changeSet.preChange.backupFolder}`}; live state of {changeSet.preChange.objects.length} object(s) captured {formatDate(changeSet.preChange.capturedAt)}.</p>
           {changeSet.preChange.objects.filter((object) => object.redacted).map((object) => <p key={object.key}>{object.name}: masked values were not stored; automatic rollback is not supported for it.</p>)}
         </section>
@@ -227,7 +235,7 @@ export function ChangeSetFlow({ changeSet, actions, tenantName, onChanged, rollb
           </Button>
           {rollback && (
             <div className="space-y-2 rounded-2xl bg-gray-50 p-4 text-sm dark:bg-gray-900">
-              <p className="text-gray-700 dark:text-gray-300">{rollback.notice}</p>
+              <p className="text-gray-700 dark:text-gray-300 text-pretty">{rollback.notice}</p>
               <ul className="space-y-1">
                 {rollback.operations.map((operation) => (
                   <li key={operation.key} className="text-gray-800 dark:text-gray-200">
@@ -260,7 +268,7 @@ export function ChangeSetFlow({ changeSet, actions, tenantName, onChanged, rollb
       )}
 
       <ConfirmWriteDialog
-        open={confirm !== null && !!preview}
+        open={!!reviewActions && confirm !== null && !!preview}
         onOpenChange={(next) => { if (!next) setConfirm(null) }}
         title={confirm === "retry" ? "Reconcile and retry this change set" : "Apply this change set"}
         tenantName={tenantName}
@@ -272,7 +280,7 @@ export function ChangeSetFlow({ changeSet, actions, tenantName, onChanged, rollb
         onConfirm={() => {
           const hash = changeSet.contentHash
           // The review read before the write is out of date once anything was written, also after a failure.
-          void run("apply", () => (confirm === "retry" ? actions!.retry(hash) : actions!.apply(hash)), "Finished. Check the result of every operation.", onApplied).then(() => { setConfirm(null); setPreview(null) })
+          void run("apply", () => (confirm === "retry" ? reviewActions!.retry(hash) : reviewActions!.apply(hash)), "Finished. Check the result of every operation.", onApplied).then(() => { setConfirm(null); setPreview(null) })
         }}
       />
     </div>

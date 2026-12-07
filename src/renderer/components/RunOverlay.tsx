@@ -84,7 +84,7 @@ export function RunOverlay({ ariaLabel, title, subtitle, percent, progressLabel,
     }
   }, [captureOnMount, fallback])
   const valueText = progressValueText ?? (percent !== null ? `${percent} percent${detail ? `, ${detail}` : ""}` : title)
-  return <div ref={overlayRef} role="region" tabIndex={-1} aria-label={ariaLabel} className="run-overlay fixed inset-y-0 right-0 left-64 z-30 overflow-y-auto bg-background/90 backdrop-blur-sm outline-none">
+  return <div ref={overlayRef} role="region" tabIndex={-1} aria-label={ariaLabel} className="run-overlay fixed inset-y-0 right-0 left-70 z-30 overflow-y-auto bg-background/90 backdrop-blur-sm outline-none">
     <div className="flex min-h-full items-center justify-center px-6 py-10">
       <div className="run-panel w-full max-w-[36rem] text-center">
         <BrandMark className="mx-auto size-12" />

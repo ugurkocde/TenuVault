@@ -427,3 +427,19 @@ describe("Azure notification watcher scripts", () => {
     expect(output).toBe(expected)
   }, 60_000)
 })
+
+it.runIf(Boolean(pwsh))("checks each profile's cadence and dedupes a continuous failure", () => {
+  const script = fileURLToPath(new URL("./fixtures/notifications/profile-freshness.ps1", import.meta.url))
+  const result = JSON.parse(execFileSync(pwsh!, ["-NoProfile", "-File", script], { encoding: "utf8" }))
+  expect(result.initial).toEqual([])
+  expect(result.late).toMatchObject([{
+    type: "backup.missed",
+    summary: "Backup profile 'daily' has not completed since 2026-11-01T00:00:00.000Z (expected every 24 hours).",
+  }])
+  expect(result.deduped).toEqual([])
+  expect(result.recovered).toEqual([])
+  expect(result.weeklyLate).toEqual(expect.arrayContaining([expect.objectContaining({
+    type: "backup.missed",
+    summary: "Backup profile 'weekly' has not completed since 2026-11-01T00:00:00.000Z (expected every 168 hours).",
+  })]))
+})

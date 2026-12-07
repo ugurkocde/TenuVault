@@ -335,6 +335,8 @@ Stable installs follow stable by default. Enable **Get nightly builds** to recei
 | **License** | Opens the License page. See [Activate and manage your license](/licensing/manage/). |
 | **Website and support** | Opens [tenuvault.com/desktop](https://tenuvault.com/desktop) in your browser. |
 
+The Intune settings catalog ships with TenuVault and needs no download.
+
 ## Review scan persistence
 
 Hygiene scan findings and health review finding reconciliation are saved together before returning, reducing repeated encryption and disk writes. A failed batch leaves the previous records intact.

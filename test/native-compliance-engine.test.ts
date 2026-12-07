@@ -154,8 +154,10 @@ describe("compliance engine", () => {
   it("leaves compliance action evidence unknown when actions were not collected", () => {
     const data = emptyExportData();
     data.compliancePolicies = [{ id: "compliance", "@odata.type": "#microsoft.graph.windows10CompliancePolicy", bitLockerEnabled: true, assignments: allDevicesAssignment }];
-    expect(capabilityResult(data, "windows-disk-encryption").status).not.toBe("requirementAssigned");
-    expect(capabilityComparison(capabilityResult(data, "windows-disk-encryption"))).toBe("unableToCheck");
+    const result = capabilityResult(data, "windows-disk-encryption");
+    expect(result.status).toBe("collectionIncomplete");
+    expect(result.limitations).toContain("Scheduled compliance actions are unavailable; a block action could not be verified.");
+    expect(capabilityComparison(result)).toBe("unableToCheck");
   });
 
   it.each([

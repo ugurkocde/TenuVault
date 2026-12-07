@@ -134,8 +134,9 @@ import { knownFeedbackPage, type FeedbackSendResult, type FeedbackSnapshot } fro
 import { planGuard } from "./api/plan-gates"
 import { cisGuard } from "./api/cis-gate"
 import { DisclaimerAcknowledgements, disclaimerGuard } from "./disclaimer"
-import { migrateLegacyOibRuns, setOibStore } from "./oib/service"
+import { migrateLegacyOibRuns, setOibFeatures, setOibStore } from "./oib/service"
 import { setOibCacheDir } from "./oib/source"
+import { setSettingsCatalogSource } from "./settings-catalog/catalog"
 import { setFrameworkStore } from "./frameworks/workspaces"
 import { internalCisBenchmarksEnabled, isAdmittedAssessStatus, setCisBenchmarksPlanProvider, setCisEntitlementProvider, setFrameworkExportSaver, setInternalCisBenchmarksProvider } from "./frameworks/service"
 import { setCisContentEnvOverrideAllowed, setCisContentFallbackBaseUrl } from "./frameworks/cis-content"
@@ -161,6 +162,7 @@ import type { FeatureDeps } from "./features/deps"
 import { backupAuthorization, featureAccess, withRecoveryBackups } from "./features/recovery"
 import { TenantRecords } from "./features/records"
 import { DriftJobs, driftScanRoutes } from "./drift/jobs"
+import { driftAttributionRoutes } from "./drift/attribution"
 import { afterScheduledBackup } from "./features/reports"
 import { MODULES, MODULE_BY_ID, type ModuleId } from "../shared/services/modules"
 import type { PackConsentResult } from "../shared/pack-consent"
@@ -683,12 +685,20 @@ async function bootstrap(): Promise<void> {
   // OpenIntuneBaseline runs keep the IDs they created and what they replaced, so they can be undone after a restart.
   if (canEncrypt()) setFrameworkStore(appStore)
   if (canEncrypt()) setNativeFrameworkStore(appStore)
-  setOibStore(appStore)
   // Public OpenIntuneBaseline content by commit, so packs are downloaded once rather than every session.
   setOibCacheDir(join(userData, "oib-cache"))
+  // Settings Catalog names, descriptions and categories, published by the settings-catalog workflow.
+  // An unpackaged build can read another URL or a local folder built by the workflow's script.
+  const catalogOverride = process.env.TENUVAULT_SETTINGS_CATALOG_URL?.trim()
+  setSettingsCatalogSource(app.isPackaged
+    ? join(process.resourcesPath, "settings-catalog")
+    : catalogOverride && !/^[a-z][a-z\d+.-]*:\/\//i.test(catalogOverride)
+      ? catalogOverride
+      : join(app.getAppPath(), "resources", "settings-catalog"))
   setAuditOutboxStore(canEncrypt() ? appStore : undefined)
   // Roadmap workflow records.
   const records = new TenantRecords(workspaceStore)
+  setOibStore(appStore, records)
   // Backups that failed before saving anything, counted on the Dashboard on every plan.
   const failedAttempts = new FailedAttemptLog(appStore)
   const runHistory = new BackupRunHistory(appStore)
@@ -919,6 +929,7 @@ async function bootstrap(): Promise<void> {
     },
     now: () => new Date(),
   }
+  setOibFeatures(featureDeps)
   // Every change to a tenant waits until the admin accepted the disclaimer for that tenant.
   const disclaimer = new DisclaimerAcknowledgements(appStore)
   const checkDisclaimer = disclaimerGuard(disclaimer)
@@ -1005,6 +1016,7 @@ async function bootstrap(): Promise<void> {
       ...backupRoutes(engine, (tenantId) => scopes.get(tenantId).scope),
       ...featureRoutes(featureDeps),
       ...driftScanRoutes(driftJobs),
+      ...driftAttributionRoutes(driftJobs, featureDeps),
       ...restoreSafetyRoutes(guardedRestoreJournal(), recoveryAccounts, restoreConnection, async tenant => { await restoreConnection(tenant) }, identityRestore),
     },
     transform: surfaceTokenErrors,
@@ -2774,7 +2786,12 @@ async function bootstrap(): Promise<void> {
     if (!__TV_LAB_BUILD__) updates.onLogin((authInfo, callback) => answerProxyLogin("updates", authInfo, callback))
     autoUpdateManaged ||= await updatesDisabledByPolicy()
     await initDiagnostics()
-    applyPreferences(preferences.get())
+    // Like settings:apply: a login item the system refuses must not stop the app from starting.
+    try {
+      applyPreferences(preferences.get())
+    } catch (error) {
+      console.warn("[settings] Could not apply preferences to this computer:", error)
+    }
     tray.create()
     scheduler.start()
     app.on("before-quit", startFeatures(featureDeps))

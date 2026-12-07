@@ -3,7 +3,7 @@ import { describeCloudSchedule, parseCloudSetup, type CloudBackupConfig } from "
 import { LOCAL_STORAGE_PREFIX } from "../../shared/constants"
 import type { AppPreferences, BackupSchedule, ScheduleInput } from "../../shared/ipc"
 import { INTUNE_TYPES } from "../../shared/intune/registry"
-import { includedTypes, normalizeScope, presetOf, type BackupScope } from "../../shared/intune/scope"
+import { describeScope, includedTypes, normalizeScope, type BackupScope } from "../../shared/intune/scope"
 import type { PdfBranding } from "../../shared/pdf/theme"
 import { allows, COMMUNITY_RETENTION_DAYS, type Plan } from "../../shared/plans"
 import { isGuid } from "../../shared/security"
@@ -136,13 +136,6 @@ const isAppearance = (value: unknown): value is AppearanceSetting => value === "
 const shown = (value: unknown) => (typeof value === "string" ? value.slice(0, 64) : typeof value === "number" || typeof value === "boolean" ? String(value) : "Not valid")
 /** The branding fields this version knows; others in a file are listed as skipped. */
 const BRANDING_FIELDS = ["companyName", "logo", "colors", "preparedBy", "classification", "footerText"]
-
-function describeScope(scope: BackupScope): string {
-  const preset = presetOf(scope)
-  if (preset === "everything") return "Everything"
-  if (preset === "policies") return "Everything except apps"
-  return `${includedTypes(scope).length} of ${INTUNE_TYPES.length} types`
-}
 
 function describeSchedule(schedule: ScheduleInput | undefined): string {
   if (!schedule) return "No schedule"

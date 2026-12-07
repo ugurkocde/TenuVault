@@ -2,10 +2,13 @@
   "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
   "contentVersion": "1.0.0.0",
   "metadata": {
-    "description": "Deploys the TenuVault cloud backup runner into your own subscription: an Azure Automation account with a managed identity, the Invoke-TenuVaultBackup runbook, the container scoped backup writer role, and one schedule time for the tenant. Use the setup script to schedule several times. When linking is enabled, each deployment creates a link under a new ID, so a deployment that failed earlier, or one for the same tenant in another Automation account, does not collide with an ID Azure already used. Set linkSchedule to false in an incremental deployment when this tenant's schedule is already linked. The deployment leaves the existing link in place and omits the paste block. Backups are written as plain JSON: Azure encrypts the storage account at rest and your role assignments decide who can read it, so no Key Vault or recovery key is needed. Setups made before runbook 1.2.0 also created a Key Vault (kv-tenuvault-<suffix>) for the recovery key: run New-TenuVaultCloudBackup.ps1 again with the same resource group and Automation account to upgrade one, and delete the vault once no TenuVault setup in this or any other Automation account still has a TenuVaultKeyVault variable. The template cannot grant Microsoft Graph application roles (no ARM resource can): a Global Administrator assigns the five read-only DeviceManagement roles listed in the deployment outputs to the managed identity, or runs New-TenuVaultCloudBackup.ps1 with -GrantGraphRoles instead. The setup script is the fuller path (it also creates the failure alert and computes the first schedule occurrence); this template is the portal friendly bootstrap that produces the same resources.",
+    "description": "Deploys the TenuVault cloud backup runner into your own subscription: an Azure Automation account with a managed identity, the Invoke-TenuVaultBackup runbook, the container scoped backup writer role, and one schedule time for the tenant. Use the setup script to schedule several times. When linking is enabled, each deployment creates a link under a new ID, so a deployment that failed earlier, or one for the same tenant in another Automation account, does not collide with an ID Azure already used. To move an existing profile to or from a Hybrid Runbook Worker, rerun New-TenuVaultCloudBackup.ps1 with -HybridWorkerGroup (it replaces the links), or remove the old link in the portal after the redeploy; otherwise both links run. Set linkSchedule to false in an incremental deployment when this tenant's schedule is already linked. The deployment leaves the existing link in place and omits the paste block. Backups are written as plain JSON: Azure encrypts the storage account at rest and your role assignments decide who can read it, so no Key Vault or recovery key is needed. Setups made before runbook 1.2.0 also created a Key Vault (kv-tenuvault-<suffix>) for the recovery key: run New-TenuVaultCloudBackup.ps1 again with the same resource group and Automation account to upgrade one, and delete the vault once no TenuVault setup in this or any other Automation account still has a TenuVaultKeyVault variable. The template cannot grant Microsoft Graph application roles (no ARM resource can): a Global Administrator assigns the five read-only DeviceManagement roles listed in the deployment outputs to the managed identity, or runs New-TenuVaultCloudBackup.ps1 with -GrantGraphRoles instead. The setup script is the fuller path (it also creates the failure alert and computes the first schedule occurrence); this template is the portal friendly bootstrap that produces the same resources.",
     "author": "Ugur Koc"
   },
   "parameters": {
+    "profileName": { "type": "string", "defaultValue": "", "maxLength": 24 },
+    "profileFolders": { "type": "array", "defaultValue": [] },
+    "hybridWorkerGroup": { "type": "string", "defaultValue": "" },
     "tenantId": {
       "type": "string",
       "metadata": { "description": "Entra tenant (directory) id GUID whose Intune configuration is backed up." }
@@ -128,8 +131,17 @@
     "tenantKey": "[take(toLower(parameters('tenantId')), 8)]",
     "runbookName": "Invoke-TenuVaultBackup",
     "selectedWeekDays": "[if(empty(parameters('weekDays')), createArray(parameters('weekDay')), parameters('weekDays'))]",
-    "scheduleName": "[concat('TenuVaultBackup-', variables('tenantKey'))]",
-    "jobScheduleId": "[guid(resourceId('Microsoft.Automation/automationAccounts', parameters('automationAccountName')), variables('scheduleName'), variables('runbookName'), parameters('baseTime'))]",
+    "profileSuffix": "[if(empty(parameters('profileName')), '', concat('-', parameters('profileName')))]",
+    "profileVariables": [
+      { "name": "[concat('TenuVaultProfileFolders-', variables('tenantKey'), variables('profileSuffix'))]", "value": "[join(parameters('profileFolders'), ',')]" },
+      { "name": "[concat('TenuVaultProfileMaxGapHours-', variables('tenantKey'), variables('profileSuffix'))]", "value": "[if(equals(parameters('frequency'), 'Hour'), string(parameters('intervalHours')), if(equals(parameters('frequency'), 'Week'), '168', if(equals(parameters('frequency'), 'Month'), '744', '24')))]" }
+    ],
+    "workerVariables": [
+      { "name": "[concat('TenuVaultHybridWorkerGroup-', variables('tenantKey'))]", "value": "[parameters('hybridWorkerGroup')]" }
+    ],
+    "allVariableValues": "[concat(if(empty(parameters('profileName')), variables('variableValues'), take(variables('variableValues'), 2)), if(empty(parameters('profileName')), json('[]'), variables('profileVariables')), if(empty(parameters('hybridWorkerGroup')), json('[]'), variables('workerVariables')))]",
+    "scheduleName": "[concat('TenuVaultBackup-', variables('tenantKey'), variables('profileSuffix'))]",
+    "jobScheduleId": "[guid(resourceId('Microsoft.Automation/automationAccounts', parameters('automationAccountName')), variables('scheduleName'), variables('runbookName'), parameters('baseTime'), parameters('profileName'), toLower(parameters('hybridWorkerGroup')))]",
     "requestedStartEpoch": "[dateTimeToEpoch(parameters('scheduleStartTime'))]",
     "earliestStartEpoch": "[dateTimeToEpoch(dateTimeAdd(parameters('baseTime'), 'PT15M'))]",
     "rollDays": "[max(0, div(add(sub(variables('earliestStartEpoch'), variables('requestedStartEpoch')), 86399), 86400))]",
@@ -321,14 +333,14 @@
       "condition": "[not(parameters('auditOnly'))]",
       "copy": {
         "name": "automationVariables",
-        "count": "[length(variables('variableValues'))]"
+        "count": "[length(variables('allVariableValues'))]"
       },
       "type": "Microsoft.Automation/automationAccounts/variables",
       "apiVersion": "2023-11-01",
-      "name": "[concat(parameters('automationAccountName'), '/', variables('variableValues')[copyIndex()].name)]",
+      "name": "[concat(parameters('automationAccountName'), '/', variables('allVariableValues')[copyIndex()].name)]",
       "dependsOn": ["[resourceId('Microsoft.Automation/automationAccounts', parameters('automationAccountName'))]"],
       "properties": {
-        "value": "[concat('\"', variables('variableValues')[copyIndex()].value, '\"')]",
+        "value": "[concat('\"', variables('allVariableValues')[copyIndex()].value, '\"')]",
         "isEncrypted": false
       }
     },
@@ -355,16 +367,23 @@
       "name": "[concat(parameters('automationAccountName'), '/', variables('jobScheduleId'))]",
       "dependsOn": [
         "[resourceId('Microsoft.Automation/automationAccounts/runbooks', parameters('automationAccountName'), variables('runbookName'))]",
-        "[resourceId('Microsoft.Automation/automationAccounts/schedules', parameters('automationAccountName'), variables('scheduleName'))]"
+        "[resourceId('Microsoft.Automation/automationAccounts/schedules', parameters('automationAccountName'), variables('scheduleName'))]",
+        "automationVariables"
       ],
       "properties": {
         "runbook": { "name": "[variables('runbookName')]" },
         "schedule": { "name": "[variables('scheduleName')]" },
-        "parameters": { "TenantKey": "[variables('tenantKey')]" }
+        "parameters": "[if(empty(parameters('profileName')), createObject('TenantKey', variables('tenantKey')), createObject('TenantKey', variables('tenantKey'), 'BackupProfile', parameters('profileName')))]",
+        "runOn": "[if(empty(parameters('hybridWorkerGroup')), json('null'), parameters('hybridWorkerGroup'))]"
       }
     }
   ],
   "outputs": {
+    "scheduleRetargetingNote": {
+      "condition": "[and(not(parameters('auditOnly')), parameters('linkSchedule'))]",
+      "type": "string",
+      "value": "To move an existing profile to or from a Hybrid Runbook Worker, rerun New-TenuVaultCloudBackup.ps1 with -HybridWorkerGroup (it replaces the links), or remove the old link in the portal after the redeploy; otherwise both links run."
+    },
     "auditContainer": { "condition": "[parameters('enableAudit')]", "type": "string", "value": "[variables('auditContainer')]" },
     "auditCapability": { "condition": "[parameters('enableAudit')]", "type": "string", "value": "Runbook 1.5.0 or later records audit events. Check Schedule or the Automation job output for delivery status." },
     "managedIdentityPrincipalId": {
@@ -378,7 +397,7 @@
       "metadata": { "description": "Read-only Microsoft Graph application roles for the managed identity. Until they are assigned every run fails with access denied, on purpose." }
     },
     "pasteIntoTenuVault": {
-      "condition": "[and(not(parameters('auditOnly')), parameters('linkSchedule'))]",
+      "condition": "[and(not(parameters('auditOnly')), parameters('linkSchedule'), empty(parameters('profileName')))]",
       "type": "string",
       "value": "[concat('tenantId=', parameters('tenantId'), '\nsubscriptionId=', subscription().subscriptionId, '\nresourceGroup=', resourceGroup().name, '\nautomationAccount=', parameters('automationAccountName'), '\nstorageAccount=', parameters('storageAccountName'), '\nscheduleName=', variables('scheduleName'), '\nfrequency=', if(equals(parameters('frequency'), 'Week'), 'weekly', if(equals(parameters('frequency'), 'Hour'), 'hourly', if(equals(parameters('frequency'), 'Month'), 'monthly', 'daily'))), '\ntime=', substring(parameters('scheduleStartTime'), 11, 5), '\nweekDay=', first(variables('selectedWeekDays')), if(equals(parameters('frequency'), 'Week'), concat('\nweekDays=', join(variables('selectedWeekDays'), ',')), ''), if(equals(parameters('frequency'), 'Hour'), concat('\nintervalHours=', string(parameters('intervalHours'))), ''), if(equals(parameters('frequency'), 'Month'), concat('\nmonthDay=', string(parameters('monthDay'))), ''), '\ntimeZone=', parameters('timeZone'), '\ntenantKey=', variables('tenantKey'), '\nlinked=true')]",
       "metadata": { "description": "Paste this block into TenuVault (Backup and Restore > Schedule > Where backups run > In Azure) so the app can show the cloud runner and its status." }

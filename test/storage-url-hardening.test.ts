@@ -133,7 +133,7 @@ describe('backup routes', () => {
   it('refuses to build an archive with entries that escape the extraction folder', async () => {
     const calls = stubFetch((url) => url.searchParams.get('comp') === 'list'
       ? new Response('<Blobs><Blob><Name>backup-2026-09-01-020000/DeviceConfigurations/A.json</Name></Blob><Blob><Name>backup-2026-09-01-020000/../../evil.json</Name></Blob></Blobs>')
-      : Response.json({}))
+      : Response.json({ TenantId: TENANT }))
     const response = await downloadBackup(post('/api/download-backup', { tenantId: TENANT, ...credentials, backupId: 'backup-2026-09-01-020000' }))
     expect(response.status).toBe(502)
     expect((await response.json()).error).toContain('not a safe archive path')

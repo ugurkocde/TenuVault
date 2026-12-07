@@ -230,8 +230,8 @@ export const TECHNICAL_CAPABILITIES: readonly ComplianceCapability[] = [
     "Only signed Office VBA macros allowed",
     "The configured Office application allows only digitally signed macros. Publisher trust, Trusted Locations, signature review and other Office applications require separate review.",
     [
-      ...warnings.map((id) => catalog(id, ["3"], ["1", "2"])),
-      ...adminChoice("VBA Macro Notification Settings", ["3"], ["1", "2"]),
+      ...warnings.map((id) => catalog(id, ["3", "4"], ["1", "2"])),
+      ...adminChoice("VBA Macro Notification Settings", ["3", "4"], ["1", "2"]),
     ],
   ),
   capability(

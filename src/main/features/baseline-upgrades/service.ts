@@ -1,7 +1,7 @@
 import { typeForFolder, type Item } from "../../../shared/intune/registry"
 import { CIS_FRAMEWORKS } from "../../../shared/plans"
 import { isGraphId } from "../../../shared/security"
-import type { OibPlatform } from "../../../shared/oib/types"
+import { installedRunObjects, type OibPlatform } from "../../../shared/oib/types"
 import { replaceTenantVariables } from "../../../shared/oib/variables"
 import type { ListedRecord, WorkSignal } from "../contracts"
 import type { FeatureDeps } from "../deps"
@@ -224,7 +224,7 @@ export function storeBaselineSource(deps: FeatureDeps, tenantId: string, input: 
  * so the base of later comparisons is the content that was actually deployed. When the commit
  * is unknown, the install is recorded with unknown provenance and later comparisons are manual.
  */
-export async function recordQuickStartInstall(deps: FeatureDeps, sources: BaselineSources, tenantId: string, runId: string, actor: Actor): Promise<Stored<BaselineInstallRecord>> {
+export async function recordQuickStartInstall(deps: FeatureDeps, sources: BaselineSources, tenantId: string, runId: string, actor: Actor, synchronize = false): Promise<Stored<BaselineInstallRecord>> {
   let runs
   try {
     runs = sources.runs(tenantId)
@@ -233,10 +233,12 @@ export async function recordQuickStartInstall(deps: FeatureDeps, sources: Baseli
   }
   const run = runs.find((entry) => entry.runId === runId)
   if (!run || run.tenantId.toLowerCase() !== tenantId) throw new FeatureError("This OpenIntuneBaseline deployment is not recorded for this tenant on this device.", 404)
-  if (listInstalls(deps, tenantId).some((install) => install.origin.type === "quickstart" && install.origin.runId === runId)) throw new FeatureError("This deployment is already recorded as an installed baseline.", 409)
+  const existing = listInstalls(deps, tenantId).find(install => install.origin.type === "quickstart" && install.origin.runId === runId)
+  if (existing && !synchronize) throw new FeatureError("This deployment is already recorded as an installed baseline.", 409)
   const commit = resolveRunCommit(run)
   // Policies the run created, and those it updated in place to the OIB version.
-  const created = [...run.created, ...run.updated].map((item) => ({ ...item, key: `${item.folder}:${policyMatchKey(item.name)}` }))
+  const created = installedRunObjects(run).map((item) => ({ ...item, key: `${item.folder}:${policyMatchKey(item.name)}` }))
+  if (!created.length && run.created.some(entry => entry.unassignedCopyOf)) throw new FeatureError("This run only created unassigned copies. Track the original policies as the installed baseline.", 409)
   let source: Stored<BaselineSourceRecord> | null = null
   let note: string | null = null
   if (commit) {
@@ -265,7 +267,7 @@ export async function recordQuickStartInstall(deps: FeatureDeps, sources: Baseli
     }
   })
   const unknown = !source
-  return deps.records.create<BaselineInstallRecord>(INSTALLS, tenantId, {
+  const install: BaselineInstallRecord = {
     kind: "install",
     title: run.reference,
     status: unknown ? "unknown-provenance" : "tracked",
@@ -280,7 +282,13 @@ export async function recordQuickStartInstall(deps: FeatureDeps, sources: Baseli
     customizationHash: null,
     latestKnownRelease: null,
     lastUpgradeId: null,
-  }, { actor, reason: unknown ? "Recorded an installed baseline with unknown provenance" : `Recorded the installed baseline ${run.reference}` })
+  }
+  const meta = { actor, reason: unknown ? "Recorded an installed baseline with unknown provenance" : `Recorded the installed baseline ${run.reference}` }
+  const current = synchronize && listInstalls(deps, tenantId).find(entry => entry.origin.type === "quickstart" && entry.origin.runId === runId)
+  if (current) return deps.records.update<BaselineInstallRecord>(INSTALLS, tenantId, current.id, record => ({
+    ...record, policies: install.policies, sourceId: install.sourceId, status: install.status, summary: install.summary,
+  }), meta)!
+  return deps.records.create<BaselineInstallRecord>(INSTALLS, tenantId, install, meta)
 }
 
 /**
@@ -363,12 +371,12 @@ async function readLocal(deps: FeatureDeps, tenantId: string, objectId: string):
   }
 }
 
-interface Customization { status: string; settingKey: string; policyName: string | null; installId: string | null }
+interface Customization { expiresAt?: string | null; kind?: "policy-version"; status: string; settingKey: string; policyName: string | null; installId: string | null }
 
 /** Active documented customizations (#148) of this tenant, by setting key. */
 function documentedKeys(deps: FeatureDeps, tenantId: string, installId: string, policyName: string): Set<string> {
   const records = deps.records.list<Customization>(DOMAINS.customizations, tenantId)
-  return new Set(records.filter((record) => record.status === "active" && (record.installId === null || record.installId === installId) && (!record.policyName || policyMatchKey(record.policyName) === policyMatchKey(policyName))).map((record) => record.settingKey))
+  return new Set(records.filter((record) => record.status === "active" && record.kind !== "policy-version" && (!record.expiresAt || Date.parse(record.expiresAt) > deps.now().getTime()) && (record.installId === null || record.installId === installId) && (!record.policyName || policyMatchKey(record.policyName) === policyMatchKey(policyName))).map((record) => record.settingKey))
 }
 
 /**
@@ -553,6 +561,11 @@ export async function createUpgradeChangeSet(deps: FeatureDeps, tenantId: string
   const unchanged: string[] = []
   const sourceLabel = { tenantId: null, objectId: null, version: upgrade.to.commit ?? upgrade.to.reference, label: upgrade.to.reference }
   for (const policy of selected) {
+    // Without a selection, a large upgrade is split: this change set takes the first policies that
+    // fill it, and the rest stay waiting for the next one. Matched policies past the cap are still
+    // merged, so one that needs no write is settled now instead of leaving an empty next batch.
+    const full = !input.policyKeys && operations.length >= MAX_OPERATIONS
+    if (full && policy.kind !== "matched") continue
     const release = upstream.policies.find((entry) => entry.key === policy.key)
     if (policy.kind === "added") {
       if (!release?.snapshot) throw new FeatureError(`The release content of "${policy.name}" is missing.`, 409)
@@ -587,11 +600,14 @@ export async function createUpgradeChangeSet(deps: FeatureDeps, tenantId: string
       throw new FeatureError(`"${policy.name}" cannot be merged: ${error instanceof Error ? error.message : String(error)}`, 409)
     }
     merged = replaceTenantVariables(merged, tenantId)
-    deviationsByPolicy[policy.key] = deviations(expected, merged)
+    const policyDeviations = deviations(expected, merged)
     if (policyHash(merged) === policy.localHash) {
+      deviationsByPolicy[policy.key] = policyDeviations
       unchanged.push(policy.key)
       continue
     }
+    if (full) continue
+    deviationsByPolicy[policy.key] = policyDeviations
     operations.push({ policyKey: policy.key, folder: FOLDER, action: "update", targetId: policy.objectId, proposed: merged, assignments: null, source: sourceLabel })
   }
   if (!operations.length) throw new FeatureError(unchanged.length ? "The selected policies already match the merged result; nothing to write." : "Select at least one policy.", 409)

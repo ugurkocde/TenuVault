@@ -13,7 +13,7 @@ export class BlobListError extends Error {
  * Keep continuation tokens intact and never turn a failed page into an empty listing. With a
  * signal, an aborted listing requests no further pages.
  */
-export async function listBlobPages(url: string, token: string, signal?: AbortSignal): Promise<string> {
+export async function listBlobPages(url: string, token: string, signal?: AbortSignal, fetcher: typeof fetch = fetch): Promise<string> {
   const target = new URL(url)
   const prefix = target.searchParams.get('prefix') ?? ''
   const largePayload = prefix.startsWith('backup-large-') && prefix.includes('/')
@@ -27,7 +27,7 @@ export async function listBlobPages(url: string, token: string, signal?: AbortSi
   do {
     target.searchParams.set('marker', marker)
     signal?.throwIfAborted()
-    const response = await fetch(target, { headers: { 'x-ms-version': '2021-12-02', Authorization: `Bearer ${token}` }, signal })
+    const response = await fetcher(target, { headers: { 'x-ms-version': '2021-12-02', Authorization: `Bearer ${token}` }, signal })
     if (!response.ok) throw new BlobListError(response.status, await response.text().catch(() => ''), pages.length)
     const xml = await response.text()
     pages.push(xml)

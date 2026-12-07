@@ -11,7 +11,7 @@ export async function largeContents(metadata: Record<string, any>, backupId: str
     const type = typeForFolder(folder)
     if (!type) throw new Error("Unknown inventory folder")
     const entries = index.complete && page < index.shards ? readIndexShard(await read(indexPath(folder, page)), Math.min(LARGE_SHARD_ITEMS, index.count - page * LARGE_SHARD_ITEMS)) : []
-    groups.push({ folder, label: type.label, area: type.area, limitation: type.limitation ?? "This inventory cannot be restored.", count: index.count, policies: entries.map(entry => ({ name: entry.file, path: `${backupId}/${folder}/${entry.file}`, size: 0, type: folder, displayName: entry.id })) })
+    groups.push({ folder, label: type.label, area: type.area, limitation: type.limitation ?? "This inventory cannot be restored.", count: index.count, policies: entries.map(entry => ({ name: entry.file, path: `${backupId}/${folder}/${entry.file}`, size: 0, type: folder, displayName: entry.displayName || entry.id })) })
   }
   // Existing configuration remains on its current preview path; its inventory is already bounded by metadata.
   const legacy = new Map<string, typeof groups[number]>()

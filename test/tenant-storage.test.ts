@@ -141,6 +141,22 @@ describe("tenantStorage", () => {
     expect(bridge.storage.setItem).toHaveBeenCalledWith(TENANTS_KEY, next)
   })
 
+  it("releases every listed tenant when the list is removed", async () => {
+    bridge.storage.getItemSync.mockReturnValue(JSON.stringify([
+      { credentials: { tenantId: "saved-tenant" } }, { credentials: { tenantId: "orphaned-tenant" } },
+    ]))
+    const { tenantStorage } = await import("../src/renderer/overrides/tenant-storage")
+    tenantStorage.getItem(TENANTS_KEY)
+    await setImmediate()
+    bridge.license.releaseTenant.mockClear()
+
+    tenantStorage.removeItem(TENANTS_KEY)
+    await setImmediate()
+
+    expect(bridge.license.releaseTenant.mock.calls).toEqual([["saved-tenant"], ["orphaned-tenant"]])
+    expect(bridge.storage.removeItem).toHaveBeenCalledWith(TENANTS_KEY)
+  })
+
   it("does not release tenants when a replacement list is unreadable", async () => {
     bridge.storage.getItemSync.mockReturnValue(JSON.stringify([{ credentials: { tenantId: "saved-tenant" } }]))
     const { tenantStorage } = await import("../src/renderer/overrides/tenant-storage")

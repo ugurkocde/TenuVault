@@ -82,13 +82,15 @@ export function BackupChangesDialog({ open, onOpenChange, tenant, backup, previo
       return next
     })
 
+  const multipleBaselines = new Set(Object.values(backup.baselineByFolder ?? {})).size > 1
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[85vh] max-w-3xl overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Changes in this backup</DialogTitle>
           <DialogDescription>
-            {formatDate(backup.timestamp)} compared with {previous ? formatDate(previous.timestamp) : "the previous backup"}.
+            {formatDate(backup.timestamp)} compared with {multipleBaselines ? "the newest earlier backup for each category" : previous ? formatDate(previous.timestamp) : "the previous backup"}.
           </DialogDescription>
         </DialogHeader>
 

@@ -625,6 +625,7 @@ function AuditPageContent() {
                   <label className="text-xs font-medium text-gray-500 mb-2 block">Event Type</label>
                   <select
                     multiple
+                    value={filters.eventTypes}
                     className="w-full rounded-2xl border border-gray-200 p-2 text-sm"
                     onChange={(e) => {
                       const selected = Array.from(e.target.selectedOptions).map(o => o.value).filter(value => value !== "").map(value => value as AuditEventType)
@@ -641,6 +642,7 @@ function AuditPageContent() {
                   <label className="text-xs font-medium text-gray-500 mb-2 block">Severity</label>
                   <select
                     multiple
+                    value={filters.severities}
                     className="w-full rounded-2xl border border-gray-200 p-2 text-sm"
                     onChange={(e) => {
                       const selected = Array.from(e.target.selectedOptions).map(o => o.value).filter(value => value !== "").map(value => value as AuditSeverity)
@@ -657,6 +659,7 @@ function AuditPageContent() {
                   <label className="text-xs font-medium text-gray-500 mb-2 block">Result</label>
                   <select
                     multiple
+                    value={filters.results}
                     className="w-full rounded-2xl border border-gray-200 p-2 text-sm"
                     onChange={(e) => {
                       const selected = Array.from(e.target.selectedOptions).map(o => o.value).filter(value => value !== "").map(value => value as AuditResult)

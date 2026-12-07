@@ -94,8 +94,14 @@ export function resetOibSource(): void {
   downloads.clear()
 }
 
-async function download(url: string): Promise<string> {
+function download(url: string): Promise<string>
+function download(url: string, optional: true): Promise<string | null>
+async function download(url: string, optional = false): Promise<string | null> {
   const response = await fetch(url, { headers: { Accept: "application/vnd.github+json" }, signal: AbortSignal.timeout(60_000) })
+  if (optional && response.status === 404) {
+    await response.body?.cancel().catch(() => undefined)
+    return null
+  }
   if (!response.ok) {
     // The path (with its commit) goes to the log only; people see the status.
     console.warn(`[oib] GitHub returned ${response.status} for ${new URL(url).pathname}`)
@@ -425,7 +431,8 @@ async function downloadPack(platform: OibPlatform, commit: string): Promise<Pack
     let manifest: unknown = null
     if (hasManifest) {
       try {
-        manifest = parsePackFile(await download(raw(manifestPath)))
+        const text = await download(raw(manifestPath), true)
+        if (text !== null) manifest = parsePackFile(text)
       } catch (error) {
         if (error instanceof FrameworkError) throw error
         throw new FrameworkError("PolicyManifest.json could not be read.", 502)
@@ -478,7 +485,7 @@ function buildPack(platform: OibPlatform, commit: string, tag: string | undefine
     platform, commit, ...(tag ? { tag } : {}), version: manifest?.version,
     reference: oibReference(platform, commit, tag, manifest?.version),
     source: `https://github.com/${OIB_REPO}/tree/${commit}/${OIB_PLATFORMS[platform].root}`,
-    license: OIB_LICENSE, manifest: !!manifest, policies, deprecated,
+    license: OIB_LICENSE, manifest: !!manifest, manifestListsConflicts: policies.some(policy => policy.conflicts.length > 0), policies, deprecated,
   }
   return { catalog, items: new Map(items.map((item) => [item.source, item])) }
 }

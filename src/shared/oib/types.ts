@@ -1,3 +1,5 @@
+import type { SettingNames } from "../intune/drift"
+import type { OibIdentity } from "./identity"
 import type { Item } from "../intune/registry"
 import type { OibAssignmentSpec } from "./assignments"
 
@@ -85,6 +87,16 @@ export interface OibReplacement {
   name: string
 }
 
+export interface OibPolicyConflict {
+  first: OibReplacement
+  second: OibReplacement
+}
+
+export interface OibConflict extends OibPolicyConflict {
+  /** Both policies were present in the tenant at comparison time. */
+  deployed: boolean
+}
+
 /** One policy of an OIB pack, without its content (the main process keeps the content). */
 export interface OibPolicy {
   /** Repository path; identifies the policy within a loaded pack. */
@@ -97,6 +109,7 @@ export interface OibPolicy {
   oibId?: string
   previousVersions: string[]
   replacements: OibReplacement[]
+  conflicts: OibReplacement[]
   skuRequirements: string
   licenseRequirements: string
   status: string
@@ -120,6 +133,7 @@ export interface OibCatalog {
   license: string
   /** Whether a PolicyManifest.json was found; without it matching falls back to names. */
   manifest: boolean
+  manifestListsConflicts?: boolean
   policies: OibPolicy[]
   deprecated: OibDeprecated[]
 }
@@ -134,6 +148,7 @@ export interface TenantPolicy {
 export type MatchStatus = "missing" | "current" | "outdated" | "newer" | "duplicate"
 
 export interface PolicyMatch {
+  accepted?: OibAcceptance
   source: string
   status: MatchStatus
   method?: "oibid" | "name"
@@ -162,10 +177,37 @@ export interface OibComparison {
   tenantPolicyCount: number
   matches: PolicyMatch[]
   deprecated: DeprecatedMatch[]
+  /** Conflict relationships and whether both policies were present at comparison time. */
+  manifestListsConflicts?: boolean
+  conflicts?: OibConflict[]
+}
+
+/** Cached summary of assignments read in Manage, never current tenant evidence after `readAt`. */
+export interface OibAssignmentSnapshot {
+  tenantId: string
+  platform: OibPlatform
+  commit: string
+  reference: string
+  readAt: string
+  deployed: number
+  assigned: number
+  unassigned: number
+  unreadable: number
+}
+
+export interface OibAcceptance {
+  id: string
+  acceptedAt: string
+  reason: string
+  owner: string
 }
 
 export interface SettingDiff {
+  tenantValueHash?: string
+  accepted?: OibAcceptance
+  changedSinceAcceptedAt?: string
   settingDefinitionId: string
+  displayDefinitionId?: string
   label: string
   path?: string
   oibValue?: string
@@ -173,6 +215,7 @@ export interface SettingDiff {
 }
 
 export interface ValidationResult {
+  settingNames?: SettingNames
   totalOib: number
   totalTenant: number
   matched: number
@@ -187,12 +230,14 @@ export interface ValidationResult {
 }
 
 export interface PolicyValidation {
+  identity?: OibIdentity
+  acceptedCount?: number
   source: string
   name: string
   folder: string
   tenantPolicyId: string
   tenantPolicyName: string
-  status: "compliant" | "drifted" | "unsupported" | "error"
+  status: "compliant" | "accepted" | "drifted" | "unsupported" | "error"
   /** Expected root settings, retained even when the live policy cannot be read. */
   expectedSettings?: number
   error?: string
@@ -223,11 +268,36 @@ export function isFullValidation(run: Pick<ValidationRun, "selection" | "results
   return run.selection ? run.selection === "all" : run.results.length > 1
 }
 
+export type OibSettingChoice = "local" | "upstream"
+
+export interface OibMergeReview {
+  settingNames?: SettingNames
+  source: string
+  name: string
+  fingerprint: string
+  baseKnown: boolean
+  kept: number
+  updated: number
+  conflicts: { key: string; label: string; mine: string | null; upstream: string | null; note: string | null; defaultChoice: OibSettingChoice }[]
+  removed: { key: string; label: string }[]
+  warnings: string[]
+  blockers: string[]
+}
+
+export interface OibUpdateReview {
+  reviews: OibMergeReview[]
+  skipped: { source: string; reason: string }[]
+}
+
+export type ExistingPolicyAction = "replace" | "new-unassigned"
+
 export interface DeployItem {
   source: string
   mode: "create" | "update"
   /** The tenant policy an update replaces. */
   targetId?: string
+  fixSetting?: string
+  mergeReview?: { fingerprint: string; choices: Record<string, OibSettingChoice> }
 }
 
 export interface RunObject {
@@ -236,6 +306,8 @@ export interface RunObject {
   name: string
   warnings?: string[]
   partial?: boolean
+  /** Original policy of an unassigned copy. Older pending approvals may lack its name and ID. */
+  unassignedCopyOf?: { id: string; name: string } | true
   /** The groups a created or reassigned policy was assigned to, counted; absent when it stayed unassigned. */
   assignment?: { include: number; exclude: number }
   /** A created policy that should have been assigned, but whose creation did not finish cleanly: it may or may not be assigned. */
@@ -304,6 +376,11 @@ export interface OibRun {
   skipped?: { name: string; reason: string }[]
   /** Changes waiting for Multi Admin Approval; the run is kept while any is open. */
   approvals?: OibApproval[]
+}
+
+/** Run objects that can be tracked as installed baseline policies. */
+export function installedRunObjects(run: OibRun): RunObject[] {
+  return [...run.created.filter(policy => !policy.unassignedCopyOf), ...run.updated]
 }
 
 export interface UndoResult {

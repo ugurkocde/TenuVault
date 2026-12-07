@@ -6,9 +6,9 @@ import { backupStoragePath, isLargeBackup, LARGE_BACKUP_CONTAINER, LARGE_STORAGE
 import { backupTypeUse } from "../../../../shared/services/backup-use"
 import { BlobListError, decodeXml, listBlobPages, listLargeBackupPages } from "~/lib/storage/list"
 import { typeForFolder } from "../../../../shared/intune/registry"
-import { backupReadCoverage, comparisonCoverage, recordedBackupTypes } from "../../../../shared/intune/backup-read-coverage"
+import { backupReadCoverage, recordedBackupTypes } from "../../../../shared/intune/backup-read-coverage"
 import { describeScope } from "../../../../shared/intune/scope"
-import { comparable, compareBackups, summarize, type BackupFingerprint, type ChangeSummary } from "../../../../shared/intune/backup-changes"
+import { backupChangeSearch, comparable, summarize, type BackupFingerprint, type ChangeSummary } from "../../../../shared/intune/backup-changes"
 import { BACKUP_OWNER_FILE, BACKUP_RUN_RECORD_FILE, LOCAL_STORAGE_PREFIX, MAX_BACKUP_ARCHIVE_BYTES } from "../../../../shared/constants"
 import { mapLimit } from "../../../../shared/map-limit"
 import { MetadataCache } from "~/lib/storage/metadata-cache"
@@ -196,6 +196,7 @@ async function describeBackup(storageAccountName: string, name: string, accessTo
     type: typeof metadata?.Trigger === 'string' ? metadata.Trigger : typeof metadata?.trigger === 'string' ? metadata.trigger : null,
     // metadata.json is written last. Without it the backup is still running, or it stopped (for example
     // when the app quit) and holds only part of the tenant.
+    ...(typeof metadata?.Profile === "string" && metadata.Profile ? { profile: metadata.Profile } : {}),
     status: unavailable ? 'unavailable' : metadataError ? 'unknown' : metadata ? String(manifestStatus(metadata) ?? 'unknown') : legacy ? 'unknown' : Date.now() - Date.parse(timestamp) < 6 * 3600_000 ? 'running' : 'incomplete',
     configs: files,
     policyCount,
@@ -226,6 +227,7 @@ async function describeBackup(storageAccountName: string, name: string, accessTo
     duration: typeof metadata?.DurationSeconds === 'number' ? metadata.DurationSeconds : metadata?.Duration ?? metadata?.duration ?? null,
     changes: null as ChangeSummary | null,
     comparedWith: null as string | null,
+    baselineByFolder: undefined as Record<string, string> | undefined,
     unknownTypes: undefined as string[] | undefined,
     legacyReadFailure: undefined as boolean | undefined,
     fingerprint: metadata as BackupFingerprint | null | undefined,
@@ -646,17 +648,27 @@ export async function POST(request: NextRequest, runStatus?: RunStatus) {
     // History can open item-only captures. Consumers of the ordinary list use it as tenant evidence.
     const captures = backups.filter(backup => !backup.failedItemsOnly)
     const retryBackups = backups.filter(backup => backup.failedItemsOnly)
-    // Each backup is compared with the newest older backup that can be compared.
-    for (let i = 0; i < captures.length; i++) {
-      const current = captures[i]!
-      if (!current.fingerprint || !comparable(current.fingerprint)) continue
-      const previous = captures.slice(i + 1).find((backup) => isLargeBackup(backup.id) === isLargeBackup(current.id) && backup.fingerprint && comparable(backup.fingerprint))
-      if (!previous) continue
-      current.changes = summarize(compareBackups(previous.fingerprint, current.fingerprint))
-      current.comparedWith = previous.id
-      const { unknown, legacyReadFailure } = comparisonCoverage(previous.fingerprint ?? null, current.fingerprint)
-      if (unknown.length) current.unknownTypes = unknown
-      if (legacyReadFailure) current.legacyReadFailure = true
+    // Build the two comparable histories once. Each search only visits the same storage class.
+    const comparableCaptures = captures.flatMap(backup => {
+      const metadata = backup.fingerprint
+      return metadata && comparable(metadata) ? [{ backup, metadata }] : []
+    })
+    for (const large of [false, true]) {
+      const history = comparableCaptures.filter(({ backup }) => isLargeBackup(backup.id) === large)
+      for (const [index, { backup: current, metadata }] of history.entries()) {
+        const search = backupChangeSearch(metadata)
+        for (let older = index + 1; older < history.length; older++) {
+          const previous = history[older]!
+          if (search.add({ id: previous.backup.id, metadata: previous.metadata })) break
+        }
+        const result = search.result()
+        if (!result.comparedWith) continue
+        current.changes = summarize(result.changes)
+        current.comparedWith = result.comparedWith
+        current.baselineByFolder = result.baselineByFolder
+        if (result.unknownTypes.length) current.unknownTypes = result.unknownTypes
+        if (result.legacyReadFailure) current.legacyReadFailure = true
+      }
     }
     for (const backup of backups) {
       delete backup.ownSize

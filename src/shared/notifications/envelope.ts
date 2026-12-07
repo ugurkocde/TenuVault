@@ -176,6 +176,7 @@ export interface BackupEventInput {
   coverage?: "complete" | "incomplete"
   /** The backup folder, when the run got far enough to claim one. */
   backupFolder?: string | null
+  profile?: string
   /**
    * The delivery identity of this outcome. Defaults to the folder. Scheduled runs pass their
    * slot, so the up to three attempts of one failing slot send one alert, not three.
@@ -195,6 +196,7 @@ export function backupEvent(input: BackupEventInput): NotificationEnvelope {
   const incomplete = input.coverage === "incomplete" && type !== "backup.failed"
   const details: Array<{ label: string; value: string }> = [
     ...(input.backupFolder ? [{ label: "Backup", value: input.backupFolder }] : []),
+    ...(input.profile ? [{ label: "Backup profile", value: input.profile }] : []),
     incomplete ? { label: "Run status", value: "Finished" } : { label: "Result", value: input.status },
   ]
   if (incomplete) details.push({ label: "Coverage", value: "Incomplete" })

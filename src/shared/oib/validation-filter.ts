@@ -5,7 +5,7 @@ import { OIB_PLATFORMS, type OibPlatform, type PolicyValidation } from "./types"
  * Narrowing the Policy Validation list by search text, result and platform. "other" covers
  * policies without a setting-level result: not validated yet, or a type that is not validated.
  */
-export type ValidationResultFilter = "all" | "compliant" | "drifted" | "error" | "other"
+export type ValidationResultFilter = "all" | "compliant" | "accepted" | "drifted" | "error" | "other"
 
 export interface ValidationFilter {
   query: string
@@ -24,7 +24,7 @@ export interface ValidationFilterItem {
 }
 
 export function validationResultOf(status?: PolicyValidation["status"]): Exclude<ValidationResultFilter, "all"> {
-  return status === "compliant" || status === "drifted" || status === "error" ? status : "other"
+  return status === "compliant" || status === "accepted" || status === "drifted" || status === "error" ? status : "other"
 }
 
 export function validationFilterActive(filter: ValidationFilter): boolean {
