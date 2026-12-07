@@ -1,0 +1,30 @@
+name: probe-a
+
+# Asks every outside contributor to sign CLA.md once, by commenting on their pull request.
+# Signatures are stored in signatures/cla.json on the cla-signatures branch, outside the
+# protected main branch. This workflow never checks out pull request code.
+on:
+  push:
+    branches: [probe/cla-startup]
+
+permissions:
+  actions: write
+  contents: write
+  pull-requests: write
+  statuses: write
+
+jobs:
+  cla:
+    name: CLA signed
+    if: true
+    runs-on: ubuntu-latest
+    steps:
+      - uses: contributor-assistant/github-action@ca4a40a7d1004f18d9960b404b97e5f30a505a08 # v2.6.1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          path-to-document: https://github.com/${{ github.repository }}/blob/main/CLA.md
+          path-to-signatures: signatures/cla.json
+          branch: cla-signatures
+          allowlist: ugurkocde,SkipToTheEndpoint,dependabot[bot],github-actions[bot],ugurlabs-agent[bot]
+          lock-pullrequest-aftermerge: false

@@ -1,0 +1,22 @@
+name: probe-c
+
+# Asks every outside contributor to sign CLA.md once, by commenting on their pull request.
+# Signatures are stored in signatures/cla.json on the cla-signatures branch, outside the
+# protected main branch. This workflow never checks out pull request code.
+on:
+  push:
+    branches: [probe/cla-startup]
+
+permissions:
+  actions: write
+  contents: write
+  pull-requests: write
+  statuses: write
+
+jobs:
+  cla:
+    name: CLA signed
+    if: true
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo hi
