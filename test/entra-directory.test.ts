@@ -17,7 +17,7 @@ import { LEGACY_FOLDERS } from "../src/shared/intune/scope"
 import { disabledFolders } from "../src/shared/services/modules"
 import { fixture, scriptedGraph, refusal } from "./helpers/backup-fixture"
 import { LARGE_BACKUP_CONTAINER, backupBlobName } from "../src/shared/backup-storage"
-import { indexPath, relationPath } from "../src/shared/large-backup"
+import { LARGE_DISPLAY_NAME_MAX, indexPath, relationPath } from "../src/shared/large-backup"
 import { buildRestorePlan, buildUpdatePlan } from "../src/shared/intune/restore-plan"
 
 const id = "00000000-0000-4000-8000-000000000001"
@@ -46,6 +46,9 @@ async function capture(type = TYPES[1]!, options: { relationError?: number; obje
 }
 
 describe("Directory inventory", () => {
+  it.each(["Users", "Groups"])("explains per-object review for %s", folder => {
+    expect(TYPES.find(type => type.folder === folder)?.limitation).toBe(`${folder} are restored one at a time in a review step.`)
+  })
   for (const type of TYPES) {
     it(`${type.folder}: stores a sanitized live shape with a closed allowlist and no generic restore path`, async () => {
       const data = JSON.parse(readFileSync(new URL(`./fixtures/entra-directory/${type.folder}.json`, import.meta.url), "utf8"))
@@ -134,6 +137,13 @@ describe("Directory inventory", () => {
     for (const notes of ["eyJ".repeat(5000), "<RSAKeyValue>".repeat(5000)]) expect(listSnapshot(type, { id, notes }).notes).toBe(notes)
     expect(() => listSnapshot(type, { id, notes: "<RSAKeyValue><D>private</D>" })).toThrow("refused credential")
     expect(() => listSnapshot(type, { id, notes: "Token: eyJhbGci.eyJzdWI.signature" })).toThrow("refused credential")
+  })
+  it("stores bounded display names in the inventory shard", async () => {
+    const name = "A".repeat(LARGE_DISPLAY_NAME_MAX)
+    const { files } = await capture(undefined, { object: { id, displayName: `  ${name} extra  ` } })
+    expect(files.get(indexPath("Groups", 0))).toMatchObject([{ id, displayName: name }, { id: id2, displayName: "Example" }])
+    const blank = await capture(undefined, { object: { id, displayName: "  " } })
+    expect(blank.files.get(indexPath("Groups", 0))[0]).not.toHaveProperty("displayName")
   })
   it("sorts member IDs and marks a complete collection explicitly", async () => {
     const { index, files } = await capture()

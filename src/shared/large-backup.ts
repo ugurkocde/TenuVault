@@ -2,12 +2,13 @@
 export const LARGE_SHARD_ITEMS = 1000
 export const LARGE_MAX_ITEMS = 500_000
 export const LARGE_MAX_SHARDS = LARGE_MAX_ITEMS / LARGE_SHARD_ITEMS
+export const LARGE_DISPLAY_NAME_MAX = 1024
 export const LARGE_TYPE_MS = 2 * 60 * 60_000
 export const LARGE_TYPE_REQUESTS = 250_000
 export const LARGE_JOB_MS = 8 * 60 * 60_000
 export interface LargeIndex { version: 1; count: number; shards: number; complete: boolean }
 export type LargeIndexes = Record<string, LargeIndex>
-export interface LargeEntry { id: string; file: string; hash: string; sha256?: string }
+export interface LargeEntry { id: string; file: string; hash: string; sha256?: string; displayName?: string }
 export const indexPath = (folder: string, shard: number) => `_index/${folder}/${String(shard).padStart(6, "0")}.json`
 export const relationPath = (folder: string, id: string, property: string, shard: number) => `_relations/${folder}/${id}/${property}/${String(shard).padStart(6, "0")}.json`
 export const safeLargeId = (value: unknown): value is string => typeof value === "string" && /^[A-Za-z0-9_-]{1,160}$/.test(value)
@@ -26,6 +27,7 @@ export function readIndexShard(value: unknown, expected: number, previous = ""):
   if (!Array.isArray(value) || value.length !== expected || expected > LARGE_SHARD_ITEMS) throw new Error("Invalid inventory shard")
   for (const item of value) {
     if (!item || !safeLargeId(item.id) || item.id.toLowerCase() <= previous.toLowerCase() || item.file !== `${item.id}.json` || typeof item.hash !== "string" || !/^[A-Za-z0-9+/]{22}$/.test(item.hash)) throw new Error("Invalid inventory entry")
+    if ("displayName" in item && (typeof item.displayName !== "string" || item.displayName.length > LARGE_DISPLAY_NAME_MAX)) throw new Error("Invalid inventory entry")
     previous = item.id
   }
   return value

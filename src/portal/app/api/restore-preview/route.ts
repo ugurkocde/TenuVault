@@ -20,7 +20,7 @@ const CONCURRENCY = 6
 export interface PreviewItem {
   path: string
   folder: string
-  name: string
+  name?: string
   /** Why the item cannot be recreated from the backup, when it cannot. */
   blocker?: string
   replaceBlocker?: string
@@ -92,11 +92,11 @@ export async function POST(request: NextRequest) {
       const type = typeForFolder(folder === "DeviceCompliancePolicies" ? "CompliancePolicies" : folder)
       const fallbackName = (path.split("/")[2] ?? "").replace(/\.json$/, "")
       const backupOnly = backupOnlyRestoreMessage(folder)
-      if (backupOnly) return { path, folder: type?.folder ?? folder, name: fallbackName, blocker: backupOnly, replaceBlocker: backupOnly }
+      if (backupOnly && type?.volume !== "large") return { path, folder: type?.folder ?? folder, name: fallbackName, blocker: backupOnly, replaceBlocker: backupOnly }
       if (!type) return { path, folder, name: fallbackName, blocker: "This backup file is not an Intune type TenuVault can restore.", replaceBlocker: "This type cannot be replaced." }
       if (type.volume === "large") {
-        const blocker = type.limitation ?? "This inventory cannot be restored."
-        return { path, folder: type.folder, name: fallbackName, blocker, replaceBlocker: blocker }
+        const blocker = backupOnly ?? type.limitation ?? "This inventory cannot be restored."
+        return { path, folder: type.folder, blocker, replaceBlocker: blocker }
       }
       const response = await fetch(`https://${storageAccountName}.blob.core.windows.net/${backupStoragePath(path)}`, {
         headers: { "x-ms-version": "2021-12-02", Authorization: `Bearer ${storageToken}` },

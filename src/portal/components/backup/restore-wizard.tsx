@@ -417,7 +417,7 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
       const groups = contents.content.groups.filter(group => matchesBackupService(group.folder, contentsService))
       const listed: BackupItem[] = groups.flatMap((group) =>
         group.policies.map((policy) => ({ path: policy.path, folder: group.folder, label: group.label, area: group.area, name: policy.displayName ?? policy.path, blocker: group.limitation, source })))
-      type ItemPreview = Pick<BackupItem, "path" | "name" | "blocker" | "replaceBlocker" | "snapshot" | "readiness" | "live">
+      type ItemPreview = Pick<BackupItem, "path" | "blocker" | "replaceBlocker" | "snapshot" | "readiness" | "live"> & { name?: string }
       const details: Record<string, ItemPreview> = {}
       for (let start = 0; start < listed.length; start += PREVIEW_CHUNK) {
         const preview = await post<{ items: ItemPreview[] }>(
@@ -429,7 +429,7 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
       }
       const items = listed.map((item) => ({ ...item, name: details[item.path]?.name ?? item.name, blocker: details[item.path]?.blocker ?? item.blocker, replaceBlocker: details[item.path]?.replaceBlocker, snapshot: details[item.path]?.snapshot, readiness: details[item.path]?.readiness, live: details[item.path]?.live }))
       // Inventory paging belongs to a backup whose items are shown in the selected service.
-      const paging = contents.largePage !== undefined && items.length ? { hasMore: contents.hasMore === true, total: groups.reduce((sum, group) => sum + (group.count ?? group.policies.length), 0) } : null
+      const paging = contents.largePage !== undefined && items.length ? { hasMore: contents.hasMore === true, total: groups.filter(group => typeForFolder(group.folder)?.volume === "large").reduce((sum, group) => sum + (group.count ?? group.policies.length), 0) } : null
       return { items, paging }
     }
     // A page of a large backup that does not answer in time counts as unreadable, so its pages stay reachable.
@@ -777,6 +777,7 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
   }
 
   const card = "rounded-3xl bg-white p-6 sm:p-8"
+  const pageItems = items ? `${items.length.toLocaleString()} ${items.length === 1 ? "item" : "items"} on this page` : ""
 
   return (
     <div className="space-y-6">
@@ -932,11 +933,11 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
           {items && (
             <>
               {largePaging && <div className="mt-4 flex flex-wrap items-center gap-3 rounded-xl bg-blue-50 p-4 text-sm text-blue-900">
-                <span>Inventory page {largePage + 1}.{largePaging.total !== null && ` This backup contains ${largePaging.total.toLocaleString()} objects.`} Search and selection apply to this page.</span>
+                <span>Inventory page {(largePage + 1).toLocaleString()}.{largePaging.total !== null && ` Directory inventory in this backup: ${largePaging.total.toLocaleString()} objects.`} Search and selection apply to the {pageItems}.</span>
                 <Button variant="outline" size="sm" disabled={largePage === 0 || pageLoading} onClick={() => setLargePage(page => page - 1)}>Previous page</Button>
                 <Button variant="outline" size="sm" disabled={!largePaging.hasMore || pageLoading || largePage >= LAST_INVENTORY_PAGE} onClick={() => setLargePage(page => page + 1)}>Next page</Button>
               </div>}
-              <details className="mt-4 rounded-xl border p-4 text-sm"><summary className="cursor-pointer font-medium">Recovery readiness for {items.length} objects</summary>
+              <details className="mt-4 rounded-xl border p-4 text-sm"><summary className="cursor-pointer font-medium">Recovery readiness for {largePaging ? pageItems : `${items.length} objects`}</summary>
                 <p className="my-2 text-gray-600">Readiness is conservative for cross-tenant recovery. Supply installers and Apple tokens through Intune, then map supported resulting objects below. No tenant changes occur during this review.</p>
                 <ul className="max-h-64 overflow-auto">{items.slice(0, shown[READINESS] ?? LIST_PAGE).map(item => {
                   const backupOnly = backupOnlyRestoreMessage(item.folder)
@@ -947,7 +948,7 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
               {copying && <div className="mt-4 space-y-2 rounded-xl border p-4 text-sm"><label>Reviewed target dependencies (one target tenant)<textarea className="block w-full rounded border p-2 font-mono text-xs" value={mappingJson} onChange={event => { setMappingJson(event.target.value); setMappingsConfirmed(false); clearReview() }} /></label><p>Use an array of {`{ "folder": "Apps" or "AppCategories", "sourceId": "source GUID", "targetId": "target GUID" }`}. Upload missing installers in Intune first. Other dependency families require manual recovery.</p><label><input type="checkbox" checked={mappingsConfirmed} onChange={event => setMappingsConfirmed(event.target.checked)} /> I reviewed these IDs in the selected target tenant. Target objects will be checked before any restore writes.</label></div>}
               <div className="mt-5 flex flex-wrap items-center justify-between gap-3 text-sm">
                 <span className="text-gray-600">
-                  {selected.size} of {items.length} selected
+                  {largePaging ? `${selected.size.toLocaleString()} of ${pageItems}` : `${selected.size} of ${items.length}`} selected
                 </span>
                 {community ? (
                   // Community picks one item; selecting several stays visible and explains its plan.

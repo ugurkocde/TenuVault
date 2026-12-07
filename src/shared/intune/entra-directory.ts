@@ -52,7 +52,7 @@ const directory = (folder: keyof typeof DIRECTORY_SCHEMAS, label: string, path: 
   folder, label, path, area, restoreSafety: "identity", apiVersion: "v1.0", nameKey: "displayName", volume: "large", inventory: true, listOnly: true,
   keep: Object.keys(DIRECTORY_SCHEMAS[folder]), listQuery: `$top=999&$select=${Object.keys(DIRECTORY_SCHEMAS[folder]).filter(key => key !== "manager").join(",")}`,
   normalizeSnapshot: snapshot => project(snapshot, DIRECTORY_SCHEMAS[folder]) as Item,
-  neverStoredKeys, extras, ...(restoreMatrixRow(folder)?.directoryRestore?.phase === "enabled" ? { restore: "create" as const, limitation: "Use the separate directory review. Only verified operations are available." } : { limitation: "Directory objects are inventory. Restore is not available yet." }),
+  neverStoredKeys, extras, ...(restoreMatrixRow(folder)?.directoryRestore?.phase === "enabled" ? { restore: "create" as const, limitation: `${label} are restored one at a time in a review step.` } : { limitation: "Directory objects are inventory. Restore is not available yet." }),
 })
 export function directoryObjectId(folder: string, id: unknown): boolean {
   return typeof id === "string" && (folder === "OAuth2PermissionGrants" ? /^[A-Za-z0-9_-]{40,160}$/.test(id) : /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))
