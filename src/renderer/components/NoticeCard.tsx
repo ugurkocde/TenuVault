@@ -33,17 +33,19 @@ export function NoticeCard({ summary, details, action, children, tone = "neutral
   }
   return (
     <div data-no-select data-notice-tone={tone} className={cn("min-w-0 rounded-xl border px-4 py-3 text-left text-sm", style, className)}>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+      <div className="relative isolate flex flex-wrap items-center gap-x-3 gap-y-2">
         <p role={role} className="flex min-w-0 flex-[1_1_12rem] items-start gap-2 font-medium leading-snug">
           <Icon className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
           <span className="min-w-0 break-words">{summary}</span>
         </p>
         {(details || action || key) && <div className="ml-auto flex flex-wrap items-center gap-x-3 gap-y-1.5">
-          {details && <button type="button" aria-expanded={open} aria-controls={id} aria-label={`Details: ${summary}`} className="inline-flex items-center gap-1 rounded-sm text-xs font-medium hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" onClick={() => setOpen(!open)}>
+          {details && <button type="button" aria-expanded={open} aria-controls={id} aria-label={`Details: ${summary}`}
+            className="inline-flex cursor-pointer items-center gap-1 rounded-sm text-xs font-medium hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring after:absolute after:-inset-x-2 after:-inset-y-1 after:rounded-lg hover:after:bg-foreground/5"
+            onClick={() => setOpen(!open)}>
             Details <ChevronDown className={cn("size-3.5", open && "rotate-180")} aria-hidden="true" />
           </button>}
-          {action}
-          {key && <button type="button" aria-label={`Dismiss: ${summary}`} className="rounded-sm p-0.5 hover:bg-foreground/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" onClick={() => {
+          {details && action ? <span className="relative z-10">{action}</span> : action}
+          {key && <button type="button" aria-label={`Dismiss: ${summary}`} className="relative z-10 rounded-sm p-0.5 hover:bg-foreground/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" onClick={() => {
             try { localStorage.setItem(key, "1") } catch { /* Remember for this mount. */ }
             setDismissedKey(key)
           }}><X className="size-3.5" aria-hidden="true" /></button>}
