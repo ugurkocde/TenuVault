@@ -170,7 +170,7 @@ Not in Phase 0 (see "Follow-ups"): changes to retention, and read-only access to
      server answer or says "free trial".
 4. **Optional email, at launch:**
    - The trial card has an optional field, prefilled with the signed-in address but sent only when
-     the admin presses the button: "Email me setup tips and a reminder before the trial ends".
+     the admin presses the button: "Email me setup tips, trial reminders and how to keep Pro".
    - It calls `trial_contact`. The server stores the address in `desktop_trial_signups` with status
      `tenant-trial`, linked by `tenant_hash`, with the trial end date.
    - The getting-started series and the reminders (5 days and 1 day before the end, and after the
