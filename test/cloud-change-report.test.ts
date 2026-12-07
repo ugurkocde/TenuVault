@@ -359,6 +359,15 @@ describe.runIf(Boolean(pwsh))("cloud change reports match the desktop app", () =
     expect(note.files[1].content).toContain(`DeviceConfigurations from backup ${weekly}`)
   }, 60_000)
 
+  it("finds baselines past frequent profile backups that repeat the same coverage", () => {
+    const run = runReport("frequent-profile")
+    expect(run.writes).toHaveLength(1)
+    expect(JSON.parse(run.writes[0]!.body).baselineByFolder).toMatchObject({
+      CompliancePolicies: "backup-2026-11-05-230000",
+      DeviceConfigurations: "backup-2026-11-05-020000",
+    })
+  }, 60_000)
+
   it("accepts an earlier backup recorded as Succeeded with no failures, like the app's status normalizer", () => {
     const run = runReport("succeeded")
     expect(JSON.parse(run.writes[0]!.body).email.details[0]).toEqual({ label: "From backup", value: "backup-2026-11-05-100000" })

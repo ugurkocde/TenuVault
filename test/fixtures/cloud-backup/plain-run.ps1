@@ -4,7 +4,7 @@
     and writes one JSON line per scenario with every HTTP call the run made.
 #>
 [CmdletBinding()]
-param([string]$RunbookPath)
+param([string]$RunbookPath, [switch]$ZeroSaved)
 
 $ErrorActionPreference = "Stop"
 if (-not $RunbookPath) {
@@ -46,6 +46,10 @@ function Invoke-TvHttp {
     if ($script:failCompliance -and $Uri -like "https://graph.microsoft.com/beta/deviceManagement/deviceCompliancePolicies*") { throw [TvHttpError]::new(500, "HTTP 500") }
     $body = if ($null -ne $BodyBytes) { [Text.Encoding]::UTF8.GetString($BodyBytes) } else { $null }
     $script:calls.Add([pscustomobject]@{ uri = $Uri; method = $Method; contentType = $ContentType; ifNoneMatch = $Headers["If-None-Match"]; body = $body })
+    if ($ZeroSaved -and $Method -eq "Put") {
+        if ($Uri -like "*/intune-backups/backup-*/*/*.json") { throw [TvHttpError]::new(500, "Policy upload failed") }
+        if ($Uri -like "*/metadata.json" -and $Headers["If-None-Match"] -eq "*") { throw [TvHttpError]::new(409, "Metadata already exists") }
+    }
     if ($script:failAuditReceipt -and $Uri -like "*/tenuvault-backup-results/audit-receipts/*") { throw [TvHttpError]::new(403, "Audit receipt denied") }
     $text = '{"value":[]}'
     $graphPrefix = "https://graph.microsoft.com"
@@ -97,6 +101,13 @@ function Invoke-TvHttp {
         }
     }
     return @{ Status = 200; Bytes = [Text.Encoding]::UTF8.GetBytes($text); Text = $text }
+}
+
+if ($ZeroSaved) {
+    $output = [System.Collections.Generic.List[string]]::new()
+    try { Invoke-TvBackup | ForEach-Object { $output.Add([string]$_) } } catch { $errorText = $_.Exception.Message }
+    Write-Output (@{ calls = $script:calls.ToArray(); output = $output.ToArray(); error = $errorText } | ConvertTo-Json -Compress -Depth 5)
+    return
 }
 
 # 1. A successful run.
