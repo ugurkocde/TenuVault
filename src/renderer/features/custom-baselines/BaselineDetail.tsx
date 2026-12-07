@@ -112,7 +112,7 @@ export default function BaselineDetail({ tenant, baselineId, allowed, deployment
       {section === "settings" && <VersionEditor key={version.version} tenant={tenant} baseline={baseline} version={version} draft={!deployedVersions.has(version.version)} allowed={editable && version.version === baseline.currentVersion} onViewVersion={setViewing} onSaved={() => { setViewing(null); refresh() }} />}
       {section === "deploy" && <DeployPanel tenant={tenant} baseline={baseline} version={version} allowed={allowed} deployments={deployments} onChanged={refresh} />}
       {section === "updates" && <RebasePanel tenant={tenant} baseline={baseline} rebases={rebases} settingNames={settingNames} allowed={editable} suggestedCommit={searchParams.get("release")} onDeploy={() => { setViewing(null); setSection("deploy") }} onChanged={() => { setViewing(null); refresh() }} />}
-      {section === "compare" && <ComparePanel tenant={tenant} baseline={baseline} version={version} allowed={allowed} comparisons={comparisons} onChanged={refresh} />}
+      {section === "compare" && <ComparePanel tenant={tenant} baseline={baseline} version={version} allowed={editable} comparisons={comparisons} onChanged={refresh} />}
       {section === "history" && (
         <section aria-label="Version history" className="space-y-3 rounded-3xl bg-card p-6 shadow-[0_1px_2px_rgba(22,21,20,0.04)]">
           <h3 className="text-lg font-medium text-gray-900 dark:text-gray-100 text-balance tracking-tight leading-tight">Versions</h3>

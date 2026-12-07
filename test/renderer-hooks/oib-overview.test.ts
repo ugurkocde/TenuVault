@@ -71,6 +71,18 @@ it("shows one row per platform with its status and next action", async () => {
   for (const href of ["/portal/oib/manage/existing", "/portal/oib/validate", "/portal/oib/manage/assignments", "/portal/oib/deploy"]) expect(links).toContain(href)
 })
 
+it("keeps accepted updates and validation results out of review counts", async () => {
+  const saved = comparison("macos", ["outdated"])
+  saved.matches[0]!.accepted = { id: "acceptance", acceptedAt: saved.comparedAt, reason: "Expected", owner: "Administrator" }
+  answers["oib-comparisons"] = () => Response.json({ comparisons: [saved] })
+  answers["oib-validations"] = () => Response.json({ runs: [validation("macos", ["accepted"])] })
+  await render()
+  expect(row("macOS").textContent).toContain("0 outdated")
+  expect(row("macOS").textContent).toContain("1 accepted")
+  expect(row("macOS").textContent).not.toContain("need review")
+  expect(row("macOS").textContent).toContain("Up to date")
+})
+
 it("shows a comparisons error once and does not suggest comparing", async () => {
   answers["oib-comparisons"] = () => Response.json({ error: "Saved comparisons could not be read." }, { status: 500 })
   await render()

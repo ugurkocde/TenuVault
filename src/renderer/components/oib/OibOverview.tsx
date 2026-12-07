@@ -186,13 +186,14 @@ export function OibOverview({ tenant, versions, checkingVersions, onRefreshVersi
                 {platforms.map(platform => {
                   const comparison = comparisonByPlatform.get(platform)
                   const counts = comparison ? comparison.matches.reduce((total, match) => {
-                    total[match.status]++
+                    if (match.status !== "outdated" || !match.accepted) total[match.status]++
                     return total
                   }, { current: 0, outdated: 0, missing: 0, newer: 0, duplicate: 0 }) : null
                   const validation = latestValidation.get(platform)
                   const compliant = validation?.results.filter(result => result.status === "compliant").length ?? 0
                   const drifted = validation?.results.filter(result => result.status === "drifted").length ?? 0
-                  const review = validation ? validation.results.length - compliant - drifted : 0
+                  const accepted = validation?.results.filter(result => result.status === "accepted").length ?? 0
+                  const review = validation ? validation.results.length - compliant - drifted - accepted : 0
                   const snapshot = data.assignments?.find(entry => entry.platform === platform)
                   const platformConflicts = (comparison?.conflicts ?? []).filter(conflict => conflict.deployed).length
                   const next = data.comparisons === null ? null
@@ -209,7 +210,7 @@ export function OibOverview({ tenant, versions, checkingVersions, onRefreshVersi
                         <Age prefix="Compared" at={comparison.comparedAt} /></>
                       : <span className="text-gray-500">{data.comparisons === null ? "Unknown" : "Not compared yet"}</span>}</td>
                     <td className="py-3 pr-4 text-gray-600">{validation
-                      ? <>{compliant} compliant · {drifted} drifted{review ? ` · ${review} need review` : ""}<Age prefix="Validated" at={validation.validatedAt} /></>
+                      ? <>{compliant} compliant · {drifted} drifted{accepted ? ` · ${accepted} accepted` : ""}{review ? ` · ${review} need review` : ""}<Age prefix="Validated" at={validation.validatedAt} /></>
                       : <span className="text-gray-500">{data.validations === null ? "Unknown" : "Not validated yet"}</span>}</td>
                     <td className="py-3 pr-4 text-gray-600">{snapshot
                       ? <>{snapshot.assigned} of {snapshot.deployed} assigned{snapshot.unreadable ? ` · ${snapshot.unreadable} unreadable` : ""}<Age prefix="Read" at={snapshot.readAt} /></>

@@ -1575,7 +1575,7 @@ describe("sign-in method wizard", () => {
     expect(container.querySelector('[data-notice-tone] [role="status"]')?.textContent).toBe("Needs access for 1 backup area.")
   })
 
-  it.each([false, true])("keeps Continue available and respects reduced motion (%s)", async reduce => {
+  it.each([false, true])("respects reduced motion and stays on Check after going back (%s)", async reduce => {
     state.wizardStage.mockResolvedValue({ result: {
       ...stageResult,
       coverage: delegatedBackupCoverage(new Set(graphPermissions(ALL_SERVICES, "delegated")), ALL_SERVICES),
@@ -1593,6 +1593,9 @@ describe("sign-in method wizard", () => {
         await continueToStorage(container)
       }
       expect(container.textContent).toContain("Where should backups go?")
+      await act(async () => button(container, "Back")!.click())
+      await act(async () => vi.advanceTimersByTime(1800))
+      expect(container.querySelector("#setup-step-4")).not.toBeNull()
     } finally {
       vi.useRealTimers()
     }
@@ -1623,10 +1626,13 @@ describe("sign-in method wizard", () => {
     await act(async () => entraSwitch(container).click())
     expect(container.textContent).toContain("Agreement.Read.All")
     expect(container.textContent).not.toContain("IdentityProvider.Read.All")
-    state.wizardPackConsent.mockResolvedValue({ status: "received" })
+    let finishConsent!: (result: { status: "received" }) => void
+    state.wizardPackConsent.mockImplementationOnce(() => new Promise(resolve => { finishConsent = resolve }))
     await act(async () => button(container, "Open admin consent")!.click())
     expect(state.wizardPackConsent).toHaveBeenCalledWith(TENANT, ALL_SERVICES, "onboarding-backup", "open")
-    expect(checkAction(container, "Continue with Intune")).toBeDefined()
+    expect(checkAction(container, "Continue with Intune")?.disabled).toBe(true)
+    await act(async () => finishConsent({ status: "received" }))
+    expect(checkAction(container, "Continue with Intune")?.disabled).toBe(false)
   })
 
   it("lists only the selected permissions and copies an admin consent request without an ID", async () => {

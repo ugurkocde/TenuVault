@@ -86,6 +86,7 @@ interface Scenario {
   conflictApply?: string[]
   /** Holds the next plan until the test releases it. */
   holdPlan?: Promise<void>
+  failPlan?: boolean
   /** Holds the policy list until the test releases it. */
   holdPolicies?: Promise<void>
   /** Holds every preview of these targets until the test releases it. */
@@ -121,6 +122,7 @@ function server(tenantId: string, action: string, body: Record<string, unknown>)
       return { status: 200, body: { run: entry.run } }
     }
     case "plan": {
+      if (scenario.failPlan) return { status: 500, body: { error: "Could not plan this copy." } }
       const id = `${runs.size + 1}`.padStart(8, "0") + "-0000-4000-8000-000000000000"
       const acknowledged = body.acknowledgeRedacted === true
       // Promotion IDs are unique per run, as the engine's records are.
@@ -431,7 +433,7 @@ describe("Sync review", () => {
     expect(calls.map((call) => call.action)).not.toContain("approve")
   })
 
-  it("B4: secrets gate Approve until acknowledged, which plans again with the acknowledgement", async () => {
+  it("B4: secrets gate Approve until acknowledgement succeeds and can be retried", async () => {
     scenario.items[B] = { action: "create", findings: (acknowledged) => [{ code: "secret-values", severity: acknowledged ? "warning" : "blocking", message: "The source policy holds values Intune masks." }] }
     const container = await render()
     await toReview(container, ["Contoso Germany"])
@@ -439,9 +441,15 @@ describe("Sync review", () => {
     const approve = () => button(container, /^Approve and copy/)!
     expect(approve().disabled).toBe(true)
     const ack = [...container.querySelectorAll<HTMLInputElement>('section[aria-label="Review"] input[type="checkbox"]')].find((input) => input.parentElement?.textContent?.includes("secrets in these policies are not copied"))!
+    scenario.failPlan = true
     await click(ack)
-    await until(() => calls.filter((call) => call.action === "plan").length === 2 && approve().textContent === "Approve and copy to 1 tenant" && !approve().disabled, "plan with acknowledgement")
-    expect(calls.filter((call) => call.action === "plan")[1]!.body.acknowledgeRedacted).toBe(true)
+    await until(() => container.textContent!.includes("Could not plan this copy."), "plan error")
+    expect(ack.checked).toBe(false)
+    expect(approve().disabled).toBe(true)
+    scenario.failPlan = false
+    await click(ack)
+    await until(() => calls.filter((call) => call.action === "plan").length === 3 && approve().textContent === "Approve and copy to 1 tenant" && !approve().disabled, "plan with acknowledgement")
+    expect(calls.filter((call) => call.action === "plan").at(-1)!.body.acknowledgeRedacted).toBe(true)
     await click(ack)
     expect(approve().disabled).toBe(true)
   })
