@@ -1,6 +1,7 @@
 import { configuredSettingIds, explorerTenantSettings } from "./setting-usage"
 import { SETTING_SCOPES } from "../../shared/intune/settings-explorer"
 import { approvalMessage } from "../../shared/intune/approval"
+import { matchesTenantPolicyName } from "../../shared/intune/policy-name"
 import { randomUUID } from "node:crypto"
 import { graphCaller, readLive, requesterContext, Restorer, type ApprovalContext, type GraphCall, type RestoreOutcome } from "../../portal/lib/policies/graph-restore"
 import { INTERNAL_API_ORIGIN } from "../../shared/constants"
@@ -880,8 +881,9 @@ async function planUpdate(tenant: string, pack: LoadedPack, item: DeployItem, be
 
 function duplicateCopyReason(existing: TenantPolicy[], policy: { folder: string; name: string; snapshot: Item }, manifestId: string | undefined, targetId: string): string | undefined {
   const oibId = manifestId ?? extractOibId(policy.snapshot.description)
-  const clash = existing.find(entry => entry.folder === policy.folder && entry.id.toLowerCase() !== targetId.toLowerCase() &&
-    (entry.name.toLowerCase() === policy.name.toLowerCase() || (oibId && entry.oibId === oibId)))
+  const clash = existing.find(entry => entry.folder === policy.folder &&
+    (matchesTenantPolicyName(entry, policy.name, targetId) ||
+      (oibId && entry.oibId === oibId && entry.id.toLowerCase() !== targetId.toLowerCase())))
   if (clash) return `An unassigned copy named ${clash.name} already exists`
 }
 

@@ -1,5 +1,6 @@
 import type { ExistingPolicyAction } from "../../../shared/oib/types"
 import { typeForFolder, type Item } from "../../../shared/intune/registry"
+import { matchesTenantPolicyName } from "../../../shared/intune/policy-name"
 import { parsePolicies, type BaselinePolicy } from "../../../shared/frameworks/policies"
 import { frameworks, type Framework } from "../../../shared/frameworks/catalog"
 import { createEvidenceManifest } from "../../../shared/compliance/manifest"
@@ -489,9 +490,9 @@ export async function deployVersion(deps: FeatureDeps, context: { tenantId: stri
       continue
     }
     const createUnassigned = input.existingPolicyAction === "new-unassigned"
-    const matches = existing.filter((entry) => typeof entry.name === "string" && (createUnassigned
-      ? entry.name.toLowerCase() === policy.name.toLowerCase()
-      : keyOf(entry.name) === policy.key))
+    const matches = existing.filter((entry) => createUnassigned
+      ? matchesTenantPolicyName(entry, policy.name)
+      : typeof entry.name === "string" && keyOf(entry.name) === policy.key)
     if (matches.length > 1) {
       blocked(`${matches.length} tenant policies have this name; rename or remove duplicates in Intune first.`)
       continue
