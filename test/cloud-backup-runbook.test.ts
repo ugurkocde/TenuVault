@@ -670,7 +670,7 @@ describe("Invoke-TenuVaultBackup.ps1 format", () => {
 
   it("flags deployed runbooks that predate support for the latest Intune types", () => {
     const version = RUNBOOK_VERSION
-    expect.soft(version).toBe("1.10.0")
+    expect.soft(version).toBe("1.11.0")
     expect.soft(cloudRunbookNeedsUpgrade("1.6.1")).toBe(true)
     expect.soft(cloudRunbookNeedsUpgrade("1.5.0")).toBe(true)
     expect(PLAIN_CLOUD_RUNBOOK).toBe("1.2.0")
@@ -678,7 +678,8 @@ describe("Invoke-TenuVaultBackup.ps1 format", () => {
     expect(cloudRunbookNeedsUpgrade("1.1.0")).toBe(true)
     expect(cloudRunbookNeedsUpgrade("1.0.0")).toBe(true)
     expect(cloudRunbookNeedsUpgrade("0.9.9")).toBe(true)
-    expect(cloudRunbookNeedsUpgrade("1.10.0")).toBe(false)
+    expect(cloudRunbookNeedsUpgrade("1.10.0")).toBe(true)
+    expect(cloudRunbookNeedsUpgrade("1.11.0")).toBe(false)
     expect(cloudRunbookNeedsUpgrade("2.0.0")).toBe(false)
     expect(cloudRunbookNeedsUpgrade("")).toBe(false)
     expect(cloudRunbookNeedsUpgrade("desktop")).toBe(false)
