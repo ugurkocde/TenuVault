@@ -4,6 +4,7 @@ import { COMPARISON_COVERAGE_DETAIL } from "../intune/backup-read-coverage"
  * for its target format, and no link is ever derived from tenant data, so a hostile
  * policy name cannot turn an alert into a phishing message.
  */
+import { redactAuditActor } from "./actors"
 import { canonicalJson, SEVERITY_RANK, type NotificationEnvelope } from "./envelope"
 import { BUTTON_TARGETS, DEFAULT_CARD_STYLE, type CardAccent, type CardStyle } from "./layout"
 
@@ -40,7 +41,6 @@ export function itemSettingsText(item: NotificationEnvelope["items"][number]): s
   return `Changed: ${names.join(", ")}${more > 0 ? ` and ${more} more` : ""}`
 }
 
-/** The local system notification text. Tenant data stays in the title only. */
 function isDriftCoverage(envelope: NotificationEnvelope, detail: NotificationEnvelope["details"][number]): boolean {
   return envelope.type === "drift.detected" && (detail.label === COMPARISON_COVERAGE_DETAIL || detail.label === "Types not compared")
 }
@@ -51,7 +51,9 @@ function driftCoverageText(detail: NotificationEnvelope["details"][number]): str
 
 export function localText(envelope: NotificationEnvelope): { title: string; body: string } {
   const coverage = envelope.details.filter(detail => isDriftCoverage(envelope, detail))
-  return { title: envelope.title, body: [envelope.summary, ...coverage.map(driftCoverageText)].join(" ") }
+  const isChangeDigest = (envelope.type === "intune.change" || envelope.type === "entra.change") && envelope.details.some(({ label }) => label === "Changes")
+  const actors = isChangeDigest ? [...new Set(envelope.items.flatMap((item) => item.actor ? [item.actor] : []))] : []
+  return { title: envelope.title, body: [envelope.summary, ...coverage.map(driftCoverageText), ...(actors.length ? [`By ${actors.join(", ")}.`] : [])].join(" ") }
 }
 
 const ACCENT_CONTAINER: Record<Exclude<CardAccent, "severity">, string> = { accent: "accent", emphasis: "emphasis", good: "good" }
@@ -110,7 +112,8 @@ export function teamsWorkflowsPayload(envelope: NotificationEnvelope, style: Car
 }
 
 /** The fitted payload and whether it had to be shortened, for the editor's status line. */
-export function fitTeamsPayload(envelope: NotificationEnvelope, style: CardStyle = DEFAULT_CARD_STYLE): { payload: Record<string, unknown>; shortened: boolean } {
+export function fitTeamsPayload(event: NotificationEnvelope, style: CardStyle = DEFAULT_CARD_STYLE): { payload: Record<string, unknown>; shortened: boolean } {
+  const envelope = style.itemActor ? event : redactAuditActor(event)
   const fit: CardFit = { items: Math.min(style.maxItems, envelope.items.length), details: envelope.details.filter(entry => !isDriftCoverage(envelope, entry)).length, summaryMax: Number.POSITIVE_INFINITY, note: true }
   let payload = buildTeamsPayload(envelope, style, fit)
   if (teamsPayloadBytes(payload) <= TEAMS_MESSAGE_BUDGET_BYTES) return { payload, shortened: false }

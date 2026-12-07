@@ -1,3 +1,4 @@
+import type { ChannelKind } from "../../../shared/notifications/actors"
 import type { CardLayout } from "../../../shared/notifications/layout"
 import type { AlertConditions, AlertDelivery } from "../../../shared/notifications/alerts"
 import type { ExistingWatcher, WatcherDeployAck, WatcherDeployCapabilities, WatcherDeployMode, WatcherDeployPlan, WatcherDeployState, WatcherDeployStep, WatcherDeployStepId, WatcherFinding, WatcherGraphRoleStatus } from "../../../shared/notifications/watcher-deploy"
@@ -5,7 +6,7 @@ import { NOTIFICATION_EVENT_TYPES, type NotificationEnvelope, type NotificationE
 
 /** Stored notification records. Secret values live only in these records and never reach the renderer. */
 
-export type ChannelKind = "local" | "webhook" | "teams" | "email"
+export type { ChannelKind } from "../../../shared/notifications/actors"
 
 export type EmailRecipient =
   | { type: "address"; address: string }
@@ -22,6 +23,8 @@ export interface DeliveryResult {
 
 export interface ChannelRecord {
   kind: ChannelKind
+  /** Missing on channels created before per-channel preferences. */
+  includeActor?: boolean
   title: string
   status: "enabled" | "disabled"
   summary: string
@@ -106,7 +109,8 @@ export interface AuditWatchRecord {
   intervalMinutes: number
   categories: string[]
   ignoreOwnChanges: boolean
-  includeActor: boolean
+  /** Stored tenant preference for legacy channels and Azure watcher setup. */
+  includeActor?: boolean
   /** Set when an Azure watcher owns change alerts for this tenant; desktop polling then stands down. */
   externalWatcher: boolean
   watermark: string | null

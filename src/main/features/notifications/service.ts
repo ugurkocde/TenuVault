@@ -1,4 +1,5 @@
 import { createHmac } from "node:crypto"
+import { redactAuditActor, resolveIncludeActor } from "../../../shared/notifications/actors"
 import { canonicalJson, SEVERITY_RANK, watcherStaleEvent, type NotificationEnvelope } from "../../../shared/notifications/envelope"
 import { emailHtml, emailSubject, localText, teamsWorkflowsPayload } from "../../../shared/notifications/render"
 import { AUDIT_EVENT_SELECT, filterAuditChanges, mapAuditEvent, type AuditChange, type AuditEventRaw, type ChangeService } from "../../../shared/notifications/audit"
@@ -94,7 +95,6 @@ export function defaultAuditWatch(): AuditWatchRecord {
     intervalMinutes: 15,
     categories: [],
     ignoreOwnChanges: true,
-    includeActor: false,
     externalWatcher: false,
     watermark: null,
     recent: [],
@@ -165,11 +165,11 @@ export function channelsOfAlerts(rules: Array<Stored<RuleRecord>>, channels: Arr
  * Queues the alerts for one poll worth of changes: planChangeAlerts decides the envelopes
  * per alert, and each envelope goes to the channels of the alerts that picked it.
  */
-export async function emitChangeAlerts(deps: FeatureDeps, tenantId: string, service: ChangeService, changes: AuditChange[], context: { includeActor: boolean; gapNotice?: string | null }, options: NotificationOptions & { deferFlush?: boolean } = {}): Promise<number> {
+export async function emitChangeAlerts(deps: FeatureDeps, tenantId: string, service: ChangeService, changes: AuditChange[], context: { gapNotice?: string | null }, options: NotificationOptions & { deferFlush?: boolean } = {}): Promise<number> {
   const tenant = tenantId.toLowerCase()
   const rules = rulesOf(deps, tenant)
   const channels = channelsOf(deps, tenant)
-  const plan = planChangeAlerts(service, changes, rules.map(alertMatcher), { tenantId: tenant, tenantName: deps.tenant(tenant)?.name ?? null, includeActor: context.includeActor, source: "desktop", gapNotice: context.gapNotice })
+  const plan = planChangeAlerts(service, changes, rules.map(alertMatcher), { tenantId: tenant, tenantName: deps.tenant(tenant)?.name ?? null, includeActor: true, source: "desktop", gapNotice: context.gapNotice })
   let enqueued = 0
   for (const { envelope, alertIds } of plan) {
     const channelIds = channelsOfAlerts(rules, channels, alertIds)
@@ -201,6 +201,7 @@ export async function emitDetailed(deps: FeatureDeps, tenantId: string, envelope
   const channels = channelsOf(deps, tenant)
   const selected = options.channelIds ?? matchingChannelIds(rulesOf(deps, tenant), channels, envelope)
   const existing = outboxOf(deps, tenant)
+  const legacyPreference = auditWatchOf(deps, tenant)?.includeActor
   let created = 0
   const createdChannelIds: string[] = []
   const coveredChannelIds: string[] = []
@@ -217,7 +218,7 @@ export async function emitDetailed(deps: FeatureDeps, tenantId: string, envelope
       channelId,
       channelTitle: channel.title,
       eventId: envelope.eventId,
-      envelope,
+      envelope: envelopeForChannel(envelope, channel, legacyPreference),
       state: "pending",
       attempts: 0,
       nextAttemptAt: deps.now().toISOString(),
@@ -298,9 +299,15 @@ export function signBody(secret: string, timestampSeconds: number, body: string)
   return createHmac("sha256", secret).update(`${timestampSeconds}.${body}`).digest("hex")
 }
 
+/** A removed channel has no current permission to show attribution in delivery details. */
+export function envelopeForChannel(envelope: NotificationEnvelope, channel: ChannelRecord | null, legacyPreference?: boolean): NotificationEnvelope {
+  return channel && resolveIncludeActor(channel, legacyPreference) ? envelope : redactAuditActor(envelope)
+}
+
 /** Delivers one envelope to one channel, single attempt. Retries live in the outbox, not here. */
-export async function deliverToChannel(deps: FeatureDeps, tenantId: string, channel: ChannelRecord, envelope: NotificationEnvelope, layout?: CardLayout): Promise<DeliveryResult> {
+export async function deliverToChannel(deps: FeatureDeps, tenantId: string, channel: ChannelRecord, event: NotificationEnvelope, layout?: CardLayout): Promise<DeliveryResult> {
   const at = deps.now().toISOString()
+  const envelope = envelopeForChannel(event, channel, auditWatchOf(deps, tenantId)?.includeActor)
   const base = { at, test: envelope.test === true }
   try {
     if (channel.kind === "local") {
@@ -585,7 +592,6 @@ async function pollSource(deps: FeatureDeps, tenant: string, service: ChangeServ
       // Intents first, dedupe state second, delivery last: a crash between them rebuilds
       // the same alerts with the same eventIds, which the outbox then dedupes.
       enqueued = await emitChangeAlerts(deps, tenant, service, filtered, {
-        includeActor: watch.includeActor,
         gapNotice: gap ? "Change watching was off for a while; older changes may be missing from this digest." : null,
       }, { ...options, deferFlush: true })
     }
@@ -864,7 +870,7 @@ export async function previewChangeAlert(deps: FeatureDeps, tenantId: string, al
       windows.set(key, [...(windows.get(key) ?? []), change])
     }
     for (const changes of windows.values()) {
-      for (const planned of planChangeAlerts(service, changes, [{ ...alert, enabled: true }], { tenantId: tenant, tenantName: profile?.name ?? null, includeActor: watch.includeActor, source: "desktop" })) envelopes.push(planned.envelope)
+      for (const planned of planChangeAlerts(service, changes, [{ ...alert, enabled: true }], { tenantId: tenant, tenantName: profile?.name ?? null, includeActor: false, source: "desktop" })) envelopes.push(planned.envelope)
     }
   }
   envelopes.sort((a, b) => (a.occurredAt < b.occurredAt ? 1 : a.occurredAt > b.occurredAt ? -1 : 0))

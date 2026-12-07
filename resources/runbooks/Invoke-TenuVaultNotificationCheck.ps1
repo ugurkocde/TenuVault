@@ -556,6 +556,7 @@ function ConvertFrom-TenuVaultAuditEvent {
             actorUpn     = Get-TvText (Get-TvProp $actor "userPrincipalName")
             actorAppId   = Get-TvText (Get-TvProp $actor "applicationId")
             actorAppName = Get-TvText (Get-TvProp $actor "applicationDisplayName")
+            servicePrincipalName = Get-TvText (Get-TvProp $actor "servicePrincipalName")
             activity     = $activity
             resourceId   = $resourceId
             settings     = $changedNames
@@ -645,12 +646,23 @@ function ConvertFrom-TenuVaultEntraAuditEvent {
             actorUpn     = Get-TvText (Get-TvProp $user "userPrincipalName")
             actorAppId   = Get-TvText (Get-TvProp $app "appId")
             actorAppName = Get-TvText (Get-TvProp $app "displayName")
+            servicePrincipalName = Get-TvText (Get-TvProp $app "servicePrincipalName")
             activity     = $activity
             resourceId   = $resourceId
             settings     = $changedNames
             settingsMore = $changedMore
         }
     }
+}
+
+# The first name the audit event provides, in order of preference.
+function Get-TvAuditActor {
+    param([object]$Change)
+    foreach ($field in @("actorUpn", "actorAppName", "servicePrincipalName", "actorAppId")) {
+        $value = Get-TvProp $Change $field
+        if ($value) { return $value }
+    }
+    return $null
 }
 
 function New-TenuVaultAuditDigest {
@@ -689,9 +701,7 @@ function New-TenuVaultAuditDigest {
         if (-not $targetKey) { $targetKey = Get-TvProp $change "resourceName" }
         if (-not $targetKey) { $targetKey = Get-TvProp $change "resourceType" }
         if (-not $targetKey) { $targetKey = Get-TvProp $change "auditId" }
-        $actorKey = Get-TvProp $change "actorUpn"
-        if (-not $actorKey) { $actorKey = Get-TvProp $change "actorAppName" }
-        if (-not $actorKey) { $actorKey = Get-TvProp $change "actorAppId" }
+        $actorKey = Get-TvAuditActor $change
         if ($null -eq $actorKey) { $actorKey = "" }
         $key = (@([string](Get-TvProp $change "changeType"), [string]$targetKey, [string]$actorKey) -join "|").ToLowerInvariant()
         if ($groups.Contains($key)) { $counts[$key] = $counts[$key] + 1; $members[$key].Add($change) }
@@ -718,9 +728,11 @@ function New-TenuVaultAuditDigest {
             [string](Get-TvProp $change "resourceType")
         } else { [string](Get-TvProp $change "activity") }
         $item = [ordered]@{ title = $title; detail = $detail }
-        $actorLabel = Get-TvProp $change "actorUpn"
-        if (-not $actorLabel) { $actorLabel = Get-TvProp $change "actorAppName" }
-        if ($IncludeActor -and $actorLabel) { $item["actor"] = [string]$actorLabel }
+        if ($IncludeActor) {
+            $actorLabel = Get-TvAuditActor $change
+            if (-not $actorLabel) { $actorLabel = "unknown app" }
+            $item["actor"] = [string]$actorLabel
+        }
         $item["at"] = [string](Get-TvProp $change "at")
         $item["change"] = New-TvItemChange -Changes @($members[$key].ToArray())
         $items.Add([pscustomobject]$item)
@@ -868,8 +880,8 @@ function New-TenuVaultChangeEvent {
     $tenantLabel = if ($TenantName) { [string]$TenantName } else { "your tenant" }
     $actor = $null
     if ($IncludeActor) {
-        $actor = Get-TvProp $Change "actorUpn"
-        if (-not $actor) { $actor = Get-TvProp $Change "actorAppName" }
+        $actor = Get-TvAuditActor $Change
+        if (-not $actor) { $actor = "unknown app" }
     }
     $settings = [System.Collections.Generic.List[string]]::new()
     $allCount = 0
@@ -1792,11 +1804,40 @@ function Get-TvTeamsPayloadBytes {
     return [Math]::Max([Text.Encoding]::UTF8.GetByteCount($json), $json.Length * 2)
 }
 
+# The item renderer already respects itemActor. Strip attribution from the other
+# blocks on a copy, so other destinations still receive the original envelope.
+function Hide-TvCardAuditActor {
+    param([object]$Envelope)
+    if ((Get-TvProp $Envelope "type") -cnotin @("intune.change", "entra.change")) { return $Envelope }
+    $details = @(Get-TvProp $Envelope "details")
+    $by = $details | Where-Object { (Get-TvProp $_ "label") -ceq "By" } | Select-Object -First 1
+    if (-not $by) { return $Envelope }
+
+    $summary = [string](Get-TvProp $Envelope "summary")
+    $name = [string](Get-TvProp $by "value")
+    $attribution = " by $name."
+    if ($summary.Length -ge 1000 -or $name.Length -ge 500 -or -not $summary.Contains($attribution)) {
+        $summary = [string](Get-TvProp $Envelope "title")
+    } else {
+        $summary = $summary.Replace($attribution, ".")
+    }
+    $copy = [ordered]@{}
+    if ($Envelope -is [System.Collections.IDictionary]) {
+        foreach ($key in $Envelope.Keys) { $copy[$key] = $Envelope[$key] }
+    } else {
+        foreach ($property in $Envelope.PSObject.Properties) { $copy[$property.Name] = $property.Value }
+    }
+    $copy["summary"] = $summary
+    $copy["details"] = @($details | Where-Object { (Get-TvProp $_ "label") -cne "By" })
+    return [pscustomobject]$copy
+}
+
 # Mirrors fitTeamsPayload: a card over the limit is shortened instead of refused, change
 # lines first (they become "And N more"), then detail rows from the end, then the summary.
 function New-TvTeamsPayload {
     param([object]$Envelope, [object]$Style)
     if ($null -eq $Style) { $Style = ConvertTo-TvCardStyle $null }
+    if (-not $Style.itemActor) { $Envelope = Hide-TvCardAuditActor $Envelope }
     $itemCount = @(@(Get-TvProp $Envelope "items") | Where-Object { $null -ne $_ }).Count
     $detailCount = @(@(Get-TvProp $Envelope "details") | Where-Object { $_ }).Count
     $itemLimit = [Math]::Min([int]$Style.maxItems, $itemCount)

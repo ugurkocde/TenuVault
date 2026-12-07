@@ -16,6 +16,7 @@ describe("the recommended setup alerts", () => {
       "Backup and restore problems",
       "Deletions and removed assignments",
       "Conditional Access changes",
+      "Expiring credentials",
     ])
     expect(alerts[0]).toMatchObject({
       eventTypes: ["backup.failed", "backup.warning", "backup.missed", "restore.failed", "restore.partial"],
@@ -33,9 +34,11 @@ describe("the recommended setup alerts", () => {
     expect(alerts[2]).toMatchObject({ eventTypes: ["entra.change"], delivery: "each", conditions: null })
   })
 
-  it("builds only what was picked, and nothing when nothing was picked", () => {
-    expect(buildSetupAlerts({ backups: true, riskyChanges: false, conditionalAccess: false }).map((alert) => alert.title)).toEqual(["Backup and restore problems"])
-    expect(buildSetupAlerts({ backups: false, riskyChanges: false, conditionalAccess: false })).toEqual([])
+  it("always adds expiring credentials and adds a stale watcher alert for Azure deployment", () => {
+    expect(buildSetupAlerts({ backups: true, riskyChanges: false, conditionalAccess: false }).map((alert) => alert.title)).toEqual(["Backup and restore problems", "Expiring credentials"])
+    const noOptionalGroups = { backups: false, riskyChanges: false, conditionalAccess: false }
+    expect(buildSetupAlerts(noOptionalGroups).flatMap((alert) => alert.eventTypes)).toEqual(["credential.expiring"])
+    expect(buildSetupAlerts(noOptionalGroups, true).flatMap((alert) => alert.eventTypes)).toEqual(["credential.expiring", "watcher.stale"])
     expect(setupWatchNeeds({ backups: true, riskyChanges: false, conditionalAccess: false })).toEqual({ intune: false, conditionalAccess: false })
     expect(setupWatchNeeds({ backups: false, riskyChanges: true, conditionalAccess: false })).toEqual({ intune: true, conditionalAccess: true })
     expect(setupWatchNeeds({ backups: false, riskyChanges: false, conditionalAccess: true })).toEqual({ intune: false, conditionalAccess: true })

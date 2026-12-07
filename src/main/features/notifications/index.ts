@@ -1,3 +1,4 @@
+import { resolveIncludeActor } from "../../../shared/notifications/actors"
 import { backupTypeUse } from "../../../shared/services/backup-use"
 import type { RouteModule } from "../../api/host"
 import { allows } from "../../../shared/plans"
@@ -39,6 +40,7 @@ import {
   checkWatcher,
   copyRulesToTenants,
   defaultAuditWatch,
+  envelopeForChannel,
   previewChangeAlert,
   retryDelivery,
   defaultConditionalAccessWatch,
@@ -76,7 +78,7 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
     "get-status": ({ tenantId, deps, plan }) => ({
       licensed: allows(plan, "notifications"),
       runtimeNote: RUNTIME_NOTE,
-      channels: channelsOf(deps, tenantId).map(publicChannel),
+      channels: channelsOf(deps, tenantId).map((channel) => publicChannel(channel, auditWatchOf(deps, tenantId)?.includeActor)),
       rules: rulesOf(deps, tenantId).map(publicRule),
       auditWatch: publicAuditWatch(auditWatchOf(deps, tenantId)),
       // Whether the Azure watcher runs these alerts: the hash its heartbeat reported, against now.
@@ -127,6 +129,7 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
       const fallbackTitle = kind === "local" ? "This computer" : kind === "email" ? "Email" : kind === "teams" ? "Teams channel" : new URL(url!).hostname
       const value: ChannelRecord = {
         kind,
+        includeActor: resolveIncludeActor({ kind, includeActor: bool(body, "includeActor") }),
         title: optionalText(body, "title", 120) ?? fallbackTitle,
         status: "enabled",
         summary: summaryFor(kind, url),
@@ -147,6 +150,11 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
       const channel = requireChannel(deps, tenantId, body)
       const changes: Partial<ChannelRecord> = {}
       const notes: string[] = []
+      const includeActor = bool(body, "includeActor")
+      if (includeActor !== undefined) {
+        changes.includeActor = includeActor
+        if (includeActor !== resolveIncludeActor(channel, auditWatchOf(deps, tenantId)?.includeActor)) notes.push(includeActor ? "actor names on" : "actor names off")
+      }
       const enabled = bool(body, "enabled")
       if (enabled !== undefined) { changes.enabled = enabled; changes.status = enabled ? "enabled" : "disabled"; notes.push(enabled ? "enabled" : "disabled") }
       const title = optionalText(body, "title", 120)
@@ -191,14 +199,14 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
         notes.push("recipients changed")
       }
       const updated = deps.records.update<ChannelRecord>(DOMAINS.notificationChannels, tenantId, channel.id, (value) => ({ ...value, ...changes }), { actor, reason: notes.length ? `Channel ${notes.join(", ")}` : "Channel saved" })
-      return { channel: publicChannel(updated!) }
+      return { channel: publicChannel(updated!, auditWatchOf(deps, tenantId)?.includeActor) }
     },
 
     // Turning a channel off stays free on every plan, like revoking it.
     "revoke-disable-channel": ({ tenantId, body, deps, actor }) => {
       const channel = requireChannel(deps, tenantId, body)
       const updated = deps.records.update<ChannelRecord>(DOMAINS.notificationChannels, tenantId, channel.id, (value) => ({ ...value, enabled: false, status: "disabled" as const }), { actor, reason: "Channel turned off" })
-      return { channel: publicChannel(updated!) }
+      return { channel: publicChannel(updated!, auditWatchOf(deps, tenantId)?.includeActor) }
     },
 
     // Free like every revoke: removing a channel may also take it out of the rules that use it.
@@ -231,7 +239,7 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
       if (layout && styleIssues(layout.base).length) throw new FeatureError(styleIssues(layout.base)[0]!.message)
       const delivery = await deliverToChannel(deps, tenantId, channel, envelope, layout)
       const updated = deps.records.update<ChannelRecord>(DOMAINS.notificationChannels, tenantId, channel.id, (value) => ({ ...value, lastDelivery: delivery, deliveries: [...value.deliveries, delivery].slice(-20) }), { actor, reason: delivery.ok ? "Test delivery succeeded" : `Test delivery failed: ${delivery.error ?? "unknown error"}` })
-      return { delivery, channel: publicChannel(updated!) }
+      return { delivery, channel: publicChannel(updated!, auditWatchOf(deps, tenantId)?.includeActor) }
     },
 
     "preview-event": ({ tenantId, body, deps }) => {
@@ -423,7 +431,7 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
       const entry = outboxOf(deps, tenantId).find((candidate) => candidate.id === text(body, "deliveryId", 100))
       if (!entry) throw new FeatureError("Delivery not found", 404)
       const channel = channelsOf(deps, tenantId).find((candidate) => candidate.id === entry.channelId)
-      return { id: entry.id, state: entry.state, attempts: entry.attempts, lastError: entry.lastError, sentAt: entry.sentAt, channelTitle: entry.channelTitle, channelKind: channel?.kind ?? null, envelope: entry.envelope }
+      return { id: entry.id, state: entry.state, attempts: entry.attempts, lastError: entry.lastError, sentAt: entry.sentAt, channelTitle: entry.channelTitle, channelKind: channel?.kind ?? null, envelope: envelopeForChannel(entry.envelope, channel ?? null, auditWatchOf(deps, tenantId)?.includeActor) }
     },
 
     "retry-delivery": async ({ tenantId, body, deps, actor }) => {
@@ -691,7 +699,7 @@ function sampleAlertEnvelope(deps: FeatureDeps, tenantId: string, rule: Stored<R
   const envelope = changeEvent(service, {
     tenantId,
     tenantName: deps.tenant(tenantId)?.name ?? null,
-    includeActor: false,
+    includeActor: true,
     source: "desktop",
     change: {
       auditId: `test-${deps.now().toISOString()}`,
@@ -701,7 +709,7 @@ function sampleAlertEnvelope(deps: FeatureDeps, tenantId: string, rule: Stored<R
       resourceName: c?.policyNames[0] ? (c.policyNameMatch === "exact" ? c.policyNames[0] : `${c.policyNames[0]} (sample)`) : service === "intune" ? "Sample compliance policy" : "Sample Conditional Access policy",
       resourceType: service === "intune" ? "Windows10CompliancePolicy" : "Conditional Access policy",
       resourceId: "00000000-0000-0000-0000-000000000000",
-      actorUpn: null,
+      actorUpn: "admin@contoso.example",
       actorAppId: null,
       actorAppName: null,
       activity: "Sample change",
@@ -787,13 +795,14 @@ function requireRule(deps: FeatureDeps, tenantId: string, body: Body): Stored<Ru
 }
 
 /** A channel as the renderer may see it: an explicit field list, so stored fields stay private by default. */
-export function publicChannel(channel: Stored<ChannelRecord>) {
+export function publicChannel(channel: Stored<ChannelRecord>, legacyPreference?: boolean) {
   return {
     id: channel.id,
     tenantId: channel.tenantId,
     createdAt: channel.createdAt,
     updatedAt: channel.updatedAt,
     kind: channel.kind,
+    includeActor: resolveIncludeActor(channel, legacyPreference),
     title: channel.title,
     status: channel.status,
     summary: channel.summary,
@@ -818,7 +827,7 @@ export function publicAuditWatch(watch: Stored<AuditWatchRecord> | null) {
   const value = watch ?? { ...defaultAuditWatch(), id: null, createdAt: null, updatedAt: null, history: [] }
   const { history, recent: _recent, conditionalAccess, ...rest } = value as Stored<AuditWatchRecord>
   const { recent: _caRecent, continuation: _caContinuation, ...ca } = conditionalAccess ?? defaultConditionalAccessWatch()
-  return { ...rest, conditionalAccess: ca, history: (history ?? []).map(({ at, actor, reason }) => ({ at, actor, reason })) }
+  return { ...rest, includeActor: value.includeActor ?? false, conditionalAccess: ca, history: (history ?? []).map(({ at, actor, reason }) => ({ at, actor, reason })) }
 }
 
 // The emit export is part of the module surface for producers in the main process.

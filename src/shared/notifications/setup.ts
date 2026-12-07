@@ -36,7 +36,7 @@ export interface SetupAlert {
  * find them noise within a week. Titles are stable, so re-running the setup recognizes
  * the alerts it already made instead of adding them again.
  */
-export function buildSetupAlerts(choices: SetupChoices): SetupAlert[] {
+export function buildSetupAlerts(choices: SetupChoices, deployAzureWatcher = false): SetupAlert[] {
   const alerts: SetupAlert[] = []
   if (choices.backups) {
     alerts.push({
@@ -64,6 +64,10 @@ export function buildSetupAlerts(choices: SetupChoices): SetupAlert[] {
       delivery: "each",
       conditions: null,
     })
+  }
+  alerts.push({ title: "Expiring credentials", eventTypes: ["credential.expiring"], minSeverity: "info", delivery: "digest", conditions: null })
+  if (deployAzureWatcher) {
+    alerts.push({ title: "Azure watcher stopped checking in", eventTypes: ["watcher.stale"], minSeverity: "info", delivery: "digest", conditions: null })
   }
   return alerts
 }
