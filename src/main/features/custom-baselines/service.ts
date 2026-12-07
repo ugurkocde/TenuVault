@@ -453,9 +453,10 @@ export function archiveBaseline(deps: FeatureDeps, tenantId: string, id: string,
 
 /**
  * Plans a deployment of a baseline version into the context tenant and creates its change set
- * (origin "custom-baseline"). Existing policies are matched by name without version suffix
- * (policyMatchKey); a match is updated in place (its scope tags and assignments stay), no match
- * creates the policy unassigned. Policies with non-portable settings, several matches or a
+ * (origin "custom-baseline"). Replace matches by name without the version suffix (policyMatchKey)
+ * and updates in place, preserving scope tags and assignments. A new unassigned copy matches
+ * by exact name and blocks duplicates. With no match, the policy is created unassigned.
+ * Policies with non-portable settings, several matches or a
  * different platform or template are left out and reported. Deploying a baseline of another
  * tenant needs that tenant in `targetTenants`; both tenants need an active Pro or MSP entitlement, including Pro trials.
  */
@@ -525,8 +526,7 @@ export async function deployVersion(deps: FeatureDeps, context: { tenantId: stri
       continue
     }
     if (createUnassigned) {
-      operations.push({ policyKey: policy.key, folder: FOLDER, action: "create", proposed: proposedBody(policy, null), assignments: null, source })
-      planned.push({ key: policy.key, name: policy.name, action: "create", reason: null, outcome: "pending" })
+      blocked("A tenant policy already has this exact name, so a new copy would duplicate it. Rename the tenant policy in Intune or choose Replace the existing policy.")
       continue
     }
     operations.push({ policyKey: policy.key, folder: FOLDER, action: "update", targetId: id, proposed: body, assignments: null, source })
