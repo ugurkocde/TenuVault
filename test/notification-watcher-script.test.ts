@@ -8,7 +8,7 @@ import { TEAMS_MESSAGE_BUDGET_BYTES, teamsPayloadBytes, teamsWorkflowsPayload } 
 import { parseCardStyle } from "../src/shared/notifications/layout"
 import { backupEvent, buildEnvelope, testEvent } from "../src/shared/notifications/envelope"
 import layoutFixture from "./fixtures/notifications/card-layouts.json"
-import { mkdtempSync, writeFileSync } from "node:fs"
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import fixture from "./fixtures/notifications/audit-digest.json"
@@ -235,6 +235,96 @@ describe("Azure notification watcher scripts", () => {
     expect(new Set(none.posts.map((post) => post.host))).toEqual(new Set(["hooks.example.test", "contoso.webhook.office.com"]))
   }, 180_000)
 
+  function runDeliveryHarness(args: string[]) {
+    const directory = mkdtempSync(join(tmpdir(), "tv-watcher-delivery-"))
+    try {
+      const blank = join(directory, "blank.txt")
+      const alerts = join(directory, "alerts.json")
+      writeFileSync(blank, "")
+      const document: WatcherAlerts = { schema: WATCHER_ALERTS_SCHEMA, alerts: [{ id: "changes", title: "Changes", eventTypes: ["intune.change"], minSeverity: "info", destinations: ["webhook", "teams"], delivery: "each", conditions: null }] }
+      writeFileSync(alerts, JSON.stringify(document))
+      const script = fileURLToPath(new URL("./fixtures/notifications/run-watcher.ps1", import.meta.url))
+      return execFileSync(pwsh!, ["-NoProfile", "-File", script, "-AlertsBlobPath", alerts, "-AlertsVariablePath", blank, ...args], { encoding: "utf8" }).trim().split(/\r?\n/).map((line) => JSON.parse(line))
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+  }
+
+  it.runIf(Boolean(pwsh))("setup and watcher allow public HTTPS and reject unsafe literal destinations", () => {
+    const urls = [
+      "https://hooks.example.test/alerts",
+      "https://localhost/", "https://test.localhost./", "https://127.0.0.1/",
+      "https://10.2.3.4/", "https://172.16.0.2/", "https://192.168.1.2/",
+      "https://100.64.0.1/", "https://169.254.1.2/", "https://[::1]/",
+      "https://[fc00::1]/", "https://[fd00::1]/", "https://[fe80::1]/",
+      "https://[::ffff:10.1.2.3]/", "https://account@hooks.example.test/",
+      "http://hooks.example.test/",
+    ]
+    const urlsJson = JSON.stringify(urls)
+    const setupHarness = fileURLToPath(new URL("./fixtures/notifications/setup-harness.ps1", import.meta.url))
+    const setupResults = execFileSync(pwsh!, ["-NoProfile", "-File", setupHarness, "-Scenario", "webhook-urls", "-UrlsJson", urlsJson], { encoding: "utf8" }).trim().split(/\r?\n/).map((line) => JSON.parse(line))
+    const watcherResults = runDeliveryHarness(["-UrlsJson", urlsJson])
+    expect(watcherResults).toHaveLength(urls.length * 2)
+    expect(setupResults).toHaveLength(urls.length * 2)
+    urls.forEach((url, index) => {
+      for (const [offset, destination, setupParameter] of [[0, "webhook", "WebhookUrl"], [1, "teams", "TeamsWebhookUrl"]] as const) {
+        const setup = setupResults[index * 2 + offset]
+        const watcher = watcherResults[index * 2 + offset]
+        if (index === 0) {
+          expect(setup.error).toBeNull()
+          expect(watcher.posts, destination).toContain("hooks.example.test")
+          continue
+        }
+        expect(setup.error, url).toContain(`-${setupParameter}: Enter a full public https webhook URL`)
+        expect(watcher.output.join("\n"), url).toContain(`The ${destination} notification destination was rejected`)
+        const validHost = destination === "teams" ? "hooks.example.test" : "contoso.webhook.office.com"
+        expect(watcher.posts, url).toEqual(expect.arrayContaining([validHost]))
+        expect(watcher.posts.every((host: string) => host === validHost), url).toBe(true)
+      }
+    })
+  }, 120_000)
+
+  it.runIf(Boolean(pwsh))("keeps a throttled watcher destination queued across runs and delivers to Teams", () => {
+    const [run] = runDeliveryHarness(["-Scenario", "cooldown-rerun", "-WebhookStatus", "429", "-RetryAfter", "3600"])
+    expect(run.posts.filter(({ host }: { host: string }) => host === "hooks.example.test")).toHaveLength(1)
+    expect(run.posts.filter(({ host }: { host: string }) => host === "contoso.webhook.office.com").length).toBeGreaterThan(1)
+    expect(run.state.pendingEnvelopes.length).toBeGreaterThan(1)
+    expect(run.state.pendingEnvelopes.every((entry: { attempts: number }) => entry.attempts === 0)).toBe(true)
+    expect(run.state.destinationCooldowns.webhook).toBeTruthy()
+    expect(run.state.deadEnvelopes).toEqual([])
+  }, 60_000)
+
+  it.runIf(Boolean(pwsh)).each([400, 404])("ends watcher delivery retries immediately after HTTP %s", (status) => {
+    const [run] = runDeliveryHarness(["-Scenario", "only-webhook", "-WebhookStatus", String(status)])
+    expect(run.state.pendingEnvelopes).toEqual([])
+    expect(run.state.deadEnvelopes.length).toBeGreaterThan(1)
+    for (const entry of run.state.deadEnvelopes) {
+      expect(entry).toMatchObject({
+        attempts: 1, attemptsByChannel: { webhook: 1 }, deadChannels: ["webhook"],
+        lastError: expect.stringContaining(String(status)),
+      })
+    }
+    expect(run.heartbeat.lastError).toContain("every intended destination is dead")
+    expect(run.posts).toHaveLength(run.state.deadEnvelopes.length)
+  }, 60_000)
+
+  it.runIf(Boolean(pwsh))("keeps state created concurrently on a conditional first-write conflict", () => {
+    const [run] = runDeliveryHarness(["-Scenario", "race"])
+    expect(run.createHeaders).toEqual(["*"])
+    expect(run.state.sentEventIds).toContain("race-winner")
+    expect(run.posts.length).toBeGreaterThan(0)
+  }, 60_000)
+
+  it.runIf(Boolean(pwsh))("preserves corrupt state and excludes old audit events even on the next run", () => {
+    const [run] = runDeliveryHarness(["-Scenario", "corrupt"])
+    expect(run.corruptCopy).toBe("{damaged")
+    expect(run.output.join("\n")).toContain("state.json is unreadable")
+    expect(run.state.recoveryFloor).toBe(run.state.watermark)
+    expect(run.state.recoveryFloor).toBeTruthy()
+    expect(run.firstPosts).toBe(0)
+    expect(run.posts.map(({ host }: { host: string }) => host).sort()).toEqual(["contoso.webhook.office.com", "hooks.example.test"])
+  }, 60_000)
+
   it("desktop setup adds Mail.Send and User.Read.All only with the notification switch", () => {
     expect(desktopApp).toContain("[switch]$IncludeNotifications")
     const at = desktopApp.indexOf("if ($IncludeNotifications)")
@@ -306,7 +396,7 @@ describe("Azure notification watcher scripts", () => {
 
   it.runIf(Boolean(pwsh))("watcher ingestion pages, dedupes, restarts an expired continuation and keeps state on failure", () => {
     const script = fileURLToPath(new URL("./fixtures/notifications/ingest.ps1", import.meta.url))
-    const [paged, restarted, failed, foreignSaved, foreignNext, pruning, capped, recovered] = execFileSync(pwsh!, ["-NoProfile", "-File", script], { encoding: "utf8" }).trim().split(/\r?\n/).map((line) => JSON.parse(line))
+    const [paged, restarted, failed, foreignSaved, foreignNext, pruning, capped, recovered, throttled, deferred] = execFileSync(pwsh!, ["-NoProfile", "-File", script], { encoding: "utf8" }).trim().split(/\r?\n/).map((line) => JSON.parse(line))
     // The known id, the failed strength create and the Core Directory event are left out.
     expect(paged.ids).toEqual([
       "Authentication Methods_bbbbbbbb-0000-0000-0000-000000000003_Y_3",
@@ -343,6 +433,16 @@ describe("Azure notification watcher scripts", () => {
     expect(recovered.ids.filter((id: string) => capped.ids.includes(id))).toEqual([])
     expect(recovered.continuation).toBeNull()
     expect(recovered.newest).toBe("2026-11-04T09:00:00.000Z")
+    expect(throttled.calls).toEqual([...paged.calls, paged.calls[1]])
+    expect(throttled.sleeps).toEqual([3])
+    expect(throttled.ids).toEqual(paged.ids)
+    expect(throttled.error).toBeNull()
+    expect(deferred.calls).toEqual(paged.calls)
+    expect(deferred.sleeps).toEqual([])
+    expect(deferred.ids).toEqual(paged.ids.slice(0, 2))
+    expect(deferred.continuation).toBe(paged.calls[1])
+    expect(deferred.newest).toBe("2026-11-03T22:00:00.000Z")
+    expect(deferred.error).toContain("Too many requests")
   }, 60_000)
 
   it.runIf(Boolean(pwsh))("PowerShell builds the identical card for every layout in the matrix", () => {

@@ -42,7 +42,12 @@ describe("the watcher Deploy to Azure template", () => {
     expect(setupScript).toContain("-Type PowerShell ")
     const runbookResource = template.resources.find((resource) => resource.type === "Microsoft.Automation/automationAccounts/runbooks")!
     expect(runbookResource.properties.runbookType).toBe("PowerShell")
-    expect(template.parameters.runbookUri?.defaultValue).toBe("https://raw.githubusercontent.com/ugurkocde/TenuVault/main/resources/runbooks/Invoke-TenuVaultNotificationCheck.ps1")
+  })
+
+  it("pins the default runbook download to a stable release tag", () => {
+    const uri = String(template.parameters.runbookUri?.defaultValue)
+    expect(uri).not.toContain("/main/")
+    expect(uri).toMatch(/^https:\/\/raw\.githubusercontent\.com\/ugurkocde\/TenuVault\/v\d+\.\d+\.\d+\/resources\/runbooks\/Invoke-TenuVaultNotificationCheck\.ps1$/)
   })
 
   it("writes every Automation variable the runbook reads, secrets encrypted", () => {

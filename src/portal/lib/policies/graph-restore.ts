@@ -142,7 +142,7 @@ export interface GraphCallOptions {
   noRetry?: boolean
 }
 
-export type GraphCall = (method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE", path: string, body?: Item, options?: GraphCallOptions) => Promise<{ status: number; body: Item; approval?: ApprovalSignal; rawBody?: string }>
+export type GraphCall = (method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE", path: string, body?: Item, options?: GraphCallOptions) => Promise<{ status: number; body: Item; approval?: ApprovalSignal; rawBody?: string; retryAfter?: string | null }>
 
 const GRAPH = "https://graph.microsoft.com/beta/"
 const graphRoot = (version: GraphVersion) => `https://graph.microsoft.com/${version}/`
@@ -243,7 +243,7 @@ export function graphCaller(token: string, fetchImpl: typeof fetch = fetch, opti
       const importError = key && response.ok ? corporateIdentifierImportError(path, parsed) : undefined
       if (key && importError instanceof CreateRefusedError) removeWrite(key)
       if (key && response.ok && !importError && (!createsObject || typeof parsed.id === "string")) saveWrite({ key, tenant: options.tenant!, method, path, at: new Date().toISOString(), state: "complete", label, ...(callOptions.sourceId ? { sourceId: callOptions.sourceId } : {}), ...(typeof parsed.id === "string" ? { objectId: parsed.id } : {}) })
-      return { status: response.status, body: parsed, ...(successfulCount ? { rawBody: text } : {}), ...(approval ? { approval } : {}) }
+      return { status: response.status, body: parsed, ...(response.status === 429 ? { retryAfter: response.headers.get("retry-after") } : {}), ...(successfulCount ? { rawBody: text } : {}), ...(approval ? { approval } : {}) }
     }
     throw new Error("Microsoft Graph retry limit reached")
   }, options.tenant)

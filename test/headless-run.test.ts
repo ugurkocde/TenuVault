@@ -34,7 +34,8 @@ describe("headless lifecycle", () => {
     const quit = vi.fn()
     const log = vi.fn()
     const retryAudit = vi.fn(async () => undefined)
-    const done = runHeadless({ tick, drain, retryAudit, isHeadless: () => headless, quit, log })
+    const flushNotifications = vi.fn(async () => undefined)
+    const done = runHeadless({ tick, drain, retryAudit, flushNotifications, isHeadless: () => headless, quit, log })
     await Promise.resolve()
     expect(tick).toHaveBeenCalledOnce()
     expect(drain).toHaveBeenCalledOnce()
@@ -44,6 +45,7 @@ describe("headless lifecycle", () => {
     release()
     await done
     expect(retryAudit).toHaveBeenCalledTimes(promoted ? 0 : 1)
+    expect(flushNotifications).toHaveBeenCalledTimes(promoted ? 0 : 1)
     expect(quit).toHaveBeenCalledTimes(promoted ? 0 : 1)
     expect(log).toHaveBeenCalledWith(promoted ? "Run completed; opened interactively" : "Run completed; quitting")
   })
@@ -55,7 +57,7 @@ describe("headless lifecycle", () => {
       const retryAudit = vi.fn(() => new Promise<void>(() => {}))
       const done = runHeadless({
         tick: async () => undefined, drain: async () => undefined,
-        retryAudit, isHeadless: () => true, quit, log: vi.fn(),
+        retryAudit, flushNotifications: async () => undefined, isHeadless: () => true, quit, log: vi.fn(),
       })
       await vi.advanceTimersByTimeAsync(4_999)
       expect(retryAudit).toHaveBeenCalledOnce()
@@ -69,12 +71,34 @@ describe("headless lifecycle", () => {
     }
   })
 
+  it("flushes notifications after audit and aborts a stalled flush before quitting", async () => {
+    vi.useFakeTimers()
+    try {
+      const quit = vi.fn()
+      const retryAudit = vi.fn(async () => undefined)
+      const flushNotifications = vi.fn((_signal: AbortSignal) => new Promise<void>(() => {}))
+      const done = runHeadless({
+        tick: async () => undefined, drain: async () => undefined,
+        retryAudit, flushNotifications, isHeadless: () => true, quit, log: vi.fn(),
+      })
+      await vi.advanceTimersByTimeAsync(14_999)
+      expect(retryAudit).toHaveBeenCalledBefore(flushNotifications)
+      expect(quit).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1)
+      await done
+      expect(flushNotifications.mock.calls[0]![0].aborted).toBe(true)
+      expect(quit).toHaveBeenCalledOnce()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it("drains work and logs a failure even when a tick throws", async () => {
     const drain = vi.fn(async () => undefined)
     const quit = vi.fn()
     const log = vi.fn()
     const retryAudit = vi.fn(async () => undefined)
-    await runHeadless({ tick: async () => { throw new Error("private details") }, drain, retryAudit, isHeadless: () => true, quit, log })
+    await runHeadless({ tick: async () => { throw new Error("private details") }, drain, retryAudit, flushNotifications: async () => undefined, isHeadless: () => true, quit, log })
     expect(retryAudit).toHaveBeenCalledOnce()
     expect(drain).toHaveBeenCalledOnce()
     expect(quit).toHaveBeenCalledOnce()

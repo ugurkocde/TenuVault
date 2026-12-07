@@ -155,6 +155,7 @@ import { WhatsNew } from "./whats-new"
 import { featureRoutes, startFeatures } from "./features"
 import { comparisonReadNotices } from "../shared/intune/backup-read-coverage"
 import { emitBackupOutcome, emitCredentialExpiring, emitDriftOutcome, emitLateBackup, emitRestoreOutcome, emitTenantCredentialsExpiring } from "./features/notifications/producers"
+import { flushNotificationOutboxes } from "./features/notifications/service"
 
 /** A scheduled slot that starts this long after its time was missed, not merely delayed by a queue. */
 const LATE_SLOT_MS = 60 * 60_000
@@ -2837,6 +2838,7 @@ async function bootstrap(): Promise<void> {
         logScheduledRun?.(`Slots attempted: ${attemptedSlots}`)
       },
       retryAudit,
+      flushNotifications: (signal) => flushNotificationOutboxes(featureDeps, signal),
       isHeadless: () => headless,
       quit: () => { quitting = true; app.quit() },
       log: (event) => logScheduledRun?.(event),

@@ -33,7 +33,7 @@ export interface ChannelRecord {
   url: string | null
   /** Optional static secret header name for generic webhooks. */
   headerName: string | null
-  /** Static header value, also used as the HMAC signing secret when signRequests is on. */
+  /** HMAC key when signing is on, otherwise the static header value. */
   headerValue: string | null
   signRequests: boolean
   recipients: EmailRecipient[]
