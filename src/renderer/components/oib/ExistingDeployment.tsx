@@ -6,6 +6,7 @@ import { formatReportDate } from "../../../shared/compliance/presentation"
 import { VALIDATED_FOLDERS } from "../../../shared/oib/compare"
 import { deployedConflictPairs } from "../../../shared/oib/conflicts"
 import { policyTypeName } from "../../../shared/oib/licensing"
+import { canUpdateInPlace } from "../../../shared/oib/match"
 import { toCsv, type ReportPayload } from "../../../shared/oib/report"
 import { OIB_PLATFORMS, type MatchStatus, type OibPlatform } from "../../../shared/oib/types"
 import { PlanBadge } from "../UpgradeNote"
@@ -107,7 +108,7 @@ export function ExistingDeployment({ selections, updatePlatform, onLeaveUpdate }
   useEffect(() => {
     if (!openUpdate.current || !loader.settled || plan === null) return
     if (!loader.loaded.length) return
-    const updates = rows.filter(row => row.match.status === "outdated" && !row.match.accepted && selectable(row))
+    const updates = rows.filter(row => !row.match.accepted && canUpdateInPlace(row.match, row.policy.folder))
     openUpdate.current = false
     if (canUpdate && updates.length) {
       setSelected(new Map(updates.map(row => [rowKey(row), "update"])))
@@ -156,12 +157,16 @@ export function ExistingDeployment({ selections, updatePlatform, onLeaveUpdate }
   const open = rows.filter(r => selectable(r) && !r.match.accepted && !selected.has(rowKey(r)))
   const toggle = (r: MatchRow) => setSelected(s => { const next = new Map(s); next.has(rowKey(r)) ? next.delete(rowKey(r)) : next.set(rowKey(r), defaultMode(r)); return next })
   // Pro updates outdated policies in place by default (assignments kept); otherwise the new version is created alongside.
-  const defaultMode = (r: MatchRow): Mode => canUpdate && r.match.status === "outdated" && r.match.tenant ? "update" : "create"
+  const defaultMode = (r: MatchRow): Mode => canUpdate && canUpdateInPlace(r.match, r.policy.folder) ? "update" : "create"
+  const selectedMode = (r: MatchRow) => {
+    const mode = selected.get(rowKey(r))
+    return mode === "update" && !canUpdateInPlace(r.match, r.policy.folder) ? "create" : mode
+  }
   const setMode = (r: MatchRow, mode: Mode) => setSelected(s => new Map(s).set(rowKey(r), mode))
-  const batches = loader.loaded.map(({ catalog }) => batchFor(catalog, chosen.filter(r => r.platform === catalog.platform).map(r => selected.get(rowKey(r)) === "update" && r.match.tenant
+  const batches = loader.loaded.map(({ catalog }) => batchFor(catalog, chosen.filter(r => r.platform === catalog.platform).map(r => selectedMode(r) === "update" && r.match.tenant
     ? { source: r.policy.source, mode: "update" as const, targetId: r.match.tenant.id, targetName: r.match.tenant.name }
     : { source: r.policy.source, mode: "create" as const }))).filter(b => b.items.length)
-  const alongside = chosen.filter(r => r.match.status === "outdated" && selected.get(rowKey(r)) === "create")
+  const alongside = chosen.filter(r => r.match.status === "outdated" && selectedMode(r) === "create")
   const loading = loader.busy || (loader.failed.length > 0 && !loader.loaded.length)
 
   async function changeAcceptance(row: MatchRow) {
@@ -241,11 +246,11 @@ export function ExistingDeployment({ selections, updatePlatform, onLeaveUpdate }
         </div>
         {acceptanceError && <p role="alert" className="mt-3 text-sm text-red-800 text-pretty">{acceptanceError}</p>}
         <ul className="mt-4 divide-y divide-gray-100 overflow-hidden rounded-2xl bg-gray-50">{shown.map(r => {
-          const k = rowKey(r), mode = selected.get(k), reason = disabledReason(r)
+          const k = rowKey(r), mode = selectedMode(r), reason = disabledReason(r)
           const catalog = loader.loaded.find(l => l.catalog.platform === r.platform)?.catalog
           // An update compares with the tenant policy it would replace; other rows show the OIB settings.
           // The tenant policy must be of the same type: a match through an earlier OIBID can be another type.
-          const changes = r.match.status === "outdated" && r.match.tenant?.folder === r.policy.folder && VALIDATED_FOLDERS.includes(r.policy.folder) ? r.match.tenant : undefined
+          const changes = canUpdateInPlace(r.match, r.policy.folder) && VALIDATED_FOLDERS.includes(r.policy.folder) ? r.match.tenant : undefined
           return <li key={k} className="flex flex-wrap items-start gap-3 p-3 text-sm">
             <input type="checkbox" aria-label={`Select ${r.policy.name}`} checked={!!mode} disabled={!!reason} title={reason} onChange={() => toggle(r)} className="mt-1 h-4 min-h-0 w-4 shrink-0" />
             <div className="min-w-0 flex-1">
@@ -273,7 +278,7 @@ export function ExistingDeployment({ selections, updatePlatform, onLeaveUpdate }
                   Create the new version alongside
                 </label>
                 <label className="flex items-center gap-2">
-                  <input type="radio" name={`update-mode-${k}`} className="h-4 min-h-0 w-4" checked={mode === "update"} disabled={!canUpdate} onChange={() => setMode(r, "update")} />
+                  <input type="radio" name={`update-mode-${k}`} className="h-4 min-h-0 w-4" checked={mode === "update"} disabled={!canUpdate || !canUpdateInPlace(r.match, r.policy.folder)} onChange={() => setMode(r, "update")} />
                   Update the existing policy in place {plan && !canUpdate && <PlanBadge feature="replaceRestore" />}
                 </label>
               </fieldset>

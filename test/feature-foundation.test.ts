@@ -15,6 +15,16 @@ describe("feature route gates", () => {
     expect(requiredFeatures("/api/scores", { action: "compute" })).toEqual(["baselineScores"])
   })
 
+  it("keeps promotion rollback actions available on Community", async () => {
+    const path = "/api/promotion"
+    const gate = planGuard(async () => "community")
+    const post = (action: string) => gate(new Request(`http://tenuvault.internal${path}`, { method: "POST", body: JSON.stringify({ tenantId: TENANT_A, action }) }))
+    for (const action of ["rollback-preview", "rollback-create", "rollback-review", "rollback-approve", "rollback-reject", "rollback-apply"]) {
+      expect(await post(action), action).toBeNull()
+    }
+    expect((await post("apply"))?.status).toBe(402)
+  })
+
   it("answers 400 without a tenant and 402 for Community on every roadmap route", async () => {
     const guard = planGuard(async () => "community")
     for (const path of Object.keys(FEATURE_ROUTES)) {

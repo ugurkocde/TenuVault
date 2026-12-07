@@ -43,6 +43,13 @@ export function promotionActions(tenant: Tenant, promotion: Promotion, onSourceC
     reject: (input) => featureCall(PATH, tenant, "reject", { id: promotion.id, ...input }),
     apply: (contentHash) => featureCall(PATH, tenant, "apply", { ...base, contentHash, confirm: true }),
     retry: (contentHash) => featureCall(PATH, tenant, "retry", { ...base, contentHash, confirm: true }),
+    ...promotionRecoveryActions(tenant, promotion),
+  }
+}
+
+export function promotionRecoveryActions(tenant: Tenant, promotion: Promotion): Pick<ChangeSetActions, "rollbackPreview" | "rollbackCreate"> {
+  const base = { id: promotion.id }
+  return {
     rollbackPreview: () => featureCall<RollbackPreview>(PATH, tenant, "rollback-preview", base),
     rollbackCreate: () => featureCall<{ changeSet: ChangeSet }>(PATH, tenant, "rollback-create", base),
   }

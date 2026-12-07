@@ -327,7 +327,7 @@ export function TrialChanges({ tenantId }: { tenantId?: string }) {
   }, [trialIds])
   useEffect(() => {
     void bridge.schedules.list().then(schedules => setFlexibleSchedule(schedules.some(s => s.enabled && !isCommunitySchedule(s) && status?.tenants.some(t => t.trialEndsAt && (!status?.tenantTrialsEnabled || !tenantId || t.tenantId === tenantId) && t.tenantId === s.tenantId)))).catch(() => {})
-    void bridge.preferences.get().then(prefs => setLongHistory(prefs.retentionDays > 30)).catch(() => {})
+    void bridge.preferences.get().then(prefs => setLongHistory(prefs.retentionDays === 0 || prefs.retentionDays > 30)).catch(() => {})
   }, [status, tenantId])
   const azure = tenants.some(t => t.resources?.storageAccountName && !t.resources.storageAccountName.startsWith(LOCAL_STORAGE_PREFIX) && status?.tenants.some(licensed => licensed.trialEndsAt && (!status?.tenantTrialsEnabled || !tenantId || licensed.tenantId === tenantId) && licensed.tenantId === t.credentials?.tenantId?.toLowerCase()))
   return <ul className="list-disc space-y-1 pl-5 text-sm">

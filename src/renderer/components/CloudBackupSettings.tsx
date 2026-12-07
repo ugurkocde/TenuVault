@@ -125,7 +125,7 @@ export function CloudBackupSettings({ tenant, community, cloud, scopeVersion = 0
 
   const preset = presetOf({ excluded })
   const command = useMemo(() => {
-    if (!checked.schedule) return null
+    if (localStorage || !checked.schedule) return null
     const base = cloudSetupCommand({
       ...checked.schedule,
       storageAccount,
@@ -139,7 +139,7 @@ export function CloudBackupSettings({ tenant, community, cloud, scopeVersion = 0
       subscriptionId: tenant?.resources?.subscriptionId || undefined,
     })
     return preset === "custom" ? `${base} -ExcludedFolders "${excluded.join(",")}"` : base
-  }, [checked.schedule, storageAccount, timeZone, preset, excluded, changeReport, withoutActors, tenant])
+  }, [localStorage, checked.schedule, storageAccount, timeZone, preset, excluded, changeReport, withoutActors, tenant])
 
   const applyPaste = async () => {
     const config = parseCloudSetup(pasted)
@@ -325,7 +325,7 @@ export function CloudBackupSettings({ tenant, community, cloud, scopeVersion = 0
             <li>
               {usingTemplate
                 ? "Enter the schedule choices above in the Azure template. Set the frequency, start time, time zone and any interval or day options. Also enter scope, changeReport and excludedFolders if applicable. The template outputs the roles to assign."
-                : "Run the setup command alongside the setup script and runbook. The script creates the failure alert and can grant the required roles when a Global Administrator runs it."}
+                : localStorage ? "Choose Azure backup storage to generate a setup command." : "Run the setup command alongside the setup script and runbook. The script creates the failure alert and can grant the required roles when a Global Administrator runs it."}
               <div className="mt-3 flex flex-wrap gap-2">
                 {usingTemplate ? (
                   <Button size="sm" disabled={community || localStorage || !checked.schedule} onClick={() => void bridge.app.openExternal(deployToAzureUrl())}>
@@ -341,7 +341,7 @@ export function CloudBackupSettings({ tenant, community, cloud, scopeVersion = 0
                 </Button>
               </div>
               {!usingTemplate && command && <code className="mt-3 block break-all rounded-lg bg-secondary px-3 py-2 font-mono text-xs">{command}</code>}
-              {!usingTemplate && <p className="mt-2 text-xs text-gray-500">
+              {!usingTemplate && command && <p className="mt-2 text-xs text-gray-500">
                 Add <span className="font-mono">-AlertEmail you@contoso.com</span> to the command (or{" "}
                 <span className="font-mono">-NoFailureAlert</span>). Neither path asks for the recovery key or creates a
                 Key Vault.

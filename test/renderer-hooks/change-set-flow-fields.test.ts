@@ -49,6 +49,18 @@ describe("ChangeSetFlow decision fields and apply wording", () => {
     expect(container.textContent).toContain("Approve this content and target state")
   })
 
+  it("keeps a later review free of confirmation after an apply preview fails", async () => {
+    const failedThenReviewed = vi.fn().mockRejectedValueOnce(new Error("Cannot read preview")).mockResolvedValue(preview)
+    const { click } = await render({ changeSet: changeSet("approved"), actions: { preview: failedThenReviewed } })
+    await click("Apply to tenant")
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull()
+    await click("Review against the live tenant")
+    expect(document.querySelector('[aria-label="Review"]')).toBeTruthy()
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull()
+    await click("Apply to tenant")
+    expect(document.body.querySelector('[role="dialog"]')).toBeTruthy()
+  })
+
   it("words the apply from the stored backup choice", async () => {
     const skipped = await render({ changeSet: changeSet("approved"), backupSkipped: true })
     await skipped.click("Apply to tenant")

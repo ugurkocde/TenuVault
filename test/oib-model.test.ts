@@ -4,7 +4,7 @@ import { compareAdminTemplate, compareFlat, compareSettings, validatePolicy } fr
 import { policyGate, typeGate, type TenantProfile } from "../src/shared/oib/licensing"
 import { catalogPolicies, extractOibId, parseManifest } from "../src/shared/oib/manifest"
 import { conflictPairs, deployedConflictPairs, nonReciprocalConflicts, overlappingConflictAssignments } from "../src/shared/oib/conflicts"
-import { baseName, compareToTenant, compareVersions, policyVersion } from "../src/shared/oib/match"
+import { canUpdateInPlace, baseName, compareToTenant, compareVersions, policyVersion } from "../src/shared/oib/match"
 import { parseReportPayload, REPORT_LIMITS, statusTone, toCsv } from "../src/shared/oib/report"
 import { TENANT_ID, oibComparisonReport, oibValidationReport } from "./pdf-report-fixtures"
 import type { OibPolicy, TenantPolicy } from "../src/shared/oib/types"
@@ -164,6 +164,15 @@ describe("matching with the tenant", () => {
     expect(compareToTenant(pack, [], [tenant("1", "Win - OIB - SC - Edge - v3.6", B), tenant("2", "Edge copy", C)]).matches[0]).toMatchObject({ status: "duplicate", method: "oibid" })
     expect(compareToTenant(pack, [], [tenant("1", "Win - OIB - SC - Edge - v3.6", B), tenant("2", "Win - OIB - SC - Edge - v3.8")]).matches[0])
       .toMatchObject({ status: "current", method: "name", tenant: { id: "2" }, legacy: [{ id: "1" }] })
+  })
+
+  it("only updates an outdated OIBID match in place when the policy type agrees", () => {
+    const latest = policy("Baseline v3.8", { oibId: A, previousVersions: [B] })
+    const older = tenant("older", "Baseline v3.6", B, "DeviceConfigurations")
+    const [match] = compareToTenant([latest], [], [older]).matches
+    expect(match?.status).toBe("outdated")
+    expect(canUpdateInPlace(match!, latest.folder)).toBe(false)
+    expect(canUpdateInPlace(match!, older.folder)).toBe(true)
   })
 
   it("never hides a newer tenant copy when comparing against an older release", () => {
