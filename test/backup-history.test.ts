@@ -87,6 +87,18 @@ describe("category baseline lookback", () => {
     expect(reads.map(url => url.split("/").at(-2))).toEqual(ids.slice(0, 2 + MAX_CATEGORY_BASELINE_MANIFESTS))
   })
 
+  it.each([MAX_CATEGORY_BASELINE_MANIFESTS + 1, 300])("bounds shared-container lookback with %i intervening backups", async count => {
+    const foreign = Object.fromEntries(Array.from({ length: count }, (_, index) => {
+      const time = String(Math.floor(index / 60) * 100 + index % 60).padStart(4, "0")
+      return [`backup-2026-09-24-03${time}/metadata.json`, { ...manifest(primary), TenantId: "other" }]
+    }))
+    storage({ ...foreign, [`${older}/metadata.json`]: manifest(primary), [`${newer}/metadata.json`]: manifest(primary) })
+    const detail = await (await backupChanges(request({ backupId: newer }))).json()
+    expect(detail.comparedWith).toBe(count < 300 ? older : null)
+    const reads = vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith("/metadata.json"))
+    expect(reads).toHaveLength(count < 300 ? count + 2 : 301)
+  })
+
   it("limits history changes to the first baseline and 30 older comparable manifests", async () => {
     storage(Object.fromEntries(ids.map((id, index) => [`${id}/metadata.json`, metadata[index]])))
     const { backups } = await (await listBackups(request({ appId: "lookback-fixture" }))).json()

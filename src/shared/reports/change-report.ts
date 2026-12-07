@@ -453,10 +453,11 @@ export function activityLine(event: ReportActivity): string {
   return `${verb}${event.who ? ` by ${event.who}` : ""}, ${reportTime(event.at)} (${event.source}: ${event.activity})`
 }
 
-/** The report as JSON, with the audit note cleaned like every other export. */
+/** The report as JSON, with token-like strings redacted and the audit note cleaned. */
 export function changeReportJson(report: ChangeReport): string {
   // Keep the original export schema for ordinary backups; runtime coverage still controls delivery.
   const { comparison, ...ordinary } = report
   const exported = comparison?.baselineByFolder || hasExportCoverage({ comparison }) ? report : ordinary
-  return JSON.stringify({ ...exported, audit: { ...report.audit, note: publicAuditNote(report.audit.note, report.cloud) } }, null, 2)
+  return JSON.stringify({ ...exported, audit: { ...report.audit, note: publicAuditNote(report.audit.note, report.cloud) } },
+    (_key, value) => typeof value === "string" ? redactText(value) : value, 2)
 }

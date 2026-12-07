@@ -16,6 +16,7 @@ vi.mock("../../src/renderer/lib/bridge", () => ({ bridge: {
 vi.mock("@desktop/lib/plan-dialog", () => ({ showFeaturePlanError: vi.fn() }))
 
 import { CONNECTION_WRITE_REFUSED, TENUVAULT_CLIENT_ID } from "../../src/shared/tenant-connection"
+import { typeForFolder } from "../../src/shared/intune/registry"
 import { servicePack } from "../../src/shared/services/permission-packs"
 import { COMPANION_DEADLINE_MS, RestoreWizard } from "../../src/portal/components/backup/restore-wizard"
 
@@ -188,10 +189,16 @@ it("explains backup-only readiness and why Next is disabled", async () => {
     { folder: "DeviceRegistrationPolicy", name: "Contoso device registration policy" },
     { folder: "AuthenticationMethodsPolicy", name: "Contoso authentication methods policy" },
   ])
-  expect(container.textContent).toContain("Backup only. Restore of this type comes in a later version.")
+  expect(container.textContent).toContain("Backup only. Restore of this item type comes in a later version")
   expect(container.textContent).not.toContain("Retry loading the backup")
   expect(container.textContent).toContain("Nothing in this backup can be restored here yet.")
   expect(buttonNamed(container, "Next")?.disabled).toBe(true)
+})
+
+it("shows the recorded limitation for a metadata-only backup item", async () => {
+  const folder = "ApplePushCertificate"
+  const container = await renderPartialBackup("intune", [{ folder, name: "Apple MDM push certificate" }])
+  expect(container.querySelector("details")?.textContent).toContain(`Backup only. ${typeForFolder(folder)!.limitation}`)
 })
 
 it.each([

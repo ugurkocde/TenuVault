@@ -14,6 +14,7 @@ const fingerprints: Record<number, string> = {
   8: "6006d7661f7f6ca885a134bc7212cd52885f2f217be78432944c50283577aa1b",
   9: "85c5e9f1067565d33f17aa2393ec3b4f5a6c2b5a48867a9327521257f6306c2c",
   10: "d2edf7d1f8c1fc36389f146205bc0049cbc9141da17ab39d4f5c1975fce4b72d",
+  11: "6ba3cc364e73dc5f3a272af77ec735202a06f6d0b826c2d5b9d846cea81734d4",
 };
 const detectorFiles = [
   "src/main/features/scores/formula.ts",
