@@ -23,6 +23,7 @@ import { restoreGraph, putRestoreBlock, type RestoreGraph } from "../src/main/ap
 import { assertRestoredSettings, readRestoreSnapshot, restoreBody, snapshotHash, type AppRestoreSnapshot } from "../src/main/app-backup/restore-snapshot"
 import { executionMetadata } from "../src/main/api/execution-metadata"
 import { createBridgedFetch } from "../src/main/api/fetch-bridge"
+import { FetchPreconditionError } from "../src/main/api/network-error"
 import { RESOURCE_SCOPES } from "../src/shared/constants"
 import { ConnectionCapabilities } from "../src/main/auth/connection-capabilities"
 import { START_NOW_REMOVED_REASON, TENUVAULT_CLIENT_ID, type TenantConnection } from "../src/shared/tenant-connection"
@@ -485,7 +486,7 @@ it.each(["cancelled", "failed"] as const)("queues one %s preflight outcome witho
     await signingIn
     if (status === "cancelled") controller.abort()
     release()
-    await expect(operation).rejects.toThrow(status === "cancelled" ? "aborted" : "destination request was interrupted")
+    await expect(operation).rejects.toThrow(status === "cancelled" ? "aborted" : "Microsoft sign-in for the destination failed before any change was sent.")
     expect(getGraphToken).toHaveBeenCalledOnce()
     expect(read).not.toHaveBeenCalled()
     expect(fetch).not.toHaveBeenCalled()
@@ -628,6 +629,21 @@ it("keeps destination tokens off storage and rejects foreign origins before fetc
   expect(fetcher).not.toHaveBeenCalled()
   await graph("GET", "https://graph.microsoft.com/beta/deviceAppManagement/mobileApps?$top=1")
   expect(fetcher).toHaveBeenCalledWith(expect.stringContaining("/beta/"), expect.objectContaining({ headers: expect.objectContaining({ authorization: "Bearer destination-token" }), redirect: "error" }))
+})
+
+it("classifies sign-in and authorization failures before dispatch", async () => {
+  const fetcher = vi.fn<typeof fetch>()
+  const signal = new AbortController().signal
+  const url = "https://graph.microsoft.com/beta/deviceAppManagement/mobileApps"
+  const authorizationFails = restoreGraph(async () => "destination-token", fetcher, signal,
+    vi.fn().mockRejectedValue(new Error("connection changed")))
+  const tokenFails = restoreGraph(vi.fn().mockRejectedValue(new Error("token failed")), fetcher, signal)
+
+  const authorizationResult = authorizationFails("POST", url, {})
+  await expect(authorizationResult).rejects.toBeInstanceOf(FetchPreconditionError)
+  await expect(authorizationResult).rejects.toThrow("connection changed")
+  await expect(tokenFails("POST", url, {})).rejects.toBeInstanceOf(FetchPreconditionError)
+  expect(fetcher).not.toHaveBeenCalled()
 })
 
 it("uses fresh ProfileVersion1 keys and refuses altered content on the second encryption pass", async () => {
