@@ -61,6 +61,12 @@ When the two backups hold the same configuration, the page says "No drift betwee
 
 Copies TenuVault made with **Restore as copy** are listed as added and marked **Likely restored copy**; see below.
 
+### See who made a change
+
+Turn on **Show who made each change** above the results to see the latest matching audit event for each changed item. TenuVault shows when the event occurred and the user or application name when available. Names are personal data. The toggle is off by default and TenuVault remembers it separately for each tenant on this device. While it is off, Drift Detection skips the audit lookup.
+
+Your account needs an Intune role that can read the Intune audit log. Conditional Access changes also need the optional delegated `AuditLog.Read.All` permission and a role such as Security Reader. Audit events are kept for a limited time, so older changes may have no match. If an audit log cannot be read, the comparison stays available and a note explains why. See [Permissions](/security/permissions/).
+
 ### Filter the changes
 
 Above the list, narrow it down with:

@@ -162,6 +162,7 @@ import type { FeatureDeps } from "./features/deps"
 import { backupAuthorization, featureAccess, withRecoveryBackups } from "./features/recovery"
 import { TenantRecords } from "./features/records"
 import { DriftJobs, driftScanRoutes } from "./drift/jobs"
+import { driftAttributionRoutes } from "./drift/attribution"
 import { afterScheduledBackup } from "./features/reports"
 import { MODULES, MODULE_BY_ID, type ModuleId } from "../shared/services/modules"
 import type { PackConsentResult } from "../shared/pack-consent"
@@ -1015,6 +1016,7 @@ async function bootstrap(): Promise<void> {
       ...backupRoutes(engine, (tenantId) => scopes.get(tenantId).scope),
       ...featureRoutes(featureDeps),
       ...driftScanRoutes(driftJobs),
+      ...driftAttributionRoutes(driftJobs, featureDeps),
       ...restoreSafetyRoutes(guardedRestoreJournal(), recoveryAccounts, restoreConnection, async tenant => { await restoreConnection(tenant) }, identityRestore),
     },
     transform: surfaceTokenErrors,
