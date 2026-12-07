@@ -1013,38 +1013,124 @@ function Test-TvChangeMatches {
 # watcher without alerts does. Alerts without event types or destinations are dropped.
 function ConvertFrom-TvWatcherAlerts {
     param([AllowNull()][AllowEmptyString()][string]$Text)
-    if (-not $Text) { return $null }
-    $document = $null
-    try { $document = ConvertFrom-Json -InputObject $Text -ErrorAction Stop } catch { return $null }
-    if ($null -eq $document -or (Get-TvProp $document "schema") -cne "tenuvault.watcher-alerts/v1") { return $null }
+    if (-not $Text -or $Text.Length -gt 1000000) { return $null }
+    $json = $Text.Trim([char]0xFEFF, ' ', "`t", "`r", "`n")
+    if (-not $json.StartsWith("{")) { return $null }
+    try { $document = ConvertFrom-TvJson $json } catch { return $null }
+    if ($document -isnot [pscustomobject]) { return $null }
+    $schema = Get-TvProp $document "schema"
+    if ($schema -cnotin @("tenuvault.watcher-alerts/v1", "tenuvault.watcher-alerts/v2")) { return $null }
+    $v2 = $schema -ceq "tenuvault.watcher-alerts/v2"
+    $state = "active"
+    $byId = @{}
+    $actorByKind = @{}
+    $layout = $null
+    $watch = $null
+    $categories = @()
+    $ownAppIds = @()
+    $kinds = @("webhook", "teams", "mail")
+    if ($v2) {
+        $state = Get-TvProp $document "state"
+        $destinations = Get-TvProp $document "destinations"
+        $layout = Get-TvProp $document "teamsCardLayout"
+        $watch = Get-TvProp $document "watch"
+        $categories = Get-TvStyleList $watch "categories"
+        $ownAppIds = Get-TvStyleList $watch "ownAppIds"
+        if ($state -cnotin @("active", "paused") -or $destinations -isnot [pscustomobject] -or
+            (Get-TvProp $layout "version") -ne 1 -or (Get-TvProp $layout "base") -isnot [pscustomobject] -or
+            (Get-TvProp $layout "overrides") -isnot [pscustomobject] -or
+            $null -eq $categories -or $null -eq $ownAppIds -or
+            (Get-TvProp $watch "ignoreOwnChanges") -isnot [bool] -or
+            (Get-TvProp $watch "conditionalAccessEnabled") -isnot [bool]) { return $null }
+        foreach ($entry in ($categories + $ownAppIds)) {
+            if ($entry -isnot [string] -or -not $entry.Trim()) { return $null }
+        }
+        foreach ($property in $destinations.PSObject.Properties) {
+            $kind = Get-TvProp $property.Value "kind"
+            $showActor = Get-TvProp $property.Value "includeActor"
+            if (-not $property.Name -or $kind -cnotin $kinds -or $showActor -isnot [bool] -or $actorByKind.ContainsKey($kind)) { return $null }
+            $byId[$property.Name] = $kind
+            $actorByKind[$kind] = $showActor
+        }
+    }
     $list = Get-TvStyleList $document "alerts"
     if ($null -eq $list) { return $null }
     $known = @("backup.failed", "backup.warning", "backup.succeeded", "backup.missed", "restore.completed", "restore.partial", "restore.failed", "drift.detected", "health.finding", "intune.change", "entra.change", "credential.expiring", "watcher.stale")
     $alerts = [System.Collections.Generic.List[object]]::new()
+    $ids = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     $index = 0
     foreach ($raw in $list) {
         $index++
-        if ($null -eq $raw -or $raw -is [string] -or $raw -is [ValueType]) { continue }
-        $types = [System.Collections.Generic.List[string]]::new()
-        $eventTypeList = Get-TvConditionTextList $raw "eventTypes"
-        foreach ($type in $eventTypeList) { if ($known -ccontains $type -and -not $types.Contains($type)) { $types.Add($type) } }
+        if ($raw -isnot [pscustomobject]) { return $null }
+        $eventTypes = Get-TvStyleList $raw "eventTypes"
         $destinationList = Get-TvStyleList $raw "destinations"
+        if ($null -eq $eventTypes -or $null -eq $destinationList) { return $null }
+        $types = @($eventTypes | Where-Object { $_ -is [string] -and $known -ccontains $_ })
         $destinations = [System.Collections.Generic.List[string]]::new()
-        foreach ($destination in @("webhook", "teams", "mail")) { if ($null -ne $destinationList -and $destinationList -ccontains $destination) { $destinations.Add($destination) } }
-        if ($types.Count -eq 0 -or $destinations.Count -eq 0) { continue }
+        foreach ($destination in $destinationList) {
+            if ($destination -isnot [string] -or -not $destination) { return $null }
+            if ($v2) {
+                if (-not $byId.ContainsKey($destination)) { return $null }
+                $destinations.Add($byId[$destination])
+            } elseif ($kinds -ccontains $destination) { $destinations.Add($destination) }
+        }
+        if ($types.Count -eq 0 -or $destinations.Count -eq 0) { return $null }
         $id = Get-TvText (Get-TvProp $raw "id")
+        $severity = Get-TvProp $raw "minSeverity"
+        $delivery = Get-TvProp $raw "delivery"
+        $conditions = $raw.conditions
+        if (($v2 -and (-not $id -or $types.Count -ne $eventTypes.Count -or -not $severity -or -not $delivery)) -or
+            ($null -ne $severity -and $severity -cnotin @("info", "warning", "critical")) -or
+            ($null -ne $delivery -and $delivery -cnotin @("digest", "each"))) { return $null }
+        if ($null -ne $conditions) {
+            if ($conditions -isnot [pscustomobject]) { return $null }
+            $nameMatch = Get-TvProp $conditions "policyNameMatch"
+            if ($null -ne $nameMatch -and $nameMatch -cnotin @("exact", "contains")) { return $null }
+            foreach ($name in @("changeTypes", "categories", "policyNames", "settingNames", "excludeActors")) {
+                if (-not $conditions.PSObject.Properties[$name]) { continue }
+                $items = Get-TvStyleList $conditions $name
+                if ($null -eq $items) { return $null }
+                foreach ($item in $items) {
+                    if ($item -isnot [string] -or -not $item.Trim()) { return $null }
+                    if ($name -eq "changeTypes" -and $item -cnotin @("created", "updated", "deleted", "assigned", "unassigned", "changed")) { return $null }
+                }
+            }
+        }
         if (-not $id) { $id = "alert-$index" }
+        if (-not $ids.Add($id)) { return $null }
         $alerts.Add([pscustomobject][ordered]@{
             id = $id
             title = Get-TvClean (Get-TvProp $raw "title") 120
-            eventTypes = $types.ToArray()
-            minSeverity = Get-TvStyleChoice (Get-TvProp $raw "minSeverity") @("info", "warning", "critical") "info"
+            eventTypes = $types
+            minSeverity = Get-TvStyleChoice $severity @("info", "warning", "critical") "info"
             destinations = $destinations.ToArray()
-            delivery = Get-TvStyleChoice (Get-TvProp $raw "delivery") @("digest", "each") "digest"
-            conditions = ConvertTo-TvAlertConditions (Get-TvProp $raw "conditions")
+            delivery = Get-TvStyleChoice $delivery @("digest", "each") "digest"
+            conditions = ConvertTo-TvAlertConditions $conditions
         })
     }
-    return ,$alerts.ToArray()
+    if (($state -eq "active" -and $alerts.Count -eq 0) -or ($state -eq "paused" -and $alerts.Count -ne 0)) { return $null }
+    return @{
+        Alerts = $alerts.ToArray(); State = $state; V2 = $v2; ActorByKind = $actorByKind; Layout = $layout
+        Categories = $categories; OwnAppIds = $ownAppIds; Watch = $watch
+        Hash = Get-TvSha256Hex (ConvertTo-TenuVaultCanonicalJson $document)
+    }
+}
+
+# Strip attribution from an individual delivery while keeping the shared outbox envelope intact.
+function Remove-TvAlertActor {
+    param([object]$Envelope)
+    if ((Get-TvProp $Envelope "type") -cnotin @("intune.change", "entra.change")) { return $Envelope }
+    $copy = ConvertFrom-TvJson (ConvertTo-TenuVaultCanonicalJson $Envelope)
+    $by = @($copy.details | Where-Object { $_.label -ceq "By" }) | Select-Object -First 1
+    if ($by) {
+        $attribution = " by $($by.value)."
+        $copy.summary = if ($copy.summary.Length -ge 1000 -or $by.value.Length -ge 500 -or -not $copy.summary.Contains($attribution)) {
+            $copy.title
+        } else { $copy.summary.Replace($attribution, ".") }
+    }
+    $copy.details = @($copy.details | Where-Object { $_.label -cne "By" })
+    foreach ($item in $copy.items) { $item.PSObject.Properties.Remove("actor") }
+    return $copy
 }
 
 # Whether an alert takes an event of this type and severity at all, as alertTakes.
@@ -1076,17 +1162,13 @@ function Get-TvAlertsTaking {
     return ,$ids.ToArray()
 }
 
-# Mirrors watcherAlertsHash in alerts.ts: SHA-256 of the canonical JSON of the alerts, "none"
-# without alerts and "unreadable" for a value that is not JSON. The heartbeat carries it so the
-# desktop can tell whether the watcher runs the alerts it has now.
+# Invalid documents never report a hash as if their configuration were active.
 function Get-TvWatcherAlertsHash {
     param([AllowNull()][AllowEmptyString()][string]$Text)
     if (-not $Text) { return "none" }
-    $document = $null
-    try { $document = ConvertFrom-Json -InputObject $Text -ErrorAction Stop } catch { return "unreadable" }
-    $alerts = Get-TvStyleList $document "alerts"
-    if ($null -eq $alerts -or $alerts.Count -eq 0) { return "none" }
-    return Get-TvSha256Hex (ConvertTo-TenuVaultCanonicalJson $document)
+    $configuration = ConvertFrom-TvWatcherAlerts $Text
+    if (-not $configuration) { return "unreadable" }
+    return $configuration.Hash
 }
 
 # Where one envelope is owed. Without alerts: every configured destination. With alerts: the
@@ -3048,6 +3130,7 @@ $eventsSent = 0
 $lastError = $null
 $configVersion = "1"
 $configHash = $null
+$alertsState = $null
 $alertsHash = $null
 $alertsSource = $null
 $leaseId = $null
@@ -3122,67 +3205,10 @@ try {
     $leaseQueryUri = "$stateBlobUri`?comp=lease"
     $alertsBlobUri = "$stateContainerUri/alerts.json"
 
-    # The alerts copied from TenuVault. The desktop app writes them to alerts.json next to the
-    # state (Alerts page > Update watcher), and setup -AlertRulesPath writes the same file, so
-    # alerts change without touching the Automation account. A watcher set up before that keeps
-    # the TenuVaultAlertRules variable until alerts.json exists. The variable is used only when
-    # the file does not exist: a file that cannot be read never brings back older alerts.
-    # Without alerts every event goes to every destination. An unreadable file or value does the
-    # same and says so, because sending too much is safer than silently sending nothing.
     $alertsSource = "none"
-    $alertRulesValue = $null
-    try {
-        $alertsBlobText = Get-TvBlobText -Uri $alertsBlobUri -Token $storageToken
-        if ($null -ne $alertsBlobText) {
-            $alertsSource = "storage"
-            $alertRulesValue = $alertsBlobText.Trim([char]0xFEFF, ' ', "`t", "`r", "`n")
-            if ($alertRulesValue.Length -gt 1000000) { $alertRulesValue = "too large" }
-            # An empty file is unreadable, not "no alerts": it must say so like a damaged one.
-            if (-not $alertRulesValue) { $alertRulesValue = "empty" }
-        }
-    } catch {
-        # Sending too much is safer than filtering with alerts that may be out of date.
-        $alertsSource = "storage"
-        $alertRulesValue = "read failed"
-        Write-Output "alerts.json could not be read ($(Get-TvSafeError $_.Exception.Message))."
-    }
-    if ($alertsSource -eq "none" -and $alertRulesVariable) { $alertsSource = "setup"; $alertRulesValue = $alertRulesVariable }
-    $alertsLabel = if ($alertsSource -eq "storage") { "alerts.json" } else { "TenuVaultAlertRules" }
-    $watcherAlerts = $null
-    $alertsHash = Get-TvWatcherAlertsHash $alertRulesValue
-    if ($alertRulesValue) {
-        $watcherAlerts = ConvertFrom-TvWatcherAlerts $alertRulesValue
-        if ($null -eq $watcherAlerts) { Write-Output "$alertsLabel could not be read; every event goes to every destination until it is set again." }
-        elseif (@($watcherAlerts).Count -eq 0) {
-            # Set but nothing usable (no alerts, unknown event types or destinations): never fall silent.
-            $watcherAlerts = $null
-            Write-Output "$alertsLabel holds no alert this runbook can use; every event goes to every destination until it is set again."
-        }
-        else { Write-Output "Alerts from TenuVault ($alertsLabel): $(@($watcherAlerts).Count)." }
-    }
-
-    # Fingerprint of the effective configuration for the heartbeat: non-secret values
-    # in full, secrets only as presence flags, so drift is visible without leaking.
-    $configFingerprint = @(
-        "tenantId=$($tenantId.ToLowerInvariant())"
-        "tenantName=$tenantName"
-        "storageAccount=$storageAccount"
-        "mailSender=$mailSender"
-        "mailRecipients=$mailRecipients"
-        "reportRecipients=$reportRecipients"
-        "mailProbeMailbox=$mailProbeMailbox"
-        "missedBackupHours=$missedBackupHours"
-        "includeActor=$($includeActor.ToString().ToLowerInvariant())"
-        "watchConditionalAccess=$($watchConditionalAccess.ToString().ToLowerInvariant())"
-        "teamsCardLayout=$(if ($teamsCardLayoutValue) { Get-TvSha256Hex $teamsCardLayoutValue } else { 'standard' })"
-        "alertRules=$(if ($alertRulesValue) { Get-TvSha256Hex $alertRulesValue } else { 'none' })"
-        "alertsSource=$alertsSource"
-        "configVersion=$configVersion"
-        "webhookUrl=$(if ($webhookUrl) { 'present' } else { 'absent' })"
-        "webhookSecret=$(if ($webhookSecret) { 'present' } else { 'absent' })"
-        "teamsWebhookUrl=$(if ($teamsWebhookUrl) { 'present' } else { 'absent' })"
-    ) -join "|"
-    $configHash = Get-TvSha256Hex $configFingerprint
+    $alertsHash = "none"
+    $alertsState = $null
+    $configHash = $null
 
     # Only configuration version 1 is understood. Anything else stops the run
     # before any polling, with the reason recorded in the heartbeat.
@@ -3198,6 +3224,8 @@ try {
                 configHash = $configHash
                 alertsHash = $alertsHash
                 alertsSource = $alertsSource
+                alertsState = $alertsState
+                watcherAlertsSchema = "tenuvault.watcher-alerts/v2"
                 watermark = $watermarkIso
                 eventsSent = $eventsSent
                 lastError = $lastError
@@ -3264,6 +3292,113 @@ try {
         $state = $null
         $recoveryFloor = $runAtIso
         $watermarkIso = $runAtIso
+    }
+
+    # Read and cache configuration under the same lease used by deliveries.
+    $lastGoodUri = "$stateContainerUri/alerts-last-good.json"
+    $configuration = $null
+    $alertRulesValue = $null
+    $configError = $null
+    try {
+        $alertRulesValue = Get-TvBlobText -Uri $alertsBlobUri -Token $storageToken
+        if ($null -ne $alertRulesValue) {
+            $alertsSource = "storage"
+            $configuration = ConvertFrom-TvWatcherAlerts $alertRulesValue
+            if (-not $configuration) { $configError = "alerts.json is empty or invalid." }
+        }
+    } catch {
+        $alertsSource = "storage"
+        $configError = "alerts.json could not be read: $(Get-TvSafeError $_.Exception.Message)"
+    }
+    if ($configuration) {
+        try {
+            $lastGoodText = Get-TvBlobText -Uri $lastGoodUri -Token $storageToken
+            if ($lastGoodText -cne $alertRulesValue) {
+                Set-TvBlobText -Uri $lastGoodUri -Token $storageToken -Text $alertRulesValue
+            }
+        } catch { Write-Warning "Could not cache the validated alerts.json: $(Get-TvSafeError $_.Exception.Message)" }
+    } elseif ($configError) {
+        Write-Warning $configError
+        try {
+            $alertRulesValue = Get-TvBlobText -Uri $lastGoodUri -Token $storageToken
+            $configuration = ConvertFrom-TvWatcherAlerts $alertRulesValue
+        } catch { Write-Warning "Could not read the last validated alerts.json: $(Get-TvSafeError $_.Exception.Message)" }
+        if ($configuration) {
+            $alertsSource = "last-good"
+            Write-Warning "Using the last validated watcher configuration."
+        }
+    } elseif ($alertRulesVariable) {
+        $alertsSource = "setup"
+        $alertRulesValue = $alertRulesVariable
+        $configuration = ConvertFrom-TvWatcherAlerts $alertRulesValue
+        if (-not $configuration) { $configError = "TenuVaultAlertRules is invalid." }
+    }
+
+    $watcherAlerts = $null
+    $actorByKind = @{}
+    $watchCategories = @()
+    $ownAppIds = @()
+    if ($configuration) {
+        $watcherAlerts = $configuration.Alerts
+        $alertsHash = $configuration.Hash
+        $alertsState = $configuration.State
+        if ($configuration.V2) {
+            $includeActor = $true
+            $actorByKind = $configuration.ActorByKind
+            $teamsCardLayout = $configuration.Layout
+            $teamsCardLayoutValue = ConvertTo-TenuVaultCanonicalJson $teamsCardLayout
+            $watchCategories = $configuration.Categories
+            if ($configuration.Watch.ignoreOwnChanges) { $ownAppIds = $configuration.OwnAppIds }
+            $watchConditionalAccess = $configuration.Watch.conditionalAccessEnabled
+        }
+    } elseif ($configError) {
+        $alertsHash = "unreadable"
+        $lastError = $configError
+    }
+
+    # Fingerprint of the effective configuration for the heartbeat: non-secret values
+    # in full, secrets only as presence flags, so drift is visible without leaking.
+    $configFingerprint = @(
+        "tenantId=$($tenantId.ToLowerInvariant())"
+        "tenantName=$tenantName"
+        "storageAccount=$storageAccount"
+        "mailSender=$mailSender"
+        "mailRecipients=$mailRecipients"
+        "reportRecipients=$reportRecipients"
+        "mailProbeMailbox=$mailProbeMailbox"
+        "missedBackupHours=$missedBackupHours"
+        "includeActor=$($includeActor.ToString().ToLowerInvariant())"
+        "watchConditionalAccess=$($watchConditionalAccess.ToString().ToLowerInvariant())"
+        "teamsCardLayout=$(if ($teamsCardLayoutValue) { Get-TvSha256Hex $teamsCardLayoutValue } else { 'standard' })"
+        "alertRules=$(if ($alertRulesValue) { Get-TvSha256Hex $alertRulesValue } else { 'none' })"
+        "alertsSource=$alertsSource"
+        "configVersion=$configVersion"
+        "webhookUrl=$(if ($webhookUrl) { 'present' } else { 'absent' })"
+        "webhookSecret=$(if ($webhookSecret) { 'present' } else { 'absent' })"
+        "teamsWebhookUrl=$(if ($teamsWebhookUrl) { 'present' } else { 'absent' })"
+    ) -join "|"
+    $configHash = Get-TvSha256Hex $configFingerprint
+
+    if ($alertsState -eq "paused" -or ($configError -and -not $configuration)) {
+        $inactiveHeartbeat = [pscustomobject][ordered]@{
+            runAt = $runAtIso
+            runbookVersion = $runbookVersion
+            identityPrincipalId = $heartbeatIdentity
+            jobId = $heartbeatJobId
+            configVersion = $configVersion
+            configHash = $configHash
+            alertsHash = $alertsHash
+            alertsSource = $alertsSource
+            alertsState = $alertsState
+            watcherAlertsSchema = "tenuvault.watcher-alerts/v2"
+            watermark = $watermarkIso
+            eventsSent = 0
+            lastError = $lastError
+        }
+        Set-TvBlobText -Uri $heartbeatBlobUri -Token $storageToken -Text (ConvertTo-TenuVaultCanonicalJson $inactiveHeartbeat)
+        if ($lastError) { Write-Warning "Watcher sends are suspended: $lastError" }
+        else { Write-Output "Watcher alerts are paused." }
+        return
     }
 
     $recentById = Get-TvRecentById -State $state -Name "recentAuditIds" -WatermarkIso $watermarkIso
@@ -3432,6 +3567,8 @@ try {
             configHash = $configHash
             alertsHash = $alertsHash
             alertsSource = $alertsSource
+            alertsState = $alertsState
+            watcherAlertsSchema = "tenuvault.watcher-alerts/v2"
             watermark = $watermarkIso
             eventsSent = $eventsSent
             lastError = $null
@@ -3478,7 +3615,9 @@ try {
         -Continuation $continuation -PriorIds $priorRecent -WatermarkIso $watermarkIso -GraphToken $graphToken -TokenError $graphTokenError -RecoveryFloor $recoveryFloor `
         -Map { param($raw) ConvertFrom-TenuVaultAuditEvent $raw } -RenewLease $renewLease
     foreach ($message in $intuneResult.Messages) { Write-Output $message }
-    $newChanges = $intuneResult.Changes
+    $newChanges = @($intuneResult.Changes | Where-Object {
+        $_ -and ($watchCategories.Count -eq 0 -or $watchCategories -contains $_.category) -and $ownAppIds -notcontains $_.actorAppId
+    })
     $newestSeenIso = $intuneResult.NewestSeenIso
     $continuation = $intuneResult.Continuation
     $ingestionError = $intuneResult.Error
@@ -3499,7 +3638,7 @@ try {
             -Continuation $entraContinuation -PriorIds $entraPrior -WatermarkIso $entraWatermarkIso -GraphToken $graphToken -TokenError $graphTokenError -RecoveryFloor $recoveryFloor `
             -Map { param($raw) ConvertFrom-TenuVaultEntraAuditEvent $raw } -RenewLease $renewLease
         foreach ($message in $entraResult.Messages) { Write-Output $message }
-        $entraChanges = $entraResult.Changes
+        $entraChanges = @($entraResult.Changes | Where-Object { $_ -and $ownAppIds -notcontains $_.actorAppId })
         $entraNewestSeenIso = $entraResult.NewestSeenIso
         $entraContinuation = $entraResult.Continuation
         if ($entraResult.Error -and -not $ingestionError) { $ingestionError = $entraResult.Error }
@@ -3719,10 +3858,14 @@ try {
                     if ($rejectedDestinations.ContainsKey($destination)) {
                         throw (New-TvHttpError $rejectedDestinations[$destination] 400 $null)
                     }
+                    $deliveryEnvelope = $envelope
+                    if ($configuration -and $configuration.V2 -and $actorByKind[$destination] -ne $true) {
+                        $deliveryEnvelope = Remove-TvAlertActor $envelope
+                    }
                     switch ($destination) {
-                        "webhook" { Send-TvWebhook -Envelope $envelope -Url $webhookUrl -Secret $webhookSecret }
-                        "teams" { Send-TvTeams -Envelope $envelope -Url $teamsWebhookUrl -Layout $teamsCardLayout }
-                        "mail" { Send-TvMail -Envelope $envelope -MailSender $mailSender -Recipients $mailRecipients -GraphToken $graphToken }
+                        "webhook" { Send-TvWebhook -Envelope $deliveryEnvelope -Url $webhookUrl -Secret $webhookSecret }
+                        "teams" { Send-TvTeams -Envelope $deliveryEnvelope -Url $teamsWebhookUrl -Layout $teamsCardLayout }
+                        "mail" { Send-TvMail -Envelope $deliveryEnvelope -MailSender $mailSender -Recipients $mailRecipients -GraphToken $graphToken }
                     }
                 } catch {
                     $sendError = $_
@@ -3793,6 +3936,8 @@ try {
         configHash = $configHash
         alertsHash = $alertsHash
         alertsSource = $alertsSource
+        alertsState = $alertsState
+        watcherAlertsSchema = "tenuvault.watcher-alerts/v2"
         watermark = $watermarkIso
         eventsSent = $eventsSent
         lastError = $lastError
@@ -3824,6 +3969,8 @@ try {
                 configHash = $configHash
                 alertsHash = $alertsHash
                 alertsSource = $alertsSource
+                alertsState = $alertsState
+                watcherAlertsSchema = "tenuvault.watcher-alerts/v2"
                 watermark = $watermarkIso
                 eventsSent = $eventsSent
                 lastError = $lastError

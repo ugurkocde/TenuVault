@@ -41,7 +41,7 @@ function orderKinds(kinds: Iterable<WatcherDestination>): WatcherDestination[] {
 export function normalizeWatcherDeployPlan(deps: FeatureDeps, tenantId: string, input: WatcherDeployPlanInput): WatcherDeployPlan {
   const profile = deps.tenant(tenantId)
   const { document } = watcherAlertsDocument(deps, tenantId)
-  const documentKinds = document.alerts.flatMap((alert) => alert.destinations)
+  const documentKinds = Object.values(document.destinations).map((destination) => destination.kind)
   const documentCa = document.alerts.some((alert) => alert.eventTypes.includes("entra.change"))
   return {
     subscriptionId: (input.subscriptionId || profile?.subscriptionId || "").trim().toLowerCase(),

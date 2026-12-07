@@ -56,6 +56,7 @@ import {
   tick,
   uncoveredWatcherEvents,
   watcherAlertsDocument,
+  writeWatcherAlerts,
   type AuditWatchChange,
 } from "./service"
 
@@ -315,6 +316,12 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
       return { ...result, watcherAlerts: watcherAlertsStatus(deps, tenantId) }
     },
 
+    "revoke-pause-watcher": async ({ tenantId, deps, actor }) => {
+      const result = await writeWatcherAlerts(deps, tenantId, actor, { paused: true })
+      if (!result.ok) throw new FeatureError(result.error, result.status)
+      return { ...result, watcherAlerts: watcherAlertsStatus(deps, tenantId) }
+    },
+
     // Read-only Azure check for the in-app watcher setup: what exists, what this sign-in may
     // do, and the exact plan a later start must still match.
     "watcher-preflight": async ({ tenantId, body, deps }) => watcherPreflight(deps, tenantId, watcherPlanInput(body)),
@@ -364,8 +371,7 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
       }
     },
 
-    // The alerts as the Azure watcher reads them (setup -AlertRulesPath). Channels become kinds
-    // of destinations, because the watcher has its own webhook, Teams URL and mail settings.
+    // The alerts and channel bindings as the Azure watcher reads them (setup -AlertRulesPath).
     "export-watcher-alerts": ({ tenantId, deps }) => {
       const { document, skipped } = watcherAlertsDocument(deps, tenantId)
       // Events the watcher produces that no copied alert takes stop reaching any destination.
@@ -586,7 +592,7 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
   }
   // Changes to alerts or channels change what the watcher should run; with automatic updates on,
   // the new alerts go to it right after the change is saved.
-  for (const action of WATCHER_SYNC_ACTIONS) handlers[action] = withWatcherSync(handlers[action]!)
+  for (const action of WATCHER_SYNC_ACTIONS) handlers[action] = withWatcherSync(handlers[action]!, action.startsWith("revoke-"))
   // Copied alerts change the target tenants, each checked for the same plan by the portfolio guard.
   const copyRules = handlers["portfolio-copy-rules"]!
   handlers["portfolio-copy-rules"] = async (context) => {
@@ -598,12 +604,15 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
 }
 
 /** Actions after which the watcher's alerts can differ. */
-const WATCHER_SYNC_ACTIONS = ["add-rule", "update-rule", "revoke-rule", "update-channel", "revoke-disable-channel", "revoke-channel"] as const
+const WATCHER_SYNC_ACTIONS = ["add-rule", "update-rule", "revoke-rule", "update-channel", "revoke-disable-channel", "revoke-channel", "update-audit-watch", "revoke-audit-watch", "save-card-layout", "revoke-card-layout"] as const
 
-function withWatcherSync(handler: ActionHandler): ActionHandler {
+function withWatcherSync(handler: ActionHandler, revoke: boolean): ActionHandler {
   return async (context) => {
+    const wasActive = auditWatchOf(context.deps, context.tenantId)?.externalWatcher &&
+      watcherAlertsDocument(context.deps, context.tenantId).document.state === "active"
     const result = await handler(context)
-    const sync = await syncWatcherAlerts(context.deps, context.tenantId, context.actor, allows(context.plan, "notifications"))
+    const licensed = allows(context.plan, "notifications")
+    const sync = await syncWatcherAlerts(context.deps, context.tenantId, context.actor, licensed, Boolean(wasActive && (revoke || licensed)))
     return sync && result && typeof result === "object" ? { ...result, watcherSync: sync } : result
   }
 }
@@ -628,6 +637,10 @@ function watcherAlertsStatus(deps: FeatureDeps, tenantId: string) {
     // Null while the heartbeat has not said which runbook runs.
     readsAlertsFile: runbookVersion === null ? null : versionAtLeast(runbookVersion, WATCHER_ALERTS_FILE_RUNBOOK),
     auto: sync?.auto ?? false,
+    paused: sync?.paused ?? false,
+    supportsAlertsV2: watch?.watcherCheck?.supportsAlertsV2 ?? null,
+    reportedState: watch?.watcherCheck?.alertsState ?? null,
+    lastError: watch?.watcherCheck?.lastError ?? null,
     pushedAt: sync?.pushedAt ?? null,
     pushedHash: sync?.pushedHash ?? null,
     error: sync?.error ?? null,
@@ -662,7 +675,7 @@ function summaryFor(kind: ChannelRecord["kind"], url: string | null): string {
   return `POST to ${urlHost(url) ?? "a webhook"}.`
 }
 
-function ruleSummary(rule: RuleRecord): string {
+export function ruleSummary(rule: RuleRecord): string {
   const narrowed = describeConditions(parseConditions(rule.conditions))
   const each = parseDelivery(rule.delivery) === "each" && rule.eventTypes.some(isChangeEventType) ? " One alert per change." : ""
   const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`

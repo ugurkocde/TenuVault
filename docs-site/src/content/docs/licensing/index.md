@@ -138,7 +138,7 @@ Azure storage schedules pause with **Paused: Azure storage needs Pro**. Choose *
 
 An operating system notification announces the weekly fallback or a paused Azure schedule once. A pending Community choice also sends a notification asking you to open TenuVault and choose a tenant to resume backups.
 
-Configured alerts, scheduled health reviews and automatic change reports pause on Community. Their pages say **Paused on Community** and link to License. Their configuration stays saved.
+Desktop alerts, scheduled health reviews and automatic change reports pause on Community. Their pages say **Paused on Community** and link to License. Their configuration stays saved. An existing watcher keeps running in your Azure account until you pause it. Choose **Pause watcher** on the Azure watcher card in Alerts to stop its sends for free. Resuming or updating the watcher requires Pro or MSP.
 
 After coverage is known to have ended, if more than one connected tenant lacks coverage and Community has no tenant yet, choose which tenant continues on Community. Backups pause while the choice is pending. Tenants whose coverage cannot be checked are shown but cannot be chosen yet. Use **Retry** in the picker to check them again.
 

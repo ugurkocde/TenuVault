@@ -11,6 +11,8 @@ import { MODULE_BY_ID, MODULES, type ServiceSelection } from "../../shared/servi
 import { DISPLAY_MODULE_ORDER } from "../../shared/services/presentation"
 import type { AppearanceSetting, SettingsExportOptions, SetupConnection, SetupStorage, TransferApplyResult, TransferGroup, TransferItem, TransferPreview } from "../../shared/settings-transfer"
 import { describeSchedule as describeRecurrence, isCommunitySchedule, normalizeSchedule, sameRecurrence } from "../../shared/schedule-slots"
+import type { FeatureDeps } from "../features/deps"
+import { exportNotifications, notificationImportItems } from "./notifications"
 import type { KeyValueStore } from "../storage/secure-store"
 import { parseSettingsFile, writeSettingsFile, type SettingsFile, type SettingsFileTenant } from "./file"
 
@@ -90,6 +92,7 @@ export interface SettingsTransferDeps {
   }
   /** The tenant's plan as the license knows it offline, or null when unknown. */
   plan: (tenantId: string) => Plan | null
+  notifications?: FeatureDeps
   appVersion: string
   now?: () => Date
 }
@@ -336,7 +339,7 @@ export class SettingsTransfer {
       const candidate = candidates.get(id)!
       const { group, item, apply } = candidate
       const entry = { id, group, label: item.label }
-      if (item.status === "same") { result.items.push({ ...entry, outcome: "skipped", message: "Already the same." }); continue }
+      if (item.status === "same") { result.items.push({ ...entry, outcome: "skipped", message: id.includes(":notification-rule:") && item.note ? item.note : "Already the same." }); continue }
       if (item.status === "blocked" || !apply) { result.items.push({ ...entry, outcome: "failed", message: item.reason ?? NOT_VALID }); continue }
       // The setting changed on this computer since the review, so the file's value would now do something else.
       if (session.reviewed.get(id) !== reviewKey(candidate)) { result.items.push({ ...entry, outcome: "failed", message: "This setting changed since you reviewed it. Import the file again to review it." }); continue }
@@ -344,7 +347,7 @@ export class SettingsTransfer {
         const effect = apply()
         if (effect?.appearance) result.appearance = effect.appearance
         if (effect?.services) (result.servicesEnabled[effect.services.tenantId] ??= []).push(effect.services.moduleId)
-        result.items.push({ ...entry, outcome: "applied" })
+        result.items.push({ ...entry, outcome: "applied", ...(id.includes(":notification-rule:") && item.note && { message: item.note }) })
       } catch (error) {
         result.items.push({ ...entry, outcome: "failed", message: error instanceof Error ? error.message : String(error) })
       }
@@ -372,6 +375,7 @@ export class SettingsTransfer {
     const services = Object.fromEntries(MODULES.filter((module) => module.switchable).map((module) => [module.id, { enabled: enabled.has(module.id) }]))
     const { tenantId: _tenantId, ...schedule } = scheduleConfig(this.deps.schedules.list().find((entry) => entry.tenantId === tenant.tenantId)) ?? {}
     const cloud = this.cloud(tenant.tenantId)
+    const notifications = this.deps.notifications && exportNotifications(this.deps.notifications, tenant.tenantId)
     return {
       tenantId: tenant.tenantId,
       name: tenant.name,
@@ -380,6 +384,7 @@ export class SettingsTransfer {
       backupScope: this.deps.scopes.get(tenant.tenantId).scope,
       ...("frequency" in schedule && { schedule }),
       ...(cloud && { cloudBackup: cloud }),
+      ...(notifications && { notifications }),
       ...(connection && { connection: { clientId: tenant.clientId, ...(tenant.storage && { storage: tenant.storage }) } }),
     }
   }
@@ -585,6 +590,19 @@ export class SettingsTransfer {
     const items: Array<Omit<Candidate, "group">> = []
     const tenantId = tenant.tenantId
     const prefix = `${tenantId}:`
+
+    if (tenant.notifications !== undefined && this.deps.notifications) {
+      const licensed = allows(this.deps.plan(tenantId) ?? "community", "notifications")
+      for (const entry of notificationImportItems(this.deps.notifications, tenantId, tenant.notifications)) {
+        const blocked = !entry.apply ? NOT_VALID : !licensed && !entry.same ? "Alert settings require Pro or MSP." : null
+        items.push(this.item(`${prefix}${entry.id}`, entry.label, entry.current, entry.next, entry.same, blocked, {
+          ...(!licensed && !entry.same && { feature: "notifications" as const }),
+          state: entry.state,
+          note: entry.note,
+          apply: entry.apply,
+        }))
+      }
+    }
 
     if (tenant.services !== undefined) {
       const enabled = new Set(this.deps.modules.selection(tenantId).services)
