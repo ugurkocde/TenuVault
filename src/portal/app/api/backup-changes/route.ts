@@ -1,4 +1,3 @@
-import { MAX_CATEGORY_BASELINE_MANIFESTS } from "../../../../shared/intune/category-baselines"
 import { LOCAL_STORAGE_PREFIX } from "../../../../shared/constants"
 import { backupStoragePath, isLargeBackup, LARGE_BACKUP_CONTAINER, LARGE_STORAGE_UNAVAILABLE } from "../../../../shared/backup-storage"
 import { backupFoldersIn, isFailedItemBackup, parseBackupName } from "../../../../shared/intune/backup-names"
@@ -12,6 +11,7 @@ import { readOwnedBackup } from "~/lib/policies/backup-owner"
 
 /** Changed items that also get a field by field comparison; the rest are listed without one. */
 const MAX_DETAILED = 100
+const MAX_BASELINE_READS = 300
 const BACKUP_ID = /^backup-(?:large-)?\d{4}-\d{2}-\d{2}-\d{6}$/
 
 /**
@@ -66,7 +66,7 @@ export async function POST(request: NextRequest) {
 
     const search = backupChangeSearch(current)
     // Bound storage reads even when a candidate's ownership or completeness cannot be verified.
-    for (const id of older.slice(0, 1 + MAX_CATEGORY_BASELINE_MANIFESTS)) {
+    for (const id of older.slice(0, MAX_BASELINE_READS)) {
       // A shared container also holds other tenants' backups; only this tenant's are compared,
       // placed as the backup list places them. A backup that cannot be placed is skipped.
       const candidate = await readOwnedBackup(readBlob, id, tenantId)

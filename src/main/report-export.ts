@@ -5,7 +5,7 @@ import type { BrowserWindowConstructorOptions } from "electron"
 import { parseReportPayload } from "../shared/oib/report"
 import { buildOibReport, type OibPrintOptions } from "../shared/oib/report-html"
 import { pdfBrandingFor } from "./pdf-branding"
-import { prepareSaveFile, type PreparedFile } from "./save-file"
+import { prepareGeneratedFile, type PreparedFile } from "./save-file"
 
 /** The hidden window an OIB report prints in: sandboxed, isolated, without Node or JavaScript. */
 export const REPORT_WINDOW: BrowserWindowConstructorOptions = {
@@ -60,5 +60,5 @@ export async function prepareOibReportFile(payload: unknown, fileName: unknown, 
   const document = buildOibReport(report, { exportedAt, branding })
   const pdf = await print(document.html, document.print)
   const base = (typeof fileName === "string" ? fileName : "").replace(/\.pdf$/i, "").trim() || "TenuVault report"
-  return prepareSaveFile(Buffer.from(pdf).toString("base64"), `${base}.pdf`, "base64")
+  return prepareGeneratedFile(Buffer.from(pdf).toString("base64"), `${base}.pdf`, "base64")
 }

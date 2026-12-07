@@ -162,6 +162,7 @@ import type { FeatureDeps } from "./features/deps"
 import { backupAuthorization, featureAccess, withRecoveryBackups } from "./features/recovery"
 import { TenantRecords } from "./features/records"
 import { DriftJobs, driftScanRoutes } from "./drift/jobs"
+import { driftAttributionRoutes } from "./drift/attribution"
 import { afterScheduledBackup } from "./features/reports"
 import { MODULES, MODULE_BY_ID, type ModuleId } from "../shared/services/modules"
 import type { PackConsentResult } from "../shared/pack-consent"
@@ -1015,6 +1016,7 @@ async function bootstrap(): Promise<void> {
       ...backupRoutes(engine, (tenantId) => scopes.get(tenantId).scope),
       ...featureRoutes(featureDeps),
       ...driftScanRoutes(driftJobs),
+      ...driftAttributionRoutes(driftJobs, featureDeps),
       ...restoreSafetyRoutes(guardedRestoreJournal(), recoveryAccounts, restoreConnection, async tenant => { await restoreConnection(tenant) }, identityRestore),
     },
     transform: surfaceTokenErrors,
@@ -2784,7 +2786,12 @@ async function bootstrap(): Promise<void> {
     if (!__TV_LAB_BUILD__) updates.onLogin((authInfo, callback) => answerProxyLogin("updates", authInfo, callback))
     autoUpdateManaged ||= await updatesDisabledByPolicy()
     await initDiagnostics()
-    applyPreferences(preferences.get())
+    // Like settings:apply: a login item the system refuses must not stop the app from starting.
+    try {
+      applyPreferences(preferences.get())
+    } catch (error) {
+      console.warn("[settings] Could not apply preferences to this computer:", error)
+    }
     tray.create()
     scheduler.start()
     app.on("before-quit", startFeatures(featureDeps))

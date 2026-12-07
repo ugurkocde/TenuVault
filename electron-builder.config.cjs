@@ -110,7 +110,8 @@ module.exports = {
 
   // Releases and the auto-update feed live in this repository's GitHub releases: stable builds
   // write latest.yml, nightly builds (TENUVAULT_RELEASE_CHANNEL=nightly) write nightly.yml.
-  publish: env.TENUVAULT_INSTALLERS_ONLY === "1" ? null : {
+  // Verification installers need app-update.yml too. The CLI's --publish never prevents uploads.
+  publish: {
     provider: "github",
     owner: "ugurkocde",
     repo: "TenuVault",

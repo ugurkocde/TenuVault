@@ -1,5 +1,7 @@
-import { explorerTenantSettings } from "./setting-usage"
+import { configuredSettingIds, explorerTenantSettings } from "./setting-usage"
+import { SETTING_SCOPES } from "../../shared/intune/settings-explorer"
 import { approvalMessage } from "../../shared/intune/approval"
+import { matchesTenantPolicyName } from "../../shared/intune/policy-name"
 import { randomUUID } from "node:crypto"
 import { graphCaller, readLive, requesterContext, Restorer, type ApprovalContext, type GraphCall, type RestoreOutcome } from "../../portal/lib/policies/graph-restore"
 import { INTERNAL_API_ORIGIN } from "../../shared/constants"
@@ -33,7 +35,7 @@ import type { KeyValueStore } from "../storage/secure-store"
 import { approvalCompletionWarning, onApprovalSettled, restoreApprovals, type ApprovalCompletion, type OibApprovalLink } from "../storage/restore-approvals"
 import { FrameworkError, tokenFor } from "../frameworks/service"
 import { settingNameOf } from "../../shared/intune/drift-format"
-import { catalogNames, searchSettingsCatalog } from "../settings-catalog/catalog"
+import { catalogNames, getSettingsCatalogEntry, searchSettingsCatalog, settingsCatalogCategories } from "../settings-catalog/catalog"
 import { resolveSettingNames } from "../settings-catalog/names"
 import { loadPack, oibDownloads, oibVersions, resolveMain, type LoadedPack } from "./source"
 import { groupCounts } from "./group-counts"
@@ -81,11 +83,13 @@ export function setOibFeatures(deps: FeatureDeps | undefined): void {
 
 let store: KeyValueStore | null = null
 let workflowRecords: TenantRecords | null = null
-const conflictScans = new Set<string>()
+const conflictScans = new Map<string, Promise<TenantConflictScanResult>>()
+const savedConflictScans = new Map<string, { raw: string; scan: TenantConflictScan }>()
 const progress = new Map<string, OibProgress>()
 
 /** The encrypted app store that keeps runs and validation history; set once at startup. */
 export function setOibStore(value: KeyValueStore | null, records: TenantRecords | null = null): void {
+  if (value !== store) savedConflictScans.clear()
   store = value
   workflowRecords = records
 }
@@ -392,10 +396,14 @@ const conflictScanKey = (tenant: string) => `oib:tenant-conflicts:${tenant}`
 
 function savedConflictScan(tenant: string): TenantConflictScan | null {
   const raw = requireStore().get(conflictScanKey(tenant))
+  const cached = savedConflictScans.get(tenant)
+  if (cached && cached.raw === raw) return cached.scan
+  savedConflictScans.delete(tenant)
   if (!raw) return null
   let result: unknown
   try { result = JSON.parse(raw) } catch { throw new FrameworkError("The saved conflict scan could not be read. Run a new scan.", 500) }
   if (!isTenantConflictScan(result) || result.tenantId !== tenant) throw new FrameworkError("The saved conflict scan could not be read. Run a new scan.", 500)
+  savedConflictScans.set(tenant, { raw, scan: result })
   return result
 }
 
@@ -410,28 +418,31 @@ function conflictCoverageRegressed(previous: TenantConflictScan, scan: TenantCon
 
 async function conflictScan(body: RecordJson): Promise<TenantConflictScanResult> {
   const tenant = tenantOf(body.tenantId)
+  if (typeof body.appId !== "string" || !/^[a-f0-9-]{36}$/i.test(body.appId)) throw new FrameworkError("Select a signed-in tenant first.")
   const targetStore = requireStore()
   if (!workflowRecords) throw new FrameworkError("Custom-baseline deployment history is unavailable; policy origins cannot be checked.", 500)
-  if (conflictScans.has(tenant)) throw new FrameworkError("A conflict scan is already running for this tenant.", 409)
-  conflictScans.add(tenant)
+  const running = conflictScans.get(tenant)
+  if (running) return running
+  const result = runConflictScan(body, tenant, targetStore, workflowRecords).finally(() => conflictScans.delete(tenant))
+  conflictScans.set(tenant, result)
+  return result
+}
+
+async function runConflictScan(body: RecordJson, tenant: string, targetStore: KeyValueStore, records: TenantRecords): Promise<TenantConflictScanResult> {
+  const graph = graphCaller((await tokenFor(body)).token, fetch, { tenant, refreshToken: async () => (await tokenFor(body, true)).token })
+  const scan = await scanTenantConflicts(graph, tenant, records, readComparisons(tenant), readRuns(tenant))
+  let previous: TenantConflictScan | null = null
   try {
-    const graph = graphCaller((await tokenFor(body)).token, fetch, { tenant, refreshToken: async () => (await tokenFor(body, true)).token })
-    const scan = await scanTenantConflicts(graph, tenant, workflowRecords, readComparisons(tenant), readRuns(tenant))
-    let previous: TenantConflictScan | null = null
-    try {
-      previous = savedConflictScan(tenant)
-    } catch (error) {
-      // A fresh scan can replace an invalid cache.
-      if (!(error instanceof FrameworkError)) throw error
-    }
-    if (previous && conflictCoverageRegressed(previous, scan)) {
-      return { ...scan, saved: false, warning: "This scan could not read everything, so the previous complete scan was kept." }
-    }
-    targetStore.set(conflictScanKey(tenant), JSON.stringify(scan))
-    return { ...scan, saved: true }
-  } finally {
-    conflictScans.delete(tenant)
+    previous = savedConflictScan(tenant)
+  } catch (error) {
+    // A fresh scan can replace an invalid cache.
+    if (!(error instanceof FrameworkError)) throw error
   }
+  if (previous && conflictCoverageRegressed(previous, scan)) {
+    return { ...scan, saved: false, warning: "This scan could not read everything, so the previous complete scan was kept." }
+  }
+  targetStore.set(conflictScanKey(tenant), JSON.stringify(scan))
+  return { ...scan, saved: true }
 }
 
 async function assignmentSnapshot(body: RecordJson): Promise<OibAssignmentSnapshot> {
@@ -870,8 +881,9 @@ async function planUpdate(tenant: string, pack: LoadedPack, item: DeployItem, be
 
 function duplicateCopyReason(existing: TenantPolicy[], policy: { folder: string; name: string; snapshot: Item }, manifestId: string | undefined, targetId: string): string | undefined {
   const oibId = manifestId ?? extractOibId(policy.snapshot.description)
-  const clash = existing.find(entry => entry.folder === policy.folder && entry.id.toLowerCase() !== targetId.toLowerCase() &&
-    (entry.name.toLowerCase() === policy.name.toLowerCase() || (oibId && entry.oibId === oibId)))
+  const clash = existing.find(entry => entry.folder === policy.folder &&
+    (matchesTenantPolicyName(entry, policy.name, targetId) ||
+      (oibId && entry.oibId === oibId && entry.id.toLowerCase() !== targetId.toLowerCase())))
   if (clash) return `An unassigned copy named ${clash.name} already exists`
 }
 
@@ -1032,7 +1044,7 @@ async function deploy(body: RecordJson, kind: OibRun["kind"]): Promise<OibRun> {
               }
               snapshot = plan.snapshot
               change.kept = ids(plan.kept)
-              change.retired = ids(plan.removed)
+              change.retired = ids([...plan.removed, ...plan.overwritten])
               if (policy.folder !== "GroupPolicyConfigurations") change.retired.push(...ids(plan.records.filter(record => record.kind === "policy-version")))
             } else {
               if (item.fixSetting) snapshot = resetSetting(policy.folder, before, snapshot, item.fixSetting)
@@ -1593,7 +1605,7 @@ async function validate(body: RecordJson): Promise<ValidationRun & { saved: bool
   requireStore()
   const pack = await loadPack(platform, body.commit, body.tag)
   const { token } = await tokenFor(body)
-  const graph = graphCaller(token)
+  const graph = graphCaller(token, fetch, { tenant, refreshToken: async () => (await tokenFor(body, true)).token })
   const key = `${tenant}:validate`
   const report = tracker(key, "validate")
   const results: PolicyValidation[] = []
@@ -1765,14 +1777,23 @@ export async function handleOib(body: RecordJson): Promise<unknown> {
       const { settings: _settings, settingsLimited: _limited, ...scan } = saved
       return { scan }
     }
-    case "settings-explorer-search":
-      return searchSettingsCatalog(
+    case "settings-explorer-search": {
+      const scope = SETTING_SCOPES.find(entry => entry === body.scope)
+      const ids = body.configured === true ? configuredSettingIds(savedConflictScan(tenantOf(body.tenantId))) : undefined
+      const result = await searchSettingsCatalog(
         typeof body.query === "string" ? body.query.slice(0, 200) : "",
         typeof body.category === "string" ? body.category.slice(0, 1000) : "",
         typeof body.page === "number" && Number.isSafeInteger(body.page) ? body.page : 0,
+        { ...(scope ? { scope } : {}), ...(ids !== undefined ? { ids: ids ?? new Set<string>() } : {}) },
       )
+      return ids === undefined ? result : { ...result, scanned: ids !== null }
+    }
+    case "settings-explorer-categories":
+      return settingsCatalogCategories()
+    case "settings-explorer-get":
     case "settings-explorer-usage": {
       if (typeof body.id !== "string" || !body.id || body.id.length > 1000) throw new FrameworkError("Choose a setting.")
+      if (body.action === "settings-explorer-get") return getSettingsCatalogEntry(body.id)
       return explorerTenantSettings(savedConflictScan(tenantOf(body.tenantId)), body.id)
     }
     case "oib-assignment-snapshot":

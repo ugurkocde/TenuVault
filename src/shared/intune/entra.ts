@@ -99,7 +99,11 @@ export const ENTRA_5A_TYPES: IntuneType[] = [
   },
   { ...base("HardwareOathDevices", "Hardware OATH devices", "directory/authenticationMethodDevices/hardwareOathDevices", "Authentication"), detailEnvelope: { beta: "valueObject" }, nameKey: "serialNumber", apiVersion: "beta", inventory: true, neverStored: ["lastUsedDateTime", "status"] },
   base("GroupLifecyclePolicies", "Group lifecycle policies", "groupLifecyclePolicies", "Groups"),
-  singleton("OwnerlessGroupPolicy", "Ownerless group policy", "policies/ownerlessGroupPolicy", "Groups"),
+  {
+    ...singleton("OwnerlessGroupPolicy", "Ownerless group policy", "policies/ownerlessGroupPolicy", "Groups"),
+    // Graph returns 404 until the policy is first saved.
+    notConfigured: [{ status: 404 }],
+  },
 ]
 
 const external = (folder: string, label: string, path: string) => base(folder, label, path, "External identities")

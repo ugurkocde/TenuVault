@@ -137,5 +137,5 @@ it("returns a new service selection to the first bounded inventory page", async 
   expect(container.textContent).toContain("Inventory page 1.")
   const reads = fetcher.mock.calls.filter(([url]) => String(url) === "/api/list-backup-contents")
   expect(JSON.parse(String(reads.at(-1)![1]?.body)).largePage).toBe(0)
-  expect(container.textContent).toContain("0 of 1 selected")
+  expect(container.textContent).toContain("0 of 1 item on this page selected")
 })

@@ -181,7 +181,7 @@ export function PolicyValidation({ selections }: { selections: Selections }) {
   // Returning to the page: a fix job opens its progress or result, a validation its results.
   const [initial] = useState(() => {
     const platforms = job?.result?.platforms.length ? job.result.platforms : [...new Set(fixJob?.result?.map(o => o.platform) ?? [])]
-    return { platforms, step: (fixJob && !fixJob.finishedAt ? "fix" : job && platforms.length ? "results" : "platforms") as Step }
+    return { platforms, step: (fixJob ? "fix" : job && platforms.length ? "results" : "platforms") as Step }
   })
   const [step, setStep] = useState<Step>(initial.step)
   const [platforms, setPlatforms] = useState<OibPlatform[]>(initial.platforms)

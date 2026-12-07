@@ -252,6 +252,7 @@ function SyncWorkspace({ selected }: { selected: Tenant }) {
       await checkTargets(detail, current)
     } catch (error) {
       if (!current()) return
+      if (acknowledgeRedacted) setAck(false)
       showFeaturePlanError(error)
       setPlanError(message(error, "The copy could not be planned."))
     } finally {

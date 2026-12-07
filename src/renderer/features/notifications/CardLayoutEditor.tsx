@@ -57,6 +57,7 @@ type Tab = "base" | EventGroup
 type Selection = "card" | "header" | MovableBlock | "button"
 
 const TAB_LABELS: Record<Tab, string> = { base: "Default", backups: "Backups", restores: "Restores", drift: "Drift", changes: "Changes", alerts: "Alerts" }
+const ISSUE_FIELDS: Partial<Record<keyof CardStyle, string>> = { titlePrefix: "Title prefix", summaryText: "Summary text", noteText: "Note text", buttonLabel: "Button label" }
 const TAB_HINTS: Record<EventGroup, string> = {
   backups: "Backup failed, warnings, succeeded and missed",
   restores: "Restore completed, partial and failed",
@@ -162,7 +163,10 @@ function CardLayoutEditor({ tenant, initial, channels, licensed, open, onClose, 
   // Judged like the senders do: the larger of UTF-8 and UTF-16, since Teams does not say how it counts.
   const bytes = useMemo(() => teamsPayloadBytes(payload), [payload])
   const dirty = !sameLayout(layout, initial)
-  const allIssues = [layout.base, ...Object.values(layout.overrides)].flatMap((entry) => styleIssues(entry))
+  const allIssues = (Object.keys(TAB_LABELS) as Tab[]).flatMap((key) => {
+    const entry = key === "base" ? layout.base : layout.overrides[key]
+    return entry ? styleIssues(entry).map(({ field }) => `${TAB_LABELS[key]} · ${ISSUE_FIELDS[field] ?? field}`) : []
+  })
   const issues = styleIssues(style)
   const readOnly = !licensed
 
@@ -296,6 +300,7 @@ function CardLayoutEditor({ tenant, initial, channels, licensed, open, onClose, 
             </div>
           ) : (
             <>
+              {!readOnly && allIssues.length > 0 && <p role="status" className="w-full text-sm text-red-700 dark:text-red-400">Fix invalid placeholders in {allIssues.join(", ")}.</p>}
               <div className="flex flex-wrap gap-2">
                 <Button type="button" variant="ghost" size="sm" disabled={readOnly || isDefaultLayout(layout)} onClick={() => setLayout(DEFAULT_CARD_LAYOUT)}><RotateCcw className="h-4 w-4" aria-hidden="true" />Reset to standard</Button>
                 <Button type="button" variant="ghost" size="sm" onClick={() => void copyForWatcher()}><Copy className="h-4 w-4" aria-hidden="true" />Copy for Azure watcher</Button>

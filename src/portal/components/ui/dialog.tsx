@@ -43,7 +43,8 @@ const DialogContent = React.forwardRef<
   React.ElementRef<typeof DialogPrimitive.Content>,
   React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content> & { hideClose?: boolean; disableAnimation?: boolean }
 >(({ className, children, hideClose, disableAnimation: disabled, ...props }, ref) => {
-  const disableAnimation = disabled || !React.useContext(DialogAnimationContext)
+  const animate = React.useContext(DialogAnimationContext)
+  const disableAnimation = disabled || !animate
   return (
     <DialogPortal>
       <DialogOverlay disableAnimation={disableAnimation} />

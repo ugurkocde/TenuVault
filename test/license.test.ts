@@ -1313,6 +1313,26 @@ describe("LicenseService organization licenses", () => {
     expect(calls.at(-1)?.body).toMatchObject({ action: "refresh", activationId: "act-org", idToken: replacement })
   })
 
+  it("keeps the existing organization activation until the key holder shares with the TenuVault app", async () => {
+    answer = ({ action, body }) => {
+      if (action === "health") return Response.json({ organizationLicenses: { clientIdSets: true } })
+      if (action === "tenant" && body.action === "activate") return granted("act-org", { source: "tenant" })
+      return denied("tenant_not_licensed")
+    }
+    const license = service({ clientId: () => APP_ID })
+    await expect(license.requireEntitlement(TENANT)).resolves.toBe("pro")
+    const cached = license.entitlementToken(TENANT)
+
+    const restarted = service({ clientId: () => TENUVAULT_CLIENT_ID })
+    await restarted.refreshAll()
+    expect(calls.at(-1)).toMatchObject({
+      action: "tenant",
+      body: { action: "refresh", activationId: "act-org", publicClientProof: "id.token.value" },
+    })
+    expect(restarted.entitlementToken(TENANT)).toBe(cached)
+    expect(restarted.status([TENANT]).tenants[0]).toMatchObject({ organizationRenewalPending: true })
+  })
+
   it("records the original client of a pre-upgrade organization activation before switching", async () => {
     answer = () => granted("act-org", { source: "tenant" })
     await service().requireEntitlement(TENANT)

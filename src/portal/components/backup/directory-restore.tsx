@@ -171,6 +171,7 @@ export function DirectoryRestore({ tenant, backupId = "", path = "", active = tr
     {unfinished}{resultRows}<p role="status" aria-live="polite">{message}</p>
   </div>
   const folder = path.split("/")[1]!
+  const reviewLabel = folder === "Groups" ? "Review this group" : folder === "Users" ? "Review this user" : "Review directory restore"
   const applications = APPLICATION_REVIEW_FOLDERS.includes(folder)
   const privileged = PRIVILEGED_REVIEW_FOLDERS.includes(folder)
   const eligibility = folder === "RoleEligibilitySchedules" || folder === "PimGroupEligibilitySchedules"
@@ -180,9 +181,9 @@ export function DirectoryRestore({ tenant, backupId = "", path = "", active = tr
   return <div className="px-4 pb-3 pl-11 text-sm" data-no-select>
     <div className="flex flex-wrap items-center gap-2">
       {gated ? (
-        <GatedButton feature="directoryRestore" plan={plan} size="sm" variant="outline">Review directory restore</GatedButton>
+        <GatedButton feature="directoryRestore" plan={plan} size="sm" variant="outline">{reviewLabel}</GatedButton>
       ) : (
-        <Button size="sm" variant="outline" disabled={busy} aria-expanded={open} onClick={() => { setOpen(!open); invalidate() }}>Review directory restore</Button>
+        <Button size="sm" variant="outline" disabled={busy} aria-expanded={open} onClick={() => { setOpen(!open); invalidate() }}>{reviewLabel}</Button>
       )}
       {busy && activeRestore && (gated || !open) && <Button size="sm" variant="outline" onClick={() => void send("cancel")}>Cancel directory restore</Button>}
     </div>

@@ -68,20 +68,37 @@ export function cachedSettingUsage(items: Array<{ policyKey: string; settings: I
   return { settings, settingsLimited: false }
 }
 
-export function explorerTenantSettings(scan: TenantConflictScan | null, id: string): ExplorerTenantSettings {
-  if (!scan?.settings) return { scannedAt: null, partial: false, policies: [] }
-  const values = new Map<string, string[]>()
-  for (const setting of scan.settings) if (setting.id === id) {
+const scanSettings = new WeakMap<TenantConflictScan, Map<string, Map<string, string[]>>>()
+
+function settingsById(scan: TenantConflictScan) {
+  const cached = scanSettings.get(scan)
+  if (cached) return cached
+  const index = new Map<string, Map<string, string[]>>()
+  for (const setting of scan.settings ?? []) {
+    const values = index.get(setting.id) ?? new Map<string, string[]>()
     const all = values.get(setting.policyKey) ?? []
     all.push(setting.value)
     values.set(setting.policyKey, all)
+    index.set(setting.id, values)
   }
+  scanSettings.set(scan, index)
+  return index
+}
+
+export function explorerTenantSettings(scan: TenantConflictScan | null, id: string): ExplorerTenantSettings {
+  if (!scan?.settings) return { scannedAt: null, partial: false, policies: [] }
+  const values = settingsById(scan).get(id)
   const policies = scan.policies.flatMap(policy => {
-    const items = values.get(policy.key)
-    return items ? [{ name: policy.name, assignment: policy.assignments.state, values: items }] : []
+    const items = values?.get(policy.key)
+    return items ? [{ name: policy.name, assignment: policy.assignments.state, values: items, id: policy.id, folder: policy.folder, oib: policy.origin === "oib" }] : []
   }).sort((a, b) => a.name.localeCompare(b.name))
   const partial = !!scan.settingsLimited || policies.length > MAX_DETAIL_POLICIES ||
     scan.coverage.some(coverage => coverage.folder === "ConfigurationPolicies" && coverage.read < coverage.listed) ||
     scan.coverage.some(coverage => coverage.folder === "ConfigurationPolicies" && coverage.status === "unreadable")
   return { scannedAt: scan.scannedAt, partial, policies: policies.slice(0, MAX_DETAIL_POLICIES) }
+}
+
+/** Setting IDs the saved scan found configured in at least one policy, or null without a scan. */
+export function configuredSettingIds(scan: TenantConflictScan | null): ReadonlySet<string> | null {
+  return scan?.settings ? new Set(settingsById(scan).keys()) : null
 }

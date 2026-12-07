@@ -33,7 +33,15 @@ export function PromotionPlanner({ tenant, sources, blocked, onPlanned }: { tena
   // A blocked plan: show the references it resolved so they can be mapped.
   useEffect(() => {
     if (!blocked) return
-    setReferences(blocked.items.flatMap((item) => item.references ?? []))
+    const stored = blocked.items.flatMap((item) => item.references ?? [])
+    const confirmed = new Map<string, Mapping>()
+    for (const { kind, sourceId, targetId, state } of stored) {
+      if (targetId && (state === "mapped" || state === "mapped-unverified")) {
+        confirmed.set(`${kind}:${sourceId.toLowerCase()}`, { kind, sourceId, targetId, confirmed: true })
+      }
+    }
+    setReferences(stored)
+    setMappings([...confirmed.values()])
     setSourceTenantId(blocked.sourceTenantId)
     if (blocked.items[0]?.folder) setFolder(blocked.items[0].folder)
     setSelected(Object.fromEntries(blocked.items.map((item) => [item.sourceId, item.destinationId])))

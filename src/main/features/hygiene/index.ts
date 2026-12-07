@@ -127,7 +127,22 @@ function couldDetect(scan: ScanRecord, finding: FindingRecord): boolean {
   return true
 }
 
-async function scan({ tenantId, body, deps, actor }: ActionContext) {
+const scanning = new WeakMap<FeatureDeps, Set<string>>()
+
+/** One scan per tenant at a time: overlapping scans would read everything twice and record two scans. */
+async function scan(context: ActionContext) {
+  const active = scanning.get(context.deps) ?? new Set<string>()
+  scanning.set(context.deps, active)
+  if (active.has(context.tenantId)) throw new FeatureError("A hygiene scan of this tenant is already running.", 409)
+  active.add(context.tenantId)
+  try {
+    return await runScan(context)
+  } finally {
+    active.delete(context.tenantId)
+  }
+}
+
+async function runScan({ tenantId, body, deps, actor }: ActionContext) {
   const backupId = optionalText(body, "backupId", 80)
   if (backupId !== null && !/^[a-zA-Z0-9_-]+$/.test(backupId)) throw new FeatureError("backupId is invalid")
   const inventory = await collectFromBackup(deps, tenantId, backupId)

@@ -137,6 +137,17 @@ async function applyAdoption(context: ReturnType<typeof setup>, id: string, chan
 }
 
 describe("/api/standards", () => {
+  it("blocks adoption into a policy using a different template", async () => {
+    const context = setup(), version = await publish(context)
+    const existing = context.customer.addPolicy({ name: "Mapped policy", templateReference: { templateId: "different-template" } })
+    const { body: { adoption } } = await context.post({ action: "standard-adopt", versionId: version.id }, TENANT_B)
+    const mappings = [{ policyKey: "std - device lock", objectId: null }, { policyKey: "std - defender", objectId: existing.id }]
+    expect((await context.post({ action: "standard-configure", id: adoption.id, parameters: { banner: "Example" }, mappings }, TENANT_B)).status).toBe(200)
+    const preview = await context.post({ action: "standard-preview", id: adoption.id }, TENANT_B)
+    expect(preview.body.problems).toContainEqual(expect.objectContaining({ kind: "blocker", message: expect.stringContaining("template") }))
+    expect((await context.post({ action: "standard-plan", id: adoption.id }, TENANT_B)).status).toBe(409)
+  })
+
   it.each([TENANT_B, TENANT_C])("adopts OIB placeholders for customer %s and keeps shared versions reusable", async (target) => {
     const content: OibPack = {
       platform: "windows", commit: "a".repeat(40), reference: "OpenIntuneBaseline Windows v1", source: "", license: "GPL-3.0",

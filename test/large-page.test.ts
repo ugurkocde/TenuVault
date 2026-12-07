@@ -1,17 +1,26 @@
 import { expect, it } from "vitest"
 import { compareLargePage, largeContents } from "../src/main/backup/large-page"
-import { indexPath, largeIndexes, readIndexShard } from "../src/shared/large-backup"
+import { LARGE_DISPLAY_NAME_MAX, indexPath, largeIndexes, readIndexShard } from "../src/shared/large-backup"
 const folder = "DeviceConfigurations"
 const descriptor = (count: number) => ({ Items: {}, LargeItems: { [folder]: { version: 1, count, shards: Math.ceil(count / 1000), complete: true } } })
 const hash = "A".repeat(22)
 const entry = (at: number, changed = false) => ({ id: `id-${String(at).padStart(6, "0")}`, file: `id-${String(at).padStart(6, "0")}.json`, hash: changed ? "B".repeat(22) : hash })
 it("reads only the requested bounded contents shard and exposes remaining pages", async () => {
   const read: string[] = []
-  const result = await largeContents(descriptor(100_000), "backup", 42, async name => { read.push(name); return Array.from({ length: 1000 }, (_, i) => entry(42000 + i)) })
+  const entries = Array.from({ length: 1000 }, (_, i) => i === 0 ? { ...entry(42000), displayName: "Example profile" } : entry(42000 + i))
+  const result = await largeContents(descriptor(100_000), "backup", 42, async name => { read.push(name); return entries })
   expect(read).toEqual([indexPath(folder, 42)])
   expect(result.content.groups[0]?.policies).toHaveLength(1000)
+  expect(result.content.groups[0]?.policies.slice(0, 2).map(item => item.displayName)).toEqual(["Example profile", entry(42001).id])
   expect(result.hasMore).toBe(true)
   await expect(largeContents(descriptor(5), "backup", -1, async () => [])).rejects.toThrow("page")
+})
+it("accepts legacy entries and bounded display names in the same shard", () => {
+  const entries = [entry(0), { ...entry(1), displayName: "A".repeat(LARGE_DISPLAY_NAME_MAX) }]
+  expect(readIndexShard(entries, 2)).toEqual(entries)
+})
+it.each([42, null, "A".repeat(LARGE_DISPLAY_NAME_MAX + 1)])("rejects an invalid display name (%#)", displayName => {
+  expect(() => readIndexShard([{ ...entry(0), displayName }], 1)).toThrow("entry")
 })
 it("merges additions, changes and removals without reading snapshots or the full indexes", async () => {
   const before = [entry(0), entry(2), entry(3)], after = [entry(1), entry(2, true), entry(3)]

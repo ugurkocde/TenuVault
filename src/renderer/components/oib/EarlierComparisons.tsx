@@ -100,7 +100,7 @@ export function EarlierComparisons({ tenant }: { tenant: OibTenant }) {
         </div>
       </details>)}</div>
       {findings.length > PAGE && <div className="mt-4 flex items-center justify-between gap-3"><button type="button" className={button} disabled={page === 0} onClick={() => setPage(page - 1)}>Previous</button><span className="text-sm text-gray-500">Page {page + 1} of {Math.ceil(findings.length / PAGE)}</span><button type="button" className={button} disabled={(page + 1) * PAGE >= findings.length} onClick={() => setPage(page + 1)}>Next</button></div>}
-      {!findings.length && <p role="status" className="py-6 text-center text-sm text-gray-500">No findings in this category.</p>}
+      {!findings.length && <p className="py-6 text-center text-sm text-gray-500">No findings in this category.</p>}
       {selected.creation && <div className="mt-4 rounded-2xl bg-gray-50 p-4 text-sm"><p className="font-medium text-gray-800">Policies created from this comparison</p><ul className="mt-2 space-y-1 text-gray-600">{selected.creation.results.map((r, i) => <li key={i}>{r.name}: {r.error || `Created (${r.id})`}</li>)}</ul></div>}
     </div>}
   </section>

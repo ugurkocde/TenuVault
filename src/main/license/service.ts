@@ -1401,6 +1401,8 @@ export class LicenseService {
       this.accept(tenantId, data, "key")
     } catch (error) {
       this.assertCurrent(current)
+      // Keep cached coverage while the key holder shares with the new sign-in client.
+      if (organizationClientChanged && (error instanceof LicenseDenied || error instanceof NoIdToken)) return
       if (error instanceof LicenseDenied && error.reason !== "trial_used") {
         if (LAPSED.has(error.reason)) this.confirmCommunity(tenantId)
         if (!entry.source) this.state.keyFailure = error.reason

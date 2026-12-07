@@ -1,7 +1,7 @@
 import { DIRECTORY_SCHEMAS, directoryExtraSnapshot, directoryObjectId } from "../../shared/intune/entra-directory"
 import { comparableSnapshot } from "../../shared/intune/compare"
 import { createHash } from "node:crypto"
-import { LARGE_MAX_ITEMS, LARGE_SHARD_ITEMS, indexPath, relationPath, safeLargeId, type LargeEntry, type LargeIndex } from "../../shared/large-backup"
+import { LARGE_DISPLAY_NAME_MAX, LARGE_MAX_ITEMS, LARGE_SHARD_ITEMS, indexPath, relationPath, safeLargeId, type LargeEntry, type LargeIndex } from "../../shared/large-backup"
 import { listPath, listSnapshot, readObject, type GraphReader } from "../../shared/intune/read"
 import type { IntuneType, Item } from "../../shared/intune/registry"
 import { snapshotHash } from "../../portal/lib/policies/backup-manifest"
@@ -107,7 +107,9 @@ export async function captureLarge({ type, reader, pages, put, signal, saved, un
 
         const body = JSON.stringify(snapshot, null, 2)
         if (Buffer.byteLength(body) > (type.maxSnapshotBytes ?? 8 * 1024 * 1024)) throw new Error("The large snapshot exceeds its size limit")
-        await save(`${type.folder}/${objectId}.json`, body, { id: objectId, file: `${objectId}.json`, hash: snapshotHash(snapshot), sha256: createHash("sha256").update(body).digest("hex") })
+        const name = snapshot[type.nameKey]
+        const displayName = typeof name === "string" ? name.trim().slice(0, LARGE_DISPLAY_NAME_MAX) : ""
+        await save(`${type.folder}/${objectId}.json`, body, { id: objectId, file: `${objectId}.json`, hash: snapshotHash(snapshot), sha256: createHash("sha256").update(body).digest("hex"), ...(displayName ? { displayName } : {}) })
         if (pending.size >= 16) await Promise.race(pending)
         if (failed) { await Promise.all(pending); throw failed }
       }

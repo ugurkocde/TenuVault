@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
+import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
 import tailwindcss from "@tailwindcss/vite"
 import react from "@vitejs/plugin-react"
@@ -53,8 +54,9 @@ export default defineConfig(({ command, mode }) => {
   }
   const run = labBuild ? process.env.TENUVAULT_LAB_RUN ?? "local" : ""
   if (labBuild && !/^[A-Za-z0-9-]{1,40}$/.test(run)) throw new Error("The lab run name must contain 1 to 40 letters, digits or hyphens.")
+  const packageVersion = labBuild ? JSON.parse(readFileSync(resolve(desktopRoot, "package.json"), "utf8")).version : undefined
   // The trial service accepts a prerelease whose numeric version is above its minimum.
-  const labVersion = labBuild ? `0.6.3-lab.${new Date().toISOString().slice(0, 16).replace(/\D/g, "")}` : undefined
+  const labVersion = labBuild ? `${packageVersion}-lab.${new Date().toISOString().slice(0, 16).replace(/\D/g, "")}` : undefined
   const license = {
     // The canonical host. The apex redirects to it, and CIS content requests refuse redirects so the
     // entitlement bearer never follows one, so the apex would break CIS delivery.

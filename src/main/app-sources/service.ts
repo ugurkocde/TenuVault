@@ -174,7 +174,7 @@ export class AppSourceService {
           }, operationId, authorization?.authorize))
 
       } catch (error) {
-        void recordRestorePreparationFailure({ destination, sourceTenantId: tenant, sourceBackupId: sourceId, operationId, runId: randomUUID(), action: "Restore app backup" })
+        void recordRestorePreparationFailure({ destination, sourceTenantId: tenant, sourceBackupId: sourceId, operationId, runId: randomUUID(), action: "Restore app backup" }, signal.aborted)
           .catch(() => console.warn("[audit] App restore preparation failure could not be recorded"))
         throw error
       }

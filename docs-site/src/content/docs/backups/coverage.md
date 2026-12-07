@@ -182,7 +182,7 @@ Entra ID configuration stores people by ID, excluding subject descriptions and r
 * **The groups that assignments target**, unless the opt-in Groups area of Entra ID is on. Assignments are saved as references to groups. See [Entra ID backups](/backups/entra/).
 * **Other tenant-wide Intune settings** that Microsoft Graph returns with the compliance policy settings, such as log collection, Autopilot diagnostics, Android device administrator enrollment and derived credentials.
 * **Windows Autopilot hardware hashes.** Microsoft Graph does not return them once a device is registered.
-* **Intune enrolled-device inventory.** The Entra ID Users and devices area can back up a separate Entra directory device inventory.
+* **Intune enrolled-device inventory.** The Entra ID **Devices** area can back up a separate Entra directory device inventory.
 * **Types you leave out** with **Everything except apps** or **Custom**.
 * **Types TenuVault is denied access to.** The app registration may lack the permission, for example when it was created with an older version of the setup script, or the permission may not have admin consent. Your role for that service can also exclude a type. The backup skips those types and says so in the log and in **Backup Details**. Open the app registration in Microsoft Entra, go to **API permissions** and select **Grant admin consent for &lt;your tenant&gt;**, or run the setup script again. Then sign out of the tenant in TenuVault and sign in again. If every permission already shows **Granted**, check that your role for that service covers these policies. See [Create the app registration](/getting-started/app-registration/#3-add-the-delegated-permissions).
 

@@ -184,6 +184,9 @@ export async function POST(request: NextRequest) {
       const response = await archiveResponse(earlyOwner)
       if (response) return response
     }
+    // Another tenant's backup in a shared container is refused before its files are listed or counted.
+    const owner = earlyOwner ?? await readOwnedBackup(readFile, backupId, tenantId, storageAccountName)
+    if (!owner.ok) return NextResponse.json({ error: owner.error }, { status: owner.status })
 
     // Function to fetch all files with pagination support
     const fetchAllFiles = async (): Promise<ListedFile[]> => {
@@ -300,7 +303,7 @@ export async function POST(request: NextRequest) {
     }
 
     if (!earlyOwner) {
-      const response = await archiveResponse(await readOwnedBackup(readFile, backupId, tenantId, storageAccountName))
+      const response = await archiveResponse(owner)
       if (response) return response
     }
 

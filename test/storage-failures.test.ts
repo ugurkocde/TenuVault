@@ -80,8 +80,13 @@ it('reports an unmet prerequisite rather than zero drift when only one backup ex
 })
 
 it('stops a download when storage repeats the continuation marker', async () => {
-  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => new URL(String(input)).hostname === 'login.microsoftonline.com'
-    ? Response.json({ access_token: 'test' }) : new Response('<NextMarker>repeat</NextMarker>')))
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const url = new URL(String(input))
+    if (url.hostname === 'login.microsoftonline.com') return Response.json({ access_token: 'test' })
+    // Ownership is read first: an untagged backup without a manifest.
+    if (url.pathname.endsWith('/metadata.json') || url.pathname.endsWith('/.tenuvault-owner.json')) return new Response('', { status: 404 })
+    return new Response('<NextMarker>repeat</NextMarker>')
+  }))
   const response = await download(request())
   expect(response.status).toBe(500)
   expect((await response.json()).error).toContain('repeated continuation marker')

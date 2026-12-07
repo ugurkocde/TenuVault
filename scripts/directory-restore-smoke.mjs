@@ -84,7 +84,7 @@ export async function checkDirectoryRestore({ check, evaluate, waitForCondition,
       await click("Restore from this backup")
       assert(await waitForCondition(`!![...${doc}.querySelectorAll('button[aria-expanded]')].find(b => b.textContent.trim().startsWith('Groups'))`), "directory picker did not load")
       await evaluate(`[...${doc}.querySelectorAll('button[aria-expanded]')].find(b => b.textContent.trim().startsWith('Groups')).click()`)
-      await click("Review directory restore")
+      await click("Review this group")
       await evaluate(`(() => { const select = [...${doc}.querySelectorAll('select')].find(s => [...s.options].some(o => o.value === 'relationships')); select.value = 'relationships'; select.dispatchEvent(new ${win}.Event('change', { bubbles: true })); })()`)
       assert(await waitForCondition(`${doc}.body.innerText.includes('Exact membership for this group')`), "per-group exact choice is missing")
       await click("Preview directory changes")

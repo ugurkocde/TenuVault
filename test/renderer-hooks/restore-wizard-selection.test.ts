@@ -16,6 +16,7 @@ vi.mock("../../src/renderer/lib/bridge", () => ({ bridge: {
 vi.mock("@desktop/lib/plan-dialog", () => ({ showFeaturePlanError: vi.fn() }))
 
 import { CONNECTION_WRITE_REFUSED, TENUVAULT_CLIENT_ID } from "../../src/shared/tenant-connection"
+import { typeForFolder } from "../../src/shared/intune/registry"
 import { servicePack } from "../../src/shared/services/permission-packs"
 import { COMPANION_DEADLINE_MS, RestoreWizard } from "../../src/portal/components/backup/restore-wizard"
 
@@ -188,10 +189,16 @@ it("explains backup-only readiness and why Next is disabled", async () => {
     { folder: "DeviceRegistrationPolicy", name: "Contoso device registration policy" },
     { folder: "AuthenticationMethodsPolicy", name: "Contoso authentication methods policy" },
   ])
-  expect(container.textContent).toContain("Backup only. Restore of this type comes in a later version.")
+  expect(container.textContent).toContain("Backup only. Restore of this item type comes in a later version")
   expect(container.textContent).not.toContain("Retry loading the backup")
   expect(container.textContent).toContain("Nothing in this backup can be restored here yet.")
   expect(buttonNamed(container, "Next")?.disabled).toBe(true)
+})
+
+it("shows the recorded limitation for a metadata-only backup item", async () => {
+  const folder = "ApplePushCertificate"
+  const container = await renderPartialBackup("intune", [{ folder, name: "Apple MDM push certificate" }])
+  expect(container.querySelector("details")?.textContent).toContain(`Backup only. ${typeForFolder(folder)!.limitation}`)
 })
 
 it.each([
@@ -345,11 +352,13 @@ it("limits restore lists and preview reads to the selected service", async () =>
 })
 
 it("lists and previews a mixed backup's verified large companion under its own backup ID", async () => {
-  const companion = { content: { groups: [{ folder: "Groups", label: "group", area: "Entra ID", limitation: "Use the separate directory review.", policies: [{ path: "backup-large-1/Groups/g.json", displayName: "Team" }] }] } }
+  const path = "backup-large-1/Groups/g.json"
+  const limitation = typeForFolder("Groups")!.limitation
+  const companion = { content: { groups: [{ folder: "Groups", label: "group", area: "Entra ID", limitation, policies: [{ path, displayName: "Team" }] }] } }
   const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const body = JSON.parse(String(init?.body ?? "{}"))
     if (String(input).endsWith("/api/list-backup-contents")) return Response.json(body.backupId === "backup-large-1" ? companion : contents)
-    if (String(input).endsWith("/api/restore-preview")) return Response.json(body.backupId === "backup-large-1" ? { items: [{ path: "backup-large-1/Groups/g.json", name: "Team", blocker: "Use the separate directory review." }] } : preview)
+    if (String(input).endsWith("/api/restore-preview")) return Response.json(body.backupId === "backup-large-1" ? { items: [{ path, blocker: limitation }] } : preview)
     return Response.json({})
   })
   vi.stubGlobal("fetch", fetcher)
@@ -364,8 +373,11 @@ it("lists and previews a mixed backup's verified large companion under its own b
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
   const calls = (route: string) => fetcher.mock.calls.filter(([url]) => String(url).endsWith(route)).map(([, init]) => JSON.parse(String(init?.body)))
   expect(calls("/api/list-backup-contents").map(body => body.backupId).sort()).toEqual(["backup-1", "backup-large-1"])
-  expect(calls("/api/restore-preview").find(body => body.paths.includes("backup-large-1/Groups/g.json"))?.backupId).toBe("backup-large-1")
-  expect(container.textContent).toContain("Team")
+  expect(calls("/api/restore-preview").find(body => body.paths.includes(path))?.backupId).toBe("backup-large-1")
+  await act(async () => buttonNamed(container, "Group")!.click())
+  const row = buttonNamed(container, "Review this group")!.closest("li")
+  expect(row?.textContent).toContain("Team")
+  expect(row?.textContent).toContain("Groups are restored one at a time in a review step.")
 })
 
 it("keeps the ordinary items restorable when the linked large backup cannot be read", async () => {
@@ -474,21 +486,23 @@ it("keeps the chosen backup's items and selections when a later page of its link
     initialBackupId: "backup-1", community: false, canCopyToTenants: false, copyCandidates: [],
   }))))
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
-  expect(container.textContent).toContain("Inventory page 1")
+  expect(container.textContent).toContain(`Inventory page 1. Directory inventory in this backup: ${(5000).toLocaleString()} objects. Search and selection apply to the 3 items on this page.`)
+  expect(container.textContent).toContain("Recovery readiness for 3 items on this page")
+  expect(container.textContent).toContain("0 of 3 items on this page selected")
   await act(async () => buttonNamed(container, "Next page")!.click())
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
   // The chosen backup's items show on page 2 while the linked large backup's page loads.
   const group = [...container.querySelectorAll<HTMLButtonElement>("button[aria-expanded]")].find((button) => button.textContent?.includes("Configuration profile"))!
   await act(async () => group.click())
   await act(async () => itemBoxes(container)[0]!.click())
-  expect(container.textContent).toMatch(/1 of \d+ selected/)
+  expect(container.textContent).toContain("1 of 2 items on this page selected")
   // No page can be skipped while page 2 is loading.
   expect(buttonNamed(container, "Next page")!.disabled).toBe(true)
   expect(buttonNamed(container, "Previous page")!.disabled).toBe(true)
   await act(async () => { failSecond(); await new Promise((resolve) => setTimeout(resolve, 0)) })
   expect(container.textContent).toContain("The linked large backup with this run's directory objects could not be read")
   expect(container.textContent).toContain("Inventory page 2")
-  expect(container.textContent).toMatch(/1 of \d+ selected/)
+  expect(container.textContent).toContain("1 of 2 items on this page selected")
   // A page that cannot be read keeps Next page, so a readable later page stays reachable.
   expect(buttonNamed(container, "Next page")!.disabled).toBe(false)
   expect(buttonNamed(container, "Previous page")!.disabled).toBe(false)
@@ -636,10 +650,12 @@ it("keeps later pages of a chosen large backup reachable when its first page can
   const settle = async () => { await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) }) }
   await settle()
   expect(container.textContent).toContain("Inventory shard 0 is missing.")
-  expect(container.textContent).toContain("Inventory page 1.")
+  expect(container.textContent).toContain("Inventory page 1. Search and selection apply to the 0 items on this page.")
   await act(async () => buttonNamed(container, "Next page")!.click())
   await settle()
-  expect(container.textContent).toContain("Inventory page 2")
+  expect(container.textContent).toContain(`Inventory page 2. Directory inventory in this backup: ${(5001).toLocaleString()} objects. Search and selection apply to the 1 item on this page.`)
+  expect(container.textContent).toContain("Recovery readiness for 1 item on this page")
+  expect(container.textContent).toContain("0 of 1 item on this page selected")
   expect(container.textContent).toContain("Later team")
   expect(container.textContent).not.toContain("Inventory shard 0 is missing.")
 })

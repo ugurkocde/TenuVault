@@ -40,7 +40,8 @@ export function installFetchBridge(bridge: TenuVaultBridge): void {
     const request = new Request(`http://tenuvault.internal${path}`, {
       method: init?.method ?? (input instanceof Request ? input.method : "GET"),
       headers: init?.headers ?? (input instanceof Request ? input.headers : undefined),
-      body: init?.body ?? (input instanceof Request ? await input.clone().arrayBuffer() : undefined),
+      // A GET or HEAD Request has no body, and new Request refuses even an empty one for them.
+      body: init?.body ?? (input instanceof Request && input.body !== null ? await input.clone().arrayBuffer() : undefined),
       signal,
     })
     const body = request.method === "GET" || request.method === "HEAD" ? undefined : new Uint8Array(await request.arrayBuffer())

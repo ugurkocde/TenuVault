@@ -6,7 +6,7 @@ import type { FeatureTabProps } from "../types"
 import { ChangeSetFlow } from "../shared/ChangeSetFlow"
 import { STATUS_TONE } from "../shared/change-set"
 import { PromotionPlanner } from "./PromotionPlanner"
-import { getPromotion, listPromotions, promotionActions, rollbackActions, type Promotion } from "./api"
+import { getPromotion, listPromotions, promotionActions, promotionRecoveryActions, rollbackActions, type Promotion } from "./api"
 
 const card = "space-y-4 rounded-3xl bg-card p-6 shadow-[0_1px_2px_rgba(22,21,20,0.04)]"
 
@@ -49,7 +49,7 @@ export default function PromotionTab({ tenant, allowed }: FeatureTabProps) {
       )}
 
       <section aria-label="Promotions" className={card}>
-        <h3 className="text-lg font-medium text-gray-900 dark:text-gray-100">{allowed ? "Promotions" : "Stored promotions (read-only)"}</h3>
+        <h3 className="text-lg font-medium text-gray-900 dark:text-gray-100">{allowed ? "Promotions" : "Stored promotions"}</h3>
         {list.isLoading && <div className="h-16 animate-pulse rounded-2xl bg-gray-100 dark:bg-gray-800" />}
         {list.error && <p className="text-sm text-red-700 dark:text-red-400">{list.error instanceof Error ? list.error.message : "Promotions could not be loaded."}</p>}
         {list.data && !promotions.length && <p className="text-sm text-gray-600">No promotions yet.</p>}
@@ -98,7 +98,7 @@ export default function PromotionTab({ tenant, allowed }: FeatureTabProps) {
             <ChangeSetFlow
               key={changeSet.id}
               changeSet={changeSet}
-              actions={allowed ? promotionActions(tenant, promotion, setSourceChanges) : null}
+              actions={allowed ? promotionActions(tenant, promotion, setSourceChanges) : promotionRecoveryActions(tenant, promotion)}
               tenantName={tenant.name}
               onChanged={refresh}
               rollbackHint="Rollback created. Review, approve and apply it below."
@@ -107,7 +107,7 @@ export default function PromotionTab({ tenant, allowed }: FeatureTabProps) {
           {rollbackChangeSet && (
             <div className="space-y-2 border-t border-gray-100 pt-5 dark:border-gray-800">
               <p className="text-sm font-medium text-gray-900 dark:text-gray-100">Rollback</p>
-              <ChangeSetFlow key={rollbackChangeSet.id} changeSet={rollbackChangeSet} actions={allowed ? rollbackActions(tenant, promotion) : null} tenantName={tenant.name} onChanged={refresh} />
+              <ChangeSetFlow key={rollbackChangeSet.id} changeSet={rollbackChangeSet} actions={rollbackActions(tenant, promotion)} tenantName={tenant.name} onChanged={refresh} />
             </div>
           )}
         </section>

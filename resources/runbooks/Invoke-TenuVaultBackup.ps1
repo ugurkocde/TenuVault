@@ -72,7 +72,10 @@ param(
     [switch]$ReplayOlderAudit
 )
 
-$script:RunbookVersion = "1.9.0"
+$script:RunbookVersion = "1.11.0"
+# Managed identity tokens by value, so one that expires during a long run is replaced once.
+$script:TvMintedTokens = @{}
+$script:TvReplacedTokens = @{}
 $script:GraphBeta = "https://graph.microsoft.com/beta"
 $script:Container = "intune-backups"
 # One status blob per tenant, so status blobs never collide when tenants share tooling.
@@ -337,7 +340,9 @@ function Get-TvManagedIdentityToken {
         try {
             $response = Invoke-RestMethod -Uri $uri -Headers $headers -Method Get -TimeoutSec 30
             if (-not $response.access_token) { throw "The identity endpoint returned no access token." }
-            return [string]$response.access_token
+            $token = [string]$response.access_token
+            $script:TvMintedTokens[$token] = @{ Resource = $Resource; At = [DateTime]::UtcNow }
+            return $token
         } catch {
             $lastError = $_
             if ($attempt -lt 3) { Start-Sleep -Seconds (2 * $attempt) }
@@ -490,6 +495,7 @@ function Invoke-TvHttp {
         [long]$MaxBytes = 0,
         [int]$BudgetMs = 0
     )
+    while ($script:TvReplacedTokens.ContainsKey($Token)) { $Token = $script:TvReplacedTokens[$Token] }
     $clock = if ($BudgetMs) { [System.Diagnostics.Stopwatch]::StartNew() }
     $attempts = if ($BudgetMs) { 1 } else { 3 }
     $lastError = $null
@@ -551,6 +557,18 @@ function Invoke-TvHttp {
             throw
         } finally {
             $response.Dispose()
+        }
+        # A managed identity token that expired during a long run: take a new one and send again.
+        $minted = $script:TvMintedTokens[$Token]
+        if ($status -eq 401 -and $minted -and ([DateTime]::UtcNow - $minted.At).TotalMinutes -ge 5) {
+            # The identity endpoint caches tokens, so a 401 for another reason can return the same one.
+            # Only a token never seen before is retried, which also keeps the replacement chain acyclic.
+            $fresh = Get-TvManagedIdentityToken $minted.Resource
+            if ($fresh -cne $Token -and -not $script:TvReplacedTokens.ContainsKey($fresh)) {
+                $script:TvReplacedTokens[$Token] = $fresh
+                $PSBoundParameters["Token"] = $fresh
+                return Invoke-TvHttp @PSBoundParameters
+            }
         }
         $retryable = $status -in @(429, 500, 502, 503, 504)
         $message = "HTTP $status"
@@ -3302,8 +3320,8 @@ function Get-TvBackupRef {
 
 # Bounds of the search for the previous backup. Ownership markers are tiny, so other tenants'
 # folders in a shared storage account are skipped by their marker without downloading their
-# manifest, and cannot crowd out this tenant's backups: up to 500 earlier folders are looked
-# at, and at most 30 manifests (each at most 32 MiB) are read.
+# manifest. Up to 500 earlier folders are examined. Owned profile manifests that do not
+# provide a baseline for any remaining folder do not count toward the 30-manifest limit.
 $script:MaxPredecessorFolders = 500
 $script:MaxPredecessorManifests = 30
 
@@ -3344,12 +3362,15 @@ function Find-TvPreviousBackup {
         catch [TvReadTimeoutError] { $notes.Add("Skipped $($name): $($_.Exception.Message)"); continue }
         catch { continue }
         if (-not (Test-TvOwnedBackup $Context $metadata $owner)) { continue }
+        $profile = Get-TvProp $metadata "Profile"
+        if ($profile) { $manifests-- }
         if (-not (Test-TvCompleteBackup $metadata)) { continue }
         if ((Get-TvProp $metadata "Items") -isnot [System.Collections.IDictionary]) { continue }
         if (-not $first) { $first = @{ Name = $name; Metadata = $metadata } }
         $coverage = Get-TvBackupReadCoverage $metadata $Known
         $assigned = @($remaining | Where-Object { $coverage.Readable -ccontains $_ })
         if (-not $assigned.Count) { continue }
+        if ($profile) { $manifests++ }
         $groups.Add(@{ Name = $name; Metadata = $metadata; Folders = $assigned })
         $remaining = @($remaining | Where-Object { $assigned -cnotcontains $_ })
         if (-not $remaining.Count) { break }
@@ -3724,6 +3745,7 @@ function Invoke-TvBackup {
 
     $items = [ordered]@{}
     $maskedItems = [System.Collections.Generic.List[object]]::new()
+    $metadataWritten = $false
     try {
         foreach ($type in $types) {
             $list = $lists[$type.Folder]
@@ -3733,12 +3755,15 @@ function Invoke-TvBackup {
                 $id = [string](Get-TvProp $item "id")
                 $displayName = Get-TvItemName $type $item
                 $fileName = Get-TvUniqueName (Get-TvSafeFileName $displayName) $id $used
+                $uploadFailed = $false
                 try {
                     $outcome = @{ Masked = $false }
                     # A list-only type's list entry already holds everything its snapshot keeps.
                     $detail = if ($type.ListOnly) { Get-TvListSnapshot $type $item } else { Read-TvObject $type $id $graphToken $outcome }
                     $body = $detail | ConvertTo-Json -Depth 100
-                    Set-TvBlob $storageAccount "$backupFolder/$($type.Folder)/$fileName.json" $body $storageToken
+                    # A storage refusal is not a Graph read refusal, so it stays out of the count below.
+                    try { Set-TvBlob $storageAccount "$backupFolder/$($type.Folder)/$fileName.json" $body $storageToken }
+                    catch { $uploadFailed = $true; throw }
                     $record = [ordered]@{ file = "$fileName.json"; hash = Get-TvSnapshotHash $detail }
                     if ($type.Folder -ceq "RoleDefinitions") {
                         $legacyRole = Get-TvRoleAssignmentSnapshot $detail -Legacy
@@ -3759,6 +3784,7 @@ function Invoke-TvBackup {
                     }
                     $items["$($type.Folder)/$id"] = $record
                     $counts[$type.Folder]++
+                    $consecutiveAuth = 0
                 } catch {
                     if ($_.Exception -is [TvHttpError] -and $_.Exception.StorageCode) { throw }
                     $failures++
@@ -3770,7 +3796,8 @@ function Invoke-TvBackup {
                     }
                     if ($_.Exception -is [TvHttpError]) {
                         if ($_.Exception.Status -eq 401) { throw [TvHttpError]::new(401, $reason) }
-                        if ($_.Exception.Status -eq 403) {
+                        if ($uploadFailed) { <# A storage error leaves the Graph refusal count as it is. #> }
+                        elseif ($_.Exception.Status -eq 403) {
                             if (++$consecutiveAuth -ge 5) { throw "Backup stopped: Microsoft Graph refused five reads in a row. Earlier policies in this run were saved; the backup is incomplete." }
                         } else { $consecutiveAuth = 0 }
                     }
@@ -3828,6 +3855,7 @@ function Invoke-TvBackup {
         if ($maskedItems.Count) { $metadata.MaskedSecretItems = @($maskedItems) }
         $metadata.Items = $sortedItems
         Set-TvBlob $storageAccount "$backupFolder/metadata.json" ($metadata | ConvertTo-Json -Depth 100) $storageToken
+        $metadataWritten = $true
         Write-Output "Backup completed: $totalPolicies policies in $($metadata.Duration) ($status). Older backups were kept: the cloud identity cannot delete. The next desktop backup made with an admin's sign-in applies retention."
         Set-TvCloudStatus $context $status "Backup $status, $totalPolicies policies." $backupFolder
         Send-TvBackupOutcome -Account $storageAccount -Token $storageToken -TenantId $tenantId -RunId $runId -Status $status -BackupFolder $backupFolder -TotalPolicies $totalPolicies -Failures $failures -FailedTypes @($failedTypes) -Trigger $runTrigger
@@ -3842,35 +3870,37 @@ function Invoke-TvBackup {
         }
     } catch {
         $reason = Get-TvSafeError $_.Exception.Message
-        # Record the claimed folder as a failed backup, create-only, like the desktop engine.
-        try {
-            $ended = [DateTime]::UtcNow
-            $seconds = [int][Math]::Round(($ended - $started).TotalSeconds)
-            $itemCounts = [ordered]@{}
-            foreach ($key in $counts.Keys) { $itemCounts[$key] = $counts[$key] }
-            $totalPolicies = 0
-            foreach ($type in $types) { if (-not $type.Inventory) { $totalPolicies += [int]$counts[$type.Folder] } }
-            $itemCounts.TotalPolicies = $totalPolicies
-            $sortedItems = [ordered]@{}
-            foreach ($key in @($items.Keys | Sort-Object)) { $sortedItems[$key] = $items[$key] }
-            $failed = [ordered]@{
-                BackupDate = ConvertTo-TvFolderTimestamp $started; BackupFolder = $backupFolder
-                StartTime = ConvertTo-TvDisplayTime $started; EndTime = ConvertTo-TvDisplayTime $ended
-                Duration = if ($seconds -lt 60) { "${seconds}s" } else { "{0}m {1}s" -f [Math]::Floor($seconds / 60), ($seconds % 60) }
-                DurationSeconds = $seconds; ItemCounts = $itemCounts; Status = "Failed"
-                RunbookVersion = $script:RunbookVersion; BackupFormat = "Individual policy files with Intune-compatible JSON"
-                Source = "TenuVault Cloud Backup"; TenantId = $tenantId.ToLowerInvariant(); Trigger = $runTrigger; RunId = $runId
-                Scope = [ordered]@{ Excluded = $excluded; Included = @($types | ForEach-Object { $_.Folder }) }
-                Failures = [Math]::Max(1, $failures); SkippedTypes = @($skippedTypes); FailedTypes = @($failedTypes)
-                Outcomes = @($outcomes.Values); Coverage = "Incomplete"
-                AuthMode = "app-only"; Items = $sortedItems; Error = $reason
-            }
-            if ($BackupProfile) { $failed.Profile = $BackupProfile }
-            if ($notReadable.Count) { $failed.AppOnlyExcludedTypes = $notReadable }
-            if ($maskedItems.Count) { $failed.MaskedSecretItems = @($maskedItems) }
-            Set-TvBlob $storageAccount "$backupFolder/metadata.json" ($failed | ConvertTo-Json -Depth 100) $storageToken -CreateOnly
-        } catch { Write-Output "Could not record this backup as Failed: $(Get-TvSafeError $_.Exception.Message). It is listed as incomplete." }
-        Set-TvCloudStatus $context "Failed" $reason $backupFolder
+        if (-not $metadataWritten) {
+            # Record the claimed folder as a failed backup, create-only, like the desktop engine.
+            try {
+                $ended = [DateTime]::UtcNow
+                $seconds = [int][Math]::Round(($ended - $started).TotalSeconds)
+                $itemCounts = [ordered]@{}
+                foreach ($key in $counts.Keys) { $itemCounts[$key] = $counts[$key] }
+                $totalPolicies = 0
+                foreach ($type in $types) { if (-not $type.Inventory) { $totalPolicies += [int]$counts[$type.Folder] } }
+                $itemCounts.TotalPolicies = $totalPolicies
+                $sortedItems = [ordered]@{}
+                foreach ($key in @($items.Keys | Sort-Object)) { $sortedItems[$key] = $items[$key] }
+                $failed = [ordered]@{
+                    BackupDate = ConvertTo-TvFolderTimestamp $started; BackupFolder = $backupFolder
+                    StartTime = ConvertTo-TvDisplayTime $started; EndTime = ConvertTo-TvDisplayTime $ended
+                    Duration = if ($seconds -lt 60) { "${seconds}s" } else { "{0}m {1}s" -f [Math]::Floor($seconds / 60), ($seconds % 60) }
+                    DurationSeconds = $seconds; ItemCounts = $itemCounts; Status = "Failed"
+                    RunbookVersion = $script:RunbookVersion; BackupFormat = "Individual policy files with Intune-compatible JSON"
+                    Source = "TenuVault Cloud Backup"; TenantId = $tenantId.ToLowerInvariant(); Trigger = $runTrigger; RunId = $runId
+                    Scope = [ordered]@{ Excluded = $excluded; Included = @($types | ForEach-Object { $_.Folder }) }
+                    Failures = [Math]::Max(1, $failures); SkippedTypes = @($skippedTypes); FailedTypes = @($failedTypes)
+                    Outcomes = @($outcomes.Values); Coverage = "Incomplete"
+                    AuthMode = "app-only"; Items = $sortedItems; Error = $reason
+                }
+                if ($BackupProfile) { $failed.Profile = $BackupProfile }
+                if ($notReadable.Count) { $failed.AppOnlyExcludedTypes = $notReadable }
+                if ($maskedItems.Count) { $failed.MaskedSecretItems = @($maskedItems) }
+                Set-TvBlob $storageAccount "$backupFolder/metadata.json" ($failed | ConvertTo-Json -Depth 100) $storageToken -CreateOnly
+            } catch { Write-Output "Could not record this backup as Failed: $(Get-TvSafeError $_.Exception.Message). It is listed as incomplete." }
+            Set-TvCloudStatus $context "Failed" $reason $backupFolder
+        }
         Send-TvBackupOutcome -Account $storageAccount -Token $storageToken -TenantId $tenantId -RunId $runId -Status "Failed" -BackupFolder $backupFolder -TotalPolicies $totalPolicies -Failures ([Math]::Max(1, $failures)) -FailedTypes @($failedTypes) -Trigger $runTrigger
         Complete-TvAuditRun $context "Failed" $backupFolder $totalPolicies ([Math]::Max(1, $failures)) $runTrigger "BACKUP_FAILED"
         throw

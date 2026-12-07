@@ -1,5 +1,9 @@
 import type { DeprecatedMatch, OibDeprecated, OibPolicy, PolicyMatch, TenantPolicy } from "./types"
 
+export function canUpdateInPlace(match: PolicyMatch, folder: string): match is PolicyMatch & { tenant: TenantPolicy } {
+  return match.status === "outdated" && match.tenant?.folder === folder
+}
+
 /** The version OIB puts at the end of a policy name ("... - v3.8"). */
 export function policyVersion(name: string): string | undefined {
   return /\bv(\d+(?:\.\d+)*)\s*$/i.exec(name.trim())?.[1]

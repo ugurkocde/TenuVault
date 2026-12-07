@@ -31,7 +31,10 @@ export const FEATURE_ROUTES = {
   "/api/scores": { feature: "baselineScores" },
   "/api/hygiene": { feature: "hygieneExplorer" },
   "/api/baseline-upgrades": { feature: "baselineUpgrades" },
-  "/api/promotion": { feature: "promotion" },
+  "/api/promotion": {
+    feature: "promotion",
+    recovery: ["rollback-preview", "rollback-create", "rollback-review", "rollback-approve", "rollback-reject", "rollback-apply"],
+  },
   "/api/sync": { feature: "sync" },
   "/api/health-review": { feature: "healthReview" },
   "/api/notifications": { feature: "notifications" },

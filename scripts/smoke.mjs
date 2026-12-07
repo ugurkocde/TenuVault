@@ -1798,7 +1798,7 @@ await check("OpenIntuneBaseline has its own section and left the framework catal
   await go("#/portal/oib", "Deployment history")
   const screens = ["deploy", "manage/existing", "validate", "customise"]
   assert(await evaluate(`${JSON.stringify(screens)}.every(screen => [...document.querySelectorAll("nav a")].some(a => a.getAttribute("href") === "#/portal/oib/" + screen))`), "sidebar sub-menu missing")
-  const overviewSections = ["Deployment status", "Assignments", "Validation and drift", "Policy conflicts", "Custom baselines", "Recent runs"]
+  const overviewSections = ["Platforms", "Policy conflicts", "Custom baselines", "Deployment history"]
   assert(await evaluate(`${JSON.stringify(overviewSections)}.every(label => [...document.querySelectorAll("main h3")].some(heading => heading.textContent === label))`), "overview status sections missing")
   assert(await evaluate(`Boolean(document.querySelector('main button[data-testid="oib-overview-refresh"]'))`), "overview refresh action missing")
   assert(await evaluate(`["#/portal/oib/manage/existing", "#/portal/oib/manage/assignments", "#/portal/oib/validate", "#/portal/oib/deploy"].every(href => [...document.querySelectorAll("main a")].some(link => link.getAttribute("href") === href))`), "overview workflow links missing")

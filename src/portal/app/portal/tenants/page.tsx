@@ -494,13 +494,15 @@ function TenantsPageContent() {
 
     // Try to load metadata from Azure if it exists
     let finalName = credentials.displayName || "New Tenant"
+    // Restored fields go into the sync below too, so it never overwrites them with empty values.
+    let restored: Partial<Tenant> = {}
     try {
       const metadata = await loadTenantFromAzure(credentials, credentials.storageAccountName ?? "")
       if (metadata) {
         console.log("Found existing metadata, updating tenant with restored data...")
         // Prioritize custom name from metadata
         finalName = metadata.customName || credentials.displayName || "New Tenant"
-        updateTenant(newTenant.id, {
+        restored = {
           name: finalName,
           domain: metadata.domain || newTenant.domain,
           tags: metadata.tags || newTenant.tags,
@@ -515,7 +517,8 @@ function TenantsPageContent() {
             ...newTenant.resources,
             resourceGroupLocation: metadata.azureResources.resourceGroupLocation
           } : newTenant.resources
-        })
+        }
+        updateTenant(newTenant.id, restored)
       } else {
         // No metadata found, use displayName from credentials
         updateTenant(newTenant.id, {
@@ -534,6 +537,7 @@ function TenantsPageContent() {
     // Create an updated tenant object with the final name
     const tenantWithCorrectName = {
       ...newTenant,
+      ...restored,
       name: finalName
     }
     setTimeout(() => {

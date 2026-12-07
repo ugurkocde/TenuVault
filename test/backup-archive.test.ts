@@ -24,7 +24,7 @@ it('reviews a complete archive, preserves source tenant and rejects a duplicate 
     const store = new LocalBlobStore(root, [Buffer.alloc(32, 4)]), reviewed = await reviewArchive(await archive())
     expect(reviewed).toMatchObject({ tenantId: tenant, backupId: id, count: 1 })
     await importArchive(store, reviewed)
-    expect(JSON.parse((await store.get(`tvlocal-${tenant}`, 'intune-backups', `${id}/metadata.json`)).data.toString())).toMatchObject({ SourceTenantId: tenant, Import: { sha256: reviewed.digest } })
+    expect(JSON.parse((await store.get(`tvlocal-${tenant}`, 'intune-backups', `${id}/metadata.json`)).data.toString())).toMatchObject({ TenantId: tenant, SourceTenantId: tenant, Import: { sha256: reviewed.digest } })
     await expect(importArchive(store, reviewed)).rejects.toThrow('already exists')
   } finally { await rm(root, { recursive: true, force: true }) }
 })
@@ -35,6 +35,9 @@ it('rejects missing provenance and missing or modified snapshots', async () => {
   await expect(reviewArchive(await archive(zip => { zip.remove('tenuvault-manifest.json') }))).rejects.toThrow('manifest')
   await expect(reviewArchive(await archive(zip => { zip.remove('DeviceConfigurations/policy.json') }))).rejects.toThrow('Missing')
   await expect(reviewArchive(await archive(zip => { zip.file('DeviceConfigurations/policy.json', '{"id":"policy","displayName":"Tampered"}') }))).rejects.toThrow('inventory')
+  const other = async (zip: JSZip) => { const metadata = JSON.parse(await zip.file('metadata.json')!.async('string')); zip.file('metadata.json', JSON.stringify({ ...metadata, TenantId: '22222222-2222-2222-2222-222222222222' })) }
+  const zip = await JSZip.loadAsync(await archive()); await other(zip)
+  await expect(reviewArchive(await zip.generateAsync({ type: 'nodebuffer' }))).rejects.toThrow('another tenant')
 })
 it('rejects an archive whose declared expansion exceeds the limit', async () => {
   const raw = await archive(); const offset = raw.indexOf(Buffer.from([0x50,0x4b,0x01,0x02])); raw.writeUInt32LE(129 * 1024 * 1024, offset + 24)

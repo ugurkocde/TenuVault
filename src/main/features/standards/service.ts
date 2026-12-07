@@ -301,6 +301,11 @@ interface Planned {
   operations: Array<OperationInput & { policyKey: string }>
 }
 
+function templateId(reference: Item["templateReference"] | undefined): string {
+  const id = reference && typeof reference === "object" && !Array.isArray(reference) ? reference.templateId : undefined
+  return typeof id === "string" ? id : ""
+}
+
 /**
  * The effective customer configuration against the live tenant: conflicts, target-specific
  * validation (mapped policies exist and fit, references exist in this tenant), the version diff
@@ -350,8 +355,12 @@ async function plan(deps: FeatureDeps, tenantId: string, adoption: AdoptionRecor
       continue
     }
     const { snapshot } = sanitizeSnapshot(policyType(), live)
-    if (snapshot.platforms !== policy.snapshot.platforms || snapshot.technologies !== policy.snapshot.technologies) {
-      problems.push({ kind: "blocker", policyKey: policy.key, settingKey: null, message: `The mapped policy of "${policy.name}" is for ${String(snapshot.platforms)}/${String(snapshot.technologies)}, the standard for ${String(policy.snapshot.platforms)}/${String(policy.snapshot.technologies)}.` })
+    const templateMismatch = templateId(snapshot.templateReference) !== templateId(policy.snapshot.templateReference)
+    if (snapshot.platforms !== policy.snapshot.platforms || snapshot.technologies !== policy.snapshot.technologies || templateMismatch) {
+      const message = templateMismatch
+        ? `The mapped policy of "${policy.name}" uses a different template. Map a policy with the same template or create one.`
+        : `The mapped policy of "${policy.name}" is for ${String(snapshot.platforms)}/${String(snapshot.technologies)}, the standard for ${String(policy.snapshot.platforms)}/${String(policy.snapshot.technologies)}.`
+      problems.push({ kind: "blocker", policyKey: policy.key, settingKey: null, message })
       rows.push({ key: policy.key, name: policy.name, action: "blocked", objectId: mapping.objectId, diff: [], truncated: false })
       continue
     }

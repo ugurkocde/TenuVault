@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest"
 import { applyChangeSet, approveChangeSet, CONTENT_DOMAIN, createChangeSet, KEPT_CHANGE_SETS, createRollbackChangeSet, getChangeSet, listChangeSets, previewChangeSet, previewRollback, rejectChangeSet, reviseChangeSet } from "../src/main/features/change-sets/engine"
 import type { FeatureDeps } from "../src/main/features/deps"
 import { FeatureError } from "../src/main/features/route"
-import { containsExpected, contentHashOf, diffConfigurations, REDACTED, sanitizeSnapshot, statusFromResults, type ChangeSetContent, type ChangeSetRecord } from "../src/main/features/change-sets/model"
+import { containsExpected, contentHashOf, diffConfigurations, matchesProposed, REDACTED, sanitizeSnapshot, statusFromResults, type ChangeSetContent, type ChangeSetRecord } from "../src/main/features/change-sets/model"
 import { typeForFolder, type Item } from "../src/shared/intune/registry"
 import { DOMAINS } from "../src/main/features/domains"
 import { MAX_RECORDS } from "../src/main/features/records"
@@ -105,6 +105,12 @@ describe("change-set model", () => {
   it("treats null members as absent when comparing a read-back", () => {
     expect(containsExpected({ a: 1, b: null, c: [] }, { a: 1, d: 2 })).toBe(true)
     expect(containsExpected({ a: 1 }, { a: 2 })).toBe(false)
+  })
+
+  it("treats a setting left in Intune after its removal as a mismatch", () => {
+    const proposed = { name: "A", settings: [setting("a", "a_1")] }
+    expect(matchesProposed(POLICIES, proposed, { name: "A", settings: [setting("a", "a_1")] })).toBe(true)
+    expect(matchesProposed(POLICIES, proposed, { name: "A", settings: [setting("a", "a_1"), setting("b", "b_1")] })).toBe(false)
   })
 
   it("derives the change set status from per-operation outcomes", () => {
@@ -390,7 +396,7 @@ describe("change-set engine", () => {
       const retried = (await context.post({ action: "retry", id: record.id, contentHash: preview.contentHash, confirm: true })).body.changeSet as ChangeSetRecord
       expect(retried.status).toBe("uncertain")
       expect(retried.results["op-1"]!.status).toBe("uncertain")
-      expect(retried.results["op-1"]!.message).toContain("may have written part of the update")
+      expect(retried.results["op-1"]!.message).toContain("The configuration matches the review, but the live assignments differ.")
       expect(retried.results["op-1"]!.message).not.toContain("Nothing was written")
     }
 

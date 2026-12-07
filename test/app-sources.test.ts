@@ -9,6 +9,8 @@ import { spawnSync } from "node:child_process"
 import { build } from "esbuild"
 import { AppSourceStore } from "../src/main/app-sources/store"
 import { AppSourceService, type AppSourceHost } from "../src/main/app-sources/service"
+import { snapshotHash, type AppRestoreSnapshot } from "../src/main/app-backup/restore-snapshot"
+import * as restoreAudit from "../src/portal/lib/audit/restore"
 import { BackupKeys } from "../src/main/backup/keys"
 
 const tenant = "11111111-1111-1111-1111-111111111111", other = "22222222-2222-2222-2222-222222222222"
@@ -336,6 +338,23 @@ describe("trusted local source actions", () => {
     const host: AppSourceHost = { openFolder: vi.fn(async () => {}), details: vi.fn(), printDetails: vi.fn(), downloadScript: vi.fn(), knownTenant: id => id === tenant || id === other, folder: () => join(folder, "sources"), setFolder: vi.fn(), confirmNewStore: vi.fn(async () => false), keys: () => [master], pickFolder: async () => folder, pickExport: async () => null, checkDevice: vi.fn(), signIn: vi.fn(async () => {}), apps: vi.fn(async () => ({ apps: [], fetchedAt: new Date().toISOString() })) }
     return { folder, input, host, service: new AppSourceService(host) }
   }
+  it("audits cancellation during restore preparation", async () => {
+    const { host, service } = await setup(), operation = randomUUID(), source = randomUUID(), appId = randomUUID()
+    const snapshot: AppRestoreSnapshot = { schema: 1, tenantId: tenant, appId, contentVersion: "1",
+      observedAt: new Date().toISOString(), origin: "capture", relationships: [],
+      app: { fileName: "app.intunewin", setupFilePath: "setup.exe", installCommandLine: "install", uninstallCommandLine: "uninstall",
+        rules: [{}], returnCodes: [{}], installExperience: {} } }
+    const captured = vi.spyOn(AppSourceStore.prototype, "capturedSource").mockResolvedValueOnce({ receipt: { tenantId: tenant } } as Awaited<ReturnType<AppSourceStore["capturedSource"]>>)
+    const configuration = vi.spyOn(AppSourceStore.prototype, "configuration").mockResolvedValueOnce(snapshot)
+    const audit = vi.spyOn(restoreAudit, "recordRestorePreparationFailure").mockResolvedValue(undefined)
+    host.restore = vi.fn()
+    host.restorePlan = async () => { service.cancel(tenant, operation); return "msp" }
+    try {
+      await expect(service.restore(tenant, operation, source, other, "App", snapshotHash(snapshot))).rejects.toThrow("Source operation cancelled")
+      expect(host.restore).not.toHaveBeenCalled()
+      expect(audit).toHaveBeenCalledWith(expect.objectContaining({ operationId: operation }), true)
+    } finally { audit.mockRestore(); configuration.mockRestore(); captured.mockRestore() }
+  })
   it("captures only configured app IDs, isolates progress and cancellation, and rejects concurrent jobs", async () => {
     const { host, service } = await setup(), appId = randomUUID(), job = randomUUID()
     let started!: () => void, finish!: () => void
