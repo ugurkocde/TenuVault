@@ -1,4 +1,4 @@
-import { onboardingLink, onboardingPrimary } from "./OnboardingCard"
+import { onboardingLink, onboardingPrimary, onboardingSecondary } from "./OnboardingCard"
 import { BrowserSignInWait, OtherTenant } from "./OnboardingConnection"
 import { DEFAULT_SETUP_CHOICE, type PermissionChoice } from "../../shared/services/manifest"
 import { useEffect, useRef, useState } from "react"
@@ -26,9 +26,9 @@ const REASONS = [
 const PHASES: readonly SetupProgress["phase"][] = ["signingIn", "registration", "consent", "publishing"]
 
 /**
- * The Connect step: one button that signs the admin in and creates the tenant's app registration
- * through Microsoft Graph, with the reasons beside it and the other routes (another administrator,
- * the setup script, an existing app registration) below.
+ * The Connect step: primary action to sign the admin in and create the tenant's app registration
+ * through Microsoft Graph, an upfront secondary action for an existing app registration, and the
+ * remaining fallback routes (another administrator, manual creation, the setup script) below.
  */
 export function ConnectTenantSetup({ onManual, onRegistered, onRunningChange, choice = DEFAULT_SETUP_CHOICE, expectedTenant, setupFile }: {
   choice?: PermissionChoice
@@ -202,13 +202,23 @@ export function ConnectTenantSetup({ onManual, onRegistered, onRunningChange, ch
           </div>
         ) : (
           <div className="space-y-3">
-            <Button type="button" className={onboardingPrimary} onClick={() => void start()}>
-              <KeyRound className="size-4" aria-hidden="true" />
-              {error ? "Try again" : "Set up with Microsoft sign-in"}
-            </Button>
-            <p className="mx-auto max-w-md text-xs">
-              Microsoft will ask you to approve Microsoft Graph Command Line Tools for setup. Leave &quot;Consent on behalf of your organization&quot; unticked.
-            </p>
+            <div className="space-y-2">
+              <Button type="button" className={onboardingPrimary} onClick={() => void start()}>
+                <KeyRound className="size-4" aria-hidden="true" />
+                {error ? "Try again" : "Set up with Microsoft sign-in"}
+              </Button>
+              <p className="mx-auto max-w-md text-xs">
+                Microsoft will ask you to approve Microsoft Graph Command Line Tools for setup. Leave &quot;Consent on behalf of your organization&quot; unticked.
+              </p>
+            </div>
+            <div className="space-y-1.5 pt-1">
+              <Button type="button" variant="outline" className={onboardingSecondary} onClick={manual}>
+                I already have an app registration
+              </Button>
+              <p className="mx-auto max-w-md text-xs">
+                Graph Command Line Tools blocked in your tenant? Enter your own app registration details instead.
+              </p>
+            </div>
             <OtherTenant tenant={tenant} onChange={setTenant} disabled={running} expectedTenant={expectedTenant} />
           </div>
         )}
@@ -225,9 +235,6 @@ export function ConnectTenantSetup({ onManual, onRegistered, onRunningChange, ch
             <Button type="button" variant="ghost" size="sm" disabled={running} onClick={openManualGuide}>Create it by hand</Button>
             <Button type="button" variant="ghost" size="sm" disabled={running} onClick={toggleScript} aria-expanded={script}>
               Use the setup script instead
-            </Button>
-            <Button type="button" variant="ghost" size="sm" disabled={running} onClick={manual}>
-              I already have an app registration
             </Button>
           </div>
           {setupFile}
