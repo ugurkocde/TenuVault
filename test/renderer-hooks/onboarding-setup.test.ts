@@ -450,6 +450,33 @@ describe("OnboardingPage", () => {
     expect(button(container, "Save setup script")).toBeDefined()
     expect(button(container, "Create it by hand instead")).toBeDefined()
   })
+
+  it("shows the own app registration action directly under the primary button without duplicating it in the fallback section", async () => {
+    const container = await render(createElement(OnboardingPage))
+    const ownAppButtons = [...container.querySelectorAll("button")].filter(item => item.textContent?.trim() === "I already have an app registration")
+    expect(ownAppButtons).toHaveLength(1)
+    const ownAppButton = ownAppButtons[0]!
+    expect(ownAppButton.closest("details")).toBeNull()
+    const primaryButton = button(container, "Set up with Microsoft sign-in")!
+    expect(primaryButton.compareDocumentPosition(ownAppButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    const hint = [...container.querySelectorAll("p")].find(item => item.textContent?.includes("Graph Command Line Tools blocked in your tenant?"))
+    expect(hint).toBeDefined()
+    expect(hint!.closest("details")).toBeNull()
+
+    const fallbackDetails = [...container.querySelectorAll("details")].find(item => item.querySelector("summary")?.textContent?.trim() === "Can't sign in as an admin here?")
+    expect(fallbackDetails).toBeDefined()
+    expect(fallbackDetails!.open).toBe(false)
+    expect(button(fallbackDetails!, "I already have an app registration")).toBeUndefined()
+    expect(button(fallbackDetails!, "Copy instructions for my admin")).toBeDefined()
+    expect(button(fallbackDetails!, "Create it by hand")).toBeDefined()
+    expect(button(fallbackDetails!, "Use the setup script instead")).toBeDefined()
+
+    await act(async () => ownAppButton.click())
+    expect(container.textContent).toContain("Sign in to your tenant")
+    expect(container.querySelector("#tenant")).not.toBeNull()
+    expect(container.querySelector("#clientId")).not.toBeNull()
+    expect(state.record).toHaveBeenCalledWith({ name: "setup_route", props: { route: "manual" } })
+  })
 })
 
 describe("Connect tenant on the desktop", () => {
