@@ -596,7 +596,7 @@ function ChannelDialog({ tenant, channel, open, onClose, onSaved }: { tenant: Te
           {kind === "webhook" && (
             <>
               <div className="grid gap-3 sm:grid-cols-2">
-                <label className="block text-sm text-gray-700">Secret header name (optional)<Input className="mt-1" maxLength={64} value={headerName} disabled={clearSecret} onChange={(event) => setHeaderName(event.target.value)} /></label>
+                <label className="block text-sm text-gray-700">Secret header name (optional)<Input className="mt-1" maxLength={64} value={headerName} disabled={clearSecret || signRequests} onChange={(event) => setHeaderName(event.target.value)} /></label>
                 <label className="block text-sm text-gray-700">Secret value<Input className="mt-1" type="password" autoComplete="off" maxLength={2000} value={headerValue} disabled={clearSecret} placeholder={channel?.hasSecret ? "Leave empty to keep the current secret" : undefined} onChange={(event) => setHeaderValue(event.target.value)} /></label>
               </div>
               {channel?.hasSecret && (
@@ -607,10 +607,10 @@ function ChannelDialog({ tenant, channel, open, onClose, onSaved }: { tenant: Te
               )}
               <label className="flex items-center gap-2 text-sm text-gray-700">
                 <input type="checkbox" className="size-4 accent-coral-600" checked={signRequests} disabled={clearSecret} onChange={(event) => setSignRequests(event.target.checked)} />
-                Sign requests with the secret value (HMAC). Needs a secret value; the header name stays optional.
+                Sign requests with the secret value (HMAC)
               </label>
               {secretHint && <p className="text-xs text-amber-700" role="status">{secretHint}</p>}
-              <p className="text-xs text-gray-500">The secret value is stored on this computer, sent only to your endpoint, and never shown again.</p>
+              <p className="text-xs text-gray-500">{signRequests ? "The secret is only used to sign requests and is never sent." : "The secret value is stored on this computer, sent only to your endpoint, and never shown again."}</p>
             </>
           )}
           {kind === "email" && (

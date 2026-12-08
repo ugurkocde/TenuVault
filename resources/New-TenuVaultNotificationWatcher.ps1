@@ -247,6 +247,29 @@ $graphRoleNames = @("DeviceManagementApps.Read.All")
 if ($IncludeConditionalAccess) { $graphRoleNames += "AuditLog.Read.All" }
 if ($IncludeMailSend) { $graphRoleNames += "Mail.Send" }
 
+function Assert-TvPublicWebhookUrl {
+    param([string]$Url)
+    $message = "Enter a full public https webhook URL without embedded credentials."
+    $uri = $null
+    if ($Url.Length -gt 2000 -or -not [uri]::TryCreate($Url, [UriKind]::Absolute, [ref]$uri) -or
+        $uri.Scheme -ne "https" -or -not $uri.Host -or $uri.UserInfo) { throw $message }
+
+    $hostName = $uri.IdnHost.TrimEnd('.')
+    if ($hostName -eq "localhost" -or $hostName.EndsWith(".localhost", [StringComparison]::OrdinalIgnoreCase)) { throw $message }
+    $address = $null
+    if (-not [Net.IPAddress]::TryParse($hostName, [ref]$address)) { return }
+    if ($address.IsIPv4MappedToIPv6) { $address = $address.MapToIPv4() }
+    $bytes = $address.GetAddressBytes()
+    if ($bytes.Length -eq 4) {
+        $a = $bytes[0]
+        $b = $bytes[1]
+        if ($a -in @(0, 10, 127) -or ($a -eq 100 -and $b -ge 64 -and $b -le 127) -or
+            ($a -eq 169 -and $b -eq 254) -or ($a -eq 172 -and $b -ge 16 -and $b -le 31) -or
+            ($a -eq 192 -and $b -eq 168)) { throw $message }
+    } elseif ($address.Equals([Net.IPAddress]::IPv6Any) -or [Net.IPAddress]::IsLoopback($address) -or
+        ($bytes[0] -band 0xfe) -eq 0xfc -or $address.IsIPv6LinkLocal) { throw $message }
+}
+
 # Validate every input before the first Azure write, so a typo cannot leave a half
 # configured watcher behind.
 if ($TenantId -notmatch '^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$') {
@@ -256,8 +279,9 @@ if ($StorageAccountName -notmatch '^[a-z0-9]{3,24}$') {
     throw "Storage account name '$StorageAccountName' is invalid: use 3 to 24 lower case letters and digits."
 }
 foreach ($pair in @(@("WebhookUrl", $WebhookUrl), @("TeamsWebhookUrl", $TeamsWebhookUrl))) {
-    if ($pair[1] -and $pair[1] -notmatch "^https://") {
-        throw "-$($pair[0]) must use https. Notification deliveries carry tenant names and change summaries."
+    if ($pair[1]) {
+        try { Assert-TvPublicWebhookUrl $pair[1] }
+        catch { throw "-$($pair[0]): $($_.Exception.Message)" }
     }
 }
 if ($MailSender -and $MailSender -notmatch "^[^@\s]+@[^@\s]+$") {

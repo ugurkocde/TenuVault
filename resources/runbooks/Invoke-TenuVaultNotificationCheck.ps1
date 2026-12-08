@@ -2115,7 +2115,7 @@ function Get-TvBlobText {
 function Read-TvProfileFreshness {
     param(
         [string]$ContainerUri, [string]$Token, [string]$TenantId, [string]$TenantName,
-        [DateTime]$Now, [object]$Previous, [scriptblock]$RenewLease
+        [DateTime]$Now, [object]$Previous, [scriptblock]$RenewLease, [string]$RecoveryFloor
     )
     $prefix = "cloud-backup-status-$($TenantId.Substring(0, 8).ToLowerInvariant())-"
     $pattern = '^' + [regex]::Escape($prefix) + '([a-z0-9][a-z0-9-]{0,23})\.json$'
@@ -2154,8 +2154,11 @@ function Read-TvProfileFreshness {
             $grace = [Math]::Max(6, $expected / 4.0)
             $age = ($Now - [DateTimeOffset]::Parse($anchor).UtcDateTime).TotalHours
             if ($age -gt ($expected + $grace) -and $lastMissed -ne $key) {
-                $events.Add((New-TenuVaultMissedBackupEvent -TenantId $TenantId -TenantName $TenantName -OccurredAt $Now `
-                    -LastBackupAt $anchor -ThresholdHours $expected -ExpectedEveryHours $expected -BackupProfile $profileName))
+                $lateSince = ConvertTo-TvIso ([DateTimeOffset]::Parse($anchor).UtcDateTime.AddHours($expected + $grace))
+                if (-not $RecoveryFloor -or [StringComparer]::Ordinal.Compare($lateSince, $RecoveryFloor) -gt 0) {
+                    $events.Add((New-TenuVaultMissedBackupEvent -TenantId $TenantId -TenantName $TenantName -OccurredAt $Now `
+                        -LastBackupAt $anchor -ThresholdHours $expected -ExpectedEveryHours $expected -BackupProfile $profileName))
+                }
                 $lastMissed = $key
             }
             $profiles[$profileName] = [ordered]@{ anchor = $anchor; lastMissedKey = $lastMissed }
@@ -2207,10 +2210,11 @@ function ConvertTo-TvPsObject {
 function Set-TvBlobText {
     param(
         [Parameter(Mandatory)][string]$Uri, [Parameter(Mandatory)][string]$Token,
-        [Parameter(Mandatory)][string]$Text, [string]$LeaseId
+        [Parameter(Mandatory)][string]$Text, [string]$LeaseId, [switch]$CreateOnly
     )
     $headers = @{ "x-ms-blob-type" = "BlockBlob" }
     if ($LeaseId) { $headers["x-ms-lease-id"] = $LeaseId }
+    if ($CreateOnly) { $headers["If-None-Match"] = "*" }
     Invoke-TvStorageRequest -Uri $Uri -Method Put -Token $Token -Headers $headers `
         -BodyBytes ([Text.Encoding]::UTF8.GetBytes($Text)) -ContentType "application/json; charset=utf-8" | Out-Null
 }
@@ -2328,7 +2332,8 @@ function Add-TvDeliveryFailure {
     param(
         [Parameter(Mandatory)][object]$Entry,
         [Parameter(Mandatory)][string]$Destination,
-        [Parameter(Mandatory)][string]$ErrorText
+        [Parameter(Mandatory)][string]$ErrorText,
+        [switch]$Permanent
     )
     $attemptsByChannel = $Entry.attemptsByChannel
     $channelAttempts = 0
@@ -2339,7 +2344,7 @@ function Add-TvDeliveryFailure {
     $Entry.lastError = "${Destination}: $(Get-TvSafeError $ErrorText)"
     # Exhaustion is per destination: only this destination stops being attempted.
     # Other intended destinations keep their own lifecycle on the same entry.
-    if ($channelAttempts -ge 5 -and -not $Entry.deadChannels.Contains($Destination)) {
+    if (($Permanent -or $channelAttempts -ge 5) -and -not $Entry.deadChannels.Contains($Destination)) {
         $Entry.deadChannels.Add($Destination)
     }
     return $channelAttempts
@@ -2356,6 +2361,69 @@ function Get-TvOutboxTerminalState {
     }
     if ($Entry.deliveredChannels.Count -gt 0) { return "sent" }
     return "dead"
+}
+
+function Assert-TvPublicWebhookUrl {
+    param([string]$Url)
+    $message = "Enter a full public https webhook URL without embedded credentials."
+    $uri = $null
+    if ($Url.Length -gt 2000 -or -not [uri]::TryCreate($Url, [UriKind]::Absolute, [ref]$uri) -or
+        $uri.Scheme -ne "https" -or -not $uri.Host -or $uri.UserInfo) { throw $message }
+
+    $hostName = $uri.IdnHost.TrimEnd('.')
+    if ($hostName -eq "localhost" -or $hostName.EndsWith(".localhost", [StringComparison]::OrdinalIgnoreCase)) { throw $message }
+    $address = $null
+    if (-not [Net.IPAddress]::TryParse($hostName, [ref]$address)) { return }
+    if ($address.IsIPv4MappedToIPv6) { $address = $address.MapToIPv4() }
+    $bytes = $address.GetAddressBytes()
+    if ($bytes.Length -eq 4) {
+        $a = $bytes[0]
+        $b = $bytes[1]
+        if ($a -in @(0, 10, 127) -or ($a -eq 100 -and $b -ge 64 -and $b -le 127) -or
+            ($a -eq 169 -and $b -eq 254) -or ($a -eq 172 -and $b -ge 16 -and $b -le 31) -or
+            ($a -eq 192 -and $b -eq 168)) { throw $message }
+    } elseif ($address.Equals([Net.IPAddress]::IPv6Any) -or [Net.IPAddress]::IsLoopback($address) -or
+        ($bytes[0] -band 0xfe) -eq 0xfc -or $address.IsIPv6LinkLocal) { throw $message }
+}
+
+function Get-TvHttpStatus {
+    param([System.Exception]$Exception)
+    if ($Exception.Data.Contains("TvHttpStatus")) { return [int]$Exception.Data["TvHttpStatus"] }
+    if ($Exception.Response) { return [int]$Exception.Response.StatusCode }
+    return 0
+}
+
+function Get-TvResponseRetryAfter {
+    param($Response)
+    if ($Response -and $Response.Headers) {
+        $retryAfter = Get-TvProp $Response.Headers "RetryAfter"
+        if ($retryAfter) { return $retryAfter.ToString() }
+        if ($Response.Headers -is [System.Collections.IDictionary] -or $Response.Headers -is [Net.WebHeaderCollection]) {
+            return [string](@($Response.Headers["Retry-After"])[0])
+        }
+    }
+}
+
+function Get-TvRetryAfterSeconds {
+    param([System.Exception]$Exception, [double]$Fallback)
+    $header = if ($Exception.Data.Contains("TvRetryAfter")) { $Exception.Data["TvRetryAfter"] }
+        else { Get-TvResponseRetryAfter $Exception.Response }
+    $seconds = 0.0
+    if ($header -match '^\d+$' -and [double]::TryParse($header, [ref]$seconds)) { return $seconds }
+    $date = [DateTimeOffset]::MinValue
+    if ($header -match "[A-Za-z]{3}" -and [DateTimeOffset]::TryParse($header, [Globalization.CultureInfo]::InvariantCulture,
+        [Globalization.DateTimeStyles]::AssumeUniversal, [ref]$date)) {
+        return [Math]::Max(0, ($date - [DateTimeOffset]::UtcNow).TotalSeconds)
+    }
+    return $Fallback
+}
+
+function New-TvHttpError {
+    param([string]$Message, [int]$Status, $Response)
+    $exception = [InvalidOperationException]::new($Message)
+    $exception.Data["TvHttpStatus"] = $Status
+    $exception.Data["TvRetryAfter"] = Get-TvResponseRetryAfter $Response
+    return $exception
 }
 
 function Send-TvWebhook {
@@ -2376,7 +2444,7 @@ function Send-TvWebhook {
         -Body ([Text.Encoding]::UTF8.GetBytes($body)) -ContentType "application/json; charset=utf-8" `
         -UseBasicParsing -TimeoutSec 30
     if ([int]$response.StatusCode -lt 200 -or [int]$response.StatusCode -ge 300) {
-        throw "Webhook delivery failed with HTTP $([int]$response.StatusCode)."
+        throw (New-TvHttpError "Webhook delivery failed with HTTP $([int]$response.StatusCode)." ([int]$response.StatusCode) $response)
     }
 }
 
@@ -2389,7 +2457,7 @@ function Send-TvTeams {
         -Body ([Text.Encoding]::UTF8.GetBytes($payload)) -ContentType "application/json; charset=utf-8" `
         -UseBasicParsing -TimeoutSec 30
     if ([int]$response.StatusCode -lt 200 -or [int]$response.StatusCode -ge 300) {
-        throw "Teams delivery failed with HTTP $([int]$response.StatusCode)."
+        throw (New-TvHttpError "Teams delivery failed with HTTP $([int]$response.StatusCode)." ([int]$response.StatusCode) $response)
     }
 }
 
@@ -2451,7 +2519,7 @@ function Send-TvRawMail {
                 if ($code -or $messageText) { $detail = Get-TvSafeError "$code $messageText" }
             } catch { }
         }
-        if ($statusCode -gt 0) { throw "Mail send as $From failed with HTTP $statusCode. $detail" }
+        if ($statusCode -gt 0) { throw (New-TvHttpError "Mail send as $From failed with HTTP $statusCode. $detail" $statusCode $_.Exception.Response) }
         throw "Mail send as $From failed. $detail"
     }
 }
@@ -2825,7 +2893,8 @@ function Invoke-TvAuditIngestion {
         [AllowNull()][AllowEmptyString()][string]$GraphToken,
         [AllowNull()][AllowEmptyString()][string]$TokenError,
         [Parameter(Mandatory)][scriptblock]$Map,
-        [Parameter(Mandatory)][scriptblock]$RenewLease
+        [Parameter(Mandatory)][scriptblock]$RenewLease,
+        [string]$RecoveryFloor
     )
     $messages = [System.Collections.Generic.List[string]]::new()
     $graphHeaders = @{ Authorization = "Bearer $GraphToken"; ConsistencyLevel = "eventual" }
@@ -2835,6 +2904,9 @@ function Invoke-TvAuditIngestion {
     $newestSeenIso = $WatermarkIso
     $capReached = $false
     $pageCount = 0
+    $throttleRetries = 0
+    $throttleWait = 0
+    $retryThrottledPage = $false
     $currentContinuation = if ($Continuation) { $Continuation } else { $null }
     if ($currentContinuation -and -not (Test-TvGraphUrl $currentContinuation)) {
         $messages.Add("The saved $Label audit continuation is not a Microsoft Graph address. It is ignored and the overlap query is used.")
@@ -2854,8 +2926,18 @@ function Invoke-TvAuditIngestion {
         try {
             $page = Invoke-RestMethod -Uri $nextUri -Headers $graphHeaders -Method Get -TimeoutSec 60
         } catch {
-            $pageStatusCode = 0
-            if ($_.Exception.Response) { $pageStatusCode = [int]$_.Exception.Response.StatusCode }
+            $pageStatusCode = Get-TvHttpStatus $_.Exception
+            if ($pageStatusCode -eq 429) {
+                $delay = [Math]::Ceiling((Get-TvRetryAfterSeconds $_.Exception ([Math]::Pow(2, $throttleRetries))))
+                if ($throttleRetries -lt 2 -and $delay -le (15 - $throttleWait)) {
+                    $throttleRetries++
+                    $throttleWait += $delay
+                    Start-Sleep -Seconds $delay
+                    $pageCount--
+                    continue
+                }
+                $retryThrottledPage = $true
+            }
             if ($resumed -and $pageStatusCode -eq 400) {
                 # A stored continuation can expire. Discard it and restart once
                 # from the fresh overlap query inside the same run.
@@ -2877,6 +2959,7 @@ function Invoke-TvAuditIngestion {
             if ($null -eq $rawEvent) { continue }
             $seenCount++
             $rawAt = ConvertTo-TvIso (Get-TvProp $rawEvent "activityDateTime")
+            if ($RecoveryFloor -and (-not $rawAt -or [StringComparer]::Ordinal.Compare($rawAt, $RecoveryFloor) -le 0)) { continue }
             if ($rawAt -and [StringComparer]::Ordinal.Compare($rawAt, $newestSeenIso) -gt 0) { $newestSeenIso = $rawAt }
             $change = & $Map $rawEvent
             if (-not $change) { continue }
@@ -2895,7 +2978,7 @@ function Invoke-TvAuditIngestion {
             }
         }
     }
-    if ($ingestionError) {
+    if ($ingestionError -and -not $retryThrottledPage) {
         $newChanges.Clear()
         $newestSeenIso = $WatermarkIso
     } else {
@@ -3015,9 +3098,6 @@ try {
     if (-not $tenantId) { throw "Automation variable TenuVaultTenantId is not set." }
     if (-not $storageAccount) { throw "Automation variable TenuVaultStorageAccount is not set." }
     $alertRulesVariable = Get-TvAutomationVariable "TenuVaultAlertRules"
-
-    if ($webhookUrl -and $webhookUrl -notmatch "^https://") { throw "TenuVaultWebhookUrl must use https." }
-    if ($teamsWebhookUrl -and $teamsWebhookUrl -notmatch "^https://") { throw "TenuVaultTeamsWebhookUrl must use https." }
 
 
     # Storage first: state, lease and queued deliveries must keep working when
@@ -3141,8 +3221,12 @@ try {
             recentAuditIds = @(); sentEventIds = @(); lastMissedKey = $null; continuation = $null
             pendingEnvelopes = @(); deadEnvelopes = @(); mailVerified = $false; mailVerifiedSender = $null; mailVerifiedAt = $null
         }
-        Set-TvBlobText -Uri $stateBlobUri -Token $storageToken -Text (ConvertTo-TenuVaultCanonicalJson $initialState)
-        $existingStateText = Get-TvBlobText -Uri $stateBlobUri -Token $storageToken
+        try {
+            Set-TvBlobText -Uri $stateBlobUri -Token $storageToken -Text (ConvertTo-TenuVaultCanonicalJson $initialState) -CreateOnly
+        } catch {
+            if ((Get-TvHttpStatus $_.Exception) -ne 412) { throw }
+            # The other run created the blob. Read its state after taking the lease.
+        }
     }
 
     $leaseId = [Guid]::NewGuid().ToString()
@@ -3162,19 +3246,31 @@ try {
     }
 
     $stateText = Get-TvBlobText -Uri $stateBlobUri -Token $storageToken
-    $state = if ($stateText) { ConvertFrom-TvJson $stateText } else { $null }
-    $stateTenantId = if ($state) { Get-TvText (Get-TvProp $state "tenantId") } else { $null }
+    $state = $null
+    try { $state = ConvertFrom-TvJson $stateText } catch { }
+    $stateTenantId = Get-TvText (Get-TvProp $state "tenantId")
     if ($stateTenantId -and $stateTenantId.ToLowerInvariant() -ne $tenantId.ToLowerInvariant()) {
         throw "State tenant does not match TenuVaultTenantId. Refusing to run against the wrong tenant state."
     }
-    $watermarkIso = if ($state) { ConvertTo-TvIso (Get-TvProp $state "watermark") } else { $null }
-    if (-not $watermarkIso) { $watermarkIso = ConvertTo-TvIso $runAt.AddHours(-1) }
+    $watermarkIso = ConvertTo-TvIso (Get-TvProp $state "watermark")
+    $recoveryFloor = ConvertTo-TvIso (Get-TvProp $state "recoveryFloor")
+    if ($state -isnot [pscustomobject] -or -not $watermarkIso) {
+        Write-Warning "Watcher state.json is unreadable. Starting new delivery history from this run."
+        if ($stateText) {
+            $corruptName = "state.corrupt-$($runAt.ToString('yyyyMMddTHHmmssfffffffZ')).json"
+            try { Set-TvBlobText -Uri "$stateContainerUri/$corruptName" -Token $storageToken -Text $stateText -CreateOnly }
+            catch { Write-Warning "Could not preserve a copy of the unreadable watcher state." }
+        }
+        $state = $null
+        $recoveryFloor = $runAtIso
+        $watermarkIso = $runAtIso
+    }
 
     $recentById = Get-TvRecentById -State $state -Name "recentAuditIds" -WatermarkIso $watermarkIso
     # The Entra audit log keeps its own position. A watcher that starts watching
     # Conditional Access begins an hour back, like a new watcher does for Intune.
     $entraWatermarkIso = if ($state) { ConvertTo-TvIso (Get-TvProp $state "entraWatermark") } else { $null }
-    if (-not $entraWatermarkIso) { $entraWatermarkIso = ConvertTo-TvIso $runAt.AddHours(-1) }
+    if (-not $entraWatermarkIso) { $entraWatermarkIso = if ($recoveryFloor) { $recoveryFloor } else { ConvertTo-TvIso $runAt.AddHours(-1) } }
     $entraRecentById = Get-TvRecentById -State $state -Name "entraRecentAuditIds" -WatermarkIso $entraWatermarkIso
     $entraContinuation = if ($state) { Get-TvText (Get-TvProp $state "entraContinuation") } else { $null }
     $sentEventIds = [System.Collections.Generic.List[string]]::new()
@@ -3230,6 +3326,13 @@ try {
     Add-TvSavedEnvelopes -State $state -ListName "deadEnvelopes" -TargetList $deadEnvelopes `
         -DefaultIntendedChannels @($configuredDestinations.ToArray())
 
+    $destinationCooldowns = @{}
+    $savedCooldowns = Get-TvProp $state "destinationCooldowns"
+    foreach ($destination in $configuredDestinations) {
+        $until = ConvertTo-TvIso (Get-TvProp $savedCooldowns $destination)
+        if ($until -and [StringComparer]::Ordinal.Compare($until, $runAtIso) -gt 0) { $destinationCooldowns[$destination] = $until }
+    }
+
     # Builds the full state object from the live collections. Used for every save,
     # so the pre delivery save and the final save can never drift apart in shape.
     $buildState = {
@@ -3243,6 +3346,7 @@ try {
             tenantId = $tenantId.ToLowerInvariant()
             configVersion = $configVersion
             watermark = $watermarkIso
+            recoveryFloor = $recoveryFloor
             recentAuditIds = $recentTrimmed
             sentEventIds = $sentArr
             lastMissedKey = $lastMissedKey
@@ -3256,6 +3360,7 @@ try {
             entraWatermark = $(if ($watchConditionalAccess) { $entraWatermarkIso } else { $null })
             entraRecentAuditIds = @(if ($watchConditionalAccess) { $entraRecentTrimmed })
             entraContinuation = $(if ($watchConditionalAccess) { $entraContinuation } else { $null })
+            destinationCooldowns = [pscustomobject]$destinationCooldowns
             pendingEnvelopes = @($pendingEnvelopes.ToArray())
             deadEnvelopes = $deadArr
             mailVerified = $mailVerified
@@ -3364,12 +3469,13 @@ try {
     $priorRecent = @{}
     foreach ($priorId in $recentById.Keys) { $priorRecent[[string]$priorId] = $true }
     $filterFrom = ConvertTo-TvIso ([DateTimeOffset]::Parse($watermarkIso).UtcDateTime.AddMinutes(-30))
+    if ($recoveryFloor -and [StringComparer]::Ordinal.Compare($filterFrom, $recoveryFloor) -lt 0) { $filterFrom = $recoveryFloor }
     $select = "id,displayName,componentName,actor,activity,activityDateTime,activityType,activityOperationType,activityResult,category,resources"
     # No $orderby: with it, Graph scans the whole audit history from the oldest event and answers
     # with empty pages until it reaches the window. Alerts are sorted after reading.
     $query = "`$select=$([uri]::EscapeDataString($select))&`$filter=$([uri]::EscapeDataString("activityDateTime gt $filterFrom and activityOperationType ne 'Get' and activityOperationType ne 'Search'"))&`$top=200"
     $intuneResult = Invoke-TvAuditIngestion -Label "Intune" -FreshUri "https://graph.microsoft.com/beta/deviceManagement/auditEvents?$query" `
-        -Continuation $continuation -PriorIds $priorRecent -WatermarkIso $watermarkIso -GraphToken $graphToken -TokenError $graphTokenError `
+        -Continuation $continuation -PriorIds $priorRecent -WatermarkIso $watermarkIso -GraphToken $graphToken -TokenError $graphTokenError -RecoveryFloor $recoveryFloor `
         -Map { param($raw) ConvertFrom-TenuVaultAuditEvent $raw } -RenewLease $renewLease
     foreach ($message in $intuneResult.Messages) { Write-Output $message }
     $newChanges = $intuneResult.Changes
@@ -3385,11 +3491,12 @@ try {
         $entraPrior = @{}
         foreach ($priorId in $entraRecentById.Keys) { $entraPrior[[string]$priorId] = $true }
         $entraFrom = ConvertTo-TvIso ([DateTimeOffset]::Parse($entraWatermarkIso).UtcDateTime.AddMinutes(-30))
+        if ($recoveryFloor -and [StringComparer]::Ordinal.Compare($entraFrom, $recoveryFloor) -lt 0) { $entraFrom = $recoveryFloor }
         $entraSelect = "id,activityDateTime,activityDisplayName,category,operationType,result,loggedByService,initiatedBy,targetResources"
         $entraFilter = "(loggedByService eq 'Conditional Access' or startswith(activityDisplayName,'Authentication Strength')) and activityDateTime gt $entraFrom"
         $entraQuery = "`$select=$([uri]::EscapeDataString($entraSelect))&`$filter=$([uri]::EscapeDataString($entraFilter))&`$orderby=$([uri]::EscapeDataString('activityDateTime asc'))&`$top=200"
         $entraResult = Invoke-TvAuditIngestion -Label "Conditional Access" -FreshUri "https://graph.microsoft.com/v1.0/auditLogs/directoryAudits?$entraQuery" `
-            -Continuation $entraContinuation -PriorIds $entraPrior -WatermarkIso $entraWatermarkIso -GraphToken $graphToken -TokenError $graphTokenError `
+            -Continuation $entraContinuation -PriorIds $entraPrior -WatermarkIso $entraWatermarkIso -GraphToken $graphToken -TokenError $graphTokenError -RecoveryFloor $recoveryFloor `
             -Map { param($raw) ConvertFrom-TenuVaultEntraAuditEvent $raw } -RenewLease $renewLease
         foreach ($message in $entraResult.Messages) { Write-Output $message }
         $entraChanges = $entraResult.Changes
@@ -3427,7 +3534,11 @@ try {
     # never block the rest of the run.
     $outcomeRead = Read-TvBackupOutcomes -ContainerUri $resultsContainerUri -Token $storageToken -TenantId $tenantId -TenantName $tenantName `
         -RenewLease { Update-TvStateLease -LeaseQueryUri $leaseQueryUri -Token $storageToken -LeaseId $leaseId }
-    foreach ($envelope in $outcomeRead.Envelopes) { $candidateEnvelopes.Add($envelope) }
+    foreach ($envelope in $outcomeRead.Envelopes) {
+        if (-not $recoveryFloor -or [StringComparer]::Ordinal.Compare($envelope.occurredAt, $recoveryFloor) -gt 0) {
+            $candidateEnvelopes.Add($envelope)
+        }
+    }
     foreach ($folder in $outcomeRead.FailedFolders) { if (-not $failedBackupFolders.Contains($folder)) { $failedBackupFolders.Add($folder) } }
     $processedOutcomeNames = $outcomeRead.Processed
     $ignoredOutcomes = $outcomeRead.Ignored
@@ -3489,12 +3600,15 @@ try {
         $missedEvent = New-TenuVaultMissedBackupEvent -TenantId $tenantId -TenantName $tenantName `
             -OccurredAt $runAtIso -LastBackupAt $newestBackupIso -ThresholdHours $missedBackupHours
         $missedKeyToSet = "missed:$(if ($newestBackupIso) { $newestBackupIso } else { 'none' }):$missedBackupHours"
-        $candidateEnvelopes.Add($missedEvent)
+        $lateSince = if ($newestBackup) { ConvertTo-TvIso $newestBackup.AddHours($missedBackupHours) } else { $null }
+        if (-not $recoveryFloor -or ($lateSince -and [StringComparer]::Ordinal.Compare($lateSince, $recoveryFloor) -gt 0)) {
+            $candidateEnvelopes.Add($missedEvent)
+        }
     }
 
     try {
         $profileCheck = Read-TvProfileFreshness -ContainerUri "https://$storageAccount.blob.core.windows.net/intune-backups" `
-            -Token $storageToken -TenantId $tenantId -TenantName $tenantName -Now $runAt -Previous $profileFreshness -RenewLease $renewLease
+            -Token $storageToken -TenantId $tenantId -TenantName $tenantName -Now $runAt -Previous $profileFreshness -RenewLease $renewLease -RecoveryFloor $recoveryFloor
         $profileFreshness = $profileCheck.Profiles
         foreach ($event in $profileCheck.Events) { $candidateEnvelopes.Add($event) }
     } catch {
@@ -3563,6 +3677,16 @@ try {
     # eligible (for example configured mail that is not verified yet) is not
     # attempted, consumes no attempts, and keeps the envelope pending.
     $newlyExhausted = [System.Collections.Generic.List[string]]::new()
+    $rejectedDestinations = @{}
+    foreach ($target in @(@("webhook", $webhookUrl), @("teams", $teamsWebhookUrl))) {
+        if ($target[1]) {
+            try { Assert-TvPublicWebhookUrl $target[1] }
+            catch {
+                $rejectedDestinations[$target[0]] = $_.Exception.Message
+                Write-Warning "The $($target[0]) notification destination was rejected: $($_.Exception.Message)"
+            }
+        }
+    }
     $eligibleDestinations = [System.Collections.Generic.List[string]]::new()
     if ($webhookUrl) { $eligibleDestinations.Add("webhook") }
     if ($teamsWebhookUrl) { $eligibleDestinations.Add("teams") }
@@ -3588,9 +3712,13 @@ try {
                 if ($deliveredChannels.Contains($destination)) { continue }
                 if ($pendingEntry.deadChannels.Contains($destination)) { continue }
                 if (-not $eligibleDestinations.Contains($destination)) { continue }
+                if ($destinationCooldowns.ContainsKey($destination) -and -not $rejectedDestinations.ContainsKey($destination)) { continue }
                 Update-TvStateLease -LeaseQueryUri $leaseQueryUri -Token $storageToken -LeaseId $leaseId
                 $sendError = $null
                 try {
+                    if ($rejectedDestinations.ContainsKey($destination)) {
+                        throw (New-TvHttpError $rejectedDestinations[$destination] 400 $null)
+                    }
                     switch ($destination) {
                         "webhook" { Send-TvWebhook -Envelope $envelope -Url $webhookUrl -Secret $webhookSecret }
                         "teams" { Send-TvTeams -Envelope $envelope -Url $teamsWebhookUrl -Layout $teamsCardLayout }
@@ -3603,9 +3731,20 @@ try {
                     $deliveredChannels.Add($destination)
                     & $saveState
                 } else {
+                    $status = Get-TvHttpStatus $sendError.Exception
+                    if ($status -eq 429) {
+                        $seconds = [Math]::Min(3600, (Get-TvRetryAfterSeconds $sendError.Exception 30))
+                        $destinationCooldowns[$destination] = ConvertTo-TvIso ([DateTime]::UtcNow.AddSeconds($seconds))
+                        $pendingEntry.lastError = "${destination}: HTTP 429. Delivery will retry after cooldown."
+                        Write-Output $pendingEntry.lastError
+                        if (-not $lastError) { $lastError = $pendingEntry.lastError }
+                        & $saveState
+                        continue
+                    }
+                    $permanent = $status -in @(400, 401, 403, 404, 410, 413, 422)
                     $channelAttempts = Add-TvDeliveryFailure -Entry $pendingEntry -Destination $destination `
-                        -ErrorText $sendError.Exception.Message
-                    if ($channelAttempts -eq 5) { $newlyExhausted.Add("${destination}: $(Get-TvSafeError $sendError.Exception.Message)") }
+                        -ErrorText $sendError.Exception.Message -Permanent:$permanent
+                    if ($channelAttempts -eq 5 -and -not $permanent) { $newlyExhausted.Add("${destination}: $(Get-TvSafeError $sendError.Exception.Message)") }
                     Write-Output "Delivery to $destination failed for event $($eventIdValue.Substring(0, 12)) attempt ${channelAttempts}: $($pendingEntry.lastError)"
                     if (-not $lastError) { $lastError = $pendingEntry.lastError }
                     & $saveState

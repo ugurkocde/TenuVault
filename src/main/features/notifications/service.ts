@@ -32,6 +32,7 @@ import {
 
 const DELIVERY_TIMEOUT_MS = 10_000
 const MAX_ATTEMPTS = 5
+const MAX_COOLDOWN_MS = 3_600_000
 const RETRY_BACKOFF_MS = [30_000, 120_000, 600_000, 1_800_000]
 const MAX_AUDIT_EVENTS_PER_POLL = 500
 const AUDIT_OVERLAP_MS = 30 * 60_000
@@ -39,6 +40,7 @@ const AUDIT_GAP_NOTICE_MS = 48 * 3_600_000
 
 export interface NotificationOptions {
   sleep?: (ms: number) => Promise<void>
+  signal?: AbortSignal
 }
 
 export function brief(message: string): string {
@@ -242,20 +244,43 @@ function pruneOutbox(deps: FeatureDeps, tenantId: string): void {
 }
 
 const flushing = new WeakMap<FeatureDeps, Set<string>>()
+const cooldowns = new WeakMap<FeatureDeps, Map<string, number>>()
+
+function cooldownMs(header: string | null | undefined, now: number): number {
+  const value = header?.trim()
+  const delay = value && /^\d+$/.test(value) ? Number(value) * 1000 : value && /[A-Za-z]{3}/.test(value) ? Date.parse(value) - now : NaN
+  return Number.isNaN(delay) ? RETRY_BACKOFF_MS[0]! : Math.min(MAX_COOLDOWN_MS, Math.max(0, delay))
+}
+
+export async function flushNotificationOutboxes(deps: FeatureDeps, signal: AbortSignal): Promise<void> {
+  for (const tenantId of deps.tenants()) {
+    if (signal.aborted) return
+    if (await licensed(deps, tenantId)) await flushOutbox(deps, tenantId, { signal })
+  }
+}
 
 /** Attempts every due pending intent of a tenant, oldest first. Failures reschedule with backoff. */
-export async function flushOutbox(deps: FeatureDeps, tenantId: string, _options: NotificationOptions = {}): Promise<{ sent: number; failed: number }> {
+export async function flushOutbox(deps: FeatureDeps, tenantId: string, options: NotificationOptions = {}): Promise<{ sent: number; failed: number }> {
   const tenant = tenantId.toLowerCase()
   const active = flushing.get(deps) ?? new Set<string>()
   flushing.set(deps, active)
   if (active.has(tenant)) return { sent: 0, failed: 0 }
   active.add(tenant)
+  const cooldown = cooldowns.get(deps) ?? new Map<string, number>()
+  cooldowns.set(deps, cooldown)
+  const throttled = new Set<string>()
   let sent = 0
   let failed = 0
   try {
     const now = deps.now()
     const due = outboxOf(deps, tenant).filter((entry) => entry.state === "pending" && Date.parse(entry.nextAttemptAt) <= now.getTime())
+    for (const [channelKey, until] of cooldown) {
+      if (until <= now.getTime()) cooldown.delete(channelKey)
+    }
     for (const entry of due) {
+      if (options.signal?.aborted) break
+      const channelKey = `${tenant}:${entry.channelId}`
+      if (throttled.has(channelKey) || (cooldown.get(channelKey) ?? 0) > now.getTime()) continue
       const channel = channelsOf(deps, tenant).find((candidate) => candidate.id === entry.channelId)
       if (!channel) {
         deps.records.update<OutboxRecord>(DOMAINS.notificationOutbox, tenant, entry.id, (value) => ({ ...value, state: "failed", lastError: "The channel was removed." }), { actor: null, reason: "Channel removed before delivery" })
@@ -265,13 +290,22 @@ export async function flushOutbox(deps: FeatureDeps, tenantId: string, _options:
       if (!channel.enabled) continue
       // Graph backed channels pause while signed out instead of burning their attempts.
       if (channel.kind === "email" && !deps.actor(tenant)) continue
-      const result = await deliverToChannel(deps, tenant, channel, entry.envelope)
+      const { retryAfter, permanent, ...result } = await attemptChannelDelivery(deps, tenant, channel, entry.envelope, undefined, options.signal)
+      if (options.signal?.aborted) break
       recordChannelDelivery(deps, tenant, channel.id, result)
+      if (result.status === 429) {
+        const responseAt = deps.now().getTime()
+        const until = responseAt + cooldownMs(retryAfter, responseAt)
+        cooldown.set(channelKey, until)
+        throttled.add(channelKey)
+        deps.records.update<OutboxRecord>(DOMAINS.notificationOutbox, tenant, entry.id, (value) => ({ ...value, lastError: result.error, lastStatus: result.status, nextAttemptAt: new Date(until).toISOString() }), { actor: null, reason: `Delivery to ${channel.title} was throttled` })
+        continue
+      }
       const attempts = entry.attempts + Math.max(1, result.attempts)
       if (result.ok) {
         deps.records.update<OutboxRecord>(DOMAINS.notificationOutbox, tenant, entry.id, (value) => ({ ...value, state: "sent", attempts, lastError: null, lastStatus: result.status, sentAt: deps.now().toISOString() }), { actor: null, reason: `Delivered to ${channel.title}` })
         sent++
-      } else if (attempts >= MAX_ATTEMPTS || !retryable(result.status)) {
+      } else if (attempts >= MAX_ATTEMPTS || permanent || !retryable(result.status)) {
         deps.records.update<OutboxRecord>(DOMAINS.notificationOutbox, tenant, entry.id, (value) => ({ ...value, state: "failed", attempts, lastError: result.error, lastStatus: result.status }), { actor: null, reason: `Delivery to ${channel.title} gave up: ${result.error ?? "unknown error"}` })
         failed++
       } else {
@@ -304,8 +338,15 @@ export function envelopeForChannel(envelope: NotificationEnvelope, channel: Chan
   return channel && resolveIncludeActor(channel, legacyPreference) ? envelope : redactAuditActor(envelope)
 }
 
+type ChannelDelivery = DeliveryResult & { retryAfter?: string | null; permanent?: boolean }
+
 /** Delivers one envelope to one channel, single attempt. Retries live in the outbox, not here. */
-export async function deliverToChannel(deps: FeatureDeps, tenantId: string, channel: ChannelRecord, event: NotificationEnvelope, layout?: CardLayout): Promise<DeliveryResult> {
+export async function deliverToChannel(deps: FeatureDeps, tenantId: string, channel: ChannelRecord, envelope: NotificationEnvelope, layout?: CardLayout): Promise<DeliveryResult> {
+  const { retryAfter: _retryAfter, permanent: _permanent, ...result } = await attemptChannelDelivery(deps, tenantId, channel, envelope, layout)
+  return result
+}
+
+async function attemptChannelDelivery(deps: FeatureDeps, tenantId: string, channel: ChannelRecord, event: NotificationEnvelope, layout?: CardLayout, signal?: AbortSignal): Promise<ChannelDelivery> {
   const at = deps.now().toISOString()
   const envelope = envelopeForChannel(event, channel, auditWatchOf(deps, tenantId)?.includeActor)
   const base = { at, test: envelope.test === true }
@@ -315,20 +356,21 @@ export async function deliverToChannel(deps: FeatureDeps, tenantId: string, chan
       deps.notify(text.title, text.body)
       return { ...base, ok: true, attempts: 1, status: null, error: null }
     }
-    if (channel.kind === "email") return await deliverEmail(deps, tenantId, channel, envelope, base)
+    if (channel.kind === "email") return await deliverEmail(deps, tenantId, channel, envelope, base, signal)
     if (!channel.url || !channel.url.startsWith("https://")) return { ...base, ok: false, attempts: 0, status: null, error: "The channel has no valid https URL." }
     // Teams cards follow the tenant's card layout; a test send can pass an unsaved one.
     const body = channel.kind === "teams" ? JSON.stringify(teamsWorkflowsPayload(envelope, styleFor(layout ?? layoutOf(deps, tenantId), envelope.type))) : canonicalJson(envelope)
     const headers: Record<string, string> = { "content-type": "application/json", "x-tenuvault-event-id": envelope.eventId }
-    if (channel.kind === "webhook" && channel.headerName && channel.headerValue) headers[channel.headerName] = channel.headerValue
+    if (channel.kind === "webhook" && !channel.signRequests && channel.headerName && channel.headerValue) headers[channel.headerName] = channel.headerValue
     if (channel.kind === "webhook" && channel.signRequests && channel.headerValue) {
       const timestamp = Math.floor(deps.now().getTime() / 1000)
       headers["x-tenuvault-timestamp"] = String(timestamp)
       headers["x-tenuvault-signature"] = signBody(channel.headerValue, timestamp, body)
     }
-    const response = await deps.externalFetch(channel.url, { method: "POST", headers, body, redirect: "error", signal: AbortSignal.timeout(DELIVERY_TIMEOUT_MS) })
+    const timeout = AbortSignal.timeout(DELIVERY_TIMEOUT_MS)
+    const response = await deps.externalFetch(channel.url, { method: "POST", headers, body, redirect: "error", signal: signal ? AbortSignal.any([signal, timeout]) : timeout })
     if (response.ok) return { ...base, ok: true, attempts: 1, status: response.status, error: null }
-    return { ...base, ok: false, attempts: 1, status: response.status, error: `The destination answered HTTP ${response.status}.` }
+    return { ...base, ok: false, attempts: 1, status: response.status, error: `The destination answered HTTP ${response.status}.`, ...(response.status === 429 ? { retryAfter: response.headers.get("retry-after") } : {}) }
   } catch (error) {
     return { ...base, ok: false, attempts: 1, status: null, error: brief(error instanceof Error ? error.message : String(error)) || "The destination could not be reached." }
   }
@@ -336,18 +378,20 @@ export async function deliverToChannel(deps: FeatureDeps, tenantId: string, chan
 
 type GraphItem = Record<string, unknown>
 
-async function deliverEmail(deps: FeatureDeps, tenantId: string, channel: ChannelRecord, envelope: NotificationEnvelope, base: { at: string; test: boolean }): Promise<DeliveryResult> {
+async function deliverEmail(deps: FeatureDeps, tenantId: string, channel: ChannelRecord, envelope: NotificationEnvelope, base: { at: string; test: boolean }, signal?: AbortSignal): Promise<ChannelDelivery> {
   const graph = await deps.graph(tenantId)
-  const recipients = await resolveRecipients(graph, channel)
-  if ("error" in recipients) return { ...base, ok: false, attempts: 1, status: null, error: recipients.error }
+  signal?.throwIfAborted()
+  const recipients = await resolveRecipients(graph, channel, signal)
+  signal?.throwIfAborted()
+  if ("error" in recipients) return { ...base, ok: false, attempts: 1, status: recipients.status ?? null, error: recipients.error, retryAfter: recipients.retryAfter, permanent: recipients.status === undefined }
   const message = {
     subject: emailSubject(envelope),
     body: { contentType: "HTML", content: emailHtml(envelope) },
     toRecipients: recipients.addresses.map((address) => ({ emailAddress: { address } })),
   }
-  const response = await graph("POST", "me/sendMail", { message, saveToSentItems: false } as unknown as Parameters<typeof graph>[2])
+  const response = await graph("POST", "me/sendMail", { message, saveToSentItems: false } as unknown as Parameters<typeof graph>[2], { noRetry: true })
   if (response.status >= 200 && response.status < 300) return { ...base, ok: true, attempts: 1, status: response.status, error: null }
-  return { ...base, ok: false, attempts: 1, status: response.status, error: brief(graphError(response.body as GraphItem, response.status)) }
+  return { ...base, ok: false, attempts: 1, status: response.status, error: brief(graphError(response.body as GraphItem, response.status)), retryAfter: response.retryAfter }
 }
 
 export function graphError(body: GraphItem, status: number): string {
@@ -356,18 +400,20 @@ export function graphError(body: GraphItem, status: number): string {
   return message ? `Microsoft Graph returned ${status}: ${message}` : `Microsoft Graph returned ${status}`
 }
 
+type RecipientResolution = { addresses: string[] } | { error: string; status?: number; retryAfter?: string | null }
+
 /**
  * Resolves channel recipients to addresses. Explicit and list addresses pass through;
  * picked groups expand through transitive members, guests excluded, capped.
  */
-export async function resolveRecipients(graph: Awaited<ReturnType<FeatureDeps["graph"]>>, channel: Pick<ChannelRecord, "recipients">): Promise<{ addresses: string[] } | { error: string }> {
+export async function resolveRecipients(graph: Awaited<ReturnType<FeatureDeps["graph"]>>, channel: Pick<ChannelRecord, "recipients">, signal?: AbortSignal): Promise<RecipientResolution> {
   const addresses = new Set<string>()
   for (const recipient of channel.recipients) {
     if (recipient.type === "address") {
       addresses.add(recipient.address)
       continue
     }
-    const members = await listGroupMembers(graph, recipient.groupId)
+    const members = await listGroupMembers(graph, recipient.groupId, signal)
     if ("error" in members) return members
     for (const address of members.addresses) addresses.add(address)
     if (addresses.size > MAX_RECIPIENTS) return { error: `The recipient groups resolve to more than ${MAX_RECIPIENTS} people. Send to a distribution list address instead.` }
@@ -376,15 +422,16 @@ export async function resolveRecipients(graph: Awaited<ReturnType<FeatureDeps["g
   return { addresses: [...addresses] }
 }
 
-async function listGroupMembers(graph: Awaited<ReturnType<FeatureDeps["graph"]>>, groupId: string): Promise<{ addresses: string[] } | { error: string }> {
+async function listGroupMembers(graph: Awaited<ReturnType<FeatureDeps["graph"]>>, groupId: string, signal?: AbortSignal): Promise<RecipientResolution> {
   const addresses: string[] = []
   let path: string | null = `groups/${groupId}/transitiveMembers?$select=mail,userPrincipalName,userType&$top=200`
   let pages = 0
   let inaccessibleUsers = 0
   while (path && pages < 20) {
+    signal?.throwIfAborted()
     pages++
-    const response: { status: number; body: GraphItem } = await graph("GET", path)
-    if (response.status !== 200) return { error: brief(graphError(response.body, response.status)) }
+    const response = await graph("GET", path, undefined, { noRetry: true })
+    if (response.status !== 200) return { error: brief(graphError(response.body, response.status)), status: response.status, retryAfter: response.retryAfter }
     const values = Array.isArray(response.body.value) ? (response.body.value as GraphItem[]) : []
     for (const member of values) {
       const hasIdentity = typeof member.mail === "string" || typeof member.userPrincipalName === "string" || typeof member.userType === "string"

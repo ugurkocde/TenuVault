@@ -2,7 +2,7 @@
 # calls, several times in a row, and prints the resulting schedules, links, variables and
 # alerts.json after each run as one JSON line. The watcher tests read those lines to check
 # schedule changes, removal and the alerts file without an Azure subscription.
-param([Parameter(Mandatory)][string]$Scenario)
+param([Parameter(Mandatory)][string]$Scenario, [string]$UrlsJson)
 
 $ErrorActionPreference = "Stop"
 $setup = Join-Path $PSScriptRoot "../../../resources/New-TenuVaultNotificationWatcher.ps1"
@@ -110,6 +110,13 @@ $alertsText = '{"schema":"tenuvault.watcher-alerts/v1","alerts":[{"id":"a1","tit
 
 try {
     switch ($Scenario) {
+        "webhook-urls" {
+            foreach ($url in ($UrlsJson | ConvertFrom-Json)) {
+                foreach ($name in @("WebhookUrl", "TeamsWebhookUrl")) {
+                    Invoke-Failing @{ $name = $url }
+                }
+            }
+        }
         "schedules" {
             # A schedule of someone else with a similar name is never touched.
             $global:TvSchedules["TenuVaultNotificationCheck-7"] = [pscustomobject]@{ Name = "TenuVaultNotificationCheck-7"; Frequency = "Hour"; Interval = 1; StartTime = [DateTimeOffset]::UtcNow.AddHours(1) }

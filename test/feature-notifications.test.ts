@@ -4,11 +4,13 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it, vi } from "vitest"
 import { routes } from "../src/main/features/notifications"
+import { runHeadless } from "../src/main/backup/headless-run"
+import { graphCaller } from "../src/portal/lib/policies/graph-restore"
 import { TENUVAULT_CLIENT_ID } from "../src/shared/tenant-connection"
 import { DOMAINS } from "../src/main/features/domains"
 import { TenantRecords, type Stored } from "../src/main/features/records"
 import { SecureStore } from "../src/main/storage/secure-store"
-import { channelsOf, checkWatcher, emitChangeAlerts, flushOutbox, outboxOf, pollAuditWatch, saveAuditWatch, signBody, tick } from "../src/main/features/notifications/service"
+import { channelsOf, checkWatcher, emitChangeAlerts, flushNotificationOutboxes, flushOutbox, outboxOf, pollAuditWatch, saveAuditWatch, signBody, tick } from "../src/main/features/notifications/service"
 import { emitBackupOutcome, emitCredentialExpiring, emitDriftOutcome, emitLateBackup } from "../src/main/features/notifications/producers"
 import type { ChannelRecord } from "../src/main/features/notifications/model"
 import { call, fakeDeps, TENANT_A, TENANT_B } from "./feature-helpers"
@@ -19,7 +21,7 @@ import entraFixture from "./fixtures/notifications/entra-audit.json"
 const PATH = "/api/notifications"
 let NOW = new Date("2026-10-17T12:00:00Z")
 
-function world(options: { webhookStatus?: number | number[]; graph?: unknown } = {}) {
+function world(options: { webhookStatus?: number | number[]; retryAfter?: string; graph?: unknown } = {}) {
   NOW = new Date("2026-10-17T12:00:00Z")
   const posts: Array<{ url: string; init: RequestInit }> = []
   const statuses = Array.isArray(options.webhookStatus) ? [...options.webhookStatus] : null
@@ -30,7 +32,7 @@ function world(options: { webhookStatus?: number | number[]; graph?: unknown } =
     graph: options.graph as never,
     externalFetch: (async (url: string, init: RequestInit) => {
       posts.push({ url, init })
-      return new Response(null, { status: statuses?.shift() ?? status })
+      return new Response(null, { status: statuses?.shift() ?? status, headers: options.retryAfter ? { "retry-after": options.retryAfter } : undefined })
     }) as unknown as typeof fetch,
   })
   return { deps, routes: routes(deps), posts, setStatus: (value: number) => void (status = value), advance: (ms: number) => void (NOW = new Date(NOW.getTime() + ms)) }
@@ -137,7 +139,7 @@ describe("notification channels and rules", () => {
       w.deps.records = records
       const profile = w.deps.tenant(TENANT_A)!
       w.deps.tenant = () => ({ ...profile, clientId })
-      const channel = await addWebhook(w, { url: "https://hooks.example.test/private-path?sig=first-token", headerName: "X-Key", headerValue: "first-key", signRequests: true })
+      const channel = await addWebhook(w, { url: "https://hooks.example.test/private-path?sig=first-token", headerValue: "first-key", signRequests: true })
       const updated = await call(w.routes, PATH, {
         tenantId: TENANT_A, action: "update-channel", channelId: channel.id,
         headerValue: "second-key", url: "https://hooks.example.test/second-token",
@@ -232,6 +234,17 @@ describe("notification channels and rules", () => {
     expect(outboxOf(w.deps, TENANT_A)[0]?.state).toBe("sent")
   })
 
+  it("does not send a legacy static header when signing is enabled", async () => {
+    const w = world()
+    const channel = await addWebhook(w, { headerName: "X-Key", headerValue: "signing-fixture", signRequests: true })
+    await addRule(w, [channel.id])
+    await emitBackupOutcome(w.deps, TENANT_A, { status: "Failed", backupFolder: "backup-x", finishedAt: NOW.toISOString(), trigger: "scheduled" })
+    const headers = new Headers(w.posts[0]!.init.headers)
+    expect(headers.get("x-tenuvault-signature")).toMatch(/^[a-f0-9]{64}$/)
+    expect(headers.has("x-key")).toBe(false)
+    expect([...headers.values()]).not.toContain("signing-fixture")
+  })
+
   it("includes unread coverage in local, Teams, webhook and email drift alerts", async () => {
     const graph = vi.fn(async (_method: string, _path: string, _body?: unknown) => ({ status: 202, body: {} }))
     const w = world({ graph: () => graph })
@@ -282,6 +295,49 @@ describe("notification channels and rules", () => {
     expect(outboxOf(w.deps, TENANT_A)[0]).toMatchObject({ state: "sent", attempts: 2 })
   })
 
+  it("flushes a due notification retry before a scheduled run quits", async () => {
+    const w = world({ webhookStatus: [500, 204] })
+    const channel = await addWebhook(w)
+    await addRule(w, [channel.id])
+    await emitBackupOutcome(w.deps, TENANT_A, { status: "Failed", backupFolder: "backup-retry", finishedAt: NOW.toISOString(), trigger: "scheduled" })
+    w.advance(31_000)
+    const quit = vi.fn(() => {
+      expect(outboxOf(w.deps, TENANT_A)[0]).toMatchObject({ state: "sent", attempts: 2 })
+    })
+    await runHeadless({
+      tick: async () => undefined, drain: async () => undefined, retryAudit: async () => undefined,
+      flushNotifications: (signal) => flushNotificationOutboxes(w.deps, signal),
+      isHeadless: () => true, quit, log: vi.fn(),
+    })
+    expect(quit).toHaveBeenCalledOnce()
+  })
+
+  it.each(["60", "Sat, 17 Oct 2026 14:01:00 GMT"])("honours Retry-After %s without spending attempts or blocking other channels", async (retryAfter) => {
+    const w = world({ webhookStatus: [500, 500, 500, 500, 429, 204, 204, 204], retryAfter })
+    const channel = await addWebhook(w)
+    const other = await addWebhook(w, { url: "https://other.example.test/alerts" })
+    await addRule(w, [channel.id])
+    const emit = (key: string) => emitBackupOutcome(w.deps, TENANT_A, { status: "Failed", backupFolder: null, naturalKey: key, finishedAt: NOW.toISOString(), trigger: "scheduled" })
+    await emit("initial")
+    for (let attempt = 0; attempt < 3; attempt++) {
+      w.advance(1_800_000)
+      await flushOutbox(w.deps, TENANT_A)
+    }
+    w.advance(1_800_000)
+    const first = outboxOf(w.deps, TENANT_A)[0]!
+    await addRule(w, [other.id], { title: "Other destination" })
+    await emit("second")
+    expect(w.posts.slice(4).map(({ url }) => new URL(url).hostname)).toEqual(["hooks.example.test", "other.example.test"])
+    const entries = outboxOf(w.deps, TENANT_A)
+    expect(entries.find((entry) => entry.id === first.id)).toMatchObject({ state: "pending", attempts: 4, lastStatus: 429 })
+    expect(entries.find((entry) => entry.channelId === channel.id && entry.id !== first.id)).toMatchObject({ state: "pending", attempts: 0, lastStatus: null })
+    w.advance(59_999)
+    expect(await flushOutbox(w.deps, TENANT_A)).toEqual({ sent: 0, failed: 0 })
+    w.advance(1)
+    expect(await flushOutbox(w.deps, TENANT_A)).toEqual({ sent: 2, failed: 0 })
+    expect(outboxOf(w.deps, TENANT_A).find((entry) => entry.id === first.id)).toMatchObject({ state: "sent", attempts: 5 })
+  })
+
   it("sends one alert for the retries of one failing scheduled slot", async () => {
     const w = world()
     const channel = await addWebhook(w)
@@ -319,12 +375,12 @@ describe("notification channels and rules", () => {
     expect(failed!.details.map((entry) => entry.label)).not.toContain("Backup")
   })
 
-  it("marks an intent failed after a non-retryable answer", async () => {
-    const w = world({ webhookStatus: 400 })
+  it.each([400, 404])("marks an intent failed immediately after HTTP %s", async (status) => {
+    const w = world({ webhookStatus: status })
     const channel = await addWebhook(w)
     await addRule(w, [channel.id])
     await emitBackupOutcome(w.deps, TENANT_A, { status: "Failed", backupFolder: "backup-x", finishedAt: NOW.toISOString(), trigger: "tray" })
-    expect(outboxOf(w.deps, TENANT_A)[0]?.state).toBe("failed")
+    expect(outboxOf(w.deps, TENANT_A)[0]).toMatchObject({ state: "failed", attempts: 1, lastStatus: status, lastError: expect.stringContaining(String(status)) })
   })
 
   it("severity rules filter events", async () => {
@@ -469,8 +525,37 @@ describe("email delivery and group resolution", () => {
     await addRule(w, [created.body.channel.id])
     await emitBackupOutcome(w.deps, TENANT_A, { status: "Failed", backupFolder: "backup-paging", finishedAt: NOW.toISOString(), trigger: "scheduled" })
     const entry = outboxOf(w.deps, TENANT_A)[0]
-    expect(entry?.state).toBe("pending")
-    expect(entry?.lastError).toContain("too large")
+    expect(entry).toMatchObject({ state: "failed", attempts: 1, lastError: expect.stringContaining("too large") })
+  })
+
+  it.each([403, 404])("marks group lookup HTTP %s permanent", async (status) => {
+    const graph = vi.fn(async () => ({ status, body: { error: { message: "Group lookup failed" } } }))
+    const w = world({ graph: () => graph })
+    const created = await call(w.routes, PATH, { tenantId: TENANT_A, action: "add-channel", kind: "email", recipients: [{ type: "group", groupId: "44444444-4444-4444-4444-444444444444" }] })
+    await addRule(w, [created.body.channel.id])
+    await emitBackupOutcome(w.deps, TENANT_A, { status: "Failed", backupFolder: "backup-group", finishedAt: NOW.toISOString(), trigger: "scheduled" })
+    expect(outboxOf(w.deps, TENANT_A)[0]).toMatchObject({ state: "failed", attempts: 1, lastStatus: status, lastError: expect.stringContaining("Group lookup failed") })
+    expect(graph).toHaveBeenCalledOnce()
+  })
+
+  it("defers throttled Graph mail to the outbox", async () => {
+    const fetchGraph = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(null, { status: 429, headers: { "Retry-After": "120" } }))
+      .mockResolvedValueOnce(new Response(null, { status: 202 }))
+    const sleep = vi.fn(async () => undefined)
+    const graph = graphCaller("fictional-token", fetchGraph, { sleep })
+    const w = world({ graph: () => graph })
+    const created = await call(w.routes, PATH, { tenantId: TENANT_A, action: "add-channel", kind: "email", recipients: [{ type: "address", address: "ops@contoso.test" }] })
+    await addRule(w, [created.body.channel.id])
+    await emitBackupOutcome(w.deps, TENANT_A, { status: "Failed", backupFolder: "backup-mail", finishedAt: NOW.toISOString(), trigger: "scheduled" })
+    expect(fetchGraph).toHaveBeenCalledOnce()
+    expect(fetchGraph).toHaveBeenCalledWith("https://graph.microsoft.com/beta/me/sendMail", expect.objectContaining({ method: "POST" }))
+    expect(sleep).not.toHaveBeenCalled()
+    expect(outboxOf(w.deps, TENANT_A)[0]).toMatchObject({ state: "pending", attempts: 0, lastStatus: 429 })
+    w.advance(119_999)
+    expect(await flushOutbox(w.deps, TENANT_A)).toEqual({ sent: 0, failed: 0 })
+    w.advance(1)
+    expect(await flushOutbox(w.deps, TENANT_A)).toEqual({ sent: 1, failed: 0 })
   })
 
   it("rejects malformed recipients at setup", async () => {

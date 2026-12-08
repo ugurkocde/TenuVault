@@ -5,7 +5,11 @@
 param(
     [Parameter(Mandatory)][string]$AlertsBlobPath,
     [Parameter(Mandatory)][string]$AlertsVariablePath,
-    [switch]$AlertsReadFails
+    [switch]$AlertsReadFails,
+    [string]$Scenario,
+    [string]$UrlsJson,
+    [int]$WebhookStatus,
+    [string]$RetryAfter
 )
 
 $ErrorActionPreference = "Stop"
@@ -19,7 +23,7 @@ class TvHttpError : System.Exception {
 
 $global:TvRunVariables = @{
     TenuVaultTenantId = $fixture.tenantId
-    TenuVaultTenantName = "Lab"
+    TenuVaultTenantName = "Contoso"
     TenuVaultStorageAccount = "tvlab"
     TenuVaultWebhookUrl = "https://hooks.example.test/watcher"
     TenuVaultTeamsWebhookUrl = "https://contoso.webhook.office.com/workflows/watcher"
@@ -35,6 +39,16 @@ $global:TvRunAlertsReadFails = [bool]$AlertsReadFails
 $global:PSPrivateMetadata = @{ JobId = [guid]"55555555-5555-4555-8555-555555555555" }
 $global:TvRunPosts = [System.Collections.Generic.List[object]]::new()
 $global:TvRunAudit = $fixture.intune
+$global:TvRunWebhookStatus = $WebhookStatus
+$global:TvRunRetryAfter = $RetryAfter
+$global:TvRunCreateHeaders = [System.Collections.Generic.List[string]]::new()
+$global:TvRunRace = $Scenario -eq "race"
+$stateKey = "tenuvault-notification-state/state.json"
+if ($Scenario -eq "only-webhook") { $global:TvRunVariables.Remove("TenuVaultTeamsWebhookUrl") }
+if ($Scenario -eq "corrupt") {
+    $global:TvRunBlobs[$stateKey] = "{damaged"
+    foreach ($event in $global:TvRunAudit) { $event.activityDateTime = [DateTime]::UtcNow.AddMinutes(-5).ToString("o") }
+}
 
 function global:Get-AutomationVariable { param([string]$Name) if ($global:TvRunVariables.ContainsKey($Name)) { return $global:TvRunVariables[$Name] } throw "Variable $Name not found." }
 function global:Start-Sleep { }
@@ -59,6 +73,13 @@ function global:Invoke-WebRequest {
         if ($query -like "*comp=lease*") { return (& $response 201 "") }
         if ($query -like "*comp=list*") { return (& $response 200 '<?xml version="1.0" encoding="utf-8"?><EnumerationResults><Blobs></Blobs></EnumerationResults>') }
         if ($Method -eq "Put") {
+            if ($path -eq "tenuvault-notification-state/state.json" -and -not $global:TvRunBlobs.ContainsKey($path)) {
+                $global:TvRunCreateHeaders.Add([string]$Headers["If-None-Match"])
+                if ($global:TvRunRace -and $Headers["If-None-Match"] -eq "*") {
+                    $global:TvRunBlobs[$path] = '{"watermark":"2026-10-17T00:00:00.000Z","sentEventIds":["race-winner"]}'
+                    throw [TvHttpError]::new(412)
+                }
+            }
             $global:TvRunBlobs[$path] = [Text.Encoding]::UTF8.GetString([byte[]]$Body)
             return (& $response 201 "")
         }
@@ -67,23 +88,60 @@ function global:Invoke-WebRequest {
         if ($global:TvRunBlobs.ContainsKey($path)) { return (& $response 200 $global:TvRunBlobs[$path]) }
         throw [TvHttpError]::new(404)
     }
-    if ($Uri -like "https://hooks.example.test/*" -or $Uri -like "https://contoso.webhook.office.com/*") {
+    if ($Uri -eq $global:TvRunVariables["TenuVaultWebhookUrl"] -or $Uri -eq $global:TvRunVariables["TenuVaultTeamsWebhookUrl"]) {
         $text = if ($Body -is [byte[]]) { [Text.Encoding]::UTF8.GetString($Body) } else { [string]$Body }
         $global:TvRunPosts.Add([pscustomobject]@{ host = ([uri]$Uri).Host; body = $text })
+        if ($global:TvRunWebhookStatus -and $Uri -eq $global:TvRunVariables["TenuVaultWebhookUrl"]) {
+            $errorResponse = [TvHttpError]::new($global:TvRunWebhookStatus)
+            $errorResponse.Response | Add-Member -NotePropertyName Headers -NotePropertyValue @{ "Retry-After" = $global:TvRunRetryAfter }
+            throw $errorResponse
+        }
         return (& $response 202 "")
     }
     throw "Unexpected web request to $Uri"
 }
 
+if ($UrlsJson) {
+    $originalVariables = $global:TvRunVariables.Clone()
+    $originalBlobs = $global:TvRunBlobs.Clone()
+    foreach ($url in ($UrlsJson | ConvertFrom-Json)) {
+        foreach ($variable in @("TenuVaultWebhookUrl", "TenuVaultTeamsWebhookUrl")) {
+            $global:TvRunVariables = $originalVariables.Clone()
+            $global:TvRunVariables[$variable] = $url
+            $global:TvRunBlobs = $originalBlobs.Clone()
+            $global:TvRunPosts.Clear()
+            $messages = & $runbook *>&1 | ForEach-Object { [string]$_ }
+            $nextState = $global:TvRunBlobs[$stateKey] | ConvertFrom-Json
+            Write-Output (ConvertTo-Json -Depth 6 -Compress @{
+                posts = @($global:TvRunPosts | ForEach-Object { $_.host })
+                dead = @($nextState.deadEnvelopes)
+                output = @($messages)
+            })
+        }
+    }
+    return
+}
+
 $output = & $runbook *>&1 | ForEach-Object { [string]$_ }
+$stateAfter = $global:TvRunBlobs[$stateKey] | ConvertFrom-Json
+$firstPosts = $global:TvRunPosts.Count
+if ($Scenario -eq "corrupt") { $global:TvRunAudit[0].activityDateTime = [DateTime]::UtcNow.ToString("o") }
+if ($Scenario -in @("corrupt", "cooldown-rerun")) {
+    $output += & $runbook *>&1 | ForEach-Object { [string]$_ }
+}
+$corruptCopy = $global:TvRunBlobs.Keys | Where-Object { $_ -like "*/state.corrupt-*.json" } | Select-Object -First 1
 $titles = foreach ($post in $global:TvRunPosts) {
     $parsed = $post.body | ConvertFrom-Json
     $title = if ($parsed.title) { $parsed.title } elseif ($parsed.attachments) { $parsed.attachments[0].content.body[0].text } else { "?" }
     [pscustomobject]@{ host = $post.host; title = [string]$title; envelopeTitle = [string]$parsed.title }
 }
 $heartbeat = $global:TvRunBlobs["tenuvault-notification-state/heartbeat.json"] | ConvertFrom-Json
-Write-Output (ConvertTo-Json -Depth 6 -Compress ([ordered]@{
+Write-Output (ConvertTo-Json -Depth 15 -Compress ([ordered]@{
     posts = @($titles)
+    firstPosts = $firstPosts
     heartbeat = $heartbeat
+    state = $stateAfter
+    createHeaders = @($global:TvRunCreateHeaders.ToArray())
+    corruptCopy = if ($corruptCopy) { $global:TvRunBlobs[$corruptCopy] } else { $null }
     output = @($output)
 }))

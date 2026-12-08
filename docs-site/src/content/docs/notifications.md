@@ -38,14 +38,14 @@ A system notification on this computer. It only appears while TenuVault runs, in
 
 ### Webhook
 
-TenuVault posts a signed JSON event to an https address you control, for example a ticketing system, Slack incoming webhook or your own automation. The body is one event object with the schema name `tenuvault.notification/v1`. It carries names, object ids, counts, statuses, timestamps and the names of changed settings. It never carries policy content, setting values, credentials or audit request bodies. The fields of change events are listed under [Webhook fields for changes](#webhook-fields-for-changes).
+TenuVault posts a JSON event to an https address you control, for example a ticketing system, Slack incoming webhook or your own automation. The body is one event object with the schema name `tenuvault.notification/v1`. It carries names, object ids, counts, statuses, timestamps and the names of changed settings. It never carries policy content, setting values, credentials or audit request bodies. The fields of change events are listed under [Webhook fields for changes](#webhook-fields-for-changes).
 
-Two optional protections:
+Choose one optional protection:
 
 * A static secret header, sent with every request.
-* Request signing: every request gets an `X-TenuVault-Timestamp` header (unix seconds) and an `X-TenuVault-Signature` header with the hex HMAC-SHA256 of `timestamp + "." + raw body`, keyed with your secret. Every request also carries `X-TenuVault-Event-Id`, the same `eventId` as in the body, so your receiver can drop duplicates.
+* Request signing: every request gets an `X-TenuVault-Timestamp` header (unix seconds) and an `X-TenuVault-Signature` header with the hex HMAC-SHA256 of `timestamp + "." + raw body`, keyed with your secret. Signing uses the secret only as the HMAC key and never sends it in a header. Every request also carries `X-TenuVault-Event-Id`, the same `eventId` as in the body, so your receiver can drop duplicates.
 
-Webhook addresses must be public https addresses. Localhost and private network addresses are refused. Only the address as written is checked; a public name that resolves to a private address is not detected.
+Webhook and Teams Workflows URLs must use public HTTPS addresses in the desktop app and Azure watcher. Both refuse embedded credentials, localhost and private network addresses. The check uses the literal hostname and does not resolve DNS.
 
 ### Teams channel (Workflows)
 
@@ -117,7 +117,9 @@ An alert that cannot send changes says so on its row with **Not sending changes*
 
 **Send test** on an alert's row sends a made up change that passes the alert's filters to its channels, marked as a test, so you can see what the alert will look like. It is not queued and does not count as a real event.
 
-Delivery is at least once. An undelivered notification stays queued, retries with backoff, and survives restarting the app. In the rare case a destination accepted a message but the confirmation was lost, the same event can arrive twice; the `eventId` is identical so receivers can dedupe. Recent deliveries, including failures and retries, are listed on the **Deliveries** tab, with a filter for failed, waiting and sent ones. **View** shows a delivery as it was sent: the email, the Teams card and the webhook JSON, built from the stored event. **Retry** sends a failed delivery again. A scheduled backup slot that fails on every retry sends one alert, not one per attempt, and backup alerts list the policies saved and the types that could not be read.
+Delivery is at least once. An undelivered notification stays queued, retries with backoff, and survives restarting the app. In the rare case a destination accepted a message but the confirmation was lost, the same event can arrive twice; the `eventId` is identical so receivers can dedupe. Recent deliveries, including failures and retries, are listed on the **Deliveries** tab, with a filter for failed, waiting and sent ones. **View** renders the email, Teams card and webhook JSON from the stored event, using the current layout. **Retry** sends a failed delivery again. A scheduled backup slot that fails on every retry sends one alert, not one per attempt, and backup alerts list the policies saved and the types that could not be read.
+
+When a destination returns HTTP 429, the app or Azure watcher pauses deliveries to it for the time in the response’s `Retry-After` header, up to one hour. If the header is missing or invalid, the pause is 30 seconds. Other destinations continue. A throttled attempt does not count toward the retry limit. Permanent client errors stop retries for the affected delivery.
 
 Channels and alerts can be edited with **Edit** on their row. A channel's URL and secret are never shown again: leave those fields empty to keep what is stored, or paste a new URL, for example after a Teams workflow was recreated. Channel history records when a URL or secret changes and omits the values. Alerts keep sending to the edited channel, and deliveries still queued go to the new address. Removing a channel that alerts use asks first and takes it out of those alerts; an alert left without any channel is turned off, not deleted.
 
@@ -244,8 +246,9 @@ One full setup run looks like this. The storage account is the one from the back
   -ResourceGroupName rg-tenuvault-watchers -Location northeurope `
   -TeamsWebhookUrl <workflows-url> -AlertEmail you@example.com `
   -TeamsCardLayoutPath ./teams-card.json `
-  -GrantGraphRoles -IncludeMailSend `
+  -GrantGraphRoles `
   -MailSender notifications@contoso.com `
+  -MailProbeMailbox probe@contoso.com `
   -MailRecipients team@contoso.com
 ```
 
@@ -282,13 +285,14 @@ Two setup errors worth knowing before you meet them:
 
 ### Watcher email and the one-time verification
 
-The watcher sends mail app-only with the `Mail.Send` application permission. On its own that permission could send as any mailbox, so the watcher refuses to use it until you prove from the receiving side that Exchange restricts it. Setup can grant the role (`-IncludeMailSend -GrantGraphRoles`), but the restriction and the proof are yours to run once:
+Use Exchange Online Application RBAC to grant the watcher identity app-only permission to send from a dedicated mailbox. Normal runs skip mail until the one-time verification succeeds.
 
-1. Create a mail-enabled security group containing only the sender mailbox, then restrict the watcher identity to it in Exchange Online PowerShell: `New-ApplicationAccessPolicy -AppId <watcher identity application id> -PolicyScopeGroupId <group> -AccessRight RestrictAccess`. Setup prints the identity's principal (object) id, which is not the application id Exchange wants. Get the application id from that principal id in Microsoft Graph PowerShell with `(Get-MgServicePrincipal -ServicePrincipalId <principal id>).AppId`, or in the Entra admin center under Enterprise applications on the identity's page.
-2. Set `-MailSender` to that mailbox and `-MailProbeMailbox` to a second mailbox that is outside the group.
-3. Start the runbook once with the `VerifyMailOnly` parameter set. It sends a short verification mail as the sender (must succeed), then attempts to send as the probe mailbox (must be rejected with HTTP 403). Only then does it record `mailVerified` in `state.json`, and normal runs start delivering mail. The verification expires after 90 days, and changing the sender requires a new one; normal runs say so in their output and skip mail until it passes again.
+1. Find the watcher managed identity's application (client) ID and service principal (object) ID in **Enterprise applications** in the Entra admin center. Register that service principal in Exchange Online and assign the `Application Mail.Send` role with a resource scope containing only the sender mailbox. Follow [Microsoft's Application RBAC setup](https://learn.microsoft.com/en-us/exchange/permissions-exo/application-rbac).
+2. Remove any tenant-wide Microsoft Entra `Mail.Send` application grant for the watcher identity. Exchange and Entra grants are additive. When setting up mail with Application RBAC, omit `-IncludeMailSend` when granting Graph roles.
+3. Set `-MailSender` to the scoped mailbox and `-MailProbeMailbox` to a second mailbox outside the scope.
+4. Start the runbook once with `VerifyMailOnly` set. Sending as the configured sender must succeed, and sending as the probe mailbox must return HTTP 403. The runbook then records verification in `state.json` and starts delivering mail on subsequent runs. Verification expires after 90 days or when you change the sender.
 
-Plan for Exchange propagation: a brand-new access policy and scope group can take hours before app-only sending is actually allowed for the in-scope mailbox. During that window verification fails with `ErrorAccessDenied ... [RAOP] Blocked by tenant configured AppOnly AccessPolicy settings`. First rule out the configuration causes with the same error text: the sender mailbox is really a member of the scope group, the policy uses the identity's application id (not its principal id), and `Test-ApplicationAccessPolicy` says Granted for the sender and Denied for an outside mailbox. If all of that reads correctly, what remains is propagation. Do not rebuild the policy then; rebuilding restarts the wait. Re-run the verification later the same day or the next morning.
+If verification fails after you change the scope, use `Test-ServicePrincipalAuthorization` to check the Exchange role and scope for both mailboxes. Allow time for the changes to propagate, then run verification again.
 
 ## Troubleshooting
 
@@ -304,7 +308,7 @@ Plan for Exchange propagation: a brand-new access policy and scope group can tak
 | Every change arrives twice | Both the desktop and the Azure watcher report changes. Turn on **An Azure watcher owns change alerts for this tenant** on the desktop. |
 | The same alert arrived twice | A delivery succeeded but its confirmation was lost and the queue retried. The `eventId` is the same; this is expected at-least-once behaviour. |
 | Webhook URL refused | Only public https addresses are allowed, without credentials in the URL. |
-| Watcher mail verification fails with `ErrorAccessDenied ... [RAOP]` | The Exchange application access policy or its scope group has not propagated yet, or the sender mailbox is not in the scope group. Wait and re-run verification; see the watcher email section above. |
+| Watcher mail verification fails with `ErrorAccessDenied ... [RAOP]` | Check whether the sender mailbox is in the Exchange scope and allow time for Exchange permission changes to propagate. Then re-run verification. |
 | Conditional Access watching fails with a 403 | The app registration lacks the delegated `AuditLog.Read.All` permission, or your account has no role that can read audit logs. Add the permission in Entra, grant admin consent, use a role such as Security Reader and sign in again. |
 | A **Watcher stale** alert arrived | The Azure watcher has not written a heartbeat for 3 hours: its schedule stopped, the Automation account was removed, or it lost access to storage. Open the Automation account's job history. |
 | Watcher output says mail delivery is skipped | Mail was never verified for this sender, the sender changed, or the verification is older than 90 days. Run the runbook once with `VerifyMailOnly`. |

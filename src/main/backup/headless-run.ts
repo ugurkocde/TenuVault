@@ -14,6 +14,7 @@ interface HeadlessRun {
   tick: () => Promise<void>
   drain: () => Promise<void>
   retryAudit: () => Promise<void>
+  flushNotifications: (signal: AbortSignal) => Promise<void>
   isHeadless: () => boolean
   quit: () => void
   log: (event: string) => void
@@ -41,6 +42,22 @@ export async function runHeadless(run: HeadlessRun): Promise<void> {
       ])
     } catch {
       run.log("Queued audit events could not be retried")
+    } finally {
+      clearTimeout(timeout)
+    }
+  }
+  if (run.isHeadless()) {
+    const controller = new AbortController()
+    let timeout: ReturnType<typeof setTimeout> | undefined
+    try {
+      await Promise.race([
+        run.flushNotifications(controller.signal),
+        new Promise<void>(resolve => {
+          timeout = setTimeout(() => { controller.abort(); resolve() }, 15_000)
+        }),
+      ])
+    } catch {
+      run.log("Queued notifications could not be retried")
     } finally {
       clearTimeout(timeout)
     }
