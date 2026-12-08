@@ -8,7 +8,7 @@ import type { Tenant } from "../../src/portal/contexts/TenantContext"
 import type { DashboardBackup, TenantDashboardStats } from "../../src/portal/hooks/dashboard/useDashboardStats"
 import { TENUVAULT_CLIENT_ID } from "../../src/shared/tenant-connection"
 
-const mocks = vi.hoisted(() => ({ report: vi.fn(), stats: null as TenantDashboardStats | null, scheduled: true }))
+const mocks = vi.hoisted(() => ({ report: vi.fn(), stats: null as TenantDashboardStats | null, scheduled: true, schedulesLoading: false, schedulesError: null as string | null }))
 const tenant = {
   id: 1, name: "Contoso", domain: "contoso.onmicrosoft.com", status: "healthy", tags: [], configCount: 0, users: 0, devices: 0, policies: { compliance: 0, configuration: 0, apps: 0 },
   credentials: { tenantId: HEALTH_TENANT, appId: "app", clientSecret: "" },
@@ -23,7 +23,7 @@ vi.mock("~/contexts/TenantContext", () => ({
 }))
 vi.mock("~/contexts/BackupProgressContext", () => ({ useBackupProgress: () => ({ addJob: vi.fn(), activeJobs: [] }) }))
 vi.mock("@desktop/lib/schedules", () => ({
-  useSchedules: () => ({ schedules: [{ tenantId: HEALTH_TENANT, enabled: mocks.scheduled, nextRunAt: "2026-11-16T02:00:00Z" }], error: null, reload: vi.fn() }),
+  useSchedules: () => ({ schedules: [{ tenantId: HEALTH_TENANT, enabled: mocks.scheduled, nextRunAt: "2026-11-16T02:00:00Z" }], loading: mocks.schedulesLoading, error: mocks.schedulesError, reload: vi.fn() }),
   describeSchedule: () => "Daily at 02:00", formatWhen: () => "Tomorrow at 02:00",
 }))
 vi.mock("@desktop/lib/license", () => ({ useLicense: () => ({ status: null }), tenantLicense: () => null, tenantPlan: () => null, planName: () => "Community" }))
@@ -46,7 +46,7 @@ import TenantsPage from "../../src/portal/app/portal/tenants/page"
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 let root: Root
-afterEach(() => { if (root) act(() => root.unmount()); document.body.replaceChildren(); vi.unstubAllGlobals(); localStorage.clear(); mocks.stats = null; mocks.scheduled = true; tenant.credentials!.appId = "app" })
+afterEach(() => { if (root) act(() => root.unmount()); document.body.replaceChildren(); vi.unstubAllGlobals(); localStorage.clear(); mocks.stats = null; mocks.scheduled = true; mocks.schedulesLoading = false; mocks.schedulesError = null; tenant.credentials!.appId = "app" })
 it.each([["Overview", OverviewPage], ["Dashboard", DashboardPage], ["Tenant summaries", TenantsPage]] as const)("shows Intune excluded beside the schedule on %s", async (name, Page) => {
   mocks.report.mockResolvedValue(healthScene("intune-off"))
   vi.stubGlobal("fetch", vi.fn(async () => Response.json({})))
@@ -101,36 +101,67 @@ describe("first-run Dashboard", () => {
     return container
   }
 
-  it("shows the first successful run, neutral access and a single schedule action in the hero", async () => {
+  it("shows the inline banner below the header with a single schedule CTA, then retires on dismiss", async () => {
     const container = await mount(prepare(), "initial")
+    const header = container.querySelector("header")!
     const hero = container.querySelector("section[aria-labelledby]")!
+    // Banner sits inside the dashboard grid flow below the Dashboard header, never above it.
+    expect(header.compareDocumentPosition(hero) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(hero?.textContent).toContain("Your first backup is done")
-    expect(hero.textContent).toContain("214 policies from Intune and Entra ID")
+    expect(hero.textContent).toContain("Intune and Entra ID")
+    expect(hero.textContent).not.toContain("214 policies")
     expect(hero.querySelector('a[href="/portal/backup?tab=schedule"]')?.textContent).toBe("Turn on daily backups")
     expect(hero.querySelector('a[href="/portal/backup?backup=backup-first"]')?.textContent).toBe("View backup")
     const backup = container.querySelector('[aria-label="Last backup"]')!
     expect(backup.textContent).toContain("Coverage incomplete")
     expect(backup.textContent).toContain("Tenant Health: Needs access")
     expect(backup.textContent).not.toContain("Critical")
-    expect(container.querySelector('[aria-label="Next Backup"]')?.textContent).toContain("No schedule yet")
-    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Dismiss first backup message"]')!.click())
+    const nextBackup = container.querySelector('[aria-label="Next Backup"]')!
+    expect(nextBackup.textContent).toContain("No schedule yet")
+    // Next Backup carries no duplicate schedule link/button while the banner owns the single CTA.
+    expect(nextBackup.querySelector('a[href="/portal/backup?tab=schedule"]')).toBeNull()
+    const dismissButton = hero.querySelector<HTMLButtonElement>('button[aria-label="Dismiss first backup message"]')
+    expect(dismissButton).not.toBeNull()
+    await act(async () => dismissButton!.click())
     await mount(container, "dismissed")
     expect(container.textContent).not.toContain("Your first backup is done")
+    // Once dismissed without turning on a schedule, Next Backup surfaces the schedule link.
+    expect(container.querySelector('[aria-label="Next Backup"]')?.textContent).toContain("Turn on daily backups")
   })
 
-  it("offers the backup when the schedule is already on and retires the card after two successes", async () => {
+  it("hides and permanently retires the banner once daily backups are on, and after two successes", async () => {
     const container = prepare()
     mocks.scheduled = true
     await mount(container, "scheduled")
-    const hero = container.querySelector("section[aria-labelledby]")!
-    expect(hero.textContent).toContain("View backup")
-    expect(hero.textContent).not.toContain("Turn on daily backups")
+    expect(container.textContent).not.toContain("Your first backup is done")
+    // Turning the schedule off later never brings the first-backup banner back.
+    mocks.scheduled = false
+    await mount(container, "unscheduled-later")
+    expect(container.textContent).not.toContain("Your first backup is done")
+
+    // Separate run: two successes permanently retire it even if retention later leaves one backup.
+    localStorage.clear()
     mocks.stats = { ...stats, backupHistory: [{ ...first, id: "backup-second" }, first] }
     await mount(container, "second")
     expect(container.textContent).not.toContain("Your first backup is done")
     mocks.stats = stats
     await mount(container, "after-retention")
     expect(container.textContent).not.toContain("Your first backup is done")
+  })
+
+  it("waits for schedules to finish loading and stays hidden on schedule load errors without retiring", async () => {
+    const container = prepare()
+    mocks.schedulesLoading = true
+    await mount(container, "loading-schedules")
+    expect(container.textContent).not.toContain("Your first backup is done")
+    mocks.schedulesLoading = false
+    mocks.schedulesError = "Could not load schedules"
+    await mount(container, "error-schedules")
+    expect(container.textContent).not.toContain("Your first backup is done")
+    expect(localStorage.getItem(`tenuvault:dashboard:first-backup:${HEALTH_TENANT}`)).toBeNull()
+    mocks.schedulesError = null
+    await mount(container, "loaded-schedules")
+    expect(container.textContent).toContain("Your first backup is done")
   })
 
   it("waits for three finished backups or seven days before showing a percentage", async () => {

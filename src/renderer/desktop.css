@@ -159,6 +159,29 @@ input[type="checkbox"], input[type="radio"], progress { accent-color: var(--colo
 /* Tenant trial card header: a soft coral wash that fades into the card surface. */
 .tv-trial-header { background: linear-gradient(120deg, var(--color-coral-50) 0%, #fff 75%); }
 .dark .tv-trial-header { background: linear-gradient(120deg, #3a2019 0%, #1c1b19 75%); }
+/* First-backup completion banner: a calm green wash that fades into the card surface. */
+.tv-first-backup-banner {
+  background: linear-gradient(115deg, #edf9f1 0%, #f7fcf8 34%, #ffffff 74%);
+  border-color: #d6ecdd;
+}
+.dark .tv-first-backup-banner {
+  background: linear-gradient(115deg, #122d22 0%, #17231e 36%, #1c1b19 74%);
+  border-color: #214435;
+}
+.tv-first-backup-icon {
+  background-color: #dcf5e5;
+  color: #15803d;
+  box-shadow: inset 0 0 0 1px rgb(21 128 61 / 0.14);
+}
+.dark .tv-first-backup-icon {
+  background-color: #133a2d;
+  color: #86efac;
+  box-shadow: inset 0 0 0 1px rgb(134 239 172 / 0.18);
+}
+.tv-first-backup-enter { animation: run-rise 0.28s ease-out backwards; }
+@media (prefers-reduced-motion: reduce) {
+  .tv-first-backup-enter { animation: none; }
+}
 .dark .tv-focal-tile { background: linear-gradient(150deg, #8c3320 0%, #5c2216 100%); color: #fff; }
 .dark .tv-focal-tile .tv-ring-value { stroke: #f7cbbe; }
 .dark .tv-bar-track { background-color: #2a2826; }

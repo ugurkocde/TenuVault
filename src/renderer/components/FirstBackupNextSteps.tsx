@@ -5,6 +5,7 @@ import type { ScheduleInput } from "../../shared/ipc"
 import { bridge } from "../lib/bridge"
 import { showFeaturePlanError } from "../lib/plan-dialog"
 import { describeRecurrence, describeSchedule } from "../lib/schedules"
+import { retireFirstBackupHero } from "~/components/dashboard/first-backup-hero"
 
 /** The schedule the guided setup offers: weekly on Community, daily on the paid plans, at 02:00. */
 export function suggestedSchedule(tenantId: string, plan: Plan | null): ScheduleInput {
@@ -46,6 +47,7 @@ export function FirstBackupNextSteps({ tenantId, plan, local }: { tenantId: stri
     setScheduleError("")
     try {
       const list = await bridge.schedules.set(suggestion)
+      retireFirstBackupHero(tenantId)
       const saved = list.find((item) => item.tenantId === tenantId.toLowerCase())
       setSchedule(saved ? describeSchedule(saved) : describeRecurrence(suggestion))
     } catch (error) {

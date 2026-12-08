@@ -13,6 +13,7 @@ import { bridge } from "../lib/bridge"
 import { useCloudBackup } from "../lib/cloud-backup"
 import { tenantLicense, tenantPlan, useLicense } from "../lib/license"
 import { describeCloudSchedule, describeRecurrence, describeSchedule, formatWhen, useRefusals, useSchedules, WEEKDAYS } from "../lib/schedules"
+import { retireFirstBackupHero } from "~/components/dashboard/first-backup-hero"
 import { requiresScheduleUpgrade, scheduleDraft, validateScheduleDraft } from "../lib/schedule-draft"
 import { settingsHref } from "../lib/settings-section"
 import { scheduledIdentity } from "../lib/backup-reader-view"
@@ -149,6 +150,7 @@ function TenantSchedule({ tenantId, tenantName, tenant: tenantProp, onStorageCha
     setSaving(true)
     try {
       await bridge.schedules.set(input)
+      if (input.enabled) retireFirstBackupHero(tenantId)
       drafts.delete(tenantId)
       setEdited(undefined)
       toast(enabled ? "Schedule saved" : "Automatic backups paused", "success")

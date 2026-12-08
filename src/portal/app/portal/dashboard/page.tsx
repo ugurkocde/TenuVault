@@ -255,7 +255,14 @@ function DashboardContent() {
     : null
   const nowDate = new Date(relativeNow)
   const historySummary = useMemo(() => stats && backupSummary(stats.backupHistory, stats.failedAttempts, { since: new Date(0), live: stats.scopedLiveRuns }), [stats])
-  const hero = useFirstBackupHero(tenantGuid, stats?.backupsError || stats?.unresolvedBackups ? null : historySummary)
+  const schedule = schedules.find((s) => s.tenantId === tenantGuid)
+  const schedulesReady = !schedulesLoading && !schedulesError
+  const scheduleEnabled = Boolean(schedule?.enabled)
+  const hero = useFirstBackupHero(
+    tenantGuid,
+    stats?.backupsError || stats?.unresolvedBackups ? null : historySummary,
+    { scheduleEnabled, schedulesReady },
+  )
   const earlyRate = !!historySummary && historySummary.finished < 3 && relativeNow - historySummary.firstFinishedAt < 7 * 86400_000
   // Null when no backup finished in the period, or the backups could not be read, which the tile shows as "No data".
   const successRateValue = stats?.backupsError ? null : backupStats?.successRate ?? null
@@ -272,16 +279,15 @@ function DashboardContent() {
   const license = tenantLicense(licenseStatus, tenantGuid)
   const plan = tenantPlan(license)
   const trial = license?.entitled && license.source === "trial" && !license.trialAcknowledged ? license : null
-  const schedule = schedules.find((s) => s.tenantId === tenantGuid)
   const needsMethod = connectionNeedsMethod(connection)
   const methodPaused = needsMethod || Boolean(schedule?.pausedReason?.includes("Choose a sign-in method"))
   const schedulePaused = Boolean(schedule?.enabled && (methodPaused || schedule.pausedReason))
   const latest = stats?.latestBackup ?? null
   const protectedBackup = stats?.latestCompleteBackup ?? null
-  const showHero = hero.visible && !!protectedBackup
-  const scheduleAction = !schedulesLoading && !schedulesError && !schedule?.enabled
+  const scheduleAction = schedulesReady && !scheduleEnabled
     ? plan === "community" ? "Set up automatic backups" : "Turn on daily backups"
     : null
+  const showHero = hero.visible && !!protectedBackup && !!scheduleAction
   const backupsError = stats?.backupsError ?? null
   const failedBeforeFirstBackup = schedule?.lastStatus === "Failed" && !!backupStats && !backupsError && backupStats.stored === 0
   const unresolvedBackups = stats?.unresolvedBackups ?? 0
@@ -319,7 +325,6 @@ function DashboardContent() {
 
   return (
     <div className="mx-auto max-w-[1600px] space-y-6 p-6 lg:p-8">
-      {showHero && <FirstBackupHero key={tenantGuid} tenantId={tenantGuid} backup={protectedBackup} scheduleAction={scheduleAction} dismiss={hero.dismiss} />}
       {trial && <TenantTrialLine key={trial.tenantId} tenant={trial} />}
       {/* Header: title and tenant on the left, date and controls on the right */}
       <header className="flex flex-col gap-6 lg:flex-row lg:items-end lg:justify-between">
@@ -377,6 +382,7 @@ function DashboardContent() {
         </div>
       </header>
 
+      {showHero && <FirstBackupHero key={tenantGuid} backup={protectedBackup} scheduleAction={scheduleAction} isCommunity={plan === "community"} dismiss={hero.dismiss} />}
       {tenantGuid && <TrialOfferCard tenantId={tenantGuid} />}
 
       {statsErrorMessage && (
@@ -392,10 +398,10 @@ function DashboardContent() {
         </Alert>
       )}
 
-      <div className={cn("grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4", showHero && "lg:grid-cols-4")}>
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
         {/* Last backup */}
         {statsLoading ? <TileSkeleton className="md:col-span-2" /> : (
-          <Tile className={cn("md:col-span-2", showHero && "lg:max-xl:p-4")} aria-label="Last backup">
+          <Tile className="md:col-span-2" aria-label="Last backup">
             <div className="flex items-start justify-between gap-3">
               <TileIcon icon={Database} />
               <div className="flex flex-wrap items-center justify-end gap-2">
@@ -456,10 +462,10 @@ function DashboardContent() {
         )}
 
         {statsLoading ? <TileSkeleton /> : earlyRate && !backupsError ? (
-          <Tile aria-label="Completed without warnings" className={showHero ? "lg:max-xl:p-4" : undefined}>
+          <Tile aria-label="Completed without warnings">
             <TileIcon icon={Gauge} />
             <TileLabel className="mt-6">Completed without warnings</TileLabel>
-            <BigValue className={cn("mt-1", showHero && "lg:max-xl:text-xl")}>Not enough data yet</BigValue>
+            <BigValue className="mt-1">Not enough data yet</BigValue>
           </Tile>
         ) : (
           <Tile focal aria-label="Completed without warnings" className="items-center text-center">
@@ -481,7 +487,7 @@ function DashboardContent() {
         )}
 
         {/* Automatic backups / next backup */}
-        <Tile aria-label="Next Backup" className={showHero ? "lg:max-xl:p-4" : undefined}>
+        <Tile aria-label="Next Backup">
           <div className="flex items-start justify-between gap-3">
             <TileIcon icon={CalendarClock} />
             {schedulesLoading ? null : schedulesError ? <Chip tone="warning">Unknown</Chip> : schedulePaused ? <Chip>Paused</Chip> : schedule?.enabled ? <Chip tone="success">On</Chip> : <Chip>Off</Chip>}
@@ -499,12 +505,12 @@ function DashboardContent() {
             </p>
           ) : schedule?.enabled ? (
             <>
-              <BigValue className={cn("mt-1", showHero && "lg:max-xl:text-xl")}>{nextIn ?? "Not scheduled"}</BigValue>
+              <BigValue className="mt-1">{nextIn ?? "Not scheduled"}</BigValue>
               <p className="mt-1 text-sm text-gray-500">{describeSchedule(schedule)}</p>
               <p className="text-sm text-gray-500">{formatWhen(schedule.nextRunAt, schedule.fallbackWeekday === undefined ? schedule.timeZone : undefined)}</p>
             </>
           ) : (
-            <BigValue className={cn("mt-1", showHero && "lg:max-xl:text-xl")}>No schedule yet</BigValue>
+            <BigValue className="mt-1">No schedule yet</BigValue>
           )}
           {schedule?.lastAttemptAt && (
             <p className={cn("mt-2 text-xs", schedule.lastStatus === "Failed" ? "text-red-700" : "text-gray-500")}>
@@ -514,11 +520,13 @@ function DashboardContent() {
           {failedBeforeFirstBackup && (
             <p className="mt-2 text-xs text-red-700">Automatic backup failed before a backup was saved.</p>
           )}
-          <div className="mt-auto pt-5">
-            {scheduleAction ? <Link className={quietLink} to={scheduleHref}>{scheduleAction}</Link> : !schedulesLoading && (
-              <Button asChild variant="outline" size="sm"><Link to={scheduleHref}>{schedule?.enabled ? "Edit schedule" : "Open schedule"}</Link></Button>
-            )}
-          </div>
+          {!showHero && (
+            <div className="mt-auto pt-5">
+              {scheduleAction ? <Link className={quietLink} to={scheduleHref}>{scheduleAction}</Link> : !schedulesLoading && (
+                <Button asChild variant="outline" size="sm"><Link to={scheduleHref}>{schedule?.enabled ? "Edit schedule" : "Open schedule"}</Link></Button>
+              )}
+            </div>
+          )}
         </Tile>
 
         {/* Policies protected, by type */}

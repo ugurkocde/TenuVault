@@ -8,52 +8,149 @@ import type { DashboardBackup } from "~/hooks/dashboard/useDashboardStats"
 export const scheduleHref = "/portal/backup?tab=schedule"
 export const quietLink = "text-sm font-medium text-gray-700 underline decoration-gray-400 underline-offset-4 hover:text-gray-900"
 
+function normalizeTenantId(tenantId: string): string {
+  return tenantId.trim().toLowerCase()
+}
+
+function storageKey(tenantId: string) {
+  return `tenuvault:dashboard:first-backup:${tenantId}`
+}
+
+function readRetired(key: string): boolean {
+  try {
+    return globalThis.window?.localStorage?.getItem(key) === "1"
+  } catch {
+    return false
+  }
+}
+
+function writeRetired(key: string) {
+  try {
+    globalThis.window?.localStorage?.setItem(key, "1")
+  } catch {
+    /* ignore storage errors */
+  }
+}
+
+/** Permanently retire the first-backup banner for a tenant (e.g. once automatic backups are turned on). */
+export function retireFirstBackupHero(tenantId: string) {
+  const normalized = normalizeTenantId(tenantId)
+  if (!normalized) return
+  writeRetired(storageKey(normalized))
+}
+
+export interface FirstBackupHeroOptions {
+  /** Whether automatic/daily backups are turned on for this tenant. Retires the banner permanently once true. */
+  scheduleEnabled?: boolean
+  /** Wait until schedule state has loaded before showing, so a scheduled tenant never flashes the banner. */
+  schedulesReady?: boolean
+}
+
 /**
- * The card greets a tenant's first backup only. `history` is the summary of all its backups, null
+ * The banner greets a tenant's first backup only. `history` is the summary of all its backups, null
  * while they cannot be read. A backup completed with warnings, by this version or an earlier one,
- * is an earlier backup too, so a tenant that had one is never greeted again.
+ * is an earlier backup too, so a tenant that had one is never greeted again. Dismissal or turning on
+ * automatic backups retires the banner permanently for that tenant.
  */
-export function useFirstBackupHero(tenantId: string, history: { completed: number } | null | undefined) {
+export function useFirstBackupHero(
+  tenantId: string,
+  history: { completed: number } | null | undefined,
+  options: FirstBackupHeroOptions = {},
+) {
+  const normalizedTenantId = normalizeTenantId(tenantId)
   const completed = history?.completed ?? 0
-  const key = `tenuvault:dashboard:first-backup:${tenantId}`
-  const [dismissed, setDismissed] = useState<string>()
+  const scheduleEnabled = options.scheduleEnabled ?? false
+  const schedulesReady = options.schedulesReady ?? false
+  const key = storageKey(normalizedTenantId)
+  const [dismissedKeys, setDismissedKeys] = useState<ReadonlySet<string>>(() => new Set())
+
   useEffect(() => {
-    if (tenantId && completed > 1) localStorage.setItem(key, "1")
-  }, [key, tenantId, completed])
-  const visible = !!tenantId && completed === 1 && dismissed !== key && globalThis.window?.localStorage.getItem(key) !== "1"
+    if (!normalizedTenantId) return
+    if (completed > 1 || scheduleEnabled) writeRetired(key)
+  }, [key, normalizedTenantId, completed, scheduleEnabled])
+
+  const visible = Boolean(
+    normalizedTenantId
+    && completed === 1
+    && schedulesReady
+    && !scheduleEnabled
+    && !dismissedKeys.has(key)
+    && !readRetired(key),
+  )
+
   return {
     visible,
     dismiss: () => {
-      localStorage.setItem(key, "1")
-      setDismissed(key)
+      if (!normalizedTenantId) return
+      writeRetired(key)
+      setDismissedKeys((current) => {
+        if (current.has(key)) return current
+        const next = new Set(current)
+        next.add(key)
+        return next
+      })
     },
   }
 }
 
-export function FirstBackupHero({ backup, scheduleAction, dismiss }: {
-  tenantId: string
+export function FirstBackupHero({ backup, scheduleAction, isCommunity = false, dismiss }: {
   backup: DashboardBackup
-  scheduleAction: string | null
+  scheduleAction: string
+  isCommunity?: boolean
   dismiss: () => void
 }) {
   const title = useId()
   const services = (backup.capturedServices ?? []).flatMap(id => MODULE_BY_ID.get(id)?.label ?? [])
   const serviceList = new Intl.ListFormat("en", { style: "long", type: "conjunction" }).format(services)
-  const count = backup.policiesBackedUp
-  const parts = [`${count.toLocaleString()} ${count === 1 ? "policy" : "policies"}`]
-  if (backup.inventoryBackedUp) parts.push(`${backup.inventoryBackedUp.toLocaleString()} inventory objects`)
   const viewHref = `/portal/backup?backup=${encodeURIComponent(backup.id)}`
+  const protectedSubject = serviceList ? `Your ${serviceList} settings` : "Your tenant settings"
+  const nextStepCopy = isCommunity
+    ? "Set up automatic backups so future changes are captured without manual runs."
+    : "Turn on daily backups so future changes are captured automatically."
+
   return (
-    <section aria-labelledby={title} className="relative mx-auto max-w-[640px] rounded-3xl border border-gray-200 bg-white px-6 py-6 text-center shadow-sm">
-      <Button type="button" variant="ghost" size="icon" aria-label="Dismiss first backup message" className="absolute right-3 top-3 size-8 rounded-full" onClick={dismiss}><X aria-hidden /></Button>
-      <div className="mx-auto grid size-12 place-items-center rounded-full bg-green-50 text-green-700"><Check className="size-6" aria-hidden /></div>
-      <h2 id={title} className="mt-3 text-2xl font-medium tracking-tight text-gray-900">Your first backup is done</h2>
-      <p className="mt-1 text-sm text-gray-600">{parts.join(" and ")}{serviceList && ` from ${serviceList}`}</p>
-      <div className="mt-4 flex flex-wrap items-center justify-center gap-x-5 gap-y-2" data-no-select>
-        <Button asChild className="min-h-11 min-w-52 rounded-full bg-blue-600 text-white hover:bg-blue-700">
-          <Link to={scheduleAction ? scheduleHref : viewHref}>{scheduleAction ? <><CalendarClock aria-hidden />{scheduleAction}</> : "View backup"}</Link>
-        </Button>
-        {scheduleAction && <Link to={viewHref} className={quietLink}>View backup</Link>}
+    <section
+      aria-labelledby={title}
+      className="tv-first-backup-banner tv-first-backup-enter relative overflow-hidden rounded-3xl border px-6 py-5"
+    >
+      <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between xl:gap-6">
+        <div className="flex min-w-0 items-start gap-4 pr-10 sm:items-center xl:pr-0">
+          <span
+            aria-hidden="true"
+            className="tv-first-backup-icon flex size-11 shrink-0 items-center justify-center rounded-full"
+          >
+            <Check className="size-5 stroke-[2.25]" />
+          </span>
+          <div className="min-w-0">
+            <h2 id={title} className="text-xl font-medium tracking-tight text-gray-900">
+              Your first backup is done
+            </h2>
+            <p className="mt-1 max-w-2xl text-sm leading-relaxed text-gray-600">
+              {protectedSubject} are safely backed up. {nextStepCopy}
+            </p>
+          </div>
+        </div>
+        <div className="flex shrink-0 flex-wrap items-center gap-2.5 sm:pl-15 xl:pl-0" data-no-select>
+          <Button asChild className="bg-blue-600 text-white hover:bg-blue-700">
+            <Link to={scheduleHref}>
+              <CalendarClock aria-hidden="true" />
+              {scheduleAction}
+            </Link>
+          </Button>
+          <Button asChild variant="outline">
+            <Link to={viewHref}>View backup</Link>
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            aria-label="Dismiss first backup message"
+            className="absolute right-4 top-4 size-8 rounded-full text-gray-500 hover:text-gray-900 xl:static xl:ml-1"
+            onClick={dismiss}
+          >
+            <X aria-hidden="true" className="size-4" />
+          </Button>
+        </div>
       </div>
     </section>
   )
