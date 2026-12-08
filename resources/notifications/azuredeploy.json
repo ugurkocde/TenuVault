@@ -148,7 +148,7 @@
       "type": "string",
       "defaultValue": "",
       "metadata": {
-        "description": "Optional Teams card layout JSON exported from the desktop app (Alerts > Channels > How Teams cards look). Leave empty for the standard layout. The desktop app also keeps it updated when the alerts are pushed."
+        "description": "Optional Teams card layout JSON exported from the desktop app (Alerts > Channels > How Teams cards look). Leave empty for the standard layout. Used until the desktop app writes an alerts.json configuration with its own layout."
       }
     },
     "runbookUri": {

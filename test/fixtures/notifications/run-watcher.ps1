@@ -5,6 +5,7 @@
 param(
     [Parameter(Mandatory)][string]$AlertsBlobPath,
     [Parameter(Mandatory)][string]$AlertsVariablePath,
+    [string]$LastGoodPath,
     [switch]$AlertsReadFails,
     [string]$Scenario,
     [string]$UrlsJson,
@@ -33,12 +34,17 @@ $global:TvRunVariables = @{
 $variableText = Get-Content -LiteralPath $AlertsVariablePath -Raw
 if ($variableText) { $global:TvRunVariables["TenuVaultAlertRules"] = $variableText.Trim() }
 $global:TvRunBlobs = @{}
-$blobText = Get-Content -LiteralPath $AlertsBlobPath -Raw
-if ($blobText) { $global:TvRunBlobs["tenuvault-notification-state/alerts.json"] = $blobText }
+if (Test-Path -LiteralPath $AlertsBlobPath) {
+    $global:TvRunBlobs["tenuvault-notification-state/alerts.json"] = [string](Get-Content -LiteralPath $AlertsBlobPath -Raw)
+}
+if ($LastGoodPath) {
+    $global:TvRunBlobs["tenuvault-notification-state/alerts-last-good.json"] = Get-Content -LiteralPath $LastGoodPath -Raw
+}
 $global:TvRunAlertsReadFails = [bool]$AlertsReadFails
 $global:PSPrivateMetadata = @{ JobId = [guid]"55555555-5555-4555-8555-555555555555" }
 $global:TvRunPosts = [System.Collections.Generic.List[object]]::new()
 $global:TvRunAudit = $fixture.intune
+$global:TvRunAudit[0].actor.applicationId = "44444444-0000-0000-0000-000000000004"
 $global:TvRunWebhookStatus = $WebhookStatus
 $global:TvRunRetryAfter = $RetryAfter
 $global:TvRunCreateHeaders = [System.Collections.Generic.List[string]]::new()
@@ -133,7 +139,7 @@ $corruptCopy = $global:TvRunBlobs.Keys | Where-Object { $_ -like "*/state.corrup
 $titles = foreach ($post in $global:TvRunPosts) {
     $parsed = $post.body | ConvertFrom-Json
     $title = if ($parsed.title) { $parsed.title } elseif ($parsed.attachments) { $parsed.attachments[0].content.body[0].text } else { "?" }
-    [pscustomobject]@{ host = $post.host; title = [string]$title; envelopeTitle = [string]$parsed.title }
+    [pscustomobject]@{ host = $post.host; title = [string]$title; envelopeTitle = [string]$parsed.title; body = $post.body }
 }
 $heartbeat = $global:TvRunBlobs["tenuvault-notification-state/heartbeat.json"] | ConvertFrom-Json
 Write-Output (ConvertTo-Json -Depth 15 -Compress ([ordered]@{
@@ -143,5 +149,6 @@ Write-Output (ConvertTo-Json -Depth 15 -Compress ([ordered]@{
     state = $stateAfter
     createHeaders = @($global:TvRunCreateHeaders.ToArray())
     corruptCopy = if ($corruptCopy) { $global:TvRunBlobs[$corruptCopy] } else { $null }
+    lastGood = $global:TvRunBlobs["tenuvault-notification-state/alerts-last-good.json"]
     output = @($output)
 }))

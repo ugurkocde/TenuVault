@@ -1254,7 +1254,7 @@ describe("alerts with conditions", () => {
     expect(outboxOf(w.deps, TENANT_A)).toHaveLength(0)
   })
 
-  it("exports the alerts for the Azure watcher with channel kinds as destinations", async () => {
+  it("exports the alerts for the Azure watcher with desktop channel IDs as destinations", async () => {
     const w = alertWorld()
     const local = await call(w.routes, PATH, { tenantId: TENANT_A, action: "add-channel", kind: "local" })
     const webhook = await addWebhook(w)
@@ -1267,9 +1267,11 @@ describe("alerts with conditions", () => {
     expect(exported.status).toBe(200)
     expect(exported.body.skipped).toEqual(["Only here"])
     expect(exported.body.uncovered).toEqual(["entra.change", "backup.failed", "backup.warning", "backup.succeeded", "backup.missed"])
-    expect(exported.body.document).toEqual({
-      schema: "tenuvault.watcher-alerts/v1",
-      alerts: [{ id: expect.any(String), title: "Changes", eventTypes: ["intune.change"], minSeverity: "info", destinations: ["webhook", "teams"], delivery: "each", conditions: { changeTypes: ["deleted"], categories: [], policyNames: [], settingNames: [], excludeActors: [] } }],
+    expect(exported.body.document).toMatchObject({
+      schema: "tenuvault.watcher-alerts/v2",
+      state: "active",
+      destinations: { [webhook.id]: { kind: "webhook", includeActor: false }, [teams.body.channel.id]: { kind: "teams", includeActor: true } },
+      alerts: [{ id: expect.any(String), title: "Changes", eventTypes: ["intune.change"], minSeverity: "info", destinations: expect.arrayContaining([webhook.id, teams.body.channel.id]), delivery: "each", conditions: { changeTypes: ["deleted"], categories: [], policyNames: [], settingNames: [], excludeActors: [] } }],
     })
     expect(exported.body.json).not.toContain("webhook.office.com")
     expect(exported.body.json).not.toContain("hooks.example.test")

@@ -1,3 +1,4 @@
+import { DEFAULT_CARD_LAYOUT } from "../src/shared/notifications/layout"
 import { execFileSync } from "node:child_process"
 import { existsSync } from "node:fs"
 import { fileURLToPath } from "node:url"
@@ -295,13 +296,15 @@ describe("watcher parity", () => {
   }, 60_000)
 
   it.runIf(Boolean(pwsh))("PowerShell hashes the saved alerts file exactly like TypeScript hashes the alerts", () => {
-    const document: WatcherAlerts = { schema: WATCHER_ALERTS_SCHEMA, alerts: (live.alerts as unknown as WatcherAlert[]).map((alert) => ({ ...alert, conditions: parseConditions(alert.conditions) })) }
+    const document: WatcherAlerts = { schema: WATCHER_ALERTS_SCHEMA, state: "active", teamsCardLayout: DEFAULT_CARD_LAYOUT, watch: { categories: [], ownAppIds: [], ignoreOwnChanges: true, conditionalAccessEnabled: true }, destinations: { webhook: { kind: "webhook", includeActor: false }, teams: { kind: "teams", includeActor: true }, mail: { kind: "mail", includeActor: true } }, alerts: (live.alerts as unknown as WatcherAlert[]).map((alert) => ({ ...alert, conditions: parseConditions(alert.conditions) })) }
     const script = (text: string) => `. '${fileURLToPath(new URL("../resources/runbooks/Invoke-TenuVaultNotificationCheck.ps1", import.meta.url))}' -LibraryOnly; Get-TvWatcherAlertsHash ([Console]::In.ReadToEnd())${text}`
     const hash = (input: string) => execFileSync(pwsh!, ["-NoProfile", "-Command", script("")], { input, encoding: "utf8" }).trim()
     // The file the user saves is the pretty JSON the app copies; the hash ignores its layout.
     expect(hash(JSON.stringify(document, null, 2))).toBe(watcherAlertsHash(document))
     expect(hash(JSON.stringify(document))).toBe(watcherAlertsHash(document))
-    expect(hash(JSON.stringify({ schema: WATCHER_ALERTS_SCHEMA, alerts: [] }))).toBe("none")
+    const paused: WatcherAlerts = { ...document, state: "paused", alerts: [] }
+    expect(hash(JSON.stringify(paused))).toBe(watcherAlertsHash(paused))
+    expect(hash(JSON.stringify({ ...document, alerts: [] }))).toBe("unreadable")
     expect(hash("not json")).toBe("unreadable")
     // Characters a culture aware comparison treats as ignorable keep their own encoding.
     const ignorable: WatcherAlerts = { ...document, alerts: [{ ...document.alerts[0]!, title: "Soft\u00adhyphen \u200d joiner \ufeff bom \u200b space \u007f del" }] }

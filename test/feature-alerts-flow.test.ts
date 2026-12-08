@@ -205,8 +205,8 @@ describe("updating the Azure watcher's alerts from the app", () => {
   it("writes the watcher document, records it, and reads as sent until the watcher reports it", async () => {
     const w = world()
     const writes = watched(w)
-    let heartbeat: { alertsHash: string | null; runbookVersion: string | null } = { alertsHash: "none", runbookVersion: "1.2.0" }
-    w.deps.watcherHeartbeat = async () => ({ status: "ok", runAt: NOW.toISOString(), lastError: null, ...heartbeat, alertsSource: "storage" })
+    let heartbeat: { alertsHash: string | null; runbookVersion: string | null } = { alertsHash: "none", runbookVersion: "1.5.0" }
+    w.deps.watcherHeartbeat = async () => ({ status: "ok", runAt: NOW.toISOString(), lastError: null, ...heartbeat, alertsSource: "storage", supportsAlertsV2: true })
     const channelId = await webhook(w)
     await call(w.api, PATH, { tenantId: TENANT_A, action: "add-rule", title: "One policy", eventTypes: ["intune.change"], channelIds: [channelId], conditions: { policyNames: ["Windows 11 - Compliance"], policyNameMatch: "exact" } })
     // Automatic updates are off: saving an alert writes nothing.
@@ -222,7 +222,7 @@ describe("updating the Azure watcher's alerts from the app", () => {
     await checkWatcher(w.deps, TENANT_A)
     let status = (await call(w.api, PATH, { tenantId: TENANT_A, action: "get-status" })).body.watcherAlerts
     expect(status).toMatchObject({ pushedHash: status.current, reported: "none", readsAlertsFile: true, source: "storage", error: null })
-    heartbeat = { alertsHash: status.current, runbookVersion: "1.2.0" }
+    heartbeat = { alertsHash: status.current, runbookVersion: "1.5.0" }
     await checkWatcher(w.deps, TENANT_A)
     status = (await call(w.api, PATH, { tenantId: TENANT_A, action: "get-status" })).body.watcherAlerts
     expect(status.reported).toBe(status.current)
@@ -244,16 +244,17 @@ describe("updating the Azure watcher's alerts from the app", () => {
     // A save that changes nothing the watcher reads writes nothing.
     await call(w.api, PATH, { tenantId: TENANT_A, action: "update-rule", ruleId, title: "Changes" })
     expect(writes).toHaveLength(2)
-    // Turning the only remote channel off leaves the watcher nothing to run: refused, recorded, not written.
+    // Turning the last remote channel off replaces the active configuration with a pause.
     const off = await call(w.api, PATH, { tenantId: TENANT_A, action: "revoke-disable-channel", channelId })
     expect(off.status).toBe(200)
-    expect(off.body.watcherSync).toMatchObject({ ok: false, error: expect.stringContaining("No alert sends to a webhook") })
-    expect(writes).toHaveLength(2)
+    expect(off.body.watcherSync).toMatchObject({ ok: true, alerts: 0 })
+    expect(writes).toHaveLength(3)
+    expect(JSON.parse(writes[2]!)).toMatchObject({ state: "paused", alerts: [] })
     const status = (await call(w.api, PATH, { tenantId: TENANT_A, action: "get-status" })).body.watcherAlerts
-    expect(status.error).toContain("No alert sends to a webhook")
+    expect(status.error).toBeNull()
     await call(w.api, PATH, { tenantId: TENANT_A, action: "push-watcher-alerts", auto: false, write: false })
     await call(w.api, PATH, { tenantId: TENANT_A, action: "update-channel", channelId, enabled: true })
-    expect(writes).toHaveLength(2)
+    expect(writes).toHaveLength(3)
   })
 
   it("skips automatic updates while signed out, keeps writes in order, and updates tenants alerts were copied to", async () => {
@@ -289,6 +290,62 @@ describe("updating the Azure watcher's alerts from the app", () => {
     w.deps.actor = () => null
     await call(w.api, PATH, { tenantId: TENANT_A, action: "update-rule", ruleId: added.body.rule.id, title: "Signed out" })
     expect(order).toHaveLength(before)
+  })
+
+  it("syncs watch settings, layout and actor visibility without routing an unbound second Teams channel", async () => {
+    const w = world()
+    const writes = watched(w)
+    const addTeams = (title: string, url: string) => call(w.api, PATH, { tenantId: TENANT_A, action: "add-channel", kind: "teams", url, title })
+    const bound = (await addTeams("Operations", "https://contoso.webhook.office.com/workflows/operations")).body.channel
+    await call(w.api, PATH, { tenantId: TENANT_A, action: "add-rule", title: "Operations", eventTypes: ["intune.change"], channelIds: [bound.id] })
+    await call(w.api, PATH, { tenantId: TENANT_A, action: "push-watcher-alerts", auto: true })
+    const unbound = (await addTeams("Security", "https://contoso.webhook.office.com/workflows/security")).body.channel
+    await call(w.api, PATH, { tenantId: TENANT_A, action: "add-rule", title: "Security", eventTypes: ["entra.change"], channelIds: [unbound.id] })
+    await call(w.api, PATH, { tenantId: TENANT_A, action: "update-channel", channelId: bound.id, includeActor: false })
+    await call(w.api, PATH, { tenantId: TENANT_A, action: "update-audit-watch", categories: ["Compliance"], ignoreOwnChanges: true, conditionalAccessEnabled: true })
+    await call(w.api, PATH, { tenantId: TENANT_A, action: "save-card-layout", layout: { base: { titlePrefix: "Contoso" } } })
+    const latest = JSON.parse(writes.at(-1)!)
+    expect(latest).toMatchObject({
+      schema: "tenuvault.watcher-alerts/v2",
+      state: "active",
+      destinations: { [bound.id]: { kind: "teams", includeActor: false } },
+      watch: { categories: ["Compliance"], ignoreOwnChanges: true, ownAppIds: [w.deps.tenant(TENANT_A)!.clientId], conditionalAccessEnabled: true },
+      teamsCardLayout: { version: 1, base: { titlePrefix: "Contoso" } },
+      alerts: [{ title: "Operations", destinations: [bound.id] }],
+    })
+    expect(latest.destinations[unbound.id]).toBeUndefined()
+    expect((await call(w.api, PATH, { tenantId: TENANT_A, action: "export-watcher-alerts" })).body.skipped).toEqual(["Security"])
+  })
+
+  it.each(["revoke-rule", "update-rule"])("pauses after %s leaves no alert with automatic updates off", async (action) => {
+    const w = world()
+    const writes = watched(w)
+    const channelId = await webhook(w)
+    const added = await call(w.api, PATH, { tenantId: TENANT_A, action: "add-rule", eventTypes: ["intune.change"], channelIds: [channelId] })
+    await call(w.api, PATH, { tenantId: TENANT_A, action: "push-watcher-alerts" })
+    await call(w.api, PATH, { tenantId: TENANT_A, action, ruleId: added.body.rule.id, enabled: false })
+    expect(writes).toHaveLength(2)
+    expect(JSON.parse(writes[1]!)).toMatchObject({ state: "paused", alerts: [] })
+  })
+
+  it("lets Community pause but not resume and treats a paused heartbeat as healthy", async () => {
+    const plans = { [TENANT_A]: "pro" as "pro" | "community" }
+    const w = world({ plans })
+    w.deps.plan = async () => plans[TENANT_A]
+    const writes = watched(w)
+    const channelId = await webhook(w)
+    await call(w.api, PATH, { tenantId: TENANT_A, action: "add-rule", eventTypes: ["intune.change", "watcher.stale"], channelIds: [channelId] })
+    await call(w.api, PATH, { tenantId: TENANT_A, action: "push-watcher-alerts", auto: true })
+    plans[TENANT_A] = "community"
+    expect((await call(w.api, PATH, { tenantId: TENANT_A, action: "revoke-pause-watcher" })).status).toBe(200)
+    expect(JSON.parse(writes[1]!)).toMatchObject({ state: "paused", alerts: [] })
+    expect((await call(w.api, PATH, { tenantId: TENANT_A, action: "push-watcher-alerts" })).status).toBe(402)
+    w.deps.watcherHeartbeat = async () => ({ status: "ok", runAt: new Date(NOW.getTime() - 4 * 3_600_000).toISOString(), lastError: null, alertsState: "paused", runbookVersion: "1.5.0", supportsAlertsV2: true })
+    plans[TENANT_A] = "pro"
+    expect(await checkWatcher(w.deps, TENANT_A)).toEqual({ stale: false, enqueued: 0, error: null })
+    expect(await syncWatcherAlerts(w.deps, TENANT_A, null, true)).toBeNull()
+    expect((await call(w.api, PATH, { tenantId: TENANT_A, action: "push-watcher-alerts" })).status).toBe(200)
+    expect(JSON.parse(writes[2]!)).toMatchObject({ state: "active" })
   })
 
   it("reports a storage failure, needs an Azure watcher and the plan", async () => {

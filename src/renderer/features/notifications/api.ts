@@ -61,7 +61,7 @@ export interface ConditionalAccessWatchView {
 
 export interface AuditWatch {
   conditionalAccess: ConditionalAccessWatchView
-  watcherCheck?: { checkedAt: string; lastRunAt: string | null; stale: boolean; error: string | null; alertsHash?: string | null; runbookVersion?: string | null; alertsSource?: string | null }
+  watcherCheck?: { checkedAt: string; lastRunAt: string | null; stale: boolean; error: string | null; alertsHash?: string | null; runbookVersion?: string | null; alertsSource?: string | null; alertsState?: "active" | "paused" | null }
   enabled: boolean
   intervalMinutes: number
   categories: string[]
@@ -94,6 +94,10 @@ export interface WatcherAlertsStatus {
   runbookVersion: string | null
   /** Whether the watcher's runbook reads alerts.json; null while unknown. */
   readsAlertsFile: boolean | null
+  supportsAlertsV2?: boolean | null
+  paused?: boolean
+  reportedState?: "active" | "paused" | null
+  lastError?: string | null
   auto: boolean
   pushedAt: string | null
   pushedHash: string | null
@@ -231,6 +235,7 @@ export const notificationsApi = {
   revokeAuditWatch: (tenant: Tenant) => featureCall<{ auditWatch: AuditWatch }>(PATH, tenant, "revoke-audit-watch"),
   /** Writes the alerts to the watcher's alerts.json; auto turns updating on every change on or off. */
   pushWatcherAlerts: (tenant: Tenant, body: { auto?: boolean; write?: boolean } = {}) => featureCall<{ watcherAlerts: WatcherAlertsStatus; alerts?: number; skipped?: string[]; uncovered?: NotificationEventType[] }>(PATH, tenant, "push-watcher-alerts", body),
+  pauseWatcher: (tenant: Tenant) => featureCall<{ watcherAlerts: WatcherAlertsStatus }>(PATH, tenant, "revoke-pause-watcher"),
   /** Read-only Azure check before an in-app watcher setup. */
   watcherPreflight: (tenant: Tenant, body: WatcherDeployPlanInput) => featureCall<WatcherPreflight>(PATH, tenant, "watcher-preflight", { ...body }),
   watcherDeployStart: (tenant: Tenant, body: WatcherDeployPlanInput & { planHash?: string; ack: WatcherDeployAck }) => featureCall<{ job: WatcherDeployView }>(PATH, tenant, "watcher-deploy-start", { ...body }),

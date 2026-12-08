@@ -1,3 +1,4 @@
+import { WATCHER_ALERTS_SCHEMA } from "../shared/notifications/alerts"
 import { stagedPackActions } from "./auth/staged-pack-actions"
 import { discoverAzureResources } from "../shared/azure-discovery"
 import { ORGANIZATIONS, resolveOnboardingTenant } from "./auth/onboarding-tenant"
@@ -6,6 +7,7 @@ import { WizardSignIn, wizardChoice, wizardFailure } from "./auth/wizard-sign-in
 import { PackConsentFlow } from "./auth/pack-consent"
 import { ConnectionSwitchError } from "./auth/switch-failure"
 import { admittedPermissionPacks, APPLICATION_METADATA_RESTORE_PACK, AZURE_STORAGE_PACKS, tenantPermissionPacks, resourcePackScopes, resourceScopes, isPackWriteScope, missingPackScopes, type PermissionPack } from "../shared/services/permission-packs"
+import { syncWatcherAlerts } from "./features/notifications/service"
 import type { AuditWatchRecord } from "./features/notifications/model"
 import { DOMAINS } from "./features/domains"
 import { backupStoragePath } from "../shared/backup-storage"
@@ -890,10 +892,11 @@ async function bootstrap(): Promise<void> {
       const alertsHash = typeof body.alertsHash === "string" ? body.alertsHash.slice(0, 80) : null
       const runbookVersion = typeof body.runbookVersion === "string" ? body.runbookVersion.slice(0, 20) : null
       const alertsSource = typeof body.alertsSource === "string" ? body.alertsSource.slice(0, 20) : null
+      const alertsState = body.alertsState === "paused" || body.alertsState === "active" ? body.alertsState : null
       const guidOf = (value: unknown) => typeof value === "string" && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(value) ? value.toLowerCase() : null
       const identityPrincipalId = guidOf(body.identityPrincipalId)
       const jobId = guidOf(body.jobId)
-      return { status: "ok", runAt: body.runAt, lastError, alertsHash, runbookVersion, alertsSource, identityPrincipalId, jobId }
+      return { status: "ok", runAt: body.runAt, lastError, alertsHash, runbookVersion, alertsSource, alertsState, supportsAlertsV2: body.watcherAlertsSchema === WATCHER_ALERTS_SCHEMA, identityPrincipalId, jobId }
     },
     withTenantConnection: (tenantId, run) => capabilities.withTenantConnection(tenantId, run),
     // The alerts the watcher reads on its next run, written next to its state (Alerts > Update watcher).
@@ -1763,6 +1766,7 @@ async function bootstrap(): Promise<void> {
   const settingsTransfer = new SettingsTransfer({
     store: appStore,
     preferences,
+    notifications: featureDeps,
     autoUpdateManaged: () => autoUpdateManaged,
     branding: { get: () => pdfBranding.get(), set: (value) => pdfBranding.set(value), available: () => pdfBranding.available(), validate: validateBranding },
     modules: moduleSettings,
@@ -1795,8 +1799,17 @@ async function bootstrap(): Promise<void> {
     }
   })
   handleTrusted("settings:preview", (_event, importId: unknown, appearance: unknown) => settingsTransfer.preview(importId, appearance))
-  handleTrusted("settings:apply", (_event, importId: unknown, itemIds: unknown, appearance: unknown) => {
+  handleTrusted("settings:apply", async (_event, importId: unknown, itemIds: unknown, appearance: unknown) => {
     const result = settingsTransfer.apply(importId, itemIds, appearance)
+    const alertItems = result.items.filter((item) => item.outcome === "applied" && item.id.startsWith(`${item.group}:notification-`))
+    for (const tenantId of new Set(alertItems.map((item) => item.group))) {
+      const sync = await syncWatcherAlerts(featureDeps, tenantId, featureDeps.actor(tenantId)?.name ?? null, allows(license.plan(tenantId) ?? "community", "notifications"))
+      if (sync && !sync.ok) {
+        for (const item of alertItems.filter((item) => item.group === tenantId)) {
+          item.message = [item.message, `Saved locally. The Azure watcher update failed: ${sync.error}`].filter(Boolean).join(" ")
+        }
+      }
+    }
     // Login item and update channel follow the preferences, as after a change in Settings, and only
     // when one of those was applied. The import is saved by then, so a failure here is reported, not thrown.
     const runtime = result.items.filter((entry) => entry.outcome === "applied" && ["app:startAtLogin", "app:autoUpdate", "app:nightlyUpdates"].includes(entry.id))

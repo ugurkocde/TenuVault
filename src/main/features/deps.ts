@@ -94,7 +94,7 @@ export function withTenantConnection<T>(deps: FeatureDeps, tenantId: string, run
  * backup routes require those two but storage never uses them, for local or Azure accounts.
  */
 export type WatcherHeartbeatRead =
-  | { status: "ok"; runAt: string | null; lastError: string | null; alertsHash?: string | null; runbookVersion?: string | null; alertsSource?: string | null; identityPrincipalId?: string | null; jobId?: string | null }
+  | { status: "ok"; runAt: string | null; lastError: string | null; alertsHash?: string | null; runbookVersion?: string | null; alertsSource?: string | null; alertsState?: "active" | "paused" | null; supportsAlertsV2?: boolean; identityPrincipalId?: string | null; jobId?: string | null }
   | { status: "missing" }
   | { status: "error"; message: string }
 

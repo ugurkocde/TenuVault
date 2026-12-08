@@ -3,7 +3,7 @@ import { redactAuditActor, resolveIncludeActor } from "../../../shared/notificat
 import { canonicalJson, SEVERITY_RANK, watcherStaleEvent, type NotificationEnvelope } from "../../../shared/notifications/envelope"
 import { emailHtml, emailSubject, localText, teamsWorkflowsPayload } from "../../../shared/notifications/render"
 import { AUDIT_EVENT_SELECT, filterAuditChanges, mapAuditEvent, type AuditChange, type AuditEventRaw, type ChangeService } from "../../../shared/notifications/audit"
-import { hasConditions, isChangeEventType, parseConditions, parseDelivery, planChangeAlerts, WATCHER_ALERTS_SCHEMA, watcherAlertsHash, type AlertMatcher, type WatcherAlert, type WatcherAlerts, type WatcherDestination } from "../../../shared/notifications/alerts"
+import { hasConditions, isChangeEventType, parseConditions, parseDelivery, planChangeAlerts, WATCHER_ALERTS_SCHEMA, watcherAlertsHash, type AlertMatcher, type WatcherAlert, type WatcherAlerts, type WatcherBindings, type WatcherDestination } from "../../../shared/notifications/alerts"
 import { DEFAULT_CARD_LAYOUT, parseCardLayout, styleFor, type CardLayout } from "../../../shared/notifications/layout"
 import { ENTRA_AUDIT_FILTER, ENTRA_AUDIT_SELECT, mapEntraAuditEvent, type EntraAuditRaw } from "../../../shared/notifications/entra"
 import { allows } from "../../../shared/plans"
@@ -28,6 +28,7 @@ import {
   type OutboxRecord,
   type RuleRecord,
   type WatcherAlertsSync,
+  type WatcherDeployRecord,
 } from "./model"
 
 const DELIVERY_TIMEOUT_MS = 10_000
@@ -696,17 +697,17 @@ export async function checkWatcher(deps: FeatureDeps, tenantId: string, options:
     read = { status: "error", message: brief(error instanceof Error ? error.message : String(error)) }
   }
   if (read.status === "error") {
-    saveAuditWatch(deps, tenant, { watcherCheck: { checkedAt: now.toISOString(), lastRunAt: watch.watcherCheck?.lastRunAt ?? null, stale: watch.watcherCheck?.stale ?? false, error: read.message, alertsHash: watch.watcherCheck?.alertsHash ?? null, runbookVersion: watch.watcherCheck?.runbookVersion ?? null, alertsSource: watch.watcherCheck?.alertsSource ?? null } }, { actor: null, reason: `Azure watcher heartbeat could not be read: ${read.message}` })
+    saveAuditWatch(deps, tenant, { watcherCheck: { checkedAt: now.toISOString(), lastRunAt: watch.watcherCheck?.lastRunAt ?? null, stale: watch.watcherCheck?.stale ?? false, error: read.message, alertsHash: watch.watcherCheck?.alertsHash ?? null, runbookVersion: watch.watcherCheck?.runbookVersion ?? null, alertsSource: watch.watcherCheck?.alertsSource ?? null, alertsState: watch.watcherCheck?.alertsState ?? null, supportsAlertsV2: watch.watcherCheck?.supportsAlertsV2, lastError: watch.watcherCheck?.lastError ?? null } }, { actor: null, reason: `Azure watcher heartbeat could not be read: ${read.message}` })
     return { stale: false, enqueued: 0, error: read.message }
   }
   const lastRunAt = read.status === "ok" ? read.runAt : null
-  const stale = !lastRunAt || now.getTime() - Date.parse(lastRunAt) > WATCHER_STALE_HOURS * 3_600_000
+  const stale = read.status !== "ok" || (read.alertsState !== "paused" && (!lastRunAt || now.getTime() - Date.parse(lastRunAt) > WATCHER_STALE_HOURS * 3_600_000))
   let enqueued = 0
   if (stale) {
     const envelope = watcherStaleEvent({ tenantId: tenant, tenantName: deps.tenant(tenant)?.name ?? null, occurredAt: now.toISOString(), lastRunAt, thresholdHours: WATCHER_STALE_HOURS, lastError: read.status === "ok" ? read.lastError : null, source: "desktop" })
     enqueued = await emit(deps, tenant, envelope, options)
   }
-  saveAuditWatch(deps, tenant, { watcherCheck: { checkedAt: now.toISOString(), lastRunAt, stale, error: null, alertsHash: read.status === "ok" ? read.alertsHash ?? null : null, runbookVersion: read.status === "ok" ? read.runbookVersion ?? null : null, alertsSource: read.status === "ok" ? read.alertsSource ?? null : null } }, { actor: null, reason: stale ? "Azure watcher heartbeat is stale" : "Azure watcher heartbeat is fresh" })
+  saveAuditWatch(deps, tenant, { watcherCheck: { checkedAt: now.toISOString(), lastRunAt, stale, error: null, alertsHash: read.status === "ok" ? read.alertsHash ?? null : null, runbookVersion: read.status === "ok" ? read.runbookVersion ?? null : null, alertsSource: read.status === "ok" ? read.alertsSource ?? null : null, alertsState: read.status === "ok" ? read.alertsState ?? null : null, supportsAlertsV2: read.status === "ok" ? read.supportsAlertsV2 : undefined, lastError: read.status === "ok" ? read.lastError : null } }, { actor: null, reason: stale ? "Azure watcher heartbeat is stale" : "Azure watcher heartbeat is fresh" })
   return { stale, enqueued, error: null }
 }
 
@@ -716,22 +717,70 @@ export type WatcherPushResult =
 
 const WATCHER_DESTINATIONS: WatcherDestination[] = ["webhook", "teams", "mail"]
 
-/** The enabled alerts as the Azure watcher reads them, and the alerts left out for having no remote channel. */
-export function watcherAlertsDocument(deps: FeatureDeps, tenantId: string): { document: WatcherAlerts; skipped: string[] } {
-  const channels = channelsOf(deps, tenantId)
-  const alerts: WatcherAlert[] = []
-  const skipped: string[] = []
-  for (const rule of rulesOf(deps, tenantId)) {
-    if (!rule.enabled) continue
-    const destinations = [...new Set(channels.filter((channel) => channel.enabled && rule.channelIds.includes(channel.id)).flatMap((channel): WatcherDestination[] => (channel.kind === "email" ? ["mail"] : channel.kind === "teams" ? ["teams"] : channel.kind === "webhook" ? ["webhook"] : [])))]
-    if (!destinations.length) { skipped.push(rule.title); continue }
-    alerts.push({ id: rule.id, title: rule.title, eventTypes: rule.eventTypes.filter((type) => type !== "test"), minSeverity: rule.minSeverity, destinations: WATCHER_DESTINATIONS.filter((entry) => destinations.includes(entry)), delivery: parseDelivery(rule.delivery), conditions: parseConditions(rule.conditions) })
-  }
-  return { document: { schema: WATCHER_ALERTS_SCHEMA, alerts }, skipped }
-}
-
 /** The event types the Azure watcher produces. */
 const WATCHER_EVENT_TYPES = ["intune.change", "entra.change", "backup.failed", "backup.warning", "backup.succeeded", "backup.missed"] as const
+
+const watcherKind = (kind: ChannelRecord["kind"]): WatcherDestination | null => kind === "email" ? "mail" : kind === "local" ? null : kind
+
+/** Use copied IDs when available. Legacy and manually configured destinations can be
+ * associated only when exactly one enabled channel of that kind is used by alerts.
+ * Persist that decision so removing a channel never transfers its Azure destination. */
+export function watcherBindings(deps: FeatureDeps, tenantId: string, deployment?: WatcherDeployRecord): WatcherBindings {
+  const watch = auditWatchOf(deps, tenantId)
+  if (!deployment && watch?.watcherAlertsSync?.bindings) return watch.watcherAlertsSync.bindings
+  const completed = deployment ?? deps.records.list<WatcherDeployRecord>(DOMAINS.notificationWatcherDeploy, tenantId)
+    .filter((record) => record.state === "complete").sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0]
+  const used = new Set(rulesOf(deps, tenantId).filter((rule) => rule.enabled).flatMap((rule) => rule.channelIds))
+  const channels = channelsOf(deps, tenantId).filter((channel) => channel.enabled && used.has(channel.id))
+  const bindings: WatcherBindings = {}
+  for (const kind of completed?.plan.destinationKinds ?? WATCHER_DESTINATIONS) {
+    const copied = completed?.copiedChannels.find((channel) => channel.kind === kind)
+    const matching = channels.filter((channel) => watcherKind(channel.kind) === kind)
+    if (copied) bindings[kind] = copied.channelId
+    else if (matching.length === 1) bindings[kind] = matching[0]!.id
+  }
+  return bindings
+}
+
+export function watcherAlertsDocument(deps: FeatureDeps, tenantId: string, options: { paused?: boolean; bindings?: WatcherBindings; conditionalAccessEnabled?: boolean } = {}): { document: WatcherAlerts; skipped: string[] } {
+  const channels = channelsOf(deps, tenantId)
+  const watch = auditWatchOf(deps, tenantId)
+  const bindings = options.bindings ?? watcherBindings(deps, tenantId)
+  const destinations: WatcherAlerts["destinations"] = {}
+  const alerts: WatcherAlert[] = []
+  const skipped: string[] = []
+  const paused = options.paused ?? watch?.watcherAlertsSync?.paused ?? false
+  for (const rule of rulesOf(deps, tenantId)) {
+    if (!rule.enabled || paused) continue
+    const eventTypes = rule.eventTypes.filter((type) => type !== "test")
+    if (!eventTypes.length) continue
+    const selected = channels.filter((channel) => channel.enabled && rule.channelIds.includes(channel.id))
+    const ids: string[] = []
+    for (const channel of selected) {
+      const kind = watcherKind(channel.kind)
+      if (!kind || bindings[kind] !== channel.id) continue
+      destinations[channel.id] = { kind, includeActor: resolveIncludeActor(channel, watch?.includeActor) }
+      ids.push(channel.id)
+    }
+    if (!ids.length || selected.some((channel) => watcherKind(channel.kind) && !ids.includes(channel.id))) skipped.push(rule.title)
+    if (!ids.length) continue
+    alerts.push({ id: rule.id, title: rule.title, eventTypes, minSeverity: rule.minSeverity, destinations: ids, delivery: parseDelivery(rule.delivery), conditions: parseConditions(rule.conditions) })
+  }
+  const clientId = deps.tenant(tenantId)?.clientId
+  return { document: {
+    schema: WATCHER_ALERTS_SCHEMA,
+    state: alerts.length ? "active" : "paused",
+    destinations,
+    teamsCardLayout: layoutOf(deps, tenantId),
+    watch: {
+      categories: watch?.categories ?? [],
+      ignoreOwnChanges: watch?.ignoreOwnChanges ?? true,
+      ownAppIds: clientId ? [clientId.toLowerCase()] : [],
+      conditionalAccessEnabled: options.conditionalAccessEnabled ?? watch?.conditionalAccess?.enabled ?? alerts.some((alert) => alert.eventTypes.includes("entra.change")),
+    },
+    alerts,
+  }, skipped }
+}
 
 export function uncoveredWatcherEvents(document: WatcherAlerts): string[] {
   return WATCHER_EVENT_TYPES.filter((type) => !document.alerts.some((alert) => alert.eventTypes.includes(type)))
@@ -746,35 +795,45 @@ export function saveWatcherSync(deps: FeatureDeps, tenantId: string, change: Par
 /** Writes per tenant run one after another, so an older document never lands after a newer one. */
 const pushQueues = new Map<string, Promise<unknown>>()
 
-/**
- * Writes the current alerts to the Azure watcher's alerts.json and records what was written.
- * Refused without an alert the watcher can send, because the watcher would then send every
- * event to every destination: that stays a choice made in its setup (-AlertRulesPath "").
- * The deployment flow writes before ownership flips; every other caller needs an owner.
- */
-export function writeWatcherAlerts(deps: FeatureDeps, tenantId: string, actor: string | null, options: { requireOwnership?: boolean } = {}): Promise<WatcherPushResult> {
+interface WatcherWriteOptions {
+  requireOwnership?: boolean
+  paused?: boolean
+  bindings?: WatcherBindings
+  conditionalAccessEnabled?: boolean
+}
+
+/** Writes the effective configuration in tenant order. Deployment writes before handover. */
+export function writeWatcherAlerts(deps: FeatureDeps, tenantId: string, actor: string | null, options: WatcherWriteOptions = {}): Promise<WatcherPushResult> {
   const key = tenantId.toLowerCase()
   const run = withTenantConnection(deps, tenantId, () => (pushQueues.get(key) ?? Promise.resolve())
-    .catch(() => undefined).then(() => writeWatcherAlertsNow(deps, tenantId, actor, options.requireOwnership ?? true)))
+    .catch(() => undefined).then(() => writeWatcherAlertsNow(deps, tenantId, actor, options)))
   pushQueues.set(key, run)
-  // The caller handles a failure of run; this cleanup must not raise it a second time.
   run.finally(() => { if (pushQueues.get(key) === run) pushQueues.delete(key) }).catch(() => undefined)
   return run
 }
 
 export function pushWatcherAlerts(deps: FeatureDeps, tenantId: string, actor: string | null): Promise<WatcherPushResult> {
-  return writeWatcherAlerts(deps, tenantId, actor, { requireOwnership: true })
+  return writeWatcherAlerts(deps, tenantId, actor, { paused: false })
 }
 
-async function writeWatcherAlertsNow(deps: FeatureDeps, tenantId: string, actor: string | null, requireOwnership: boolean): Promise<WatcherPushResult> {
+async function writeWatcherAlertsNow(deps: FeatureDeps, tenantId: string, actor: string | null, options: WatcherWriteOptions): Promise<WatcherPushResult> {
   const fail = (error: string, status = 400): WatcherPushResult => {
     saveWatcherSync(deps, tenantId, { error, errorAt: deps.now().toISOString() }, actor, `Watcher alerts not updated: ${error}`)
     return { ok: false, error, status }
   }
-  if (requireOwnership && !auditWatchOf(deps, tenantId)?.externalWatcher) return { ok: false, error: "No Azure watcher owns change alerts for this tenant. Turn on \"An Azure watcher handles change alerts\" in the Watching tab first.", status: 409 }
+  if (options.requireOwnership !== false && !auditWatchOf(deps, tenantId)?.externalWatcher) return { ok: false, error: "No Azure watcher owns change alerts for this tenant. Turn on \"An Azure watcher handles change alerts\" in the Watching tab first.", status: 409 }
   if (!deps.watcherAlertsWrite) return fail("This version of TenuVault cannot write to the watcher's storage.", 501)
-  const { document, skipped } = watcherAlertsDocument(deps, tenantId)
-  if (document.alerts.length === 0) return fail("No alert sends to a webhook, Teams or email channel, so there is nothing for the watcher to run. Add such a channel to an alert first.")
+  if (options.requireOwnership !== false && deps.watcherHeartbeat) {
+    const heartbeat = await deps.watcherHeartbeat(tenantId).catch((error: unknown) => ({
+      status: "error" as const, message: brief(error instanceof Error ? error.message : String(error)),
+    }))
+    if (heartbeat.status === "error") return fail(heartbeat.message, 502)
+    if (heartbeat.status !== "ok" || !heartbeat.supportsAlertsV2) {
+      return fail("Run the current watcher setup script to update the Azure runbook, then run it once before updating or pausing alerts.", 409)
+    }
+  }
+  const bindings = options.bindings ?? watcherBindings(deps, tenantId)
+  const { document, skipped } = watcherAlertsDocument(deps, tenantId, { ...options, bindings })
   const json = JSON.stringify(document, null, 2)
   if (json.length > MAX_WATCHER_ALERTS_LENGTH) return fail("The alerts are larger than 500 KB. Shorten their conditions.")
   let written: Awaited<ReturnType<NonNullable<FeatureDeps["watcherAlertsWrite"]>>>
@@ -786,7 +845,7 @@ async function writeWatcherAlertsNow(deps: FeatureDeps, tenantId: string, actor:
   if (written.status !== "ok") return fail(written.message, 502)
   const hash = watcherAlertsHash(document)
   const pushedAt = deps.now().toISOString()
-  saveWatcherSync(deps, tenantId, { pushedAt, pushedHash: hash, error: null, errorAt: null }, actor, `Watcher alerts updated: ${document.alerts.length} alert${document.alerts.length === 1 ? "" : "s"}`)
+  saveWatcherSync(deps, tenantId, { pushedAt, pushedHash: hash, error: null, errorAt: null, bindings, ...(options.paused !== undefined && { paused: options.paused }) }, actor, `Watcher alerts updated: ${document.alerts.length} alert${document.alerts.length === 1 ? "" : "s"}`)
   return { ok: true, hash, pushedAt, alerts: document.alerts.length, skipped, uncovered: uncoveredWatcherEvents(document) }
 }
 
@@ -795,11 +854,14 @@ async function writeWatcherAlertsNow(deps: FeatureDeps, tenantId: string, actor:
  * Skipped while signed out of the tenant: a storage token would prompt for a sign-in in the
  * middle of a save. The next save, or Update watcher, catches up.
  */
-export async function syncWatcherAlerts(deps: FeatureDeps, tenantId: string, actor: string | null, licensed: boolean): Promise<WatcherPushResult | null> {
+export async function syncWatcherAlerts(deps: FeatureDeps, tenantId: string, actor: string | null, licensed: boolean, pauseWhenEmpty = false): Promise<WatcherPushResult | null> {
   const watch = auditWatchOf(deps, tenantId)
-  if (!licensed || !watch?.externalWatcher || !watch.watcherAlertsSync?.auto || !deps.actor(tenantId)) return null
-  if (watcherAlertsHash(watcherAlertsDocument(deps, tenantId).document) === watch.watcherAlertsSync.pushedHash) return null
-  return pushWatcherAlerts(deps, tenantId, actor)
+  if (!watch?.externalWatcher || watch.watcherAlertsSync?.paused || !deps.actor(tenantId)) return null
+  const { document } = watcherAlertsDocument(deps, tenantId)
+  const mustPause = pauseWhenEmpty && document.state === "paused"
+  if (!mustPause && (!licensed || !watch.watcherAlertsSync?.auto)) return null
+  if (watcherAlertsHash(document) === watch.watcherAlertsSync?.pushedHash) return null
+  return writeWatcherAlerts(deps, tenantId, actor)
 }
 
 /**
@@ -807,7 +869,7 @@ export async function syncWatcherAlerts(deps: FeatureDeps, tenantId: string, act
  * Ownership flips here, in main, together with keeping the watcher updated; a poll still
  * waiting on Graph is overtaken by raising both generations, as a manual flip does.
  */
-export function handOverToWatcher(deps: FeatureDeps, tenantId: string, actor: string | null, heartbeat?: { runAt: string | null; alertsHash: string | null; runbookVersion: string | null; alertsSource: string | null }): Stored<AuditWatchRecord> {
+export function handOverToWatcher(deps: FeatureDeps, tenantId: string, actor: string | null, heartbeat?: { runAt: string | null; alertsHash?: string | null; runbookVersion?: string | null; alertsSource?: string | null; supportsAlertsV2?: boolean }, conditionalAccessEnabled?: boolean): Stored<AuditWatchRecord> {
   const current = auditWatchOf(deps, tenantId)
   const change: AuditWatchChange = {
     externalWatcher: true,
@@ -816,10 +878,11 @@ export function handOverToWatcher(deps: FeatureDeps, tenantId: string, actor: st
   if (!current?.externalWatcher) {
     change.generation = (current?.generation ?? 0) + 1
     const ca = current?.conditionalAccess ?? defaultConditionalAccessWatch()
-    change.conditionalAccess = { ...ca, generation: (ca.generation ?? 0) + 1 }
+    change.conditionalAccess = { ...ca, enabled: conditionalAccessEnabled ?? ca.enabled, generation: (ca.generation ?? 0) + 1 }
   }
+  if (current?.externalWatcher && conditionalAccessEnabled !== undefined) change.conditionalAccess = { enabled: conditionalAccessEnabled }
   if (heartbeat) {
-    change.watcherCheck = { checkedAt: deps.now().toISOString(), lastRunAt: heartbeat.runAt, stale: false, error: null, alertsHash: heartbeat.alertsHash, runbookVersion: heartbeat.runbookVersion, alertsSource: heartbeat.alertsSource }
+    change.watcherCheck = { checkedAt: deps.now().toISOString(), lastRunAt: heartbeat.runAt, stale: false, error: null, alertsHash: heartbeat.alertsHash, runbookVersion: heartbeat.runbookVersion, alertsSource: heartbeat.alertsSource, supportsAlertsV2: heartbeat.supportsAlertsV2 }
   }
   return saveAuditWatch(deps, tenantId, change, { actor, reason: "Verified Azure watcher took over change alerts" })
 }

@@ -30,7 +30,7 @@ foreach ($raw in $fixture.entra) { $change = ConvertFrom-TenuVaultEntraAuditEven
 
 # The alerts reach the watcher as the JSON text of the Automation variable.
 $alertsText = ConvertTo-TenuVaultCanonicalJson ([pscustomobject][ordered]@{ schema = "tenuvault.watcher-alerts/v1"; alerts = @($fixture.alerts) })
-$alerts = ConvertFrom-TvWatcherAlerts $alertsText
+$alerts = (ConvertFrom-TvWatcherAlerts $alertsText).Alerts
 
 $intunePlan = Get-TvChangeAlertPlan -Service intune -Changes @($intune.ToArray()) -Alerts $alerts -TenantId $fixture.tenantId -TenantName $fixture.tenantName -IncludeActor $true
 $entraPlan = Get-TvChangeAlertPlan -Service conditionalAccess -Changes @($entra.ToArray()) -Alerts $alerts -TenantId $fixture.tenantId -TenantName $fixture.tenantName -IncludeActor $true
