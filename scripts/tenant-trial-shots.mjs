@@ -175,6 +175,11 @@ try {
   const assertText = async (text, timeout) => {
     if (!(await waitForText(text, timeout))) throw new Error(`"${text}" did not appear on ${await evaluate("location.hash")}`)
   }
+  const fillTrialEmail = () => evaluate(`(() => {
+    const input = document.querySelector('input[type="email"]')
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, "admin@contoso.onmicrosoft.com")
+    input.dispatchEvent(new Event("input", { bubbles: true }))
+  })()`)
   const disableAnimations = () =>
     evaluate(`(() => {
       if (document.getElementById("marketing-no-animations")) return
@@ -240,6 +245,7 @@ try {
   if (await evaluate(`document.body.innerText.includes("Got it") || document.body.innerText.includes("Use Community instead") || ![...document.querySelectorAll('button')].some(b => b.textContent === "Dismiss Pro trial message")`)) throw new Error("The welcome asks for a decision")
   await evaluate(`[...document.querySelectorAll('button')].find(b => b.textContent === "Get trial reminders").click()`)
   await assertText("Optional email")
+  await fillTrialEmail()
   await evaluate(`[...document.querySelectorAll('button')].find(b => b.textContent === "Email me setup tips, trial reminders and how to keep Pro").click()`)
   await assertText("Email address saved.")
   await screenshot("trial-started-email-saved", true)
@@ -296,6 +302,7 @@ try {
   await assertText("17 days left")
   await screenshot("trial-extension-saved", true)
   await main.evaluate(`globalThis.__marketingMock.trialActionError = "The email address could not be saved. Try again."`)
+  await fillTrialEmail()
   await evaluate(`[...document.querySelectorAll('button')].find(b => b.textContent === "Email me setup tips, trial reminders and how to keep Pro").click()`)
   await assertText("The email address could not be saved. Try again.")
   await screenshot("trial-contact-error", true)
