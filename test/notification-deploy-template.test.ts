@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs"
 import { describe, expect, it } from "vitest"
 import { deployWatcherToAzureUrl, parseWatcherSetup } from "../src/shared/notifications/setup"
+import { MIN_WATCHER_RUNBOOK_VERSION } from "../src/shared/notifications/watcher-deploy"
 
 interface ArmResource {
   type: string
@@ -45,9 +46,9 @@ describe("the watcher Deploy to Azure template", () => {
   })
 
   it("pins the default runbook download to a stable release tag", () => {
-    const uri = String(template.parameters.runbookUri?.defaultValue)
-    expect(uri).not.toContain("/main/")
-    expect(uri).toMatch(/^https:\/\/raw\.githubusercontent\.com\/ugurkocde\/TenuVault\/v\d+\.\d+\.\d+\/resources\/runbooks\/Invoke-TenuVaultNotificationCheck\.ps1$/)
+    const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"))
+    expect(template.parameters.runbookUri?.defaultValue).toBe(`https://raw.githubusercontent.com/ugurkocde/TenuVault/v${pkg.version}/resources/runbooks/Invoke-TenuVaultNotificationCheck.ps1`)
+    expect(runbook.match(/^\$runbookVersion = "([^"]+)"$/m)?.[1]).toBe(MIN_WATCHER_RUNBOOK_VERSION)
   })
 
   it("writes every Automation variable the runbook reads, secrets encrypted", () => {

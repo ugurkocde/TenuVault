@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process"
+import { execFileSync, spawnSync } from "node:child_process"
 import { existsSync, readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
@@ -40,7 +40,7 @@ const legacyWatcherDocument = {
   alerts: [{ id: "teams", title: "Teams", eventTypes: ["intune.change"], minSeverity: "info", destinations: ["teams"], delivery: "digest", conditions: null }],
 }
 
-function runWatcher(blob: string | null, variable = "", readFails = false, lastGood?: string) {
+function runWatcher(blob: string | null, variable = "", readFails = false, lastGood?: string, args: string[] = []) {
   const dir = mkdtempSync(join(tmpdir(), "tv-run-"))
   try {
     const blobPath = join(dir, "blob.json")
@@ -50,7 +50,32 @@ function runWatcher(blob: string | null, variable = "", readFails = false, lastG
     writeFileSync(variablePath, variable)
     if (lastGood !== undefined) writeFileSync(cachePath, lastGood)
     const script = fileURLToPath(new URL("./fixtures/notifications/run-watcher.ps1", import.meta.url))
-    return JSON.parse(execFileSync(pwsh!, ["-NoProfile", "-File", script, "-AlertsBlobPath", blobPath, "-AlertsVariablePath", variablePath, ...(readFails ? ["-AlertsReadFails"] : []), ...(lastGood !== undefined ? ["-LastGoodPath", cachePath] : [])], { encoding: "utf8" }).trim()) as { posts: Array<{ host: string; title: string; body: string }>; heartbeat: Record<string, unknown>; output: string[]; lastGood: string }
+    const process = spawnSync(pwsh!, [
+      "-NoProfile", "-File", script, "-AlertsBlobPath", blobPath, "-AlertsVariablePath", variablePath,
+      ...(readFails ? ["-AlertsReadFails"] : []), ...(lastGood !== undefined ? ["-LastGoodPath", cachePath] : []), ...args,
+    ], { encoding: "utf8" })
+    if (process.error) throw process.error
+    expect(process.stdout.trim(), process.stderr).not.toBe("")
+    const result = JSON.parse(process.stdout.trim()) as {
+      posts: Array<{ host: string; title: string; body: string }>
+      heartbeat: Record<string, unknown>
+      output: string[]
+      lastGood: string
+      runError: string | null
+      state: {
+        recentAuditIds: Array<{ id: string }>
+        entraRecentAuditIds: Array<{ id: string }>
+        entraWatermark: string
+        mailVerified: boolean
+        deliveredReports: string[]
+      }
+      mails: unknown[]
+      auditReads: number
+      reportRecorded: boolean
+      reportDeleted: boolean
+      stateWrites: number
+    }
+    return { ...result, exitCode: process.status }
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
@@ -151,7 +176,7 @@ describe("Azure notification watcher scripts", () => {
     expect(setup).toContain('"TenuVaultAlertRules"')
     expect(setup).toContain('$alertsBlobName = "alerts.json"')
     expect(runbook).toContain('$alertsBlobUri = "$stateContainerUri/alerts.json"')
-    expect(runbook.match(/alertsSource = \$alertsSource/g)).toHaveLength(5)
+    expect(runbook.match(/alertsSource = \$alertsSource/g)).toHaveLength(4)
     expect(setup).toContain("Get-Content -LiteralPath $AlertRulesPath -Raw -Encoding UTF8")
     expect(setup.indexOf("The alerts file has no alert")).toBeLessThan(setup.indexOf("Writing Automation variables"))
     expect(setup).toContain('if ($PSBoundParameters.ContainsKey("AlertRulesPath"))')
@@ -159,9 +184,9 @@ describe("Azure notification watcher scripts", () => {
     expect(runbook).toContain("Using the last validated watcher configuration.")
     expect(runbook).toContain("Watcher sends are suspended")
     // The heartbeat says which alerts the watcher runs, also when a run fails.
-    expect(runbook.match(/alertsHash = \$alertsHash/g)).toHaveLength(5)
-    expect(runbook.match(/identityPrincipalId = \$heartbeatIdentity/g)).toHaveLength(5)
-    expect(runbook.match(/jobId\s+= \$heartbeatJobId/g)).toHaveLength(5)
+    expect(runbook.match(/alertsHash = \$alertsHash/g)).toHaveLength(4)
+    expect(runbook.match(/identityPrincipalId = \$heartbeatIdentity/g)).toHaveLength(4)
+    expect(runbook.match(/jobId\s+= \$heartbeatJobId/g)).toHaveLength(4)
     expect(runbook).toContain("Get-Variable -Name PSPrivateMetadata")
     expect(setup).toContain("No alert in the file takes these watcher events")
     expect(runbook).toContain("alertRules=")
@@ -216,7 +241,9 @@ describe("Azure notification watcher scripts", () => {
     // The older variable is emptied, so only one copy of the alerts exists.
     expect(written.alertRulesVariable).toBe("")
     expect(kept.alertsBlob).toBe(written.alertsBlob)
+    expect(kept.lastGoodBlob).toBe(written.alertsBlob)
     expect(cleared.alertsBlob).toBeNull()
+    expect(cleared.lastGoodBlob).toBeNull()
     // A file that cannot be checked is never reported as removed.
     const [failed, after] = execFileSync(pwsh!, ["-NoProfile", "-File", script, "-Scenario", "forbidden"], { encoding: "utf8" }).trim().split(/\r?\n/).filter((line) => line.startsWith("{")).map((line) => JSON.parse(line))
     expect(failed.error).toContain("Could not check 'alerts.json'")
@@ -225,7 +252,7 @@ describe("Azure notification watcher scripts", () => {
 
   it.runIf(Boolean(pwsh))("routes v2 with the configured layout, actor visibility and watch filters", () => {
     const result = runWatcher(JSON.stringify(watcherDocument))
-    expect(result.heartbeat).toMatchObject({ alertsSource: "storage", alertsState: "active", alertsHash: watcherAlertsHash(watcherDocument), runbookVersion: "1.5.0", watcherAlertsSchema: WATCHER_ALERTS_SCHEMA, lastError: null, identityPrincipalId: "33333333-3333-4333-8333-333333333333", jobId: "55555555-5555-4555-8555-555555555555" })
+    expect(result.heartbeat).toMatchObject({ alertsSource: "storage", alertsState: "active", alertsHash: watcherAlertsHash(watcherDocument), runbookVersion: "1.6.0", watcherAlertsSchema: WATCHER_ALERTS_SCHEMA, lastError: null, identityPrincipalId: "33333333-3333-4333-8333-333333333333", jobId: "55555555-5555-4555-8555-555555555555" })
     expect(JSON.parse(result.lastGood)).toEqual(watcherDocument)
     expect(result.posts.map((post) => post.host)).toEqual(["hooks.example.test", "contoso.webhook.office.com"])
     const webhook = JSON.parse(result.posts[0]!.body)
@@ -237,42 +264,115 @@ describe("Azure notification watcher scripts", () => {
     expect(result.posts[1]!.body).toContain("Lab automation")
   }, 60_000)
 
+  it.runIf(Boolean(pwsh))("records filtered Intune and Conditional Access audit IDs without delivering them", () => {
+    const document: WatcherAlerts = {
+      ...watcherDocument,
+      watch: { ...watcherDocument.watch, conditionalAccessEnabled: true },
+      alerts: [{ ...watcherDocument.alerts[0]!, eventTypes: ["intune.change", "entra.change"], destinations: ["webhook-id"] }],
+    }
+    const result = runWatcher(JSON.stringify(document), "", false, undefined, ["-Scenario", "filtered-audit"])
+    expect(result.exitCode).toBe(0)
+    expect(result.state.recentAuditIds.map(({ id }) => id)).toEqual(expect.arrayContaining(["live-intune-create", "live-catalog-patch"]))
+    expect(result.state.entraRecentAuditIds.map(({ id }) => id)).toContain("IPCGraph_live-ca-create")
+    expect(result.posts.map(({ title }) => title).sort()).toEqual([
+      "Conditional Access change: TV-ALERTS-TEST CA updated",
+      "Intune change: TV-ALERTS-TEST compliance updated",
+    ])
+  }, 60_000)
+
   it.runIf(Boolean(pwsh))("accepts v1 in storage and uses setup variables on a 404", () => {
     const legacy = JSON.stringify(legacyWatcherDocument)
     for (const [blob, source] of [[legacy, "storage"], [null, "setup"]] as const) {
       const result = runWatcher(blob, legacy)
+      expect(result.exitCode).toBe(0)
       expect(result.heartbeat).toMatchObject({ alertsSource: source, alertsHash: sha256Hex(canonicalJson(legacyWatcherDocument)) })
       expect(result.posts.map(({ host }) => host)).toEqual(["contoso.webhook.office.com"])
     }
     const withoutRules = runWatcher(null)
+    expect(withoutRules.exitCode).toBe(0)
     expect(withoutRules.heartbeat).toMatchObject({ alertsSource: "none", alertsHash: "none" })
     expect(new Set(withoutRules.posts.map(({ host }) => host))).toEqual(new Set(["hooks.example.test", "contoso.webhook.office.com"]))
   }, 60_000)
 
   it.runIf(Boolean(pwsh)).each([["invalid", "invalid json", false], ["empty", "", false], ["read error", "{}", true]] as const)(
-    "reuses validated configuration after a %s and stays silent without it",
+    "reuses validated configuration after a %s and fails without it",
     (_failure, blob, readFails) => {
       const legacy = JSON.stringify(legacyWatcherDocument)
       const restored = runWatcher(blob, legacy, readFails, JSON.stringify(watcherDocument))
-      expect(restored.heartbeat).toMatchObject({ alertsSource: "last-good", alertsHash: watcherAlertsHash(watcherDocument), lastError: null })
+      expect(restored.exitCode).toBe(0)
+      expect(restored.heartbeat).toMatchObject({ alertsSource: "last-good", alertsHash: watcherAlertsHash(watcherDocument), lastError: expect.stringContaining("alerts.json") })
       expect(restored.output.join("\n")).toContain("Using the last validated watcher configuration.")
       expect(restored.posts.map(({ host }) => host)).toEqual(["hooks.example.test", "contoso.webhook.office.com"])
       const withoutCache = runWatcher(blob, legacy, readFails)
-      expect(withoutCache.heartbeat).toMatchObject({ alertsSource: "storage", alertsHash: "unreadable", lastError: expect.stringContaining("alerts.json") })
+      expect(withoutCache.exitCode).toBe(1)
+      expect(withoutCache.runError).toContain("alerts.json")
+      expect(withoutCache.heartbeat).toMatchObject({ alertsSource: "storage", alertsHash: "unreadable", eventsSent: 0, lastError: expect.stringContaining("alerts.json") })
       expect(withoutCache.posts).toEqual([])
     },
     60_000,
   )
 
-  it.runIf(Boolean(pwsh))("keeps a paused watcher silent with a paused heartbeat", () => {
-    const paused: WatcherAlerts = { ...watcherDocument, state: "paused", destinations: {}, alerts: [] }
-    const result = runWatcher(JSON.stringify(paused), JSON.stringify(legacyWatcherDocument))
+  const paused: WatcherAlerts = { ...watcherDocument, state: "paused", destinations: {}, alerts: [] }
+
+  it.runIf(Boolean(pwsh)).each([watcherDocument, paused])("uses a cached $state configuration when alerts.json is missing", (cached) => {
+    const recovered = runWatcher(null, JSON.stringify(legacyWatcherDocument), false, JSON.stringify(cached), ["-Scenario", "unverified-mail"])
+    expect(recovered.exitCode).toBe(0)
+    expect(recovered.heartbeat).toMatchObject({
+      alertsSource: "last-good", alertsState: cached.state, alertsHash: watcherAlertsHash(cached),
+      lastError: "alerts.json was not found.", eventsSent: cached.state === "active" ? 1 : 0,
+    })
+    expect(recovered.output.join("\n")).toContain("alerts.json was not found.")
+    expect(recovered.output.join("\n")).toContain("Mail delivery is skipped until mail verification passes.")
+    expect(recovered.posts.map(({ host }) => host)).toEqual(cached.state === "active" ? ["hooks.example.test", "contoso.webhook.office.com"] : [])
+  }, 60_000)
+
+  it.runIf(Boolean(pwsh)).each([["corrupt", []], ["unreadable", ["-LastGoodReadFails"]]] as const)(
+    "fails closed when alerts.json is missing and the cache is %s",
+    (_failure, args) => {
+      const result = runWatcher(null, JSON.stringify(legacyWatcherDocument), false, "damaged", [...args])
+      expect(result.exitCode).toBe(1)
+      expect(result.runError).toContain("alerts.json")
+      expect(result.heartbeat).toMatchObject({ alertsSource: "storage", alertsHash: "unreadable", eventsSent: 0, lastError: expect.stringContaining("alerts.json") })
+      expect(result.posts).toEqual([])
+    },
+    60_000,
+  )
+
+  it.runIf(Boolean(pwsh))("keeps a paused watcher silent without rewriting idle state", () => {
+    const result = runWatcher(JSON.stringify(paused), JSON.stringify(legacyWatcherDocument), false, undefined, ["-Scenario", "idle-paused"])
+    expect(result.exitCode).toBe(0)
     expect(result.heartbeat).toMatchObject({ alertsState: "paused", lastError: null, alertsHash: watcherAlertsHash(paused), eventsSent: 0 })
     expect(result.posts).toEqual([])
+    expect(result.auditReads).toBe(0)
+    expect(result.stateWrites).toBe(0)
+    expect(result.output).toContain("Watcher alerts are paused.")
+    expect(new Date(result.state.entraWatermark).toISOString()).toBe("2026-10-17T12:00:00.000Z")
     expect(JSON.parse(result.lastGood)).toEqual(paused)
-    const recovered = runWatcher("damaged", "", false, result.lastGood)
-    expect(recovered.heartbeat).toMatchObject({ alertsSource: "last-good", alertsState: "paused", eventsSent: 0 })
-    expect(recovered.posts).toEqual([])
+  }, 60_000)
+
+  it.runIf(Boolean(pwsh))("verifies mail while paused and preserves the cached configuration warning", () => {
+    const result = runWatcher(null, "", false, JSON.stringify(paused), ["-Scenario", "verify-mail"])
+    expect(result.exitCode).toBe(0)
+    expect(result.state.mailVerified).toBe(true)
+    expect(result.heartbeat).toMatchObject({ alertsState: "paused", alertsSource: "last-good", eventsSent: 0, lastError: "alerts.json was not found." })
+    expect(result.posts).toEqual([])
+    expect(result.auditReads).toBe(0)
+    expect(result.mails).toMatchObject([{ from: "watcher@example.test", body: { message: { subject: "TenuVault mail verification" } } }])
+  }, 60_000)
+
+  it.runIf(Boolean(pwsh))("sends and records a cloud change report while alerts are paused", () => {
+    const result = runWatcher(JSON.stringify(paused), "", false, undefined, ["-Scenario", "change-report"])
+    expect(result.exitCode).toBe(0)
+    expect(result.mails).toMatchObject([{
+      from: "watcher@example.test",
+      body: { message: { subject: "TenuVault: Cloud change report", toRecipients: [{ emailAddress: { address: "security@example.test" } }] } },
+    }])
+    expect(result.reportRecorded).toBe(true)
+    expect(result.reportDeleted).toBe(true)
+    expect(result.state.deliveredReports).toEqual([])
+    expect(result.posts).toEqual([])
+    expect(result.auditReads).toBe(0)
+    expect(result.heartbeat).toMatchObject({ alertsState: "paused", eventsSent: 0, lastError: null })
   }, 60_000)
 
   function runDeliveryHarness(args: string[]) {

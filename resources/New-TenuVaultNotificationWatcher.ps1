@@ -669,17 +669,19 @@ if ($PSBoundParameters.ContainsKey("AlertRulesPath")) {
     } else {
         # Only "not found" means there is nothing to delete. Any other failure (for example a
         # missing data role) stops here: the watcher would otherwise keep filtering by the old file.
-        $savedAlerts = $null
-        try {
-            $savedAlerts = Get-AzStorageBlob -Container $stateContainer -Blob $alertsBlobName -Context $storageContext -ErrorAction Stop
-        } catch {
-            if ($_.Exception.GetType().Name -notmatch "NotFound" -and $_.Exception.Message -notmatch "not exist|not found|Can not find") {
-                throw "Could not check '$alertsBlobName' in '$stateContainer', so the saved alerts were not removed. Check that your account has Storage Blob Data Contributor on the storage account. Cause: $($_.Exception.Message)"
+        foreach ($blobName in @($alertsBlobName, "alerts-last-good.json")) {
+            $savedAlerts = $null
+            try {
+                $savedAlerts = Get-AzStorageBlob -Container $stateContainer -Blob $blobName -Context $storageContext -ErrorAction Stop
+            } catch {
+                if ($_.Exception.GetType().Name -notmatch "NotFound" -and $_.Exception.Message -notmatch "not exist|not found|Can not find") {
+                    throw "Could not check '$blobName' in '$stateContainer', so the saved alerts were not removed. Check that your account has Storage Blob Data Contributor on the storage account. Cause: $($_.Exception.Message)"
+                }
             }
-        }
-        if ($savedAlerts -and $PSCmdlet.ShouldProcess("$stateContainer/$alertsBlobName", "Delete watcher alerts")) {
-            Write-Host "Deleting '$alertsBlobName': every event goes to every destination."
-            Remove-AzStorageBlob -Container $stateContainer -Blob $alertsBlobName -Context $storageContext -Force | Out-Null
+            if ($savedAlerts -and $PSCmdlet.ShouldProcess("$stateContainer/$blobName", "Delete watcher alerts")) {
+                Write-Host "Deleting '$blobName': every event goes to every destination."
+                Remove-AzStorageBlob -Container $stateContainer -Blob $blobName -Context $storageContext -Force | Out-Null
+            }
         }
     }
     Set-TenuVaultAutomationVariable -Name "TenuVaultAlertRules" -Value ""
