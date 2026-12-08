@@ -24,6 +24,9 @@ All connections use HTTPS on TCP port 443. TenuVault opens no inbound ports. Dur
 | `github.com`, `release-assets.githubusercontent.com`, `objects.githubusercontent.com` | App updates | No |
 | `api.github.com`, `raw.githubusercontent.com` | OpenIntuneBaseline content for the OpenIntuneBaseline section and My baselines | No |
 | A webhook URL you configure (optional) | Health review notifications | Counts, severities, finding keys and timestamps only |
+| Webhook and Teams Workflows URLs you configure (optional) | [Alerts](#alerts-optional) from the desktop app or Azure watcher | Alert event JSON to your webhook, Adaptive Cards to your Teams workflow |
+| `graph.microsoft.com` (optional) | Alerts audit reads, email recipient lookup and mail delivery | Audit events, recipient addresses and alert content |
+| `management.azure.com`, Azure Automation and your Blob storage (optional) | Azure watcher setup and operation | Watcher configuration, alert rules, state, heartbeat and backup result notes |
 
 TenuVault contains no analytics or crash reporting. Apart from the destinations above, it sends nothing. Feedback goes to tenuvault.com only when you click **Send feedback**. Setup diagnostics are sent only when a new install chooses **Share** after the first backup or enables sharing in Settings, and only for 30 days after that.
 
@@ -101,7 +104,7 @@ The link to the free setup call page (`https://www.tenuvault.com/setup-call`) wo
 | Organization license (a license shared with your tenant) | Microsoft ID token, installation ID, operating system, app version, the action (activate, refresh or release) and, for refresh and release, the activation ID and the license's ID. The license key is not sent and never reaches your machine. |
 | Release (remove a tenant or deactivate the machine) | License key and activation ID. For an organization license, the fields in the row above. |
 | Start a tenant trial | Microsoft ID token, installation ID, operating system, app version, action (`start_trial`) and source (`auto` for an automatic start or `opt-in` when you choose to start it). |
-| Update the optional tenant trial contact | Microsoft ID token, installation ID, operating system, app version, action (`trial_contact`) and trial activation ID. The email address is included only when you tap **Email me setup tips and a reminder before the trial ends**. Removing the address sends the same action without an email address. |
+| Update the optional tenant trial contact | Microsoft ID token, installation ID, operating system, app version, action (`trial_contact`) and trial activation ID. The email address is included only when you tap **Email me setup tips, trial reminders and how to keep Pro**. Removing the address sends the same action without an email address. |
 | Request a trial key by email | The email address you enter and, when provided, the screen you started it from, such as `app-license-page`. Nothing else, and only when you click **Start free trial**. The service emails the trial key to that address and keeps a record of the request (see the [privacy policy](https://tenuvault.com/privacy#free-trial)). |
 
 What each field is:
@@ -311,6 +314,18 @@ Off by default. When you add a webhook under **Operations** > **Health review** 
 
 A local notification option shows a system notification on your machine and makes no network connection. Scheduled backups can send notifications after you quit TenuVault when background backups are active. The computer must be awake and you must be signed in to Windows or macOS.
 
+## Alerts (optional)
+
+You choose which [alerts](/notifications/) go to each channel. **This computer** shows notifications locally. The desktop app and Azure watcher use the following network connections.
+
+* **Webhook:** the configured endpoint receives an HTTPS POST with an event ID, event type, tenant and policy names where available, object IDs, counts, statuses, timestamps and the names of changed settings. With signing enabled it receives the timestamp and HMAC signature. An optional desktop static secret header is sent only when signing is off.
+* **Teams:** the configured Workflows URL receives an Adaptive Card rendered from the alert. The URL grants access to the workflow and is stored as a secret.
+* **Desktop change watching:** when enabled, the app reads Intune or Conditional Access audit events from Microsoft Graph using your sign-in.
+* **Desktop email:** the app uses Microsoft Graph to resolve selected groups and send the alert through `sendMail` as the signed-in user. The mail request includes recipient addresses, a subject and an HTML body.
+* **Azure watcher setup:** Azure Resource Manager provisions an Automation account, its managed identity, the runbook, schedules, storage permissions and optional Azure Monitor failure alerts in your subscription. The ARM template imports the runbook from a pinned GitHub release. Configured webhook URLs and the signing key are stored as encrypted Automation variables.
+* **Azure watcher storage:** `tenuvault-notification-state` stores alert rules in `alerts.json`, audit watermarks, deduplication IDs and queued envelopes in `state.json`, and the last run status in `heartbeat.json`. The watcher reads backup metadata from `intune-backups` and consumes cloud backup result and report notes from `tenuvault-backup-results`. The desktop app writes rules and reads the heartbeat using your sign-in.
+* **Azure watcher delivery:** the runbook uses its own managed identity to read Intune and, when enabled, Conditional Access audit events from Microsoft Graph. It posts to its configured webhook and Teams URLs and sends email through Graph as the verified sender mailbox when configured.
+
 ## Links that open in your browser
 
 Some buttons open a web page in your default browser instead of making a request from the app, for example **Buy now**, **Buy Pro**, **Compare plans**, **Manage subscription**, **Setup guide**, **Free setup call** and **Book a free setup call**. These pages are visited by your browser only when you click them. TenuVault only opens `https` and `mailto` links, and never loads external pages inside the app window.
@@ -335,7 +350,7 @@ api.github.com
 raw.githubusercontent.com
 ```
 
-`management.azure.com` and your storage account are needed only for backups in Azure. The GitHub hosts are needed only for updates and baseline packs. If you configure a health review webhook, also allow its host.
+`management.azure.com` and your storage account are needed only for backups in Azure. The GitHub hosts are needed only for updates and baseline packs. If you configure a health review or Alerts webhook or a Teams Workflows URL, also allow its host. The Azure watcher needs these connections from the Automation environment or its Hybrid Runbook Worker.
 
 `manage.microsoft.com`, `*.manage.microsoft.com` and `*.blob.core.windows.net` are needed only for [App Backup](#app-backup), and each for one action only:
 

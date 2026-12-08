@@ -175,6 +175,11 @@ try {
   const assertText = async (text, timeout) => {
     if (!(await waitForText(text, timeout))) throw new Error(`"${text}" did not appear on ${await evaluate("location.hash")}`)
   }
+  const fillTrialEmail = () => evaluate(`(() => {
+    const input = document.querySelector('input[type="email"]')
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, "admin@contoso.onmicrosoft.com")
+    input.dispatchEvent(new Event("input", { bubbles: true }))
+  })()`)
   const disableAnimations = () =>
     evaluate(`(() => {
       if (document.getElementById("marketing-no-animations")) return
@@ -233,14 +238,15 @@ try {
     await screenshot(name, true)
   }
   await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 1380, deviceScaleFactor: 1, mobile: false })
-  await scene("welcome", { ...base, communityTenantId: null, tenants: [] }, [], "#/", "no card and no email needed")
+  await scene("welcome", { ...base, communityTenantId: null, tenants: [] }, [], "#/", "Connect your tenant")
   const active = days => ({ ...base, plan: "pro", tenantLimit: 2, communityTenantId: null, trial: true, trialEndsAt: new Date(NOW + days * DAY).toISOString(), tenants: [trialTenant(0, days)] })
   await scene("trial-started", { ...active(9), tenants: [trialTenant(0, 9, { trialAcknowledged: false })] }, MOCK.tenants.slice(0, 1), "#/portal/overview", "Pro trial · 9 days left")
   // The welcome asks for no decision: it can only be hidden.
   if (await evaluate(`document.body.innerText.includes("Got it") || document.body.innerText.includes("Use Community instead") || ![...document.querySelectorAll('button')].some(b => b.textContent === "Dismiss Pro trial message")`)) throw new Error("The welcome asks for a decision")
   await evaluate(`[...document.querySelectorAll('button')].find(b => b.textContent === "Get trial reminders").click()`)
   await assertText("Optional email")
-  await evaluate(`[...document.querySelectorAll('button')].find(b => b.textContent === "Email me setup tips and a reminder before the trial ends").click()`)
+  await fillTrialEmail()
+  await evaluate(`[...document.querySelectorAll('button')].find(b => b.textContent === "Email me setup tips, trial reminders and how to keep Pro").click()`)
   await assertText("Email address saved.")
   await screenshot("trial-started-email-saved", true)
   await scene("trial-joined", { ...active(9), tenants: [trialTenant(0, 9, { trialAcknowledged: false, canEnd: false })] }, MOCK.tenants.slice(0, 1), "#/portal/overview", "Pro trial · 9 days left")
@@ -296,7 +302,8 @@ try {
   await assertText("17 days left")
   await screenshot("trial-extension-saved", true)
   await main.evaluate(`globalThis.__marketingMock.trialActionError = "The email address could not be saved. Try again."`)
-  await evaluate(`[...document.querySelectorAll('button')].find(b => b.textContent === "Email me setup tips and a reminder before the trial ends").click()`)
+  await fillTrialEmail()
+  await evaluate(`[...document.querySelectorAll('button')].find(b => b.textContent === "Email me setup tips, trial reminders and how to keep Pro").click()`)
   await assertText("The email address could not be saved. Try again.")
   await screenshot("trial-contact-error", true)
   await scene("trial-dashboard", active(9), MOCK.tenants.slice(0, 1), "#/portal/dashboard", "Pro trial")
@@ -354,7 +361,12 @@ try {
   // A laptop screen: the storage choice has to be visible next to the trial.
   await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false })
   await evaluate(`window.tenuvault.storage.setItem("tenuvault.onboarding.draft", ${JSON.stringify(JSON.stringify({ method: "ownApp", savedAt: Date.now(), step: 2, tenant: TENANTS[0].domain, clientId: CLIENT_ID, displayName: TENANTS[0].name, account: MOCK.accounts[0], signedInAt: Date.now() }))})`)
-  await scene("trial-onboarding-storage", { ...active(9), tenants: [trialTenant(0, 9, { trialAcknowledged: false })] }, MOCK.tenants.slice(0, 1), "#/portal/onboarding", "Pro trial started: 9 days")
+  await scene("trial-onboarding-storage", { ...active(9), tenants: [trialTenant(0, 9, { trialAcknowledged: false })] }, MOCK.tenants.slice(1, 2), "#/portal/onboarding", "Plan details")
+  // Open the plan details to capture the trial status.
+  await evaluate(`[...document.querySelectorAll("details")].find(d => d.querySelector("summary")?.textContent === "Plan details").open = true`)
+  await assertText("Pro trial started: 9 days")
+  await scrollAll(0)
+  await screenshot("trial-onboarding-storage", true)
   if (await evaluate(`[...document.querySelectorAll('h2')].some(e => e.textContent.startsWith("Pro trial started")) || /Got it|Use Community instead|Try these first|You can extend|Questions,/.test(document.body.innerText)`)) throw new Error("The Storage step shows the full trial card")
   if (await evaluate(`!document.body.innerText.includes("This device")`)) throw new Error("The storage choice is missing")
   await setTheme("dark")
@@ -364,9 +376,9 @@ try {
   await screenshot("trial-onboarding-storage-full", true)
   await evaluate(`window.tenuvault.storage.removeItem("tenuvault.onboarding.draft")`)
   await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 1380, deviceScaleFactor: 1, mobile: false })
-  await scene("onboarding", { ...base, tenants: [] }, MOCK.tenants.slice(0, 1), "#/portal/onboarding", "I already have an app registration")
-  await evaluate(`[...document.querySelectorAll('button')].find(b => b.textContent.trim() === "I already have an app registration").click()`)
-  await assertText("No card and no email needed.")
+  await scene("onboarding", { ...base, tenants: [] }, MOCK.tenants.slice(0, 1), "#/portal/onboarding", "Your own app registration")
+  await evaluate(`[...document.querySelectorAll('button')].find(b => b.textContent.includes("Your own app registration")).click()`)
+  await assertText("Create your TenuVault app registration")
   await screenshot("onboarding-sign-in", true)
   console.log(`\n${shots.length} screenshots in ${shotsDir}`)
 } catch (error) {

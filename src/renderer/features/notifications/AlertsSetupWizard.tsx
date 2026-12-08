@@ -1,3 +1,4 @@
+import { resolveIncludeActor } from "../../../shared/notifications/actors"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { Link } from "react-router-dom"
 import { Bell, Check, CheckCircle2, ChevronLeft, Cloud, Copy, ExternalLink, Loader2, Mail, Monitor, TriangleAlert, WandSparkles } from "lucide-react"
@@ -145,6 +146,7 @@ export function SetupWizard({ tenant, data, onClose, onChanged }: { tenant: Tena
   const [step, setStep] = useState(activeDeploy ? 4 : 0)
   const [destination, setDestination] = useState<Destination>(enabledChannels.length ? "existing" : "local")
   const [existingId, setExistingId] = useState(enabledChannels[0]?.id ?? "")
+  const [actorChoices, setActorChoices] = useState<Record<string, boolean>>({})
   const [teamsUrl, setTeamsUrl] = useState("")
   const [email, setEmail] = useState("")
   const [choices, setChoices] = useState<SetupChoices>(DEFAULT_SETUP_CHOICES)
@@ -180,7 +182,6 @@ export function SetupWizard({ tenant, data, onClose, onChanged }: { tenant: Tena
   const tenantId = tenant.credentials?.tenantId ?? ""
   const storageAccount = tenant.resources?.storageAccountName ?? ""
   const localStorage = !storageAccount || storageAccount.startsWith(LOCAL_STORAGE_PREFIX) || storageAccount === "local"
-  const alerts = useMemo(() => buildSetupAlerts(choices), [choices])
   const needs = setupWatchNeeds(choices)
   const watcherSetup = pasted.trim() ? parseWatcherSetup(pasted) : null
   const pasteError = !pasted.trim()
@@ -194,15 +195,24 @@ export function SetupWizard({ tenant, data, onClose, onChanged }: { tenant: Tena
           : null
   // The destination cannot change after a run created it: a retry must finish the setup it started.
   const destinationLocked = createdChannelId !== null
-  const destKind = destination === "existing" ? data.channels.find((channel) => channel.id === existingId)?.kind : destination
+  const reusedChannel = data.channels.find((channel) => {
+    if (destination === "existing") return channel.id === existingId
+    if (destination === "local") return channel.kind === "local"
+    return destination === "email" && channel.kind === "email" && channel.recipients.some((recipient) =>
+      recipient.type === "address" && recipient.address.toLowerCase() === email.trim().toLowerCase())
+  })
+  const destKind = destination === "existing" ? reusedChannel?.kind : destination
+  const actorChoiceKey = reusedChannel?.id ?? destination
+  const includeActor = actorChoices[actorChoiceKey] ?? resolveIncludeActor(reusedChannel ?? { kind: destKind ?? "local" })
   const watcherDestination = destKind === "teams" || destKind === "email" || destKind === "webhook" ? destKind : undefined
   const mailRecipient = destination === "email"
     ? email.trim()
     : destination === "existing"
-      ? data.channels.find((channel) => channel.id === existingId)?.recipients.find((recipient) => recipient.type === "address")?.address ?? ""
+      ? reusedChannel?.recipients.find((recipient) => recipient.type === "address")?.address ?? ""
       : ""
   const deployDestinationKind = watcherDestination === "email" ? "mail" as const : watcherDestination
   const nativeDeploy = azure === "native" && deployDestinationKind !== undefined
+  const alerts = buildSetupAlerts(choices, nativeDeploy)
   const deployPlanInput = useMemo(() => ({
     subscriptionId: subscriptionId.trim() || undefined,
     resourceGroupName: resourceGroupName.trim() || undefined,
@@ -294,7 +304,7 @@ export function SetupWizard({ tenant, data, onClose, onChanged }: { tenant: Tena
     (preflight?.existing.failureAlert === true || noFailureAlert || EMAIL.test((alertEmail || mailRecipient).trim())) &&
     !(preflight?.existing.found && !watcherDestConfirmed) &&
     !(preflight?.findings.some((finding) => finding.severity === "block"))
-  const stepValid = [destinationValid, alerts.length > 0, azure === "later" ? true : azure === "advanced" ? !pasteError : nativeValid, true][step] ?? true
+  const stepValid = [destinationValid, true, azure === "later" ? true : azure === "advanced" ? !pasteError : nativeValid, true][step] ?? true
 
   const copy = async (key: string, text: string) => {
     try {
@@ -326,27 +336,24 @@ export function SetupWizard({ tenant, data, onClose, onChanged }: { tenant: Tena
     const done: string[] = []
     const mark = (label: string) => { done.push(label); setProgress([...done]) }
     try {
-      let channelId = createdChannelId
-      let reused = destination === "existing" ? data.channels.find((channel) => channel.id === existingId) : undefined
-      if (destination === "existing") channelId = existingId
+      let channelId = createdChannelId ?? reusedChannel?.id ?? null
       if (!channelId) {
         if (destination === "local") {
-          reused = data.channels.find((channel) => channel.kind === "local")
-          channelId = reused ? reused.id : (await notificationsApi.addChannel(tenant, { kind: "local" })).channel.id
+          channelId = (await notificationsApi.addChannel(tenant, { kind: "local", includeActor })).channel.id
         } else if (destination === "teams") {
-          channelId = (await notificationsApi.addChannel(tenant, { kind: "teams", url: teamsUrl.trim() })).channel.id
+          channelId = (await notificationsApi.addChannel(tenant, { kind: "teams", url: teamsUrl.trim(), includeActor })).channel.id
         } else if (destination === "email") {
           const address = email.trim()
-          reused = data.channels.find((channel) => channel.kind === "email" && channel.recipients.some((recipient) => recipient.type === "address" && recipient.address.toLowerCase() === address.toLowerCase()))
-          channelId = reused ? reused.id : (await notificationsApi.addChannel(tenant, { kind: "email", recipients: [{ type: "address", address }] })).channel.id
+          channelId = (await notificationsApi.addChannel(tenant, { kind: "email", recipients: [{ type: "address", address }], includeActor })).channel.id
         }
         if (!channelId) throw new Error("No destination was created.")
         setCreatedChannelId(channelId)
       }
       // A reused destination that was turned off would send nothing while looking set up.
       // Checked on every try: a failed repair is retried, not skipped because an id exists.
-      const knownChannel = data.channels.find((channel) => channel.id === channelId) ?? reused
-      if (knownChannel && !knownChannel.enabled) await notificationsApi.updateChannel(tenant, knownChannel.id, { enabled: true })
+      if (reusedChannel?.id === channelId && !destinationLocked) {
+        await notificationsApi.updateChannel(tenant, channelId, { ...(!reusedChannel.enabled ? { enabled: true } : {}), includeActor })
+      }
       mark("Destination ready")
 
       for (const alert of alerts) {
@@ -441,6 +448,7 @@ export function SetupWizard({ tenant, data, onClose, onChanged }: { tenant: Tena
         )}
 
         {step === 0 && (
+          <>
           <div className="space-y-3" role="radiogroup" aria-label="Where alerts go">
             {destinationLocked && <p className="text-sm text-gray-700" role="note">This destination was already created by the earlier try, so it cannot be changed here. Finish the setup, then change it on the Channels tab.</p>}
             {enabledChannels.length > 0 && (
@@ -489,6 +497,11 @@ export function SetupWizard({ tenant, data, onClose, onChanged }: { tenant: Tena
             </OptionCard>
             <p className="text-sm text-gray-600">Need a webhook, a group of recipients or several destinations? Finish here first, then add them on the Channels tab.</p>
           </div>
+          <label className="flex items-center gap-2 text-sm text-gray-700">
+            <input type="checkbox" className="size-4 accent-coral-600" checked={includeActor} disabled={destinationLocked} onChange={(event) => setActorChoices({ ...actorChoices, [actorChoiceKey]: event.target.checked })} />
+            Include who made each change
+          </label>
+          </>
         )}
 
         {step === 1 && (
@@ -507,7 +520,7 @@ export function SetupWizard({ tenant, data, onClose, onChanged }: { tenant: Tena
                 </span>
               </label>
             ))}
-            {alerts.length === 0 && <p className="text-sm text-gray-700" role="status">Tick at least one, or close the setup.</p>}
+            <p className="text-sm text-gray-700">Setup also adds an alert for expiring credentials.</p>
             <p className="text-sm text-gray-600">One policy, one setting or every single change instead? That stays one click deeper: Add alert on the Alerts tab.</p>
           </fieldset>
         )}
@@ -658,8 +671,9 @@ export function SetupWizard({ tenant, data, onClose, onChanged }: { tenant: Tena
             <ul className="list-disc space-y-1.5 pl-5 text-sm text-gray-800">
               <li>Send to <strong>{destinationLabel}</strong>{destination === "existing" ? "" : " (created now, stored only on this computer)"}.</li>
               <li>Create {alerts.length === 1 ? "one alert" : `${alerts.length} alerts`}: {alerts.map((alert) => alert.title).join("; ")}. Alerts with these names that already exist are kept, not duplicated.</li>
+              <li>Actor names in desktop alerts for this channel: {includeActor ? "included" : "hidden"}.</li>
               {(needs.intune || needs.conditionalAccess) && (
-                <li>Turn on {[needs.intune ? "Intune" : null, needs.conditionalAccess ? "Conditional Access" : null].filter(Boolean).join(" and ")} change watching, checked every {data.auditWatch?.intervalMinutes ?? 15} minutes while TenuVault runs. {(data.auditWatch?.ignoreOwnChanges ?? true) ? "Changes made through TenuVault itself stay ignored." : "Changes made through TenuVault itself are included, as currently set."} {(data.auditWatch?.includeActor ?? false) ? "Who made each change is included, as currently set." : "Who made a change is not included."}{(data.auditWatch?.categories.length ?? 0) > 0 ? ` Only the ${data.auditWatch!.categories.length} Intune categories already picked on Change watching are read.` : ""}</li>
+                <li>Turn on {[needs.intune ? "Intune" : null, needs.conditionalAccess ? "Conditional Access" : null].filter(Boolean).join(" and ")} change watching, checked every {data.auditWatch?.intervalMinutes ?? 15} minutes while TenuVault runs. {(data.auditWatch?.ignoreOwnChanges ?? true) ? "Changes made through TenuVault itself stay ignored." : "Changes made through TenuVault itself are included, as currently set."}{(data.auditWatch?.categories.length ?? 0) > 0 ? ` Only the ${data.auditWatch!.categories.length} Intune categories already picked on Change watching are read.` : ""}</li>
               )}
               {nativeDeploy && <li>{preflight?.existing.found ? "Verify" : "Create and verify"} the Azure watcher {automationAccountName.trim() || "aa-tenuvault-notifications"} in {resourceGroupName.trim()}: send it these alerts, run it once, and hand change alerts over only after that run is clean. Then keep it updated whenever an alert or channel changes.</li>}
               {azure === "advanced" && <li>Keep watching from this computer. The portal or script can create the watcher, but alerts hand over only through the verified setup in the step before.</li>}

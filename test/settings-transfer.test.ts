@@ -1,3 +1,6 @@
+import { routes as notificationRoutes } from "../src/main/features/notifications"
+import { auditWatchOf, layoutOf, rulesOf, saveAuditWatch } from "../src/main/features/notifications/service"
+import { call, fakeDeps } from "./feature-helpers"
 import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -56,7 +59,9 @@ function machine(tenants: TenantSetup[], plans: Record<string, Plan | null> = {}
   const scopes = new BackupScopes(store)
   const scheduler = new BackupScheduler(store, async () => ({ status: "Completed" as const, message: "" }))
   const branding = new PdfBrandingPolicy(new PdfBrandingStore(store, () => fakeImage(240, 80)), async (id) => plan(id), () => tenants.map((tenant) => plan(tenant.tenantId)))
+  const notifications = fakeDeps({ plans: Object.fromEntries(tenants.map(({ tenantId }) => [tenantId, plan(tenantId) ?? "community"])) })
   const transfer = new SettingsTransfer({
+    notifications,
     store,
     preferences,
     autoUpdateManaged: () => options.autoUpdateManaged === true,
@@ -75,7 +80,7 @@ function machine(tenants: TenantSetup[], plans: Record<string, Plan | null> = {}
     appVersion: "0.6.0",
     now: options.now ?? (() => new Date("2026-11-21T10:00:00.000Z")),
   })
-  return { store, preferences, modules, scopes, scheduler, branding, transfer }
+  return { store, preferences, modules, scopes, scheduler, branding, transfer, notifications }
 }
 
 const everyItem = (preview: TransferPreview) => preview.groups.flatMap((group) => group.items)
@@ -130,6 +135,48 @@ describe("settings file export", () => {
     expect(() => a.transfer.exportFile({ app: false, tenantIds: [], connection: false, appearance: "system" })).toThrow("Choose what to export")
     expect(() => a.transfer.exportFile({ app: true, tenantIds: ["not-a-guid"], connection: false, appearance: "system" })).toThrow("Choose what to export")
     expect(() => a.transfer.exportFile(null)).toThrow("Choose what to export")
+  })
+
+  it("round trips notification rules, watching and layout with references by kind and title", async () => {
+    const source = machine([{ tenantId: TENANT }])
+    const target = machine([{ tenantId: TENANT }])
+    const notify = (computer: typeof source, body: Record<string, unknown>) => call(notificationRoutes(computer.notifications), "/api/notifications", { tenantId: TENANT, ...body })
+    const teams = (await notify(source, { action: "add-channel", kind: "teams", title: "Operations", url: "https://contoso.webhook.office.com/workflows/canary-teams" })).body.channel
+    const signing = (await notify(source, { action: "add-channel", kind: "webhook", title: "Signing", url: "https://hooks.example.test/canary-signing", signRequests: true, headerValue: "canary-hmac-key" })).body.channel
+    const header = (await notify(source, { action: "add-channel", kind: "webhook", title: "Header", url: "https://hooks.example.test/canary-header", headerName: "X-Canary-Secret", headerValue: "canary-header-value" })).body.channel
+    const mail = (await notify(source, { action: "add-channel", kind: "email", title: "Mail", recipients: [{ type: "address", address: "canary-recipient@contoso.test" }] })).body.channel
+    const layout = { base: { titlePrefix: "Contoso", itemTime: false }, overrides: { changes: { titlePrefix: "Changes" } } }
+    const add = (title: string, channelIds: string[]) => notify(source, { action: "add-rule", title, channelIds, eventTypes: ["intune.change"], delivery: "each", conditions: { policyNames: ["Compliance"], policyNameMatch: "exact" } })
+    expect((await add("Changes", [teams.id, signing.id, header.id])).status).toBe(200)
+    expect((await add("Mail only", [mail.id])).status).toBe(200)
+    await notify(source, { action: "update-audit-watch", enabled: true, conditionalAccessEnabled: true, intervalMinutes: 45, categories: ["Compliance"], ignoreOwnChanges: false, includeActor: true })
+    await notify(source, { action: "save-card-layout", layout })
+    saveAuditWatch(source.notifications, TENANT, { externalWatcher: true, watermark: "2026-01-02T03:04:05Z" }, { actor: null, reason: "test" })
+
+    await notify(target, { action: "add-channel", kind: "local", title: "Operations" })
+    const mapped = (await notify(target, { action: "add-channel", kind: "teams", title: "Operations", url: "https://contoso.webhook.office.com/workflows/target" })).body.channel
+    const serialized = source.transfer.exportFile({ app: false, tenantIds: [TENANT], connection: false, appearance: "system" })
+    expect(serialized).not.toMatch(/https:\/\/|headerValue|headerName|signRequests|canary-|recipient|watcherAlerts|externalWatcher|watermark|outbox|deliveries/i)
+    expect(JSON.parse(serialized).tenants[0].notifications.rules[0].channels).toEqual([
+      { kind: "teams", title: "Operations" }, { kind: "webhook", title: "Signing" }, { kind: "webhook", title: "Header" },
+    ])
+    const preview = target.transfer.open(serialized, "system")
+    const selected = everyItem(preview).filter(({ id }) => id.includes(":notification-"))
+    const applied = target.transfer.apply(preview.importId, selected.map(({ id }) => id), "system")
+    expect(applied.items).toHaveLength(4)
+    expect(applied.items.every(({ outcome }) => outcome === "applied")).toBe(true)
+    expect(applied.items.find(({ label }) => label === "Alert: Changes")?.message).toContain("Signing (webhook)")
+    expect(applied.items.find(({ label }) => label === "Alert: Mail only")?.message).toContain("Imported disabled")
+    expect(rulesOf(target.notifications, TENANT)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ title: "Changes", enabled: true, channelIds: [mapped.id], delivery: "each", conditions: expect.objectContaining({ policyNameMatch: "exact" }) }),
+      expect.objectContaining({ title: "Mail only", enabled: false, channelIds: [] }),
+    ]))
+    expect(auditWatchOf(target.notifications, TENANT)).toMatchObject({
+      enabled: true, externalWatcher: false, conditionalAccess: { enabled: true }, categories: ["Compliance"],
+      ignoreOwnChanges: false, includeActor: true, intervalMinutes: 45,
+    })
+    expect(auditWatchOf(target.notifications, TENANT)?.watermark).not.toBe("2026-01-02T03:04:05Z")
+    expect(layoutOf(target.notifications, TENANT)).toEqual(layoutOf(source.notifications, TENANT))
   })
 
   it("never writes a secret or per-installation value", () => {

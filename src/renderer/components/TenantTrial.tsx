@@ -131,21 +131,12 @@ export function TenantTrialOptions({ onStarted, tenantId, setupTenantId, guidanc
   </Container>
 }
 
-export function TrialContact({ tenant, initialEmail, allowUnknownRemoval = false, stacked = false }: { tenant: TenantLicenseStatus; initialEmail?: string; allowUnknownRemoval?: boolean; /** For a narrow column: the button goes under the field. */ stacked?: boolean }) {
+export function TrialContact({ tenant, allowUnknownRemoval = false, stacked = false }: { tenant: TenantLicenseStatus; allowUnknownRemoval?: boolean; /** For a narrow column: the button goes under the field. */ stacked?: boolean }) {
   const { busy, error, run } = useTrialAction()
-  const [email, setEmail] = useState(tenant.trialEmail ?? initialEmail ?? "")
+  const [email, setEmail] = useState(tenant.trialEmail ?? "")
   const [saved, setSaved] = useState(Boolean(tenant.trialEmail))
   useEffect(() => setSaved(Boolean(tenant.trialEmail)), [tenant.trialEmail])
   const [message, setMessage] = useState("")
-  useEffect(() => {
-    if (tenant.trialEmail || initialEmail) return
-    let current = true
-    void bridge.auth.accounts().then(accounts => {
-      const account = accounts.find(a => a.tenantId.toLowerCase() === tenant.tenantId)
-      if (current && account?.username) setEmail(value => value || account.username)
-    }).catch(() => {})
-    return () => { current = false }
-  }, [tenant.tenantId, tenant.trialEmail, initialEmail])
   const save = (address?: string) => run(async () => {
     setMessage("")
     await bridge.license.tenantTrialAction(tenant.tenantId, "trial_contact", address)
@@ -157,10 +148,10 @@ export function TrialContact({ tenant, initialEmail, allowUnknownRemoval = false
       <label className="flex w-full min-w-0 flex-1 flex-col gap-1.5 text-sm font-medium">Optional email
         <Input type="email" className="font-normal" value={email} maxLength={254} onChange={event => setEmail(event.target.value)} />
       </label>
-      <Button variant="outline" className="h-auto min-h-10 max-w-full whitespace-normal text-left" disabled={busy || !email.trim()} onClick={() => void save(email.trim())}><Mail />Email me setup tips and a reminder before the trial ends</Button>
+      <Button variant="outline" className="h-auto min-h-10 max-w-full whitespace-normal text-left" disabled={busy || !email.trim()} onClick={() => void save(email.trim())}><Mail />Email me setup tips, trial reminders and how to keep Pro</Button>
     </div>
     {(saved || allowUnknownRemoval) && <Button variant="ghost" size="sm" className="h-auto px-0 text-gray-600 underline-offset-4 hover:bg-transparent hover:underline dark:hover:bg-transparent" disabled={busy} onClick={() => void save()}>Remove the saved email address for this trial</Button>}
-    <p className="text-xs text-gray-500">Your address is sent only when you press the button. <a className="underline underline-offset-2" href="https://www.tenuvault.com/privacy" target="_blank" rel="noreferrer">Privacy policy</a></p>
+    <p className="text-xs text-gray-500">Up to 5 emails, from now until a week after the trial ends, each with a link to buy Pro. You can unsubscribe in any email. Your address is sent only when you press the button. <a className="underline underline-offset-2" href="https://www.tenuvault.com/privacy" target="_blank" rel="noreferrer">Privacy policy</a></p>
     {(message || tenant.trialEmail) && <p role="status">{message || "Email address saved."}</p>}
     {error && <p role="alert">{error}</p>}
   </div>
@@ -197,7 +188,7 @@ export function TenantTrialLine({ tenant }: { tenant: TenantLicenseStatus }) {
   </section>
 }
 
-export function TenantTrialCard({ tenant, initialEmail, allowUnknownContactRemoval = false, children }: { tenant: TenantLicenseStatus; initialEmail?: string; allowUnknownContactRemoval?: boolean; children?: ReactNode }) {
+export function TenantTrialCard({ tenant, allowUnknownContactRemoval = false, children }: { tenant: TenantLicenseStatus; allowUnknownContactRemoval?: boolean; children?: ReactNode }) {
   const { status } = useLicense()
   const { busy, error, run: perform } = useTrialAction()
   const name = useTenants().find(t => t.credentials?.tenantId?.toLowerCase() === tenant.tenantId)?.name
@@ -240,7 +231,7 @@ export function TenantTrialCard({ tenant, initialEmail, allowUnknownContactRemov
       {status?.tenantTrialsEnabled && <TrialUsage tenant={tenant} />}
       {!tenant.trial && <p className="text-sm text-gray-600">{(status?.tenants.filter(t => !t.entitled && t.trialEndsAt).length ?? 0) > 1 ? "One tenant continues on Community Free. You choose which." : "This tenant continues on Community Free."} Backups and settings are kept. Community keeps 30 days of backup history.</p>}
       {tenant.trial && <p className="flex gap-2 text-sm text-gray-600"><Info className="mt-0.5 size-4 shrink-0 text-gray-500" /><span>Nothing is charged and no card is on file. {trialEndText(status, tenant)}</span></p>}
-      {tenant.trial && <TrialContact tenant={tenant} initialEmail={initialEmail} allowUnknownRemoval={allowUnknownContactRemoval} />}
+      {tenant.trial && <TrialContact tenant={tenant} allowUnknownRemoval={allowUnknownContactRemoval} />}
       {status?.tenantTrialsEnabled && <TrialActions tenant={tenant} source={tenant.trial ? "license-page-trial" : "trial-end"} />}
       {children}
       {notice && <p role="status" className="text-sm">{notice}</p>}
@@ -269,7 +260,7 @@ export function TenantTrialCard({ tenant, initialEmail, allowUnknownContactRemov
 /**
  * The trial in the setup's Storage step: one compact row with the optional email.
  */
-export function TrialStartedRow({ tenant, initialEmail }: { tenant: TenantLicenseStatus; initialEmail?: string }) {
+export function TrialStartedRow({ tenant }: { tenant: TenantLicenseStatus }) {
   const { status } = useLicense()
   const days = Math.max(1, Math.ceil((Date.parse(tenant.trialEndsAt ?? "") - Date.now()) / 86400_000))
   return <section aria-label="Pro trial" className="space-y-3 rounded-3xl border border-gray-200 p-5">
@@ -280,7 +271,7 @@ export function TrialStartedRow({ tenant, initialEmail }: { tenant: TenantLicens
         Nothing is charged and no card is on file. {trialEndText(status, tenant)}
       </span>
     </p>
-    <TrialContact tenant={tenant} initialEmail={initialEmail} stacked />
+    <TrialContact tenant={tenant} stacked />
   </section>
 }
 

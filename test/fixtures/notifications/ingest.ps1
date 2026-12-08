@@ -24,6 +24,10 @@ $script:failAll = $false
 $script:foreignNext = $false
 $script:many = $null
 $script:lastPage = $false
+$script:throttleCount = 0
+$script:sleeps = [System.Collections.Generic.List[double]]::new()
+
+function Start-Sleep { param([double]$Seconds) $script:sleeps.Add($Seconds) }
 
 function Invoke-RestMethod {
     param([string]$Uri, [hashtable]$Headers, [string]$Method, [int]$TimeoutSec)
@@ -37,6 +41,10 @@ function Invoke-RestMethod {
     }
     if ($script:many -and $script:lastPage) { return [pscustomobject]@{ value = $script:many } }
     if ($script:many) { return [pscustomobject]@{ value = $script:many; "@odata.nextLink" = "https://graph.microsoft.com/v1.0/next?page=9" } }
+    if ($Uri -like "*page=2*" -and $script:throttleCount -gt 0) {
+        $script:throttleCount--
+        throw (New-TvHttpError "Too many requests" 429 ([pscustomobject]@{ Headers = @{ "Retry-After" = $script:retryAfter } }))
+    }
     if ($Uri -like "*page=2*") { return [pscustomobject]@{ value = @($events[4..6]) } }
     if ($script:foreignNext) { return [pscustomobject]@{ value = @($events[0..1]); "@odata.nextLink" = "https://attacker.example/next" } }
     return [pscustomobject]@{ value = @($events[0..3]); "@odata.nextLink" = "https://graph.microsoft.com/v1.0/next?page=2" }
@@ -54,6 +62,7 @@ $summary = {
         continuation = $result.Continuation
         error = $result.Error
         calls = @($script:calls.ToArray())
+        sleeps = @($script:sleeps.ToArray())
     } | ConvertTo-Json -Compress -Depth 5
 }
 
@@ -106,3 +115,15 @@ $restartArgs = $common.Clone()
 $restartArgs.WatermarkIso = $capped.NewestSeenIso
 Write-Output (& $summary (Invoke-TvAuditIngestion @restartArgs -Continuation "https://graph.microsoft.com/v1.0/expired" -PriorIds $sent))
 
+
+# Retry the same page after a short throttle. A long delay preserves the first page and the cursor.
+$script:many = $null
+$script:calls.Clear()
+$script:throttleCount = 1
+$script:retryAfter = "3"
+Write-Output (& $summary (Invoke-TvAuditIngestion @common -Continuation $null -PriorIds $prior))
+$script:calls.Clear()
+$script:sleeps.Clear()
+$script:throttleCount = 1
+$script:retryAfter = "60"
+Write-Output (& $summary (Invoke-TvAuditIngestion @common -Continuation $null -PriorIds $prior))

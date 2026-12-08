@@ -2,12 +2,13 @@ import type { Tenant } from "~/contexts/TenantContext"
 import { featureCall } from "../../lib/feature-api"
 import type { NotificationEnvelope, NotificationEventType, NotificationSeverity } from "../../../shared/notifications/envelope"
 import type { CardLayout } from "../../../shared/notifications/layout"
+import type { ChannelKind } from "../../../shared/notifications/actors"
 import type { AlertConditions, AlertDelivery, WatcherAlerts } from "../../../shared/notifications/alerts"
 import type { WatcherDeployAck, WatcherDeployPlanInput, WatcherDeployView, WatcherPreflight } from "../../../shared/notifications/watcher-deploy"
 
 export type { WatcherDeployAck, WatcherDeployPlanInput, WatcherDeployView, WatcherPreflight }
 
-export type ChannelKind = "local" | "webhook" | "teams" | "email"
+export type { ChannelKind } from "../../../shared/notifications/actors"
 
 export type EmailRecipient =
   | { type: "address"; address: string }
@@ -26,6 +27,8 @@ export interface DeliveryResult {
 export interface PublicChannel {
   id: string
   kind: ChannelKind
+  /** Effective visibility, including any inherited tenant preference. */
+  includeActor?: boolean
   title: string
   enabled: boolean
   urlHost: string | null
@@ -58,7 +61,7 @@ export interface ConditionalAccessWatchView {
 
 export interface AuditWatch {
   conditionalAccess: ConditionalAccessWatchView
-  watcherCheck?: { checkedAt: string; lastRunAt: string | null; stale: boolean; error: string | null; alertsHash?: string | null; runbookVersion?: string | null; alertsSource?: string | null }
+  watcherCheck?: { checkedAt: string; lastRunAt: string | null; stale: boolean; error: string | null; alertsHash?: string | null; runbookVersion?: string | null; alertsSource?: string | null; alertsState?: "active" | "paused" | null }
   enabled: boolean
   intervalMinutes: number
   categories: string[]
@@ -91,6 +94,10 @@ export interface WatcherAlertsStatus {
   runbookVersion: string | null
   /** Whether the watcher's runbook reads alerts.json; null while unknown. */
   readsAlertsFile: boolean | null
+  supportsAlertsV2?: boolean | null
+  paused?: boolean
+  reportedState?: "active" | "paused" | null
+  lastError?: string | null
   auto: boolean
   pushedAt: string | null
   pushedHash: string | null
@@ -155,6 +162,7 @@ export interface GroupResult {
 
 export interface AddChannelBody {
   kind: ChannelKind
+  includeActor?: boolean
   title?: string
   url?: string
   headerName?: string
@@ -164,6 +172,7 @@ export interface AddChannelBody {
 }
 
 export interface UpdateChannelBody {
+  includeActor?: boolean
   enabled?: boolean
   title?: string
   /** Replaces the stored URL; omit to keep it. */
@@ -226,6 +235,7 @@ export const notificationsApi = {
   revokeAuditWatch: (tenant: Tenant) => featureCall<{ auditWatch: AuditWatch }>(PATH, tenant, "revoke-audit-watch"),
   /** Writes the alerts to the watcher's alerts.json; auto turns updating on every change on or off. */
   pushWatcherAlerts: (tenant: Tenant, body: { auto?: boolean; write?: boolean } = {}) => featureCall<{ watcherAlerts: WatcherAlertsStatus; alerts?: number; skipped?: string[]; uncovered?: NotificationEventType[] }>(PATH, tenant, "push-watcher-alerts", body),
+  pauseWatcher: (tenant: Tenant) => featureCall<{ watcherAlerts: WatcherAlertsStatus }>(PATH, tenant, "revoke-pause-watcher"),
   /** Read-only Azure check before an in-app watcher setup. */
   watcherPreflight: (tenant: Tenant, body: WatcherDeployPlanInput) => featureCall<WatcherPreflight>(PATH, tenant, "watcher-preflight", { ...body }),
   watcherDeployStart: (tenant: Tenant, body: WatcherDeployPlanInput & { planHash?: string; ack: WatcherDeployAck }) => featureCall<{ job: WatcherDeployView }>(PATH, tenant, "watcher-deploy-start", { ...body }),

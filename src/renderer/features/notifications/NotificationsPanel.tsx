@@ -1,8 +1,9 @@
+import { resolveIncludeActor } from "../../../shared/notifications/actors"
 import { PausedOnCommunity } from "../../components/PausedOnCommunity"
 import { useEffect, useState, type ReactNode } from "react"
 import { Link, useSearchParams } from "react-router-dom"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { AlertTriangle, Bell, Building2, Cloud, Copy, ExternalLink, Eye, History, Pencil, Plus, RotateCw, Search, Shield, Siren, Trash2, X } from "lucide-react"
+import { AlertTriangle, Bell, Building2, Cloud, Copy, ExternalLink, Eye, History, Pause, Pencil, Plus, RotateCw, Search, Shield, Siren, Trash2, X } from "lucide-react"
 import { useTenants } from "~/contexts/TenantContext"
 import type { Plan } from "../../../shared/plans"
 import { emailHtml, cardOf, teamsWorkflowsPayload } from "../../../shared/notifications/render"
@@ -89,8 +90,8 @@ const hasStored = (data: NotificationsStatus) => data.channels.length > 0 || dat
  * Whether the Azure watcher counts as not running: the saved check said so, or its last run is
  * older than the threshold now (checks stop while signed out, so a saved "fresh" can go out of date).
  */
-function watcherStale(check: { stale: boolean; lastRunAt: string | null } | undefined, now = Date.now()): boolean {
-  if (!check) return false
+function watcherStale(check: { stale: boolean; lastRunAt: string | null; alertsState?: "active" | "paused" | null } | undefined, now = Date.now()): boolean {
+  if (!check || check.alertsState === "paused") return false
   return check.stale || Boolean(check.lastRunAt && now - Date.parse(check.lastRunAt) > WATCHER_STALE_HOURS * 3_600_000)
 }
 
@@ -487,6 +488,8 @@ function ChannelDialog({ tenant, channel, open, onClose, onSaved }: { tenant: Te
   const groupWarning = useGroupRecipientPermissionWarning(tenant)
   const editing = Boolean(channel)
   const [kind, setKind] = useState<ChannelKind>(channel?.kind ?? "teams")
+  const [actorChoices, setActorChoices] = useState<Partial<Record<ChannelKind, boolean>>>({})
+  const includeActor = actorChoices[kind] ?? resolveIncludeActor(channel ?? { kind })
   const [title, setTitle] = useState(channel?.title ?? "")
   const [url, setUrl] = useState("")
   const [headerName, setHeaderName] = useState(channel?.headerName ?? "")
@@ -520,6 +523,7 @@ function ChannelDialog({ tenant, channel, open, onClose, onSaved }: { tenant: Te
       if (!channel) {
         return notificationsApi.addChannel(tenant, {
           kind,
+          includeActor,
           title: title.trim() || undefined,
           ...(kind === "email"
             ? { recipients }
@@ -529,7 +533,7 @@ function ChannelDialog({ tenant, channel, open, onClose, onSaved }: { tenant: Te
               }),
         })
       }
-      const body: UpdateChannelBody = {}
+      const body: UpdateChannelBody = actorChoices[kind] === undefined ? {} : { includeActor }
       if (title.trim() && title.trim() !== channel.title) body.title = title.trim()
       if (url.trim()) body.url = url.trim()
       if (kind === "webhook") {
@@ -592,7 +596,7 @@ function ChannelDialog({ tenant, channel, open, onClose, onSaved }: { tenant: Te
           {kind === "webhook" && (
             <>
               <div className="grid gap-3 sm:grid-cols-2">
-                <label className="block text-sm text-gray-700">Secret header name (optional)<Input className="mt-1" maxLength={64} value={headerName} disabled={clearSecret} onChange={(event) => setHeaderName(event.target.value)} /></label>
+                <label className="block text-sm text-gray-700">Secret header name (optional)<Input className="mt-1" maxLength={64} value={headerName} disabled={clearSecret || signRequests} onChange={(event) => setHeaderName(event.target.value)} /></label>
                 <label className="block text-sm text-gray-700">Secret value<Input className="mt-1" type="password" autoComplete="off" maxLength={2000} value={headerValue} disabled={clearSecret} placeholder={channel?.hasSecret ? "Leave empty to keep the current secret" : undefined} onChange={(event) => setHeaderValue(event.target.value)} /></label>
               </div>
               {channel?.hasSecret && (
@@ -603,10 +607,10 @@ function ChannelDialog({ tenant, channel, open, onClose, onSaved }: { tenant: Te
               )}
               <label className="flex items-center gap-2 text-sm text-gray-700">
                 <input type="checkbox" className="size-4 accent-coral-600" checked={signRequests} disabled={clearSecret} onChange={(event) => setSignRequests(event.target.checked)} />
-                Sign requests with the secret value (HMAC). Needs a secret value; the header name stays optional.
+                Sign requests with the secret value (HMAC)
               </label>
               {secretHint && <p className="text-xs text-amber-700" role="status">{secretHint}</p>}
-              <p className="text-xs text-gray-500">The secret value is stored on this computer, sent only to your endpoint, and never shown again.</p>
+              <p className="text-xs text-gray-500">{signRequests ? "The secret is only used to sign requests and is never sent." : "The secret value is stored on this computer, sent only to your endpoint, and never shown again."}</p>
             </>
           )}
           {kind === "email" && (
@@ -617,6 +621,10 @@ function ChannelDialog({ tenant, channel, open, onClose, onSaved }: { tenant: Te
               {groupWarning && rows.some((row) => row.type === "group") && <p className="text-xs text-amber-700" role="status">{groupWarning}</p>}
             </>
           )}
+          <label className="flex items-center gap-2 text-sm text-gray-700">
+            <input type="checkbox" className="size-4 accent-coral-600" checked={includeActor} onChange={(event) => setActorChoices({ ...actorChoices, [kind]: event.target.checked })} />
+            Include who made each change
+          </label>
           <div className="flex flex-wrap justify-end gap-2">
             <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
             <Button type="submit" disabled={save.isPending || !valid}>{save.isPending ? "Saving" : editing ? "Save channel" : "Add channel"}</Button>
@@ -698,7 +706,7 @@ function useCopyForWatcher(tenant: Tenant) {
       }
       try {
         await navigator.clipboard.writeText(result.json)
-        const skipped = result.skipped.length ? ` Left out (only This computer channels): ${result.skipped.join(", ")}.` : ""
+        const skipped = result.skipped.length ? ` Left out in whole or in part (channels without an Azure destination): ${result.skipped.join(", ")}.` : ""
         const uncovered = result.uncovered.length ? ` The watcher will not send ${result.uncovered.map((type) => EVENT_TYPE_LABELS[type] ?? type).join(", ")}: no alert takes them.` : ""
         toast(`Alerts copied. Save them as a .json file and pass it to the watcher setup with -AlertRulesPath, or use Update watcher on the Azure watcher card.${skipped}${uncovered}`, "success")
       } catch {
@@ -730,11 +738,16 @@ function WatcherSyncCard({ tenant, data, onChanged }: { tenant: Tenant; data: No
   const push = useMutation({
     mutationFn: () => notificationsApi.pushWatcherAlerts(tenant),
     onSuccess: (result) => {
-      const skipped = result.skipped?.length ? ` Left out (only This computer channels): ${result.skipped.join(", ")}.` : ""
+      const skipped = result.skipped?.length ? ` Left out in whole or in part (channels without an Azure destination): ${result.skipped.join(", ")}.` : ""
       const uncovered = result.uncovered?.length ? ` The watcher will not send ${result.uncovered.map((type) => EVENT_TYPE_LABELS[type] ?? type).join(", ")}: no alert takes them.` : ""
       toast(`Alerts sent to the Azure watcher. It uses them from its next run.${skipped}${uncovered}`, "success")
       onChanged()
     },
+    onError: (error) => { failed(error); onChanged() },
+  })
+  const pause = useMutation({
+    mutationFn: () => notificationsApi.pauseWatcher(tenant),
+    onSuccess: () => { toast("Pause sent to the Azure watcher. It takes effect on its next run.", "success"); onChanged() },
     onError: (error) => { failed(error); onChanged() },
   })
   const auto = useMutation({
@@ -747,7 +760,7 @@ function WatcherSyncCard({ tenant, data, onChanged }: { tenant: Tenant; data: No
   const current = sync?.current ?? "none"
   const reported = sync?.reported ?? null
   const checkedAt = data.auditWatch.watcherCheck?.checkedAt
-  const oldRunbook = sync?.readsAlertsFile === false
+  const oldRunbook = sync?.readsAlertsFile === false || sync?.supportsAlertsV2 === false
   const lastRunAt = data.auditWatch.watcherCheck?.lastRunAt ?? null
   const sentAndWaiting = Boolean(sync?.pushedHash && sync.pushedHash === current && reported !== current)
   // A run after the update that still reports other alerts did not take them: say so instead of waiting forever.
@@ -757,10 +770,12 @@ function WatcherSyncCard({ tenant, data, onChanged }: { tenant: Tenant; data: No
   const stale = watcherStale(data.auditWatch.watcherCheck)
   // A stale heartbeat says nothing about what the watcher runs now, so it comes first.
   const state: { tone: "success" | "warning" | "neutral"; chip: string; text: string } =
-    stale
+    sync?.reportedState === "paused" && (sync.paused || reported === current)
+      ? { tone: "neutral", chip: "Paused", text: "The watcher still checks in while sends are paused." }
+    : stale
       ? { tone: "warning", chip: "Not running", text: lastRunAt ? `The watcher last ran ${formatTime(lastRunAt)}, so what it reported then may no longer hold. Check its schedule and job history in the Automation account.` : "The watcher has not written a heartbeat yet. Check its schedule and job history in the Automation account." }
     : oldRunbook
-      ? { tone: "warning", chip: "Needs a setup rerun", text: `The watcher runs runbook ${sync?.runbookVersion}, which takes its alerts only from its setup. Rerun the watcher setup script once with the current release to upgrade it. After that, Update watcher sends your alerts from here.` }
+      ? { tone: "warning", chip: "Needs a setup rerun", text: `The watcher runs runbook ${sync?.runbookVersion}, which needs an upgrade to read the current alerts configuration. Rerun the watcher setup script with the current release, then check its heartbeat.` }
       : ranWithout
         ? { tone: "warning", chip: "Not using the update", text: `The watcher ran ${formatTime(lastRunAt!)}, after these alerts were sent, but still runs ${sync?.source === "setup" ? "the alerts from its setup" : reported === "none" ? "no alerts" : "other alerts"}. It may not be able to read alerts.json: check the job output in the Automation account, or rerun its setup with -AlertRulesPath.` }
       : sentNotRun
@@ -768,9 +783,9 @@ function WatcherSyncCard({ tenant, data, onChanged }: { tenant: Tenant; data: No
         : !checkedAt || reported === null
           ? { tone: "neutral", chip: "Unknown", text: checkedAt ? "The Azure watcher has not said which alerts it runs. Update it, or check again after its next run." : "The Azure watcher has not been checked yet." }
           : reported === "unreadable"
-            ? { tone: "warning", chip: "Needs an update", text: "The Azure watcher cannot read its alerts, so it sends every event to every destination. Update it to send the alerts on this page." }
+            ? { tone: "warning", chip: "Needs an update", text: "The Azure watcher cannot read its alerts. Update it to send the alerts on this page." }
             : reported === current
-              ? { tone: "success", chip: "Up to date", text: current === "none" ? "The Azure watcher has no alerts and sends every event to every destination it has, as these alerts would." : "The Azure watcher runs the alerts on this page." }
+              ? { tone: "success", chip: "Up to date", text: "The Azure watcher runs the alerts on this page." }
               : { tone: "warning", chip: "Needs an update", text: reported === "none" ? "The Azure watcher has no alerts yet, so it sends every event to every destination. Update it to send the alerts on this page." : "The Azure watcher runs older alerts than these. Update it to send the alerts on this page." }
   return (
     <Tile aria-labelledby="notifications-watcher-sync-heading" className="gap-3">
@@ -782,16 +797,18 @@ function WatcherSyncCard({ tenant, data, onChanged }: { tenant: Tenant; data: No
         <Chip tone={state.tone}>{state.chip}</Chip>
       </div>
       <p className="text-sm text-gray-600">An Azure watcher owns change alerts for this tenant, so it sends them while this computer is off. {state.text} <DocsLink section="alerts-in-the-watcher">Alerts in the watcher</DocsLink></p>
+      {sync?.lastError && <p className="text-sm text-red-700" role="alert">{sync.lastError}</p>}
       {failedAfterPush && <p className="text-sm text-red-700" role="alert">The last update did not reach the watcher: {sync!.error}</p>}
       <div className="flex flex-wrap items-center gap-2">
-        <Button type="button" size="sm" disabled={push.isPending || !data.licensed} onClick={() => push.mutate()}><RotateCw className="h-4 w-4" aria-hidden="true" />{push.isPending ? "Updating" : "Update watcher"}</Button>
+        <Button type="button" size="sm" disabled={push.isPending || pause.isPending || !data.licensed} onClick={() => push.mutate()}><RotateCw className="h-4 w-4" aria-hidden="true" />{push.isPending ? "Updating" : sync?.paused ? "Resume watcher" : "Update watcher"}</Button>
+        <Button type="button" size="sm" variant="outline" disabled={pause.isPending || push.isPending || sync?.paused} onClick={() => pause.mutate()}><Pause className="h-4 w-4" aria-hidden="true" />{pause.isPending ? "Pausing" : "Pause watcher"}</Button>
         <Button type="button" size="sm" variant="outline" disabled={copy.isPending || !data.licensed} onClick={() => copy.mutate()}><Copy className="h-4 w-4" aria-hidden="true" />Copy for Azure watcher</Button>
         <Button type="button" size="sm" variant="ghost" disabled={check.isPending || !data.licensed} onClick={() => check.mutate()}>{check.isPending ? "Checking" : "Check now"}</Button>
         {checkedAt && <span className="text-xs text-gray-500">Checked {formatTime(checkedAt)}</span>}
       </div>
       <label className="flex items-start gap-2 text-sm text-gray-700">
-        <input type="checkbox" className="mt-0.5 size-4 accent-coral-600" checked={sync?.auto ?? false} disabled={auto.isPending || !data.licensed} onChange={(event) => auto.mutate(event.target.checked)} />
-        <span>Update the watcher whenever an alert or channel changes<span className="block text-xs text-gray-500">Writes the alerts to alerts.json in the watcher's storage container with your sign-in. The watcher reads them on its next run, so the setup script does not run again.</span></span>
+        <input type="checkbox" className="mt-0.5 size-4 accent-coral-600" checked={sync?.auto ?? false} disabled={auto.isPending || pause.isPending || sync?.paused || !data.licensed} onChange={(event) => auto.mutate(event.target.checked)} />
+        <span>Update the watcher whenever its settings change<span className="block text-xs text-gray-500">Writes the alerts to alerts.json in the watcher's storage container with your sign-in. The watcher reads them on its next run, so the setup script does not run again.</span></span>
       </label>
     </Tile>
   )
@@ -1365,7 +1382,7 @@ function AuditWatchTile({ tenant, auditWatch, licensed, onChanged }: { tenant: T
     mutationFn: () =>
       !licensed
         ? notificationsApi.revokeAuditWatch(tenant)
-        : notificationsApi.updateAuditWatch(tenant, { enabled, conditionalAccessEnabled: caEnabled, intervalMinutes, categories, ignoreOwnChanges, includeActor, externalWatcher }),
+        : notificationsApi.updateAuditWatch(tenant, { enabled, conditionalAccessEnabled: caEnabled, intervalMinutes, categories, ignoreOwnChanges, ...(includeActor !== (auditWatch?.includeActor ?? false) ? { includeActor } : {}), externalWatcher }),
     onSuccess: () => { toast("Change watching saved", "success"); onChanged() },
     onError: failed,
   })
@@ -1466,10 +1483,10 @@ function AuditWatchTile({ tenant, auditWatch, licensed, onChanged }: { tenant: T
           </label>
           <label className="flex items-center gap-2 text-gray-700">
             <input type="checkbox" className="size-4 accent-coral-600" checked={includeActor} disabled={!licensed} onChange={(event) => setIncludeActor(event.target.checked)} />
-            Include who made each change (actor UPN)
+            Include who made each change for Azure and legacy channels
           </label>
         </div>
-        <p className="text-xs text-gray-500">Actor names are personal data and are off by default. Leave this off for destinations outside Microsoft 365, such as generic webhooks or external email addresses.</p>
+        <p className="text-xs text-gray-500">Set actor visibility for each desktop destination on the Channels tab. This setting is used by the Azure watcher setup and older channels that still inherit the tenant preference.</p>
         {enabled && <CategoryPicker tenant={tenant} selected={categories} disabled={!licensed} onChange={setCategories} />}
         <div className="flex flex-wrap gap-2">
           <Button type="submit" size="sm" disabled={save.isPending || (!licensed && !turningOff)}>{save.isPending ? "Saving" : "Save change watching"}</Button>

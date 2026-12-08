@@ -158,10 +158,12 @@ async function world(options: { accountExists?: boolean; graph?: unknown } = {})
       if (arm.jobPuts > 0) {
         heartbeat.readsAfterJob++
         if (heartbeat.failAfterReads !== null && heartbeat.readsAfterJob > heartbeat.failAfterReads) {
-          return { status: "ok", runAt: heartbeat.current?.runAt ?? NOW.toISOString(), lastError: "later failure", alertsHash: heartbeat.current?.alertsHash ?? null, runbookVersion: arm.runbookVersion, alertsSource: "storage", identityPrincipalId: heartbeat.current?.identityPrincipalId ?? (arm.runbookVersion === "1.3.0" ? PRINCIPAL : null), jobId: heartbeat.current?.jobId ?? (arm.runbookVersion === "1.3.0" ? arm.lastJobId : null) }
+          return { status: "ok", runAt: heartbeat.current?.runAt ?? NOW.toISOString(), lastError: "later failure", alertsHash: heartbeat.current?.alertsHash ?? null, runbookVersion: arm.runbookVersion, supportsAlertsV2: arm.runbookVersion === "1.3.0", alertsSource: "storage", identityPrincipalId: heartbeat.current?.identityPrincipalId ?? (arm.runbookVersion === "1.3.0" ? PRINCIPAL : null), jobId: heartbeat.current?.jobId ?? (arm.runbookVersion === "1.3.0" ? arm.lastJobId : null) }
         }
       }
-      return heartbeat.current ? { status: "ok", runAt: heartbeat.current.runAt, lastError: heartbeat.current.lastError, alertsHash: heartbeat.current.alertsHash, runbookVersion: arm.runbookVersion, alertsSource: "storage", identityPrincipalId: heartbeat.current?.identityPrincipalId ?? (arm.runbookVersion === "1.3.0" ? PRINCIPAL : null), jobId: heartbeat.current?.jobId ?? (arm.runbookVersion === "1.3.0" ? arm.lastJobId : null) } : { status: "missing" }
+      return heartbeat.current ? { status: "ok", runAt: heartbeat.current.runAt, lastError: heartbeat.current.lastError, alertsHash: heartbeat.current.alertsHash, runbookVersion: arm.runbookVersion, supportsAlertsV2: arm.runbookVersion === "1.3.0", alertsSource: "storage", identityPrincipalId: heartbeat.current?.identityPrincipalId ?? (arm.runbookVersion === "1.3.0" ? PRINCIPAL : null), jobId: heartbeat.current?.jobId ?? (arm.runbookVersion === "1.3.0" ? arm.lastJobId : null) } : arm.accountExists
+        ? { status: "ok", runAt: "2026-11-07T08:00:00.000Z", lastError: null, runbookVersion: arm.runbookVersion, supportsAlertsV2: arm.runbookVersion === "1.3.0" }
+        : { status: "missing" }
     },
     watcherAlertsWrite: async (_tenant, text) => {
       arm.order.push("alerts")
@@ -658,18 +660,19 @@ describe("watcher deployment engine", () => {
     expect(auditWatchOf(w.deps, TENANT_A)?.externalWatcher).toBe(false)
   })
 
-  it("starts a fresh test job after an old runbook is upgraded", async () => {
+  it("writes v2 and starts a test job only after an old runbook is upgraded", async () => {
     const w = await world()
     w.arm.runbookVersion = "1.2.0"
     const started = await startDeploy(w, { destinationConfirmed: true, copyDestinationKinds: [], grantRoles: false, rolesConfirmed: true })
     const blocked = await drive(w)
     expect(blocked).toMatchObject({ state: "blocked", blockedReason: "runbook-version" })
-    expect(w.arm.jobPuts).toBe(1)
+    expect(w.arm.jobPuts).toBe(0)
+    expect(w.arm.order).not.toContain("alerts")
     w.arm.runbookVersion = "1.3.0"
     const resumed = await call(w.api, PATH, { tenantId: TENANT_A, action: "watcher-deploy-resume", jobId: started.body.job.id })
     expect(resumed.status).toBe(200)
     expect((await drive(w)).state).toBe("complete")
-    expect(w.arm.jobPuts).toBe(2)
+    expect(w.arm.jobPuts).toBe(1)
   })
 
   it("finalizes a cancellation that was interrupted by the app closing", async () => {

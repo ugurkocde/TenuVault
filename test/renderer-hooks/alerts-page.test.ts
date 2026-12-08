@@ -119,6 +119,10 @@ describe("the Alerts page", () => {
     const open = [...container.querySelectorAll("button")].find((button) => button.textContent?.includes("Set up alerts"))!
     act(() => open.click())
     const dialogButton = (label: string) => [...document.body.querySelectorAll('[role="dialog"] button')].find((button) => button.textContent === label) as HTMLButtonElement
+    const actorToggle = [...document.body.querySelectorAll('[role="dialog"] label')]
+      .find((label) => label.textContent?.includes("Include who made each change"))!.querySelector("input")!
+    expect(actorToggle.checked).toBe(true)
+    act(() => actorToggle.click())
     // Step 1 defaults to This computer, step 2 to the recommended set, step 3 to this computer only.
     act(() => dialogButton("Continue").click())
     expect(document.body.querySelector('[role="dialog"]')!.textContent).toContain("Backup and restore problems")
@@ -127,8 +131,11 @@ describe("the Alerts page", () => {
     expect(document.body.querySelector('[role="dialog"]')!.textContent).toContain("Turning alerts on will")
     await act(async () => { dialogButton("Turn on alerts").click() })
     for (let attempt = 0; attempt < 20 && !document.body.textContent?.includes("Alerts are on"); attempt++) await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
-    expect(state.channelsAdded).toEqual([{ kind: "local" }])
-    expect((state.added as Array<{ title: string }>).map((rule) => rule.title)).toEqual(["Backup and restore problems", "Deletions and removed assignments", "Conditional Access changes"])
+    expect(state.channelsAdded).toEqual([{ kind: "local", includeActor: false }])
+    expect((state.added as NotificationRule[]).flatMap((rule) => rule.eventTypes)).toEqual([
+      "backup.failed", "backup.warning", "backup.missed", "restore.failed", "restore.partial",
+      "intune.change", "entra.change", "entra.change", "credential.expiring",
+    ])
     expect(state.watchUpdates).toEqual([{ enabled: true, conditionalAccessEnabled: true, intervalMinutes: 15 }])
     expect(state.tested).toEqual(["new-channel"])
     expect(document.body.querySelector('[role="dialog"]')!.textContent).toContain("Test delivered")
@@ -162,7 +169,7 @@ describe("the Alerts page", () => {
   })
 
   it("repairs a disabled destination and a disabled alert instead of calling them set up", async () => {
-    const offLocal: PublicChannel = { id: "c9", kind: "local", title: "This computer", enabled: false, urlHost: null, headerName: null, hasSecret: false, signRequests: false, recipients: [], lastDelivery: null }
+    const offLocal: PublicChannel = { id: "c9", kind: "local", includeActor: false, title: "This computer", enabled: false, urlHost: null, headerName: null, hasSecret: false, signRequests: false, recipients: [], lastDelivery: null }
     const offRule: NotificationRule = { id: "r9", title: "Backup and restore problems", enabled: false, eventTypes: ["backup.failed"], minSeverity: "info", channelIds: [], mode: "immediate", conditions: null, delivery: "digest" }
     state.status = { ...empty, channels: [offLocal], rules: [offRule], signedIn: true }
     state.added = []
@@ -176,9 +183,9 @@ describe("the Alerts page", () => {
     act(() => dialogButton("Continue").click())
     await act(async () => { dialogButton("Turn on alerts").click() })
     expect(state.channelsAdded).toEqual([])
-    expect(state.updatedChannels).toEqual([{ channelId: "c9", body: { enabled: true } }])
+    expect(state.updatedChannels).toEqual([{ channelId: "c9", body: { enabled: true, includeActor: false } }])
     expect(state.updatedRules).toEqual([{ ruleId: "r9", body: { enabled: true, channelIds: ["c9"] } }])
-    expect((state.added as Array<{ title: string }>).map((rule) => rule.title)).toEqual(["Deletions and removed assignments", "Conditional Access changes"])
+    expect((state.added as Array<{ title: string }>).map((rule) => rule.title)).toEqual(["Deletions and removed assignments", "Conditional Access changes", "Expiring credentials"])
   })
 
   it("never hands over from a pasted setup block: it only fills the verified Azure setup", async () => {
@@ -214,6 +221,7 @@ describe("the Alerts page", () => {
     for (let attempt = 0; attempt < 20 && !dialog().textContent?.includes("Azure is finishing"); attempt++) await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
     expect(dialog().textContent).toContain("needs DeviceManagementApps.Read.All")
     expect(state.deployStarts).toHaveLength(1)
+    expect((state.added as NotificationRule[]).flatMap((rule) => rule.eventTypes)).toEqual(expect.arrayContaining(["credential.expiring", "watcher.stale"]))
     // The paste and the mocked role boundary never flip ownership or push alerts from the renderer.
     expect((state.watchUpdates as Array<{ externalWatcher?: boolean }>).some((body) => body.externalWatcher !== undefined)).toBe(false)
     expect(state.pushes).toEqual([])

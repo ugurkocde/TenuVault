@@ -157,12 +157,13 @@
     Path to an alerts file saved with "Copy for Azure watcher" in TenuVault (Alerts >
     Alerts tab). The watcher then sends each event only where an alert sends
     it: by event type and severity, and for Intune and Conditional Access changes by the
-    alert's conditions, as one summary or one alert per change. Each alert's channels
-    become the watcher's own destinations of the same kind (webhook, Teams, email).
+    alert's conditions, as one summary or one alert per change. Each Azure destination
+    uses its bound desktop channel. The file also holds change filters, actor visibility,
+    Teams layout and whether sends are paused.
     The file is written to alerts.json in the state container, the same file the
     "Update watcher" button in TenuVault writes, so later alert changes need no rerun.
-    A rerun without it keeps the saved alerts. An empty string deletes alerts.json:
-    every event then goes to every destination.
+    A rerun without it keeps the saved alerts. An empty string clears the file and
+    setup rules so every event goes to every configured destination.
 
 .PARAMETER GrantGraphRoles
     Assign the Graph application roles to the managed identity now (needs Global
@@ -247,6 +248,29 @@ $graphRoleNames = @("DeviceManagementApps.Read.All")
 if ($IncludeConditionalAccess) { $graphRoleNames += "AuditLog.Read.All" }
 if ($IncludeMailSend) { $graphRoleNames += "Mail.Send" }
 
+function Assert-TvPublicWebhookUrl {
+    param([string]$Url)
+    $message = "Enter a full public https webhook URL without embedded credentials."
+    $uri = $null
+    if ($Url.Length -gt 2000 -or -not [uri]::TryCreate($Url, [UriKind]::Absolute, [ref]$uri) -or
+        $uri.Scheme -ne "https" -or -not $uri.Host -or $uri.UserInfo) { throw $message }
+
+    $hostName = $uri.IdnHost.TrimEnd('.')
+    if ($hostName -eq "localhost" -or $hostName.EndsWith(".localhost", [StringComparison]::OrdinalIgnoreCase)) { throw $message }
+    $address = $null
+    if (-not [Net.IPAddress]::TryParse($hostName, [ref]$address)) { return }
+    if ($address.IsIPv4MappedToIPv6) { $address = $address.MapToIPv4() }
+    $bytes = $address.GetAddressBytes()
+    if ($bytes.Length -eq 4) {
+        $a = $bytes[0]
+        $b = $bytes[1]
+        if ($a -in @(0, 10, 127) -or ($a -eq 100 -and $b -ge 64 -and $b -le 127) -or
+            ($a -eq 169 -and $b -eq 254) -or ($a -eq 172 -and $b -ge 16 -and $b -le 31) -or
+            ($a -eq 192 -and $b -eq 168)) { throw $message }
+    } elseif ($address.Equals([Net.IPAddress]::IPv6Any) -or [Net.IPAddress]::IsLoopback($address) -or
+        ($bytes[0] -band 0xfe) -eq 0xfc -or $address.IsIPv6LinkLocal) { throw $message }
+}
+
 # Validate every input before the first Azure write, so a typo cannot leave a half
 # configured watcher behind.
 if ($TenantId -notmatch '^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$') {
@@ -256,8 +280,9 @@ if ($StorageAccountName -notmatch '^[a-z0-9]{3,24}$') {
     throw "Storage account name '$StorageAccountName' is invalid: use 3 to 24 lower case letters and digits."
 }
 foreach ($pair in @(@("WebhookUrl", $WebhookUrl), @("TeamsWebhookUrl", $TeamsWebhookUrl))) {
-    if ($pair[1] -and $pair[1] -notmatch "^https://") {
-        throw "-$($pair[0]) must use https. Notification deliveries carry tenant names and change summaries."
+    if ($pair[1]) {
+        try { Assert-TvPublicWebhookUrl $pair[1] }
+        catch { throw "-$($pair[0]): $($_.Exception.Message)" }
     }
 }
 if ($MailSender -and $MailSender -notmatch "^[^@\s]+@[^@\s]+$") {
@@ -291,24 +316,16 @@ if (-not $Remove -and $TeamsCardLayoutPath) {
     # Compact form keeps the variable small; it is not a secret.
     $teamsCardLayoutJson = $parsedLayout | ConvertTo-Json -Depth 10 -Compress
 }
-# The alerts file is checked before anything is written to Azure, read as UTF-8 for the
-# same reason as the layout. An alerts file without alerts would silence the watcher, so it
-# is refused: pass an empty string to go back to sending every event everywhere.
+# Validate the alerts file before making any changes in Azure.
 $alertRulesJson = ""
 if (-not $Remove -and $AlertRulesPath) {
     if (-not (Test-Path -LiteralPath $AlertRulesPath)) { throw "Alerts file not found: $AlertRulesPath" }
     $alertRulesText = (Get-Content -LiteralPath $AlertRulesPath -Raw -Encoding UTF8).Trim()
-    try { $parsedAlerts = $alertRulesText | ConvertFrom-Json } catch { throw "The alerts file is not valid JSON. Copy it again from TenuVault." }
-    if ($parsedAlerts.schema -cne "tenuvault.watcher-alerts/v1") { throw "The alerts file is not a TenuVault alerts file (schema tenuvault.watcher-alerts/v1)." }
-    # The same event types and destinations the runbook accepts (ConvertFrom-TvWatcherAlerts).
-    $knownTypes = @("backup.failed", "backup.warning", "backup.succeeded", "backup.missed", "restore.completed", "restore.partial", "restore.failed", "drift.detected", "health.finding", "intune.change", "entra.change", "credential.expiring", "watcher.stale")
-    $knownDestinations = @("webhook", "teams", "mail")
-    $usable = @($parsedAlerts.alerts | Where-Object {
-        $_ -and @(@($_.eventTypes) | Where-Object { $knownTypes -ccontains $_ }).Count -gt 0 -and
-        @(@($_.destinations) | Where-Object { $knownDestinations -ccontains $_ }).Count -gt 0
-    })
-    if ($usable.Count -eq 0) { throw "The alerts file has no alert with an event type and a webhook, Teams or email channel, so the watcher would send nothing. Add one in TenuVault, or pass -AlertRulesPath '' to send every event to every destination." }
     if ($alertRulesText.Length -gt 500000) { throw "The alerts file is larger than 500 KB. Shorten the alert conditions." }
+    . $runbookPath -LibraryOnly
+    $parsedAlerts = ConvertFrom-TvWatcherAlerts $alertRulesText
+    if (-not $parsedAlerts) { throw "The alerts file has no alert the watcher can use, or its configuration is invalid. Copy it again from TenuVault." }
+    $usable = $parsedAlerts.Alerts
     $alertRulesJson = $alertRulesText
     Write-Host "Alerts file read: $($usable.Count) alert(s) for the watcher."
     # Events the watcher produces that no alert takes are no longer sent anywhere: say so.

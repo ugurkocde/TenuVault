@@ -148,12 +148,12 @@
       "type": "string",
       "defaultValue": "",
       "metadata": {
-        "description": "Optional Teams card layout JSON exported from the desktop app (Alerts > Channels > How Teams cards look). Leave empty for the standard layout. The desktop app also keeps it updated when the alerts are pushed."
+        "description": "Optional Teams card layout JSON exported from the desktop app (Alerts > Channels > How Teams cards look). Leave empty for the standard layout. Used until the desktop app writes an alerts.json configuration with its own layout."
       }
     },
     "runbookUri": {
       "type": "string",
-      "defaultValue": "https://raw.githubusercontent.com/ugurkocde/TenuVault/main/resources/runbooks/Invoke-TenuVaultNotificationCheck.ps1",
+      "defaultValue": "https://raw.githubusercontent.com/ugurkocde/TenuVault/v0.6.4/resources/runbooks/Invoke-TenuVaultNotificationCheck.ps1",
       "metadata": {
         "description": "Where the published runbook is loaded from. Pin a release tag or your own copy if you prefer."
       }
