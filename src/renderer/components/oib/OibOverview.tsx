@@ -186,9 +186,10 @@ export function OibOverview({ tenant, versions, checkingVersions, onRefreshVersi
                 {platforms.map(platform => {
                   const comparison = comparisonByPlatform.get(platform)
                   const counts = comparison ? comparison.matches.reduce((total, match) => {
-                    if (match.status !== "outdated" || !match.accepted) total[match.status]++
+                    if (match.status === "outdated" && match.accepted) total.accepted++
+                    else total[match.status]++
                     return total
-                  }, { current: 0, outdated: 0, missing: 0, newer: 0, duplicate: 0 }) : null
+                  }, { current: 0, outdated: 0, missing: 0, accepted: 0, newer: 0, duplicate: 0 }) : null
                   const validation = latestValidation.get(platform)
                   const compliant = validation?.results.filter(result => result.status === "compliant").length ?? 0
                   const drifted = validation?.results.filter(result => result.status === "drifted").length ?? 0
@@ -206,7 +207,7 @@ export function OibOverview({ tenant, versions, checkingVersions, onRefreshVersi
                   return <tr key={platform}>
                     <th scope="row" className="py-3 pr-4 font-medium text-gray-900">{label}</th>
                     <td className="py-3 pr-4 text-gray-600">{comparison && counts
-                      ? <>{counts.current} current · {counts.outdated} outdated · {counts.missing} missing{counts.newer ? ` · ${counts.newer} newer in tenant` : ""}{counts.duplicate ? ` · ${counts.duplicate} ambiguous` : ""}
+                      ? <>{counts.current} current · {counts.outdated} outdated · {counts.missing} missing{counts.accepted ? ` · ${counts.accepted} accepted` : ""}{counts.newer ? ` · ${counts.newer} newer in tenant` : ""}{counts.duplicate ? ` · ${counts.duplicate} ambiguous` : ""}
                         <Age prefix="Compared" at={comparison.comparedAt} /></>
                       : <span className="text-gray-500">{data.comparisons === null ? "Unknown" : "Not compared yet"}</span>}</td>
                     <td className="py-3 pr-4 text-gray-600">{validation
