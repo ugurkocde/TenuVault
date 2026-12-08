@@ -278,7 +278,9 @@ export interface WatcherHandoverEvidence {
   heartbeat: { runAt: string | null; lastError: string | null; alertsHash: string | null; identityPrincipalId?: string | null; jobId?: string | null } | null
 }
 
-function versionAtLeast(version: string, minimum: string): boolean {
+export const MIN_WATCHER_RUNBOOK_VERSION = "1.6.0"
+
+export function versionAtLeast(version: string, minimum: string): boolean {
   const parts = (value: string) => value.split(".").map((part) => Number.parseInt(part, 10) || 0)
   const [a, b] = [parts(version), parts(minimum)]
   for (let index = 0; index < Math.max(a.length, b.length); index++) {
@@ -300,7 +302,7 @@ export function handoverGate(evidence: WatcherHandoverEvidence): { ok: boolean; 
   if (!evidence.accountExists) missing.push("account")
   if (evidence.identityTenantMatches !== true) missing.push("identity-tenant")
   if (evidence.runbookPublished !== true) missing.push("runbook")
-  if (!evidence.runbookVersion || !versionAtLeast(evidence.runbookVersion, "1.3.0")) missing.push("runbook-version")
+  if (!evidence.runbookVersion || !versionAtLeast(evidence.runbookVersion, MIN_WATCHER_RUNBOOK_VERSION)) missing.push("runbook-version")
   if (evidence.scheduleLinked !== true) missing.push("schedule")
   if (!evidence.failureAlertOk) missing.push("failure-alert")
   if (!evidence.destinationOk) missing.push("destination")

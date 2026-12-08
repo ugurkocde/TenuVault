@@ -34,7 +34,8 @@ class FakeArm {
   failureAlertExtraCriterion = false
   failureAlertRunbookDimension: string | null = null
   scheduleLinked = true
-  runbookVersion = "1.3.0"
+  runbookVersion = "1.6.0"
+  supportsAlertsV2 = true
   duplicateWatcher = false
   accountStatus = 200
   storagePaged = false
@@ -96,7 +97,7 @@ class FakeArm {
         this.jobPuts++
         this.order.push("job")
         this.lastJobId = decodeURIComponent(path.split("/jobs/")[1]?.split("?")[0] ?? "")
-        if (this.heartbeat.current) this.heartbeat.current = { ...this.heartbeat.current, runAt: NOW.toISOString(), lastError: this.heartbeat.nextError, identityPrincipalId: this.runbookVersion === "1.3.0" ? PRINCIPAL : null, jobId: this.runbookVersion === "1.3.0" ? this.lastJobId : null }
+        if (this.heartbeat.current) this.heartbeat.current = { ...this.heartbeat.current, runAt: NOW.toISOString(), lastError: this.heartbeat.nextError, identityPrincipalId: this.supportsAlertsV2 ? PRINCIPAL : null, jobId: this.supportsAlertsV2 ? this.lastJobId : null }
         return ok({ properties: { status: this.jobStatus } }, this.jobPutStatus ?? 201)
       }
       return ok({ properties: { status: this.jobStatus } })
@@ -158,11 +159,11 @@ async function world(options: { accountExists?: boolean; graph?: unknown } = {})
       if (arm.jobPuts > 0) {
         heartbeat.readsAfterJob++
         if (heartbeat.failAfterReads !== null && heartbeat.readsAfterJob > heartbeat.failAfterReads) {
-          return { status: "ok", runAt: heartbeat.current?.runAt ?? NOW.toISOString(), lastError: "later failure", alertsHash: heartbeat.current?.alertsHash ?? null, runbookVersion: arm.runbookVersion, supportsAlertsV2: arm.runbookVersion === "1.3.0", alertsSource: "storage", identityPrincipalId: heartbeat.current?.identityPrincipalId ?? (arm.runbookVersion === "1.3.0" ? PRINCIPAL : null), jobId: heartbeat.current?.jobId ?? (arm.runbookVersion === "1.3.0" ? arm.lastJobId : null) }
+          return { status: "ok", runAt: heartbeat.current?.runAt ?? NOW.toISOString(), lastError: "later failure", alertsHash: heartbeat.current?.alertsHash ?? null, runbookVersion: arm.runbookVersion, supportsAlertsV2: arm.supportsAlertsV2, alertsSource: "storage", identityPrincipalId: heartbeat.current?.identityPrincipalId ?? (arm.supportsAlertsV2 ? PRINCIPAL : null), jobId: heartbeat.current?.jobId ?? (arm.supportsAlertsV2 ? arm.lastJobId : null) }
         }
       }
-      return heartbeat.current ? { status: "ok", runAt: heartbeat.current.runAt, lastError: heartbeat.current.lastError, alertsHash: heartbeat.current.alertsHash, runbookVersion: arm.runbookVersion, supportsAlertsV2: arm.runbookVersion === "1.3.0", alertsSource: "storage", identityPrincipalId: heartbeat.current?.identityPrincipalId ?? (arm.runbookVersion === "1.3.0" ? PRINCIPAL : null), jobId: heartbeat.current?.jobId ?? (arm.runbookVersion === "1.3.0" ? arm.lastJobId : null) } : arm.accountExists
-        ? { status: "ok", runAt: "2026-11-07T08:00:00.000Z", lastError: null, runbookVersion: arm.runbookVersion, supportsAlertsV2: arm.runbookVersion === "1.3.0" }
+      return heartbeat.current ? { status: "ok", runAt: heartbeat.current.runAt, lastError: heartbeat.current.lastError, alertsHash: heartbeat.current.alertsHash, runbookVersion: arm.runbookVersion, supportsAlertsV2: arm.supportsAlertsV2, alertsSource: "storage", identityPrincipalId: heartbeat.current?.identityPrincipalId ?? (arm.supportsAlertsV2 ? PRINCIPAL : null), jobId: heartbeat.current?.jobId ?? (arm.supportsAlertsV2 ? arm.lastJobId : null) } : arm.accountExists
+        ? { status: "ok", runAt: "2026-11-07T08:00:00.000Z", lastError: null, runbookVersion: arm.runbookVersion, supportsAlertsV2: arm.supportsAlertsV2 }
         : { status: "missing" }
     },
     watcherAlertsWrite: async (_tenant, text) => {
@@ -306,6 +307,16 @@ describe("watcher deployment preflight", () => {
     expect(result.body.existing.found).toBe(true)
     expect(result.body.findings).toEqual(expect.arrayContaining([expect.objectContaining({ severity: "block", code: "multiple-watchers" })]))
   })
+
+  it.each([["1.5.0", true, true], ["1.6.0", false, true], ["1.6.0", true, false]] as const)(
+    "preflight gates runbook %s with v2 support %s",
+    async (runbookVersion, supportsAlertsV2, blocked) => {
+      const w = await world()
+      w.deps.watcherHeartbeat = async () => ({ status: "ok", runAt: NOW.toISOString(), lastError: null, runbookVersion, supportsAlertsV2 })
+      const result = await call(w.api, PATH, { tenantId: TENANT_A, action: "watcher-preflight", ...planBody })
+      expect(result.body.findings.some((finding: { code: string }) => finding.code === "runbook-version")).toBe(blocked)
+    },
+  )
 
   it("ignores a stale heartbeat from a deleted watcher", async () => {
     const w = await world({ accountExists: false })
@@ -662,13 +673,13 @@ describe("watcher deployment engine", () => {
 
   it("writes v2 and starts a test job only after an old runbook is upgraded", async () => {
     const w = await world()
-    w.arm.runbookVersion = "1.2.0"
+    w.arm.runbookVersion = "1.5.0"
     const started = await startDeploy(w, { destinationConfirmed: true, copyDestinationKinds: [], grantRoles: false, rolesConfirmed: true })
     const blocked = await drive(w)
     expect(blocked).toMatchObject({ state: "blocked", blockedReason: "runbook-version" })
     expect(w.arm.jobPuts).toBe(0)
     expect(w.arm.order).not.toContain("alerts")
-    w.arm.runbookVersion = "1.3.0"
+    w.arm.runbookVersion = "1.6.0"
     const resumed = await call(w.api, PATH, { tenantId: TENANT_A, action: "watcher-deploy-resume", jobId: started.body.job.id })
     expect(resumed.status).toBe(200)
     expect((await drive(w)).state).toBe("complete")

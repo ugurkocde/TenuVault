@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest"
 import { routes } from "../src/main/features/notifications"
 import { DOMAINS } from "../src/main/features/domains"
-import { checkWatcher, outboxOf, saveAuditWatch, syncWatcherAlerts } from "../src/main/features/notifications/service"
+import { checkWatcher, outboxOf, saveAuditWatch, syncWatcherAlerts, watcherAlertsDocument } from "../src/main/features/notifications/service"
 import { ConnectionCapabilities } from "../src/main/auth/connection-capabilities"
 import { createBridgedFetch } from "../src/main/api/fetch-bridge"
 import { executionMetadata } from "../src/main/api/execution-metadata"
@@ -290,6 +290,26 @@ describe("updating the Azure watcher's alerts from the app", () => {
     w.deps.actor = () => null
     await call(w.api, PATH, { tenantId: TENANT_A, action: "update-rule", ruleId: added.body.rule.id, title: "Signed out" })
     expect(order).toHaveLength(before)
+  })
+
+  it.each([
+    [false, true, undefined, true],
+    [true, false, undefined, true],
+    [false, false, undefined, false],
+    [true, true, false, false],
+    [false, false, true, true],
+  ] as const)("uses desktop CA %s, Entra alert %s and override %s to produce CA %s", async (desktopEnabled, hasEntraAlert, override, expected) => {
+    const w = world()
+    const channelId = await webhook(w)
+    const result = await call(w.api, PATH, {
+      tenantId: TENANT_A, action: "add-rule", title: "Changes",
+      eventTypes: [hasEntraAlert ? "entra.change" : "intune.change"], channelIds: [channelId],
+    })
+    expect(result.status).toBe(200)
+    saveAuditWatch(w.deps, TENANT_A, { externalWatcher: true, conditionalAccess: { enabled: desktopEnabled } }, { actor: null, reason: "test" })
+    const { document } = watcherAlertsDocument(w.deps, TENANT_A, { bindings: { webhook: channelId }, conditionalAccessEnabled: override })
+    expect(document.alerts).toHaveLength(1)
+    expect(document.watch.conditionalAccessEnabled).toBe(expected)
   })
 
   it("syncs watch settings, layout and actor visibility without routing an unbound second Teams channel", async () => {

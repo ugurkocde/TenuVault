@@ -93,6 +93,7 @@ function Invoke-Setup {
         links = @($global:TvLinks)
         alertRulesVariable = $global:TvVariables["TenuVaultAlertRules"]
         alertsBlob = $global:TvBlobs["tenuvault-notification-state/alerts.json"]
+        lastGoodBlob = $global:TvBlobs["tenuvault-notification-state/alerts-last-good.json"]
         alertsBlobType = $global:TvBlobTypes["tenuvault-notification-state/alerts.json"]
     }
     Write-Output (ConvertTo-Json $state -Depth 6 -Compress)
@@ -136,6 +137,7 @@ try {
             $global:TvVariables["TenuVaultAlertRules"] = '{"schema":"tenuvault.watcher-alerts/v1","alerts":[]}'
             Invoke-Setup
             Invoke-Setup @{ AlertRulesPath = $alertsPath }
+            $global:TvBlobs["tenuvault-notification-state/alerts-last-good.json"] = $global:TvBlobs["tenuvault-notification-state/alerts.json"]
             Invoke-Setup
             Invoke-Setup @{ AlertRulesPath = "" }
         }

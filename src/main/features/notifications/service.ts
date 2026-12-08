@@ -776,7 +776,7 @@ export function watcherAlertsDocument(deps: FeatureDeps, tenantId: string, optio
       categories: watch?.categories ?? [],
       ignoreOwnChanges: watch?.ignoreOwnChanges ?? true,
       ownAppIds: clientId ? [clientId.toLowerCase()] : [],
-      conditionalAccessEnabled: options.conditionalAccessEnabled ?? watch?.conditionalAccess?.enabled ?? alerts.some((alert) => alert.eventTypes.includes("entra.change")),
+      conditionalAccessEnabled: options.conditionalAccessEnabled ?? (Boolean(watch?.conditionalAccess?.enabled) || alerts.some((alert) => alert.eventTypes.includes("entra.change"))),
     },
     alerts,
   }, skipped }

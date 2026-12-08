@@ -4,8 +4,10 @@ import { armErrorMessage, type ArmResponse } from "../../../azure/arm"
 import {
   armActionAllowed,
   graphRolesFor,
+  MIN_WATCHER_RUNBOOK_VERSION,
   NO_WATCHER,
   UNKNOWN_CAPABILITIES,
+  versionAtLeast,
   watcherDeployPlanHash,
   type ExistingWatcher,
   type WatcherDeployCapabilities,
@@ -463,9 +465,8 @@ export async function watcherPreflight(deps: FeatureDeps, tenantId: string, inpu
       existing = { ...existing, heartbeatRunAt: heartbeat.runAt }
       const heartbeatAge = heartbeat.runAt ? deps.now().getTime() - Date.parse(heartbeat.runAt) : Number.POSITIVE_INFINITY
       const recentHeartbeat = Number.isFinite(heartbeatAge) && heartbeatAge <= WATCHER_STALE_HOURS * 3_600_000
-      const version = heartbeat.runbookVersion?.split(".").map((part) => Number.parseInt(part, 10) || 0) ?? []
-      if (recentHeartbeat && heartbeat.runbookVersion && (version[0]! < 1 || (version[0] === 1 && (version[1] ?? 0) < 3))) {
-        findings.push({ severity: "block", code: "runbook-version", message: `The watcher runbook is ${heartbeat.runbookVersion}; this setup cannot attribute its runs to the selected watcher and job. Run the current setup script once to upgrade it, then check again.` })
+      if (recentHeartbeat && ((heartbeat.runbookVersion && !versionAtLeast(heartbeat.runbookVersion, MIN_WATCHER_RUNBOOK_VERSION)) || heartbeat.supportsAlertsV2 === false)) {
+        findings.push({ severity: "block", code: "runbook-version", message: `The watcher runbook must be ${MIN_WATCHER_RUNBOOK_VERSION} or newer and support the current alerts configuration. Run the current setup script once to upgrade it, then check again.` })
       }
       if (recentHeartbeat && !existing.found) findings.push({ severity: "block", code: "unseen-watcher", message: "A watcher already runs against this storage account, but this sign-in cannot see its Automation account. Use an account that can, so a second watcher is not created." })
     } else if (heartbeat.status === "error") {
