@@ -1,7 +1,7 @@
 import { ASSIGNMENT_ACCESS_CONTEXT, GroupAccessCard, useGroupAccessMissing } from "../GroupAccess"
 import { RestoreAccess, useRestoreAccess } from "../RestoreAccess"
 import { useEffect, useRef, useState } from "react"
-import { AlertTriangle, ArrowRight, CheckCircle2, RefreshCw, Users, XCircle } from "lucide-react"
+import { AlertTriangle, ArrowRight, CheckCircle2, RefreshCw, Search, Users, XCircle } from "lucide-react"
 import { cn } from "~/lib/utils"
 import { typeForFolder, type Item } from "../../../shared/intune/registry"
 import { assignmentsFor, assignsAnything, describeAssignment, excludesFor, mergeAssignments, REPORTS_SET_AS_DIRECT, sameAssignments } from "../../../shared/oib/assignments"
@@ -21,6 +21,7 @@ import { BackupChoice, runSummary, useRecentBackup, type DeployOutcome } from ".
 import { ChangeVersions } from "./Versions"
 import { approvalText, JustificationField, useMultiAdminApproval } from "./approvals"
 import { ConflictNotice } from "./ConflictNotice"
+import { addShownRows, availableScopeFilters, hiddenSelectedCount, policyDisplayName, rowScope, scopeFilterCounts, shownAssignmentRows, type ScopeFilter } from "./ManageAssignmentsRows"
 
 /**
  * Manage assignments: assign deployed OpenIntuneBaseline policies to device and user groups, add
@@ -32,6 +33,7 @@ type Step = "platforms" | "select" | "review"
 const STEPS = [{ id: "platforms", label: "Platforms" }, { id: "select", label: "Policies" }, { id: "review", label: "Review and assign" }]
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 const SCOPE_LABEL = { device: "Device", user: "User" } as const
+const FILTER_LABEL = { all: "All", ...SCOPE_LABEL, unmarked: "Unmarked" } as const
 
 
 /** Deployed OIB policies whose assignments can be managed: matched to one tenant policy of the same type. */
@@ -48,6 +50,8 @@ export function ManageAssignments({ selections }: { selections: Selections }) {
   const [platforms, setPlatformsState] = useState<OibPlatform[]>(() => (tenant && chosenPlatforms.get(tenant.tenantId)) ?? [])
   const loader = usePlatformLoader(tenant, selections, platforms)
   const [selected, setSelected] = useState<Set<string>>(new Set())
+  const [search, setSearch] = useState("")
+  const [scopeFilter, setScopeFilter] = useState<ScopeFilter>("all")
   const [snapshotRead, setSnapshotRead] = useState<{ key: string; busy: boolean; snapshots: OibAssignmentSnapshot[]; error: string }>({ key: "", busy: false, snapshots: [], error: "" })
   const stale = useRef(false)
   const rows = joinRows(loader.loaded).filter(assignable)
@@ -164,6 +168,11 @@ export function ManageAssignments({ selections }: { selections: Selections }) {
     else setStep(next as Step)
   }
   const chosen = rows.filter(r => selected.has(rowKey(r)))
+  const scopeFilters = availableScopeFilters(rows)
+  const activeScopeFilter = scopeFilters.includes(scopeFilter) ? scopeFilter : "all"
+  const counts = scopeFilterCounts(rows)
+  const shownRows = shownAssignmentRows(rows, activeScopeFilter, search)
+  const hidden = hiddenSelectedCount(selected, rows, shownRows)
   const batches = loader.loaded.map(({ catalog }) => batchFor(catalog, chosen.filter(r => r.platform === catalog.platform).map(r => ({ source: r.policy.source, mode: "update" as const, targetId: r.match.tenant!.id, targetName: r.match.tenant!.name })))).filter(b => b.items.length)
   const loading = loader.busy || (loader.failed.length > 0 && !loader.loaded.length)
   const toggle = (r: MatchRow) => setSelected(s => { const next = new Set(s); next.has(rowKey(r)) ? next.delete(rowKey(r)) : next.add(rowKey(r)); return next })
@@ -201,20 +210,27 @@ export function ManageAssignments({ selections }: { selections: Selections }) {
           <p className="flex-1 text-sm text-gray-600 text-pretty">{plural(rows.length, "deployed OIB policy", "deployed OIB policies")} found. Policies the tenant does not have, or that match more than one tenant policy, are not listed.</p>
           <button type="button" className={button} onClick={compare}><RefreshCw className="h-4 w-4" aria-hidden="true" />Compare again</button>
         </div>
-        <ul className="mt-4 divide-y divide-gray-100 overflow-hidden rounded-2xl bg-gray-50">{rows.map(r => {
-          const scope = batchFor(loader.loaded.find(l => l.catalog.platform === r.platform)!.catalog, [{ source: r.policy.source, mode: "update" }]).items[0]?.scope
+        <div className="mt-5 flex flex-wrap items-center gap-3">
+          <div className="relative w-full sm:w-80"><Search className="absolute left-4 top-3 h-4 w-4 text-gray-400" aria-hidden="true" /><input aria-label="Search policies" value={search} onChange={e => setSearch(e.target.value)} placeholder="Search policies…" className="h-10 w-full rounded-full border border-gray-200 bg-white pl-10 pr-4 text-sm" /></div>
+          <div className="flex flex-wrap gap-2" role="group" aria-label="Filter policies">
+            {scopeFilters.map(f => <button key={f} type="button" aria-pressed={activeScopeFilter === f} onClick={() => setScopeFilter(f)} className={cn("rounded-full border px-4 py-2 text-sm transition-colors", activeScopeFilter === f ? "border-transparent bg-primary text-primary-foreground" : "border-gray-200 text-gray-600 hover:bg-gray-50")}>{FILTER_LABEL[f]} ({counts[f]})</button>)}
+          </div>
+        </div>
+        <ul className="mt-4 divide-y divide-gray-100 overflow-hidden rounded-2xl bg-gray-50">{shownRows.map(r => {
+          const scope = rowScope(r)
+          const name = policyDisplayName(r)
           return <li key={rowKey(r)} className="flex items-start gap-3 p-3 text-sm">
-            <input type="checkbox" aria-label={`Select ${r.match.tenant!.name}`} checked={selected.has(rowKey(r))} onChange={() => toggle(r)} className="mt-1 h-4 min-h-0 w-4 shrink-0" />
+            <input type="checkbox" aria-label={`Select ${name}`} checked={selected.has(rowKey(r))} onChange={() => toggle(r)} className="mt-1 h-4 min-h-0 w-4 shrink-0" />
             <div className="min-w-0 flex-1">
-              <p className="text-gray-900 text-pretty">{r.match.tenant!.name}<span className="ml-2 text-xs text-gray-500">{OIB_PLATFORMS[r.platform].label} · {policyTypeName(r.policy.policyType)}</span></p>
+              <p className="text-gray-900 text-pretty">{name}<span className="ml-2 text-xs text-gray-500">{OIB_PLATFORMS[r.platform].label} · {policyTypeName(r.policy.policyType)}</span></p>
               <div className="mt-1 flex flex-wrap items-center gap-2"><StatusBadge match={r.match} /><span className="rounded-full bg-white px-2 py-0.5 text-xs text-gray-600">{scope ? `${SCOPE_LABEL[scope]} policy` : "Not marked as device or user"}</span></div>
             </div>
           </li>
-        })}{!rows.length && <li className="p-6 text-center text-sm text-gray-500">No deployed OpenIntuneBaseline policies were found for these platforms. Deploy them first with New Deployment or Existing Deployment.</li>}</ul>
-        <ActionBar summary={chosen.length ? `${chosen.length} selected` : "Select the policies to assign"}
+        })}{!shownRows.length && <li className="p-6 text-center text-sm text-gray-500">{rows.length ? "No policies match your filters." : "No deployed OpenIntuneBaseline policies were found for these platforms. Deploy them first with New Deployment or Existing Deployment."}</li>}</ul>
+        <ActionBar summary={chosen.length ? `${chosen.length} selected${hidden ? `, ${hidden} hidden by this filter` : ""}` : "Select the policies to assign"}
           status={loader.line} back={{ onClick: () => goTo("platforms") }}>
           <button type="button" className={button} disabled={!selected.size} onClick={() => setSelected(new Set())}>Clear selection</button>
-          <button type="button" className={button} disabled={!rows.length || selected.size === rows.length} onClick={() => setSelected(new Set(rows.map(rowKey)))}>Select all ({rows.length})</button>
+          <button type="button" className={button} disabled={!shownRows.length || shownRows.every(r => selected.has(rowKey(r)))} onClick={() => setSelected(s => addShownRows(s, shownRows))}>Select all ({shownRows.length})</button>
           <button type="button" className={primary} disabled={!batches.length || !allowed} onClick={() => setStep("review")}>Review assignment changes ({chosen.length}){plan && !allowed && <PlanBadge feature="replaceRestore" />}<ArrowRight className="h-4 w-4" aria-hidden="true" /></button>
         </ActionBar>
       </>)}
