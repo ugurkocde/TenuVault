@@ -98,6 +98,7 @@ export function mapEntraAuditEvent(raw: EntraAuditRaw): AuditChange | null {
     actorUpn: user ? text(user.userPrincipalName) : null,
     actorAppId: app ? text(app.appId) : null,
     actorAppName: app ? text(app.displayName) : null,
+    servicePrincipalName: app ? text(app.servicePrincipalName) : null,
     activity,
     resourceId: targetId ? targetId.slice(0, 200) : null,
     settings: changed.names,

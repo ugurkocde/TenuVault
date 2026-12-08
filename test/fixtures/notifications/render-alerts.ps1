@@ -64,3 +64,6 @@ $nobody = Get-TvIntendedDestinations -Alerts $alerts -Envelope ([pscustomobject]
 Write-Output (ConvertTo-TenuVaultCanonicalJson ([pscustomobject][ordered]@{ legacy = $legacy; routed = $routed; planned = $planned; nobody = $nobody }))
 $taking = Get-TvAlertsTaking -Alerts $alerts -Envelope ([pscustomobject]@{ type = "backup.failed"; severity = "critical" })
 Write-Output (ConvertTo-TenuVaultCanonicalJson $taking)
+
+$style.itemActor = $false
+Write-Output (ConvertTo-TenuVaultCanonicalJson (New-TvTeamsPayload $single $style))

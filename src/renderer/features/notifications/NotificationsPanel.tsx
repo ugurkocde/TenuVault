@@ -1,3 +1,4 @@
+import { resolveIncludeActor } from "../../../shared/notifications/actors"
 import { PausedOnCommunity } from "../../components/PausedOnCommunity"
 import { useEffect, useState, type ReactNode } from "react"
 import { Link, useSearchParams } from "react-router-dom"
@@ -487,6 +488,8 @@ function ChannelDialog({ tenant, channel, open, onClose, onSaved }: { tenant: Te
   const groupWarning = useGroupRecipientPermissionWarning(tenant)
   const editing = Boolean(channel)
   const [kind, setKind] = useState<ChannelKind>(channel?.kind ?? "teams")
+  const [actorChoices, setActorChoices] = useState<Partial<Record<ChannelKind, boolean>>>({})
+  const includeActor = actorChoices[kind] ?? resolveIncludeActor(channel ?? { kind })
   const [title, setTitle] = useState(channel?.title ?? "")
   const [url, setUrl] = useState("")
   const [headerName, setHeaderName] = useState(channel?.headerName ?? "")
@@ -520,6 +523,7 @@ function ChannelDialog({ tenant, channel, open, onClose, onSaved }: { tenant: Te
       if (!channel) {
         return notificationsApi.addChannel(tenant, {
           kind,
+          includeActor,
           title: title.trim() || undefined,
           ...(kind === "email"
             ? { recipients }
@@ -529,7 +533,7 @@ function ChannelDialog({ tenant, channel, open, onClose, onSaved }: { tenant: Te
               }),
         })
       }
-      const body: UpdateChannelBody = {}
+      const body: UpdateChannelBody = actorChoices[kind] === undefined ? {} : { includeActor }
       if (title.trim() && title.trim() !== channel.title) body.title = title.trim()
       if (url.trim()) body.url = url.trim()
       if (kind === "webhook") {
@@ -617,6 +621,10 @@ function ChannelDialog({ tenant, channel, open, onClose, onSaved }: { tenant: Te
               {groupWarning && rows.some((row) => row.type === "group") && <p className="text-xs text-amber-700" role="status">{groupWarning}</p>}
             </>
           )}
+          <label className="flex items-center gap-2 text-sm text-gray-700">
+            <input type="checkbox" className="size-4 accent-coral-600" checked={includeActor} onChange={(event) => setActorChoices({ ...actorChoices, [kind]: event.target.checked })} />
+            Include who made each change
+          </label>
           <div className="flex flex-wrap justify-end gap-2">
             <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
             <Button type="submit" disabled={save.isPending || !valid}>{save.isPending ? "Saving" : editing ? "Save channel" : "Add channel"}</Button>
@@ -1365,7 +1373,7 @@ function AuditWatchTile({ tenant, auditWatch, licensed, onChanged }: { tenant: T
     mutationFn: () =>
       !licensed
         ? notificationsApi.revokeAuditWatch(tenant)
-        : notificationsApi.updateAuditWatch(tenant, { enabled, conditionalAccessEnabled: caEnabled, intervalMinutes, categories, ignoreOwnChanges, includeActor, externalWatcher }),
+        : notificationsApi.updateAuditWatch(tenant, { enabled, conditionalAccessEnabled: caEnabled, intervalMinutes, categories, ignoreOwnChanges, ...(includeActor !== (auditWatch?.includeActor ?? false) ? { includeActor } : {}), externalWatcher }),
     onSuccess: () => { toast("Change watching saved", "success"); onChanged() },
     onError: failed,
   })
@@ -1466,10 +1474,10 @@ function AuditWatchTile({ tenant, auditWatch, licensed, onChanged }: { tenant: T
           </label>
           <label className="flex items-center gap-2 text-gray-700">
             <input type="checkbox" className="size-4 accent-coral-600" checked={includeActor} disabled={!licensed} onChange={(event) => setIncludeActor(event.target.checked)} />
-            Include who made each change (actor UPN)
+            Include who made each change for Azure and legacy channels
           </label>
         </div>
-        <p className="text-xs text-gray-500">Actor names are personal data and are off by default. Leave this off for destinations outside Microsoft 365, such as generic webhooks or external email addresses.</p>
+        <p className="text-xs text-gray-500">Set actor visibility for each desktop destination on the Channels tab. This setting is used by the Azure watcher setup and older channels that still inherit the tenant preference.</p>
         {enabled && <CategoryPicker tenant={tenant} selected={categories} disabled={!licensed} onChange={setCategories} />}
         <div className="flex flex-wrap gap-2">
           <Button type="submit" size="sm" disabled={save.isPending || (!licensed && !turningOff)}>{save.isPending ? "Saving" : "Save change watching"}</Button>

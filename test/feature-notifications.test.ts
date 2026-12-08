@@ -8,11 +8,12 @@ import { TENUVAULT_CLIENT_ID } from "../src/shared/tenant-connection"
 import { DOMAINS } from "../src/main/features/domains"
 import { TenantRecords, type Stored } from "../src/main/features/records"
 import { SecureStore } from "../src/main/storage/secure-store"
-import { channelsOf, checkWatcher, flushOutbox, outboxOf, pollAuditWatch, saveAuditWatch, signBody, tick } from "../src/main/features/notifications/service"
+import { channelsOf, checkWatcher, emitChangeAlerts, flushOutbox, outboxOf, pollAuditWatch, saveAuditWatch, signBody, tick } from "../src/main/features/notifications/service"
 import { emitBackupOutcome, emitCredentialExpiring, emitDriftOutcome, emitLateBackup } from "../src/main/features/notifications/producers"
 import type { ChannelRecord } from "../src/main/features/notifications/model"
 import { call, fakeDeps, TENANT_A, TENANT_B } from "./feature-helpers"
 import fixture from "./fixtures/notifications/audit-digest.json"
+import { mapAuditEvent } from "../src/shared/notifications/audit"
 import entraFixture from "./fixtures/notifications/entra-audit.json"
 
 const PATH = "/api/notifications"
@@ -72,6 +73,57 @@ function encryptedWorkspace() {
     remove: () => rmSync(directory, { recursive: true, force: true }),
   }
 }
+
+describe("channel actor attribution", () => {
+  it("preserves a stored tenant preference on old Teams channels and saves defaults on new channels", async () => {
+    const w = world()
+    const old = w.deps.records.create<ChannelRecord>(DOMAINS.notificationChannels, TENANT_A, { kind: "teams", title: "Legacy Teams", status: "enabled", enabled: true, url: "https://contoso.example/teams", summary: "", headerName: null, headerValue: null, signRequests: false, recipients: [], lastDelivery: null, deliveries: [] }, { actor: null, reason: "seed" })
+    const status = () => call(w.routes, PATH, { tenantId: TENANT_A, action: "get-status" })
+
+    saveAuditWatch(w.deps, TENANT_A, { enabled: true }, { actor: null, reason: "setup" })
+    expect((await status()).body.channels).toEqual([expect.objectContaining({ id: old.id, includeActor: true })])
+    await call(w.routes, PATH, { tenantId: TENANT_A, action: "update-audit-watch", includeActor: false })
+    expect((await status()).body.channels).toEqual([expect.objectContaining({ id: old.id, includeActor: false })])
+
+    const teams = await call(w.routes, PATH, { tenantId: TENANT_A, action: "add-channel", kind: "teams", url: "https://contoso.example/teams" })
+    const webhook = await addWebhook(w)
+    expect(teams.body.channel.includeActor).toBe(true)
+    expect(webhook.includeActor).toBe(false)
+    expect(channelsOf(w.deps, TENANT_A).find(({ id }) => id === teams.body.channel.id)?.includeActor).toBe(true)
+    expect(channelsOf(w.deps, TENANT_A).find(({ id }) => id === webhook.id)?.includeActor).toBe(false)
+    expect((await call(w.routes, PATH, { tenantId: TENANT_A, action: "update-channel", channelId: webhook.id, includeActor: "false" })).status).toBe(400)
+    expect((await call(w.routes, PATH, { tenantId: TENANT_A, action: "add-channel", kind: "local", includeActor: "true" })).status).toBe(400)
+  })
+
+  it.each(["each", "digest"])("redacts a %s event per destination and checks the current setting on view and retry", async (delivery) => {
+    const w = world({ webhookStatus: 400 })
+    const hidden = await addWebhook(w, { url: "https://contoso.example/hidden" })
+    const visible = await addWebhook(w, { url: "https://contoso.example/visible", includeActor: true })
+    await addRule(w, [hidden.id, visible.id], { eventTypes: ["intune.change"], delivery })
+    const change = { ...mapAuditEvent(fixture.events[0]!)!, actorUpn: "operator@contoso.example" }
+    await emitChangeAlerts(w.deps, TENANT_A, "intune", [change], {})
+    const [withoutActor, withActor] = w.posts.map((post) => JSON.parse(String(post.init.body)))
+    expect(withoutActor.eventId).toBe(withActor.eventId)
+    expect(withoutActor.items[0]).not.toHaveProperty("actor")
+    expect(withActor.items[0].actor).toBe(change.actorUpn)
+    expect(withoutActor.summary).not.toContain(change.actorUpn)
+    expect(withoutActor.details).not.toContainEqual({ label: "By", value: change.actorUpn })
+    if (delivery === "each") {
+      expect(withActor.summary).toContain(change.actorUpn)
+      expect(withActor.details).toContainEqual({ label: "By", value: change.actorUpn })
+    }
+
+    const intent = outboxOf(w.deps, TENANT_A).find(({ channelId }) => channelId === visible.id)!
+    await call(w.routes, PATH, { tenantId: TENANT_A, action: "update-channel", channelId: visible.id, includeActor: false })
+    const detail = await call(w.routes, PATH, { tenantId: TENANT_A, action: "get-delivery", deliveryId: intent.id })
+    expect(detail.status).toBe(200)
+    expect(detail.body.envelope).toEqual(withoutActor)
+    w.setStatus(204)
+    const retried = await call(w.routes, PATH, { tenantId: TENANT_A, action: "retry-delivery", deliveryId: intent.id })
+    expect(retried.body.state).toBe("sent")
+    expect(JSON.parse(String(w.posts.at(-1)!.init.body))).toEqual(withoutActor)
+  })
+})
 
 describe("notification channels and rules", () => {
   it.each([
@@ -1103,14 +1155,17 @@ describe("alerts with conditions", () => {
   it("sends a test alert built from the alert's conditions to its channels, marked as a test", async () => {
     const w = alertWorld()
     const webhook = await addWebhook(w)
-    const rule = await addRule(w, [webhook.id], { title: "Compliance", eventTypes: ["intune.change"], conditions: { policyNames: ["Windows baseline"], settingNames: ["BitLocker"] } })
+    const withActors = await addWebhook(w, { includeActor: true })
+    const rule = await addRule(w, [webhook.id, withActors.id], { title: "Compliance", eventTypes: ["intune.change"], conditions: { policyNames: ["Windows baseline"], settingNames: ["BitLocker"] } })
     const tested = await call(w.routes, PATH, { tenantId: TENANT_A, action: "test-rule", ruleId: rule.id })
     expect(tested.status).toBe(200)
-    expect(tested.body.results).toEqual([{ channelId: webhook.id, channelTitle: webhook.title, ok: true, error: null }])
+    expect(tested.body.results).toEqual([webhook, withActors].map((channel) => ({ channelId: channel.id, channelTitle: channel.title, ok: true, error: null })))
     const body = JSON.parse(String(w.posts[0]!.init.body)) as { test: boolean; title: string; items: Array<{ change: { settings: string[] } }> }
     expect(body.test).toBe(true)
     expect(body.title).toBe("Test: Intune change: Windows baseline (sample) updated")
     expect(body.items[0]!.change.settings).toEqual(["BitLocker"])
+    expect(String(w.posts[0]!.init.body)).not.toContain("admin@contoso.example")
+    expect(JSON.parse(String(w.posts[1]!.init.body)).details).toContainEqual({ label: "By", value: "admin@contoso.example" })
     expect(outboxOf(w.deps, TENANT_A)).toHaveLength(0)
   })
 

@@ -1,3 +1,4 @@
+import { redactAuditActor, resolveIncludeActor } from "../../../shared/notifications/actors"
 import { useEffect, useMemo, useState, type ReactNode } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { DndContext, KeyboardSensor, PointerSensor, closestCenter, useSensor, useSensors, type Announcements, type DragEndEvent } from "@dnd-kit/core"
@@ -95,8 +96,12 @@ export function TeamsCardTile({ tenant, channels, licensed, active }: { tenant: 
   const layout = useMemo(() => (query.data ? parseCardLayout(query.data.layout) : DEFAULT_CARD_LAYOUT), [query.data])
   const custom = !isDefaultLayout(layout)
   const overrides = Object.keys(layout.overrides) as EventGroup[]
-  const thumbnail = useMemo(() => cardOf(teamsWorkflowsPayload(CARD_SAMPLES[0]!.envelope, layout.base)), [layout])
   const teamsChannels = channels.filter((channel) => channel.kind === "teams")
+  const thumbnailIncludesActor = resolveIncludeActor(teamsChannels[0] ?? { kind: "teams" })
+  const thumbnail = useMemo(() => {
+    const sample = CARD_SAMPLES[0]!.envelope
+    return cardOf(teamsWorkflowsPayload(thumbnailIncludesActor ? sample : redactAuditActor(sample), layout.base))
+  }, [layout, thumbnailIncludesActor])
 
   return (
     <Tile aria-labelledby="notifications-card-heading" className="gap-4">
@@ -158,7 +163,9 @@ function CardLayoutEditor({ tenant, initial, channels, licensed, open, onClose, 
   }, [samples, sampleId])
 
   // Normalized like the server and the Azure watcher do on save, so the preview shows the delivered card.
-  const fitted = useMemo(() => fitTeamsPayload(sample.envelope, parseCardStyle(style)), [sample, style])
+  const previewChannel = channels.find((channel) => channel.id === testChannelId)
+  const previewIncludesActor = resolveIncludeActor(previewChannel ?? { kind: "teams" })
+  const fitted = useMemo(() => fitTeamsPayload(previewIncludesActor ? sample.envelope : redactAuditActor(sample.envelope), parseCardStyle(style)), [sample, style, previewIncludesActor])
   const payload = fitted.payload
   // Judged like the senders do: the larger of UTF-8 and UTF-16, since Teams does not say how it counts.
   const bytes = useMemo(() => teamsPayloadBytes(payload), [payload])
@@ -309,7 +316,7 @@ function CardLayoutEditor({ tenant, initial, channels, licensed, open, onClose, 
                 {channels.length > 0 && (
                   <div className="flex items-center gap-1 rounded-full border border-gray-200 p-0.5 dark:border-gray-700">
                     {channels.length > 1 && (
-                      <select aria-label="Teams channel for the test" className="h-7 rounded-full bg-transparent px-2 text-sm" value={testChannelId} onChange={(event) => setTestChannelId(event.target.value)}>
+                      <select aria-label="Teams channel for preview and test" className="h-7 rounded-full bg-transparent px-2 text-sm" value={testChannelId} onChange={(event) => setTestChannelId(event.target.value)}>
                         {channels.map((channel) => <option key={channel.id} value={channel.id}>{channel.title}</option>)}
                       </select>
                     )}
@@ -609,7 +616,7 @@ function BlockSettings({ block, style, tab, theme, onChange, issues }: { block: 
           <Toggle label="Who made the change" checked={style.itemActor} onChange={(itemActor) => onChange({ itemActor })} />
           <Toggle label="Time" checked={style.itemTime} onChange={(itemTime) => onChange({ itemTime })} />
         </div>
-        <p className="text-xs text-gray-500">Who made a change only shows when change watching includes the actor; that setting stays off by default.</p>
+        <p className="text-xs text-gray-500">Actor names appear only if the channel includes them. Turning this off also hides them in the summary and By row.</p>
       </>
     )
   }
