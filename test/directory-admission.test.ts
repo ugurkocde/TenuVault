@@ -14,19 +14,29 @@ it("requests only admitted directory operation scopes above each area's unchange
     const restore = graphPermissions({ entra: { access: "restore", areas: [area] } }, "delegated")
     for (const permission of permissions) expect(restore).toContain(permission)
     for (const forbidden of ["Organization.ReadWrite.All", "Directory.ReadWrite.All", "User.EnableDisableAccount.All", "User.Invite.All", "LicenseAssignment.ReadWrite.All", "RoleManagement.ReadWrite.Directory"]) expect(restore).not.toContain(forbidden)
+    // Recycle restore is admitted for users only, and only the restore access asks for its scope.
+    const recycle = area === "usersAndDevices"
     expect(backup).not.toContain("User.DeleteRestore.All")
-    expect(restore).not.toContain("User.DeleteRestore.All")
-    expect(servicePack("entra", "restore", [area]).scopes).not.toContain("User.DeleteRestore.All")
+    expect(restore.includes("User.DeleteRestore.All")).toBe(recycle)
+    expect(servicePack("entra", "restore", [area]).scopes.includes("User.DeleteRestore.All")).toBe(recycle)
     expect(restore.includes("Directory.Read.All")).toBe(backup.includes("Directory.Read.All"))
     expect(graphPermissions({ entra: { access: "restore", areas: [area] } }, "application")).toEqual(graphPermissions({ entra: { access: "backup", areas: [area] } }, "application"))
   }
   expect(graphPermissions(DEFAULT_SETUP_CHOICE, "delegated")).not.toContain("User.Create")
 })
 it("keeps every unsupported directory action blocked at the final transport", () => {
-  for (const [folder, actions] of [["Users", ["license", "invite", "recycle"]], ["Groups", ["recycle"]]] as const) {
+  for (const [folder, actions] of [["Users", ["license", "invite"]], ["Groups", ["recycle"]]] as const) {
     expect(restoreCapability(typeForFolder(folder)!)).toBe("create")
     for (const action of actions) expect(directoryAdmission({ folder, directory: { action }, desired: {} } as GuardedStep)).toBeTruthy()
   }
+  // A lab round trip admitted user recycle restore. Without that evidence it is blocked again.
+  const recycle = { folder: "Users", directory: { action: "recycle" }, desired: {} } as GuardedStep
+  const evidence = restoreMatrixRow("Users")!.directoryRestore!.evidence!
+  expect(evidence.recycle).toEqual({ date: "2026-12-09", result: "round-trip-matched" })
+  expect(directoryAdmission(recycle)).toBeUndefined()
+  const saved = evidence.recycle!
+  delete evidence.recycle
+  try { expect(directoryAdmission(recycle)).toBeTruthy() } finally { evidence.recycle = saved }
   expect(directoryAdmission({ folder: "Users", directory: { action: "update" }, desired: { accountEnabled: true } } as unknown as GuardedStep)).toContain("Account activation")
   expect(directoryAdmission({ folder: "Groups", directory: { action: "update" }, desired: { description: null } } as unknown as GuardedStep)).toContain("Clearing a group description")
   expect(restoreMatrixRow("Groups")!.directoryRestore!.evidence).not.toHaveProperty("dynamic rule")

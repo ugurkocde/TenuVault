@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest"
 import { ENTRA_DIRECTORY_TYPES as TYPES, DIRECTORY_SCHEMAS, assertDirectorySnapshot } from "../src/shared/intune/entra-directory"
 import { INTUNE_TYPES, type Item } from "../src/shared/intune/registry"
 import { listPath, listSnapshot } from "../src/shared/intune/read"
-import { attachIntuneKeys, collectIntuneDeviceKeys } from "../src/main/backup/device-keys"
+import { attachIntuneKeys, collectIntuneDeviceKeys, isUsableSerial } from "../src/main/backup/device-keys"
 import { LARGE_BACKUP_CONTAINER, backupBlobName } from "../src/shared/backup-storage"
 import { fixture, scriptedGraph, refusal } from "./helpers/backup-fixture"
 
@@ -78,6 +78,25 @@ describe("device intuneKeys", () => {
     expect(attachIntuneKeys({ id, deviceId }, await keys([managed(deviceId, "S1")], [managed(other, "S1", { model: "Laptop 2" })]))).toMatchObject({ intuneKeys: { serialNumber: "S1" } })
     // Two managed devices for one Entra device cannot say which one is meant.
     expect(attachIntuneKeys({ id, deviceId }, await keys([managed(deviceId, "S1"), managed(deviceId, "S2")]))).toEqual({ id, deviceId })
+  })
+  it("recognizes placeholder serials, ignoring case and spacing", () => {
+    const placeholders = [
+      "Defaultstring", "DEFAULTSTRING", "Default string", "  Default   String ", "To be filled by O.E.M.", "to be filled  by o.e.m.", "System Serial Number",
+      "Chassis Serial Number", "None", "N/A", "n/a", "Not Applicable", "Not Specified", "Invalid", "0123456789", "123456789",
+      "", "   ", "0", "00000000", "1111111", "xxxxxxxx", "-", undefined, null, 12345,
+    ]
+    for (const value of placeholders) expect(isUsableSerial(value), String(value)).toBe(false)
+    for (const value of ["S1", "PF2ABC12", "5CG1234XYZ", "0123456780", "Default string 7", "NA-1234", "12-34"]) expect(isUsableSerial(value), value).toBe(true)
+  })
+  it("omits intuneKeys for placeholder serials and keeps real ones", async () => {
+    const other = "00000000-0000-4000-8000-0000000000d2"
+    for (const serial of ["Defaultstring", "default string", "To Be Filled By O.E.M.", "None", "123456789"]) {
+      expect(attachIntuneKeys({ id, deviceId }, await keys([managed(deviceId, serial)]))).toEqual({ id, deviceId })
+    }
+    // A placeholder on one device does not stop another device with a real serial from getting keys.
+    const mixed = await keys([managed(deviceId, "Defaultstring"), managed(other, "S2")])
+    expect(attachIntuneKeys({ id, deviceId }, mixed)).toEqual({ id, deviceId })
+    expect(attachIntuneKeys({ id, deviceId: other }, mixed)).toMatchObject({ intuneKeys: { serialNumber: "S2" } })
   })
 })
 

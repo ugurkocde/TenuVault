@@ -177,6 +177,21 @@ function nicknameConflict(body: Item): boolean {
   return /mailNickname/i.test(detail) && /already exist|conflict|duplicate|not unique/i.test(detail)
 }
 
+/** A freshly created group can take several seconds to replicate. Backoff totals 15 s at most. */
+const REPLICATION_BACKOFF_MS = [1000, 2000, 4000, 8000] as const
+const replicationWarning = "Some members could not be added while Entra was still replicating the new group. Run the restore again to retry."
+let replicationWait: (ms: number) => Promise<void> = ms => new Promise(resolve => setTimeout(resolve, ms))
+/** Tests replace the wait so retries do not sleep. Call with no argument to restore the real timer. */
+export function setGroupReplicationWait(wait?: (ms: number) => Promise<void>): void {
+  replicationWait = wait ?? (ms => new Promise(resolve => setTimeout(resolve, ms)))
+}
+
+function notYetReplicated(status: number, body: Item): boolean {
+  if (status === 404) return true
+  const error = status === 400 ? graphError(body) : undefined
+  return /source resource object or one of the objects being referenced don't exist/i.test(String(error?.message ?? ""))
+}
+
 async function restoreMembers(graph: GraphCall, groupId: string, snapshot: AssignedGroupSnapshot, tenant?: string): Promise<Pick<GroupResolutionOutcome, "addedMembers" | "remappedMembers" | "missingMembers" | "warnings">> {
   const warnings = new Set<string>()
   if (snapshot.membersIncomplete) warnings.add("The backup captured only part of the original membership.")
@@ -196,12 +211,22 @@ async function restoreMembers(graph: GraphCall, groupId: string, snapshot: Assig
       }
       if ("unresolved" in resolution) return "missing"
       try {
-        const response = await graph("POST", path, { "@odata.id": `https://graph.microsoft.com/v1.0/directoryObjects/${resolution.targetId}` }, V1)
+        const payload = { "@odata.id": `https://graph.microsoft.com/v1.0/directoryObjects/${resolution.targetId}` }
+        let response = await graph("POST", path, payload, V1)
+        for (const delay of REPLICATION_BACKOFF_MS) {
+          if (!notYetReplicated(response.status, response.body)) break
+          await replicationWait(delay)
+          response = await graph("POST", path, payload, V1)
+        }
         const added = resolution.via === "same" ? "added" : "remapped"
         if (succeeded(response.status)) return added
         const error = response.status === 400 ? graphError(response.body) : undefined
         if (/added object references already exist/i.test(String(error?.message ?? ""))) return added
-        if (response.status === 404 || error?.code === "Request_ResourceNotFound") return "missing"
+        if (notYetReplicated(response.status, response.body)) {
+          warnings.add(replicationWarning)
+          return "missing"
+        }
+        if (error?.code === "Request_ResourceNotFound") return "missing"
         warnings.add(response.status === 403
           ? "Microsoft Graph refused some membership changes. Check Group.ReadWrite.All or GroupMember.ReadWrite.All and the permissions for the member type."
           : `Microsoft Graph could not add some group members (HTTP ${response.status}).`)
