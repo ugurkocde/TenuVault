@@ -102,7 +102,7 @@ jobs:
             # by hand for a nightly anyway. Diffing against the last release (not the parent) keeps
             # code from a cancelled nightly.
             if [ "$EVENT" = "workflow_run" ] && base=$(git describe --tags --abbrev=0 --match 'v*' "$sha" 2>/dev/null); then
-              app_paths='^(src|resources|build|native)/|^(package\.json|package-lock\.json|electron-builder\.config\.cjs|electron\.vite\.config\.ts|tsconfig\.json|EULA\.txt)$|^scripts/(build-app-backup-helper\.mjs|sign-capture-helper\.cjs|license-public-key\.ts|check-framework-rights\.ts)$'
+              app_paths='^(src|resources|build|native)/|^(package\.json|package-lock\.json|electron-builder\.config\.cjs|electron\.vite\.config\.ts|tsconfig\.json|EULA\.txt)$|^scripts/(build-app-backup-helper\.mjs|build-mcp-bridge\.mjs|sign-capture-helper\.cjs|license-public-key\.ts|check-framework-rights\.ts)$'
               changed=$(git diff --name-only "$base" "$sha")
               if ! grep -qE "$app_paths" <<< "$changed"; then
                 echo "skip=true" >> "$GITHUB_OUTPUT"
@@ -196,8 +196,22 @@ jobs:
           cache: npm
           cache-dependency-path: package-lock.json
 
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: native/mcp-bridge/go.mod
+          cache-dependency-path: native/mcp-bridge/go.mod
+
       - name: Install dependencies
         run: npm ci
+
+      - name: Vet and test the MCP bridge
+        working-directory: native/mcp-bridge
+        run: |
+          go vet ./...
+          go test ./...
+
+      - name: Build the MCP bridge
+        run: node scripts/build-mcp-bridge.mjs
 
       - name: Set the release version
         shell: bash
@@ -281,7 +295,7 @@ jobs:
           npm run build
           npx electron-builder --config electron-builder.config.cjs ${{ matrix.target }} --publish never
 
-      - name: Verify Windows app and capture helper signatures
+      - name: Verify Windows app, capture helper and MCP bridge signatures
         if: runner.os == 'Windows'
         shell: pwsh
         env:
