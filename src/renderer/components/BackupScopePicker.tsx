@@ -1,9 +1,11 @@
 import { useState } from "react"
 import { ChevronDown, ChevronRight, Info } from "lucide-react"
 import { Link } from "react-router-dom"
+import { Button } from "~/components/ui/button"
 import { Checkbox } from "~/components/ui/checkbox"
 import { cn } from "~/lib/utils"
 import { DEFAULT_SELECTION, type ServiceSelection } from "../../shared/services/modules"
+import { INTUNE_TYPES } from "../../shared/intune/registry"
 import { includedTypes, normalizeScope, presetOf, scopeForPreset, type BackupScope, type ScopePreset } from "../../shared/intune/scope"
 
 import { BACKUP_SERVICE_AREAS } from "../lib/backup-service"
@@ -47,7 +49,10 @@ export function BackupScopePicker({ selection = DEFAULT_SELECTION, value, onChan
 
   const choose = (id: ScopePreset) => {
     setCustom(id === "custom")
-    if (id !== "custom") onChange(scopeForPreset(id))
+    // Switching to Custom starts with nothing selected; a saved custom scope keeps its selection.
+    if (id === "custom") {
+      if (selectedPreset !== "custom") onChange(normalizeScope({ excluded: INTUNE_TYPES.map((type) => type.folder) }))
+    } else onChange(scopeForPreset(id))
   }
 
   const toggleArea = (area: string) => setOpen((current) => {
@@ -82,6 +87,17 @@ export function BackupScopePicker({ selection = DEFAULT_SELECTION, value, onChan
           </label>
         ))}
       </div>
+
+      {selectedPreset === "custom" && (
+        <div className="flex justify-end gap-2">
+          <Button variant="outline" size="sm" disabled={disabled || included.length === available.length} onClick={() => setExcluded(available.map((type) => type.folder), false)}>
+            Select all
+          </Button>
+          <Button variant="outline" size="sm" disabled={disabled || included.length === 0} onClick={() => setExcluded(available.map((type) => type.folder), true)}>
+            Unselect all
+          </Button>
+        </div>
+      )}
 
       {selectedPreset === "custom" && (
         <div className="divide-y divide-gray-100 rounded-2xl border border-gray-200">
