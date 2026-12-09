@@ -10,6 +10,7 @@ const { smoothScrollTo } = /** @type {{
 }} */ (createRequire(import.meta.url)("../lib/overlay.mjs"))
 
 const timeline = 'div:has(> div > h2:text-is("Backup Timeline"))'
+const newestChips = `${timeline} button:has-text("Coverage incomplete") > div:first-child > div:last-child`
 const coverageNotice = '[data-notice-tone]:has(span:text-is("1 type could not be read."))'
 const inventory = 'div:has(> p:text-matches("^Large inventory, page [12]$")):has(button:text-is("Next page"))'
 const comparisonTitle = "Changes in this backup"
@@ -72,7 +73,7 @@ export const scenario = {
       id: "open-history", chapter: "Backup timeline",
       caption: "In Backup History, read the run dates, triggers, item counts, and changes since the earlier backup.",
       action: "Compare the two timeline entries and point out the coverage badge on the newest one.",
-      ready: ready(`${timeline}:has-text("Coverage incomplete")`), focus: focus("backup-timeline", timeline),
+      ready: ready(`${timeline}:has-text("Coverage incomplete")`), focus: focus("backup-timeline", newestChips),
       masks: [backupPicker], holdSeconds: 2.5, verticalHoldSeconds: 0.25, resultProvenance: "fixture",
     },
     {
@@ -95,7 +96,7 @@ export const scenario = {
       caption: "View Changes compares this run with the previous backup. Expand a changed policy to read its before and after values.",
       action: "Verify the earlier comparison date and expand the MFA and Defender policy settings.",
       ready: { role: { role: "button", name: "CA - Require MFA for Admins Changed, Conditional Access policy, 1 setting" }, timeoutMs: 12_000, dismissHover: true },
-      focus: focus("backup-comparison", '[role="dialog"]', 48), masks: [backupPicker],
+      focus: focus("backup-comparison", '[role="dialog"]', 16), masks: [backupPicker],
       holdSeconds: 2.5, verticalHoldSeconds: 0.25, resultProvenance: "fixture",
     },
     {

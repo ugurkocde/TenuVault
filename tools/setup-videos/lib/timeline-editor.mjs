@@ -28,6 +28,15 @@ const exec = promisify(execFile)
 const FPS = 30
 const SOURCE_SIZE = { width: 1920, height: 1080 }
 const PORTRAIT_SIZE = { width: 1080, height: 1920 }
+const PORTRAIT_PANEL = { top: 230, height: 1470 }
+/** Zoom that renders 14 px app body text at about 22 px in the portrait export. */
+const PORTRAIT_ZOOM = 1.6
+/** Zoom for a focus too wide for {@link PORTRAIT_ZOOM}: the widest window that still reads at about 20 px. */
+const PORTRAIT_WIDE_ZOOM = 1.5
+/** Focus width above which the portrait crop stops fitting it whole. */
+const PORTRAIT_WIDE_LIMIT = 900
+/** Landscape steps with a disclosure badge reserve this band above the app so the badge never covers content. */
+const BADGE_BAND = 64
 const RENDER_REGULAR = "font-regular.ttf"
 const RENDER_BOLD = "font-bold.ttf"
 
@@ -108,37 +117,38 @@ function intersects(a, b) {
 }
 
 /**
- * Landscape captions render below the video, so both edges can hold the badge.
- * Portrait steps reserve space below the UI for the disclosure.
- * @param {string} label @param {CanvasSize} canvas @param {Theme} theme @param {Rect[]} [occupied]
- * @param {Rect} [crop] @param {Rect[]} [avoid]
+ * The first region the badge rectangle overlaps, if any.
+ * @param {Rect} badge @param {Rect[]} regions
  */
-export function badgeFilters(label, canvas, theme, occupied = [], crop, avoid = []) {
+export function badgeOverlap(badge, regions) {
+  return regions.find(region => intersects(badge, region))
+}
+
+/**
+ * Cards place the badge at the frame edges. Steps pass the placed `content` rectangle,
+ * and the badge goes into the free band beside it. A badge that would overlap the
+ * content, a mask, or the focus region is rejected.
+ * @param {string} label @param {CanvasSize} canvas @param {Theme} theme @param {Rect[]} [occupied]
+ * @param {Rect} [content] @param {Rect[]} [avoid]
+ */
+export function badgeFilters(label, canvas, theme, occupied = [], content, avoid = []) {
   const landscape = canvas.width > canvas.height
   const margin = 52
   const height = landscape ? 56 : 58
   const bottom = canvas.height - margin - height
-  const blocked = [...occupied, ...avoid]
+  const blocked = [...occupied, ...avoid, ...(content ? [content] : [])]
+  const topBand = landscape && content && content.y >= height ? Math.floor((content.y - height) / 2) : undefined
   for (let fontSize = 28; fontSize >= 22; fontSize--) {
     const width = Math.ceil(fontSize * textWidthInEm(label)) + 56
     if (width > canvas.width - 2 * margin) continue
     const center = Math.floor((canvas.width - width) / 2)
     const right = canvas.width - width - margin
-    const topPositions = crop ? [right, center, margin] : [center, right, margin]
-    const bottomPositions = landscape ? [right, center, margin] : [center]
     const candidates = [
-      ...(landscape ? topPositions.map(x => ({ x, y: 20, width, height })) : []),
-      ...bottomPositions.map(x => ({ x, y: bottom, width, height })),
+      ...(topBand === undefined ? [] : [{ x: center, y: topBand, width, height }]),
+      ...(landscape && !content ? [center, right, margin].map(x => ({ x, y: 20, width, height })) : []),
+      ...(landscape && !content ? [right, center, margin] : [center]).map(x => ({ x, y: bottom, width, height })),
     ]
-    if (landscape) {
-      // Tall dialogs can leave only narrow strips of clear space at the frame edges.
-      const edgeMargin = 20
-      for (const x of [canvas.width - width - edgeMargin, center, edgeMargin]) {
-        candidates.push({ x, y: 4, width, height })
-      }
-    }
-    const bounds = candidates
-      .find(rect => blocked.every(block => !intersects(rect, block)))
+    const bounds = candidates.find(rect => !badgeOverlap(rect, blocked))
     if (!bounds) continue
     return [
       drawBox(bounds, theme.badgeBgFfmpeg),
@@ -146,7 +156,7 @@ export function badgeFilters(label, canvas, theme, occupied = [], crop, avoid = 
       drawText(label, bounds.x + "+" + Math.floor(width / 2) + "-tw/2", bounds.y + "+(" + height + "-th)/2", fontSize, theme.textFfmpeg, true),
     ]
   }
-  throw new Error("No readable simulated disclosure badge position clears the masks and active controls.")
+  throw new Error("No readable simulated disclosure badge position clears the content, masks, and focus region.")
 }
 
 /** @param {CardSpec} card @param {CanvasSize} size @param {Theme} theme @param {string} [badge] */
@@ -219,21 +229,34 @@ function landscapeTransform(focus, anchor) {
   return { crop: closest ?? { x: 0, y: 0, ...SOURCE_SIZE }, scale: { ...SOURCE_SIZE } }
 }
 
-/** @param {Rect | undefined} focus @param {FocusAnchor | undefined} anchor */
+/**
+ * Crop a window around the focus that has the panel's aspect ratio, so the panel is filled
+ * with app content at about 1.6x zoom. A focus wider than the window keeps its left edge and
+ * top at 1.5x zoom (text reads left to right), so scenarios should point such steps at a narrower control.
+ * @param {Rect | undefined} focus @param {FocusAnchor | undefined} anchor
+ */
 function portraitTransform(focus, anchor) {
   const { width, height } = PORTRAIT_SIZE
-  const panel = { top: 230, height: 1470 }
+  const panel = PORTRAIT_PANEL
+  const panelRatio = panel.height / width
+  const evenCeil = (/** @type {number} */ value) => Math.ceil(value / 2) * 2
   const area = focus && anchor?.crop9x16 !== false
     ? expandRect(focus, anchor?.padding ?? 56, SOURCE_SIZE.width, SOURCE_SIZE.height)
     : { x: 0, y: 0, ...SOURCE_SIZE }
-  const zoom = anchor?.zoomScale
-  const cropWidth = Math.max(Math.ceil((area.x + area.width) / 2) * 2 - evenFloor(area.x),
-    Math.ceil((zoom ? SOURCE_SIZE.width / zoom : 300) / 2) * 2)
-  const cropHeight = Math.max(Math.ceil((area.y + area.height) / 2) * 2 - evenFloor(area.y),
-    Math.ceil((zoom ? SOURCE_SIZE.height / zoom : 260) / 2) * 2)
+  let cropWidth = SOURCE_SIZE.width
+  let cropHeight = SOURCE_SIZE.height
+  if (area.width < SOURCE_SIZE.width || area.height < SOURCE_SIZE.height) {
+    const zoom = anchor?.zoomScale ?? PORTRAIT_ZOOM
+    const wide = area.width > PORTRAIT_WIDE_LIMIT
+    cropWidth = wide ? evenCeil(width / PORTRAIT_WIDE_ZOOM)
+      : Math.min(SOURCE_SIZE.width, evenCeil(Math.max(area.width, area.height / panelRatio, width / zoom)))
+    cropHeight = Math.min(SOURCE_SIZE.height, evenCeil(wide ? cropWidth * panelRatio : Math.max(area.height, cropWidth * panelRatio)))
+  }
+  const fitted = (/** @type {number | undefined} */ origin, /** @type {number} */ start, /** @type {number} */ extent, /** @type {number} */ limit) =>
+    origin ?? Math.max(0, Math.min(evenFloor(start), limit - extent))
   const crop = {
-    x: cropOrigin(area.x, area.x + area.width, cropWidth, SOURCE_SIZE.width) ?? 0,
-    y: cropOrigin(area.y, area.y + area.height, cropHeight, SOURCE_SIZE.height) ?? 0,
+    x: fitted(cropOrigin(area.x, area.x + area.width, cropWidth, SOURCE_SIZE.width), area.x, cropWidth, SOURCE_SIZE.width),
+    y: fitted(cropOrigin(area.y, area.y + area.height, cropHeight, SOURCE_SIZE.height), area.y, cropHeight, SOURCE_SIZE.height),
     width: cropWidth, height: cropHeight,
   }
   const ratio = Math.min(width / crop.width, panel.height / crop.height)
@@ -287,6 +310,13 @@ export function buildStep(step, capture, aspectRatio, size, theme, badge, startF
   /** @type {VideoTransform} */
   const transform = vertical ? portraitTransform(focus, step.focus)
     : focus && step.focus?.crop16x9 ? landscapeTransform(focus, step.focus) : {}
+  const showBadge = Boolean(badge && step.resultProvenance === "fixture")
+  if (showBadge && !vertical) {
+    // Shrink the app slightly so the disclosure badge gets its own band above it.
+    const inner = { width: evenFloor(size.width * (size.height - BADGE_BAND) / size.height), height: size.height - BADGE_BAND }
+    transform.scale = inner
+    transform.pad = { width: size.width, height: size.height, x: evenFloor((size.width - inner.width) / 2), y: BADGE_BAND }
+  }
   const sourceMasks = resolveMasksForCanvas(capture.masks, SOURCE_SIZE)
   const { outputMasks, filterExpressions } = resolveMasksForCanvas(capture.masks, SOURCE_SIZE, transform)
   const highlight = focus && focusBounds(focus, transform, theme)
@@ -308,10 +338,10 @@ export function buildStep(step, capture, aspectRatio, size, theme, badge, startF
       ...heading.lines.map((line, index) => drawText(line, 52, 86 + index * 58, heading.size, theme.textFfmpeg, true)),
     )
   }
-  if (badge && step.resultProvenance === "fixture") {
-    const avoid = highlight && (transform.crop || (highlight.width <= size.width * 0.75 && highlight.height <= size.height * 0.75))
-      ? [highlight] : []
-    filters.push(...badgeFilters(badge, size, theme, outputMasks.map(mask => mask.rect), transform.crop, avoid))
+  if (badge && showBadge) {
+    const avoid = highlight ? [highlight] : []
+    const content = transform.pad && transform.scale ? { x: transform.pad.x, y: transform.pad.y, ...transform.scale } : undefined
+    filters.push(...badgeFilters(badge, size, theme, outputMasks.map(mask => mask.rect), content, avoid))
   }
   return {
     kind: "step", stepId: step.id, resultProvenance: capture.resultProvenance, transform, outputMasks, filters,

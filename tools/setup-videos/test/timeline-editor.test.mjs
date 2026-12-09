@@ -7,7 +7,7 @@ import { test } from "node:test"
 import { allowsVerticalCut, validateCaptureManifest, validateScenarioContract } from "../lib/contract.mjs"
 import { MissingMandatoryMaskError, resolveMasksForCanvas, scanTextForLeaks, verifyMaskPixelsInPng } from "../lib/redaction.mjs"
 import { getTheme } from "../lib/theme-tokens.mjs"
-import { buildEditTimeline, cardFilters, renderTimeline, sha256File, wrapTextLines } from "../lib/timeline-editor.mjs"
+import { badgeFilters, badgeOverlap, buildEditTimeline, buildStep, cardFilters, renderTimeline, sha256File, wrapTextLines } from "../lib/timeline-editor.mjs"
 
 /** @import { CaptureManifest, ScenarioSpec } from "../types.ts" */
 
@@ -179,7 +179,7 @@ test("both exports use the trimmed frame clock, paint the poster mask, and clean
       assert.equal((await verifyMaskPixelsInPng(ffmpeg, poster, [{ ...step.outputMasks[0], fill: "#FFFFFF" }])).ok, false)
       assert.doesNotMatch(await readFile(join(outputDir, "policy-timeline.json"), "utf8"), /regularPath|boldPath/)
       if (aspectRatio === "16:9") {
-        const sample = { rect: { x: 8, y: 8, width: 20, height: 20 }, fill: "#FFFFFF" }
+        const sample = { rect: { x: 80, y: 80, width: 20, height: 20 }, fill: "#FFFFFF" }
         assert.equal((await verifyMaskPixelsInPng(ffmpeg, join(outputDir, "boundaries", "policy-cut-01-after.png"), [sample])).ok, true)
         assert.equal((await verifyMaskPixelsInPng(ffmpeg, join(outputDir, "boundaries", "policy-cut-02-after.png"), [sample])).ok, false)
       }
@@ -211,4 +211,46 @@ test("both exports use the trimmed frame clock, paint the poster mask, and clean
   } finally {
     await rm(root, { force: true, recursive: true })
   }
+})
+
+/** @param {string[]} filters @returns {{ x: number, y: number, width: number, height: number }} */
+function badgeBox(filters) {
+  const match = /^drawbox=x=(\d+):y=(\d+):w=(\d+):h=(\d+):color=0x[0-9a-f]{6}:t=fill$/i.exec(filters[0])
+  assert.ok(match, "badge fill box")
+  return { x: Number(match[1]), y: Number(match[2]), width: Number(match[3]), height: Number(match[4]) }
+}
+
+test("the disclosure badge never overlaps content, masks, or the focus region", () => {
+  const theme = getTheme(spec.theme)
+  const label = spec.disclosure?.badgeText ?? ""
+  assert.equal(badgeOverlap({ x: 0, y: 0, width: 10, height: 10 }, [{ x: 9, y: 9, width: 5, height: 5 }])?.x, 9)
+  assert.equal(badgeOverlap({ x: 0, y: 0, width: 10, height: 10 }, [{ x: 10, y: 0, width: 5, height: 5 }]), undefined)
+  const content = { x: 57, y: 64, width: 1806, height: 1016 }
+  const canvas = { width: 1920, height: 1080 }
+  assert.ok(!badgeOverlap(badgeBox(badgeFilters(label, canvas, theme, [], content)), [content]))
+  assert.throws(() => badgeFilters(label, canvas, theme, [], { x: 0, y: 0, width: 1920, height: 1080 }), /No readable simulated disclosure badge/)
+  assert.throws(() => badgeFilters(label, { width: 1080, height: 1920 }, theme, [], undefined, [{ x: 0, y: 1700, width: 1080, height: 220 }]),
+    /No readable simulated disclosure badge/)
+
+  const capture = captureManifest().stepCaptures[0]
+  for (const [aspectRatio, size] of /** @type {const} */ ([["16:9", canvas], ["9:16", { width: 1080, height: 1920 }]])) {
+    const step = buildStep(spec.steps[0], capture, aspectRatio, size, theme, label, 0)
+    const { scale, pad } = step.transform
+    assert.ok(scale && pad)
+    const badge = badgeBox([step.filters.at(-3) ?? ""])
+    assert.ok(!badgeOverlap(badge, [{ x: pad.x, y: pad.y, ...scale }]), aspectRatio + " badge stays out of the content")
+  }
+})
+
+test("portrait crops zoom a narrow focus to readable size and fill the panel", () => {
+  const theme = getTheme(spec.theme)
+  const capture = captureManifest().stepCaptures[0]
+  capture.focusRect = { x: 700, y: 300, width: 400, height: 300 }
+  capture.masks = []
+  const step = buildStep({ ...spec.steps[0], masks: [] }, capture, "9:16", { width: 1080, height: 1920 }, theme, undefined, 0)
+  const { crop, scale } = step.transform
+  assert.ok(crop && scale)
+  assert.ok(scale.width / crop.width >= 1.5, "zoom is at least 1.5x")
+  assert.ok(scale.height >= 1400, "panel is filled")
+  assert.ok(crop.x <= 700 && crop.x + crop.width >= 1100 && crop.y <= 300 && crop.y + crop.height >= 600, "focus stays inside the crop")
 })
