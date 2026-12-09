@@ -16,9 +16,9 @@ import (
 	"time"
 )
 
-// bridgeKnownReadTools lists the PR 1 read-only tools. A tools/call for
-// anything else is treated as a write and is never retried silently
-// after TenuVault restarts.
+// bridgeKnownReadTools lists the read-only tools (PR 1 plus the PR 3
+// preview/status reads). A tools/call for anything else is treated as
+// a write and is never retried silently after TenuVault restarts.
 var bridgeKnownReadTools = map[string]bool{
 	"list_tenants":                true,
 	"list_backups":                true,
@@ -29,6 +29,8 @@ var bridgeKnownReadTools = map[string]bool{
 	"what_changed_since_previous": true,
 	"compare_backup_with_live":    true,
 	"get_audit_log":               true,
+	"preview_restore":             true,
+	"get_action_status":           true,
 }
 
 var errBridgeSessionGone = errors.New("mcp session is gone")

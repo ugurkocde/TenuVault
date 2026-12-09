@@ -18,6 +18,10 @@ export const MCPB_READ_TOOL_SUMMARIES = [
   { name: "what_changed_since_previous", description: "Compare a backup with the previous comparable backup for each folder." },
   { name: "compare_backup_with_live", description: "Compare up to 25 backed-up items with the live tenant." },
   { name: "get_audit_log", description: "Read tenant audit entries and recent MCP activity." },
+  { name: "preview_restore", description: "Preview what restoring up to 10 backed-up items would do, without changing anything." },
+  { name: "request_restore", description: "Ask the admin in TenuVault to approve a previewed restore. Never runs without in-app approval." },
+  { name: "start_backup", description: "Ask the admin in TenuVault to approve starting a backup, unless auto-allow is on." },
+  { name: "get_action_status", description: "Read the live state of an MCP action or a backup job." },
 ] as const
 
 export interface McpbManifestInputs {
