@@ -14,6 +14,7 @@ import { ErrorBoundary, ErrorPanel } from "./components/ErrorBoundary"
 import { ActivationScreen } from "./components/ActivationScreen"
 import { PlanDialogs } from "./components/PlanDialogs"
 import { DisclaimerHost } from "./components/DisclaimerHost"
+import { McpActionHost } from "./components/McpActionHost"
 import { ProxySignInHost } from "./components/ProxySignInHost"
 import { isUnlicensed, LicenseProvider, useLicense } from "./lib/license"
 import { WhatsNewProvider } from "./lib/whats-new"
@@ -109,6 +110,7 @@ export function App() {
         <TenantProvider>
           <BackupProgressProvider>
             <DisclaimerHost />
+            <McpActionHost />
             <ErrorBoundary>
             <HashRouter>
             <LicenseGate>
