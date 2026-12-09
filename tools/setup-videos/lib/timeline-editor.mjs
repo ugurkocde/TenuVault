@@ -5,7 +5,7 @@ import { constants } from "node:fs"
 import { copyFile, link, lstat, mkdir, mkdtemp, realpath, rename, rm, rmdir, stat, writeFile } from "node:fs/promises"
 import { basename, dirname, join, resolve, sep } from "node:path"
 import { promisify } from "node:util"
-import { assertValidScenarioContract, FLAGSHIP_VERTICAL_IDS, MAX_HOLD_SECONDS, validateCaptureManifest } from "./contract.mjs"
+import { allowsVerticalCut, assertValidScenarioContract, MAX_HOLD_SECONDS, validateCaptureManifest } from "./contract.mjs"
 import { clearDefaultTrackLanguage } from "./mp4-boxes.mjs"
 import { clampRect, drawBox, expandRect, resolveMasksForCanvas, scanTextForLeaks } from "./redaction.mjs"
 import { escapeDrawtext, getTheme, resolvePinnedFonts } from "./theme-tokens.mjs"
@@ -335,7 +335,7 @@ export function buildEditTimeline(spec, captureManifest, options = {}) {
   const aspectRatio = options.aspectRatio ?? "16:9"
   if (aspectRatio !== "16:9" && aspectRatio !== "9:16") throw new Error("Unsupported aspect ratio.")
   const vertical = aspectRatio === "9:16" ? spec.verticalCut : undefined
-  if (aspectRatio === "9:16" && (!vertical?.enabled || !FLAGSHIP_VERTICAL_IDS.has(spec.id))) {
+  if (aspectRatio === "9:16" && (!vertical?.enabled || !allowsVerticalCut(spec.id, spec.mode, vertical.internalOnly))) {
     throw new Error("This scenario is not authorized for a flagship vertical cut.")
   }
   const theme = getTheme(spec.theme)

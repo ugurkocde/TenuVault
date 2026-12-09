@@ -3,7 +3,7 @@ import { readFile, readdir, realpath, stat } from "node:fs/promises"
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
 import { isDeepStrictEqual, promisify } from "node:util"
 import { assertExpectedCaptureText } from "./capture-state.mjs"
-import { FLAGSHIP_VERTICAL_IDS, MAX_HOLD_SECONDS, validateCaptureManifest, validateScenarioContract } from "./contract.mjs"
+import { allowsVerticalCut, MAX_HOLD_SECONDS, validateCaptureManifest, validateScenarioContract } from "./contract.mjs"
 import { verifyFastStart } from "./mp4-boxes.mjs"
 import { compareStillFilesToVideoFrames, drawBox, isInsideCanvas, isOpaqueFill, isRect, resolveMasksForCanvas, scanTextForLeaks, verifyMaskPixelsInPng, verifyMaskPixelsInVideoFrames } from "./redaction.mjs"
 import { getTheme } from "./theme-tokens.mjs"
@@ -94,7 +94,7 @@ function verifyTimeline(timeline, { spec, aspectRatio = "16:9", skipDurationBoun
     throw new Error("Timeline simulated disclosure is missing or differs from the scenario.")
   }
   const vertical = aspectRatio === "9:16" ? spec.verticalCut : undefined
-  if (aspectRatio === "9:16" && (!vertical?.enabled || !FLAGSHIP_VERTICAL_IDS.has(spec.id))) {
+  if (aspectRatio === "9:16" && (!vertical?.enabled || !allowsVerticalCut(spec.id, spec.mode, vertical.internalOnly))) {
     throw new Error("Scenario does not define an authorized vertical cut.")
   }
   const bounds = vertical?.targetSeconds ?? spec.targetSeconds

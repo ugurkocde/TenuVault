@@ -68,6 +68,7 @@ export interface DisclosureSpec {
 
 export interface VerticalCutSpec {
   enabled: boolean
+  internalOnly?: boolean
   targetSeconds: [number, number]
   stepIds: string[]
   introSeconds?: number
