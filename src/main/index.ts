@@ -1,3 +1,7 @@
+import { resolveBundledMcpBridgePath, type McpBridgeChannelName } from "./mcp/bridge-path"
+import { mcpIsAllowedInstallDeeplink } from "./mcp/client-detect"
+import { mcpDefaultExecFileRunner, mcpIsSupportedClientId } from "./mcp/client-install"
+import { McpClientSetupService } from "./mcp/client-service"
 import { McpActivity, plainText as mcpPlainText } from "./mcp/activity"
 import { mcpActionToolsRoute, mcpMissingScopesForFolders } from "./mcp/action-tools-route"
 import { grantedPermissions as mcpGrantedPermissions } from "../shared/services/token"
@@ -2827,11 +2831,13 @@ async function bootstrap(): Promise<void> {
     createdAt: new Date(mcpPendingItem.mcpCreatedAt).toISOString(),
     status: mcpPendingItem.mcpStatus,
   })
+  let mcpSetupService: McpClientSetupService | null = null
   const mcpQueue = new PendingActionQueue({
     mcpExecute: createMcpActionExecutor(mcpAdapter),
     mcpNotify: (mcpPendingList) => {
       const mcpViews = mcpPendingList.map(mcpToView)
       mainWindow?.webContents.send("mcp:pendingAction", mcpViews)
+      mcpSetupService?.notifyStatusChanged()
     },
     mcpActivity: (mcpDoneAction, mcpDoneStatus) => {
       mcpActivity.record({
@@ -2893,6 +2899,7 @@ async function bootstrap(): Promise<void> {
     port: __TV_LAB_BUILD__ ? 47622 : 47621,
     serverName: __TV_LAB_BUILD__ ? "tenuvault-lab" : "tenuvault",
     version: app.getVersion(),
+    mcpPreferredPort: () => readMcpConfig(appStore).advancedHttpPort,
     config: () => readMcpConfig(appStore),
     mcpOnGuardedOff: () => mcpQueue.cancelAllPending(),
     requireEntitlement: () => mcpAdapter.requireAnyPlan(),
@@ -2917,6 +2924,77 @@ async function bootstrap(): Promise<void> {
   })
   void mcp.start().catch(error => {
     console.warn(error instanceof PlanRequired ? `[mcp] ${error.message}` : "[mcp] The local server could not start.")
+  }).finally(() => mcpSetupService?.notifyStatusChanged())
+
+  // MCP screen backend: client detection/setup, settings, self-test. Only a
+  // client id or a settings patch crosses IPC; bridge paths, deeplinks and
+  // the Advanced HTTP token stay in main.
+  const mcpBridgeChannelValue: McpBridgeChannelName = __TV_LAB_BUILD__ ? "lab" : "stable"
+  const mcpBridgePathValue = resolveBundledMcpBridgePath({
+    mcpBridgeIsPackaged: app.isPackaged,
+    mcpBridgeResourcesPath: process.resourcesPath,
+    mcpBridgeAppPath: app.getAppPath(),
+    mcpBridgePlatformName: process.platform,
+    mcpBridgeArchName: process.arch,
+  })
+  mcpSetupService = new McpClientSetupService({
+    mcpServiceStore: appStore,
+    mcpServiceUserDataDir: userData,
+    mcpServiceInstallDeps: {
+      mcpInstallEnv: {
+        mcpClientPlatformName: process.platform,
+        mcpClientHomeDir: app.getPath("home"),
+        mcpClientEnvVars: process.env,
+        mcpClientBridgeChannel: mcpBridgeChannelValue,
+        mcpClientBridgePath: mcpBridgePathValue,
+      },
+      mcpInstallExecFile: mcpDefaultExecFileRunner,
+      mcpInstallOpenExternal: (mcpDeeplinkUrl) => {
+        if (!mcpIsAllowedInstallDeeplink(mcpDeeplinkUrl)) return Promise.reject(new Error("Refusing to open this link."))
+        return shell.openExternal(mcpDeeplinkUrl)
+      },
+      mcpInstallRuntimeFilePath: join(userData, "mcp-runtime.json"),
+      mcpInstallOdrManifestPath: join(userData, "mcp-odr-manifest.json"),
+      mcpInstallAppVersionText: app.getVersion(),
+    },
+    mcpServiceExecPath: process.execPath,
+    mcpServiceRequireEntitlement: () => mcpAdapter.requireAnyPlan(),
+    mcpServiceApplyConfigChange: (mcpPreviousConfig) => mcp.configChanged(mcpPreviousConfig),
+    mcpServiceServerRunning: () => mcp.isRunning(),
+    mcpServiceServerPort: () => mcp.currentPort(),
+    mcpServiceServerEndpoint: () => mcp.currentEndpoint(),
+    mcpServicePendingCount: () => mcpQueue.pendingCount(),
+    mcpServicePendingViews: () => mcpQueue.listPending().map(mcpToView),
+    mcpServiceRecentActivity: () => mcpActivity.recentAll(100),
+    mcpServiceClipboardWrite: (mcpClipboardText) => clipboard.writeText(mcpClipboardText),
+    mcpServiceDefaultPort: __TV_LAB_BUILD__ ? 47622 : 47621,
+    mcpServiceOnStatusChanged: (mcpNextStatus) => mainWindow?.webContents.send("mcp:statusChanged", mcpNextStatus),
+  })
+  handleTrusted("mcp:getScreenState", () => mcpSetupService!.screenState())
+  handleTrusted("mcp:setSettings", (_event, mcpSettingsPatchArg: unknown) => mcpSetupService!.applySettingsPatch(mcpSettingsPatchArg))
+  handleTrusted("mcp:installClient", (_event, mcpClientIdArg: unknown) => {
+    if (!mcpIsSupportedClientId(mcpClientIdArg)) throw new Error("Unknown MCP client.")
+    return mcpSetupService!.installClient(mcpClientIdArg)
+  })
+  handleTrusted("mcp:uninstallClient", (_event, mcpClientIdArg: unknown) => {
+    if (!mcpIsSupportedClientId(mcpClientIdArg)) throw new Error("Unknown MCP client.")
+    return mcpSetupService!.uninstallClient(mcpClientIdArg)
+  })
+  handleTrusted("mcp:repairClients", () => mcpSetupService!.repairClients())
+  handleTrusted("mcp:selfTest", () => mcpSetupService!.selfTest())
+  handleTrusted("mcp:copyAdvancedHttpToken", () => mcpSetupService!.copyAdvancedHttpToken())
+  handleTrusted("mcp:rotateAdvancedHttpToken", () => mcpSetupService!.rotateAdvancedHttpToken())
+  handleTrusted("mcp:status", () => mcpSetupService!.sidebarStatus())
+  handleTrusted("mcp:exportMcpb", async () => {
+    const mcpMcpbExport = await mcpSetupService!.exportMcpb()
+    const mcpSaveResult = await dialog.showSaveDialog(mainWindow!, {
+      title: "Save Claude Desktop extension",
+      defaultPath: join(app.getPath("documents"), mcpMcpbExport.fileName),
+      filters: [{ name: "Claude Desktop extension", extensions: ["mcpb"] }],
+    })
+    if (mcpSaveResult.canceled || !mcpSaveResult.filePath) return { saved: false }
+    await writeSelectedFile(mcpSaveResult.filePath, mcpMcpbExport.bytes)
+    return { saved: true, path: mcpSaveResult.filePath }
   })
 
   const prepareInteractive = async () => {
