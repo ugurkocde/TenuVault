@@ -1,11 +1,12 @@
 "use client"
 
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import { bridge } from "../../../renderer/lib/bridge"
 import { AppMetadataRemovalNotice } from "~/components/tenants/app-metadata-removal-notice"
 import type { AppMetadataRemoval } from "../../../shared/app-metadata-removal"
 import type { PermissionPack } from "../../../shared/services/permission-packs"
 import { Button } from "~/components/ui/button"
+import { NoticeCard, noticeActionClass } from "@desktop/components/NoticeCard"
 import { canUse, GatedButton } from "@desktop/components/PlanGate"
 import type { Plan } from "../../../shared/plans"
 import type { BackupTenant } from "./types"
@@ -15,6 +16,10 @@ import type { DirectoryReview } from "../../../main/restore/directory-9a"
 import { APPLICATION_REVIEW_FOLDERS, DEVICE_REVIEW_FOLDER, PRIVILEGED_REVIEW_FOLDERS, PRIVILEGED_RESTORE_BLOCKER } from "../../../shared/intune/directory-review-folders"
 import { directoryPageUnresolved } from "../../../shared/intune/directory-page-state"
 import { entraUserLink, inTenant } from "../../../shared/intune/admin-links"
+
+type SavedDirectoryPage = { runId: string; path: string }
+type DirectoryOutcome = { key: string; state: string; reason?: string; targetId?: string; retryAt?: number; deferralCause?: "throttle" | "proxy" | "role" | "authentication" | "replication" }
+type SavedAction = "reconcile" | "discard"
 
 interface Review { temporaryAccess?: { pack: PermissionPack; cleanup: { label: string; checked: boolean } }; options?: DirectoryOptions; runId: string; fingerprint: string; more: boolean; discarded?: boolean; unresolved?: boolean; selection?: string[]; rows: Array<{ key: string; review: DirectoryReview }> }
 const approvalLabel: Record<string, string> = { "directory-item": "Approve this individual change", "privileged-relationship": "Approve this privileged relationship", "security-response": "Approve undoing the apparent security response", "recycle-relationships": "Approve recovered relationships and account state", "exact-group": "Approve this removal for this group", "exact-unit": "Approve this removal for this administrative unit", "device-match": "Confirm this is the same device", "device-name-only": "I checked this device myself; it matched by name only", "ca-referenced-group": "Approve adding this device to a group Conditional Access uses" }
@@ -55,21 +60,244 @@ function formatDirectoryValue(property: string, value: unknown, eligibility: boo
   return typeof value === "string" ? value : JSON.stringify(value)
 }
 
+function directoryResultMessage({ status, warnings }: { status?: string; warnings?: string[] | null }) {
+  if (status === "nothing-sent") return "No directory changes were sent for this page. You can discard the saved restore."
+  if (status === "complete") return "Directory page completed. Preview again for remaining differences."
+  return `Directory restore is partial. Applied changes are retained. Review the results and warnings. Resume throttled steps after the retry time. Confirm uncertain results before continuing. ${(warnings ?? []).join(" ")}`
+}
+
+function directoryOutcomeStatus({ state, deferralCause, retryAt }: DirectoryOutcome) {
+  const retry = retryAt ? ` Earliest retry: ${new Date(retryAt).toLocaleString()}.` : ""
+  if (state === "uncertain") return `The result is being confirmed.${retry}`
+  if (state !== "deferred") return `${state}.`
+  if (deferralCause === "proxy") return `Proxy authentication required. Sign in to the proxy and resume.${retry}`
+  if (deferralCause === "throttle" && retryAt) return `Throttled by Microsoft Graph.${retry}`
+  if (deferralCause === "role" || deferralCause === "authentication" || deferralCause === "replication") return ""
+  return "Deferred before dispatch. Resume to continue."
+}
+
+function DirectoryOutcomeList({ outcomes, rows, tenantId }: { outcomes: DirectoryOutcome[]; rows?: Review["rows"]; tenantId: string }) {
+  return <div className="space-y-2" aria-label="Directory page results">{outcomes.map(outcome => {
+    const row = rows?.find(entry => entry.key === outcome.key)?.review
+    // A recreated user has no sign-in until an admin sets it up in Entra.
+    const link = outcome.state === "applied" && row?.privilege === "create" && row.resource.type === "user" && outcome.targetId ? entraUserLink(outcome.targetId) : undefined
+    return <p key={outcome.key} className="break-all">
+      {row?.privilege ?? "Change"}: {directoryOutcomeStatus(outcome)} {outcome.targetId && <>Target ID: {outcome.targetId}. </>}{outcome.reason}
+      {link && <> <a href={inTenant(link.url, tenantId)} onClick={event => { event.preventDefault(); void bridge.app.openExternal(inTenant(link.url, tenantId)) }} className="text-blue-800 underline">Reset sign-in in Microsoft Entra</a></>}
+    </p>
+  })}</div>
+}
+
+const directoryFolderLabels: Record<string, string> = {
+  Groups: "Group",
+  Users: "User",
+  Applications: "Application",
+  ServicePrincipals: "Enterprise application",
+  OAuth2PermissionGrants: "Delegated permission grant",
+  AdministrativeUnits: "Administrative unit",
+  EntraRoleAssignments: "Directory role assignment",
+  RoleEligibilitySchedules: "Role eligibility schedule",
+  RoleAssignmentSchedules: "Role assignment schedule",
+  PimGroupEligibilitySchedules: "Group eligibility schedule",
+  PimGroupAssignmentSchedules: "Group assignment schedule",
+}
+
+function savedDirectoryPageLabel(path: string) {
+  const segments = path.split("/")
+  const name = segments.at(-1)?.replace(/\.json$/i, "")
+  if (!name) return "Directory restore"
+  const folder = segments.at(-2)
+  const label = folder && directoryFolderLabels[folder]
+  return label ? `${label} · ${name}` : name
+}
+
+export function PendingDirectoryRestores({ tenant, active = true }: { tenant: BackupTenant; active?: boolean }) {
+  const { tenantId, appId } = tenant.credentials
+  const [savedPages, setSavedPages] = useState<SavedDirectoryPage[]>([])
+  const [discardable, setDiscardable] = useState<Record<string, boolean>>({})
+  const [outcomes, setOutcomes] = useState<DirectoryOutcome[]>([])
+  const [outcomeRunId, setOutcomeRunId] = useState<string | null>(null)
+  const [outcomeLabel, setOutcomeLabel] = useState("")
+  const [reviewRows, setReviewRows] = useState<Review["rows"]>([])
+  const [message, setMessage] = useState("")
+  const [busy, setBusy] = useState(false)
+  const [activeAction, setActiveAction] = useState<{ runId: string; kind: SavedAction } | null>(null)
+  const generation = useRef(0), refresh = useRef(0), activeRef = useRef(active)
+  const noticeVisible = savedPages.length > 0 || outcomes.length > 0 || Boolean(message)
+  const noticeVisibleRef = useRef(noticeVisible)
+  activeRef.current = active
+  noticeVisibleRef.current = noticeVisible
+
+  const discover = useRef(async (_afterAction = false) => {})
+  discover.current = async (afterAction = false) => {
+    if (!activeRef.current) return
+    const listing = ++refresh.current
+    try {
+      const result = await bridge.auth?.savedDirectoryRestores?.(tenantId)
+      if (listing === refresh.current && activeRef.current && result) setSavedPages(result.pages)
+    } catch {
+      if (listing === refresh.current && activeRef.current && !afterAction && noticeVisibleRef.current) {
+        setMessage(current => current || "Your saved restores could not be listed. Sign in to this tenant and reopen the Restore tab to try again.")
+      }
+    }
+  }
+
+  useLayoutEffect(() => {
+    const clear = () => {
+      generation.current++
+      refresh.current++
+      noticeVisibleRef.current = false
+      setSavedPages([])
+      setDiscardable({})
+      setOutcomes([])
+      setOutcomeRunId(null)
+      setOutcomeLabel("")
+      setReviewRows([])
+      setMessage("")
+      setBusy(false)
+      setActiveAction(null)
+    }
+    clear()
+    const unsubscribe = bridge.auth?.onAccountsChanged?.(changed => {
+      if (changed.toLowerCase() !== tenantId.toLowerCase()) return
+      clear()
+      if (activeRef.current) void discover.current()
+    })
+    return () => { generation.current++; refresh.current++; unsubscribe?.() }
+  }, [tenantId, appId])
+
+  useEffect(() => {
+    if (active) void discover.current()
+    else refresh.current++
+  }, [active, tenantId, appId])
+
+  const sendSaved = async (action: SavedAction, runId: string) => {
+    const run = ++generation.current
+    refresh.current++
+    setBusy(true)
+    setActiveAction({ runId, kind: action })
+    if (action === "reconcile" && runId !== outcomeRunId) {
+      setOutcomes([])
+      setOutcomeRunId(null)
+      setOutcomeLabel("")
+      setReviewRows([])
+    }
+    const targetPath = savedPages.find(page => page.runId === runId)?.path ?? ""
+    setMessage("")
+    try {
+      const response = await fetch("/api/restore-directory", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...tenant.credentials,
+          storageAccountName: tenant.storageAccountName,
+          backupId: "",
+          path: "",
+          action,
+          stage: "object",
+          exactMembers: false,
+          exactOwners: false,
+          approvals: {},
+          runId,
+          mode: "replace",
+          restoreType: "selective",
+          selectedPolicies: [""],
+        }),
+      })
+      const data = await response.json()
+      if (generation.current !== run) return
+      if (!response.ok) throw new Error(data.error ?? "Directory restore could not finish.")
+      if (action === "discard") {
+        setSavedPages(previous => previous.filter(page => page.runId !== runId))
+        setDiscardable(previous => {
+          const next = { ...previous }
+          delete next[runId]
+          return next
+        })
+        if (outcomeRunId === runId) {
+          setOutcomes([])
+          setOutcomeRunId(null)
+          setOutcomeLabel("")
+          setReviewRows([])
+        }
+        setMessage("Saved restore discarded. This page can never send again.")
+      } else {
+        setDiscardable(previous => ({ ...previous, [runId]: data.canDiscard === true }))
+        setReviewRows(data.rows ?? [])
+        setOutcomes(data.outcomes ?? [])
+        setOutcomeRunId(runId)
+        setOutcomeLabel(savedDirectoryPageLabel(targetPath))
+        setMessage(directoryResultMessage(data))
+      }
+    } catch (error) {
+      if (generation.current === run) {
+        if (runId !== outcomeRunId) {
+          setOutcomes([])
+          setOutcomeRunId(null)
+          setOutcomeLabel("")
+          setReviewRows([])
+        }
+        setMessage(error instanceof Error ? error.message : "Directory restore could not finish.")
+      }
+    } finally {
+      if (generation.current === run) {
+        setBusy(false)
+        setActiveAction(null)
+        if (activeRef.current) void discover.current(true)
+      }
+    }
+  }
+
+  if (!noticeVisible) return <AppMetadataRemovalNotice tenantId={tenantId} />
+
+  const pathCounts = new Map<string, number>()
+  for (const page of savedPages) pathCounts.set(page.path, (pathCounts.get(page.path) ?? 0) + 1)
+  const pending = savedPages.length
+  return <>
+    <AppMetadataRemovalNotice tenantId={tenantId} />
+    <NoticeCard
+      tone={pending > 0 ? "warning" : "neutral"}
+      summary={pending === 1 ? "1 unfinished directory restore needs confirmation" : pending > 1 ? `${pending} unfinished directory restores need confirmation` : "Directory restore updated"}
+      details={pending > 0 ? "Confirmation only reads Microsoft Graph and works even if the backup was deleted or your plan changed. Discard is available after every uncertain result is resolved and never undoes applied changes." : undefined}
+      action={pending === 0 && <button type="button" className={noticeActionClass} onClick={() => { setOutcomes([]); setOutcomeRunId(null); setOutcomeLabel(""); setReviewRows([]); setMessage("") }}>Dismiss</button>}
+    >
+      {pending > 0 && <ul className="space-y-2" aria-label="Unfinished directory restores">{savedPages.map(page => {
+        const label = savedDirectoryPageLabel(page.path)
+        const showShortId = !page.path || (pathCounts.get(page.path) ?? 0) > 1
+        const accessibleName = showShortId ? `${label} (${page.runId.slice(0, 8)})` : label
+        return <li key={page.runId} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/80 bg-card px-3 py-2 text-foreground">
+          <div className="min-w-0 break-words">
+            {label}
+            {showShortId && <span className="ml-2 font-mono text-xs text-muted-foreground" title={page.runId}>{page.runId.slice(0, 8)}</span>}
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" variant="outline" disabled={busy} aria-label={`Confirm results for ${accessibleName}`} onClick={() => void sendSaved("reconcile", page.runId)}>{busy && activeAction?.runId === page.runId && activeAction.kind === "reconcile" ? "Confirming…" : "Confirm results"}</Button>
+            {discardable[page.runId] !== false && <Button size="sm" variant="ghost" disabled={busy} aria-label={`Discard ${accessibleName}`} onClick={() => void sendSaved("discard", page.runId)}>{busy && activeAction?.runId === page.runId && activeAction.kind === "discard" ? "Discarding…" : "Discard"}</Button>}
+          </div>
+        </li>
+      })}</ul>}
+      {outcomes.length > 0 && <div className="max-h-48 overflow-auto rounded-lg border border-border/70 bg-card/80 px-3 py-2 text-xs text-foreground">
+        {outcomeLabel && <p className="mb-1 font-medium">{outcomeLabel}</p>}
+        <DirectoryOutcomeList outcomes={outcomes} rows={reviewRows} tenantId={tenantId} />
+      </div>}
+      {message && <p role="status" aria-live="polite" className="text-xs leading-relaxed">{message}</p>}
+    </NoticeCard>
+  </>
+}
+
 /** A bounded page of explicit approvals, outside restore all and row selection. */
-/** `active` is false while the panel is mounted on a hidden tab: it lists saved pages only once shown. */
-export function DirectoryRestore({ tenant, backupId = "", path = "", active = true, plan = "pro" }: { tenant: BackupTenant; backupId?: string; path?: string; active?: boolean; plan?: Plan | null }) {
-  const savedOnly = !backupId || !path
-  const gated = !savedOnly && !canUse(plan, "directoryRestore")
-  const [open, setOpen] = useState(savedOnly), [busy, setBusy] = useState(false)
+export function DirectoryRestore({ tenant, backupId, path, active = true, plan = "pro" }: { tenant: BackupTenant; backupId: string; path: string; active?: boolean; plan?: Plan | null }) {
+  const gated = !canUse(plan, "directoryRestore")
+  const [open, setOpen] = useState(false), [busy, setBusy] = useState(false)
   const [stage, setStage] = useState("object"), [exactMembers, setExactMembers] = useState(false), [exactOwners, setExactOwners] = useState(false), [candidateId, setCandidateId] = useState("")
   const [review, setReview] = useState<Review | null>(null), [approvals, setApprovals] = useState<Record<string, string[]>>({}), [message, setMessage] = useState("")
   const [removal, setRemoval] = useState<AppMetadataRemoval>()
   const [references, setReferences] = useState<ReplacedReference[]>([])
-  const [outcomes, setOutcomes] = useState<Array<{ key: string; state: string; reason?: string; targetId?: string; retryAt?: number; deferralCause?: "throttle" | "proxy" | "role" | "authentication" | "replication" }>>([])
+  const [outcomes, setOutcomes] = useState<DirectoryOutcome[]>([])
   const [canDiscard, setCanDiscard] = useState<boolean | null>(null)
   const [resumeId, setResumeId] = useState(""), [inputCanDiscard, setInputCanDiscard] = useState<boolean | null>(null)
   const [activeRestore, setActiveRestore] = useState<string | null>(null)
-  const [savedPages, setSavedPages] = useState<Array<{ runId: string; path: string }>>([])
+  const [savedPages, setSavedPages] = useState<SavedDirectoryPage[]>([])
   const savedOwner = useRef(""), savedPage = useRef(""), activeRestoreRef = useRef<string | null>(null), gatedRef = useRef(gated)
   savedPage.current = review?.runId ?? resumeId
   activeRestoreRef.current = activeRestore
@@ -155,7 +383,7 @@ export function DirectoryRestore({ tenant, backupId = "", path = "", active = tr
       else if (action === "discard") { setSavedPages(previous => previous.filter(page => page.runId !== pageId)); if (pageId === review?.runId) { setCanDiscard(false); setOutcomes([]) } setMessage("Saved restore discarded. This page can never send again.") }
       else {
         if (!gatedRef.current) { setOutcomes(data.outcomes ?? []); setReferences(data.replacedReferences ?? []) }
-        setMessage(data.status === "nothing-sent" ? "No directory changes were sent for this page. You can discard the saved restore." : data.status === "complete" ? "Directory page completed. Preview again for remaining differences." : `Directory restore is partial. Applied changes are retained. Review the results and warnings. Resume throttled steps after the retry time. Confirm uncertain results before continuing. ${(data.warnings ?? []).join(" ")}`)
+        setMessage(directoryResultMessage(data))
       }
     } catch (error) { if (generation.current === run) setMessage(error instanceof Error ? error.message : "Directory restore could not finish.") }
     finally {
@@ -164,19 +392,7 @@ export function DirectoryRestore({ tenant, backupId = "", path = "", active = tr
       if (["restore", "reconcile", "discard", "resume", "preview", "next"].includes(action) && opened.current) void discover.current("", true)
     }
   }
-  const resultRows = outcomes.length > 0 && <div className={savedOnly ? "max-h-64 space-y-2 overflow-auto" : "space-y-2"} aria-label="Directory page results">{outcomes.map(outcome => <p key={outcome.key} className="break-all">{review?.rows.find(row => row.key === outcome.key)?.review.privilege ?? "Change"}: {outcome.state === "deferred" ? (outcome.deferralCause === "proxy" ? `Proxy authentication required. Sign in to the proxy and resume.${outcome.retryAt ? ` Earliest retry: ${new Date(outcome.retryAt).toLocaleString()}.` : ""}` : ["role", "authentication", "replication"].includes(outcome.deferralCause ?? "") ? "" : outcome.deferralCause === "throttle" && outcome.retryAt ? `Throttled by Microsoft Graph. Earliest retry: ${new Date(outcome.retryAt).toLocaleString()}.` : "Deferred before dispatch. Resume to continue.") : outcome.state === "uncertain" ? `The result is being confirmed.${outcome.retryAt ? ` Earliest retry: ${new Date(outcome.retryAt).toLocaleString()}.` : ""}` : `${outcome.state}.`} {outcome.targetId && <>Target ID: {outcome.targetId}. </>}{outcome.reason}{(() => {
-    // A recreated user has no sign-in until an admin sets it up in Entra.
-    const row = review?.rows.find(entry => entry.key === outcome.key)?.review, link = outcome.state === "applied" && row?.privilege === "create" && row.resource.type === "user" && outcome.targetId ? entraUserLink(outcome.targetId) : undefined
-    return link && <> <a href={inTenant(link.url, tenant.credentials.tenantId)} onClick={event => { event.preventDefault(); void bridge.app.openExternal(inTenant(link.url, tenant.credentials.tenantId)) }} className="text-blue-800 underline">Reset sign-in in Microsoft Entra</a></>
-  })()}</p>)}</div>
   const unfinished = savedPages.length > 0 && <div aria-label="Your unfinished saved restores" className="space-y-1"><p>Your unfinished saved restores</p>{savedPages.map(page => <Button key={page.runId} size="sm" variant="outline" disabled={busy} onClick={() => { invalidate(); setResumeId(page.runId); setInputCanDiscard(null) }}>{page.path}: {page.runId}</Button>)}</div>
-  if (savedOnly) return <div className="my-4 space-y-3 rounded-lg border p-4 text-sm">
-    <p className="font-medium">Saved directory restores</p>
-    <p>Confirm saved results even when the backup has been deleted. Confirmation only reads Microsoft Graph. Discard is available after every uncertain result is resolved and never undoes applied changes.</p>
-    <div className="flex flex-wrap items-end gap-2"><label>Saved directory page ID<input className="block w-full rounded border bg-card p-1" disabled={busy} value={resumeId} onChange={event => { invalidate(); setResumeId(event.target.value); setInputCanDiscard(null) }} /></label><Button size="sm" variant="outline" disabled={busy || !resumeId} onClick={() => void send("reconcile")}>Confirm saved page results</Button>{resumeId && inputCanDiscard !== false && <Button size="sm" variant="outline" disabled={busy} onClick={() => void send("discard", resumeId)}>Discard entered page</Button>}</div>
-    <AppMetadataRemovalNotice tenantId={tenant.credentials.tenantId} />
-    {unfinished}{resultRows}<p role="status" aria-live="polite">{message}</p>
-  </div>
   const folder = path.split("/")[1]!
   const device = folder === DEVICE_REVIEW_FOLDER
   const reviewLabel = folder === "Groups" ? "Review this group" : folder === "Users" ? "Review this user" : device ? "Review this device" : "Review directory restore"
@@ -242,7 +458,7 @@ export function DirectoryRestore({ tenant, backupId = "", path = "", active = tr
         {device && stage === "object" && <Button size="sm" disabled={busy || review.discarded || !selected || review.rows.some(({ review: row }) => row.deviceMatch?.status === "suggested" && !row.deviceMatch.candidates.some(candidate => candidate.id === candidateId))} onClick={() => void send("confirm-device")}>Confirm device match</Button>}
         {!privileged && !(device && stage === "object") && <div className="flex flex-wrap gap-2"><Button size="sm" disabled={busy || review.discarded || !selected} onClick={() => void send("restore")}>Execute approved changes or resume page</Button>{busy && activeRestore === review.runId && <Button size="sm" variant="outline" onClick={() => void send("cancel")}>Cancel directory restore</Button>}</div>}
       </>}
-      {resultRows}
+      {outcomes.length > 0 && <DirectoryOutcomeList outcomes={outcomes} rows={review?.rows} tenantId={tenant.credentials.tenantId} />}
       {folder === "Applications" && <AppMetadataRemovalNotice tenantId={tenant.credentials.tenantId} result={removal} />}
       {references.length > 0 && <div className="space-y-2"><p>Policies that still reference old IDs need review:</p>{references.map((reference, index) => <p className="break-all" key={index}>{reference.path}, {reference.property}. Old ID: {reference.mapping.source}. New ID: {reference.mapping.target}.</p>)}</div>}
       <p role="status" aria-live="polite">{message}</p>
