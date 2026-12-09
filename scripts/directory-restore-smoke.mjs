@@ -54,6 +54,8 @@ export async function checkDirectoryRestore({ check, evaluate, waitForCondition,
     })()`)
   }
   const click = async text => assert(await waitForCondition(`(() => { const button = [...${doc}.querySelectorAll('button')].find(b => b.innerText.trim().startsWith(${JSON.stringify(text)})); if (!button || button.disabled) return false; button.click(); return true; })()`), `${text} was unavailable`)
+  // Current/Restore lines and IDs sit behind each row's Details disclosure; innerText skips them while it is closed.
+  const openDetails = `${doc}.querySelectorAll('[aria-label="Directory changes"] details').forEach(d => { d.open = true })`
   const cleanup = async () => {
     await evaluate(`${frame}?.remove(); delete window.__directorySmokeFrame; delete window.__directoryRequests; delete window.__directoryConfirmCount`)
     await send("Emulation.clearDeviceMetricsOverride")
@@ -95,7 +97,7 @@ export async function checkDirectoryRestore({ check, evaluate, waitForCondition,
       assert(await evaluate(`[...${doc}.querySelectorAll('button')].find(b => b.innerText.startsWith('Execute approved')).disabled`), "unapproved page can execute")
       // The row has one Approve checkbox; the kinds it records are listed under "This approves:".
       assert(await evaluate(`(() => { const boxes = [...${doc}.querySelectorAll('[aria-label="Directory changes"] input[type="checkbox"]')]; const text = ${doc}.body.innerText; return boxes.length === 1 && boxes[0].closest('label').innerText.trim() === 'Approve' && !boxes[0].checked && text.includes('This approves:') && text.includes('Approve this individual change') && text.includes('Approve undoing the apparent security response') })()`), "the row does not offer one Approve checkbox listing both approvals")
-      await evaluate(`${doc}.querySelectorAll('[aria-label="Directory changes"] details').forEach(d => { d.open = true })`)
+      await evaluate(openDetails)
       assert(await evaluate(`${doc}.body.innerText.includes('Current: Not assigned now') && ${doc}.body.innerText.includes('Restore: Assigned after restore') && ${doc}.body.innerText.includes('undo a security response')`), "difference or security-response notice is missing")
       await send("Emulation.setDeviceMetricsOverride", { width: 1024, height: 900, deviceScaleFactor: 1, mobile: false })
       for (const dark of [false, true]) {
@@ -164,12 +166,12 @@ export async function checkDirectoryRestore({ check, evaluate, waitForCondition,
       await evaluate(`[...${doc}.querySelectorAll('button[aria-expanded]')].find(b => b.textContent.trim().startsWith('Applications')).click()`)
       await click("Review directory restore")
       await click("Preview directory changes")
-      assert(await waitForCondition(`${doc}.body.innerText.includes('Recovery app registration (application)')`), "application resource and type are missing")
+      assert(await waitForCondition(`(() => { ${openDetails}; return ${doc}.body.innerText.includes('Recovery app registration (application)') })()`), "application resource and type are missing")
       assert(await evaluate(`[...${doc}.querySelectorAll('button')].find(b => b.innerText.startsWith('Execute approved')).disabled`), "unapproved application page can execute")
       assert(await evaluate(`${doc}.body.innerText.includes('Only nonempty app registration name and description updates run. Everything else is blocked') && ${doc}.body.innerText.includes('SAML signing keys, provisioning secrets and all credentials')`), "application admitted updates or blocked credentials are missing")
       assert(await evaluate(`!${doc}.body.innerText.includes('Each owner, consent grant and app role assignment needs its own approval') && !${doc}.body.innerText.includes('Set up single sign-on')`), "application review contradicts its blocked operations")
       if (blocked) {
-        assert(await evaluate(`${doc}.body.innerText.includes('Blocked: Recycle-bin recovery is blocked') && ![...${doc}.querySelectorAll('label')].some(l => l.innerText.startsWith('Approve '))`), "blocked application row offers approval or has no refusal reason")
+        assert(await evaluate(`${doc}.body.innerText.includes('Blocked: Recycle-bin recovery is blocked') && ![...${doc}.querySelectorAll('label')].some(l => l.innerText.trim() === 'Approve')`), "blocked application row offers approval or has no refusal reason")
       } else {
         assert(await evaluate(`${doc}.body.innerText.includes('displayName') && ${doc}.body.innerText.includes('description') && ${doc}.body.innerText.includes('Current: Renamed app registration') && ${doc}.body.innerText.includes('Restore: Recovery app registration') && ${doc}.body.innerText.includes('Current: Changed description') && ${doc}.body.innerText.includes('Restore: Saved application description')`), "reviewed application metadata differences are missing")
       }
@@ -184,7 +186,7 @@ export async function checkDirectoryRestore({ check, evaluate, waitForCondition,
         await evaluate(`[...${doc}.querySelectorAll('button')].find(b => b.innerText.startsWith('Execute approved')).click()`)
         assert(await evaluate(`window.__directoryRequests.length === 1 && window.__directoryRequests[0].action === 'preview'`), "blocked application review sent an execution request")
       } else {
-        await evaluate(`[...${doc}.querySelectorAll('label')].find(l => l.innerText.startsWith('Approve this individual change')).querySelector('input').click()`)
+        await evaluate(`[...${doc}.querySelectorAll('label')].find(l => l.innerText.trim() === 'Approve').querySelector('input').click()`)
         if (temporary) {
           assert(await evaluate(`[...${doc}.querySelectorAll('label')].some(label => label.innerText.includes('Remove permissions added by this restore') && label.querySelector('input').checked)`), "the mandatory removal checkbox is missing")
           if (scenario === "verified") await wide("after-offer", "Temporary permission for app metadata restore")
@@ -229,10 +231,11 @@ export async function checkDirectoryRestore({ check, evaluate, waitForCondition,
       await click("Review directory restore")
       await click("Preview directory changes")
       assert(await waitForCondition(`${doc}.body.innerText.includes('Fixture reader (user)')`), "PIM principal did not resolve in the review")
+      await evaluate(openDetails)
       assert(await evaluate(`${doc}.body.innerText.includes('Entire tenant') && ${doc}.body.innerText.includes('Current: None') && ${doc}.body.innerText.includes('Saved in backup: Assigned until ' + new Date('2026-12-01T18:00:00Z').toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) + ' (UTC') && ${doc}.body.innerText.includes('Blocked: Restoring roles and PIM is not available yet. You can review what would change.') && ${doc}.body.innerText.includes('undo a security response') && ![...${doc}.querySelectorAll('button')].some(b => b.innerText.startsWith('Execute approved'))`), "PIM scope, saved end date or execution blocker is missing")
       await send("Emulation.setDeviceMetricsOverride", { width: 1024, height: 900, deviceScaleFactor: 1, mobile: false })
       for (const dark of [false, true]) {
-        await evaluate(`${doc}.documentElement.classList.toggle('dark', ${dark}); [...${doc}.querySelectorAll('strong')].find(b => b.innerText.includes('Fixture reader (user)')).scrollIntoView({ block: 'center' })`)
+        await evaluate(`${doc}.documentElement.classList.toggle('dark', ${dark}); [...${doc}.querySelectorAll('[aria-label="Directory changes"] p')].find(b => b.innerText.includes('Fixture reader (user)')).scrollIntoView({ block: 'center' })`)
         assert(await evaluate(`${doc}.documentElement.scrollWidth <= ${win}.innerWidth`), "PIM review overflows at 1024 pixels")
         await screenshot(`pim-restore-${dark ? 'dark' : 'light'}-1024`)
       }
