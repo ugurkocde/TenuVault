@@ -59,7 +59,7 @@ export async function checkDirectoryRestore({ check, evaluate, waitForCondition,
     await send("Emulation.clearDeviceMetricsOverride")
   }
 
-  await check("directory restore shows individual approvals and exact group choices in both themes at 1024 pixels", async () => {
+  await check("directory restore shows one approval per row and exact group choices in both themes at 1024 pixels", async () => {
     const backupId = "directory-restore", path = `${backupId}/Groups/00000000-0000-4000-8000-000000000010.json`
     try {
       await mountProFrame(`(route, body, reply) => {
@@ -85,22 +85,28 @@ export async function checkDirectoryRestore({ check, evaluate, waitForCondition,
       assert(await waitForCondition(`!![...${doc}.querySelectorAll('button[aria-expanded]')].find(b => b.textContent.trim().startsWith('Groups'))`), "directory picker did not load")
       await evaluate(`[...${doc}.querySelectorAll('button[aria-expanded]')].find(b => b.textContent.trim().startsWith('Groups')).click()`)
       await click("Review this group")
-      await evaluate(`(() => { const select = [...${doc}.querySelectorAll('select')].find(s => [...s.options].some(o => o.value === 'relationships')); select.value = 'relationships'; select.dispatchEvent(new ${win}.Event('change', { bubbles: true })); })()`)
+      assert(await evaluate(`(() => { const steps = [...${doc}.querySelectorAll('[aria-label="Recovery steps"] button')]; return steps.length === 2 && steps[0].getAttribute('aria-current') === 'step' && steps[0].innerText.startsWith('01 Bring back') && steps[1].innerText.startsWith('02 Members and owners') && !steps[1].hasAttribute('aria-current') })()`), "recovery steps are missing or the first step is not current")
+      assert(await evaluate(`![...${doc}.querySelectorAll('select')].some(s => [...s.options].some(o => o.value === 'relationships'))`), "the stage select is still offered")
+      await evaluate(`${doc}.querySelectorAll('[aria-label="Recovery steps"] button')[1].click()`)
+      assert(await waitForCondition(`${doc}.querySelectorAll('[aria-label="Recovery steps"] button')[1].getAttribute('aria-current') === 'step'`), "the relationships step did not become current")
       assert(await waitForCondition(`${doc}.body.innerText.includes('Exact membership for this group')`), "per-group exact choice is missing")
       await click("Preview directory changes")
-      assert(await waitForCondition(`${doc}.body.innerText.includes('Recovery member (user)')`), "resolved principal is missing")
+      assert(await waitForCondition(`${doc}.body.innerText.includes('Add Recovery member to Recovery security group')`), "resolved principal is missing")
       assert(await evaluate(`[...${doc}.querySelectorAll('button')].find(b => b.innerText.startsWith('Execute approved')).disabled`), "unapproved page can execute")
-      assert(await evaluate(`${doc}.body.innerText.includes('Current: Not assigned now') && ${doc}.body.innerText.includes('Restore: Assigned after restore') && ${doc}.body.innerText.includes('undo a security response')`), "difference or security-response approval is missing")
+      // The row has one Approve checkbox; the kinds it records are listed under "This approves:".
+      assert(await evaluate(`(() => { const boxes = [...${doc}.querySelectorAll('[aria-label="Directory changes"] input[type="checkbox"]')]; const text = ${doc}.body.innerText; return boxes.length === 1 && boxes[0].closest('label').innerText.trim() === 'Approve' && !boxes[0].checked && text.includes('This approves:') && text.includes('Approve this individual change') && text.includes('Approve undoing the apparent security response') })()`), "the row does not offer one Approve checkbox listing both approvals")
+      await evaluate(`${doc}.querySelectorAll('[aria-label="Directory changes"] details').forEach(d => { d.open = true })`)
+      assert(await evaluate(`${doc}.body.innerText.includes('Current: Not assigned now') && ${doc}.body.innerText.includes('Restore: Assigned after restore') && ${doc}.body.innerText.includes('undo a security response')`), "difference or security-response notice is missing")
       await send("Emulation.setDeviceMetricsOverride", { width: 1024, height: 900, deviceScaleFactor: 1, mobile: false })
       for (const dark of [false, true]) {
         await evaluate(`${doc}.documentElement.classList.toggle('dark', ${dark}); [...${doc}.querySelectorAll('button')].find(b => b.innerText.startsWith('Execute approved')).scrollIntoView({ block: 'center' })`)
         assert(await evaluate(`${doc}.documentElement.scrollWidth <= ${win}.innerWidth`), "directory review overflows at 1024 pixels")
         await screenshot(`directory-restore-${dark ? 'dark' : 'light'}-1024`)
       }
-      await evaluate(`[...${doc}.querySelectorAll('label')].filter(l => l.innerText.startsWith('Approve ')).forEach(l => l.querySelector('input').click())`)
+      await evaluate(`[...${doc}.querySelectorAll('label')].filter(l => l.innerText.trim() === 'Approve').forEach(l => l.querySelector('input').click())`)
       await click("Execute approved changes")
       assert(await waitForCondition(`${doc}.body.innerText.includes('Directory page completed')`), "directory result did not appear")
-      assert(await evaluate(`window.__directoryRequests[1].runId === 'reviewed-directory-page' && window.__directoryRequests[1].fingerprint === 'bound-directory-page' && window.__directoryRequests[1].approvals.member.length === 2`), "directory execution was not bound to individual approvals")
+      assert(await evaluate(`window.__directoryRequests[1].runId === 'reviewed-directory-page' && window.__directoryRequests[1].fingerprint === 'bound-directory-page' && JSON.stringify(window.__directoryRequests[1].approvals) === JSON.stringify({ member: ['directory-item', 'security-response'] })`), "directory execution was not bound to the one approval and both of its kinds")
       await click("Confirm this page's results")
       assert(await waitForCondition(`${doc}.body.innerText.includes('Throttled by Microsoft Graph. Earliest retry:') && ${doc}.body.innerText.includes('The result is being confirmed. Earliest retry:')`), "directory deferred and uncertain wording is missing")
       assert(await evaluate(`![...${doc}.querySelectorAll('button')].some(b => b.innerText === 'Discard saved restore')`), "uncertain page offers discard")
