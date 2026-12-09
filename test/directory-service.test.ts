@@ -3300,6 +3300,37 @@ it("defers exact removal for a Conditional Access collection with the wrong cont
   expect(env.writes).toEqual([`DELETE groups/${resource}/members/${id(100)}/$ref`])
 })
 
+it.each([
+  { name: "an applied, acknowledged recycle restore", change: {}, deferred: true },
+  { name: "a recycle restore that was never acknowledged", change: { acknowledged: undefined, acknowledgedAt: undefined }, deferred: false },
+  { name: "a recycle restore that was not applied", change: { state: "failed" }, deferred: false },
+  { name: "a recycle restore acknowledged before the replication window", change: { acknowledgedAt: Date.now() - 31 * 60_000 }, deferred: false },
+])("defers a missing-object 404 right after $name only inside the replication window", async ({ change, deferred }) => {
+  const env = world(1, true), original = env.fetcher.getMockImplementation()!, target = id(900)
+  const connection = vi.fn(env.connection)
+  const service = () => new DirectoryRestoreService(env.store, new RecoveryAccounts(env.store), connection, connection, env.fetcher, () => [], env.settings)
+  const created = await service().prepare(tenant, env.request, options, env.read)
+  expect(await service().execute(tenant, { ...env.request, runId: created.runId }, created.fingerprint, { [created.rows[0]!.key]: created.rows[0]!.review.approvals })).toMatchObject({ outcomes: [{ state: "applied", targetId: target }] })
+  // The journal now says the object came back from the recycle bin instead of being created.
+  const journalKey = `restore.directory.${tenant}.${created.runId}.batch.0.restore.guarded.${tenant}`, journal = JSON.parse(env.data.get(journalKey)!)
+  const entry = journal.runs[created.runId].entries[0]
+  expect(entry).toMatchObject({ state: "applied", acknowledged: true })
+  entry.step.directory.action = "recycle"; entry.step.operation = "update"; entry.step.desired = { restored: true }
+  for (const [field, value] of Object.entries(change)) { if (value === undefined) delete entry[field]; else entry[field] = value }
+  env.data.set(journalKey, JSON.stringify(journal))
+  env.fetcher.mockImplementation((input, init) => {
+    const url = new URL(String(input))
+    if (url.pathname === `/beta/groups/${target}/members/$ref` && init?.method === "POST") return Promise.resolve(Response.json({ error: { code: "Request_ResourceNotFound", message: "Sensitive replication response" } }, { status: 404 }))
+    url.pathname = url.pathname.replace(`/groups/${target}/`, `/groups/${resource}/`)
+    return original(url, init)
+  })
+  const page = await service().prepare(tenant, env.request, { ...options, stage: "relationships" }, env.read)
+  const request = { ...env.request, runId: page.runId }, approvals = { [page.rows[0]!.key]: page.rows[0]!.review.approvals }
+  const result = await service().execute(tenant, request, page.fingerprint, approvals)
+  if (deferred) expect(result).toMatchObject({ failed: 0, outcomes: [{ state: "deferred", deferralCause: "replication", reason: expect.stringContaining("replicating") }] })
+  else expect(result.outcomes[0]).not.toMatchObject({ state: "deferred", deferralCause: "replication" })
+})
+
 it("defers a recreated group's member add during replication and sends once on checked resume", async () => {
   const env = world(1, true), original = env.fetcher.getMockImplementation()!, target = id(900)
   const connection = vi.fn(env.connection)

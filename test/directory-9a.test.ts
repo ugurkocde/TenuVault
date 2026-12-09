@@ -126,6 +126,9 @@ for (const action of ["create", "update", "recycle", "invite", "member", "owner"
     const state = result.run.entries[0]!.state
     expect(state).toBe(outcome === "refused" ? "failed" : outcome === "stale" ? "blocked" : outcome === "unapproved" ? "failed-before-send" : "applied")
     expect(writes).toBe(["stale", "unapproved"].includes(outcome) ? 0 : outcome === "throttled" ? 2 : 1)
+    // An applied recycle restore is acknowledged, so the replication window can defer follow-up reads of the restored object.
+    // A write reconciled after a lost answer is not acknowledged, as for every other update.
+    if (action === "recycle" && state === "applied" && outcome !== "timeout") expect(result.run.entries[0]).toMatchObject({ acknowledged: true, acknowledgedAt: expect.any(Number) })
     if (secret) { expect(secret.length).toBeGreaterThan(60); expect([...saved.values.values()].join()).not.toContain(secret); expect([...saved.values.values()].join()).not.toContain("passwordProfile") }
   }))
 })
