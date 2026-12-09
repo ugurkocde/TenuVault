@@ -90,6 +90,24 @@ TenuVault also takes care of these details:
 * Enrollment configurations and terms and conditions do not accept exclusion assignments, so exclusions are left out for those types.
 * When the settings match but only the assignments differ, the item is labelled **Skip** with assignments off, and **Overwrite the current version** with assignments on.
 
+### Missing assigned groups
+
+With **Restore assignments** on, the review step checks every Entra group that the selected items assign or exclude, and lists them under **Assigned Entra groups**. This works only when you restore into the backup's tenant, not with **Copy to other tenants instead**. It is separate from the [**Groups** area](/restore/identity/#groups), which restores group objects one at a time.
+
+Each group gets one status:
+
+* **Exists**: the group is still in the tenant and keeps its ID.
+* **To remap**: the group is gone, but another group has the same name. The assignment can point to that group.
+* **To recreate**: the group is gone and the backup holds a snapshot that can be recreated.
+* **Cannot recreate**: the group is gone and the snapshot cannot be recreated. Groups synced from on-premises, distribution groups and mail-enabled security groups cannot be created through Microsoft Graph.
+* **Missing without snapshot**: the group is gone and the backup has no snapshot, for example because it was made before this feature or without group read access. The assignment keeps its original ID.
+
+For **To remap** and **To recreate**, choose **Remap to** a same-name group, **Recreate from backup snapshot** or **Leave original ID as-is (skip)**. A same-name match is preselected for remap. Recreate is preselected when the app registration can write groups, otherwise skip. Select the confirmation checkbox before you restore. TenuVault creates or remaps the groups first, then writes the assignments with the new IDs.
+
+A recreated group gets a new ID, the saved name, description, type and alias, and, for a dynamic group, its saved membership rule with processing paused only if it was paused. Static members are added back when they still exist. Missing members are listed, and an incomplete snapshot is flagged. Dynamic group members follow the rule, and owners are not restored. If the alias is taken, TenuVault retries once with a suffix. A retried restore reuses the group an earlier run created.
+
+Recreating groups needs the delegated `Group.ReadWrite.All` permission, which the setup script adds only with `-IncludeGroupRestore`. See the [setup script parameters](/getting-started/app-registration/#parameters) and [permissions](/security/permissions/). Without it, **Recreate from backup snapshot** is unavailable and remapping still works. Without group read access, the groups cannot be checked and assignments keep their original IDs.
+
 ### Types that need assignments reconciled in Intune
 
 When you choose **Replace in place**, the wizard shows this note:
