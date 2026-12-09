@@ -5,7 +5,6 @@ import { Button } from "~/components/ui/button"
 import { Checkbox } from "~/components/ui/checkbox"
 import { cn } from "~/lib/utils"
 import { DEFAULT_SELECTION, type ServiceSelection } from "../../shared/services/modules"
-import { INTUNE_TYPES } from "../../shared/intune/registry"
 import { includedTypes, normalizeScope, presetOf, scopeForPreset, type BackupScope, type ScopePreset } from "../../shared/intune/scope"
 
 import { BACKUP_SERVICE_AREAS } from "../lib/backup-service"
@@ -51,7 +50,7 @@ export function BackupScopePicker({ selection = DEFAULT_SELECTION, value, onChan
     setCustom(id === "custom")
     // Switching to Custom starts with nothing selected; a saved custom scope keeps its selection.
     if (id === "custom") {
-      if (selectedPreset !== "custom") onChange(normalizeScope({ excluded: INTUNE_TYPES.map((type) => type.folder) }))
+      if (selectedPreset !== "custom") setExcluded(available.map((type) => type.folder), true)
     } else onChange(scopeForPreset(id))
   }
 
