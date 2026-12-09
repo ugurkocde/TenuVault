@@ -31,9 +31,11 @@
   },
   "dependencies": {
     "@azure/msal-node": "^7.2.3",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@xmldom/xmldom": "^0.9.12",
     "electron-updater": "^6.8.11",
-    "jspdf": "^4.2.1"
+    "jspdf": "^4.2.1",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@dnd-kit/core": "^6.3.1",

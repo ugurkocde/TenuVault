@@ -6,6 +6,7 @@ import { isFailedItemBackup } from "./backup-names"
 /** Per item fingerprints a backup's metadata.json holds, keyed by "<type folder>/<Intune ID>". */
 export type BackupItems = Record<string, {
   file: string
+  displayName?: string
   hash: string
   sha256?: string
   /**

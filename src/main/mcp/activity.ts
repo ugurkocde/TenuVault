@@ -1,0 +1,37 @@
+export interface McpActivityEntry {
+  id: string
+  timestamp: string
+  clientName: string
+  clientNameUnverified: true
+  tool: string
+  tenantId?: string
+  status: "completed" | "failed"
+  summary: string
+}
+
+export function plainText(value: string, limit: number): string {
+  return value.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "").slice(0, limit)
+}
+
+export class McpActivity {
+  private cursor = 0
+  private readonly entries: McpActivityEntry[] = []
+
+  record(entry: Omit<McpActivityEntry, "clientNameUnverified" | "timestamp">): void {
+    this.entries[this.cursor] = {
+      ...entry,
+      timestamp: new Date().toISOString(),
+      clientName: plainText(entry.clientName, 100),
+      clientNameUnverified: true,
+      tool: plainText(entry.tool, 80),
+      summary: plainText(entry.summary, 240),
+    }
+    this.cursor = (this.cursor + 1) % 100
+  }
+
+  recent(tenantId: string, limit: number, since?: string, action?: string): McpActivityEntry[] {
+    const entries = [...this.entries.slice(this.cursor), ...this.entries.slice(0, this.cursor)].reverse()
+    return entries.filter(entry => entry.tenantId === tenantId &&
+      (!since || entry.timestamp >= since) && (!action || entry.tool === action)).slice(0, limit)
+  }
+}

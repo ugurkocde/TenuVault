@@ -1,3 +1,9 @@
+import { McpActivity } from "./mcp/activity"
+import { readMcpConfig } from "./mcp/config"
+import { mcpBackupRoute } from "./mcp/read-backup-route"
+import { McpRouteAdapter } from "./mcp/route-adapter"
+import { LocalMcpServer } from "./mcp/server"
+import { registerMcpTools } from "./mcp/tools"
 import { WATCHER_ALERTS_SCHEMA } from "../shared/notifications/alerts"
 import { stagedPackActions } from "./auth/staged-pack-actions"
 import { discoverAzureResources } from "../shared/azure-discovery"
@@ -1013,6 +1019,7 @@ async function bootstrap(): Promise<void> {
     saveDownload: response => saveArchiveResponse(response, name => dialog.showSaveDialog(mainWindow!, { title: "Export backup", defaultPath: name, filters: [{ name: "Large backup archive", extensions: ["tar"] }] }), saveLabDownload),
     routes: {
       ...routes,
+      "/api/mcp/read-backup": mcpBackupRoute,
       "/api/list-backups": { POST: request => listBackups(request, (tenant, account, runId) => {
         if (engine.isRunActive(tenant, account, runId)) return "running"
         if (runHistory.owns(tenant, account, runId)) return "incomplete"
@@ -1055,6 +1062,7 @@ async function bootstrap(): Promise<void> {
       if (!clientId && !connections.needsSignInMethod(tenantId)) return null
       return {
         name: backupTenantLabel(tenant),
+        defaultDomain: tenant.domain,
         clientId,
         storageAccountName: tenant.resources.storageAccountName,
         subscriptionId: tenant.resources.subscriptionId,
@@ -2780,6 +2788,40 @@ async function bootstrap(): Promise<void> {
   tickScheduler = () => {
     if (!headless) void scheduler.tick().catch(() => console.warn("[backup-scheduler] Tick failed."))
   }
+  const mcpActivity = new McpActivity()
+  const mcpAdapter = new McpRouteAdapter({
+    host,
+    tenants: connectedTenantIds,
+    profile: featureDeps.tenant,
+    requireEntitlement: tenantId => license.requireEntitlement(tenantId),
+  })
+  const mcp = new LocalMcpServer({
+    userData,
+    channel: __TV_LAB_BUILD__ ? "lab" : "stable",
+    port: __TV_LAB_BUILD__ ? 47622 : 47621,
+    serverName: __TV_LAB_BUILD__ ? "tenuvault-lab" : "tenuvault",
+    version: app.getVersion(),
+    config: () => readMcpConfig(appStore),
+    requireEntitlement: () => mcpAdapter.requireAnyPlan(),
+    registerTools: server => registerMcpTools(server, {
+      adapter: mcpAdapter,
+      activity: mcpActivity,
+      tenantInfo: tenantId => ({
+        defaultDomain: tenantProfile(tenantId)?.defaultDomain,
+        isActive: selectedTenant(connections.activeProfiles(), appStore.get(`${RENDERER_STORAGE_PREFIX}tenuvault_selected_tenant`))?.toLowerCase() === tenantId,
+        authState: accounts.get(tenantId) ? "signed_in" : "sign_in_required",
+        hasWriteScopes: connections.get(tenantId)?.graphScopes?.some(scope => /\.ReadWrite(?:\.All)?$/i.test(scope)) ?? null,
+        disclaimerAccepted: !disclaimer.required([tenantId]),
+      }),
+    }),
+  })
+  app.on("before-quit", () => {
+    try { mcp.stop() } catch { console.warn("[mcp] Could not remove the runtime file.") }
+  })
+  void mcp.start().catch(error => {
+    console.warn(error instanceof PlanRequired ? `[mcp] ${error.message}` : "[mcp] The local server could not start.")
+  })
+
   const prepareInteractive = async () => {
     if (canEncrypt()) {
       const store = openStore(join(userData, "drift-results.bin"), cipher, "saved drift results are kept as a backup copy and start empty; the next drift scan saves new ones. Tenant access and your license are not affected.")

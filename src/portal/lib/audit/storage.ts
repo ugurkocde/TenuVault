@@ -425,8 +425,14 @@ export class AuditStorageService {
       const timestamp = new Date(entry.timestamp).getTime()
       return timestamp >= startTime && timestamp <= endTime
     })
-    if (filter.tenantId) filteredEntries = entriesForTenant(filteredEntries, filter.tenantId)
+    if (filter.tenantId) {
+      filteredEntries = entriesForTenant(filteredEntries, filter.tenantId)
+      if (filter.requireTenantStamp) filteredEntries = filteredEntries.filter(entry => !!entry.user.tenantId)
+    }
     
+    const action = filter.action?.toLowerCase()
+    if (action) filteredEntries = filteredEntries.filter(entry => entry.action.toLowerCase() === action)
+
     if (filter.eventTypes?.length) {
       filteredEntries = filteredEntries.filter(e => filter.eventTypes!.includes(e.eventType))
     }

@@ -4,6 +4,8 @@ import type { RestoreConnection } from "../restore/service"
 import type { AuditBinding } from "./audit-sink"
 
 export interface ExecutionMetadata {
+  trigger?: "mcp"
+  correlationId?: string
   /** Tenant client IDs captured when the operation is admitted. */
   connections?: ReadonlyMap<string, string | undefined>
   /** Add validated participants loaded from a stored operation. */

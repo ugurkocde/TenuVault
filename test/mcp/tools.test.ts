@@ -1,0 +1,303 @@
+import { afterEach, describe, expect, it, vi } from "vitest"
+import { Client } from "@modelcontextprotocol/sdk/client/index.js"
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
+import { CallToolResultSchema, type CallToolResult } from "@modelcontextprotocol/sdk/types.js"
+import { INTERNAL_API_ORIGIN, DELEGATED_CLIENT_SECRET, localStorageAccountName } from "../../src/shared/constants"
+import { indexPath } from "../../src/shared/large-backup"
+import type { Plan } from "../../src/shared/plans"
+import { ApiHost } from "../../src/main/api/host"
+import { executionMetadata } from "../../src/main/api/execution-metadata"
+import { McpActivity } from "../../src/main/mcp/activity"
+import { mcpBackupRoute } from "../../src/main/mcp/read-backup-route"
+import { McpRouteAdapter } from "../../src/main/mcp/route-adapter"
+import { registerMcpTools } from "../../src/main/mcp/tools"
+import { POST as listBackups } from "../../src/portal/app/api/list-backups/route"
+import { POST as listBackupContents } from "../../src/portal/app/api/list-backup-contents/route"
+import { POST as backupChanges } from "../../src/portal/app/api/backup-changes/route"
+
+const TENANT_A = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+const TENANT_B = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+const CLIENT = "cccccccc-cccc-cccc-cccc-cccccccccccc"
+const OLD = "backup-2026-10-01-120000"
+const CURRENT = "backup-2026-10-02-120000"
+const LARGE = "backup-large-2026-10-02-120000"
+const FOLDER = "DeviceConfigurations"
+const LARGE_FOLDER = "Groups"
+const LARGE_ITEM = "dddddddd-dddd-dddd-dddd-dddddddddddd"
+const ITEM_ID = "policy-1"
+const SCRIPT = "test script body"
+const PASSWORD = "test password value"
+
+function snapshot(value: string) {
+  return { id: ITEM_ID, displayName: "Example policy", settingMode: value, scriptContent: SCRIPT, wifiPassword: PASSWORD,
+    assignments: [{ id: "assignment", target: { "@odata.type": "#microsoft.graph.allDevicesAssignmentTarget" } }] }
+}
+
+function metadata(tenant: string, value: string) {
+  return {
+    TenantId: tenant, Status: "Success", Scope: { Included: [FOLDER] }, ItemCounts: { [FOLDER]: 1 },
+    Items: { [`${FOLDER}/${ITEM_ID}`]: { file: "Example policy.json", hash: value } },
+  }
+}
+
+const closers: Array<() => Promise<void>> = []
+afterEach(async () => {
+  for (const close of closers.splice(0)) await close()
+  vi.unstubAllGlobals()
+})
+
+async function fixture() {
+  let tenants = [TENANT_A, TENANT_B]
+  const plans = new Map<string, Plan>([[TENANT_A, "pro"], [TENANT_B, "community"]])
+  const activity = new McpActivity()
+  const metadataSeen: Array<{ trigger?: string; correlationId?: string; tenantId: string; clientId?: string }> = []
+  const auditFilter = vi.fn()
+  const audit = async (request: Request) => {
+    const body = await request.json()
+    auditFilter(body.filter)
+    return Response.json({ data: [{ id: "test-audit", tenantId: body.tenantId, clientSecret: "hidden" }], filter: body.filter })
+  }
+  const bind = vi.fn((ids: readonly string[]) => new Map(ids.map(id => [id, CLIENT])))
+  const host = new ApiHost({
+    bindConnections: bind,
+    guard: async request => {
+      const body = await request.clone().json()
+      expect(body.clientSecret).toBe(DELEGATED_CLIENT_SECRET)
+      expect(body.appId).toBe(CLIENT)
+      expect(body.storageAccountName).toBe(localStorageAccountName(body.tenantId))
+      return null
+    },
+    onHandled: (_request, body, _response, metadata) => {
+      const { tenantId } = JSON.parse(body)
+      metadataSeen.push({ trigger: metadata?.trigger, correlationId: metadata?.correlationId, tenantId, clientId: metadata?.connections?.get(tenantId) })
+    },
+    routes: {
+      "/api/list-backups": { POST: async request => {
+        expect(executionMetadata.getStore()?.trigger).toBe("mcp")
+        const { tenantId } = await request.json()
+        const backups = tenantId === TENANT_A ? [
+          { id: CURRENT, timestamp: "2026-10-02T12:00:00Z", status: "Success", companionId: LARGE },
+          { id: OLD, timestamp: "2026-10-01T12:00:00Z", status: "Success" },
+        ] : []
+        return Response.json({ backups })
+      } },
+      "/api/mcp/read-backup": mcpBackupRoute,
+      "/api/audit/logs": { POST: audit },
+      "/api/list-backup-contents": { POST: listBackupContents },
+      "/api/backup-changes": { POST: backupChanges },
+    },
+  })
+  const adapter = new McpRouteAdapter({
+    host,
+    tenants: () => tenants,
+    profile: id => ({ tenantId: id, name: "Synthetic fixture", clientId: CLIENT, storageAccountName: localStorageAccountName(id) }),
+    requireEntitlement: async id => {
+      const plan = plans.get(id)
+      if (!plan) throw new Error("Expired license.")
+      return plan
+    },
+  })
+
+  let scopes = "DeviceManagementConfiguration.Read.All"
+  let signedIn = true
+  const fetchCalls: string[] = []
+  const fakeFetch: typeof fetch = async (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : input)
+    const path = decodeURIComponent(url.pathname)
+    fetchCalls.push(url.href)
+    if (url.hostname === "login.microsoftonline.com") {
+      const scope = init?.body instanceof URLSearchParams ? init.body.get("scope") : null
+      if (scope?.includes("storage.azure.com")) return Response.json({ access_token: "storage-fixture" })
+      return signedIn
+        ? Response.json({ access_token: `header.${Buffer.from(JSON.stringify({ scp: scopes })).toString("base64url")}.sig` })
+        : Response.json({ error: "interaction_required" }, { status: 401 })
+    }
+    if (url.hostname === "graph.microsoft.com") {
+      expect(init?.method).toBe("GET")
+      if (path.endsWith("/auditEvents")) return Response.json({ value: [{
+        id: "event", activityDateTime: "2026-10-02T10:00:00Z", activity: "Patch DeviceConfiguration",
+        activityOperationType: "Patch", activityResult: "Success", category: "DeviceConfiguration",
+        actor: { applicationDisplayName: "Test automation" }, resources: [{ displayName: "Example policy", resourceId: ITEM_ID }],
+      }] })
+      if (path.endsWith("/assignments")) return Response.json({ value: [] })
+      if (path.endsWith(`/${ITEM_ID}`)) return Response.json({ ...snapshot("live"), assignments: [] })
+      return Response.json({ value: [] })
+    }
+    expect(url.hostname.endsWith(".blob.core.windows.net")).toBe(true)
+    if (url.searchParams.has("comp")) {
+      const ids = url.searchParams.get("prefix") === "backup-large-" ? [LARGE] : [CURRENT, OLD]
+      return new Response(`<EnumerationResults><Blobs>${ids.map(id => `<BlobPrefix><Name>${id}/</Name></BlobPrefix>`).join("")}</Blobs><NextMarker /></EnumerationResults>`)
+    }
+    if (path.endsWith(`/${LARGE}/metadata.json`)) return Response.json({
+      TenantId: TENANT_A, Status: "Success", Scope: { Included: [LARGE_FOLDER] }, Items: {},
+      LargeItems: { [LARGE_FOLDER]: { version: 1, count: 1, shards: 1, complete: true } },
+    })
+    if (path.endsWith(`/${LARGE}/${indexPath(LARGE_FOLDER, 0)}`)) return Response.json([
+      { id: LARGE_ITEM, file: `${LARGE_ITEM}.json`, hash: "a".repeat(22), displayName: "Indexed group" },
+    ])
+    if (path.endsWith(`/${LARGE_FOLDER}/${LARGE_ITEM}.json`)) return Response.json({ id: LARGE_ITEM, displayName: "Indexed group" })
+    for (const [id, value] of [[CURRENT, "after"], [OLD, "before"]] as const) {
+      if (path.endsWith(`/${id}/metadata.json`)) return Response.json(metadata(TENANT_A, value))
+      if (path.endsWith(`/${id}/${FOLDER}/Example policy.json`)) return Response.json(snapshot(value))
+    }
+    return new Response(null, { status: 404 })
+  }
+  vi.stubGlobal("fetch", fakeFetch)
+
+  const server = new McpServer({ name: "test", version: "1" })
+  registerMcpTools(server, { adapter, activity, tenantInfo: () => ({ isActive: true, authState: "signed_in", disclaimerAccepted: true }) })
+  const client = new Client({ name: "Test\u202e client", version: "1" })
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+  await server.connect(serverTransport)
+  await client.connect(clientTransport)
+  closers.push(() => client.close(), () => server.close())
+  const call = async (name: string, args: Record<string, unknown> = {}): Promise<CallToolResult> =>
+    await client.callTool({ name, arguments: args }, CallToolResultSchema) as CallToolResult
+  return {
+    call, client, adapter, metadataSeen, host, bind, auditFilter, plans, activity, fetchCalls,
+    setTenants: (ids: string[]) => { tenants = ids },
+    setScopes: (value: string) => { scopes = value },
+    setSignedIn: (value: boolean) => { signedIn = value },
+  }
+}
+
+describe("MCP read tool integration", () => {
+  it("advertises exactly nine read tools with the live comparison marked open-world", async () => {
+    const { client } = await fixture()
+    const { tools } = await client.listTools()
+    expect(tools.map(tool => tool.name).sort()).toEqual([
+      "compare_backup_with_live", "diff_backups", "get_audit_log", "get_backup_details", "get_policy_snapshot",
+      "list_backups", "list_tenants", "search_policies", "what_changed_since_previous",
+    ])
+    for (const tool of tools) expect(tool.annotations).toEqual({
+      readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: tool.name === "compare_backup_with_live",
+    })
+  })
+
+  it("checks entitlement on every call, requires explicit tenant selection and tags canonical dispatch", async () => {
+    const { call, adapter, plans, setTenants, metadataSeen, bind } = await fixture()
+    await expect(adapter.requireAnyPlan()).resolves.toBeUndefined()
+    const tenants = await call("list_tenants")
+    expect(tenants.structuredContent?.tenants).toEqual([expect.objectContaining({ tenantId: TENANT_A, plan: "pro", storageType: "local" })])
+    expect((await call("list_backups")).structuredContent).toMatchObject({ status: 400, error: expect.stringContaining("explicit tenantId") })
+    expect((await call("list_backups", { tenantId: TENANT_B })).structuredContent).toMatchObject({ status: 402, error: expect.stringContaining("Upgrade") })
+    expect((await call("list_backups", { tenantId: "incorrect" })).structuredContent).toMatchObject({ status: 400 })
+    const backups = await call("list_backups", { tenantId: TENANT_A.toUpperCase(), limit: 1 })
+    expect(backups.structuredContent).toMatchObject({ backups: [{ backupId: CURRENT, companionBackupId: LARGE }], nextCursor: "1" })
+    const correlationId = backups.structuredContent?.correlationId
+    expect(metadataSeen).toContainEqual({ trigger: "mcp", correlationId, tenantId: TENANT_A, clientId: CLIENT })
+    expect(bind).toHaveBeenLastCalledWith([TENANT_A])
+
+    setTenants([TENANT_A])
+    expect((await call("list_backups")).isError).toBeUndefined()
+    plans.delete(TENANT_A)
+    expect((await call("list_backups")).structuredContent).toMatchObject({ status: 402 })
+    expect((await call("list_tenants")).structuredContent).toMatchObject({ status: 402 })
+    await expect(adapter.requireAnyPlan()).rejects.toMatchObject({ feature: "mcpServer" })
+    plans.set(TENANT_A, "msp")
+    await expect(adapter.requireAnyPlan()).resolves.toBeUndefined()
+  })
+
+  it("reads ordinary and large inventories and only opens snapshots admitted by those indexes", async () => {
+    const { call, plans, fetchCalls, host } = await fixture()
+    const details = await call("get_backup_details", { tenantId: TENANT_A, backupId: CURRENT })
+    expect(details.structuredContent).toMatchObject({ backupId: CURRENT, items: [{ folder: FOLDER, itemId: ITEM_ID, fingerprint: "after" }] })
+    const result = await call("get_policy_snapshot", { tenantId: TENANT_A, backupId: CURRENT, itemId: ITEM_ID, folder: FOLDER, includeRawJson: true })
+    expect(result.structuredContent).toMatchObject({
+      displayName: "Example policy", assignments: { count: 1 },
+      rawJson: { wifiPassword: "[redacted by MCP policy]", scriptContent: "[redacted by MCP policy]" },
+    })
+    expect(JSON.stringify(result)).not.toContain(SCRIPT)
+    expect(JSON.stringify(result)).not.toContain(PASSWORD)
+    const large = await call("get_backup_details", { tenantId: TENANT_A, backupId: LARGE })
+    expect(large.structuredContent).toMatchObject({ layout: "large", items: [{ itemId: LARGE_ITEM, displayName: "Indexed group" }] })
+    const indexed = await call("get_policy_snapshot", { tenantId: TENANT_A, backupId: LARGE, itemId: LARGE_ITEM, folder: LARGE_FOLDER })
+    expect(indexed.structuredContent).toMatchObject({ displayName: "Indexed group" })
+    const foreign = fetchCalls.length
+    plans.set(TENANT_B, "msp")
+    expect((await call("get_policy_snapshot", { tenantId: TENANT_B, backupId: CURRENT, folder: FOLDER, itemId: ITEM_ID })).structuredContent).toMatchObject({ status: 403 })
+    expect(fetchCalls.slice(foreign).every(url => !url.includes("Example%20policy.json"))).toBe(true)
+    expect((await call("get_policy_snapshot", { tenantId: TENANT_A, backupId: CURRENT, folder: FOLDER, itemId: "../metadata.json" })).isError).toBe(true)
+    const untrusted = await host.dispatch(new Request(INTERNAL_API_ORIGIN + "/api/mcp/read-backup", {
+      method: "POST", body: JSON.stringify({ tenantId: TENANT_A, appId: CLIENT, clientSecret: DELEGATED_CLIENT_SECRET,
+        storageAccountName: localStorageAccountName(TENANT_A), trigger: "mcp", operation: "details", backupId: CURRENT }),
+    }))
+    expect(untrusted.status).toBe(403)
+  })
+
+  it("searches the latest complete backup and compares past snapshots with optional attribution", async () => {
+    const { call, fetchCalls, setScopes } = await fixture()
+    const search = await call("search_policies", { tenantId: TENANT_A, query: "after", searchSettingValues: true })
+    expect(search.structuredContent).toMatchObject({ matches: [{ backupId: CURRENT, matchSource: "settingValue", snippet: "after" }], truncated: false })
+    const indexed = await call("search_policies", { tenantId: TENANT_A, query: "indexed", folder: LARGE_FOLDER })
+    expect(indexed.structuredContent).toMatchObject({ matches: [{ backupId: LARGE, itemId: LARGE_ITEM, matchSource: "displayName" }] })
+    const diffArgs = { tenantId: TENANT_A, baseBackupId: OLD, targetBackupId: CURRENT, folder: FOLDER }
+    const diff = await call("diff_backups", diffArgs)
+    expect(diff.structuredContent).toMatchObject({ summary: { modified: 1, added: 0, removed: 0, unchanged: 0 },
+      changes: [{ itemId: ITEM_ID, fields: [{ field: "settingMode", oldValue: "before", newValue: "after" }] }] })
+    const previous = await call("what_changed_since_previous", { tenantId: TENANT_A, folder: FOLDER })
+    expect(previous.structuredContent).toMatchObject({ comparedWith: OLD, baselineByFolder: { [FOLDER]: OLD }, summary: { modified: 1 } })
+    expect(fetchCalls.some(url => url.includes("auditEvents"))).toBe(false)
+
+    const unavailable = await call("diff_backups", { ...diffArgs, includeActors: true })
+    expect(unavailable.structuredContent).toHaveProperty("attributionWarning")
+    expect(fetchCalls.some(url => url.includes("auditEvents"))).toBe(false)
+    setScopes("DeviceManagementConfiguration.Read.All AuditLog.Read.All")
+    const attributed = await call("diff_backups", { ...diffArgs, includeActors: true })
+    expect(attributed.structuredContent).toMatchObject({ actors: [{ id: `${FOLDER}/${ITEM_ID}`, actor: "Test automation" }] })
+  })
+
+  it("reports missing Graph scopes or sign-in and reads tenant audit entries with isolated activity", async () => {
+    const { call, setScopes, setSignedIn, plans, auditFilter } = await fixture()
+    const selection = { tenantId: TENANT_A, items: [{ folder: FOLDER, itemId: ITEM_ID }] }
+    const live = await call("compare_backup_with_live", selection)
+    expect(live.structuredContent).toMatchObject({ items: [{ status: "modified", fields: [{ field: "settingMode" }], assignments: { available: true } }] })
+    expect(JSON.stringify(live)).not.toContain(PASSWORD)
+    setScopes("User.Read")
+    expect((await call("compare_backup_with_live", selection)).structuredContent).toMatchObject({
+      requiresUserAction: "consent_scopes", missingScopes: ["DeviceManagementConfiguration.Read.All"],
+    })
+    setSignedIn(false)
+    expect((await call("compare_backup_with_live", selection)).structuredContent).toMatchObject({ requiresUserAction: "sign_in", missingScopes: [] })
+    plans.set(TENANT_B, "msp")
+    await call("list_backups", { tenantId: TENANT_B })
+    const log = await call("get_audit_log", { tenantId: TENANT_A, action: "compare_backup_with_live", limit: 2 })
+    expect(log.structuredContent).toMatchObject({ entries: [{ tenantId: TENANT_A, clientSecret: "[redacted by MCP policy]" }],
+      mcpActivity: [{ tenantId: TENANT_A, clientName: "Test client", clientNameUnverified: true }, { tenantId: TENANT_A }] })
+    expect(auditFilter).toHaveBeenCalledWith({ action: "compare_backup_with_live", limit: 2 })
+  })
+})
+
+it("lists only positively owned Azure backups for MCP calls", async () => {
+  const unknown = "backup-2026-10-03-120000"
+  const blobs: Record<string, unknown> = {
+    [`${OLD}/metadata.json`]: { TenantId: TENANT_A, Status: "Success" },
+    [`${CURRENT}/metadata.json`]: { TenantId: TENANT_B, Status: "Success" },
+    [`${unknown}/metadata.json`]: { Status: "Success" },
+  }
+  vi.stubGlobal("fetch", async (input: string) => {
+    const url = new URL(input)
+    if (url.hostname === "login.microsoftonline.com") return Response.json({ access_token: "storage-fixture" })
+    if (url.searchParams.get("comp") === "list") {
+      const prefix = url.searchParams.get("prefix") ?? ""
+      const names = Object.keys(blobs).filter(name => name.startsWith(prefix))
+      const list = url.searchParams.has("delimiter")
+        ? names.map(name => `<BlobPrefix><Name>${name.split("/")[0]}/</Name></BlobPrefix>`)
+        : names.map(name => `<Blob><Name>${name}</Name><Properties><Content-Length>2</Content-Length></Properties></Blob>`)
+      return new Response(`<EnumerationResults><Blobs>${list.join("")}</Blobs><NextMarker /></EnumerationResults>`)
+    }
+    const name = url.pathname.split("/").slice(2).join("/")
+    return Object.hasOwn(blobs, name) ? Response.json(blobs[name]) : new Response(null, { status: 404 })
+  })
+  const host = new ApiHost({ routes: { "/api/list-backups": { POST: request => listBackups(request) } } })
+  const request = () => new Request(INTERNAL_API_ORIGIN + "/api/list-backups", {
+    method: "POST",
+    body: JSON.stringify({ tenantId: TENANT_A, appId: CLIENT, clientSecret: DELEGATED_CLIENT_SECRET,
+      storageAccountName: "fixturestorage", subscriptionId: "local", resourceGroupName: "local" }),
+  })
+  const mcp = await host.dispatch(request(), { trigger: "mcp" })
+  const portal = await host.dispatch(request())
+  expect((await mcp.json()).backups.map((item: { id: string }) => item.id)).toEqual([OLD])
+  expect((await portal.json()).backups.map((item: { id: string }) => item.id)).toEqual([unknown, OLD])
+})
