@@ -9061,7 +9061,7 @@
     },
     "builtIn": "Synced users, signed-in admin and recovery accounts.",
     "dependsOn": [],
-    "reason": "Only the closed subsets in the separate directory review are admitted. Recycle recovery waits for live lab evidence. Account state, invitations, licenses and privileged or unverified relationship variants remain blocked.",
+    "reason": "Only the closed subsets in the separate directory review are admitted. Recycle recovery is admitted after a lab round trip. Account state, invitations, licenses and privileged or unverified relationship variants remain blocked.",
     "indexWrites": {
       "POST": [
         {
@@ -11853,7 +11853,7 @@
             "User.DeleteRestore.All"
           ],
           "documentation": "https://learn.microsoft.com/en-us/graph/api/directory-deleteditems-restore?view=graph-rest-1.0",
-          "blocker": "Recycle restore waits for live lab evidence."
+          "blocker": ""
         },
         {
           "action": "invite",
@@ -11906,6 +11906,10 @@
         },
         "manager": {
           "date": "2026-11-18",
+          "result": "round-trip-matched"
+        },
+        "recycle": {
+          "date": "2026-12-09",
           "result": "round-trip-matched"
         }
       }
