@@ -505,6 +505,121 @@ export interface McpPendingActionView {
   status: string
 }
 
+/** A local AI client the MCP screen can detect and set up. */
+export type McpClientId = "claude-desktop" | "claude-code" | "codex" | "vscode" | "cursor" | "windsurf" | "windows-odr" | "other"
+
+export type McpClientStatus = "not_detected" | "detected" | "connected" | "needs_repair"
+
+/** One client card on the MCP screen, as detected in the main process. */
+export interface McpClientCard {
+  id: McpClientId
+  label: string
+  status: McpClientStatus
+  /** False for a client that cannot run on this OS (the card stays hidden). */
+  availableOnPlatform: boolean
+  /** Windows ODR only: shown with an Experimental badge. */
+  experimental?: boolean
+  /** The config file TenuVault reads or writes for this client, when it has one. */
+  configPath: string | null
+  /** The bridge command currently in the client config, when an entry exists. */
+  installedCommand: string | null
+  /** The client config exists but cannot be parsed; TenuVault will not overwrite it. */
+  configParseError: boolean
+  /** Best-effort "the client app is running" signal; null when unknown. */
+  clientRunning: boolean | null
+  canInstall: boolean
+  canUninstall: boolean
+  detail: string
+  /** Copyable config snippet for manual setup. Never contains a token. */
+  copySnippet: string
+  /** Copyable CLI command for manual setup, when the client has one. */
+  copyCommand: string | null
+}
+
+export interface McpInstallResult {
+  clientId: McpClientId
+  ok: boolean
+  method: "config" | "cli" | "deeplink" | "snippet" | "odr" | "none"
+  message: string
+  configPath?: string
+  backupPath?: string | null
+  /** Manual-setup snippet, set when the config file could not be edited safely. */
+  snippet?: string
+  /** The client is running and needs a full quit and restart (Claude Desktop). */
+  restartNeeded?: boolean
+  /** The client needs its MCP list refreshed (Windsurf). */
+  refreshNeeded?: boolean
+}
+
+export interface McpSelfTestResult {
+  ok: boolean
+  latencyMs: number | null
+  error: string | null
+}
+
+/** MCP screen settings and live server state. Never includes the Advanced HTTP token. */
+export interface McpSettingsView {
+  enabled: boolean
+  mode: "read-only" | "guarded-actions"
+  autoAllowStartBackup: boolean
+  autoLaunch: boolean
+  advancedHttpEnabled: boolean
+  /** Effective preferred port (the saved choice, or the channel default). */
+  advancedHttpPort: number
+  hasAdvancedHttpToken: boolean
+  /** At least one connected tenant is covered by Pro or MSP. */
+  entitled: boolean
+  serverRunning: boolean
+  /** The port the running server actually bound, when running. */
+  serverPort: number | null
+  /** Direct local HTTP endpoint, when Advanced HTTP is on and the server runs. */
+  httpEndpoint: string | null
+  pendingCount: number
+  serverName: string
+  bridgePath: string
+  /** macOS: TenuVault runs translocated or from a read-only image, so config writes are blocked. */
+  translocationBlocked: boolean
+  translocationMessage: string | null
+}
+
+export interface McpSettingsPatch {
+  enabled?: boolean
+  mode?: "read-only" | "guarded-actions"
+  autoAllowStartBackup?: boolean
+  autoLaunch?: boolean
+  advancedHttpEnabled?: boolean
+  advancedHttpPort?: number
+}
+
+/** One MCP Activity Feed row. `clientName` is self-reported by the client and unverified. */
+export interface McpActivityView {
+  id: string
+  timestamp: string
+  clientName: string
+  tool: string
+  tenantId?: string
+  status: string
+  summary: string
+}
+
+export interface McpScreenState {
+  settings: McpSettingsView
+  clients: McpClientCard[]
+  /** Clients whose installed entry points at a stale bridge path. */
+  repairNeeded: McpClientId[]
+  activity: McpActivityView[]
+  pendingActions: McpPendingActionView[]
+  otherSnippets: { stdio: string; http: string | null }
+}
+
+/** Compact MCP state for the sidebar status dot. */
+export interface McpSidebarStatus {
+  enabled: boolean
+  serverRunning: boolean
+  pendingCount: number
+  mode: "read-only" | "guarded-actions"
+}
+
 /** API exposed to the renderer on `window.tenuvault` by the preload script. */
 export interface TenuVaultBridge {
   appSources: AppSourcesBridge
@@ -824,13 +939,33 @@ export interface TenuVaultBridge {
     /** Records that the admin accepted the current disclaimer for these tenants. */
     accept: (tenantIds: string[]) => Promise<void>
   }
-  /** Guarded MCP actions waiting for the admin's in-app confirmation. */
+  /** Guarded MCP actions waiting for the admin's in-app confirmation, plus MCP screen setup. */
   mcp: {
     pendingActions: () => Promise<McpPendingActionView[]>
     resolveAction: (actionId: string, decision: "approve" | "deny", planHash?: string) => Promise<void>
     /** Re-checks disclaimer and Graph scopes for one pending action in main. */
     refreshActionGates: (actionId: string) => Promise<McpPendingActionView[]>
     onPendingAction: (listener: (actions: McpPendingActionView[]) => void) => () => void
+    /** Everything the MCP screen renders: settings, client cards, repair list, activity, pending approvals. */
+    getScreenState: () => Promise<McpScreenState>
+    /** Applies a settings patch in main (Pro-gated when enabling) and returns the fresh screen state. */
+    setSettings: (patch: McpSettingsPatch) => Promise<McpScreenState>
+    /** One-click client setup. Only the client id crosses IPC; main pins the bridge path and any deeplink. */
+    installClient: (clientId: McpClientId) => Promise<McpInstallResult>
+    uninstallClient: (clientId: McpClientId) => Promise<McpInstallResult>
+    /** Rewrites every drifted client entry to the current bridge path. */
+    repairClients: () => Promise<McpInstallResult[]>
+    /** Saves a Claude Desktop `.mcpb` bundle for this OS and architecture where the admin chooses. */
+    exportMcpb: () => Promise<{ saved: boolean; path?: string }>
+    /** Runs the bridge `--self-test` end-to-end check. */
+    selfTest: () => Promise<McpSelfTestResult>
+    /** Copies the Advanced HTTP token in main. The token itself never crosses IPC. */
+    copyAdvancedHttpToken: () => Promise<boolean>
+    /** Replaces the Advanced HTTP token and returns the fresh screen state (without the token). */
+    rotateAdvancedHttpToken: () => Promise<McpScreenState>
+    /** Compact state for the sidebar status dot. */
+    status: () => Promise<McpSidebarStatus>
+    onStatusChanged: (listener: (status: McpSidebarStatus) => void) => () => void
   }
 }
 

@@ -15,7 +15,7 @@ export interface McpRuntime {
   channel: "stable" | "lab"
 }
 
-function restrictWindowsFile(path: string) {
+export function restrictWindowsFile(path: string) {
   const system = join(process.env.SystemRoot ?? "C:\\Windows", "System32")
   const options = { encoding: "utf8", windowsHide: true, timeout: 5000 } as const
   const identity = execFileSync(join(system, "whoami.exe"), ["/user", "/fo", "csv", "/nh"], options)
