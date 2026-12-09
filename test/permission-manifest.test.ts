@@ -165,6 +165,7 @@ describe("What a choice of services, areas and access levels asks for", () => {
       "User.Read.All",
       "AuditLog.Read.All",
       "Group.ReadWrite.All",
+      "User.DeleteRestore.All",
     ])
     // A permission a chosen area already brings is not listed twice.
     expect(graphPermissions({ entra: { access: "backup", areas: ["usersAndDevices"] } }, "delegated", ["groupRecipients"]).filter((permission) => permission === "User.Read.All")).toHaveLength(1)

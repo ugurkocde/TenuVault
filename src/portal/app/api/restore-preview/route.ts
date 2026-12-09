@@ -2,6 +2,7 @@ import { backupStoragePath } from "../../../../shared/backup-storage"
 import { recoveryReadiness, type RecoveryReadiness } from "../../../../shared/intune/recovery"
 import { type NextRequest, NextResponse } from "next/server"
 import { previewAssignedGroups, readAssignedGroups } from "~/lib/policies/group-restore"
+import { identityRestoreBlocker } from "~/lib/policies/identity-order"
 import { mapLimit } from "../../../../shared/map-limit"
 import { validPolicyPath } from "~/lib/policies/restore"
 import { readOwnedBackup, UNTAGGED_BACKUP } from "~/lib/policies/backup-owner"
@@ -138,8 +139,12 @@ export async function POST(request: NextRequest) {
       }
     })
     const groupPreview = assignments === true && graphToken && owned.owned
-      ? await previewAssignedGroups(graph, items.flatMap(item => item.snapshot ? [item.snapshot] : []), await readAssignedGroups(readBlob, backupId, owned.metadata), granted)
+      ? await previewAssignedGroups(graph, items.flatMap(item => item.snapshot ? [item.snapshot] : []), await readAssignedGroups(readBlob, backupId, owned.metadata), granted, tenantId)
       : undefined
+    if (groupPreview?.groups.some(group => group.status === "remap" || group.status === "recreate")) {
+      const identityWarning = await identityRestoreBlocker(tenantId)
+      if (identityWarning) groupPreview.identityWarning = identityWarning
+    }
     return NextResponse.json({ backupId, items, ...(groupPreview ? { groupPreview } : {}) })
   } catch (error) {
     return NextResponse.json({ error: error instanceof Error ? error.message : "The restore preview failed." }, { status: 500 })

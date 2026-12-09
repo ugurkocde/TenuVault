@@ -1,7 +1,7 @@
 "use client"
 
 import {
-  extractAssignmentGroupIds, type AssignedGroupMember, type GroupPreviewStatus,
+  extractAssignmentGroupIds, MISSING_MEMBER_REASON_TEXT, type GroupPreviewStatus, type MissingGroupMember,
   type GroupResolutionDecision, type GroupResolutionOutcome, type GroupRestorePreview,
 } from "../../../shared/intune/assigned-groups"
 import { NoticeCard } from "@desktop/components/NoticeCard"
@@ -9,6 +9,9 @@ import { matchesBackupService, type BackupServiceFilter } from "@desktop/lib/bac
 import { DIRECTORY_REVIEW_FOLDERS } from "../../../shared/intune/directory-review-folders"
 import { backupOnlyRestoreMessage } from "../../../shared/intune/restore-availability"
 import { DirectoryRestore } from "./directory-restore"
+import { IdentityRecoveryOverview } from "./identity-recovery-overview"
+import { expandedEntraScope } from "../../../shared/intune/entra-scope"
+import { RECOVERY_FOLDERS } from "../../../shared/intune/identity-recovery"
 import { ConfigurationRestore } from "./configuration-restore"
 import { INTUNE_TYPES, restoreCapability } from "../../../shared/intune/registry"
 import { isLargeBackup } from "../../../shared/backup-storage"
@@ -520,6 +523,8 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
   const nothingSelectable = items !== null && !itemsError && !pageLoading && !items.some(item => !selectionBlocker(item))
 
   const itemByPath = useMemo(() => new Map((items ?? []).map((item) => [item.path, item])), [items])
+  // The backups that hold users, groups or devices: the chosen one or its large companion.
+  const recoverySources = useMemo(() => expandedEntraScope ? [...new Set((items ?? []).filter(item => Object.values(RECOVERY_FOLDERS).includes(item.folder)).map(item => item.source))] : [], [items])
 
   useEffect(() => {
     setSelected((current) => new Set([...current].filter((path) => {
@@ -665,6 +670,7 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
           hasBackupSnapshots: groups.some(preview => preview.hasBackupSnapshots),
           readPermissionWarning: denied?.readPermissionWarning ?? groups.find(preview => preview.readPermissionWarning)?.readPermissionWarning,
           writePermissionWarning: groups.find(preview => preview.writePermissionWarning)?.writePermissionWarning,
+          identityWarning: groups.find(preview => preview.identityWarning)?.identityWarning,
         }
         const choices: Record<string, GroupResolutionDecision> = {}
         for (const entry of merged.groups) {
@@ -1035,6 +1041,7 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
                   </span>
                 )}
               </div>
+              {expandedEntraScope && !copying && recoverySources.length > 0 && <IdentityRecoveryOverview tenant={tenant} backupIds={recoverySources} active={active} plan={effectivePlan} />}
               <div className="mt-3 max-h-[32rem] overflow-y-auto rounded-2xl border border-gray-200">
                 {tree.size === 0 && <p className="p-6 text-sm text-gray-500">No items match "{query}".</p>}
                 {[...tree].map(([area, types]) => (
@@ -1583,14 +1590,37 @@ const GROUP_STATUS_LABELS: Record<GroupPreviewStatus, string> = {
   "missing-no-snapshot": "Missing without snapshot",
 }
 
-function MissingGroupMembers({ members }: { members: AssignedGroupMember[] }) {
+function MissingGroupMembers({ members }: { members: MissingGroupMember[] }) {
   return (
     <details className="text-sm text-amber-900 dark:text-amber-200">
       <summary className="cursor-pointer">{members.length} missing {members.length === 1 ? "member" : "members"}</summary>
       <ul className="mt-1 max-h-40 list-disc overflow-auto pl-5">
-        {members.map(member => <li key={member.id}>{member.type} <code>{member.id}</code></li>)}
+        {members.map(member => <li key={member.id}>{member.type} <code>{member.id}</code>{member.reason && <> · {MISSING_MEMBER_REASON_TEXT[member.reason]}</>}</li>)}
       </ul>
     </details>
+  )
+}
+
+/** Lab only: the preview carries reasons and the warning only when expanded Entra scope is on. */
+function IdentityFirstCallout({ preview }: { preview: GroupRestorePreview }) {
+  const missing = preview.groups.flatMap(group => group.missingMembers ?? [])
+  const unique = (reason: MissingGroupMember["reason"]) => new Set(missing.filter(member => member.reason === reason).map(member => member.id)).size
+  const [recycle, recreate, device] = [unique("recycle"), unique("recreate"), unique("device")]
+  if (!recycle && !recreate && !device && !preview.identityWarning) return null
+  const counts = [
+    recycle && `${recycle} ${recycle === 1 ? "user" : "users"} to restore from the recycle bin`,
+    recreate && `${recreate} ${recreate === 1 ? "user" : "users"} to recreate`,
+    device && `${device} ${device === 1 ? "device" : "devices"} to match`,
+  ].filter(Boolean)
+  return (
+    <div role="note" className="space-y-1 rounded-xl bg-amber-50 p-3 text-amber-900 dark:bg-amber-950 dark:text-amber-200">
+      <p className="font-medium">Recover identities first</p>
+      {counts.length > 0 && <>
+        <p>{counts.join(" · ")}</p>
+        <p>Group members are added under the IDs their users and devices have after they are restored.</p>
+      </>}
+      {preview.identityWarning && <p>{preview.identityWarning}</p>}
+    </div>
   )
 }
 
@@ -1603,6 +1633,7 @@ function AssignedGroupReview({ preview, choices, onChoice }: {
   return (
     <section className="mt-5 space-y-3 rounded-2xl border border-border p-4 text-sm">
       <h3 className="font-medium text-foreground">Assigned Entra groups</h3>
+      <IdentityFirstCallout preview={preview} />
       {preview.readPermissionWarning && <NoticeCard tone="warning" summary={preview.readPermissionWarning} className="dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200" />}
       {preview.writePermissionWarning && <NoticeCard tone="warning" summary={preview.writePermissionWarning} className="dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200" />}
       {preview.groups.length > 0 && <ul className="flex flex-wrap gap-2">
@@ -1628,7 +1659,7 @@ function AssignedGroupReview({ preview, choices, onChoice }: {
                 Dynamic membership{snapshot?.membershipRule && <> · <code>{snapshot.membershipRule}</code>{snapshot.membershipRuleProcessingState && ` (${snapshot.membershipRuleProcessingState})`}</>}
               </p>}
               {snapshot && !entry.isDynamic && <p className="text-muted-foreground">
-                {entry.memberCheckStatus === "checked" ? `${entry.existingMemberCount} of ${snapshot.members?.length ?? 0} members exist`
+                {entry.memberCheckStatus === "checked" ? `${entry.existingMemberCount} of ${snapshot.members?.length ?? 0} members exist${entry.remappedMembers?.length ? ` · ${entry.remappedMembers.length} back under a new ID` : ""}`
                   : entry.memberCheckStatus === "unverified" ? "Members could not be pre-checked"
                   : `${snapshot.members?.length ?? 0} static members captured`}
                 {snapshot.membersIncomplete && " · Membership snapshot is incomplete"}
@@ -1667,7 +1698,7 @@ function AssignedGroupResults({ groups, warnings }: { groups: GroupResolutionOut
         {groups.map(group => <li key={group.sourceGroupId} className="space-y-1 py-2">
           <p><span className="font-medium">{group.displayName || group.sourceGroupId}</span> <span className="capitalize text-muted-foreground">· {group.action}</span></p>
           {group.targetGroupId && <p className="break-all text-muted-foreground">Group ID <code>{group.targetGroupId}</code></p>}
-          {group.addedMembers !== undefined && <p className="text-muted-foreground">{group.addedMembers} {group.addedMembers === 1 ? "member" : "members"} added</p>}
+          {group.addedMembers !== undefined && <p className="text-muted-foreground">{group.addedMembers} {group.addedMembers === 1 ? "member" : "members"} added{!!group.remappedMembers && ` (${group.remappedMembers} under a new ID)`}</p>}
           {!!group.missingMembers?.length && <MissingGroupMembers members={group.missingMembers} />}
           {group.error && <p className="text-red-700 dark:text-red-300">{group.error}</p>}
           {group.warnings?.map(warning => <p key={warning} className="text-amber-900 dark:text-amber-200">{warning}</p>)}

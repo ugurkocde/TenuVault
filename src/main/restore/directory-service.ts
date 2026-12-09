@@ -4,14 +4,17 @@ import type { SignInMethod } from "../../shared/tenant-connection"
 import { guardedRestoreJournal } from "../storage/restore-journal"
 import { includesEntraFolder } from "../../shared/intune/entra-scope"
 import { mappedReference } from "../../shared/intune/restore-references"
-import { deferredPrivilegedRestore, DEFERRED_RESTORE_MESSAGE, privilegedRestoreEnabled, PRIVILEGED_REVIEW_FOLDERS, PRIVILEGED_RESTORE_BLOCKER } from "../../shared/intune/directory-review-folders"
+import { deferredPrivilegedRestore, DEFERRED_RESTORE_MESSAGE, DEVICE_REVIEW_FOLDER, DIRECTORY_REVIEW_FOLDERS, privilegedRestoreEnabled, PRIVILEGED_REVIEW_FOLDERS, PRIVILEGED_RESTORE_BLOCKER } from "../../shared/intune/directory-review-folders"
+import { confirmDeviceMatch, deviceMatchReview, deviceReader, matchDevice, type DeviceMatch, type SavedDevice } from "./device-match"
+import { DEVICE_GROUP_ROWS, UNRESOLVED_GROUP, deviceGroupSources, deviceMemberStep, lookupGraph, relationshipIds } from "./device-groups"
+import { resolveObjectIds } from "./object-id-map"
 import { administrativeUnits, privilegeReview, requirePrivilegeId, requirePrivilegeObject, unitRelationships, type PrivilegeCandidate, type UnitReviewCursor } from "./directory-9c"
 import { DIRECTORY_REPLICATION_WINDOW_MS } from "./directory-relationship-history"
 import { restoreTenantKey } from "./restore-tenant-key"
 import { DirectoryPrincipalMappings } from "./directory-principal-mappings"
 import { DirectoryPendingPublications } from "./directory-pending-publications"
 import { captureDirectoryExecutionActor } from "../api/execution-metadata"
-import { directoryPagePrefix, directoryObjectState } from "./directory-object-state"
+import { directoryPagePrefix, directoryObjectState, directoryMappingKey } from "./directory-object-state"
 import { DirectoryAuthenticationDeferredError, DirectoryReadDeferredError, DirectoryThrottledError, persistDirectoryRetry } from "./directory-retry"
 import { directoryWriteAuthorization } from "./directory-write-response"
 import { directory9bIO } from "./directory-9b-io"
@@ -19,7 +22,7 @@ import { applicationObjectStep, applicationRelationshipSteps } from "./directory
 import { DIRECTORY_9B_FOLDERS, applicationAdmission, applicationReview, requireApplicationRestoreAccess } from "./directory-9b"
 import type { ModuleSettings } from "../services/settings"
 import type { GuardedIO, GuardedStep } from "./guarded-run"
-import { randomUUID, createHash } from "node:crypto"
+import { randomUUID } from "node:crypto"
 import { INTUNE_TYPES, type Item } from "../../shared/intune/registry"
 import { canBackUp } from "../../shared/services/modules"
 import { referenceMatches, REFERENCE_SCAN_EXCLUDED } from "./reference-scanner"
@@ -27,7 +30,6 @@ import { isGuid } from "../../shared/security"
 import { directoryObjectId } from "../../shared/intune/entra-directory"
 import { directoryPageUnresolved } from "../../shared/intune/directory-page-state"
 import { RestoreSafetyError, RestoreWriteDeferredError } from "../../shared/intune/restore-guards"
-import { relationPath, LARGE_SHARD_ITEMS } from "../../shared/large-backup"
 import type { PartitionedRestoreStore } from "../storage/directory-restore-store"
 import { directory9aIO, directoryAdmission } from "./directory-9a-io"
 import { directoryObjectStep, directoryRelationshipSteps, mappedDirectoryIds } from "./directory-9a-plan"
@@ -41,7 +43,7 @@ import type { RestoreConnection } from "./service"
 import type { IdentityRestoreRequest } from "./dispatch"
 
 export interface DirectoryOptions { stage: "object" | "relationships"; exactMembers: boolean; exactOwners: boolean; previousRunId?: string }
-export interface DirectoryPage { unitCursor?: { targetId: string; cursor: UnitReviewCursor }; inventory?: { id: string; count: number; offset: number; targetId: string; principalMappings?: { parts: number; fingerprint: string } }; run: GuardedRun; rows: Array<{ key: string; review: DirectoryReview }>; more: boolean; options: DirectoryOptions; selection?: string[] }
+export interface DirectoryPage { unitCursor?: { targetId: string; cursor: UnitReviewCursor }; inventory?: { id: string; count: number; offset: number; targetId: string; principalMappings?: { parts: number; fingerprint: string } }; run: GuardedRun; rows: Array<{ key: string; review: DirectoryReview }>; more: boolean; options: DirectoryOptions; selection?: string[]; deviceMatch?: DeviceMatch }
 const fail = (message: string): never => { throw new RestoreSafetyError(message) }
 const key = (tenant: string, id: string) => `restore.directory.review.${restoreTenantKey(tenant)}.${id}`
 /** One small record lists a tenant's saved pages, so discovery never decrypts every journal. */
@@ -55,6 +57,11 @@ export function directoryExistingObjectBlocker(step: Pick<GuardedStep, "folder" 
   else conflict = `The group ${String(current.mailNickname ?? step.desired.mailNickname ?? current.displayName ?? step.desired.displayName)} conflicts with existing object ${existing}.`
   return `${conflict} Review that object in Microsoft Entra before restoring.`
 }
+const savedDevice = (snapshot: Item): SavedDevice => ({
+  id: String(snapshot.id), ...(typeof snapshot.displayName === "string" ? { displayName: snapshot.displayName } : {}),
+  ...(Array.isArray(snapshot.physicalIds) ? { physicalIds: snapshot.physicalIds.filter((value): value is string => typeof value === "string") } : {}),
+  ...(snapshot.intuneKeys && typeof snapshot.intuneKeys === "object" ? { intuneKeys: snapshot.intuneKeys as SavedDevice["intuneKeys"] } : {}),
+})
 /** Owned backup readers are supplied by the authenticated route, never by the renderer. */
 export class DirectoryRestoreService {
   private readonly pending = new DirectoryPendingPublications(() => this.now())
@@ -155,8 +162,11 @@ export class DirectoryRestoreService {
     try {
       for (const page of this.savedPages(tenant)) for (const { run } of this.history(page)) {
         if (run.tenant.toLowerCase() !== restoreTenantKey(tenant)) continue
-        // Directory object IDs are unique across users and groups.
-        if (run.entries.some(entry => entry.step.directory?.action === "create" && entry.step.operation === "create" && entry.acknowledged === true && entry.targetId?.toLowerCase() === objectId.toLowerCase() && Number.isFinite(entry.acknowledgedAt) && entry.acknowledgedAt! <= now && now < entry.acknowledgedAt! + DIRECTORY_REPLICATION_WINDOW_MS)) return true
+        // Directory object IDs are unique across users and groups. An object restored from the recycle
+        // bin keeps its ID and replicates like a new one, so an applied recycle restore counts too.
+        const created = (entry: typeof run.entries[number]) => entry.step.directory?.action === "create" && entry.step.operation === "create"
+        const recycled = (entry: typeof run.entries[number]) => entry.step.directory?.action === "recycle" && entry.state === "applied"
+        if (run.entries.some(entry => (created(entry) || recycled(entry)) && entry.acknowledged === true && entry.targetId?.toLowerCase() === objectId.toLowerCase() && Number.isFinite(entry.acknowledgedAt) && entry.acknowledgedAt! <= now && now < entry.acknowledgedAt! + DIRECTORY_REPLICATION_WINDOW_MS)) return true
       }
     } catch (error) { if (isRestorePersistenceError(error)) throw error }
     return false
@@ -185,7 +195,7 @@ export class DirectoryRestoreService {
   private requireAccess(tenant: string, folder: string) {
     const setting = this.settings?.get(tenant).entra
     if (privilegedRestoreEnabled && DIRECTORY_9B_FOLDERS.includes(folder)) return requireApplicationRestoreAccess(setting)
-    const area = folder === "Users" ? "usersAndDevices" : "groups"
+    const area = folder === "Users" || folder === DEVICE_REVIEW_FOLDER ? "usersAndDevices" : "groups"
     if (!setting?.enabled || setting.access !== "restore" || setting.areas[area] !== true) fail(`Enable Entra ID and the ${folder} area with Backup and restore access before restoring.`)
   }
   private load(tenant: string, id: string): DirectoryPage {
@@ -241,6 +251,7 @@ export class DirectoryRestoreService {
       if (PRIVILEGED_REVIEW_FOLDERS.includes(folder)) return this.preparePrivileges!(tenant, request, options)
       if (DIRECTORY_9B_FOLDERS.includes(folder)) return this.prepareApplications!(tenant, request, options, read, onInventory)
     }
+    if (folder === DEVICE_REVIEW_FOLDER) return this.prepareDevice(tenant, request, options, read)
     if (!["Users", "Groups"].includes(folder) || request.origin !== "restore") fail("Directory restore requires an owned same-tenant backup.")
     this.requireAccess(tenant, folder)
     const snapshot = request.snapshot, sourceId = snapshot.id
@@ -277,27 +288,13 @@ export class DirectoryRestoreService {
       const target = object.targetId!
       const principalMappings = new DirectoryPrincipalMappings(this.store, tenant, run.id)
       const mapPrincipal = async (id: string) => principalMappings.capture(id)
-      const saved = async function* (kind: "members" | "owners") {
-        const declaration = snapshot[kind] as Item | undefined
-        if (declaration?.format !== "sorted-id-shards-v1" || declaration.complete !== true || !Number.isSafeInteger(declaration.count) || Number(declaration.count) < 0 || Number(declaration.count) > 500_000 || declaration.shards !== Math.ceil(Number(declaration.count) / LARGE_SHARD_ITEMS) || typeof declaration.hash !== "string") fail("The saved relationship inventory is incomplete.")
-        const hash = createHash("sha256")
-        let previous = ""
-        for (let part = 0; part < Number(declaration!.shards); part++) {
-          const ids = await read(request.path.split("/")[0] + "/" + relationPath(folder, sourceId as string, kind, part))
-          if (!Array.isArray(ids) || ids.length !== Math.min(LARGE_SHARD_ITEMS, Number(declaration!.count) - part * LARGE_SHARD_ITEMS)) fail("Invalid relationship shard.")
-          for (const id of ids as string[]) {
-            if (!isGuid(id) || id.toLowerCase() <= previous) fail("Invalid relationship identity order.")
-            previous = id.toLowerCase(); hash.update(JSON.stringify(id) + "\n"); yield id
-          }
-        }
-        if (hash.digest("hex") !== declaration!.hash) fail("The saved relationship fingerprint did not match.")
-      }
+      const saved = (kind: "members" | "owners") => relationshipIds(read, request.path.split("/")[0]!, folder, sourceId as string, kind, snapshot[kind] as Item | undefined)
       const empty = async function* () {}
       steps = directoryRelationshipSteps(folder as "Users" | "Groups", sourceId as string, target, snapshot, io, {
         members: { saved: folder === "Groups" ? mappedDirectoryIds(saved("members"), async id => principalMappings.capture(id, true)) : empty(), current: folder === "Groups" ? mappedDirectoryIds(io.ids(target, "members"), async id => { principalMappings.capture(id); return id }) : empty() },
         owners: { saved: folder === "Groups" ? mappedDirectoryIds(saved("owners"), mapPrincipal) : empty(), current: folder === "Groups" ? mappedDirectoryIds(io.ids(target, "owners"), async id => { principalMappings.capture(id); return id }) : empty() },
         exactMembers: options.exactMembers, exactOwners: options.exactOwners, mapPrincipal, savedIdsAreTargets: true,
-      }, false)
+      }, false, folder === "Users" && mapped !== undefined && mapped.toLowerCase() !== (sourceId as string).toLowerCase())
       // Persist the complete immutable difference once, with at most 50 unresolved rows per record.
       // Cursoring over these records happens before any per-row Graph resolution on later pages.
       inventory = { id: run.id, count: 0, offset: 0, targetId: target }
@@ -349,6 +346,77 @@ export class DirectoryRestoreService {
     }
     this.save(page)
     return this.view(page)
+  }
+  /** A re-registered device: confirm which live device it is now, then review the groups it was in. */
+  private async prepareDevice(tenant: string, request: IdentityRestoreRequest, options: DirectoryOptions, read: (path: string) => Promise<unknown>) {
+    if (!DIRECTORY_REVIEW_FOLDERS.includes(DEVICE_REVIEW_FOLDER)) fail(DEFERRED_RESTORE_MESSAGE)
+    if (request.origin !== "restore") fail("Device review requires an owned same-tenant backup.")
+    if (options.previousRunId !== undefined) fail("A device review has only one page.")
+    this.requireAccess(tenant, DEVICE_REVIEW_FOLDER)
+    const snapshot = request.snapshot
+    if (!isGuid(snapshot.id) || request.path.split("/")[2]?.replace(/\.json$/, "").toLowerCase() !== snapshot.id.toLowerCase()) fail("The selected backup filename does not match the saved device ID.")
+    const sourceId = snapshot.id as string
+    const connection = await this.connection(tenant)
+    const { actor, io } = await this.context(tenant, retryAt => this.recordSourceThrottle(tenant, DEVICE_REVIEW_FOLDER, sourceId, retryAt), connection)
+    const run: GuardedRun = { version: 1, id: randomUUID(), tenant, actor, origin: "restore", source: { path: request.path, fingerprint: restoreFingerprint(snapshot) }, entries: [], mappings: [] }
+    const page: DirectoryPage = { run, rows: [], more: false, options }
+    const saved = savedDevice(snapshot), mappingKey = directoryMappingKey(tenant, DEVICE_REVIEW_FOLDER, sourceId)
+    if (options.stage === "object") {
+      page.deviceMatch = await matchDevice(deviceReader(connection.token, this.fetchImpl), saved)
+      page.rows.push({ key: `${DEVICE_REVIEW_FOLDER}:${sourceId}:match`, review: deviceMatchReview(saved, page.deviceMatch, actor.tenantId, this.store.get(mappingKey)) })
+    } else {
+      this.requireAccess(tenant, "Groups")
+      directoryObjectState(this.store, tenant, "").recoverMappings([{ folder: DEVICE_REVIEW_FOLDER, sourceId }])
+      const lookup = lookupGraph(connection.token, this.fetchImpl)
+      const device = (await resolveObjectIds(lookup, tenant, [{ id: sourceId, type: "device" }])).get(sourceId.toLowerCase())
+      if (!device || !("targetId" in device)) return fail("Confirm which live device this is first. A saved match is needed and the matched device must still exist.")
+      const { groupIds, limited } = await deviceGroupSources(read, request.path.split("/")[0]!, sourceId)
+      const groups = await resolveObjectIds(lookup, tenant, groupIds.map(id => ({ id, type: "group" as const })))
+      const blocked = (groupId: string, blocker: string) => page.rows.push({ key: `Groups:${groupId}:unresolved`, review: { principal: null, resource: { id: groupId, name: groupId, type: "group" }, privilege: "device member", scope: `${actor.tenantId}/group/${groupId}`, approvals: [], notices: [], roleAssignable: false, changes: [], blocker } })
+      for (const groupId of groupIds.slice(0, DEVICE_GROUP_ROWS)) {
+        const resolved = groups.get(groupId)
+        if (!resolved || !("targetId" in resolved)) { blocked(groupId, UNRESOLVED_GROUP[resolved && "unresolved" in resolved ? resolved.unresolved : "unverified"]); continue }
+        const step = deviceMemberStep(groupId, resolved.targetId, device.targetId)
+        const current = await io.read(step, step.targetId)
+        assertNoSecrets(current)
+        // A device already in the group needs no step.
+        if (current?.present === true) continue
+        step.preview = restoreFingerprint(current)
+        let review: DirectoryReview
+        try { review = await io.review(step, current) }
+        catch (error) {
+          if (isRestorePersistenceError(error) || !(error instanceof RestoreWriteDeferredError) || error instanceof DirectoryReadDeferredError || error.retryAt !== undefined) throw error
+          review = directoryReview(step, { ...(current?.resource as Item | undefined), ...current }, (current?.principal as Item | null) ?? null, actor, false)
+          review.blocker = error.message
+        }
+        const blocker = directoryAdmission(step)
+        if (blocker) review.blocker ??= blocker
+        page.rows.push({ key: step.key, review }); run.entries.push({ step, state: "pending" })
+      }
+      if (groupIds.length > DEVICE_GROUP_ROWS || limited) {
+        const note = groupIds.length > DEVICE_GROUP_ROWS ? `Only the first ${DEVICE_GROUP_ROWS} groups are listed.` : "The backup's group list could not be fully read, so this list may be incomplete."
+        if (page.rows.length) for (const { review } of page.rows) review.notices.push(note)
+        else blocked(sourceId, note)
+      }
+    }
+    this.save(page)
+    return this.view(page)
+  }
+  /** Saves the reviewed match as a local mapping. It re-reads the tenant, sends no Graph write and fails closed on any change. */
+  async confirmDevice(tenant: string, request: IdentityRestoreRequest, candidateId: unknown, approvals: Record<string, string[]>, fingerprint: unknown) {
+    const page = this.load(tenant, request.runId!)
+    await this.verifyLocalOwner(page)
+    await this.requirePlan?.(tenant)
+    if (page.run.source?.path.split("/")[1] !== DEVICE_REVIEW_FOLDER || !DIRECTORY_REVIEW_FOLDERS.includes(DEVICE_REVIEW_FOLDER) || page.options.stage !== "object" || !page.deviceMatch) fail("Review this device first.")
+    if (request.origin !== "restore" || page.run.origin !== request.origin || page.run.source!.path !== request.path || page.run.source!.fingerprint !== restoreFingerprint(request.snapshot) || this.view(page).fingerprint !== fingerprint) fail("The backup or preview changed. Review this device again.")
+    const row = page.rows[0]!
+    if (row.review.blocker) fail(row.review.blocker)
+    this.requireAccess(tenant, DEVICE_REVIEW_FOLDER)
+    const connection = await this.pageConnection(page)
+    const { actor } = await this.context(tenant, retryAt => this.recordPageThrottle(page, retryAt), connection)
+    if (actor.userId !== page.run.actor.userId || actor.clientId !== page.run.actor.clientId) fail("Use the admin and connection that reviewed this device.")
+    const result = await confirmDeviceMatch({ read: deviceReader(connection.token, this.fetchImpl), saved: savedDevice(request.snapshot), tenant, store: this.store, previewed: page.deviceMatch!, candidateId: typeof candidateId === "string" ? candidateId : undefined, approved: approvals[row.key] ?? [] })
+    return { confirmed: true as const, ...result }
   }
   private prepareApplications = privilegedRestoreEnabled ? async (tenant: string, request: IdentityRestoreRequest, options: DirectoryOptions, read: (path: string) => Promise<unknown>, onInventory: (discard: () => void) => void) => {
     if (request.origin !== "restore") fail("Application access requires an owned same-tenant backup. Imported grants and cross-tenant restores are refused.")
@@ -569,6 +637,7 @@ export class DirectoryRestoreService {
     await this.requirePlan?.(tenant)
     if (request.origin !== "restore" || page.run.origin !== request.origin || page.run.source?.path !== request.path || page.run.source.fingerprint !== restoreFingerprint(request.snapshot) || this.view(page).fingerprint !== fingerprint) fail("The backup or preview changed. Preview this object again.")
     if (PRIVILEGED_REVIEW_FOLDERS.includes(folder)) fail(PRIVILEGED_RESTORE_BLOCKER)
+    if (folder === DEVICE_REVIEW_FOLDER && page.options.stage === "object") fail("Confirm the device match instead. Devices are never written.")
     const consent = privilegedRestoreEnabled ? privilegedRestoreConsent(this.signInMethod?.(tenant), folder) : null
     const temporary = folder === "Applications" && consent ? this.appMetadataAccess : undefined
     if (consent && !temporary) fail(`${consent.pack.label} is unavailable with the TenuVault app until temporary access and permission removal can be verified.`)

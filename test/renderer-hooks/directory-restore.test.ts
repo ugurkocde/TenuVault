@@ -12,6 +12,7 @@ const props = { tenant, backupId: "backup", path: "backup/Groups/group.json" }
 const page = { runId: "run", fingerprint: "bound", more: true, rows: [{ key: "member", review: { principal: { id: "p", name: "Member", type: "user" }, resource: { id: "g", name: "Team", type: "group" }, privilege: "member", scope: "tenant/group/g", approvals: ["directory-item", "security-response"], notices: ["The current state looks deliberate."], changes: [{ property: "present", before: false, after: true }], roleAssignable: false } }] }
 afterEach(async () => { if (root) await act(async () => root.unmount()); document.body.innerHTML = ""; accounts.discover.mockReset(); vi.unstubAllGlobals(); vi.unstubAllEnvs() })
 const click = async (name: string) => act(async () => button(name).click())
+const step = (index: number) => document.querySelectorAll<HTMLButtonElement>('[aria-label="Recovery steps"] button')[index]!
 it("opens a user's review from the user-specific button", async () => {
   root = createRoot(document.body.appendChild(document.createElement("div")))
   await act(async () => root.render(createElement(DirectoryRestore, { ...props, path: "backup/Users/user.json" })))
@@ -24,15 +25,15 @@ it("shows who gets what and requires each approval before sending its saved page
   root = createRoot(document.body.appendChild(document.createElement("div")))
   await act(async () => root.render(createElement(DirectoryRestore, props)))
   await click("Review this group"); await click("Preview directory changes")
+  expect(document.body.textContent).toContain("Add Member to Team")
   expect(document.body.textContent).toContain("Member (user): member on Team (group)")
   expect(document.body.textContent).toContain("Current: Not assigned now")
   expect(document.body.textContent).toContain("Restore: Assigned after restore")
   expect(document.body.textContent).toContain("More changes remain")
   expect((button("Execute approved changes or resume page") as HTMLButtonElement).disabled).toBe(true)
   const checks = [...document.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')]
+  expect(checks).toHaveLength(1)
   await act(async () => checks[0]!.click())
-  expect((button("Execute approved changes or resume page") as HTMLButtonElement).disabled).toBe(true)
-  await act(async () => checks[1]!.click())
   await click("Execute approved changes or resume page")
   expect(JSON.parse(String(fetcher.mock.calls[1]![1]?.body))).toMatchObject({ action: "restore", runId: "run", fingerprint: "bound", approvals: { member: ["directory-item", "security-response"] }, exactMembers: false, exactOwners: false })
   expect(document.body.textContent).toContain("Directory page completed")
@@ -133,7 +134,7 @@ it("invalidates the preview when the per-group exact choice changes", async () =
   root = createRoot(document.body.appendChild(document.createElement("div")))
   await act(async () => root.render(createElement(DirectoryRestore, props)))
   await click("Review this group")
-  await act(async () => { const select = document.querySelector("select")!; select.value = "relationships"; select.dispatchEvent(new Event("change", { bubbles: true })) })
+  await act(async () => step(1).click())
   await click("Preview directory changes")
   await act(async () => document.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click())
   expect(button("Execute approved changes or resume page")).toBeUndefined()
@@ -256,7 +257,7 @@ it("restores only the saved selection as checked approvals when resuming a page"
     input.dispatchEvent(new Event("input", { bubbles: true }))
   })
   await click("Resume saved page")
-  expect([...document.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].map(input => input.checked)).toEqual([true, true, false, false])
+  expect([...document.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].map(input => input.checked)).toEqual([true, false])
   expect((button("Execute approved changes or resume page") as HTMLButtonElement).disabled).toBe(false)
   await click("Execute approved changes or resume page")
   expect(JSON.parse(String(fetcher.mock.calls[1]![1]?.body))).toMatchObject({ action: "restore", runId: "run", approvals: { member: ["directory-item", "security-response"] } })
@@ -525,7 +526,7 @@ it.each(["reconcile", "discard", "resume"])("hydrates saved relationship choices
   })
   await click(action === "reconcile" ? "Confirm this page's results" : action === "discard" ? "Discard saved restore" : "Resume saved page")
   expect(document.body.textContent).toContain("Saved page: saved-run")
-  expect(document.querySelector("select")!.value).toBe("relationships")
+  expect(step(1).getAttribute("aria-current")).toBe("step")
   for (const label of ["Exact membership", "Exact ownership"]) {
     const input = [...document.querySelectorAll("label")].find(item => item.textContent?.startsWith(label))!.querySelector("input")!
     expect(input.checked).toBe(true)
@@ -566,7 +567,7 @@ it("retains review rows and enables Resume for the displayed page after confirma
   root = createRoot(document.body.appendChild(document.createElement("div")))
   await act(async () => root.render(createElement(DirectoryRestore, props)))
   await click("Review this group"); await click("Preview directory changes")
-  await act(async () => [...document.querySelectorAll("label")].filter(label => label.textContent?.startsWith("Approve ")).forEach(label => label.querySelector<HTMLInputElement>("input")!.click()))
+  await act(async () => [...document.querySelectorAll("label")].filter(label => label.textContent === "Approve").forEach(label => label.querySelector<HTMLInputElement>("input")!.click()))
   await click("Execute approved changes or resume page")
   expect(document.body.textContent).toContain("First cursor save unavailable")
   const input = document.querySelector<HTMLInputElement>('input:not([type="checkbox"])')!
@@ -579,8 +580,8 @@ it("retains review rows and enables Resume for the displayed page after confirma
   expect(document.body.textContent).toContain("Member (user): member on Team (group)")
   expect(document.body.textContent).toContain("No directory changes were sent for this page.")
   expect(input.value).toBe("run")
-  expect(document.querySelector<HTMLSelectElement>("select")!.value).toBe("relationships")
-  expect([...document.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].map(input => input.checked)).toEqual([true, true, true, true])
+  expect(step(1).getAttribute("aria-current")).toBe("step")
+  expect([...document.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].map(input => input.checked)).toEqual([true, true, true])
   expect((button("Preview next page") as HTMLButtonElement).disabled).toBe(true)
   expect((button("Resume saved page") as HTMLButtonElement).disabled).toBe(false)
   await click("Resume saved page")
@@ -836,10 +837,12 @@ it("recovers only the new owner's unfinished IDs after an account switch and ign
   await act(async () => resolve({ owner: "tenant/first/app", pages: [{ runId: "private-page", path: "private-path" }] }))
   expect(document.querySelector<HTMLInputElement>('input:not([type="checkbox"])')!.value).toBe("")
   expect(document.body.textContent).toContain("Your unfinished saved restores")
-  expect(document.body.textContent).not.toContain("private-page")
-  await click(`${props.path}: second-page`)
-  expect(document.querySelector<HTMLInputElement>('input:not([type="checkbox"])')!.value).toBe("second-page")
-  expect(button("Resume saved page").disabled).toBe(false)
+  expect(document.body.textContent).toContain("Saved group restore")
+  expect(document.querySelectorAll('[aria-label="Your unfinished saved restores"] li')).toHaveLength(1)
+  const fetcher = vi.fn(async () => Response.json(page))
+  vi.stubGlobal("fetch", fetcher)
+  await click("Resume")
+  expect(JSON.parse(String((fetcher.mock.calls[0] as unknown as [string, RequestInit])[1].body))).toMatchObject({ action: "resume", runId: "second-page" })
 })
 it("lists saved pages only once a row's review is open and refreshes them after a saved-page action", async () => {
   accounts.discover.mockResolvedValue({ owner: "tenant/user/app", pages: [{ runId: "saved", path: props.path }] })
@@ -849,11 +852,11 @@ it("lists saved pages only once a row's review is open and refreshes them after 
   expect(accounts.discover).not.toHaveBeenCalled()
   await act(async () => document.querySelector("button")!.click())
   expect(accounts.discover).toHaveBeenCalledTimes(1)
-  expect(document.body.textContent).toContain(`${props.path}: saved`)
+  expect(document.body.textContent).toContain("Saved group restore")
   accounts.discover.mockResolvedValue({ owner: "tenant/user/app", pages: [] })
-  await click(`${props.path}: saved`); await click("Discard entered page")
+  await click("Discard")
   expect(accounts.discover).toHaveBeenCalledTimes(2)
-  expect(document.body.textContent).not.toContain(`${props.path}: saved`)
+  expect(document.body.textContent).not.toContain("Saved group restore")
 })
 it("keeps an action's result when the saved-page refresh after it fails", async () => {
   accounts.discover.mockResolvedValue({ owner: "tenant/user/app", pages: [] })
@@ -1079,4 +1082,205 @@ it("shows the final completion status when an active restore finishes while down
   await act(async () => resolveRestore(Response.json({ status: "complete", failed: 0, outcomes: [] })))
   expect(document.body.textContent).toContain("Directory page completed.")
   expect(button("Cancel directory restore")).toBeUndefined()
+})
+
+it("confirms a device match, asks for a chosen device on a name-only match and never offers execute", async () => {
+  const candidate = (id: string, name: string) => ({ id, displayName: name, operatingSystem: "Windows", registrationDateTime: "2026-12-01T08:00:00Z" })
+  const matchRow = (deviceMatch: { status: string; via?: string; candidates: unknown[] }, approvals: string[]) => ({ ...page, more: false, rows: [{ key: "match", review: { principal: null, resource: { id: "d", name: "CONTOSO-LT-042", type: "device" }, privilege: "device match", scope: "tenant/device/d", approvals, notices: deviceMatch.status === "matched" ? ["Matched by Autopilot ZTDID."] : [], changes: [], roleAssignable: false, deviceMatch } }] })
+  let preview = matchRow({ status: "matched", via: "ztdid", candidates: [candidate("n1", "CONTOSO-LT-042")] }, ["device-match"])
+  const fetcher = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => Response.json(JSON.parse(String(init?.body)).action === "preview" ? preview : { confirmed: true }))
+  vi.stubGlobal("fetch", fetcher)
+  root = createRoot(document.body.appendChild(document.createElement("div")))
+  await act(async () => root.render(createElement(DirectoryRestore, { ...props, path: "backup/EntraDevices/device.json" })))
+  await click("Review this device"); await click("Preview directory changes")
+  expect(document.body.textContent).toContain("Matched by Autopilot ZTDID.")
+  expect(document.body.textContent).toContain("Live device: CONTOSO-LT-042, Windows, registered 2026-12-01")
+  expect(document.querySelector("select option[value='n1']")).toBeNull()
+  expect(document.body.textContent).not.toContain("Execute approved changes")
+  expect((button("Confirm device match") as HTMLButtonElement).disabled).toBe(true)
+  await act(async () => document.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click())
+  expect(document.body.textContent).toContain("Confirm this is the same device")
+  await click("Confirm device match")
+  expect(JSON.parse(String(fetcher.mock.calls[1]![1]?.body))).toMatchObject({ action: "confirm-device", runId: "run", fingerprint: "bound", approvals: { match: ["device-match"] } })
+  expect(document.body.textContent).toContain("Device match saved")
+  // Confirming the device finishes step 1 and moves to step 2.
+  expect(step(1).getAttribute("aria-current")).toBe("step")
+  expect(step(0).textContent).toContain("Done")
+  await act(async () => step(0).click())
+
+  preview = matchRow({ status: "suggested", candidates: [candidate("n1", "CONTOSO-LT-042"), candidate("n2", "CONTOSO-LT-042")] }, ["device-match", "device-name-only"])
+  await click("Preview directory changes")
+  expect(document.body.textContent).toContain("I checked this device myself; it matched by name only")
+  const checks = [...document.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')]
+  for (const check of checks) await act(async () => check.click())
+  expect((button("Confirm device match") as HTMLButtonElement).disabled).toBe(true)
+  const choose = [...document.querySelectorAll("select")].find(item => item.querySelector("option[value='n2']"))!
+  await act(async () => { Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!.call(choose, "n2"); choose.dispatchEvent(new Event("change", { bubbles: true })) })
+  expect((button("Confirm device match") as HTMLButtonElement).disabled).toBe(false)
+  await click("Confirm device match")
+  expect(JSON.parse(String(fetcher.mock.calls.at(-1)![1]?.body))).toMatchObject({ action: "confirm-device", candidateId: "n2" })
+})
+
+// The guided recovery flow: steps, one Approve per row, plain sentences, Details and saved pages.
+const base = page.rows[0]!.review
+const userReview = (privilege: string, extra: Record<string, unknown> = {}) => ({ ...base, principal: null, resource: { id: "u-guid", name: "Avery Chen", type: "user" }, privilege, scope: "tenant/user/u-guid", approvals: ["directory-item"], notices: [], changes: [], ...extra })
+const preview = (...reviews: Array<Record<string, unknown>>) => ({ ...page, more: false, rows: reviews.map((review, index) => ({ key: `row-${index}`, review })) })
+const open = async (body: unknown, path: string, label: string, plan: "pro" = "pro") => {
+  const fetcher = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => Response.json(JSON.parse(String(init?.body)).action === "preview" ? body : { status: "complete", outcomes: [{ key: "row-0", state: "applied", targetId: "new-id" }] }))
+  vi.stubGlobal("fetch", fetcher)
+  root = createRoot(document.body.appendChild(document.createElement("div")))
+  await act(async () => root.render(createElement(DirectoryRestore, { ...props, path, plan })))
+  await click(label); await click("Preview directory changes")
+  return fetcher
+}
+const sent = (fetcher: ReturnType<typeof vi.fn>, index: number) => JSON.parse(String((fetcher.mock.calls[index] as unknown as [string, RequestInit])[1].body))
+const withoutDetails = () => { const copy = document.body.cloneNode(true) as HTMLElement; copy.querySelectorAll("details").forEach(item => item.remove()); return copy.textContent! }
+
+it("approves every kind of a row with one checkbox and clears them when it is unchecked", async () => {
+  const fetcher = await open(page, props.path, "Review this group")
+  const box = () => document.querySelector<HTMLInputElement>('input[type="checkbox"]')!
+  expect(document.querySelectorAll('input[type="checkbox"]')).toHaveLength(1)
+  expect(box().closest("label")!.textContent).toBe("Approve")
+  expect(document.body.textContent).toContain("This approves:")
+  expect(document.body.textContent).toContain("Approve this individual change")
+  expect(document.body.textContent).toContain("Approve undoing the apparent security response")
+  await act(async () => box().click())
+  expect(box().checked).toBe(true)
+  await act(async () => box().click())
+  expect(box().checked).toBe(false)
+  expect((button("Execute approved changes or resume page") as HTMLButtonElement).disabled).toBe(true)
+  await act(async () => box().click())
+  await click("Execute approved changes or resume page")
+  // The same approvals the two separate boxes sent before the redesign.
+  expect(sent(fetcher, 1)).toMatchObject({ action: "restore", approvals: { member: ["directory-item", "security-response"] } })
+  expect(Object.keys(sent(fetcher, 1).approvals)).toEqual(["member"])
+})
+
+it("shows a blocked row's blocker and no checkbox, and offers no approve-all", async () => {
+  await open(preview({ ...base, blocker: "Dynamic group members follow the rule." }, { ...base, principal: { id: "q", name: "Quinn", type: "user" } }), props.path, "Review this group")
+  expect(document.body.textContent).toContain("Blocked: Dynamic group members follow the rule.")
+  expect(document.querySelectorAll('input[type="checkbox"]')).toHaveLength(1)
+  expect(document.body.textContent).not.toMatch(/approve all/i)
+})
+
+it.each([
+  ["create", "Recreate Avery Chen"],
+  ["recycle", "Restore Avery Chen from the recycle bin"],
+  ["profile", "Set the profile of Avery Chen"],
+])("leads a %s row with a plain sentence", async (privilege, sentence) => {
+  await open(preview(userReview(privilege)), "backup/Users/user.json", "Review this user")
+  expect(document.querySelector('[role="group"] p')!.textContent).toBe(sentence)
+})
+
+it("lists property changes compactly and keeps the profile caveat without repeating the summary", async () => {
+  const changes = [{ property: "jobTitle", before: null, after: "Analyst" }, { property: "onPremisesExtensionAttributes", before: null, after: { extensionAttribute1: "a", extensionAttribute4: "b" } }]
+  await open(preview(userReview("profile", { changes, notices: ["Sets on the recreated user: jobTitle → Analyst. Mail, aliases, manager, licenses and sign-in are not restored."] })), "backup/Users/user.json", "Review this user")
+  const text = withoutDetails()
+  expect(text).toContain("Job title: none → Analyst")
+  expect(text).toContain("Extension attributes: extensionAttribute1, extensionAttribute4")
+  expect(text).toContain("Mail, aliases, manager, licenses and sign-in are not restored.")
+  expect(text).not.toContain("Sets on the recreated user")
+  expect(text).not.toContain("Current:")
+})
+
+it("keeps the scope, raw IDs and the before and after lines behind a closed Details disclosure", async () => {
+  await open(page, props.path, "Review this group")
+  const details = [...document.querySelectorAll("details")].find(item => item.textContent?.includes("tenant/group/g"))!
+  expect(details.querySelector("summary")!.textContent).toBe("Details")
+  expect(details.open).toBe(false)
+  for (const raw of ["tenant/group/g", "User ID: p", "Group ID: g", "Current: Not assigned now"]) expect(details.textContent).toContain(raw)
+  const visible = withoutDetails()
+  for (const raw of ["tenant/group/g", "Current:", "Restore:"]) expect(visible).not.toContain(raw)
+  expect(visible).toContain("Add Member to Team")
+})
+
+it("shows a notice that repeats across rows once above them and keeps unique notices on their row", async () => {
+  const shared = "The current state looks deliberate."
+  const rows = ["A", "B", "C"].map(name => ({ ...base, principal: { id: name, name, type: "user" }, notices: name === "C" ? [shared, "Only for C."] : [shared] }))
+  await open(preview(...rows), props.path, "Review this group")
+  expect(document.body.textContent!.split(shared)).toHaveLength(2)
+  const banner = document.querySelector('[aria-label="Notices for this page"]')!
+  expect(banner.textContent).toBe(shared)
+  const cards = [...document.querySelectorAll('[role="group"] > div')]
+  expect(cards.map(card => card.textContent?.includes(shared))).toEqual([false, false, false])
+  expect(cards.map(card => card.textContent?.includes("Only for C."))).toEqual([false, false, true])
+})
+
+it.each([
+  ["Users", "Review this user", "Group memberships", [userReview("recycle")]],
+  ["Groups", "Review this group", "Members and owners", [{ ...base, privilege: "update" }]],
+  ["EntraDevices", "Review this device", "Groups", [{ ...base, principal: null, privilege: "device match", resource: { id: "d", name: "CONTOSO-LT-042", type: "device" }, approvals: ["device-match"], deviceMatch: { status: "matched", via: "ztdid", candidates: [] } }]],
+] as const)("replaces the stage select with two steps for %s", async (folder, label, second, rows) => {
+  await open(preview(...rows), `backup/${folder}/item.json`, label)
+  expect(document.querySelector("select")).toBeNull()
+  expect(step(0).getAttribute("aria-current")).toBe("step")
+  expect(step(0).textContent).toMatch(/^01 (Bring back (Avery Chen|Team)|Confirm device)/)
+  expect(step(1).textContent).toMatch(new RegExp(`^02 ${second}`))
+  expect(step(0).textContent).not.toContain("Done")
+})
+
+it("moves to step 2 after step 1 is applied and sends the unchanged relationship stage", async () => {
+  const fetcher = await open(preview(userReview("create")), "backup/Users/user.json", "Review this user")
+  expect(sent(fetcher, 0)).toMatchObject({ action: "preview", stage: "object" })
+  await act(async () => document.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click())
+  await click("Execute approved changes or resume page")
+  expect(sent(fetcher, 1)).toMatchObject({ action: "restore", stage: "object" })
+  expect(step(0).textContent).toContain("Done")
+  expect(step(1).getAttribute("aria-current")).toBe("step")
+  expect(document.body.textContent).toContain("Target ID: new-id")
+  await click("Preview directory changes")
+  expect(sent(fetcher, 2)).toMatchObject({ action: "preview", stage: "relationships" })
+})
+
+it("stays on step 1 while rows remain unapproved or more pages exist", async () => {
+  await open({ ...preview(userReview("create"), userReview("update")), more: true }, "backup/Users/user.json", "Review this user")
+  await act(async () => document.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click())
+  await click("Execute approved changes or resume page")
+  expect(step(0).getAttribute("aria-current")).toBe("step")
+  expect(step(0).textContent).not.toContain("Done")
+})
+
+it("says an object is already in the tenant when step 1 has nothing left and keeps step 2 available", async () => {
+  await open({ ...page, more: false, rows: [] }, "backup/Users/user.json", "Review this user")
+  expect(step(0).textContent).toContain("Already in the tenant")
+  expect(step(1).disabled).toBe(false)
+  await act(async () => step(1).click())
+  expect(step(1).getAttribute("aria-current")).toBe("step")
+})
+
+it("lists unfinished saved restores with the object name and step and offers Resume, Confirm results and Discard", async () => {
+  accounts.discover.mockResolvedValue({ owner: "tenant/user/app", pages: [{ runId: "run", path: props.path }, { runId: "older", path: "backup/Users/u.json" }] })
+  await open(preview(base), props.path, "Review this group")
+  const fetcher = vi.fn(async () => Response.json(page))
+  vi.stubGlobal("fetch", fetcher)
+  const entries = [...document.querySelectorAll('[aria-label="Your unfinished saved restores"] li')]
+  expect(entries.map(entry => entry.querySelector("p")!.textContent)).toEqual(["Team", "Saved user restore"])
+  expect(entries[0]!.textContent).toContain("Step 1: Bring back Team")
+  expect([...entries[0]!.querySelectorAll("button")].map(item => item.textContent)).toEqual(["Resume", "Confirm results", "Discard"])
+  await act(async () => entries[1]!.querySelectorAll("button")[0]!.click())
+  expect(sent(fetcher, 0)).toMatchObject({ action: "resume", runId: "older" })
+  const second = () => document.querySelectorAll('[aria-label="Your unfinished saved restores"] li')[1]!.querySelectorAll("button")
+  await act(async () => second()[1]!.click())
+  expect(sent(fetcher, 1)).toMatchObject({ action: "reconcile", runId: "older" })
+  await act(async () => second()[2]!.click())
+  expect(sent(fetcher, 2)).toMatchObject({ action: "discard", runId: "older" })
+})
+
+it("keeps typing a saved page ID behind an 'Enter a saved page ID' disclosure", async () => {
+  await open(page, props.path, "Review this group")
+  const details = [...document.querySelectorAll("details")].find(item => item.querySelector("summary")?.textContent === "Enter a saved page ID")!
+  expect(details.open).toBe(false)
+  expect(details.querySelector("input")).not.toBeNull()
+  expect(details.textContent).toContain("Resume saved page")
+})
+
+it("lists what is never restored behind a disclosure and keeps only object-specific rules up front", async () => {
+  await open(page, props.path, "Review this group")
+  const text = withoutDetails()
+  expect(text).toContain("Each change needs your approval. Recreated objects get a new ID.")
+  expect(text).toContain("Conditional Access")
+  expect(text).not.toContain("Account activation, recycle recovery")
+  const never = [...document.querySelectorAll("details")].find(item => item.querySelector("summary")?.textContent === "What isn't restored")!
+  expect(never.textContent).toContain("User passwords and authentication methods")
+  expect(never.open).toBe(false)
 })

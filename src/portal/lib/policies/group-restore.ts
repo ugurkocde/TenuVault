@@ -4,13 +4,15 @@ import { readBytesCapped } from "../../../shared/capped-body"
 import { GROUP_CHECK_GUIDANCE, GROUP_WRITE_PERMISSION, hasGroupReadPermission, hasGroupWritePermission } from "../../../shared/group-access"
 import {
   buildGroupCreatePayload, extractAssignmentGroupIds, groupCreateBlocker, isDynamicGroup, parseAssignedGroupsFile,
-  type AssignedGroupMember, type AssignedGroupSnapshot, type AssignedGroupsFile, type GroupMatchCandidate,
+  type AssignedGroupMember, type AssignedGroupSnapshot, type MissingGroupMember, type MissingMemberReason, type AssignedGroupsFile, type GroupMatchCandidate,
   type GroupPreviewEntry, type GroupResolutionDecision, type GroupResolutionOutcome, type GroupRestorePreview,
 } from "../../../shared/intune/assigned-groups"
 import type { Item } from "../../../shared/intune/registry"
 import { mapLimit } from "../../../shared/map-limit"
 import { isGuid, normalizeGuid } from "../../../shared/security"
 import type { GrantedPermissions } from "../../../shared/services/modules"
+import { expandedEntraScope } from "../../../shared/intune/entra-scope"
+import { resolveObjectIds, type ObjectIdResolution } from "../../../main/restore/object-id-map"
 import { writeRecords } from "../../../main/storage/restore-journal"
 import type { GraphCall } from "./graph-restore"
 
@@ -57,24 +59,51 @@ function groupMatches(value: Item["value"], name: string): GroupMatchCandidate[]
   })
 }
 
-async function checkMembers(graph: GraphCall, members: AssignedGroupMember[]): Promise<Pick<GroupPreviewEntry, "memberCheckStatus" | "existingMemberCount" | "missingMembers">> {
-  const existing = new Set<string>()
+/** The resolver keys results by lower-case source ID. A member without a result is treated as unverified. */
+function resolutionFor(results: Map<string, ObjectIdResolution>, member: AssignedGroupMember): ObjectIdResolution | undefined {
+  return results.get(isGuid(member.id) ? normalizeGuid(member.id) : String(member.id).toLowerCase())
+}
+
+/** Lab only. Says what to recover first for a member that is not in the tenant. Never throws. */
+async function missingReason(graph: GraphCall, member: AssignedGroupMember): Promise<MissingMemberReason> {
+  if (member.type === "device") return "device"
+  if (member.type !== "user") return "gone"
+  if (!isGuid(member.id)) return "recreate"
   try {
-    for (let offset = 0; offset < members.length; offset += 1000) {
-      const ids = members.slice(offset, offset + 1000).map(member => member.id)
-      const response = await graph("POST", "directoryObjects/getByIds", { ids, types: ["user", "device", "group"] }, V1)
-      if (response.status !== 200 || !Array.isArray(response.body.value)) return { memberCheckStatus: "unverified" }
-      for (const member of response.body.value) if (isItem(member) && isGuid(member.id)) existing.add(normalizeGuid(member.id))
-    }
+    const deleted = await graph("GET", `directory/deletedItems/${encodeURIComponent(normalizeGuid(member.id))}?$select=id`, undefined, { version: "beta" })
+    if (deleted.status === 200) return "recycle"
+    return deleted.status === 404 ? "recreate" : "unknown"
+  } catch {
+    return "unknown"
+  }
+}
+
+async function checkMembers(graph: GraphCall, members: AssignedGroupMember[], tenant?: string): Promise<Pick<GroupPreviewEntry, "memberCheckStatus" | "existingMemberCount" | "missingMembers" | "remappedMembers">> {
+  let results: Map<string, ObjectIdResolution>
+  try {
+    results = await resolveObjectIds(graph, tenant, members)
   } catch {
     return { memberCheckStatus: "unverified" }
   }
-  const missingMembers = members.filter(member => !existing.has(member.id))
-  return { memberCheckStatus: "checked", existingMemberCount: members.length - missingMembers.length, missingMembers }
+  let existingMemberCount = 0
+  const remappedMembers: NonNullable<GroupPreviewEntry["remappedMembers"]> = []
+  const missingMembers: MissingGroupMember[] = []
+  for (const member of members) {
+    const resolution = resolutionFor(results, member)
+    if (!resolution || ("unresolved" in resolution && resolution.unresolved === "unverified")) return { memberCheckStatus: "unverified" }
+    if ("unresolved" in resolution) missingMembers.push(member)
+    else if (resolution.via === "same") existingMemberCount++
+    else remappedMembers.push({ ...member, targetId: resolution.targetId })
+  }
+  if (expandedEntraScope && missingMembers.length) {
+    const reasons = await mapLimit(missingMembers, CONCURRENCY, member => missingReason(graph, member))
+    missingMembers.forEach((member, index) => { member.reason = reasons[index] })
+  }
+  return { memberCheckStatus: "checked", existingMemberCount, missingMembers, ...(remappedMembers.length ? { remappedMembers } : {}) }
 }
 
 export async function previewAssignedGroups(
-  graph: GraphCall, snapshots: readonly Item[], assignedGroups: AssignedGroupsFile | null, granted?: GrantedPermissions,
+  graph: GraphCall, snapshots: readonly Item[], assignedGroups: AssignedGroupsFile | null, granted?: GrantedPermissions, tenant?: string,
 ): Promise<GroupRestorePreview> {
   const ids = [...new Set(snapshots.flatMap(extractAssignmentGroupIds))].sort()
   const preview: GroupRestorePreview = {
@@ -120,7 +149,7 @@ export async function previewAssignedGroups(
       const canRecreate = !blocker
       const isDynamic = isDynamicGroup(snapshot)
       const memberCheck = (canRecreate || matches.length > 0) && !isDynamic && snapshot.members?.length
-        ? await checkMembers(graph, snapshot.members)
+        ? await checkMembers(graph, snapshot.members, tenant)
         : {}
       const status = matches.length > 0 ? "remap" : canRecreate ? "recreate" : "cannot-recreate"
       return { sourceGroupId, status, displayName: snapshot.displayName, snapshot, matches, isDynamic, canRecreate, blocker, ...memberCheck }
@@ -148,20 +177,56 @@ function nicknameConflict(body: Item): boolean {
   return /mailNickname/i.test(detail) && /already exist|conflict|duplicate|not unique/i.test(detail)
 }
 
-async function restoreMembers(graph: GraphCall, groupId: string, snapshot: AssignedGroupSnapshot): Promise<Pick<GroupResolutionOutcome, "addedMembers" | "missingMembers" | "warnings">> {
+/** A freshly created group can take several seconds to replicate. Backoff totals 15 s at most. */
+const REPLICATION_BACKOFF_MS = [1000, 2000, 4000, 8000] as const
+const replicationWarning = "Some members could not be added while Entra was still replicating the new group. Run the restore again to retry."
+let replicationWait: (ms: number) => Promise<void> = ms => new Promise(resolve => setTimeout(resolve, ms))
+/** Tests replace the wait so retries do not sleep. Call with no argument to restore the real timer. */
+export function setGroupReplicationWait(wait?: (ms: number) => Promise<void>): void {
+  replicationWait = wait ?? (ms => new Promise(resolve => setTimeout(resolve, ms)))
+}
+
+function notYetReplicated(status: number, body: Item): boolean {
+  if (status === 404) return true
+  const error = status === 400 ? graphError(body) : undefined
+  return /source resource object or one of the objects being referenced don't exist/i.test(String(error?.message ?? ""))
+}
+
+async function restoreMembers(graph: GraphCall, groupId: string, snapshot: AssignedGroupSnapshot, tenant?: string): Promise<Pick<GroupResolutionOutcome, "addedMembers" | "remappedMembers" | "missingMembers" | "warnings">> {
   const warnings = new Set<string>()
   if (snapshot.membersIncomplete) warnings.add("The backup captured only part of the original membership.")
-  let addedMembers = 0
+  let addedMembers = 0, remappedMembers = 0
   const missingMembers: AssignedGroupMember[] = []
-  if (!isDynamicGroup(snapshot)) {
+  const members = snapshot.members ?? []
+  if (!isDynamicGroup(snapshot) && members.length) {
+    // Members restored under a new ID are added by that ID. An ID that could not be verified is never written.
+    let resolved: Map<string, ObjectIdResolution> | undefined
+    try { resolved = await resolveObjectIds(graph, tenant, members) } catch { /* Every member is reported as unverified below. */ }
     const path = `groups/${encodeURIComponent(groupId)}/members/$ref`
-    const results = await mapLimit(snapshot.members ?? [], CONCURRENCY, async member => {
+    const results = await mapLimit(members, CONCURRENCY, async member => {
+      const resolution = resolved && resolutionFor(resolved, member)
+      if (!resolution || ("unresolved" in resolution && resolution.unresolved === "unverified")) {
+        warnings.add("Some members could not be verified and were not added. Check Entra before retrying.")
+        return "missing"
+      }
+      if ("unresolved" in resolution) return "missing"
       try {
-        const response = await graph("POST", path, { "@odata.id": `https://graph.microsoft.com/v1.0/directoryObjects/${member.id}` }, V1)
-        if (succeeded(response.status)) return "added"
+        const payload = { "@odata.id": `https://graph.microsoft.com/v1.0/directoryObjects/${resolution.targetId}` }
+        let response = await graph("POST", path, payload, V1)
+        for (const delay of REPLICATION_BACKOFF_MS) {
+          if (!notYetReplicated(response.status, response.body)) break
+          await replicationWait(delay)
+          response = await graph("POST", path, payload, V1)
+        }
+        const added = resolution.via === "same" ? "added" : "remapped"
+        if (succeeded(response.status)) return added
         const error = response.status === 400 ? graphError(response.body) : undefined
-        if (/added object references already exist/i.test(String(error?.message ?? ""))) return "added"
-        if (response.status === 404 || error?.code === "Request_ResourceNotFound") return "missing"
+        if (/added object references already exist/i.test(String(error?.message ?? ""))) return added
+        if (notYetReplicated(response.status, response.body)) {
+          warnings.add(replicationWarning)
+          return "missing"
+        }
+        if (error?.code === "Request_ResourceNotFound") return "missing"
         warnings.add(response.status === 403
           ? "Microsoft Graph refused some membership changes. Check Group.ReadWrite.All or GroupMember.ReadWrite.All and the permissions for the member type."
           : `Microsoft Graph could not add some group members (HTTP ${response.status}).`)
@@ -170,11 +235,12 @@ async function restoreMembers(graph: GraphCall, groupId: string, snapshot: Assig
       }
     })
     for (const [index, result] of results.entries()) {
-      if (result === "added") addedMembers++
-      if (result === "missing") missingMembers.push(snapshot.members![index]!)
+      if (result === "added" || result === "remapped") addedMembers++
+      if (result === "remapped") remappedMembers++
+      if (result === "missing") missingMembers.push(members[index]!)
     }
   }
-  return { addedMembers, missingMembers, warnings: [...warnings].sort() }
+  return { addedMembers, remappedMembers, missingMembers, warnings: [...warnings].sort() }
 }
 
 /** Finds a live group an earlier run created for this source group. "unknown" means the read was inconclusive. */
@@ -240,7 +306,7 @@ export async function applyGroupResolutions(
       if (earlier) {
         mappings.push({ sourceId: sourceGroupId, targetId: earlier })
         // Members may have failed on the earlier run. Adding them again is safe: existing references count as added.
-        const memberResults = await restoreMembers(graph, earlier, snapshot)
+        const memberResults = await restoreMembers(graph, earlier, snapshot, tenant)
         for (const warning of memberResults.warnings ?? []) warnings.add(warning)
         results.push({ ...base, targetGroupId: earlier, action: "reused", ...memberResults })
         continue
@@ -265,7 +331,7 @@ export async function applyGroupResolutions(
       }
       const newId = normalizeGuid(response.body.id)
       mappings.push({ sourceId: sourceGroupId, targetId: newId })
-      const memberResults = await restoreMembers(graph, newId, snapshot)
+      const memberResults = await restoreMembers(graph, newId, snapshot, tenant)
       for (const warning of memberResults.warnings ?? []) warnings.add(warning)
       results.push({ ...base, action: "recreated", targetGroupId: newId, ...memberResults })
     } catch (error) {

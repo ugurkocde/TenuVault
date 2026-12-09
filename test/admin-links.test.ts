@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { adminCenterLink, adminCenterListLink, inTenant } from "../src/shared/intune/admin-links"
+import { adminCenterLink, adminCenterListLink, entraUserLink, inTenant } from "../src/shared/intune/admin-links"
 import { INTUNE_TYPES } from "../src/shared/intune/registry"
 import type { GraphCall } from "../src/portal/lib/policies/graph-restore"
 
@@ -58,5 +58,16 @@ describe("Admin center links on restore outcomes", () => {
       .restore("b/Remediations/Disk.json", { id: "old", displayName: "Disk Cleanup", detectionScriptContent: "", remediationScriptContent: "" })
     expect(outcome.success).toBe(true)
     expect(outcome.adminLink?.url).toContain("/id/new-1/scriptName/%5BRestored%5D%20Disk%20Cleanup/")
+  })
+})
+
+describe("Entra user link", () => {
+  it("opens the user overview with a GUID id", () => {
+    expect(entraUserLink(ID)).toEqual({ url: `https://entra.microsoft.com/#view/Microsoft_AAD_UsersAndTenants/UserProfileMenuBlade/~/overview/userId/${ID}`, center: "Entra", exact: true })
+    expect(inTenant(entraUserLink(ID)!.url, "contoso.onmicrosoft.com")).toContain("/#@contoso.onmicrosoft.com/view/Microsoft_AAD_UsersAndTenants/")
+  })
+
+  it.each([["not-a-guid"], [""], [`${ID}/../x`], [`${ID}?a=b`], ["javascript:alert(1)"]])("rejects %j", value => {
+    expect(entraUserLink(value)).toBeUndefined()
   })
 })

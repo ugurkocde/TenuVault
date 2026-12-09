@@ -1,6 +1,7 @@
 import { extractAssignmentGroupIds, parseGroupResolutions, type GroupResolutionOutcome } from "../../../../shared/intune/assigned-groups"
 import { mapLimit } from "../../../../shared/map-limit"
 import { applyGroupResolutions, readAssignedGroups } from "~/lib/policies/group-restore"
+import { identityRestoreBlocker } from "~/lib/policies/identity-order"
 import { backupStoragePath } from "../../../../shared/backup-storage"
 import { auditUserFromToken, mainAuditSink } from "../../../../main/api/audit-sink"
 import { AuditEventType, type AuditJobItem } from "~/lib/audit/types"
@@ -126,6 +127,9 @@ export async function POST(request: NextRequest) {
     if (groupChanges && body.confirmGroupChanges !== true) {
       return NextResponse.json({ error: "Confirm group changes before restoring." }, { status: 400 })
     }
+    // Lab only: members are added under restored IDs, so identity restores must be settled before any write.
+    const identityBlocker = groupChanges ? await identityRestoreBlocker(tenantId) : undefined
+    if (identityBlocker) return NextResponse.json({ error: identityBlocker }, { status: 409 })
 
     let dependencyMappings
     try { dependencyMappings = parseDependencyMappings(body.dependencyMappings) }

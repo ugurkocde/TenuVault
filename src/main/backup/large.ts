@@ -15,10 +15,12 @@ export interface LargeCapture {
   signal: AbortSignal
   saved: () => void
   unread?: (property: string) => void
+  /** Adds values a list entry cannot carry, such as a join with another read made once for the type. */
+  enrich?: (snapshot: Item) => Item
 }
 
 /** No large list or relationship array survives its page. The caller publishes completion last. */
-export async function captureLarge({ type, reader, pages, put, signal, saved, unread }: LargeCapture): Promise<LargeIndex> {
+export async function captureLarge({ type, reader, pages, put, signal, saved, unread, enrich }: LargeCapture): Promise<LargeIndex> {
   if (type.singleton || type.staticIds || type.listSource || type.expand || type.extras?.some(extra => extra.each || extra.single || extra.object)) throw new Error("Large types require a plain collection and paged sub-collection reads")
   const spool = new SortedSpool<LargeEntry>(LARGE_MAX_ITEMS, signal)
   let count = 0, complete = true
@@ -43,7 +45,8 @@ export async function captureLarge({ type, reader, pages, put, signal, saved, un
         if (++count > LARGE_MAX_ITEMS) throw new Error("The large inventory object limit was reached")
         const objectId = item.id
         const parentType = { ...type, extras: undefined }
-        const snapshot = type.listOnly ? listSnapshot(parentType, item) : await readObject(parentType, objectId, reader)
+        const read = type.listOnly ? listSnapshot(parentType, item) : await readObject(parentType, objectId, reader)
+        const snapshot = enrich ? enrich(read) : read
         let objectIncomplete = false
         const readExtra = async (extra: NonNullable<IntuneType["extras"]>[number]) => {
           if (!safeLargeId(extra.property) || extra.property === "__proto__") throw new Error("Invalid relationship property")

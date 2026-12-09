@@ -10,7 +10,7 @@ const jsonContent = (response: Response) => /^application\/(?:[\w.+-]+\+)?json(?
 /** Only a structured Graph not-found response on an optional object lookup proves absence. */
 export async function directoryReadAbsent(response: Response, url: URL): Promise<null> {
   const path = url.pathname.replace(/^\/(?:v1\.0|beta)\//, "")
-  const optional = /^(?:(?:users|groups|applications|servicePrincipals|directory\/deletedItems)\/[^/]+|(?:users|groups|applications|servicePrincipals)\/[^/]+\/(?:manager|(?:members|owners)\/[^/]+)(?:\/\$ref)?)$/.test(path)
+  const optional = /^(?:(?:users|groups|applications|servicePrincipals|devices|directory\/deletedItems)\/[^/]+|(?:users|groups|applications|servicePrincipals)\/[^/]+\/(?:manager|(?:members|owners)\/[^/]+)(?:\/\$ref)?)$/.test(path)
   if (!optional || !jsonContent(response) || !isGuid(response.headers.get("request-id"))) throw new DirectoryReadDeferredError()
   let value: unknown
   try { value = await response.json() } catch { throw new DirectoryReadDeferredError() }
@@ -25,7 +25,7 @@ export function directoryReadShape(value: unknown, url: URL): Item {
   const selected = (url.searchParams.get("$select") ?? "").split(",").filter(Boolean)
   const appRoles = /\/appRoleAssignments$/.test(path)
   const relationship = /\/(?:members|owners|memberOf|appRoleAssignments)(?:\/\$ref)?$/.test(path)
-  const collection = relationship || /^(?:users|groups|applications|servicePrincipals|oauth2PermissionGrants|identity\/conditionalAccess\/policies|roleManagement\/directory\/roleAssignments|me\/transitiveMemberOf\/microsoft.graph.group)$/.test(path)
+  const collection = relationship || /^(?:users|groups|applications|servicePrincipals|oauth2PermissionGrants|identity\/conditionalAccess\/policies|roleManagement\/directory\/(?:roleAssignments|roleEligibilitySchedules)|me\/transitiveMemberOf\/microsoft.graph.group)$/.test(path)
   if (collection) {
     if (path === "identity/conditionalAccess/policies" && Object.hasOwn(value, "@odata.context")) {
       let context: URL

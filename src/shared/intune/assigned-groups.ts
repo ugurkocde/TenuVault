@@ -34,6 +34,21 @@ export type GroupMatchCandidate = {
   kind: "security" | "microsoft365" | "other"
 }
 
+/** Why a member is missing from the tenant (lab only). Says what to recover before the group is restored. */
+export type MissingMemberReason = "recycle" | "recreate" | "device" | "gone" | "unknown"
+export type MissingGroupMember = AssignedGroupMember & { reason?: MissingMemberReason }
+
+export const MISSING_MEMBER_REASON_TEXT: Record<MissingMemberReason, string> = {
+  recycle: "In the Entra recycle bin. Restore the user first.",
+  recreate: "Deleted. Recreate the user from this backup first.",
+  device: "Not matched yet. Confirm the re-registered device first.",
+  gone: "No longer in the tenant.",
+  unknown: "Could not be checked.",
+}
+
+export const IDENTITY_FIRST_MESSAGE = "Finish or discard the unfinished user and device restores first, so group members come back under their restored IDs."
+export const IDENTITY_CHECK_FAILED_MESSAGE = "Unfinished identity restores could not be checked. Nothing was changed."
+
 export type GroupPreviewStatus = "exists" | "remap" | "recreate" | "cannot-recreate" | "missing-no-snapshot"
 
 export type GroupPreviewEntry = {
@@ -47,7 +62,8 @@ export type GroupPreviewEntry = {
   matches?: GroupMatchCandidate[]
   snapshot?: AssignedGroupSnapshot
   existingMemberCount?: number
-  missingMembers?: AssignedGroupMember[]
+  missingMembers?: MissingGroupMember[]
+  remappedMembers?: Array<AssignedGroupMember & { targetId: string }>
   memberCheckStatus?: "checked" | "unverified"
 }
 
@@ -57,6 +73,7 @@ export type GroupRestorePreview = {
   canWriteGroups: boolean
   readPermissionWarning?: string
   writePermissionWarning?: string
+  identityWarning?: string
   hasBackupSnapshots: boolean
 }
 
@@ -71,6 +88,7 @@ export type GroupResolutionOutcome = {
   action: "reused" | "remapped" | "recreated" | "skipped" | "failed"
   targetGroupId?: string
   addedMembers?: number
+  remappedMembers?: number
   missingMembers?: AssignedGroupMember[]
   warnings?: string[]
   error?: string
