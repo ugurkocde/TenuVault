@@ -1,9 +1,6 @@
 package main
 
-import (
-	"path/filepath"
-	"testing"
-)
+import "testing"
 
 func TestBridgeUserDataDirPerOSAndChannel(t *testing.T) {
 	noEnv := func(string) string { return "" }
@@ -23,6 +20,7 @@ func TestBridgeUserDataDirPerOSAndChannel(t *testing.T) {
 			}
 			return ""
 		}, "", `C:\Users\test\AppData\Roaming\TenuVault`},
+		{"windows fallback", "windows", "lab", noEnv, `C:\Users\test`, `C:\Users\test\AppData\Roaming\TenuVault Lab`},
 		{"linux xdg", "linux", "lab", func(key string) string {
 			if key == "XDG_CONFIG_HOME" {
 				return "/home/test/xdg"
@@ -36,13 +34,6 @@ func TestBridgeUserDataDirPerOSAndChannel(t *testing.T) {
 			resolvedDir, err := bridgeUserDataDir(testCase.goos, testCase.channel, testCase.getenv, testCase.homeDir)
 			if err != nil {
 				t.Fatal(err)
-			}
-			// filepath separators differ per host; compare cleaned forms.
-			if testCase.goos == "windows" {
-				if filepath.Base(resolvedDir) != "TenuVault" {
-					t.Fatalf("resolved %q", resolvedDir)
-				}
-				return
 			}
 			if resolvedDir != testCase.expectedDir {
 				t.Fatalf("resolved %q, want %q", resolvedDir, testCase.expectedDir)

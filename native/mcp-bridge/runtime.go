@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -51,6 +52,27 @@ func bridgeUserDataFolderName(bridgeChannel string) string {
 	return "TenuVault"
 }
 
+// bridgeJoinTargetPath joins elems with the target OS's separator so
+// bridgeUserDataDir is host-independent in tests. Production calls pass
+// runtime.GOOS, where this matches filepath.Join.
+func bridgeJoinTargetPath(bridgeGOOS string, elems ...string) string {
+	if bridgeGOOS != "windows" {
+		return path.Join(elems...)
+	}
+	joined := ""
+	for _, elem := range elems {
+		if elem == "" {
+			continue
+		}
+		if joined == "" {
+			joined = elem
+			continue
+		}
+		joined = strings.TrimRight(joined, `\/`) + `\` + strings.TrimLeft(elem, `\/`)
+	}
+	return joined
+}
+
 // bridgeUserDataDir resolves <OS app data>/TenuVault[ Lab] the same way
 // Electron's app.getPath("userData") does. The Lab folder is pinned in
 // src/main/index.ts via app.setName("TenuVault Lab").
@@ -61,23 +83,23 @@ func bridgeUserDataDir(bridgeGOOS string, bridgeChannel string, bridgeGetenv fun
 		if bridgeHomeDir == "" {
 			return "", errors.New("home directory is not available")
 		}
-		return filepath.Join(bridgeHomeDir, "Library", "Application Support", folderName), nil
+		return bridgeJoinTargetPath(bridgeGOOS, bridgeHomeDir, "Library", "Application Support", folderName), nil
 	case "windows":
 		if appDataDir := bridgeGetenv("APPDATA"); appDataDir != "" {
-			return filepath.Join(appDataDir, folderName), nil
+			return bridgeJoinTargetPath(bridgeGOOS, appDataDir, folderName), nil
 		}
 		if bridgeHomeDir == "" {
 			return "", errors.New("APPDATA and home directory are not available")
 		}
-		return filepath.Join(bridgeHomeDir, "AppData", "Roaming", folderName), nil
+		return bridgeJoinTargetPath(bridgeGOOS, bridgeHomeDir, "AppData", "Roaming", folderName), nil
 	default:
 		if xdgConfigHome := bridgeGetenv("XDG_CONFIG_HOME"); xdgConfigHome != "" {
-			return filepath.Join(xdgConfigHome, folderName), nil
+			return bridgeJoinTargetPath(bridgeGOOS, xdgConfigHome, folderName), nil
 		}
 		if bridgeHomeDir == "" {
 			return "", errors.New("home directory is not available")
 		}
-		return filepath.Join(bridgeHomeDir, ".config", folderName), nil
+		return bridgeJoinTargetPath(bridgeGOOS, bridgeHomeDir, ".config", folderName), nil
 	}
 }
 
