@@ -10,31 +10,43 @@ export interface McpConfig {
   persistentToken?: string
   /** Opt-in: start MCP-requested backups without the in-app confirmation (§9 decision 3). */
   autoAllowStartBackup?: boolean
+  /** Preferred loopback port chosen in Advanced settings; the channel default applies when unset. */
+  advancedHttpPort?: number
 }
 
-const KEY = "mcp.config"
-const DEFAULTS: McpConfig = { enabled: false, mode: "read-only", advancedHttpEnabled: false }
+const MCP_CONFIG_STORE_KEY = "mcp.config"
+const MCP_CONFIG_DEFAULTS: McpConfig = { enabled: false, mode: "read-only", advancedHttpEnabled: false }
+
+export function mcpIsValidHttpPortNumber(mcpPortCandidate: unknown): mcpPortCandidate is number {
+  return typeof mcpPortCandidate === "number" && Number.isInteger(mcpPortCandidate) &&
+    mcpPortCandidate >= 1024 && mcpPortCandidate <= 65535
+}
+
+export function mcpNewPersistentTokenText(): string {
+  return randomBytes(32).toString("base64url")
+}
 
 export function readMcpConfig(store: KeyValueStore): McpConfig {
   try {
-    const value = JSON.parse(store.get(KEY) ?? "{}")
+    const mcpStoredValue = JSON.parse(store.get(MCP_CONFIG_STORE_KEY) ?? "{}")
     return {
-      enabled: value.enabled === true,
-      mode: value.mode === "guarded-actions" ? value.mode : "read-only",
-      advancedHttpEnabled: value.advancedHttpEnabled === true,
-      ...(value.autoAllowStartBackup === true ? { autoAllowStartBackup: true } : {}),
-      persistentToken: typeof value.persistentToken === "string" && /^[\w-]{43}$/.test(value.persistentToken)
-        ? value.persistentToken : undefined,
+      enabled: mcpStoredValue.enabled === true,
+      mode: mcpStoredValue.mode === "guarded-actions" ? mcpStoredValue.mode : "read-only",
+      advancedHttpEnabled: mcpStoredValue.advancedHttpEnabled === true,
+      ...(mcpStoredValue.autoAllowStartBackup === true ? { autoAllowStartBackup: true } : {}),
+      ...(mcpIsValidHttpPortNumber(mcpStoredValue.advancedHttpPort) ? { advancedHttpPort: mcpStoredValue.advancedHttpPort } : {}),
+      persistentToken: typeof mcpStoredValue.persistentToken === "string" && /^[\w-]{43}$/.test(mcpStoredValue.persistentToken)
+        ? mcpStoredValue.persistentToken : undefined,
     }
   } catch {
-    return { ...DEFAULTS }
+    return { ...MCP_CONFIG_DEFAULTS }
   }
 }
 
 export function saveMcpConfig(store: KeyValueStore, config: McpConfig): McpConfig {
-  const saved = config.advancedHttpEnabled && !config.persistentToken
-    ? { ...config, persistentToken: randomBytes(32).toString("base64url") }
+  const mcpSavedConfig = config.advancedHttpEnabled && !config.persistentToken
+    ? { ...config, persistentToken: mcpNewPersistentTokenText() }
     : config
-  store.set(KEY, JSON.stringify(saved))
-  return saved
+  store.set(MCP_CONFIG_STORE_KEY, JSON.stringify(mcpSavedConfig))
+  return mcpSavedConfig
 }

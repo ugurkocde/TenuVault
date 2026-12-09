@@ -40,4 +40,10 @@ export class McpActivity {
     return entries.filter(entry => entry.tenantId === tenantId &&
       (!since || entry.timestamp >= since) && (!action || entry.tool === action)).slice(0, limit)
   }
+
+  /** Every tenant's recent entries, newest first, for the MCP screen feed. */
+  recentAll(limit: number): McpActivityEntry[] {
+    const entries = [...this.entries.slice(this.cursor), ...this.entries.slice(0, this.cursor)].reverse()
+    return entries.filter(entry => entry !== undefined).slice(0, Math.max(0, Math.min(limit, 100)))
+  }
 }

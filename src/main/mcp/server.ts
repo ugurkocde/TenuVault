@@ -36,6 +36,8 @@ interface Options {
   mcpOnGuardedOff?: () => void
   now?: () => number
   port?: number
+  /** Live preferred port (Advanced settings); overrides `port` when it returns a value. */
+  mcpPreferredPort?: () => number | undefined
 }
 
 class AuthFailures {
@@ -98,6 +100,7 @@ export class LocalMcpServer {
   private timer?: ReturnType<typeof setInterval>
   private starting?: Promise<void>
   private generation = 0
+  private mcpLastPreferredPort?: number
 
   constructor(private readonly options: Options) {
     this.runtimePath = join(options.userData, "mcp-runtime.json")
@@ -136,7 +139,8 @@ export class LocalMcpServer {
     })
     this.http = http
     try {
-      const preferred = this.options.port ?? 47621
+      const preferred = this.options.mcpPreferredPort?.() ?? this.options.port ?? 47621
+      this.mcpLastPreferredPort = preferred
       const port = await listen(http, preferred).catch(error => {
         if ((error?.code === "EADDRINUSE" || error?.code === "EACCES") && generation === this.generation) return listen(http, 0)
         throw error
@@ -183,6 +187,18 @@ export class LocalMcpServer {
     rmSync(this.runtimePath, { force: true })
   }
 
+  isRunning(): boolean {
+    return this.runtime !== undefined
+  }
+
+  currentPort(): number | null {
+    return this.runtime?.port ?? null
+  }
+
+  currentEndpoint(): string | null {
+    return this.runtime?.endpoint ?? null
+  }
+
   async configChanged(previous: McpConfig): Promise<void> {
     const config = this.options.config()
     if (!config.enabled || config.mode !== "guarded-actions") this.options.mcpOnGuardedOff?.()
@@ -190,6 +206,10 @@ export class LocalMcpServer {
       this.stop()
       return
     }
+    // A new preferred port only takes effect on a fresh listener; the bridge
+    // reconnects through the rewritten runtime file.
+    const mcpNextPreferredPort = this.options.mcpPreferredPort?.() ?? this.options.port ?? 47621
+    if (this.runtime && mcpNextPreferredPort !== this.mcpLastPreferredPort) this.stop()
     await this.start()
     for (const session of this.sessions.values()) {
       if (session.tokenClass === "persistent" &&

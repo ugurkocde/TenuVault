@@ -51,7 +51,7 @@ export function buildMcpbManifest(mcpbManifestInputs: McpbManifestInputs) {
   return {
     manifest_version: "0.3",
     name: mcpbServerName,
-    display_name: mcpbManifestInputs.mcpbBridgeChannel === "lab" ? "TenuVault Lab" : "TenuVault",
+    display_name: `TenuVault${mcpbManifestInputs.mcpbBridgeChannel === "lab" ? " Lab" : ""}`,
     version: mcpbManifestInputs.mcpbAppVersionText,
     description: "Chat with your TenuVault Intune and Entra backups from a local AI client, without exporting Microsoft Graph credentials.",
     author: { name: "Ugur Koc" },

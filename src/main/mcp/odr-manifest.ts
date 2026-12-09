@@ -39,7 +39,7 @@ export function buildWindowsOdrManifest(odrManifestInputs: WindowsOdrManifestInp
   return {
     manifest_version: "0.3",
     name: odrServerName,
-    display_name: odrManifestInputs.odrBridgeChannel === "lab" ? "TenuVault Lab" : "TenuVault",
+    display_name: `TenuVault${odrManifestInputs.odrBridgeChannel === "lab" ? " Lab" : ""}`,
     version: odrManifestInputs.odrAppVersionText,
     description: "Chat with your TenuVault Intune and Entra backups from a local AI client, without exporting Microsoft Graph credentials.",
     author: { name: "Ugur Koc" },
