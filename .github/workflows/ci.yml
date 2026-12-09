@@ -176,14 +176,14 @@ jobs:
       - name: Build
         run: npm run build
 
-      - name: Offline built-app video capture and verification (FV-04 and FV-08)
-        timeout-minutes: 10
+      - name: Offline built-app video capture and verification (FV-04, FV-08 and batch 1)
+        timeout-minutes: 45
         env:
           TV_VIDEO_REQUIRE_BUILT_APP: '1'
         run: |
           test -f out/main/index.js
           npm test --prefix tools/setup-videos
-          for id in FV-04 FV-08; do
+          for id in FV-03 FV-04 FV-05 FV-08 FV-11 FV-12 FV-13 FV-38 FV-40; do
             cap="$RUNNER_TEMP/tenuvault-video-ci/capture/$id"
             pub="$RUNNER_TEMP/tenuvault-video-ci/publish/$id"
             ev="$RUNNER_TEMP/tenuvault-video-ci/evidence/$id"
