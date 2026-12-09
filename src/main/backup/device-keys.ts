@@ -6,11 +6,23 @@ export const MANAGED_DEVICES_PATH = "https://graph.microsoft.com/v1.0/deviceMana
 export type IntuneDeviceKeys = { serialNumber: string, manufacturer: string | null, model: string | null }
 
 const text = (value: unknown) => typeof value === "string" ? value.trim() : ""
+
+const PLACEHOLDER_SERIALS: ReadonlySet<string> = new Set([
+  "defaultstring", "default string", "to be filled by o.e.m.", "system serial number", "chassis serial number", "none", "n/a",
+  "not applicable", "not specified", "invalid", "0123456789", "123456789",
+])
+
+/** False for blank values, firmware placeholders such as "Defaultstring", and values made of one repeated character. */
+export function isUsableSerial(value: unknown): boolean {
+  if (typeof value !== "string") return false
+  const serial = value.trim().replace(/\s+/g, " ").toLowerCase()
+  return !!serial && !/^(.)\1*$/u.test(serial) && !PLACEHOLDER_SERIALS.has(serial)
+}
 const hardware = (device: Item) => `${text(device.serialNumber)}\n${text(device.manufacturer)}\n${text(device.model)}`.toLowerCase()
 
 /**
  * Hardware keys by lowercase Entra device ID, from one read of the managed devices. A device is left
- * out when its serial number is unusable or when its serial, manufacturer and model (or its Entra
+ * out when its serial number is unusable (blank or a firmware placeholder) or when its serial, manufacturer and model (or its Entra
  * ID) appear on more than one managed device, because such a key would not identify one machine.
  */
 export async function collectIntuneDeviceKeys(pages: AsyncIterable<Item[]>): Promise<Map<string, IntuneDeviceKeys>> {
@@ -22,7 +34,7 @@ export async function collectIntuneDeviceKeys(pages: AsyncIterable<Item[]>): Pro
     for (const device of page) {
       if (++seen > LARGE_MAX_ITEMS) throw new Error("Too many managed devices to read")
       const serial = text(device.serialNumber)
-      if (!serial || serial === "0") continue
+      if (!isUsableSerial(serial)) continue
       hardwareCount.set(hardware(device), (hardwareCount.get(hardware(device)) ?? 0) + 1)
       const id = text(device.azureADDeviceId).toLowerCase()
       if (!id) continue

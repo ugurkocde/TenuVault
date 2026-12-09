@@ -1,5 +1,7 @@
 vi.hoisted(() => vi.stubGlobal("__TV_LAB_EXPANDED_ENTRA__", true))
 
+import { readdirSync, readFileSync } from "node:fs"
+import { join } from "node:path"
 import { describe, expect, it, vi } from "vitest"
 import { approveDirectory } from "../src/main/restore/directory-9a"
 import { directory9aIO, directoryAdmission } from "../src/main/restore/directory-9a-io"
@@ -38,7 +40,13 @@ function graph(options: Graph = {}) {
 }
 const review = (options?: Graph) => graph(options).io.review(step)
 const run = (target: GuardedStep): GuardedRun => ({ version: 1, id: "run", tenant: actor.tenantId, actor, origin: "restore", source: { path: "backup/source", fingerprint: "native" }, entries: [{ step: target, state: "pending" }], mappings: [] })
-/** Test-only evidence. The shipped matrix never carries it until a lab run records it. */
+/** Removes the recorded recycle evidence in memory only, to prove the step is blocked without it. */
+async function withoutEvidence<T>(fn: () => Promise<T>): Promise<T> {
+  const evidence = restoreMatrixRow("Users")!.directoryRestore!.evidence!, saved = evidence.recycle
+  delete evidence.recycle
+  try { return await fn() } finally { if (saved) evidence.recycle = saved }
+}
+/** Evidence for the other admission tests. It also overrides the recorded date, so a missing record cannot hide a failure. */
 async function withEvidence<T>(fn: () => Promise<T>): Promise<T> {
   const type = typeForFolder("Users")!, row = restoreMatrixRow("Users")!, contract = row.directoryRestore!
   const saved = { restore: type.restore, phase: contract.phase, evidence: contract.evidence }
@@ -104,13 +112,18 @@ describe("recycle safety review of a deleted user", () => {
 })
 
 describe("admission of the recycle step", () => {
-  it("is blocked without lab evidence and never reaches Graph", async () => {
-    expect(restoreMatrixRow("Users")!.directoryRestore!.evidence).not.toHaveProperty("recycle")
-    expect(directoryAdmission(step)).toBe("Recycle restore waits for live lab evidence.")
-    const { io, fetcher } = graph()
-    await expect(io.write(step, step.desired, step.targetId, vi.fn(), run(step))).rejects.toThrow("Recycle restore waits for live lab evidence.")
-    expect(fetcher).not.toHaveBeenCalled()
+  it("is admitted by the recorded lab evidence", () => {
+    expect(restoreMatrixRow("Users")!.directoryRestore!.evidence).toHaveProperty("recycle", { date: "2026-12-09", result: "round-trip-matched" })
+    expect(directoryAdmission(step)).toBeUndefined()
   })
+
+  it("is blocked without lab evidence and never reaches Graph", async () => withoutEvidence(async () => {
+    expect(restoreMatrixRow("Users")!.directoryRestore!.evidence).not.toHaveProperty("recycle")
+    expect(directoryAdmission(step)).toBeTruthy()
+    const { io, fetcher } = graph()
+    await expect(io.write(step, step.desired, step.targetId, vi.fn(), run(step))).rejects.toThrow(directoryAdmission(step)!)
+    expect(fetcher).not.toHaveBeenCalled()
+  }))
 
   it("is admitted with injected evidence, shows the new review and sends an empty body", async () => withEvidence(async () => {
     expect(directoryAdmission(step)).toBeUndefined()
@@ -145,4 +158,37 @@ describe("admission of the recycle step", () => {
     await expect(io.write(target, target.desired, target.targetId, vi.fn(), active)).rejects.toThrow("user principal name or an email alias is already in use")
     expect(requests.filter(request => request.method === "POST").map(request => request.body)).toEqual(["{}"])
   }))
+})
+
+/** The lab found `directory/deletedItems/microsoft.graph.user/{id}` answers 404 for a user in the recycle bin. Only the untyped path finds it. */
+describe("locating a deleted user", () => {
+  const untyped = `directory/deletedItems/${uuid(10)}`
+
+  it("reads the recycle bin by the untyped path in every locate, review and write", async () => withEvidence(async () => {
+    const { io, requests } = graph()
+    const create: GuardedStep = { ...step, operation: "create", directory: { action: "create" }, desired: { displayName: "Avery Chen" }, properties: ["displayName"] }
+    delete create.targetId
+    await expect(io.read(create)).rejects.toThrow("Restore this object from the recycle bin first.")
+    const located = await io.read(step, step.targetId)
+    expect(located).toMatchObject({ restored: false, userPrincipalName: upn })
+    const target = { ...step, preview: restoreFingerprint(located) }
+    expect((await io.review(target)).notices.some(notice => notice.startsWith("Deleted on 2026-12-03."))).toBe(true)
+    expect((await io.review(step)).blocker).toBeUndefined()
+    const active = run(target)
+    for (const kind of (await io.review(target)).approvals) approveDirectory(target, active, kind)
+    await io.write(target, target.desired, target.targetId, vi.fn(), active)
+    const paths = requests.map(request => request.path)
+    expect(paths).toContain(untyped)
+    expect(paths.filter(path => path.includes("deletedItems") && !path.endsWith("/restore"))).toSatisfy((list: string[]) => list.every(path => path === untyped))
+    expect(paths.some(path => path.includes("microsoft.graph.user"))).toBe(false)
+    expect(requests.filter(request => request.method === "POST").map(request => request.path)).toEqual([`${untyped}/restore`])
+  }))
+
+  it("has no typed deleted user path anywhere in the app code", () => {
+    const root = join(__dirname, "..", "src")
+    const files = (readdirSync(root, { recursive: true }) as string[]).filter(name => /\.(ts|tsx)$/.test(name))
+    expect(files.length).toBeGreaterThan(100)
+    const typed = files.filter(name => /deletedItems\/microsoft\.graph\.user/.test(readFileSync(join(root, name), "utf8")))
+    expect(typed).toEqual([])
+  })
 })

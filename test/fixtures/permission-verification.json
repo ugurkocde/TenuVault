@@ -1893,6 +1893,7 @@
           {"permission": "User.Create", "asked": true, "model": "no entry", "index": "no entry", "status": "confirmed"},
           {"permission": "User.ReadUpdate.All", "asked": true, "model": "no entry", "index": "no entry", "status": "confirmed"},
           {"permission": "User.ReadWrite.All", "asked": true, "model": "listed", "index": "listed", "status": "confirmed"},
+          {"permission": "User.DeleteRestore.All", "asked": true, "model": "no entry", "index": "no entry", "status": "confirmed"},
           {"permission": "Application.Read.All", "asked": true, "model": "listed", "index": "listed", "status": "confirmed"}
         ],
         "application": "unsupported"
