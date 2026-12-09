@@ -106,6 +106,8 @@ function objectNameOf(rows: Array<{ review: DirectoryReview }>, folder: string):
 }
 const FOLDER_KIND: Record<string, string> = { Users: "user", Groups: "group", [DEVICE_REVIEW_FOLDER]: "device" }
 const stepNames = (folder: string, name: string): [string, string] => folder === DEVICE_REVIEW_FOLDER ? ["Confirm device", "Groups"] : folder === "Users" ? [`Bring back ${name || "this user"}`, "Group memberships"] : folder === "Groups" ? [`Bring back ${name || "this group"}`, "Members and owners"] : ["Directory object", "Relationships"]
+/** One line under each step title. Other folders keep the title alone. */
+const stepNotes = (folder: string): [string, string] | null => folder === DEVICE_REVIEW_FOLDER ? ["Confirm which live device it is now.", "Add it back to the groups it was in."] : folder === "Users" ? ["Restore it from the recycle bin or recreate it from this backup.", "Add it back to the groups it was in."] : folder === "Groups" ? ["Restore it from the recycle bin or recreate it from this backup.", "Restore its members and owners."] : null
 /** What this session learned about each saved page. The saved-page list itself carries only IDs and paths. */
 const savedMeta = new Map<string, { name: string; stage: string; steps: [string, string] }>()
 function directoryResultMessage({ status, warnings }: { status?: string; warnings?: string[] | null }) {
@@ -514,9 +516,10 @@ export function DirectoryRestore({ tenant, backupId, path, active = true, plan =
     </div>
     {(gated || !open) && message && <p role="status" aria-live="polite" className="mt-1">{message}</p>}
     {!gated && open && <div className="mt-3 space-y-5 rounded-lg border border-blue-200 bg-blue-50 p-4 text-gray-900">
-      {steps && <ol aria-label="Recovery steps" className="flex flex-wrap gap-2">{steps.map((label, index) => <li key={label}>
-        <button type="button" disabled={busy} aria-current={index === stageIndex ? "step" : undefined} onClick={() => { setStage(index ? "relationships" : "object"); invalidate() }} className={`flex items-center gap-2 rounded-full px-3 py-1.5 text-[13px] font-medium tracking-[-0.01em] disabled:opacity-50 ${index === stageIndex ? "bg-primary text-primary-foreground" : "border border-gray-200 bg-white text-gray-600"}`}>
-          <span>{index + 1}</span><span>{label}</span>{stepState[index] && <span className="text-xs font-normal">{stepState[index]}</span>}
+      {steps && <ol aria-label="Recovery steps" className="grid grid-cols-2 gap-3">{steps.map((label, index) => <li key={label} className="min-w-0">
+        <button type="button" disabled={busy} aria-current={index === stageIndex ? "step" : undefined} onClick={() => { setStage(index ? "relationships" : "object"); invalidate() }} className={`block h-full w-full rounded-lg border px-4 py-3 text-left tracking-[-0.01em] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 ${index === stageIndex ? "border-foreground/25 bg-card" : "border-border bg-muted"}`}>
+          <span className="block text-sm font-normal text-foreground"><span className="text-muted-foreground">{String(index + 1).padStart(2, "0")}</span> {label}{stepState[index] && <span className="text-muted-foreground"> {stepState[index]}</span>}</span>
+          {stepNotes(folder) && <span className="mt-1 block text-[13px] font-normal text-muted-foreground">{stepNotes(folder)![index]}</span>}
         </button></li>)}</ol>}
       <div className="space-y-2">
         {privileged ? <p className={MUTED}>Review the current principal, privilege and scope. For PIM schedules, compare the current and saved dates. {PRIVILEGED_RESTORE_BLOCKER}</p> : <>

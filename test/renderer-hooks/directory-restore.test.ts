@@ -1214,8 +1214,8 @@ it.each([
   await open(preview(...rows), `backup/${folder}/item.json`, label)
   expect(document.querySelector("select")).toBeNull()
   expect(step(0).getAttribute("aria-current")).toBe("step")
-  expect(step(0).textContent).toMatch(/^1(Bring back (Avery Chen|Team)|Confirm device)/)
-  expect(step(1).textContent).toBe(`2${second}`)
+  expect(step(0).textContent).toMatch(/^01 (Bring back (Avery Chen|Team)|Confirm device)/)
+  expect(step(1).textContent).toMatch(new RegExp(`^02 ${second}`))
   expect(step(0).textContent).not.toContain("Done")
 })
 
