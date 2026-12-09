@@ -1,13 +1,16 @@
 import assert from "node:assert/strict"
 import { execFile } from "node:child_process"
-import { copyFile, mkdtemp, readFile, readdir, rename, rm, writeFile } from "node:fs/promises"
+import { copyFile, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
 import { promisify } from "node:util"
+import { chromium } from "playwright"
 import { LIVE_REQUIRED_SCENARIO_IDS, validateCaptureManifest, validateScenarioContract } from "../lib/contract.mjs"
+import { buildEmbedHtml } from "../lib/embed-player.mjs"
 import { createStrictFixtureDispatcher } from "../lib/electron-host.mjs"
 import { clearDefaultTrackLanguage } from "../lib/mp4-boxes.mjs"
+import { assertWalkthroughHeaderClear } from "../lib/verify-embed.mjs"
 import { MissingMandatoryMaskError, resolveMasksForCanvas, verifyMaskPixelsInPng } from "../lib/redaction.mjs"
 import { buildEditTimeline, renderTimeline, sha256File } from "../lib/timeline-editor.mjs"
 import { extractVideoFrame, verifyExport } from "../lib/verify-export.mjs"
@@ -107,6 +110,24 @@ test("strict capture fixture rejects unregistered IPC and API routes", () => {
   const fixture = createStrictFixtureDispatcher({}, {})
   assert.throws(() => fixture.dispatchIpc("backup:unexpected"), /Unexpected IPC channel/)
   assert.throws(() => fixture.dispatchApi({ path: "/api/backup/unexpected" }), /Unexpected API route/)
+})
+
+test("the header check detects fixed Starlight chrome after an anchor jump", async () => {
+  const browser = await chromium.launch()
+  try {
+    for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
+      const page = await browser.newPage({ viewport })
+      await page.setContent(buildEmbedHtml({ title: "Test", videoUrl: "", posterUrl: "", captionsUrl: "" }))
+      const embed = page.locator(".tv-walkthrough")
+      await page.getByRole("link", { name: "Jump to walkthrough" }).click()
+      await assertWalkthroughHeaderClear(embed)
+      await page.addStyleTag({ content: ".page > .header, mobile-starlight-toc > nav { position: fixed !important; }" })
+      await assert.rejects(assertWalkthroughHeaderClear(embed), /header overlaps/)
+      await page.close()
+    }
+  } finally {
+    await browser.close()
+  }
 })
 
 test("offline export verification checks both aspect ratios and rejects damaged derivatives", { timeout: 120_000 }, async t => {
@@ -210,15 +231,28 @@ test("offline export verification checks both aspect ratios and rejects damaged 
       } finally {
         await rm(insideManifest, { force: true })
       }
-      for (const filename of ["fixture-raw.mp4", "capture-manifest.json", "dom-audit.json"]) {
+      for (const filename of ["fixture-raw.mp4", "capture-manifest.json", "dom-audit.json", "masks.png", "boundaries/mask.png"]) {
         const path = join(outputDir, filename)
         try {
           await writeFile(path, "{}")
-          await rejectsExport(new RegExp("Capture or DOM audit artifact in publishable bundle: " + filename))
+          await rejectsExport(new RegExp("Unexpected entry in publishable bundle: " + filename))
         } finally {
           await rm(path, { force: true })
         }
       }
+      const staging = join(outputDir, ".tenuvault-staging-leftover")
+      try {
+        await mkdir(staging)
+        await writeFile(join(staging, "source-capture"), "unexpected raw staging")
+        await rejectsExport(/Unexpected entry in publishable bundle: \.tenuvault-staging-leftover/)
+      } finally {
+        await rm(staging, { recursive: true, force: true })
+      }
+      const unsafeStill = join(outputDir, "desktop.png")
+      const result = await verifyExport({ ...options, desktopStillPath: unsafeStill })
+      assert.equal(result.ok, false)
+      assert.match(result.errors.join("\n"), /Docs evidence must be outside/)
+      assert.ok(!(await readdir(outputDir)).includes("desktop.png"))
       await rejectsChangedText("-timeline.json", value => JSON.stringify({
         ...JSON.parse(value), domAuditText: ["Contoso Demo"],
       }), /DOM audit key in publishable JSON/)

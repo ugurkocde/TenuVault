@@ -2,12 +2,13 @@ import assert from "node:assert/strict"
 import { execFile, spawn } from "node:child_process"
 import { createSocket } from "node:dgram"
 import { once } from "node:events"
-import { existsSync, watch } from "node:fs"
+import { existsSync } from "node:fs"
 import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises"
 import { createRequire } from "node:module"
 import { createServer } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { setTimeout as delay } from "node:timers/promises"
 import test from "node:test"
 import { promisify } from "node:util"
 import { chromium } from "playwright"
@@ -303,20 +304,30 @@ test("an interrupted CLI edit removes staging and lock files and can be retried"
   }
   await writeFile(captureManifestPath, JSON.stringify(manifest))
   const args = [cli, "edit", spec.id, "--manifest", captureManifestPath, "--out", outputDir, "--aspect", "16:9"]
-  let interrupted = false
   let stderr = ""
-  const watcher = watch(outputDir, (_event, file) => {
-    if (!interrupted && file?.startsWith(".tenuvault-staging-")) interrupted = child.kill("SIGINT")
-  })
   const child = spawn(process.execPath, args, { stdio: ["ignore", "ignore", "pipe"], signal: t.signal })
   child.stderr.setEncoding("utf8").on("data", chunk => { stderr += chunk })
+  const closed = once(child, "close")
+  const lock = join(root, ".publish.tenuvault-export-lock")
   try {
-    const [code, signal] = await once(child, "close")
-    assert.equal(interrupted, true, stderr)
+    let staging
+    const deadline = Date.now() + 30_000
+    while (Date.now() < deadline && child.exitCode === null) {
+      const entries = existsSync(lock) ? await readdir(lock).catch(() => []) : []
+      staging = entries.find(entry => existsSync(join(lock, entry, "source-capture")))
+      if (staging) break
+      await delay(5, undefined, { signal: t.signal })
+    }
+    assert.ok(staging, "Expected to observe raw staging beside the publish directory. " + stderr)
+    assert.deepEqual(await readdir(outputDir), [])
+    assert.equal(child.kill("SIGINT"), true)
+    const [code, signal] = await closed
     assert.ok(signal === "SIGINT" || (typeof code === "number" && code !== 0), stderr)
     assert.deepEqual(await readdir(outputDir), [])
+    assert.equal(existsSync(lock), false)
   } finally {
-    watcher.close()
+    if (child.exitCode === null && child.signalCode === null) child.kill("SIGINT")
+    await closed
   }
 
   const { stdout } = await exec(process.execPath, args, { signal: t.signal })

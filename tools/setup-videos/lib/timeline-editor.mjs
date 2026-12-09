@@ -2,8 +2,8 @@ import { execFile, spawn } from "node:child_process"
 import { createHash } from "node:crypto"
 import { createReadStream } from "node:fs"
 import { constants } from "node:fs"
-import { copyFile, link, lstat, mkdir, mkdtemp, rename, rm, rmdir, stat, writeFile } from "node:fs/promises"
-import { dirname, join, resolve } from "node:path"
+import { copyFile, link, lstat, mkdir, mkdtemp, realpath, rename, rm, rmdir, stat, writeFile } from "node:fs/promises"
+import { basename, dirname, join, resolve, sep } from "node:path"
 import { promisify } from "node:util"
 import { assertValidScenarioContract, FLAGSHIP_VERTICAL_IDS, MAX_HOLD_SECONDS, validateCaptureManifest } from "./contract.mjs"
 import { clearDefaultTrackLanguage } from "./mp4-boxes.mjs"
@@ -413,8 +413,8 @@ function companionFiles(timeline) {
   }
 }
 
-/** @param {string} baseName @param {EditTimeline} timeline @param {RenderOptions} options */
-function outputStills(baseName, timeline, options) {
+/** @param {string} baseName @param {EditTimeline} timeline @param {Pick<RenderOptions, "extractCutBoundaries" | "evidenceStills">} options */
+export function outputStills(baseName, timeline, options) {
   /** @type {EvidenceStill[]} */
   const stills = [{ name: baseName + "-poster.png", frame: timeline.posterFrame }]
   if (options.extractCutBoundaries) {
@@ -597,18 +597,24 @@ async function promoteFiles(staged, outputDir, files, signal) {
 export async function renderTimeline(timeline, options) {
   const { baseName, abortSignal } = options
   if (!/^[a-z0-9][a-z0-9_-]*$/i.test(baseName)) throw new Error("Invalid export baseName.")
-  const outputDir = resolve(options.outputDir)
-  const source = resolve(options.sourceVideoPath)
+  const requestedOutput = resolve(options.outputDir)
+  const source = await realpath(options.sourceVideoPath)
   const stills = outputStills(baseName, timeline, options)
   const sourceSha256 = (options.expectedSourceSha256 ?? timeline.sourceSha256).toLowerCase()
   if (!/^[0-9a-f]{64}$/.test(sourceSha256)) throw new Error("Invalid source SHA-256 pin.")
   abortSignal?.throwIfAborted()
   if (!(await stat(source)).isFile()) throw new Error("Source capture must be a regular local file.")
-  await mkdir(outputDir, { recursive: true })
-  const lock = join(outputDir, ".tenuvault-export-lock")
-  await mkdir(lock)
+  await mkdir(requestedOutput, { recursive: true })
+  const outputDir = await realpath(requestedOutput)
+  if (source.startsWith(outputDir + sep) || dirname(outputDir) === outputDir) {
+    throw new Error("Publish output must be a separate directory outside the source capture.")
+  }
+  // Keep the lock and all temporary material in a private sibling, on the same
+  // filesystem as the output so promotion can still use atomic renames.
+  const lock = join(dirname(outputDir), "." + basename(outputDir) + ".tenuvault-export-lock")
+  await mkdir(lock, { mode: 0o700 })
   try {
-    const staged = await mkdtemp(join(outputDir, ".tenuvault-staging-"))
+    const staged = await mkdtemp(join(lock, ".tenuvault-staging-"))
     try {
       const assets = join(staged, "export")
       await mkdir(assets)

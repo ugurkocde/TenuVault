@@ -30,13 +30,34 @@ ${docsStyles}
     max-width: var(--sl-content-width);
     margin-inline: auto;
   }
+  @layer starlight.core {
+    .page > .header, mobile-starlight-toc > nav {
+      position: fixed;
+      inset-inline: 0;
+      top: 0;
+      height: 3.5rem;
+      z-index: 20;
+      background: var(--sl-color-bg-nav);
+    }
+    mobile-starlight-toc > nav { display: none; }
+    @media (max-width: 49.99rem) {
+      mobile-starlight-toc > nav { display: block; top: 3.5rem; height: 3rem; }
+    }
+  }
+  .page > .main-frame { padding-block-start: 7rem; }
+  .page > .main-frame::after { content: ""; display: block; height: 100vh; }
 ${WALKTHROUGH_EMBED_STYLES}
 </style>
 </head>
 <body>
-<main class="sl-container sl-markdown-content">
+<div class="page">
+<header class="header">Docs</header>
+<mobile-starlight-toc><nav>On this page</nav></mobile-starlight-toc>
+<main class="main-frame sl-container sl-markdown-content">
+<a href="#walkthrough-stage">Jump to walkthrough</a>
 ${renderWalkthroughEmbed(options)}
 </main>
+</div>
 <script>${WALKTHROUGH_EMBED_SCRIPT}</script>
 </body>
 </html>`

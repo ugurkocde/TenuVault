@@ -144,12 +144,44 @@ export function defaultEmbedSample(timeline) {
 
 /** @param {Page} page @param {number} seconds */
 async function seek(page, seconds) {
-  await page.$eval("video", (video, time) => { video.currentTime = time }, seconds)
+  await page.getByRole("slider", { name: "Seek video" }).fill(String(Math.round(seconds * 100) / 100))
   await page.waitForFunction(time => {
     const video = document.querySelector("video")
     return video && !video.seeking && video.readyState >= 2 && Math.abs(video.currentTime - time) < 0.02
   }, seconds)
   await paint(page)
+}
+
+/** @param {import("playwright").Locator} embed */
+export async function assertWalkthroughHeaderClear(embed) {
+  const overlap = await embed.evaluate(element => {
+    const chrome = [...(element.closest(".page")?.querySelectorAll(".page > .header, mobile-starlight-toc > nav, .sl-menu-button") ?? [])]
+    return [...element.querySelectorAll("video, .tv-walkthrough-controls")].some(target => {
+      const box = target.getBoundingClientRect()
+      return chrome.some(header => {
+        const head = header.getBoundingClientRect()
+        return head.width > 0 && head.height > 0 && head.right > 0 && head.left < innerWidth
+          && Math.max(head.top, box.top, 0) < Math.min(head.bottom, box.bottom, innerHeight)
+          && Math.max(head.left, box.left, 0) < Math.min(head.right, box.right, innerWidth)
+      })
+    })
+  })
+  if (overlap) throw new Error("The docs header overlaps the video or playback controls.")
+}
+
+/** @param {Page} page @param {string | undefined} stillPath */
+async function checkFullscreen(page, stillPath) {
+  const player = page.locator(".tv-walkthrough-player")
+  const button = page.getByRole("button", { name: "Fullscreen", exact: true })
+  await button.click()
+  await page.waitForFunction(() => document.fullscreenElement?.classList.contains("tv-walkthrough-player"))
+  await page.getByRole("slider", { name: "Seek video" }).waitFor({ state: "visible" })
+  await checkCaptionLayout(page)
+  if (stillPath) await page.screenshot({ path: stillPath.replace(/\.png$/i, "") + "-fullscreen.png" })
+  await page.getByRole("button", { name: "Exit fullscreen", exact: true }).click()
+  await page.waitForFunction(() => document.fullscreenElement === null)
+  await button.waitFor({ state: "visible" })
+  if (!await player.isVisible()) throw new Error("Player was hidden after exiting fullscreen.")
 }
 
 /** @param {Page} page @param {CueEntry} cue */
@@ -205,23 +237,24 @@ async function checkLayout(page, options) {
     const embed = document.querySelector("#walkthrough-embed")
     const bar = document.querySelector("#walkthrough-caption-bar")
     const controls = document.querySelector(".tv-walkthrough-controls")
-    const play = document.querySelector("#playback-toggle")
-    const captions = document.querySelector("#caption-toggle")
+    const buttons = [...(controls?.querySelectorAll("button") ?? [])]
+    const seek = document.querySelector("#walkthrough-seek")
     const transcript = document.querySelector("#walkthrough-transcript")
-    if (!embed || !bar || !controls || !play || !captions || !transcript) return "Incomplete walkthrough markup."
+    if (!embed || !bar || !controls || buttons.length !== 3 || !seek || !transcript) return "Incomplete walkthrough markup."
     const column = embed.getBoundingClientRect()
     const barBox = bar.getBoundingClientRect()
     const controlsBox = controls.getBoundingClientRect()
-    const playBox = play.getBoundingClientRect()
-    const captionsBox = captions.getBoundingClientRect()
+    const seekBox = seek.getBoundingClientRect()
     const transcriptBox = transcript.getBoundingClientRect()
-    const buttonsOverlap = playBox.left < captionsBox.right && playBox.right > captionsBox.left
-      && playBox.top < captionsBox.bottom && playBox.bottom > captionsBox.top
-    if (controlsBox.top < barBox.bottom || buttonsOverlap || [play, captions].some(button => {
+    if (controlsBox.top < barBox.bottom || seekBox.left < column.left || seekBox.right > column.right || buttons.some((button, index) => {
       const box = button.getBoundingClientRect()
       return box.height < 36 || box.left < column.left || box.right > column.right
         || box.top < barBox.bottom || box.bottom > controlsBox.bottom
         || button.scrollWidth > button.clientWidth || button.scrollHeight > button.clientHeight
+        || buttons.slice(index + 1).some(other => {
+          const next = other.getBoundingClientRect()
+          return box.left < next.right && box.right > next.left && box.top < next.bottom && box.bottom > next.top
+        })
     })) return "Playback or caption controls are clipped or overlapping."
     if (transcriptBox.top < controlsBox.bottom || transcriptBox.width === 0 || transcriptBox.height === 0
         || transcript.scrollWidth > transcript.clientWidth || transcript.scrollHeight > transcript.clientHeight) {
@@ -314,6 +347,16 @@ async function verifyViewport(browser, origin, name, options, seconds, expected)
     await checkLayout(page, options)
     const playbackAdvancedSeconds = await checkPlayback(page, metrics.duration)
     const embed = page.locator("#walkthrough-embed")
+    await page.getByRole("link", { name: "Jump to walkthrough" }).click()
+    await paint(page)
+    await assertWalkthroughHeaderClear(embed)
+    const slider = page.getByRole("slider", { name: "Seek video" })
+    await slider.press("End")
+    await page.waitForFunction(() => {
+      const video = document.querySelector("video")
+      return video && !video.seeking && video.currentTime >= video.duration - 0.02
+    })
+    await assertWalkthroughHeaderClear(embed)
     const captionBar = page.locator("#walkthrough-caption-bar")
     const cuesDir = name === "desktop" ? options.desktopCuesDir : options.mobileCuesDir
     const cueStillPaths = []
@@ -322,6 +365,7 @@ async function verifyViewport(browser, origin, name, options, seconds, expected)
     for (const [index, cue] of options.timeline.cues.entries()) {
       try {
         await seek(page, (cue.startFrame + cue.endFrame) / (2 * options.timeline.fps))
+        await assertWalkthroughHeaderClear(embed)
         await checkCaptionsOn(page, cue)
         if (cuesDir) {
           if (/[\\/]/.test(cue.stepId)) throw new Error("Cue step ID cannot contain a path separator.")
@@ -356,6 +400,9 @@ async function verifyViewport(browser, origin, name, options, seconds, expected)
     const stillPath = name === "desktop" ? options.desktopStillPath : options.mobileStillPath
     if (stillPath) await mkdir(dirname(stillPath), { recursive: true })
     const still = await embed.screenshot({ path: stillPath })
+    await assertWalkthroughHeaderClear(embed)
+    await checkFullscreen(page, stillPath)
+    await assertWalkthroughHeaderClear(embed)
     return {
       width: metrics.width, height: metrics.height, duration: metrics.duration,
       cueCount: metrics.cueCount, activeCueCount, verifiedCueCount: cuePixelChanges.length, playbackVerified: true,

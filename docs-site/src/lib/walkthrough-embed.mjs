@@ -14,6 +14,13 @@ export function formatTranscriptHtml(transcriptMarkdown, disclosureLine) {
 }
 
 export const WALKTHROUGH_EMBED_STYLES = `
+/* Starlight reserves space for this fixed chrome in the page frame. Keep that
+   space, but let the chrome scroll away on pages that contain a player. */
+.page:has(.tv-walkthrough) > .header,
+.page:has(.tv-walkthrough) mobile-starlight-toc > nav,
+.page:has(.tv-walkthrough) .sl-menu-button {
+  position: absolute;
+}
 .tv-walkthrough {
   max-inline-size: var(--sl-content-width, 48rem);
   min-inline-size: 0;
@@ -90,6 +97,41 @@ export const WALKTHROUGH_EMBED_STYLES = `
   gap: .5rem;
   margin-block: .75rem;
 }
+.tv-walkthrough .tv-walkthrough-seek {
+  flex: 1 0 100%;
+  display: flex;
+  align-items: center;
+  gap: .75rem;
+  font-variant-numeric: tabular-nums;
+}
+.tv-walkthrough input[type="range"] {
+  flex: 1;
+  min-width: 0;
+  min-height: 2rem;
+  accent-color: var(--tv-clay, #bb543a);
+}
+.tv-walkthrough .tv-walkthrough-player:fullscreen {
+  display: flex;
+  flex-direction: column;
+  padding: .5rem;
+  background: var(--tv-ink, #161514);
+  color: #f7f5f2;
+}
+.tv-walkthrough .tv-walkthrough-player:fullscreen .tv-walkthrough-stage {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  flex: 1;
+  min-height: 0;
+  max-inline-size: none;
+  margin: 0;
+}
+.tv-walkthrough .tv-walkthrough-player:fullscreen video {
+  height: 100%;
+  object-fit: contain;
+}
+.tv-walkthrough .tv-walkthrough-player:fullscreen .tv-walkthrough-controls {
+  margin: .25rem 0 0;
+}
 .tv-walkthrough button {
   min-height: 2.5rem;
   max-width: 100%;
@@ -145,6 +187,10 @@ export const WALKTHROUGH_EMBED_SCRIPT = `
     const captionText = bar.querySelector("span");
     const captions = embed.querySelector("#caption-toggle");
     const playback = embed.querySelector("#playback-toggle");
+    const seek = embed.querySelector("#walkthrough-seek");
+    const timeLabel = embed.querySelector("#walkthrough-time");
+    const player = embed.querySelector(".tv-walkthrough-player");
+    const fullscreenButton = embed.querySelector("#fullscreen-toggle");
     const transcript = embed.querySelector(".tv-walkthrough-transcript");
     const transcriptHeading = transcript.querySelector("h2");
     let captionsEnabled = true;
@@ -168,10 +214,30 @@ export const WALKTHROUGH_EMBED_SCRIPT = `
     }
 
     function syncTrackMode() {
-      const fullscreen = document.fullscreenElement;
-      const fullscreenVideo = fullscreen && (fullscreen === video || fullscreen.contains(video));
-      track.mode = captionsEnabled && (fullscreenVideo || video.webkitDisplayingFullscreen) ? "showing" : "hidden";
+      track.mode = captionsEnabled && video.webkitDisplayingFullscreen ? "showing" : "hidden";
       syncCaptionText();
+    }
+
+    function formatTime(seconds) {
+      const time = Math.max(0, Math.floor(seconds || 0));
+      return Math.floor(time / 60) + ":" + String(time % 60).padStart(2, "0");
+    }
+
+    function syncSeek() {
+      if (!Number.isFinite(video.duration) || video.duration <= 0) return;
+      seek.disabled = false;
+      seek.max = String(video.duration);
+      if (!seek.matches(":active")) seek.value = String(video.currentTime);
+      const label = formatTime(video.currentTime) + " / " + formatTime(video.duration);
+      seek.setAttribute("aria-valuetext", label.replace(" / ", " of "));
+      timeLabel.textContent = label;
+    }
+
+    function syncFullscreen() {
+      const active = document.fullscreenElement === player || Boolean(video.webkitDisplayingFullscreen);
+      fullscreenButton.setAttribute("aria-pressed", String(active));
+      fullscreenButton.textContent = active ? "Exit fullscreen" : "Fullscreen";
+      syncTrackMode();
     }
 
     function syncPlayback() {
@@ -183,10 +249,27 @@ export const WALKTHROUGH_EMBED_SCRIPT = `
     embed.dataset.walkthroughReady = "";
     syncTrackMode();
     syncPlayback();
+    syncSeek();
+    const canFullscreen = document.fullscreenEnabled && typeof player.requestFullscreen === "function";
+    fullscreenButton.disabled = !canFullscreen && typeof video.webkitEnterFullscreen !== "function";
     track.addEventListener("cuechange", syncCaptionText);
-    for (const event of ["loadedmetadata", "seeked", "timeupdate"]) video.addEventListener(event, syncCaptionText);
-    document.addEventListener("fullscreenchange", syncTrackMode);
-    for (const event of ["webkitbeginfullscreen", "webkitendfullscreen"]) video.addEventListener(event, syncTrackMode);
+    for (const event of ["loadedmetadata", "durationchange", "seeked", "timeupdate"]) video.addEventListener(event, () => {
+      syncCaptionText();
+      syncSeek();
+    });
+    document.addEventListener("fullscreenchange", syncFullscreen);
+    for (const event of ["webkitbeginfullscreen", "webkitendfullscreen"]) video.addEventListener(event, syncFullscreen);
+    seek.addEventListener("input", () => { video.currentTime = seek.valueAsNumber; });
+    fullscreenButton.addEventListener("click", async () => {
+      try {
+        if (document.fullscreenElement === player) await document.exitFullscreen();
+        else if (video.webkitDisplayingFullscreen) video.webkitExitFullscreen();
+        else if (canFullscreen) await player.requestFullscreen();
+        else video.webkitEnterFullscreen();
+      } catch {
+        syncFullscreen();
+      }
+    });
     captions.addEventListener("click", () => {
       captionsEnabled = !captionsEnabled;
       captions.setAttribute("aria-pressed", String(captionsEnabled));
@@ -223,16 +306,23 @@ export function renderWalkthroughEmbed({
   return `<article id="walkthrough-embed" class="tv-walkthrough not-content">
   ${showHeading ? `<h1>${escapeHtml(title)}</h1>` : ""}
   ${disclosure}
-  <div id="walkthrough-stage" class="tv-walkthrough-stage" data-aspect-ratio="${aspectRatio}">
-    <video id="walkthrough-video" aria-label="${escapeHtml(title)}" muted playsinline preload="auto" poster="${escapeHtml(posterUrl)}" width="${width}" height="${height}">
-      <source src="${escapeHtml(videoUrl)}" type="video/mp4">
-      <track id="walkthrough-captions" kind="captions" srclang="en" label="English" src="${escapeHtml(captionsUrl)}" default>
-    </video>
-    <div id="walkthrough-caption-bar" class="tv-walkthrough-caption-bar" role="region" aria-label="Captions" aria-live="polite" data-captions-active="true"><span></span></div>
-  </div>
-  <div class="tv-walkthrough-controls">
-    <button id="playback-toggle" type="button" aria-pressed="false">Play video</button>
-    <button id="caption-toggle" type="button" aria-pressed="true">Captions: On</button>
+  <div class="tv-walkthrough-player">
+    <div id="walkthrough-stage" class="tv-walkthrough-stage" data-aspect-ratio="${aspectRatio}">
+      <video id="walkthrough-video" aria-label="${escapeHtml(title)}" muted playsinline preload="auto" poster="${escapeHtml(posterUrl)}" width="${width}" height="${height}">
+        <source src="${escapeHtml(videoUrl)}" type="video/mp4">
+        <track id="walkthrough-captions" kind="captions" srclang="en" label="English" src="${escapeHtml(captionsUrl)}" default>
+      </video>
+      <div id="walkthrough-caption-bar" class="tv-walkthrough-caption-bar" role="region" aria-label="Captions" aria-live="polite" data-captions-active="true"><span></span></div>
+    </div>
+    <div id="walkthrough-controls" class="tv-walkthrough-controls">
+      <div class="tv-walkthrough-seek">
+        <input id="walkthrough-seek" type="range" aria-label="Seek video" min="0" max="0" step="0.01" value="0" disabled>
+        <span id="walkthrough-time" aria-hidden="true">0:00 / 0:00</span>
+      </div>
+      <button id="playback-toggle" type="button" aria-pressed="false">Play video</button>
+      <button id="caption-toggle" type="button" aria-pressed="true">Captions: On</button>
+      <button id="fullscreen-toggle" type="button" aria-pressed="false">Fullscreen</button>
+    </div>
   </div>
   <section id="walkthrough-transcript" class="tv-walkthrough-transcript" aria-labelledby="transcript-heading">
     <h2 id="transcript-heading">Transcript</h2>

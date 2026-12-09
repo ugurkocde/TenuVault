@@ -7,7 +7,7 @@ import { FLAGSHIP_VERTICAL_IDS, MAX_HOLD_SECONDS, validateCaptureManifest, valid
 import { verifyFastStart } from "./mp4-boxes.mjs"
 import { compareStillFilesToVideoFrames, drawBox, isInsideCanvas, isOpaqueFill, isRect, resolveMasksForCanvas, scanTextForLeaks, verifyMaskPixelsInPng, verifyMaskPixelsInVideoFrames } from "./redaction.mjs"
 import { getTheme } from "./theme-tokens.mjs"
-import { buildStep, cardFilters, escapeVtt, timestamp, transformFilters } from "./timeline-editor.mjs"
+import { buildStep, cardFilters, escapeVtt, outputStills, timestamp, transformFilters } from "./timeline-editor.mjs"
 import { verifyDocsEmbed } from "./verify-embed.mjs"
 
 /** @import { AspectRatio, CanvasSize, CaptureManifest, EditTimeline, ResolvedMask, ScenarioSpec, VerificationReport } from "../types.ts" */
@@ -229,16 +229,28 @@ function isWithin(root, candidate) {
   return !isAbsolute(offset) && offset !== ".." && !offset.startsWith(".." + sep)
 }
 
-/** @param {string} dir */
-async function verifyBundleContents(dir) {
+/** @param {string} path @returns {Promise<string>} */
+async function prospectiveRealpath(path) {
+  try {
+    return await realpath(path)
+  } catch (error) {
+    if (/** @type {NodeJS.ErrnoException} */ (error).code !== "ENOENT" || dirname(path) === path) throw error
+    return join(await prospectiveRealpath(dirname(path)), basename(path))
+  }
+}
+
+/** @param {string} dir @param {Set<string>} allowed @param {string} [prefix] */
+async function verifyBundleContents(dir, allowed, prefix = "") {
   for (const entry of await readdir(dir, { withFileTypes: true })) {
     const path = join(dir, entry.name)
-    if (/^(capture|capture-manifest\.json|.*-raw\.mp4)$/i.test(entry.name) || /dom[-_]?audit/i.test(entry.name)) {
-      throw new Error("Capture or DOM audit artifact in publishable bundle: " + entry.name)
+    if (entry.isDirectory() && !prefix && entry.name === "boundaries") {
+      await verifyBundleContents(path, allowed, "boundaries/")
+      continue
     }
-    if (entry.isDirectory()) await verifyBundleContents(path)
-    else if (!entry.isFile()) throw new Error("Publishable bundle entries must be regular files or directories: " + entry.name)
-    else if (/\.json$/i.test(entry.name)) {
+    if (!entry.isFile() || !allowed.has(prefix + entry.name)) {
+      throw new Error("Unexpected entry in publishable bundle: " + prefix + entry.name)
+    }
+    if (/\.json$/i.test(entry.name)) {
       const contents = await readFile(path, "utf8")
       let hasDomAudit = false
       try {
@@ -254,10 +266,17 @@ async function verifyBundleContents(dir) {
   }
 }
 
-/** @param {string} outputDir @param {string | undefined} manifestPath @param {CaptureManifest | undefined} capture */
-async function verifyBundleBoundary(outputDir, manifestPath, capture) {
-  const out = resolve(outputDir)
+/** @param {VerifyOptions} options @param {string | undefined} manifestPath @param {CaptureManifest | undefined} capture */
+async function verifyBundleBoundary(options, manifestPath, capture) {
+  const out = resolve(options.outputDir)
   const realOut = await realpath(out)
+  for (const evidence of [options.desktopStillPath, options.mobileStillPath, options.desktopCuesDir, options.mobileCuesDir]) {
+    if (!evidence) continue
+    const target = resolve(evidence)
+    if (isWithin(out, target) || isWithin(realOut, await prospectiveRealpath(target))) {
+      throw new Error("Docs evidence must be outside the publishable bundle.")
+    }
+  }
   if (manifestPath) {
     const manifest = resolve(manifestPath)
     if (isWithin(out, manifest) || isWithin(realOut, await realpath(manifest))) {
@@ -274,7 +293,27 @@ async function verifyBundleBoundary(outputDir, manifestPath, capture) {
       }
     }
   }
-  await verifyBundleContents(out)
+  const allowed = new Set()
+  // A directory can contain both cuts (including custom base names). Only validated
+  // timelines for this scenario and capture can authorize files in that directory.
+  for (const entry of await readdir(out, { withFileTypes: true })) {
+    if (!entry.isFile() || !/^[a-z0-9][a-z0-9_-]*-timeline\.json$/i.test(entry.name)) continue
+    const baseName = entry.name.slice(0, -"-timeline.json".length)
+    const timeline = /** @type {EditTimeline} */ (JSON.parse(await readFile(join(out, entry.name), "utf8")))
+    if (typeof timeline?.sourceSha256 !== "string" || timeline.sourceSha256.toLowerCase() !== capture?.sourceSha256.toLowerCase()
+        || !["16:9", "9:16"].includes(timeline.aspectRatio)) {
+      throw new Error("Publish timeline must use the verified capture and a supported ratio: " + entry.name)
+    }
+    verifyTimeline(timeline, { ...options, aspectRatio: timeline.aspectRatio, skipDurationBounds: true },
+      validateScenarioContract(options.spec).requiresSimulatedDisclosure)
+    const declaredStills = new Set(options.spec.steps.map(step => step.stillName).filter(Boolean))
+    if (timeline.evidenceStills.some(still => !declaredStills.has(still.name))) {
+      throw new Error("Publish timeline contains an undeclared still: " + entry.name)
+    }
+    for (const suffix of [".mp4", ...textSuffixes]) allowed.add(baseName + suffix)
+    for (const still of outputStills(baseName, timeline, { extractCutBoundaries: true })) allowed.add(still.name)
+  }
+  await verifyBundleContents(out, allowed)
 }
 
 /**
@@ -375,7 +414,7 @@ export async function verifyExport(options) {
       }
     })
   }
-  await check("Bundle boundary", () => verifyBundleBoundary(outputDir, manifestPath, capture))
+  await check("Bundle boundary", () => verifyBundleBoundary(options, manifestPath, capture))
   if (!checks["Capture manifest"] || !checks["Bundle boundary"]) return report
   const basePath = resolve(outputDir, baseName)
   const video = basePath + ".mp4"
@@ -461,7 +500,7 @@ export async function verifyExport(options) {
       if (!embed.ok) throw new Error(embed.errors.join("\n"))
     })
     if (options.desktopStillPath || options.mobileStillPath || options.desktopCuesDir || options.mobileCuesDir) {
-      await check("Bundle boundary", () => verifyBundleBoundary(outputDir, manifestPath, capture))
+      await check("Bundle boundary", () => verifyBundleBoundary(options, manifestPath, capture))
     }
   }
   report.ok = report.errors.length === 0
