@@ -28,7 +28,7 @@ jobs:
   checks:
     name: Typecheck, test and smoke test
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 55
     outputs:
       package_required: ${{ steps.changes.outputs.package_required }}
     steps:
@@ -177,7 +177,7 @@ jobs:
         run: npm run build
 
       - name: Offline built-app video capture and verification (FV-04, FV-08 and batch 1)
-        timeout-minutes: 45
+        timeout-minutes: 35
         env:
           TV_VIDEO_REQUIRE_BUILT_APP: '1'
         run: |
