@@ -17,7 +17,7 @@ import { POST as restoreBackup } from "../src/portal/app/api/restore-backup/rout
 import { POST as restorePreview } from "../src/portal/app/api/restore-preview/route"
 import { snapshotHash } from "../src/portal/lib/policies/backup-manifest"
 import type { GraphCall } from "../src/portal/lib/policies/graph-restore"
-import { applyGroupResolutions, previewAssignedGroups, readAssignedGroups } from "../src/portal/lib/policies/group-restore"
+import { applyGroupResolutions, previewAssignedGroups, readAssignedGroups, setGroupReplicationWait } from "../src/portal/lib/policies/group-restore"
 import { BACKUP_ASSIGNED_GROUPS_FILE, BACKUP_CONTAINER, BACKUP_FORMAT_VERSION, localStorageAccountName } from "../src/shared/constants"
 import { hasGroupReadPermission, hasGroupWritePermission } from "../src/shared/group-access"
 import {
@@ -74,13 +74,19 @@ const request = (body: object) => new NextRequest("http://tenuvault.internal/api
 const credentials = { tenantId: TENANT, appId: CLIENT, clientSecret: "placeholder", storageAccountName: "storage", backupId: BACKUP }
 const restoreRequest = { ...credentials, restoreType: "selective", mode: "replace", assignments: true, selectedPolicies: [{ path: POLICY_PATH }] }
 let mappings: Map<string, string>
+let waits: number[]
 beforeEach(() => {
+  waits = []
+  setGroupReplicationWait(async ms => { waits.push(ms) })
   const journal = new Map<string, string>()
   setRestoreJournalStore({ get: key => journal.get(key) ?? null, set: (key, value) => { journal.set(key, value) }, delete: key => { journal.delete(key) } })
   mappings = new Map()
   setObjectIdMapStore({ get: key => mappings.get(key) ?? null, set: (key, value) => { mappings.set(key, value) }, delete: key => { mappings.delete(key) } })
 })
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  setGroupReplicationWait()
+  vi.unstubAllGlobals()
+})
 
 describe("Assigned group snapshots", () => {
   it("extracts sorted unique include, exclude and other group targets while skipping built-in targets", () => {
@@ -395,6 +401,70 @@ describe("Group member remapping", () => {
     const applied = await applyGroupResolutions(graph, [{ sourceGroupId: STATIC, action: "recreate" }], file, undefined, TENANT)
     expect(posted).toEqual([USER, DEVICE, NESTED].map(memberRef))
     expect(applied.results[0]).toMatchObject({ addedMembers: 3, remappedMembers: 0, missingMembers: [] })
+    expect(waits).toEqual([])
+  })
+
+  const replicationMessage = "The source resource object or one of the objects being referenced don't exist."
+  const live = (...ids: string[]) => (path: string, body?: Item) => path === "directoryObjects/getByIds" ? byIds(...ids)(body) : undefined
+
+  it("retries a member add that returns 404 or the documented 400 until the new group replicates", async () => {
+    const attempts = new Map<string, number>()
+    const graph: GraphCall = async (_method, path, body) => {
+      if (path.startsWith(`groups/${STATIC}?`)) return respond(404)
+      const found = live(USER, DEVICE, NESTED)(path, body)
+      if (found) return found
+      if (path === "groups") return respond(201, { id: CREATED })
+      if (path === `groups/${CREATED}/members/$ref`) {
+        const id = String(body?.["@odata.id"]).split("/").at(-1)!
+        const attempt = (attempts.get(id) ?? 0) + 1
+        attempts.set(id, attempt)
+        if (id === USER) return attempt < 3 ? respond(404) : respond(204)
+        if (id === DEVICE) return attempt < 2 ? respond(400, { error: { code: "Request_BadRequest", message: replicationMessage } }) : respond(204)
+        return respond(204)
+      }
+      return respond(404)
+    }
+    const applied = await applyGroupResolutions(graph, [{ sourceGroupId: STATIC, action: "recreate" }], file, undefined, TENANT)
+    expect(applied.results[0]).toMatchObject({ addedMembers: 3, missingMembers: [] })
+    expect(applied.results[0]!.warnings ?? []).toEqual([])
+    expect(attempts.get(USER)).toBe(3)
+    expect(attempts.get(DEVICE)).toBe(2)
+    expect(attempts.get(NESTED)).toBe(1)
+    expect(waits.sort()).toEqual([1000, 1000, 2000])
+  })
+
+  it("backs off 1, 2, 4 and 8 seconds, then reports the member missing with the replication warning", async () => {
+    const posts: string[] = []
+    const graph: GraphCall = async (_method, path, body) => {
+      if (path.startsWith(`groups/${STATIC}?`)) return respond(404)
+      const found = live(USER)(path, body)
+      if (found) return found
+      if (path === "groups") return respond(201, { id: CREATED })
+      if (path === `groups/${CREATED}/members/$ref`) { posts.push(String(body?.["@odata.id"])); return respond(404) }
+      return respond(404)
+    }
+    const applied = await applyGroupResolutions(graph, [{ sourceGroupId: STATIC, action: "recreate" }], file, undefined, TENANT)
+    const message = "Some members could not be added while Entra was still replicating the new group. Run the restore again to retry."
+    expect(applied.results[0]).toMatchObject({ addedMembers: 0, missingMembers: staticGroup.members, warnings: expect.arrayContaining([message]) })
+    expect(applied.warnings).toContain(message)
+    expect(posts).toHaveLength(1 + 4)
+    expect(waits).toEqual([1000, 2000, 4000, 8000])
+    expect(waits.reduce((sum, ms) => sum + ms, 0)).toBeLessThanOrEqual(15_000)
+  })
+
+  it("does not retry other member failures", async () => {
+    const graph = vi.fn<GraphCall>(async (_method, path, body) => {
+      if (path.startsWith(`groups/${STATIC}?`)) return respond(404)
+      const found = live(USER, DEVICE, NESTED)(path, body)
+      if (found) return found
+      if (path === "groups") return respond(201, { id: CREATED })
+      if (path === `groups/${CREATED}/members/$ref`) return respond(403)
+      return respond(404)
+    })
+    const applied = await applyGroupResolutions(graph, [{ sourceGroupId: STATIC, action: "recreate" }], file, undefined, TENANT)
+    expect(waits).toEqual([])
+    expect(graph.mock.calls.filter(([, path]) => path === `groups/${CREATED}/members/$ref`)).toHaveLength(3)
+    expect(applied.results[0]!.warnings).not.toContain("Some members could not be added while Entra was still replicating the new group. Run the restore again to retry.")
   })
 })
 
@@ -530,9 +600,11 @@ describe("Group resolution through restore", () => {
     const response = await restoreBackup(request({ ...restoreRequest, confirmGroupChanges: true, groupResolutions: [{ sourceGroupId: group.id, action: "recreate" }] }))
     expect(await response.json()).toMatchObject({ success: true, details: { groupResults: [{ action: "recreated", targetGroupId: CREATED,
       addedMembers: dynamic ? 0 : 1, missingMembers: dynamic ? [] : [{ id: DEVICE, type: "device" }],
-      warnings: dynamic ? [] : [expect.stringContaining("GroupMember.ReadWrite.All")],
+      warnings: dynamic ? [] : [expect.stringContaining("GroupMember.ReadWrite.All"), expect.stringContaining("still replicating")],
     }] } })
-    expect(calls.filter(call => call.path.includes("/members/$ref"))).toHaveLength(dynamic ? 0 : 3)
+    // The persistent 404 for the device is retried four times before it is reported missing.
+    expect(calls.filter(call => call.path.includes("/members/$ref"))).toHaveLength(dynamic ? 0 : 2 + 5)
+    expect(waits).toEqual(dynamic ? [] : [1000, 2000, 4000, 8000])
     expect(assignments).toEqual([{ assignments: [assignment(CREATED)] }])
   })
 
