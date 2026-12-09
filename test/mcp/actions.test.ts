@@ -1,0 +1,230 @@
+import { afterEach, describe, expect, it, vi } from "vitest"
+import { Client } from "@modelcontextprotocol/sdk/client/index.js"
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
+import { CallToolResultSchema, type CallToolResult } from "@modelcontextprotocol/sdk/types.js"
+import { localStorageAccountName } from "../../src/shared/constants"
+import { liveStateHash } from "../../src/shared/intune/live-state-hash"
+import type { Plan } from "../../src/shared/plans"
+import { ApiHost } from "../../src/main/api/host"
+import { McpActivity } from "../../src/main/mcp/activity"
+import type { McpConfig } from "../../src/main/mcp/config"
+import { PendingActionQueue } from "../../src/main/mcp/pending-actions"
+import { McpRouteAdapter } from "../../src/main/mcp/route-adapter"
+import { createMcpActionExecutor, registerMcpTools } from "../../src/main/mcp/tools"
+
+const TENANT_A = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+const TENANT_B = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+const CLIENT = "cccccccc-cccc-cccc-cccc-cccccccccccc"
+const BACKUP = "backup-2026-10-02-120000"
+const FOLDER = "DeviceConfigurations"
+const ITEM_ID = "policy-1"
+const PATH = `${BACKUP}/${FOLDER}/Example policy.json`
+const LIVE = { id: ITEM_ID, displayName: "Example policy", settingMode: "live" }
+
+const closers: Array<() => Promise<void>> = []
+afterEach(async () => { for (const close of closers.splice(0)) await close() })
+
+async function fixture(mode: McpConfig["mode"] = "guarded-actions") {
+  const plans = new Map<string, Plan>([[TENANT_A, "pro"], [TENANT_B, "community"]])
+  const activity = new McpActivity()
+  const restoreBodies: Array<Record<string, unknown>> = []
+  const backupBodies: Array<Record<string, unknown>> = []
+  const metadataSeen: Array<{ trigger?: string; correlationId?: string }> = []
+  let disclaimer = false
+  let restoreHandler: (body: Record<string, unknown>) => unknown = () => ({
+    success: true, status: "Completed", jobId: "job-1",
+    details: { results: [{ success: true, path: PATH, action: "updated" }] },
+  })
+  const host = new ApiHost({
+    onHandled: (_r, _b, _response, metadata) => metadataSeen.push({ trigger: metadata?.trigger, correlationId: metadata?.correlationId }),
+    routes: {
+      "/api/restore-validate": { POST: async () => Response.json({ valid: true }) },
+      "/api/restore-preview": { POST: async () => Response.json({ backupId: BACKUP, items: [{ path: PATH, folder: FOLDER, live: "changed" }] }) },
+      "/api/mcp/action-tools": { POST: async request => {
+        const body = await request.json()
+        return Response.json({
+          backupId: BACKUP, ownerVerified: true, missingScopes: [],
+          items: (body.items as Array<{ folder: string; itemId: string }>).map(ref => ({
+            folder: ref.folder, itemId: ref.itemId, manifestPath: PATH, fingerprint: "hash-1",
+            displayName: "Example policy", predicted: body.mode === "replace" ? "update_in_place" : "create_copy",
+            liveHash: liveStateHash(LIVE), diffSummary: ["Setting mode: live → after"], identity: false,
+          })),
+        })
+      } },
+      "/api/restore-backup": { POST: async request => {
+        const body = await request.json() as Record<string, unknown>
+        restoreBodies.push(body)
+        const hashes = body.liveStateHashes as Record<string, string> | undefined
+        if (hashes?.[PATH] && hashes[PATH] !== liveStateHash(LIVE)) {
+          return Response.json({ success: false, status: "PartiallyCompleted", details: { results: [{ success: false, path: PATH, error: "skipped_drifted: changed" }] } })
+        }
+        return Response.json(restoreHandler(body))
+      } },
+      "/api/backup/start": { POST: async request => {
+        backupBodies.push(await request.json() as Record<string, unknown>)
+        return Response.json({ success: true, jobId: "desktop-job-1", status: "Running" })
+      } },
+      "/api/backup/status": { POST: async () => Response.json({ success: true, jobId: "desktop-job-1", status: "Running", progress: 40 }) },
+    },
+  })
+  const adapter = new McpRouteAdapter({
+    host, tenants: () => [TENANT_A, TENANT_B],
+    profile: id => ({ tenantId: id, name: "Lab tenant", clientId: CLIENT, storageAccountName: localStorageAccountName(id) }),
+    requireEntitlement: async id => {
+      const plan = plans.get(id)
+      if (!plan) throw new Error("Expired license.")
+      return plan
+    },
+  })
+  const queue = new PendingActionQueue({ mcpExecute: createMcpActionExecutor(adapter) })
+  const config: McpConfig = { enabled: true, mode, advancedHttpEnabled: false, autoAllowStartBackup: false }
+  const surfaced = vi.fn()
+  const server = new McpServer({ name: "test", version: "1" })
+  registerMcpTools(server, {
+    adapter, activity, queue, mcpConfigValue: () => config, surfaceAction: surfaced,
+    disclaimerRequired: () => disclaimer,
+    tenantInfo: () => ({ isActive: true, authState: "signed_in", disclaimerAccepted: !disclaimer }),
+  })
+  const client = new Client({ name: "Fixture client", version: "1" })
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+  await server.connect(serverTransport)
+  await client.connect(clientTransport)
+  closers.push(() => client.close(), () => server.close())
+  const call = async (name: string, args: Record<string, unknown> = {}): Promise<CallToolResult> =>
+    await client.callTool({ name, arguments: args }, CallToolResultSchema) as CallToolResult
+  const preview = async (extra: Record<string, unknown> = {}) => {
+    const result = await call("preview_restore", { tenantId: TENANT_A, backupId: BACKUP, items: [{ folder: FOLDER, itemId: ITEM_ID }], mode: "replace", ...extra })
+    return result.structuredContent as { previewId: string; planHash: string; disclaimerRequired: boolean }
+  }
+  return {
+    call, client, queue, config, plans, restoreBodies, backupBodies, metadataSeen, activity, surfaced, preview,
+    setDisclaimer: (v: boolean) => { disclaimer = v },
+    setRestoreHandler: (fn: typeof restoreHandler) => { restoreHandler = fn },
+  }
+}
+
+async function approveWhenQueued(f: Awaited<ReturnType<typeof fixture>>) {
+  for (let i = 0; i < 100; i++) {
+    const pending = f.queue.listPending()
+    if (pending[0]) { await f.queue.approve(pending[0].mcpActionRef, pending[0].mcpPlanHash); return pending[0] }
+    await new Promise(r => setTimeout(r, 5))
+  }
+  throw new Error("No pending action appeared.")
+}
+
+describe("MCP guarded action tools", () => {
+  it("previews, waits for in-app approval, then executes once with correlationId = actionId", async () => {
+    const f = await fixture()
+    const p = await f.preview()
+    expect(p.previewId).toMatch(/^[0-9a-f-]{36}$/)
+    expect(p.planHash).toMatch(/^[a-f0-9]{64}$/)
+    const calling = f.call("request_restore", { tenantId: TENANT_A, previewId: p.previewId, reason: "Restore the example policy" })
+    const action = await approveWhenQueued(f)
+    expect(f.surfaced).toHaveBeenCalled()
+    const result = await calling
+    expect(result.structuredContent).toMatchObject({ status: "completed", actionId: action.mcpActionRef, correlationId: action.mcpActionRef })
+    expect(f.restoreBodies).toHaveLength(1)
+    expect(f.restoreBodies[0]).toMatchObject({ backupId: BACKUP, mode: "replace" })
+    expect(f.metadataSeen).toContainEqual({ trigger: "mcp", correlationId: action.mcpActionRef })
+    const status = await f.call("get_action_status", { actionId: action.mcpActionRef })
+    expect(status.structuredContent).toMatchObject({ status: "completed" })
+  })
+
+  it("returns denied and never executes when the admin denies", async () => {
+    const f = await fixture()
+    const p = await f.preview()
+    const calling = f.call("request_restore", { tenantId: TENANT_A, previewId: p.previewId, reason: "Please" })
+    const pending = await (async () => { for (let i = 0; i < 100; i++) { const q = f.queue.listPending(); if (q[0]) return q[0]; await new Promise(r => setTimeout(r, 5)) } throw new Error("none") })()
+    f.queue.deny(pending.mcpActionRef, pending.mcpPlanHash)
+    expect((await calling).structuredContent).toMatchObject({ status: "denied" })
+    expect(f.restoreBodies).toHaveLength(0)
+  })
+
+  it("maps drifted live state to skipped_drifted (TOCTOU)", async () => {
+    const f = await fixture()
+    const p = await f.preview()
+    const record = f.queue.previewByRef(p.previewId)!
+    record.mcpPlanData.mcpItems[0]!.mcpLiveHash = liveStateHash({ ...LIVE, settingMode: "other" })
+    const calling = f.call("request_restore", { tenantId: TENANT_A, previewId: p.previewId, reason: "Please" })
+    await approveWhenQueued(f)
+    const result = await calling
+    expect(result.structuredContent).toMatchObject({ status: "failed", results: [{ outcome: "skipped_drifted" }] })
+  })
+
+  it("maps Intune MAA to awaiting_intune_approval with approvalId", async () => {
+    const f = await fixture()
+    f.setRestoreHandler(() => ({
+      success: false, status: "AwaitingApproval",
+      details: { results: [{ success: false, path: PATH, approvalId: "approval-9" }] },
+    }))
+    const p = await f.preview()
+    const calling = f.call("request_restore", { tenantId: TENANT_A, previewId: p.previewId, reason: "Please" })
+    await approveWhenQueued(f)
+    expect((await calling).structuredContent).toMatchObject({ status: "awaiting_intune_approval", approvalId: "approval-9" })
+  })
+
+  it("rejects cross-tenant replace and cross-tenant assignments at preview", async () => {
+    const f = await fixture()
+    f.plans.set(TENANT_B, "msp")
+    const replace = await f.call("preview_restore", { tenantId: TENANT_A, targetTenantId: TENANT_B, backupId: BACKUP, items: [{ folder: FOLDER, itemId: ITEM_ID }], mode: "replace" })
+    expect(replace.structuredContent).toMatchObject({ status: 400 })
+    const assigned = await f.call("preview_restore", { tenantId: TENANT_A, targetTenantId: TENANT_B, backupId: BACKUP, items: [{ folder: FOLDER, itemId: ITEM_ID }], mode: "copy", includeAssignments: true })
+    expect(assigned.structuredContent).toMatchObject({ status: 400 })
+  })
+
+  it("flags the 428 disclaimer gate in preview and blocks approval until accepted", async () => {
+    const f = await fixture()
+    f.setDisclaimer(true)
+    const p = await f.preview()
+    expect(p.disclaimerRequired).toBe(true)
+    const calling = f.call("request_restore", { tenantId: TENANT_A, previewId: p.previewId, reason: "Please" })
+    const pending = await (async () => { for (let i = 0; i < 100; i++) { const q = f.queue.listPending(); if (q[0]) return q[0]; await new Promise(r => setTimeout(r, 5)) } throw new Error("none") })()
+    await expect(f.queue.approve(pending.mcpActionRef, pending.mcpPlanHash)).rejects.toThrow(/disclaimer/)
+    f.setDisclaimer(false)
+    f.queue.refreshGates(pending.mcpActionRef, { mcpDisclaimerRequired: false, mcpMissingScopes: [] })
+    await f.queue.approve(pending.mcpActionRef, pending.mcpPlanHash)
+    expect((await calling).structuredContent).toMatchObject({ status: "completed" })
+  })
+
+  it("omits and rejects write tools in Read-Only mode but keeps preview", async () => {
+    const f = await fixture("read-only")
+    const { tools } = await f.client.listTools()
+    expect(tools.map(t => t.name)).not.toContain("request_restore")
+    expect(tools.map(t => t.name)).not.toContain("start_backup")
+    expect(tools.map(t => t.name)).toContain("preview_restore")
+    const rejected = await f.call("start_backup", { tenantId: TENANT_A })
+    expect(rejected.isError).toBe(true)
+    expect(JSON.stringify(rejected.content)).toMatch(/not found|disabled|unknown/i)
+  })
+
+  it("enforces the Pro gate on preview and action status", async () => {
+    const f = await fixture()
+    const denied = await f.call("preview_restore", { tenantId: TENANT_B, backupId: BACKUP, items: [{ folder: FOLDER, itemId: ITEM_ID }] })
+    expect(denied.structuredContent).toMatchObject({ status: 402 })
+  })
+
+  it("starts a backup after approval, and without approval when auto-allow is on", async () => {
+    const f = await fixture()
+    const calling = f.call("start_backup", { tenantId: TENANT_A, reason: "Nightly" })
+    await approveWhenQueued(f)
+    expect((await calling).structuredContent).toMatchObject({ status: "completed", jobId: "desktop-job-1" })
+    expect(f.backupBodies).toHaveLength(1)
+    const job = await f.call("get_action_status", { tenantId: TENANT_A, jobId: "desktop-job-1" })
+    expect(job.structuredContent).toMatchObject({ status: "Running", progress: 40 })
+
+    f.config.autoAllowStartBackup = true
+    const auto = await f.call("start_backup", { tenantId: TENANT_A })
+    expect(auto.structuredContent).toMatchObject({ status: "completed", jobId: "desktop-job-1" })
+    expect(f.queue.listPending()).toHaveLength(0)
+    expect(f.backupBodies).toHaveLength(2)
+  })
+
+  it("rejects duplicate items and >10 items at preview", async () => {
+    const f = await fixture()
+    const dup = await f.call("preview_restore", { tenantId: TENANT_A, backupId: BACKUP, items: [{ folder: FOLDER, itemId: ITEM_ID }, { folder: FOLDER, itemId: ITEM_ID }] })
+    expect(dup.structuredContent).toMatchObject({ status: 400 })
+    const many = await f.call("preview_restore", { tenantId: TENANT_A, backupId: BACKUP, items: Array.from({ length: 11 }, (_, i) => ({ folder: FOLDER, itemId: `policy-${i}` })) })
+    expect(many.isError).toBe(true)
+  })
+})

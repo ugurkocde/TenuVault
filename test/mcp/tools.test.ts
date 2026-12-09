@@ -9,6 +9,8 @@ import type { Plan } from "../../src/shared/plans"
 import { ApiHost } from "../../src/main/api/host"
 import { executionMetadata } from "../../src/main/api/execution-metadata"
 import { McpActivity } from "../../src/main/mcp/activity"
+import type { McpConfig } from "../../src/main/mcp/config"
+import { PendingActionQueue } from "../../src/main/mcp/pending-actions"
 import { mcpBackupRoute } from "../../src/main/mcp/read-backup-route"
 import { McpRouteAdapter } from "../../src/main/mcp/route-adapter"
 import { registerMcpTools } from "../../src/main/mcp/tools"
@@ -146,7 +148,12 @@ async function fixture() {
   vi.stubGlobal("fetch", fakeFetch)
 
   const server = new McpServer({ name: "test", version: "1" })
-  registerMcpTools(server, { adapter, activity, tenantInfo: () => ({ isActive: true, authState: "signed_in", disclaimerAccepted: true }) })
+  const mcpConfig: McpConfig = { enabled: true, mode: "read-only", advancedHttpEnabled: false }
+  registerMcpTools(server, {
+    adapter, activity, queue: new PendingActionQueue(), mcpConfigValue: () => mcpConfig,
+    surfaceAction: () => undefined, disclaimerRequired: () => false,
+    tenantInfo: () => ({ isActive: true, authState: "signed_in", disclaimerAccepted: true }),
+  })
   const client = new Client({ name: "Test\u202e client", version: "1" })
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
   await server.connect(serverTransport)
@@ -163,15 +170,16 @@ async function fixture() {
 }
 
 describe("MCP read tool integration", () => {
-  it("advertises exactly nine read tools with the live comparison marked open-world", async () => {
+  it("advertises eleven read tools in Read-Only mode and omits the write tools", async () => {
     const { client } = await fixture()
     const { tools } = await client.listTools()
     expect(tools.map(tool => tool.name).sort()).toEqual([
-      "compare_backup_with_live", "diff_backups", "get_audit_log", "get_backup_details", "get_policy_snapshot",
-      "list_backups", "list_tenants", "search_policies", "what_changed_since_previous",
+      "compare_backup_with_live", "diff_backups", "get_action_status", "get_audit_log", "get_backup_details", "get_policy_snapshot",
+      "list_backups", "list_tenants", "preview_restore", "search_policies", "what_changed_since_previous",
     ])
     for (const tool of tools) expect(tool.annotations).toEqual({
-      readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: tool.name === "compare_backup_with_live",
+      readOnlyHint: true, destructiveHint: false, idempotentHint: true,
+      openWorldHint: ["compare_backup_with_live", "preview_restore"].includes(tool.name),
     })
   })
 
