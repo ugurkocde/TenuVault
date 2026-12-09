@@ -15,6 +15,13 @@ export const LIVE_REQUIRED_SCENARIO_IDS = new Set([
 export const FLAGSHIP_VERTICAL_IDS = new Set([
   "FV-01", "FV-02", "FV-04", "FV-06", "FV-07", "FV-08", "FV-09", "FV-11", "FV-16", "FV-17", "FV-19",
 ])
+const INTERNAL_VERTICAL_IDS = new Set(["FV-03", "FV-05", "FV-12", "FV-13", "FV-38", "FV-40"])
+
+/** @param {string} id @param {unknown} mode @param {unknown} internalOnly */
+export function allowsVerticalCut(id, mode, internalOnly) {
+  return FLAGSHIP_VERTICAL_IDS.has(id)
+    || (mode === "fixture" && internalOnly === true && INTERNAL_VERTICAL_IDS.has(id))
+}
 
 /** @param {unknown} value @returns {value is Record<string, unknown>} */
 function record(value) {
@@ -193,7 +200,12 @@ export function validateScenarioContract(spec, options = {}) {
   if (vertical !== undefined && (!record(vertical) || typeof vertical.enabled !== "boolean")) {
     errors.push("verticalCut must declare whether it is enabled.")
   } else if (record(vertical) && vertical.enabled) {
-    if (typeof spec.id !== "string" || !FLAGSHIP_VERTICAL_IDS.has(spec.id)) errors.push("Vertical cuts are restricted to flagship scenarios.")
+    if (vertical.internalOnly !== undefined && typeof vertical.internalOnly !== "boolean") {
+      errors.push("verticalCut.internalOnly must be a boolean.")
+    }
+    if (typeof spec.id !== "string" || !allowsVerticalCut(spec.id, spec.mode, vertical.internalOnly)) {
+      errors.push("Vertical cuts require a flagship or an eligible internal fixture scenario.")
+    }
     if (!bounds(vertical.targetSeconds, 20, 45)) errors.push("Vertical targetSeconds must be within 20–45 seconds.")
     if (!Array.isArray(vertical.stepIds) || !vertical.stepIds.length || !vertical.stepIds.every(id => stepIds.has(id))
         || new Set(vertical.stepIds).size !== vertical.stepIds.length) errors.push("Vertical stepIds must select unique existing scenario steps.")
@@ -250,6 +262,13 @@ export function validateCaptureManifest(spec, manifest, options = {}) {
   if (!Array.isArray(manifest?.stepCaptures)) return { ok: false, errors: [...errors, "Capture has no stepCaptures array."] }
   if (manifest.stepCaptures.length !== spec.steps.length) errors.push("Capture must contain exactly one entry per scenario step.")
   const markers = Array.isArray(manifest.markers) ? manifest.markers : []
+  // Click markers are optional. Each one needs the target rectangle and an in-frame cursor point.
+  if (markers.some(marker => marker?.type === "click" && (!isRect(marker.rect) || !Number.isSafeInteger(marker.frame)
+      || !record(marker.point) || !Number.isFinite(marker.point.x) || !Number.isFinite(marker.point.y)
+      || marker.point.x < 0 || marker.point.y < 0 || marker.point.x > manifest.width || marker.point.y > manifest.height
+      || !spec.steps.some(step => step.id === marker.stepId)))) {
+    errors.push("Capture click markers need a target rectangle, an in-frame cursor point, an integer frame and a known step.")
+  }
   let previousEnd = 0
   for (const [index, step] of spec.steps.entries()) {
     const capture = manifest.stepCaptures[index]

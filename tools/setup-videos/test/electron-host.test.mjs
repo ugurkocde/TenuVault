@@ -121,16 +121,20 @@ test("alert delivery fixture supplies read-only, leak-free delivery details", ()
   assert.deepEqual(unexpectedCalls, [])
 })
 
-test("scenario registry exposes separate executable flagship walkthroughs", () => {
-  assert.deepEqual(listScenarios().map(({ id }) => id), ["FV-01", "FV-04", "FV-08"])
+test("scenario registry exposes the executable Batch 1 walkthroughs", () => {
+  const batchIds = ["FV-03", "FV-04", "FV-05", "FV-08", "FV-11", "FV-12", "FV-13", "FV-38", "FV-40"]
+  assert.deepEqual(listScenarios().map(({ id }) => id), ["FV-01", ...batchIds])
   const backup = getExecutableScenario("FV-04")
   const alerts = getExecutableScenario("FV-08")
-  for (const entry of [backup, alerts]) {
+  for (const id of batchIds) {
+    const entry = getExecutableScenario(id)
     assert.ok(entry.docsSurface)
     assert.ok(entry.appRoute)
     assert.equal(typeof entry.loadFixture, "function")
     assert.equal(typeof entry.runSteps, "function")
-    assert.ok(FLAGSHIP_VERTICAL_IDS.has(entry.spec.id))
+    assert.equal(entry.spec.mode, "fixture")
+    assert.equal(entry.spec.verticalCut?.enabled, true)
+    if (!FLAGSHIP_VERTICAL_IDS.has(id)) assert.equal(entry.spec.verticalCut?.internalOnly, true)
   }
   assert.notEqual(backup.docsSurface, alerts.docsSurface)
   assert.notEqual(backup.appRoute, alerts.appRoute)
