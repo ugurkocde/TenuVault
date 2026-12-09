@@ -40,3 +40,16 @@ Sign-in and MFA enrollment finish before capture starts. The overlay replaces th
 The Portal creates the resource group with a unique run tag in the **Resource groups** wizard, then selects it on the storage account's **Basics** tab. The recorder refuses an existing group name and verifies the exact subscription, resource group ID, and tag before deleting the group. `--keep-rg` preserves it. A temporary user and its subscription role assignment are removed using their exact IDs. The reusable `TenuVault Intune Admins` security group is retained. A supplied user is only used to sign in. The tool leaves MFA and Conditional Access policies as configured.
 
 The stills directory includes chapter PNGs and `recording-metadata.json` with timecodes, video properties, and verification results. A failed run discards its staged media. If Azure refuses a cleanup operation, the error names the operation so you can check the development subscription before rerunning.
+
+## Regenerate the v2 publication edit
+
+From the repository root, run the offline edit with Node.js, FFmpeg with `drawtext` and `libx264`, ffprobe, and DejaVu Sans available through Fontconfig (`fc-match`). No Azure session is needed.
+
+```bash
+node tools/setup-videos/edit-azure-storage-setup-v2.mjs \
+  ~/tenuvault-videos/azure-storage-setup-v1.mp4
+```
+
+The script checks the approved recording's SHA-256 before applying its source-specific cuts and masks. It writes the v2 MP4, WebVTT and SRT captions, transcript, chapter list, and poster beside the input. It also regenerates the three PNGs in `tools/setup-videos/screenshots/` from the finished MP4. The v1 MP4 and original stills are separate inputs and review material.
+
+Review the v2 video, caption and chapter timing, and all three PNGs before sharing. After any cut or mask change, inspect the adjacent frames at full size for flashes of the original content. The desktop scene uses a simulated access result and carries that label throughout.
