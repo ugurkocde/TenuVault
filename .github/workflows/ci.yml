@@ -90,7 +90,7 @@ jobs:
 
       - name: Install setup video test dependencies
         run: |
-          sudo apt-get install -y --no-install-recommends fontconfig fonts-dejavu-core xvfb xauth x11-xserver-utils libseccomp2 xz-utils
+          sudo apt-get install -y --no-install-recommends fontconfig xvfb xauth x11-xserver-utils libseccomp2 xz-utils
           npm ci --prefix tools/setup-videos
           node tools/setup-videos/node_modules/playwright/cli.js install --with-deps chromium
 
@@ -101,7 +101,7 @@ jobs:
           path: ${{ runner.temp }}/tenuvault-media-toolchain
           key: setup-video-media-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/setup-videos/toolchain-lock.json') }}
 
-      - name: Install pinned FFmpeg and FFprobe
+      - name: Install pinned media tools and fonts
         if: steps.video-media-cache.outputs.cache-hit != 'true'
         run: |
           lock=tools/setup-videos/toolchain-lock.json
@@ -119,15 +119,23 @@ jobs:
             "${archive_name%.tar.xz}/bin/ffmpeg" "${archive_name%.tar.xz}/bin/ffprobe"
           printf '%s  %s\n' "$ffmpeg_sha" "$toolchain/ffmpeg" "$ffprobe_sha" "$toolchain/ffprobe" | sha256sum --check
           rm "$archive"
+          font_url=$(jq -er '.fonts.dejavuSans.packageUrl' "$lock")
+          font_sha=$(jq -er '.fonts.dejavuSans.packageSha256' "$lock")
+          font_package="$RUNNER_TEMP/tenuvault-video-fonts.deb"
+          curl --fail --location --retry 3 --output "$font_package" "$font_url"
+          printf '%s  %s\n' "$font_sha" "$font_package" | sha256sum --check
+          dpkg-deb --extract "$font_package" "$toolchain/fonts"
+          rm "$font_package"
 
       - name: Configure and verify the setup video toolchain
         env:
-          TV_VIDEO_FONT_REGULAR: /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
-          TV_VIDEO_FONT_BOLD: /usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf
           TV_VIDEO_ENFORCE_TOOLCHAIN_PIN: '1'
         run: |
           export FFMPEG_PATH="$RUNNER_TEMP/tenuvault-media-toolchain/ffmpeg"
           export FFPROBE_PATH="$RUNNER_TEMP/tenuvault-media-toolchain/ffprobe"
+          fonts="$RUNNER_TEMP/tenuvault-media-toolchain/fonts/usr/share/fonts/truetype/dejavu"
+          export TV_VIDEO_FONT_REGULAR="$fonts/DejaVuSans.ttf"
+          export TV_VIDEO_FONT_BOLD="$fonts/DejaVuSans-Bold.ttf"
           node tools/setup-videos/cli.mjs toolchain-check --enforce-pin
           {
             printf 'FFMPEG_PATH=%s\n' "$FFMPEG_PATH"
