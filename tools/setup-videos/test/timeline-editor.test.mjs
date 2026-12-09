@@ -7,7 +7,7 @@ import { test } from "node:test"
 import { allowsVerticalCut, validateCaptureManifest, validateScenarioContract } from "../lib/contract.mjs"
 import { MissingMandatoryMaskError, resolveMasksForCanvas, scanTextForLeaks, verifyMaskPixelsInPng } from "../lib/redaction.mjs"
 import { getTheme } from "../lib/theme-tokens.mjs"
-import { badgeFilters, badgeOverlap, buildEditTimeline, buildStep, cardFilters, renderTimeline, sha256File, wrapTextLines } from "../lib/timeline-editor.mjs"
+import { badgeFilters, badgeOverlap, buildEditTimeline, buildStep, buildStepSegments, cardFilters, clickFramingProblem, renderTimeline, sha256File, stepClicks, wrapTextLines } from "../lib/timeline-editor.mjs"
 
 /** @import { CaptureManifest, ScenarioSpec } from "../types.ts" */
 
@@ -253,4 +253,79 @@ test("portrait crops zoom a narrow focus to readable size and fill the panel", (
   assert.ok(scale.width / crop.width >= 1.5, "zoom is at least 1.5x")
   assert.ok(scale.height >= 1400, "panel is filled")
   assert.ok(crop.x <= 700 && crop.x + crop.width >= 1100 && crop.y <= 300 && crop.y + crop.height >= 600, "focus stays inside the crop")
+})
+
+/** A step whose focus is a 1496 px notice with a "Details" button at its far right. */
+function wideClickStep() {
+  const theme = getTheme(spec.theme)
+  const capture = { ...captureManifest().stepCaptures[0], readyFrame: 5, endFrame: 80, masks: [],
+    focusRect: { x: 212, y: 260, width: 1496, height: 120 } }
+  const step = { ...spec.steps[0], masks: [], holdSeconds: 0.5 }
+  const click = { frame: 40, rect: { x: 1560, y: 300, width: 120, height: 40 }, point: { x: 1620, y: 320 } }
+  const size = { width: 1080, height: 1920 }
+  return { theme, capture, step, click, size, build: (/** @type {typeof click[]} */ clicks) =>
+    buildStepSegments(step, capture, "9:16", size, theme, undefined, 100, clicks) }
+}
+
+test("a portrait step without clicks, or whose clicks are already in frame, stays one segment", () => {
+  const { build, capture, step, theme, size } = wideClickStep()
+  assert.equal(build([]).length, 1)
+  assert.deepEqual(build([]), [buildStep(step, capture, "9:16", size, theme, undefined, 100)])
+  const [only] = build([{ frame: 40, rect: { x: 230, y: 300, width: 120, height: 40 }, point: { x: 290, y: 320 } }])
+  assert.equal(clickFramingProblem(only, { frame: 40, rect: { x: 230, y: 300, width: 120, height: 40 }, point: { x: 290, y: 320 } }), undefined)
+  assert.equal(build([{ frame: 40, rect: { x: 230, y: 300, width: 120, height: 40 }, point: { x: 290, y: 320 } }]).length, 1)
+})
+
+test("a click at the far right of a wide focus gets its own window that holds the target and cursor", () => {
+  const { build, click } = wideClickStep()
+  const [before, after, ...rest] = build([click])
+  assert.equal(rest.length, 0)
+  assert.match(clickFramingProblem(before, click) ?? "", /outside the visible crop/, "the step window alone misses the click")
+  assert.equal(clickFramingProblem(after, click), undefined)
+  assert.equal(after.sourceStartFrame, click.frame - 15, "the window opens early enough to show the cursor approach")
+  assert.equal(before.sourceEndFrame, after.sourceStartFrame)
+  assert.equal(before.sourceStartFrame, 5)
+  assert.equal(before.endFrame, after.startFrame)
+  assert.equal(after.sourceEndFrame, 80)
+  assert.equal(before.holdFrames, 0)
+  assert.equal(after.holdFrames, 15)
+  assert.equal(after.endFrame, 100 + (80 - 5) + 15)
+  const { crop, scale } = after.transform
+  assert.ok(crop && scale && scale.width / crop.width >= 1.5, "the click window stays readable")
+  assert.ok(crop.x <= 212 + 1496 && crop.x + crop.width >= 1680, "the window reaches the right edge of the notice")
+})
+
+test("click framing fails for a crop that excludes the target or sits under the caption", () => {
+  const { build, click } = wideClickStep()
+  const [before, after] = build([click])
+  assert.match(clickFramingProblem(before, click) ?? "", /click target at 1620,320 is outside/)
+  const cursorOnly = { ...click, rect: { x: 200, y: 300, width: 40, height: 40 } }
+  assert.match(clickFramingProblem(after, cursorOnly) ?? "", /click target at 220,320 is outside/)
+  const shifted = { ...after, transform: { ...after.transform, pad: { ...after.transform.pad, y: -400 } } }
+  assert.match(clickFramingProblem(/** @type {typeof after} */ (shifted), click) ?? "", /under the caption or badge/)
+  assert.match(clickFramingProblem({ transform: {} }, click) ?? "", /no cropped video panel/)
+})
+
+test("click markers drive the edit timeline and are validated when present", () => {
+  const capture = captureManifest()
+  capture.markers.push({ type: "click", stepId: "list", frame: 40, timeSeconds: 40 / 30, rect: { x: 1560, y: 300, width: 120, height: 40 }, point: { x: 1620, y: 320 } })
+  capture.totalFrames = 70
+  capture.stepCaptures[0].endFrame = 60
+  capture.stepCaptures[0].focusRect = { x: 212, y: 260, width: 1496, height: 120 }
+  assert.equal(validateCaptureManifest(spec, capture).ok, true)
+  assert.deepEqual(stepClicks(capture, "list").map(click => click.frame), [40])
+  assert.deepEqual(stepClicks(capture, "other"), [])
+  const timeline = buildEditTimeline(spec, capture, { aspectRatio: "9:16" })
+  const steps = timeline.segments.filter(segment => segment.kind === "step")
+  assert.equal(steps.length, 2)
+  assert.equal(timeline.cues.length, 1)
+  assert.equal(timeline.cues[0].startFrame, steps[0].startFrame)
+  assert.equal(timeline.cues[0].endFrame, steps[1].endFrame)
+  assert.equal(buildEditTimeline(spec, capture).segments.filter(segment => segment.kind === "step").length, 1, "16:9 is unchanged")
+  const bad = captureManifest()
+  bad.markers.push({ type: "click", stepId: "list", frame: 8, timeSeconds: 8 / 30, point: { x: 1620, y: 320 } })
+  assert.match(validateCaptureManifest(spec, bad).errors.join("\n"), /click markers/)
+  const outside = captureManifest()
+  outside.markers.push({ type: "click", stepId: "list", frame: 8, timeSeconds: 8 / 30, rect: { x: 1, y: 1, width: 5, height: 5 }, point: { x: 2000, y: 320 } })
+  assert.match(validateCaptureManifest(spec, outside).errors.join("\n"), /click markers/)
 })

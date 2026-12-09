@@ -262,6 +262,13 @@ export function validateCaptureManifest(spec, manifest, options = {}) {
   if (!Array.isArray(manifest?.stepCaptures)) return { ok: false, errors: [...errors, "Capture has no stepCaptures array."] }
   if (manifest.stepCaptures.length !== spec.steps.length) errors.push("Capture must contain exactly one entry per scenario step.")
   const markers = Array.isArray(manifest.markers) ? manifest.markers : []
+  // Click markers are optional. Each one needs the target rectangle and an in-frame cursor point.
+  if (markers.some(marker => marker?.type === "click" && (!isRect(marker.rect) || !Number.isSafeInteger(marker.frame)
+      || !record(marker.point) || !Number.isFinite(marker.point.x) || !Number.isFinite(marker.point.y)
+      || marker.point.x < 0 || marker.point.y < 0 || marker.point.x > manifest.width || marker.point.y > manifest.height
+      || !spec.steps.some(step => step.id === marker.stepId)))) {
+    errors.push("Capture click markers need a target rectangle, an in-frame cursor point, an integer frame and a known step.")
+  }
   let previousEnd = 0
   for (const [index, step] of spec.steps.entries()) {
     const capture = manifest.stepCaptures[index]

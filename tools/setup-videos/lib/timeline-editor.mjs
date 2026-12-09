@@ -35,6 +35,10 @@ const PORTRAIT_ZOOM = 1.6
 const PORTRAIT_WIDE_ZOOM = 1.5
 /** Focus width above which the portrait crop stops fitting it whole. */
 const PORTRAIT_WIDE_LIMIT = 900
+/** Source pixels kept between a click target or cursor point and the portrait crop edge. */
+const CLICK_MARGIN = 32
+/** A portrait window follows a click this many frames early, so the cursor approach is visible. */
+const CLICK_LEAD_FRAMES = 15
 /** Landscape steps with a disclosure badge reserve this band above the app so the badge never covers content. */
 const BADGE_BAND = 64
 const RENDER_REGULAR = "font-regular.ttf"
@@ -232,13 +236,13 @@ function landscapeTransform(focus, anchor) {
 /**
  * Crop a window around the focus that has the panel's aspect ratio, so the panel is filled
  * with app content at about 1.6x zoom. A focus wider than the window keeps its left edge and
- * top at 1.5x zoom (text reads left to right), so scenarios should point such steps at a narrower control.
+ * top at 1.5x zoom (text reads left to right). Clicks outside that window get their own window,
+ * see {@link buildStepSegments}.
  * @param {Rect | undefined} focus @param {FocusAnchor | undefined} anchor
  */
-function portraitTransform(focus, anchor) {
-  const { width, height } = PORTRAIT_SIZE
-  const panel = PORTRAIT_PANEL
-  const panelRatio = panel.height / width
+function portraitCrop(focus, anchor) {
+  const { width } = PORTRAIT_SIZE
+  const panelRatio = PORTRAIT_PANEL.height / width
   const evenCeil = (/** @type {number} */ value) => Math.ceil(value / 2) * 2
   const area = focus && anchor?.crop9x16 !== false
     ? expandRect(focus, anchor?.padding ?? 56, SOURCE_SIZE.width, SOURCE_SIZE.height)
@@ -254,15 +258,121 @@ function portraitTransform(focus, anchor) {
   }
   const fitted = (/** @type {number | undefined} */ origin, /** @type {number} */ start, /** @type {number} */ extent, /** @type {number} */ limit) =>
     origin ?? Math.max(0, Math.min(evenFloor(start), limit - extent))
-  const crop = {
+  return {
     x: fitted(cropOrigin(area.x, area.x + area.width, cropWidth, SOURCE_SIZE.width), area.x, cropWidth, SOURCE_SIZE.width),
     y: fitted(cropOrigin(area.y, area.y + area.height, cropHeight, SOURCE_SIZE.height), area.y, cropHeight, SOURCE_SIZE.height),
     width: cropWidth, height: cropHeight,
   }
+}
+
+/** @param {Rect} crop */
+function portraitLayout(crop) {
+  const { width, height } = PORTRAIT_SIZE
+  const panel = PORTRAIT_PANEL
   const ratio = Math.min(width / crop.width, panel.height / crop.height)
   const scale = { width: Math.max(2, evenFloor(crop.width * ratio)), height: Math.max(2, evenFloor(crop.height * ratio)) }
   const pad = { width, height, x: evenFloor((width - scale.width) / 2), y: panel.top + evenFloor((panel.height - scale.height) / 2) }
   return { crop, scale, pad }
+}
+
+/** @param {Rect | undefined} focus @param {FocusAnchor | undefined} anchor */
+function portraitTransform(focus, anchor) {
+  return portraitLayout(portraitCrop(focus, anchor))
+}
+
+/** @typedef {{ frame: number, rect: Rect, point: { x: number, y: number } }} ClickTarget */
+
+/**
+ * Click targets captured for one step, in frame order.
+ * @param {CaptureManifest} manifest @param {string} stepId
+ * @returns {ClickTarget[]}
+ */
+export function stepClicks(manifest, stepId) {
+  /** @type {ClickTarget[]} */
+  const clicks = []
+  for (const { type, stepId: id, frame, rect, point } of manifest.markers ?? []) {
+    if (type === "click" && id === stepId && rect && point) clicks.push({ frame, rect, point })
+  }
+  return clicks.sort((a, b) => a.frame - b.frame)
+}
+
+/**
+ * The source region a portrait window must hold for a click: the cursor point and the target
+ * center always, and the whole target when it fits next to them.
+ * @param {ClickTarget} click @param {CanvasSize} limit
+ */
+function clickBox(click, limit) {
+  const target = clampRect(click.rect, SOURCE_SIZE.width, SOURCE_SIZE.height)
+  const xs = [click.point.x, target.x + target.width / 2]
+  const ys = [click.point.y, target.y + target.height / 2]
+  const box = (/** @type {number[]} */ x, /** @type {number[]} */ y) => ({
+    x0: Math.min(...x) - CLICK_MARGIN, x1: Math.max(...x) + CLICK_MARGIN, y0: Math.min(...y) - CLICK_MARGIN, y1: Math.max(...y) + CLICK_MARGIN,
+  })
+  const full = box([...xs, target.x, target.x + target.width], [...ys, target.y, target.y + target.height])
+  return full.x1 - full.x0 <= limit.width && full.y1 - full.y0 <= limit.height ? full : box(xs, ys)
+}
+
+/** @param {Rect} crop @param {ReturnType<typeof clickBox>} box */
+function cropHolds(crop, box) {
+  return box.x0 >= crop.x && box.x1 <= crop.x + crop.width && box.y0 >= crop.y && box.y1 <= crop.y + crop.height
+}
+
+/**
+ * Pick the crop origin on one axis that holds [low, high], covers the most of [focusStart, focusEnd],
+ * and, on a tie, sits closest to centered on the click.
+ * @param {number} low @param {number} high @param {number} extent @param {number} limit @param {number} focusStart @param {number} focusEnd
+ */
+function placeAxis(low, high, extent, limit, focusStart, focusEnd) {
+  const earliest = Math.max(0, Math.ceil((high - extent) / 2) * 2)
+  const latest = Math.min(evenFloor(low), limit - extent)
+  if (earliest > latest) return undefined
+  const centered = (low + high - extent) / 2
+  let best = earliest
+  let bestOverlap = -1
+  for (const wanted of [earliest, latest, focusStart, focusEnd - extent, centered]) {
+    const origin = Math.max(earliest, Math.min(evenFloor(wanted), latest))
+    const overlap = Math.max(0, Math.min(focusEnd, origin + extent) - Math.max(focusStart, origin))
+    if (overlap > bestOverlap || (overlap === bestOverlap && Math.abs(origin - centered) < Math.abs(best - centered))) {
+      best = origin
+      bestOverlap = overlap
+    }
+  }
+  return best
+}
+
+/**
+ * A window of the same size as `current` that holds the click, keeps as much of the focus as possible,
+ * and is `current` itself when it already holds the click.
+ * @param {Rect} current @param {Rect} focus @param {ClickTarget} click
+ */
+function portraitClickCrop(current, focus, click) {
+  const box = clickBox(click, current)
+  if (cropHolds(current, box)) return current
+  const x = placeAxis(box.x0, box.x1, current.width, SOURCE_SIZE.width, focus.x, focus.x + focus.width)
+  const y = placeAxis(box.y0, box.y1, current.height, SOURCE_SIZE.height, focus.y, focus.y + focus.height)
+  return x === undefined || y === undefined ? current : { x, y, width: current.width, height: current.height }
+}
+
+/**
+ * Why a click is not properly framed in a portrait step segment, or undefined when it is: the target
+ * center and the cursor point must sit inside the cropped video panel, which keeps clear of the caption
+ * above and the disclosure badge below.
+ * @param {{ transform: VideoTransform }} segment @param {ClickTarget} click @param {number} [margin]
+ */
+export function clickFramingProblem({ transform: { crop, scale, pad } }, click, margin = 16) {
+  if (!crop || !scale || !pad) return "the segment has no cropped video panel"
+  const target = clampRect(click.rect, SOURCE_SIZE.width, SOURCE_SIZE.height)
+  for (const [label, point] of /** @type {const} */ ([
+    ["click target", { x: target.x + target.width / 2, y: target.y + target.height / 2 }], ["cursor", click.point],
+  ])) {
+    if (point.x - crop.x < margin || crop.x + crop.width - point.x < margin
+        || point.y - crop.y < margin || crop.y + crop.height - point.y < margin) {
+      return "the " + label + " at " + Math.round(point.x) + "," + Math.round(point.y) + " is outside the visible crop"
+    }
+    const y = pad.y + (point.y - crop.y) * scale.height / crop.height
+    if (y < PORTRAIT_PANEL.top || y > PORTRAIT_PANEL.top + PORTRAIT_PANEL.height) return "the " + label + " is under the caption or badge area"
+  }
+  return undefined
 }
 
 /** @param {VideoTransform} transform @param {Theme} theme */
@@ -294,21 +404,49 @@ function portraitHeading(text, available) {
 }
 
 /**
+ * @typedef {{ sourceStartFrame?: number, sourceEndFrame?: number, holdFrames?: number, transform?: VideoTransform }} StepWindow
+ */
+
+/** @param {ScenarioStep} step @param {StepCapture} capture */
+function stepFocus(step, capture) {
+  const region = capture.focusRect ?? step.focus?.fallbackRect
+  const focus = region && clampRect(region, SOURCE_SIZE.width, SOURCE_SIZE.height)
+  if (focus && (!focus.width || !focus.height)) throw new Error("Focus rectangle is outside the capture canvas.")
+  return focus
+}
+
+/** @param {ScenarioStep} step @param {boolean} vertical */
+function stepHoldFrames(step, vertical) {
+  const holdFrames = toFrames((vertical ? step.verticalHoldSeconds ?? step.holdSeconds : step.holdSeconds) ?? 0)
+  if (holdFrames > MAX_HOLD_SECONDS * FPS) {
+    throw new Error("Step " + step.id + " exceeds the maximum hold/freeze limit of " + MAX_HOLD_SECONDS + " seconds.")
+  }
+  return holdFrames
+}
+
+/**
  * @param {ScenarioStep} step @param {StepCapture} capture @param {AspectRatio} aspectRatio @param {CanvasSize} size
  * @param {Theme} theme @param {string | undefined} badge @param {number} startFrame
  * @returns {StepSegment}
  */
 export function buildStep(step, capture, aspectRatio, size, theme, badge, startFrame) {
+  return stepSegment(step, capture, aspectRatio, size, theme, badge, startFrame, {})
+}
+
+/**
+ * One step segment, or one slice of a step when `view` narrows its source frames and crop.
+ * @param {ScenarioStep} step @param {StepCapture} capture @param {AspectRatio} aspectRatio @param {CanvasSize} size
+ * @param {Theme} theme @param {string | undefined} badge @param {number} startFrame @param {StepWindow} view
+ * @returns {StepSegment}
+ */
+function stepSegment(step, capture, aspectRatio, size, theme, badge, startFrame, view) {
   const vertical = aspectRatio === "9:16"
-  const holdFrames = toFrames((vertical ? step.verticalHoldSeconds ?? step.holdSeconds : step.holdSeconds) ?? 0)
-  if (holdFrames > MAX_HOLD_SECONDS * FPS) {
-    throw new Error("Step " + step.id + " exceeds the maximum hold/freeze limit of " + MAX_HOLD_SECONDS + " seconds.")
-  }
-  const region = capture.focusRect ?? step.focus?.fallbackRect
-  const focus = region && clampRect(region, SOURCE_SIZE.width, SOURCE_SIZE.height)
-  if (focus && (!focus.width || !focus.height)) throw new Error("Focus rectangle is outside the capture canvas.")
+  const holdFrames = view.holdFrames ?? stepHoldFrames(step, vertical)
+  const sourceStartFrame = view.sourceStartFrame ?? capture.readyFrame
+  const sourceEndFrame = view.sourceEndFrame ?? capture.endFrame
+  const focus = stepFocus(step, capture)
   /** @type {VideoTransform} */
-  const transform = vertical ? portraitTransform(focus, step.focus)
+  const transform = view.transform ? structuredClone(view.transform) : vertical ? portraitTransform(focus, step.focus)
     : focus && step.focus?.crop16x9 ? landscapeTransform(focus, step.focus) : {}
   const showBadge = Boolean(badge && step.resultProvenance === "fixture")
   if (showBadge && !vertical) {
@@ -345,9 +483,49 @@ export function buildStep(step, capture, aspectRatio, size, theme, badge, startF
   }
   return {
     kind: "step", stepId: step.id, resultProvenance: capture.resultProvenance, transform, outputMasks, filters,
-    sourceStartFrame: capture.readyFrame, sourceEndFrame: capture.endFrame, holdFrames,
-    startFrame, endFrame: startFrame + capture.endFrame - capture.readyFrame + holdFrames,
+    sourceStartFrame, sourceEndFrame, holdFrames, startFrame, endFrame: startFrame + sourceEndFrame - sourceStartFrame + holdFrames,
   }
+}
+
+/**
+ * The segments of one step. A portrait step is split where a click leaves the visible crop: from
+ * {@link CLICK_LEAD_FRAMES} before the click, a window that holds the click target and cursor (and as
+ * much of the focus as fits) replaces the step window. Windows change with a hard reframe, and each
+ * has its own static masks. Landscape steps and steps without clicks are one segment.
+ * @param {ScenarioStep} step @param {StepCapture} capture @param {AspectRatio} aspectRatio @param {CanvasSize} size
+ * @param {Theme} theme @param {string | undefined} badge @param {number} startFrame @param {ClickTarget[]} [clicks]
+ * @returns {StepSegment[]}
+ */
+export function buildStepSegments(step, capture, aspectRatio, size, theme, badge, startFrame, clicks = []) {
+  const followed = aspectRatio === "9:16" ? clicks.filter(click => click.frame >= capture.readyFrame && click.frame < capture.endFrame) : []
+  if (!followed.length) return [buildStep(step, capture, aspectRatio, size, theme, badge, startFrame)]
+  const focus = stepFocus(step, capture)
+  const base = portraitTransform(focus, step.focus)
+  const whole = focus ?? { x: 0, y: 0, ...SOURCE_SIZE }
+  const windows = [{ from: capture.readyFrame, transform: base }]
+  let lastClick = -1
+  for (const click of followed) {
+    const current = /** @type {typeof windows[number]} */ (windows.at(-1))
+    const crop = portraitClickCrop(current.transform.crop, whole, click)
+    const from = Math.max(click.frame - CLICK_LEAD_FRAMES, lastClick + 1, capture.readyFrame)
+    lastClick = click.frame
+    if (crop === current.transform.crop) continue
+    if (from <= current.from) current.transform = portraitLayout(crop)
+    else windows.push({ from, transform: portraitLayout(crop) })
+  }
+  if (windows.length === 1) return [buildStep(step, capture, aspectRatio, size, theme, badge, startFrame)]
+  const segments = []
+  let next = startFrame
+  for (const [index, { from, transform }] of windows.entries()) {
+    const last = index === windows.length - 1
+    const segment = stepSegment(step, capture, aspectRatio, size, theme, badge, next, {
+      sourceStartFrame: from, sourceEndFrame: last ? capture.endFrame : windows[index + 1].from,
+      holdFrames: last ? stepHoldFrames(step, true) : 0, transform,
+    })
+    segments.push(segment)
+    next = segment.endFrame
+  }
+  return segments
 }
 
 /**
@@ -388,14 +566,17 @@ export function buildEditTimeline(spec, captureManifest, options = {}) {
   let posterFrame = frame
   for (const [cutIndex, index] of selectedSteps.entries()) {
     const step = spec.steps[index]
-    const segment = buildStep(step, captureManifest.stepCaptures[index], aspectRatio, size, theme, disclosure?.badgeText, frame)
+    const parts = buildStepSegments(step, captureManifest.stepCaptures[index], aspectRatio, size, theme, disclosure?.badgeText, frame,
+      stepClicks(captureManifest, step.id))
+    const [segment] = parts
     const stillFrame = frame + Math.min(5, segment.sourceEndFrame - segment.sourceStartFrame - 1)
     if (cutIndex === 0 || step.id === spec.posterStep) posterFrame = stillFrame
     if (step.stillName) evidenceStills.push({ name: step.stillName, frame: stillFrame })
     if (step.chapter) chapters.push({ frame, title: step.chapter })
-    cues.push({ stepId: step.id, startFrame: frame, endFrame: segment.endFrame, text: step.caption })
-    segments.push(segment)
-    frame = segment.endFrame
+    const end = /** @type {StepSegment} */ (parts.at(-1)).endFrame
+    cues.push({ stepId: step.id, startFrame: frame, endFrame: end, text: step.caption })
+    segments.push(...parts)
+    frame = end
   }
   chapters.push({ frame, title: spec.outro.title })
   segments.push({ kind: "outro", startFrame: frame, endFrame: frame + outroFrames, filters: cardFilters(spec.outro, size, theme, disclosure?.badgeText) })

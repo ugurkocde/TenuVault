@@ -106,13 +106,15 @@ export interface ScenarioRegistryEntry {
 }
 
 export interface CapturedMarker {
-  type: "ready" | "action" | "wait" | "focus" | "mask" | "redaction" | "step-start" | "step-end"
+  type: "ready" | "action" | "click" | "wait" | "focus" | "mask" | "redaction" | "step-start" | "step-end"
   stepId: string
   frame: number
   timeSeconds: number
   readyOk?: boolean
   spinnerCount?: number
   rect?: Rect
+  /** Cursor position of a `click` marker, in 1920x1080 source coordinates. */
+  point?: { x: number; y: number }
   masks?: ResolvedMask[]
   note?: string
 }

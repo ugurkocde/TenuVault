@@ -39,7 +39,9 @@ const exec = promisify(execFile)
 // These FV-01 helpers predate checkJs. Declare the interfaces used by the fixture path.
 const { buildOverlayInitScript, smoothClick } = /** @type {{
   buildOverlayInitScript: (config: FixtureBundle["replacements"]) => string,
-  smoothClick: (page: Page, locator: Locator, options: { before: number, after: number }) => Promise<void>,
+  smoothClick: (page: Page, locator: Locator, options: {
+    before: number, after: number, onArrive?: (target: { rect: Rect, point: { x: number, y: number } }) => Promise<unknown> | undefined,
+  }) => Promise<void>,
 }} */ (videoRequire("./overlay.mjs"))
 const { WIDTH, HEIGHT, findVideoTools, startDisplay, startRecording } = /** @type {{
   WIDTH: number, HEIGHT: number,
@@ -643,7 +645,11 @@ async function captureFixture({ spec, fixture, runSteps, outputDir, signal }) {
         click: async (locator, note) => {
           signal.throwIfAborted()
           if (currentStep) await mark("action", { note })
-          await smoothClick(page, locator, { before: 80, after: 160 })
+          await smoothClick(page, locator, {
+            before: 80, after: 160,
+            // The cursor is on the target here: record where it is so portrait cuts can frame the click.
+            onArrive: target => currentStep ? mark("click", target) : undefined,
+          })
           await assertNoUnexpectedCalls()
         },
         observe: options => {
