@@ -60,6 +60,24 @@ describe("matchDevice", () => {
     expect(calls.map(call => call.path)).toContain(`devices?$filter=deviceId eq '${uuid(99)}'&$select=id,deviceId,displayName,operatingSystem,registrationDateTime`)
   })
 
+  it.each(["Defaultstring", "default string", "To Be Filled By O.E.M.", "None", "N/A", "0", "00000000", "   "])("skips the serial step for the placeholder %j and never queries managed devices", async serialNumber => {
+    // Two unrelated machines of the same model both report the placeholder, so a match here would be wrong.
+    const { read, calls } = reader([gone, [/managedDevices/, () => list({ azureADDeviceId: uuid(99), serialNumber, manufacturer: "Contoso", model: "Laptop 7" })], [/deviceId eq/, () => list(device(NEW))]])
+    expect(await matchDevice(read, { id: OLD, intuneKeys: { serialNumber, manufacturer: "Contoso", model: "Laptop 7" } })).toEqual({ status: "none" })
+    expect(calls.map(call => call.path).some(path => path.includes("managedDevices"))).toBe(false)
+  })
+
+  it("falls through a placeholder serial to the name suggestion", async () => {
+    const { read, calls } = reader([gone, [/managedDevices/, () => list({ azureADDeviceId: uuid(99), serialNumber: "Defaultstring" })], [/displayName eq/, () => list(device(NEW))]])
+    expect(await matchDevice(read, { id: OLD, displayName: "CONTOSO-LT-042", intuneKeys: { serialNumber: "Defaultstring" } })).toMatchObject({ status: "suggested", candidates: [{ id: NEW }] })
+    expect(calls.map(call => call.path).some(path => path.includes("managedDevices"))).toBe(false)
+  })
+
+  it("still matches a real serial number that only looks similar to a placeholder", async () => {
+    const { read } = reader([gone, [/managedDevices/, () => list({ azureADDeviceId: uuid(99), serialNumber: "0123456780", manufacturer: "Contoso", model: "Laptop 7" })], [/deviceId eq/, () => list(device(NEW))]])
+    expect(await matchDevice(read, { id: OLD, intuneKeys: { serialNumber: "0123456780", manufacturer: "Contoso", model: "Laptop 7" } })).toMatchObject({ status: "matched", via: "serial" })
+  })
+
   it("ignores a serial row from other hardware", async () => {
     const { read } = reader([gone, [/managedDevices/, () => list({ azureADDeviceId: uuid(99), serialNumber: "SN-1", manufacturer: "Fabrikam", model: "Laptop 7" })]])
     expect(await matchDevice(read, { id: OLD, intuneKeys: saved.intuneKeys })).toEqual({ status: "none" })
