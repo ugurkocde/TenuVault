@@ -92,6 +92,7 @@ export interface ScenarioSpec {
   posterStep: string
   verticalCut?: VerticalCutSpec
   mandatoryMasks?: MaskAnchor[]
+  expectedDialogs?: string[]
 }
 
 export interface ScenarioRegistryEntry {

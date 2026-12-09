@@ -102,6 +102,8 @@ export function validateScenarioContract(spec, options = {}) {
   if (!nonempty(spec.slug) || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(spec.slug)) errors.push("Scenario slug must be lowercase kebab case.")
   if (!drawtextSafe(spec.title)) errors.push("Scenario title must contain safe, single-line text.")
   if (spec.mode !== "fixture" && spec.mode !== "live" && spec.mode !== "hybrid") errors.push("Scenario mode must be fixture, live, or hybrid.")
+  if (spec.expectedDialogs !== undefined && (!Array.isArray(spec.expectedDialogs)
+      || !spec.expectedDialogs.every(nonempty))) errors.push("Expected dialogs must be an array of nonempty titles.")
   if (spec.liveRequired !== undefined && typeof spec.liveRequired !== "boolean") {
     errors.push("liveRequired must be a boolean when supplied.")
   }

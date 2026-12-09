@@ -33,6 +33,7 @@ export const scenario = {
   mode: "fixture",
   theme: "app-charcoal-coral",
   fixture: "manual-backup",
+  expectedDialogs: ["Back up Contoso Demo", "Backup Progress", "What's covered in Intune", "Changes in this backup"],
   targetSeconds: [60, 120],
   verticalCut: {
     enabled: true, targetSeconds: [20, 45], introSeconds: 2, outroSeconds: 2,

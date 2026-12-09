@@ -10,6 +10,8 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
 import { promisify } from "node:util"
+import { chromium } from "playwright"
+import { watchCaptureState } from "../lib/capture-state.mjs"
 import {
   captureFixtureScenario, findVideoTools, MissingReadyEventError, openFixtureElectron, repoRoot,
 } from "../lib/electron-host.mjs"
@@ -27,6 +29,33 @@ const cli = join(repoRoot, "tools/setup-videos/cli.mjs")
 const { startDisplay } = createRequire(import.meta.url)("../lib/recorder.mjs")
 const blockedEgress = /Unexpected offline fixture calls: network https:\/\/example\.invalid/
 const builtApp = existsSync(join(repoRoot, "out/main/index.js"))
+
+test("the frame guard latches transient prompts and rejects unlisted dialogs", async () => {
+  const browser = await chromium.launch()
+  try {
+    const page = await browser.newPage()
+    for (const [markup, reason] of /** @type {const} */ ([
+      ["<p>Sign in to back up or restore this tenant.</p>", /sign-in, trial, or license prompt/],
+      ["<button>Start <strong>30 day</strong> free trial</button>", /sign-in, trial, or license prompt/],
+      ['<div role="alertdialog" aria-label="Unexpected update">Restart</div>', /unlisted modal/],
+    ])) {
+      await page.goto("about:blank")
+      await page.setContent('<div role="dialog" aria-label="Supported dialog">Expected</div>')
+      const assertState = await watchCaptureState(page, ["Supported dialog"])
+      await assertState()
+      await page.evaluate(async html => {
+        const prompt = document.createElement("section")
+        prompt.innerHTML = html
+        document.body.append(prompt)
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+        prompt.remove()
+      }, markup)
+      await assert.rejects(assertState(), reason)
+    }
+  } finally {
+    await browser.close()
+  }
+})
 
 /** @param {import("node:test").TestContext} t */
 function requireBuiltApp(t) {
@@ -130,12 +159,77 @@ test("built Electron blocks renderer fetches and direct TCP and UDP sockets", { 
   }
 })
 
+test("a real-main license push preserves the fixture session in the built app", { timeout: 45_000 }, async t => {
+  if (!requireBuiltApp(t)) return
+  const fixture = loadAlertDeliveriesFixture()
+  // Exercise the same push channel as the application's delayed background refresh.
+  const install = /** @type {FixtureBundle["install"]} */ (new Function(`
+    const handlers = (${fixture.install.toString()})()
+    handlers.apiRoutes["/test/license-push"] = () => {
+      const { BrowserWindow } = process.getBuiltinModule("node:module").createRequire(process.cwd() + "/package.json")("electron")
+      BrowserWindow.getAllWindows()[0].webContents.send("license:changed", { plan: null, hasKey: false, tenants: [] })
+      return {}
+    }
+    return handlers
+  `))
+  const display = await startDisplay()
+  try {
+    const host = await openFixtureElectron(display, { ...fixture, install }, t.signal)
+    try {
+      await host.show()
+      const received = await host.page.evaluate(async () => {
+        /** @typedef {{ plan: string | null, tenants: Array<{ signedIn: boolean, entitled: boolean }> }} LicenseState */
+        const { api, license } = /** @type {{
+          api: (request: { path: string, method: string, headers: Record<string, string> }) => Promise<unknown>,
+          license: { status: () => Promise<LicenseState>, onChanged: (listener: (value: LicenseState) => void) => () => void },
+        }} */ (Reflect.get(window, "tenuvault"))
+        const status = new Promise((resolve, reject) => {
+          const timeout = setTimeout(() => reject(new Error("Fixture license event was not delivered.")), 3000)
+          const unsubscribe = license.onChanged(value => {
+            unsubscribe()
+            clearTimeout(timeout)
+            resolve(value)
+          })
+        })
+        await api({ path: "/test/license-push", method: "GET", headers: {} })
+        const pushed = await status
+        const requested = await license.status()
+        return { pushed, requested }
+      })
+      assert.equal(received.requested.plan, "pro")
+      assert.ok(received.requested.tenants.some(tenant => tenant.signedIn && tenant.entitled))
+      assert.deepEqual(received.pushed, received.requested)
+    } finally {
+      await host.close()
+    }
+  } finally {
+    await display.stop()
+  }
+})
+
 test("blocked egress and missing DOM anchors leave no capture files", { timeout: 100_000 }, async t => {
   if (!requireBuiltApp(t)) return
   const root = await mkdtemp(join(tmpdir(), "tenuvault-capture-negative-"))
   t.after(() => rm(root, { force: true, recursive: true }))
   const { spec, loadFixture } = getExecutableScenario("FV-08")
   const [first, ...later] = spec.steps
+
+  await t.test("an unexpected modal fails the recording without publishing a capture", async () => {
+    const outputDir = join(root, "unexpected-modal")
+    await assert.rejects(captureFixtureScenario({
+      spec, fixture: loadFixture(), outputDir, signal: t.signal,
+      runSteps: ({ page, step }) => step(first.id, undefined, async () => {
+        await page.evaluate(() => {
+          const dialog = document.createElement("div")
+          dialog.setAttribute("role", "dialog")
+          dialog.setAttribute("aria-label", "Unexpected update")
+          dialog.textContent = "Restart now"
+          document.body.append(dialog)
+        })
+      }),
+    }), /Unexpected capture UI: unlisted modal/)
+    assert.deepEqual(await readdir(outputDir), [])
+  })
 
   await t.test("renderer fetch fails capture closed", async () => {
     const outputDir = join(root, "blocked-egress")

@@ -2,6 +2,7 @@ import { execFile } from "node:child_process"
 import { readFile, readdir, realpath, stat } from "node:fs/promises"
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
 import { isDeepStrictEqual, promisify } from "node:util"
+import { assertExpectedCaptureText } from "./capture-state.mjs"
 import { FLAGSHIP_VERTICAL_IDS, MAX_HOLD_SECONDS, validateCaptureManifest, validateScenarioContract } from "./contract.mjs"
 import { verifyFastStart } from "./mp4-boxes.mjs"
 import { compareStillFilesToVideoFrames, drawBox, isInsideCanvas, isOpaqueFill, isRect, resolveMasksForCanvas, scanTextForLeaks, verifyMaskPixelsInPng, verifyMaskPixelsInVideoFrames } from "./redaction.mjs"
@@ -368,7 +369,10 @@ export async function verifyExport(options) {
       capture = parsed
       if (parsed.domAuditText !== undefined && (!Array.isArray(parsed.domAuditText)
           || parsed.domAuditText.some(line => typeof line !== "string"))) throw new Error("Capture DOM audit must be an array of strings.")
-      for (const line of parsed.domAuditText ?? []) verifyPrivacy(line, "Capture DOM audit")
+      for (const line of parsed.domAuditText ?? []) {
+        assertExpectedCaptureText(line)
+        verifyPrivacy(line, "Capture DOM audit")
+      }
     })
   }
   await check("Bundle boundary", () => verifyBundleBoundary(outputDir, manifestPath, capture))

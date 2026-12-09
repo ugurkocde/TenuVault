@@ -35,6 +35,7 @@ export const scenario = {
   mode: "fixture",
   theme: "app-charcoal-coral",
   fixture: "alert-deliveries",
+  expectedDialogs: ["Delivery", "Conditional Access change: CA - Require MFA for Admins updated"],
   targetSeconds: [60, 120],
   verticalCut: {
     enabled: true, targetSeconds: [20, 45], introSeconds: 2, outroSeconds: 2,

@@ -7,6 +7,7 @@ import { performance } from "node:perf_hooks"
 import { setTimeout as delay } from "node:timers/promises"
 import { promisify } from "node:util"
 import { chromium } from "playwright"
+import { assertExpectedCaptureText, watchCaptureState } from "./capture-state.mjs"
 import { assertValidScenarioContract, validateCaptureManifest } from "./contract.mjs"
 import { clampRect, expandRect, isOpaqueFill, isRect, MissingMandatoryMaskError, scanTextForLeaks } from "./redaction.mjs"
 import { getTheme, resolvePinnedFonts } from "./theme-tokens.mjs"
@@ -349,7 +350,18 @@ function installMain(install, createDispatcher, hash, blankPath) {
   BrowserWindow.prototype.loadFile = async function (path, options) {
     this.removeMenu()
     this.setBounds({ x: 0, y: 0, width: 1920, height: 1080 })
-    this.webContents.setWindowOpenHandler(({ url }) => {
+    const contents = this.webContents
+    const send = contents.send.bind(contents)
+    contents.send = (channel, ...args) => {
+      if (channel === "license:changed") {
+        // The real main process refreshes its empty offline profile after startup.
+        // Keep push notifications consistent with the fixture's license:status reply.
+        send(channel, dispatcher.dispatchIpc("license:status"))
+      } else {
+        send(channel, ...args)
+      }
+    }
+    contents.setWindowOpenHandler(({ url }) => {
       const { origin, protocol } = new URL(url)
       dispatcher.unexpectedCalls.push({ kind: "network", target: origin === "null" ? protocol : origin })
       return { action: "deny" }
@@ -604,16 +616,20 @@ async function captureFixture({ spec, fixture, runSteps, outputDir, signal }) {
       host = await openFixtureElectron(display, fixture, signal)
       signal.throwIfAborted()
       const { page, assertNoUnexpectedCalls } = host
+      await host.show()
+      await waitForReady(page, spec.steps[0].ready)
+      const assertExpectedState = await watchCaptureState(page, spec.expectedDialogs ?? [])
+      await assertExpectedState()
       const capture = await startRecording({ display: display.display, env: display.env, fps: FPS, outputPath: raw, ffmpeg, trackFrames: true })
       recording = capture
       signal.throwIfAborted()
-      await host.show()
       /** @param {CapturedMarker["type"]} type @param {Partial<CapturedMarker>} [detail] */
       const mark = async (type, detail = {}) => {
         signal.throwIfAborted()
         const stepId = currentStep
         if (!stepId) throw new Error("Capture markers require an active step.")
         const captured = await capture.waitForFrame()
+        await assertExpectedState()
         signal.throwIfAborted()
         const frame = type === "step-end" ? captured + 1 : captured
         markers.push({ ...detail, type, stepId, frame, timeSeconds: frame / FPS })
@@ -674,6 +690,7 @@ async function captureFixture({ spec, fixture, runSteps, outputDir, signal }) {
               else masks.push({ ...mask })
             }
             for (const line of await collectDomAuditText(page)) {
+              assertExpectedCaptureText(line)
               if (!scanTextForLeaks(line).ok) throw new Error("Capture DOM audit detected an unredacted value at step " + id)
               audit.add(line)
             }
@@ -705,6 +722,7 @@ async function captureFixture({ spec, fixture, runSteps, outputDir, signal }) {
       signal.throwIfAborted()
       await assertNoUnexpectedCalls()
       await recording.stop()
+      await assertExpectedState()
       await host.close()
     } catch (error) {
       failures.push(error)
