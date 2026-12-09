@@ -35,6 +35,8 @@ var errBridgeSessionGone = errors.New("mcp session is gone")
 
 var errBridgeTransportLost = errors.New("mcp transport was lost")
 
+var errBridgeAuthFailed = errors.New("mcp authentication failed")
+
 type bridgeOptions struct {
 	BridgeChannel       string
 	BridgeRuntimeFile   string
@@ -102,6 +104,9 @@ func (parsed bridgeRPCMessage) cancelledRequestKey() string {
 // bridgeIsRetryable decides whether a request may be sent again against
 // a fresh TenuVault instance. Client responses to server requests are
 // never replayed because the server request died with the old session.
+// Any future mutating method or write tool (PR 3 adds request_restore
+// and start_backup) must stay non-retryable, and new read tools must be
+// added to the bridgeKnownReadTools allowlist above.
 func bridgeIsRetryable(parsed bridgeRPCMessage) bool {
 	if parsed.Method == "" {
 		return false
@@ -308,6 +313,50 @@ func (activeBridge *stdioBridge) bridgeCaptureInitializeResult(payload []byte) {
 	}
 }
 
+// bridgePayloadIsResponseFor reports whether payload is the JSON-RPC
+// response (result or error, never a server request) for requestIDKey.
+func bridgePayloadIsResponseFor(payload []byte, requestIDKey string) bool {
+	if requestIDKey == "" {
+		return false
+	}
+	var envelope map[string]json.RawMessage
+	if json.Unmarshal(payload, &envelope) != nil {
+		return false
+	}
+	if _, isRequest := envelope["method"]; isRequest {
+		return false
+	}
+	rawID, hasID := envelope["id"]
+	if !hasID || string(rawID) != requestIDKey {
+		return false
+	}
+	_, hasResult := envelope["result"]
+	_, hasError := envelope["error"]
+	return hasResult || hasError
+}
+
+func (activeBridge *stdioBridge) currentRuntimeIdentity() (string, string) {
+	activeBridge.bridgeStateMutex.Lock()
+	defer activeBridge.bridgeStateMutex.Unlock()
+	if activeBridge.bridgeRuntime == nil {
+		return "", ""
+	}
+	return activeBridge.bridgeRuntime.Token, activeBridge.bridgeRuntime.InstanceID
+}
+
+// bridgeRuntimeFileChanged re-reads mcp-runtime.json without any
+// network call and reports whether it now names a different token or
+// instance than the given identity. A 401 only reconnects when this
+// is true, so a still-wrong token cannot loop through handshake
+// replays and keep tripping the server's failed-auth limiter.
+func (activeBridge *stdioBridge) bridgeRuntimeFileChanged(oldToken string, oldInstanceID string) bool {
+	candidate, err := bridgeLoadRuntimeFile(activeBridge.bridgeOpts.BridgeRuntimeFile, activeBridge.bridgeOpts.BridgeChannel)
+	if err != nil {
+		return false
+	}
+	return candidate.Token != oldToken || candidate.InstanceID != oldInstanceID
+}
+
 // bridgePostMessage forwards one stdio message to POST /mcp and streams
 // every response message back. With deliverToStdout off the payloads are
 // only inspected for session state (handshake replay after a restart).
@@ -349,12 +398,43 @@ func (activeBridge *stdioBridge) bridgePostMessage(ctx context.Context, parsed b
 	case response.StatusCode == http.StatusNotFound && sentSession:
 		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 64*1024))
 		return errBridgeSessionGone
+	case response.StatusCode == http.StatusUnauthorized:
+		// The server checks the bearer token before the session, so a
+		// restarted TenuVault on the reused fixed port answers 401 with
+		// an id:null body, never ECONNREFUSED or a session 404. Never
+		// forward that body: the reconnect path re-reads the runtime
+		// file and only replays the handshake when it changed.
+		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 64*1024))
+		return errBridgeAuthFailed
+	case response.StatusCode >= 400:
+		// Every other HTTP error body also carries id:null. Answer a
+		// request under its own id instead of forwarding that body,
+		// which would leave the client waiting forever.
+		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 64*1024))
+		if !deliverToStdout {
+			return fmt.Errorf("tenuvault mcp server returned HTTP %d", response.StatusCode)
+		}
+		if parsed.isRequest() {
+			activeBridge.bridgeStdout.writeRPCError(parsed.ID, fmt.Sprintf("TenuVault MCP server returned HTTP %d.", response.StatusCode))
+			return nil
+		}
+		if parsed.isNotification() {
+			activeBridge.bridgeLogger.Printf("dropped notification %s: TenuVault MCP server returned HTTP %d.", parsed.Method, response.StatusCode)
+		} else {
+			activeBridge.bridgeLogger.Printf("dropped message: TenuVault MCP server returned HTTP %d.", response.StatusCode)
+		}
+		return nil
 	case strings.Contains(response.Header.Get("Content-Type"), "text/event-stream"):
+		requestIDKey := parsed.idKey()
+		sawRequestResponse := false
 		streamErr := bridgeReadSSEEvents(response.Body, func(serverEvent bridgeSSEEvent) {
 			if serverEvent.ID != "" {
 				activeBridge.bridgeStateMutex.Lock()
 				activeBridge.bridgeLastEventID = serverEvent.ID
 				activeBridge.bridgeStateMutex.Unlock()
+			}
+			if parsed.isRequest() && bridgePayloadIsResponseFor([]byte(serverEvent.Data), requestIDKey) {
+				sawRequestResponse = true
 			}
 			deliverPayload([]byte(serverEvent.Data))
 		})
@@ -362,7 +442,13 @@ func (activeBridge *stdioBridge) bridgePostMessage(ctx context.Context, parsed b
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
+			if parsed.isRequest() && sawRequestResponse {
+				return nil
+			}
 			return fmt.Errorf("%w: %v", errBridgeTransportLost, streamErr)
+		}
+		if parsed.isRequest() && !sawRequestResponse {
+			return fmt.Errorf("%w: stream ended without a response", errBridgeTransportLost)
 		}
 		return nil
 	default:
@@ -375,10 +461,6 @@ func (activeBridge *stdioBridge) bridgePostMessage(ctx context.Context, parsed b
 		}
 		if len(bytes.TrimSpace(responseBody)) > 0 {
 			deliverPayload(responseBody)
-			return nil
-		}
-		if response.StatusCode >= 400 && parsed.isRequest() && deliverToStdout {
-			activeBridge.bridgeStdout.writeRPCError(parsed.ID, fmt.Sprintf("TenuVault MCP server returned HTTP %d.", response.StatusCode))
 		}
 		return nil
 	}
@@ -440,20 +522,31 @@ func (activeBridge *stdioBridge) bridgeStartNotificationStream() {
 // bridgeReconnectIfStale rebuilds the session once per TenuVault
 // restart: fresh runtime file, replayed initialize handshake, then the
 // initialized notification. The replayed initialize result is never
-// shown to the client, which already holds its original one.
-func (activeBridge *stdioBridge) bridgeReconnectIfStale(ctx context.Context, generationAtStart int) error {
+// shown to the client, which already holds its original one. After a
+// 401 it only runs when the runtime file names a new token or
+// instance, so a still-wrong token cannot loop.
+func (activeBridge *stdioBridge) bridgeReconnectIfStale(ctx context.Context, generationAtStart int, requireRuntimeChange bool) error {
 	activeBridge.bridgeReconnectMutex.Lock()
 	defer activeBridge.bridgeReconnectMutex.Unlock()
 	if activeBridge.currentGeneration() != generationAtStart {
 		return nil
 	}
+	oldToken, oldInstanceID := activeBridge.currentRuntimeIdentity()
 	activeBridge.bridgeStateMutex.Lock()
 	initializeRaw := append([]byte(nil), activeBridge.bridgeInitializeRaw...)
-	activeBridge.clearSessionLocked()
 	activeBridge.bridgeStateMutex.Unlock()
 	if len(initializeRaw) == 0 {
 		return errTenuVaultNotRunning
 	}
+	if requireRuntimeChange && !activeBridge.bridgeRuntimeFileChanged(oldToken, oldInstanceID) {
+		activeBridge.bridgeStateMutex.Lock()
+		activeBridge.clearSessionLocked()
+		activeBridge.bridgeStateMutex.Unlock()
+		return errTenuVaultNotRunning
+	}
+	activeBridge.bridgeStateMutex.Lock()
+	activeBridge.clearSessionLocked()
+	activeBridge.bridgeStateMutex.Unlock()
 	if err := activeBridge.ensureBridgeRuntime(ctx); err != nil {
 		return err
 	}
@@ -477,7 +570,7 @@ func (activeBridge *stdioBridge) bridgeReconnectIfStale(ctx context.Context, gen
 }
 
 func bridgeIsReconnectTrigger(err error) bool {
-	return errors.Is(err, errBridgeSessionGone) || errors.Is(err, errBridgeTransportLost)
+	return errors.Is(err, errBridgeSessionGone) || errors.Is(err, errBridgeTransportLost) || errors.Is(err, errBridgeAuthFailed)
 }
 
 func (activeBridge *stdioBridge) bridgeRegisterInflight(requestKey string, cancelRequest context.CancelFunc) {
@@ -536,7 +629,7 @@ func (activeBridge *stdioBridge) bridgeDispatchMessage(parsed bridgeRPCMessage) 
 			activeBridge.bridgeLogger.Printf("forwarding %s failed: %v", parsed.Method, postErr)
 			return
 		}
-		if reconnectErr := activeBridge.bridgeReconnectIfStale(rootContext, generationAtStart); reconnectErr != nil {
+		if reconnectErr := activeBridge.bridgeReconnectIfStale(rootContext, generationAtStart, errors.Is(postErr, errBridgeAuthFailed)); reconnectErr != nil {
 			if parsed.isRequest() {
 				activeBridge.bridgeStdout.writeRPCError(parsed.ID, bridgeNotRunningMessage)
 			}
@@ -565,10 +658,16 @@ func (activeBridge *stdioBridge) bridgeHandleInitialize(ctx context.Context, par
 		activeBridge.bridgeStdout.writeRPCError(parsed.ID, bridgeNotRunningMessage)
 		return
 	}
+	runtimeTokenAtStart, runtimeInstanceAtStart := activeBridge.currentRuntimeIdentity()
 	postErr := activeBridge.bridgePostMessage(ctx, parsed, true)
 	if postErr != nil && bridgeIsReconnectTrigger(postErr) {
-		if retryRuntimeErr := activeBridge.ensureBridgeRuntime(ctx); retryRuntimeErr == nil {
-			postErr = activeBridge.bridgePostMessage(ctx, parsed, true)
+		// A 401 here only earns one retry when the runtime file moved
+		// on to a new token or instance; otherwise the retry would
+		// fail auth again and feed the server's rate limiter.
+		if !errors.Is(postErr, errBridgeAuthFailed) || activeBridge.bridgeRuntimeFileChanged(runtimeTokenAtStart, runtimeInstanceAtStart) {
+			if retryRuntimeErr := activeBridge.ensureBridgeRuntime(ctx); retryRuntimeErr == nil {
+				postErr = activeBridge.bridgePostMessage(ctx, parsed, true)
+			}
 		}
 	}
 	if postErr != nil {
@@ -599,7 +698,7 @@ func (activeBridge *stdioBridge) bridgeHandleIncoming(ctx context.Context, parse
 		// Forwarded in line so later requests cannot overtake it, then
 		// the server-to-client notification stream can start.
 		if postErr := activeBridge.bridgePostMessage(ctx, parsed, true); postErr != nil && bridgeIsReconnectTrigger(postErr) {
-			_ = activeBridge.bridgeReconnectIfStale(ctx, activeBridge.currentGeneration())
+			_ = activeBridge.bridgeReconnectIfStale(ctx, activeBridge.currentGeneration(), errors.Is(postErr, errBridgeAuthFailed))
 			return
 		}
 		activeBridge.bridgeStartNotificationStream()

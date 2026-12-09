@@ -26,13 +26,21 @@ describe("bundled MCP bridge path", () => {
     })).toBe(join("C:/Program Files/TenuVault/resources", "mcp", "tenuvault-mcp.exe"))
   })
 
-  it("resolves the development bridge under resources/mcp", () => {
+  it("resolves the development bridge under resources/mcp/<arch>", () => {
     expect(resolveBundledMcpBridgePath({
       mcpBridgeIsPackaged: false,
       mcpBridgeResourcesPath: "/unused",
       mcpBridgeAppPath: "/repo",
       mcpBridgePlatformName: "linux",
-    })).toBe(join("/repo", "resources", "mcp", "tenuvault-mcp"))
+      mcpBridgeArchName: "arm64",
+    })).toBe(join("/repo", "resources", "mcp", "arm64", "tenuvault-mcp"))
+    expect(resolveBundledMcpBridgePath({
+      mcpBridgeIsPackaged: false,
+      mcpBridgeResourcesPath: "/unused",
+      mcpBridgeAppPath: "/repo",
+      mcpBridgePlatformName: "win32",
+      mcpBridgeArchName: "x64",
+    })).toBe(join("/repo", "resources", "mcp", "x64", "tenuvault-mcp.exe"))
   })
 
   it("names the executable and server per platform and channel", () => {

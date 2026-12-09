@@ -43,11 +43,23 @@ function checkReleaseBundle(root, version = require("../package.json").version) 
 }
 
 // Packaging must never ship without the MCP stdio bridge that extraResources copies
-// from resources/mcp. electron-builder's beforePack calls this for every platform.
-function checkMcpBridgePresent(electronPlatformName, mcpResourcesDir = join(__dirname, "..", "resources", "mcp")) {
+// from resources/mcp/<arch>. electron-builder's beforePack calls this for every
+// platform and arch (context.arch is the numeric builder-util Arch enum), so an
+// arm64 installer can never silently pick up the x64 binary, or the reverse.
+const MCP_BRIDGE_ARCH_BY_BUILDER_VALUE = { 0: "ia32", 1: "x64", 2: "armv7l", 3: "arm64", 4: "universal" }
+
+function checkMcpBridgePresent(electronPlatformName, electronArch, mcpResourcesDir = join(__dirname, "..", "resources", "mcp")) {
+  // Tolerate the former (platform, resourcesDir) call shape.
+  if (typeof electronArch === "string" && (electronArch.includes("/") || electronArch.includes("\\"))) {
+    mcpResourcesDir = electronArch
+    electronArch = undefined
+  }
+  const bridgeArch = typeof electronArch === "number"
+    ? MCP_BRIDGE_ARCH_BY_BUILDER_VALUE[electronArch]
+    : (electronArch || process.arch)
   const bridgeName = electronPlatformName === "win32" ? "tenuvault-mcp.exe" : "tenuvault-mcp"
-  if (!existsSync(join(mcpResourcesDir, bridgeName))) {
-    throw new Error(`The MCP stdio bridge is missing: resources/mcp/${bridgeName}. Run node scripts/build-mcp-bridge.mjs before packaging.`)
+  if (!bridgeArch || !existsSync(join(mcpResourcesDir, bridgeArch, bridgeName))) {
+    throw new Error(`The MCP stdio bridge is missing: resources/mcp/${bridgeArch}/${bridgeName}. Run node scripts/build-mcp-bridge.mjs --all-arches before packaging.`)
   }
 }
 

@@ -211,7 +211,7 @@ jobs:
           go test ./...
 
       - name: Build the MCP bridge
-        run: node scripts/build-mcp-bridge.mjs
+        run: node scripts/build-mcp-bridge.mjs --all-arches
 
       - name: Set the release version
         shell: bash

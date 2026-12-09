@@ -22,6 +22,6 @@ module.exports = {
     if (process.env.TENUVAULT_RELEASE_BUILD === "1" || !readFileSync("out-lab/main/index.js", "utf8").includes("com.tenuvault.desktop.lab")) {
       throw new Error("Lab packaging requires a dedicated lab bundle.")
     }
-    require("./scripts/check-release-bundle.cjs").checkMcpBridgePresent(context.electronPlatformName)
+    require("./scripts/check-release-bundle.cjs").checkMcpBridgePresent(context.electronPlatformName, context.arch)
   },
 }

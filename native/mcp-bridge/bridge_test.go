@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -37,6 +38,10 @@ type fakeBridgeMCPServer struct {
 	fakeLastSession   string
 	fakeLastProtocol  string
 	fakeHTTPServer    *httptest.Server
+	fakeUnauthorized  int
+	fakeForcedStatus  int
+	fakeSSEDropOnce   bool
+	fakeSSEPartial    bool
 }
 
 func newFakeBridgeToken(t *testing.T) string {
@@ -50,6 +55,11 @@ func newFakeBridgeToken(t *testing.T) string {
 
 func newFakeBridgeMCPServer(t *testing.T, fakeToken string, fakeInstanceID string) *fakeBridgeMCPServer {
 	t.Helper()
+	return newFakeBridgeMCPServerOnListener(t, fakeToken, fakeInstanceID, nil)
+}
+
+func newFakeBridgeMCPServerOnListener(t *testing.T, fakeToken string, fakeInstanceID string, listener net.Listener) *fakeBridgeMCPServer {
+	t.Helper()
 	fakeServer := &fakeBridgeMCPServer{
 		fakeInstanceID: fakeInstanceID,
 		fakeToken:      fakeToken,
@@ -60,9 +70,48 @@ func newFakeBridgeMCPServer(t *testing.T, fakeToken string, fakeInstanceID strin
 	fakeMux := http.NewServeMux()
 	fakeMux.HandleFunc("/mcp/health", fakeServer.handleFakeHealth)
 	fakeMux.HandleFunc("/mcp", fakeServer.handleFakeMCP)
-	fakeServer.fakeHTTPServer = httptest.NewServer(fakeMux)
+	fakeServer.fakeHTTPServer = httptest.NewUnstartedServer(fakeMux)
+	if listener != nil {
+		fakeServer.fakeHTTPServer.Listener = listener
+	}
+	fakeServer.fakeHTTPServer.Start()
 	t.Cleanup(fakeServer.closeFake)
 	return fakeServer
+}
+
+// listenOnSamePort rebinds the port a closed fake server used, so a
+// restarted instance answers on the exact endpoint the bridge cached,
+// like the real server reusing its fixed port.
+func listenOnSamePort(t *testing.T, serverURL string) net.Listener {
+	t.Helper()
+	parsedURL, err := url.Parse(serverURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	address := "127.0.0.1:" + parsedURL.Port()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		listener, listenErr := net.Listen("tcp", address)
+		if listenErr == nil {
+			return listener
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("rebind %s: %v", address, listenErr)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func (fakeServer *fakeBridgeMCPServer) unauthorizedCount() int {
+	fakeServer.fakeMutex.Lock()
+	defer fakeServer.fakeMutex.Unlock()
+	return fakeServer.fakeUnauthorized
+}
+
+func (fakeServer *fakeBridgeMCPServer) setForcedStatus(status int) {
+	fakeServer.fakeMutex.Lock()
+	fakeServer.fakeForcedStatus = status
+	fakeServer.fakeMutex.Unlock()
 }
 
 func (fakeServer *fakeBridgeMCPServer) closeFake() {
@@ -72,7 +121,14 @@ func (fakeServer *fakeBridgeMCPServer) closeFake() {
 
 func (fakeServer *fakeBridgeMCPServer) fakeAuthorized(w http.ResponseWriter, r *http.Request) bool {
 	if r.Header.Get("Authorization") != "Bearer "+fakeServer.fakeToken {
+		fakeServer.fakeMutex.Lock()
+		fakeServer.fakeUnauthorized++
+		fakeServer.fakeMutex.Unlock()
+		// Mirror the real server: auth runs before the session and the
+		// error body carries id:null.
+		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = fmt.Fprint(w, `{"jsonrpc":"2.0","error":{"code":-32000,"message":"A valid local MCP bearer token is required."},"id":null}`)
 		return false
 	}
 	return true
@@ -131,6 +187,15 @@ func (fakeServer *fakeBridgeMCPServer) handleFakePost(w http.ResponseWriter, r *
 		} `json:"params"`
 	}
 	_ = json.Unmarshal(requestBody, &rpcRequest)
+	fakeServer.fakeMutex.Lock()
+	forcedStatus := fakeServer.fakeForcedStatus
+	fakeServer.fakeMutex.Unlock()
+	if forcedStatus != 0 {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(forcedStatus)
+		_, _ = fmt.Fprint(w, `{"jsonrpc":"2.0","error":{"code":-32000,"message":"Forced failure."},"id":null}`)
+		return
+	}
 	writeFakeResult := func(result string) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":%s}`, string(rpcRequest.ID), result)
@@ -188,8 +253,29 @@ func (fakeServer *fakeBridgeMCPServer) handleFakePost(w http.ResponseWriter, r *
 		fakeServer.fakeMutex.Lock()
 		fakeServer.fakeToolCalls[rpcRequest.Params.Name]++
 		useSSE := fakeServer.fakeSSEToolsCall
+		dropResponse := fakeServer.fakeSSEDropOnce
+		if dropResponse {
+			fakeServer.fakeSSEDropOnce = false
+		}
+		partialResponse := fakeServer.fakeSSEPartial
+		if partialResponse {
+			fakeServer.fakeSSEPartial = false
+		}
 		fakeServer.fakeMutex.Unlock()
 		resultPayload := fmt.Sprintf(`{"content":[{"type":"text","text":"ok:%s"}],"structuredContent":{"tool":%q}}`, rpcRequest.Params.Name, rpcRequest.Params.Name)
+		if dropResponse {
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = fmt.Fprint(w, "data: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\",\"params\":{\"progressToken\":\"tok\",\"progress\":1}}\n\n")
+			return
+		}
+		if partialResponse {
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = fmt.Fprint(w, "data: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\",\"params\":{\"progressToken\":\"tok\",\"progress\":1}}\n\n")
+			// No trailing blank line: a spec-correct SSE reader drops
+			// this event, so the bridge must treat the response as lost.
+			_, _ = fmt.Fprintf(w, "data: {\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":%s}\n", string(rpcRequest.ID), resultPayload)
+			return
+		}
 		if useSSE {
 			w.Header().Set("Content-Type", "text/event-stream")
 			_, _ = fmt.Fprint(w, "data: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\",\"params\":{\"progressToken\":\"tok\",\"progress\":1}}\n\n")
@@ -521,5 +607,197 @@ func TestBridgeSelfTestFailsWhenAppIsClosed(t *testing.T) {
 	exitCode := bridgeRunSelfTest(context.Background(), bridgeOptions{BridgeChannel: "stable", BridgeRuntimeFile: runtimePath}, io.Discard, io.Discard)
 	if exitCode != 1 {
 		t.Fatalf("self-test exit = %d", exitCode)
+	}
+}
+
+func TestBridgeReadSSEEventsDropsPartialEventAtEOF(t *testing.T) {
+	testCases := []struct {
+		name     string
+		input    string
+		expected []string
+	}{
+		{"complete then partial without blank line", "data: one\n\ndata: two-partial\n", []string{"one"}},
+		{"partial line without newline", "data: no-newline-at-eof", nil},
+		{"dangling data line then EOF", "data: dangling\n", nil},
+		{"multi-line complete event", "id: evt-9\ndata: line1\ndata: line2\n\n", []string{"evt-9=line1\nline2"}},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			var collected []string
+			if err := bridgeReadSSEEvents(strings.NewReader(testCase.input), func(serverEvent bridgeSSEEvent) {
+				if serverEvent.ID != "" {
+					collected = append(collected, serverEvent.ID+"="+serverEvent.Data)
+				} else {
+					collected = append(collected, serverEvent.Data)
+				}
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if strings.Join(collected, "|") != strings.Join(testCase.expected, "|") {
+				t.Fatalf("events = %q, want %q", collected, testCase.expected)
+			}
+		})
+	}
+}
+
+func TestBridgeRetriesReadAfterRestartOnSamePortWithNewToken(t *testing.T) {
+	firstToken := newFakeBridgeToken(t)
+	secondToken := newFakeBridgeToken(t)
+	firstServer := newFakeBridgeMCPServer(t, firstToken, "instance-same-port-before")
+	runtimePath := filepath.Join(t.TempDir(), "mcp-runtime.json")
+	writeFakeRuntimeFile(t, runtimePath, firstServer)
+	harness := startInteractiveBridge(t, bridgeOptions{BridgeChannel: "stable", BridgeRuntimeFile: runtimePath})
+	harness.handshake(t)
+	// The restarted instance reuses the same port and endpoint with a
+	// fresh token and instanceId, so the bridge's next POST is answered
+	// 401 (auth is checked before the session), not refused or 404.
+	firstURL := firstServer.fakeHTTPServer.URL
+	firstServer.closeFake()
+	secondServer := newFakeBridgeMCPServerOnListener(t, secondToken, "instance-same-port-after", listenOnSamePort(t, firstURL))
+	if secondServer.fakeHTTPServer.URL != firstURL {
+		t.Fatalf("restarted endpoint = %q, want same %q", secondServer.fakeHTTPServer.URL, firstURL)
+	}
+	writeFakeRuntimeFile(t, runtimePath, secondServer)
+	harness.sendLine(t, `{"jsonrpc":"2.0","id":17,"method":"tools/call","params":{"name":"list_tenants","arguments":{}}}`+"\n")
+	waitForBridgeOutput(t, harness.stdoutBuf, "ok:list_tenants")
+	harness.finish(t)
+	initializeCount, initializedCount, toolCalls, _ := secondServer.snapshot()
+	if initializeCount != 1 || initializedCount != 1 || toolCalls["list_tenants"] != 1 {
+		t.Fatalf("second instance counts initialize=%d initialized=%d calls=%v", initializeCount, initializedCount, toolCalls)
+	}
+	if count := secondServer.unauthorizedCount(); count != 1 {
+		t.Fatalf("unauthorized count = %d, want 1 (no auth loop)", count)
+	}
+	if strings.Contains(harness.stdoutBuf.String(), `"id":null`) {
+		t.Fatalf("bridge forwarded an id:null body: %q", harness.stdoutBuf.String())
+	}
+	if strings.Contains(harness.stdoutBuf.String()+harness.stderrBuf.String(), firstToken) ||
+		strings.Contains(harness.stdoutBuf.String()+harness.stderrBuf.String(), secondToken) {
+		t.Fatal("bridge leaked a bearer token")
+	}
+}
+
+func TestBridgeDoesNotLoopOnUnauthorizedWithStaleRuntimeFile(t *testing.T) {
+	firstToken := newFakeBridgeToken(t)
+	secondToken := newFakeBridgeToken(t)
+	firstServer := newFakeBridgeMCPServer(t, firstToken, "instance-stale-before")
+	runtimePath := filepath.Join(t.TempDir(), "mcp-runtime.json")
+	writeFakeRuntimeFile(t, runtimePath, firstServer)
+	harness := startInteractiveBridge(t, bridgeOptions{BridgeChannel: "stable", BridgeRuntimeFile: runtimePath})
+	harness.handshake(t)
+	firstURL := firstServer.fakeHTTPServer.URL
+	firstServer.closeFake()
+	secondServer := newFakeBridgeMCPServerOnListener(t, secondToken, "instance-stale-after", listenOnSamePort(t, firstURL))
+	// The runtime file deliberately still names the old token and
+	// instance, so the 401 must not replay the handshake at all.
+	harness.sendLine(t, `{"jsonrpc":"2.0","id":18,"method":"tools/call","params":{"name":"list_tenants","arguments":{}}}`+"\n")
+	waitForBridgeOutput(t, harness.stdoutBuf, "TenuVault is not running")
+	harness.finish(t)
+	stdoutText := harness.stdoutBuf.String()
+	if !strings.Contains(stdoutText, `"id":18`) || strings.Contains(stdoutText, `"id":null`) {
+		t.Fatalf("stdout = %q", stdoutText)
+	}
+	initializeCount, _, toolCalls, _ := secondServer.snapshot()
+	if initializeCount != 0 || len(toolCalls) != 0 {
+		t.Fatalf("stale-token reconnect replayed: initialize=%d calls=%v", initializeCount, toolCalls)
+	}
+	if count := secondServer.unauthorizedCount(); count != 1 {
+		t.Fatalf("unauthorized count = %d, want 1 (no auth loop)", count)
+	}
+}
+
+func TestBridgeReturnsOriginalIDOnHTTPErrorAndDropsNotifications(t *testing.T) {
+	fakeToken := newFakeBridgeToken(t)
+	fakeServer := newFakeBridgeMCPServer(t, fakeToken, "instance-http-error")
+	runtimePath := filepath.Join(t.TempDir(), "mcp-runtime.json")
+	writeFakeRuntimeFile(t, runtimePath, fakeServer)
+	harness := startInteractiveBridge(t, bridgeOptions{BridgeChannel: "stable", BridgeRuntimeFile: runtimePath})
+	harness.handshake(t)
+	fakeServer.setForcedStatus(http.StatusTooManyRequests)
+	harness.sendLine(t, `{"jsonrpc":"2.0","id":30,"method":"tools/call","params":{"name":"list_tenants","arguments":{}}}`+"\n")
+	waitForBridgeOutput(t, harness.stdoutBuf, "HTTP 429")
+	if !strings.Contains(harness.stdoutBuf.String(), `"id":30`) || strings.Contains(harness.stdoutBuf.String(), `"id":null`) {
+		t.Fatalf("stdout = %q", harness.stdoutBuf.String())
+	}
+	fakeServer.setForcedStatus(http.StatusServiceUnavailable)
+	harness.sendLine(t, `{"jsonrpc":"2.0","method":"notifications/custom"}`+"\n")
+	waitForBridgeOutput(t, harness.stderrBuf, "dropped notification")
+	fakeServer.setForcedStatus(0)
+	harness.finish(t)
+	if !strings.Contains(harness.stderrBuf.String(), "HTTP 503") || strings.Contains(harness.stdoutBuf.String(), "503") {
+		t.Fatalf("stdout %q stderr %q", harness.stdoutBuf.String(), harness.stderrBuf.String())
+	}
+	if strings.Contains(harness.stderrBuf.String(), fakeToken) {
+		t.Fatal("bridge leaked the bearer token to stderr")
+	}
+	initializeCount, _, toolCalls, _ := fakeServer.snapshot()
+	if initializeCount != 1 || len(toolCalls) != 0 {
+		t.Fatalf("HTTP error triggered a reconnect: initialize=%d calls=%v", initializeCount, toolCalls)
+	}
+}
+
+func TestBridgeRetriesReadWhenSSEStreamEndsWithoutResponse(t *testing.T) {
+	fakeToken := newFakeBridgeToken(t)
+	fakeServer := newFakeBridgeMCPServer(t, fakeToken, "instance-sse-drop")
+	fakeServer.fakeMutex.Lock()
+	fakeServer.fakeSSEToolsCall = true
+	fakeServer.fakeSSEDropOnce = true
+	fakeServer.fakeMutex.Unlock()
+	runtimePath := filepath.Join(t.TempDir(), "mcp-runtime.json")
+	writeFakeRuntimeFile(t, runtimePath, fakeServer)
+	harness := startInteractiveBridge(t, bridgeOptions{BridgeChannel: "stable", BridgeRuntimeFile: runtimePath})
+	harness.handshake(t)
+	harness.sendLine(t, `{"jsonrpc":"2.0","id":40,"method":"tools/call","params":{"name":"list_tenants","arguments":{}}}`+"\n")
+	waitForBridgeOutput(t, harness.stdoutBuf, "ok:list_tenants")
+	harness.finish(t)
+	initializeCount, _, toolCalls, _ := fakeServer.snapshot()
+	if initializeCount != 2 || toolCalls["list_tenants"] != 2 {
+		t.Fatalf("counts initialize=%d calls=%v, want a reconnect and one retry", initializeCount, toolCalls)
+	}
+}
+
+func TestBridgeRetriesReadWhenSSEResponseEventIsPartial(t *testing.T) {
+	fakeToken := newFakeBridgeToken(t)
+	fakeServer := newFakeBridgeMCPServer(t, fakeToken, "instance-sse-partial")
+	fakeServer.fakeMutex.Lock()
+	fakeServer.fakeSSEToolsCall = true
+	fakeServer.fakeSSEPartial = true
+	fakeServer.fakeMutex.Unlock()
+	runtimePath := filepath.Join(t.TempDir(), "mcp-runtime.json")
+	writeFakeRuntimeFile(t, runtimePath, fakeServer)
+	harness := startInteractiveBridge(t, bridgeOptions{BridgeChannel: "stable", BridgeRuntimeFile: runtimePath})
+	harness.handshake(t)
+	harness.sendLine(t, `{"jsonrpc":"2.0","id":41,"method":"tools/call","params":{"name":"list_tenants","arguments":{}}}`+"\n")
+	waitForBridgeOutput(t, harness.stdoutBuf, "ok:list_tenants")
+	harness.finish(t)
+	if count := strings.Count(harness.stdoutBuf.String(), "ok:list_tenants"); count != 1 {
+		t.Fatalf("result delivered %d times, want 1 (partial event dropped): %q", count, harness.stdoutBuf.String())
+	}
+	initializeCount, _, toolCalls, _ := fakeServer.snapshot()
+	if initializeCount != 2 || toolCalls["list_tenants"] != 2 {
+		t.Fatalf("counts initialize=%d calls=%v, want a reconnect and one retry", initializeCount, toolCalls)
+	}
+}
+
+func TestBridgeDoesNotRetryWriteWhenSSEStreamEndsWithoutResponse(t *testing.T) {
+	fakeToken := newFakeBridgeToken(t)
+	fakeServer := newFakeBridgeMCPServer(t, fakeToken, "instance-sse-drop-write")
+	fakeServer.fakeMutex.Lock()
+	fakeServer.fakeSSEToolsCall = true
+	fakeServer.fakeSSEDropOnce = true
+	fakeServer.fakeMutex.Unlock()
+	runtimePath := filepath.Join(t.TempDir(), "mcp-runtime.json")
+	writeFakeRuntimeFile(t, runtimePath, fakeServer)
+	harness := startInteractiveBridge(t, bridgeOptions{BridgeChannel: "stable", BridgeRuntimeFile: runtimePath})
+	harness.handshake(t)
+	harness.sendLine(t, `{"jsonrpc":"2.0","id":42,"method":"tools/call","params":{"name":"request_restore","arguments":{}}}`+"\n")
+	waitForBridgeOutput(t, harness.stdoutBuf, "was not retried")
+	harness.finish(t)
+	if !strings.Contains(harness.stdoutBuf.String(), `"id":42`) {
+		t.Fatalf("stdout = %q", harness.stdoutBuf.String())
+	}
+	initializeCount, _, toolCalls, _ := fakeServer.snapshot()
+	if initializeCount != 2 || toolCalls["request_restore"] != 1 {
+		t.Fatalf("counts initialize=%d calls=%v, want reconnect without a write retry", initializeCount, toolCalls)
 	}
 }

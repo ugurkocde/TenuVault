@@ -6,6 +6,9 @@ $ErrorActionPreference = 'Stop'
 if ([string]::IsNullOrWhiteSpace($ExpectedPublisher)) { throw 'The expected publisher is required.' }
 $app = Join-Path $AppDirectory 'TenuVault.exe'
 $helper = Join-Path $AppDirectory 'resources/app-backup/TenuVault.Capture.exe'
+# Source builds are per-arch (resources/mcp/<arch>/), but the builder maps the
+# packaged arch's folder to resources/mcp/, so every unpacked app (win-unpacked,
+# win-arm64-unpacked) is verified at this same path by the caller's per-folder loop.
 $mcpBridge = Join-Path $AppDirectory 'resources/mcp/tenuvault-mcp.exe'
 $publisherDlls = @('ffmpeg.dll', 'vk_swiftshader.dll', 'vulkan-1.dll', 'dxcompiler.dll', 'electron_wer.dll')
 $dlls = @(Get-ChildItem -LiteralPath $AppDirectory -Recurse -File -Force -Filter '*.dll')

@@ -93,7 +93,7 @@ jobs:
           go test ./...
 
       - name: Build the MCP bridge
-        run: node scripts/build-mcp-bridge.mjs
+        run: node scripts/build-mcp-bridge.mjs --all-arches
 
       - name: Install zsh for the remediation command tests
         run: |
@@ -234,7 +234,7 @@ jobs:
           go test ./...
 
       - name: Build the MCP bridge
-        run: node scripts/build-mcp-bridge.mjs
+        run: node scripts/build-mcp-bridge.mjs --all-arches
 
       # Manually requested installers can sign in to real licensed tenants. Pull requests
       # (including forks without secrets) keep the inert placeholder key.

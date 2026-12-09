@@ -24,7 +24,7 @@ module.exports = {
   beforePack: (context) => {
     const { checkReleaseBundle, checkMcpBridgePresent } = require("./scripts/check-release-bundle.cjs")
     checkReleaseBundle("out")
-    checkMcpBridgePresent(context.electronPlatformName)
+    checkMcpBridgePresent(context.electronPlatformName, context.arch)
   },
   afterPack: require("./scripts/sign-capture-helper.cjs"),
   electronFuses: {
@@ -51,7 +51,7 @@ module.exports = {
     { from: "resources/framework-NOTICES.txt", to: "framework-NOTICES.txt" },
     { from: "resources/licenses", to: "licenses" },
     { from: "resources/settings-catalog", to: "settings-catalog" },
-    { from: "resources/mcp", to: "mcp", filter: ["tenuvault-mcp", "tenuvault-mcp.exe"] },
+    { from: "resources/mcp/${arch}", to: "mcp", filter: ["tenuvault-mcp", "tenuvault-mcp.exe"] },
     { from: "EULA.txt", to: "EULA.txt" },
   ],
   // Native modules cannot load from inside the asar archive.

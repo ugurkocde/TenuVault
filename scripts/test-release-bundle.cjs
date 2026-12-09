@@ -48,11 +48,21 @@ try {
 }
 const bridgeFixture = mkdtempSync(join(tmpdir(), "tv-mcp-bridge-guard-"))
 try {
-  assert.throws(() => checkMcpBridgePresent("darwin", bridgeFixture), /MCP stdio bridge is missing/)
-  assert.throws(() => checkMcpBridgePresent("win32", bridgeFixture), /tenuvault-mcp\.exe/)
-  writeFileSync(join(bridgeFixture, "tenuvault-mcp"), "")
-  checkMcpBridgePresent("darwin", bridgeFixture)
-  checkMcpBridgePresent("linux", bridgeFixture)
+  assert.throws(() => checkMcpBridgePresent("darwin", "arm64", bridgeFixture), /MCP stdio bridge is missing/)
+  assert.throws(() => checkMcpBridgePresent("win32", "arm64", bridgeFixture), /arm64\/tenuvault-mcp\.exe/)
+  mkdirSync(join(bridgeFixture, "arm64"), { recursive: true })
+  writeFileSync(join(bridgeFixture, "arm64", "tenuvault-mcp"), "")
+  checkMcpBridgePresent("darwin", "arm64", bridgeFixture)
+  checkMcpBridgePresent("linux", "arm64", bridgeFixture)
+  // An arm64 binary never satisfies an x64 package (or the reverse).
+  assert.throws(() => checkMcpBridgePresent("darwin", "x64", bridgeFixture), /x64\/tenuvault-mcp/)
+  assert.throws(() => checkMcpBridgePresent("win32", "x64", bridgeFixture), /x64\/tenuvault-mcp\.exe/)
+  mkdirSync(join(bridgeFixture, "x64"), { recursive: true })
+  writeFileSync(join(bridgeFixture, "x64", "tenuvault-mcp.exe"), "")
+  checkMcpBridgePresent("win32", "x64", bridgeFixture)
+  // beforePack passes the numeric builder-util Arch enum (x64=1, arm64=3).
+  checkMcpBridgePresent("win32", 1, bridgeFixture)
+  checkMcpBridgePresent("darwin", 3, bridgeFixture)
 } finally {
   rmSync(bridgeFixture, { recursive: true, force: true })
 }

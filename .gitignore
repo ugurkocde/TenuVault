@@ -3,6 +3,8 @@ out/
 dist/
 /resources/mcp/tenuvault-mcp
 /resources/mcp/tenuvault-mcp.exe
+/resources/mcp/*/tenuvault-mcp
+/resources/mcp/*/tenuvault-mcp.exe
 coverage/
 .vscode/
 *.lic
