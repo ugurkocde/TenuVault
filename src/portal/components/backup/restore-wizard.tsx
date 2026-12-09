@@ -9,6 +9,9 @@ import { matchesBackupService, type BackupServiceFilter } from "@desktop/lib/bac
 import { DIRECTORY_REVIEW_FOLDERS } from "../../../shared/intune/directory-review-folders"
 import { backupOnlyRestoreMessage } from "../../../shared/intune/restore-availability"
 import { DirectoryRestore } from "./directory-restore"
+import { IdentityRecoveryOverview } from "./identity-recovery-overview"
+import { expandedEntraScope } from "../../../shared/intune/entra-scope"
+import { RECOVERY_FOLDERS } from "../../../shared/intune/identity-recovery"
 import { ConfigurationRestore } from "./configuration-restore"
 import { INTUNE_TYPES, restoreCapability } from "../../../shared/intune/registry"
 import { isLargeBackup } from "../../../shared/backup-storage"
@@ -520,6 +523,8 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
   const nothingSelectable = items !== null && !itemsError && !pageLoading && !items.some(item => !selectionBlocker(item))
 
   const itemByPath = useMemo(() => new Map((items ?? []).map((item) => [item.path, item])), [items])
+  // The backups that hold users, groups or devices: the chosen one or its large companion.
+  const recoverySources = useMemo(() => expandedEntraScope ? [...new Set((items ?? []).filter(item => Object.values(RECOVERY_FOLDERS).includes(item.folder)).map(item => item.source))] : [], [items])
 
   useEffect(() => {
     setSelected((current) => new Set([...current].filter((path) => {
@@ -1036,6 +1041,7 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
                   </span>
                 )}
               </div>
+              {expandedEntraScope && !copying && recoverySources.length > 0 && <IdentityRecoveryOverview tenant={tenant} backupIds={recoverySources} active={active} plan={effectivePlan} />}
               <div className="mt-3 max-h-[32rem] overflow-y-auto rounded-2xl border border-gray-200">
                 {tree.size === 0 && <p className="p-6 text-sm text-gray-500">No items match "{query}".</p>}
                 {[...tree].map(([area, types]) => (

@@ -55,7 +55,7 @@ async function renderItems(community: boolean, appId = "app"): Promise<HTMLDivEl
   return container
 }
 
-const buttonNamed = (container: HTMLElement, text: string) => [...container.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent?.startsWith(text))
+const buttonNamed = (container: HTMLElement, text: string) => [...container.querySelectorAll<HTMLButtonElement>("button:not([role=tab])")].find((button) => button.textContent?.startsWith(text))
 const itemBoxes = (container: HTMLElement) => [...container.querySelectorAll<HTMLButtonElement>('ul [role="checkbox"]')]
 const selectedCount = (container: HTMLElement) => container.textContent?.match(/(\d+) of 2 selected/)?.[1]
 
