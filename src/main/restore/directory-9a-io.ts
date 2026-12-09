@@ -5,6 +5,7 @@ import { typeForFolder, restoreCapability, type Item } from "../../shared/intune
 import { restoreMatrixRow } from "../../shared/intune/restore-matrix"
 import { RestoreSafetyError, RestoreWriteDeferredError, RestoreWriteRefusedError, guardRestoreItem, type RestoreActor } from "../../shared/intune/restore-guards"
 import { isGuid } from "../../shared/security"
+import { privilegedRestoreEnabled } from "../../shared/intune/directory-review-folders"
 import { directoryContinuation } from "./directory-read-shape"
 import { DirectoryRequiredObjectAbsentError, directoryWriteAuthorization, directoryWriteReplication, directoryWriteResponse, directoryWriteNotFound } from "./directory-write-response"
 import { directoryPermissionBlocker } from "./directory-permissions"
@@ -13,6 +14,10 @@ import { requireRestoreActor, type RestoreAuthorization } from "./restore-actor"
 import { directoryPayload, directoryReview, disabledUserBody, requireDirectoryApprovals, cloudObject, DIRECTORY_9A_BLOCKER } from "./directory-9a"
 import { isRestorePersistenceError, guardedProtections, restoreFingerprint, type GuardedIO, type GuardedStep } from "./guarded-run"
 
+/** A refused restore keeps its refusal status and names the reason. */
+class RecycleConflictError extends RestoreWriteRefusedError {
+  constructor() { super(400); this.message = "Microsoft Graph refused the restore (400): the user principal name or an email alias is already in use. Resolve the conflict in Entra, then preview this item again." }
+}
 const root = "https://graph.microsoft.com/beta/"
 const deletedItems = "https://graph.microsoft.com/beta/directory/deletedItems/"
 const identity = (id: unknown): string => {
@@ -86,6 +91,10 @@ export function directory9aIO(token: string, actor: RestoreActor, safety: Guarde
       await directoryWriteAuthorization(response, method === "GET")
       await directoryWriteReplication(response, method, url)
       if (method !== "GET") await directoryWriteNotFound(response)
+      if (method === "POST" && recycleType === "user" && response.status === 400) {
+        const reason = await response.clone().text().catch(() => "")
+        if (/proxyAddress|userPrincipalName|ObjectConflict/i.test(reason)) throw new RecycleConflictError()
+      }
       if (method !== "GET" && response.status >= 400 && response.status < 500 && response.status !== 408) throw new RestoreWriteRefusedError(response.status)
       if (method === "GET" && (response.status === 408 || response.status >= 500)) throw new DirectoryReadDeferredError()
       if (method === "GET" && response.ok && response.status !== 200) throw new DirectoryReadDeferredError()
@@ -274,8 +283,30 @@ export function directory9aIO(token: string, actor: RestoreActor, safety: Guarde
         targetingUnknown = true
       }
     }
+    const recycleSafety = async (result: ReturnType<typeof directoryReview>) => {
+      const id = identity(step.targetId ?? step.sourceId), upn = typeof resource?.userPrincipalName === "string" ? resource.userPrincipalName : ""
+      // The restore body stays empty: autoReconcileProxyConflict is never sent, so a conflict refuses the write.
+      if (!upn) result.blocker ??= "The deleted user's principal name could not be read, so a name conflict cannot be ruled out."
+      else for await (const holder of list(`users?$filter=${encodeURIComponent(`userPrincipalName eq '${upn.replaceAll("'", "''")}'`)}&$select=id,displayName`)) {
+        if (String(holder.id).toLowerCase() === id.toLowerCase()) continue
+        result.blocker ??= `The user principal name ${upn} now belongs to ${String(holder.displayName ?? "another user")} (${String(holder.id)}). Resolve it in Entra first.`
+        break
+      }
+      const held = async (kind: string) => { for await (const row of list(`roleManagement/directory/${kind}?$filter=${encodeURIComponent(`principalId eq '${id}'`)}&$select=id`)) return Boolean(row); return false }
+      try {
+        if (await held("roleAssignments") || await held("roleEligibilitySchedules")) {
+          if (privilegedRestoreEnabled) result.notices.push("This user held a directory role. Review the roles after the restore.")
+          else result.blocker ??= "This user held a directory role. Restore it in Microsoft Entra."
+        }
+      } catch (error) {
+        // A throttle or cancellation resumes later. Any other failed read cannot prove the user held no role.
+        if (isRestorePersistenceError(error) || signal?.aborted || (error instanceof RestoreWriteDeferredError && error.retryAt !== undefined)) throw error
+        result.blocker ??= "The user's directory roles could not be read. This restore needs RoleManagement.Read.Directory."
+      }
+    }
     const compared = ["member", "owner", "manager", "license"].includes(intent.action) ? { ...resource, ...(preimage === undefined ? await read(step, step.targetId) : preimage) } : resource
     const result = directoryReview(step, compared, principal, actor, excluded)
+    if (step.folder === "Users" && intent.action === "recycle") await recycleSafety(result)
     // The optional flag is explicitly null on ordinary lab groups, and true on role-assignable fixtures.
     // An omitted or malformed selected field still fails closed.
     if (resource && step.folder === "Groups" && (typeof resource.isAssignableToRole !== "boolean" && resource.isAssignableToRole !== null)) result.blocker ??= "The group's role-assignable state could not be resolved."

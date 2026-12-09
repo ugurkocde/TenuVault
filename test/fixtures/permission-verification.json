@@ -415,6 +415,10 @@
       "delegated": "204e0828-b5ca-4ad8-b9f3-f32a958e7cc4",
       "application": null
     },
+    "User.DeleteRestore.All": {
+      "delegated": "4bb440cd-2cf2-4f90-8004-aa2acd2537c5",
+      "application": null
+    },
     "User.Create": {
       "delegated": "d8ce6a2a-46ff-438e-96bc-020f23870a55",
       "application": null

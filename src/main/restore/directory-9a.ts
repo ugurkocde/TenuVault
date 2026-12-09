@@ -29,6 +29,7 @@ export interface DirectoryReview {
   roleAssignable: boolean
   changes: Array<{ property: string; before: unknown; after: unknown }>
 }
+export const RECYCLE_BIN_DAYS = 30
 export const DIRECTORY_9A_BLOCKER = "Directory restore is staged. Live lab lifecycle and cleanup evidence are required before this operation is admitted."
 export const NEVER_RESTORED = {
   "Application and service principal credentials": "Secrets and private keys were never backed up.",
@@ -131,6 +132,13 @@ export function directoryReview(step: GuardedStep, live: Item | null, principal:
   if (intent.action === "recycle") {
     approvals.push("security-response", "recycle-relationships")
     notices.push("Recycle-bin restore keeps the ID and can recover previous relationships and account state. Review these as a possible reversal of a security response.")
+    if (step.folder === "Users") {
+      const deletedAt = typeof live?.deletedDateTime === "string" ? Date.parse(live.deletedDateTime) : NaN
+      const left = Math.ceil((deletedAt + RECYCLE_BIN_DAYS * 86_400_000 - Date.now()) / 86_400_000)
+      if (!Number.isFinite(deletedAt) || left <= 0) blocker ??= "This user is no longer in the recycle bin. It can only be recreated."
+      else notices.push(`Deleted on ${new Date(deletedAt).toISOString().slice(0, 10)}. ${left} ${left === 1 ? "day" : "days"} left in the recycle bin.`)
+      notices.push(typeof live?.accountEnabled === "boolean" ? `The account comes back ${live.accountEnabled ? "enabled" : "disabled"}.` : "The account state could not be read. Check it in Entra after the restore.")
+    }
   }
   if (intent.action === "create") notices.push("Recreation gets a new ID. Review policy references to the old ID before activation.")
   if (step.folder === "Users" && intent.action === "create") notices.push("The user starts disabled. Set up sign-in and enable the account in Entra. The random password is never retained or shown.")

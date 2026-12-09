@@ -1,9 +1,10 @@
 import type { GrantedPermissions } from "./modules"
 
+import { expandedEntraScope } from "../intune/entra-scope"
 import { GROUP_READ_PERMISSION, GROUP_WRITE_PERMISSION, hasGroupReadPermission, hasGroupWritePermission } from "../group-access"
 
 /** Feature permissions shown separately from service modules. */
-export type OptionalPermissionId = "notificationEmail" | "groupRecipients" | "conditionalAccessWatching" | "groupRead" | "groupRestore"
+export type OptionalPermissionId = "notificationEmail" | "groupRecipients" | "conditionalAccessWatching" | "groupRead" | "groupRestore" | "userRestore"
 
 export interface OptionalPermission {
   id: OptionalPermissionId
@@ -21,6 +22,8 @@ export const OPTIONAL_PERMISSIONS: readonly OptionalPermission[] = [
   { id: "conditionalAccessWatching", label: "Conditional Access change watching", permissions: ["AuditLog.Read.All"], setupSwitch: "-IncludeAuditLog" },
   { id: "groupRead", label: "Group read (OpenIntuneBaseline assignments, Dev to Prod group mappings, hygiene group check)", permissions: [GROUP_READ_PERMISSION] },
   { id: "groupRestore", label: "Group restore (recreate missing Entra groups during restore)", permissions: [GROUP_WRITE_PERMISSION], setupSwitch: "-IncludeGroupRestore" },
+  // Listed only where user recycle-bin restore is built. Admission still waits for lab evidence.
+  ...(expandedEntraScope ? [{ id: "userRestore" as const, label: "User restore (restore deleted users from the Entra recycle bin)", permissions: ["User.DeleteRestore.All"], setupSwitch: "-IncludeUserRestore" }] : []),
 ]
 
 export interface OptionalPermissionStatus extends OptionalPermission {
