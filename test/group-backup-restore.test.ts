@@ -5,6 +5,8 @@ import { join } from "node:path"
 import JSZip from "jszip"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { directoryMappingKey } from "../src/main/restore/directory-object-state"
+import { setDirectoryRestoreService } from "../src/main/restore/directory-dispatch"
+import type { DirectoryRestoreService } from "../src/main/restore/directory-service"
 import { setObjectIdMapStore } from "../src/main/restore/object-id-map"
 import { saveWrite, setRestoreJournalStore } from "../src/main/storage/restore-journal"
 import type { BlobWriter } from "../src/main/backup/blob-writer"
@@ -328,6 +330,25 @@ describe("Group member remapping", () => {
       status: "recreate", memberCheckStatus: "checked", existingMemberCount: 1, missingMembers: [],
       remappedMembers: [{ id: USER, type: "user", targetId: NEW_USER }, { id: DEVICE, type: "device", targetId: NEW_DEVICE }],
     })
+  })
+
+  it("keeps the preview and the restore order unchanged without the lab flag", async () => {
+    const graph = vi.fn<GraphCall>(async (method, path, body) => method === "POST" ? byIds(NESTED)(body) : path.startsWith("groups?") ? respond(200, { value: [] }) : respond(404))
+    const preview = await previewAssignedGroups(graph, [policy(STATIC)], file, undefined, TENANT)
+    expect(preview.groups[0]!.missingMembers).toEqual([{ id: USER, type: "user" }, { id: DEVICE, type: "device" }])
+    expect(preview).not.toHaveProperty("identityWarning")
+    expect(graph.mock.calls.some(([, path]) => path.startsWith("directory/"))).toBe(false)
+
+    // An unfinished Users restore, or a failing check, does not stop group changes.
+    const unfinished = vi.fn(async () => { throw new Error("must not be called") })
+    setDirectoryRestoreService({ unfinished } as unknown as DirectoryRestoreService)
+    routeFixture(policy(STATIC), { graph: async (method, path) => path === "groups" ? respond(403) : respond(404) })
+    const response = await restoreBackup(request({ ...restoreRequest, confirmGroupChanges: true, groupResolutions: [{ sourceGroupId: STATIC, action: "recreate" }] }))
+    expect(response.status).toBe(200)
+    expect(unfinished).not.toHaveBeenCalled()
+    const previewResponse = await restorePreview(request({ ...credentials, paths: [POLICY_PATH], live: false, assignments: true }))
+    expect((await previewResponse.json()).groupPreview).not.toHaveProperty("identityWarning")
+    expect(unfinished).not.toHaveBeenCalled()
   })
 
   it("reports a stale mapping as missing and fails the check when a member cannot be verified", async () => {
