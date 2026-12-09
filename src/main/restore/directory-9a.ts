@@ -3,7 +3,7 @@ import type { Item } from "../../shared/intune/registry"
 import { RestoreSafetyError, guardRestoreItem, type RestoreActor } from "../../shared/intune/restore-guards"
 import { restoreFingerprint, type GuardedRun, type GuardedStep } from "./guarded-run"
 
-export type DirectoryAction = "create" | "update" | "recycle" | "invite" | "member" | "owner" | "manager" | "license" | "gallery" | "consent" | "app-role" | "policy"
+export type DirectoryAction = "create" | "update" | "profile" | "recycle" | "invite" | "member" | "owner" | "manager" | "license" | "gallery" | "consent" | "app-role" | "policy"
 export interface DirectoryIntent {
   metadataNotices?: string[]
   action: DirectoryAction
@@ -55,6 +55,57 @@ const strings = (source: Item, fields: readonly string[]): Item => Object.fromEn
 export function disabledUserBody(body: Item): Item {
   return { ...body, accountEnabled: false, passwordProfile: { password: randomBytes(48).toString("base64url") + "aA1!", forceChangePasswordNextSignIn: true } }
 }
+const PROFILE_STRINGS = ["givenName", "surname", "jobTitle", "department", "companyName", "officeLocation", "mobilePhone", "faxNumber", "streetAddress", "city", "state", "postalCode", "country", "usageLocation", "preferredLanguage", "employeeId", "employeeType", "employeeHireDate"] as const
+const PROFILE_LISTS = ["businessPhones", "otherMails"] as const
+const PROFILE_GROUPS = { employeeOrgData: ["division", "costCenter"], onPremisesExtensionAttributes: Array.from({ length: 15 }, (_, index) => `extensionAttribute${index + 1}`) } as const
+/** Everything the profile read needs, including the fields that identify a synced or guest account. */
+export const PROFILE_SELECT = ["id", "displayName", "userType", "onPremisesSyncEnabled", "onPremisesImmutableId", "onPremisesLastSyncDateTime", ...PROFILE_STRINGS, ...PROFILE_LISTS, ...Object.keys(PROFILE_GROUPS)].join(",")
+const record = (value: unknown): value is Item => !!value && typeof value === "object" && !Array.isArray(value)
+/** The closed profile subset of a user snapshot. Mail, aliases, identities, account state, manager, licenses and passwords are never part of it. */
+export function profilePayload(source: Item): Item {
+  cloudObject(source)
+  if (source.userType === "Guest") fail("Guests must be restored through an invitation, not user creation.")
+  const result: Item = {}
+  for (const key of PROFILE_STRINGS) {
+    if (source[key] == null) continue
+    if (typeof source[key] !== "string") fail("A profile property has an unsupported value.")
+    result[key] = source[key]
+  }
+  for (const key of PROFILE_LISTS) {
+    if (source[key] == null) continue
+    if (!Array.isArray(source[key]) || source[key].some(value => typeof value !== "string")) fail("A profile list must contain only text.")
+    result[key] = source[key]
+  }
+  for (const [key, names] of Object.entries(PROFILE_GROUPS)) {
+    const group = source[key]
+    if (group == null) continue
+    if (!record(group)) return fail("A profile property has an unsupported value.")
+    const inner: Item = {}
+    for (const name of names) {
+      if (group[name] == null) continue
+      if (typeof group[name] !== "string") fail("A profile property has an unsupported value.")
+      inner[name] = group[name]
+    }
+    if (Object.keys(inner).length) result[key] = inner
+  }
+  return result
+}
+/** Only the profile properties that differ from the live user. Grouped properties keep only their differing members. */
+export function profileDifference(desired: Item, live: Item | null): Item {
+  const result: Item = {}
+  for (const [key, value] of Object.entries(desired)) {
+    if (record(value)) {
+      const current = record(live?.[key]) ? live[key] as Item : {}
+      const changed = Object.fromEntries(Object.entries(value).filter(([name, member]) => current[name] !== member))
+      if (Object.keys(changed).length) result[key] = changed
+    } else if (JSON.stringify(live?.[key] ?? null) !== JSON.stringify(value)) result[key] = value
+  }
+  return result
+}
+const profileSummary = (desired: Item): string => Object.entries(desired).map(([key, value]) => {
+  if (!record(value)) return `${key} → ${Array.isArray(value) ? value.join(", ") : String(value)}`
+  return key === "onPremisesExtensionAttributes" ? `${key} → ${Object.keys(value).join(", ")}` : `${key} → ${Object.entries(value).map(([name, member]) => `${name}: ${String(member)}`).join(", ")}`
+}).join("; ")
 export function directoryPayload(folder: string, action: "create" | "update", source: Item): Item {
   cloudObject(source)
   if (folder === "Users") {
@@ -140,6 +191,7 @@ export function directoryReview(step: GuardedStep, live: Item | null, principal:
       notices.push(typeof live?.accountEnabled === "boolean" ? `The account comes back ${live.accountEnabled ? "enabled" : "disabled"}.` : "The account state could not be read. Check it in Entra after the restore.")
     }
   }
+  if (intent.action === "profile") notices.push(`Sets on the recreated user: ${profileSummary(step.desired)}. Mail, aliases, manager, licenses and sign-in are not restored.`)
   if (intent.action === "create") notices.push("Recreation gets a new ID. Review policy references to the old ID before activation.")
   if (step.folder === "Users" && intent.action === "create") notices.push("The user starts disabled. Set up sign-in and enable the account in Entra. The random password is never retained or shown.")
   const groupTypes = live?.groupTypes ?? step.desired.groupTypes

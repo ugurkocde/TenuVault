@@ -3,7 +3,7 @@ import type { Item } from "../../shared/intune/registry"
 import { isGuid } from "../../shared/security"
 import { RestoreSafetyError } from "../../shared/intune/restore-guards"
 import { restoreFingerprint, type GuardedStep } from "./guarded-run"
-import { cloudObject, directoryPayload, relationshipDifference } from "./directory-9a"
+import { cloudObject, directoryPayload, profileDifference, profilePayload, relationshipDifference } from "./directory-9a"
 import type { directory9aIO } from "./directory-9a-io"
 
 /** Object metadata precedes separately paged relationship previews. Recreated IDs must be resolved before the latter. */
@@ -35,14 +35,23 @@ export async function* mappedDirectoryIds(source: AsyncIterable<string>, map: (i
     for await (const entry of spool.entries()) yield entry.id
   } finally { await spool.close() }
 }
-export async function* directoryRelationshipSteps(folder: "Users" | "Groups", sourceId: string, targetId: string, snapshot: Item, io: ReturnType<typeof directory9aIO>, relationships?: { members: { saved: AsyncIterable<string>; current: AsyncIterable<string> }; owners: { saved: AsyncIterable<string>; current: AsyncIterable<string> }; exactMembers?: boolean; exactOwners?: boolean; savedIdsAreTargets?: boolean; signal?: AbortSignal; mapPrincipal: (source: string) => Promise<string> }, resolve = true): AsyncGenerator<GuardedStep> {
+export async function* directoryRelationshipSteps(folder: "Users" | "Groups", sourceId: string, targetId: string, snapshot: Item, io: ReturnType<typeof directory9aIO>, relationships?: { members: { saved: AsyncIterable<string>; current: AsyncIterable<string> }; owners: { saved: AsyncIterable<string>; current: AsyncIterable<string> }; exactMembers?: boolean; exactOwners?: boolean; savedIdsAreTargets?: boolean; signal?: AbortSignal; mapPrincipal: (source: string) => Promise<string> }, resolve = true, profile = false): AsyncGenerator<GuardedStep> {
   if (!isGuid(sourceId) || !isGuid(targetId)) throw new RestoreSafetyError("Resolve the restored object ID before reviewing relationships.")
-  const make = async (action: "manager" | "license" | "member" | "owner", desired: Item, principalId?: string, exact = false): Promise<GuardedStep> => {
+  const make = async (action: "profile" | "manager" | "license" | "member" | "owner", desired: Item, principalId?: string, exact = false, fingerprint = resolve): Promise<GuardedStep> => {
     const step: GuardedStep = { key: `${folder}:${sourceId}:${action}:${principalId ?? JSON.stringify(desired)}`, folder, sourceId, targetId, operation: "update", directory: { action, ...(principalId ? { principalId } : {}), ...(exact ? { exact: true } : {}) }, desired, properties: Object.keys(desired), requires: [], ...(exact ? { allowRemoval: true } : {}), preview: "" }
-    if (resolve) step.preview = restoreFingerprint(await io.read(step, targetId))
+    if (fingerprint) step.preview = restoreFingerprint(await io.read(step, targetId))
     return step
   }
   if (folder === "Users") {
+    // Only a user this tenant recreated gets its profile back. The new account has none of it yet.
+    if (profile) {
+      const step = await make("profile", profilePayload(snapshot), undefined, false, false)
+      const live = await io.read(step, targetId)
+      if (resolve) step.preview = restoreFingerprint(live)
+      step.desired = profileDifference(step.desired, live)
+      step.properties = Object.keys(step.desired)
+      if (step.properties.length) yield step
+    }
     const manager = snapshot.manager as Item | undefined
     if (manager?.id) {
       if (manager.complete !== true || !isGuid(manager.id)) throw new RestoreSafetyError("The manager reference is incomplete.")

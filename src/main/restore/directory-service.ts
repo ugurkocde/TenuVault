@@ -297,7 +297,7 @@ export class DirectoryRestoreService {
         members: { saved: folder === "Groups" ? mappedDirectoryIds(saved("members"), async id => principalMappings.capture(id, true)) : empty(), current: folder === "Groups" ? mappedDirectoryIds(io.ids(target, "members"), async id => { principalMappings.capture(id); return id }) : empty() },
         owners: { saved: folder === "Groups" ? mappedDirectoryIds(saved("owners"), mapPrincipal) : empty(), current: folder === "Groups" ? mappedDirectoryIds(io.ids(target, "owners"), async id => { principalMappings.capture(id); return id }) : empty() },
         exactMembers: options.exactMembers, exactOwners: options.exactOwners, mapPrincipal, savedIdsAreTargets: true,
-      }, false)
+      }, false, folder === "Users" && mapped !== undefined && mapped.toLowerCase() !== (sourceId as string).toLowerCase())
       // Persist the complete immutable difference once, with at most 50 unresolved rows per record.
       // Cursoring over these records happens before any per-row Graph resolution on later pages.
       inventory = { id: run.id, count: 0, offset: 0, targetId: target }

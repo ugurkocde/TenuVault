@@ -11,7 +11,7 @@ import { DirectoryRequiredObjectAbsentError, directoryWriteAuthorization, direct
 import { directoryPermissionBlocker } from "./directory-permissions"
 import { directoryReadAbsent, directoryReadShape, directoryWorkloadOnly } from "./directory-read-shape"
 import { requireRestoreActor, type RestoreAuthorization } from "./restore-actor"
-import { directoryPayload, directoryReview, disabledUserBody, requireDirectoryApprovals, cloudObject, DIRECTORY_9A_BLOCKER } from "./directory-9a"
+import { PROFILE_SELECT, directoryPayload, directoryReview, disabledUserBody, profilePayload, requireDirectoryApprovals, cloudObject, DIRECTORY_9A_BLOCKER } from "./directory-9a"
 import { isRestorePersistenceError, guardedProtections, restoreFingerprint, type GuardedIO, type GuardedStep } from "./guarded-run"
 
 /** A refused restore keeps its refusal status and names the reason. */
@@ -35,6 +35,7 @@ export function directoryPermissions(step: GuardedStep): string[] {
   const action = step.directory?.action
   if (action === "member") return ["GroupMember.ReadWrite.All"]
   if (action === "owner") return ["Group.ReadWrite.All"]
+  if (action === "profile") return ["User.ReadUpdate.All"]
   if (action === "manager") return ["User.ReadWrite.All"]
   if (action === "license") return ["LicenseAssignment.ReadWrite.All"]
   if (action === "invite") return ["User.Invite.All"]
@@ -213,6 +214,7 @@ export function directory9aIO(token: string, actor: RestoreActor, safety: Guarde
       const deleted = await request(deletedItems + identity(step.targetId ?? step.sourceId))
       return deleted ? { ...deleted, restored: false } : null
     }
+    if (intent.action === "profile") return request(`${path}?$select=${PROFILE_SELECT}`)
     if (intent.action === "license") {
       const user = await request(path)
       return user ? { ...user, assignedLicenses: Array.isArray(user.assignedLicenses) ? user.assignedLicenses.filter(license => (license as Item).skuId === ((step.desired.assignedLicenses as Item[] | undefined)?.[0]?.skuId)) : [] } : null
@@ -304,7 +306,7 @@ export function directory9aIO(token: string, actor: RestoreActor, safety: Guarde
         result.blocker ??= "The user's directory roles could not be read. This restore needs RoleManagement.Read.Directory."
       }
     }
-    const compared = ["member", "owner", "manager", "license"].includes(intent.action) ? { ...resource, ...(preimage === undefined ? await read(step, step.targetId) : preimage) } : resource
+    const compared = ["member", "owner", "manager", "license", "profile"].includes(intent.action) ? { ...resource, ...(preimage === undefined ? await read(step, step.targetId) : preimage) } : resource
     const result = directoryReview(step, compared, principal, actor, excluded)
     if (step.folder === "Users" && intent.action === "recycle") await recycleSafety(result)
     // The optional flag is explicitly null on ordinary lab groups, and true on role-assignable fixtures.
@@ -386,6 +388,10 @@ export function directory9aIO(token: string, actor: RestoreActor, safety: Guarde
           // Only the projected supported properties may reach Graph.
           if (Object.keys(body).some(key => !(key in rebuilt) || JSON.stringify(body[key]) !== JSON.stringify(rebuilt[key]))) throw new RestoreSafetyError("Unsupported directory write property.")
           if (action === "create") { method = "POST"; writePath = folderPath(step); payload = step.folder === "Users" ? disabledUserBody(body) : body }
+        } else if (action === "profile") {
+          // Only the closed profile subset reaches Graph, and only for a user this tenant recreated.
+          const allowed = profilePayload(body)
+          if (step.folder !== "Users" || !Object.keys(body).length || Object.keys(body).some(key => JSON.stringify(body[key]) !== JSON.stringify(allowed[key]))) throw new RestoreSafetyError("Unsupported profile property.")
         } else if (action === "recycle") { method = "POST"; writePath = `${deletedItems}${identity(targetId ?? step.sourceId)}/restore`; payload = {} }
         else if (action === "invite") {
           if (body.sendInvitationMessage !== false || typeof body.invitedUserEmailAddress !== "string" || typeof body.inviteRedirectUrl !== "string") throw new RestoreSafetyError("A guest invitation needs its own reviewed address and redirect, without automatic email.")
