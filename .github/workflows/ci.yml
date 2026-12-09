@@ -28,7 +28,7 @@ jobs:
   checks:
     name: Typecheck, test and smoke test
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 30
     outputs:
       package_required: ${{ steps.changes.outputs.package_required }}
     steps:
@@ -90,17 +90,55 @@ jobs:
 
       - name: Install setup video test dependencies
         run: |
-          sudo apt-get install -y --no-install-recommends ffmpeg fontconfig fonts-dejavu-core xvfb xauth x11-xserver-utils
+          sudo apt-get install -y --no-install-recommends fontconfig fonts-dejavu-core xvfb xauth x11-xserver-utils libseccomp2 xz-utils
           npm ci --prefix tools/setup-videos
           node tools/setup-videos/node_modules/playwright/cli.js install --with-deps chromium
 
-      - name: Typecheck, lint and test setup videos
-        working-directory: tools/setup-videos
+      - name: Cache pinned setup video media tools
+        id: video-media-cache
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: ${{ runner.temp }}/tenuvault-media-toolchain
+          key: setup-video-media-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/setup-videos/toolchain-lock.json') }}
+
+      - name: Install pinned FFmpeg and FFprobe
+        if: steps.video-media-cache.outputs.cache-hit != 'true'
+        run: |
+          lock=tools/setup-videos/toolchain-lock.json
+          toolchain="$RUNNER_TEMP/tenuvault-media-toolchain"
+          archive_name=$(jq -er '.media.linuxX64.archiveName' "$lock")
+          archive_url=$(jq -er '.media.linuxX64.url' "$lock")
+          archive_sha=$(jq -er '.media.linuxX64.archiveSha256' "$lock")
+          ffmpeg_sha=$(jq -er '.media.linuxX64.ffmpegSha256' "$lock")
+          ffprobe_sha=$(jq -er '.media.linuxX64.ffprobeSha256' "$lock")
+          archive="$RUNNER_TEMP/$archive_name"
+          curl --fail --location --retry 3 --output "$archive" "$archive_url"
+          printf '%s  %s\n' "$archive_sha" "$archive" | sha256sum --check
+          mkdir -p "$toolchain"
+          tar -xJf "$archive" -C "$toolchain" --strip-components=2 \
+            "${archive_name%.tar.xz}/bin/ffmpeg" "${archive_name%.tar.xz}/bin/ffprobe"
+          printf '%s  %s\n' "$ffmpeg_sha" "$toolchain/ffmpeg" "$ffprobe_sha" "$toolchain/ffprobe" | sha256sum --check
+          rm "$archive"
+
+      - name: Configure and verify the setup video toolchain
         env:
-          FFMPEG_PATH: /usr/bin/ffmpeg
-          FFPROBE_PATH: /usr/bin/ffprobe
           TV_VIDEO_FONT_REGULAR: /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
           TV_VIDEO_FONT_BOLD: /usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf
+          TV_VIDEO_ENFORCE_TOOLCHAIN_PIN: '1'
+        run: |
+          export FFMPEG_PATH="$RUNNER_TEMP/tenuvault-media-toolchain/ffmpeg"
+          export FFPROBE_PATH="$RUNNER_TEMP/tenuvault-media-toolchain/ffprobe"
+          node tools/setup-videos/cli.mjs toolchain-check --enforce-pin
+          {
+            printf 'FFMPEG_PATH=%s\n' "$FFMPEG_PATH"
+            printf 'FFPROBE_PATH=%s\n' "$FFPROBE_PATH"
+            printf 'TV_VIDEO_FONT_REGULAR=%s\n' "$TV_VIDEO_FONT_REGULAR"
+            printf 'TV_VIDEO_FONT_BOLD=%s\n' "$TV_VIDEO_FONT_BOLD"
+            printf 'TV_VIDEO_ENFORCE_TOOLCHAIN_PIN=%s\n' "$TV_VIDEO_ENFORCE_TOOLCHAIN_PIN"
+          } >> "$GITHUB_ENV"
+
+      - name: Typecheck, lint and test setup videos
+        working-directory: tools/setup-videos
         run: |
           npm run typecheck
           npm run lint
@@ -129,6 +167,29 @@ jobs:
 
       - name: Build
         run: npm run build
+
+      - name: Offline built-app video capture and verification (FV-04 and FV-08)
+        timeout-minutes: 10
+        env:
+          TV_VIDEO_REQUIRE_BUILT_APP: '1'
+        run: |
+          test -f out/main/index.js
+          npm test --prefix tools/setup-videos
+          for id in FV-04 FV-08; do
+            cap="$RUNNER_TEMP/tenuvault-video-ci/capture/$id"
+            pub="$RUNNER_TEMP/tenuvault-video-ci/publish/$id"
+            ev="$RUNNER_TEMP/tenuvault-video-ci/evidence/$id"
+            node tools/setup-videos/cli.mjs record "$id" --out "$cap"
+            node tools/setup-videos/cli.mjs edit "$id" --manifest "$cap/capture-manifest.json" --out "$pub" --aspect 16:9
+            node tools/setup-videos/cli.mjs cut-vertical "$id" --manifest "$cap/capture-manifest.json" --out "$pub"
+            for aspect in 16:9 9:16; do
+              ratio_ev="$ev/${aspect/:/x}"
+              node tools/setup-videos/cli.mjs verify "$id" --dir "$pub" --manifest "$cap/capture-manifest.json" --aspect "$aspect" \
+                --desktop-still "$ratio_ev/desktop-embed.png" --mobile-still "$ratio_ev/mobile-embed.png" \
+                --desktop-cues-dir "$ratio_ev/desktop-cues" --mobile-cues-dir "$ratio_ev/mobile-cues"
+            done
+          done
+          node tools/setup-videos/cli.mjs parity-fv01
 
       - name: Test release bundle guard
         run: |

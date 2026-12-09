@@ -1,16 +1,24 @@
 import assert from "node:assert/strict"
 import { execFile } from "node:child_process"
+import { existsSync } from "node:fs"
 import { mkdtemp, rm } from "node:fs/promises"
 import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
 import { promisify } from "node:util"
-import { createStrictFixtureDispatcher } from "../lib/electron-host.mjs"
+import { FLAGSHIP_VERTICAL_IDS } from "../lib/contract.mjs"
+import { createStrictFixtureDispatcher, findVideoTools, repoRoot } from "../lib/electron-host.mjs"
+import { installAlertDeliveries, loadAlertDeliveriesFixture } from "../lib/fixtures/alert-deliveries.mjs"
 import { clientId, installManualBackup, storageAccountName, tenantId } from "../lib/fixtures/manual-backup.mjs"
 
+import { scanTextForLeaks } from "../lib/redaction.mjs"
+import { resolvePinnedFonts } from "../lib/theme-tokens.mjs"
+import { computeAppBuildIdentity, loadToolchainLock, verifyMediaToolchain } from "../lib/toolchain.mjs"
+import { getExecutableScenario, listScenarios } from "../scenarios/registry.mjs"
+
 const exec = promisify(execFile)
-const { findVideoTools, startDisplay, startRecording } = createRequire(import.meta.url)("../lib/recorder.mjs")
+const { startDisplay, startRecording } = createRequire(import.meta.url)("../lib/recorder.mjs")
 
 test("the frame clock points to a decoded frame after the X11 display changes", { timeout: 30_000 }, async () => {
   const { ffmpeg } = await findVideoTools()
@@ -83,4 +91,97 @@ test("manual backup fixture exposes changes only after the third progress poll",
   assert.equal(backups[0].coverage, "incomplete")
   assert.equal(/** @type {{changes: unknown[]}} */ (post("/api/backup-changes", { backupId: jobId })).changes.length, 4)
   assert.deepEqual(unexpectedCalls, [])
+})
+
+test("alert delivery fixture supplies read-only, leak-free delivery details", () => {
+  const { ipcHandlers, apiRoutes } = installAlertDeliveries()
+  const { dispatchApi, unexpectedCalls } = createStrictFixtureDispatcher(ipcHandlers, apiRoutes)
+  const { tenantId } = loadAlertDeliveriesFixture().replacements
+  /** @param {string} action @param {string} [deliveryId] */
+  const post = (action, deliveryId) => dispatchApi({
+    path: "/api/notifications", method: "POST",
+    body: new TextEncoder().encode(JSON.stringify({ action, tenantId, deliveryId })),
+  })
+  const status = /** @type {{ deliveries: Array<{ id: string, state: string }> }} */ (post("get-status"))
+  assert.equal(status.deliveries.length, 4)
+  assert.deepEqual(new Set(status.deliveries.map(({ state }) => state)), new Set(["sent", "failed", "pending"]))
+  assert.equal(scanTextForLeaks(JSON.stringify(status)).ok, true)
+  for (const { id, state } of status.deliveries) {
+    const delivery = /** @type {{ id: string, state: string }} */ (post("get-delivery", id))
+    const { layout } = /** @type {{ layout: { version: number } }} */ (post("get-card-layout", id))
+    assert.equal(delivery.id, id)
+    assert.equal(delivery.state, state)
+    assert.equal(layout.version, 1)
+    for (const data of [delivery, layout]) assert.equal(scanTextForLeaks(JSON.stringify(data)).ok, true, id)
+  }
+  for (const action of ["retry-delivery", "test-channel", "test-rule", "add-channel", "update-channel", "revoke-channel"]) {
+    assert.throws(() => post(action), { message: "Read-only alert deliveries fixture forbids action: " + action })
+  }
+  assert.deepEqual(post("get-status"), status)
+  assert.deepEqual(unexpectedCalls, [])
+})
+
+test("scenario registry exposes separate executable flagship walkthroughs", () => {
+  assert.deepEqual(listScenarios().map(({ id }) => id), ["FV-01", "FV-04", "FV-08"])
+  const backup = getExecutableScenario("FV-04")
+  const alerts = getExecutableScenario("FV-08")
+  for (const entry of [backup, alerts]) {
+    assert.ok(entry.docsSurface)
+    assert.ok(entry.appRoute)
+    assert.equal(typeof entry.loadFixture, "function")
+    assert.equal(typeof entry.runSteps, "function")
+    assert.ok(FLAGSHIP_VERTICAL_IDS.has(entry.spec.id))
+  }
+  assert.notEqual(backup.docsSurface, alerts.docsSurface)
+  assert.notEqual(backup.appRoute, alerts.appRoute)
+  assert.notEqual(backup.loadFixture, alerts.loadFixture)
+  assert.notEqual(backup.runSteps, alerts.runSteps)
+  assert.throws(() => getExecutableScenario("FV-01"), /FV-01 is read-only/)
+})
+
+const sha256 = /^[a-f0-9]{64}$/
+
+test("media toolchain checks required capabilities and enforces the lock", async () => {
+  const lock = loadToolchainLock()
+  assert.equal(lock.schemaVersion, 1)
+  const { linuxX64: media } = lock.media
+  const { dejavuSans: fontPins } = lock.fonts
+  for (const hash of [
+    media.archiveSha256, media.ffmpegSha256, media.ffprobeSha256, fontPins.regularSha256, fontPins.boldSha256,
+  ]) assert.match(hash, sha256)
+  assert.match(media.ffmpegVersionPrefix, /^ffmpeg version /)
+  assert.match(media.ffprobeVersionPrefix, /^ffprobe version /)
+
+  const binaries = await findVideoTools()
+  const fonts = resolvePinnedFonts()
+  // Success requires x11grab, libx264, and drawtext capability checks.
+  const report = await verifyMediaToolchain({ ...binaries, fonts, enforcePin: false })
+  assert.match(report.ffmpegSha256, sha256)
+  assert.match(report.ffprobeSha256, sha256)
+  assert.match(report.ffmpegVersion, /^ffmpeg version /)
+  assert.match(report.ffprobeVersion, /^ffprobe version /)
+  assert.equal(report.pinned, report.mediaPinned && report.fontsPinned)
+  if (report.pinned) assert.deepEqual(await verifyMediaToolchain({ ...binaries, fonts, enforcePin: true }), report)
+  else await assert.rejects(verifyMediaToolchain({ ...binaries, fonts, enforcePin: true }), /Toolchain lock mismatch/)
+  await assert.rejects(verifyMediaToolchain({
+    ...binaries, fonts: { ...fonts, regularSha256: "0".repeat(64) }, enforcePin: true,
+  }), /Toolchain lock mismatch: .*DejaVu Sans fonts/)
+})
+
+test("built application identity pins all entry points and omits local paths", async t => {
+  if (!existsSync(join(repoRoot, "out/main/index.js"))) {
+    assert.notEqual(process.env.TV_VIDEO_REQUIRE_BUILT_APP, "1", "Expected npm run build to produce out/main/index.js.")
+    t.skip("Built app is absent. Run npm run build to verify its identity.")
+    return
+  }
+  const identity = await computeAppBuildIdentity(repoRoot)
+  const { packageVersion, gitCommit, gitDirty, ...hashes } = identity
+  assert.ok(packageVersion)
+  assert.match(gitCommit, /^(?:[a-f0-9]{40}|unknown)$/)
+  assert.equal(typeof gitDirty, "boolean")
+  assert.deepEqual(Object.keys(hashes).sort(), [
+    "mainEntrySha256", "preloadEntrySha256", "rendererAssetsSha256", "rendererIndexSha256",
+  ])
+  for (const hash of Object.values(hashes)) assert.match(hash, sha256)
+  assert.equal(scanTextForLeaks(JSON.stringify(identity)).ok, true)
 })

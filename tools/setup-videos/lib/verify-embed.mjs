@@ -1,17 +1,18 @@
 import { createReadStream } from "node:fs"
 import { mkdir, readFile, stat } from "node:fs/promises"
 import { createServer } from "node:http"
-import { dirname } from "node:path"
+import { dirname, join } from "node:path"
 import { pipeline } from "node:stream/promises"
 import { chromium } from "playwright"
-import { buildEmbedHtml, escapeHtml } from "./embed-player.mjs"
+import { buildEmbedHtml, formatTranscriptHtml } from "./embed-player.mjs"
 import { escapeVtt, timestamp } from "./timeline-editor.mjs"
 
 /** @import { Browser, Page } from "playwright" */
 /** @import { CueEntry, EditTimeline, EmbedVerificationReport } from "../types.ts" */
 /** @typedef {{ videoPath: string, posterPath: string, vttPath: string, transcriptPath: string,
- *   timeline: EditTimeline, disclosureLine?: string, desktopStillPath?: string,
- *   mobileStillPath?: string, sampleTimeSeconds?: number }} EmbedOptions */
+ *   timeline: EditTimeline, disclosureLine?: string, disclosureBadge?: string,
+ *   desktopStillPath?: string, mobileStillPath?: string, desktopCuesDir?: string,
+ *   mobileCuesDir?: string, sampleTimeSeconds?: number }} EmbedOptions */
 
 const VIEWPORTS = {
   desktop: { width: 1280, height: 800, minimumVideoWidth: 680 },
@@ -28,18 +29,13 @@ function byteRange(header, size) {
 }
 
 /** @param {EmbedOptions} options */
-async function startServer({ videoPath, posterPath, vttPath, transcriptPath, timeline, disclosureLine }) {
+async function startServer({ videoPath, posterPath, vttPath, transcriptPath, timeline, disclosureLine, disclosureBadge }) {
   const videoSize = (await stat(videoPath)).size
   const [poster, captions, transcript] = await Promise.all([readFile(posterPath), readFile(vttPath), readFile(transcriptPath, "utf8")])
-  const transcriptHtml = transcript.trim().split(/\r?\n\s*\r?\n/).flatMap(paragraph => {
-    if (paragraph.startsWith("# ") || paragraph.trim() === disclosureLine) return []
-    const timing = /^\*\*([\d:.]+)\*\*\s+/.exec(paragraph)
-    const text = timing ? paragraph.slice(timing[0].length) : paragraph
-    return [`<p>${timing ? `<strong>${escapeHtml(timing[1])}</strong> ` : ""}${escapeHtml(text)}</p>`]
-  }).join("\n")
   const html = buildEmbedHtml({
     title: timeline.title, videoUrl: "/video.mp4", posterUrl: "/poster.png",
-    captionsUrl: "/captions.vtt", transcriptHtml, disclosureLine,
+    captionsUrl: "/captions.vtt", transcriptHtml: formatTranscriptHtml(transcript, disclosureLine),
+    aspectRatio: timeline.aspectRatio, disclosureLine, disclosureBadge,
   })
   const server = createServer(async (request, response) => {
     try {
@@ -122,7 +118,7 @@ async function changedPixels(page, on, off) {
       return context.getImageData(0, 0, img.width, img.height)
     }))
     const [before, after] = pixels
-    if (before.width !== after.width || before.height !== after.height) throw new Error("Caption toggle changed the video layout.")
+    if (before.width !== after.width || before.height !== after.height) throw new Error("Caption toggle changed the caption bar dimensions.")
     let changed = 0
     for (let i = 0; i < before.data.length; i += 4) {
       if (before.data[i] !== after.data[i] || before.data[i + 1] !== after.data[i + 1] || before.data[i + 2] !== after.data[i + 2]) changed++
@@ -146,12 +142,140 @@ export function defaultEmbedSample(timeline) {
   return (cue.startFrame + cue.endFrame) / (2 * timeline.fps)
 }
 
+/** @param {Page} page @param {number} seconds */
+async function seek(page, seconds) {
+  await page.$eval("video", (video, time) => { video.currentTime = time }, seconds)
+  await page.waitForFunction(time => {
+    const video = document.querySelector("video")
+    return video && !video.seeking && video.readyState >= 2 && Math.abs(video.currentTime - time) < 0.02
+  }, seconds)
+  await paint(page)
+}
+
+/** @param {Page} page @param {CueEntry} cue */
+async function checkCaptionsOn(page, cue) {
+  await page.waitForFunction(({ start, end, raw, text }) => {
+    const track = document.querySelector("video")?.textTracks[0]
+    const bar = document.querySelector("#walkthrough-caption-bar")
+    return track?.mode === "hidden" && Array.from(track.activeCues ?? []).some(cue =>
+      cue instanceof VTTCue && cue.startTime === start && cue.endTime === end && cue.text === raw)
+      && bar instanceof HTMLElement && bar.innerText.trim().includes(text)
+  }, {
+    start: Number((cue.startFrame / 30).toFixed(3)),
+    end: Number((cue.endFrame / 30).toFixed(3)),
+    raw: escapeVtt(cue.text),
+    text: cue.text,
+  })
+  const bar = page.locator("#walkthrough-caption-bar")
+  const toggle = page.locator("#caption-toggle")
+  await checkCaptionLayout(page)
+  if (await toggle.getAttribute("aria-pressed") !== "true" || await toggle.innerText() !== "Captions: On"
+      || await bar.getAttribute("data-captions-active") !== "true") {
+    throw new Error("Caption controls do not report the active caption state.")
+  }
+  return page.$eval("video", video => video.textTracks[0].activeCues?.length ?? 0)
+}
+
+/** @param {Page} page */
+async function checkCaptionLayout(page) {
+  const bar = page.locator("#walkthrough-caption-bar")
+  const [barBox, videoBox] = await Promise.all([bar.boundingBox(), page.locator("video").boundingBox()])
+  if (!barBox || !videoBox || !await bar.isVisible()
+      || barBox.y < videoBox.y + videoBox.height - 1
+      || !await bar.evaluate(element => element.scrollWidth <= element.clientWidth && element.scrollHeight <= element.clientHeight)
+      || !await bar.locator("span").evaluate(text => text.scrollWidth <= text.clientWidth && text.scrollHeight <= text.clientHeight)) {
+    throw new Error("Caption bar is hidden, clipped, or overlapping the video.")
+  }
+}
+
+/** @param {Page} page @param {EmbedOptions} options */
+async function checkLayout(page, options) {
+  await checkCaptionLayout(page)
+  const disclosure = page.locator("#walkthrough-disclosure")
+  if (options.disclosureLine || options.disclosureBadge || await disclosure.count()) {
+    const [disclosureBox, videoBox] = await Promise.all([disclosure.boundingBox(), page.locator("video").boundingBox()])
+    if (!disclosureBox || !videoBox || !await disclosure.isVisible() || disclosureBox.y + disclosureBox.height > videoBox.y + 1
+        || !await disclosure.evaluate(element => element.scrollWidth <= element.clientWidth && element.scrollHeight <= element.clientHeight
+          && parseFloat(getComputedStyle(element).fontSize) >= 12)) {
+      throw new Error("Disclosure banner is missing, clipped, too small, or overlapping the video.")
+    }
+  }
+
+  const layoutError = await page.evaluate(() => {
+    const embed = document.querySelector("#walkthrough-embed")
+    const bar = document.querySelector("#walkthrough-caption-bar")
+    const controls = document.querySelector(".tv-walkthrough-controls")
+    const play = document.querySelector("#playback-toggle")
+    const captions = document.querySelector("#caption-toggle")
+    const transcript = document.querySelector("#walkthrough-transcript")
+    if (!embed || !bar || !controls || !play || !captions || !transcript) return "Incomplete walkthrough markup."
+    const column = embed.getBoundingClientRect()
+    const barBox = bar.getBoundingClientRect()
+    const controlsBox = controls.getBoundingClientRect()
+    const playBox = play.getBoundingClientRect()
+    const captionsBox = captions.getBoundingClientRect()
+    const transcriptBox = transcript.getBoundingClientRect()
+    const buttonsOverlap = playBox.left < captionsBox.right && playBox.right > captionsBox.left
+      && playBox.top < captionsBox.bottom && playBox.bottom > captionsBox.top
+    if (controlsBox.top < barBox.bottom || buttonsOverlap || [play, captions].some(button => {
+      const box = button.getBoundingClientRect()
+      return box.height < 36 || box.left < column.left || box.right > column.right
+        || box.top < barBox.bottom || box.bottom > controlsBox.bottom
+        || button.scrollWidth > button.clientWidth || button.scrollHeight > button.clientHeight
+    })) return "Playback or caption controls are clipped or overlapping."
+    if (transcriptBox.top < controlsBox.bottom || transcriptBox.width === 0 || transcriptBox.height === 0
+        || transcript.scrollWidth > transcript.clientWidth || transcript.scrollHeight > transcript.clientHeight) {
+      return "Transcript is missing, clipped, or overlapping the controls."
+    }
+  })
+  if (layoutError) throw new Error(layoutError)
+
+  const transcript = await page.getByRole("region", { name: "Transcript" }).innerText()
+  const missingCue = options.timeline.cues.find(cue => !transcript.includes(cue.text))
+  if (missingCue) throw new Error(`Transcript is missing the ${missingCue.stepId} cue text.`)
+  if (options.disclosureLine && !transcript.includes(options.disclosureLine)) throw new Error("Transcript is missing the disclosure.")
+}
+
+/** @param {Page} page @param {number} duration */
+async function checkPlayback(page, duration) {
+  const playback = page.locator("#playback-toggle")
+  if (!await page.$eval("video", video => video.paused) || await playback.getAttribute("aria-pressed") !== "false"
+      || await playback.innerText() !== "Play video") {
+    throw new Error("Walkthrough should start paused.")
+  }
+  const start = await page.$eval("video", video => video.currentTime)
+  await playback.click()
+  await page.waitForFunction(() => {
+    const video = document.querySelector("video")
+    const button = document.querySelector("#playback-toggle")
+    return video && !video.paused && button?.textContent === "Pause video" && button.getAttribute("aria-pressed") === "true"
+  })
+  const advance = Math.min(0.15, duration / 3)
+  await page.waitForFunction(time => (document.querySelector("video")?.currentTime ?? 0) >= time, start + advance)
+  await playback.click()
+  await page.waitForFunction(() => {
+    const video = document.querySelector("video")
+    const button = document.querySelector("#playback-toggle")
+    return video?.paused && button?.textContent === "Play video" && button.getAttribute("aria-pressed") === "false"
+  })
+  return await page.$eval("video", video => video.currentTime) - start
+}
+
+/** @param {Page} page */
+async function stageGeometry(page) {
+  return page.locator("#walkthrough-stage").evaluate(stage => Array.from(stage.children, element => {
+    const { x, y, width, height } = element.getBoundingClientRect()
+    return [x + window.scrollX, y + window.scrollY, width, height]
+  }))
+}
+
 /**
  * @param {Browser} browser @param {string} origin @param {keyof typeof VIEWPORTS} name
  * @param {EmbedOptions} options @param {number} seconds @param {CueEntry} expected
  */
 async function verifyViewport(browser, origin, name, options, seconds, expected) {
   const { minimumVideoWidth, ...viewport } = VIEWPORTS[name]
+  const portraitDesktop = name === "desktop" && options.timeline.aspectRatio === "9:16"
   const context = await browser.newContext({ viewport, serviceWorkers: "block", deviceScaleFactor: 1 })
   try {
     await context.route("**/*", route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort())
@@ -161,7 +285,6 @@ async function verifyViewport(browser, origin, name, options, seconds, expected)
     await page.goto(origin)
     const player = page.locator("#walkthrough-video")
     const toggle = page.locator("#caption-toggle")
-    const transcript = page.getByRole("region", { name: "Transcript" })
     await page.waitForFunction(() => {
       const video = document.querySelector("video")
       if (video?.error) throw new Error("Walkthrough MP4 failed to load.")
@@ -181,76 +304,62 @@ async function verifyViewport(browser, origin, name, options, seconds, expected)
       }
     })
     if (!metrics.posterLoaded || !metrics.noOverflow || metrics.videoWidth !== options.timeline.width
-        || metrics.videoHeight !== options.timeline.height || !(metrics.duration > 0)
-        || Math.abs(metrics.width / metrics.height / (16 / 9) - 1) > 0.03 || metrics.width < minimumVideoWidth) {
+        || metrics.videoHeight !== options.timeline.height || !Number.isFinite(metrics.duration) || metrics.duration <= 0
+        || Math.abs(metrics.width / metrics.height / (options.timeline.width / options.timeline.height) - 1) > 0.03
+        || metrics.width < (portraitDesktop ? VIEWPORTS.mobile.minimumVideoWidth : minimumVideoWidth)
+        || (portraitDesktop && metrics.height >= viewport.height)) {
       throw new Error("Poster, video dimensions, duration, or responsive layout failed.")
     }
     if (metrics.cueCount !== options.timeline.cues.length) throw new Error("Browser WebVTT cue count does not match the timeline.")
-    const [videoBox, toggleBox, transcriptBox] = await Promise.all([player.boundingBox(), toggle.boundingBox(), transcript.boundingBox()])
-    if (!videoBox || !toggleBox || !transcriptBox || toggleBox.height < 36 || toggleBox.x < videoBox.x
-        || toggleBox.x + toggleBox.width > videoBox.x + videoBox.width || toggleBox.y < videoBox.y + videoBox.height
-        || transcriptBox.y < toggleBox.y + toggleBox.height || !await toggle.evaluate(button =>
-          button.scrollWidth <= button.clientWidth && button.scrollHeight <= button.clientHeight)
-        || !await transcript.evaluate(region => region.scrollWidth <= region.clientWidth)
-        || !(await transcript.innerText()).includes(expected.text)
-        || (options.disclosureLine && !(await transcript.innerText()).includes(options.disclosureLine))) {
-      throw new Error("Caption toggle or disclosure transcript is clipped, overlapping, or missing.")
+    await checkLayout(page, options)
+    const playbackAdvancedSeconds = await checkPlayback(page, metrics.duration)
+    const embed = page.locator("#walkthrough-embed")
+    const captionBar = page.locator("#walkthrough-caption-bar")
+    const cuesDir = name === "desktop" ? options.desktopCuesDir : options.mobileCuesDir
+    const cueStillPaths = []
+    const cuePixelChanges = []
+    if (cuesDir) await mkdir(cuesDir, { recursive: true })
+    for (const [index, cue] of options.timeline.cues.entries()) {
+      try {
+        await seek(page, (cue.startFrame + cue.endFrame) / (2 * options.timeline.fps))
+        await checkCaptionsOn(page, cue)
+        if (cuesDir) {
+          if (/[\\/]/.test(cue.stepId)) throw new Error("Cue step ID cannot contain a path separator.")
+          const path = join(cuesDir, `cue-${String(index + 1).padStart(2, "0")}-${cue.stepId}.png`)
+          await embed.screenshot({ path })
+          cueStillPaths.push(path)
+        }
+        const on = await captionBar.screenshot()
+        const geometry = await stageGeometry(page)
+        await toggle.click()
+        await paint(page)
+        if (await toggle.getAttribute("aria-pressed") !== "false" || await toggle.innerText() !== "Captions: Off"
+            || await captionBar.getAttribute("data-captions-active") !== "false" || (await captionBar.innerText()).trim()
+            || await page.$eval("video", video => video.textTracks[0].mode) !== "hidden") {
+          throw new Error("Caption toggle failed to hide the rendered caption.")
+        }
+        const changed = await changedPixels(page, on, await captionBar.screenshot())
+        if (changed <= 50) throw new Error("Caption toggle changed too few rendered caption pixels.")
+        if (JSON.stringify(await stageGeometry(page)) !== JSON.stringify(geometry)) {
+          throw new Error("Caption toggle shifted the video or caption bar.")
+        }
+        await toggle.click()
+        await checkCaptionsOn(page, cue)
+        cuePixelChanges.push(changed)
+      } catch (error) {
+        throw new Error(`Cue ${index + 1} (${cue.stepId}): ${error instanceof Error ? error.message : String(error)}`)
+      }
     }
 
-    await player.evaluate((video, time) => {
-      if (!(video instanceof HTMLVideoElement)) throw new Error("Missing walkthrough video.")
-      video.pause()
-      if (video.currentTime === time && !video.seeking) return
-      return new Promise((resolve, reject) => {
-        const timeout = setTimeout(() => {
-          video.removeEventListener("seeked", onSeek)
-          reject(new Error("Timed out seeking the walkthrough video."))
-        }, 5000)
-        function onSeek() {
-          clearTimeout(timeout)
-          resolve(undefined)
-        }
-        video.addEventListener("seeked", onSeek, { once: true })
-        video.currentTime = time
-      })
-    }, seconds)
-    // Wait for the seek to complete and the requested frame to become paintable.
-    await page.waitForFunction(time => {
-      const video = document.querySelector("video")
-      return video && !video.seeking && video.readyState >= 2 && Math.abs(video.currentTime - time) < 0.005
-    }, seconds)
-    await paint(page)
-    const checkCaptionsOn = async () => {
-      await page.waitForFunction(({ start, end, text }) => {
-        const track = document.querySelector("video")?.textTracks[0]
-        return track?.mode === "showing" && Array.from(track.activeCues ?? []).some(cue =>
-          cue instanceof VTTCue && cue.startTime === start && cue.endTime === end && cue.text === text)
-      }, {
-        start: Number((expected.startFrame / 30).toFixed(3)),
-        end: Number((expected.endFrame / 30).toFixed(3)),
-        text: escapeVtt(expected.text),
-      })
-      if (await toggle.getAttribute("aria-pressed") !== "true") throw new Error("Caption toggle is not pressed while captions are showing.")
-      return player.evaluate(video => video instanceof HTMLVideoElement ? video.textTracks[0].activeCues?.length ?? 0 : 0)
-    }
-    const activeCueCount = await checkCaptionsOn()
+    await seek(page, seconds)
+    const activeCueCount = await checkCaptionsOn(page, expected)
     const stillPath = name === "desktop" ? options.desktopStillPath : options.mobileStillPath
     if (stillPath) await mkdir(dirname(stillPath), { recursive: true })
-    const still = await page.locator("#walkthrough-embed").screenshot({ path: stillPath })
-    const on = await player.screenshot()
-    await toggle.click()
-    if (await toggle.getAttribute("aria-pressed") !== "false"
-        || await player.evaluate(video => video instanceof HTMLVideoElement && video.textTracks[0].mode) !== "hidden") {
-      throw new Error("Caption toggle failed to hide the native text track.")
-    }
-    await paint(page)
-    const changedVideoPixels = await changedPixels(page, on, await player.screenshot())
-    if (changedVideoPixels === 0) throw new Error("Rendered video pixels are identical with captions on and off.")
-    await toggle.click()
-    await checkCaptionsOn()
+    const still = await embed.screenshot({ path: stillPath })
     return {
       width: metrics.width, height: metrics.height, duration: metrics.duration,
-      cueCount: metrics.cueCount, activeCueCount, changedVideoPixels,
+      cueCount: metrics.cueCount, activeCueCount, verifiedCueCount: cuePixelChanges.length, playbackVerified: true,
+      playbackAdvancedSeconds, changedVideoPixels: Math.min(...cuePixelChanges), cueStillPaths,
       stillWidth: still.readUInt32BE(16), stillHeight: still.readUInt32BE(20),
     }
   } finally {

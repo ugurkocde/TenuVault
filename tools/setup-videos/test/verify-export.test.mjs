@@ -8,7 +8,7 @@ import { promisify } from "node:util"
 import { LIVE_REQUIRED_SCENARIO_IDS, validateCaptureManifest, validateScenarioContract } from "../lib/contract.mjs"
 import { createStrictFixtureDispatcher } from "../lib/electron-host.mjs"
 import { clearDefaultTrackLanguage } from "../lib/mp4-boxes.mjs"
-import { MissingMandatoryMaskError, resolveMasksForCanvas } from "../lib/redaction.mjs"
+import { MissingMandatoryMaskError, resolveMasksForCanvas, verifyMaskPixelsInPng } from "../lib/redaction.mjs"
 import { buildEditTimeline, renderTimeline, sha256File } from "../lib/timeline-editor.mjs"
 import { extractVideoFrame, verifyExport } from "../lib/verify-export.mjs"
 
@@ -46,6 +46,11 @@ function captureManifest() {
   const starts = [2, 10]
   return {
     schemaVersion: 1, scenarioId: spec.id, mode: spec.mode, fps: 30, width: 1920, height: 1080,
+    appBuild: {
+      packageVersion: "1.0.0", gitCommit: "a".repeat(40), gitDirty: false,
+      mainEntrySha256: "2".repeat(64), preloadEntrySha256: "3".repeat(64),
+      rendererIndexSha256: "4".repeat(64), rendererAssetsSha256: "5".repeat(64),
+    },
     sourceVideo: "source.mp4", sourceSha256: "1".repeat(64), totalFrames: 18,
     capturedAt: "2025-01-01T00:00:00Z", toolVersions: {}, domAuditText: ["Contoso Demo"],
     markers: spec.steps.map((step, index) => ({
@@ -104,12 +109,13 @@ test("strict capture fixture rejects unregistered IPC and API routes", () => {
   assert.throws(() => fixture.dispatchApi({ path: "/api/backup/unexpected" }), /Unexpected API route/)
 })
 
-test("offline export verification checks both aspect ratios and rejects damaged derivatives", { timeout: 90000 }, async t => {
+test("offline export verification checks both aspect ratios and rejects damaged derivatives", { timeout: 120_000 }, async t => {
   const root = await mkdtemp(join(tmpdir(), "tenuvault-verify-test-"))
   try {
     const sourceVideoPath = join(root, "source.mp4")
     await exec(ffmpeg, [
       "-v", "error", "-f", "lavfi", "-i", "color=c=white:s=1920x1080:r=30",
+      "-vf", "drawbox=x=650:y=400:w=550:h=200:color=blue:t=fill:enable='gte(n,5)'",
       "-frames:v", "18", "-c:v", "libx264", "-threads", "2", sourceVideoPath,
     ])
     const capture = captureManifest()
@@ -121,32 +127,44 @@ test("offline export verification checks both aspect ratios and rejects damaged 
     const portraitName = "offline-backup-vertical"
     const basePath = join(outputDir, landscapeName)
     const options = { spec, outputDir, baseName: landscapeName, captureManifestPath, skipDurationBounds: true }
+    const landscape = buildEditTimeline(spec, capture)
     for (const [aspectRatio, baseName] of /** @type {Array<[AspectRatio, string]>} */ ([["16:9", landscapeName], ["9:16", portraitName]])) {
       const timeline = buildEditTimeline(spec, capture, { aspectRatio })
       await renderTimeline(timeline, { sourceVideoPath, outputDir, baseName, extractCutBoundaries: true })
     }
 
-    await t.test("landscape renders and toggles real WebVTT pixels at both docs widths", async () => {
-      const desktopStillPath = join(root, "desktop.png")
-      const mobileStillPath = join(root, "mobile.png")
-      const result = await verifyExport({ ...options, verifyEmbed: true, desktopStillPath, mobileStillPath })
-      assert.equal(result.ok, true, result.errors.join("\n"))
-      assert.ok(result.embed, "Required desktop and mobile embed verification did not run.")
-      for (const [metrics, still, width] of /** @type {const} */ ([
-        [result.embed?.desktop, desktopStillPath, 768], [result.embed?.mobile, mobileStillPath, 358],
-      ])) {
-        assert.equal(metrics?.width, width)
-        assert.equal(metrics.cueCount, 2)
-        assert.equal(metrics.activeCueCount, 1)
-        assert.ok(metrics.changedVideoPixels > 50)
-        assert.equal((await readFile(still)).readUInt32BE(16), width)
-      }
-    })
-    await t.test("portrait passes in the same directory without overwriting landscape boundaries", async () => {
-      const result = await verifyExport({ ...options, baseName: portraitName, aspectRatio: "9:16" })
-      assert.equal(result.ok, true, result.errors.join("\n"))
-      assert.equal(await readdir(join(outputDir, "boundaries")).then(files => files.length), 12)
-    })
+    for (const [aspectRatio, baseName, ratio] of /** @type {const} */ ([
+      ["16:9", landscapeName, 16 / 9], ["9:16", portraitName, 9 / 16],
+    ])) {
+      await t.test(`${aspectRatio} plays, seeks and toggles every WebVTT cue at both docs widths`, async () => {
+        const desktopStillPath = join(root, baseName + "-desktop.png")
+        const mobileStillPath = join(root, baseName + "-mobile.png")
+        const result = await verifyExport({ ...options, aspectRatio, baseName, desktopStillPath, mobileStillPath })
+        assert.equal(result.ok, true, result.errors.join("\n"))
+        assert.ok(result.embed, "Required desktop and mobile embed verification did not run.")
+        for (const [metrics, still, width] of /** @type {const} */ ([
+          [result.embed.desktop, desktopStillPath, 768], [result.embed.mobile, mobileStillPath, 358],
+        ])) {
+          assert.ok(metrics, "Embed verifier did not report this viewport.")
+          if (aspectRatio === "9:16" && width === 768) {
+            assert.ok(metrics.width >= 330 && metrics.width < width)
+            assert.ok(metrics.height < 800)
+          } else {
+            assert.equal(metrics.width, width)
+          }
+          assert.ok(Math.abs(metrics.width / metrics.height - ratio) < 0.01)
+          assert.equal(metrics.cueCount, 2)
+          assert.equal(metrics.activeCueCount, 1)
+          assert.equal(metrics.playbackVerified, true)
+          assert.ok((metrics.playbackAdvancedSeconds ?? 0) > 0)
+          assert.equal(metrics.verifiedCueCount, 2)
+          assert.equal(metrics.stillWidth, width)
+          assert.ok(metrics.changedVideoPixels > 50)
+          assert.equal((await readFile(still)).readUInt32BE(16), width)
+        }
+      })
+    }
+    assert.equal((await readdir(join(outputDir, "boundaries"))).length, 12)
     await t.test("SRT keeps plain text while WebVTT escapes cue text", async () => {
       for (const name of [landscapeName, portraitName]) {
         assert.match(await readFile(join(outputDir, name + ".srt"), "utf8"), /dialog & select <All>/)
@@ -177,6 +195,85 @@ test("offline export verification checks both aspect ratios and rejects damaged 
         await writeFile(path, original)
       }
     }
+    await t.test("acceptance verification requires the capture manifest", async () => {
+      const result = await verifyExport({ ...options, captureManifestPath: undefined, verifyEmbed: false })
+      assert.equal(result.ok, false)
+      assert.match(result.errors.join("\n"), /Capture manifest path is required/)
+    })
+    await t.test("capture manifests, raw files, and DOM audits stay outside the bundle", async () => {
+      const insideManifest = join(outputDir, "input.json")
+      try {
+        await copyFile(captureManifestPath, insideManifest)
+        const result = await verifyExport({ ...options, captureManifestPath: insideManifest, verifyEmbed: false })
+        assert.equal(result.ok, false)
+        assert.match(result.errors.join("\n"), /Capture manifest must be outside the publishable bundle/)
+      } finally {
+        await rm(insideManifest, { force: true })
+      }
+      for (const filename of ["fixture-raw.mp4", "capture-manifest.json", "dom-audit.json"]) {
+        const path = join(outputDir, filename)
+        try {
+          await writeFile(path, "{}")
+          await rejectsExport(new RegExp("Capture or DOM audit artifact in publishable bundle: " + filename))
+        } finally {
+          await rm(path, { force: true })
+        }
+      }
+      await rejectsChangedText("-timeline.json", value => JSON.stringify({
+        ...JSON.parse(value), domAuditText: ["Contoso Demo"],
+      }), /DOM audit key in publishable JSON/)
+    })
+    await t.test("batch MP4 verification detects an unmasked interior frame with intact stills", async () => {
+      const video = basePath + ".mp4"
+      const backup = join(root, "masked.mp4")
+      const step = landscape.segments[1]
+      assert.equal(step.kind, "step")
+      const frame = step.startFrame + 2
+      assert.ok(frame > step.startFrame && frame < step.endFrame - 1)
+      assert.notEqual(frame, landscape.posterFrame)
+      const { x, y, width, height } = step.outputMasks[0].rect
+      const filter = `drawbox=x=${x}:y=${y}:w=${width}:h=${height}:color=white:t=fill:enable='eq(n,${frame})'`
+      await rename(video, backup)
+      try {
+        await exec(ffmpeg, [
+          "-v", "error", "-i", backup, "-vf", filter, "-c:v", "libx264", "-crf", "0",
+          "-threads", "2", "-map_metadata", "-1", "-movflags", "+faststart", video,
+        ])
+        await clearDefaultTrackLanguage(video)
+        const result = await verifyExport({ ...options, verifyEmbed: false })
+        assert.equal(result.ok, false)
+        assert.equal(result.checks?.["MP4 hygiene"], true, result.errors.join("\n"))
+        assert.equal(result.checks?.["Stills match MP4"], true, result.errors.join("\n"))
+        assert.deepEqual(result.errors.map(error => error.split(":")[0]), ["MP4 masked segments"])
+        assert.match(result.errors.join("\n"), new RegExp(`open-dialog frame ${frame} mask identity`))
+      } finally {
+        await rename(backup, video)
+      }
+    })
+    await t.test("masked poster and boundary PNGs must match their exact MP4 frames", async () => {
+      const step = landscape.segments[1]
+      assert.equal(step.kind, "step")
+      const afterFrame = landscape.cutBoundaries[0].afterFrame
+      assert.notEqual(afterFrame, landscape.posterFrame)
+      for (const [still, originalFrame, substituteFrame, label] of /** @type {const} */ ([
+        [basePath + "-poster.png", landscape.posterFrame, afterFrame, "Poster PNG"],
+        [join(outputDir, "boundaries", landscapeName + "-cut-01-after.png"), afterFrame, landscape.posterFrame, landscapeName + "-cut-01-after.png"],
+      ])) {
+        const original = join(root, "original-still.png")
+        await rename(still, original)
+        try {
+          await extractVideoFrame(basePath + ".mp4", substituteFrame, still)
+          assert.equal((await verifyMaskPixelsInPng(ffmpeg, still, step.outputMasks)).ok, true)
+          const result = await verifyExport({ ...options, verifyEmbed: false })
+          assert.equal(result.ok, false)
+          assert.deepEqual(result.errors, [
+            `Stills match MP4: ${label} frame ${originalFrame}: PNG pixels do not match the video frame.`,
+          ])
+        } finally {
+          await rename(original, still)
+        }
+      }
+    })
     await t.test("privacy scans reject raw GUIDs and forbidden customer names", async () => {
       await rejectsChangedText(".vtt", value => value.replace("Open the dialog", "12345678-9abc-4def-8123-456789abcdef"), /\.vtt.*privacy violation \(guid\)/)
       await rejectsChangedText("-transcript.md", value => value + "\nApple Inc\n", /transcript\.md.*privacy violation \(forbidden-name\)/)
@@ -214,7 +311,7 @@ test("offline export verification checks both aspect ratios and rejects damaged 
       try {
         await rejectsExport(/cut-01-after\.png/)
         await copyFile(plain, still)
-        await rejectsExport(/open-dialog frame 3.*failed mask pixel verification/)
+        await rejectsExport(/Stills match MP4: .*cut-01-after\.png frame 3: PNG pixels do not match/)
       } finally {
         await rename(original, still)
       }

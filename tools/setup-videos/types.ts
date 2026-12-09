@@ -94,6 +94,15 @@ export interface ScenarioSpec {
   mandatoryMasks?: MaskAnchor[]
 }
 
+export interface ScenarioRegistryEntry {
+  spec: ScenarioSpec
+  docsSurface: string
+  appRoute?: string
+  readOnly?: boolean
+  loadFixture?: () => unknown
+  runSteps?: (context: unknown) => Promise<void>
+}
+
 export interface CapturedMarker {
   type: "ready" | "action" | "wait" | "focus" | "mask" | "redaction" | "step-start" | "step-end"
   stepId: string
@@ -127,6 +136,16 @@ export interface StepCapture {
   resultProvenance: ResultProvenance
 }
 
+export interface AppBuildIdentity {
+  packageVersion: string
+  gitCommit: string
+  gitDirty: boolean
+  mainEntrySha256: string
+  preloadEntrySha256: string
+  rendererIndexSha256: string
+  rendererAssetsSha256: string
+}
+
 export interface CaptureManifest extends CanvasSize {
   schemaVersion: 1
   scenarioId: string
@@ -137,6 +156,7 @@ export interface CaptureManifest extends CanvasSize {
   totalFrames: number
   capturedAt: string
   toolVersions: Record<string, string>
+  appBuild: AppBuildIdentity
   clockSeed?: string
   markers: CapturedMarker[]
   stepCaptures: StepCapture[]
@@ -245,7 +265,12 @@ export interface EmbedViewportMetrics extends CanvasSize {
   duration: number
   cueCount: number
   activeCueCount: number
+  /** Fewest caption-bar pixels changed by toggling off any verified cue. */
   changedVideoPixels: number
+  verifiedCueCount?: number
+  playbackVerified?: boolean
+  playbackAdvancedSeconds?: number
+  cueStillPaths?: string[]
 }
 
 export type EmbedMetrics = { desktop: EmbedViewportMetrics | null; mobile: EmbedViewportMetrics | null }

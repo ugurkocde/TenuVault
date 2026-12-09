@@ -11,6 +11,7 @@ import { assertValidScenarioContract, validateCaptureManifest } from "./contract
 import { clampRect, expandRect, isOpaqueFill, isRect, MissingMandatoryMaskError, scanTextForLeaks } from "./redaction.mjs"
 import { getTheme, resolvePinnedFonts } from "./theme-tokens.mjs"
 import { sha256File } from "./timeline-editor.mjs"
+import { computeAppBuildIdentity, verifyMediaToolchain } from "./toolchain.mjs"
 
 /** @import { Browser, BrowserContext, Locator, Page } from "playwright" */
 /** @import { CaptureManifest, CapturedMarker, FocusAnchor, MaskAnchor, ReadyAnchor, Rect, ResolvedMask, ScenarioSpec, StepCapture } from "../types.ts" */
@@ -46,6 +47,7 @@ const { WIDTH, HEIGHT, findVideoTools, startDisplay, startRecording } = /** @typ
   startRecording: (options: { display: string, env: NodeJS.ProcessEnv, fps: number, outputPath: string, ffmpeg: string, trackFrames: true }) =>
     Promise<{ stop: () => Promise<void>, waitForFrame: (timeoutMs?: number) => Promise<number> }>,
 }} */ (videoRequire("./recorder.mjs"))
+export { findVideoTools }
 const FPS = 30
 const blockedRequest = /^(?!file:|data:|blob:|devtools:|about:)/i
 
@@ -399,8 +401,9 @@ async function installRenderer(context, fixture) {
   }, { clockSeed: fixture.clockSeed })
 }
 
-/** @param {{env: NodeJS.ProcessEnv}} display @param {FixtureBundle} fixture */
-export async function openFixtureElectron(display, fixture) {
+/** @param {{env: NodeJS.ProcessEnv}} display @param {FixtureBundle} fixture @param {AbortSignal} [signal] */
+export async function openFixtureElectron(display, fixture, signal) {
+  signal?.throwIfAborted()
   if (process.platform !== "linux") throw new Error("Offline Electron capture requires Linux.")
   if (!Number.isFinite(Date.parse(fixture.clockSeed))) throw new Error("Fixture clockSeed must be a valid ISO date.")
   const electron = desktopRequire("electron")
@@ -447,6 +450,7 @@ export async function openFixtureElectron(display, fixture) {
       `require("electron").app.setAppPath(${JSON.stringify(repoRoot)})`,
       `globalThis.__tvStartFixtureApp = () => { void import(${JSON.stringify(appEntry)}).catch(error => { console.error(error); process.exit(1) }) }`,
     ].join("\n"))
+    signal?.throwIfAborted()
     const app = spawn("python3", ["-I", "-c", offlineLauncher, electron, launcher,
       "--hidden", "--no-sandbox", "--ozone-platform=x11", "--password-store=basic",
       "--proxy-server=http://127.0.0.1:1", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
@@ -463,9 +467,10 @@ export async function openFixtureElectron(display, fixture) {
     /** @param {RegExp} pattern @param {string} label */
     const readEndpoint = async (pattern, label) => {
       for (let i = 0; i < 150 && app.exitCode === null && !app.signalCode; i++) {
+        signal?.throwIfAborted()
         const url = pattern.exec(stderr)?.[1]
         if (url) return url
-        if (await Promise.race([appStopped.then(() => true), delay(100, false, { ref: false })])) break
+        if (await Promise.race([appStopped.then(() => true), delay(100, false, { ref: false, signal })])) break
       }
       throw new Error("Could not start offline Electron " + label + ".\n" + stderr.trim())
     }
@@ -473,7 +478,7 @@ export async function openFixtureElectron(display, fixture) {
     for (let i = 0; i < 100; i++) {
       if (await main.evaluate('typeof globalThis.__tvStartFixtureApp === "function"')) break
       if (i === 99) throw new Error("Offline Electron bootstrap did not load.")
-      await delay(50)
+      await delay(50, undefined, { signal })
     }
     await main.evaluate(`(${installMain.toString()})(${fixture.install.toString()}, ${createStrictFixtureDispatcher.toString()}, ${JSON.stringify(fixture.hash)}, ${JSON.stringify(blankPath)}); globalThis.__tvStartFixtureApp(); true`)
     const chromiumUrl = await readEndpoint(/DevTools listening on (ws:\/\/127\.0\.0\.1:[^\s]+)/, "CDP")
@@ -495,6 +500,7 @@ export async function openFixtureElectron(display, fixture) {
       }
     })
     await installRenderer(context, fixture)
+    signal?.throwIfAborted()
     const inspector = main
     const getUnexpectedCalls = async () => {
       const calls = /** @type {UnexpectedCall[]} */ (await inspector.evaluate("globalThis.__tvUnexpectedCalls.slice()"))
@@ -540,15 +546,38 @@ function unionRect(a, b) {
 }
 
 /**
- * @param {{ spec: ScenarioSpec, fixture: FixtureBundle, runSteps: (context: CaptureContext) => Promise<void>, outputDir: string }} options
+ * @typedef {{ spec: ScenarioSpec, fixture: FixtureBundle, runSteps: (context: CaptureContext) => Promise<void>,
+ *   outputDir: string, signal?: AbortSignal }} CaptureOptions
  */
-export async function captureFixtureScenario({ spec, fixture, runSteps, outputDir }) {
+/** @param {CaptureOptions} options */
+export async function captureFixtureScenario(options) {
+  const controller = new AbortController()
+  const interrupt = () => controller.abort(new Error("Capture interrupted."))
+  const signal = options.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal
+  process.on("SIGINT", interrupt)
+  process.on("SIGTERM", interrupt)
+  try {
+    return await captureFixture({ ...options, signal })
+  } finally {
+    process.off("SIGINT", interrupt)
+    process.off("SIGTERM", interrupt)
+  }
+}
+
+/** @param {CaptureOptions & { signal: AbortSignal }} options */
+async function captureFixture({ spec, fixture, runSteps, outputDir, signal }) {
+  signal.throwIfAborted()
   assertValidScenarioContract(spec, { repoRoot })
   if (spec.mode !== "fixture") throw new Error("The offline capture runner requires fixture mode.")
   const theme = getTheme(spec.theme)
   if (!("maskFillFfmpeg" in theme)) throw new Error("Fixture capture requires a writable theme.")
   const { ffmpeg, ffprobe } = await findVideoTools()
   const fonts = resolvePinnedFonts()
+  const [toolchain, appBuild] = await Promise.all([
+    verifyMediaToolchain({ ffmpeg, ffprobe, fonts, enforcePin: process.env.TV_VIDEO_ENFORCE_TOOLCHAIN_PIN === "1" }),
+    computeAppBuildIdentity(repoRoot),
+  ])
+  signal.throwIfAborted()
   const out = resolve(outputDir)
   await mkdir(out, { recursive: true })
   const staged = await mkdtemp(join(out, ".capture-"))
@@ -571,25 +600,32 @@ export async function captureFixtureScenario({ spec, fixture, runSteps, outputDi
     let currentStep
     const failures = []
     try {
-      host = await openFixtureElectron(display, fixture)
+      signal.throwIfAborted()
+      host = await openFixtureElectron(display, fixture, signal)
+      signal.throwIfAborted()
       const { page, assertNoUnexpectedCalls } = host
       const capture = await startRecording({ display: display.display, env: display.env, fps: FPS, outputPath: raw, ffmpeg, trackFrames: true })
       recording = capture
+      signal.throwIfAborted()
       await host.show()
       /** @param {CapturedMarker["type"]} type @param {Partial<CapturedMarker>} [detail] */
       const mark = async (type, detail = {}) => {
+        signal.throwIfAborted()
         const stepId = currentStep
         if (!stepId) throw new Error("Capture markers require an active step.")
         const captured = await capture.waitForFrame()
+        signal.throwIfAborted()
         const frame = type === "step-end" ? captured + 1 : captured
         markers.push({ ...detail, type, stepId, frame, timeSeconds: frame / FPS })
         return frame
       }
       /** @type {CaptureContext["observe"] | undefined} */
       let observeStep
-      await runSteps({
+      /** @type {CaptureContext} */
+      const context = {
         page,
         click: async (locator, note) => {
+          signal.throwIfAborted()
           if (currentStep) await mark("action", { note })
           await smoothClick(page, locator, { before: 80, after: 160 })
           await assertNoUnexpectedCalls()
@@ -618,6 +654,7 @@ export async function captureFixtureScenario({ spec, fixture, runSteps, outputDi
           /** @type {ResolvedMask[]} */
           const masks = []
           observeStep = async ({ focus = true } = {}) => {
+            signal.throwIfAborted()
             if (focus && step.focus) {
               const rect = await measureFocusRect(page, step.focus)
               if (!rect) throw new Error("No visible focus rectangle for step " + id)
@@ -652,7 +689,20 @@ export async function captureFixtureScenario({ spec, fixture, runSteps, outputDi
           stepCaptures.push({ stepId: id, readyFrame, endFrame, readyVerified: true, spinnerCount: 0,
             focusRect, masks, resultProvenance: step.resultProvenance })
         },
+      }
+      /** @type {() => void} */
+      let abort = () => {}
+      const interrupted = new Promise((_, reject) => {
+        abort = () => reject(signal.reason)
+        signal.addEventListener("abort", abort, { once: true })
       })
+      try {
+        signal.throwIfAborted()
+        await Promise.race([runSteps(context), interrupted])
+      } finally {
+        signal.removeEventListener("abort", abort)
+      }
+      signal.throwIfAborted()
       await assertNoUnexpectedCalls()
       await recording.stop()
       await host.close()
@@ -664,14 +714,16 @@ export async function captureFixtureScenario({ spec, fixture, runSteps, outputDi
       if (result.status === "rejected" && !failures.some(error => String(error) === String(result.reason))) failures.push(result.reason)
     }
     await display.stop()
+    signal.throwIfAborted()
     if (failures.length === 1) throw failures[0]
     if (failures.length) throw new AggregateError(failures, failures.map(error => String(error)).join("\n"))
     if (!host) throw new Error("Offline Electron capture did not start.")
-    const [{ stdout }, sourceSha256, ffmpegVersion, ffprobeVersion] = await Promise.all([
+    const [{ stdout }, sourceSha256] = await Promise.all([
       exec(ffprobe, ["-v", "error", "-select_streams", "v:0", "-count_frames", "-show_entries",
-        "stream=nb_read_frames", "-of", "csv=p=0", raw]),
-      sha256File(raw), exec(ffmpeg, ["-version"]), exec(ffprobe, ["-version"]),
+        "stream=nb_read_frames", "-of", "csv=p=0", raw], { signal }),
+      sha256File(raw),
     ])
+    signal.throwIfAborted()
     const totalFrames = Number(stdout.trim())
     for (const marker of markers) {
       if (marker.frame > (marker.type === "step-end" ? totalFrames : totalFrames - 1)) {
@@ -682,26 +734,29 @@ export async function captureFixtureScenario({ spec, fixture, runSteps, outputDi
     const manifest = {
       schemaVersion: 1, scenarioId: spec.id, mode: spec.mode, sourceVideo, sourceSha256,
       fps: FPS, width: WIDTH, height: HEIGHT, totalFrames, capturedAt: new Date().toISOString(),
-      clockSeed: fixture.clockSeed, markers, stepCaptures, domAuditText: [...audit],
+      clockSeed: fixture.clockSeed, markers, stepCaptures, domAuditText: [...audit], appBuild,
       toolVersions: {
         node: process.version, electron: host.electronVersion, playwright: videoRequire("playwright/package.json").version,
-        ffmpeg: ffmpegVersion.stdout.split("\n")[0], ffprobe: ffprobeVersion.stdout.split("\n")[0],
+        ffmpeg: toolchain.ffmpegVersion, ffprobe: toolchain.ffprobeVersion,
+        ffmpegSha256: toolchain.ffmpegSha256, ffprobeSha256: toolchain.ffprobeSha256,
+        toolchainPinned: String(toolchain.pinned),
         fontRegularSha256: fonts.regularSha256, fontBoldSha256: fonts.boldSha256,
       },
     }
     const validation = validateCaptureManifest(spec, manifest, { throwOnMissingMask: true })
     if (!validation.ok) throw new Error(validation.errors.join("\n"))
-    await writeFile(join(staged, manifestName), JSON.stringify(manifest, null, 2) + "\n")
+    await writeFile(join(staged, manifestName), JSON.stringify(manifest, null, 2) + "\n", { signal })
     for (const file of [sourceVideo, manifestName]) {
+      signal.throwIfAborted()
       const path = join(out, file)
       await link(join(staged, file), path)
       published.push(path)
     }
+    await rm(staged, { force: true, recursive: true })
+    signal.throwIfAborted()
     return { manifest, sourceVideoPath: join(out, sourceVideo), manifestPath: join(out, manifestName) }
   } catch (error) {
-    await Promise.all(published.map(path => rm(path, { force: true })))
+    await Promise.all([...published, staged].map(path => rm(path, { force: true, recursive: path === staged })))
     throw error
-  } finally {
-    await rm(staged, { force: true, recursive: true })
   }
 }

@@ -5,7 +5,7 @@ import { constants } from "node:fs"
 import { copyFile, link, lstat, mkdir, mkdtemp, rename, rm, rmdir, stat, writeFile } from "node:fs/promises"
 import { dirname, join, resolve } from "node:path"
 import { promisify } from "node:util"
-import { assertValidScenarioContract, FLAGSHIP_VERTICAL_IDS, validateCaptureManifest } from "./contract.mjs"
+import { assertValidScenarioContract, FLAGSHIP_VERTICAL_IDS, MAX_HOLD_SECONDS, validateCaptureManifest } from "./contract.mjs"
 import { clearDefaultTrackLanguage } from "./mp4-boxes.mjs"
 import { clampRect, drawBox, expandRect, resolveMasksForCanvas, scanTextForLeaks } from "./redaction.mjs"
 import { escapeDrawtext, getTheme, resolvePinnedFonts } from "./theme-tokens.mjs"
@@ -45,9 +45,55 @@ function toFrames(seconds) {
   return frames
 }
 
-/** @param {string} text @param {number} preferred @param {number} width */
-function fitText(text, preferred, width) {
-  return Math.max(1, Math.min(preferred, Math.floor(width / Math.max(1, Array.from(text).length))))
+/** @param {string} text @param {number} maxCharsPerLine */
+export function wrapTextLines(text, maxCharsPerLine) {
+  if (!Number.isSafeInteger(maxCharsPerLine) || maxCharsPerLine < 1) throw new Error("Line length must be a positive integer.")
+  const clean = text.replaceAll("'", "’").replace(/[\p{Cc}\u2028\u2029]/gu, " ").trim()
+  if (!clean) return []
+  const lines = []
+  let line = ""
+  let length = 0
+  for (const word of clean.split(/\s+/u)) {
+    const characters = Array.from(word)
+    if (length && length + 1 + characters.length <= maxCharsPerLine) {
+      line += " " + word
+      length += 1 + characters.length
+      continue
+    }
+    if (length) lines.push(line)
+    let offset = 0
+    while (characters.length - offset > maxCharsPerLine) {
+      lines.push(characters.slice(offset, offset + maxCharsPerLine).join(""))
+      offset += maxCharsPerLine
+    }
+    line = offset ? characters.slice(offset).join("") : word
+    length = characters.length - offset
+  }
+  lines.push(line)
+  return lines
+}
+
+/** @param {string} text */
+function textWidthInEm(text) {
+  let width = 0
+  for (const character of text) {
+    if (/[ ilI.,:;!'’|]/u.test(character)) width += 0.38
+    else if (/[MWmw@%&]/u.test(character)) width += 1.12
+    else if (/[A-Z]/u.test(character)) width += 0.82
+    else if (/[\x20-\x7e]/u.test(character)) width += 0.73
+    else width += 1.05
+  }
+  return width
+}
+
+/** @param {string[]} copy @param {number} size @param {number} available */
+function wrapAtSize(copy, size, available) {
+  let maxChars = Math.max(1, Math.floor(available / (size * 0.72)))
+  let lines = copy.flatMap(line => wrapTextLines(line, maxChars))
+  while (maxChars > 1 && lines.some(line => textWidthInEm(line) * size > available)) {
+    lines = copy.flatMap(line => wrapTextLines(line, --maxChars))
+  }
+  return lines
 }
 
 /** @param {string} value @param {number | string} x @param {number | string} y @param {number} size @param {string} color @param {boolean} [bold] */
@@ -62,52 +108,80 @@ function intersects(a, b) {
 }
 
 /**
- * Leave the lower caption area clear on landscape frames. Portrait steps
- * reserve space below the UI for the disclosure.
+ * Landscape captions render below the video, so both edges can hold the badge.
+ * Portrait steps reserve space below the UI for the disclosure.
  * @param {string} label @param {CanvasSize} canvas @param {Theme} theme @param {Rect[]} [occupied]
- * @param {Rect} [crop]
+ * @param {Rect} [crop] @param {Rect[]} [avoid]
  */
-export function badgeFilters(label, canvas, theme, occupied = [], crop) {
+export function badgeFilters(label, canvas, theme, occupied = [], crop, avoid = []) {
+  const landscape = canvas.width > canvas.height
   const margin = 52
-  const height = 46
-  const size = fitText(label, 22, canvas.width - 2 * margin - 48)
-  const width = Math.min(canvas.width - 2 * margin, Math.ceil(size * 0.62 * Array.from(label).length) + 48)
-  const right = canvas.width - margin - width
+  const height = landscape ? 56 : 58
   const bottom = canvas.height - margin - height
-  const bottomCorners = [{ x: right, y: bottom }, { x: margin, y: bottom }]
-  const topLeft = { x: margin, y: 20 }
-  const topRight = { x: right, y: 20 }
-  const topCenter = { x: Math.floor((canvas.width - width) / 2), y: 20 }
-  const topPositions = crop ? [topRight, topLeft, topCenter] : [topCenter, topLeft, topRight]
-  const positions = canvas.width > canvas.height
-    ? [...topPositions, ...bottomCorners]
-    : [...bottomCorners, { x: right, y: margin }, { x: margin, y: margin }]
-  const bounds = positions.map(position => ({ ...position, width, height }))
-    .find(rect => occupied.every(mask => !intersects(rect, mask)))
-  if (!bounds) throw new Error("No simulated disclosure badge position clears the redactions.")
-  return [
-    drawBox(bounds, theme.badgeBgFfmpeg),
-    drawBox(bounds, theme.badgeBorderFfmpeg, 2),
-    drawText(label, bounds.x + "+" + Math.floor(width / 2) + "-tw/2", bounds.y + "+(" + height + "-th)/2", size, theme.textFfmpeg, true),
-  ]
+  const blocked = [...occupied, ...avoid]
+  for (let fontSize = 28; fontSize >= 22; fontSize--) {
+    const width = Math.ceil(fontSize * textWidthInEm(label)) + 56
+    if (width > canvas.width - 2 * margin) continue
+    const center = Math.floor((canvas.width - width) / 2)
+    const right = canvas.width - width - margin
+    const topPositions = crop ? [right, center, margin] : [center, right, margin]
+    const bottomPositions = landscape ? [right, center, margin] : [center]
+    const candidates = [
+      ...(landscape ? topPositions.map(x => ({ x, y: 20, width, height })) : []),
+      ...bottomPositions.map(x => ({ x, y: bottom, width, height })),
+    ]
+    if (landscape) {
+      // Tall dialogs can leave only narrow strips of clear space at the frame edges.
+      const edgeMargin = 20
+      for (const x of [canvas.width - width - edgeMargin, center, edgeMargin]) {
+        candidates.push({ x, y: 4, width, height })
+      }
+    }
+    const bounds = candidates
+      .find(rect => blocked.every(block => !intersects(rect, block)))
+    if (!bounds) continue
+    return [
+      drawBox(bounds, theme.badgeBgFfmpeg),
+      drawBox(bounds, theme.badgeBorderFfmpeg, 2),
+      drawText(label, bounds.x + "+" + Math.floor(width / 2) + "-tw/2", bounds.y + "+(" + height + "-th)/2", fontSize, theme.textFfmpeg, true),
+    ]
+  }
+  throw new Error("No readable simulated disclosure badge position clears the masks and active controls.")
 }
 
 /** @param {CardSpec} card @param {CanvasSize} size @param {Theme} theme @param {string} [badge] */
-function cardFilters(card, size, theme, badge) {
+export function cardFilters(card, size, theme, badge) {
+  const landscape = size.width > size.height
   const margin = Math.round(size.width * 0.09)
   const available = size.width - 2 * margin
-  const top = Math.round(size.height * 0.32)
-  const subtitleSpacing = Math.min(60, Math.floor((size.height - top - 250) / Math.max(1, card.subtitleLines.length)))
-  if (subtitleSpacing < 14) throw new Error("Card subtitle copy cannot fit inside the canvas.")
-  return [
-    drawBox({ x: margin, y: top, width: 92, height: 8 }, theme.accentFfmpeg),
-    drawText(card.eyebrow, margin, top + 44, fitText(card.eyebrow, 36, available), theme.accentFfmpeg, true),
-    drawText(card.title, margin, top + 103, fitText(card.title, 76, available), theme.textFfmpeg, true),
-    ...card.subtitleLines.map((line, index) => drawText(
-      line, margin, top + 209 + index * subtitleSpacing, fitText(line, Math.min(40, subtitleSpacing - 4), available), theme.mutedFfmpeg,
-    )),
-    ...(badge ? badgeFilters(badge, size, theme) : []),
-  ]
+  const top = Math.round(size.height * (landscape ? 0.25 : 0.30))
+  const bottom = size.height - (landscape ? 88 : 160)
+  const titlePreferred = landscape ? 68 : 56
+  const titleMinimum = landscape ? 48 : 42
+  const subtitlePreferred = landscape ? 34 : 32
+  const subtitleMinimum = landscape ? 26 : 24
+  const eyebrowSize = 32
+  const eyebrowLines = wrapAtSize([card.eyebrow], eyebrowSize, available)
+  const eyebrowY = top + 40
+  const titleY = eyebrowY + eyebrowLines.length * 44 + 20
+  for (let reduction = 0; reduction <= titlePreferred - titleMinimum; reduction++) {
+    const titleSize = titlePreferred - reduction
+    const subtitleSize = Math.max(subtitleMinimum, subtitlePreferred - reduction)
+    const titleLines = wrapAtSize([card.title], titleSize, available)
+    const subtitles = wrapAtSize(card.subtitleLines, subtitleSize, available)
+    const titleSpacing = titleSize + 18
+    const subtitleSpacing = subtitleSize + 14
+    const subtitleY = titleY + titleLines.length * titleSpacing + 22
+    if (subtitleY + subtitles.length * subtitleSpacing > bottom) continue
+    return [
+      drawBox({ x: margin, y: top, width: 92, height: 8 }, theme.accentFfmpeg),
+      ...eyebrowLines.map((line, index) => drawText(line, margin, eyebrowY + index * 44, eyebrowSize, theme.accentFfmpeg, true)),
+      ...titleLines.map((line, index) => drawText(line, margin, titleY + index * titleSpacing, titleSize, theme.textFfmpeg, true)),
+      ...subtitles.map((line, index) => drawText(line, margin, subtitleY + index * subtitleSpacing, subtitleSize, theme.mutedFfmpeg)),
+      ...(badge ? badgeFilters(badge, size, theme) : []),
+    ]
+  }
+  throw new Error("Card copy cannot fit inside the canvas at a readable size.")
 }
 
 /** @param {number} value */
@@ -115,42 +189,55 @@ function evenFloor(value) {
   return Math.floor(value / 2) * 2
 }
 
-/** @param {number} center @param {number} extent @param {number} limit */
-function centeredOrigin(center, extent, limit) {
-  return Math.max(0, Math.min(evenFloor(center - extent / 2), limit - extent))
+/** @param {number} start @param {number} end @param {number} extent @param {number} limit @param {number} [safeInset] */
+function cropOrigin(start, end, extent, limit, safeInset = 0) {
+  const earliest = Math.max(0, Math.ceil((end - extent) / 2) * 2)
+  const latest = Math.min(evenFloor(start), limit - extent)
+  if (earliest > latest) return undefined
+  const centered = (start + end - extent) / 2
+  return Math.max(earliest, Math.min(evenFloor(Math.min(centered, start - safeInset)), latest))
 }
 
 /** @param {Rect} focus @param {FocusAnchor} anchor */
 function landscapeTransform(focus, anchor) {
   const area = expandRect(focus, anchor.padding ?? 64, SOURCE_SIZE.width, SOURCE_SIZE.height)
-  let units = Math.min(60, Math.ceil(Math.max((anchor.zoomScale ? 60 / anchor.zoomScale : 22), area.width / 32, area.height / 18)))
-  let x = 0
-  let y = 0
-  for (; units <= 60; units++) {
-    x = centeredOrigin(area.x + area.width / 2, units * 32, SOURCE_SIZE.width)
-    y = centeredOrigin(area.y + area.height / 2, units * 18, SOURCE_SIZE.height)
-    if (x <= area.x && y <= area.y && x + units * 32 >= area.x + area.width && y + units * 18 >= area.y + area.height) break
+  const firstUnits = Math.ceil(Math.max(anchor.zoomScale ? 60 / anchor.zoomScale : 22, area.width / 32, area.height / 18))
+  /** @type {Rect | undefined} */
+  let closest
+  for (let units = firstUnits; units <= 60; units++) {
+    const width = units * 32
+    const height = units * 18
+    const safeTop = 80 * height / SOURCE_SIZE.height
+    const x = cropOrigin(area.x, area.x + area.width, width, SOURCE_SIZE.width)
+    const y = cropOrigin(area.y, area.y + area.height, height, SOURCE_SIZE.height, Math.max(0, safeTop - (focus.y - area.y)))
+    if (x === undefined || y === undefined) continue
+    const crop = { x, y, width, height }
+    closest ??= crop
+    if (focus.y - y >= safeTop) return { crop, scale: { ...SOURCE_SIZE } }
+    if (anchor.minReadableWidth !== undefined && focus.width * SOURCE_SIZE.width / (width + 32) < anchor.minReadableWidth) break
   }
-  return { crop: { x, y, width: units * 32, height: units * 18 }, scale: { ...SOURCE_SIZE } }
+  return { crop: closest ?? { x: 0, y: 0, ...SOURCE_SIZE }, scale: { ...SOURCE_SIZE } }
 }
 
 /** @param {Rect | undefined} focus @param {FocusAnchor | undefined} anchor */
 function portraitTransform(focus, anchor) {
   const { width, height } = PORTRAIT_SIZE
-  const panel = { top: 210, height: 1540 }
+  const panel = { top: 230, height: 1470 }
   const area = focus && anchor?.crop9x16 !== false
     ? expandRect(focus, anchor?.padding ?? 56, SOURCE_SIZE.width, SOURCE_SIZE.height)
     : { x: 0, y: 0, ...SOURCE_SIZE }
   const zoom = anchor?.zoomScale
-  const cropWidth = Math.min(SOURCE_SIZE.width, Math.ceil(Math.max(area.width + 2, zoom ? SOURCE_SIZE.width / zoom : 300) / 2) * 2)
-  const cropHeight = Math.min(SOURCE_SIZE.height, Math.ceil(Math.max(area.height + 2, zoom ? SOURCE_SIZE.height / zoom : 260) / 2) * 2)
+  const cropWidth = Math.max(Math.ceil((area.x + area.width) / 2) * 2 - evenFloor(area.x),
+    Math.ceil((zoom ? SOURCE_SIZE.width / zoom : 300) / 2) * 2)
+  const cropHeight = Math.max(Math.ceil((area.y + area.height) / 2) * 2 - evenFloor(area.y),
+    Math.ceil((zoom ? SOURCE_SIZE.height / zoom : 260) / 2) * 2)
   const crop = {
-    x: centeredOrigin(area.x + area.width / 2, cropWidth, SOURCE_SIZE.width),
-    y: centeredOrigin(area.y + area.height / 2, cropHeight, SOURCE_SIZE.height),
+    x: cropOrigin(area.x, area.x + area.width, cropWidth, SOURCE_SIZE.width) ?? 0,
+    y: cropOrigin(area.y, area.y + area.height, cropHeight, SOURCE_SIZE.height) ?? 0,
     width: cropWidth, height: cropHeight,
   }
   const ratio = Math.min(width / crop.width, panel.height / crop.height)
-  const scale = { width: evenFloor(crop.width * ratio), height: evenFloor(crop.height * ratio) }
+  const scale = { width: Math.max(2, evenFloor(crop.width * ratio)), height: Math.max(2, evenFloor(crop.height * ratio)) }
   const pad = { width, height, x: evenFloor((width - scale.width) / 2), y: panel.top + evenFloor((panel.height - scale.height) / 2) }
   return { crop, scale, pad }
 }
@@ -170,6 +257,19 @@ function focusBounds(focus, transform, theme) {
   return resolveMasksForCanvas([mask], SOURCE_SIZE, transform).outputMasks[0]?.rect
 }
 
+/** @param {string} text @param {number} available */
+function portraitHeading(text, available) {
+  for (let size = 48; size >= 42; size -= 2) {
+    const lines = wrapAtSize([text], size, available)
+    if (lines.length <= 2) return { lines, size }
+  }
+  const size = 42
+  const [first, second] = wrapAtSize([text], size, available)
+  const characters = Array.from(second)
+  while (characters.length && textWidthInEm(characters.join("") + "…") * size > available) characters.pop()
+  return { lines: [first, characters.join("").trimEnd() + "…"], size }
+}
+
 /**
  * @param {ScenarioStep} step @param {StepCapture} capture @param {AspectRatio} aspectRatio @param {CanvasSize} size
  * @param {Theme} theme @param {string | undefined} badge @param {number} startFrame
@@ -177,6 +277,10 @@ function focusBounds(focus, transform, theme) {
  */
 export function buildStep(step, capture, aspectRatio, size, theme, badge, startFrame) {
   const vertical = aspectRatio === "9:16"
+  const holdFrames = toFrames((vertical ? step.verticalHoldSeconds ?? step.holdSeconds : step.holdSeconds) ?? 0)
+  if (holdFrames > MAX_HOLD_SECONDS * FPS) {
+    throw new Error("Step " + step.id + " exceeds the maximum hold/freeze limit of " + MAX_HOLD_SECONDS + " seconds.")
+  }
   const region = capture.focusRect ?? step.focus?.fallbackRect
   const focus = region && clampRect(region, SOURCE_SIZE.width, SOURCE_SIZE.height)
   if (focus && (!focus.width || !focus.height)) throw new Error("Focus rectangle is outside the capture canvas.")
@@ -198,15 +302,17 @@ export function buildStep(step, capture, aspectRatio, size, theme, badge, startF
     ...filterExpressions,
   ]
   if (vertical) {
+    const heading = portraitHeading(step.chapter ?? step.caption, size.width - 104)
     filters.push(
       drawBox({ x: 52, y: 58, width: 80, height: 8 }, theme.accentFfmpeg),
-      drawText(step.chapter ?? step.caption, 52, 94, fitText(step.chapter ?? step.caption, 52, size.width - 104), theme.textFfmpeg, true),
+      ...heading.lines.map((line, index) => drawText(line, 52, 86 + index * 58, heading.size, theme.textFfmpeg, true)),
     )
   }
   if (badge && step.resultProvenance === "fixture") {
-    filters.push(...badgeFilters(badge, size, theme, outputMasks.map(mask => mask.rect), transform.crop))
+    const avoid = highlight && (transform.crop || (highlight.width <= size.width * 0.75 && highlight.height <= size.height * 0.75))
+      ? [highlight] : []
+    filters.push(...badgeFilters(badge, size, theme, outputMasks.map(mask => mask.rect), transform.crop, avoid))
   }
-  const holdFrames = toFrames((vertical ? step.verticalHoldSeconds ?? step.holdSeconds : step.holdSeconds) ?? 0)
   return {
     kind: "step", stepId: step.id, resultProvenance: capture.resultProvenance, transform, outputMasks, filters,
     sourceStartFrame: capture.readyFrame, sourceEndFrame: capture.endFrame, holdFrames,

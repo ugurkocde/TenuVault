@@ -6,7 +6,8 @@ import { join } from "node:path"
 import { test } from "node:test"
 import { validateCaptureManifest, validateScenarioContract } from "../lib/contract.mjs"
 import { MissingMandatoryMaskError, resolveMasksForCanvas, scanTextForLeaks, verifyMaskPixelsInPng } from "../lib/redaction.mjs"
-import { buildEditTimeline, renderTimeline, sha256File } from "../lib/timeline-editor.mjs"
+import { getTheme } from "../lib/theme-tokens.mjs"
+import { buildEditTimeline, cardFilters, renderTimeline, sha256File, wrapTextLines } from "../lib/timeline-editor.mjs"
 
 /** @import { CaptureManifest, ScenarioSpec } from "../types.ts" */
 
@@ -30,6 +31,11 @@ const spec = {
 function captureManifest() {
   return {
     schemaVersion: 1, scenarioId: spec.id, mode: spec.mode, fps: 30, width: 1920, height: 1080,
+    appBuild: {
+      packageVersion: "1.0.0", gitCommit: "a".repeat(40), gitDirty: false,
+      mainEntrySha256: "2".repeat(64), preloadEntrySha256: "3".repeat(64),
+      rendererIndexSha256: "4".repeat(64), rendererAssetsSha256: "5".repeat(64),
+    },
     sourceVideo: "source.mp4", sourceSha256: "1".repeat(64), totalFrames: 15,
     capturedAt: "2025-01-01T00:00:00Z", toolVersions: {},
     markers: [{ type: "ready", stepId: "list", frame: 5, timeSeconds: 5 / 30, readyOk: true, spinnerCount: 0 }],
@@ -59,6 +65,69 @@ test("scenario and capture gates require provenance, disclosures, readiness and 
   assert.deepEqual(scanTextForLeaks("sig=secret Fabrikam Inc lab-vm client@example.org", { denylist: ["Fabrikam Inc"] }).findings.map(f => f.kind), [
     "email", "secret", "metadata",
   ])
+})
+
+test("capture manifests require complete build provenance", () => {
+  const valid = captureManifest()
+  assert.equal(validateCaptureManifest(spec, valid).ok, true)
+  const { appBuild, ...missing } = valid
+  for (const appBuildValue of [
+    undefined,
+    { ...appBuild, packageVersion: "" },
+    { ...appBuild, gitCommit: "wrong" },
+    { ...appBuild, gitDirty: "false" },
+    { ...appBuild, rendererAssetsSha256: "g".repeat(64) },
+  ]) {
+    const malformed = appBuildValue === undefined ? missing : { ...missing, appBuild: appBuildValue }
+    // Exercise untrusted JSON without weakening the type of the valid fixture.
+    const result = validateCaptureManifest(spec, JSON.parse(JSON.stringify(malformed)))
+    assert.equal(result.ok, false)
+    assert.match(result.errors.join("\n"), /valid appBuild identity/)
+  }
+})
+
+test("scenario validation and timeline editing reject holds over three seconds", () => {
+  for (const field of ["holdSeconds", "verticalHoldSeconds"]) {
+    const scenario = { ...spec, steps: [{ ...spec.steps[0], [field]: 4 }] }
+    const result = validateScenarioContract(scenario)
+    assert.equal(result.ok, false, field)
+    const error = /maximum hold\/freeze limit of 3 seconds/
+    assert.match(result.errors.join("\n"), error)
+    assert.throws(() => buildEditTimeline(scenario, captureManifest(), {
+      aspectRatio: field === "holdSeconds" ? "16:9" : "9:16",
+    }), error)
+  }
+})
+
+test("long card copy wraps at readable sizes in landscape and portrait", () => {
+  assert.deepEqual(wrapTextLines("  Review   long\ncard copy  ", 12), ["Review long", "card copy"])
+  assert.deepEqual(wrapTextLines("configuration", 6), ["config", "uratio", "n"])
+  const theme = getTheme("app-charcoal-coral")
+  assert.ok(!("readOnly" in theme))
+  const card = {
+    ...spec.intro,
+    title: "Review the backup results and check which policy settings changed since the previous run",
+    subtitleLines: ["Compare each changed setting with the previous backup and review any warnings before sharing the results with your team."],
+  }
+  for (const [width, height, minTitleSize, minSubtitleSize] of [[1920, 1080, 48, 26], [1080, 1920, 42, 24]]) {
+    const filters = cardFilters(card, { width, height }, theme)
+    /** @type {Array<[string, string, number]>} */
+    const copyStyles = [
+      [card.title, theme.textFfmpeg, minTitleSize],
+      [card.subtitleLines[0], theme.mutedFfmpeg, minSubtitleSize],
+    ]
+    for (const [copy, color, minimum] of copyStyles) {
+      const lines = filters.filter(filter => filter.endsWith(":fontcolor=" + color))
+      assert.ok(lines.length > 1, `${width}×${height} should wrap: ${copy}`)
+      const text = lines.map(filter => {
+        const match = /:text='(.+)':expansion=none:.*:fontsize=(\d+):fontcolor=/.exec(filter)
+        assert.ok(match, filter)
+        assert.ok(Number(match[2]) >= minimum, filter)
+        return match[1]
+      })
+      assert.equal(text.join(" "), copy)
+    }
+  }
 })
 
 test("both exports use the trimmed frame clock, paint the poster mask, and clean up interrupted exports", { timeout: 90000 }, async () => {

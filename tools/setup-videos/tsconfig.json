@@ -16,6 +16,7 @@
     "cli.mjs",
     "lib/contract.mjs",
     "lib/theme-tokens.mjs",
+    "lib/toolchain.mjs",
     "lib/redaction.mjs",
     "lib/timeline-editor.mjs",
     "lib/electron-host.mjs",

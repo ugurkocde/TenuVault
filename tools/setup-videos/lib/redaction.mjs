@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process"
+import { execFile, spawn } from "node:child_process"
 import { open } from "node:fs/promises"
 import { promisify } from "node:util"
 
@@ -167,6 +167,29 @@ async function pngSize(pngPath) {
   }
 }
 
+/** @param {Rect} rect */
+function maskCrop(rect) {
+  const safeRect = integerRect(rect)
+  const insetX = Math.min(2, Math.floor((safeRect.width - 1) / 2))
+  const insetY = Math.min(2, Math.floor((safeRect.height - 1) / 2))
+  const width = safeRect.width - 2 * insetX
+  const height = safeRect.height - 2 * insetY
+  return {
+    frameBytes: width * height * 4,
+    filter: "format=rgba,crop=" + [width, height, safeRect.x + insetX, safeRect.y + insetY].join(":") + ":exact=1",
+  }
+}
+
+/** @param {Buffer} pixels @param {Buffer} expected @param {number} [frameBytes] */
+function maskMatchRatio(pixels, expected, frameBytes = pixels.length) {
+  let matches = 0
+  for (let i = 0; i + 3 < pixels.length; i += 4) {
+    if (pixels[i + 3] === 255 && Math.abs(pixels[i] - expected[0]) <= 18
+        && Math.abs(pixels[i + 1] - expected[1]) <= 18 && Math.abs(pixels[i + 2] - expected[2]) <= 18) matches++
+  }
+  return matches / (frameBytes / 4)
+}
+
 /**
  * Sample RGB plus alpha so an invisible fill cannot pass on color alone.
  * @param {string} ffmpegPath @param {string} pngPath
@@ -181,23 +204,190 @@ export async function verifyMaskPixelsInPng(ffmpegPath, pngPath, maskRects) {
       results.push({ id, ok: false, matchRatio: 0 })
       continue
     }
-    const safeRect = integerRect(rect)
-    const insetX = Math.min(2, Math.floor((safeRect.width - 1) / 2))
-    const insetY = Math.min(2, Math.floor((safeRect.height - 1) / 2))
-    const width = safeRect.width - 2 * insetX
-    const height = safeRect.height - 2 * insetY
-    const filter = "format=rgba,crop=" + [width, height, safeRect.x + insetX, safeRect.y + insetY].join(":") + ":exact=1"
+    const { frameBytes, filter } = maskCrop(rect)
     const { stdout } = await exec(ffmpegPath, [
       "-v", "error", "-filter_threads", "1", "-i", pngPath, "-vf", filter,
       "-frames:v", "1", "-c:v", "rawvideo", "-threads", "1", "-f", "rawvideo", "pipe:1",
-    ], { encoding: "buffer", maxBuffer: width * height * 4 + 16384 })
+    ], { encoding: "buffer", maxBuffer: frameBytes + 16384 })
     const expected = Buffer.from(fill.replace(/^(?:#|0x)/i, ""), "hex")
-    let matches = 0
-    for (let i = 0; i + 3 < stdout.length; i += 4) {
-      if (stdout[i + 3] === 255 && expected.every((channel, offset) => Math.abs(channel - stdout[i + offset]) <= 18)) matches++
-    }
-    const matchRatio = matches / (width * height)
-    results.push({ id, ok: stdout.length === width * height * 4 && matchRatio > 0.95, matchRatio })
+    const matchRatio = maskMatchRatio(stdout, expected, frameBytes)
+    results.push({ id, ok: stdout.length === frameBytes && matchRatio > 0.95, matchRatio })
   }
   return { ok: results.every(result => result.ok), results }
+}
+
+/**
+ * A callback sees one complete frame at a time. Awaiting callbacks applies
+ * backpressure to FFmpeg while a still is decoded and compared.
+ * @param {string} ffmpegPath @param {string} input @param {string} filter
+ * @param {number} frameBytes @param {(pixels: Buffer) => void | Promise<void>} onFrame @param {number} [limit]
+ */
+async function decodeRawFrames(ffmpegPath, input, filter, frameBytes, onFrame, limit) {
+  const frame = Buffer.allocUnsafe(frameBytes)
+  const child = spawn(ffmpegPath, [
+    "-hide_banner", "-v", "error", "-nostdin", "-filter_threads", "1", "-protocol_whitelist", "file",
+    "-i", input, "-map", "0:v:0", "-vf", filter, "-fps_mode", "passthrough",
+    ...(limit === undefined ? [] : ["-frames:v", String(limit)]),
+    "-threads", "1", "-f", "rawvideo", "pipe:1",
+  ], { stdio: ["ignore", "pipe", "ignore"] })
+  /** @type {Error | undefined} */
+  let failure
+  const closed = new Promise(resolve => {
+    child.once("error", error => { failure = error })
+    child.once("close", resolve)
+  })
+
+  let frameOffset = 0
+  try {
+    for await (const chunk of child.stdout) {
+      let chunkOffset = 0
+      while (chunkOffset < chunk.length) {
+        const copied = chunk.copy(frame, frameOffset, chunkOffset, chunkOffset + frameBytes - frameOffset)
+        frameOffset += copied
+        chunkOffset += copied
+        if (frameOffset === frameBytes) {
+          await onFrame(frame)
+          frameOffset = 0
+        }
+      }
+    }
+  } finally {
+    if (!child.stdout.readableEnded) child.kill()
+    await closed
+  }
+  if (failure || await closed !== 0) throw new Error("FFmpeg could not decode the requested frames.")
+  if (frameOffset > 0) throw new Error("FFmpeg returned a partial frame.")
+}
+
+/** @typedef {{ stepId: string, startFrame: number, endFrame: number, outputMasks: ResolvedMask[] }} MaskedSegment */
+/** @typedef {{ stepId: string, frame: number, maskId: string, matchRatio: number, reason: string }} MaskFrameFailure */
+
+/** @param {string} ffmpegPath @param {string} videoPath @param {MaskedSegment[]} segments */
+export async function verifyMaskPixelsInVideoFrames(ffmpegPath, videoPath, segments) {
+  /** @type {MaskFrameFailure[]} */
+  const failures = []
+  let checkedFrames = 0
+  let checkedRegions = 0
+  let coveredEnd = 0
+  for (const { stepId, startFrame, endFrame, outputMasks } of [...segments].sort((a, b) => a.startFrame - b.startFrame)) {
+    let segmentChecked = 0
+    for (const { id: maskId, rect, fill } of outputMasks) {
+      if (!Number.isSafeInteger(startFrame) || !Number.isSafeInteger(endFrame) || startFrame < 0 || endFrame <= startFrame
+          || !isRect(rect) || rect.x < 0 || rect.y < 0 || !isOpaqueFill(fill)) {
+        failures.push({ stepId, frame: startFrame, maskId, matchRatio: 0, reason: "Invalid mask or frame range." })
+        continue
+      }
+      const { frameBytes, filter } = maskCrop(rect)
+      const expected = Buffer.from(fill.replace(/^(?:#|0x)/i, ""), "hex")
+      const trim = "trim=start_frame=" + startFrame + ":end_frame=" + endFrame
+      let frame = startFrame
+      /** @type {string | undefined} */
+      let reason
+      try {
+        await decodeRawFrames(ffmpegPath, videoPath, trim + "," + filter, frameBytes, pixels => {
+          if (frame < endFrame) {
+            const matchRatio = maskMatchRatio(pixels, expected)
+            if (matchRatio <= 0.95) failures.push({ stepId, frame, maskId, matchRatio, reason: "Mask fill did not cover enough pixels." })
+            checkedRegions++
+          }
+          frame++
+        })
+      } catch (error) {
+        reason = error instanceof Error ? error.message : "Frame decoding failed."
+      }
+      if (!reason && frame !== endFrame) {
+        reason = "Expected " + (endFrame - startFrame) + " decoded frames, received " + (frame - startFrame) + "."
+      }
+      if (reason) failures.push({ stepId, frame: Math.min(frame, endFrame - 1), maskId, matchRatio: 0, reason })
+      segmentChecked = Math.max(segmentChecked, Math.min(frame, endFrame) - startFrame)
+    }
+    if (segmentChecked) {
+      const checkedEnd = startFrame + segmentChecked
+      checkedFrames += Math.max(0, checkedEnd - Math.max(startFrame, coveredEnd))
+      coveredEnd = Math.max(coveredEnd, checkedEnd)
+    }
+  }
+  return { ok: failures.length === 0, checkedFrames, checkedRegions, failures }
+}
+
+/** @typedef {{ label: string, frame: number, pngPath: string, width: number, height: number }} StillTarget */
+/** @typedef {{ label: string, frame: number, reason: string }} StillMismatch */
+
+/** @param {Buffer} still @param {Buffer} video */
+function stillMatches(still, video) {
+  let matchedPixels = 0
+  let totalDifference = 0
+  for (let i = 0; i < video.length; i += 3) {
+    const red = Math.abs(still[i] - video[i])
+    const green = Math.abs(still[i + 1] - video[i + 1])
+    const blue = Math.abs(still[i + 2] - video[i + 2])
+    if (red <= 2 && green <= 2 && blue <= 2) matchedPixels++
+    totalDifference += red + green + blue
+  }
+  return matchedPixels / (video.length / 3) >= 0.9995 && totalDifference / video.length <= 0.5
+}
+
+/** @param {string} ffmpegPath @param {string} videoPath @param {StillTarget[]} targets */
+export async function compareStillFilesToVideoFrames(ffmpegPath, videoPath, targets) {
+  /** @type {Map<StillTarget, StillMismatch>} */
+  const mismatches = new Map()
+  /** @param {StillTarget} target @param {string} reason */
+  const mismatch = (target, reason) => {
+    if (!mismatches.has(target)) mismatches.set(target, { label: target.label, frame: target.frame, reason })
+  }
+  /** @type {Map<number, StillTarget[]>} */
+  const grouped = new Map()
+  const size = targets.find(target => validSize(target) && Number.isSafeInteger(target.frame) && target.frame >= 0)
+  for (const target of targets) {
+    if (!size || !Number.isSafeInteger(target.frame) || target.frame < 0
+        || target.width !== size.width || target.height !== size.height) {
+      mismatch(target, "Invalid frame index or inconsistent still dimensions.")
+      continue
+    }
+    const group = grouped.get(target.frame) ?? []
+    group.push(target)
+    grouped.set(target.frame, group)
+  }
+  if (!size) return { ok: mismatches.size === 0, checked: 0, mismatches: [...mismatches.values()] }
+  const frameBytes = size.width * size.height * 3
+  const frames = [...grouped.keys()].sort((a, b) => a - b)
+  const expression = frames.map(frame => "eq(n\\," + frame + ")").join("+")
+  let index = 0
+  let checked = 0
+  try {
+    await decodeRawFrames(ffmpegPath, videoPath, "select=" + expression + ",format=rgb24", frameBytes, async pixels => {
+      const group = grouped.get(frames[index++])
+      if (!group) throw new Error("FFmpeg returned extra frame data.")
+      for (const target of group) {
+        try {
+          const png = await pngSize(target.pngPath)
+          if (png.width !== target.width || png.height !== target.height) {
+            mismatch(target, "PNG dimensions do not match the expected frame.")
+            continue
+          }
+          const { stdout } = await exec(ffmpegPath, [
+            "-hide_banner", "-v", "error", "-nostdin", "-filter_threads", "1", "-protocol_whitelist", "file",
+            "-i", target.pngPath, "-vf", "format=rgb24", "-frames:v", "1", "-threads", "1", "-f", "rawvideo", "pipe:1",
+          ], { encoding: "buffer", maxBuffer: frameBytes + 16384 })
+          if (stdout.length !== frameBytes) {
+            mismatch(target, "PNG returned an unexpected number of pixel bytes.")
+            continue
+          }
+          checked++
+          if (!stillMatches(stdout, pixels)) mismatch(target, "PNG pixels do not match the video frame.")
+        } catch {
+          mismatch(target, "FFmpeg could not decode the PNG.")
+        }
+      }
+    }, frames.length)
+    for (const frame of frames.slice(index)) {
+      for (const target of grouped.get(frame) ?? []) mismatch(target, "FFmpeg did not return the requested video frame.")
+    }
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : "Video frame decoding failed."
+    for (const target of grouped.values()) {
+      for (const still of target) mismatch(still, reason)
+    }
+  }
+  return { ok: mismatches.size === 0, checked, mismatches: [...mismatches.values()] }
 }

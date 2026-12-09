@@ -1,19 +1,19 @@
 import { execFile } from "node:child_process"
-import { mkdtemp, readFile, rm, stat } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { basename, dirname, join, resolve } from "node:path"
+import { readFile, readdir, realpath, stat } from "node:fs/promises"
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
 import { isDeepStrictEqual, promisify } from "node:util"
-import { FLAGSHIP_VERTICAL_IDS, validateCaptureManifest, validateScenarioContract } from "./contract.mjs"
+import { FLAGSHIP_VERTICAL_IDS, MAX_HOLD_SECONDS, validateCaptureManifest, validateScenarioContract } from "./contract.mjs"
 import { verifyFastStart } from "./mp4-boxes.mjs"
-import { drawBox, isInsideCanvas, isOpaqueFill, isRect, resolveMasksForCanvas, scanTextForLeaks, verifyMaskPixelsInPng } from "./redaction.mjs"
+import { compareStillFilesToVideoFrames, drawBox, isInsideCanvas, isOpaqueFill, isRect, resolveMasksForCanvas, scanTextForLeaks, verifyMaskPixelsInPng, verifyMaskPixelsInVideoFrames } from "./redaction.mjs"
 import { getTheme } from "./theme-tokens.mjs"
-import { badgeFilters, buildStep, escapeVtt, timestamp, transformFilters } from "./timeline-editor.mjs"
+import { buildStep, cardFilters, escapeVtt, timestamp, transformFilters } from "./timeline-editor.mjs"
 import { verifyDocsEmbed } from "./verify-embed.mjs"
 
 /** @import { AspectRatio, CanvasSize, CaptureManifest, EditTimeline, ResolvedMask, ScenarioSpec, VerificationReport } from "../types.ts" */
 /** @typedef {{ spec: ScenarioSpec, outputDir: string, baseName: string, aspectRatio?: AspectRatio,
  *   captureManifestPath?: string, skipDurationBounds?: boolean, verifyEmbed?: boolean,
- *   desktopStillPath?: string, mobileStillPath?: string, sampleTimeSeconds?: number }} VerifyOptions */
+ *   desktopStillPath?: string, mobileStillPath?: string, desktopCuesDir?: string, mobileCuesDir?: string,
+ *   sampleTimeSeconds?: number }} VerifyOptions */
 /** @typedef {Extract<EditTimeline["segments"][number], { kind: "step" }>} StepSegment */
 /** @typedef {{ codec_name: string, codec_type: string, width: number, height: number,
  *   pix_fmt: string, r_frame_rate: string, nb_frames?: string, tags?: Record<string, string> }} Stream */
@@ -105,6 +105,8 @@ function verifyTimeline(timeline, { spec, aspectRatio = "16:9", skipDurationBoun
       || !Array.isArray(timeline.cutBoundaries) || timeline.segments.length !== steps.length + 2
       || timeline.cues.length !== steps.length) throw new Error("Timeline segments, cues, chapters, or cuts are incomplete.")
   const sourceSize = { width: 1920, height: 1080 }
+  const size = { width, height }
+  const badge = needsDisclosure ? spec.disclosure?.badgeText : undefined
   let previousEnd = 0
   const chapters = [{ frame: 0, title: spec.intro.title }]
   const cuts = []
@@ -119,6 +121,9 @@ function verifyTimeline(timeline, { spec, aspectRatio = "16:9", skipDurationBoun
     if (index === 0 || index === timeline.segments.length - 1) {
       const expectedKind = index === 0 ? "intro" : "outro"
       if (segment.kind !== expectedKind) throw new Error("Timeline is missing its " + expectedKind + " card.")
+      if (!isDeepStrictEqual(segment.filters, cardFilters(spec[expectedKind], size, theme, badge))) {
+        throw new Error("Timeline " + expectedKind + " card filters differ from the scenario.")
+      }
       continue
     }
     const step = steps[index - 1]
@@ -127,6 +132,7 @@ function verifyTimeline(timeline, { spec, aspectRatio = "16:9", skipDurationBoun
         || cue.stepId !== step.id || cue.text !== step.caption || cue.startFrame !== segment.startFrame || cue.endFrame !== segment.endFrame
         || ![segment.sourceStartFrame, segment.sourceEndFrame, segment.holdFrames].every(Number.isSafeInteger)
         || segment.sourceStartFrame < 0 || segment.sourceEndFrame <= segment.sourceStartFrame || segment.holdFrames < 0
+        || segment.holdFrames > MAX_HOLD_SECONDS * 30
         || segment.sourceEndFrame - segment.sourceStartFrame + segment.holdFrames !== segment.endFrame - segment.startFrame) {
       throw new Error("Timeline step, provenance, source frames, or caption cue differs from the scenario.")
     }
@@ -148,13 +154,6 @@ function verifyTimeline(timeline, { spec, aspectRatio = "16:9", skipDurationBoun
         if (mask.required && !segment.outputMasks.some(resolved => resolved.id === mask.id && resolved.selector === mask.selector)) {
           throw new Error("Timeline is missing required output mask " + mask.id + ".")
         }
-      }
-    }
-    if (segment.resultProvenance === "fixture") {
-      const badge = timeline.disclosure?.badgeText
-      if (!badge || !badgeFilters(badge, timeline, theme, segment.outputMasks.map(mask => mask.rect), transform.crop)
-        .every(filter => segment.filters.includes(filter))) {
-        throw new Error("Fixture step is missing its simulated disclosure badge filters.")
       }
     }
     if (step.chapter) chapters.push({ frame: segment.startFrame, title: step.chapter })
@@ -201,14 +200,15 @@ function verifyPrivacy(text, label) {
   }
 }
 
-/** @param {StepSegment} segment @param {CaptureManifest} manifest @param {EditTimeline} timeline @param {ScenarioSpec} spec */
-function verifyStepCapture(segment, manifest, timeline, spec) {
+/** @param {StepSegment} segment @param {CaptureManifest} manifest @param {EditTimeline} timeline @param {ScenarioSpec} spec @param {string} [badge] */
+function verifyStepCapture(segment, manifest, timeline, spec, badge) {
   const capture = manifest.stepCaptures.find(step => step.stepId === segment.stepId)
   const step = spec.steps.find(step => step.id === segment.stepId)
   if (!step || !capture) throw new Error("Timeline step has no matching capture.")
   const theme = getTheme(spec.theme)
+  // buildStep reconstructs the disclosure badge using the capture's focus and output masks.
   const expected = buildStep(step, capture, timeline.aspectRatio, { width: timeline.width, height: timeline.height },
-    theme, spec.disclosure?.badgeText, segment.startFrame)
+    theme, badge, segment.startFrame)
   if (!isDeepStrictEqual(segment, expected)) {
     throw new Error("Timeline step frames, crop, resolved masks, or filters differ from the capture.")
   }
@@ -222,53 +222,105 @@ export async function verifyStillMasks(path, masks, label) {
   }
 }
 
+/** @param {string} root @param {string} candidate */
+function isWithin(root, candidate) {
+  const offset = relative(root, candidate)
+  return !isAbsolute(offset) && offset !== ".." && !offset.startsWith(".." + sep)
+}
+
+/** @param {string} dir */
+async function verifyBundleContents(dir) {
+  for (const entry of await readdir(dir, { withFileTypes: true })) {
+    const path = join(dir, entry.name)
+    if (/^(capture|capture-manifest\.json|.*-raw\.mp4)$/i.test(entry.name) || /dom[-_]?audit/i.test(entry.name)) {
+      throw new Error("Capture or DOM audit artifact in publishable bundle: " + entry.name)
+    }
+    if (entry.isDirectory()) await verifyBundleContents(path)
+    else if (!entry.isFile()) throw new Error("Publishable bundle entries must be regular files or directories: " + entry.name)
+    else if (/\.json$/i.test(entry.name)) {
+      const contents = await readFile(path, "utf8")
+      let hasDomAudit = false
+      try {
+        JSON.parse(contents, (key, value) => {
+          if (key === "domAuditText") hasDomAudit = true
+          return value
+        })
+      } catch {
+        throw new Error("Invalid JSON in publishable bundle: " + entry.name)
+      }
+      if (hasDomAudit) throw new Error("DOM audit key in publishable JSON: " + entry.name)
+    }
+  }
+}
+
+/** @param {string} outputDir @param {string | undefined} manifestPath @param {CaptureManifest | undefined} capture */
+async function verifyBundleBoundary(outputDir, manifestPath, capture) {
+  const out = resolve(outputDir)
+  const realOut = await realpath(out)
+  if (manifestPath) {
+    const manifest = resolve(manifestPath)
+    if (isWithin(out, manifest) || isWithin(realOut, await realpath(manifest))) {
+      throw new Error("Capture manifest must be outside the publishable bundle.")
+    }
+    if (capture) {
+      const source = resolve(dirname(manifest), capture.sourceVideo)
+      const realSource = await realpath(source).catch(error => {
+        if (error.code !== "ENOENT") throw error
+        return source
+      })
+      if (isWithin(out, source) || isWithin(realOut, realSource)) {
+        throw new Error("Source capture video must be outside the publishable bundle.")
+      }
+    }
+  }
+  await verifyBundleContents(out)
+}
+
 /**
  * @param {EditTimeline} timeline @param {string} video @param {string} basePath
  * @param {(label: string, run: () => void | Promise<void>) => Promise<void>} check
+ * @param {boolean} videoValid
  */
-async function verifyStills(timeline, video, basePath, check) {
-  const dir = await mkdtemp(join(tmpdir(), "tenuvault-verify-"))
-  try {
-    const boundaryPaths = new Map()
-    const stillDir = join(dirname(basePath), "boundaries")
-    const baseName = basename(basePath)
-    for (const [index, boundary] of timeline.cutBoundaries.entries()) {
-      for (const [frame, side] of /** @type {const} */ ([[boundary.beforeFrame, "before"], [boundary.afterFrame, "after"]])) {
-        const name = baseName + "-cut-" + String(index + 1).padStart(2, "0") + "-" + side + ".png"
-        const path = join(stillDir, name)
-        boundaryPaths.set(frame, path)
-        await check(name, () => verifyPng(path, timeline))
-      }
+async function verifyStills(timeline, video, basePath, check, videoValid) {
+  const { width, height, posterFrame } = timeline
+  const root = dirname(basePath)
+  const baseName = basename(basePath)
+  const poster = { label: "Poster PNG", pngPath: basePath + "-poster.png", frame: posterFrame, width, height }
+  const targets = [poster]
+  const maskTargets = [poster]
+  for (const [index, boundary] of timeline.cutBoundaries.entries()) {
+    for (const [frame, side] of /** @type {const} */ ([[boundary.beforeFrame, "before"], [boundary.afterFrame, "after"]])) {
+      const label = baseName + "-cut-" + String(index + 1).padStart(2, "0") + "-" + side + ".png"
+      targets.push({ label, frame, pngPath: join(root, "boundaries", label), width, height })
     }
-    for (const segment of timeline.segments) {
-      if (segment.kind !== "step") continue
-      const { startFrame, endFrame, outputMasks, stepId } = segment
-      const frames = new Set([startFrame, Math.floor((startFrame + endFrame) / 2), endFrame - 1])
-      for (const frame of frames) {
-        const boundary = boundaryPaths.get(frame)
-        const label = stepId + " frame " + frame
-        await check(label, async () => {
-          const path = boundary ?? join(dir, "frame-" + frame + ".png")
-          if (!boundary) await extractVideoFrame(video, frame, path)
-          if (outputMasks.length) await verifyStillMasks(path, outputMasks, label)
-          else if (!boundary) await verifyPng(path, timeline)
-        })
-      }
-      if (startFrame <= timeline.posterFrame && timeline.posterFrame < endFrame && outputMasks.length) {
-        await check("Poster mask pixels", () => verifyStillMasks(basePath + "-poster.png", outputMasks, "Poster"))
-      }
-    }
-    for (const still of timeline.evidenceStills) {
-      const name = still.name.endsWith(".png") ? still.name : still.name + ".png"
-      const path = join(dirname(basePath), name)
-      await check("Evidence " + name, async () => {
-        await verifyPng(path, timeline)
-        const segment = timeline.segments.find(segment => segment.startFrame <= still.frame && still.frame < segment.endFrame)
-        if (segment?.kind === "step" && segment.outputMasks.length) await verifyStillMasks(path, segment.outputMasks, name)
-      })
-    }
-  } finally {
-    await rm(dir, { recursive: true, force: true })
+  }
+  for (const still of timeline.evidenceStills) {
+    const name = still.name.endsWith(".png") ? still.name : still.name + ".png"
+    const target = { label: "Evidence " + name, frame: still.frame, pngPath: join(root, name), width, height }
+    targets.push(target)
+    maskTargets.push(target)
+  }
+  /** @type {typeof targets} */
+  const validated = []
+  for (const target of targets) {
+    await check(target.label, async () => {
+      await verifyPng(target.pngPath, timeline)
+      validated.push(target)
+    })
+  }
+  if (videoValid && validated.length === targets.length) {
+    await check("Stills match MP4", async () => {
+      const comparison = await compareStillFilesToVideoFrames(executable("ffmpeg"), video, targets)
+      if (!comparison.ok) throw new Error(comparison.mismatches.map(({ label, frame, reason }) =>
+        `${label} frame ${frame}: ${reason}`).join("\n"))
+    })
+  }
+  for (const target of maskTargets) {
+    if (!validated.includes(target)) continue
+    const segment = timeline.segments.find(segment => segment.startFrame <= target.frame && target.frame < segment.endFrame)
+    if (segment?.kind !== "step" || !segment.outputMasks.length) continue
+    const label = target === poster ? "Poster" : target.label
+    await check(label + " mask pixels", () => verifyStillMasks(target.pngPath, segment.outputMasks, label))
   }
 }
 
@@ -289,6 +341,10 @@ export async function verifyExport(options) {
       report.errors.push(label + ": " + (error instanceof Error ? error.message : String(error)))
     }
   }
+  const manifestPath = captureManifestPath?.trim() ? captureManifestPath : undefined
+  if (!manifestPath) await check("Capture manifest", () => {
+    throw new Error("Capture manifest path is required for acceptance verification.")
+  })
   if (!/^[a-z0-9][a-z0-9_-]*$/i.test(baseName) || (aspectRatio !== "16:9" && aspectRatio !== "9:16")) {
     report.errors.push("Invalid export base name or aspect ratio.")
     return report
@@ -299,6 +355,24 @@ export async function verifyExport(options) {
     return report
   }
   report.warnings.push(...contract.warnings)
+  /** @type {CaptureManifest | undefined} */
+  let capture
+  if (manifestPath) {
+    await check("Capture manifest", async () => {
+      const parsed = /** @type {CaptureManifest} */ (JSON.parse(await readFile(resolve(manifestPath), "utf8")))
+      const validation = validateCaptureManifest(spec, parsed)
+      if (!validation.ok) throw new Error(validation.errors.join("\n"))
+      if (typeof parsed.sourceVideo !== "string" || !parsed.sourceVideo.trim()) {
+        throw new Error("Capture manifest sourceVideo is required.")
+      }
+      capture = parsed
+      if (parsed.domAuditText !== undefined && (!Array.isArray(parsed.domAuditText)
+          || parsed.domAuditText.some(line => typeof line !== "string"))) throw new Error("Capture DOM audit must be an array of strings.")
+      for (const line of parsed.domAuditText ?? []) verifyPrivacy(line, "Capture DOM audit")
+    })
+  }
+  await check("Bundle boundary", () => verifyBundleBoundary(outputDir, manifestPath, capture))
+  if (!checks["Capture manifest"] || !checks["Bundle boundary"]) return report
   const basePath = resolve(outputDir, baseName)
   const video = basePath + ".mp4"
   const poster = basePath + "-poster.png"
@@ -327,26 +401,14 @@ export async function verifyExport(options) {
       timeline = parsed
     })
   }
-  /** @type {CaptureManifest | undefined} */
-  let capture
-  if (captureManifestPath) {
-    await check("Capture manifest", async () => {
-      const parsed = /** @type {CaptureManifest} */ (JSON.parse(await readFile(resolve(captureManifestPath), "utf8")))
-      const validation = validateCaptureManifest(spec, parsed)
-      if (!validation.ok) throw new Error(validation.errors.join("\n"))
-      if (parsed.domAuditText !== undefined && (!Array.isArray(parsed.domAuditText)
-          || parsed.domAuditText.some(line => typeof line !== "string"))) throw new Error("Capture DOM audit must be an array of strings.")
-      for (const line of parsed.domAuditText ?? []) verifyPrivacy(line, "Capture DOM audit")
-      capture = parsed
-    })
-  }
   if (!timeline) return report
   const edit = timeline
+  const disclosureBadge = contract.requiresSimulatedDisclosure ? spec.disclosure?.badgeText : undefined
   if (capture) {
     const manifest = capture
     await check("Timeline matches capture", () => {
       if (edit.sourceSha256.toLowerCase() !== manifest.sourceSha256.toLowerCase()) throw new Error("Capture source SHA-256 differs from the timeline.")
-      for (const segment of edit.segments) if (segment.kind === "step") verifyStepCapture(segment, manifest, edit, spec)
+      for (const segment of edit.segments) if (segment.kind === "step") verifyStepCapture(segment, manifest, edit, spec, disclosureBadge)
     })
   }
   if (checks[baseName + ".mp4"]) await check("MP4 hygiene", () => verifyVideo(video, edit))
@@ -370,23 +432,33 @@ export async function verifyExport(options) {
       if (!transcript.includes(cue.text)) throw new Error("Transcript is missing a timeline cue.")
     }
   })
-  if (checks[baseName + "-poster.png"]) await check("Poster PNG", () => verifyPng(poster, edit))
   if (checks["MP4 hygiene"]) {
-    const errorsBefore = report.errors.length
-    await check("Cut boundaries and masks", () => verifyStills(edit, video, basePath, check))
-    checks["Cut boundaries and masks"] = errorsBefore === report.errors.length
+    await check("MP4 masked segments", async () => {
+      const maskedSegments = edit.segments.filter(
+        /** @returns {segment is StepSegment} */
+        segment => segment.kind === "step" && segment.outputMasks.length > 0,
+      )
+      const verification = await verifyMaskPixelsInVideoFrames(executable("ffmpeg"), video, maskedSegments)
+      if (!verification.ok) throw new Error(verification.failures.map(({ stepId, frame, maskId, reason }) =>
+        `${stepId} frame ${frame} mask ${maskId}: ${reason}`).join("\n"))
+    })
   }
-  if (report.errors.length === 0 && aspectRatio === "16:9" && options.verifyEmbed !== false) {
+  await verifyStills(edit, video, basePath, check, checks["MP4 hygiene"] === true)
+  if (report.errors.length === 0 && options.verifyEmbed !== false) {
     await check("Docs embed", async () => {
       const embed = await verifyDocsEmbed({
         videoPath: video, posterPath: poster, vttPath: basePath + ".vtt", transcriptPath: basePath + "-transcript.md",
-        timeline: edit, disclosureLine, desktopStillPath: options.desktopStillPath, mobileStillPath: options.mobileStillPath,
+        timeline: edit, disclosureLine, disclosureBadge, desktopStillPath: options.desktopStillPath, mobileStillPath: options.mobileStillPath,
+        desktopCuesDir: options.desktopCuesDir, mobileCuesDir: options.mobileCuesDir,
         sampleTimeSeconds: options.sampleTimeSeconds,
       })
       report.embed = embed.metrics
       report.warnings.push(...embed.warnings)
       if (!embed.ok) throw new Error(embed.errors.join("\n"))
     })
+    if (options.desktopStillPath || options.mobileStillPath || options.desktopCuesDir || options.mobileCuesDir) {
+      await check("Bundle boundary", () => verifyBundleBoundary(outputDir, manifestPath, capture))
+    }
   }
   report.ok = report.errors.length === 0
   return report

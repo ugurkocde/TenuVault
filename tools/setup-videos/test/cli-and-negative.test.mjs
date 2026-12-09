@@ -1,0 +1,251 @@
+import assert from "node:assert/strict"
+import { execFile, spawn } from "node:child_process"
+import { createSocket } from "node:dgram"
+import { once } from "node:events"
+import { existsSync, watch } from "node:fs"
+import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises"
+import { createRequire } from "node:module"
+import { createServer } from "node:net"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import test from "node:test"
+import { promisify } from "node:util"
+import {
+  captureFixtureScenario, findVideoTools, MissingReadyEventError, openFixtureElectron, repoRoot,
+} from "../lib/electron-host.mjs"
+import { loadAlertDeliveriesFixture } from "../lib/fixtures/alert-deliveries.mjs"
+import { MissingMandatoryMaskError } from "../lib/redaction.mjs"
+import { sha256File } from "../lib/timeline-editor.mjs"
+import { getExecutableScenario } from "../scenarios/registry.mjs"
+
+/** @import { CaptureManifest } from "../types.ts" */
+/** @import { FixtureBundle } from "../lib/electron-host.mjs" */
+/** @import { Page } from "playwright" */
+
+const exec = promisify(execFile)
+const cli = join(repoRoot, "tools/setup-videos/cli.mjs")
+const { startDisplay } = createRequire(import.meta.url)("../lib/recorder.mjs")
+const blockedEgress = /Unexpected offline fixture calls: network https:\/\/example\.invalid/
+const builtApp = existsSync(join(repoRoot, "out/main/index.js"))
+
+/** @param {import("node:test").TestContext} t */
+function requireBuiltApp(t) {
+  if (builtApp) return true
+  assert.notEqual(process.env.TV_VIDEO_REQUIRE_BUILT_APP, "1", "Expected npm run build to produce out/main/index.js.")
+  t.skip("Built app is absent. Run npm run build to exercise Electron capture isolation.")
+  return false
+}
+
+/** @param {Page} page */
+async function expectBlockedFetch(page) {
+  // The app document's CSP blocks connect-src before the fixture can observe a request.
+  // An allowed data document in the same confined Electron page reaches the fixture guard.
+  await page.goto("data:text/html,<title>Offline egress probe</title>")
+  const failure = await page.evaluate(async () => {
+    try {
+      await fetch("https://example.invalid/egress-probe", { signal: AbortSignal.timeout(3000) })
+      return "Fetch unexpectedly completed"
+    } catch (error) {
+      return String(error)
+    }
+  })
+  assert.match(failure, /^TypeError: Failed to fetch$/)
+}
+
+/** @param {FixtureBundle} fixture @param {number} tcpPort @param {number} udpPort */
+function withSocketProbe(fixture, tcpPort, udpPort) {
+  // The host serializes this installer and evaluates it in the confined Electron main process.
+  const install = /** @type {FixtureBundle["install"]} */ (new Function(`
+    const handlers = (${fixture.install.toString()})()
+    handlers.apiRoutes["/test/egress"] = async () => {
+      const net = process.getBuiltinModule("node:net")
+      const dgram = process.getBuiltinModule("node:dgram")
+      const tcp = new Promise(resolve => {
+        const socket = net.createConnection({ host: "127.0.0.1", port: ${tcpPort} })
+        socket.once("connect", () => { resolve("connected"); socket.destroy() })
+        socket.once("error", error => resolve(error.code))
+        socket.setTimeout(3000, () => { resolve("timeout"); socket.destroy() })
+      })
+      const udp = new Promise(resolve => {
+        const socket = dgram.createSocket("udp4")
+        function finish(code) {
+          clearTimeout(timeout)
+          resolve(code)
+          socket.close()
+        }
+        const timeout = setTimeout(() => finish("timeout"), 3000)
+        socket.once("error", error => finish(error.code))
+        socket.send("probe", ${udpPort}, "127.0.0.1", error => finish(error?.code ?? "sent"))
+      })
+      return { tcp: await tcp, udp: await udp }
+    }
+    return handlers
+  `))
+  return { ...fixture, install }
+}
+
+test("built Electron blocks renderer fetches and direct TCP and UDP sockets", { timeout: 45_000 }, async t => {
+  if (!requireBuiltApp(t)) return
+  let tcpConnections = 0
+  let udpPackets = 0
+  const tcp = createServer(socket => { tcpConnections++; socket.destroy() })
+  const udp = createSocket("udp4").on("message", () => { udpPackets++ })
+  t.after(() => { tcp.close(); udp.close() })
+  const listening = Promise.all([once(tcp, "listening"), once(udp, "listening")])
+  tcp.listen(0, "127.0.0.1")
+  udp.bind(0, "127.0.0.1")
+  await listening
+  const tcpAddress = tcp.address()
+  assert.ok(tcpAddress && typeof tcpAddress === "object")
+  const fixture = withSocketProbe(loadAlertDeliveriesFixture(), tcpAddress.port, udp.address().port)
+
+  const display = await startDisplay()
+  try {
+    const host = await openFixtureElectron(display, fixture, t.signal)
+    try {
+      const response = await host.page.evaluate(async () => {
+        const bridge = /** @type {{ api: (request: { path: string, method: string, headers: Record<string, string> }) => Promise<{ status: number, body: Uint8Array }> }} */ (
+          Reflect.get(window, "tenuvault")
+        )
+        const result = await Promise.race([
+          bridge.api({ path: "/test/egress", method: "GET", headers: {} }),
+          new Promise((_, reject) => setTimeout(() => reject(new Error("Electron socket probe IPC timed out.")), 8000)),
+        ])
+        return { status: result.status, body: new TextDecoder().decode(result.body) }
+      })
+      assert.equal(response.status, 200, response.body)
+      assert.deepEqual(JSON.parse(response.body), { tcp: "EACCES", udp: "EACCES" })
+      assert.equal(tcpConnections, 0)
+      assert.equal(udpPackets, 0)
+
+      await expectBlockedFetch(host.page)
+      await assert.rejects(host.assertNoUnexpectedCalls(), blockedEgress)
+      await assert.rejects(host.close(), blockedEgress)
+    } finally {
+      // close() always shuts down the app, including when it reports the blocked fetch.
+      await host.close().catch(error => assert.match(String(error), blockedEgress))
+    }
+  } finally {
+    await display.stop()
+  }
+})
+
+test("blocked egress and missing DOM anchors leave no capture files", { timeout: 100_000 }, async t => {
+  if (!requireBuiltApp(t)) return
+  const root = await mkdtemp(join(tmpdir(), "tenuvault-capture-negative-"))
+  t.after(() => rm(root, { force: true, recursive: true }))
+  const { spec, loadFixture } = getExecutableScenario("FV-08")
+  const [first, ...later] = spec.steps
+
+  await t.test("renderer fetch fails capture closed", async () => {
+    const outputDir = join(root, "blocked-egress")
+    await assert.rejects(captureFixtureScenario({
+      spec, fixture: loadFixture(), outputDir, signal: t.signal,
+      runSteps: ({ page }) => expectBlockedFetch(page),
+    }), blockedEgress)
+    assert.deepEqual(await readdir(outputDir), [])
+  })
+  await t.test("missing ready anchor fails capture closed", async () => {
+    const outputDir = join(root, "missing-ready")
+    const ready = { selector: '[data-testid="does-not-exist-anchor"]', timeoutMs: 1200 }
+    await assert.rejects(captureFixtureScenario({
+      spec: { ...spec, steps: [{ ...first, ready }, ...later] },
+      fixture: loadFixture(), outputDir, signal: t.signal,
+      runSteps: ({ step }) => step(first.id),
+    }), MissingReadyEventError)
+    assert.deepEqual(await readdir(outputDir), [])
+  })
+  await t.test("missing mandatory mask fails capture closed", async () => {
+    const outputDir = join(root, "missing-mask")
+    const mandatoryMasks = [{
+      id: "missing-mandatory-mask", selector: '[data-testid="missing-mandatory-mask"]', required: true,
+      reason: "Cover the fixture identity.",
+    }]
+    await assert.rejects(captureFixtureScenario({
+      spec: { ...spec, mandatoryMasks, steps: [{ ...first, ready: { selector: "body", timeoutMs: 1200 }, focus: undefined }, ...later] },
+      fixture: loadFixture(), outputDir, signal: t.signal,
+      runSteps: ({ step }) => step(first.id),
+    }), MissingMandatoryMaskError)
+    assert.deepEqual(await readdir(outputDir), [])
+  })
+})
+
+test("an interrupted CLI edit removes staging and lock files and can be retried", { timeout: 120_000 }, async t => {
+  const root = await mkdtemp(join(tmpdir(), "tenuvault-cli-interrupt-"))
+  t.after(() => rm(root, { force: true, recursive: true }))
+  const captureDir = join(root, "capture")
+  const outputDir = join(root, "publish")
+  await Promise.all([mkdir(captureDir), mkdir(outputDir)])
+  const sourceVideo = "fv-04-raw.mp4"
+  const sourcePath = join(captureDir, sourceVideo)
+  const captureManifestPath = join(captureDir, "capture-manifest.json")
+  const { ffmpeg } = await findVideoTools()
+  await exec(ffmpeg, [
+    "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=1920x1080:r=30",
+    "-frames:v", "60", "-c:v", "libx264", "-threads", "2", "-preset", "ultrafast", sourcePath,
+  ], { signal: t.signal })
+  const { spec } = getExecutableScenario("FV-04")
+  assert.equal(spec.steps.length, 5)
+  /** @type {CaptureManifest} */
+  const manifest = {
+    schemaVersion: 1, scenarioId: spec.id, mode: spec.mode, sourceVideo, sourceSha256: await sha256File(sourcePath),
+    fps: 30, width: 1920, height: 1080, totalFrames: 60, capturedAt: "2025-01-01T00:00:00Z", toolVersions: {},
+    appBuild: {
+      packageVersion: "1.0.0", gitCommit: "a".repeat(40), gitDirty: false,
+      mainEntrySha256: "2".repeat(64), preloadEntrySha256: "3".repeat(64),
+      rendererIndexSha256: "4".repeat(64), rendererAssetsSha256: "5".repeat(64),
+    },
+    markers: spec.steps.map((step, index) => ({
+      type: "ready", stepId: step.id, frame: index * 12, timeSeconds: index * 12 / 30, readyOk: true, spinnerCount: 0,
+    })),
+    stepCaptures: spec.steps.map((step, index) => ({
+      stepId: step.id, readyFrame: index * 12, endFrame: (index + 1) * 12, readyVerified: true, spinnerCount: 0,
+      focusRect: { x: 440, y: 180, width: 1060, height: 690 },
+      resultProvenance: step.resultProvenance,
+      masks: [...(spec.mandatoryMasks ?? []), ...(step.masks ?? [])].map((mask, maskIndex) => ({
+        ...mask, fill: "#161514", rect: { x: 600, y: 230 + maskIndex * 50, width: 150, height: 30 },
+      })),
+    })),
+  }
+  await writeFile(captureManifestPath, JSON.stringify(manifest))
+  const args = [cli, "edit", spec.id, "--manifest", captureManifestPath, "--out", outputDir, "--aspect", "16:9"]
+  let interrupted = false
+  let stderr = ""
+  const watcher = watch(outputDir, (_event, file) => {
+    if (!interrupted && file?.startsWith(".tenuvault-staging-")) interrupted = child.kill("SIGINT")
+  })
+  const child = spawn(process.execPath, args, { stdio: ["ignore", "ignore", "pipe"], signal: t.signal })
+  child.stderr.setEncoding("utf8").on("data", chunk => { stderr += chunk })
+  try {
+    const [code, signal] = await once(child, "close")
+    assert.equal(interrupted, true, stderr)
+    assert.ok(signal === "SIGINT" || (typeof code === "number" && code !== 0), stderr)
+    assert.deepEqual(await readdir(outputDir), [])
+  } finally {
+    watcher.close()
+  }
+
+  const { stdout } = await exec(process.execPath, args, { signal: t.signal })
+  assert.match(stdout, /FV-04 16:9 exported \d+ frames/)
+  const files = await readdir(outputDir)
+  for (const suffix of [".mp4", ".vtt", ".srt", "-chapters.txt", "-timeline.json", "-transcript.md", "-poster.png"]) {
+    assert.ok(files.includes(spec.slug + suffix), suffix)
+    assert.ok((await stat(join(outputDir, spec.slug + suffix))).size > 0, suffix)
+  }
+  assert.equal((await readdir(join(outputDir, "boundaries"))).length, (spec.steps.length + 1) * 2)
+  assert.ok(files.every(file => !file.startsWith(".tenuvault-")))
+  await assert.rejects(exec(process.execPath, [cli, "verify", spec.id, "--dir", outputDir]), /Missing --manifest/)
+})
+
+test("CLI lists and validates the registry and refuses to record read-only FV-01", async t => {
+  const root = await mkdtemp(join(tmpdir(), "tenuvault-cli-registry-"))
+  t.after(() => rm(root, { force: true, recursive: true }))
+  const [listed, validated] = await Promise.all([
+    exec(process.execPath, [cli, "list"]),
+    exec(process.execPath, [cli, "validate"]),
+  ])
+  assert.deepEqual(listed.stdout.trim().split("\n").map(line => line.split(/\s+/)[0]), ["FV-01", "FV-04", "FV-08"])
+  assert.deepEqual(validated.stdout.trim().split("\n"), ["FV-01 valid", "FV-04 valid", "FV-08 valid"])
+  await assert.rejects(exec(process.execPath, [cli, "record", "FV-01", "--out", root]), /FV-01 is read-only/)
+  assert.deepEqual(await readdir(root), [])
+})

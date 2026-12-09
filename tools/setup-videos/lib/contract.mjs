@@ -8,6 +8,7 @@ export { ALLOWED_SYNTHETIC_DOMAINS, ALLOWED_SYNTHETIC_EMAILS } from "./redaction
 /** @import { CaptureManifest, LeakScanOptions, ScenarioSpec } from "../types.ts" */
 /** @typedef {LeakScanOptions & { repoRoot?: string }} ContractOptions */
 
+export const MAX_HOLD_SECONDS = 3
 export const LIVE_REQUIRED_SCENARIO_IDS = new Set([
   "FV-06", "FV-07", "FV-09", "FV-16", "FV-17", "FV-19", "FV-24", "FV-25", "FV-33", "FV-39", "FV-41", "FV-42",
 ])
@@ -23,6 +24,11 @@ function record(value) {
 /** @param {unknown} value @returns {value is string} */
 function nonempty(value) {
   return typeof value === "string" && value.trim().length > 0
+}
+
+/** @param {unknown} value */
+function isSha256(value) {
+  return typeof value === "string" && /^[0-9a-f]{64}$/i.test(value)
 }
 
 /** @param {unknown} value @param {number} minimum @returns {value is number} */
@@ -157,6 +163,9 @@ export function validateScenarioContract(spec, options = {}) {
         || (step.stillName !== undefined && (!nonempty(step.stillName) || !/^[a-z0-9][a-z0-9_-]*(?:\.png)?$/i.test(step.stillName)))) {
       errors.push(label + " has an invalid hold duration or still name.")
     }
+    if ([step.holdSeconds, step.verticalHoldSeconds].some(hold => typeof hold === "number" && hold > MAX_HOLD_SECONDS)) {
+      errors.push(label + " exceeds the maximum hold/freeze limit of " + MAX_HOLD_SECONDS + " seconds.")
+    }
     validateMasks(step.masks, label + " masks", errors)
   }
   const disclosure = spec.disclosure
@@ -226,9 +235,15 @@ export function validateCaptureManifest(spec, manifest, options = {}) {
       || manifest.fps !== 30 || manifest.width !== 1920 || manifest.height !== 1080) {
     errors.push("Capture must match the scenario and mode, using schema 1 and 1920×1080 at 30 fps.")
   }
-  if (!manifest || typeof manifest.sourceSha256 !== "string" || !/^[0-9a-f]{64}$/i.test(manifest.sourceSha256)
+  if (!manifest || !isSha256(manifest.sourceSha256)
       || !Number.isSafeInteger(manifest.totalFrames) || manifest.totalFrames <= 0) {
     errors.push("Capture requires a valid sourceSha256 and a positive totalFrames count.")
+  }
+  const appBuild = manifest?.appBuild
+  if (!record(appBuild) || !nonempty(appBuild.packageVersion) || typeof appBuild.gitCommit !== "string"
+      || !/^(?:[0-9a-f]{40}|unknown)$/i.test(appBuild.gitCommit) || typeof appBuild.gitDirty !== "boolean"
+      || ![appBuild.mainEntrySha256, appBuild.preloadEntrySha256, appBuild.rendererIndexSha256, appBuild.rendererAssetsSha256].every(isSha256)) {
+    errors.push("Capture requires a valid appBuild identity with a package version, Git state, and four SHA-256 hashes.")
   }
   if (!Array.isArray(manifest?.stepCaptures)) return { ok: false, errors: [...errors, "Capture has no stepCaptures array."] }
   if (manifest.stepCaptures.length !== spec.steps.length) errors.push("Capture must contain exactly one entry per scenario step.")
