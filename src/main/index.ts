@@ -1,5 +1,6 @@
 import { McpActivity, plainText as mcpPlainText } from "./mcp/activity"
-import { mcpActionToolsRoute } from "./mcp/action-tools-route"
+import { mcpActionToolsRoute, mcpMissingScopesForFolders } from "./mcp/action-tools-route"
+import { grantedPermissions as mcpGrantedPermissions } from "../shared/services/token"
 import { readMcpConfig } from "./mcp/config"
 import { PendingActionQueue, type McpPendingAction } from "./mcp/pending-actions"
 import { mcpBackupRoute } from "./mcp/read-backup-route"
@@ -2842,7 +2843,30 @@ async function bootstrap(): Promise<void> {
       })
     },
   })
+  const mcpRecheckMissingScopes = async (mcpGateAction: McpPendingAction): Promise<string[]> => {
+    if (!mcpGateAction.mcpMissingScopes.length || !mcpGateAction.mcpPlanData) return mcpGateAction.mcpMissingScopes
+    try {
+      const mcpGateTenant = mcpGateAction.mcpPlanData.mcpTargetTenant
+      const mcpGateProfile = featureDeps.tenant(mcpGateTenant)
+      if (!mcpGateProfile) return mcpGateAction.mcpMissingScopes
+      const mcpGateToken = await auth.getAccessToken(mcpGateTenant, mcpGateProfile.clientId, RESOURCE_SCOPES.graph, true)
+      const mcpGateGranted = mcpGrantedPermissions(mcpGateToken.accessToken)
+      return mcpMissingScopesForFolders(mcpGateAction.mcpPlanData.mcpItems.map(mcpGateItem => mcpGateItem.mcpFolderName), mcpGateGranted, mcpGateProfile.clientId)
+    } catch {
+      return mcpGateAction.mcpMissingScopes
+    }
+  }
   handleTrusted("mcp:pendingAction", () => mcpQueue.listPending().map(mcpToView))
+  handleTrusted("mcp:refreshActionGates", async (_event, mcpActionRef: unknown) => {
+    if (typeof mcpActionRef !== "string") throw new Error("Invalid MCP action.")
+    const mcpGateAction = mcpQueue.getAction(mcpActionRef)
+    if (!mcpGateAction) throw new Error("This action was not found.")
+    mcpQueue.refreshGates(mcpActionRef, {
+      mcpDisclaimerRequired: disclaimer.required([mcpGateAction.mcpSourceTenant]) !== null,
+      mcpMissingScopes: await mcpRecheckMissingScopes(mcpGateAction),
+    })
+    return mcpQueue.listPending().map(mcpToView)
+  })
   handleTrusted("mcp:resolveAction", async (_event, mcpActionRef: unknown, mcpDecision: unknown, mcpPlanHashArg: unknown) => {
     if (typeof mcpActionRef !== "string" || (mcpDecision !== "approve" && mcpDecision !== "deny")) throw new Error("Invalid MCP action decision.")
     const mcpHashText = typeof mcpPlanHashArg === "string" ? mcpPlanHashArg : undefined
@@ -2850,11 +2874,16 @@ async function bootstrap(): Promise<void> {
       mcpQueue.deny(mcpActionRef, mcpHashText)
       return
     }
+    const mcpCfgAtApprove = readMcpConfig(appStore)
+    if (!mcpCfgAtApprove.enabled || mcpCfgAtApprove.mode !== "guarded-actions") {
+      mcpQueue.cancelAllPending()
+      throw new Error("Guarded actions are off. Enable them on the MCP screen in TenuVault first.")
+    }
     const mcpTargetAction = mcpQueue.getAction(mcpActionRef)
     if (!mcpTargetAction) throw new Error("This action was not found.")
     mcpQueue.refreshGates(mcpActionRef, {
       mcpDisclaimerRequired: disclaimer.required([mcpTargetAction.mcpSourceTenant]) !== null,
-      mcpMissingScopes: mcpTargetAction.mcpMissingScopes,
+      mcpMissingScopes: await mcpRecheckMissingScopes(mcpTargetAction),
     })
     await mcpQueue.approve(mcpActionRef, mcpHashText)
   })
@@ -2865,6 +2894,7 @@ async function bootstrap(): Promise<void> {
     serverName: __TV_LAB_BUILD__ ? "tenuvault-lab" : "tenuvault",
     version: app.getVersion(),
     config: () => readMcpConfig(appStore),
+    mcpOnGuardedOff: () => mcpQueue.cancelAllPending(),
     requireEntitlement: () => mcpAdapter.requireAnyPlan(),
     registerTools: server => registerMcpTools(server, {
       adapter: mcpAdapter,

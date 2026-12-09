@@ -4,7 +4,21 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-const { resolveAction } = vi.hoisted(() => ({ resolveAction: vi.fn(async () => undefined) }))
+const MISSING_SCOPE = "DeviceManagementConfiguration.ReadWrite.All"
+const { resolveAction, refreshActionGates, additionPreview, modalState } = vi.hoisted(() => {
+  const preview = {
+    id: "preview-1", tenantId: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+    clientId: "cccccccc-cccc-cccc-cccc-cccccccccccc", displayName: "Lab app",
+    declare: ["DeviceManagementConfiguration.ReadWrite.All"], consent: ["DeviceManagementConfiguration.ReadWrite.All"],
+    declared: [], consented: [],
+  }
+  return {
+    resolveAction: vi.fn(async () => undefined),
+    refreshActionGates: vi.fn(async () => [] as unknown[]),
+    additionPreview: preview,
+    modalState: { missingScopes: [] as string[] },
+  }
+})
 const ACTION = {
   actionId: "11111111-1111-4111-8111-111111111111", kind: "restore", planHash: "a".repeat(64),
   clientName: "Evil‮ Client\u0007", reason: "Please approve\u001b[31m now",
@@ -19,12 +33,27 @@ const ACTION = {
 vi.mock("../../src/renderer/lib/bridge", () => ({
   bridge: {
     mcp: {
-      pendingActions: async () => [ACTION],
+      pendingActions: async () => [{ ...ACTION, missingScopes: modalState.missingScopes }],
       resolveAction,
+      refreshActionGates,
       onPendingAction: () => () => undefined,
     },
     auth: { refreshRestoreAccess: async () => undefined },
-    services: { cancelAddition: async () => undefined, onAdditionWaiting: () => () => undefined },
+    services: {
+      cancelAddition: async () => undefined,
+      onAdditionWaiting: () => () => undefined,
+      previewAddition: async () => additionPreview,
+      confirmAddition: async () => ({
+        state: "complete", preview: additionPreview,
+        declared: [MISSING_SCOPE], consented: [MISSING_SCOPE],
+        missingDeclarations: [], missingConsent: [], message: "Permissions added.",
+      }),
+      recheckAddition: async () => ({
+        state: "complete", preview: additionPreview,
+        declared: [MISSING_SCOPE], consented: [MISSING_SCOPE],
+        missingDeclarations: [], missingConsent: [], message: "Permissions added.",
+      }),
+    },
   },
 }))
 vi.mock("../../src/renderer/lib/license", async (original) => ({
@@ -37,12 +66,15 @@ vi.mock("~/contexts/TenantContext", () => ({
 
 import { McpActionHost, mcpCountdownText } from "../../src/renderer/components/McpActionHost"
 import { mcpSafeText } from "../../src/shared/mcp-text"
+import { plainText } from "../../src/main/mcp/activity"
 
 const roots: Root[] = []
 afterEach(() => {
   for (const root of roots.splice(0)) act(() => root.unmount())
   document.body.replaceChildren()
   resolveAction.mockClear()
+  refreshActionGates.mockClear()
+  modalState.missingScopes = []
 })
 
 async function render() {
@@ -56,7 +88,11 @@ async function render() {
 
 describe("MCP action confirmation modal", () => {
   it("sanitizes untrusted text (ANSI, bidi, controls) and caps length", () => {
-    expect(mcpSafeText("a\u001b[31mb‮c\u0007d", 100)).toBe("a[31mbcd")
+    expect(mcpSafeText("a\u001b[31mb‮c\u0007d", 100)).toBe("abcd")
+    expect(mcpSafeText("a\u001b[?25lb\u001b[1;31mc", 100)).toBe("abc")
+    expect(mcpSafeText("a\u001b]8;;https://example.test\u0007link\u001b]8;;\u0007b", 100)).toBe("alinkb")
+    expect(mcpSafeText("a\u001b]0;title\u001b\\b", 100)).toBe("ab")
+    expect(plainText("a\u001b[31mb\u001b]8;;https://example.test\u0007link\u001b]8;;\u0007c\u0007", 100)).toBe("ablinkc")
     expect(mcpSafeText("x".repeat(50), 10)).toHaveLength(10)
     expect(mcpCountdownText(new Date(1_000_000 + 125_000).toISOString(), 1_000_000)).toBe("2:05")
   })
@@ -81,6 +117,31 @@ describe("MCP action confirmation modal", () => {
     await act(async () => approve.click())
     expect(resolveAction).toHaveBeenCalledWith(ACTION.actionId, "approve", ACTION.planHash)
     expect(deny).toBeTruthy()
+  })
+
+  it("re-checks scopes in main after AddPermissions and re-enables Approve", async () => {
+    modalState.missingScopes = [MISSING_SCOPE]
+    refreshActionGates.mockImplementation(async () => [{ ...ACTION, missingScopes: [] }])
+    const dialog = await render()
+    const approveButton = () => [...dialog.querySelectorAll("button")]
+      .find(b => b.textContent?.includes("Approve"))! as HTMLButtonElement
+    const buttonByText = (text: string) => [...document.querySelectorAll("button")]
+      .find(b => b.textContent?.trim() === text) as HTMLButtonElement | undefined
+    expect(dialog.textContent).toContain("Missing Microsoft Graph permissions")
+    expect(approveButton().disabled).toBe(true)
+    // The replace checkbox alone does not unblock while scopes are missing.
+    await act(async () => (dialog.querySelector('[role="checkbox"]') as HTMLElement).click())
+    expect(approveButton().disabled).toBe(true)
+    await act(async () => buttonByText("Add in the app")!.click())
+    await act(async () => { await new Promise(r => setTimeout(r, 30)) })
+    await act(async () => buttonByText("Sign in to preview")!.click())
+    await act(async () => { await new Promise(r => setTimeout(r, 30)) })
+    await act(async () => buttonByText("Add approved permissions")!.click())
+    await act(async () => { await new Promise(r => setTimeout(r, 50)) })
+    expect(refreshActionGates).toHaveBeenCalledWith(ACTION.actionId)
+    expect(approveButton().disabled).toBe(false)
+    await act(async () => approveButton().click())
+    expect(resolveAction).toHaveBeenCalledWith(ACTION.actionId, "approve", ACTION.planHash)
   })
 
   it("denies on Escape", async () => {

@@ -21,6 +21,7 @@ type Session = {
   touched: number
   initialized: boolean
   busy: number
+  mcpToolsController?: { applyMode: (mcpNextMode: McpConfig["mode"]) => boolean }
 }
 
 interface Options {
@@ -30,7 +31,9 @@ interface Options {
   serverName?: string
   config: () => McpConfig
   requireEntitlement: () => Promise<void>
-  registerTools: (server: McpServer) => void
+  registerTools: (server: McpServer) => unknown
+  /** Called when MCP is disabled or leaves guarded-actions, so pending approvals are cancelled. */
+  mcpOnGuardedOff?: () => void
   now?: () => number
   port?: number
 }
@@ -182,6 +185,7 @@ export class LocalMcpServer {
 
   async configChanged(previous: McpConfig): Promise<void> {
     const config = this.options.config()
+    if (!config.enabled || config.mode !== "guarded-actions") this.options.mcpOnGuardedOff?.()
     if (!config.enabled) {
       this.stop()
       return
@@ -191,6 +195,7 @@ export class LocalMcpServer {
       if (session.tokenClass === "persistent" &&
           (!config.advancedHttpEnabled || previous.persistentToken !== config.persistentToken)) this.closeSession(session)
       else if (session.initialized && previous.mode !== config.mode) {
+        session.mcpToolsController?.applyMode(config.mode)
         await session.server.server.sendToolListChanged().catch(() => undefined)
       }
     }
@@ -282,7 +287,8 @@ export class LocalMcpServer {
     this.opening.add(session)
     server.server.oninitialized = () => { session.initialized = true }
     try {
-      this.options.registerTools(server)
+      const mcpToolsResult = this.options.registerTools(server) as Session["mcpToolsController"] | undefined
+      if (mcpToolsResult && typeof mcpToolsResult.applyMode === "function") session.mcpToolsController = mcpToolsResult
       await server.connect(transport)
       if (this.runtime !== runtime) return reply(response, 503, "The local MCP server is stopping.")
       const body = await readRequestBody(request, response)

@@ -1,5 +1,5 @@
 import { sameSnapshot } from "../../shared/intune/compare"
-import { liveStateHash } from "../../shared/intune/live-state-hash"
+import { liveStateHash, MCP_LIVE_ABSENT } from "../../shared/intune/live-state-hash"
 import { assignmentsUnread } from "../../shared/intune/read"
 import { itemName, typeForFolder } from "../../shared/intune/registry"
 import { restoreCapabilities } from "../../shared/intune/restore-plan"
@@ -22,8 +22,22 @@ interface McpActionToolsBody extends ReadContext {
   crossTenant?: boolean
 }
 
-function mcpScopeNamesFromBlocker(mcpBlockerText: string): string[] {
+export function mcpScopeNamesFromBlocker(mcpBlockerText: string): string[] {
   return [...new Set(mcpBlockerText.match(/[A-Za-z]+\.(?:ReadWrite\.ConditionalAccess|ReadWrite\.AuthenticationMethod|ReadWrite\.All|Read\.All)/g) ?? [])]
+}
+
+/** Missing restore scopes for the given folders under the granted token permissions. */
+export function mcpMissingScopesForFolders(
+  mcpFolderNames: Iterable<string>,
+  mcpGrantedPerms: ReturnType<typeof grantedPermissions>,
+  mcpAppRef?: string,
+): string[] {
+  const mcpMissingSet = new Set<string>()
+  for (const mcpFolderName of mcpFolderNames) {
+    const mcpBlockerText = restorePermissionBlocker(mcpFolderName, mcpGrantedPerms, mcpAppRef)
+    if (mcpBlockerText) for (const mcpScopeName of mcpScopeNamesFromBlocker(mcpBlockerText)) mcpMissingSet.add(mcpScopeName)
+  }
+  return [...mcpMissingSet]
 }
 
 async function mcpPreviewRestore(mcpCtx: ReadContext, mcpBody: McpActionToolsBody) {
@@ -58,8 +72,11 @@ async function mcpPreviewRestore(mcpCtx: ReadContext, mcpBody: McpActionToolsBod
     let mcpBlocker = mcpBlockerBase
     const mcpIsIdentity = mcpType?.restoreSafety === "identity"
 
+    const mcpLiveUnreadBlocker = "Live state could not be read; preview again"
     if (mcpIsIdentity && mcpBody.crossTenant) {
       mcpBlocker = mcpBlocker ?? "Entra configuration cannot be copied to another tenant from MCP. Use the restore review in TenuVault."
+    } else if (mcpIsIdentity && !mcpGraph) {
+      if (mcpBody.mode === "replace") mcpBlocker = mcpBlocker ?? mcpLiveUnreadBlocker
     } else if (mcpIsIdentity && mcpGraph && !mcpBlocker) {
       try {
         const mcpReview = await previewIdentityRestore(mcpGraph,
@@ -72,23 +89,32 @@ async function mcpPreviewRestore(mcpCtx: ReadContext, mcpBody: McpActionToolsBod
       } catch (mcpErr) {
         mcpBlocker = mcpErr instanceof Error ? mcpErr.message : "This Entra configuration could not be previewed."
       }
-    } else if (!mcpBody.crossTenant && mcpType && mcpGraph && typeof mcpSnapshot.id === "string") {
-      try {
-        const mcpCurrent = (await readLive(mcpGraph, mcpType, mcpSnapshot.id))
-          ?? (mcpBody.crossTenant ? undefined : await locateLive(mcpGraph, mcpType, mcpSnapshot))
-        if (mcpCurrent) {
-          mcpLiveHash = liveStateHash(mcpCurrent)
-          if (mcpBody.mode === "replace") {
-            const { assignments: _a, ...mcpWanted } = typeof mcpCurrent.id === "string" ? { ...mcpSnapshot, id: mcpCurrent.id } : mcpSnapshot
-            const { assignments: _b, ...mcpNowObj } = mcpCurrent
-            const mcpSettingsSame = sameSnapshot(mcpWanted, mcpNowObj)
-            const mcpSame = mcpSettingsSame && (assignmentsUnread(mcpType, mcpSnapshot) || sameSnapshot(mcpSnapshot.assignments ?? [], mcpCurrent.assignments ?? []))
-            mcpPredicted = mcpSame ? "skip_unchanged" : "update_in_place"
-            const mcpChanges = !mcpSettingsSame ? mcpType.review?.(mcpSnapshot, mcpCurrent) : undefined
-            if (mcpChanges) mcpDiffSummary = mcpChanges.slice(0, 20).map(c => `${c.label}: ${c.from} → ${c.to}`)
+    } else if (!mcpBody.crossTenant && mcpType && (typeof mcpSnapshot.id === "string" || mcpType.locateBy)) {
+      if (!mcpGraph) {
+        if (mcpBody.mode === "replace") mcpBlocker = mcpBlocker ?? mcpLiveUnreadBlocker
+      } else {
+        try {
+          const mcpCurrent = (typeof mcpSnapshot.id === "string" ? await readLive(mcpGraph, mcpType, mcpSnapshot.id) : undefined)
+            ?? await locateLive(mcpGraph, mcpType, mcpSnapshot)
+          if (mcpCurrent) {
+            mcpLiveHash = liveStateHash(mcpCurrent)
+            if (mcpBody.mode === "replace") {
+              const { assignments: _a, ...mcpWanted } = typeof mcpCurrent.id === "string" ? { ...mcpSnapshot, id: mcpCurrent.id } : mcpSnapshot
+              const { assignments: _b, ...mcpNowObj } = mcpCurrent
+              const mcpSettingsSame = sameSnapshot(mcpWanted, mcpNowObj)
+              const mcpSame = mcpSettingsSame && (assignmentsUnread(mcpType, mcpSnapshot) || sameSnapshot(mcpSnapshot.assignments ?? [], mcpCurrent.assignments ?? []))
+              mcpPredicted = mcpSame ? "skip_unchanged" : "update_in_place"
+              const mcpChanges = !mcpSettingsSame ? mcpType.review?.(mcpSnapshot, mcpCurrent) : undefined
+              if (mcpChanges) mcpDiffSummary = mcpChanges.slice(0, 20).map(c => `${c.label}: ${c.from} → ${c.to}`)
+            }
+          } else if (mcpBody.mode === "replace") {
+            mcpPredicted = "recreate"
+            mcpLiveHash = MCP_LIVE_ABSENT
           }
-        } else if (mcpBody.mode === "replace") mcpPredicted = "recreate"
-      } catch { /* live read failure leaves predicted conservative; execution re-checks */ }
+        } catch {
+          if (mcpBody.mode === "replace") mcpBlocker = mcpBlocker ?? mcpLiveUnreadBlocker
+        }
+      }
     }
     if (mcpBlocker) mcpPredicted = "blocked"
     mcpItems.push({

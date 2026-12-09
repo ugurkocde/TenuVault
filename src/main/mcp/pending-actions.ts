@@ -71,6 +71,8 @@ export interface McpPendingAction {
   mcpStatus: McpActionStatus
   mcpCreatedAt: number
   mcpExpiresAt: number
+  /** Preview expiry bound into the plan hash, kept so approve can recompute it. */
+  mcpPreviewExpiresAt?: number
   mcpClientLabel: string
   mcpNoteText?: string
   mcpPlanHash?: string
@@ -136,6 +138,8 @@ export interface McpQueueHooks {
   mcpExecute?: (action: McpPendingAction) => Promise<McpActionExecResult>
   mcpNotify?: (actions: McpPendingAction[]) => void
   mcpActivity?: (action: McpPendingAction, status: string) => void
+  /** Guarded actions may execute only while MCP is enabled in guarded-actions mode. */
+  mcpCanExecuteGuarded?: () => boolean
 }
 
 export class PendingActionQueue {
@@ -147,6 +151,10 @@ export class PendingActionQueue {
   constructor(private mcpHooks: McpQueueHooks = {}, private mcpNow: () => number = Date.now) {}
 
   setHooks(mcpHooks: McpQueueHooks): void { this.mcpHooks = mcpHooks }
+
+  setMcpGuardedCheck(mcpCanExecuteGuarded: () => boolean): void {
+    this.mcpHooks = { ...this.mcpHooks, mcpCanExecuteGuarded }
+  }
 
   private mcpPrunePreviews(): void {
     const now = this.mcpNow()
@@ -191,7 +199,7 @@ export class PendingActionQueue {
     const action = this.mcpNewAction({
       mcpKind: "restore", mcpClientLabel: opts.mcpClientLabel, mcpNoteText: opts.mcpNoteText,
       mcpTenantLabel: opts.mcpTenantLabel, mcpTargetLabel: opts.mcpTargetLabel,
-      mcpPlanHash: record.mcpPlanHash, mcpPreviewRef, mcpPlanData: plan,
+      mcpPlanHash: record.mcpPlanHash, mcpPreviewRef, mcpPlanData: plan, mcpPreviewExpiresAt: record.mcpExpiresAt,
       mcpDisclaimerRequired: plan.mcpDisclaimerRequired, mcpMissingScopes: plan.mcpMissingScopes,
       mcpSourceTenant: plan.mcpTargetTenant,
     })
@@ -297,10 +305,30 @@ export class PendingActionQueue {
     return action
   }
 
+  private mcpGuardedOff(): boolean {
+    return this.mcpHooks.mcpCanExecuteGuarded !== undefined && !this.mcpHooks.mcpCanExecuteGuarded()
+  }
+
   async approve(mcpActionRef: string, mcpPlanHash?: string): Promise<McpPendingAction> {
     const action = this.mcpChecked(mcpActionRef, mcpPlanHash)
+    if (this.mcpGuardedOff()) {
+      this.mcpTransition(action, "cancelled")
+      throw new Error("Guarded actions are off. Enable them on the MCP screen in TenuVault first.")
+    }
+    if (action.mcpPlanData) {
+      const mcpPreviewExpiry = action.mcpPreviewExpiresAt
+        ?? (action.mcpPreviewRef ? this.mcpPreviews.get(action.mcpPreviewRef)?.mcpExpiresAt : undefined)
+      if (mcpPreviewExpiry !== undefined) {
+        const mcpRecomputedHash = mcpComputePlanHash(action.mcpPlanData, mcpPreviewExpiry)
+        if (!action.mcpPlanHash || !mcpHashMatches(mcpRecomputedHash, action.mcpPlanHash)
+          || !mcpPlanHash || !mcpHashMatches(mcpRecomputedHash, mcpPlanHash)) {
+          throw new Error("This approval no longer matches the preview. Run preview_restore again.")
+        }
+      }
+    }
     if (action.mcpExpiresAt <= this.mcpNow()) { this.mcpTransition(action, "expired"); throw new Error("This approval has expired.") }
     if (action.mcpDisclaimerRequired) throw new Error("Accept the tenant disclaimer before approving this change.")
+    if (action.mcpMissingScopes.length) throw new Error("Grant the listed Microsoft Graph permissions before approving this change.")
     if (!this.mcpTransition(action, "executing")) throw new Error("This action is no longer waiting for approval.")
     void this.mcpRunExecution(action)
     return action
@@ -308,6 +336,7 @@ export class PendingActionQueue {
 
   /** Auto-approved execution (start_backup auto-allow). */
   async executeImmediately(action: McpPendingAction): Promise<McpPendingAction> {
+    if (this.mcpGuardedOff()) { this.mcpTransition(action, "cancelled"); return action }
     if (!this.mcpTransition(action, "executing")) return action
     await this.mcpRunExecution(action)
     return action
@@ -354,13 +383,21 @@ export class PendingActionQueue {
     const start = this.mcpNow()
     await new Promise<void>(resolve => {
       if (mcpSignal?.aborted) { this.mcpTransition(action, "cancelled"); resolve(); return }
-      const timer = setTimeout(resolve, mcpTimeoutMs)
+      let mcpCleanedUp = false
+      const cleanup = () => {
+        if (mcpCleanedUp) return
+        mcpCleanedUp = true
+        clearTimeout(timer)
+        if (ticker) clearInterval(ticker)
+        mcpSignal?.removeEventListener("abort", onAbort)
+      }
+      const timer = setTimeout(() => { cleanup(); resolve() }, mcpTimeoutMs)
       timer.unref?.()
       const ticker = onTick ? setInterval(() => onTick(action, this.mcpNow() - start), 5_000) : undefined
       ticker?.unref?.()
-      const onAbort = () => { this.mcpTransition(action, "cancelled") }
+      const onAbort = () => { cleanup(); this.mcpTransition(action, "cancelled"); resolve() }
       mcpSignal?.addEventListener("abort", onAbort, { once: true })
-      void action.mcpSettled!.finally(() => { clearTimeout(timer); if (ticker) clearInterval(ticker); mcpSignal?.removeEventListener("abort", onAbort); resolve() })
+      void action.mcpSettled!.finally(() => { cleanup(); resolve() })
     })
     return action
   }

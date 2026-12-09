@@ -15,6 +15,9 @@ export function liveStateHash(value: unknown): string {
   return createHash("sha256").update(stableLiveJson(value)).digest("hex")
 }
 
+/** Sentinel expected-hash for an MCP replace preview that confirmed no live object exists. */
+export const MCP_LIVE_ABSENT = "absent"
+
 /** Thrown by the MCP verifyCurrent hook when the live object drifted since preview. */
 export class LiveDriftedError extends Error {
   constructor() { super("skipped_drifted: The live policy changed since the preview. Run preview_restore again.") }

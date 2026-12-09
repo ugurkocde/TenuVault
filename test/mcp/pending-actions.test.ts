@@ -144,6 +144,69 @@ describe("PendingActionQueue", () => {
     expect(queue.tenantLockHeld(TENANT_A)).toBe(false)
   })
 
+  it("refuses approval after guarded actions are switched off and cancels the action", async () => {
+    const execute = vi.fn(async (): Promise<McpActionExecResult> => ({ mcpStatus: "completed" }))
+    const { queue } = queueWith(undefined, execute)
+    let guarded = true
+    queue.setMcpGuardedCheck(() => guarded)
+    const { mcpAction } = enqueue(queue)
+    guarded = false
+    await expect(queue.approve(mcpAction.mcpActionRef, mcpAction.mcpPlanHash)).rejects.toThrow(/Guarded actions are off/)
+    expect(mcpAction.mcpStatus).toBe("cancelled")
+    expect(execute).not.toHaveBeenCalled()
+  })
+
+  it("cancelAllPending cancels every waiting approval", () => {
+    const { queue } = queueWith()
+    const first = enqueue(queue).mcpAction
+    const second = enqueue(queue).mcpAction
+    queue.cancelAllPending()
+    expect(first.mcpStatus).toBe("cancelled")
+    expect(second.mcpStatus).toBe("cancelled")
+    expect(queue.listPending()).toHaveLength(0)
+  })
+
+  it("refuses approval when stored plan data no longer recomputes to the plan hash", async () => {
+    const execute = vi.fn(async (): Promise<McpActionExecResult> => ({ mcpStatus: "completed" }))
+    const { queue } = queueWith(undefined, execute)
+    const { mcpAction } = enqueue(queue)
+    mcpAction.mcpPlanData!.mcpItems[0]!.mcpLiveHash = "b".repeat(64)
+    await expect(queue.approve(mcpAction.mcpActionRef, mcpAction.mcpPlanHash)).rejects.toThrow(/no longer matches/)
+    expect(mcpAction.mcpStatus).toBe("pending_approval")
+    expect(execute).not.toHaveBeenCalled()
+  })
+
+  it("blocks approval while Graph scopes are missing until gates are refreshed", async () => {
+    const { queue } = queueWith()
+    const { mcpAction } = enqueue(queue, plan({ mcpMissingScopes: ["DeviceManagementConfiguration.ReadWrite.All"] }))
+    await expect(queue.approve(mcpAction.mcpActionRef, mcpAction.mcpPlanHash)).rejects.toThrow(/Graph permissions/)
+    queue.refreshGates(mcpAction.mcpActionRef, { mcpDisclaimerRequired: false, mcpMissingScopes: [] })
+    await queue.approve(mcpAction.mcpActionRef, mcpAction.mcpPlanHash)
+    expect((await queue.waitForSettle(mcpAction.mcpActionRef, 1_000)).mcpStatus).toBe("completed")
+  })
+
+  it("stops progress ticks and ignores a late abort after the settle timeout", async () => {
+    vi.useFakeTimers()
+    try {
+      const { queue } = queueWith()
+      const { mcpAction } = enqueue(queue)
+      const onTick = vi.fn()
+      const controller = new AbortController()
+      const waiting = queue.waitForSettle(mcpAction.mcpActionRef, 12_000, controller.signal, onTick)
+      await vi.advanceTimersByTimeAsync(12_000)
+      const settled = await waiting
+      expect(settled.mcpStatus).toBe("pending_approval")
+      const ticksAtTimeout = onTick.mock.calls.length
+      expect(ticksAtTimeout).toBeGreaterThan(0)
+      controller.abort()
+      await vi.advanceTimersByTimeAsync(20_000)
+      expect(onTick.mock.calls.length).toBe(ticksAtTimeout)
+      expect(mcpAction.mcpStatus).toBe("pending_approval")
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it("cancels a pending action when the client aborts the wait", async () => {
     const { queue, activity } = queueWith()
     const { mcpAction } = enqueue(queue)

@@ -408,6 +408,7 @@ export class Restorer {
       if (current) return withNote(await this.update(type, path, source, snapshot.id as string, current, assignments))
       // Added again under a new ID (such as an Autopilot device imported again): found by the type's locateBy property.
       const located = this.options.mode === "replace" && !this.options.crossTenant && type.locateBy ? await locateLive(this.graph, type, snapshot) : undefined
+      if (located) verifyCurrent?.(located)
       if (located && typeof located.id === "string") {
         if (this.matches({ ...snapshot, id: located.id }, located, assignments)) {
           const name = located[type.nameKey] ?? located.displayName ?? located.name

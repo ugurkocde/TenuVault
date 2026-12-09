@@ -32,6 +32,8 @@ async function fixture(mode: McpConfig["mode"] = "guarded-actions") {
   const backupBodies: Array<Record<string, unknown>> = []
   const metadataSeen: Array<{ trigger?: string; correlationId?: string }> = []
   let disclaimer = false
+  let liveCurrent: Record<string, unknown> = { ...LIVE }
+  let previewLiveHash: string | null | undefined
   let restoreHandler: (body: Record<string, unknown>) => unknown = () => ({
     success: true, status: "Completed", jobId: "job-1",
     details: { results: [{ success: true, path: PATH, action: "updated" }] },
@@ -48,7 +50,10 @@ async function fixture(mode: McpConfig["mode"] = "guarded-actions") {
           items: (body.items as Array<{ folder: string; itemId: string }>).map(ref => ({
             folder: ref.folder, itemId: ref.itemId, manifestPath: PATH, fingerprint: "hash-1",
             displayName: "Example policy", predicted: body.mode === "replace" ? "update_in_place" : "create_copy",
-            liveHash: liveStateHash(LIVE), diffSummary: ["Setting mode: live → after"], identity: false,
+            liveHash: previewLiveHash === undefined ? liveStateHash(liveCurrent) : previewLiveHash,
+            ...(previewLiveHash === null && body.mode === "replace"
+              ? { predicted: "blocked", blocker: "Live state could not be read; preview again" } : {}),
+            diffSummary: ["Setting mode: live → after"], identity: false,
           })),
         })
       } },
@@ -56,7 +61,7 @@ async function fixture(mode: McpConfig["mode"] = "guarded-actions") {
         const body = await request.json() as Record<string, unknown>
         restoreBodies.push(body)
         const hashes = body.liveStateHashes as Record<string, string> | undefined
-        if (hashes?.[PATH] && hashes[PATH] !== liveStateHash(LIVE)) {
+        if (hashes?.[PATH] === "absent" || (hashes?.[PATH] && hashes[PATH] !== liveStateHash(liveCurrent))) {
           return Response.json({ success: false, status: "PartiallyCompleted", details: { results: [{ success: false, path: PATH, error: "skipped_drifted: changed" }] } })
         }
         return Response.json(restoreHandler(body))
@@ -81,7 +86,7 @@ async function fixture(mode: McpConfig["mode"] = "guarded-actions") {
   const config: McpConfig = { enabled: true, mode, advancedHttpEnabled: false, autoAllowStartBackup: false }
   const surfaced = vi.fn()
   const server = new McpServer({ name: "test", version: "1" })
-  registerMcpTools(server, {
+  const toolsController = registerMcpTools(server, {
     adapter, activity, queue, mcpConfigValue: () => config, surfaceAction: surfaced,
     disclaimerRequired: () => disclaimer,
     tenantInfo: () => ({ isActive: true, authState: "signed_in", disclaimerAccepted: !disclaimer }),
@@ -98,9 +103,11 @@ async function fixture(mode: McpConfig["mode"] = "guarded-actions") {
     return result.structuredContent as { previewId: string; planHash: string; disclaimerRequired: boolean }
   }
   return {
-    call, client, queue, config, plans, restoreBodies, backupBodies, metadataSeen, activity, surfaced, preview,
+    call, client, queue, config, plans, restoreBodies, backupBodies, metadataSeen, activity, surfaced, preview, toolsController,
     setDisclaimer: (v: boolean) => { disclaimer = v },
     setRestoreHandler: (fn: typeof restoreHandler) => { restoreHandler = fn },
+    driftLive: () => { liveCurrent = { ...liveCurrent, settingMode: "other" } },
+    setPreviewLiveHash: (v: string | null | undefined) => { previewLiveHash = v },
   }
 }
 
@@ -144,12 +151,50 @@ describe("MCP guarded action tools", () => {
   it("maps drifted live state to skipped_drifted (TOCTOU)", async () => {
     const f = await fixture()
     const p = await f.preview()
-    const record = f.queue.previewByRef(p.previewId)!
-    record.mcpPlanData.mcpItems[0]!.mcpLiveHash = liveStateHash({ ...LIVE, settingMode: "other" })
+    f.driftLive()
     const calling = f.call("request_restore", { tenantId: TENANT_A, previewId: p.previewId, reason: "Please" })
     await approveWhenQueued(f)
     const result = await calling
     expect(result.structuredContent).toMatchObject({ status: "failed", results: [{ outcome: "skipped_drifted" }] })
+  })
+
+  it("sends the absent sentinel for a confirmed-absent live object and maps a later appearance to skipped_drifted", async () => {
+    const f = await fixture()
+    f.setPreviewLiveHash("absent")
+    const p = await f.preview()
+    expect(f.queue.previewByRef(p.previewId)?.mcpPlanData.mcpItems[0]?.mcpLiveHash).toBe("absent")
+    const calling = f.call("request_restore", { tenantId: TENANT_A, previewId: p.previewId, reason: "Please" })
+    await approveWhenQueued(f)
+    expect((await calling).structuredContent).toMatchObject({ status: "failed", results: [{ outcome: "skipped_drifted" }] })
+    expect(f.restoreBodies[0]).toMatchObject({ liveStateHashes: { [PATH]: "absent" } })
+  })
+
+  it("does not dispatch replace items whose live state was never read", async () => {
+    const f = await fixture()
+    f.setPreviewLiveHash(null)
+    const p = await f.preview()
+    const calling = f.call("request_restore", { tenantId: TENANT_A, previewId: p.previewId, reason: "Please" })
+    await approveWhenQueued(f)
+    expect((await calling).structuredContent).toMatchObject({
+      status: "failed",
+      results: [{ outcome: "skipped_drifted", message: "Live state could not be read; preview again" }],
+    })
+    expect(f.restoreBodies).toHaveLength(0)
+  })
+
+  it("cancels pending approvals and refuses approval when switched to Read-Only", async () => {
+    const f = await fixture()
+    const p = await f.preview()
+    const calling = f.call("request_restore", { tenantId: TENANT_A, previewId: p.previewId, reason: "Please" })
+    const pending = await (async () => { for (let i = 0; i < 100; i++) { const q = f.queue.listPending(); if (q[0]) return q[0]; await new Promise(r => setTimeout(r, 5)) } throw new Error("none") })()
+    f.config.mode = "read-only"
+    expect(f.toolsController.applyMode("read-only")).toBe(true)
+    expect(pending.mcpStatus).toBe("cancelled")
+    expect((await calling).structuredContent).toMatchObject({ status: "cancelled" })
+    await expect(f.queue.approve(pending.mcpActionRef, pending.mcpPlanHash)).rejects.toThrow(/Guarded actions are off|no longer waiting/)
+    expect(f.restoreBodies).toHaveLength(0)
+    const { tools } = await f.client.listTools()
+    expect(tools.map(t => t.name)).not.toContain("request_restore")
   })
 
   it("maps Intune MAA to awaiting_intune_approval with approvalId", async () => {

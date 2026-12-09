@@ -4,7 +4,7 @@ import { createServer, request } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { randomBytes } from "node:crypto"
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import { ToolListChangedNotificationSchema } from "@modelcontextprotocol/sdk/types.js"
@@ -16,7 +16,8 @@ import type { McpRuntime } from "../../src/main/mcp/runtime-file"
 const dispose: Array<() => void | Promise<void>> = []
 afterEach(async () => { for (const cleanup of dispose.splice(0).reverse()) await cleanup() })
 
-async function fixture(requireEntitlement = async () => {}, port = 0) {
+async function fixture(requireEntitlement = async () => {}, port = 0,
+  extra: { registerTools?: ConstructorParameters<typeof LocalMcpServer>[0]["registerTools"]; mcpOnGuardedOff?: () => void } = {}) {
   const userData = await mkdtemp(join(tmpdir(), "tv-mcp-"))
   dispose.push(async () => { await rm(userData, { recursive: true, force: true }) })
   const runtimePath = join(userData, "mcp-runtime.json")
@@ -28,8 +29,9 @@ async function fixture(requireEntitlement = async () => {}, port = 0) {
   const server = new LocalMcpServer({
     userData, config: () => config, requireEntitlement, channel: "stable", version: "0.6.5", port,
     now: () => now,
-    registerTools: mcp => mcp.registerTool("ping_tool", { description: "Test", inputSchema: {} },
-      () => ({ content: [{ type: "text", text: "pong" }] })),
+    mcpOnGuardedOff: extra.mcpOnGuardedOff,
+    registerTools: extra.registerTools ?? (mcp => mcp.registerTool("ping_tool", { description: "Test", inputSchema: {} },
+      () => ({ content: [{ type: "text", text: "pong" }] }))),
   })
   dispose.push(() => server.stop())
   return {
@@ -132,6 +134,49 @@ describe("Local MCP HTTP server", () => {
     expect(limited.headers["retry-after"]).toBe("60")
     advance(60_000)
     expect((await http(runtime, "/mcp/health")).status).toBe(200)
+  })
+
+  it("toggles write tools synchronously before list_changed and cancels pending work when leaving guarded mode", async () => {
+    const order: string[] = []
+    const onGuardedOff = vi.fn(() => { order.push("cancel-pending") })
+    const { server, readRuntime, config } = await fixture(undefined, 0, {
+      mcpOnGuardedOff: onGuardedOff,
+      registerTools: mcp => {
+        const writeTool = mcp.registerTool("write_tool", { description: "Write", inputSchema: {} },
+          () => ({ content: [{ type: "text", text: "done" }] }))
+        let currentMode: string = "guarded-actions"
+        return {
+          applyMode: (nextMode: string) => {
+            if (nextMode === currentMode) return false
+            currentMode = nextMode
+            order.push(`apply:${nextMode}`)
+            if (nextMode === "read-only") writeTool.disable(); else writeTool.enable()
+            return true
+          },
+        }
+      },
+    })
+    config.mode = "guarded-actions"
+    await server.start()
+    const runtime = readRuntime()
+    const { client } = await connect(runtime)
+    expect((await client.listTools()).tools.map(tool => tool.name)).toEqual(["write_tool"])
+    const changed = new Promise<void>(resolve => client.setNotificationHandler(ToolListChangedNotificationSchema, () => {
+      order.push("list-changed")
+      resolve()
+    }))
+    const previous = { ...config }
+    config.mode = "read-only"
+    await server.configChanged(previous)
+    await changed
+    expect(onGuardedOff).toHaveBeenCalledTimes(1)
+    expect(order.indexOf("apply:read-only")).toBeGreaterThanOrEqual(0)
+    expect(order.indexOf("apply:read-only")).toBeLessThan(order.indexOf("list-changed"))
+    expect((await client.listTools()).tools).toHaveLength(0)
+    const beforeDisable = { ...config }
+    config.enabled = false
+    await server.configChanged(beforeDisable)
+    expect(onGuardedOff).toHaveBeenCalledTimes(2)
   })
 
   it("binds sessions to token classes, expires idle sessions and closes connections at shutdown", async () => {

@@ -828,6 +828,8 @@ export interface TenuVaultBridge {
   mcp: {
     pendingActions: () => Promise<McpPendingActionView[]>
     resolveAction: (actionId: string, decision: "approve" | "deny", planHash?: string) => Promise<void>
+    /** Re-checks disclaimer and Graph scopes for one pending action in main. */
+    refreshActionGates: (actionId: string) => Promise<McpPendingActionView[]>
     onPendingAction: (listener: (actions: McpPendingActionView[]) => void) => () => void
   }
 }

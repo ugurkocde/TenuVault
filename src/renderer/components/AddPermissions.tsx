@@ -9,7 +9,7 @@ function Names({ title, names }: { title: string; names: string[] }) {
 }
 
 /** This dialog owns a single tenant's preview, and discards late answers when it is closed. */
-export function AddPermissions({ tenantId, clientId, missing, restoring = false }: { tenantId: string; clientId: string; missing: readonly string[]; restoring?: boolean }) {
+export function AddPermissions({ tenantId, clientId, missing, restoring = false, onComplete }: { tenantId: string; clientId: string; missing: readonly string[]; restoring?: boolean; onComplete?: () => void }) {
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState<"signingIn" | "applying" | "waiting" | "checking" | null>(null)
   const [preview, setPreview] = useState<PermissionAdditionPreview | null>(null)
@@ -32,7 +32,7 @@ export function AddPermissions({ tenantId, clientId, missing, restoring = false 
     setBusy("checking"); setError(null)
     try {
       const next = await bridge.services.recheckAddition(tenantId)
-      if (sent === generation.current) { setResult(next); setPreview(next.preview) }
+      if (sent === generation.current) { setResult(next); setPreview(next.preview); onComplete?.() }
     } catch (failure) { if (sent === generation.current) setError(failure instanceof Error ? failure.message : String(failure)) }
     finally { if (sent === generation.current) setBusy(null) }
   }
@@ -42,7 +42,7 @@ export function AddPermissions({ tenantId, clientId, missing, restoring = false 
     try {
       if (apply && preview) {
         const next = await bridge.services.confirmAddition(tenantId, preview.id)
-        if (sent === generation.current) { setResult(next); setPreview(next.preview) }
+        if (sent === generation.current) { setResult(next); setPreview(next.preview); onComplete?.() }
       } else {
         // A restore may add restore permissions before the admin chooses Backup and restore in Services.
         const next = await (restoring ? bridge.services.previewAddition(tenantId, missing, true) : bridge.services.previewAddition(tenantId, missing))

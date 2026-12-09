@@ -10,6 +10,7 @@ import { sameSnapshot } from "../src/shared/intune/compare"
 import { moduleForFolder } from "../src/shared/services/modules"
 import { PROMOTION_FOLDERS } from "../src/main/features/promotion/engine"
 import { Restorer, type GraphCall } from "../src/portal/lib/policies/graph-restore"
+import { LiveDriftedError, liveStateHash } from "../src/shared/intune/live-state-hash"
 
 const type = typeForFolder("AutopilotDevices")!
 const ID = "3c88cfd1-6e15-4080-b92a-8bcf0ccf0f72"
@@ -223,6 +224,33 @@ describe("Finding a device imported again", () => {
     expect(outcome.warnings).toContain("Intune applies Autopilot device changes within a few minutes.")
     const writes = calls.filter((call) => call.method === "POST")
     expect(writes).toEqual([{ method: "POST", path: `deviceManagement/windowsAutopilotDeviceIdentities/${NEW_ID}/updateDeviceProperties`, body: { groupTag: "Sales" } }])
+  })
+
+  it("verifies a device found by locating it before updating it in place", async () => {
+    const calls: Array<{ method: string; path: string }> = []
+    const graph: GraphCall = async (method, path): ReturnType<GraphCall> => {
+      calls.push({ method, path })
+      if (method === "GET" && path.includes(ID)) return { status: 404, body: { error: { code: "ResourceNotFound" } } }
+      if (method === "GET" && path.includes("$filter")) return { status: 200, body: { value: [listed({ id: NEW_ID, groupTag: "" })] } }
+      return { status: 204, body: {} }
+    }
+    const verifiedIds: unknown[] = []
+    const drifted = await new Restorer(graph, { mode: "replace", assignments: false })
+      .restore("b/AutopilotDevices/1215-1407-0240.json", listSnapshot(type, listed()), undefined, (current) => {
+        verifiedIds.push(current.id)
+        throw new LiveDriftedError()
+      })
+    expect(verifiedIds).toEqual([NEW_ID])
+    expect(drifted.success).toBe(false)
+    expect(drifted.error).toContain("skipped_drifted")
+    expect(calls.filter((call) => call.method !== "GET")).toEqual([])
+    // The matching-hash case still updates the located device.
+    const locatedLive = listSnapshot(type, listed({ id: NEW_ID, groupTag: "" }))
+    const updated = await new Restorer(graph, { mode: "replace", assignments: false })
+      .restore("b/AutopilotDevices/1215-1407-0240.json", listSnapshot(type, listed()), undefined, (current) => {
+        if (liveStateHash(current) !== liveStateHash(locatedLive)) throw new LiveDriftedError()
+      })
+    expect(updated).toMatchObject({ success: true, action: "updated", policyId: NEW_ID })
   })
 
   it("reports a device that is gone without writing, and never copies one to another tenant", async () => {

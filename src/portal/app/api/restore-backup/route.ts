@@ -16,17 +16,27 @@ import { restoreOrder, type Item } from "../../../../shared/intune/registry"
 import { DRILL_PREFIX } from "../../../../shared/intune/drill"
 import { grantedPermissions } from "../../../../shared/services/token"
 import { type NextRequest, NextResponse } from "next/server"
-import { liveStateHash, LiveDriftedError } from "../../../../shared/intune/live-state-hash"
+import { liveStateHash, LiveDriftedError, MCP_LIVE_ABSENT } from "../../../../shared/intune/live-state-hash"
 import { executionMetadata } from "../../../../main/api/execution-metadata"
 
 /** MCP TOCTOU hashes are honored only for main-process MCP dispatches, never renderer bodies. */
-function mcpLiveStateHashes(body: { liveStateHashes?: unknown }): Record<string, string> | undefined {
+export function mcpLiveStateHashes(body: { liveStateHashes?: unknown }): Record<string, string> | undefined {
   if (executionMetadata.getStore()?.trigger !== "mcp") return undefined
   const raw = body.liveStateHashes
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined
   const out: Record<string, string> = {}
-  for (const [k, v] of Object.entries(raw)) if (typeof v === "string" && /^[a-f0-9]{64}$/.test(v)) out[k] = v
+  for (const [k, v] of Object.entries(raw)) {
+    if (typeof v === "string" && (/^[a-f0-9]{64}$/.test(v) || v === MCP_LIVE_ABSENT)) out[k] = v
+  }
   return Object.keys(out).length ? out : undefined
+}
+
+/** Per-item drift check for an MCP replace dispatch; the absent sentinel fails if anything now exists. */
+export function mcpVerifyCurrentFor(mcpExpectedHash: string): (current: Item) => void {
+  return (current: Item) => {
+    if (mcpExpectedHash === MCP_LIVE_ABSENT) throw new LiveDriftedError()
+    if (liveStateHash(current) !== mcpExpectedHash) throw new LiveDriftedError()
+  }
 }
 export async function getAccessToken(tenantId: string, appId: string, clientSecret: string, scope: string, forceRefresh = false) {
   const tokenResponse = await fetch(
@@ -325,7 +335,7 @@ export async function POST(request: NextRequest) {
             const mcpExpectedHash = mcpLiveHashes?.[path]
             const result = backupOnly.get(path) ??
               await restoreSinglePolicy(restorer, path, storageAccountName, storageToken, manifest?.get(path), eligibleRepairs.find((p: any) => p.path === path)?.repairToken,
-                mode === "replace" && typeof mcpExpectedHash === "string" ? (current: Item) => { if (liveStateHash(current) !== mcpExpectedHash) throw new LiveDriftedError() } : undefined)
+                mode === "replace" && typeof mcpExpectedHash === "string" ? mcpVerifyCurrentFor(mcpExpectedHash) : undefined)
             auditProgress.save(result)
             auditProgress.save = undefined
             auditProgress.submitted = undefined

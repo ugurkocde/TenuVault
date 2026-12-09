@@ -37,7 +37,6 @@ export function McpActionHost() {
   const [busy, setBusy] = useState(false)
   const [errorText, setErrorText] = useState<string | null>(null)
   const [disclaimerDone, setDisclaimerDone] = useState(false)
-  const [accessDone, setAccessDone] = useState(false)
   const [nowMs, setNowMs] = useState(Date.now())
   const denyRef = useRef<HTMLButtonElement>(null)
   const action = actions[0] ?? null
@@ -50,7 +49,7 @@ export function McpActionHost() {
   }, [])
 
   useEffect(() => {
-    setChecked(false); setBusy(false); setErrorText(null); setDisclaimerDone(false); setAccessDone(false)
+    setChecked(false); setBusy(false); setErrorText(null); setDisclaimerDone(false)
     if (action) requestAnimationFrame(() => denyRef.current?.focus())
   }, [action?.actionId])
 
@@ -66,7 +65,7 @@ export function McpActionHost() {
   )
   const clientId = tenant?.credentials?.appId ?? ""
   const disclaimerBlocked = !!action?.disclaimerRequired && !disclaimerDone
-  const scopesBlocked = !!action && action.missingScopes.length > 0 && !accessDone
+  const scopesBlocked = !!action && action.missingScopes.length > 0
   const replaceBlocked = action?.mode === "replace" && !checked
   const canApprove = !!action && !busy && !disclaimerBlocked && !scopesBlocked && !replaceBlocked
 
@@ -89,12 +88,22 @@ export function McpActionHost() {
     if (ok) setDisclaimerDone(true)
   }
 
+  const refreshScopes = async () => {
+    if (!action) return
+    try {
+      const next = await bridge.mcp.refreshActionGates(action.actionId)
+      setActions(next)
+    } catch (failure) {
+      setErrorText(failure instanceof Error ? failure.message : "Permissions could not be checked again.")
+    }
+  }
+
   const refreshAccess = async () => {
     if (!action) return
     setBusy(true); setErrorText(null)
     try {
       await bridge.auth.refreshRestoreAccess(action.targetTenantId ?? action.tenantId)
-      setAccessDone(true)
+      await refreshScopes()
     } catch (failure) {
       setErrorText(failure instanceof Error ? failure.message : "Restore access could not be refreshed.")
     } finally { setBusy(false) }
@@ -183,7 +192,7 @@ export function McpActionHost() {
               <div className="rounded-2xl border border-blue-200 bg-blue-50 p-3 dark:border-blue-900 dark:bg-blue-950/40">
                 <p className="break-words">Missing Microsoft Graph permissions: {action.missingScopes.map(s => mcpSafeText(s, 120)).join(", ")}</p>
                 {clientId
-                  ? <AddPermissions tenantId={action.targetTenantId ?? action.tenantId} clientId={clientId} missing={action.missingScopes} restoring />
+                  ? <AddPermissions tenantId={action.targetTenantId ?? action.tenantId} clientId={clientId} missing={action.missingScopes} restoring onComplete={() => void refreshScopes()} />
                   : <Button type="button" variant="outline" size="sm" className="mt-2" onClick={() => void refreshAccess()}>Refresh restore access</Button>}
               </div>
             )}

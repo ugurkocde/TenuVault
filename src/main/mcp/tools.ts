@@ -11,7 +11,7 @@ import { LOCAL_STORAGE_PREFIX } from "../../shared/constants"
 import { normalizeScope } from "../../shared/intune/scope"
 import { AuditEventType } from "../../portal/lib/audit/types"
 import { plainText, type McpActivity } from "./activity"
-import type { McpConfig } from "./config"
+import type { McpConfig, McpMode } from "./config"
 import {
   MCP_MAX_RESTORE_ITEMS,
   type McpActionExecResult, type McpPendingAction, type McpPreviewPlan, type PendingActionQueue,
@@ -179,6 +179,10 @@ export function createMcpActionExecutor(adapter: McpRouteAdapter): (action: McpP
     }
     const identityItems = plan.mcpItems.filter(i => i.mcpGuardedRunId)
     const plainItems = plan.mcpItems.filter(i => !i.mcpGuardedRunId)
+    // Replace items without a preview live hash (or the absent sentinel) were never checked
+    // against live state, so they must not be dispatched unchecked.
+    const mcpUncheckedItems = plan.mcpModeName === "replace" ? plainItems.filter(i => !i.mcpLiveHash) : []
+    const mcpCheckedPlainItems = plainItems.filter(i => !mcpUncheckedItems.includes(i))
     const merged: McpActionExecResult[] = []
     const runRestore = async (items: typeof plan.mcpItems, guardedRunId?: string) => {
       const body = { ...baseBody, selectedPolicies: items.map(i => ({ path: i.mcpManifestPath })), ...(guardedRunId ? { guardedRunId } : {}) }
@@ -187,9 +191,15 @@ export function createMcpActionExecutor(adapter: McpRouteAdapter): (action: McpP
         : await adapter.dispatchAction<McpRestoreRouteResult>(plan.mcpTargetTenant, action.mcpActionRef, "/api/restore-backup", body)
       merged.push(mcpMapRestoreResults(routeResult, plan))
     }
-    if (plainItems.length) await runRestore(plainItems)
+    if (mcpCheckedPlainItems.length) await runRestore(mcpCheckedPlainItems)
     for (const item of identityItems) await runRestore([item], item.mcpGuardedRunId)
-    const allResults = merged.flatMap(m => m.mcpResults ?? [])
+    const allResults = [
+      ...merged.flatMap(m => m.mcpResults ?? []),
+      ...mcpUncheckedItems.map(i => ({
+        mcpFolderName: i.mcpFolderName, mcpItemRef: i.mcpItemRef, mcpOutcome: "skipped_drifted" as const,
+        mcpMessage: "Live state could not be read; preview again",
+      })),
+    ]
     const approvalRef = merged.find(m => m.mcpApprovalRef)?.mcpApprovalRef
     const anyApproval = allResults.some(r => r.mcpOutcome === "awaiting_intune_approval")
     const anyDone = allResults.some(r => ["created", "updated", "unchanged"].includes(r.mcpOutcome))
@@ -201,18 +211,30 @@ export function createMcpActionExecutor(adapter: McpRouteAdapter): (action: McpP
   }
 }
 
-export function registerMcpTools(server: McpServer, { adapter, activity, tenantInfo, queue, mcpConfigValue, surfaceAction, disclaimerRequired }: Options): void {
+export interface McpToolsController {
+  /** Toggles write tools for a new mode right away; returns true when the mode changed. */
+  applyMode: (mcpNextMode: McpMode) => boolean
+}
+
+export function registerMcpTools(server: McpServer, { adapter, activity, tenantInfo, queue, mcpConfigValue, surfaceAction, disclaimerRequired }: Options): McpToolsController {
+  queue.setMcpGuardedCheck(() => {
+    const mcpCfgNow = mcpConfigValue()
+    return mcpCfgNow.enabled && mcpCfgNow.mode === "guarded-actions"
+  })
   const dispatch = <T>(ctx: RunContext, route: Parameters<McpRouteAdapter["dispatch"]>[2], body?: Record<string, unknown>) =>
     adapter.dispatch<T>(ctx.tenantId, ctx.id, route, body, ctx.signal)
   const read = (ctx: RunContext, body: Record<string, unknown>) => dispatch<Output>(ctx, "/api/mcp/read-backup", body)
   const mcpWriteTools: Array<{ disable(): void; enable(): void }> = []
   let mcpLastMode = mcpConfigValue().mode
+  const applyMode = (mcpNextMode: McpMode): boolean => {
+    if (mcpNextMode === mcpLastMode) return false
+    mcpLastMode = mcpNextMode
+    for (const t of mcpWriteTools) { if (mcpNextMode === "read-only") t.disable(); else t.enable() }
+    if (mcpNextMode !== "guarded-actions") queue.cancelAllPending()
+    return true
+  }
   const mcpModeTimer = setInterval(() => {
-    const modeNow = mcpConfigValue().mode
-    if (modeNow === mcpLastMode) return
-    mcpLastMode = modeNow
-    for (const t of mcpWriteTools) { if (modeNow === "read-only") t.disable(); else t.enable() }
-    void server.server.sendToolListChanged().catch(() => undefined)
+    if (applyMode(mcpConfigValue().mode)) void server.server.sendToolListChanged().catch(() => undefined)
   }, 2_000)
   mcpModeTimer.unref()
   server.server.onclose = () => clearInterval(mcpModeTimer)
@@ -254,7 +276,8 @@ export function registerMcpTools(server: McpServer, { adapter, activity, tenantI
       let target: string | undefined
       let mcpActivityStatus: "completed" | "failed" | "denied" | "expired" | "cancelled" | "partial" | "awaiting_intune_approval" | "pending_approval" = "failed"
       try {
-        if (mcpMeta.write && mcpConfigValue().mode === "read-only") {
+        const mcpCfgAtCall = mcpConfigValue()
+        if (mcpMeta.write && !(mcpCfgAtCall.enabled && mcpCfgAtCall.mode === "guarded-actions")) {
           throw new McpRequestError(403, "Guarded actions are off. Enable them on the MCP screen in TenuVault first.")
         }
         const requested = (input as ToolInput).tenantId
@@ -530,4 +553,6 @@ export function registerMcpTools(server: McpServer, { adapter, activity, tenantI
     const mcpJob = await dispatch<Output>({ ...ctx, tenantId: mcpResolvedTenant }, "/api/backup/status", { jobId: input.jobId })
     return { jobId: input.jobId, ...mcpJob }
   }, { skipTenantResolve: true })
+
+  return { applyMode }
 }

@@ -36,6 +36,9 @@ export function captureTokenActor(actor: Pick<SignedInAccount, "username" | "nam
 }
 /** Main-process context only. Request bodies, headers and response JSON cannot set it. */
 export const executionMetadata = new AsyncLocalStorage<ExecutionMetadata>()
+// Browser-safe audit code reads the current trigger through this registry instead of
+// importing node:async_hooks, which the renderer bundle cannot include.
+;(globalThis as Record<symbol, unknown>)[Symbol.for("tenuvault.executionMetadata")] = executionMetadata
 export function captureDirectoryExecutionActor(connection: RestoreConnection) {
   const metadata = executionMetadata.getStore()
   if (metadata) metadata.directoryActor = { username: connection.auditActor?.username ?? connection.userId, name: connection.auditActor?.name }
