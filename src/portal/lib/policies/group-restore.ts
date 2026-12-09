@@ -11,6 +11,7 @@ import type { Item } from "../../../shared/intune/registry"
 import { mapLimit } from "../../../shared/map-limit"
 import { isGuid, normalizeGuid } from "../../../shared/security"
 import type { GrantedPermissions } from "../../../shared/services/modules"
+import { resolveObjectIds, type ObjectIdResolution } from "../../../main/restore/object-id-map"
 import { writeRecords } from "../../../main/storage/restore-journal"
 import type { GraphCall } from "./graph-restore"
 
@@ -57,24 +58,33 @@ function groupMatches(value: Item["value"], name: string): GroupMatchCandidate[]
   })
 }
 
-async function checkMembers(graph: GraphCall, members: AssignedGroupMember[]): Promise<Pick<GroupPreviewEntry, "memberCheckStatus" | "existingMemberCount" | "missingMembers">> {
-  const existing = new Set<string>()
+/** The resolver keys results by lower-case source ID. A member without a result is treated as unverified. */
+function resolutionFor(results: Map<string, ObjectIdResolution>, member: AssignedGroupMember): ObjectIdResolution | undefined {
+  return results.get(isGuid(member.id) ? normalizeGuid(member.id) : String(member.id).toLowerCase())
+}
+
+async function checkMembers(graph: GraphCall, members: AssignedGroupMember[], tenant?: string): Promise<Pick<GroupPreviewEntry, "memberCheckStatus" | "existingMemberCount" | "missingMembers" | "remappedMembers">> {
+  let results: Map<string, ObjectIdResolution>
   try {
-    for (let offset = 0; offset < members.length; offset += 1000) {
-      const ids = members.slice(offset, offset + 1000).map(member => member.id)
-      const response = await graph("POST", "directoryObjects/getByIds", { ids, types: ["user", "device", "group"] }, V1)
-      if (response.status !== 200 || !Array.isArray(response.body.value)) return { memberCheckStatus: "unverified" }
-      for (const member of response.body.value) if (isItem(member) && isGuid(member.id)) existing.add(normalizeGuid(member.id))
-    }
+    results = await resolveObjectIds(graph, tenant, members)
   } catch {
     return { memberCheckStatus: "unverified" }
   }
-  const missingMembers = members.filter(member => !existing.has(member.id))
-  return { memberCheckStatus: "checked", existingMemberCount: members.length - missingMembers.length, missingMembers }
+  let existingMemberCount = 0
+  const remappedMembers: NonNullable<GroupPreviewEntry["remappedMembers"]> = []
+  const missingMembers: AssignedGroupMember[] = []
+  for (const member of members) {
+    const resolution = resolutionFor(results, member)
+    if (!resolution || ("unresolved" in resolution && resolution.unresolved === "unverified")) return { memberCheckStatus: "unverified" }
+    if ("unresolved" in resolution) missingMembers.push(member)
+    else if (resolution.via === "same") existingMemberCount++
+    else remappedMembers.push({ ...member, targetId: resolution.targetId })
+  }
+  return { memberCheckStatus: "checked", existingMemberCount, missingMembers, ...(remappedMembers.length ? { remappedMembers } : {}) }
 }
 
 export async function previewAssignedGroups(
-  graph: GraphCall, snapshots: readonly Item[], assignedGroups: AssignedGroupsFile | null, granted?: GrantedPermissions,
+  graph: GraphCall, snapshots: readonly Item[], assignedGroups: AssignedGroupsFile | null, granted?: GrantedPermissions, tenant?: string,
 ): Promise<GroupRestorePreview> {
   const ids = [...new Set(snapshots.flatMap(extractAssignmentGroupIds))].sort()
   const preview: GroupRestorePreview = {
@@ -120,7 +130,7 @@ export async function previewAssignedGroups(
       const canRecreate = !blocker
       const isDynamic = isDynamicGroup(snapshot)
       const memberCheck = (canRecreate || matches.length > 0) && !isDynamic && snapshot.members?.length
-        ? await checkMembers(graph, snapshot.members)
+        ? await checkMembers(graph, snapshot.members, tenant)
         : {}
       const status = matches.length > 0 ? "remap" : canRecreate ? "recreate" : "cannot-recreate"
       return { sourceGroupId, status, displayName: snapshot.displayName, snapshot, matches, isDynamic, canRecreate, blocker, ...memberCheck }
@@ -148,19 +158,30 @@ function nicknameConflict(body: Item): boolean {
   return /mailNickname/i.test(detail) && /already exist|conflict|duplicate|not unique/i.test(detail)
 }
 
-async function restoreMembers(graph: GraphCall, groupId: string, snapshot: AssignedGroupSnapshot): Promise<Pick<GroupResolutionOutcome, "addedMembers" | "missingMembers" | "warnings">> {
+async function restoreMembers(graph: GraphCall, groupId: string, snapshot: AssignedGroupSnapshot, tenant?: string): Promise<Pick<GroupResolutionOutcome, "addedMembers" | "remappedMembers" | "missingMembers" | "warnings">> {
   const warnings = new Set<string>()
   if (snapshot.membersIncomplete) warnings.add("The backup captured only part of the original membership.")
-  let addedMembers = 0
+  let addedMembers = 0, remappedMembers = 0
   const missingMembers: AssignedGroupMember[] = []
-  if (!isDynamicGroup(snapshot)) {
+  const members = snapshot.members ?? []
+  if (!isDynamicGroup(snapshot) && members.length) {
+    // Members restored under a new ID are added by that ID. An ID that could not be verified is never written.
+    let resolved: Map<string, ObjectIdResolution> | undefined
+    try { resolved = await resolveObjectIds(graph, tenant, members) } catch { /* Every member is reported as unverified below. */ }
     const path = `groups/${encodeURIComponent(groupId)}/members/$ref`
-    const results = await mapLimit(snapshot.members ?? [], CONCURRENCY, async member => {
+    const results = await mapLimit(members, CONCURRENCY, async member => {
+      const resolution = resolved && resolutionFor(resolved, member)
+      if (!resolution || ("unresolved" in resolution && resolution.unresolved === "unverified")) {
+        warnings.add("Some members could not be verified and were not added. Check Entra before retrying.")
+        return "missing"
+      }
+      if ("unresolved" in resolution) return "missing"
       try {
-        const response = await graph("POST", path, { "@odata.id": `https://graph.microsoft.com/v1.0/directoryObjects/${member.id}` }, V1)
-        if (succeeded(response.status)) return "added"
+        const response = await graph("POST", path, { "@odata.id": `https://graph.microsoft.com/v1.0/directoryObjects/${resolution.targetId}` }, V1)
+        const added = resolution.via === "same" ? "added" : "remapped"
+        if (succeeded(response.status)) return added
         const error = response.status === 400 ? graphError(response.body) : undefined
-        if (/added object references already exist/i.test(String(error?.message ?? ""))) return "added"
+        if (/added object references already exist/i.test(String(error?.message ?? ""))) return added
         if (response.status === 404 || error?.code === "Request_ResourceNotFound") return "missing"
         warnings.add(response.status === 403
           ? "Microsoft Graph refused some membership changes. Check Group.ReadWrite.All or GroupMember.ReadWrite.All and the permissions for the member type."
@@ -170,11 +191,12 @@ async function restoreMembers(graph: GraphCall, groupId: string, snapshot: Assig
       }
     })
     for (const [index, result] of results.entries()) {
-      if (result === "added") addedMembers++
-      if (result === "missing") missingMembers.push(snapshot.members![index]!)
+      if (result === "added" || result === "remapped") addedMembers++
+      if (result === "remapped") remappedMembers++
+      if (result === "missing") missingMembers.push(members[index]!)
     }
   }
-  return { addedMembers, missingMembers, warnings: [...warnings].sort() }
+  return { addedMembers, remappedMembers, missingMembers, warnings: [...warnings].sort() }
 }
 
 /** Finds a live group an earlier run created for this source group. "unknown" means the read was inconclusive. */
@@ -240,7 +262,7 @@ export async function applyGroupResolutions(
       if (earlier) {
         mappings.push({ sourceId: sourceGroupId, targetId: earlier })
         // Members may have failed on the earlier run. Adding them again is safe: existing references count as added.
-        const memberResults = await restoreMembers(graph, earlier, snapshot)
+        const memberResults = await restoreMembers(graph, earlier, snapshot, tenant)
         for (const warning of memberResults.warnings ?? []) warnings.add(warning)
         results.push({ ...base, targetGroupId: earlier, action: "reused", ...memberResults })
         continue
@@ -265,7 +287,7 @@ export async function applyGroupResolutions(
       }
       const newId = normalizeGuid(response.body.id)
       mappings.push({ sourceId: sourceGroupId, targetId: newId })
-      const memberResults = await restoreMembers(graph, newId, snapshot)
+      const memberResults = await restoreMembers(graph, newId, snapshot, tenant)
       for (const warning of memberResults.warnings ?? []) warnings.add(warning)
       results.push({ ...base, action: "recreated", targetGroupId: newId, ...memberResults })
     } catch (error) {

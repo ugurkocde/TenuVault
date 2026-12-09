@@ -4,6 +4,8 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import JSZip from "jszip"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { directoryMappingKey } from "../src/main/restore/directory-object-state"
+import { setObjectIdMapStore } from "../src/main/restore/object-id-map"
 import { saveWrite, setRestoreJournalStore } from "../src/main/storage/restore-journal"
 import type { BlobWriter } from "../src/main/backup/blob-writer"
 import { RetentionManifestMismatch, verifyHalf } from "../src/main/backup/retention-verification"
@@ -63,12 +65,20 @@ const file: AssignedGroupsFile = { version: 2, capturedAt: "2026-09-25T12:00:00Z
 const fileBody = JSON.stringify(file, null, 2)
 const groupManifest = { file: BACKUP_ASSIGNED_GROUPS_FILE, count: 3, sha256: sha256(fileBody) }
 const respond = (status: number, body: Item = {}) => ({ status, body })
+const NEW_USER = "abcdef00-0000-0000-0000-000000000011"
+const NEW_DEVICE = "abcdef00-0000-0000-0000-000000000012"
+const memberRef = (id: string) => ({ "@odata.id": `https://graph.microsoft.com/v1.0/directoryObjects/${id}` })
+/** Answers directoryObjects/getByIds with the IDs that are live; anything else is reported as gone. */
+const byIds = (...live: string[]) => (body: Item | undefined) => respond(200, { value: ((body?.ids ?? []) as string[]).filter(id => live.includes(id)).map(id => ({ id })) })
 const request = (body: object) => new NextRequest("http://tenuvault.internal/api/restore-backup", { method: "POST", body: JSON.stringify(body) })
 const credentials = { tenantId: TENANT, appId: CLIENT, clientSecret: "placeholder", storageAccountName: "storage", backupId: BACKUP }
 const restoreRequest = { ...credentials, restoreType: "selective", mode: "replace", assignments: true, selectedPolicies: [{ path: POLICY_PATH }] }
+let mappings: Map<string, string>
 beforeEach(() => {
   const journal = new Map<string, string>()
   setRestoreJournalStore({ get: key => journal.get(key) ?? null, set: (key, value) => { journal.set(key, value) }, delete: key => { journal.delete(key) } })
+  mappings = new Map()
+  setObjectIdMapStore({ get: key => mappings.get(key) ?? null, set: (key, value) => { mappings.set(key, value) }, delete: key => { mappings.delete(key) } })
 })
 afterEach(() => vi.unstubAllGlobals())
 
@@ -303,6 +313,91 @@ describe("Assigned group preview", () => {
   })
 })
 
+describe("Group member remapping", () => {
+  const map = (folder: string, source: string, target: string) => mappings.set(directoryMappingKey(TENANT, folder, source), target)
+
+  it("previews members restored under a new ID and keeps the rest as existing or missing", async () => {
+    map("Users", USER, NEW_USER)
+    map("EntraDevices", DEVICE, NEW_DEVICE)
+    const graph: GraphCall = async (method, path, body) => {
+      if (method === "POST") return byIds(NESTED, NEW_USER, NEW_DEVICE)(body)
+      return path.startsWith("groups?") ? respond(200, { value: [] }) : respond(404)
+    }
+    const preview = await previewAssignedGroups(graph, [policy(STATIC)], file, undefined, TENANT)
+    expect(preview.groups[0]).toMatchObject({
+      status: "recreate", memberCheckStatus: "checked", existingMemberCount: 1, missingMembers: [],
+      remappedMembers: [{ id: USER, type: "user", targetId: NEW_USER }, { id: DEVICE, type: "device", targetId: NEW_DEVICE }],
+    })
+  })
+
+  it("reports a stale mapping as missing and fails the check when a member cannot be verified", async () => {
+    map("Users", USER, NEW_USER)
+    const stale: GraphCall = async (method, path, body) => method === "POST" ? byIds(NESTED)(body) : path.startsWith("groups?") ? respond(200, { value: [] }) : respond(404)
+    const preview = await previewAssignedGroups(stale, [policy(STATIC)], file, undefined, TENANT)
+    expect(preview.groups[0]).toMatchObject({ memberCheckStatus: "checked", existingMemberCount: 1, missingMembers: [{ id: USER }, { id: DEVICE }] })
+    expect(preview.groups[0]!.remappedMembers).toBeUndefined()
+
+    const failing: GraphCall = async (method, path) => method === "POST" ? respond(500) : path.startsWith("groups?") ? respond(200, { value: [] }) : respond(404)
+    const unverified = await previewAssignedGroups(failing, [policy(STATIC)], file, undefined, TENANT)
+    expect(unverified.groups[0]).toMatchObject({ memberCheckStatus: "unverified" })
+    expect(unverified.groups[0]).not.toHaveProperty("existingMemberCount")
+    expect(unverified.groups[0]).not.toHaveProperty("remappedMembers")
+  })
+
+  it("adds a remapped member by its new ID and counts it", async () => {
+    map("Users", USER, NEW_USER)
+    map("EntraDevices", DEVICE, NEW_DEVICE)
+    const added: string[] = []
+    const graph = vi.fn<GraphCall>(async (method, path, body) => {
+      if (path.startsWith(`groups/${STATIC}?`)) return respond(404)
+      if (path === "directoryObjects/getByIds") return byIds(NESTED, NEW_USER)(body)
+      if (path === "groups") return respond(201, { id: CREATED })
+      if (path === `groups/${CREATED}/members/$ref`) {
+        added.push(String(body?.["@odata.id"]).split("/").at(-1)!)
+        return respond(204)
+      }
+      return respond(404)
+    })
+    const applied = await applyGroupResolutions(graph, [{ sourceGroupId: STATIC, action: "recreate" }], file, undefined, TENANT)
+    // The device mapping points at an object that is gone, so it is missing and never posted.
+    expect(added.sort()).toEqual([NESTED, NEW_USER].sort())
+    expect(added).not.toContain(USER)
+    expect(added).not.toContain(DEVICE)
+    expect(added).not.toContain(NEW_DEVICE)
+    expect(applied.results[0]).toMatchObject({ action: "recreated", addedMembers: 2, remappedMembers: 1, missingMembers: [{ id: DEVICE, type: "device" }] })
+  })
+
+  it("does not write any member when the live check fails", async () => {
+    map("Users", USER, NEW_USER)
+    const graph = vi.fn<GraphCall>(async (_method, path) => {
+      if (path.startsWith(`groups/${STATIC}?`)) return respond(404)
+      if (path === "groups") return respond(201, { id: CREATED })
+      return respond(path === "directoryObjects/getByIds" ? 500 : 404)
+    })
+    const applied = await applyGroupResolutions(graph, [{ sourceGroupId: STATIC, action: "recreate" }], file, undefined, TENANT)
+    expect(graph.mock.calls.some(([, path]) => path.endsWith("/members/$ref"))).toBe(false)
+    expect(applied.results[0]).toMatchObject({
+      action: "recreated", addedMembers: 0, remappedMembers: 0, missingMembers: staticGroup.members,
+      warnings: ["Some members could not be verified and were not added. Check Entra before retrying."],
+    })
+    expect(applied.warnings).toContain("Some members could not be verified and were not added. Check Entra before retrying.")
+  })
+
+  it("posts a live member under its original ID and counts it as added, not remapped", async () => {
+    const posted: Item[] = []
+    const graph: GraphCall = async (_method, path, body) => {
+      if (path.startsWith(`groups/${STATIC}?`)) return respond(404)
+      if (path === "directoryObjects/getByIds") return byIds(USER, DEVICE, NESTED)(body)
+      if (path === "groups") return respond(201, { id: CREATED })
+      if (path === `groups/${CREATED}/members/$ref`) { posted.push(body!); return respond(204) }
+      return respond(404)
+    }
+    const applied = await applyGroupResolutions(graph, [{ sourceGroupId: STATIC, action: "recreate" }], file, undefined, TENANT)
+    expect(posted).toEqual([USER, DEVICE, NESTED].map(memberRef))
+    expect(applied.results[0]).toMatchObject({ addedMembers: 3, remappedMembers: 0, missingMembers: [] })
+  })
+})
+
 function routeFixture(snapshot: Item, options: { legacy?: boolean; token?: string; graph: GraphCall }) {
   const calls: Array<{ method: string; path: string; body?: Item }> = []
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -417,6 +512,7 @@ describe("Group resolution through restore", () => {
     const restore = intuneRestore(snapshot, assignments)
     const calls = routeFixture(snapshot, { graph: async (method, path, body, options) => {
       if (path.startsWith(`groups/${group.id}?`)) return respond(404)
+      if (path === "directoryObjects/getByIds") return byIds(USER, DEVICE, NESTED)(body)
       if (path === "groups") {
         expect(options).toEqual(V1)
         expect(body).toEqual(buildGroupCreatePayload(group))
@@ -458,8 +554,9 @@ describe("Group resolution through restore", () => {
   it("does not create a second group when an earlier run already recreated it", async () => {
     const record = { key: "k1", tenant: TENANT, method: "POST", path: "groups", at: "2026-09-25T12:00:00Z", state: "complete" as const, sourceId: STATIC, objectId: CREATED }
     saveWrite(record)
-    const live = vi.fn<GraphCall>(async (_method, path) => path.startsWith(`groups/${CREATED}?`)
+    const live = vi.fn<GraphCall>(async (_method, path, body) => path.startsWith(`groups/${CREATED}?`)
       ? respond(200, { id: CREATED, displayName: staticGroup.displayName })
+      : path === "directoryObjects/getByIds" ? byIds(USER, DEVICE, NESTED)(body)
       : path === `groups/${CREATED}/members/$ref` ? respond(204) : respond(404))
     const again = await applyGroupResolutions(live, [{ sourceGroupId: STATIC, action: "recreate" }], file, undefined, TENANT)
     expect(again).toMatchObject({ mappings: [{ sourceId: STATIC, targetId: CREATED }], results: [{ action: "reused", targetGroupId: CREATED, addedMembers: staticGroup.members!.length }] })
