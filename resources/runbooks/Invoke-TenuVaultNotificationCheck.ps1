@@ -3888,7 +3888,7 @@ try {
                         $permanent = $status -in @(400, 401, 403, 404, 410, 413, 422)
                         $channelAttempts = Add-TvDeliveryFailure -Entry $pendingEntry -Destination $destination `
                             -ErrorText $sendError.Exception.Message -Permanent:$permanent
-                        if ($channelAttempts -eq 5 -and -not $permanent) { $newlyExhausted.Add("${destination}: $(Get-TvSafeError $sendError.Exception.Message)") }
+                        if ($permanent -or $channelAttempts -eq 5) { $newlyExhausted.Add("${destination}: $(Get-TvSafeError $sendError.Exception.Message)") }
                         Write-Output "Delivery to $destination failed for event $($eventIdValue.Substring(0, 12)) attempt ${channelAttempts}: $($pendingEntry.lastError)"
                         if (-not $lastError) { $lastError = $pendingEntry.lastError }
                         & $saveState
