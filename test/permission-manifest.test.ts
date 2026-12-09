@@ -160,7 +160,12 @@ describe("What a choice of services, areas and access levels asks for", () => {
     const defaultCount = graphPermissions(DEFAULT_SETUP_CHOICE, "delegated").length
     expect(graphPermissions(DEFAULT_SETUP_CHOICE, "delegated", ["groupRead", "notificationEmail"]).slice(defaultCount)).toEqual(["Mail.Send"])
     const all = graphPermissions(DEFAULT_SETUP_CHOICE, "delegated", OPTIONAL_PERMISSIONS.map((entry) => entry.id))
-    expect(all.slice(defaultCount)).toEqual(["Mail.Send", "User.Read.All", "AuditLog.Read.All"])
+    expect(all.slice(defaultCount)).toEqual([
+      "Mail.Send",
+      "User.Read.All",
+      "AuditLog.Read.All",
+      "Group.ReadWrite.All",
+    ])
     // A permission a chosen area already brings is not listed twice.
     expect(graphPermissions({ entra: { access: "backup", areas: ["usersAndDevices"] } }, "delegated", ["groupRecipients"]).filter((permission) => permission === "User.Read.All")).toHaveLength(1)
     // App-only access has no optional permissions.

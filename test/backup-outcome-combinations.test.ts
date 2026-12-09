@@ -386,7 +386,7 @@ describe("a backup that crosses versions", () => {
     const files = await exported(setup, job)
     const metadata = JSON.parse(files.get("metadata.json")!.toString())
     expect(Object.keys(metadata)).toEqual([
-      "BackupDate", "BackupFolder", "StartTime", "EndTime", "CompletedAt", "Duration", "DurationSeconds", "ItemCounts", "Status", "RunbookVersion", "BackupFormat", "Source", "TenantId",
+      "BackupDate", "BackupFolder", "StartTime", "EndTime", "CompletedAt", "Duration", "DurationSeconds", "ItemCounts", "Status", "RunbookVersion", "BackupFormat", "FormatVersion", "Source", "TenantId",
       "Trigger", "RunId", "Scope", "Failures", "SkippedTypes", "FailedTypes", "AuthMode", "Coverage", "Outcomes", "Items",
     ])
     expect(metadata.Coverage).toBe("Incomplete")

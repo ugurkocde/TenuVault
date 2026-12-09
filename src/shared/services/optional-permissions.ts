@@ -1,9 +1,9 @@
 import type { GrantedPermissions } from "./modules"
 
-import { GROUP_READ_PERMISSION, GROUP_READ_PERMISSIONS } from "../group-access"
+import { GROUP_READ_PERMISSION, GROUP_WRITE_PERMISSION, hasGroupReadPermission, hasGroupWritePermission } from "../group-access"
 
 /** Feature permissions shown separately from service modules. */
-export type OptionalPermissionId = "notificationEmail" | "groupRecipients" | "conditionalAccessWatching" | "groupRead"
+export type OptionalPermissionId = "notificationEmail" | "groupRecipients" | "conditionalAccessWatching" | "groupRead" | "groupRestore"
 
 export interface OptionalPermission {
   id: OptionalPermissionId
@@ -20,6 +20,7 @@ export const OPTIONAL_PERMISSIONS: readonly OptionalPermission[] = [
   { id: "groupRecipients", label: "Entra group recipients of notification email", permissions: ["User.Read.All"], setupSwitch: "-IncludeNotifications" },
   { id: "conditionalAccessWatching", label: "Conditional Access change watching", permissions: ["AuditLog.Read.All"], setupSwitch: "-IncludeAuditLog" },
   { id: "groupRead", label: "Group read (OpenIntuneBaseline assignments, Dev to Prod group mappings, hygiene group check)", permissions: [GROUP_READ_PERMISSION] },
+  { id: "groupRestore", label: "Group restore (recreate missing Entra groups during restore)", permissions: [GROUP_WRITE_PERMISSION], setupSwitch: "-IncludeGroupRestore" },
 ]
 
 export interface OptionalPermissionStatus extends OptionalPermission {
@@ -38,8 +39,10 @@ export function optionalPermissionStatus(granted: GrantedPermissions | undefined
   return OPTIONAL_PERMISSIONS.map((entry) => {
     if (!granted || granted.kind !== "delegated") return { ...entry, permissions: [...entry.permissions], missing: [], granted: null }
     const missing = entry.permissions.filter((permission) => permission === GROUP_READ_PERMISSION
-      ? !GROUP_READ_PERMISSIONS.some(scope => granted.permissions.has(scope))
-      : !covers(granted.permissions, permission))
+      ? !hasGroupReadPermission(granted)
+      : permission === GROUP_WRITE_PERMISSION
+        ? !hasGroupWritePermission(granted)
+        : !covers(granted.permissions, permission))
     return { ...entry, permissions: [...entry.permissions], missing, granted: missing.length === 0 }
   })
 }

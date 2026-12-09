@@ -223,6 +223,7 @@ If an app registration with the same name already exists, the script prints a no
 | `-RestoreAccess` | No | The services TenuVault may also restore, which adds their write permissions. Default: `Intune`, when Intune is one of the services. When you pass it, name every service that gets write permissions, or `None` to request read permissions only. |
 | `-Areas` | No | Areas of Entra ID that are backed up only on request: `Groups` and `UsersAndDevices`. Groups and device inventory hold personal data. Needs `Entra` in `-Services`. The script refuses an empty list; leave the parameter out to back up none of these areas. |
 | `-IncludeGroupRead` | No | Deprecated switch accepted for compatibility. New registrations already include delegated `GroupMember.Read.All`. |
+| `-IncludeGroupRestore` | No | Adds delegated `Group.ReadWrite.All` to recreate missing Entra groups and restore their memberships after confirmation in the restore wizard. |
 | `-UseDeviceCode` | No | Switch. Signs in with a device code instead of opening a browser on this computer, for remote shells without a browser. Conditional Access often blocks device code flow, so only use it when the browser sign-in is not possible. |
 
 ### Execution policy

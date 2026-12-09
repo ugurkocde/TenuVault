@@ -69,7 +69,7 @@ describe("Copies written from the manifest", () => {
     // Outside its table, a script names a permission only where an existing switch adds one.
     const outside = (script: string) => script.slice(0, script.indexOf("# BEGIN PERMISSION TABLE")) + script.slice(script.indexOf("# END PERMISSION TABLE"))
     const quoted = (script: string) => [...outside(script).matchAll(/\$\w+ \+= "([A-Za-z.-]+)"/g)].map((match) => match[1]!)
-    expect(quoted(desktopScript)).toEqual(["Policy.ReadWrite.ConditionalAccess", "Policy.Read.All", "AuditLog.Read.All", "Mail.Send", "User.Read.All"])
+    expect(quoted(desktopScript)).toEqual(["Policy.ReadWrite.ConditionalAccess", "Policy.Read.All", "AuditLog.Read.All", "Mail.Send", "User.Read.All", "Group.ReadWrite.All"])
     expect(quoted(readerScript)).toEqual(["DeviceManagementManagedDevices.Read.All", "Policy.Read.All"])
   })
 })

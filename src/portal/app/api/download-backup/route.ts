@@ -151,7 +151,11 @@ export async function POST(request: NextRequest) {
         if (matches && completeHalf(metadata) && completeHalf(other) && !largeRunProblems(isLargeBackup(backupId) ? other! : metadata).length && body.ordinaryOnly !== true) {
           const ordinaryId = isLargeBackup(backupId) ? otherId : backupId, largeId = isLargeBackup(backupId) ? backupId : otherId
           const ordinary = isLargeBackup(backupId) ? other! : metadata, large = isLargeBackup(backupId) ? metadata : other!
-          const stream = Readable.from(exportMixedArchive(tenantId, ordinaryId, ordinary, largeId, large, readJson))
+          const stream = Readable.from(exportMixedArchive(tenantId, ordinaryId, ordinary, largeId, large, readJson, async name => {
+            const response = await readFile(name)
+            const bytes = response.ok ? await readBytesCapped(response, MAX_BACKUP_ARCHIVE_BYTES) : null
+            return bytes && Buffer.from(bytes)
+          }))
           return new NextResponse(Readable.toWeb(stream) as ReadableStream<Uint8Array>, {
             headers: { "content-type": "application/x-tar", "content-disposition": `attachment; filename="${ordinaryId}.tar"` },
           })

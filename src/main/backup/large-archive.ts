@@ -1,6 +1,6 @@
 import { recordedCoverage } from "../../shared/backup-outcomes"
 import { completeHalf, largeRunProblems, matchingCompanions } from "../../shared/backup-companion"
-import { BACKUP_CONTAINER, DOWNLOAD_CANCELLED_HEADER } from "../../shared/constants"
+import { BACKUP_ASSIGNED_GROUPS_FILE, BACKUP_CONTAINER, DOWNLOAD_CANCELLED_HEADER, MAX_BACKUP_ARCHIVE_BYTES } from "../../shared/constants"
 import { backupBlobName, backupContainer } from "../../shared/backup-storage"
 import { createHash, randomUUID } from "node:crypto"
 import { link, open, rm } from "node:fs/promises"
@@ -18,6 +18,14 @@ const BLOCK = 512
 const FILES_MAX = 5_000_000
 const ENTRY_MAX = 8 * 1024 * 1024
 export const LARGE_ARCHIVE_MAX = 32 * 1024 * 1024 * 1024
+const entryLimit = (name: string) => name.endsWith(`/${BACKUP_ASSIGNED_GROUPS_FILE}`) ? MAX_BACKUP_ARCHIVE_BYTES : ENTRY_MAX
+function verifyAssignedGroupsEntry(value: { file?: unknown; sha256?: unknown } | null, bytes: Buffer | null): Buffer {
+  if (!bytes || value?.file !== BACKUP_ASSIGNED_GROUPS_FILE || createHash("sha256").update(bytes).digest("hex") !== value.sha256) {
+    throw new Error("Assigned groups do not match the backup manifest")
+  }
+  return bytes
+}
+
 const identity = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i
 // Control characters and separators must be rejected before any path is used.
 // oxlint-disable-next-line no-control-regex
@@ -35,8 +43,8 @@ function header(name: string, size: number, kind = 48): Buffer {
   return out
 }
 async function* record(name: string, value: unknown) {
-  const body = Buffer.from(JSON.stringify(value))
-  if (body.length > ENTRY_MAX) throw new Error("Archive entry exceeds 8 MiB")
+  const body = Buffer.isBuffer(value) ? value : Buffer.from(JSON.stringify(value))
+  if (body.length > entryLimit(name)) throw new Error("Archive entry exceeds its size limit")
   const split = name.lastIndexOf("/")
   if (Buffer.byteLength(name) > 100 && (split < 0 || Buffer.byteLength(name.slice(0, split)) > 155 || Buffer.byteLength(name.slice(split + 1)) > 100)) {
     if (!safeName(name)) throw new Error("Unsafe archive path")
@@ -100,7 +108,7 @@ export async function* exportLargeArchive(tenantId: string, backupId: string, me
 }
 
 /** Version 3 keeps each half under its real folder, including both reciprocal manifests. */
-export async function* exportMixedArchive(tenantId: string, ordinaryId: string, ordinary: Record<string, any>, largeId: string, large: Record<string, any>, read: JsonFileReader): AsyncGenerator<Buffer> {
+export async function* exportMixedArchive(tenantId: string, ordinaryId: string, ordinary: Record<string, any>, largeId: string, large: Record<string, any>, read: JsonFileReader, readBytes?: (name: string) => Promise<Buffer | null>): AsyncGenerator<Buffer> {
   if (!identity.test(tenantId) || ordinary.TenantId?.toLowerCase() !== tenantId.toLowerCase() || !matchingCompanions(ordinaryId, ordinary, largeId, large) || !completeHalf(ordinary) || !completeHalf(large) || largeRunProblems(ordinary).length || Object.keys(largeIndexes(ordinary)).length) throw new Error("Only a verified complete mixed run can be exported")
   const halves = [{ id: ordinaryId, metadata: ordinary, budget: allowance(ordinary, false) }, { id: largeId, metadata: large, budget: allowance(large) }]
   yield* record("tenuvault-manifest.json", { version: 3, sourceTenantId: tenantId, backupId: ordinaryId, companionId: largeId })
@@ -110,6 +118,16 @@ export async function* exportMixedArchive(tenantId: string, ordinaryId: string, 
     for await (const file of largeFiles(half.metadata, name => read(`${half.id}/${name}`), half.budget.relationship)) {
       if (++totalFiles > FILES_MAX || ++files > half.budget.limits.files) throw new Error("Archive file count exceeds the inventory allowance")
       for await (const chunk of record(`${half.id}/${file.name}`, file.value)) {
+        bytes += chunk.length; total += chunk.length
+        if (bytes > half.budget.limits.bytes || total > LARGE_ARCHIVE_MAX - 4096) throw new Error("Archive exceeds the inventory size allowance")
+        yield chunk
+      }
+    }
+    if (half.metadata.AssignedGroups !== undefined) {
+      const name = `${half.id}/${BACKUP_ASSIGNED_GROUPS_FILE}`
+      const content = verifyAssignedGroupsEntry(half.metadata.AssignedGroups, await readBytes?.(name) ?? null)
+      if (++totalFiles > FILES_MAX) throw new Error("Archive file count exceeds the inventory allowance")
+      for await (const chunk of record(name, content)) {
         bytes += chunk.length; total += chunk.length
         if (bytes > half.budget.limits.bytes || total > LARGE_ARCHIVE_MAX - 4096) throw new Error("Archive exceeds the inventory size allowance")
         yield chunk
@@ -164,7 +182,7 @@ class TarReader {
     this.offset += size; this.hash.update(buffer)
     return buffer
   }
-  async next(expected: string): Promise<any> {
+  async next(expected: string, raw = false): Promise<any> {
     if (!safeName(expected) || ++this.files > FILES_MAX) throw new Error("Unsafe archive path or count")
     let block = await this.bytes(BLOCK)
     const text = (start: number, length: number) => block.subarray(start, start + length).toString().replace(/\0.*$/s, "")
@@ -174,7 +192,7 @@ class TarReader {
       if (!/^[0-7]+$/.test(checksum) || !/^[0-7]+$/.test(sizeText)) throw new Error("Invalid tar numeric field")
       const size = Number.parseInt(sizeText, 8), sum = Number.parseInt(checksum, 8)
       block.fill(32, 148, 156)
-      if (block.reduce((total, byte) => total + byte, 0) !== sum || text(257, 6) !== "ustar" || block[156] !== kind || size > ENTRY_MAX) throw new Error("Unsafe or unexpected archive entry")
+      if (block.reduce((total, byte) => total + byte, 0) !== sum || text(257, 6) !== "ustar" || block[156] !== kind || size > (kind === 48 ? entryLimit(expected) : ENTRY_MAX)) throw new Error("Unsafe or unexpected archive entry")
       return size
     }
     let extended: string | undefined
@@ -193,7 +211,8 @@ class TarReader {
     const name = extended ?? nameOf()
     const size = checkedSize(48)
     if (name !== expected || !safeName(name)) throw new Error("Unsafe or unexpected archive entry")
-    const value = JSON.parse((await this.bytes(size)).toString("utf8"))
+    const bytes = await this.bytes(size)
+    const value = raw ? bytes : JSON.parse(bytes.toString("utf8"))
     if (size % BLOCK && (await this.bytes(BLOCK - size % BLOCK)).some(byte => byte !== 0)) throw new Error("Invalid tar padding")
     return value
   }
@@ -229,6 +248,11 @@ async function visitArchive(path: string, visit?: (name: string, value: unknown)
         return value
       }
       for await (const entry of largeFiles(metadata, read, relationship)) if (entry.name !== "metadata.json") await visit?.(`${id}/${entry.name}`, entry.value)
+      if (mixed && index === 0 && metadata.AssignedGroups !== undefined) {
+        const name = prefix + BACKUP_ASSIGNED_GROUPS_FILE
+        const bytes = verifyAssignedGroupsEntry(metadata.AssignedGroups, await tar.next(name, true))
+        await visit?.(name, bytes)
+      }
       if (tar.offset - start > limits.bytes) throw new Error("Archive exceeds the inventory size allowance")
       count += limits.count
       allowedBytes += limits.bytes
@@ -256,7 +280,7 @@ export async function importLargeArchive(store: LocalBlobStore, archive: Reviewe
   const put = async (id: string, name: string, value: unknown) => {
     const container = backupContainer(id)
     const previous = written.get(name)
-    const blob = await store.put(account, container, name, Buffer.from(JSON.stringify(value)), "application/json", !previous, undefined, previous?.etag)
+    const blob = await store.put(account, container, name, (Buffer.isBuffer(value) ? value : Buffer.from(JSON.stringify(value))), "application/json", !previous, undefined, previous?.etag)
     written.set(name, { container, etag: blob.etag! })
   }
   const pending = new Set<Promise<void>>()

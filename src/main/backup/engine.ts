@@ -4,7 +4,7 @@ import { ownedRemnant, REMNANT_RECOVERY_DAYS, completeHalf, matchingCompanions }
 import { backupContainer, isLargeBackup, LARGE_BACKUP_CONTAINER, untrustedTimeFolder, untrustedTimeMarker } from "../../shared/backup-storage"
 import { captureLarge } from "./large"
 import { LARGE_JOB_MS, LARGE_TYPE_MS, LARGE_TYPE_REQUESTS, largeIndexes, type LargeIndexes } from "../../shared/large-backup"
-import { isSafeArchivePath } from "../../shared/security"
+import { isGuid, isSafeArchivePath, normalizeGuid } from "../../shared/security"
 import { backupTypeUse } from "../../shared/services/backup-use"
 import { maskBackupAccountIdentifiers } from "../../shared/backup-log"
 import { auditUserFromToken } from "../api/audit-sink"
@@ -12,7 +12,7 @@ import type { AuditUser } from "~/lib/audit/types"
 export { assertStorageAccountName } from "../../shared/storage-account"
 export { ProtectedBlobError, isImmutabilityRefusal } from "./request"
 import { createHash, randomUUID } from "node:crypto"
-import { BACKUP_CANCELLED_MESSAGE, BACKUP_CONTAINER, BACKUP_OWNER_FILE, BACKUP_RUN_RECORD_FILE } from "../../shared/constants"
+import { BACKUP_ASSIGNED_GROUPS_FILE, BACKUP_FORMAT_VERSION, BACKUP_CANCELLED_MESSAGE, BACKUP_CONTAINER, BACKUP_OWNER_FILE, BACKUP_RUN_RECORD_FILE } from "../../shared/constants"
 import { resolveBackupOwnership, type OwnershipFile } from "../../shared/backup-ownership"
 import { BlobLeaseError, BlobWriter, ReplacementChangedError, wasDeleteConfirmedUnchanged, type ExpectedReplacement } from "./blob-writer"
 import { createRetentionLeaseManager, hardLinksUnsupportedWarning, LEASE_DURATION_MS, LEASE_DURATION_SECONDS, leaseFailureKey, PERMANENT_LEASE_FAILURE_RUNS, permanentLeaseFailureWarning } from "./retention-lease"
@@ -34,6 +34,8 @@ import { comparableSnapshot, roleAssignmentSnapshot } from "../../shared/intune/
 import type { BackupItems } from "../../shared/intune/backup-changes"
 import { EVERYTHING, includedTypes, normalizeScope, restorableFolders, type BackupScope } from "../../shared/intune/scope"
 import { backupNeed, canBackUp, DEFAULT_SELECTION, describeRequirement, disabledFolders, MODULES, OMA_SECRET_RESTORE_SCOPE, moduleForFolder, SERVICES_PAGE, signedInOnly, type Requirement, type ServiceSelection, type SignInMode } from "../../shared/services/modules"
+import { extractAssignmentGroupIds, isDynamicGroup, memberTypeFromOData, parseAssignedGroupSnapshot, type AssignedGroupMember, type AssignedGroupsFile } from "../../shared/intune/assigned-groups"
+import { hasGroupReadPermission } from "../../shared/group-access"
 import { grantedPermissions } from "../../shared/services/token"
 import { MAX_ITEM_ERRORS, type BackupNotice, type BackupResults, type BackupTypeResult } from "../../shared/backup-results"
 import { classifyAnswer, coverageOf, recordedCoverage, manifestOutcomes, nothingRead, nothingReadReason, signInRefused, skipReason, type Coverage, type RunOutcomes, type SkipCause, type TypeOutcome } from "../../shared/backup-outcomes"
@@ -1113,6 +1115,8 @@ export class BackupEngine {
     }
     const remaining = new Map(lists.filter((list) => list !== null).map((list) => [list.type.folder, list.items.length]))
     const items: BackupItems = {}
+    const referencedGroupIds = new Set<string>()
+    let assignedGroupsManifest: { file: typeof BACKUP_ASSIGNED_GROUPS_FILE; count: number; sha256: string } | undefined
     const largeItems: LargeIndexes = {}
     const largeSizes: Record<string, number> = {}
     const largeIndexHashes: Record<string, string> = {}
@@ -1147,6 +1151,7 @@ export class BackupEngine {
         Status: retry && folderStatus === "Success" ? "CompletedWithWarnings" : folderStatus,
         RunbookVersion: "desktop",
         BackupFormat: "Individual policy files with Intune-compatible JSON",
+        FormatVersion: BACKUP_FORMAT_VERSION,
         Source: "TenuVault Desktop",
         // Retention only ever removes backups recorded as this tenant's.
         TenantId: request.tenantId.toLowerCase(),
@@ -1167,6 +1172,7 @@ export class BackupEngine {
         ...(mixed ? { CompanionBackup: large ? ordinaryFolder : largeFolder, ...(!large ? { LargeBackupOutcomes: manifestOutcomes(outcomes.types.filter(type => !inFolder(type.folder))) } : {}) } : {}),
         // Per item fingerprints (by type folder and Intune ID), so backups can be compared without reading every file.
         Items: large ? {} : sortKeys(items),
+        ...(!large && assignedGroupsManifest ? { AssignedGroups: assignedGroupsManifest } : {}),
         ...(large ? { LargeItems: largeItems, LargeSizes: largeSizes, LargeIndexHashes: sortKeys(largeIndexHashes) } : {}),
         ...(itemTimeoutWarnings.length ? { Warnings: itemTimeoutWarnings } : {}),
         ...extra,
@@ -1224,6 +1230,7 @@ export class BackupEngine {
             unreadExtras.push({ property, error })
           },
         })
+        for (const id of extractAssignmentGroupIds(detail)) referencedGroupIds.add(id)
         const body = JSON.stringify(detail, null, 2)
         await storage.put(`${backupFolder}/${type.folder}/${fileName}.json`, body)
         const maskedView = withMaskedSecrets(type, detail)
@@ -1309,6 +1316,82 @@ export class BackupEngine {
         this.write(job, `Backed up ${counts[type.folder]} ${type.label}.`)
       }
     }, network.signal)
+
+    if (!isLargeBackup(backupFolder) && referencedGroupIds.size > 0) {
+      const readWarning = "Referenced Entra groups were not backed up: add GroupMember.Read.All (or Group.Read.All) to capture assigned group snapshots. Policies and apps were backed up normally."
+      if (hasGroupReadPermission(lastToken ? readGrant(lastToken) ?? granted : granted) === false) {
+        this.write(job, readWarning, "warning")
+      } else {
+        const session = new GraphSession(fetchImpl, graphToken, network, { isolated: true, grantForToken: readGrant })
+        const groups: AssignedGroupsFile["groups"] = {}
+        const warnings = new Set<string>()
+        const warn = (message: string, level: "info" | "warning" = "warning") => {
+          if (warnings.has(message)) return
+          warnings.add(message)
+          this.write(job, message, level)
+        }
+        let refused = false
+        const memberLimit = 10_000
+        await pool([...referencedGroupIds].sort(), concurrency, async id => {
+          if (refused) return
+          const url = `https://graph.microsoft.com/v1.0/groups/${encodeURIComponent(id)}`
+          try {
+            const detail = await session.get(`${url}?$select=id,displayName,description,mailNickname,securityEnabled,mailEnabled,groupTypes,membershipRule,membershipRuleProcessingState,onPremisesSyncEnabled`)
+            const group = parseAssignedGroupSnapshot({ ...detail, description: detail.description ?? null, mailNickname: detail.mailNickname ?? null })
+            if (!group || group.id !== id) {
+              warn(`Entra group ${id} returned invalid group data and was skipped.`)
+              return
+            }
+            if (!isDynamicGroup(group)) {
+              const members = new Map<string, AssignedGroupMember>()
+              try {
+                for await (const page of session.pages(`${url}/members?$select=id&$top=999`)) {
+                  for (const member of page) {
+                    if (!isGuid(member.id)) {
+                      group.membersIncomplete = true
+                      continue
+                    }
+                    const memberId = normalizeGuid(member.id)
+                    members.set(memberId, { id: memberId, type: memberTypeFromOData(member["@odata.type"]) })
+                    if (members.size === memberLimit) {
+                      group.membersIncomplete = true
+                      break
+                    }
+                  }
+                  if (members.size === memberLimit) break
+                }
+              } catch {
+                network.signal.throwIfAborted()
+                group.membersIncomplete = true
+              }
+              group.members = [...members.values()].sort((a, b) => a.id.localeCompare(b.id))
+              if (group.membersIncomplete) warn(`Membership for Entra group ${id} was only partially captured.`)
+            }
+            groups[id] = group
+          } catch (error) {
+            network.signal.throwIfAborted()
+            if (error instanceof GraphError && error.status === 403) {
+              refused = true
+              warn("Microsoft Graph refused access to referenced Entra groups. Add GroupMember.Read.All (or Group.Read.All) to capture all assigned group snapshots.")
+            } else if (error instanceof GraphError && error.status === 404) {
+              warn(`Entra group ${id} no longer exists and was skipped.`, "info")
+            } else {
+              warn(`Entra group ${id} could not be read and was skipped.`)
+            }
+          }
+        }, network.signal)
+        const count = Object.keys(groups).length
+        if (count) {
+          const file: AssignedGroupsFile = {
+            version: BACKUP_FORMAT_VERSION, capturedAt: this.now().toISOString(), groups: sortKeys(groups),
+            ...(warnings.size ? { warnings: [...warnings].sort() } : {}),
+          }
+          const body = JSON.stringify(file, null, 2)
+          await storage.put(`${backupFolder}/${BACKUP_ASSIGNED_GROUPS_FILE}`, body)
+          assignedGroupsManifest = { file: BACKUP_ASSIGNED_GROUPS_FILE, count, sha256: createHash("sha256").update(body).digest("hex") }
+        }
+      }
+    }
 
     // Fairness: legacy work remains FIFO and serial. A large run releases its whole-job turn
     // before streaming, then yields to queued tenants before each Graph page. A throttle in
@@ -2238,7 +2321,7 @@ export class BackupEngine {
       if (!name.startsWith(prefix)) return { kind: "invalid" }
       const rel = name.slice(prefix.length)
       if (!rel || !isSafeArchivePath(rel)) return { kind: "invalid" }
-      if (rel === "metadata.json" || rel === BACKUP_OWNER_FILE || rel === BACKUP_RUN_RECORD_FILE) return { kind: "root" }
+      if (rel === "metadata.json" || rel === BACKUP_OWNER_FILE || rel === BACKUP_RUN_RECORD_FILE || rel === BACKUP_ASSIGNED_GROUPS_FILE) return { kind: "root" }
       const parts = rel.split("/")
       if ((parts[0] === "_index" || parts[0] === "_relations") && parts.length >= 3 && parts[1]) return { kind: "folder", folder: parts[1] }
       if (parts.length === 2 && parts[0] && parts[1] && parts[0] !== "_index" && parts[0] !== "_relations") return { kind: "folder", folder: parts[0] }
