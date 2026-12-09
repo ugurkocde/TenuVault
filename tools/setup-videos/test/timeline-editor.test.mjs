@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
-import { validateCaptureManifest, validateScenarioContract } from "../lib/contract.mjs"
+import { allowsVerticalCut, validateCaptureManifest, validateScenarioContract } from "../lib/contract.mjs"
 import { MissingMandatoryMaskError, resolveMasksForCanvas, scanTextForLeaks, verifyMaskPixelsInPng } from "../lib/redaction.mjs"
 import { getTheme } from "../lib/theme-tokens.mjs"
 import { buildEditTimeline, cardFilters, renderTimeline, sha256File, wrapTextLines } from "../lib/timeline-editor.mjs"
@@ -54,6 +54,11 @@ test("scenario and capture gates require provenance, disclosures, readiness and 
   const valid = validateScenarioContract(spec)
   assert.equal(valid.ok, true, valid.errors.join("\n"))
   assert.equal(valid.requiresSimulatedDisclosure, true)
+  const internalVertical = { ...spec, id: "FV-03", verticalCut: { ...spec.verticalCut, internalOnly: true } }
+  assert.equal(validateScenarioContract(internalVertical).ok, true)
+  assert.match(validateScenarioContract({ ...internalVertical, id: "FV-18" }).errors.join("\n"), /eligible internal fixture/)
+  assert.match(validateScenarioContract({ ...spec, id: "FV-03" }).errors.join("\n"), /eligible internal fixture/)
+  assert.match(validateScenarioContract({ ...internalVertical, verticalCut: { ...internalVertical.verticalCut, internalOnly: "yes" } }).errors.join("\n"), /internalOnly must be a boolean/)
   assert.match(validateScenarioContract({ ...spec, mode: "live" }).errors.join("\n"), /fixture result in live mode/)
   assert.match(validateScenarioContract({ ...spec, id: "FV-06" }).errors.join("\n"), /live-required policy/)
   assert.match(validateScenarioContract({ ...spec, disclosure: undefined }).errors.join("\n"), /transcript disclosure/)
@@ -65,6 +70,15 @@ test("scenario and capture gates require provenance, disclosures, readiness and 
   assert.deepEqual(scanTextForLeaks("sig=secret Fabrikam Inc lab-vm client@example.org", { denylist: ["Fabrikam Inc"] }).findings.map(f => f.kind), [
     "email", "secret", "metadata",
   ])
+})
+
+test("internal vertical cuts are limited to listed fixture scenarios", () => {
+  assert.equal(allowsVerticalCut("FV-04", "fixture", undefined), true)
+  assert.equal(allowsVerticalCut("FV-40", "fixture", true), true)
+  assert.equal(allowsVerticalCut("FV-40", "fixture", false), false)
+  assert.equal(allowsVerticalCut("FV-40", "fixture", undefined), false)
+  assert.equal(allowsVerticalCut("FV-40", "live", true), false)
+  assert.equal(allowsVerticalCut("FV-18", "fixture", true), false)
 })
 
 test("capture manifests require complete build provenance", () => {
