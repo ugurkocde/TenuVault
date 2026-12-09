@@ -13,7 +13,7 @@
 ## Identity restore
 
 - **Lab flag.** User and device restore is built only with `__TV_LAB_EXPANDED_ENTRA__` (`expandedEntraScope`). Release builds must not reach it. Docs call it lab builds only and never describe it as generally available.
-- **Evidence.** Never add a restore-matrix `evidence` row without a real lab run. Writes that wait for lab evidence (recycle bin, profile, device membership) stay blocked until then.
+- **Evidence.** Never add a restore-matrix `evidence` row without a real lab run. Writes that wait for lab evidence (profile, device membership) stay blocked until then. Recycle bin restore is admitted after a lab round trip through an app-only connection, not yet by an app delegated run.
 - **Fail closed.** An unverified, refused or incomplete read blocks the step: directory role check, UPN conflict, device lookup, Conditional Access targeting, `getByIds`. Never fall back to the saved ID.
 - **Password.** A recreated user is disabled. The random password exists only in the final transport body, never in a step, preview, journal or log.
 - **Devices.** Match by Autopilot ZTDID, then a unique serial + manufacturer + model. A display name is a suggestion only, with per-device confirmation. Confirming writes only the local mapping. Never write a device object.

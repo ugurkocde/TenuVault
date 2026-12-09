@@ -27,7 +27,7 @@ If a plan ends while a saved directory page remains, read-only confirmation and 
 
 ## Users and devices (lab builds only)
 
-User and device restore exists only in lab builds. Several writes also wait for live lab evidence and stay blocked until a lab run confirms them. See [User and device restore permissions](/security/permissions/#user-and-device-restore-lab-builds-only).
+User and device restore exists only in lab builds. Recycle bin restore is admitted there, confirmed by a Graph round trip through an app-only lab connection, not yet by an app delegated run. Profile writes and device group membership still wait for live lab evidence and stay blocked until a lab run confirms them. See [User and device restore permissions](/security/permissions/#user-and-device-restore-lab-builds-only).
 
 TenuVault restores in this order, and settles each step before the next one starts:
 
@@ -47,6 +47,7 @@ Groups and policies wait for unfinished user and device restores. If any remain,
 TenuVault only reads when it matches a device. It never writes the device object, and it saves the match locally.
 
 * It matches an Autopilot ZTDID first, then a serial number with manufacturer and model that identify exactly one live device.
+* Placeholder serial numbers such as "Defaultstring" are ignored for matching, because unrelated devices share them.
 * A shared display name is only a suggestion. You choose the device yourself and confirm that it matched by name only.
 * Confirm each device on its own.
 * When more than one device fits, or a lookup is incomplete, TenuVault does not match.
@@ -54,7 +55,7 @@ TenuVault only reads when it matches a device. It never writes the device object
 
 ### What waits for lab evidence
 
-Recycle bin restore, profile writes and device group membership stay blocked until a lab run confirms them. Whether `User.ReadUpdate.All` is enough to write `employeeHireDate` is part of that run.
+Recycle bin restore is admitted in lab builds, confirmed by a Graph round trip through an app-only lab connection, not yet by an app delegated run. Profile writes and device group membership stay blocked until a lab run confirms them. Whether `User.ReadUpdate.All` is enough to write `employeeHireDate` is part of that run.
 
 ## Directory inventory pages
 
