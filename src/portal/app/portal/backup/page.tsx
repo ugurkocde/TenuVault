@@ -19,7 +19,7 @@ import { BackupProgressModal } from "~/components/tenants/backup-progress-modal"
 import { BackupChangesDialog } from "~/components/backup/backup-changes-dialog"
 import { CoverageDialog } from "~/components/backup/coverage-dialog"
 import { NO_CHANGES_IN_COMPARED_TYPES, typesNotCompared } from "~/components/backup/unknown-comparison-types"
-import { DirectoryRestore } from "~/components/backup/directory-restore"
+import { PendingDirectoryRestores } from "~/components/backup/directory-restore"
 import { RestoreWizard } from "~/components/backup/restore-wizard"
 import { RecoveryDrill } from "~/components/backup/recovery-drill"
 import { formatDate, formatDuration, formatSize, statusKind, statusLabel, TRIGGER_LABEL, unresolvedNotice, type BackupSummary, type BackupTenant, type StatusKind } from "~/components/backup/types"
@@ -542,11 +542,11 @@ export default function BackupRestorePage() {
         </div>
       )}
 
-      {tenant && <div hidden={activeTab !== "restore"}><DirectoryRestore key={`${tenant.credentials.tenantId}:${tenant.credentials.appId}`} tenant={tenant} active={activeTab === "restore"} /></div>}
       {/* Sidebar filters can also change the tab. Keep restore progress and results mounted. */}
-      {tenant && !isLoading && !blockingError && (
-        <div hidden={activeTab !== "restore"}>
-          <RestoreWizard
+      {tenant && (
+        <div hidden={activeTab !== "restore"} className="space-y-6">
+          <PendingDirectoryRestores key={`${tenant.credentials.tenantId}:${tenant.credentials.appId}`} tenant={tenant} active={activeTab === "restore"} />
+          {!isLoading && !blockingError && <RestoreWizard
             key={`${selectedTenant?.id}:${restoreFrom ?? ""}`}
             service={service}
             active={activeTab === "restore"}
@@ -559,7 +559,7 @@ export default function BackupRestorePage() {
             canCopyToTenants={canCopyToTenants}
             copyCandidates={copyCandidates}
             otherTenant={otherTenant}
-          />
+          />}
         </div>
       )}
 

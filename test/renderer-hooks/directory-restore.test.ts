@@ -1,7 +1,7 @@
 import { act, createElement } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, expect, it, vi } from "vitest"
-import { DirectoryRestore } from "../../src/portal/components/backup/directory-restore"
+import { DirectoryRestore, PendingDirectoryRestores } from "../../src/portal/components/backup/directory-restore"
 const accounts = vi.hoisted(() => ({ discover: vi.fn<() => Promise<{ owner: string; pages: Array<{ runId: string; path: string }> }> | undefined>(), changed: null as null | ((tenantId: string) => void) }))
 vi.mock("../../src/renderer/lib/bridge", () => ({ bridge: { auth: { savedDirectoryRestores: () => accounts.discover(), onAccountsChanged: (listener: (tenantId: string) => void) => { accounts.changed = listener; return () => { accounts.changed = null } } } } }))
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -13,11 +13,6 @@ const page = { runId: "run", fingerprint: "bound", more: true, rows: [{ key: "me
 afterEach(async () => { if (root) await act(async () => root.unmount()); document.body.innerHTML = ""; accounts.discover.mockReset(); vi.unstubAllGlobals(); vi.unstubAllEnvs() })
 const click = async (name: string) => act(async () => button(name).click())
 const step = (index: number) => document.querySelectorAll<HTMLButtonElement>('[aria-label="Recovery steps"] button')[index]!
-const enterId = async (value: string, selector = 'input:not([type="checkbox"])') => act(async () => {
-  const input = document.querySelector<HTMLInputElement>(selector)!
-  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value)
-  input.dispatchEvent(new Event("input", { bubbles: true }))
-})
 it("opens a user's review from the user-specific button", async () => {
   root = createRoot(document.body.appendChild(document.createElement("div")))
   await act(async () => root.render(createElement(DirectoryRestore, { ...props, path: "backup/Users/user.json" })))
@@ -191,25 +186,42 @@ it("shows Graph throttle deadlines, confirms uncertain results and offers discar
   expect(button("Discard saved restore")).toBeDefined()
 })
 
-it("offers journal confirmation and discard with no backup props or mutation controls", async () => {
-  const fetcher = vi.fn(async (_input: unknown, init?: RequestInit) => Response.json(JSON.parse(String(init?.body)).action === "discard" ? { discarded: true, canDiscard: false } : { ...page, canDiscard: true, outcomes: [{ key: "member", state: "applied" }], status: "complete" }))
+it("confirms a detected page with no backup, reports its results, and allows discard after nothing was sent", async () => {
+  const runId = "saved-page"
+  const listing = { owner: "tenant/user/app", pages: [{ runId, path: props.path }] }
+  accounts.discover.mockResolvedValue(listing)
+  const fetcher = vi.fn(async (_input: unknown, init?: RequestInit) => {
+    if (JSON.parse(String(init?.body)).action === "discard") {
+      accounts.discover.mockResolvedValue({ ...listing, pages: [] })
+      return Response.json({ discarded: true })
+    }
+    return Response.json({ ...page, runId, canDiscard: true, outcomes: [{ key: "member", state: "pending" }], status: "nothing-sent" })
+  })
   vi.stubGlobal("fetch", fetcher)
   root = createRoot(document.body.appendChild(document.createElement("div")))
-  accounts.discover.mockResolvedValue({ owner: "tenant/user/app", pages: [{ runId: "listed", path: "backup/Groups/group.json" }] })
-  await act(async () => root.render(createElement(DirectoryRestore, { tenant })))
-  expect(document.body.textContent).toContain("Saved directory restores")
+  await act(async () => root.render(createElement(PendingDirectoryRestores, { tenant })))
+  expect(document.body.textContent).toContain("1 unfinished directory restore needs confirmation")
   expect(button("Preview directory changes")).toBeUndefined()
   expect(button("Execute approved changes or resume page")).toBeUndefined()
-  await act(async () => {
-    const input = document.querySelector("input")!
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "saved-page")
-    input.dispatchEvent(new Event("input", { bubbles: true }))
+  expect(document.querySelector("input")).toBeNull()
+  await click("Confirm results")
+  const [url, request] = fetcher.mock.calls[0]!
+  expect(url).toBe("/api/restore-directory")
+  expect(request?.method).toBe("POST")
+  expect(JSON.parse(String(request?.body))).toEqual({
+    ...tenant.credentials, storageAccountName: tenant.storageAccountName, action: "reconcile", runId,
+    backupId: "", path: "", stage: "object", exactMembers: false, exactOwners: false,
+    approvals: {}, mode: "replace", restoreType: "selective", selectedPolicies: [""],
   })
-  await click("Confirm saved page results")
-  expect(JSON.parse(String(fetcher.mock.calls[0]![1]?.body))).toMatchObject({ action: "reconcile", runId: "saved-page", backupId: "", path: "" })
-  await click("Discard entered page")
-  expect(JSON.parse(String(fetcher.mock.calls[1]![1]?.body))).toMatchObject({ action: "discard", runId: "run" })
+  expect(document.querySelector('[aria-label="Directory page results"]')?.textContent).toContain("member: pending.")
+  expect(document.body.textContent).toContain("No directory changes were sent for this page. You can discard the saved restore.")
+  await click("Discard")
+  expect(JSON.parse(String(fetcher.mock.calls[1]![1]?.body))).toMatchObject({ action: "discard", runId })
+  expect(document.querySelector('[aria-label="Directory page results"]')).toBeNull()
+  expect(document.body.textContent).toContain("Directory restore updated")
   expect(document.body.textContent).toContain("This page can never send again.")
+  await click("Dismiss")
+  expect(document.body.firstElementChild?.innerHTML).toBe("")
 })
 
 it("confirms the displayed page even when the saved page input names a different page", async () => {
@@ -337,7 +349,7 @@ it.each(["preview", "resume", "reconcile", "next", "discard"])("hides Cancel for
   await act(async () => resolve(Response.json({ ...page, canDiscard: true })))
 })
 
-it.each([false, true])("offers discard after confirming a cancelled page with no journal and a deleted backup, saved-only=%s", async savedOnly => {
+it("offers discard after confirming a cancelled row review with no journal", async () => {
   let resolve!: (response: Response) => void
   const empty = { runId: "run", rows: [], status: "nothing-sent", outcomes: [], canDiscard: true }
   const fetcher = vi.fn(async (_input: unknown, init?: RequestInit) => {
@@ -346,20 +358,16 @@ it.each([false, true])("offers discard after confirming a cancelled page with no
   })
   vi.stubGlobal("fetch", fetcher)
   root = createRoot(document.body.appendChild(document.createElement("div")))
-  accounts.discover.mockResolvedValue({ owner: "tenant/user/app", pages: [{ runId: "listed", path: "backup/Groups/group.json" }] })
-  await act(async () => root.render(createElement(DirectoryRestore, savedOnly ? { tenant } : props)))
-  if (savedOnly) await enterId("run", "input")
-  else {
-    await click("Review this group"); await click("Preview directory changes")
-    await act(async () => document.querySelectorAll<HTMLInputElement>('input[type="checkbox"]').forEach(input => input.click()))
-    await click("Execute approved changes or resume page"); await click("Cancel directory restore")
-    await act(async () => resolve(Response.json({ cancelled: true })))
-  }
-  await click(savedOnly ? "Confirm saved page results" : "Confirm this page's results")
-  expect(button(savedOnly ? "Discard entered page" : "Discard saved restore")).toBeDefined()
+  await act(async () => root.render(createElement(DirectoryRestore, props)))
+  await click("Review this group"); await click("Preview directory changes")
+  await act(async () => document.querySelectorAll<HTMLInputElement>('input[type="checkbox"]').forEach(input => input.click()))
+  await click("Execute approved changes or resume page"); await click("Cancel directory restore")
+  await act(async () => resolve(Response.json({ cancelled: true })))
+  await click("Confirm this page's results")
+  expect(button("Discard saved restore")).toBeDefined()
   expect(document.body.textContent).toContain("No directory changes were sent for this page.")
   expect(document.body.textContent).not.toContain("Directory page completed")
-  await click(savedOnly ? "Discard entered page" : "Discard saved restore")
+  await click("Discard saved restore")
   expect(JSON.parse(String(fetcher.mock.calls.at(-1)![1]?.body))).toMatchObject({ action: "discard", runId: "run" })
   expect(document.body.textContent).toContain("This page can never send again.")
 })
@@ -581,7 +589,7 @@ it("retains review rows and enables Resume for the displayed page after confirma
   expect((button("Execute approved changes or resume page") as HTMLButtonElement).disabled).toBe(false)
 })
 
-it.each([false, true])("discards an entered saved page locally without confirmation when token refresh is unavailable, saved-only=%s", async savedOnly => {
+it.each([false, true])("discards a saved page locally without confirmation when token refresh is unavailable (automatic detection: %s)", async detected => {
   const { DirectoryRestoreService } = await import("../../src/main/restore/directory-service")
   const { RecoveryAccounts } = await import("../../src/main/restore/safety-resolvers")
   const { GuardedRunJournal } = await import("../../src/main/restore/guarded-run")
@@ -601,29 +609,35 @@ it.each([false, true])("discards an entered saved page locally without confirmat
   const service = new DirectoryRestoreService(store, new RecoveryAccounts(store), connection, localOwner, graph)
   await expect(connection()).rejects.toThrow("Token refresh unavailable")
   connection.mockClear()
+  const listing = { owner: "tenant/cached-admin/app", pages: [{ runId, path: props.path }] }
+  if (detected) accounts.discover.mockResolvedValue(listing)
   const fetcher = vi.fn(async (_input: unknown, init?: RequestInit) => {
     const body = JSON.parse(String(init?.body))
     expect(body.action).toBe("discard")
-    return Response.json(await service.saved(body.tenantId, body.runId, body.action))
+    const result = await service.saved(body.tenantId, body.runId, body.action)
+    if (detected) accounts.discover.mockResolvedValue({ ...listing, pages: [] })
+    return Response.json(result)
   })
   vi.stubGlobal("fetch", fetcher)
   root = createRoot(document.body.appendChild(document.createElement("div")))
-  accounts.discover.mockResolvedValue({ owner: "tenant/user/app", pages: [{ runId: "listed", path: "backup/Groups/group.json" }] })
-  await act(async () => root.render(createElement(DirectoryRestore, savedOnly ? { tenant } : props)))
-  if (!savedOnly) await click("Review this group")
-  expect(button("Discard entered page")).toBeUndefined()
-  await act(async () => {
-    const input = document.querySelector<HTMLInputElement>('input:not([type="checkbox"])')!
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, runId)
-    input.dispatchEvent(new Event("input", { bubbles: true }))
-  })
-  expect((button("Discard entered page") as HTMLButtonElement).disabled).toBe(false)
-  await click("Discard entered page")
+  await act(async () => root.render(detected ? createElement(PendingDirectoryRestores, { tenant }) : createElement(DirectoryRestore, props)))
+  if (!detected) {
+    await click("Review this group")
+    expect(button("Discard entered page")).toBeUndefined()
+    await act(async () => {
+      const input = document.querySelector<HTMLInputElement>('input:not([type="checkbox"])')!
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, runId)
+      input.dispatchEvent(new Event("input", { bubbles: true }))
+    })
+  }
+  const discard = detected ? "Discard" : "Discard entered page"
+  expect(button(discard).disabled).toBe(false)
+  await click(discard)
   expect(fetcher).toHaveBeenCalledOnce(); expect(localOwner).toHaveBeenCalledOnce()
   expect(connection).not.toHaveBeenCalled(); expect(graph).not.toHaveBeenCalled()
   expect(JSON.parse(data.get(coordinator)!)).toEqual({ locks: {}, deadlines: {}, discarded: { [runId]: true } })
   expect(document.body.textContent).toContain("This page can never send again.")
-  expect(button("Discard entered page")).toBeUndefined()
+  expect(button(discard)).toBeUndefined()
 })
 
 it.each([true, false])("discards only the entered page B while review A remains displayed with canDiscard=%s", async canDiscard => {
@@ -665,25 +679,30 @@ it.each([true, false])("discards only the entered page B while review A remains 
   expect(fetcher.mock.calls.filter(([, init]) => JSON.parse(String(init?.body)).action === "discard")).toHaveLength(canDiscard ? 2 : 1)
 })
 
-it("resets a saved-only input's discard refusal when its page ID changes", async () => {
-  const fetcher = vi.fn(async (_input: unknown, init?: RequestInit) => Response.json({ ...page, runId: JSON.parse(String(init?.body)).runId, canDiscard: false, outcomes: [{ key: "member", state: "uncertain" }] }))
+it("tracks discard eligibility independently for each detected page", async () => {
+  const listing = { owner: "tenant/user/app", pages: [
+    { runId: "page-A", path: "backup/Groups/group-a.json" },
+    { runId: "page-B", path: "backup/Groups/group-b.json" },
+  ] }
+  accounts.discover.mockResolvedValue(listing)
+  const fetcher = vi.fn(async (_input: unknown, init?: RequestInit) => {
+    const { action, runId } = JSON.parse(String(init?.body))
+    if (action === "discard") accounts.discover.mockResolvedValue({ ...listing, pages: listing.pages.slice(0, 1) })
+    return Response.json(action === "discard" ? { discarded: true } : { ...page, runId, canDiscard: false, outcomes: [{ key: "member", state: "uncertain" }] })
+  })
   vi.stubGlobal("fetch", fetcher)
   root = createRoot(document.body.appendChild(document.createElement("div")))
-  accounts.discover.mockResolvedValue({ owner: "tenant/user/app", pages: [{ runId: "listed", path: "backup/Groups/group.json" }] })
-  await act(async () => root.render(createElement(DirectoryRestore, { tenant })))
-  const enter = async (value: string) => act(async () => {
-    const input = document.querySelector<HTMLInputElement>("input")!
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value)
-    input.dispatchEvent(new Event("input", { bubbles: true }))
-  })
-  await enter("page-A"); await click("Confirm saved page results")
-  expect(button("Discard entered page")).toBeUndefined()
-  await enter("page-B")
-  expect(button("Discard entered page").disabled).toBe(false)
-  await click("Discard entered page")
+  await act(async () => root.render(createElement(PendingDirectoryRestores, { tenant })))
+  const [rowA, rowB] = document.querySelectorAll('[aria-label="Unfinished directory restores"] li')
+  await act(async () => rowA!.querySelector<HTMLButtonElement>("button")!.click())
+  expect([...rowA!.querySelectorAll("button")].map(item => item.textContent)).toEqual(["Confirm results"])
+  const discardB = [...rowB!.querySelectorAll("button")].find(item => item.textContent === "Discard")!
+  expect(discardB.disabled).toBe(false)
+  await act(async () => discardB.click())
   expect(JSON.parse(String(fetcher.mock.calls.at(-1)![1]?.body))).toMatchObject({ action: "discard", runId: "page-B" })
+  expect(document.body.textContent).toContain("The result is being confirmed.")
+  expect(document.body.textContent).not.toContain("group-b")
 })
-
 
 it("shows saved applied, failed, deferred and uncertain outcomes with retry times immediately on Resume", async () => {
   const retryAt = Date.now() + 120_000
@@ -851,14 +870,148 @@ it("keeps an action's result when the saved-page refresh after it fails", async 
   expect(document.body.textContent).toContain("Directory page completed")
   expect(document.body.textContent).not.toContain("could not be listed")
 })
-it("lists saved pages on the saved-only panel only while its tab is shown", async () => {
-  accounts.discover.mockResolvedValue({ owner: "tenant/user/app", pages: [] })
-  root = createRoot(document.body.appendChild(document.createElement("div")))
-  await act(async () => root.render(createElement(DirectoryRestore, { tenant, active: false })))
-  expect(accounts.discover).not.toHaveBeenCalled()
-  await act(async () => root.render(createElement(DirectoryRestore, { tenant, active: true })))
-  expect(accounts.discover).toHaveBeenCalledTimes(1)
+it.each(["empty", "error"])("leaves an empty Restore tab footprint when discovery is %s", async mode => {
+  if (mode === "empty") accounts.discover.mockResolvedValue({ owner: "tenant/user/app", pages: [] })
+  else accounts.discover.mockRejectedValue(new Error("Sign in"))
+  const host = document.body.appendChild(document.createElement("div"))
+  root = createRoot(host)
+  await act(async () => root.render(createElement(PendingDirectoryRestores, { tenant })))
+  expect(accounts.discover).toHaveBeenCalledOnce()
+  expect(host.innerHTML).toBe("")
 })
+
+it("automatically lists and labels saved pages only while the Restore tab is active", async () => {
+  accounts.discover.mockResolvedValue({ owner: "tenant/user/app", pages: [
+    { runId: "group-page-a", path: "backup/Groups/Security-Admins.json" },
+    { runId: "group-page-b", path: "backup/Groups/Security-Admins.json" },
+    { runId: "unique-page", path: "backup/AdministrativeUnits/Regional.json" },
+    { runId: "unknown-page", path: "" },
+  ] })
+  root = createRoot(document.body.appendChild(document.createElement("div")))
+  await act(async () => root.render(createElement(PendingDirectoryRestores, { tenant, active: false })))
+  await act(async () => accounts.changed!("tenant"))
+  expect(accounts.discover).not.toHaveBeenCalled()
+  await act(async () => root.render(createElement(PendingDirectoryRestores, { tenant, active: true })))
+  expect(accounts.discover).toHaveBeenCalledTimes(1)
+  expect(document.body.textContent).toContain("4 unfinished directory restores need confirmation")
+  expect(document.body.textContent).toContain("Group · Security-Admins")
+  expect(document.body.textContent).toContain("Administrative unit · Regional")
+  expect(document.body.textContent).toContain("Directory restore")
+  expect(document.querySelector('[title="group-page-a"]')?.textContent).toBe("group-pa")
+  expect(document.querySelector('[title="unique-page"]')).toBeNull()
+  expect(document.querySelector('[title="unknown-page"]')?.textContent).toBe("unknown-")
+  expect(document.querySelector("input")).toBeNull()
+  expect(document.body.textContent).not.toContain("Saved directory restores")
+})
+
+it("clears the old owner's pages and results and ignores a stale action response", async () => {
+  const oldListing = { owner: "tenant/old/app", pages: [{ runId: "old-page", path: "backup/Groups/Old-group.json" }] }
+  accounts.discover.mockResolvedValue(oldListing)
+  let resolveAction!: (response: Response) => void
+  const fetcher = vi.fn()
+    .mockResolvedValueOnce(Response.json({ ...page, canDiscard: false, outcomes: [{ key: "member", state: "uncertain", targetId: "old-target" }] }))
+    .mockReturnValueOnce(new Promise(done => { resolveAction = done }))
+  vi.stubGlobal("fetch", fetcher)
+  root = createRoot(document.body.appendChild(document.createElement("div")))
+  await act(async () => root.render(createElement(PendingDirectoryRestores, { tenant })))
+  await click("Confirm results")
+  expect(document.body.textContent).toContain("old-target")
+  await act(async () => accounts.changed!("another-tenant"))
+  expect(document.body.textContent).toContain("old-target")
+  await click("Confirm results")
+  expect(button("Confirming…").disabled).toBe(true)
+  accounts.discover.mockResolvedValue({ owner: "tenant/new/app", pages: [{ runId: "new-page", path: "backup/Users/New-user.json" }] })
+  await act(async () => accounts.changed!("TENANT"))
+  expect(document.body.textContent).toContain("User · New-user")
+  expect(document.body.textContent).not.toContain("old-target")
+  expect(document.body.textContent).not.toContain("Old-group")
+  expect(button("Confirm results").disabled).toBe(false)
+  expect(button("Discard").disabled).toBe(false)
+  await act(async () => resolveAction(Response.json({ status: "complete", outcomes: [{ key: "member", state: "applied", targetId: "stale-target" }] })))
+  expect(document.body.textContent).toContain("User · New-user")
+  expect(document.body.textContent).not.toMatch(/Old-group|old-target|stale-target|Directory page completed/)
+  expect(accounts.discover).toHaveBeenCalledTimes(3)
+})
+
+it("ignores an unfinished listing from before the signed-in account changed", async () => {
+  const oldListing = { owner: "tenant/old/app", pages: [{ runId: "old-page", path: "backup/Groups/Old-group.json" }] }
+  let resolveListing!: (response: typeof oldListing) => void
+  accounts.discover.mockReturnValueOnce(new Promise(done => { resolveListing = done }))
+  root = createRoot(document.body.appendChild(document.createElement("div")))
+  await act(async () => root.render(createElement(PendingDirectoryRestores, { tenant })))
+  accounts.discover.mockResolvedValue({ owner: "tenant/new/app", pages: [] })
+  await act(async () => accounts.changed!("tenant"))
+  await act(async () => resolveListing(oldListing))
+  expect(accounts.discover).toHaveBeenCalledTimes(2)
+  expect(document.body.firstElementChild?.innerHTML).toBe("")
+})
+
+it.each(["tenantId", "appId"] as const)("clears pending pages when %s changes while the Restore tab is hidden", async field => {
+  accounts.discover.mockResolvedValue({ owner: "tenant/user/app", pages: [{ runId: "old-page", path: props.path }] })
+  root = createRoot(document.body.appendChild(document.createElement("div")))
+  await act(async () => root.render(createElement(PendingDirectoryRestores, { tenant })))
+  expect(document.body.textContent).toContain("Group · group")
+  const newTenant = { ...tenant, credentials: { ...tenant.credentials, [field]: "new-value" } }
+  await act(async () => root.render(createElement(PendingDirectoryRestores, { tenant: newTenant, active: false })))
+  expect(document.body.firstElementChild?.innerHTML).toBe("")
+  expect(accounts.discover).toHaveBeenCalledOnce()
+  accounts.discover.mockResolvedValue({ owner: "tenant/user/app", pages: [] })
+  await act(async () => root.render(createElement(PendingDirectoryRestores, { tenant: newTenant, active: true })))
+  expect(accounts.discover).toHaveBeenCalledTimes(2)
+  expect(document.body.firstElementChild?.innerHTML).toBe("")
+})
+
+it("keeps a completed confirmation visible until it is dismissed", async () => {
+  accounts.discover.mockResolvedValueOnce({ owner: "tenant/user/app", pages: [{ runId: "saved", path: props.path }] })
+    .mockResolvedValue({ owner: "tenant/user/app", pages: [] })
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ status: "complete", outcomes: [{ key: "member", state: "applied" }] })))
+  root = createRoot(document.body.appendChild(document.createElement("div")))
+  await act(async () => root.render(createElement(PendingDirectoryRestores, { tenant })))
+  await click("Confirm results")
+  expect(document.body.textContent).toContain("Directory restore updated")
+  expect(document.body.textContent).toContain("Directory page completed. Preview again for remaining differences.")
+  expect(document.querySelector('[aria-label="Unfinished directory restores"]')).toBeNull()
+  await click("Dismiss")
+  expect(document.body.firstElementChild?.innerHTML).toBe("")
+})
+
+it("clears previous page outcomes, reports errors, and re-enables buttons when a saved action fails", async () => {
+  const pages = [
+    { runId: "page-A", path: "backup/Groups/Alpha.json" },
+    { runId: "page-B", path: "backup/Users/Beta.json" },
+  ]
+  accounts.discover.mockResolvedValue({ owner: "tenant/user/app", pages })
+  const fetcher = vi.fn(async (_input: unknown, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body))
+    if (body.runId === "page-A") return Response.json({ ...page, runId: "page-A", canDiscard: false, outcomes: [{ key: "member", state: "uncertain", targetId: "alpha-target" }] })
+    return Response.json({ error: "Confirm the uncertain result before discarding this saved restore." }, { status: 409 })
+  })
+  vi.stubGlobal("fetch", fetcher)
+  root = createRoot(document.body.appendChild(document.createElement("div")))
+  await act(async () => root.render(createElement(PendingDirectoryRestores, { tenant })))
+  const confirmA = document.querySelector<HTMLButtonElement>('button[aria-label="Confirm results for Group · Alpha"]')!
+  const discardB = document.querySelector<HTMLButtonElement>('button[aria-label="Discard User · Beta"]')!
+  await act(async () => confirmA.click())
+  expect(document.body.textContent).toContain("alpha-target")
+  await act(async () => discardB.click())
+  expect(document.body.textContent).not.toContain("alpha-target")
+  expect(document.body.textContent).toContain("Confirm the uncertain result before discarding this saved restore.")
+  expect(document.body.textContent).toContain("User · Beta")
+  expect(confirmA.disabled).toBe(false)
+  expect(discardB.disabled).toBe(false)
+})
+
+it("shows a listing error when refreshing visible pending restores fails on tab revisit", async () => {
+  accounts.discover.mockResolvedValueOnce({ owner: "tenant/user/app", pages: [{ runId: "saved", path: props.path }] })
+  root = createRoot(document.body.appendChild(document.createElement("div")))
+  await act(async () => root.render(createElement(PendingDirectoryRestores, { tenant, active: true })))
+  expect(document.body.textContent).toContain("Group · group")
+  await act(async () => root.render(createElement(PendingDirectoryRestores, { tenant, active: false })))
+  accounts.discover.mockRejectedValueOnce(new Error("Sign in"))
+  await act(async () => root.render(createElement(PendingDirectoryRestores, { tenant, active: true })))
+  expect(document.body.textContent).toContain("Your saved restores could not be listed.")
+})
+
 it.each(["community", null] as const)("gates row directory restore to Pro and MSP when plan is %s without listing saved pages or opening the review panel", async plan => {
   const fetcher = vi.fn()
   vi.stubGlobal("fetch", fetcher)
@@ -1119,21 +1272,6 @@ it("keeps typing a saved page ID behind an 'Enter a saved page ID' disclosure", 
   expect(details.open).toBe(false)
   expect(details.querySelector("input")).not.toBeNull()
   expect(details.textContent).toContain("Resume saved page")
-})
-
-it("renders the saved directory restores box only while unfinished saved pages exist", async () => {
-  accounts.discover.mockResolvedValue({ owner: "tenant/user/app", pages: [] })
-  root = createRoot(document.body.appendChild(document.createElement("div")))
-  await act(async () => root.render(createElement(DirectoryRestore, { tenant })))
-  expect(document.body.textContent).toBe("")
-  expect(document.querySelector("input")).toBeNull()
-  accounts.discover.mockResolvedValue({ owner: "tenant/user/app", pages: [{ runId: "saved", path: "backup/Users/u.json" }] })
-  await act(async () => root.render(createElement(DirectoryRestore, { tenant, active: false })))
-  await act(async () => root.render(createElement(DirectoryRestore, { tenant, active: true })))
-  expect(document.body.textContent).toContain("Saved directory restores")
-  expect(button("Resume")).toBeUndefined()
-  expect(button("Confirm results")).toBeDefined()
-  expect(button("Discard")).toBeDefined()
 })
 
 it("lists what is never restored behind a disclosure and keeps only object-specific rules up front", async () => {
