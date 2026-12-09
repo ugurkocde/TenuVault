@@ -15,6 +15,8 @@ export interface DirectoryIntent {
   roleName?: string
   unresolved?: string
   principalId?: string
+  /** A device principal is admitted only through its own "device member" contract. */
+  principalType?: "device"
   /** Exact membership/ownership is selected for this resource, never the whole run. */
   exact?: boolean
 }
@@ -28,6 +30,8 @@ export interface DirectoryReview {
   blocker?: string
   roleAssignable: boolean
   changes: Array<{ property: string; before: unknown; after: unknown }>
+  /** The match an admin confirms for a re-registered device. Candidates carry only name, OS and registration date. */
+  deviceMatch?: { status: string; via?: string; candidates: Array<{ id: string; displayName: string; operatingSystem: string | null; registrationDateTime: string | null }> }
 }
 export const RECYCLE_BIN_DAYS = 30
 export const DIRECTORY_9A_BLOCKER = "Directory restore is staged. Live lab lifecycle and cleanup evidence are required before this operation is admitted."
@@ -155,9 +159,10 @@ export function approveDirectory(step: GuardedStep, run: GuardedRun, kind: strin
 export function requireDirectoryApprovals(step: GuardedStep, run: GuardedRun | undefined, kinds: string[]): void {
   if (!run || kinds.some(kind => step.directoryApprovals?.[kind] !== directoryApproval(step, run, kind))) fail("Approve each directory relationship and security response separately from its current preview.")
 }
-export function directoryReview(step: GuardedStep, live: Item | null, principal: Item | null, actor: RestoreActor, excludedFromCA: boolean): DirectoryReview {
+export function directoryReview(step: GuardedStep, live: Item | null, principal: Item | null, actor: RestoreActor, excludedFromCA: boolean, usedByCA = false): DirectoryReview {
   const intent = step.directory ?? fail("A directory intent is required.")
   const resource = { id: step.targetId ?? step.sourceId, name: String(live?.displayName ?? step.desired.displayName ?? "Unresolved resource"), type: step.folder === "Users" ? "user" : "group" }
+  const device = intent.principalType === "device" && intent.action === "member"
   const person = principal && typeof principal.id === "string" && typeof principal.displayName === "string" && typeof principal["@odata.type"] === "string"
     ? { id: principal.id, name: principal.displayName, type: principal["@odata.type"].replace("#microsoft.graph.", "") } : null
   const approvals = ["directory-item"], notices: string[] = []
@@ -165,7 +170,7 @@ export function directoryReview(step: GuardedStep, live: Item | null, principal:
   const relationship = ["member", "owner", "manager"].includes(intent.action)
   if (relationship && !person) blocker = "The principal no longer resolves to a name and type. This item is blocked."
   if (intent.action === "member" && Array.isArray(live?.groupTypes) && live.groupTypes.includes("DynamicMembership")) blocker = NEVER_RESTORED["Dynamic group members"]
-  if (person && !["user", "group"].includes(person.type)) blocker = "This principal type needs its own verified permission contract."
+  if (person && !["user", "group"].includes(person.type) && !(device && person.type === "device")) blocker = "This principal type needs its own verified permission contract."
   if (person && ["owner", "manager"].includes(intent.action) && person.type !== "user") blocker = "This relationship requires a user principal. Other types need a separate verified contract."
   const roleAssignable = live?.isAssignableToRole === true || step.desired.isAssignableToRole === true
   const privileged = roleAssignable || excludedFromCA
@@ -190,6 +195,10 @@ export function directoryReview(step: GuardedStep, live: Item | null, principal:
       else notices.push(`Deleted on ${new Date(deletedAt).toISOString().slice(0, 10)}. ${left} ${left === 1 ? "day" : "days"} left in the recycle bin.`)
       notices.push(typeof live?.accountEnabled === "boolean" ? `The account comes back ${live.accountEnabled ? "enabled" : "disabled"}.` : "The account state could not be read. Check it in Entra after the restore.")
     }
+  }
+  if (device && usedByCA) {
+    approvals.push("ca-referenced-group")
+    notices.push("Conditional Access policies use this group. Adding this device can change which policies apply to it.")
   }
   if (intent.action === "profile") notices.push(`Sets on the recreated user: ${profileSummary(step.desired)}. Mail, aliases, manager, licenses and sign-in are not restored.`)
   if (intent.action === "create") notices.push("Recreation gets a new ID. Review policy references to the old ID before activation.")
