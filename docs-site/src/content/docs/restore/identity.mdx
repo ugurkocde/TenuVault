@@ -25,6 +25,37 @@ The connected admin and registration must have the required access. TenuVault ch
 
 If a plan ends while a saved directory page remains, read-only confirmation and discard stay available in **Saved directory restores**.
 
+## Users and devices (lab builds only)
+
+User and device restore exists only in lab builds. Several writes also wait for live lab evidence and stay blocked until a lab run confirms them. See [User and device restore permissions](/security/permissions/#user-and-device-restore-lab-builds-only).
+
+TenuVault restores in this order, and settles each step before the next one starts:
+
+1. **Recycle bin.** A deleted user comes back under the original ID. A name conflict, a directory role held by the user, or an unreadable role check blocks the restore.
+2. **Recreate.** A user that cannot be restored is recreated as a disabled account with a random password that TenuVault never keeps or shows. Reset sign-in from the Entra link, then enable the account yourself.
+3. **Profile.** Core, contact and organization fields, employee data and on-premises extension attributes. Mail, aliases, licenses and manager are never restored.
+4. **Device match.** A re-registered device is matched to its saved device.
+5. **Groups and members.** Members come back under their restored IDs.
+6. **Policies.**
+
+:::note
+Groups and policies wait for unfinished user and device restores. If any remain, TenuVault shows "Finish or discard the unfinished user and device restores first." If it cannot check, it changes nothing and says so.
+:::
+
+### Device matching
+
+TenuVault only reads when it matches a device. It never writes the device object, and it saves the match locally.
+
+* It matches an Autopilot ZTDID first, then a serial number with manufacturer and model that identify exactly one live device.
+* A shared display name is only a suggestion. You choose the device yourself and confirm that it matched by name only.
+* Confirm each device on its own.
+* When more than one device fits, or a lookup is incomplete, TenuVault does not match.
+* Adding a device to a group referenced by Conditional Access needs an extra approval. Groups excluded by Conditional Access stay blocked.
+
+### What waits for lab evidence
+
+Recycle bin restore, profile writes and device group membership stay blocked until a lab run confirms them. Whether `User.ReadUpdate.All` is enough to write `employeeHireDate` is part of that run.
+
 ## Directory inventory pages
 
 Starting with 0.6.5, backups save names in the inventory index so the restore list can show group and user names. Older backups show object IDs. Run a new backup to see names.
