@@ -459,10 +459,13 @@ describe("Group resolution through restore", () => {
     const record = { key: "k1", tenant: TENANT, method: "POST", path: "groups", at: "2026-09-25T12:00:00Z", state: "complete" as const, sourceId: STATIC, objectId: CREATED }
     saveWrite(record)
     const live = vi.fn<GraphCall>(async (_method, path) => path.startsWith(`groups/${CREATED}?`)
-      ? respond(200, { id: CREATED, displayName: staticGroup.displayName }) : respond(404))
+      ? respond(200, { id: CREATED, displayName: staticGroup.displayName })
+      : path === `groups/${CREATED}/members/$ref` ? respond(204) : respond(404))
     const again = await applyGroupResolutions(live, [{ sourceGroupId: STATIC, action: "recreate" }], file, undefined, TENANT)
-    expect(again).toMatchObject({ mappings: [{ sourceId: STATIC, targetId: CREATED }], results: [{ action: "reused", targetGroupId: CREATED }] })
-    expect(live.mock.calls.some(([method]) => method === "POST")).toBe(false)
+    expect(again).toMatchObject({ mappings: [{ sourceId: STATIC, targetId: CREATED }], results: [{ action: "reused", targetGroupId: CREATED, addedMembers: staticGroup.members!.length }] })
+    // No second group is created, but the members are re-added to the existing one.
+    expect(live.mock.calls.some(([method, path]) => method === "POST" && path === "groups")).toBe(false)
+    expect(live.mock.calls.filter(([method, path]) => method === "POST" && path === `groups/${CREATED}/members/$ref`).length).toBeGreaterThan(0)
 
     // The earlier group was deleted since, so a fresh one is created.
     const gone = vi.fn<GraphCall>(async (_method, path) => path === "groups" ? respond(201, { id: LIVE }) : respond(404))

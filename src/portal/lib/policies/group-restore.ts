@@ -239,7 +239,10 @@ export async function applyGroupResolutions(
       }
       if (earlier) {
         mappings.push({ sourceId: sourceGroupId, targetId: earlier })
-        results.push({ ...base, targetGroupId: earlier, action: "reused" })
+        // Members may have failed on the earlier run. Adding them again is safe: existing references count as added.
+        const memberResults = await restoreMembers(graph, earlier, snapshot)
+        for (const warning of memberResults.warnings ?? []) warnings.add(warning)
+        results.push({ ...base, targetGroupId: earlier, action: "reused", ...memberResults })
         continue
       }
       if (hasGroupWritePermission(granted) === false) {
