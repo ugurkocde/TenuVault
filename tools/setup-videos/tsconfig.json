@@ -1,0 +1,30 @@
+{
+  "compilerOptions": {
+    "allowJs": true,
+    "checkJs": true,
+    "strict": true,
+    "noEmit": true,
+    "target": "ES2023",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "skipLibCheck": true,
+    "typeRoots": ["../../node_modules/@types", "./node_modules/@types"],
+    "types": ["node"]
+  },
+  "include": [
+    "types.ts",
+    "cli.mjs",
+    "lib/contract.mjs",
+    "lib/theme-tokens.mjs",
+    "lib/toolchain.mjs",
+    "lib/redaction.mjs",
+    "lib/timeline-editor.mjs",
+    "lib/electron-host.mjs",
+    "lib/embed-player.mjs",
+    "lib/verify-embed.mjs",
+    "lib/verify-export.mjs",
+    "lib/fixtures/**/*.mjs",
+    "scenarios/**/*.mjs",
+    "test/**/*.mjs"
+  ]
+}
