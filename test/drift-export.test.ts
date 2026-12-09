@@ -114,6 +114,25 @@ describe('Drift export', () => {
     })
   })
 
+  it('keeps secret values out of the CSV and JSON files', () => {
+    const secret = drift({ configName: 'Lab Wi-Fi', changes: [
+      { field: 'wifiPassword', oldValue: 'old-hunter2-value', newValue: 'new-hunter2-value' },
+      { field: 'omaSettings[0]', oldValue: { omaUri: './Lab/Key', isEncrypted: true, value: 'old-oma-secret' }, newValue: { omaUri: './Lab/Key', isEncrypted: true, value: 'new-oma-secret' } },
+      { field: 'description', oldValue: 'Bearer abcdefghijklmnop', newValue: 'Plain text' },
+      { field: 'passwordMinimumLength', oldValue: 8, newValue: 12 },
+    ] })
+    const exported = result([secret], NAMES)
+    const csv = driftCsv(exported)
+    const json = driftJson(exported, 'Lab Tenant')
+    for (const text of [csv, json]) {
+      expect(text).not.toMatch(/hunter2|oma-secret|abcdefghijklmnop/)
+      expect(text).toContain('[redacted]')
+    }
+    // Settings that only describe a password policy keep their values.
+    expect(csv).toContain('passwordMinimumLength,8,12')
+    expect(JSON.parse(json).items[0].settings[0]).toMatchObject({ before: '[redacted]', after: '[redacted]', beforeRaw: '[redacted]', afterRaw: '[redacted]' })
+  })
+
   it('nests the same settings under their items in JSON', () => {
     const json = JSON.parse(driftJson(result(drifts, NAMES), 'Contoso', '2026-10-08T00:00:00Z'))
     expect(json.counts).toEqual({ added: 0, modified: 1, deleted: 1 })
