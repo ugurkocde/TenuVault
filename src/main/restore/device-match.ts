@@ -1,6 +1,7 @@
 import type { Item } from "../../shared/intune/registry"
 import { RestoreSafetyError } from "../../shared/intune/restore-guards"
 import { isGuid, normalizeGuid } from "../../shared/security"
+import { isUsableSerial } from "../backup/device-keys"
 import type { KeyValueStore } from "../storage/secure-store"
 import type { DirectoryReview } from "./directory-9a"
 import { safetyReader } from "./safety-reader"
@@ -57,9 +58,10 @@ export async function matchDevice(read: DeviceRead, saved: SavedDevice): Promise
     if (byZtdid.size > 1) return { status: "ambiguous" }
     if (byZtdid.size === 1) return { status: "matched", via: "ztdid", candidate: [...byZtdid.values()][0]! }
 
-    const keys = saved.intuneKeys
-    if (keys?.serialNumber?.trim()) {
-      const page = await read(`deviceManagement/managedDevices?$filter=${encodeURIComponent(`serialNumber eq ${quote(keys.serialNumber)}`)}&$select=azureADDeviceId,serialNumber,manufacturer,model`)
+    const keys = saved.intuneKeys, serial = keys?.serialNumber
+    // A firmware placeholder such as "Defaultstring" is shared by unrelated devices, so it never identifies one.
+    if (keys && typeof serial === "string" && isUsableSerial(serial)) {
+      const page = await read(`deviceManagement/managedDevices?$filter=${encodeURIComponent(`serialNumber eq ${quote(serial)}`)}&$select=azureADDeviceId,serialNumber,manufacturer,model`)
       if (!page || !Array.isArray(page.value) || page["@odata.nextLink"] !== undefined) throw new RestoreSafetyError("The managed device lookup was incomplete.")
       const agree = (wanted: string | null | undefined, actual: unknown) => !wanted?.trim() || (typeof actual === "string" && same(wanted, actual))
       const ids = new Set<string>()
