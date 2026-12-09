@@ -13,12 +13,15 @@ vi.mock("next/headers", () => ({
 
 import { executionMetadata } from "../../src/main/api/execution-metadata"
 import { createAuditLogger } from "../../src/portal/lib/audit/logger"
-import { setAuditOutboxStore } from "../../src/portal/lib/audit/outbox"
+import { pendingEvents, setAuditOutboxStore } from "../../src/portal/lib/audit/outbox"
 import { projectEntry } from "../../src/portal/lib/audit/projection"
+import { AuditStorageService } from "../../src/portal/lib/audit/storage"
 import { AuditEventType, AuditResult, AuditSeverity, type AuditLogEntry } from "../../src/portal/lib/audit/types"
 import { memoryStore } from "../helpers"
 
-afterEach(() => { setAuditOutboxStore() })
+afterEach(() => { vi.unstubAllGlobals(); setAuditOutboxStore() })
+
+const auditService = () => new AuditStorageService({ storageAccountName: "audittest", accessToken: "test-token" })
 
 function entryWithMcpAgent(): AuditLogEntry {
   return {
@@ -31,10 +34,34 @@ function entryWithMcpAgent(): AuditLogEntry {
 }
 
 describe("MCP audit attribution gating", () => {
-  it("downgrades a spoofed MCP userAgent outside an MCP execution in projection", async () => {
-    expect(projectEntry(entryWithMcpAgent()).context.userAgent).toBe("TenuVault Desktop")
+  it("passes through the stored MCP userAgent enum in projection so retries keep attribution", async () => {
+    expect(projectEntry(entryWithMcpAgent()).context.userAgent).toBe("TenuVault Desktop (MCP)")
     const projected = await executionMetadata.run({ trigger: "mcp", correlationId: MCP_CORRELATION }, async () => projectEntry(entryWithMcpAgent()))
     expect(projected.context.userAgent).toBe("TenuVault Desktop (MCP)")
+  })
+
+  it("keeps the MCP label when a queued MCP event is retried outside the MCP execution", async () => {
+    setAuditOutboxStore(memoryStore())
+    vi.stubGlobal("fetch", vi.fn(async (_input, init) => new Response(null, { status: init?.method === "HEAD" ? 200 : 503 })))
+    await executionMetadata.run({ trigger: "mcp", correlationId: MCP_CORRELATION }, async () => {
+      await expect(auditService().writeLog(entryWithMcpAgent())).rejects.toThrow()
+    })
+    expect(pendingEvents("audittest")[0]?.context.userAgent).toBe("TenuVault Desktop (MCP)")
+
+    const uploaded: string[] = []
+    vi.stubGlobal("fetch", vi.fn(async (_input, init) => {
+      if (init?.method === "PUT" && typeof init.body === "string") uploaded.push(init.body)
+      return new Response(null, { status: 201 })
+    }))
+    expect(await auditService().retryPending()).toBe(0)
+    expect(JSON.parse(uploaded[0] ?? "{}").entries[0].context.userAgent).toBe("TenuVault Desktop (MCP)")
+  })
+
+  it("downgrades a spoofed MCP label on a non-MCP write before it is queued", async () => {
+    setAuditOutboxStore(memoryStore())
+    vi.stubGlobal("fetch", vi.fn(async (_input, init) => new Response(null, { status: init?.method === "HEAD" ? 200 : 503 })))
+    await expect(auditService().writeLog(entryWithMcpAgent())).rejects.toThrow()
+    expect(pendingEvents("audittest")[0]?.context.userAgent).toBe("TenuVault Desktop")
   })
 
   it("ignores spoofed MCP headers in the logger outside an MCP execution", async () => {

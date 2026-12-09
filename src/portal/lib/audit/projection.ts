@@ -153,7 +153,7 @@ export function projectEntry(entry: AuditLogEntry): AuditLogEntry {
     },
     action,
     resource: { type: entry.resource.type, id: auditId(entry.resource.id) ?? 'unknown', name: action },
-    context: { ipAddress: 'unknown', userAgent: entry.context?.userAgent === 'TenuVault Desktop (MCP)' && mcpExecutionContext()?.trigger === 'mcp' ? 'TenuVault Desktop (MCP)' : entry.job?.producer === 'cloud-runbook' ? 'TenuVault Cloud Backup' : 'TenuVault Desktop', correlationId: auditId(entry.context?.correlationId) },
+    context: { ipAddress: 'unknown', userAgent: entry.context?.userAgent === 'TenuVault Desktop (MCP)' ? 'TenuVault Desktop (MCP)' : entry.job?.producer === 'cloud-runbook' ? 'TenuVault Cloud Backup' : 'TenuVault Desktop', correlationId: auditId(entry.context?.correlationId) },
     job: entry.job ? projectJob(entry.job) : undefined,
     details: projectDetails(entry.details),
     duration: typeof entry.duration === 'number' && Number.isFinite(entry.duration) ? entry.duration : undefined,

@@ -5,7 +5,11 @@ import { setMainAuditSink } from "../../src/main/api/audit-sink"
 import { setAuditOutboxStore } from "../../src/portal/lib/audit/outbox"
 import { POST, mcpLiveStateHashes, mcpVerifyCurrentFor } from "../../src/portal/app/api/restore-backup/route"
 import { liveStateHash, LiveDriftedError, MCP_LIVE_ABSENT } from "../../src/shared/intune/live-state-hash"
-import type { Item } from "../../src/shared/intune/registry"
+import { typeForFolder, type Item } from "../../src/shared/intune/registry"
+import { saveWrite, setRestoreJournalStore, writeKey } from "../../src/main/storage/restore-journal"
+import { mcpActionToolsRoute } from "../../src/main/mcp/action-tools-route"
+import { localStorageAccountName } from "../../src/shared/constants"
+import { memoryStore } from "../helpers"
 
 const backupId = "backup-2026-09-25-120000"
 const policyPath = `${backupId}/DeviceConfigurations/Example.json`
@@ -22,7 +26,44 @@ const request = (data: object) => new NextRequest("http://tenuvault.internal/api
   method: "POST", body: JSON.stringify(data),
 })
 
-afterEach(() => { vi.unstubAllGlobals(); setMainAuditSink(undefined); setAuditOutboxStore() })
+const recreatedObject: Item = { ...snapshot, id: "recreated-id", assignments: [] }
+
+afterEach(() => { vi.unstubAllGlobals(); setMainAuditSink(undefined); setAuditOutboxStore(); setRestoreJournalStore(memoryStore()) })
+
+function seedRecreatedJournal() {
+  setRestoreJournalStore(memoryStore())
+  const type = typeForFolder("DeviceConfigurations")!
+  saveWrite({
+    key: writeKey("tenant", "POST", type.path, { displayName: "Example" }), tenant: "tenant", method: "POST", path: type.path,
+    at: new Date().toISOString(), state: "complete", objectId: "recreated-id", label: "Example", sourceId: "original",
+  })
+}
+
+function stubRecreatedRestoreFetch() {
+  const graphWrites: string[] = []
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input))
+    if (url.hostname === "login.microsoftonline.com") return Response.json({ access_token: "test" })
+    if (url.hostname.endsWith(".blob.core.windows.net")) {
+      const name = url.pathname.split("/").slice(2).map(decodeURIComponent).join("/")
+      if (name === `${backupId}/metadata.json`) return Response.json({ Status: "Success", TenantId: "tenant" })
+      if (name === policyPath) return Response.json(snapshot)
+      return new Response("", { status: 404 })
+    }
+    if (url.hostname === "graph.microsoft.com") {
+      const method = init?.method ?? "GET"
+      if (method === "GET") {
+        if (url.pathname.includes("/assignments")) return Response.json({ value: [] })
+        if (decodeURIComponent(url.pathname).includes("recreated-id")) return Response.json({ ...recreatedObject })
+        return Response.json({ error: { code: "ResourceNotFound", message: "Not found" } }, { status: 404 })
+      }
+      graphWrites.push(`${method} ${url.pathname}`)
+      return Response.json({ id: "recreated-id" })
+    }
+    throw new Error(`Unexpected request ${url}`)
+  }))
+  return graphWrites
+}
 
 function stubRestoreFetch() {
   const graphWrites: string[] = []
@@ -68,6 +109,62 @@ describe("MCP restore drift hashes at the restore route", () => {
     const result = await response.json()
     expect(result.details.results[0].error).toContain("skipped_drifted")
     expect(graphWrites).toEqual([])
+  })
+
+  it("skips a replace as drifted with no Graph write when an absent-previewed object was recreated under a new ID", async () => {
+    seedRecreatedJournal()
+    const graphWrites = stubRecreatedRestoreFetch()
+    const body = { ...baseBody, liveStateHashes: { [policyPath]: MCP_LIVE_ABSENT } }
+    const response = await executionMetadata.run({ trigger: "mcp", correlationId: "mcp-action-1" }, () => POST(request(body)))
+    const result = await response.json()
+    expect(result.details.results[0].error).toContain("skipped_drifted")
+    expect(graphWrites).toEqual([])
+  })
+
+  it("hashes the journal-recreated object at preview instead of reporting it absent", async () => {
+    seedRecreatedJournal()
+    const tenantId = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+    const graphReads: string[] = []
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(input instanceof Request ? input.url : String(input))
+      const path = decodeURIComponent(url.pathname)
+      if (url.hostname === "login.microsoftonline.com") {
+        const scopeText = init?.body instanceof URLSearchParams ? init.body.get("scope") ?? "" : String(init?.body ?? "")
+        if (scopeText.includes("storage.azure.com")) return Response.json({ access_token: "storage-fixture" })
+        const claims = { scp: "DeviceManagementConfiguration.ReadWrite.All" }
+        return Response.json({ access_token: `header.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.sig` })
+      }
+      if (url.hostname === "graph.microsoft.com") {
+        graphReads.push(path)
+        if (path.includes("/assignments")) return Response.json({ value: [] })
+        if (path.includes("recreated-id")) return Response.json({ ...recreatedObject })
+        return Response.json({ error: { code: "ResourceNotFound", message: "Not found" } }, { status: 404 })
+      }
+      if (url.hostname.endsWith(".blob.core.windows.net")) {
+        if (path.endsWith(`/${backupId}/metadata.json`)) {
+          return Response.json({
+            TenantId: tenantId, Status: "Success",
+            Items: { "DeviceConfigurations/original": { file: "Example.json", hash: "hash-1" } },
+          })
+        }
+        if (path.endsWith(`/${backupId}/DeviceConfigurations/Example.json`)) return Response.json({ ...snapshot })
+        return new Response(null, { status: 404 })
+      }
+      return new Response(null, { status: 404 })
+    }))
+    const previewBody = {
+      tenantId, appId: "app", clientSecret: "placeholder", storageAccountName: localStorageAccountName(tenantId),
+      mcpOp: "preview", backupId, items: [{ folder: "DeviceConfigurations", itemId: "original" }], mode: "replace",
+    }
+    const response = await executionMetadata.run({ trigger: "mcp" }, () =>
+      mcpActionToolsRoute.POST!(new NextRequest("http://tenuvault.internal/api/mcp/action-tools", {
+        method: "POST", body: JSON.stringify(previewBody),
+      })))
+    const result = await response.json()
+    expect(graphReads.some(path => path.includes("recreated-id"))).toBe(true)
+    expect(result.items[0].liveHash).toMatch(/^[a-f0-9]{64}$/)
+    expect(result.items[0].liveHash).not.toBe(MCP_LIVE_ABSENT)
+    expect(result.items[0].predicted).not.toBe("recreate")
   })
 
   it("ignores liveStateHashes for non-MCP dispatches and restores as before", async () => {

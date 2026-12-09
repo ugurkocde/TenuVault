@@ -420,6 +420,7 @@ export class Restorer {
         // An earlier replace run may already have recreated this deleted object under a new ID.
         // Reuse that object instead of creating a duplicate on every fresh run.
         const recreated = await this.recreated(type, snapshot)
+        if (recreated) verifyCurrent?.(recreated.object)
         if (recreated) {
           if (!this.reviewed.has(snapshot.id.toLowerCase())) this.remapped.set(snapshot.id, recreated.id)
           if (this.matches({ ...snapshot, id: recreated.id }, recreated.object, assignments)) {
@@ -445,29 +446,8 @@ export class Restorer {
    * found through the write journal and verified live by name. Journal entries from other
    * tenants name IDs that do not read back in this tenant, so they fall away on the live read.
    */
-  private async recreated(type: IntuneType, snapshot: Item): Promise<{ id: string; object: Item } | undefined> {
-    const name = snapshot[type.nameKey] ?? snapshot.displayName ?? snapshot.name
-    if (typeof name !== "string" || !name) return undefined
-    const label = name.replace(/[\r\n\t]/g, " ").slice(0, 240)
-    let records: ReturnType<typeof writeRecords>
-    try { records = writeRecords() } catch { return undefined }
-    // Only creations recorded for this exact snapshot qualify. A name match alone could bind
-    // two different policies that share a display name, and legacy records have no source ID.
-    const candidates = records.filter(record =>
-      (record.state === "complete" || record.state === "reconciled") && record.method === "POST" &&
-      record.sourceId === snapshot.id &&
-      typeof record.objectId === "string" && record.objectId && record.objectId !== snapshot.id &&
-      (record.path === type.path || record.path.startsWith(`${type.path}/`)) &&
-      (!record.label || record.label === label))
-    for (const record of candidates.reverse()) {
-      // An inconclusive read (anything other than a confirmed deletion, which reads back as
-      // undefined) must stop the restore instead of falling through to a duplicate create.
-      const object = await this.current(type, record.objectId!)
-      if (!object) continue
-      const liveName = object[type.nameKey] ?? object.displayName ?? object.name
-      if (liveName === name) return { id: record.objectId!, object }
-    }
-    return undefined
+  private recreated(type: IntuneType, snapshot: Item): Promise<{ id: string; object: Item } | undefined> {
+    return recreatedLive(this.graph, type, snapshot)
   }
 
   private auditStep(type: IntuneType, step: Step, baseline?: Item, create = false): AuditChange[] {
@@ -983,6 +963,36 @@ const approvalOperation = (record: RestoreApproval): WriteOperation => record.op
  */
 export function locateLive(graph: GraphCall, type: IntuneType, snapshot: Item): Promise<Item | undefined> {
   return locateObject(type, snapshot, liveReader(graph, type))
+}
+
+/**
+ * The object an earlier replace run created for this snapshot after the original was deleted,
+ * found through the write journal and verified live by name. Journal entries from other
+ * tenants name IDs that do not read back in this tenant, so they fall away on the live read.
+ */
+export async function recreatedLive(graph: GraphCall, type: IntuneType, snapshot: Item): Promise<{ id: string; object: Item } | undefined> {
+  const name = snapshot[type.nameKey] ?? snapshot.displayName ?? snapshot.name
+  if (typeof name !== "string" || !name) return undefined
+  const label = name.replace(/[\r\n\t]/g, " ").slice(0, 240)
+  let records: ReturnType<typeof writeRecords>
+  try { records = writeRecords() } catch { return undefined }
+  // Only creations recorded for this exact snapshot qualify. A name match alone could bind
+  // two different policies that share a display name, and legacy records have no source ID.
+  const candidates = records.filter(record =>
+    (record.state === "complete" || record.state === "reconciled") && record.method === "POST" &&
+    record.sourceId === snapshot.id &&
+    typeof record.objectId === "string" && record.objectId && record.objectId !== snapshot.id &&
+    (record.path === type.path || record.path.startsWith(`${type.path}/`)) &&
+    (!record.label || record.label === label))
+  for (const record of candidates.reverse()) {
+    // An inconclusive read (anything other than a confirmed deletion, which reads back as
+    // undefined) must stop the restore instead of falling through to a duplicate create.
+    const object = await readLive(graph, type, record.objectId!)
+    if (!object) continue
+    const liveName = object[type.nameKey] ?? object.displayName ?? object.name
+    if (liveName === name) return { id: record.objectId!, object }
+  }
+  return undefined
 }
 
 /** The live object read like a backup, or undefined when it was deleted. */

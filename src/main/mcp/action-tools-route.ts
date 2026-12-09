@@ -5,7 +5,7 @@ import { itemName, typeForFolder } from "../../shared/intune/registry"
 import { restoreCapabilities } from "../../shared/intune/restore-plan"
 import { restorePermissionBlocker } from "../../shared/services/modules"
 import { grantedPermissions } from "../../shared/services/token"
-import { graphCaller, locateLive, readLive } from "../../portal/lib/policies/graph-restore"
+import { graphCaller, locateLive, readLive, recreatedLive } from "../../portal/lib/policies/graph-restore"
 import { bindRestoreConnection, previewIdentityRestore } from "../restore/dispatch"
 import { executionMetadata } from "../api/execution-metadata"
 import type { RouteModule } from "../api/host"
@@ -94,8 +94,12 @@ async function mcpPreviewRestore(mcpCtx: ReadContext, mcpBody: McpActionToolsBod
         if (mcpBody.mode === "replace") mcpBlocker = mcpBlocker ?? mcpLiveUnreadBlocker
       } else {
         try {
-          const mcpCurrent = (typeof mcpSnapshot.id === "string" ? await readLive(mcpGraph, mcpType, mcpSnapshot.id) : undefined)
+          const mcpDirectOrLocated = (typeof mcpSnapshot.id === "string" ? await readLive(mcpGraph, mcpType, mcpSnapshot.id) : undefined)
             ?? await locateLive(mcpGraph, mcpType, mcpSnapshot)
+          const mcpRecreated = !mcpDirectOrLocated && mcpBody.mode === "replace" && typeof mcpSnapshot.id === "string"
+            ? await recreatedLive(mcpGraph, mcpType, mcpSnapshot)
+            : undefined
+          const mcpCurrent = mcpDirectOrLocated ?? mcpRecreated?.object
           if (mcpCurrent) {
             mcpLiveHash = liveStateHash(mcpCurrent)
             if (mcpBody.mode === "replace") {

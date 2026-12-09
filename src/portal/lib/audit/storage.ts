@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { auditId, projectEntry, projectItem } from './projection'
+import { auditId, mcpExecutionContext, projectEntry, projectItem } from './projection'
 import { acknowledgeEvent, acknowledgeEvents, pendingEvents, queueEvent } from './outbox'
 import { BlobListError, decodeXml, listBlobPages } from '../storage/list'
 import { mapLimit } from '../../../shared/map-limit'
@@ -165,7 +165,12 @@ export class AuditStorageService {
   }
 
   async writeLog(input: AuditLogEntry): Promise<void> {
-    const entry = projectEntry(input)
+    const projected = projectEntry(input)
+    // MCP attribution is gated at ingestion only, so retries that re-project a stored
+    // entry outside the MCP execution keep the label it was queued with.
+    const entry = projected.context.userAgent === 'TenuVault Desktop (MCP)' && mcpExecutionContext()?.trigger !== 'mcp'
+      ? { ...projected, context: { ...projected.context, userAgent: projected.job?.producer === 'cloud-runbook' ? 'TenuVault Cloud Backup' : 'TenuVault Desktop' } }
+      : projected
     if (!/^[a-zA-Z0-9-]{1,128}$/.test(input.id) || !Number.isFinite(Date.parse(entry.timestamp))) {
       throw new Error('Audit event requires a valid ID and timestamp')
     }
