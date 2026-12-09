@@ -9,12 +9,14 @@ function context(platform = "win32", signed = true) {
     signIf: vi.fn(async () => true),
   } }
 }
-it("signs the actual packaged helper for every architecture before installer creation", async () => {
+it("signs the actual packaged helpers for every architecture before installer creation", async () => {
   for (const folder of ["win-unpacked", "win-arm64-unpacked"]) {
     const value = context()
     value.appOutDir = join("build", folder)
     await signCaptureHelper(value)
-    expect(value.packager.signIf).toHaveBeenCalledExactlyOnceWith(join(value.appOutDir, "resources", "app-backup", "TenuVault.Capture.exe"))
+    expect(value.packager.signIf).toHaveBeenCalledTimes(2)
+    expect(value.packager.signIf).toHaveBeenCalledWith(join(value.appOutDir, "resources", "app-backup", "TenuVault.Capture.exe"))
+    expect(value.packager.signIf).toHaveBeenCalledWith(join(value.appOutDir, "resources", "mcp", "tenuvault-mcp.exe"))
   }
 })
 it("leaves unsigned PR packages and non-Windows builds unsigned", async () => {

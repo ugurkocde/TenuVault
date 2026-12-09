@@ -2,7 +2,7 @@ const assert = require("node:assert/strict")
 const { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } = require("node:fs")
 const { tmpdir } = require("node:os")
 const { dirname, join } = require("node:path")
-const { checkReleaseBundle, checkPrivilegedRestoreOff } = require("./check-release-bundle.cjs")
+const { checkReleaseBundle, checkPrivilegedRestoreOff, checkMcpBridgePresent } = require("./check-release-bundle.cjs")
 
 const lab = "out-lab"
 if (!["main/version.json", "main/index.js", "preload/index.cjs", "renderer/index.html"].every(file => existsSync(join(lab, file)))) {
@@ -45,5 +45,15 @@ try {
   }
 } finally {
   rmSync(fixture, { recursive: true, force: true })
+}
+const bridgeFixture = mkdtempSync(join(tmpdir(), "tv-mcp-bridge-guard-"))
+try {
+  assert.throws(() => checkMcpBridgePresent("darwin", bridgeFixture), /MCP stdio bridge is missing/)
+  assert.throws(() => checkMcpBridgePresent("win32", bridgeFixture), /tenuvault-mcp\.exe/)
+  writeFileSync(join(bridgeFixture, "tenuvault-mcp"), "")
+  checkMcpBridgePresent("darwin", bridgeFixture)
+  checkMcpBridgePresent("linux", bridgeFixture)
+} finally {
+  rmSync(bridgeFixture, { recursive: true, force: true })
 }
 console.log("Release grep passed and rejected the built lab bundle and injected lab markers.")

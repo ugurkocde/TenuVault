@@ -6,6 +6,7 @@ $ErrorActionPreference = 'Stop'
 if ([string]::IsNullOrWhiteSpace($ExpectedPublisher)) { throw 'The expected publisher is required.' }
 $app = Join-Path $AppDirectory 'TenuVault.exe'
 $helper = Join-Path $AppDirectory 'resources/app-backup/TenuVault.Capture.exe'
+$mcpBridge = Join-Path $AppDirectory 'resources/mcp/tenuvault-mcp.exe'
 $publisherDlls = @('ffmpeg.dll', 'vk_swiftshader.dll', 'vulkan-1.dll', 'dxcompiler.dll', 'electron_wer.dll')
 $dlls = @(Get-ChildItem -LiteralPath $AppDirectory -Recurse -File -Force -Filter '*.dll')
 foreach ($dll in $dlls) {
@@ -16,22 +17,23 @@ foreach ($dll in $dlls) {
     }
 }
 $subjects = @()
-foreach ($file in @($app, $helper) + @($dlls | ForEach-Object FullName)) {
+foreach ($file in @($app, $helper, $mcpBridge) + @($dlls | ForEach-Object FullName)) {
     if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing signed binary: $file" }
     $signature = Get-AuthenticodeSignature -LiteralPath $file
     if ($signature.Status -ne 'Valid' -or $null -eq $signature.SignerCertificate) {
         throw "Invalid Authenticode signature for $file ($($signature.Status))."
     }
     $name = [IO.Path]::GetFileName($file)
-    if ($file -in @($app, $helper) -or $name -in $publisherDlls) {
+    if ($file -in @($app, $helper, $mcpBridge) -or $name -in $publisherDlls) {
         $publisher = $signature.SignerCertificate.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false)
         if (-not [string]::Equals($publisher, $ExpectedPublisher, [StringComparison]::Ordinal)) {
             throw "Unexpected Authenticode publisher for $file."
         }
     }
-    if ($file -in @($app, $helper)) { $subjects += $signature.SignerCertificate.Subject }
+    if ($file -in @($app, $helper, $mcpBridge)) { $subjects += $signature.SignerCertificate.Subject }
     Write-Output "Signature verified: $name"
 }
-if (-not [string]::Equals($subjects[0], $subjects[1], [StringComparison]::Ordinal)) {
-    throw 'The app and capture helper have different Authenticode publishers.'
+if (-not [string]::Equals($subjects[0], $subjects[1], [StringComparison]::Ordinal) -or
+    -not [string]::Equals($subjects[0], $subjects[2], [StringComparison]::Ordinal)) {
+    throw 'The app, capture helper and MCP bridge have different Authenticode publishers.'
 }

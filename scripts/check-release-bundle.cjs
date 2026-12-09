@@ -1,4 +1,4 @@
-const { readdirSync, readFileSync } = require("node:fs")
+const { existsSync, readdirSync, readFileSync } = require("node:fs")
 const { join } = require("node:path")
 const { runInNewContext } = require("node:vm")
 
@@ -42,7 +42,16 @@ function checkReleaseBundle(root, version = require("../package.json").version) 
   }
 }
 
-module.exports = { checkReleaseBundle, checkPrivilegedRestoreOff }
+// Packaging must never ship without the MCP stdio bridge that extraResources copies
+// from resources/mcp. electron-builder's beforePack calls this for every platform.
+function checkMcpBridgePresent(electronPlatformName, mcpResourcesDir = join(__dirname, "..", "resources", "mcp")) {
+  const bridgeName = electronPlatformName === "win32" ? "tenuvault-mcp.exe" : "tenuvault-mcp"
+  if (!existsSync(join(mcpResourcesDir, bridgeName))) {
+    throw new Error(`The MCP stdio bridge is missing: resources/mcp/${bridgeName}. Run node scripts/build-mcp-bridge.mjs before packaging.`)
+  }
+}
+
+module.exports = { checkReleaseBundle, checkPrivilegedRestoreOff, checkMcpBridgePresent }
 
 if (require.main === module) {
   checkReleaseBundle(process.argv[2] ?? "out")
