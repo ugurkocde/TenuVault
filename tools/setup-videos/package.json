@@ -2,6 +2,11 @@
   "name": "tenuvault-setup-videos",
   "private": true,
   "type": "module",
+  "scripts": {
+    "typecheck": "../../node_modules/.bin/tsc -p tsconfig.json --noEmit",
+    "lint": "../../node_modules/.bin/oxlint --config ../../.oxlintrc.json .",
+    "test": "node --test test/*.test.mjs"
+  },
   "dependencies": {
     "playwright": "1.64.1"
   }

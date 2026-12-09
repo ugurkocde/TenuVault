@@ -27,7 +27,7 @@ concurrency:
 jobs:
   checks:
     name: Typecheck, test and smoke test
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     outputs:
       package_required: ${{ steps.changes.outputs.package_required }}
@@ -67,7 +67,9 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: package-lock.json
+          cache-dependency-path: |
+            package-lock.json
+            tools/setup-videos/package-lock.json
 
       - name: Install dependencies
         run: npm ci
@@ -85,6 +87,24 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends zsh
+
+      - name: Install setup video test dependencies
+        run: |
+          sudo apt-get install -y --no-install-recommends ffmpeg fontconfig fonts-dejavu-core xvfb xauth x11-xserver-utils
+          npm ci --prefix tools/setup-videos
+          node tools/setup-videos/node_modules/playwright/cli.js install --with-deps chromium
+
+      - name: Typecheck, lint and test setup videos
+        working-directory: tools/setup-videos
+        env:
+          FFMPEG_PATH: /usr/bin/ffmpeg
+          FFPROBE_PATH: /usr/bin/ffprobe
+          TV_VIDEO_FONT_REGULAR: /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
+          TV_VIDEO_FONT_BOLD: /usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf
+        run: |
+          npm run typecheck
+          npm run lint
+          npm test
 
       - name: Unit tests
         if: github.event_name == 'pull_request'
