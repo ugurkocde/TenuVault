@@ -1,0 +1,276 @@
+import { createHash } from "node:crypto"
+import { BACKUP_ASSIGNED_GROUPS_FILE, MAX_BACKUP_ARCHIVE_BYTES } from "../../../shared/constants"
+import { readBytesCapped } from "../../../shared/capped-body"
+import { GROUP_CHECK_GUIDANCE, GROUP_WRITE_PERMISSION, hasGroupReadPermission, hasGroupWritePermission } from "../../../shared/group-access"
+import {
+  buildGroupCreatePayload, extractAssignmentGroupIds, groupCreateBlocker, isDynamicGroup, parseAssignedGroupsFile,
+  type AssignedGroupMember, type AssignedGroupSnapshot, type AssignedGroupsFile, type GroupMatchCandidate,
+  type GroupPreviewEntry, type GroupResolutionDecision, type GroupResolutionOutcome, type GroupRestorePreview,
+} from "../../../shared/intune/assigned-groups"
+import type { Item } from "../../../shared/intune/registry"
+import { mapLimit } from "../../../shared/map-limit"
+import { isGuid, normalizeGuid } from "../../../shared/security"
+import type { GrantedPermissions } from "../../../shared/services/modules"
+import { writeRecords } from "../../../main/storage/restore-journal"
+import type { GraphCall } from "./graph-restore"
+
+const V1 = { version: "v1.0" } as const
+const CONCURRENCY = 4
+const writeWarning = `Recreating groups requires the delegated ${GROUP_WRITE_PERMISSION} permission. You can still remap assignments to existing groups.`
+
+export async function readAssignedGroups(
+  readBlob: (name: string) => Promise<Response>, backupId: string, metadata: Record<string, unknown> | null,
+): Promise<AssignedGroupsFile | null> {
+  const entry = metadata?.AssignedGroups as { file?: unknown; sha256?: unknown } | undefined
+  if (!entry?.file) return null
+  if (entry.file !== BACKUP_ASSIGNED_GROUPS_FILE) throw new Error("The backup manifest names an invalid assigned groups file.")
+  const response = await readBlob(`${backupId}/${BACKUP_ASSIGNED_GROUPS_FILE}`)
+  const bytes = response.ok ? await readBytesCapped(response, MAX_BACKUP_ARCHIVE_BYTES) : null
+  if (!bytes) throw new Error("The backup's assigned groups file could not be read.")
+  if (entry.sha256 !== undefined && createHash("sha256").update(bytes).digest("hex") !== entry.sha256) {
+    throw new Error("The assigned groups file does not match the backup manifest.")
+  }
+  let value: unknown
+  try { value = JSON.parse(new TextDecoder().decode(bytes)) } catch { /* Report invalid group data below. */ }
+  const parsed = parseAssignedGroupsFile(value)
+  if (!parsed) throw new Error("The backup's assigned groups file is invalid.")
+  return parsed
+}
+
+const isItem = (value: unknown): value is Item => !!value && typeof value === "object" && !Array.isArray(value)
+
+function dynamic(group: Item): boolean {
+  return Array.isArray(group.groupTypes) && group.groupTypes.includes("DynamicMembership")
+}
+
+function groupMatches(value: Item["value"], name: string): GroupMatchCandidate[] {
+  if (!Array.isArray(value)) return []
+  return value.flatMap((group): GroupMatchCandidate[] => {
+    if (!isItem(group) || !isGuid(group.id) || typeof group.displayName !== "string" || group.displayName.toLowerCase() !== name.toLowerCase()) return []
+    const unified = Array.isArray(group.groupTypes) && group.groupTypes.includes("Unified")
+    return [{
+      id: normalizeGuid(group.id),
+      displayName: group.displayName,
+      dynamic: dynamic(group),
+      kind: unified ? "microsoft365" : group.securityEnabled === true ? "security" : "other",
+    }]
+  })
+}
+
+async function checkMembers(graph: GraphCall, members: AssignedGroupMember[]): Promise<Pick<GroupPreviewEntry, "memberCheckStatus" | "existingMemberCount" | "missingMembers">> {
+  const existing = new Set<string>()
+  try {
+    for (let offset = 0; offset < members.length; offset += 1000) {
+      const ids = members.slice(offset, offset + 1000).map(member => member.id)
+      const response = await graph("POST", "directoryObjects/getByIds", { ids, types: ["user", "device", "group"] }, V1)
+      if (response.status !== 200 || !Array.isArray(response.body.value)) return { memberCheckStatus: "unverified" }
+      for (const member of response.body.value) if (isItem(member) && isGuid(member.id)) existing.add(normalizeGuid(member.id))
+    }
+  } catch {
+    return { memberCheckStatus: "unverified" }
+  }
+  const missingMembers = members.filter(member => !existing.has(member.id))
+  return { memberCheckStatus: "checked", existingMemberCount: members.length - missingMembers.length, missingMembers }
+}
+
+export async function previewAssignedGroups(
+  graph: GraphCall, snapshots: readonly Item[], assignedGroups: AssignedGroupsFile | null, granted?: GrantedPermissions,
+): Promise<GroupRestorePreview> {
+  const ids = [...new Set(snapshots.flatMap(extractAssignmentGroupIds))].sort()
+  const preview: GroupRestorePreview = {
+    groups: [], canReadGroups: hasGroupReadPermission(granted) !== false, canWriteGroups: hasGroupWritePermission(granted) !== false,
+    hasBackupSnapshots: Boolean(assignedGroups),
+  }
+  if (!ids.length) return preview
+  const refused = () => {
+    preview.canReadGroups = false
+    preview.readPermissionWarning = GROUP_CHECK_GUIDANCE
+    return undefined
+  }
+  if (!preview.canReadGroups) {
+    refused()
+    return preview
+  }
+
+  let incomplete = false
+  const groups = await mapLimit(ids, CONCURRENCY, async (sourceGroupId): Promise<GroupPreviewEntry | undefined> => {
+    if (!preview.canReadGroups) return
+    try {
+      const current = await graph("GET", `groups/${encodeURIComponent(sourceGroupId)}?$select=id,displayName,groupTypes`, undefined, V1)
+      if (current.status === 403) return refused()
+      if (current.status === 200 && isGuid(current.body.id) && normalizeGuid(current.body.id) === sourceGroupId) {
+        const name = typeof current.body.displayName === "string" ? current.body.displayName : undefined
+        return { sourceGroupId, status: "exists", displayName: name, liveDisplayName: name, isDynamic: dynamic(current.body), snapshot: assignedGroups?.groups[sourceGroupId] }
+      }
+      if (current.status !== 404) {
+        incomplete = true
+        return
+      }
+      const snapshot = assignedGroups?.groups[sourceGroupId]
+      if (!snapshot) return { sourceGroupId, status: "missing-no-snapshot" }
+      const filter = encodeURIComponent(`displayName eq '${snapshot.displayName.replace(/'/g, "''")}'`)
+      const matchesResponse = await graph("GET", `groups?$filter=${filter}&$select=id,displayName,groupTypes,securityEnabled,mailEnabled&$top=10`, undefined, V1)
+      if (matchesResponse.status === 403) return refused()
+      if (matchesResponse.status !== 200 || !Array.isArray(matchesResponse.body.value)) {
+        incomplete = true
+        return
+      }
+      const matches = groupMatches(matchesResponse.body.value, snapshot.displayName)
+      const blocker = groupCreateBlocker(snapshot)
+      const canRecreate = !blocker
+      const isDynamic = isDynamicGroup(snapshot)
+      const memberCheck = (canRecreate || matches.length > 0) && !isDynamic && snapshot.members?.length
+        ? await checkMembers(graph, snapshot.members)
+        : {}
+      const status = matches.length > 0 ? "remap" : canRecreate ? "recreate" : "cannot-recreate"
+      return { sourceGroupId, status, displayName: snapshot.displayName, snapshot, matches, isDynamic, canRecreate, blocker, ...memberCheck }
+    } catch {
+      incomplete = true
+    }
+  })
+  if (!preview.canReadGroups) return preview
+  preview.groups = groups.filter(entry => entry !== undefined)
+  if (incomplete) preview.readPermissionWarning = "Microsoft Graph could not finish checking some assigned groups. Their original assignment IDs will be kept."
+  if (!preview.canWriteGroups && preview.groups.some(group => group.canRecreate)) preview.writePermissionWarning = writeWarning
+  return preview
+}
+
+const groupPath = (id: string) => `groups/${encodeURIComponent(id)}?$select=id,displayName`
+const succeeded = (status: number) => status >= 200 && status < 300
+
+function graphError(body: Item): Item | undefined {
+  return isItem(body.error) ? body.error : undefined
+}
+
+function nicknameConflict(body: Item): boolean {
+  const error = graphError(body)
+  const detail = [error?.message, error?.details && JSON.stringify(error.details)].join(" ")
+  return /mailNickname/i.test(detail) && /already exist|conflict|duplicate|not unique/i.test(detail)
+}
+
+async function restoreMembers(graph: GraphCall, groupId: string, snapshot: AssignedGroupSnapshot): Promise<Pick<GroupResolutionOutcome, "addedMembers" | "missingMembers" | "warnings">> {
+  const warnings = new Set<string>()
+  if (snapshot.membersIncomplete) warnings.add("The backup captured only part of the original membership.")
+  let addedMembers = 0
+  const missingMembers: AssignedGroupMember[] = []
+  if (!isDynamicGroup(snapshot)) {
+    const path = `groups/${encodeURIComponent(groupId)}/members/$ref`
+    const results = await mapLimit(snapshot.members ?? [], CONCURRENCY, async member => {
+      try {
+        const response = await graph("POST", path, { "@odata.id": `https://graph.microsoft.com/v1.0/directoryObjects/${member.id}` }, V1)
+        if (succeeded(response.status)) return "added"
+        const error = response.status === 400 ? graphError(response.body) : undefined
+        if (/added object references already exist/i.test(String(error?.message ?? ""))) return "added"
+        if (response.status === 404 || error?.code === "Request_ResourceNotFound") return "missing"
+        warnings.add(response.status === 403
+          ? "Microsoft Graph refused some membership changes. Check Group.ReadWrite.All or GroupMember.ReadWrite.All and the permissions for the member type."
+          : `Microsoft Graph could not add some group members (HTTP ${response.status}).`)
+      } catch {
+        warnings.add("Some group member additions could not be confirmed.")
+      }
+    })
+    for (const [index, result] of results.entries()) {
+      if (result === "added") addedMembers++
+      if (result === "missing") missingMembers.push(snapshot.members![index]!)
+    }
+  }
+  return { addedMembers, missingMembers, warnings: [...warnings].sort() }
+}
+
+/** Finds a live group an earlier run created for this source group. "unknown" means the read was inconclusive. */
+async function previouslyCreated(graph: GraphCall, sourceGroupId: string, displayName: string, tenant?: string): Promise<string | "unknown" | undefined> {
+  let records: ReturnType<typeof writeRecords>
+  try { records = writeRecords() } catch { return "unknown" }
+  const candidates = records.filter(record =>
+    (record.state === "complete" || record.state === "reconciled") && record.method === "POST" && record.path === "groups" &&
+    (!tenant || record.tenant.toLowerCase() === tenant.toLowerCase()) &&
+    typeof record.sourceId === "string" && normalizeGuid(record.sourceId) === normalizeGuid(sourceGroupId) &&
+    typeof record.objectId === "string" && isGuid(record.objectId))
+  for (const record of candidates.reverse()) {
+    const id = normalizeGuid(record.objectId!)
+    const live = await graph("GET", groupPath(id), undefined, V1)
+    if (live.status === 404) continue
+    if (live.status !== 200 || !isGuid(live.body.id) || normalizeGuid(live.body.id) !== id) return "unknown"
+    if (live.body.displayName === displayName) return id
+  }
+  return undefined
+}
+
+export async function applyGroupResolutions(
+  graph: GraphCall, resolutions: readonly GroupResolutionDecision[], assignedGroups: AssignedGroupsFile | null, granted?: GrantedPermissions, tenant?: string,
+): Promise<{ mappings: Array<{ sourceId: string; targetId: string }>; results: GroupResolutionOutcome[]; warnings: string[] }> {
+  const mappings: Array<{ sourceId: string; targetId: string }> = []
+  const results: GroupResolutionOutcome[] = []
+  const warnings = new Set<string>()
+  for (const decision of resolutions) {
+    const { sourceGroupId, action } = decision
+    const snapshot = assignedGroups?.groups[sourceGroupId]
+    const base = { sourceGroupId, displayName: snapshot?.displayName }
+    const fail = (error: string) => results.push({ ...base, action: "failed", error })
+    try {
+      if (action === "skip") {
+        results.push({ ...base, action: "skipped" })
+        continue
+      }
+      const id = action === "remap" ? decision.targetGroupId : sourceGroupId
+      const current = await graph("GET", groupPath(id), undefined, V1)
+      if (current.status === 200 && isGuid(current.body.id) && normalizeGuid(current.body.id) === normalizeGuid(id)) {
+        mappings.push({ sourceId: sourceGroupId, targetId: id })
+        results.push({
+          ...base, targetGroupId: id, action: action === "remap" ? "remapped" : "reused",
+          displayName: typeof current.body.displayName === "string" ? current.body.displayName : base.displayName,
+        })
+        continue
+      }
+      if (action === "remap" || current.status !== 404) {
+        fail(current.status === 403 ? GROUP_CHECK_GUIDANCE : `Could not verify the ${action === "remap" ? "target" : "original"} Entra group (HTTP ${current.status}).`)
+        continue
+      }
+      if (!snapshot) {
+        fail("The backup does not have a snapshot of this Entra group.")
+        continue
+      }
+      // A group created by an earlier run keeps a journal record bound to its source ID. Reuse it
+      // while it is live so a repeated or retried restore never creates a second group.
+      const earlier = await previouslyCreated(graph, sourceGroupId, snapshot.displayName, tenant)
+      if (earlier === "unknown") {
+        fail("Could not confirm whether an earlier restore already recreated this Entra group. Check Entra before retrying.")
+        continue
+      }
+      if (earlier) {
+        mappings.push({ sourceId: sourceGroupId, targetId: earlier })
+        // Members may have failed on the earlier run. Adding them again is safe: existing references count as added.
+        const memberResults = await restoreMembers(graph, earlier, snapshot)
+        for (const warning of memberResults.warnings ?? []) warnings.add(warning)
+        results.push({ ...base, targetGroupId: earlier, action: "reused", ...memberResults })
+        continue
+      }
+      if (hasGroupWritePermission(granted) === false) {
+        warnings.add(writeWarning)
+        fail(writeWarning)
+        continue
+      }
+      const options = { ...V1, sourceId: sourceGroupId }
+      let response = await graph("POST", "groups", buildGroupCreatePayload(snapshot), options)
+      if (response.status === 400 && nicknameConflict(response.body)) {
+        const suffix = createHash("sha256").update(sourceGroupId).digest("hex").slice(0, 8)
+        response = await graph("POST", "groups", buildGroupCreatePayload(snapshot, `-${suffix}`), options)
+      }
+      if (!succeeded(response.status) || !isGuid(response.body.id)) {
+        if (response.status === 403) warnings.add(writeWarning)
+        fail(response.status === 403 ? writeWarning : succeeded(response.status)
+          ? "Microsoft Graph did not return the new Entra group's ID. Check Entra before retrying."
+          : `Microsoft Graph could not recreate the Entra group (HTTP ${response.status}).`)
+        continue
+      }
+      const newId = normalizeGuid(response.body.id)
+      mappings.push({ sourceId: sourceGroupId, targetId: newId })
+      const memberResults = await restoreMembers(graph, newId, snapshot)
+      for (const warning of memberResults.warnings ?? []) warnings.add(warning)
+      results.push({ ...base, action: "recreated", targetGroupId: newId, ...memberResults })
+    } catch (error) {
+      fail(error instanceof Error ? error.message : "The Entra group resolution could not be completed.")
+    }
+  }
+  return { mappings, results, warnings: [...warnings] }
+}

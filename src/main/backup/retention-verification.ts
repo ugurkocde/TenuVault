@@ -1,4 +1,4 @@
-import { BACKUP_OWNER_FILE, BACKUP_RUN_RECORD_FILE } from "../../shared/constants"
+import { BACKUP_ASSIGNED_GROUPS_FILE, BACKUP_OWNER_FILE, BACKUP_RUN_RECORD_FILE } from "../../shared/constants"
 import { largeIndexes, type LargeEntry } from "../../shared/large-backup"
 import { typeForFolder, type Item } from "../../shared/intune/registry"
 import { backupTypeUse } from "../../shared/services/backup-use"
@@ -54,6 +54,15 @@ export async function verifyHalf(storage: BlobWriter, prefix: string, manifest: 
   if (expectedOwner?.kind === "found" && JSON.stringify(await read(BACKUP_OWNER_FILE)) !== JSON.stringify(expectedOwner.value)) reject(BACKUP_OWNER_FILE)
   if (expectedOwner?.kind === "missing" && remaining.has(prefix + BACKUP_OWNER_FILE)) reject(BACKUP_OWNER_FILE)
   if (manifest?.Items !== undefined && (!manifest.Items || typeof manifest.Items !== "object" || Array.isArray(manifest.Items))) reject("metadata.json")
+  if (manifest?.AssignedGroups !== undefined) {
+    const entry = manifest.AssignedGroups as { file?: unknown; sha256?: unknown } | null
+    if (entry?.file !== BACKUP_ASSIGNED_GROUPS_FILE || typeof entry.sha256 !== "string") {
+      mismatch(BACKUP_ASSIGNED_GROUPS_FILE)
+    } else {
+      await read(BACKUP_ASSIGNED_GROUPS_FILE)
+      authenticate(BACKUP_ASSIGNED_GROUPS_FILE, entry.sha256)
+    }
+  }
   const counts = new Map<string, number>()
   for (const [key, entry] of Object.entries(manifest?.Items ?? {})) {
     const slash = key.indexOf("/")
@@ -131,6 +140,7 @@ export async function verifyHalf(storage: BlobWriter, prefix: string, manifest: 
       if (Array.isArray(value)) reject(name)
     } else {
       authenticate(name)
+      if (name === BACKUP_ASSIGNED_GROUPS_FILE) continue
       const [folder, file, ...rest] = name.split("/")
       if (folder && file && !rest.length && folder !== "_index" && folder !== "_relations") counts.set(folder, (counts.get(folder) ?? 0) + 1)
     }

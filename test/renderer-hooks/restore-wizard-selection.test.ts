@@ -745,3 +745,55 @@ it("counts a page of a chosen large backup that never answers as unreadable, so 
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
   expect(container.textContent).toContain("Later team")
 })
+
+it("reviews group remaps for otherwise identical policies and requires confirmation before restore", async () => {
+  const container = await renderItems(false)
+  const sourceGroupId = "11111111-0000-0000-0000-000000000001"
+  const targetGroupId = "22222222-0000-0000-0000-000000000002"
+  const snapshot = { assignments: [{ target: { "@odata.type": "#microsoft.graph.groupAssignmentTarget", groupId: sourceGroupId } }] }
+  const run = vi.fn()
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input)
+    const body = JSON.parse(String(init?.body ?? "{}"))
+    if (url.endsWith("/api/restore-preview")) {
+      expect(body).toMatchObject({ live: true, assignments: true })
+      return Response.json({
+        items: preview.items.map(item => ({ ...item, live: "same", snapshot })),
+        groupPreview: {
+          groups: [{ sourceGroupId, status: "remap", displayName: "Pilot Devices", matches: [{ id: targetGroupId, displayName: "Pilot Devices", kind: "security", dynamic: false }], canRecreate: true }],
+          canReadGroups: true, canWriteGroups: true, hasBackupSnapshots: true,
+        },
+      })
+    }
+    if (body.approvalAction === "detect") return Response.json({ enabled: false })
+    if (url.endsWith("/api/restore-backup")) {
+      run(body)
+      return Response.json({ details: {
+        results: [{ path: preview.items[0]!.path, success: true, action: "updated" }],
+        groupResults: [{ sourceGroupId, targetGroupId, action: "remapped", displayName: "Pilot Devices" }],
+      } })
+    }
+    return Response.json({})
+  }))
+  await act(async () => buttonNamed(container, "Select all")!.click())
+  await act(async () => buttonNamed(container, "Next")!.click())
+  const replace = [...container.querySelectorAll<HTMLInputElement>('input[name="restore-mode"]')].find(input => input.closest("label")?.textContent?.includes("Replace in place"))!
+  await act(async () => replace.click())
+  const checkbox = (text: string) => [...container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find(input => input.closest("label")?.textContent?.includes(text))!
+  await act(async () => checkbox("Restore assignments").click())
+  await act(async () => buttonNamed(container, "Review")!.click())
+  expect(container.textContent).toContain("Assigned Entra groups")
+  expect(container.textContent).toContain("1 to remap")
+  expect(container.textContent).not.toContain("0 to recreate")
+  expect(container.textContent).toMatch(/assignments for 1 missing Entra group will be remapped/i)
+  const restore = [...container.querySelectorAll("button")].find(button => button.textContent?.trim() === "Restore 2 items")!
+  expect(restore.disabled).toBe(true)
+  expect(run).not.toHaveBeenCalled()
+  await act(async () => checkbox("I understand").click())
+  await act(async () => restore.click())
+  expect(run).toHaveBeenCalledWith(expect.objectContaining({
+    groupResolutions: [{ sourceGroupId, targetGroupId, action: "remap" }], confirmGroupChanges: true,
+  }))
+  expect(container.textContent).toContain("Assigned Entra groups")
+  expect(container.textContent).toContain(targetGroupId)
+})
