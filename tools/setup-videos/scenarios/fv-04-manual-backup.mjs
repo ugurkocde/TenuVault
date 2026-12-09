@@ -74,7 +74,7 @@ export const scenario = {
         crop9x16: true, padding: 24,
       },
       masks: [backupPageTenantIdentity],
-      holdSeconds: 2.5, verticalHoldSeconds: 1, resultProvenance: "fixture",
+      holdSeconds: 2.5, verticalHoldSeconds: 0.25, resultProvenance: "fixture",
     },
     {
       id: "open-run-backup-dialog", chapter: "Choose what to back up",
@@ -83,7 +83,7 @@ export const scenario = {
       ready: ready("radiogroup", "What to back up"),
       focus: dialogFocus("run-backup-dialog", true, 36, false),
       masks: [backupPageTenantIdentity],
-      holdSeconds: 2.5, verticalHoldSeconds: 1, resultProvenance: "fixture",
+      holdSeconds: 2.5, verticalHoldSeconds: 0.25, resultProvenance: "fixture",
     },
     {
       id: "follow-backup-progress", chapter: "Follow backup progress",
@@ -92,7 +92,7 @@ export const scenario = {
       ready: ready("button", "Start backup"),
       focus: dialogFocus("backup-progress-dialog", true, 36, false),
       masks: [backupPageTenantIdentity],
-      holdSeconds: 2.5, verticalHoldSeconds: 1, resultProvenance: "fixture",
+      holdSeconds: 2.5, verticalHoldSeconds: 0.25, resultProvenance: "fixture",
     },
     {
       id: "review-coverage", chapter: "Review coverage",
@@ -110,7 +110,7 @@ export const scenario = {
       ready: ready("button", "CA - Require MFA for Admins Changed, Conditional Access policy, 1 setting"),
       focus: dialogFocus("backup-changes-dialog", true, 48, false),
       masks: [{ ...backupPageTenantIdentity, required: false }],
-      holdSeconds: 2.5, verticalHoldSeconds: 1, resultProvenance: "fixture",
+      holdSeconds: 2.5, verticalHoldSeconds: 0.25, resultProvenance: "fixture",
     },
   ],
   posterStep: "open-backup-page",
