@@ -13,7 +13,7 @@ import type { McpActivity } from "./activity"
 import { redactMcpPayload, REDACTED } from "./redactor"
 import { McpRequestError, type McpRouteAdapter } from "./route-adapter"
 
-const tenantId = z.string().max(64).optional()
+const tenantIdInput = z.string().max(64).optional()
 const backupId = z.string().max(64).refine(isBackupName, "Invalid backup ID.")
 const folder = z.string().max(80).refine(value => /^[a-zA-Z0-9]+$/.test(value) && (!!typeForFolder(value) || value === "DeviceCompliancePolicies"), "Unknown backup folder.")
   .transform(value => typeForFolder(value)?.folder ?? value)
@@ -154,7 +154,7 @@ export function registerMcpTools(server: McpServer, { adapter, activity, tenantI
   })
 
   register("list_backups", "List backups for the selected tenant.", {
-    tenantId, limit: limit(20, 100), cursor, status: z.enum(["completed", "partial", "failed", "all"]).optional(),
+    tenantId: tenantIdInput, limit: limit(20, 100), cursor, status: z.enum(["completed", "partial", "failed", "all"]).optional(),
     includeLarge: z.boolean().optional(),
   }, async (input, ctx) => {
     const { backups, retryBackups, warnings } = await listing(ctx)
@@ -175,25 +175,25 @@ export function registerMcpTools(server: McpServer, { adapter, activity, tenantI
   })
 
   register("get_backup_details", "Read a backup manifest and its paginated item inventory.", {
-    tenantId, backupId, folder: folder.optional(), limit: limit(50, 200), cursor,
+    tenantId: tenantIdInput, backupId, folder: folder.optional(), limit: limit(50, 200), cursor,
   }, async (input, ctx) => withCursor(await dispatch<Output>(ctx, "/api/list-backup-contents", { ...input, offset: Number(input.cursor ?? 0) })))
 
   register("get_policy_snapshot", "Read a backed-up policy and its redacted settings.", {
-    tenantId, backupId, folder, itemId, includeAssignments: z.boolean().optional(), includeRawJson: z.boolean().optional(),
+    tenantId: tenantIdInput, backupId, folder, itemId, includeAssignments: z.boolean().optional(), includeRawJson: z.boolean().optional(),
   }, (input, ctx) => read(ctx, { ...input, operation: "snapshot" }))
 
   register("search_policies", "Search the backup inventory by policy name, ID, or setting value.", {
-    tenantId, backupId: backupId.optional(), folder: folder.optional(), query: z.string().trim().min(1).max(200),
+    tenantId: tenantIdInput, backupId: backupId.optional(), folder: folder.optional(), query: z.string().trim().min(1).max(200),
     searchSettingValues: z.boolean().optional(), limit: limit(25, 100),
   }, async (input, ctx) => read(ctx, { ...input, operation: "search", backupId: await latest(ctx, input.backupId, input.folder) }))
 
   register("diff_backups", "Compare two backup inventories and their redacted field changes.", {
-    tenantId, baseBackupId: backupId, targetBackupId: backupId, folder: folder.optional(), changeType,
+    tenantId: tenantIdInput, baseBackupId: backupId, targetBackupId: backupId, folder: folder.optional(), changeType,
     includeFieldDiffs, includeActors, limit: limit(50, 200), cursor,
   }, async (input, ctx) => withCursor(await read(ctx, { ...input, operation: "diff", backupId: input.targetBackupId, offset: Number(input.cursor ?? 0) })))
 
   register("what_changed_since_previous", "Compare a backup with the previous comparable backup for each folder.", {
-    tenantId, backupId: backupId.optional(), folder: folder.optional(), includeActors, limit: limit(50, 200),
+    tenantId: tenantIdInput, backupId: backupId.optional(), folder: folder.optional(), includeActors, limit: limit(50, 200),
   }, async (input, ctx) => {
     const id = await latest(ctx, input.backupId, input.folder)
     const baseline = await dispatch<{ comparedWith: string | null; baselineByFolder?: Record<string, string>; warnings?: string[]; unknownTypes?: string[]; legacyReadFailure?: boolean }>(
@@ -203,7 +203,7 @@ export function registerMcpTools(server: McpServer, { adapter, activity, tenantI
   })
 
   register("compare_backup_with_live", "Compare up to 25 backed-up items with the live tenant.", {
-    tenantId, backupId: backupId.optional(), folder: folder.optional(),
+    tenantId: tenantIdInput, backupId: backupId.optional(), folder: folder.optional(),
     items: z.array(z.object({ folder, itemId })).min(1).max(25).optional(),
   }, async (input, ctx) => {
     if (Boolean(input.items) === Boolean(input.folder)) throw new McpRequestError(400, "Provide either a folder or up to 25 explicit items.")
@@ -212,7 +212,7 @@ export function registerMcpTools(server: McpServer, { adapter, activity, tenantI
   }, true)
 
   register("get_audit_log", "Read tenant audit entries and recent MCP activity.", {
-    tenantId, since: z.iso.datetime({ offset: true }).optional(), action: z.string().trim().min(1).max(120).optional(), limit: limit(25, 100),
+    tenantId: tenantIdInput, since: z.iso.datetime({ offset: true }).optional(), action: z.string().trim().min(1).max(120).optional(), limit: limit(25, 100),
   }, async (input, ctx) => {
     const since = input.since ? new Date(input.since).toISOString() : undefined
     const eventTypes = Object.values(AuditEventType).find(type => type === input.action?.toUpperCase())
