@@ -5,7 +5,7 @@ export interface McpActivityEntry {
   clientNameUnverified: true
   tool: string
   tenantId?: string
-  status: "completed" | "failed"
+  status: "completed" | "failed" | "denied" | "expired" | "cancelled" | "partial" | "awaiting_intune_approval" | "pending_approval"
   summary: string
 }
 

@@ -124,7 +124,9 @@ export function createAuditRecorder(
     void dispatch(
       new Request(`${INTERNAL_API_ORIGIN}/api/audit/log`, {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: metadata?.trigger === "mcp"
+          ? { "content-type": "application/json", "user-agent": "TenuVault Desktop (MCP)", ...(metadata.correlationId ? { "x-correlation-id": metadata.correlationId } : {}) }
+          : { "content-type": "application/json" },
         body: JSON.stringify({
           tenantId: body.tenantId,
           appId: body.appId,

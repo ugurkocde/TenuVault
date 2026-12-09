@@ -1,9 +1,12 @@
-import { McpActivity } from "./mcp/activity"
+import { McpActivity, plainText as mcpPlainText } from "./mcp/activity"
+import { mcpActionToolsRoute } from "./mcp/action-tools-route"
 import { readMcpConfig } from "./mcp/config"
+import { PendingActionQueue, type McpPendingAction } from "./mcp/pending-actions"
 import { mcpBackupRoute } from "./mcp/read-backup-route"
 import { McpRouteAdapter } from "./mcp/route-adapter"
 import { LocalMcpServer } from "./mcp/server"
-import { registerMcpTools } from "./mcp/tools"
+import { createMcpActionExecutor, registerMcpTools } from "./mcp/tools"
+import type { McpPendingActionView } from "../shared/ipc"
 import { WATCHER_ALERTS_SCHEMA } from "../shared/notifications/alerts"
 import { stagedPackActions } from "./auth/staged-pack-actions"
 import { discoverAzureResources } from "../shared/azure-discovery"
@@ -1020,6 +1023,7 @@ async function bootstrap(): Promise<void> {
     routes: {
       ...routes,
       "/api/mcp/read-backup": mcpBackupRoute,
+      "/api/mcp/action-tools": mcpActionToolsRoute,
       "/api/list-backups": { POST: request => listBackups(request, (tenant, account, runId) => {
         if (engine.isRunActive(tenant, account, runId)) return "running"
         if (runHistory.owns(tenant, account, runId)) return "incomplete"
@@ -2795,6 +2799,65 @@ async function bootstrap(): Promise<void> {
     profile: featureDeps.tenant,
     requireEntitlement: tenantId => license.requireEntitlement(tenantId),
   })
+  const mcpToView = (mcpPendingItem: McpPendingAction): McpPendingActionView => ({
+    actionId: mcpPendingItem.mcpActionRef,
+    kind: mcpPendingItem.mcpKind,
+    planHash: mcpPendingItem.mcpPlanHash,
+    clientName: mcpPlainText(mcpPendingItem.mcpClientLabel, 100),
+    reason: mcpPendingItem.mcpNoteText ? mcpPlainText(mcpPendingItem.mcpNoteText, 240) : undefined,
+    tenantId: mcpPendingItem.mcpPlanData?.mcpSourceTenant ?? mcpPendingItem.mcpSourceTenant,
+    tenantName: mcpPlainText(mcpPendingItem.mcpTenantLabel, 200),
+    targetTenantId: mcpPendingItem.mcpPlanData?.mcpTargetTenant,
+    targetTenantName: mcpPendingItem.mcpTargetLabel ? mcpPlainText(mcpPendingItem.mcpTargetLabel, 200) : undefined,
+    mode: mcpPendingItem.mcpPlanData?.mcpModeName,
+    includeAssignments: mcpPendingItem.mcpPlanData?.mcpWithAssignments,
+    items: (mcpPendingItem.mcpPlanData?.mcpItems ?? []).map(mcpPlanEntry => ({
+      folder: mcpPlanEntry.mcpFolderName, itemId: mcpPlanEntry.mcpItemRef,
+      displayName: mcpPlainText(mcpPlanEntry.mcpDisplayName, 200), predicted: mcpPlanEntry.mcpPredicted,
+      blocker: mcpPlanEntry.mcpBlocker ? mcpPlainText(mcpPlanEntry.mcpBlocker, 300) : undefined,
+      diffSummary: mcpPlanEntry.mcpDiffSummary.map(mcpDiffLine => mcpPlainText(mcpDiffLine, 300)),
+    })),
+    excludedFolders: mcpPendingItem.mcpBackupExcluded,
+    retryOf: mcpPendingItem.mcpBackupRetryOf,
+    disclaimerRequired: mcpPendingItem.mcpDisclaimerRequired,
+    missingScopes: mcpPendingItem.mcpMissingScopes,
+    requiresUserAction: mcpPendingItem.mcpRequiresUserAction,
+    expiresAt: new Date(mcpPendingItem.mcpExpiresAt).toISOString(),
+    createdAt: new Date(mcpPendingItem.mcpCreatedAt).toISOString(),
+    status: mcpPendingItem.mcpStatus,
+  })
+  const mcpQueue = new PendingActionQueue({
+    mcpExecute: createMcpActionExecutor(mcpAdapter),
+    mcpNotify: (mcpPendingList) => {
+      const mcpViews = mcpPendingList.map(mcpToView)
+      mainWindow?.webContents.send("mcp:pendingAction", mcpViews)
+    },
+    mcpActivity: (mcpDoneAction, mcpDoneStatus) => {
+      mcpActivity.record({
+        id: mcpDoneAction.mcpActionRef, clientName: mcpDoneAction.mcpClientLabel,
+        tenantId: mcpDoneAction.mcpSourceTenant,
+        tool: mcpDoneAction.mcpKind === "restore" ? "request_restore" : "start_backup",
+        status: mcpDoneStatus === "denied" ? "denied" : mcpDoneStatus === "expired" ? "expired" : "cancelled",
+        summary: mcpDoneStatus === "denied" ? "Denied in TenuVault." : mcpDoneStatus === "expired" ? "Approval expired." : "Cancelled by the MCP client.",
+      })
+    },
+  })
+  handleTrusted("mcp:pendingAction", () => mcpQueue.listPending().map(mcpToView))
+  handleTrusted("mcp:resolveAction", async (_event, mcpActionRef: unknown, mcpDecision: unknown, mcpPlanHashArg: unknown) => {
+    if (typeof mcpActionRef !== "string" || (mcpDecision !== "approve" && mcpDecision !== "deny")) throw new Error("Invalid MCP action decision.")
+    const mcpHashText = typeof mcpPlanHashArg === "string" ? mcpPlanHashArg : undefined
+    if (mcpDecision === "deny") {
+      mcpQueue.deny(mcpActionRef, mcpHashText)
+      return
+    }
+    const mcpTargetAction = mcpQueue.getAction(mcpActionRef)
+    if (!mcpTargetAction) throw new Error("This action was not found.")
+    mcpQueue.refreshGates(mcpActionRef, {
+      mcpDisclaimerRequired: disclaimer.required([mcpTargetAction.mcpSourceTenant]) !== null,
+      mcpMissingScopes: mcpTargetAction.mcpMissingScopes,
+    })
+    await mcpQueue.approve(mcpActionRef, mcpHashText)
+  })
   const mcp = new LocalMcpServer({
     userData,
     channel: __TV_LAB_BUILD__ ? "lab" : "stable",
@@ -2806,6 +2869,10 @@ async function bootstrap(): Promise<void> {
     registerTools: server => registerMcpTools(server, {
       adapter: mcpAdapter,
       activity: mcpActivity,
+      queue: mcpQueue,
+      mcpConfigValue: () => readMcpConfig(appStore),
+      surfaceAction: () => returnToApp(),
+      disclaimerRequired: (mcpTenantRefs) => disclaimer.required(mcpTenantRefs) !== null,
       tenantInfo: tenantId => ({
         defaultDomain: tenantProfile(tenantId)?.defaultDomain,
         isActive: selectedTenant(connections.activeProfiles(), appStore.get(`${RENDERER_STORAGE_PREFIX}tenuvault_selected_tenant`))?.toLowerCase() === tenantId,

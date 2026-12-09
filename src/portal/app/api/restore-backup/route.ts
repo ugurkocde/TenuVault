@@ -16,6 +16,18 @@ import { restoreOrder, type Item } from "../../../../shared/intune/registry"
 import { DRILL_PREFIX } from "../../../../shared/intune/drill"
 import { grantedPermissions } from "../../../../shared/services/token"
 import { type NextRequest, NextResponse } from "next/server"
+import { liveStateHash, LiveDriftedError } from "../../../../shared/intune/live-state-hash"
+import { executionMetadata } from "../../../../main/api/execution-metadata"
+
+/** MCP TOCTOU hashes are honored only for main-process MCP dispatches, never renderer bodies. */
+function mcpLiveStateHashes(body: { liveStateHashes?: unknown }): Record<string, string> | undefined {
+  if (executionMetadata.getStore()?.trigger !== "mcp") return undefined
+  const raw = body.liveStateHashes
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined
+  const out: Record<string, string> = {}
+  for (const [k, v] of Object.entries(raw)) if (typeof v === "string" && /^[a-f0-9]{64}$/.test(v)) out[k] = v
+  return Object.keys(out).length ? out : undefined
+}
 export async function getAccessToken(tenantId: string, appId: string, clientSecret: string, scope: string, forceRefresh = false) {
   const tokenResponse = await fetch(
     `https://login.microsoftonline.com/${encodeURIComponent(tenantId)}/oauth2/v2.0/token`,
@@ -53,10 +65,10 @@ async function readSnapshot(policyPath: string, storageAccountName: string, stor
   return snapshot
 }
 
-async function restoreSinglePolicy(restorer: Restorer, policyPath: string, storageAccountName: string, storageToken: string, expected?: ManifestEntry, repairToken?: string): Promise<RestoreOutcome> {
+async function restoreSinglePolicy(restorer: Restorer, policyPath: string, storageAccountName: string, storageToken: string, expected?: ManifestEntry, repairToken?: string, verifyCurrent?: (current: Item) => void): Promise<RestoreOutcome> {
   try {
     if (repairToken) return await restorer.repair(policyPath, repairToken)
-    return await restorer.restore(policyPath, await readSnapshot(policyPath, storageAccountName, storageToken, expected))
+    return await restorer.restore(policyPath, await readSnapshot(policyPath, storageAccountName, storageToken, expected), undefined, verifyCurrent)
   } catch (error) {
     return { success: false, path: policyPath, error: error instanceof Error ? error.message : "Unknown error" }
   }
@@ -309,8 +321,11 @@ export async function POST(request: NextRequest) {
                 eventType: AuditEventType.CONFIG_UPDATED, items: [item],
               })?.finish()
             }
+            const mcpLiveHashes = mcpLiveStateHashes(body)
+            const mcpExpectedHash = mcpLiveHashes?.[path]
             const result = backupOnly.get(path) ??
-              await restoreSinglePolicy(restorer, path, storageAccountName, storageToken, manifest?.get(path), eligibleRepairs.find((p: any) => p.path === path)?.repairToken)
+              await restoreSinglePolicy(restorer, path, storageAccountName, storageToken, manifest?.get(path), eligibleRepairs.find((p: any) => p.path === path)?.repairToken,
+                mode === "replace" && typeof mcpExpectedHash === "string" ? (current: Item) => { if (liveStateHash(current) !== mcpExpectedHash) throw new LiveDriftedError() } : undefined)
             auditProgress.save(result)
             auditProgress.save = undefined
             auditProgress.submitted = undefined

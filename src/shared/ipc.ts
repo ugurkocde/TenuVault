@@ -481,6 +481,30 @@ export interface ServicesStatus {
   error?: string
 }
 
+/** A guarded MCP action waiting for the admin, as the confirmation modal shows it. */
+export interface McpPendingActionView {
+  actionId: string
+  kind: "restore" | "backup"
+  planHash?: string
+  clientName: string
+  reason?: string
+  tenantId: string
+  tenantName: string
+  targetTenantId?: string
+  targetTenantName?: string
+  mode?: "copy" | "replace"
+  includeAssignments?: boolean
+  items: Array<{ folder: string; itemId: string; displayName: string; predicted: string; blocker?: string; diffSummary: string[] }>
+  excludedFolders?: string[]
+  retryOf?: string
+  disclaimerRequired: boolean
+  missingScopes: string[]
+  requiresUserAction?: "disclaimer_required" | "consent_scopes" | "sign_in"
+  expiresAt: string
+  createdAt: string
+  status: string
+}
+
 /** API exposed to the renderer on `window.tenuvault` by the preload script. */
 export interface TenuVaultBridge {
   appSources: AppSourcesBridge
@@ -799,6 +823,12 @@ export interface TenuVaultBridge {
   disclaimer: {
     /** Records that the admin accepted the current disclaimer for these tenants. */
     accept: (tenantIds: string[]) => Promise<void>
+  }
+  /** Guarded MCP actions waiting for the admin's in-app confirmation. */
+  mcp: {
+    pendingActions: () => Promise<McpPendingActionView[]>
+    resolveAction: (actionId: string, decision: "approve" | "deny", planHash?: string) => Promise<void>
+    onPendingAction: (listener: (actions: McpPendingActionView[]) => void) => () => void
   }
 }
 

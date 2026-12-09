@@ -60,12 +60,13 @@ class AuditLogger {
                      headersList.get('x-real-ip') || 
                      'unknown'
     const userAgent = headersList.get('user-agent') || 'unknown'
-    
+    const headerCorrelation = headersList.get('x-correlation-id')
+
     return {
       ipAddress: ipAddress.split(',')[0]?.trim() || 'unknown', // Handle multiple IPs
       userAgent,
       sessionId: this.sessionInfo?.sessionId,
-      correlationId: this.sessionInfo?.correlationId || randomUUID(),
+      correlationId: this.sessionInfo?.correlationId || (headerCorrelation && /^[0-9a-f-]{36}$/i.test(headerCorrelation) ? headerCorrelation : randomUUID()),
       requestId: randomUUID(),
     }
   }

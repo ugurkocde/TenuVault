@@ -224,6 +224,11 @@ const bridge: TenuVaultPreloadBridge = {
   disclaimer: {
     accept: (tenantIds) => invoke("disclaimer:accept", tenantIds),
   },
+  mcp: {
+    pendingActions: () => invoke("mcp:pendingAction"),
+    resolveAction: (actionId, decision, planHash) => invoke("mcp:resolveAction", actionId, decision, planHash),
+    onPendingAction: (listener) => subscribe("mcp:pendingAction", listener),
+  },
 }
 
 contextBridge.exposeInMainWorld("tenuvault", bridge)

@@ -8,6 +8,8 @@ export interface McpConfig {
   mode: McpMode
   advancedHttpEnabled: boolean
   persistentToken?: string
+  /** Opt-in: start MCP-requested backups without the in-app confirmation (§9 decision 3). */
+  autoAllowStartBackup?: boolean
 }
 
 const KEY = "mcp.config"
@@ -20,6 +22,7 @@ export function readMcpConfig(store: KeyValueStore): McpConfig {
       enabled: value.enabled === true,
       mode: value.mode === "guarded-actions" ? value.mode : "read-only",
       advancedHttpEnabled: value.advancedHttpEnabled === true,
+      ...(value.autoAllowStartBackup === true ? { autoAllowStartBackup: true } : {}),
       persistentToken: typeof value.persistentToken === "string" && /^[\w-]{43}$/.test(value.persistentToken)
         ? value.persistentToken : undefined,
     }
