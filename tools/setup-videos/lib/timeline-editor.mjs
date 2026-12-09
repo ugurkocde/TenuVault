@@ -39,6 +39,8 @@ const PORTRAIT_WIDE_LIMIT = 900
 const CLICK_MARGIN = 32
 /** A portrait window follows a click this many frames early, so the cursor approach is visible. */
 const CLICK_LEAD_FRAMES = 15
+/** A click window returns to the step crop this many frames after the click, so what the click reveals is readable. */
+const CLICK_RETURN_FRAMES = 30
 /** Landscape steps with a disclosure badge reserve this band above the app so the badge never covers content. */
 const BADGE_BAND = 64
 const RENDER_REGULAR = "font-regular.ttf"
@@ -490,7 +492,7 @@ function stepSegment(step, capture, aspectRatio, size, theme, badge, startFrame,
 /**
  * The segments of one step. A portrait step is split where a click leaves the visible crop: from
  * {@link CLICK_LEAD_FRAMES} before the click, a window that holds the click target and cursor (and as
- * much of the focus as fits) replaces the step window. Windows change with a hard reframe, and each
+ * much of the focus as fits) replaces the step window, and the step crop returns {@link CLICK_RETURN_FRAMES} after the click. Windows change with a hard reframe, and each
  * has its own static masks. Landscape steps and steps without clicks are one segment.
  * @param {ScenarioStep} step @param {StepCapture} capture @param {AspectRatio} aspectRatio @param {CanvasSize} size
  * @param {Theme} theme @param {string | undefined} badge @param {number} startFrame @param {ClickTarget[]} [clicks]
@@ -504,15 +506,29 @@ export function buildStepSegments(step, capture, aspectRatio, size, theme, badge
   const whole = focus ?? { x: 0, y: 0, ...SOURCE_SIZE }
   const windows = [{ from: capture.readyFrame, transform: base }]
   let lastClick = -1
+  /** @type {number | undefined} */
+  let returnFrom
+  // Go back to the step crop once the click has landed, unless the next click's window opens first.
+  const returnToBase = (/** @type {number} */ before) => {
+    if (returnFrom !== undefined && returnFrom < before) windows.push({ from: returnFrom, transform: base })
+    returnFrom = undefined
+  }
   for (const click of followed) {
+    const from = Math.max(click.frame - CLICK_LEAD_FRAMES, lastClick + 1, capture.readyFrame)
+    returnToBase(from)
     const current = /** @type {typeof windows[number]} */ (windows.at(-1))
     const crop = portraitClickCrop(current.transform.crop, whole, click)
-    const from = Math.max(click.frame - CLICK_LEAD_FRAMES, lastClick + 1, capture.readyFrame)
     lastClick = click.frame
-    if (crop === current.transform.crop) continue
-    if (from <= current.from) current.transform = portraitLayout(crop)
-    else windows.push({ from, transform: portraitLayout(crop) })
+    if (crop !== current.transform.crop) {
+      if (from <= current.from) current.transform = portraitLayout(crop)
+      else windows.push({ from, transform: portraitLayout(crop) })
+    }
+    const held = /** @type {typeof windows[number]} */ (windows.at(-1)).transform.crop
+    const home = base.crop
+    returnFrom = held.x === home.x && held.y === home.y && held.width === home.width && held.height === home.height
+      ? undefined : click.frame + CLICK_RETURN_FRAMES
   }
+  returnToBase(capture.endFrame)
   if (windows.length === 1) return [buildStep(step, capture, aspectRatio, size, theme, badge, startFrame)]
   const segments = []
   let next = startFrame
