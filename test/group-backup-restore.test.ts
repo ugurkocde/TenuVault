@@ -3,7 +3,8 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import JSZip from "jszip"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { saveWrite, setRestoreJournalStore } from "../src/main/storage/restore-journal"
 import type { BlobWriter } from "../src/main/backup/blob-writer"
 import { RetentionManifestMismatch, verifyHalf } from "../src/main/backup/retention-verification"
 import { importArchive, reviewArchive } from "../src/main/backup/archive"
@@ -65,6 +66,10 @@ const respond = (status: number, body: Item = {}) => ({ status, body })
 const request = (body: object) => new NextRequest("http://tenuvault.internal/api/restore-backup", { method: "POST", body: JSON.stringify(body) })
 const credentials = { tenantId: TENANT, appId: CLIENT, clientSecret: "placeholder", storageAccountName: "storage", backupId: BACKUP }
 const restoreRequest = { ...credentials, restoreType: "selective", mode: "replace", assignments: true, selectedPolicies: [{ path: POLICY_PATH }] }
+beforeEach(() => {
+  const journal = new Map<string, string>()
+  setRestoreJournalStore({ get: key => journal.get(key) ?? null, set: (key, value) => { journal.set(key, value) }, delete: key => { journal.delete(key) } })
+})
 afterEach(() => vi.unstubAllGlobals())
 
 describe("Assigned group snapshots", () => {
@@ -448,6 +453,25 @@ describe("Group resolution through restore", () => {
     expect(creates).toHaveLength(2)
     expect(creates[0]![2]?.mailNickname).toBe("PilotsDynamicDevices")
     expect(creates[1]![2]?.mailNickname).toMatch(/^PilotsDynamicDevices-[a-f0-9]{8}$/)
+  })
+
+  it("does not create a second group when an earlier run already recreated it", async () => {
+    const record = { key: "k1", tenant: TENANT, method: "POST", path: "groups", at: "2026-09-25T12:00:00Z", state: "complete" as const, sourceId: STATIC, objectId: CREATED }
+    saveWrite(record)
+    const live = vi.fn<GraphCall>(async (_method, path) => path.startsWith(`groups/${CREATED}?`)
+      ? respond(200, { id: CREATED, displayName: staticGroup.displayName }) : respond(404))
+    const again = await applyGroupResolutions(live, [{ sourceGroupId: STATIC, action: "recreate" }], file, undefined, TENANT)
+    expect(again).toMatchObject({ mappings: [{ sourceId: STATIC, targetId: CREATED }], results: [{ action: "reused", targetGroupId: CREATED }] })
+    expect(live.mock.calls.some(([method]) => method === "POST")).toBe(false)
+
+    // The earlier group was deleted since, so a fresh one is created.
+    const gone = vi.fn<GraphCall>(async (_method, path) => path === "groups" ? respond(201, { id: LIVE }) : respond(404))
+    expect(await applyGroupResolutions(gone, [{ sourceGroupId: STATIC, action: "recreate" }], file, undefined, TENANT)).toMatchObject({ results: [{ action: "recreated", targetGroupId: LIVE }] })
+
+    // An inconclusive read stops the restore instead of creating.
+    const unclear = vi.fn<GraphCall>(async () => respond(500))
+    expect(await applyGroupResolutions(unclear, [{ sourceGroupId: STATIC, action: "recreate" }], file, undefined, TENANT)).toMatchObject({ results: [{ action: "failed" }] })
+    expect(unclear.mock.calls.some(([method]) => method === "POST")).toBe(false)
   })
 
   it.each(["scope", "403"])("reports missing write permission from %s and keeps restoring the policy", async kind => {

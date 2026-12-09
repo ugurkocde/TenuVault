@@ -310,7 +310,7 @@ export async function POST(request: NextRequest) {
         }
       }
       const assignedGroups = groupChanges ? await readAssignedGroups(readBlob, backupId, metadata) : null
-      const applied = await applyGroupResolutions(graph, groupResolutions, assignedGroups, granted)
+      const applied = await applyGroupResolutions(graph, groupResolutions, assignedGroups, granted, tenantId)
       targets[0]!.restorer.mapGroups(applied.mappings)
       groupResults = applied.results
       groupWarnings = applied.warnings

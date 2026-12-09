@@ -11,6 +11,7 @@ import type { Item } from "../../../shared/intune/registry"
 import { mapLimit } from "../../../shared/map-limit"
 import { isGuid, normalizeGuid } from "../../../shared/security"
 import type { GrantedPermissions } from "../../../shared/services/modules"
+import { writeRecords } from "../../../main/storage/restore-journal"
 import type { GraphCall } from "./graph-restore"
 
 const V1 = { version: "v1.0" } as const
@@ -176,8 +177,27 @@ async function restoreMembers(graph: GraphCall, groupId: string, snapshot: Assig
   return { addedMembers, missingMembers, warnings: [...warnings].sort() }
 }
 
+/** Finds a live group an earlier run created for this source group. "unknown" means the read was inconclusive. */
+async function previouslyCreated(graph: GraphCall, sourceGroupId: string, displayName: string, tenant?: string): Promise<string | "unknown" | undefined> {
+  let records: ReturnType<typeof writeRecords>
+  try { records = writeRecords() } catch { return "unknown" }
+  const candidates = records.filter(record =>
+    (record.state === "complete" || record.state === "reconciled") && record.method === "POST" && record.path === "groups" &&
+    (!tenant || record.tenant.toLowerCase() === tenant.toLowerCase()) &&
+    typeof record.sourceId === "string" && normalizeGuid(record.sourceId) === normalizeGuid(sourceGroupId) &&
+    typeof record.objectId === "string" && isGuid(record.objectId))
+  for (const record of candidates.reverse()) {
+    const id = normalizeGuid(record.objectId!)
+    const live = await graph("GET", groupPath(id), undefined, V1)
+    if (live.status === 404) continue
+    if (live.status !== 200 || !isGuid(live.body.id) || normalizeGuid(live.body.id) !== id) return "unknown"
+    if (live.body.displayName === displayName) return id
+  }
+  return undefined
+}
+
 export async function applyGroupResolutions(
-  graph: GraphCall, resolutions: readonly GroupResolutionDecision[], assignedGroups: AssignedGroupsFile | null, granted?: GrantedPermissions,
+  graph: GraphCall, resolutions: readonly GroupResolutionDecision[], assignedGroups: AssignedGroupsFile | null, granted?: GrantedPermissions, tenant?: string,
 ): Promise<{ mappings: Array<{ sourceId: string; targetId: string }>; results: GroupResolutionOutcome[]; warnings: string[] }> {
   const mappings: Array<{ sourceId: string; targetId: string }> = []
   const results: GroupResolutionOutcome[] = []
@@ -208,6 +228,18 @@ export async function applyGroupResolutions(
       }
       if (!snapshot) {
         fail("The backup does not have a snapshot of this Entra group.")
+        continue
+      }
+      // A group created by an earlier run keeps a journal record bound to its source ID. Reuse it
+      // while it is live so a repeated or retried restore never creates a second group.
+      const earlier = await previouslyCreated(graph, sourceGroupId, snapshot.displayName, tenant)
+      if (earlier === "unknown") {
+        fail("Could not confirm whether an earlier restore already recreated this Entra group. Check Entra before retrying.")
+        continue
+      }
+      if (earlier) {
+        mappings.push({ sourceId: sourceGroupId, targetId: earlier })
+        results.push({ ...base, targetGroupId: earlier, action: "reused" })
         continue
       }
       if (hasGroupWritePermission(granted) === false) {
