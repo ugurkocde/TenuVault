@@ -316,6 +316,9 @@ if (-not $Remove -and $TeamsCardLayoutPath) {
     # Compact form keeps the variable small; it is not a secret.
     $teamsCardLayoutJson = $parsedLayout | ConvertTo-Json -Depth 10 -Compress
 }
+if ((-not $Remove) -and -not (Test-Path $runbookPath)) {
+    throw "Runbook file not found: $runbookPath. Keep this script next to the runbooks folder from the TenuVault release."
+}
 # Validate the alerts file before making any changes in Azure.
 $alertRulesJson = ""
 if (-not $Remove -and $AlertRulesPath) {
@@ -345,9 +348,6 @@ if ($AlertEmail -and $NoFailureAlert) {
 }
 if (-not $Remove -and -not $AlertEmail -and -not $NoFailureAlert) {
     throw "Decide how failed watcher runs will be noticed before anything is created: pass -AlertEmail <address> to create an Azure Monitor failure alert, or -NoFailureAlert to explicitly accept that failed runs are only visible in the Automation job list and a stale heartbeat. Nothing was written."
-}
-if ((-not $Remove) -and -not (Test-Path $runbookPath)) {
-    throw "Runbook file not found: $runbookPath. Keep this script next to the runbooks folder from the TenuVault release."
 }
 if ($IncludeMailSend -and -not $GrantGraphRoles) {
     Write-Warning "-IncludeMailSend only applies with -GrantGraphRoles. Mail.Send must be assigned to the managed identity before mail delivery works."
