@@ -237,7 +237,7 @@ User and device backup and restore exist only in lab builds. These permissions a
 * Licenses and managers are not restored.
 * Open question: Microsoft documents separate lifecycle permissions for some employee date fields. The lab run confirms whether `User.ReadUpdate.All` is enough to write `employeeHireDate` before profile restore is admitted.
 
-The setup script requests only the `-IncludeUserRestore` and `-IncludeGroupRestore` permissions. Add the others in Entra and grant admin consent. See [Restore Entra ID configuration](/restore/identity/#users-and-devices-lab-builds-only).
+For these permissions the setup script adds only `User.DeleteRestore.All` with `-IncludeUserRestore` and `Group.ReadWrite.All` with `-IncludeGroupRestore`. Entra ID restore access with the **Groups** area also adds `GroupMember.ReadWrite.All`, `User.Read.All` and `RoleManagement.Read.Directory`. Add `User.Create`, `User.ReadUpdate.All` and `DeviceManagementManagedDevices.Read.All` in Entra if you need them, and grant admin consent. See [Restore Entra ID configuration](/restore/identity/#users-and-devices-lab-builds-only).
 
 ## See which feature permissions are granted
 

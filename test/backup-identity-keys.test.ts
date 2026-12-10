@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest"
 import { ENTRA_DIRECTORY_TYPES as TYPES, DIRECTORY_SCHEMAS, assertDirectorySnapshot } from "../src/shared/intune/entra-directory"
 import { INTUNE_TYPES, type Item } from "../src/shared/intune/registry"
 import { listPath, listSnapshot } from "../src/shared/intune/read"
-import { attachIntuneKeys, collectIntuneDeviceKeys, isUsableSerial } from "../src/main/backup/device-keys"
+import { MANAGED_DEVICES_PATH, attachIntuneKeys, collectIntuneDeviceKeys, isUsableSerial } from "../src/main/backup/device-keys"
 import { LARGE_BACKUP_CONTAINER, backupBlobName } from "../src/shared/backup-storage"
 import { fixture, scriptedGraph, refusal } from "./helpers/backup-fixture"
 
@@ -103,7 +103,7 @@ describe("device intuneKeys", () => {
 describe("device backup", () => {
   const entra = { services: () => ({ services: ["entra"] as const, areas: { entra: ["usersAndDevices"] } }) }
   const route = `/v1.0/${decodeURIComponent(listPath(devices))}`
-  const managedRoute = "/v1.0/deviceManagement/managedDevices?$select=azureADDeviceId,serialNumber,manufacturer,model&$top=999"
+  const managedRoute = "/v1.0/deviceManagement/managedDevices?$select=id,azureADDeviceId,serialNumber,manufacturer,model&$top=999"
   const listed = { value: [{ id, deviceId, displayName: "Contoso PC", physicalIds: ["[GID]:g:1", "[ZTDID]:a"] }] }
   async function run(managedAnswer: unknown) {
     const setup = fixture(scriptedGraph({ [route]: listed, [managedRoute]: managedAnswer as never }), entra)
@@ -111,6 +111,9 @@ describe("device backup", () => {
     const file = JSON.parse((await setup.store.get(setup.account, LARGE_BACKUP_CONTAINER, backupBlobName(`${job.backupFolder}/EntraDevices/${id}.json`))).data.toString())
     return { setup, job, file, warnings: (job.results?.notices ?? []).filter(notice => notice.level === "warning" && /managed devices/.test(notice.message)) }
   }
+  it("selects id because Intune omits it from a $select without it and the list reader rejects entries without one", () => {
+    expect(new URL(MANAGED_DEVICES_PATH).searchParams.get("$select")!.split(",")).toContain("id")
+  })
   it("adds hardware keys read once from the managed devices", async () => {
     const { setup, file, warnings } = await run({ value: [managed(deviceId, "S1")] })
     expect(file).toMatchObject({ physicalIds: ["[ZTDID]:a"], intuneKeys: { serialNumber: "S1", manufacturer: "Contoso", model: "Laptop 1" } })
