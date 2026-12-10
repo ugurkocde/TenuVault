@@ -14,6 +14,7 @@ import type { ReplacedReference } from "../../../shared/intune/restore-reference
 import type { DirectoryOptions } from "../../../main/restore/directory-service"
 import type { DirectoryReview } from "../../../main/restore/directory-9a"
 import { APPLICATION_REVIEW_FOLDERS, DEVICE_REVIEW_FOLDER, PRIVILEGED_REVIEW_FOLDERS, PRIVILEGED_RESTORE_BLOCKER } from "../../../shared/intune/directory-review-folders"
+import { groupOwnerRemovalAdmitted } from "../../../shared/intune/restore-matrix"
 import { NEVER_RESTORED } from "../../../shared/intune/never-restored"
 import { directoryPageUnresolved } from "../../../shared/intune/directory-page-state"
 import { entraUserLink, inTenant } from "../../../shared/intune/admin-links"
@@ -107,7 +108,7 @@ function objectNameOf(rows: Array<{ review: DirectoryReview }>, folder: string):
 const FOLDER_KIND: Record<string, string> = { Users: "user", Groups: "group", [DEVICE_REVIEW_FOLDER]: "device" }
 const stepNames = (folder: string, name: string): [string, string] => folder === DEVICE_REVIEW_FOLDER ? ["Confirm device", "Groups"] : folder === "Users" ? [`Bring back ${name || "this user"}`, "Group memberships"] : folder === "Groups" ? [`Bring back ${name || "this group"}`, "Members and owners"] : ["Directory object", "Relationships"]
 /** One line under each step title. Other folders keep the title alone. */
-const stepNotes = (folder: string): [string, string] | null => folder === DEVICE_REVIEW_FOLDER ? ["Confirm which live device it is now.", "Add it back to the groups it was in."] : folder === "Users" ? ["Restore it from the recycle bin or recreate it from this backup.", "Add it back to the groups it was in."] : folder === "Groups" ? ["Restore it from the recycle bin or recreate it from this backup.", "Restore its members and owners."] : null
+const stepNotes = (folder: string): [string, string] | null => folder === DEVICE_REVIEW_FOLDER ? ["Confirm which live device it is now.", "Add it back to the groups it was in."] : folder === "Users" ? ["Restore it from the recycle bin or recreate it from this backup.", "Add it back to the groups it was in."] : folder === "Groups" ? ["Recreate it from this backup.", "Restore its members and owners."] : null
 /** What this session learned about each saved page. The saved-page list itself carries only IDs and paths. */
 const savedMeta = new Map<string, { name: string; stage: string; steps: [string, string] }>()
 function directoryResultMessage({ status, warnings }: { status?: string; warnings?: string[] | null }) {
@@ -534,7 +535,7 @@ export function DirectoryRestore({ tenant, backupId, path, active = true, plan =
       {unit && <label className="flex items-start gap-2"><input type="checkbox" disabled={busy} checked={exactMembers} onChange={event => { setExactMembers(event.target.checked); invalidate() }} />Review exact membership for this administrative unit, including members absent from the backup</label>}
       {folder === "Groups" && stage === "relationships" && <div className="space-y-2">
         <label className="flex items-start gap-2"><input type="checkbox" disabled={busy} checked={exactMembers} onChange={event => { setExactMembers(event.target.checked); invalidate() }} />Exact membership for this group, remove members absent from the backup</label>
-        <label className="flex items-start gap-2"><input type="checkbox" disabled={busy} checked={exactOwners} onChange={event => { setExactOwners(event.target.checked); invalidate() }} />Exact ownership for this group, remove owners absent from the backup</label>
+        {groupOwnerRemovalAdmitted() && <label className="flex items-start gap-2"><input type="checkbox" disabled={busy} checked={exactOwners} onChange={event => { setExactOwners(event.target.checked); invalidate() }} />Exact ownership for this group, remove owners absent from the backup</label>}
       </div>}
       <Button size="sm" variant="outline" className={PANEL_BUTTON} disabled={busy} onClick={() => void send("preview")}>Preview directory changes</Button>
       {unfinished}

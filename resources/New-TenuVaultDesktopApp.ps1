@@ -69,8 +69,9 @@
     Entra groups and restore their memberships. Off by default.
 
 .PARAMETER IncludeUserRestore
-    When set, also requests the delegated User.DeleteRestore.All permission to restore deleted
-    users from the Entra recycle bin. Off by default.
+    For TenuVault lab builds only: release builds do not use this permission. When set, also
+    requests the delegated User.DeleteRestore.All permission to restore deleted users from the
+    Entra recycle bin in a lab build. Off by default.
 
 .PARAMETER IncludeAuditLog
     When set, also requests the delegated AuditLog.Read.All permission, so notification
