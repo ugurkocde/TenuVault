@@ -232,6 +232,25 @@ describe("Azure notification watcher scripts", () => {
     expect(conflict.error).toContain("contradict each other")
   }, 120_000)
 
+  it.runIf(Boolean(pwsh))("setup reports a missing runbook when an alerts file is supplied", () => {
+    const dir = mkdtempSync(join(tmpdir(), "tv-setup-"))
+    try {
+      const script = join(dir, "New-TenuVaultNotificationWatcher.ps1")
+      const alertsPath = join(dir, "alerts.json")
+      writeFileSync(script, setup)
+      writeFileSync(alertsPath, JSON.stringify(watcherDocument))
+      const result = spawnSync(pwsh!, [
+        "-NoProfile", "-File", script, "-TenantId", "11111111-1111-1111-1111-111111111111",
+        "-StorageAccountName", "tvlab", "-NoFailureAlert", "-AlertRulesPath", alertsPath,
+      ], { encoding: "utf8" })
+      expect(result.status).toBe(1)
+      expect(result.stderr).toContain("Runbook file not found:")
+      expect(result.stderr).toContain("Keep this script next to")
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }, 120_000)
+
   it.runIf(Boolean(pwsh))("setup writes the alerts to alerts.json, keeps them on a rerun and deletes them with an empty path", () => {
     const script = fileURLToPath(new URL("./fixtures/notifications/setup-harness.ps1", import.meta.url))
     const [before, written, kept, cleared] = execFileSync(pwsh!, ["-NoProfile", "-File", script, "-Scenario", "alerts"], { encoding: "utf8" }).trim().split(/\r?\n/).filter((line) => line.startsWith("{")).map((line) => JSON.parse(line))
