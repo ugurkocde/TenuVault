@@ -58,6 +58,8 @@ export function disabledUserBody(body: Item): Item {
 const PROFILE_STRINGS = ["givenName", "surname", "jobTitle", "department", "companyName", "officeLocation", "mobilePhone", "faxNumber", "streetAddress", "city", "state", "postalCode", "country", "usageLocation", "preferredLanguage", "employeeId", "employeeType", "employeeHireDate"] as const
 const PROFILE_LISTS = ["businessPhones", "otherMails"] as const
 const PROFILE_GROUPS = { employeeOrgData: ["division", "costCenter"], onPremisesExtensionAttributes: Array.from({ length: 15 }, (_, index) => `extensionAttribute${index + 1}`) } as const
+/** A later step of the same run must not fingerprint what a profile write changes, or that write would invalidate its own preview. */
+export const withoutProfileFields = (user: Item): Item => Object.fromEntries(Object.entries(user).filter(([key]) => !(PROFILE_STRINGS as readonly string[]).includes(key) && !(PROFILE_LISTS as readonly string[]).includes(key) && !(key in PROFILE_GROUPS)))
 /** Everything the profile read needs, including the fields that identify a synced or guest account. */
 export const PROFILE_SELECT = ["id", "displayName", "userType", "onPremisesSyncEnabled", "onPremisesImmutableId", "onPremisesLastSyncDateTime", ...PROFILE_STRINGS, ...PROFILE_LISTS, ...Object.keys(PROFILE_GROUPS)].join(",")
 const record = (value: unknown): value is Item => !!value && typeof value === "object" && !Array.isArray(value)
