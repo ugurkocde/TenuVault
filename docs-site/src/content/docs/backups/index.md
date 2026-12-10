@@ -75,7 +75,7 @@ The **Back up** dialog offers three choices:
 | **Everything** | "Also app details and assignments. Installer files are never included." Every supported type of the services and opt-in areas that are on. |
 | **Custom** | "Choose areas and individual types." |
 
-With **Custom**, TenuVault lists the areas under Entra ID and Intune, in that order. Tick an area to include all of its types, or expand it to tick individual types. When the tenant has an earlier backup, each area and type shows how many items it held last time, and the dialog estimates the total number of items.
+With **Custom**, TenuVault lists the areas under Entra ID and Intune, in that order. Custom starts with nothing ticked when you switch to it; a saved custom choice keeps its ticks. Tick an area to include all of its types, or expand it to tick individual types. **Select all** and **Unselect all** change every type that is offered. When the tenant has an earlier backup, each area and type shows how many items it held last time, and the dialog estimates the total number of items.
 
 The line under the choices shows how many of the available types the backup covers, grouped by service and area. **Start backup** is unavailable until at least one type is ticked ("Choose at least one type.").
 

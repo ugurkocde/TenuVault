@@ -199,8 +199,12 @@ function routeToastActivation(activation: BackupToastActivation): void {
 if (__TV_LAB_BUILD__) {
   app.setName("TenuVault Lab")
   app.setAppUserModelId("com.tenuvault.desktop.lab")
-  app.setPath("userData", join(app.getPath("appData"), "TenuVault Lab"))
-  app.setPath("sessionData", app.getPath("userData"))
+  // An explicit --user-data-dir (smoke runs, screenshot scripts) keeps its own profile, as in the
+  // production build, so a throwaway profile never opens the real Lab profile.
+  if (!app.commandLine.hasSwitch("user-data-dir")) {
+    app.setPath("userData", join(app.getPath("appData"), "TenuVault Lab"))
+    app.setPath("sessionData", app.getPath("userData"))
+  }
 } else if (useToastActivator) {
   app.setAppUserModelId("com.tenuvault.desktop")
   app.setToastActivatorCLSID("{DA355A15-77F2-40D3-AB4C-19A7C416B97F}")
