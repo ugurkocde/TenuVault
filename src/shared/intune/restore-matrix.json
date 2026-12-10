@@ -13827,6 +13827,19 @@
           "blocker": ""
         },
         {
+          "action": "device member",
+          "method": "POST",
+          "path": "groups/{id}/members/$ref",
+          "delegated": [
+            "GroupMember.ReadWrite.All"
+          ],
+          "application": [
+            "GroupMember.ReadWrite.All"
+          ],
+          "documentation": "https://learn.microsoft.com/en-us/graph/api/group-post-members?view=graph-rest-1.0",
+          "blocker": "Device membership restore waits for live lab evidence."
+        },
+        {
           "action": "owner add",
           "method": "POST",
           "path": "groups/{id}/owners/$ref",

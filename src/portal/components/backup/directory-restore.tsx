@@ -13,7 +13,7 @@ import type { BackupTenant } from "./types"
 import type { ReplacedReference } from "../../../shared/intune/restore-references"
 import type { DirectoryOptions } from "../../../main/restore/directory-service"
 import type { DirectoryReview } from "../../../main/restore/directory-9a"
-import { APPLICATION_REVIEW_FOLDERS, PRIVILEGED_REVIEW_FOLDERS, PRIVILEGED_RESTORE_BLOCKER } from "../../../shared/intune/directory-review-folders"
+import { APPLICATION_REVIEW_FOLDERS, DEVICE_REVIEW_FOLDER, PRIVILEGED_REVIEW_FOLDERS, PRIVILEGED_RESTORE_BLOCKER } from "../../../shared/intune/directory-review-folders"
 import { directoryPageUnresolved } from "../../../shared/intune/directory-page-state"
 import { entraUserLink, inTenant } from "../../../shared/intune/admin-links"
 
@@ -22,7 +22,8 @@ type DirectoryOutcome = { key: string; state: string; reason?: string; targetId?
 type SavedAction = "reconcile" | "discard"
 
 interface Review { temporaryAccess?: { pack: PermissionPack; cleanup: { label: string; checked: boolean } }; options?: DirectoryOptions; runId: string; fingerprint: string; more: boolean; discarded?: boolean; unresolved?: boolean; selection?: string[]; rows: Array<{ key: string; review: DirectoryReview }> }
-const approvalLabel: Record<string, string> = { "directory-item": "Approve this individual change", "privileged-relationship": "Approve this privileged relationship", "security-response": "Approve undoing the apparent security response", "recycle-relationships": "Approve recovered relationships and account state", "exact-group": "Approve this removal for this group", "exact-unit": "Approve this removal for this administrative unit" }
+const approvalLabel: Record<string, string> = { "directory-item": "Approve this individual change", "privileged-relationship": "Approve this privileged relationship", "security-response": "Approve undoing the apparent security response", "recycle-relationships": "Approve recovered relationships and account state", "exact-group": "Approve this removal for this group", "exact-unit": "Approve this removal for this administrative unit", "device-match": "Confirm this is the same device", "device-name-only": "I checked this device myself; it matched by name only", "ca-referenced-group": "Approve adding this device to a group Conditional Access uses" }
+const deviceDay = (value: string | null) => value?.slice(0, 10) ?? "unknown date"
 const legacyPrivilegeBlocker = "This relationship is available for review. A live restore and cleanup round trip is required before execution."
 
 function formatScheduleDate(value: unknown) {
@@ -288,7 +289,7 @@ export function PendingDirectoryRestores({ tenant, active = true }: { tenant: Ba
 export function DirectoryRestore({ tenant, backupId, path, active = true, plan = "pro" }: { tenant: BackupTenant; backupId: string; path: string; active?: boolean; plan?: Plan | null }) {
   const gated = !canUse(plan, "directoryRestore")
   const [open, setOpen] = useState(false), [busy, setBusy] = useState(false)
-  const [stage, setStage] = useState("object"), [exactMembers, setExactMembers] = useState(false), [exactOwners, setExactOwners] = useState(false)
+  const [stage, setStage] = useState("object"), [exactMembers, setExactMembers] = useState(false), [exactOwners, setExactOwners] = useState(false), [candidateId, setCandidateId] = useState("")
   const [review, setReview] = useState<Review | null>(null), [approvals, setApprovals] = useState<Record<string, string[]>>({}), [message, setMessage] = useState("")
   const [removal, setRemoval] = useState<AppMetadataRemoval>()
   const [references, setReferences] = useState<ReplacedReference[]>([])
@@ -321,7 +322,7 @@ export function DirectoryRestore({ tenant, backupId, path, active = true, plan =
   useEffect(() => {
     const clear = () => {
       generation.current++; setRemoval(undefined); setActiveRestore(null); setBusy(false); setCanDiscard(null); setReview(null); setApprovals({}); setOutcomes([]); setReferences([]); setMessage(""); setResumeId(""); setInputCanDiscard(null)
-      setStage("object"); setExactMembers(false); setExactOwners(false)
+      setStage("object"); setExactMembers(false); setExactOwners(false); setCandidateId("")
     }
     clear(); setSavedPages([]); savedOwner.current = ""
     const unsubscribe = bridge.auth?.onAccountsChanged?.(changed => {
@@ -345,8 +346,8 @@ export function DirectoryRestore({ tenant, backupId, path, active = true, plan =
     }
     setCanDiscard(null); setReview(null); setApprovals({}); setOutcomes([]); setReferences([]); setMessage("")
   }, [gated])
-  const invalidate = () => { generation.current++; setCanDiscard(null); setReview(null); setApprovals({}); setOutcomes([]); setReferences([]); setMessage("") }
-  const send = async (action: "preview" | "restore" | "cancel" | "resume" | "next" | "reconcile" | "discard", discardId?: string) => {
+  const invalidate = () => { generation.current++; setCandidateId(""); setCanDiscard(null); setReview(null); setApprovals({}); setOutcomes([]); setReferences([]); setMessage("") }
+  const send = async (action: "preview" | "restore" | "cancel" | "resume" | "next" | "reconcile" | "discard" | "confirm-device", discardId?: string) => {
     const run = action === "cancel" ? generation.current : ++generation.current
     const pageId = action === "resume" ? resumeId : action === "cancel" ? activeRestore : action === "discard" ? discardId : action === "reconcile" ? (review?.runId ?? resumeId) : review?.runId
     const affectsReview = action !== "discard" || !review || pageId === review.runId
@@ -354,10 +355,11 @@ export function DirectoryRestore({ tenant, backupId, path, active = true, plan =
     if (action === "restore") { setRemoval(undefined); setOutcomes([]); setReview(previous => previous && { ...previous, selection: previous.rows.filter(row => !row.review.blocker && row.review.approvals.every(kind => approvals[row.key]?.includes(kind))).map(row => row.key), unresolved: true }) }
     setMessage("")
     try {
-      const response = await fetch("/api/restore-directory", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...tenant.credentials, storageAccountName: tenant.storageAccountName, backupId, path, action: action === "next" ? "preview" : action, ...(action === "next" ? { ...(review?.options ?? { stage, exactMembers, exactOwners }), previousRunId: review?.runId } : { stage, exactMembers, exactOwners }), approvals, runId: pageId, fingerprint: review?.fingerprint, mode: "replace", restoreType: "selective", selectedPolicies: [path] }) })
+      const response = await fetch("/api/restore-directory", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...tenant.credentials, storageAccountName: tenant.storageAccountName, backupId, path, action: action === "next" ? "preview" : action, ...(action === "next" ? { ...(review?.options ?? { stage, exactMembers, exactOwners }), previousRunId: review?.runId } : { stage, exactMembers, exactOwners }), approvals, ...(action === "confirm-device" ? { candidateId } : {}), runId: pageId, fingerprint: review?.fingerprint, mode: "replace", restoreType: "selective", selectedPolicies: [path] }) })
       const data = await response.json()
       if (generation.current !== run) return
       if (!response.ok) throw new Error(data.error ?? "Directory restore could not finish.")
+      if (action === "confirm-device") { setMessage("Device match saved. Review its groups next. No device was changed."); return }
       if (data.removal) setRemoval(data.removal)
       if (data.cancelled === true && action !== "cancel") {
         if (pageId) { setResumeId(pageId); setInputCanDiscard(null) }
@@ -392,7 +394,8 @@ export function DirectoryRestore({ tenant, backupId, path, active = true, plan =
   }
   const unfinished = savedPages.length > 0 && <div aria-label="Your unfinished saved restores" className="space-y-1"><p>Your unfinished saved restores</p>{savedPages.map(page => <Button key={page.runId} size="sm" variant="outline" disabled={busy} onClick={() => { invalidate(); setResumeId(page.runId); setInputCanDiscard(null) }}>{page.path}: {page.runId}</Button>)}</div>
   const folder = path.split("/")[1]!
-  const reviewLabel = folder === "Groups" ? "Review this group" : folder === "Users" ? "Review this user" : "Review directory restore"
+  const device = folder === DEVICE_REVIEW_FOLDER
+  const reviewLabel = folder === "Groups" ? "Review this group" : folder === "Users" ? "Review this user" : device ? "Review this device" : "Review directory restore"
   const applications = APPLICATION_REVIEW_FOLDERS.includes(folder)
   const privileged = PRIVILEGED_REVIEW_FOLDERS.includes(folder)
   const eligibility = folder === "RoleEligibilitySchedules" || folder === "PimGroupEligibilitySchedules"
@@ -410,11 +413,11 @@ export function DirectoryRestore({ tenant, backupId, path, active = true, plan =
     </div>
     {(gated || !open) && message && <p role="status" aria-live="polite" className="mt-1">{message}</p>}
     {!gated && open && <div className="mt-2 space-y-3 rounded-lg border border-blue-200 bg-blue-50 p-3 text-gray-900">
-      {!privileged && <p>Review who receives access. Each change needs its own approval and is never part of restore all. {!applications && <>Recreated objects get a new ID. Restore the object before reviewing relationships.</>}</p>}
-      {privileged ? <p>Review the current principal, privilege and scope. For PIM schedules, compare the current and saved dates. {PRIVILEGED_RESTORE_BLOCKER}</p> : applications ? <p>Only nonempty app registration name and description updates run. Everything else is blocked, including creation, enterprise app metadata, recycle recovery, owners, consent, app roles, policy bindings, SAML signing keys, provisioning secrets and all credentials.</p> : <><p>Object updates restore a user's display name or a security group's nonempty description. Clearing descriptions remains blocked after inconsistent live read-back. Other profile and group properties have no admitted restore round trip.</p>
+      {!privileged && !device && <p>Review who receives access. Each change needs its own approval and is never part of restore all. {!applications && <>Recreated objects get a new ID. Restore the object before reviewing relationships.</>}</p>}
+      {privileged ? <p>Review the current principal, privilege and scope. For PIM schedules, compare the current and saved dates. {PRIVILEGED_RESTORE_BLOCKER}</p> : device ? <p>Entra cannot recreate a device. If this device registered again under a new ID, confirm which live device it is now. TenuVault saves that match locally and never changes a device. Then review the groups it was in.</p> : applications ? <p>Only nonempty app registration name and description updates run. Everything else is blocked, including creation, enterprise app metadata, recycle recovery, owners, consent, app roles, policy bindings, SAML signing keys, provisioning secrets and all credentials.</p> : <><p>Object updates restore a user's display name or a security group's nonempty description. Clearing descriptions remains blocked after inconsistent live read-back. Other profile and group properties have no admitted restore round trip.</p>
       <p>Exact member removal is blocked for Conditional Access targeted groups because it can affect policy enforcement. Remove those members in Microsoft Entra. Other admitted changes remain available.</p>
       <p>Account activation, recycle recovery, invitations, licenses, dynamic rules, role-assignable groups and nested group relationships remain blocked. Their live evidence or privileged safety integration is incomplete.</p></>}
-      {!privileged && <label className="block">Review <select className="ml-2 rounded border bg-white p-1 text-gray-900" disabled={busy} value={stage} onChange={event => { setStage(event.target.value); invalidate() }}><option value="object">Directory object</option><option value="relationships">Relationships</option></select></label>}
+      {!privileged && <label className="block">Review <select className="ml-2 rounded border bg-white p-1 text-gray-900" disabled={busy} value={stage} onChange={event => { setStage(event.target.value); invalidate() }}><option value="object">{device ? "Device match" : "Directory object"}</option><option value="relationships">{device ? "Groups" : "Relationships"}</option></select></label>}
       {unit && <label className="flex items-start gap-2"><input type="checkbox" disabled={busy} checked={exactMembers} onChange={event => { setExactMembers(event.target.checked); invalidate() }} />Review exact membership for this administrative unit, including members absent from the backup</label>}
       {folder === "Groups" && stage === "relationships" && <>
         <label className="flex items-start gap-2"><input type="checkbox" disabled={busy} checked={exactMembers} onChange={event => { setExactMembers(event.target.checked); invalidate() }} />Exact membership for this group, remove members absent from the backup</label>
@@ -428,7 +431,11 @@ export function DirectoryRestore({ tenant, backupId, path, active = true, plan =
         {canDiscard !== false && <Button size="sm" variant="outline" disabled={busy} onClick={() => void send("discard", review.runId)}>Discard saved restore</Button>}
         {review.discarded && <p>Saved restore discarded. This page can never send again.</p>}
         <div role="group" aria-label="Directory changes" className="space-y-3">{review.rows.map(({ key, review: row }) => <div key={key} className="space-y-2 rounded border bg-white p-3 text-gray-900">
-          <p className="break-words"><strong>{row.principal ? `${row.principal.name} (${row.principal.type})` : row.resource.name}</strong>: {row.privilege} on {row.resource.name} ({row.resource.type})</p>
+          {row.deviceMatch ? <div className="space-y-1">
+            <p className="break-words"><strong>{row.resource.name}</strong> (saved device): {row.deviceMatch.status === "matched" ? `matched by ${row.deviceMatch.via === "serial" ? "Intune serial number" : "Autopilot ZTDID"}` : row.deviceMatch.status === "suggested" ? "same name only" : row.deviceMatch.status}</p>
+            {row.deviceMatch.status === "matched" && row.deviceMatch.candidates.map(candidate => <p key={candidate.id} className="break-words">Live device: {candidate.displayName}, {candidate.operatingSystem ?? "unknown OS"}, registered {deviceDay(candidate.registrationDateTime)}</p>)}
+            {row.deviceMatch.status === "suggested" && <label className="block">Which live device is it? <select className="ml-2 rounded border bg-white p-1 text-gray-900" disabled={busy} value={candidateId} onChange={event => setCandidateId(event.target.value)}><option value="">Choose a device</option>{row.deviceMatch.candidates.map(candidate => <option key={candidate.id} value={candidate.id}>{candidate.displayName}, {candidate.operatingSystem ?? "unknown OS"}, registered {deviceDay(candidate.registrationDateTime)}</option>)}</select></label>}
+          </div> : <p className="break-words"><strong>{row.principal ? `${row.principal.name} (${row.principal.type})` : row.resource.name}</strong>: {row.privilege} on {row.resource.name} ({row.resource.type})</p>}
           <p className="break-all">Scope: {row.scope}</p>
           {row.notices.map(notice => <p key={notice}>{notice}</p>)}
           {row.changes.map(change => {
@@ -448,7 +455,8 @@ export function DirectoryRestore({ tenant, backupId, path, active = true, plan =
           <p>Run only one app metadata restore per tenant at a time, including across devices. Avoid granting permissions to the TenuVault app while the restore runs.</p>
           <label className="flex items-start gap-2"><input type="checkbox" checked={review.temporaryAccess.cleanup.checked} disabled readOnly />Remove permissions added by this restore when it ends (required)</label>
         </div>}
-        {!privileged && <div className="flex flex-wrap gap-2"><Button size="sm" disabled={busy || review.discarded || !selected} onClick={() => void send("restore")}>Execute approved changes or resume page</Button>{busy && activeRestore === review.runId && <Button size="sm" variant="outline" onClick={() => void send("cancel")}>Cancel directory restore</Button>}</div>}
+        {device && stage === "object" && <Button size="sm" disabled={busy || review.discarded || !selected || review.rows.some(({ review: row }) => row.deviceMatch?.status === "suggested" && !row.deviceMatch.candidates.some(candidate => candidate.id === candidateId))} onClick={() => void send("confirm-device")}>Confirm device match</Button>}
+        {!privileged && !(device && stage === "object") && <div className="flex flex-wrap gap-2"><Button size="sm" disabled={busy || review.discarded || !selected} onClick={() => void send("restore")}>Execute approved changes or resume page</Button>{busy && activeRestore === review.runId && <Button size="sm" variant="outline" onClick={() => void send("cancel")}>Cancel directory restore</Button>}</div>}
       </>}
       {outcomes.length > 0 && <DirectoryOutcomeList outcomes={outcomes} rows={review?.rows} tenantId={tenant.credentials.tenantId} />}
       {folder === "Applications" && <AppMetadataRemovalNotice tenantId={tenant.credentials.tenantId} result={removal} />}

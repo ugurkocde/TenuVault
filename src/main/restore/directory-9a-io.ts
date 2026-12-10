@@ -28,7 +28,7 @@ const identity = (id: unknown): string => {
 export function directoryAdmission(step: GuardedStep): string | undefined {
   const contract = restoreMatrixRow(step.folder)?.directoryRestore
   const action = step.directory?.action
-  const kinds = [action ?? "missing", ...(step.folder === "Groups" && action === "update" && (step.desired.description === null || step.desired.description === "") ? ["clear description"] : []), ...(step.folder === "Users" && step.desired.accountEnabled !== undefined && action === "update" ? ["account state"] : []), ...(action === "owner" && step.desired.present === false ? ["owner remove"] : []), ...(step.desired.membershipRule !== undefined ? ["dynamic rule"] : []), ...(step.desired.isAssignableToRole === true ? ["role-assignable creation"] : [])]
+  const kinds = [action ?? "missing", ...(step.folder === "Groups" && action === "update" && (step.desired.description === null || step.desired.description === "") ? ["clear description"] : []), ...(step.folder === "Users" && step.desired.accountEnabled !== undefined && action === "update" ? ["account state"] : []), ...(action === "owner" && step.desired.present === false ? ["owner remove"] : []), ...(action === "member" && step.directory?.principalType === "device" ? ["device member"] : []), ...(step.desired.membershipRule !== undefined ? ["dynamic rule"] : []), ...(step.desired.isAssignableToRole === true ? ["role-assignable creation"] : [])]
   if (contract?.phase !== "enabled" || kinds.some(kind => contract.evidence?.[kind]?.result !== "round-trip-matched")) return contract?.contracts?.find(row => row.action === kinds.find(kind => !contract.evidence?.[kind]))?.blocker || DIRECTORY_9A_BLOCKER
 }
 export function directoryPermissions(step: GuardedStep): string[] {
@@ -166,7 +166,12 @@ export function directory9aIO(token: string, actor: RestoreActor, safety: Guarde
     for await (const user of list(`users?$select=id,displayName,userPrincipalName,mailNickname,accountEnabled,userType&$filter=${encodeURIComponent(`${field} eq '${value.replaceAll("'", "''")}'`)}`)) { matches.push(user); if (matches.length > 1) break }
     return matches
   }
-  const resolvePrincipal = async (id: string): Promise<Item | null> => {
+  const resolvePrincipal = async (id: string, device = false): Promise<Item | null> => {
+    if (device) {
+      const found = await request(`devices/${identity(id)}?$select=id,displayName`)
+      if (found !== null && String(found.id).toLowerCase() !== id.toLowerCase()) throw new RestoreSafetyError("The device identity did not match its reference.")
+      return found ? { ...found, "@odata.type": "#microsoft.graph.device" } : null
+    }
     const user = await request(`users/${identity(id)}`)
     if (user) {
       if (String(user.id).toLowerCase() !== id.toLowerCase()) throw new RestoreSafetyError("The user identity did not match its reference.")
@@ -199,14 +204,14 @@ export function directory9aIO(token: string, actor: RestoreActor, safety: Guarde
       const resource = await request(path)
       if (!resource) throw new DirectoryRequiredObjectAbsentError("The relationship resource is missing.", identity(id ?? step.targetId ?? step.sourceId))
       const current = await request(`${path}/${intent.action === "member" ? "members" : "owners"}/${principalId}`)
-      const principal = await resolvePrincipal(principalId)
+      const principal = await resolvePrincipal(principalId, intent.principalType === "device")
       return { id: resource.id!, present: current !== null, principalId, resource, principal }
     }
     if (intent.action === "manager") {
       const user = await request(path)
       if (!user) throw new DirectoryRequiredObjectAbsentError("The managed user is missing.", identity(id ?? step.targetId ?? step.sourceId))
       const manager = await request(`${path}/manager`)
-      return { id: user.id!, principalId: manager?.id ?? null, resource: withoutProfileFields(user), principal: intent.principalId ? await resolvePrincipal(intent.principalId) : null }
+      return { id: user.id!, principalId: manager?.id ?? null, resource: withoutProfileFields(user), principal: intent.principalId ? await resolvePrincipal(intent.principalId, intent.principalType === "device") : null }
     }
     if (intent.action === "recycle") {
       const live = await request(path)
@@ -256,8 +261,9 @@ export function directory9aIO(token: string, actor: RestoreActor, safety: Guarde
       }
       if (!admin) throw new DirectoryRoleDeferredError("Security-group creation requires a current tenant-wide Groups Administrator or Global Administrator assignment. Non-admin creation can implicitly make the restoring account an owner.")
     }
-    const principal = preimage !== undefined && preimage?.principal !== undefined ? preimage.principal as Item | null : intent.principalId ? await resolvePrincipal(intent.principalId) : null
+    const principal = preimage !== undefined && preimage?.principal !== undefined ? preimage.principal as Item | null : intent.principalId ? await resolvePrincipal(intent.principalId, intent.principalType === "device") : null
     let excluded = false, included = false, inherited = false, indirectUserChange = false, targetingUnknown = false
+    const deviceMember = intent.action === "member" && intent.principalId !== undefined && intent.principalType === "device"
     if (step.folder === "Users" && (intent.action === "manager" || (intent.action === "update" && step.desired.displayName !== undefined && step.desired.displayName !== resource?.displayName))) {
       for await (const policy of list("identity/conditionalAccess/policies?$select=id,conditions")) {
         if (directoryWorkloadOnly(policy)) continue
@@ -278,11 +284,15 @@ export function directory9aIO(token: string, actor: RestoreActor, safety: Guarde
         }
       } catch (error) {
         if (isRestorePersistenceError(error)) throw error
-        if (intent.action !== "member" || step.desired.present !== false) throw error
-        if (error instanceof DirectoryReadDeferredError) throw error
-        // Keep the row visible while refusing removal if any policy page is unreadable.
-        if (error instanceof RestoreWriteDeferredError) throw new RestoreWriteDeferredError("Conditional Access group targeting could not be determined. TenuVault cannot remove this member. Review the policies and remove the member in Microsoft Entra. " + error.message, error.retryAt, error.deferralCause)
-        targetingUnknown = true
+        // An unreadable policy list blocks a device add. A throttle still defers and retries.
+        if (deviceMember && !signal?.aborted && !(error instanceof RestoreWriteDeferredError && error.retryAt !== undefined)) targetingUnknown = true
+        else {
+          if (intent.action !== "member" || step.desired.present !== false) throw error
+          if (error instanceof DirectoryReadDeferredError) throw error
+          // Keep the row visible while refusing removal if any policy page is unreadable.
+          if (error instanceof RestoreWriteDeferredError) throw new RestoreWriteDeferredError("Conditional Access group targeting could not be determined. TenuVault cannot remove this member. Review the policies and remove the member in Microsoft Entra. " + error.message, error.retryAt, error.deferralCause)
+          targetingUnknown = true
+        }
       }
     }
     const recycleSafety = async (result: ReturnType<typeof directoryReview>) => {
@@ -307,12 +317,13 @@ export function directory9aIO(token: string, actor: RestoreActor, safety: Guarde
       }
     }
     const compared = ["member", "owner", "manager", "license", "profile"].includes(intent.action) ? { ...resource, ...(preimage === undefined ? await read(step, step.targetId) : preimage) } : resource
-    const result = directoryReview(step, compared, principal, actor, excluded)
+    const result = directoryReview(step, compared, principal, actor, excluded, deviceMember && (excluded || included))
     if (step.folder === "Users" && intent.action === "recycle") await recycleSafety(result)
     // The optional flag is explicitly null on ordinary lab groups, and true on role-assignable fixtures.
     // An omitted or malformed selected field still fails closed.
     if (resource && step.folder === "Groups" && (typeof resource.isAssignableToRole !== "boolean" && resource.isAssignableToRole !== null)) result.blocker ??= "The group's role-assignable state could not be resolved."
-    if (principal && ["member", "owner", "manager"].includes(intent.action) && principal["@odata.type"] !== "#microsoft.graph.user") result.blocker ??= "Only user principals have an admitted relationship contract."
+    if (deviceMember && targetingUnknown) result.blocker ??= "Conditional Access group usage could not be determined. TenuVault cannot add this device. Review the policies in Microsoft Entra."
+    if (principal && ["member", "owner", "manager"].includes(intent.action) && principal["@odata.type"] !== "#microsoft.graph.user" && !(deviceMember && principal["@odata.type"] === "#microsoft.graph.device")) result.blocker ??= "Only user principals have an admitted relationship contract."
     if (indirectUserChange) result.blocker ??= "User name and manager changes need a verified dynamic-membership review while Conditional Access group targeting or exclusions are present or unreadable."
     if (inherited) result.blocker ??= "This group has directory memberships. Its inherited beneficiaries and scoped access need a verified review before restoring links."
     const evidence = restoreMatrixRow(step.folder)?.directoryRestore?.evidence ?? {}

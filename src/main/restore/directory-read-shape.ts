@@ -10,7 +10,7 @@ const jsonContent = (response: Response) => /^application\/(?:[\w.+-]+\+)?json(?
 /** Only a structured Graph not-found response on an optional object lookup proves absence. */
 export async function directoryReadAbsent(response: Response, url: URL): Promise<null> {
   const path = url.pathname.replace(/^\/(?:v1\.0|beta)\//, "")
-  const optional = /^(?:(?:users|groups|applications|servicePrincipals|directory\/deletedItems)\/[^/]+|(?:users|groups|applications|servicePrincipals)\/[^/]+\/(?:manager|(?:members|owners)\/[^/]+)(?:\/\$ref)?)$/.test(path)
+  const optional = /^(?:(?:users|groups|applications|servicePrincipals|devices|directory\/deletedItems)\/[^/]+|(?:users|groups|applications|servicePrincipals)\/[^/]+\/(?:manager|(?:members|owners)\/[^/]+)(?:\/\$ref)?)$/.test(path)
   if (!optional || !jsonContent(response) || !isGuid(response.headers.get("request-id"))) throw new DirectoryReadDeferredError()
   let value: unknown
   try { value = await response.json() } catch { throw new DirectoryReadDeferredError() }
