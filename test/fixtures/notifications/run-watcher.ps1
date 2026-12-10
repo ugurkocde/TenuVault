@@ -186,12 +186,19 @@ if ($UrlsJson) {
             $global:TvRunVariables[$variable] = $url
             $global:TvRunBlobs = $originalBlobs.Clone()
             $global:TvRunPosts.Clear()
-            $messages = & $runbook *>&1 | ForEach-Object { [string]$_ }
+            $messages = [System.Collections.Generic.List[string]]::new()
+            $urlRunError = $null
+            try {
+                & $runbook *>&1 | ForEach-Object { $messages.Add([string]$_) }
+            } catch {
+                $urlRunError = $_.Exception.Message
+            }
             $nextState = $global:TvRunBlobs[$stateKey] | ConvertFrom-Json
             Write-Output (ConvertTo-Json -Depth 6 -Compress @{
                 posts = @($global:TvRunPosts | ForEach-Object { $_.host })
                 dead = @($nextState.deadEnvelopes)
-                output = @($messages)
+                output = $messages.ToArray()
+                runError = $urlRunError
             })
         }
     }

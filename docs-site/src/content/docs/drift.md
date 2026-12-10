@@ -81,7 +81,7 @@ While a filter is active, the page shows how many of the changes are shown, for 
 
 Click a change to expand it (or press Enter or Space on it), and click it again to collapse it. The expanded card shows:
 
-* **Changed settings**: for a modified item, every changed setting with its value **Before** and **After**
+* **Changed settings**: for a modified item, every changed setting with its value **Before** and **After**. The value of an encrypted OMA-URI setting is shown as `[redacted]`, also under **Show technical details**
 * For an added or deleted item: its type, name, ID and the backup file it is stored in
 * **Revert History**: earlier reverts of this item, if any
 
@@ -169,7 +169,7 @@ For restoring several policies, choosing assignments or restoring into another t
 Click **Export** and choose:
 
 * **CSV, one row per changed setting**: the columns Item, Item type, Change, Severity, Previous name, Setting, Setting path, Before and After, plus the policy's ID. Added and deleted policies get one row without a setting.
-* **JSON**: the tenant, when the comparison ran, the two compared backups, the number of added, modified and deleted policies, files that could not be read, and every policy with its changed settings (readable values and the values as stored)
+* **JSON**: the tenant, when the comparison ran, the two compared backups, the number of added, modified and deleted policies, files that could not be read, and every policy with its changed settings (readable values and the values as stored). Values of secret settings, such as passwords and encrypted values, are replaced with a redacted marker in both formats
 
 CSV and JSON include any types left out of the comparison and warn when an older backup could not identify the type of a failed read. You can export those notices even when the compared types show no changes. Drift alerts carry the same notices. Inventory stored in separate companion backups is outside the interactive policy comparison. Change reports show whether that inventory was compared.
 

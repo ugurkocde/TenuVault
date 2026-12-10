@@ -110,6 +110,8 @@ export interface ChangeReport {
     note: string | null
     /** Whether actor names are shown. */
     actors: boolean
+    /** The audit log was read only in part, so an item without events may still have been changed by someone. */
+    incomplete?: true
   }
   /** Whether setting values are shown; off for reports sent where values must not go. */
   values: boolean
@@ -129,7 +131,7 @@ export interface ReportOptions {
 }
 
 /** Audit input: the events of the window, or why they could not be read. */
-export type ReportAudit = { changes: Array<AuditChange & { source: string }>; /** A source that could not be read, such as Conditional Access without AuditLog.Read.All. */ note?: string | null } | { error: string }
+export type ReportAudit = { changes: Array<AuditChange & { source: string }>; /** A source that could not be read, such as Conditional Access without AuditLog.Read.All. */ note?: string | null; /** Some events could not be read; the note says which. */ incomplete?: boolean } | { error: string }
 
 // Properties a documented item shows elsewhere (its name and type) or that describe the read, not the configuration.
 const SKIPPED_DOCUMENTED = /^(?:@odata\.type|displayName|name|settingCount|isAssigned|creationSource|supportsScopeTags|roleScopeTagIds(?:\[.*\])?)$/
@@ -208,9 +210,43 @@ export function buildChangeReport(drift: DriftResult, audit: ReportAudit, option
     items,
     otherActivity: other.slice(-MAX_OTHER_ACTIVITY),
     moreActivity: Math.max(0, other.length - MAX_OTHER_ACTIVITY),
-    audit: { status: "changes" in audit ? "included" : "unavailable", note: publicAuditNote("error" in audit ? audit.error : audit.note, options.cloud), actors: options.includeActors },
+    audit: {
+      status: "changes" in audit ? "included" : "unavailable",
+      note: publicAuditNote("error" in audit ? audit.error : audit.note, options.cloud),
+      actors: options.includeActors,
+      ...("changes" in audit && audit.incomplete ? { incomplete: true as const } : {}),
+    },
     values: options.includeValues,
     warnings: drift.warnings.slice(0, 50).map((warning) => `${warning.file} (${warning.backup}): ${warning.message}`),
+  }
+}
+
+/** What an item without audit events says; a partly read log cannot say that nobody changed it. */
+export const NO_MATCHING_EVENT = {
+  complete: "No matching audit event in this window",
+  partial: "No matching audit event in the part of the audit log that could be read",
+} as const
+
+/**
+ * The report as it may leave the device under the current settings: who, before and after are
+ * blanked when actors or values are switched off now, whatever they were when it was generated.
+ * A report made without them stays without them.
+ */
+export function limitReport(report: ChangeReport, allowed: { includeValues: boolean; includeActors: boolean }): ChangeReport {
+  const values = report.values && allowed.includeValues
+  const actors = report.audit.actors && allowed.includeActors
+  if (values === report.values && actors === report.audit.actors) return report
+  const hide = (event: ReportActivity): ReportActivity => (actors ? event : { ...event, who: null })
+  return {
+    ...report,
+    values,
+    audit: { ...report.audit, actors },
+    items: report.items.map((item) => ({
+      ...item,
+      settings: values ? item.settings : item.settings.map((setting) => ({ ...setting, before: null, after: null })),
+      activity: item.activity.map(hide),
+    })),
+    otherActivity: report.otherActivity.map(hide),
   }
 }
 
@@ -347,13 +383,6 @@ export function summaryLine(report: Pick<ChangeReport, "summary" | "audit" | "it
   return `${parts}; ${attributed} of ${total} with matching audit events.${suffix}`
 }
 
-/** Ordinary exports retain their original wording; delivery still uses the recorded coverage. */
-export function exportSummaryLine(report: ChangeReport): string {
-  return summaryLine(report.comparison && !hasExportCoverage(report)
-    ? { ...report, comparison: { ordinary: "complete", inventory: [] } }
-    : report)
-}
-
 /** Only a completed comparison of both kinds can establish that nothing changed. */
 export function reportHasNoChanges(report: Pick<ChangeReport, "items" | "comparison">): boolean {
   return report.items.length === 0 && report.comparison?.ordinary === "complete"
@@ -403,7 +432,7 @@ export function changeReportMarkdown(report: ChangeReport): string {
   lines.push(`- From backup: ${report.from.id} (${reportTime(report.from.timestamp)})`)
   lines.push(`- To backup: ${report.to.id} (${reportTime(report.to.timestamp)})`)
   lines.push(`- Generated: ${reportTime(report.generatedAt)}${report.trigger === "scheduled" ? " after a scheduled backup" : ""}`)
-  lines.push(`- Summary: ${md(exportSummaryLine(report))}`)
+  lines.push(`- Summary: ${md(summaryLine(report))}`)
   const auditNote = publicAuditNote(report.audit.note, report.cloud)
   if (auditNote) lines.push(`- Audit log: ${md(auditNote)}`)
   if (!report.values) lines.push("- Setting values are left out of this report.")
@@ -423,7 +452,7 @@ export function changeReportMarkdown(report: ChangeReport): string {
       if (item.restoreFrom) lines.push(`- Previous version in backup: ${item.restoreFrom}`)
       if (item.likelyRestoredCopy) lines.push("- Likely a copy made by a restore")
       for (const event of item.activity) lines.push(`- ${md(activityLine(event))}`)
-      if (!item.activity.length && report.audit.status === "included") lines.push("- No matching audit event in this window")
+      if (!item.activity.length && report.audit.status === "included") lines.push(`- ${NO_MATCHING_EVENT[report.audit.incomplete ? "partial" : "complete"]}`)
       lines.push("")
       if (item.settings.length) {
         if (!report.values) {

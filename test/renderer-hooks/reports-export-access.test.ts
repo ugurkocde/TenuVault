@@ -201,6 +201,20 @@ describe("change report export access", () => {
     expect(remove?.className).toContain("ml-auto")
   })
 
+  it("lets a read-only tenant remove a stored report", async () => {
+    api.remove.mockResolvedValue({ removed: "report-1" })
+    const container = await render(false)
+    const toggle = buttons(container).find((button) => button.textContent?.includes("Changes in Contoso Ltd"))!
+    await act(async () => { toggle.click() })
+    await flush()
+    const actions = () => container.querySelector<HTMLElement>('[aria-label="Report actions"]')!
+    await act(async () => { buttons(actions()).find((button) => button.textContent?.trim() === "Remove")!.click() })
+    expect(actions().textContent).toContain("Remove this report from this computer?")
+    await act(async () => { buttons(actions()).filter((button) => button.textContent?.trim() === "Remove").at(-1)!.click() })
+    await flush()
+    expect(api.remove).toHaveBeenCalledWith(tenant, "report-1")
+  })
+
   it("keeps stored reports exportable in read-only mode without write actions", async () => {
     api.status.mockResolvedValue({ licensed: true, runtimeNote: "Runtime note", settings, reports: [listed({ audit: "unavailable" })] })
     const container = await render(false)
@@ -212,7 +226,6 @@ describe("change report export access", () => {
     const actions = container.querySelector<HTMLElement>('[aria-label="Report actions"]')
     expect(actions?.textContent).toContain("Export")
     expect(actions?.textContent).not.toContain("Send by email")
-    expect(actions?.textContent).not.toContain("Remove")
     expect(actions?.textContent).not.toContain("Regenerate this report")
   })
 })
