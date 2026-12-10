@@ -83,15 +83,21 @@ function installOverlay(replacements) {
       if (value !== root.data) root.data = value
       return
     }
-    if (root.nodeType !== Node.ELEMENT_NODE || root.matches("script,style")) return
+    if (root.nodeType !== Node.ELEMENT_NODE || root.closest("script,style")) return
     redactElement(root)
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
-      acceptNode: node => node.nodeType === Node.ELEMENT_NODE && node.matches("script,style") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
-    })
+    let walker
+    try {
+      walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT)
+    } catch (error) {
+      if (window !== window.top && window.origin === "null" && error instanceof DOMException && error.name === "SecurityError") return
+      throw error
+    }
     while (walker.nextNode()) {
       const node = walker.currentNode
-      if (node.nodeType === Node.ELEMENT_NODE) redactElement(node)
-      else if (!node.parentElement?.matches("textarea")) {
+      const element = node.nodeType === Node.ELEMENT_NODE
+      if (element ? node.closest("script,style") : node.parentElement?.closest("script,style,textarea")) continue
+      if (element) redactElement(node)
+      else {
         const value = scrub(node.data)
         if (value !== node.data) node.data = value
       }

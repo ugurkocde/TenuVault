@@ -5,6 +5,7 @@ import { access, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { homedir, tmpdir } from "node:os"
 import { delimiter, dirname, join, resolve } from "node:path"
 import { performance } from "node:perf_hooks"
+import { createInterface } from "node:readline"
 import { setTimeout as delay } from "node:timers/promises"
 import { promisify } from "node:util"
 import { childEnvironment, SetupError } from "./azure-env.mjs"
@@ -93,24 +94,66 @@ export async function startDisplay() {
   throw new SetupError("Could not start Xvfb on displays :99 through :120. Check Xvfb, xauth, and xset.")
 }
 
-export async function startRecording({ display, env, fps, outputPath, ffmpeg }) {
+export async function startRecording({ display, env, fps, outputPath, ffmpeg, trackFrames = false }) {
   const recorder = spawn(ffmpeg, [
-    "-hide_banner", "-loglevel", "error", "-n",
+    "-hide_banner", "-loglevel", trackFrames ? "info" : "error", "-n",
+    ...(trackFrames ? ["-copyts", "-nostats", "-stats_period", "0.1"] : []),
     "-f", "x11grab", "-framerate", String(fps), "-video_size", `${WIDTH}x${HEIGHT}`, "-draw_mouse", "0", "-i", `${display}.0+0,0`,
+    // Keep x11grab's absolute microsecond PTS for the clock, then assign each grab
+    // one output frame on the editor's fixed-rate timeline.
+    ...(trackFrames ? ["-vf", `showinfo=checksum=0,settb=1/${fps},setpts=N`, "-fps_mode", "passthrough", "-tune", "zerolatency"] : []),
     "-c:v", "libx264", "-preset", "slow", "-crf", "17", "-pix_fmt", "yuv420p", "-movflags", "+faststart",
     "-progress", "pipe:1", outputPath,
-  ], { env, stdio: ["pipe", "pipe", "ignore"], detached: true })
+  ], { env, stdio: ["pipe", "pipe", trackFrames ? "pipe" : "ignore"], detached: true })
   const stopped = listenForExit(recorder)
   recorder.stdin.on("error", () => {})
   const launch = performance.now()
   let ready
   const started = new Promise(resolve => { ready = resolve })
+  let written = 0
+  let capturedFrame = -1
+  let capturedAtUs = 0
+  const pending = new Map()
+  const confirmFrames = () => {
+    while (capturedFrame + 1 < written && pending.has(capturedFrame + 1)) {
+      capturedFrame++
+      capturedAtUs = pending.get(capturedFrame)
+      pending.delete(capturedFrame)
+    }
+  }
+  if (trackFrames) {
+    createInterface({ input: recorder.stderr }).on("line", line => {
+      const sample = /^\[Parsed_showinfo_0 @ [^\]]+\]\s+n:\s*(\d+)\s+pts:\s*(\d+)\s/.exec(line)
+      if (!sample) return
+      pending.set(Number(sample[1]), Number(sample[2]))
+      confirmFrames()
+    })
+  }
+  let exited = false
+  void stopped.then(() => { exited = true })
+  const waitForFrame = async (timeoutMs = 5000) => {
+    const afterUs = Date.now() * 1000
+    const deadline = performance.now() + timeoutMs
+    while (!exited && performance.now() < deadline) {
+      if (capturedAtUs > afterUs) return capturedFrame
+      await delay(25)
+    }
+    if (exited) throw new SetupError("ffmpeg exited while waiting for a captured frame.")
+    throw new SetupError("Timed out waiting for ffmpeg to write a newly captured frame.")
+  }
   let buffer = ""
   recorder.stdout.setEncoding("utf8").on("data", chunk => {
     buffer += chunk
     const lines = buffer.split("\n")
     buffer = lines.pop()
     for (const line of lines) {
+      if (trackFrames) {
+        const progress = /^frame=\s*(\d+)$/.exec(line)
+        if (progress) {
+          written = Number(progress[1])
+          confirmFrames()
+        }
+      }
       const match = /^out_time_us=(\d+)$/.exec(line)
       if (!match || Number(match[1]) <= 0) continue
       ready(true)
@@ -146,6 +189,7 @@ export async function startRecording({ display, env, fps, outputPath, ffmpeg }) 
   return {
     stop,
     timestamp: () => (performance.now() - launch) / 1000,
+    ...(trackFrames ? { waitForFrame } : {}),
   }
 }
 
