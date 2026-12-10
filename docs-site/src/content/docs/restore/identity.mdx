@@ -42,6 +42,14 @@ TenuVault restores in this order, and settles each step before the next one star
 Groups and policies wait for unfinished user and device restores. If any remain, TenuVault shows "Finish or discard the unfinished user and device restores first." If it cannot check, it changes nothing and says so.
 :::
 
+### Identity recovery overview
+
+On the **Choose what to restore** step, the top of the backup's item list shows what can be brought back from the backup, in three tabs: **Users**, **Groups** and **Devices**. Each tab counts the items that need an action. Items that are already in the tenant stay hidden until you turn on **Show all**.
+
+Each item shows its state and one action. A user or group in the recycle bin shows the days left and **Restore**. A missing one shows **Recreate**. One that was recreated under a new ID shows **Review memberships**. A missing device shows **Confirm device**, and a matched one shows **Review groups**. The action opens the same guided review inline. An item TenuVault cannot check shows **Could not be checked** and has no action.
+
+The overview only reads. It lists up to 5,000 objects per type and says when the list is cut off. It is included in TenuVault Pro and MSP, like directory restore.
+
 ### Device matching
 
 TenuVault only reads when it matches a device. It never writes the device object, and it saves the match locally.
