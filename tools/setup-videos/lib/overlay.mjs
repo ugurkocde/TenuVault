@@ -227,12 +227,17 @@ async function pointAt(page, locator, duration) {
   const x = (Math.max(0, box.x) + Math.min(viewport[0], box.x + box.width)) / 2
   const y = (Math.max(0, box.y) + Math.min(viewport[1], box.y + box.height)) / 2
   await page.evaluate(({ x, y, duration }) => window.__tvOverlay.moveTo(x, y, duration), { x, y, duration })
-  return { x, y }
+  return { x, y, rect: { x: box.x, y: box.y, width: box.width, height: box.height } }
 }
 
-export async function smoothClick(page, locator, { duration = 340, before = 120, after = 380, timeout = 12_000 } = {}) {
-  const point = await pointAt(page, locator, duration)
+/**
+ * `onArrive` runs once the cursor has reached the target, with the target's viewport rectangle
+ * and the cursor point (both in page coordinates), just before the click lands.
+ */
+export async function smoothClick(page, locator, { duration = 340, before = 120, after = 380, timeout = 12_000, onArrive } = {}) {
+  const { rect, ...point } = await pointAt(page, locator, duration)
   await pause(before)
+  await onArrive?.({ rect, point })
   await page.evaluate(({ x, y }) => window.__tvOverlay.clickEffect(x, y), point)
   await locator.click({ timeout })
   await pause(after)

@@ -3,11 +3,11 @@ import { readFile, readdir, realpath, stat } from "node:fs/promises"
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
 import { isDeepStrictEqual, promisify } from "node:util"
 import { assertExpectedCaptureText } from "./capture-state.mjs"
-import { FLAGSHIP_VERTICAL_IDS, MAX_HOLD_SECONDS, validateCaptureManifest, validateScenarioContract } from "./contract.mjs"
+import { allowsVerticalCut, MAX_HOLD_SECONDS, validateCaptureManifest, validateScenarioContract } from "./contract.mjs"
 import { verifyFastStart } from "./mp4-boxes.mjs"
 import { compareStillFilesToVideoFrames, drawBox, isInsideCanvas, isOpaqueFill, isRect, resolveMasksForCanvas, scanTextForLeaks, verifyMaskPixelsInPng, verifyMaskPixelsInVideoFrames } from "./redaction.mjs"
 import { getTheme } from "./theme-tokens.mjs"
-import { buildStep, cardFilters, escapeVtt, outputStills, timestamp, transformFilters } from "./timeline-editor.mjs"
+import { buildStepSegments, cardFilters, clickFramingProblem, escapeVtt, outputStills, stepClicks, timestamp, transformFilters } from "./timeline-editor.mjs"
 import { verifyDocsEmbed } from "./verify-embed.mjs"
 
 /** @import { AspectRatio, CanvasSize, CaptureManifest, EditTimeline, ResolvedMask, ScenarioSpec, VerificationReport } from "../types.ts" */
@@ -94,7 +94,7 @@ function verifyTimeline(timeline, { spec, aspectRatio = "16:9", skipDurationBoun
     throw new Error("Timeline simulated disclosure is missing or differs from the scenario.")
   }
   const vertical = aspectRatio === "9:16" ? spec.verticalCut : undefined
-  if (aspectRatio === "9:16" && (!vertical?.enabled || !FLAGSHIP_VERTICAL_IDS.has(spec.id))) {
+  if (aspectRatio === "9:16" && (!vertical?.enabled || !allowsVerticalCut(spec.id, spec.mode, vertical.internalOnly))) {
     throw new Error("Scenario does not define an authorized vertical cut.")
   }
   const bounds = vertical?.targetSeconds ?? spec.targetSeconds
@@ -103,12 +103,17 @@ function verifyTimeline(timeline, { spec, aspectRatio = "16:9", skipDurationBoun
   }
   const steps = vertical ? vertical.stepIds.map(id => spec.steps.find(step => step.id === id)) : spec.steps
   if (!Array.isArray(timeline.evidenceStills) || !Array.isArray(timeline.segments) || !Array.isArray(timeline.cues) || !Array.isArray(timeline.chapters)
-      || !Array.isArray(timeline.cutBoundaries) || timeline.segments.length !== steps.length + 2
+      || !Array.isArray(timeline.cutBoundaries) || timeline.segments.length < steps.length + 2
       || timeline.cues.length !== steps.length) throw new Error("Timeline segments, cues, chapters, or cuts are incomplete.")
   const sourceSize = { width: 1920, height: 1080 }
   const size = { width, height }
   const badge = needsDisclosure ? spec.disclosure?.badgeText : undefined
   let previousEnd = 0
+  let stepCursor = -1
+  /** @type {string | undefined} */
+  let previousStepId
+  /** @type {number[]} */
+  const stepEnds = []
   const chapters = [{ frame: 0, title: spec.intro.title }]
   const cuts = []
   const theme = getTheme(spec.theme)
@@ -127,10 +132,15 @@ function verifyTimeline(timeline, { spec, aspectRatio = "16:9", skipDurationBoun
       }
       continue
     }
-    const step = steps[index - 1]
-    const cue = timeline.cues[index - 1]
-    if (segment.kind !== "step" || !step || segment.stepId !== step.id || segment.resultProvenance !== step.resultProvenance
-        || cue.stepId !== step.id || cue.text !== step.caption || cue.startFrame !== segment.startFrame || cue.endFrame !== segment.endFrame
+    // A portrait step can span several consecutive segments (one per click window).
+    const continuing = segment.kind === "step" && segment.stepId === previousStepId
+    if (!continuing) stepCursor++
+    previousStepId = segment.kind === "step" ? segment.stepId : undefined
+    const step = steps[stepCursor]
+    const cue = timeline.cues[stepCursor]
+    stepEnds[stepCursor] = segment.endFrame
+    if (segment.kind !== "step" || !step || !cue || segment.stepId !== step.id || segment.resultProvenance !== step.resultProvenance
+        || cue.stepId !== step.id || cue.text !== step.caption || (!continuing && cue.startFrame !== segment.startFrame)
         || ![segment.sourceStartFrame, segment.sourceEndFrame, segment.holdFrames].every(Number.isSafeInteger)
         || segment.sourceStartFrame < 0 || segment.sourceEndFrame <= segment.sourceStartFrame || segment.holdFrames < 0
         || segment.holdFrames > MAX_HOLD_SECONDS * 30
@@ -157,7 +167,10 @@ function verifyTimeline(timeline, { spec, aspectRatio = "16:9", skipDurationBoun
         }
       }
     }
-    if (step.chapter) chapters.push({ frame: segment.startFrame, title: step.chapter })
+    if (step.chapter && !continuing) chapters.push({ frame: segment.startFrame, title: step.chapter })
+  }
+  if (stepCursor !== steps.length - 1 || timeline.cues.some((cue, index) => cue.endFrame !== stepEnds[index])) {
+    throw new Error("Timeline segments, cues, chapters, or cuts are incomplete.")
   }
   for (const still of timeline.evidenceStills) {
     if (typeof still?.name !== "string" || !/^[a-z0-9][a-z0-9_-]*(?:\.png)?$/i.test(still.name)
@@ -201,17 +214,35 @@ function verifyPrivacy(text, label) {
   }
 }
 
-/** @param {StepSegment} segment @param {CaptureManifest} manifest @param {EditTimeline} timeline @param {ScenarioSpec} spec @param {string} [badge] */
-function verifyStepCapture(segment, manifest, timeline, spec, badge) {
-  const capture = manifest.stepCaptures.find(step => step.stepId === segment.stepId)
-  const step = spec.steps.find(step => step.id === segment.stepId)
+/** @param {StepSegment[]} segments @param {CaptureManifest} manifest @param {EditTimeline} timeline @param {ScenarioSpec} spec @param {string} [badge] */
+function verifyStepCapture(segments, manifest, timeline, spec, badge) {
+  const [{ stepId, startFrame }] = segments
+  const capture = manifest.stepCaptures.find(step => step.stepId === stepId)
+  const step = spec.steps.find(step => step.id === stepId)
   if (!step || !capture) throw new Error("Timeline step has no matching capture.")
   const theme = getTheme(spec.theme)
-  // buildStep reconstructs the disclosure badge using the capture's focus and output masks.
-  const expected = buildStep(step, capture, timeline.aspectRatio, { width: timeline.width, height: timeline.height },
-    theme, badge, segment.startFrame)
-  if (!isDeepStrictEqual(segment, expected)) {
+  // buildStepSegments reconstructs the crops, badge and click windows from the capture's focus, masks and click markers.
+  const expected = buildStepSegments(step, capture, timeline.aspectRatio, { width: timeline.width, height: timeline.height },
+    theme, badge, startFrame, stepClicks(manifest, stepId))
+  if (!isDeepStrictEqual(segments, expected)) {
     throw new Error("Timeline step frames, crop, resolved masks, or filters differ from the capture.")
+  }
+}
+
+/**
+ * Every captured click inside the portrait output must have its target and cursor in the visible video
+ * panel of the segment that covers the click frame. Clicks outside the cut (other steps, trimmed frames) are skipped.
+ * @param {EditTimeline} timeline @param {CaptureManifest} manifest
+ */
+function verifyClickTargets(timeline, manifest) {
+  if (timeline.aspectRatio !== "9:16") return
+  for (const segment of timeline.segments) {
+    if (segment.kind !== "step") continue
+    for (const click of stepClicks(manifest, segment.stepId)) {
+      if (click.frame < segment.sourceStartFrame || click.frame >= segment.sourceEndFrame) continue
+      const problem = clickFramingProblem(segment, click)
+      if (problem) throw new Error("Step " + segment.stepId + " click at source frame " + click.frame + ": " + problem + ".")
+    }
   }
 }
 
@@ -451,8 +482,12 @@ export async function verifyExport(options) {
     const manifest = capture
     await check("Timeline matches capture", () => {
       if (edit.sourceSha256.toLowerCase() !== manifest.sourceSha256.toLowerCase()) throw new Error("Capture source SHA-256 differs from the timeline.")
-      for (const segment of edit.segments) if (segment.kind === "step") verifyStepCapture(segment, manifest, edit, spec, disclosureBadge)
+      /** @type {Map<string, StepSegment[]>} */
+      const groups = new Map()
+      for (const segment of edit.segments) if (segment.kind === "step") groups.set(segment.stepId, [...groups.get(segment.stepId) ?? [], segment])
+      for (const segments of groups.values()) verifyStepCapture(segments, manifest, edit, spec, disclosureBadge)
     })
+    await check("Click targets in frame", () => verifyClickTargets(edit, manifest))
   }
   if (checks[baseName + ".mp4"]) await check("MP4 hygiene", () => verifyVideo(video, edit))
   for (const [suffix, srt] of /** @type {const} */ ([[".vtt", false], [".srt", true]])) {
