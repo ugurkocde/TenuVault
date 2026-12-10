@@ -183,6 +183,8 @@ These exclusions also apply to staged directory recovery. The preview reports th
 
 Mail-enabled security groups and distribution groups cannot be recreated through the directory Graph flow. Microsoft 365 recovery covers its directory object only. Teams, SharePoint and mailbox content are excluded. Only the admitted closed directory subsets are available. See [Directory recovery](/restore/identity/#groups).
 
+Missing groups that Intune assignments target follow their own rules. Groups synced from on-premises, distribution groups and mail-enabled security groups cannot be recreated, and only static members that still exist are added back. See [Missing assigned groups](/restore/modes/#missing-assigned-groups).
+
 ## Directory restore boundaries
 
 Directory restore supports individually reviewed subsets for eligible cloud security groups. Devices are backup-only. See [Entra ID restore](/restore/identity/#groups).
@@ -195,7 +197,7 @@ Clearing a group description is blocked because a live null restore did not cons
 
 Group link restore also refuses a resource with any current directory membership, including parent groups, directory roles and administrative units. This avoids granting inherited privilege through an unverified ancestor. The lookup uses existing group read access.
 
-User display-name and manager changes are blocked when Conditional Access group targeting or exclusions exist or cannot be completely read. Their dynamic-membership effects need a separate verified review. Every access addition and manager change also has separate privilege and security-response approvals.
+Every access addition also has separate privilege and security-response approvals.
 
 App registrations, enterprise apps, privileged roles and user restore are outside stable coverage.
 
