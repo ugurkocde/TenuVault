@@ -11,7 +11,7 @@ import { DirectoryRequiredObjectAbsentError, directoryWriteAuthorization, direct
 import { directoryPermissionBlocker } from "./directory-permissions"
 import { directoryReadAbsent, directoryReadShape, directoryWorkloadOnly } from "./directory-read-shape"
 import { requireRestoreActor, type RestoreAuthorization } from "./restore-actor"
-import { PROFILE_SELECT, directoryPayload, directoryReview, disabledUserBody, profilePayload, requireDirectoryApprovals, cloudObject, DIRECTORY_9A_BLOCKER } from "./directory-9a"
+import { PROFILE_SELECT, directoryPayload, directoryReview, disabledUserBody, profilePayload, requireDirectoryApprovals, cloudObject, withoutProfileFields, DIRECTORY_9A_BLOCKER } from "./directory-9a"
 import { isRestorePersistenceError, guardedProtections, restoreFingerprint, type GuardedIO, type GuardedStep } from "./guarded-run"
 
 /** A refused restore keeps its refusal status and names the reason. */
@@ -211,7 +211,7 @@ export function directory9aIO(token: string, actor: RestoreActor, safety: Guarde
       const user = await request(path)
       if (!user) throw new DirectoryRequiredObjectAbsentError("The managed user is missing.", identity(id ?? step.targetId ?? step.sourceId))
       const manager = await request(`${path}/manager`)
-      return { id: user.id!, principalId: manager?.id ?? null, resource: user, principal: intent.principalId ? await resolvePrincipal(intent.principalId, intent.principalType === "device") : null }
+      return { id: user.id!, principalId: manager?.id ?? null, resource: withoutProfileFields(user), principal: intent.principalId ? await resolvePrincipal(intent.principalId, intent.principalType === "device") : null }
     }
     if (intent.action === "recycle") {
       const live = await request(path)
@@ -222,7 +222,7 @@ export function directory9aIO(token: string, actor: RestoreActor, safety: Guarde
     if (intent.action === "profile") return request(`${path}?$select=${PROFILE_SELECT}`)
     if (intent.action === "license") {
       const user = await request(path)
-      return user ? { ...user, assignedLicenses: Array.isArray(user.assignedLicenses) ? user.assignedLicenses.filter(license => (license as Item).skuId === ((step.desired.assignedLicenses as Item[] | undefined)?.[0]?.skuId)) : [] } : null
+      return user ? { ...withoutProfileFields(user), assignedLicenses: Array.isArray(user.assignedLicenses) ? user.assignedLicenses.filter(license => (license as Item).skuId === ((step.desired.assignedLicenses as Item[] | undefined)?.[0]?.skuId)) : [] } : null
     }
     return request(path)
   }
