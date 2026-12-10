@@ -232,6 +232,25 @@ describe("Azure notification watcher scripts", () => {
     expect(conflict.error).toContain("contradict each other")
   }, 120_000)
 
+  it.runIf(Boolean(pwsh))("setup reports a missing runbook when an alerts file is supplied", () => {
+    const dir = mkdtempSync(join(tmpdir(), "tv-setup-"))
+    try {
+      const script = join(dir, "New-TenuVaultNotificationWatcher.ps1")
+      const alertsPath = join(dir, "alerts.json")
+      writeFileSync(script, setup)
+      writeFileSync(alertsPath, JSON.stringify(watcherDocument))
+      const result = spawnSync(pwsh!, [
+        "-NoProfile", "-File", script, "-TenantId", "11111111-1111-1111-1111-111111111111",
+        "-StorageAccountName", "tvlab", "-NoFailureAlert", "-AlertRulesPath", alertsPath,
+      ], { encoding: "utf8" })
+      expect(result.status).toBe(1)
+      expect(result.stderr).toContain("Runbook file not found:")
+      expect(result.stderr).toContain("Keep this script next to")
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }, 120_000)
+
   it.runIf(Boolean(pwsh))("setup writes the alerts to alerts.json, keeps them on a rerun and deletes them with an empty path", () => {
     const script = fileURLToPath(new URL("./fixtures/notifications/setup-harness.ps1", import.meta.url))
     const [before, written, kept, cleared] = execFileSync(pwsh!, ["-NoProfile", "-File", script, "-Scenario", "alerts"], { encoding: "utf8" }).trim().split(/\r?\n/).filter((line) => line.startsWith("{")).map((line) => JSON.parse(line))
@@ -375,7 +394,7 @@ describe("Azure notification watcher scripts", () => {
     expect(result.heartbeat).toMatchObject({ alertsState: "paused", eventsSent: 0, lastError: null })
   }, 60_000)
 
-  function runDeliveryHarness(args: string[]) {
+  function runDeliveryHarness(args: string[], expectedExitCode = 0) {
     const directory = mkdtempSync(join(tmpdir(), "tv-watcher-delivery-"))
     try {
       const blank = join(directory, "blank.txt")
@@ -388,7 +407,10 @@ describe("Azure notification watcher scripts", () => {
       }
       writeFileSync(alerts, JSON.stringify(document))
       const script = fileURLToPath(new URL("./fixtures/notifications/run-watcher.ps1", import.meta.url))
-      return execFileSync(pwsh!, ["-NoProfile", "-File", script, "-AlertsBlobPath", alerts, "-AlertsVariablePath", blank, ...args], { encoding: "utf8" }).trim().split(/\r?\n/).map((line) => JSON.parse(line))
+      const result = spawnSync(pwsh!, ["-NoProfile", "-File", script, "-AlertsBlobPath", alerts, "-AlertsVariablePath", blank, ...args], { encoding: "utf8" })
+      if (result.error) throw result.error
+      expect(result.status, result.stderr).toBe(expectedExitCode)
+      return result.stdout.trim().split(/\r?\n/).map((line) => JSON.parse(line))
     } finally {
       rmSync(directory, { recursive: true, force: true })
     }
@@ -416,11 +438,13 @@ describe("Azure notification watcher scripts", () => {
         const watcher = watcherResults[index * 2 + offset]
         if (index === 0) {
           expect(setup.error).toBeNull()
+          expect(watcher.runError).toBeNull()
           expect(watcher.posts, destination).toContain("hooks.example.test")
           continue
         }
         expect(setup.error, url).toContain(`-${setupParameter}: Enter a full public https webhook URL`)
         expect(watcher.output.join("\n"), url).toContain(`The ${destination} notification destination was rejected`)
+        expect(watcher.runError, url).toEqual(expect.stringContaining(`A notification destination exhausted its retries and its events need attention: ${destination}:`))
         const validHost = destination === "teams" ? "hooks.example.test" : "contoso.webhook.office.com"
         expect(watcher.posts, url).toEqual(expect.arrayContaining([validHost]))
         expect(watcher.posts.every((host: string) => host === validHost), url).toBe(true)
@@ -438,8 +462,8 @@ describe("Azure notification watcher scripts", () => {
     expect(run.state.deadEnvelopes).toEqual([])
   }, 60_000)
 
-  it.runIf(Boolean(pwsh)).each([400, 404])("ends watcher delivery retries immediately after HTTP %s", (status) => {
-    const [run] = runDeliveryHarness(["-Scenario", "only-webhook", "-WebhookStatus", String(status)])
+  it.runIf(Boolean(pwsh)).each([400, 404])("fails the watcher job and ends delivery retries immediately after HTTP %s", (status) => {
+    const [run] = runDeliveryHarness(["-Scenario", "only-webhook", "-WebhookStatus", String(status)], 1)
     expect(run.state.pendingEnvelopes).toEqual([])
     expect(run.state.deadEnvelopes.length).toBeGreaterThan(1)
     for (const entry of run.state.deadEnvelopes) {
@@ -448,7 +472,8 @@ describe("Azure notification watcher scripts", () => {
         lastError: expect.stringContaining(String(status)),
       })
     }
-    expect(run.heartbeat.lastError).toContain("every intended destination is dead")
+    expect(run.runError).toContain("A notification destination exhausted its retries and its events need attention: webhook:")
+    expect(run.heartbeat.lastError).toBe(run.runError)
     expect(run.posts).toHaveLength(run.state.deadEnvelopes.length)
   }, 60_000)
 

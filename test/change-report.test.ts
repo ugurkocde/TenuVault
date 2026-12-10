@@ -1,6 +1,7 @@
 import { ENTRA_5C_TYPES } from "../src/shared/intune/entra"
 import { describe, expect, it } from "vitest"
-import { buildChangeReport, changeReportJson, changeReportMarkdown, describeAssignment, describeValue, matchAuditEvents, publicAuditNote, reportFileName, reportTitle, summaryLine, type ReportAudit } from "../src/shared/reports/change-report"
+import { reportEmail } from "../src/main/features/reports"
+import { buildChangeReport, changeReportJson, changeReportMarkdown, describeAssignment, describeValue, limitReport, matchAuditEvents, publicAuditNote, reportFileName, reportTitle, summaryLine, type ReportAudit } from "../src/shared/reports/change-report"
 import { buildChangeReportDocument } from "../src/shared/reports/change-report-html"
 import { documentItem, redactedChanges } from "../src/portal/app/api/detect-drifts/route"
 import { mapAuditEvent } from "../src/shared/notifications/audit"
@@ -356,4 +357,58 @@ it("never calls an unperformed or incomplete comparison unchanged", () => {
   expect(summaryLine(incomplete)).toContain("ordinary comparison was incomplete")
   const { comparison: _comparison, ...legacy } = report
   expect(summaryLine(legacy)).toContain("coverage was not recorded")
+})
+
+describe("report privacy and coverage in every output", () => {
+  const events = [
+    auditEvent("old", "2026-11-05T10:00:00Z", "id", null, "alice@contoso.test"),
+    auditEvent("new", "2026-11-06T01:00:00Z", "id", null, "bob@contoso.test"),
+  ]
+  const modified = drift({ changes: [{ field: "passwordMinimumLength", oldValue: 8, newValue: 12 }] })
+
+  it("names the latest actor in the email, not the first", () => {
+    const report = buildChangeReport(result([modified]), { changes: events }, options)
+    expect(report.items[0]!.activity.map((event) => event.who)).toEqual(["alice@contoso.test", "bob@contoso.test"])
+    const { html } = reportEmail({ report }, null)
+    expect(html).toContain("bob@contoso.test")
+    expect(html).not.toContain("alice@contoso.test")
+  })
+
+  it("blanks who, before and after under stricter settings and never adds them back", () => {
+    const full = buildChangeReport(result([modified]), { changes: events }, options)
+    const limited = limitReport(full, { includeValues: false, includeActors: false })
+    expect(limited).toMatchObject({ values: false, audit: { actors: false } })
+    expect(limited.items[0]!.activity.every((event) => event.who === null)).toBe(true)
+    expect(limited.items[0]!.settings[0]).toMatchObject({ name: "Password minimum length", before: null, after: null })
+    const outputs = [changeReportMarkdown(limited), changeReportJson(limited), buildChangeReportDocument(limited).html, reportEmail({ report: limited }, null).html]
+    for (const output of outputs) expect(output).not.toMatch(/alice@|bob@/)
+    expect(full.items[0]!.activity[0]!.who).toBe("alice@contoso.test")
+    expect(limitReport(full, { includeValues: true, includeActors: true })).toBe(full)
+    const bare = buildChangeReport(result([modified]), { changes: events }, { ...options, includeValues: false, includeActors: false })
+    expect(limitReport(bare, { includeValues: true, includeActors: true })).toEqual(bare)
+  })
+
+  it("does not claim no audit event matched when the audit log was read only in part", () => {
+    const partial = buildChangeReport(result([modified]), { changes: [], note: "The Intune audit log was not read to the end of this window, so some changes may have no actors.", incomplete: true }, options)
+    const complete = buildChangeReport(result([modified]), { changes: [], note: null }, options)
+    expect(partial.audit).toMatchObject({ status: "included", incomplete: true })
+    for (const output of [changeReportMarkdown(partial), buildChangeReportDocument(partial).html]) {
+      expect(output).toContain("No matching audit event in the part of the audit log that could be read")
+      expect(output).not.toContain("No matching audit event in this window")
+    }
+    for (const output of [changeReportMarkdown(complete), buildChangeReportDocument(complete).html]) expect(output).toContain("No matching audit event in this window")
+    expect(complete.audit).not.toHaveProperty("incomplete")
+  })
+
+  it("headlines an incomplete comparison as incomplete in the summary, Markdown, PDF document and email", () => {
+    const unread = { ...result([]), warnings: [{ file: "policy.json", backup: "older", message: "unreadable" }] }
+    const report = buildChangeReport(unread, { changes: [] }, options)
+    expect(report.comparison?.inventory).toEqual([])
+    const headline = "The ordinary comparison was incomplete."
+    expect(summaryLine(report)).toBe(headline)
+    expect(changeReportMarkdown(report)).toContain(`- Summary: ${headline}`)
+    expect(buildChangeReportDocument(report).html).toContain(`<p class="lead">${headline}</p>`)
+    expect(reportEmail({ report }, null).html).toContain(headline)
+    for (const output of [changeReportMarkdown(report), buildChangeReportDocument(report).html]) expect(output).not.toContain("No changes between the two backups")
+  })
 })

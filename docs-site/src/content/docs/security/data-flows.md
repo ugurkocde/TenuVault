@@ -372,7 +372,7 @@ Capturing an installer also needs the [capture check](#capture-check) at `https:
 
 ## Directory property allowlists
 
-The opt-in Groups and Devices areas store group properties, member and owner IDs, and device inventory in your chosen backup storage. [Directory inventory coverage](/backups/entra/#opt-in-directory-inventories) explains what is stored.
+The opt-in Groups and Devices areas store group properties, member and owner IDs, and device inventory in your chosen backup storage. [Directory inventory coverage](/backups/entra/#opt-in-directory-inventories) explains what is stored. Intune backups with group read access also store a snapshot of each group that an assignment targets, with its properties, its dynamic membership rule and the IDs and types of its static members, in `assigned-groups.json`. [Groups assigned in Intune](/backups/entra/#groups-assigned-in-intune) explains the limits.
 
 Each list below is closed at every depth. Dotted names describe allowed nested fields, and arrays use the same schema for every entry. No other Graph property is stored. Empty and null values are preserved, and unordered arrays are sorted. Password and key credentials retain metadata only. Public certificate bytes, private keys, secretText, passwords, authentication methods and sign-in activity are excluded.
 
