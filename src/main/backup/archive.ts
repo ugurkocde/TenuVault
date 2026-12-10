@@ -5,7 +5,7 @@ import { typeForFolder } from '../../shared/intune/registry'
 import { comparableSnapshot } from '../../shared/intune/compare'
 const snapshotHash = (value: Record<string, any>) => createHash('sha256').update(JSON.stringify(comparableSnapshot(value))).digest('base64').slice(0, 22)
 import { BlobQuarantinedError, type LocalBlobStore } from '../storage/local-blob-store'
-import { MAX_BACKUP_ARCHIVE_FILES, MAX_BACKUP_ARCHIVE_TOTAL_BYTES } from '../../shared/constants'
+import { BACKUP_ASSIGNED_GROUPS_FILE, MAX_BACKUP_ARCHIVE_BYTES, MAX_BACKUP_ARCHIVE_FILES, MAX_BACKUP_ARCHIVE_TOTAL_BYTES } from '../../shared/constants'
 
 const MAX = MAX_BACKUP_ARCHIVE_TOTAL_BYTES
 const guid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i
@@ -44,7 +44,7 @@ async function bounded(entry: JSZip.JSZipObject, remaining: number): Promise<Buf
     const stream = entry.nodeStream('nodebuffer') as Readable
     stream.on('data', (chunk: Buffer) => {
       size += chunk.length
-      if (size > Math.min(8 * 1024 * 1024, remaining)) { stream.destroy(new Error('Archive expands beyond the import limit')); return }
+      if (size > Math.min(entry.name === BACKUP_ASSIGNED_GROUPS_FILE ? MAX_BACKUP_ARCHIVE_BYTES : 8 * 1024 * 1024, remaining)) { stream.destroy(new Error('Archive expands beyond the import limit')); return }
       chunks.push(chunk)
     }).on('error', reject).on('end', () => resolve(Buffer.concat(chunks))).resume()
   })
@@ -56,7 +56,7 @@ export async function reviewArchive(raw: Buffer): Promise<ReviewedArchive> {
   const files = new Map<string, Buffer>(); let total = 0
   for (const entry of Object.values(zip.files)) {
     if (entry.dir) continue
-    if (entry.name !== 'metadata.json' && entry.name !== 'tenuvault-manifest.json' && !/^[A-Za-z0-9]+\/[^/]+\.json$/.test(entry.name)) throw new Error('Archive contains an unsupported file')
+    if (entry.name !== 'metadata.json' && entry.name !== BACKUP_ASSIGNED_GROUPS_FILE && entry.name !== 'tenuvault-manifest.json' && !/^[A-Za-z0-9]+\/[^/]+\.json$/.test(entry.name)) throw new Error('Archive contains an unsupported file')
     const content = await bounded(entry, MAX - total); total += content.length; files.set(entry.name, content)
   }
   const parse = (name: string): unknown => { try { return JSON.parse(files.get(name)?.toString('utf8') ?? '') } catch { throw new Error(`Missing or invalid ${name}`) } }
@@ -74,7 +74,15 @@ export async function reviewArchive(raw: Buffer): Promise<ReviewedArchive> {
     if (expected.has(path) || !object(snapshot) || snapshot.id !== id || snapshotHash(snapshot) !== item.hash) throw new Error('Backup contents do not match the export inventory')
     expected.add(path); counts[folder] = (counts[folder] ?? 0) + 1
   }
-  if (files.size !== expected.size + 2 || metadata.ItemCounts.TotalPolicies !== policyTotal(counts) || Object.entries(metadata.ItemCounts).some(([folder, count]) => folder !== 'TotalPolicies' && count !== (counts[folder] ?? 0))) throw new Error('Backup archive is incomplete or contains extra files')
+  const assignedGroups = metadata.AssignedGroups
+  if (assignedGroups !== undefined) {
+    const content = files.get(BACKUP_ASSIGNED_GROUPS_FILE)
+    if (!object(assignedGroups) || assignedGroups.file !== BACKUP_ASSIGNED_GROUPS_FILE || !content
+      || createHash('sha256').update(content).digest('hex') !== assignedGroups.sha256) {
+      throw new Error('Assigned groups do not match the backup manifest')
+    }
+  }
+  if (files.size !== expected.size + 2 + Number(assignedGroups !== undefined) || metadata.ItemCounts.TotalPolicies !== policyTotal(counts) || Object.entries(metadata.ItemCounts).some(([folder, count]) => folder !== 'TotalPolicies' && count !== (counts[folder] ?? 0))) throw new Error('Backup archive is incomplete or contains extra files')
   files.delete('tenuvault-manifest.json')
   return { tenantId: manifest.sourceTenantId.toLowerCase(), backupId: manifest.backupId, digest: createHash('sha256').update(raw).digest('hex'), files, count: expected.size }
 }

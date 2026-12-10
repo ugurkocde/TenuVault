@@ -91,7 +91,7 @@ The default setup includes the Intune permission pack, shared profile reads and 
 | --- | --- |
 | `User.Read` | Signs you in and reads your own basic profile. |
 | `Organization.Read.All` | Reads your organization's name and verified domains for the tenant overview. |
-| `GroupMember.Read.All` | Searches groups by name, reads group properties and membership counts, and checks whether referenced or selected groups exist. Used by OpenIntuneBaseline, promotion group mappings, Conflicts and hygiene, App Backup and notification group recipients. Included in new app registrations. |
+| `GroupMember.Read.All` | Searches groups by name, reads group properties and membership counts, and checks whether referenced or selected groups exist. Used by OpenIntuneBaseline, promotion group mappings, Conflicts and hygiene, App Backup and notification group recipients. Also used by Intune backups to save a snapshot of each group that assignments target, and by the restore wizard to check whether those groups still exist. Included in new app registrations. |
 | `Policy.Read.All` | Backs up Entra Conditional Access policies, named locations and authentication strengths, when the Conditional Access area is turned on under Entra ID for the tenant. Read only. See [Conditional Access backups](/backups/conditional-access/). |
 | `DeviceManagementConfiguration.ReadWrite.All` | Backs up and restores device configuration profiles, Settings Catalog and endpoint security policies, administrative templates, compliance policies, security baselines, Windows update profiles, assignment filters, policy sets, compliance notification templates and related configuration. Also reads certificate connectors and the Managed Google Play connection, which are backed up as records only and never written. The Managed Google Play record includes the user principal name of the admin who connected it. Also used by the OpenIntuneBaseline section to read, create and update the OIB policies you choose, and by Framework coverage to read and create Settings Catalog policies. |
 | `DeviceManagementApps.ReadWrite.All` | Backs up and restores apps, app categories, iOS app provisioning profiles, app configuration policies, app protection policies and Windows Information Protection policies for enrolled devices. |
@@ -104,6 +104,7 @@ The default setup includes the Intune permission pack, shared profile reads and 
 | `Mail.Send` (optional, only with `-IncludeNotifications`) | Sends notification email and [change reports](/reports/) as the signed-in admin (`POST /me/sendMail`). Not requested by default. Only notification channels of kind email and reports sent by email use it. |
 | `User.Read.All` (optional, only with `-IncludeNotifications`) | Reads mail address and user type of those group members so they can be addressed and guests excluded. Without it, Graph returns member objects with those fields empty and group recipients resolve to nobody. |
 | `AuditLog.Read.All` (optional, only with `-IncludeAuditLog`) | Reads Conditional Access, named location and authentication strength changes from the Entra audit log (`GET /auditLogs/directoryAudits`) for notification change watching, and to name who changed them in [change reports](/reports/). Not requested by default. Only ids, times, activity names, target names and the actor are used. For updates, the policy versions Graph includes in each event are compared in memory to name the settings that changed; the policy content and its values are never kept or sent. |
+| `Group.ReadWrite.All` (optional, with `-IncludeGroupRestore`, or with Entra ID restore access and the **Groups** area) | Recreates missing Entra groups from backup snapshots and restores their memberships when you confirm group changes. Remapping assignments to existing groups uses group read access. |
 
 :::note
 **About `Policy.Read.All`:** Conditional Access uses it to read policies, named locations and authentication strengths. Entra ID configuration backups also use it. Remove it only if neither selected service needs those reads.
@@ -215,6 +216,28 @@ To add group read to an existing registration:
 2. Select **Add a permission > Microsoft Graph > Delegated permissions**. Search for `GroupMember.Read.All` and select **Add permissions**.
 3. Select **Grant admin consent** for the tenant.
 4. In TenuVault, select **Check again** on the group access card or in **Settings > Services and permissions**. TenuVault refreshes the token without a new sign-in. If consent is still pending, wait a few minutes and check again. For hygiene, run a new scan after the check succeeds.
+
+## User and device restore (lab builds only)
+
+User and device backup and restore exist only in lab builds. These permissions are what user and device restore uses. Some are also used by release features listed elsewhere on this page; the user and device restore uses themselves exist only in lab builds. Recycle bin restore is admitted in lab builds, confirmed by a Graph round trip through an app-only lab connection, not yet by an app delegated run. Profile writes and device membership still wait for live lab evidence and stay blocked until a lab run confirms them. Nothing here is generally available.
+
+| Permission | Used for | Status |
+| --- | --- | --- |
+| `User.Read.All` (`a154be20-db9c-4678-8ab7-66f6cc099a59`) | Backup: reads users. | User backup is lab builds only. |
+| `Device.Read.All` (`951183d1-1a61-466f-a6d1-1fde911bfd95`) | Backup: reads Entra devices. | Device inventory backup is in release builds. Stable device keys are lab builds only. |
+| `DeviceManagementManagedDevices.Read.All` (`314874da-47d6-4978-88dc-cf0d37f0bb82`) | Backup (optional): device serial number, manufacturer and model, used later to match a re-registered device. Without it the backup still succeeds with a warning. Placeholder serial numbers such as "Defaultstring" are ignored for matching. | Lab builds only (device keys). |
+| `User.DeleteRestore.All` (`4bb440cd-2cf2-4f90-8004-aa2acd2537c5`) | Restore: restores a deleted user from the Entra recycle bin. Setup switch `-IncludeUserRestore`. | Lab builds only. Admitted, confirmed by a Graph round trip through an app-only lab connection, not yet by an app delegated run. |
+| `User.Create` (`d8ce6a2a-46ff-438e-96bc-020f23870a55`) | Restore: recreates a deleted user as a disabled account. No password is shown. | Lab builds only. |
+| `User.ReadUpdate.All` (`f8b099f1-a6ce-4e00-8fff-5f783ff4faeb`) | Restore: writes the saved profile fields. | Lab builds only. Waits for lab evidence. |
+| `GroupMember.ReadWrite.All` (`f81125ac-d3b7-4573-a3b2-7099cc39df9e`) | Restore: adds members back to groups, including devices. | Member re-add by restored ID is lab builds only. Device membership waits for lab evidence. |
+| `Group.ReadWrite.All` (`4e46008b-f24c-477d-8fff-7bb4ec7aafe0`) | Restore: recreates missing groups. Setup switch `-IncludeGroupRestore`. | Opt in. |
+| `RoleManagement.Read.Directory` (`741c54c3-0c1e-44a1-818b-3f97ab4e8c83`) | Restore: the recycle bin review checks that the user held no directory role. A missing permission blocks the restore. | Lab builds only. Fails closed when missing. |
+
+* `User.EnableDisableAccount.All` stays blocked. TenuVault never enables an account.
+* Licenses and managers are not restored.
+* Open question: Microsoft documents separate lifecycle permissions for some employee date fields. The lab run confirms whether `User.ReadUpdate.All` is enough to write `employeeHireDate` before profile restore is admitted.
+
+For these permissions the setup script adds only `User.DeleteRestore.All` with `-IncludeUserRestore` and `Group.ReadWrite.All` with `-IncludeGroupRestore`. Entra ID restore access with the **Groups** area also adds `GroupMember.ReadWrite.All`, `User.Read.All` and `RoleManagement.Read.Directory`. Add `User.Create`, `User.ReadUpdate.All` and `DeviceManagementManagedDevices.Read.All` in Entra if you need them, and grant admin consent. See [Restore Entra ID configuration](/restore/identity/#users-and-devices-lab-builds-only).
 
 ## See which feature permissions are granted
 

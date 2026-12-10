@@ -58,6 +58,9 @@ export function requiredFeatures(pathname: string, body: Record<string, unknown>
     }
     case "/api/restore-configuration":
       return body.operation === "update" ? ["replaceRestore"] : []
+    // Lab only: the identity recovery overview is read-only but shows Pro directory restore.
+    case "/api/identity-recovery":
+      return ["directoryRestore"]
     case "/api/restore-directory":
       // Saved-page cancellation, read-only reconciliation and local discard remain available after a plan ends.
       return body.action === "cancel" || body.action === "discard" || body.action === "reconcile" ? [] : ["directoryRestore"]
@@ -177,7 +180,7 @@ export function planGuard(planOf: (tenantId: string) => Promise<Plan | null>, ot
     // here and is never left to the request; saved results stay readable and exportable.
     const newCisAssessment = pathname === "/api/frameworks" && (body.action === "assess" || body.action === "assess-start") && typeof body.frameworkId === "string" && CIS_FRAMEWORKS.has(body.frameworkId)
     const metadataWrite = pathname === "/api/tenant-metadata/save" || pathname === "/api/tenant-metadata/delete"
-    const directoryRestore = pathname === "/api/restore-directory"
+    const directoryRestore = pathname === "/api/restore-directory" || pathname === "/api/identity-recovery"
     // Each tenant's plan is resolved once per request.
     const plans = new Map<string, Promise<Plan | null>>()
     const planFor = (tenantId: string) => {

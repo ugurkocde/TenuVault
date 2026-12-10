@@ -1,3 +1,7 @@
+import { extractAssignmentGroupIds, parseGroupResolutions, type GroupResolutionOutcome } from "../../../../shared/intune/assigned-groups"
+import { mapLimit } from "../../../../shared/map-limit"
+import { applyGroupResolutions, readAssignedGroups } from "~/lib/policies/group-restore"
+import { identityRestoreBlocker } from "~/lib/policies/identity-order"
 import { backupStoragePath } from "../../../../shared/backup-storage"
 import { auditUserFromToken, mainAuditSink } from "../../../../main/api/audit-sink"
 import { AuditEventType, type AuditJobItem } from "~/lib/audit/types"
@@ -113,6 +117,20 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Choose other connected tenants to copy to. Copies are created without assignments.' }, { status: 400 })
     }
 
+    let groupResolutions
+    try { groupResolutions = parseGroupResolutions(body.groupResolutions) }
+    catch (error) { return NextResponse.json({ error: error instanceof Error ? error.message : "Invalid group resolutions" }, { status: 400 }) }
+    if (groupResolutions.length && (!assignments || targetTenants)) {
+      return NextResponse.json({ error: "Group resolutions require restoring assignments in the backup's tenant." }, { status: 400 })
+    }
+    const groupChanges = groupResolutions.some(decision => decision.action !== "skip")
+    if (groupChanges && body.confirmGroupChanges !== true) {
+      return NextResponse.json({ error: "Confirm group changes before restoring." }, { status: 400 })
+    }
+    // Lab only: members are added under restored IDs, so identity restores must be settled before any write.
+    const identityBlocker = groupChanges ? await identityRestoreBlocker(tenantId) : undefined
+    if (identityBlocker) return NextResponse.json({ error: identityBlocker }, { status: 409 })
+
     let dependencyMappings
     try { dependencyMappings = parseDependencyMappings(body.dependencyMappings) }
     catch (error) { return NextResponse.json({ error: error instanceof Error ? error.message : "Invalid dependency mappings" }, { status: 400 }) }
@@ -132,6 +150,8 @@ export async function POST(request: NextRequest) {
     let skippedCount = 0
     let unchangedCount = 0
     let partialCount = 0
+    let groupResults: GroupResolutionOutcome[] = []
+    let groupWarnings: string[] = []
 
     const finish = (duration: number) => {
       const done = targetTenants
@@ -154,7 +174,8 @@ export async function POST(request: NextRequest) {
           skippedCount,
           unchangedCount,
           duration,
-          results
+          results,
+          ...(groupResults.length ? { groupResults, groupWarnings } : {}),
         }
       })
     }
@@ -207,7 +228,8 @@ export async function POST(request: NextRequest) {
     // can write to the backup container is trusted like an Intune admin, so every backup that names
     // this tenant supports each restore mode, and its manifest vouches for completeness and
     // fingerprints. A backup that records no tenant can only be restored as an unassigned copy.
-    const owned = await readOwnedBackup((name) => fetch(blobUrl(storageAccountName, name), { headers: storageHeaders(storageToken) }), backupId, tenantId, storageAccountName)
+    const readBlob = (name: string) => fetch(blobUrl(storageAccountName, name), { headers: storageHeaders(storageToken) })
+    const owned = await readOwnedBackup(readBlob, backupId, tenantId, storageAccountName)
     if (!owned.ok) return NextResponse.json({ error: owned.error }, { status: owned.status })
     if (!owned.owned && (mode === 'replace' || assignments)) return NextResponse.json({ error: UNTAGGED_BACKUP }, { status: 400 })
     const metadata = owned.metadata
@@ -254,6 +276,8 @@ export async function POST(request: NextRequest) {
     const auditProgress: { save?: (result: RestoreOutcome) => void; submitted?: (result: RestoreOutcome) => void } = {}
     const onProgress = (result: RestoreOutcome) => auditProgress.save?.(result)
     const onSubmitted = (result: RestoreOutcome) => auditProgress.submitted?.(result)
+    const graph = graphCaller(graphToken, fetch, { tenant: tenantId, refreshToken: () => getAccessToken(tenantId, appId, clientSecret, "https://graph.microsoft.com/.default", true) })
+    const granted = grantedPermissions(graphToken)
     const targets: Array<{ restorer: Restorer; graphToken: string; targetTenantId?: string }> = targetTenants
       ? await Promise.all((targetTenants as Array<{ tenantId: string; appId: string }>).map(async (target, index) => {
           const targetToken = await getAccessToken(target.tenantId, target.appId, clientSecret, "https://graph.microsoft.com/.default")
@@ -264,7 +288,7 @@ export async function POST(request: NextRequest) {
               { mode: 'copy', assignments: false, prefix: prefix ?? '', crossTenant: true, repairScope: repairScope(target.tenantId), granted: grantedPermissions(targetToken), clientId: target.appId, operationId: correlated, auditProgress: onProgress, auditSubmitted: onSubmitted }),
           }
         }))
-      : [{ graphToken, restorer: new Restorer(graphCaller(graphToken, fetch, { tenant: tenantId, refreshToken: () => getAccessToken(tenantId, appId, clientSecret, "https://graph.microsoft.com/.default", true) }), { mode, assignments, ...(prefix ? { prefix } : {}), guardedRunId: typeof body.guardedRunId === "string" ? body.guardedRunId : undefined, approvalContext: requesterContext(graphToken, tenantId, body.justification), repairScope: repairScope(tenantId), granted: grantedPermissions(graphToken), clientId: appId, operationId: correlated, auditProgress: onProgress, auditSubmitted: onSubmitted }) }]
+      : [{ graphToken, restorer: new Restorer(graph, { mode, assignments, ...(prefix ? { prefix } : {}), guardedRunId: typeof body.guardedRunId === "string" ? body.guardedRunId : undefined, approvalContext: requesterContext(graphToken, tenantId, body.justification), repairScope: repairScope(tenantId), granted, clientId: appId, operationId: correlated, auditProgress: onProgress, auditSubmitted: onSubmitted }) }]
     try {
       if (dependencyMappings.length) for (const { restorer } of targets) await restorer.mapDependencies(dependencyMappings)
     } catch (error) {
@@ -275,6 +299,26 @@ export async function POST(request: NextRequest) {
     const checked = checkRestoreManifest(metadata, backupId, paths, restoreType !== 'selective')
     if (!checked.ok) return NextResponse.json({ error: checked.error }, { status: 400 })
     const manifest = checked.manifest
+    if (groupResolutions.length) {
+      if (groupChanges) {
+        // Only resolve groups assigned to an item selected for this run, using verified backup data.
+        const referenced = new Set<string>()
+        await mapLimit(paths, 6, async path => {
+          try {
+            const snapshot = await readSnapshot(path, storageAccountName, storageToken, manifest?.get(path))
+            for (const id of extractAssignmentGroupIds(snapshot)) referenced.add(id)
+          } catch { /* The regular restore loop reports the unreadable snapshot. */ }
+        })
+        if (groupResolutions.some(decision => decision.action !== "skip" && !referenced.has(decision.sourceGroupId))) {
+          return NextResponse.json({ error: "Resolve only Entra groups assigned to selected backup items." }, { status: 400 })
+        }
+      }
+      const assignedGroups = groupChanges ? await readAssignedGroups(readBlob, backupId, metadata) : null
+      const applied = await applyGroupResolutions(graph, groupResolutions, assignedGroups, granted, tenantId)
+      targets[0]!.restorer.mapGroups(applied.mappings)
+      groupResults = applied.results
+      groupWarnings = applied.warnings
+    }
 
     const progress = progressId ? startProgress(progressId, (paths.length + backupOnly.size) * targets.length) : null
     preparationFailed = undefined

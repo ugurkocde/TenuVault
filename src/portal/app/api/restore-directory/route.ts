@@ -1,5 +1,5 @@
 import { backupOnlyRestoreMessage } from "../../../../shared/intune/restore-availability"
-import { APPLICATION_REVIEW_FOLDERS, DIRECTORY_REVIEW_FOLDERS, PRIVILEGED_REVIEW_FOLDERS } from "../../../../shared/intune/directory-review-folders"
+import { APPLICATION_REVIEW_FOLDERS, DEVICE_REVIEW_FOLDER, DIRECTORY_REVIEW_FOLDERS, PRIVILEGED_REVIEW_FOLDERS } from "../../../../shared/intune/directory-review-folders"
 import { PlanRequired } from "../../../../shared/plans"
 import { NextResponse, type NextRequest } from "next/server"
 import { backupStoragePath } from "../../../../shared/backup-storage"
@@ -30,12 +30,12 @@ export async function POST(request: NextRequest) {
       return action === "reconcile" ? outcomeResponse(result) : NextResponse.json(result)
     } catch (error) { return NextResponse.json({ error: error instanceof Error ? error.message : "The saved directory page could not be read." }, { status: 409 }) }
   }
-  if (![tenantId, appId, clientSecret, storageAccountName, backupId, path].every(value => typeof value === "string" && value) || !/^[a-zA-Z0-9_-]+$/.test(backupId) || !validPolicyPath(path, backupId) || !["preview", "restore", "cancel", "resume", "reconcile", "discard"].includes(action) || !["object", "relationships"].includes(body.stage)) return NextResponse.json({ error: "Choose one directory object from this backup." }, { status: 400 })
+  if (![tenantId, appId, clientSecret, storageAccountName, backupId, path].every(value => typeof value === "string" && value) || !/^[a-zA-Z0-9_-]+$/.test(backupId) || !validPolicyPath(path, backupId) || !["preview", "restore", "cancel", "resume", "reconcile", "discard", "confirm-device"].includes(action) || !["object", "relationships"].includes(body.stage)) return NextResponse.json({ error: "Choose one directory object from this backup." }, { status: 400 })
   const folder = path.split("/")[1] ?? ""
   const backupOnly = backupOnlyRestoreMessage(folder)
   if (backupOnly) return NextResponse.json({ error: backupOnly }, { status: 422 })
   const type = typeForFolder(folder)
-  if (!type || !DIRECTORY_REVIEW_FOLDERS.includes(type.folder) || (!APPLICATION_REVIEW_FOLDERS.includes(type.folder) && !PRIVILEGED_REVIEW_FOLDERS.includes(type.folder) && ["none", "metadata"].includes(restoreCapability(type)))) return NextResponse.json({ error: "This type remains backup-only." }, { status: 409 })
+  if (!type || !DIRECTORY_REVIEW_FOLDERS.includes(type.folder) || (type.folder !== DEVICE_REVIEW_FOLDER && !APPLICATION_REVIEW_FOLDERS.includes(type.folder) && !PRIVILEGED_REVIEW_FOLDERS.includes(type.folder) && ["none", "metadata"].includes(restoreCapability(type)))) return NextResponse.json({ error: "This type remains backup-only." }, { status: 409 })
   const perform = async (signal?: AbortSignal) => {
     signal?.throwIfAborted()
     const storageToken = await token(tenantId, appId, clientSecret, "https://storage.azure.com/.default")
@@ -45,7 +45,7 @@ export async function POST(request: NextRequest) {
     if (!owned.ok) return NextResponse.json({ error: owned.error }, { status: owned.status })
     if (action === "preview" && typeof body.previousRunId === "string") await directoryRestoreVerifyOwner(tenantId, body.previousRunId)
     const restore = { path, snapshot: owned.snapshot, origin: owned.origin, runId: typeof body.runId === "string" ? body.runId : undefined } as const
-    const result = await directoryRestoreRequest(tenantId, restore, { action, options: { stage: body.stage, exactMembers: body.exactMembers === true, exactOwners: body.exactOwners === true, ...(typeof body.previousRunId === "string" ? { previousRunId: body.previousRunId } : {}) }, fingerprint: body.fingerprint, approvals: body.approvals }, async name => {
+    const result = await directoryRestoreRequest(tenantId, restore, { action, options: { stage: body.stage, exactMembers: body.exactMembers === true, exactOwners: body.exactOwners === true, ...(typeof body.previousRunId === "string" ? { previousRunId: body.previousRunId } : {}) }, fingerprint: body.fingerprint, approvals: body.approvals, ...(typeof body.candidateId === "string" ? { candidateId: body.candidateId } : {}) }, async name => {
       const response = await read(name)
       if (!response.ok) throw new Error("A backup relationship shard could not be read.")
       signal?.throwIfAborted()
@@ -54,6 +54,7 @@ export async function POST(request: NextRequest) {
     return action === "restore" ? outcomeResponse(result) : NextResponse.json(result)
   }
   try {
+    if (action === "confirm-device" && (typeof body.runId !== "string" || folder !== DEVICE_REVIEW_FOLDER)) throw new Error("Review this device first.")
     if (action === "restore" || action === "resume") {
       if (typeof body.runId !== "string") throw new Error("Review this directory object first.")
       const result = await directoryRestoreOperation(tenantId, body.runId, perform)

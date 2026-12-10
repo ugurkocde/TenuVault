@@ -19,6 +19,7 @@ import { directoryRestoreRetryAppMetadataRemoval, directoryRestoreUnfinished, se
 import { IdentityRestoreService } from "./restore/service"
 import { restoreSignIn } from "./restore/restore-actor"
 import { RecoveryAccounts } from "./restore/safety-resolvers"
+import { setObjectIdMapStore } from "./restore/object-id-map"
 import { restoreSafetyRoutes } from "./restore/routes"
 import { setIdentityRestorePreviews, setIdentityRestoreDispatch } from "./restore/dispatch"
 import { importLargeArchive, reviewLargeArchive, saveArchiveResponse } from "./backup/large-archive"
@@ -198,8 +199,12 @@ function routeToastActivation(activation: BackupToastActivation): void {
 if (__TV_LAB_BUILD__) {
   app.setName("TenuVault Lab")
   app.setAppUserModelId("com.tenuvault.desktop.lab")
-  app.setPath("userData", join(app.getPath("appData"), "TenuVault Lab"))
-  app.setPath("sessionData", app.getPath("userData"))
+  // An explicit --user-data-dir (smoke runs, screenshot scripts) keeps its own profile, as in the
+  // production build, so a throwaway profile never opens the real Lab profile.
+  if (!app.commandLine.hasSwitch("user-data-dir")) {
+    app.setPath("userData", join(app.getPath("appData"), "TenuVault Lab"))
+    app.setPath("sessionData", app.getPath("userData"))
+  }
 } else if (useToastActivator) {
   app.setAppUserModelId("com.tenuvault.desktop")
   app.setToastActivatorCLSID("{DA355A15-77F2-40D3-AB4C-19A7C416B97F}")
@@ -655,6 +660,7 @@ async function bootstrap(): Promise<void> {
     if (!plan || !allows(plan, "replaceRestore")) throw new PlanRequired("replaceRestore")
   })
   const directoryStore = new DirectoryRestoreStore(join(userData, "directory-restore"), cipher)
+  setObjectIdMapStore(directoryStore)
   setIdentityRestorePreviews(identityRestore)
   setIdentityRestoreDispatch((tenant, request) => identityRestore.restore(tenant, request))
 
