@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest'
+import { compareObjects } from '../src/portal/app/api/detect-drifts/route'
 import type { Drift, DriftResult, SettingNames } from '../src/shared/intune/drift'
 import { definitionIdsIn, formatValue, settingLabel } from '../src/shared/intune/drift-format'
 import { driftCsv, driftExportName, driftJson } from '../src/shared/intune/drift-export'
@@ -112,6 +113,35 @@ describe('Drift export', () => {
       coverageNotices: expect.arrayContaining([expect.stringContaining(notice)]),
       counts: { deleted: 1 },
     })
+  })
+
+  it('redacts a leaf OMA-URI value whose parent setting is encrypted, and keeps plain OMA values', () => {
+    const oma = (secretValue: string, plainValue: string, flags: { secretFlag?: boolean } = {}) => ({
+      omaSettings: [
+        { displayName: 'Lab Key', omaUri: './Lab/Key', ...(flags.secretFlag === false ? {} : { isEncrypted: true }), value: secretValue },
+        { displayName: 'Lab Mode', omaUri: './Lab/Mode', isEncrypted: false, value: plainValue },
+      ],
+    })
+    const changes = compareObjects(oma('old-leaf-secret', 'plain-before'), oma('new-leaf-secret', 'plain-after'))
+    // The shape the export receives: a leaf change, with the flag only on the parent setting.
+    expect(changes.map((change) => change.field)).toEqual(['omaSettings[Lab Key].value', 'omaSettings[Lab Mode].value'])
+    const exported = result([drift({ configName: 'Lab OMA', changes })], NAMES)
+    const csv = driftCsv(exported)
+    const json = driftJson(exported, 'Lab Tenant')
+    for (const text of [csv, json]) {
+      expect(text).not.toMatch(/old-leaf-secret|new-leaf-secret/)
+      expect(text).toContain('[redacted]')
+      expect(text).toContain('plain-before')
+      expect(text).toContain('plain-after')
+    }
+    const [secret, plain] = JSON.parse(json).items[0].settings
+    expect(secret).toMatchObject({ before: '[redacted]', after: '[redacted]', beforeRaw: '[redacted]', afterRaw: '[redacted]' })
+    expect(plain).toMatchObject({ before: 'plain-before', after: 'plain-after', beforeRaw: 'plain-before', afterRaw: 'plain-after' })
+
+    // A backup that read back without the flag on one side is still secret.
+    const oneSided = compareObjects(oma('old-leaf-secret', 'same', { secretFlag: false }), oma('new-leaf-secret', 'same'))
+    const text = driftCsv(result([drift({ changes: oneSided })], NAMES)) + driftJson(result([drift({ changes: oneSided })], NAMES), 'Lab Tenant')
+    expect(text).not.toMatch(/old-leaf-secret|new-leaf-secret/)
   })
 
   it('keeps secret values out of the CSV and JSON files', () => {

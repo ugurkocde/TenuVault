@@ -50,7 +50,8 @@ function redactedValue(field: string, value: unknown): unknown {
 
 function settingRows(drift: Drift, names: DriftResult["settingNames"]) {
   return (drift.changes ?? []).map((original) => {
-    const change = { ...original, oldValue: redactedValue(original.field, original.oldValue), newValue: redactedValue(original.field, original.newValue) }
+    const secret = (value: unknown) => original.secret === true && value !== undefined && value !== null ? REDACTED : redactedValue(original.field, value)
+    const change = { ...original, oldValue: secret(original.oldValue), newValue: secret(original.newValue) }
     const { label, path, definitionId, property } = settingLabel(change, names)
     return {
       setting: label,
