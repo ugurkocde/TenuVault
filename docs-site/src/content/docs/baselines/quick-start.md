@@ -206,7 +206,7 @@ The confirmation lists where the policies go, for example "40 device policies: P
 Pro and MSP. **Assignments** changes the assignments of OIB policies that are already deployed:
 
 1. **Platforms**: choose the platforms, as in Existing Deployment.
-2. **Policies**: TenuVault finds the deployed OIB policies the same way Existing Deployment matches them. Policies the tenant does not have, and policies that match more than one tenant policy, are not listed. Each policy shows whether it is a device or user policy.
+2. **Policies**: TenuVault finds the deployed OIB policies the same way Existing Deployment matches them. Policies the tenant does not have, and policies that match more than one tenant policy, are not listed. Each policy shows whether it is a device or user policy. Search the list by policy name, and filter it with the **All**, **Device** and **User** chips (an **Unmarked** chip appears when some policies carry no scope marker). **Select all** selects only the policies currently shown, and the action bar says how many selected policies a filter hides.
 3. **Review and assign**: choose **Add to the current assignments** or **Replace the current assignments**, then the groups and filters. The review reads the current assignments of each policy and shows them next to the assignments after the change. Policies already assigned that way are left alone.
 
 * **Add** keeps what each policy is assigned to and adds the groups. A group already assigned gets the filter you chose for its platform, or keeps its own filter when you chose none. If you include a group the policy excludes, both stay and the exclusion wins; the result says so.
