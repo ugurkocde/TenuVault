@@ -155,8 +155,11 @@ export class DirectoryRestoreService {
     try {
       for (const page of this.savedPages(tenant)) for (const { run } of this.history(page)) {
         if (run.tenant.toLowerCase() !== restoreTenantKey(tenant)) continue
-        // Directory object IDs are unique across users and groups.
-        if (run.entries.some(entry => entry.step.directory?.action === "create" && entry.step.operation === "create" && entry.acknowledged === true && entry.targetId?.toLowerCase() === objectId.toLowerCase() && Number.isFinite(entry.acknowledgedAt) && entry.acknowledgedAt! <= now && now < entry.acknowledgedAt! + DIRECTORY_REPLICATION_WINDOW_MS)) return true
+        // Directory object IDs are unique across users and groups. An object restored from the recycle
+        // bin keeps its ID and replicates like a new one, so an applied recycle restore counts too.
+        const created = (entry: typeof run.entries[number]) => entry.step.directory?.action === "create" && entry.step.operation === "create"
+        const recycled = (entry: typeof run.entries[number]) => entry.step.directory?.action === "recycle" && entry.state === "applied"
+        if (run.entries.some(entry => (created(entry) || recycled(entry)) && entry.acknowledged === true && entry.targetId?.toLowerCase() === objectId.toLowerCase() && Number.isFinite(entry.acknowledgedAt) && entry.acknowledgedAt! <= now && now < entry.acknowledgedAt! + DIRECTORY_REPLICATION_WINDOW_MS)) return true
       }
     } catch (error) { if (isRestorePersistenceError(error)) throw error }
     return false
