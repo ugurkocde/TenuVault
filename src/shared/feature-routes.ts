@@ -40,7 +40,8 @@ export const FEATURE_ROUTES = {
   "/api/notifications": { feature: "notifications" },
   "/api/standards": { feature: "customizations", prefixes: { "standard-": "goldenStandards" } },
   "/api/custom-baselines": { feature: "customBaselines" },
-  "/api/reports": { feature: "changeReports" },
+  // Deleting a stored report stays possible after a downgrade: it only discards local evidence.
+  "/api/reports": { feature: "changeReports", recovery: ["remove-report"] },
   // Deleting the copies a drill created stays possible after a downgrade, like a rollback.
   "/api/recovery-drill": { feature: "recoveryDrill", recovery: ["delete-copies"] },
   "/api/cis-remediation": {

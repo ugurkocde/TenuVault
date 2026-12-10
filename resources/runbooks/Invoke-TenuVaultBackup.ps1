@@ -2626,7 +2626,7 @@ function Test-TvExportCoverage {
 }
 
 function Get-TvSummaryLine {
-    param([Parameter(Mandatory)][object]$Report, [switch]$Reason, [switch]$Export)
+    param([Parameter(Mandatory)][object]$Report, [switch]$Reason)
     $s = $Report.summary
     $total = $s.added + $s.modified + $s.deleted
     $notes = @()
@@ -2636,7 +2636,6 @@ function Get-TvSummaryLine {
     foreach ($entry in @($Report.comparison.inventory | Where-Object { $_ })) {
         if ($entry.status -ne "complete") { $notes += "$($entry.folder): inventory comparison was not performed." }
     }
-    if ($Export -and $Report.comparison -and -not (Test-TvExportCoverage $Report)) { $notes = @() }
     $suffix = if ($notes.Count) { " " + ($notes -join " ") } else { "" }
     if ($total -eq 0) { if ($notes.Count) { return $notes -join " " }; return "No changes between the two backups." }
     $parts = @()
@@ -2671,6 +2670,8 @@ function Get-TvReportFileName {
     return $parts -join "-"
 }
 
+$script:NoMatchingEvent = "No matching audit event in this window"
+$script:NoMatchingEventPartial = "No matching audit event in the part of the audit log that could be read"
 $script:ChangeLabels = @{ added = "Added"; modified = "Changed"; deleted = "Deleted" }
 $script:ChangeOrder = @{ deleted = 0; modified = 1; added = 2 }
 $script:SeverityOrder = @{ critical = 0; warning = 1; info = 2 }
@@ -2796,6 +2797,7 @@ function New-TvChangeReport {
         values = [bool]$Options.IncludeValues
         warnings = @($Drift.warnings | Select-Object -First 50)
     }
+    if ($hasAudit -and $Audit.Incomplete) { $report.audit.incomplete = $true }
     if ($Drift.baselineByFolder) { $report.comparison.baselineByFolder = $Drift.baselineByFolder }
     if ($BackupProfile) { $report.profile = $BackupProfile }
     if ($Drift.unknownTypes.Count) { $report.comparison.unknownTypes = @($Drift.unknownTypes) }
@@ -2830,7 +2832,7 @@ function ConvertTo-TvReportMarkdown {
     $lines.Add("- From backup: $($Report.from.id) ($(Get-TvReportTime $Report.from.timestamp))")
     $lines.Add("- To backup: $($Report.to.id) ($(Get-TvReportTime $Report.to.timestamp))")
     $lines.Add("- Generated: $(Get-TvReportTime $Report.generatedAt)$(if ($Report.trigger -eq 'scheduled') { ' after a scheduled backup' })")
-    $lines.Add("- Summary: $(& $md (Get-TvSummaryLine $Report -Export))")
+    $lines.Add("- Summary: $(& $md (Get-TvSummaryLine $Report))")
     $auditNote = Get-TvPublicAuditNote $Report.audit.note
     if ($auditNote) { $lines.Add("- Audit log: $(& $md $auditNote)") }
     if (-not $Report.values) { $lines.Add("- Setting values are left out of this report.") }
@@ -2858,7 +2860,7 @@ function ConvertTo-TvReportMarkdown {
             if ($item.Contains("restoreFrom")) { $lines.Add("- Previous version in backup: $($item.restoreFrom)") }
             if ($item.Contains("likelyRestoredCopy")) { $lines.Add("- Likely a copy made by a restore") }
             foreach ($event in @($item.activity)) { $lines.Add("- $(& $md (Get-TvActivityLine $event))") }
-            if (-not @($item.activity).Count -and $Report.audit.status -eq "included") { $lines.Add("- No matching audit event in this window") }
+            if (-not @($item.activity).Count -and $Report.audit.status -eq "included") { $lines.Add("- $(if ($Report.audit.incomplete) { $script:NoMatchingEventPartial } else { $script:NoMatchingEvent })") }
             $lines.Add("")
             if (@($item.settings).Count) {
                 if (-not $Report.values) {
@@ -3001,7 +3003,7 @@ function ConvertTo-TvReportItemHtml {
     $activity = ""
     if (@($Item.activity).Count) {
         $activity = '<ul class="activity">' + ((@($Item.activity) | ForEach-Object { "<li>$(Get-TvHtmlText (Get-TvActivityLine $_))</li>" }) -join "") + '</ul>'
-    } elseif ($Report.audit.status -eq "included") { $activity = '<p class="activity unknown">No matching audit event in this window.</p>' }
+    } elseif ($Report.audit.status -eq "included") { $activity = "<p class=`"activity unknown`">$(if ($Report.audit.incomplete) { $script:NoMatchingEventPartial } else { $script:NoMatchingEvent }).</p>" }
     $cell = {
         param($value, $kind)
         if ($null -eq $value -or $value -ceq "Not set") { return '<td class="empty">Not set</td>' }
@@ -3070,7 +3072,7 @@ function ConvertTo-TvReportHtml {
     $margin = { param($box, $content, $extra) "@$box { content: $content; font-family: $($script:ReportFontStack); font-size: 6.5pt; color: var(--muted); $extra }" }
     $pageBoxes = "@page {`n  $(& $margin 'top-left' (Get-TvCssString $title 90) 'vertical-align: bottom; padding-bottom: 1.6mm; border-bottom: 0.2mm solid var(--rule); width: 130mm; font-weight: 700; color: var(--strong);')`n  $(& $margin 'top-right' (Get-TvCssString $Report.tenantName 40) 'vertical-align: bottom; padding-bottom: 1.6mm; border-bottom: 0.2mm solid var(--rule); width: 50mm; text-align: right;')`n  $(& $margin 'bottom-left' (Get-TvCssString $footer 76) 'vertical-align: top; padding-top: 2.4mm; border-top: 0.2mm solid var(--rule); width: 130mm;')`n  $(& $margin 'bottom-right' '"Page " counter(page) " of " counter(pages)' 'vertical-align: top; padding-top: 2.4mm; border-top: 0.2mm solid var(--rule); width: 50mm; text-align: right;')`n}"
     $head = "<!doctype html><html lang=`"en`"><head><meta charset=`"utf-8`"><meta http-equiv=`"Content-Security-Policy`" content=`"default-src 'none'; style-src 'unsafe-inline'; img-src data:`"><title>$(Get-TvHtmlText $title)</title><style>$($script:ReportRootVariables)$($script:ReportStyle)$pageBoxes</style></head><body>"
-    return "$head`n$header`n$tiles`n<p class=`"lead`">$(Get-TvHtmlText (Get-TvSummaryLine $Report -Export))</p>`n$callouts$empty$sections$other$warnings$provenance`n</body></html>"
+    return "$head`n$header`n$tiles`n<p class=`"lead`">$(Get-TvHtmlText (Get-TvSummaryLine $Report))</p>`n$callouts$empty$sections$other$warnings$provenance`n</body></html>"
 }
 
 # The email summary the watcher sends (mirror reportEmail in src/main/features/reports): the
@@ -3100,9 +3102,9 @@ function Get-TvReportEmail {
         $detail = $_.type
         if (@($_.settings).Count) { $detail += ", $count $(if ($_.change -eq 'modified') { 'changed ' })$(if ($count -eq 1) { 'setting' } else { 'settings' })" }
         $entry = [ordered]@{ title = Get-TvEmailText "$($verbs[$_.change]): $($_.name)" 600; detail = Get-TvEmailText $detail 600 }
-        $first = @($_.activity) | Select-Object -First 1
-        if ($first -and $first.who) { $entry.actor = Get-TvEmailText $first.who 600 }
-        if ($first) { $entry.at = $first.at }
+        $latest = @($_.activity) | Select-Object -Last 1
+        if ($latest -and $latest.who) { $entry.actor = Get-TvEmailText $latest.who 600 }
+        if ($latest) { $entry.at = $latest.at }
         $entry
     })
     # The summary is capped by the watcher. Keep coverage in bounded facts as well.
@@ -3407,28 +3409,31 @@ function Read-TvReportAudit {
     [void]$seen.Add($start.AbsoluteUri)
     $changes = [System.Collections.Generic.List[object]]::new()
     $pages = 0
+    $failure = $null
     try {
-        while ($next -and $pages -lt 200 -and $changes.Count -le 2000) {
+        while ($next -and $pages -lt 200) {
             $pages++
             $page = Invoke-TvGraphGet $next $GraphToken
             $next = Test-TvGraphListPage $page $start $seen
             foreach ($raw in $page["value"]) { $change = ConvertFrom-TvAuditEvent $raw; if ($change) { $changes.Add($change) } }
         }
     } catch {
+        $failure = "The Intune audit log could not be read: $(Get-TvSafeError $_.Exception.Message)"
         if ($_.Exception -is [TvHttpError]) {
-            if ($_.Exception.Status -eq 403) { return @{ Error = "Microsoft Graph returned 403 for the Intune audit log. The cloud backup identity needs DeviceManagementApps.Read.All." } }
-            if ($_.Exception.Status -eq 429) { return @{ Error = $script:CloudThrottledNote } }
+            if ($_.Exception.Status -eq 403) { $failure = "Microsoft Graph returned 403 for the Intune audit log. The cloud backup identity needs DeviceManagementApps.Read.All." }
+            if ($_.Exception.Status -eq 429) { $failure = $script:CloudThrottledNote }
         }
-        return @{ Error = "The Intune audit log could not be read: $(Get-TvSafeError $_.Exception.Message)" }
     }
-    $note = $null
-    if ($changes.Count -gt 2000) { $note = "More than 2000 Intune audit events in this window; not all of them were read, so some changes may have no actors." }
-    elseif ($next) { $note = "The Intune audit log was not read to the end of this window, so some changes may have no actors." }
-    # Unordered pages: the oldest events are kept, so the report still names who started the changes.
-    # Use the original index for ties: Sort-Object -Stable is unavailable in Windows PowerShell 5.1.
-    $indexed = for ($i = 0; $i -lt $changes.Count; $i++) { @{ Change = $changes[$i]; Index = $i } }
-    $kept = @($indexed | Sort-Object -Property @{ Expression = { [string]$_.Change.at } }, @{ Expression = { $_.Index } } | Select-Object -First 2000 | ForEach-Object { $_.Change })
-    return @{ Changes = $kept; Note = $note }
+    # A page that fails after others were read keeps those events, so the report still names who it can.
+    if ($failure) {
+        if (-not $changes.Count) { return @{ Error = $failure } }
+        $punctuation = if ($failure -match '[.!?]$') { "" } else { "." }
+        return @{ Changes = @($changes); Note = "$failure$punctuation The events read before that are kept, but some changes may have no actors."; Incomplete = $true }
+    }
+    # Pages are unordered, so every event is kept: the report decides which ones belong to an item,
+    # and only its other activity is capped.
+    if ($next) { return @{ Changes = @($changes); Note = "The Intune audit log was not read to the end of this window, so some changes may have no actors."; Incomplete = $true } }
+    return @{ Changes = @($changes); Note = $null }
 }
 
 # After a successful backup: the report of what changed since the previous complete backup,
