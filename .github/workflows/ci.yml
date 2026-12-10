@@ -119,6 +119,15 @@ jobs:
         timeout-minutes: 5
         run: xvfb-run -a npm run smoke -- out/smoke
 
+      # The lab build reads license health from a loopback origin; the smoke serves a stand-in there.
+      - name: Lab smoke test
+        timeout-minutes: 10
+        env:
+          TENUVAULT_SMOKE_LAB: "1"
+        run: |
+          npm run dist:lab
+          TENUVAULT_SMOKE_APP="$PWD/dist-lab/linux-unpacked/tenuvault-desktop" xvfb-run -a node scripts/smoke.mjs out/smoke-lab
+
       - name: Upload screenshots
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
