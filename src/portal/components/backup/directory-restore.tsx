@@ -15,6 +15,7 @@ import type { DirectoryOptions } from "../../../main/restore/directory-service"
 import type { DirectoryReview } from "../../../main/restore/directory-9a"
 import { APPLICATION_REVIEW_FOLDERS, PRIVILEGED_REVIEW_FOLDERS, PRIVILEGED_RESTORE_BLOCKER } from "../../../shared/intune/directory-review-folders"
 import { directoryPageUnresolved } from "../../../shared/intune/directory-page-state"
+import { entraUserLink, inTenant } from "../../../shared/intune/admin-links"
 
 type SavedDirectoryPage = { runId: string; path: string }
 type DirectoryOutcome = { key: string; state: string; reason?: string; targetId?: string; retryAt?: number; deferralCause?: "throttle" | "proxy" | "role" | "authentication" | "replication" }
@@ -74,12 +75,16 @@ function directoryOutcomeStatus({ state, deferralCause, retryAt }: DirectoryOutc
   return "Deferred before dispatch. Resume to continue."
 }
 
-function DirectoryOutcomeList({ outcomes, rows }: { outcomes: DirectoryOutcome[]; rows?: Review["rows"] }) {
-  return <div className="space-y-2" aria-label="Directory page results">{outcomes.map(outcome =>
-    <p key={outcome.key} className="break-all">
-      {rows?.find(row => row.key === outcome.key)?.review.privilege ?? "Change"}: {directoryOutcomeStatus(outcome)} {outcome.targetId && <>Target ID: {outcome.targetId}. </>}{outcome.reason}
+function DirectoryOutcomeList({ outcomes, rows, tenantId }: { outcomes: DirectoryOutcome[]; rows?: Review["rows"]; tenantId: string }) {
+  return <div className="space-y-2" aria-label="Directory page results">{outcomes.map(outcome => {
+    const row = rows?.find(entry => entry.key === outcome.key)?.review
+    // A recreated user has no sign-in until an admin sets it up in Entra.
+    const link = outcome.state === "applied" && row?.privilege === "create" && row.resource.type === "user" && outcome.targetId ? entraUserLink(outcome.targetId) : undefined
+    return <p key={outcome.key} className="break-all">
+      {row?.privilege ?? "Change"}: {directoryOutcomeStatus(outcome)} {outcome.targetId && <>Target ID: {outcome.targetId}. </>}{outcome.reason}
+      {link && <> <a href={inTenant(link.url, tenantId)} onClick={event => { event.preventDefault(); void bridge.app.openExternal(inTenant(link.url, tenantId)) }} className="text-blue-800 underline">Reset sign-in in Microsoft Entra</a></>}
     </p>
-  )}</div>
+  })}</div>
 }
 
 const directoryFolderLabels: Record<string, string> = {
@@ -272,7 +277,7 @@ export function PendingDirectoryRestores({ tenant, active = true }: { tenant: Ba
       })}</ul>}
       {outcomes.length > 0 && <div className="max-h-48 overflow-auto rounded-lg border border-border/70 bg-card/80 px-3 py-2 text-xs text-foreground">
         {outcomeLabel && <p className="mb-1 font-medium">{outcomeLabel}</p>}
-        <DirectoryOutcomeList outcomes={outcomes} rows={reviewRows} />
+        <DirectoryOutcomeList outcomes={outcomes} rows={reviewRows} tenantId={tenantId} />
       </div>}
       {message && <p role="status" aria-live="polite" className="text-xs leading-relaxed">{message}</p>}
     </NoticeCard>
@@ -445,7 +450,7 @@ export function DirectoryRestore({ tenant, backupId, path, active = true, plan =
         </div>}
         {!privileged && <div className="flex flex-wrap gap-2"><Button size="sm" disabled={busy || review.discarded || !selected} onClick={() => void send("restore")}>Execute approved changes or resume page</Button>{busy && activeRestore === review.runId && <Button size="sm" variant="outline" onClick={() => void send("cancel")}>Cancel directory restore</Button>}</div>}
       </>}
-      {outcomes.length > 0 && <DirectoryOutcomeList outcomes={outcomes} rows={review?.rows} />}
+      {outcomes.length > 0 && <DirectoryOutcomeList outcomes={outcomes} rows={review?.rows} tenantId={tenant.credentials.tenantId} />}
       {folder === "Applications" && <AppMetadataRemovalNotice tenantId={tenant.credentials.tenantId} result={removal} />}
       {references.length > 0 && <div className="space-y-2"><p>Policies that still reference old IDs need review:</p>{references.map((reference, index) => <p className="break-all" key={index}>{reference.path}, {reference.property}. Old ID: {reference.mapping.source}. New ID: {reference.mapping.target}.</p>)}</div>}
       <p role="status" aria-live="polite">{message}</p>

@@ -11794,6 +11794,7 @@
       "actions": [
         "create",
         "update",
+        "profile",
         "recycle",
         "invite",
         "manager",
@@ -11826,6 +11827,19 @@
           ],
           "documentation": "https://learn.microsoft.com/en-us/graph/api/user-update?view=graph-rest-1.0",
           "blocker": ""
+        },
+        {
+          "action": "profile",
+          "method": "PATCH",
+          "path": "users/{id}",
+          "delegated": [
+            "User.ReadUpdate.All"
+          ],
+          "application": [
+            "User.ReadUpdate.All"
+          ],
+          "documentation": "https://learn.microsoft.com/en-us/graph/api/user-update?view=graph-rest-1.0",
+          "blocker": "Profile restore waits for live lab evidence."
         },
         {
           "action": "account state",
