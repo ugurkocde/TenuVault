@@ -11,7 +11,7 @@ Restore supported [Conditional Access policies, named locations and authenticati
 
 Directory restore for Entra ID groups is included in TenuVault Pro and MSP. Open **Settings** > **Services and permissions** > **Entra ID** and expand **Areas and access** to enable **Groups** and review its restore permissions.
 
-In the backup's **Restore** tab, eligible group rows say **Groups are restored one at a time in a review step.** Select **Review this group** to open the review for that group. Approve each proposed change individually.
+In the backup's **Restore** tab, eligible group rows say **Groups are restored one at a time in a review step.** Select **Review this group** to open the review for that group. The review has two steps, **Bring back** the group and then **Members and owners**. Select **Preview directory changes** to list each change as a plain sentence. Each row has one **Approve** checkbox, and the **This approves** list under it names everything that approval covers. A blocked row shows its reason and has no checkbox. There is no approve-all. **Details** holds the technical values. When a fully approved step finishes, the review moves to the next step.
 
 You can recreate an eligible cloud security group with its saved name and alias, or restore a nonempty description on an existing group. You can add ordinary users as members or owners. To remove members absent from the backup, choose **Exact membership for this group** and approve each removal. Member removal is blocked for groups targeted by Conditional Access. Removing owners is unavailable.
 

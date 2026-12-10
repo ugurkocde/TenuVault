@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto"
 import type { Item } from "../../shared/intune/registry"
 import { RestoreSafetyError, guardRestoreItem, type RestoreActor } from "../../shared/intune/restore-guards"
+import { NEVER_RESTORED } from "../../shared/intune/never-restored"
 import { restoreFingerprint, type GuardedRun, type GuardedStep } from "./guarded-run"
 
 export type DirectoryAction = "create" | "update" | "profile" | "recycle" | "invite" | "member" | "owner" | "manager" | "license" | "gallery" | "consent" | "app-role" | "policy"
@@ -35,17 +36,7 @@ export interface DirectoryReview {
 }
 export const RECYCLE_BIN_DAYS = 30
 export const DIRECTORY_9A_BLOCKER = "Directory restore is staged. Live lab lifecycle and cleanup evidence are required before this operation is admitted."
-export const NEVER_RESTORED = {
-  "Application and service principal credentials": "Secrets and private keys were never backed up.",
-  "Federated identity credentials": "Trust credentials must be established again by the owner.",
-  "User passwords and authentication methods": "Sign-in credentials were never backed up. A recreated account needs sign-in setup in Entra.",
-  "Dynamic group members": "Membership follows the restored rule and is not written directly.",
-  "Microsoft first-party service principals": "Microsoft manages these service identities.",
-  "Activated PIM instances": "An activation cannot be replayed as an assignment or eligibility.",
-  "On-premises synchronized objects": "The source directory owns these objects, including formerly synced identities.",
-  Devices: "Devices are created by device registration.",
-  Domains: "Domain ownership and federation cannot be recovered by replaying a backup.",
-} as const
+export { NEVER_RESTORED }
 const fail = (message: string): never => { throw new RestoreSafetyError(message) }
 export function cloudObject(snapshot: Item): void {
   if ((snapshot.onPremisesSyncEnabled === true || snapshot.onPremisesSyncEnabled === false) || snapshot.onPremisesImmutableId || snapshot.onPremisesLastSyncDateTime) fail(NEVER_RESTORED["On-premises synchronized objects"])
