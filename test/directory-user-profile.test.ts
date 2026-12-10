@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest"
 import { approveDirectory, directoryReview, PROFILE_SELECT, profilePayload } from "../src/main/restore/directory-9a"
 import { directory9aIO, directoryAdmission, directoryPermissions } from "../src/main/restore/directory-9a-io"
 import { directoryRelationshipSteps } from "../src/main/restore/directory-9a-plan"
-import type { GuardedRun, GuardedStep } from "../src/main/restore/guarded-run"
+import { restoreFingerprint, type GuardedRun, type GuardedStep } from "../src/main/restore/guarded-run"
 import { restoreMatrixRow } from "../src/shared/intune/restore-matrix"
 import { typeForFolder, type Item } from "../src/shared/intune/registry"
 import { graphNotFound, unsetUserFields } from "./fixtures/directory-response"
@@ -64,6 +64,15 @@ async function withEvidence<T>(fn: () => Promise<T>): Promise<T> {
 }
 
 describe("profile step of a recreated user", () => {
+  it("keeps the manager and license previews valid after the profile step writes in the same run", async () => {
+    const steps = await plan(graph().io)
+    const after = graph(liveUser(expected)).io
+    for (const action of ["manager", "license"]) {
+      const step = steps.find(entry => entry.directory?.action === action)!
+      expect(restoreFingerprint(await after.read(step, target)), action).toBe(step.preview)
+    }
+  })
+
   it("is the first relationship step and carries only the agreed profile fields", async () => {
     const steps = await plan(graph().io)
     expect(steps.map(step => step.directory?.action)).toEqual(["profile", "manager", "license"])

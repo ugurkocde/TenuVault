@@ -1,7 +1,7 @@
 import { LARGE_MAX_ITEMS } from "../../shared/large-backup"
 import type { Item } from "../../shared/intune/registry"
 
-export const MANAGED_DEVICES_PATH = "https://graph.microsoft.com/v1.0/deviceManagement/managedDevices?$select=azureADDeviceId,serialNumber,manufacturer,model&$top=999"
+export const MANAGED_DEVICES_PATH = "https://graph.microsoft.com/v1.0/deviceManagement/managedDevices?$select=id,azureADDeviceId,serialNumber,manufacturer,model&$top=999"
 
 export type IntuneDeviceKeys = { serialNumber: string, manufacturer: string | null, model: string | null }
 

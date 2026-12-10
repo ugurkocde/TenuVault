@@ -416,6 +416,8 @@ export class DirectoryRestoreService {
     const { actor } = await this.context(tenant, retryAt => this.recordPageThrottle(page, retryAt), connection)
     if (actor.userId !== page.run.actor.userId || actor.clientId !== page.run.actor.clientId) fail("Use the admin and connection that reviewed this device.")
     const result = await confirmDeviceMatch({ read: deviceReader(connection.token, this.fetchImpl), saved: savedDevice(request.snapshot), tenant, store: this.store, previewed: page.deviceMatch!, candidateId: typeof candidateId === "string" ? candidateId : undefined, approved: approvals[row.key] ?? [] })
+    // The match is saved and this page sends nothing, so it must not keep counting as an unfinished identity restore.
+    directoryObjectState(this.store, tenant, page.run.id, this.now).release(true)
     return { confirmed: true as const, ...result }
   }
   private prepareApplications = privilegedRestoreEnabled ? async (tenant: string, request: IdentityRestoreRequest, options: DirectoryOptions, read: (path: string) => Promise<unknown>, onInventory: (discard: () => void) => void) => {
