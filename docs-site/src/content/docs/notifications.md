@@ -265,7 +265,7 @@ For a storage account with private access, use a Windows Hybrid Runbook Worker g
 The watcher uses one webhook, one Teams Workflows URL and one list of mail recipients configured in Azure. To send your desktop alerts through those destinations:
 
 * Click **Update watcher** on the **Azure watcher** card of the **Alerts** tab. TenuVault writes `alerts.json` in the `tenuvault-notification-state` container using your sign-in. Your account needs Storage Blob Data Contributor there. Turn on **Update the watcher whenever its settings change** to keep it current as you edit alerts, channels, change watching or the Teams layout. The watcher reads updates on its next run.
-* You can also click **Copy for Azure watcher**, save the text as a JSON file and run the watcher setup with `-AlertRulesPath ./alerts.json`. The script validates the file before writing it to Azure.
+* You can also click **Copy for Azure watcher**, save the text as a JSON file and run the watcher setup with `-AlertRulesPath ./alerts.json`. The script first checks that `runbooks/Invoke-TenuVaultNotificationCheck.ps1` sits next to it and says where to put it when it does not, then validates the file before writing it to Azure.
 
 If the card says **Needs a setup rerun**, use the current setup script to update the runbook and let it run once. The current runbook reads older alert files and uses the Automation variable `TenuVaultAlertRules` when `alerts.json` does not exist. With no file and no variable rules, it sends every watcher event to the configured Azure destinations.
 
