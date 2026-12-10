@@ -7,7 +7,7 @@ faq:
   - question: "Does TenuVault back up app installer files?"
     answer: "Configuration backups save app details, assignments, categories, and dependency and supersedence links, not installers. The separate, free App Backup Windows preview retrieves supported Win32 installer content on an enrolled Windows PC. A captured installer can be restored as a new, unassigned app in the same tenant on every plan, or in another connected tenant with Pro or MSP for that tenant."
   - question: "Are the groups that assignments target backed up?"
-    answer: "Not by an Intune backup. Assignments are saved as references to groups. The groups themselves, with their settings and members as IDs, are backed up only when the opt-in Groups area of Entra ID is turned on."
+    answer: "Assignments are saved as references to groups. With group read access, the backup also saves a snapshot of each group that an assignment targets, so restore can remap or recreate a deleted group. The full group inventory, with settings and members as IDs, is backed up only when the opt-in Groups area of Entra ID is turned on."
   - question: "Are Windows update rings included?"
     answer: "Yes. Update rings are device configuration profiles, so they are backed up with Device configuration."
   - question: "Why are some types missing from a backup?"
@@ -179,7 +179,7 @@ Entra ID configuration stores people by ID, excluding subject descriptions and r
 * **The content of imported ADMX files.** File details are kept for reference.
 * **The Apple automated device enrollment token.** Its details and profiles are kept for reference, but the token has to be uploaded again in Intune.
 * **Android Enterprise enrollment tokens.** A restored profile gets a new token.
-* **The groups that assignments target**, unless the opt-in Groups area of Entra ID is on. Assignments are saved as references to groups. See [Entra ID backups](/backups/entra/).
+* **The full inventory of groups that assignments target**, unless the opt-in Groups area of Entra ID is on. Assignments are saved as references to groups, plus a snapshot of each referenced group when group read access is available. See [Entra ID backups](/backups/entra/#groups-assigned-in-intune).
 * **Other tenant-wide Intune settings** that Microsoft Graph returns with the compliance policy settings, such as log collection, Autopilot diagnostics, Android device administrator enrollment and derived credentials.
 * **Windows Autopilot hardware hashes.** Microsoft Graph does not return them once a device is registered.
 * **Intune enrolled-device inventory.** The Entra ID **Devices** area can back up a separate Entra directory device inventory.

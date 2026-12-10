@@ -14,6 +14,8 @@ export interface DriftChange {
   newValue: any
   /** The setting's own name, when the backup records one (OMA-URI settings). */
   displayName?: string
+  /** True when the value is a secret the setting's own path does not show (an encrypted OMA-URI value). */
+  secret?: true
 }
 
 export interface Drift {
