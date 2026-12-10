@@ -217,6 +217,28 @@ To add group read to an existing registration:
 3. Select **Grant admin consent** for the tenant.
 4. In TenuVault, select **Check again** on the group access card or in **Settings > Services and permissions**. TenuVault refreshes the token without a new sign-in. If consent is still pending, wait a few minutes and check again. For hygiene, run a new scan after the check succeeds.
 
+## User and device restore (lab builds only)
+
+User and device backup and restore exist only in lab builds. These permissions are what user and device restore uses. Some are also used by release features listed elsewhere on this page; the user and device restore uses themselves exist only in lab builds. Recycle bin restore is admitted in lab builds, confirmed by a Graph round trip through an app-only lab connection, not yet by an app delegated run. Profile writes and device membership still wait for live lab evidence and stay blocked until a lab run confirms them. Nothing here is generally available.
+
+| Permission | Used for | Status |
+| --- | --- | --- |
+| `User.Read.All` (`a154be20-db9c-4678-8ab7-66f6cc099a59`) | Backup: reads users. | User backup is lab builds only. |
+| `Device.Read.All` (`951183d1-1a61-466f-a6d1-1fde911bfd95`) | Backup: reads Entra devices. | Device inventory backup is in release builds. Stable device keys are lab builds only. |
+| `DeviceManagementManagedDevices.Read.All` (`314874da-47d6-4978-88dc-cf0d37f0bb82`) | Backup (optional): device serial number, manufacturer and model, used later to match a re-registered device. Without it the backup still succeeds with a warning. Placeholder serial numbers such as "Defaultstring" are ignored for matching. | Lab builds only (device keys). |
+| `User.DeleteRestore.All` (`4bb440cd-2cf2-4f90-8004-aa2acd2537c5`) | Restore: restores a deleted user from the Entra recycle bin. Setup switch `-IncludeUserRestore`. | Lab builds only. Admitted, confirmed by a Graph round trip through an app-only lab connection, not yet by an app delegated run. |
+| `User.Create` (`d8ce6a2a-46ff-438e-96bc-020f23870a55`) | Restore: recreates a deleted user as a disabled account. No password is shown. | Lab builds only. |
+| `User.ReadUpdate.All` (`f8b099f1-a6ce-4e00-8fff-5f783ff4faeb`) | Restore: writes the saved profile fields. | Lab builds only. Waits for lab evidence. |
+| `GroupMember.ReadWrite.All` (`f81125ac-d3b7-4573-a3b2-7099cc39df9e`) | Restore: adds members back to groups, including devices. | Member re-add by restored ID is lab builds only. Device membership waits for lab evidence. |
+| `Group.ReadWrite.All` (`4e46008b-f24c-477d-8fff-7bb4ec7aafe0`) | Restore: recreates missing groups. Setup switch `-IncludeGroupRestore`. | Opt in. |
+| `RoleManagement.Read.Directory` (`741c54c3-0c1e-44a1-818b-3f97ab4e8c83`) | Restore: the recycle bin review checks that the user held no directory role. A missing permission blocks the restore. | Lab builds only. Fails closed when missing. |
+
+* `User.EnableDisableAccount.All` stays blocked. TenuVault never enables an account.
+* Licenses and managers are not restored.
+* Open question: Microsoft documents separate lifecycle permissions for some employee date fields. The lab run confirms whether `User.ReadUpdate.All` is enough to write `employeeHireDate` before profile restore is admitted.
+
+For these permissions the setup script adds only `User.DeleteRestore.All` with `-IncludeUserRestore` and `Group.ReadWrite.All` with `-IncludeGroupRestore`. Entra ID restore access with the **Groups** area also adds `GroupMember.ReadWrite.All`, `User.Read.All` and `RoleManagement.Read.Directory`. Add `User.Create`, `User.ReadUpdate.All` and `DeviceManagementManagedDevices.Read.All` in Entra if you need them, and grant admin consent. See [Restore Entra ID configuration](/restore/identity/#users-and-devices-lab-builds-only).
+
 ## See which feature permissions are granted
 
 **Settings > Services and permissions** lists the permissions below under **Feature permissions**. TenuVault checks the token for each feature, shows a link to Entra when a permission is missing, and lists setup switches where applicable. Notifications shows the same status where each permission is used.
