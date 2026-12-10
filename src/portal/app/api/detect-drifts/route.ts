@@ -776,12 +776,12 @@ export function compareObjects(
   newObj: any,
   path: string = '',
   context: any = { parent: null, arrayIndex: null }
-): { field: string; oldValue: any; newValue: any; displayName?: string }[] {
+): { field: string; oldValue: any; newValue: any; displayName?: string; secret?: true }[] {
   if (path === '') {
     oldObj = roleAssignmentSnapshot(oldObj, "arrays")
     newObj = roleAssignmentSnapshot(newObj, "arrays")
   }
-  const changes: { field: string; oldValue: any; newValue: any; displayName?: string }[] = []
+  const changes: { field: string; oldValue: any; newValue: any; displayName?: string; secret?: true }[] = []
 
   if (oldObj === null || newObj === null || typeof oldObj !== 'object' || typeof newObj !== 'object') {
     return JSON.stringify(oldObj) === JSON.stringify(newObj) ? [] : [{ field: path, oldValue: oldObj, newValue: newObj }]
@@ -877,7 +877,13 @@ export function compareObjects(
       if (currentPath.includes('omaSettings') && key === 'value' && context.parent?.displayName) {
         change.displayName = context.parent.displayName
       }
-      
+
+      // The isEncrypted flag sits on the OMA setting, not on this leaf, so mark the change here
+      // for the exports. Either side counts: a backup may read back without the flag.
+      if (currentPath.includes('omaSettings') && key === 'value' && (oldObj?.isEncrypted === true || newObj?.isEncrypted === true)) {
+        change.secret = true
+      }
+
       changes.push(change)
     }
   }
