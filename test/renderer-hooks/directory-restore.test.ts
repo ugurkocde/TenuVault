@@ -2,6 +2,8 @@ import { act, createElement } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, expect, it, vi } from "vitest"
 import { DirectoryRestore, PendingDirectoryRestores } from "../../src/portal/components/backup/directory-restore"
+const ownerRemoval = vi.hoisted(() => ({ admitted: false }))
+vi.mock("../../src/shared/intune/restore-matrix", async importOriginal => ({ ...await importOriginal<typeof import("../../src/shared/intune/restore-matrix")>(), groupOwnerRemovalAdmitted: () => ownerRemoval.admitted }))
 const accounts = vi.hoisted(() => ({ discover: vi.fn<() => Promise<{ owner: string; pages: Array<{ runId: string; path: string }> }> | undefined>(), changed: null as null | ((tenantId: string) => void) }))
 vi.mock("../../src/renderer/lib/bridge", () => ({ bridge: { auth: { savedDirectoryRestores: () => accounts.discover(), onAccountsChanged: (listener: (tenantId: string) => void) => { accounts.changed = listener; return () => { accounts.changed = null } } } } }))
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -10,7 +12,7 @@ const tenant = { name: "Contoso", credentials: { tenantId: "tenant", appId: "app
 const button = (name: string) => [...document.querySelectorAll("button")].find(item => item.textContent === name)!
 const props = { tenant, backupId: "backup", path: "backup/Groups/group.json" }
 const page = { runId: "run", fingerprint: "bound", more: true, rows: [{ key: "member", review: { principal: { id: "p", name: "Member", type: "user" }, resource: { id: "g", name: "Team", type: "group" }, privilege: "member", scope: "tenant/group/g", approvals: ["directory-item", "security-response"], notices: ["The current state looks deliberate."], changes: [{ property: "present", before: false, after: true }], roleAssignable: false } }] }
-afterEach(async () => { if (root) await act(async () => root.unmount()); document.body.innerHTML = ""; accounts.discover.mockReset(); vi.unstubAllGlobals(); vi.unstubAllEnvs() })
+afterEach(async () => { ownerRemoval.admitted = false; if (root) await act(async () => root.unmount()); document.body.innerHTML = ""; accounts.discover.mockReset(); vi.unstubAllGlobals(); vi.unstubAllEnvs() })
 const click = async (name: string) => act(async () => button(name).click())
 const step = (index: number) => document.querySelectorAll<HTMLButtonElement>('[aria-label="Recovery steps"] button')[index]!
 it("opens a user's review from the user-specific button", async () => {
@@ -504,6 +506,7 @@ it("uses an explicit settled server flag instead of stale unresolved outcomes", 
 })
 
 it.each(["reconcile", "discard", "resume"])("hydrates saved relationship choices after %s and continues from the displayed page options", async action => {
+  ownerRemoval.admitted = true
   const savedOptions = { stage: "relationships", exactMembers: true, exactOwners: true, previousRunId: "older-page" }
   const saved = { ...page, runId: "saved-run", options: savedOptions, unresolved: false, discarded: action === "discard", status: "complete", outcomes: [] }
   const fetcher = vi.fn(async (_input: unknown, init?: RequestInit) => {
@@ -557,6 +560,7 @@ it("keeps all approved keys unresolved when fallback outcomes omit unstarted row
 })
 
 it("retains review rows and enables Resume for the displayed page after confirmation without a first journal", async () => {
+  ownerRemoval.admitted = true
   const savedOptions = { stage: "relationships", exactMembers: true, exactOwners: true }
   const saved = { ...page, options: savedOptions, selection: ["member"], unresolved: true }
   const fetcher = vi.fn(async (_input: unknown, init?: RequestInit) => {
@@ -1283,4 +1287,22 @@ it("lists what is never restored behind a disclosure and keeps only object-speci
   const never = [...document.querySelectorAll("details")].find(item => item.querySelector("summary")?.textContent === "What isn't restored")!
   expect(never.textContent).toContain("User passwords and authentication methods")
   expect(never.open).toBe(false)
+})
+
+it("offers only recreate for a group and hides the owner removal checkbox while it is blocked", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ ...page, options: { stage: "relationships", exactMembers: false, exactOwners: false } })))
+  root = createRoot(document.body.appendChild(document.createElement("div")))
+  await act(async () => root.render(createElement(DirectoryRestore, props)))
+  await click("Review this group")
+  expect(document.body.textContent).toContain("Recreate it from this backup.")
+  expect(document.body.textContent).not.toContain("recycle bin")
+  await click("Preview directory changes")
+  expect(document.body.textContent).toContain("Exact membership for this group")
+  expect(document.body.textContent).not.toContain("Exact ownership")
+  ownerRemoval.admitted = true
+  await act(async () => root.unmount())
+  root = createRoot(document.body.appendChild(document.createElement("div")))
+  await act(async () => root.render(createElement(DirectoryRestore, props)))
+  await click("Review this group"); await click("Preview directory changes")
+  expect(document.body.textContent).toContain("Exact ownership for this group")
 })
