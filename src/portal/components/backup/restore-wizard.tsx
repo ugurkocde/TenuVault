@@ -1628,7 +1628,7 @@ function AssignedGroupReview({ preview, choices, onChoice }: {
                 Dynamic membership{snapshot?.membershipRule && <> · <code>{snapshot.membershipRule}</code>{snapshot.membershipRuleProcessingState && ` (${snapshot.membershipRuleProcessingState})`}</>}
               </p>}
               {snapshot && !entry.isDynamic && <p className="text-muted-foreground">
-                {entry.memberCheckStatus === "checked" ? `${entry.existingMemberCount} of ${snapshot.members?.length ?? 0} members exist`
+                {entry.memberCheckStatus === "checked" ? `${entry.existingMemberCount} of ${snapshot.members?.length ?? 0} members exist${entry.remappedMembers?.length ? ` · ${entry.remappedMembers.length} back under a new ID` : ""}`
                   : entry.memberCheckStatus === "unverified" ? "Members could not be pre-checked"
                   : `${snapshot.members?.length ?? 0} static members captured`}
                 {snapshot.membersIncomplete && " · Membership snapshot is incomplete"}
@@ -1667,7 +1667,7 @@ function AssignedGroupResults({ groups, warnings }: { groups: GroupResolutionOut
         {groups.map(group => <li key={group.sourceGroupId} className="space-y-1 py-2">
           <p><span className="font-medium">{group.displayName || group.sourceGroupId}</span> <span className="capitalize text-muted-foreground">· {group.action}</span></p>
           {group.targetGroupId && <p className="break-all text-muted-foreground">Group ID <code>{group.targetGroupId}</code></p>}
-          {group.addedMembers !== undefined && <p className="text-muted-foreground">{group.addedMembers} {group.addedMembers === 1 ? "member" : "members"} added</p>}
+          {group.addedMembers !== undefined && <p className="text-muted-foreground">{group.addedMembers} {group.addedMembers === 1 ? "member" : "members"} added{!!group.remappedMembers && ` (${group.remappedMembers} under a new ID)`}</p>}
           {!!group.missingMembers?.length && <MissingGroupMembers members={group.missingMembers} />}
           {group.error && <p className="text-red-700 dark:text-red-300">{group.error}</p>}
           {group.warnings?.map(warning => <p key={warning} className="text-amber-900 dark:text-amber-200">{warning}</p>)}

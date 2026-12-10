@@ -138,7 +138,7 @@ export async function POST(request: NextRequest) {
       }
     })
     const groupPreview = assignments === true && graphToken && owned.owned
-      ? await previewAssignedGroups(graph, items.flatMap(item => item.snapshot ? [item.snapshot] : []), await readAssignedGroups(readBlob, backupId, owned.metadata), granted)
+      ? await previewAssignedGroups(graph, items.flatMap(item => item.snapshot ? [item.snapshot] : []), await readAssignedGroups(readBlob, backupId, owned.metadata), granted, tenantId)
       : undefined
     return NextResponse.json({ backupId, items, ...(groupPreview ? { groupPreview } : {}) })
   } catch (error) {

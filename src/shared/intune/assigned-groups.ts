@@ -48,6 +48,7 @@ export type GroupPreviewEntry = {
   snapshot?: AssignedGroupSnapshot
   existingMemberCount?: number
   missingMembers?: AssignedGroupMember[]
+  remappedMembers?: Array<AssignedGroupMember & { targetId: string }>
   memberCheckStatus?: "checked" | "unverified"
 }
 
@@ -71,6 +72,7 @@ export type GroupResolutionOutcome = {
   action: "reused" | "remapped" | "recreated" | "skipped" | "failed"
   targetGroupId?: string
   addedMembers?: number
+  remappedMembers?: number
   missingMembers?: AssignedGroupMember[]
   warnings?: string[]
   error?: string
