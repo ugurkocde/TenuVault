@@ -86,7 +86,7 @@ jobs:
           elif [ "$EVENT" = "workflow_dispatch" ] && [ "$DISPATCH_CHANNEL" = "stable" ]; then
             channel=stable
             # Promote the newest nightly: stable only ships a build nightly users already ran.
-            latest=$(gh release list --limit 100 --json tagName,isPrerelease --jq '[.[] | select(.isPrerelease and (.tagName | test("-nightly\\.")))][0].tagName // ""')
+            latest=$(gh release list --limit 100 --json tagName,isDraft,isPrerelease --jq '[.[] | select((.isDraft | not) and .isPrerelease and (.tagName | test("-nightly\\.")))][0].tagName // ""')
             if [ -z "$latest" ]; then echo "::error::There is no nightly to promote yet."; exit 1; fi
             previewed="${latest#v}"
             version="${DISPATCH_VERSION:-${previewed%%-nightly.*}}"
@@ -440,6 +440,24 @@ jobs:
           path: artifacts
           merge-multiple: true
 
+      # Cancelling an upload can leave a draft with no git tag.
+      - name: Remove orphan nightly drafts
+        if: needs.meta.outputs.channel == 'nightly'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.meta.outputs.tag }}
+        run: |
+          set -euo pipefail
+          gh release list --limit 200 --json tagName,isDraft,isPrerelease |
+            jq -r '.[] | select(.isDraft and .isPrerelease and (.tagName | test("^v[0-9]+\\.[0-9]+\\.[0-9]+-nightly\\.[0-9]{14}$"))) | .tagName' |
+            while read -r tag; do
+              if [ "$tag" = "$TAG" ] || git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+                continue
+              fi
+              gh release delete "$tag" --yes
+              echo "::warning::Removed orphan nightly draft $tag"
+            done
+
       - name: Create the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -484,7 +502,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release list --limit 200 --json tagName,isPrerelease --jq '[.[] | select(.isPrerelease and (.tagName | test("-nightly\\.")))] | .[20:] | .[].tagName' |
+          gh release list --limit 200 --json tagName,isDraft,isPrerelease --jq '[.[] | select((.isDraft | not) and .isPrerelease and (.tagName | test("-nightly\\.")))] | .[20:] | .[].tagName' |
             while read -r tag; do gh release delete "$tag" --cleanup-tag --yes; done
 
   # The Microsoft Store rejects GitHub asset URLs because they redirect. Stable Windows installers are
