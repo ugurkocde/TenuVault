@@ -3,6 +3,8 @@ import { FAILED_ITEM_BACKUP_PREFIX, isBackupName, isFailedItemBackup, parseBacku
 import { ownedRemnant, REMNANT_RECOVERY_DAYS, completeHalf, matchingCompanions } from "../../shared/backup-companion"
 import { backupContainer, isLargeBackup, LARGE_BACKUP_CONTAINER, untrustedTimeFolder, untrustedTimeMarker } from "../../shared/backup-storage"
 import { captureLarge } from "./large"
+import { expandedEntraScope } from "../../shared/intune/entra-scope"
+import { MANAGED_DEVICES_PATH, attachIntuneKeys, collectIntuneDeviceKeys } from "./device-keys"
 import { LARGE_JOB_MS, LARGE_TYPE_MS, LARGE_TYPE_REQUESTS, largeIndexes, type LargeIndexes } from "../../shared/large-backup"
 import { isGuid, isSafeArchivePath, normalizeGuid } from "../../shared/security"
 import { backupTypeUse } from "../../shared/services/backup-use"
@@ -1448,7 +1450,21 @@ export class BackupEngine {
         } finally { await iterator.return(undefined) }
       }
       try {
+        // Hardware keys come from one read of the Intune managed devices. Without them the devices are still backed up.
+        let deviceKeys: Awaited<ReturnType<typeof collectIntuneDeviceKeys>> | undefined
+        if (type.folder === "EntraDevices" && expandedEntraScope) {
+          try {
+            deviceKeys = await collectIntuneDeviceKeys(new GraphSession(fetchImpl, graphToken, network, { isolated: true, grantForToken: readGrant }).pages(MANAGED_DEVICES_PATH, { signal: typeSignal }))
+          } catch (error) {
+            network.signal.throwIfAborted()
+            if (signInEnded(error)) throw error
+            this.write(job, error instanceof GraphError && error.status === 403
+              ? "Microsoft Graph refused access to Intune managed devices. Entra devices were backed up without hardware keys: add DeviceManagementManagedDevices.Read.All to capture them."
+              : "Intune managed devices could not be read. Entra devices were backed up without hardware keys.", "warning")
+          }
+        }
         largeItems[type.folder] = await captureLarge({
+          enrich: deviceKeys && (snapshot => attachIntuneKeys(snapshot, deviceKeys!)),
           type, reader: {
             get: path => budget(control => session.get<Item>(graphUrl(readVersion(type), path, type.additionalReadVersions), type.headers, control)),
             list: async () => { throw new Error("Large types must stream sub-collections") },
