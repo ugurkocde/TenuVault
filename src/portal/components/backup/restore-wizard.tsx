@@ -1,7 +1,7 @@
 "use client"
 
 import {
-  extractAssignmentGroupIds, type AssignedGroupMember, type GroupPreviewStatus,
+  extractAssignmentGroupIds, MISSING_MEMBER_REASON_TEXT, type GroupPreviewStatus, type MissingGroupMember,
   type GroupResolutionDecision, type GroupResolutionOutcome, type GroupRestorePreview,
 } from "../../../shared/intune/assigned-groups"
 import { NoticeCard } from "@desktop/components/NoticeCard"
@@ -665,6 +665,7 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
           hasBackupSnapshots: groups.some(preview => preview.hasBackupSnapshots),
           readPermissionWarning: denied?.readPermissionWarning ?? groups.find(preview => preview.readPermissionWarning)?.readPermissionWarning,
           writePermissionWarning: groups.find(preview => preview.writePermissionWarning)?.writePermissionWarning,
+          identityWarning: groups.find(preview => preview.identityWarning)?.identityWarning,
         }
         const choices: Record<string, GroupResolutionDecision> = {}
         for (const entry of merged.groups) {
@@ -1583,14 +1584,37 @@ const GROUP_STATUS_LABELS: Record<GroupPreviewStatus, string> = {
   "missing-no-snapshot": "Missing without snapshot",
 }
 
-function MissingGroupMembers({ members }: { members: AssignedGroupMember[] }) {
+function MissingGroupMembers({ members }: { members: MissingGroupMember[] }) {
   return (
     <details className="text-sm text-amber-900 dark:text-amber-200">
       <summary className="cursor-pointer">{members.length} missing {members.length === 1 ? "member" : "members"}</summary>
       <ul className="mt-1 max-h-40 list-disc overflow-auto pl-5">
-        {members.map(member => <li key={member.id}>{member.type} <code>{member.id}</code></li>)}
+        {members.map(member => <li key={member.id}>{member.type} <code>{member.id}</code>{member.reason && <> · {MISSING_MEMBER_REASON_TEXT[member.reason]}</>}</li>)}
       </ul>
     </details>
+  )
+}
+
+/** Lab only: the preview carries reasons and the warning only when expanded Entra scope is on. */
+function IdentityFirstCallout({ preview }: { preview: GroupRestorePreview }) {
+  const missing = preview.groups.flatMap(group => group.missingMembers ?? [])
+  const unique = (reason: MissingGroupMember["reason"]) => new Set(missing.filter(member => member.reason === reason).map(member => member.id)).size
+  const [recycle, recreate, device] = [unique("recycle"), unique("recreate"), unique("device")]
+  if (!recycle && !recreate && !device && !preview.identityWarning) return null
+  const counts = [
+    recycle && `${recycle} ${recycle === 1 ? "user" : "users"} to restore from the recycle bin`,
+    recreate && `${recreate} ${recreate === 1 ? "user" : "users"} to recreate`,
+    device && `${device} ${device === 1 ? "device" : "devices"} to match`,
+  ].filter(Boolean)
+  return (
+    <div role="note" className="space-y-1 rounded-xl bg-amber-50 p-3 text-amber-900 dark:bg-amber-950 dark:text-amber-200">
+      <p className="font-medium">Recover identities first</p>
+      {counts.length > 0 && <>
+        <p>{counts.join(" · ")}</p>
+        <p>Group members are added under the IDs their users and devices have after they are restored.</p>
+      </>}
+      {preview.identityWarning && <p>{preview.identityWarning}</p>}
+    </div>
   )
 }
 
@@ -1603,6 +1627,7 @@ function AssignedGroupReview({ preview, choices, onChoice }: {
   return (
     <section className="mt-5 space-y-3 rounded-2xl border border-border p-4 text-sm">
       <h3 className="font-medium text-foreground">Assigned Entra groups</h3>
+      <IdentityFirstCallout preview={preview} />
       {preview.readPermissionWarning && <NoticeCard tone="warning" summary={preview.readPermissionWarning} className="dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200" />}
       {preview.writePermissionWarning && <NoticeCard tone="warning" summary={preview.writePermissionWarning} className="dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200" />}
       {preview.groups.length > 0 && <ul className="flex flex-wrap gap-2">

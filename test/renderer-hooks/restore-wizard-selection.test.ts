@@ -797,3 +797,67 @@ it("reviews group remaps for otherwise identical policies and requires confirmat
   expect(container.textContent).toContain("Assigned Entra groups")
   expect(container.textContent).toContain(targetGroupId)
 })
+
+it("tells the admin what to recover first and shows why each group member is missing", async () => {
+  const container = await renderItems(false)
+  const sourceGroupId = "11111111-0000-0000-0000-000000000001"
+  const member = (n: number, type: string, reason?: string) => ({ id: `33333333-0000-0000-0000-00000000000${n}`, type, ...(reason ? { reason } : {}) })
+  const snapshot = { assignments: [{ target: { "@odata.type": "#microsoft.graph.groupAssignmentTarget", groupId: sourceGroupId } }] }
+  const groupPreview = (withReasons: boolean) => ({
+    groups: [{
+      sourceGroupId, status: "recreate", displayName: "Contoso Sales Devices", canRecreate: true, memberCheckStatus: "checked", existingMemberCount: 2,
+      snapshot: { id: sourceGroupId, displayName: "Contoso Sales Devices", members: [] },
+      missingMembers: withReasons
+        ? [member(1, "user", "recycle"), member(2, "user", "recycle"), member(3, "user", "recreate"), member(4, "device", "device")]
+        : [member(1, "user"), member(4, "device")],
+    }],
+    canReadGroups: true, canWriteGroups: true, hasBackupSnapshots: true,
+    ...(withReasons ? { identityWarning: "Finish or discard the unfinished user and device restores first, so group members come back under their restored IDs." } : {}),
+  })
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+    if (String(input).endsWith("/api/restore-preview")) return Response.json({ items: preview.items.map(item => ({ ...item, live: "same", snapshot })), groupPreview: groupPreview(true) })
+    return Response.json({ enabled: false })
+  }))
+  const open = async () => {
+    await act(async () => buttonNamed(container, "Select all")!.click())
+    await act(async () => buttonNamed(container, "Next")!.click())
+    const replace = [...container.querySelectorAll<HTMLInputElement>('input[name="restore-mode"]')].find(input => input.closest("label")?.textContent?.includes("Replace in place"))!
+    await act(async () => replace.click())
+    const assignments = [...container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find(input => input.closest("label")?.textContent?.includes("Restore assignments"))!
+    await act(async () => assignments.click())
+    await act(async () => buttonNamed(container, "Review")!.click())
+  }
+  await open()
+  expect(container.textContent).toContain("Recover identities first")
+  expect(container.textContent).toContain("2 users to restore from the recycle bin · 1 user to recreate · 1 device to match")
+  expect(container.textContent).toContain("Finish or discard the unfinished user and device restores first")
+  const text = container.textContent ?? ""
+  expect(text.indexOf("Recover identities first")).toBeLessThan(text.indexOf("Contoso Sales Devices"))
+  expect(text).toContain("In the Entra recycle bin. Restore the user first.")
+  expect(text).toContain("Deleted. Recreate the user from this backup first.")
+  expect(text).toContain("Not matched yet. Confirm the re-registered device first.")
+})
+
+it("shows no callout or reasons when the preview carries none", async () => {
+  const container = await renderItems(false)
+  const sourceGroupId = "11111111-0000-0000-0000-000000000001"
+  const snapshot = { assignments: [{ target: { "@odata.type": "#microsoft.graph.groupAssignmentTarget", groupId: sourceGroupId } }] }
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => String(input).endsWith("/api/restore-preview")
+    ? Response.json({ items: preview.items.map(item => ({ ...item, live: "same", snapshot })), groupPreview: {
+      groups: [{ sourceGroupId, status: "recreate", displayName: "Contoso Sales Devices", canRecreate: true, memberCheckStatus: "checked", existingMemberCount: 2,
+        snapshot: { id: sourceGroupId, displayName: "Contoso Sales Devices", members: [] }, missingMembers: [{ id: "33333333-0000-0000-0000-000000000001", type: "user" }] }],
+      canReadGroups: true, canWriteGroups: true, hasBackupSnapshots: true,
+    } })
+    : Response.json({ enabled: false })))
+  await act(async () => buttonNamed(container, "Select all")!.click())
+  await act(async () => buttonNamed(container, "Next")!.click())
+  const replace = [...container.querySelectorAll<HTMLInputElement>('input[name="restore-mode"]')].find(input => input.closest("label")?.textContent?.includes("Replace in place"))!
+  await act(async () => replace.click())
+  const assignments = [...container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find(input => input.closest("label")?.textContent?.includes("Restore assignments"))!
+  await act(async () => assignments.click())
+  await act(async () => buttonNamed(container, "Review")!.click())
+  expect(container.textContent).toContain("Assigned Entra groups")
+  expect(container.textContent).toContain("1 missing member")
+  expect(container.textContent).not.toContain("Recover identities first")
+  expect(container.textContent).not.toContain("Restore the user first")
+})

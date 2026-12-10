@@ -4,13 +4,14 @@ import { readBytesCapped } from "../../../shared/capped-body"
 import { GROUP_CHECK_GUIDANCE, GROUP_WRITE_PERMISSION, hasGroupReadPermission, hasGroupWritePermission } from "../../../shared/group-access"
 import {
   buildGroupCreatePayload, extractAssignmentGroupIds, groupCreateBlocker, isDynamicGroup, parseAssignedGroupsFile,
-  type AssignedGroupMember, type AssignedGroupSnapshot, type AssignedGroupsFile, type GroupMatchCandidate,
+  type AssignedGroupMember, type AssignedGroupSnapshot, type MissingGroupMember, type MissingMemberReason, type AssignedGroupsFile, type GroupMatchCandidate,
   type GroupPreviewEntry, type GroupResolutionDecision, type GroupResolutionOutcome, type GroupRestorePreview,
 } from "../../../shared/intune/assigned-groups"
 import type { Item } from "../../../shared/intune/registry"
 import { mapLimit } from "../../../shared/map-limit"
 import { isGuid, normalizeGuid } from "../../../shared/security"
 import type { GrantedPermissions } from "../../../shared/services/modules"
+import { expandedEntraScope } from "../../../shared/intune/entra-scope"
 import { resolveObjectIds, type ObjectIdResolution } from "../../../main/restore/object-id-map"
 import { writeRecords } from "../../../main/storage/restore-journal"
 import type { GraphCall } from "./graph-restore"
@@ -63,6 +64,20 @@ function resolutionFor(results: Map<string, ObjectIdResolution>, member: Assigne
   return results.get(isGuid(member.id) ? normalizeGuid(member.id) : String(member.id).toLowerCase())
 }
 
+/** Lab only. Says what to recover first for a member that is not in the tenant. Never throws. */
+async function missingReason(graph: GraphCall, member: AssignedGroupMember): Promise<MissingMemberReason> {
+  if (member.type === "device") return "device"
+  if (member.type !== "user") return "gone"
+  if (!isGuid(member.id)) return "recreate"
+  try {
+    const deleted = await graph("GET", `directory/deletedItems/${encodeURIComponent(normalizeGuid(member.id))}?$select=id`, undefined, { version: "beta" })
+    if (deleted.status === 200) return "recycle"
+    return deleted.status === 404 ? "recreate" : "unknown"
+  } catch {
+    return "unknown"
+  }
+}
+
 async function checkMembers(graph: GraphCall, members: AssignedGroupMember[], tenant?: string): Promise<Pick<GroupPreviewEntry, "memberCheckStatus" | "existingMemberCount" | "missingMembers" | "remappedMembers">> {
   let results: Map<string, ObjectIdResolution>
   try {
@@ -72,13 +87,17 @@ async function checkMembers(graph: GraphCall, members: AssignedGroupMember[], te
   }
   let existingMemberCount = 0
   const remappedMembers: NonNullable<GroupPreviewEntry["remappedMembers"]> = []
-  const missingMembers: AssignedGroupMember[] = []
+  const missingMembers: MissingGroupMember[] = []
   for (const member of members) {
     const resolution = resolutionFor(results, member)
     if (!resolution || ("unresolved" in resolution && resolution.unresolved === "unverified")) return { memberCheckStatus: "unverified" }
     if ("unresolved" in resolution) missingMembers.push(member)
     else if (resolution.via === "same") existingMemberCount++
     else remappedMembers.push({ ...member, targetId: resolution.targetId })
+  }
+  if (expandedEntraScope && missingMembers.length) {
+    const reasons = await mapLimit(missingMembers, CONCURRENCY, member => missingReason(graph, member))
+    missingMembers.forEach((member, index) => { member.reason = reasons[index] })
   }
   return { memberCheckStatus: "checked", existingMemberCount, missingMembers, ...(remappedMembers.length ? { remappedMembers } : {}) }
 }
