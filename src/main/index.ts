@@ -19,6 +19,7 @@ import { directoryRestoreRetryAppMetadataRemoval, directoryRestoreUnfinished, se
 import { IdentityRestoreService } from "./restore/service"
 import { restoreSignIn } from "./restore/restore-actor"
 import { RecoveryAccounts } from "./restore/safety-resolvers"
+import { setObjectIdMapStore } from "./restore/object-id-map"
 import { restoreSafetyRoutes } from "./restore/routes"
 import { setIdentityRestorePreviews, setIdentityRestoreDispatch } from "./restore/dispatch"
 import { importLargeArchive, reviewLargeArchive, saveArchiveResponse } from "./backup/large-archive"
@@ -659,6 +660,7 @@ async function bootstrap(): Promise<void> {
     if (!plan || !allows(plan, "replaceRestore")) throw new PlanRequired("replaceRestore")
   })
   const directoryStore = new DirectoryRestoreStore(join(userData, "directory-restore"), cipher)
+  setObjectIdMapStore(directoryStore)
   setIdentityRestorePreviews(identityRestore)
   setIdentityRestoreDispatch((tenant, request) => identityRestore.restore(tenant, request))
 
