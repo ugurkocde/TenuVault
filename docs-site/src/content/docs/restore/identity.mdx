@@ -15,13 +15,15 @@ In the backup's **Restore** tab, eligible group rows say **Groups are restored o
 
 You can recreate an eligible cloud security group with its saved name and alias, or restore a nonempty description on an existing group. You can add ordinary users as members or owners. To remove members absent from the backup, choose **Exact membership for this group** and approve each removal. Member removal is blocked for groups targeted by Conditional Access. Removing owners is unavailable.
 
+Groups synced from on-premises, distribution groups and mail-enabled security groups are not eligible. Dynamic membership rules, role-assignable groups, nested group relationships, recycle-bin recovery and clearing a description stay blocked. Members of dynamic groups are never written directly.
+
+The connected admin and registration must have the required access. TenuVault checks protected identities and requires a resolved target before sending an update. Device restore is unavailable.
+
+This review restores groups you saved with the **Groups** area. It is separate from [recreating groups that Intune assignments target](/restore/modes/#missing-assigned-groups), which happens in the restore wizard.
+
 ## Users
 
-In the backup's **Restore** tab, select **Review this user** for eligible user rows to open the same one-object review. Approve each proposed change individually.
-
-For eligible users, you can recreate a cloud user as a disabled account, restore an existing user's display name, or restore a saved manager when safety checks allow it.
-
-The connected admin and registration must have the required access. TenuVault checks protected identities and requires a resolved target before sending an update. Privileged relationships and device restore are unavailable.
+TenuVault does not back up users in this release, so backups have no user rows and **Review this user** does not appear. User restore is outside [stable coverage](/restore/limitations/#directory-restore-boundaries). Entra devices are backup and comparison only.
 
 If your plan ends while a saved directory page remains, the **Restore** tab automatically detects unfinished directory restores. You can still use **Confirm results** for read-only confirmation and **Discard** once all uncertain results are resolved.
 
@@ -67,7 +69,7 @@ Recycle bin restore is admitted in lab builds, confirmed by a Graph round trip t
 
 ## Directory inventory pages
 
-Starting with 0.6.5, backups save names in the inventory index so the restore list can show group and user names. Older backups show object IDs. Run a new backup to see names.
+Starting with 0.6.5, backups save names in the inventory index so the restore list can show group names. Older backups show object IDs. Run a new backup to see names.
 
 **Directory inventory in this backup: N objects** counts objects across all inventory pages. The **M items on this page** count used for search, selection and **Recovery readiness** includes the current inventory page and the backup's regular Entra ID items. That count can be higher or lower than the directory inventory total.
 
