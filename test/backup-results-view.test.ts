@@ -1,7 +1,7 @@
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it, vi } from "vitest"
-import { BackupResults } from "../src/portal/components/backup/backup-results"
+import { BackupResults, excludedScopeTypes } from "../src/portal/components/backup/backup-results"
 import { completedWithWarnings, formatBackupDuration, summarizeBackupResults, typeHeading } from "../src/portal/lib/backup-job-display"
 import { MAX_ITEM_ERRORS, type BackupResults as Results, type BackupTypeResult } from "../src/shared/backup-results"
 
@@ -69,6 +69,31 @@ describe("backup results summary", () => {
 
 describe("BackupResults", () => {
   const job = { status: "Completed", startTime: "2026-11-12T10:00:00Z", endTime: "2026-11-12T10:00:05Z", output: "[10:00:00] Found 6 compliance policies.", results, isComplete: true }
+
+  it("parses scope exclusions and rejects unrelated info notices", () => {
+    expect(excludedScopeTypes("Left out by the backup scope: apps, compliance policies.")).toEqual(["apps", "compliance policies"])
+    expect(excludedScopeTypes("Removed 2 backups older than 30 days.")).toBeNull()
+  })
+
+  it("collapses a 66-type scope notice by default", () => {
+    const labels = Array.from({ length: 66 }, (_, index) => `Excluded fixture type ${index + 1}`)
+    const message = `Left out by the backup scope: ${labels.join(", ")}.`
+    const notices: Results["notices"] = [...results.notices, { level: "info", message }]
+    const html = renderToStaticMarkup(createElement(BackupResults, { job: { ...job, results: { ...results, notices } } }))
+    expect(html).toContain("66 types left out by the backup scope")
+    expect(html).toContain("Show types")
+    expect(html).toContain('aria-expanded="false"')
+    expect(html).toContain("Removed 2 backups older than 30 days.")
+    expect(html).not.toContain(labels[0])
+  })
+
+  it.each(["apps", "apps, compliance policies"])("keeps a short scope notice inline for %s", (labels) => {
+    const message = `Left out by the backup scope: ${labels}.`
+    const notices: Results["notices"] = [{ level: "info", message }]
+    const html = renderToStaticMarkup(createElement(BackupResults, { job: { ...job, results: { ...results, notices } } }))
+    expect(html).toContain(message)
+    expect(html).not.toContain("Show types")
+  })
 
   it("shows failed-item details and the retry action for an eligible terminal job", () => {
     const props = { job: { ...job, canRetryFailed: true }, jobId: "desktop-1", onRetryFailed: async () => {} }

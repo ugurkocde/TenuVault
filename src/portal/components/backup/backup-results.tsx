@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useId, useRef, useState } from "react"
-import { AlertTriangle, CircleStop, Check, Copy, FileText, LoaderCircle, RotateCw, XCircle } from "lucide-react"
+import { AlertTriangle, ChevronDown, CircleStop, Check, Copy, FileText, LoaderCircle, RotateCw, XCircle } from "lucide-react"
 import { Button } from "~/components/ui/button"
 import { cn } from "~/lib/utils"
 import { NoticeCard, noticeActionClass } from "@desktop/components/NoticeCard"
@@ -24,6 +24,13 @@ interface BackupResultsProps {
 }
 
 const COMPACT_ROWS = 5
+const EXCLUDED_SCOPE_PREFIX = "Left out by the backup scope: "
+
+export function excludedScopeTypes(message: string): string[] | null {
+  if (!message.startsWith(EXCLUDED_SCOPE_PREFIX)) return null
+  const labels = message.slice(EXCLUDED_SCOPE_PREFIX.length).replace(/\.$/, "")
+  return labels ? labels.split(", ") : null
+}
 
 function compactRows(rows: BackupTypeResult[]): BackupTypeResult[] {
   const ordered = [...rows].sort((left, right) => compareBackupServices(left.folder, right.folder))
@@ -149,11 +156,48 @@ export function BackupResults({ job, compact = false, jobId, hideStats = false, 
 
       {!compact && summary.info.length > 0 && (
         <ul className="space-y-1 text-xs text-muted-foreground">
-          {summary.info.map((message, index) => <li key={index}>{message}</li>)}
+          {summary.info.map((message, index) => {
+            const types = excludedScopeTypes(message)
+            return <li key={index}>{types && types.length > 2 ? <ExcludedScope types={types} /> : message}</li>
+          })}
         </ul>
       )}
 
       {job.output && <RawLog output={job.output} jobId={jobId} live={!job.isComplete} compact={compact} />}
+    </div>
+  )
+}
+
+function ExcludedScope({ types }: { types: string[] }) {
+  const [open, setOpen] = useState(false)
+  const id = useId()
+
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+        <span>{types.length} types left out by the backup scope</span>
+        <button
+          type="button"
+          onClick={() => setOpen(value => !value)}
+          aria-expanded={open}
+          aria-controls={id}
+          className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+        >
+          <ChevronDown className={cn("h-3.5 w-3.5", open && "rotate-180")} aria-hidden="true" />
+          {open ? "Hide types" : "Show types"}
+        </button>
+      </div>
+      <div id={id} hidden={!open} className="max-h-40 overflow-y-auto overscroll-contain rounded-xl border border-border bg-muted p-2">
+        {open && (
+          <ul aria-label="Types left out by the backup scope" className="flex flex-wrap gap-1.5">
+            {types.map((label, index) => (
+              <li key={index} className="rounded-md border border-border bg-card px-1.5 py-0.5 text-[11px] text-foreground">
+                {typeHeading(label)}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
     </div>
   )
 }
