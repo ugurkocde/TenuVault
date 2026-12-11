@@ -1650,8 +1650,11 @@ export class BackupEngine {
           this.write(job, "Retention was interrupted; older backups are cleaned up on the next run", "warning")
         } else if (retentionNetwork.signal.aborted) {
           this.write(job, "Old backups were not removed because the network stopped responding. They will be reconsidered on the next run.", "warning")
+        } else if (error instanceof InventoryDamagedError && error.inventoryIncomplete) {
+          const count = error.unreadableFiles
+          const files = count === undefined ? "some files" : `${count} ${count === 1 ? "file" : "files"}`
+          this.write(job, `Retention cleanup is paused because ${files} in the backup folder cannot be read. No older backups are deleted until this is fixed. Import the recovery key the files were made with, restore them from a copy, or remove files that cannot be recovered.`, "warning")
         } else if (error instanceof InventoryDamagedError) {
-          // The local store refuses every delete while the backup folder holds damaged files.
           this.write(job, `Retention is paused. ${error.message}`, "warning")
         } else {
           this.write(job, `Could not remove old backups: ${(error instanceof Error ? error.message : String(error)).replace(/\.$/, "")}. They will be reconsidered on the next run.`, "warning")

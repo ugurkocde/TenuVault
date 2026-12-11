@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react"
 import { Loader2, Upload } from "lucide-react"
 import { Button } from "~/components/ui/button"
+import { DAMAGED_BACKUP_FILES_URL } from "../../shared/damaged-files"
 import type { BackupSettings } from "../../shared/ipc"
 import { bridge } from "../lib/bridge"
 import { announceBackupSettings } from "../lib/local-inventory"
-import { NoticeCard } from "./NoticeCard"
+import { NoticeCard, noticeActionClass } from "./NoticeCard"
 import { RecoveryKeyImport } from "./RecoveryKeyImport"
 
 interface UnreadableBackupsNoticeProps {
@@ -68,6 +69,8 @@ export function UnreadableBackupsNotice({ settings, affected, checking, onChange
           backups still work and new backups are saved, but older backups are not deleted until you import that recovery
           key or choose another folder.
           <button type="button" className="ml-2 underline" disabled={checking || pending} onClick={() => void chooseFolder()}>Choose another folder</button>
+          <a href={DAMAGED_BACKUP_FILES_URL} className={`ml-2 ${noticeActionClass}`}
+            onClick={(event) => { event.preventDefault(); void bridge.app.openExternal(DAMAGED_BACKUP_FILES_URL) }}>Learn more</a>
         </p>
       }
       action={<Button type="button" variant="outline" size="sm" className="bg-white" disabled={checking || pending} onClick={() => setImporting((value) => !value)}>
