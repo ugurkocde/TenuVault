@@ -137,6 +137,8 @@ it("has no route and reads nothing with the lab flag off", async () => {
   vi.stubGlobal("__TV_LAB_EXPANDED_ENTRA__", false)
   world()
   const off = await import("../src/portal/app/api/identity-recovery/route")
+  const offPlanGates = await import("../src/main/api/plan-gates")
+  expect(offPlanGates.requiredFeatures("/api/identity-recovery", base)).toEqual([])
   const response = await off.POST(request(base))
   expect(response.status).toBe(404)
   expect(calls).toHaveLength(0)
