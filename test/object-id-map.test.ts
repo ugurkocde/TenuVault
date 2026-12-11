@@ -96,10 +96,10 @@ describe("object id map", () => {
     expect(result.get(GROUP)).toMatchObject({ targetId: GROUP_NEW, via: "journal" })
   })
 
-  it("does not filter the journal by tenant when the tenant is unknown", async () => {
+  it("does not use the journal when the tenant is unknown", async () => {
     record(GROUP, GROUP_NEW, { tenant: OTHER_TENANT })
     const result = await resolveObjectIds(directory([GROUP_NEW]), undefined, [member(GROUP, "group")])
-    expect(result.get(GROUP)).toMatchObject({ targetId: GROUP_NEW, via: "journal" })
+    expect(result.get(GROUP)).toMatchObject({ unresolved: "missing" })
   })
 
   it("prefers a mapping store hit over the journal", async () => {

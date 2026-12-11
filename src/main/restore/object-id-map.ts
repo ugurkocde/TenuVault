@@ -44,13 +44,14 @@ async function liveIds(graph: GraphCall, ids: readonly string[]): Promise<{ live
   return { live, failed }
 }
 
-/** Newest #512 group creation recorded for the source ID. The tenant filter matches group-restore.ts. */
+/** Newest group creation recorded for the source ID in a known tenant. */
 function journalGroups(tenant: string | undefined): (sourceId: string) => string | undefined {
+  if (!tenant) return () => undefined
   const records: WriteRecord[] = writeRecords()
   return sourceId => {
     const match = records.filter(record =>
       (record.state === "complete" || record.state === "reconciled") && record.method === "POST" && record.path === "groups" &&
-      (!tenant || record.tenant.toLowerCase() === tenant.toLowerCase()) &&
+      record.tenant.toLowerCase() === tenant.toLowerCase() &&
       typeof record.sourceId === "string" && isGuid(record.sourceId) && normalizeGuid(record.sourceId) === sourceId &&
       typeof record.objectId === "string" && isGuid(record.objectId)).pop()
     return match ? normalizeGuid(match.objectId!) : undefined

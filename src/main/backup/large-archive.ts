@@ -248,7 +248,7 @@ async function visitArchive(path: string, visit?: (name: string, value: unknown)
         return value
       }
       for await (const entry of largeFiles(metadata, read, relationship)) if (entry.name !== "metadata.json") await visit?.(`${id}/${entry.name}`, entry.value)
-      if (mixed && index === 0 && metadata.AssignedGroups !== undefined) {
+      if (mixed && metadata.AssignedGroups !== undefined) {
         const name = prefix + BACKUP_ASSIGNED_GROUPS_FILE
         const bytes = verifyAssignedGroupsEntry(metadata.AssignedGroups, await tar.next(name, true))
         await visit?.(name, bytes)

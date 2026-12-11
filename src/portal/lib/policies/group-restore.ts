@@ -177,7 +177,7 @@ function nicknameConflict(body: Item): boolean {
   return /mailNickname/i.test(detail) && /already exist|conflict|duplicate|not unique/i.test(detail)
 }
 
-/** A freshly created group can take several seconds to replicate. Backoff totals 15 s at most. */
+/** A freshly created group can take several seconds to replicate. Members share 15 s of backoff per group. */
 const REPLICATION_BACKOFF_MS = [1000, 2000, 4000, 8000] as const
 const replicationWarning = "Some members could not be added while Entra was still replicating the new group. Run the restore again to retry."
 let replicationWait: (ms: number) => Promise<void> = ms => new Promise(resolve => setTimeout(resolve, ms))
@@ -198,6 +198,7 @@ async function restoreMembers(graph: GraphCall, groupId: string, snapshot: Assig
   let addedMembers = 0, remappedMembers = 0
   const missingMembers: AssignedGroupMember[] = []
   const members = snapshot.members ?? []
+  let waitedMs = 0
   if (!isDynamicGroup(snapshot) && members.length) {
     // Members restored under a new ID are added by that ID. An ID that could not be verified is never written.
     let resolved: Map<string, ObjectIdResolution> | undefined
@@ -214,7 +215,8 @@ async function restoreMembers(graph: GraphCall, groupId: string, snapshot: Assig
         const payload = { "@odata.id": `https://graph.microsoft.com/v1.0/directoryObjects/${resolution.targetId}` }
         let response = await graph("POST", path, payload, V1)
         for (const delay of REPLICATION_BACKOFF_MS) {
-          if (!notYetReplicated(response.status, response.body)) break
+          if (!notYetReplicated(response.status, response.body) || waitedMs + delay > 15_000) break
+          waitedMs += delay
           await replicationWait(delay)
           response = await graph("POST", path, payload, V1)
         }
