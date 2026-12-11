@@ -11,6 +11,8 @@ Nothing is sent until you add a channel and an alert. A **channel** is a destina
 
 For the recovery options behind restore alerts, see the overview of how to [restore Intune policies](https://www.tenuvault.com/intune-restore).
 
+::feature-video{id="FV-08"}
+
 ## Events
 
 | Event | When it fires | Default severity |
