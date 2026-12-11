@@ -349,7 +349,11 @@ test("CLI lists and validates the registry and refuses to record read-only FV-01
     exec(process.execPath, [cli, "list"]),
     exec(process.execPath, [cli, "validate"]),
   ])
-  const ids = ["FV-01", "FV-03", "FV-04", "FV-05", "FV-08", "FV-11", "FV-12", "FV-13", "FV-38", "FV-40"]
+  const ids = [
+    "FV-01", "FV-03", "FV-04", "FV-05", "FV-08", "FV-11", "FV-12", "FV-13",
+    "FV-29", "FV-30", "FV-31", "FV-32", "FV-34", "FV-35", "FV-36", "FV-37",
+    "FV-38", "FV-40", "FV-49", "FV-50", "FV-51", "FV-52", "FV-53",
+  ]
   assert.deepEqual(listed.stdout.trim().split("\n").map(line => line.split(/\s+/)[0]), ids)
   assert.deepEqual(validated.stdout.trim().split("\n"), ids.map(id => id + " valid"))
   await assert.rejects(exec(process.execPath, [cli, "record", "FV-01", "--out", root]), /FV-01 is read-only/)
