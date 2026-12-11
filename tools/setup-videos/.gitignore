@@ -2,5 +2,6 @@
 *.mkv
 *.webm
 stills/
+screenshots/
 .tenuvault-video-*/
 .tenuvault-stills-*/
