@@ -1,4 +1,4 @@
-import { REDACTED, redactSecrets } from "../compliance/export"
+import { REDACTED, redactEncryptedValues, redactSecrets } from "../compliance/export"
 import { comparisonReadNotices, comparisonTypeName, LEGACY_COMPARISON_NOTICE } from "./backup-read-coverage"
 import type { Drift, DriftResult } from "./drift"
 import { formatValue, settingLabel } from "./drift-format"
@@ -30,15 +30,9 @@ function valueText(value: unknown, definitionId: string | undefined, names: Drif
  */
 function redactedValue(field: string, value: unknown): unknown {
   if (value === undefined || value === null) return value
-  const encrypted = (item: unknown): unknown => {
-    if (Array.isArray(item)) return item.map(encrypted)
-    if (!item || typeof item !== "object") return item
-    const source = item as Record<string, unknown>
-    return Object.fromEntries(Object.entries(source).map(([key, child]) => [key, source.isEncrypted === true && key === "value" && child !== null ? REDACTED : encrypted(child)]))
-  }
   // Property names only: the text inside brackets is an ID or index (a setting definition ID names no secret).
   const segments = field.replace(/\[[^\]]*\]/g, "").split(".").filter(Boolean)
-  let wrapped: unknown = encrypted(value)
+  let wrapped: unknown = redactEncryptedValues(value)
   for (const segment of [...segments].reverse()) wrapped = { [segment]: wrapped }
   let redacted: unknown = redactSecrets(wrapped)
   for (const segment of segments) {

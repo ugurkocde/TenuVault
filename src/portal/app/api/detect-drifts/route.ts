@@ -16,7 +16,7 @@ import { LOCAL_STORAGE_PREFIX, MAX_BACKUP_ARCHIVE_BYTES } from "../../../../shar
 import { backupRef, DriftPairError, selectBackupPair, summarizeDrifts, type BackupMetadata, type Drift, type DriftChange, type DriftResult, type DriftScanProgress, type DriftWarning, type SelectedBackup } from "../../../../shared/intune/drift"
 import { CANCELLED_HEADER, driftScanHooks, type DriftScanHooks } from "~/lib/drift/scan-hooks"
 import { mapLimit } from "../../../../shared/map-limit"
-import { REDACTED, redactSecrets } from "../../../../shared/compliance/export"
+import { REDACTED, redactEncryptedValues, redactSecrets } from "../../../../shared/compliance/export"
 import { backupFoldersIn, isBackupName } from "../../../../shared/intune/backup-names"
 import { definitionIdsIn } from "../../../../shared/intune/drift-format"
 import { graphCaller } from "~/lib/policies/graph-restore"
@@ -658,13 +658,7 @@ export function redactedChanges(older: unknown, newer: unknown): DriftChange[] {
  * name is not secret-like, but isEncrypted says the value is one (a Wi-Fi key, a certificate password).
  */
 function reportRedact(value: unknown): unknown {
-  const visit = (item: unknown): unknown => {
-    if (Array.isArray(item)) return item.map(visit)
-    if (!item || typeof item !== 'object') return item
-    const source = item as Record<string, unknown>
-    return Object.fromEntries(Object.entries(source).map(([key, child]) => [key, source.isEncrypted === true && key === 'value' && child !== null ? REDACTED : visit(child)]))
-  }
-  return redactSecrets(visit(value))
+  return redactSecrets(redactEncryptedValues(value))
 }
 
 /**

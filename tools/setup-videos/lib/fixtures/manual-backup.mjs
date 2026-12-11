@@ -16,6 +16,7 @@ export function installManualBackup() {
   const tenant = {
     id: 1, name: "Contoso Demo", domain: "contoso.example", status: "healthy", tags: [], configCount: 34,
     users: 0, devices: 0, policies: { compliance: 0, configuration: 34, apps: 0 },
+    // Not a credential: the app's DELEGATED_CLIENT_SECRET marker for delegated sign-in (src/shared/constants.ts).
     credentials: { tenantId, appId: clientId, clientSecret: "tenuvault-desktop-delegated-auth" },
     resources: { subscriptionId: "local", resourceGroupName: "local", storageAccountName, automationAccountName: "" },
   }
