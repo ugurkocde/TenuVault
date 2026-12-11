@@ -7,6 +7,7 @@ import { DirectoryPrincipalMappings } from "../src/main/restore/directory-princi
 import { directoryAdmission } from "../src/main/restore/directory-9a-io"
 import { DirectoryRestoreService } from "../src/main/restore/directory-service"
 import { directoryMappingKey } from "../src/main/restore/directory-object-state"
+import { DirectoryReadDeferredError } from "../src/main/restore/directory-retry"
 import { setObjectIdMapStore } from "../src/main/restore/object-id-map"
 import { RecoveryAccounts } from "../src/main/restore/safety-resolvers"
 import { restoreFingerprint, type GuardedStep } from "../src/main/restore/guarded-run"
@@ -193,7 +194,7 @@ describe("confirmDeviceMatch", () => {
 })
 
 /** The Graph tenant: the saved device re-registered as NEW; GROUP_B was recreated as GROUP_B_NEW. */
-function world(options: { conditionalAccess?: "none" | "includes-a" | "excludes-a" | "fails"; ztdidResult?: Item[] } = {}) {
+function world(options: { conditionalAccess?: "none" | "includes-a" | "excludes-a" | "fails" | "malformed"; ztdidResult?: Item[] } = {}) {
   const data = new Map<string, string>(), requests: string[] = []
   const store = { partitioned: true as const, keys: () => [...data.keys()], get: (key: string) => data.get(key) ?? null, set: (key: string, value: string) => { data.set(key, value) }, delete: (key: string) => { data.delete(key) } }
   setObjectIdMapStore(store)
@@ -219,7 +220,8 @@ function world(options: { conditionalAccess?: "none" | "includes-a" | "excludes-
     if (path === "devices" && url.searchParams.get("$filter")?.includes("physicalIds")) return Response.json({ value: ztdid })
     if (path === `devices/${NEW}`) return Response.json(device(NEW))
     if (path === "identity/conditionalAccess/policies") {
-      if (options.conditionalAccess === "fails") return new Response("{}", { status: 500 })
+      if (options.conditionalAccess === "fails") return new Response(null, { status: 503 })
+      if (options.conditionalAccess === "malformed") return Response.json({ value: [{ id: uuid(60), conditions: { users: {} } }] })
       return Response.json({ value: options.conditionalAccess === "includes-a" ? [{ id: uuid(60), conditions: { users: { includeGroups: [GROUP_A], excludeGroups: [] } } }] : options.conditionalAccess === "excludes-a" ? [{ id: uuid(60), conditions: { users: { includeGroups: [], excludeGroups: [GROUP_A] } } }] : [] })
     }
     const group = path.match(/^groups\/([^/]+)(?:\/(memberOf|members\/([^/]+)))?$/)
@@ -302,12 +304,25 @@ describe("device review through the directory service", () => {
     await expect(env.service.prepare(TENANT, env.request, stage("relationships"), env.read)).rejects.toThrow("Confirm which live device")
   })
 
-  it("blocks a device add when Conditional Access cannot be read", async () => {
-    const env = world({ conditionalAccess: "fails" })
+  it.each(["fails", "malformed"] as const)("defers device add review when the Conditional Access policy read %s", async conditionalAccess => {
+    const env = world({ conditionalAccess })
+    env.data.set(directoryMappingKey(TENANT, "EntraDevices", OLD), NEW)
+    await expect(env.service.prepare(TENANT, env.request, stage("relationships"), env.read)).rejects.toBeInstanceOf(DirectoryReadDeferredError)
+    expect(env.nonRead()).toEqual([])
+  })
+
+  it("defers approved device adds when the final Conditional Access read returns 503", async () => withEvidence(async () => {
+    const options: Parameters<typeof world>[0] = {}
+    const env = world(options)
     env.data.set(directoryMappingKey(TENANT, "EntraDevices", OLD), NEW)
     const preview = await env.service.prepare(TENANT, env.request, stage("relationships"), env.read)
-    expect(preview.rows.map(row => row.review.blocker)).toEqual([expect.stringContaining("Conditional Access group usage could not be determined"), expect.stringContaining("Conditional Access group usage could not be determined")])
-  })
+    expect(preview.rows.map(row => row.review.blocker)).toEqual([undefined, undefined])
+    const approvals = Object.fromEntries(preview.rows.map(row => [row.key, row.review.approvals]))
+    options.conditionalAccess = "fails"
+    const result = await env.service.execute(TENANT, { ...env.request, runId: preview.runId }, preview.fingerprint, approvals)
+    expect(result.outcomes.map(outcome => outcome.state)).toEqual(["deferred", "deferred"])
+    expect(env.nonRead()).toEqual([])
+  }))
 
   it("admits the add only with evidence and posts the device target", async () => {
     await withEvidence(async () => {
