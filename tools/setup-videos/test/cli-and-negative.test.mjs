@@ -19,7 +19,7 @@ import {
 import { loadAlertDeliveriesFixture } from "../lib/fixtures/alert-deliveries.mjs"
 import { MissingMandatoryMaskError } from "../lib/redaction.mjs"
 import { sha256File } from "../lib/timeline-editor.mjs"
-import { getExecutableScenario } from "../scenarios/registry.mjs"
+import { getExecutableScenario, listScenarios } from "../scenarios/registry.mjs"
 
 /** @import { CaptureManifest } from "../types.ts" */
 /** @import { FixtureBundle } from "../lib/electron-host.mjs" */
@@ -349,7 +349,7 @@ test("CLI lists and validates the registry and refuses to record read-only FV-01
     exec(process.execPath, [cli, "list"]),
     exec(process.execPath, [cli, "validate"]),
   ])
-  const ids = ["FV-01", "FV-03", "FV-04", "FV-05", "FV-08", "FV-11", "FV-12", "FV-13", "FV-38", "FV-40"]
+  const ids = listScenarios().map(({ id }) => id)
   assert.deepEqual(listed.stdout.trim().split("\n").map(line => line.split(/\s+/)[0]), ids)
   assert.deepEqual(validated.stdout.trim().split("\n"), ids.map(id => id + " valid"))
   await assert.rejects(exec(process.execPath, [cli, "record", "FV-01", "--out", root]), /FV-01 is read-only/)
