@@ -4,10 +4,12 @@ import { useEffect, useId, useRef, useState } from "react"
 import { AlertTriangle, CircleStop, Check, Copy, FileText, LoaderCircle, RotateCw, XCircle } from "lucide-react"
 import { Button } from "~/components/ui/button"
 import { cn } from "~/lib/utils"
-import { NoticeCard } from "@desktop/components/NoticeCard"
+import { NoticeCard, noticeActionClass } from "@desktop/components/NoticeCard"
 import { BackupTypeDetails } from "@desktop/components/BackupCoverage"
+import { bridge } from "@desktop/lib/bridge"
 import { formatBackupDuration, summarizeBackupResults, typeHeading, type BackupJobDisplay } from "~/lib/backup-job-display"
 import type { BackupTypeResult } from "../../../shared/backup-results"
+import { DAMAGED_BACKUP_FILES_URL } from "../../../shared/damaged-files"
 import { BACKUP_SERVICES, backupServiceForFolder, compareBackupServices } from "../../../shared/services/presentation"
 
 interface BackupResultsProps {
@@ -89,7 +91,15 @@ export function BackupResults({ job, compact = false, jobId, hideStats = false, 
     action={retryAction}
     details={problems.length || summary.warnings.length ? <>
       <BackupTypeDetails entries={problems} />
-      {[...new Set(summary.warnings)].map(message => <p key={message}>{message}</p>)}
+      {[...new Set(summary.warnings)].map(message => (
+        <p key={message}>
+          {message}
+          {(message.startsWith("Retention cleanup is paused") || message.startsWith("Retention is paused")) && (
+            <> <a href={DAMAGED_BACKUP_FILES_URL} className={noticeActionClass}
+              onClick={(event) => { event.preventDefault(); void bridge.app.openExternal(DAMAGED_BACKUP_FILES_URL) }}>Learn more</a></>
+          )}
+        </p>
+      ))}
     </> : undefined}
   >
     {retryNote}

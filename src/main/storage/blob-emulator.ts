@@ -373,9 +373,9 @@ export async function handleLocalBlobRequest(store: LocalBlobStore, request: Req
     // is about one backup; InventoryIncomplete covers the rest, such as a blob that may be in a file
     // that could not be traced, or a delete refused while damage is present.
     if (caught instanceof IncompleteInventoryError) {
-      const headers: Record<string, string> = { ...unchanged }
+      const headers: Record<string, string> = { ...unchanged, "x-tenuvault-unreadable-files": String(caught.unreadableFiles) }
       if (caught.backup && caught.recoveryConflict) headers["x-tenuvault-recovery-conflict"] = "1"
-      return error(409, caught.backup ? "BackupUnavailable" : "InventoryIncomplete", caught.message, Object.keys(headers).length ? headers : undefined)
+      return error(409, caught.backup ? "BackupUnavailable" : "InventoryIncomplete", caught.message, headers)
     }
     if (caught instanceof BlobNotFoundError) {
       return (await store.containerExists(account, container))
