@@ -16,6 +16,8 @@ TenuVault offers two views of changes:
 
 This page covers the first view. For a walkthrough of how to [detect configuration drift in Intune](https://www.tenuvault.com/guides/detect-intune-configuration-drift), see the guide on the product site.
 
+::feature-video{id="FV-38"}
+
 ## See the number of changes
 
 Open **Backup & Restore** and stay on the **Backup History** tab. In the **Backup Timeline**, the **Changes** column of each backup shows:

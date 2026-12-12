@@ -5,6 +5,8 @@ description: Where backups are kept, how to change the location, how long backup
 
 Each tenant keeps its backups in one location: encrypted on this device, or in your own Azure storage account, where Azure encrypts them at rest. This page covers both locations, how to change a tenant's location, how long backups are kept, and how to move a backup archive.
 
+::feature-video{id="FV-13"}
+
 ## Storage locations
 
 | | This device | Your Azure storage account |

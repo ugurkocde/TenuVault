@@ -289,12 +289,12 @@ export const WALKTHROUGH_EMBED_SCRIPT = `
 
 /**
  * @param {{ title: string, videoUrl: string, posterUrl: string, captionsUrl: string,
- *   transcriptHtml?: string, disclosureLine?: string, disclosureBadge?: string, showHeading?: boolean,
+ *   webmUrl?: string, crossOrigin?: "anonymous", transcriptHtml?: string, disclosureLine?: string, disclosureBadge?: string, showHeading?: boolean,
  *   aspectRatio?: "16:9" | "9:16" }} options
  */
 export function renderWalkthroughEmbed({
   title, videoUrl, posterUrl, captionsUrl, transcriptHtml = "", disclosureLine, disclosureBadge, showHeading = true,
-  aspectRatio = "16:9",
+  aspectRatio = "16:9", webmUrl, crossOrigin,
 }) {
   const [width, height] = aspectRatio === "9:16" ? [1080, 1920] : [1920, 1080]
   const disclosure = disclosureBadge || disclosureLine
@@ -308,8 +308,9 @@ export function renderWalkthroughEmbed({
   ${disclosure}
   <div class="tv-walkthrough-player">
     <div id="walkthrough-stage" class="tv-walkthrough-stage" data-aspect-ratio="${aspectRatio}">
-      <video id="walkthrough-video" aria-label="${escapeHtml(title)}" muted playsinline preload="auto" poster="${escapeHtml(posterUrl)}" width="${width}" height="${height}">
-        <source src="${escapeHtml(videoUrl)}" type="video/mp4">
+      <video id="walkthrough-video" aria-label="${escapeHtml(title)}" muted playsinline preload="auto"${crossOrigin ? ' crossorigin="anonymous"' : ""} poster="${escapeHtml(posterUrl)}" width="${width}" height="${height}">
+        ${webmUrl ? `<source src="${escapeHtml(webmUrl)}" type="video/webm">
+        ` : ""}<source src="${escapeHtml(videoUrl)}" type="video/mp4">
         <track id="walkthrough-captions" kind="captions" srclang="en" label="English" src="${escapeHtml(captionsUrl)}" default>
       </video>
       <div id="walkthrough-caption-bar" class="tv-walkthrough-caption-bar" role="region" aria-label="Captions" aria-live="polite" data-captions-active="true"><span></span></div>

@@ -24,6 +24,8 @@ App Backup's purpose is to retrieve installer content from Intune and retain an 
 
 The earlier manual-file workflow has been removed. Files already saved by an earlier build remain available as **Legacy local archive**, with an export action. They are not counted as Intune captures.
 
+::feature-video{id="FV-40"}
+
 ## What works now
 
 | Action | Availability |

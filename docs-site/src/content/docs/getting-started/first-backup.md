@@ -5,6 +5,8 @@ description: Take your first backup, read its results and confirm it worked.
 
 The last setup step takes a first backup, so you know sign-in, permissions and storage all work before you rely on TenuVault.
 
+::feature-video{id="FV-03"}
+
 ## Run it from the guided setup
 
 Select **Start first backup** on **Where should backups go?**. The backup starts automatically and the progress bar shows what TenuVault is saving. Select **Cancel backup** to stop it.

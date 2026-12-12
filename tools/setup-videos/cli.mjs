@@ -30,6 +30,7 @@ const commands = {
 const help = `Usage: node tools/setup-videos/cli.mjs <command>
 
   list
+  publish --help
   validate [scenarioId]
   record <scenarioId> --out <dir>
   edit <scenarioId> --manifest <path> --out <dir> [--aspect 16:9|9:16] [--base-name <name>]
@@ -91,6 +92,11 @@ async function edit(spec, manifestPath, outputDir, aspectRatio, name) {
 /** @param {string[]} args */
 async function main(args) {
   const [command, ...tail] = args
+  if (command === "publish") {
+    const { publishFeatureVideos } = await import("./publish-feature-videos.mjs")
+    await publishFeatureVideos(tail)
+    return
+  }
   if (!command || command === "--help" || command === "-h" || tail.includes("--help") || tail.includes("-h")) {
     console.log(help)
     return

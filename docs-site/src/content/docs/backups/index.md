@@ -16,6 +16,8 @@ faq:
 
 A configuration backup captures the selected Entra ID and Intune policies and settings that TenuVault can read at run time. Use **Backup & Restore** to choose what to back up, follow the run and check its coverage before relying on it for recovery.
 
+::feature-video{id="FV-04"}
+
 ## How a backup works
 
 TenuVault uses your signed-in account for manual backups. It saves each supported object as its own file, with assignment references where supported, in a new backup folder named after the start time in UTC, for example `backup-2026-09-28-020000`. When all objects are read, it writes a summary with the item counts, the result and a fingerprint of every item, which later lets TenuVault [compare backups](/backups/compare/).

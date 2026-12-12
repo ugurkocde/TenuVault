@@ -5,6 +5,7 @@ import starlightLinksValidator from 'starlight-links-validator';
 import starlightLlmsTxt from 'starlight-llms-txt';
 import rehypeTableWrap from './src/plugins/rehype-table-wrap.mjs';
 import remarkFaq from './src/plugins/remark-faq.mjs';
+import remarkFeatureVideo from './src/plugins/remark-feature-video.mjs';
 
 export default defineConfig({
 	site: 'https://docs.tenuvault.com',
@@ -12,7 +13,7 @@ export default defineConfig({
 	// Vercel redirects / in vercel.json; this keeps local preview and other hosts in sync.
 	redirects: { '/': '/getting-started/', '/sync': '/copy-to-tenants/' },
 	markdown: {
-		remarkPlugins: [remarkFaq],
+		remarkPlugins: [remarkFaq, remarkFeatureVideo],
 		rehypePlugins: [rehypeTableWrap],
 	},
 	integrations: [
