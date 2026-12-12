@@ -43,6 +43,8 @@ export interface BackupResults {
   totalPolicies?: number
   /** Warnings the result message counts, set with totalPolicies. */
   warnings?: number
+  /** A referenced group or its membership could not be captured in full. */
+  assignedGroupsIncomplete?: true
   /** Whether every selected type was read, set when the run has ended. Absent on results of earlier versions. */
   coverage?: Coverage
 }

@@ -7,8 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { directoryMappingKey } from "../src/main/restore/directory-object-state"
 import { setDirectoryRestoreService } from "../src/main/restore/directory-dispatch"
 import type { DirectoryRestoreService } from "../src/main/restore/directory-service"
-import { setObjectIdMapStore } from "../src/main/restore/object-id-map"
-import { saveWrite, setRestoreJournalStore } from "../src/main/storage/restore-journal"
+import { resolveObjectIds, setObjectIdMapStore } from "../src/main/restore/object-id-map"
+import { saveWrite, setRestoreJournalStore, writeRecords } from "../src/main/storage/restore-journal"
 import type { BlobWriter } from "../src/main/backup/blob-writer"
 import { RetentionManifestMismatch, verifyHalf } from "../src/main/backup/retention-verification"
 import { importArchive, reviewArchive } from "../src/main/backup/archive"
@@ -16,9 +16,10 @@ import { importLargeArchive, exportMixedArchive, reviewLargeArchive } from "../s
 import { NextRequest } from "../src/main/api/next-server-shim"
 import { LocalBlobStore } from "../src/main/storage/local-blob-store"
 import { POST as restoreBackup } from "../src/portal/app/api/restore-backup/route"
+import { POST as validateRestore } from "../src/portal/app/api/restore-validate/route"
 import { POST as restorePreview } from "../src/portal/app/api/restore-preview/route"
 import { snapshotHash } from "../src/portal/lib/policies/backup-manifest"
-import type { GraphCall } from "../src/portal/lib/policies/graph-restore"
+import { graphCaller, type GraphCall } from "../src/portal/lib/policies/graph-restore"
 import { applyGroupResolutions, previewAssignedGroups, readAssignedGroups, setGroupReplicationWait } from "../src/portal/lib/policies/group-restore"
 import { BACKUP_ASSIGNED_GROUPS_FILE, BACKUP_CONTAINER, BACKUP_FORMAT_VERSION, localStorageAccountName } from "../src/shared/constants"
 import { hasGroupReadPermission, hasGroupWritePermission } from "../src/shared/group-access"
@@ -27,6 +28,7 @@ import {
   type AssignedGroupSnapshot, type AssignedGroupsFile,
 } from "../src/shared/intune/assigned-groups"
 import { INTUNE_TYPES, type Item } from "../src/shared/intune/registry"
+import { memoryStore } from "./helpers"
 import { fixture, CLIENT, jwt, refusal, scriptedGraph, TENANT } from "./helpers/backup-fixture"
 
 const STATIC = "abcdef00-0000-0000-0000-000000000001"
@@ -129,7 +131,7 @@ describe("Assigned group snapshots", () => {
 
 const captureScope = { excluded: INTUNE_TYPES.filter(type => !["Apps", "DeviceConfigurations"].includes(type.folder)).map(type => type.folder) }
 const groupDetail = (id: string) => `/v1.0/groups/${id}?$select=id,displayName,description,mailNickname,securityEnabled,mailEnabled,groupTypes,membershipRule,membershipRuleProcessingState,onPremisesSyncEnabled`
-function captureFixture(token?: string, deny = false, denyMembers = false) {
+function captureFixture(token?: string, deny = false, denyMembers = false, overrides: Record<string, unknown> = {}) {
   return fixture(scriptedGraph({
     "/beta/deviceManagement/deviceConfigurations": { value: [{ id: POLICY, displayName: "Pilot policy" }] },
     [`/beta/deviceManagement/deviceConfigurations/${POLICY}?$expand=assignments`]: { ...policy(STATIC, DYNAMIC), assignments: [{ id: "include", ...assignment(STATIC) }, { id: "exclude", ...assignment(DYNAMIC, "exclusionGroupAssignmentTarget") }] },
@@ -143,6 +145,7 @@ function captureFixture(token?: string, deny = false, denyMembers = false) {
       "@odata.nextLink": `https://graph.microsoft.com/v1.0/groups/${STATIC}/members?$select=id&$top=999&$skiptoken=next`,
     },
     [`/v1.0/groups/${STATIC}/members?$select=id&$top=999&$skiptoken=next`]: { value: [{ id: DEVICE, "@odata.type": "#microsoft.graph.device" }] },
+    ...overrides,
   }), { services: () => ({ services: ["intune"] }), ...(token ? { getToken: async () => token } : {}), concurrency: 1 })
 }
 
@@ -179,6 +182,27 @@ describe("BackupEngine and archives", () => {
     const job = await f.run({ scope: captureScope })
     expect(job, job.log.join("\n")).toMatchObject({ status: "Completed", failures: 0 })
     expect(await f.file(job, BACKUP_ASSIGNED_GROUPS_FILE)).toMatchObject({ groups: { [STATIC]: { members: [], membersIncomplete: true } }, warnings: [expect.stringContaining("partially captured")] })
+  })
+
+  it.each([10_000, 10_001])("counts membership as partial only if unique members exceed the limit (%i)", async count => {
+    const member = (i: number) => ({ id: `10000000-0000-4000-8000-${String(i).padStart(12, "0")}`, "@odata.type": "#microsoft.graph.user" })
+    const path = `/v1.0/groups/${STATIC}/members?$select=id&$top=999`
+    const f = captureFixture(undefined, false, false, {
+      [path]: { value: Array.from({ length: 10_000 }, (_, i) => member(i)), "@odata.nextLink": `https://graph.microsoft.com${path}&$skiptoken=last` },
+      [path + "&$skiptoken=last"]: { value: [member(count - 1)] },
+    })
+    const job = await f.run({ scope: captureScope })
+    const saved = (await f.file(job, BACKUP_ASSIGNED_GROUPS_FILE))!.groups[STATIC]
+    expect(saved.members).toHaveLength(10_000)
+    expect(Boolean(saved.membersIncomplete)).toBe(count > 10_000)
+    expect(Boolean(job.results?.assignedGroupsIncomplete)).toBe(count > 10_000)
+  })
+
+  it("warns when a dynamic group's membership rule is missing", async () => {
+    const f = captureFixture(undefined, false, false, { [groupDetail(DYNAMIC)]: { ...dynamicGroup, membershipRule: null } })
+    const job = await f.run({ scope: captureScope })
+    expect(job).toMatchObject({ status: "Completed", failures: 0, results: { assignedGroupsIncomplete: true } })
+    expect(job.log.join("\n")).toContain("dynamic membership rule")
   })
 
   it("imports v2 ZIPs and rejects missing, tampered, or unlisted assigned group data", async () => {
@@ -223,7 +247,13 @@ describe("BackupEngine and archives", () => {
         return { value: JSON.parse(content), etag: etags.get(name), authenticated: false, sha256: sha256(content) }
       },
     } as unknown as BlobWriter
-    expect(await verifyHalf(storage, prefix, metadata)).toMatchObject({ counts: new Map(), blobs: etags })
+    const progress: import("../src/main/backup/retention-progress").VerificationProgress = { files: {}, attempts: 0 }
+    const verify = () => verifyHalf(storage, prefix, metadata, undefined, undefined, progress)
+    expect(await verify()).toMatchObject({ counts: new Map(), blobs: etags, completeGroups: [STATIC, DYNAMIC, UNSUPPORTED] })
+    expect((await verify()).completeGroups).toEqual([STATIC, DYNAMIC, UNSUPPORTED])
+    // Older cached counts alone cannot prove membership coverage.
+    delete progress.complete!.completeGroups
+    expect((await verify()).completeGroups).toEqual([STATIC, DYNAMIC, UNSUPPORTED])
     files.set(blobs[1]!, "{}")
     await expect(verifyHalf(storage, prefix, metadata)).rejects.toThrow(RetentionManifestMismatch)
   })
@@ -489,20 +519,21 @@ describe("Group member remapping", () => {
   })
 })
 
-function routeFixture(snapshot: Item, options: { legacy?: boolean; token?: string; graph: GraphCall }) {
+function routeFixture(snapshot: Item, options: { legacy?: boolean; token?: string; graph: GraphCall; groupFile?: string | null; manifest?: object }) {
   const calls: Array<{ method: string; path: string; body?: Item }> = []
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input))
     if (url.hostname === "login.microsoftonline.com") return Response.json({ access_token: options.token ?? "unknown-claims" })
     if (url.hostname.endsWith(".blob.core.windows.net")) {
+      if (url.searchParams.get("comp") === "list") return new Response(`<EnumerationResults><Blobs><Blob><Name>${POLICY_PATH}</Name></Blob></Blobs></EnumerationResults>`)
       if (url.pathname.endsWith("/metadata.json")) return Response.json({
         TenantId: TENANT, BackupFolder: BACKUP, Status: "Success", Failures: 0,
-        ...(!options.legacy ? { FormatVersion: 2, AssignedGroups: groupManifest } : {}),
+        ...(!options.legacy ? { FormatVersion: 2, AssignedGroups: options.manifest ?? groupManifest } : {}),
         Items: { [`DeviceConfigurations/${POLICY}`]: { file: "Pilot.json", hash: snapshotHash(snapshot) } },
       })
       if (url.pathname.endsWith(`/${BACKUP_ASSIGNED_GROUPS_FILE}`)) {
         expect(options.legacy).toBeFalsy()
-        return new Response(fileBody)
+        return options.groupFile === null ? new Response(null, { status: 404 }) : new Response(options.groupFile ?? fileBody)
       }
       if (url.pathname.endsWith(POLICY_PATH)) return Response.json(snapshot)
       return new Response(null, { status: 404 })
@@ -644,6 +675,70 @@ describe("Group resolution through restore", () => {
     expect(creates[1]![2]?.mailNickname).toMatch(/^PilotsDynamicDevices-[a-f0-9]{8}$/)
   })
 
+  it("requires reconciliation when a successful group creation returns an unusable ID", async () => {
+    let creates = 0
+    const transport: typeof fetch = async (_input, init) => {
+      if (init?.method === "GET") return new Response(null, { status: 404 })
+      creates++
+      return Response.json({ id: "invalid" }, { status: 201 })
+    }
+    const run = () => applyGroupResolutions(graphCaller("mock", transport, { tenant: TENANT }), [{ sourceGroupId: STATIC, action: "recreate" }], file, undefined, TENANT)
+    expect((await run()).results[0]).toMatchObject({ action: "failed" })
+    expect(writeRecords()).toMatchObject([{ state: "uncertain", sourceId: STATIC }])
+    expect((await run()).results[0]).toMatchObject({ action: "failed", error: expect.stringContaining("Reconcile") })
+    expect(creates).toBe(1)
+  })
+
+  it("reuses a large group after restart without recording a journal write per member", async () => {
+    const store = memoryStore()
+    const persist = vi.spyOn(store, "set")
+    setRestoreJournalStore(store)
+    const members = Array.from({ length: 1000 }, (_, i) => ({ id: `10000000-0000-4000-8000-${String(i).padStart(12, "0")}`, type: "user" as const }))
+    const groups = { ...file, groups: { [STATIC]: { ...staticGroup, members } } }
+    let creates = 0, additions = 0
+    const transport: typeof fetch = async input => {
+      const path = new URL(String(input)).pathname.slice("/v1.0/".length)
+      if (path === "groups") {
+        expect(writeRecords()).toMatchObject([{ state: "uncertain", sourceId: STATIC }])
+        creates++
+        return Response.json({ id: CREATED }, { status: 201 })
+      }
+      if (path === "directoryObjects/getByIds") return Response.json({ value: members })
+      if (path === `groups/${CREATED}/members/$ref`) { additions++; return new Response(null, { status: 204 }) }
+      if (path === `groups/${CREATED}`) return Response.json({ id: CREATED, displayName: staticGroup.displayName })
+      return new Response(null, { status: 404 })
+    }
+    const run = () => applyGroupResolutions(graphCaller("mock", transport, { tenant: TENANT }), [{ sourceGroupId: STATIC, action: "recreate" }], groups, undefined, TENANT)
+    expect((await run()).results[0]).toMatchObject({ action: "recreated", addedMembers: 1000 })
+    expect(writeRecords()).toMatchObject([{ state: "complete", sourceId: STATIC, objectId: CREATED }])
+    setRestoreJournalStore(store)
+    expect((await run()).results[0]).toMatchObject({ action: "reused", addedMembers: 1000 })
+    expect(creates).toBe(1)
+    expect(additions).toBe(2000)
+    expect(persist).toHaveBeenCalledTimes(2)
+  })
+
+  it("retains a legacy group mapping after unrelated writes evict its history entry", async () => {
+    const store = memoryStore()
+    const created = { key: "created", tenant: TENANT, method: "POST", path: "groups", at: "2026-09-25T12:00:00Z", state: "complete", sourceId: STATIC, objectId: CREATED }
+    store.set("restore.write-journal", JSON.stringify([created, ...Array.from({ length: 999 }, (_, i) => ({ ...created, method: "PATCH", key: String(i) }))]))
+    setRestoreJournalStore(store)
+    saveWrite({ ...created, state: "uncertain", method: "PATCH", key: "other" })
+    expect(writeRecords().some(record => record.key === "created")).toBe(false)
+    setRestoreJournalStore(store)
+    const graph = vi.fn<GraphCall>(async (_method, path, body) => {
+      if (path === "directoryObjects/getByIds") return byIds(CREATED)(body)
+      if (path.startsWith(`groups/${CREATED}?`)) return respond(200, { id: CREATED, displayName: staticGroup.displayName })
+      return respond(404)
+    })
+    const member = [{ id: STATIC, type: "group" as const }]
+    expect((await resolveObjectIds(graph, TENANT, member)).get(STATIC)).toMatchObject({ via: "journal", targetId: CREATED })
+    expect((await resolveObjectIds(graph, TARGET, member)).get(STATIC)).toMatchObject({ unresolved: "missing" })
+    const result = await applyGroupResolutions(graph, [{ sourceGroupId: STATIC, action: "recreate" }], file, undefined, TENANT)
+    expect(result.results[0]).toMatchObject({ action: "reused", targetGroupId: CREATED })
+    expect(graph.mock.calls.some(([, path]) => path === "groups")).toBe(false)
+  })
+
   it("does not create a second group when an earlier run already recreated it", async () => {
     const record = { key: "k1", tenant: TENANT, method: "POST", path: "groups", at: "2026-09-25T12:00:00Z", state: "complete" as const, sourceId: STATIC, objectId: CREATED }
     saveWrite(record)
@@ -667,7 +762,7 @@ describe("Group resolution through restore", () => {
     expect(unclear.mock.calls.some(([method]) => method === "POST")).toBe(false)
   })
 
-  it.each(["scope", "403"])("reports missing write permission from %s and keeps restoring the policy", async kind => {
+  it.each(["scope", "403"])("blocks policy writes when group creation lacks permission (%s)", async kind => {
     const snapshot = policy(DYNAMIC)
     const assignments: Item[] = []
     const restore = intuneRestore(snapshot, assignments)
@@ -675,11 +770,62 @@ describe("Group resolution through restore", () => {
       graph: async (method, path, body, options) => path === "groups" ? respond(403) : restore(method, path, body, options),
     })
     const response = await restoreBackup(request({ ...restoreRequest, confirmGroupChanges: true, groupResolutions: [{ sourceGroupId: DYNAMIC, action: "recreate" }] }))
-    expect(await response.json()).toMatchObject({ success: true, details: {
+    expect(await response.json()).toMatchObject({ success: false, status: "Failed", details: {
+      failedCount: 1, results: [{ success: false, retryable: false, auditUncertain: false }],
       groupResults: [{ action: "failed", error: expect.stringContaining("Group.ReadWrite.All") }],
       groupWarnings: [expect.stringContaining("Group.ReadWrite.All")],
     } })
     expect(calls.filter(call => call.method === "POST" && call.path === "groups")).toHaveLength(kind === "scope" ? 0 : 1)
+    expect(calls.some(call => call.path.startsWith("deviceManagement/"))).toBe(false)
+  })
+
+  it("preserves verified group work but blocks every policy write if a target is missing", async () => {
+    const snapshot = policy(STATIC, DYNAMIC)
+    const restore = intuneRestore({ ...snapshot, displayName: "Old name", assignments: [] }, [])
+    const calls = routeFixture(snapshot, { graph: async (method, path, body, options) => {
+      if (path.startsWith(`groups/${TARGET}?`)) return respond(200, { id: TARGET })
+      if (path.startsWith(`groups/${MISSING}?`)) return respond(404)
+      return restore(method, path, body, options)
+    } })
+    const response = await restoreBackup(request({ ...restoreRequest, confirmGroupChanges: true, groupResolutions: [
+      { sourceGroupId: STATIC, action: "remap", targetGroupId: TARGET },
+      { sourceGroupId: DYNAMIC, action: "remap", targetGroupId: MISSING },
+    ] }))
+    expect(await response.json()).toMatchObject({ success: false, details: {
+      groupResults: [{ action: "remapped", targetGroupId: TARGET }, { action: "failed" }],
+      results: [{ success: false, retryable: false }], restoredCount: 0, failedCount: 1,
+    } })
+    expect(calls.filter(call => call.method !== "GET")).toEqual([])
+  })
+
+  it("allows an intentional skip without attempting group changes", async () => {
+    const snapshot = policy(STATIC)
+    const assignments: Item[] = []
+    const calls = routeFixture(snapshot, { graph: intuneRestore({ ...snapshot, assignments: [] }, assignments) })
+    const response = await restoreBackup(request({ ...restoreRequest, groupResolutions: [{ sourceGroupId: STATIC, action: "skip" }] }))
+    expect(await response.json()).toMatchObject({ success: true, details: { groupResults: [{ action: "skipped" }] } })
+    expect(calls.some(call => call.path.startsWith("groups"))).toBe(false)
+    expect(assignments).toEqual([{ assignments: [assignment(STATIC)] }])
+  })
+
+  it.each([
+    { kind: "legacy", legacy: true, ok: true },
+    { kind: "healthy", ok: true },
+    { kind: "missing", groupFile: null, ok: false },
+    { kind: "altered", groupFile: fileBody + " ", ok: false },
+    { kind: "invalid schema", groupFile: "{}", manifest: { ...groupManifest, sha256: sha256("{}") }, ok: false },
+    { kind: "wrong count", manifest: { ...groupManifest, count: 0 }, ok: false },
+    { kind: "missing hash", manifest: { ...groupManifest, sha256: undefined }, ok: false },
+    { kind: "missing file name", manifest: { ...groupManifest, file: undefined }, ok: false },
+  ])("checks the assigned groups file during a dry run ($kind)", async options => {
+    const calls = routeFixture(policy(STATIC), { ...options, graph: async () => respond(500) })
+    const response = await validateRestore(request(credentials))
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({
+      ok: options.ok, manifest: { ok: options.ok, ...(!options.ok ? { detail: expect.stringMatching(/assigned groups/i) } : {}) },
+      items: [{ path: POLICY_PATH, ok: true }],
+    })
+    expect(calls).toEqual([])
   })
 
   it("authenticates the assigned group file before using it", async () => {

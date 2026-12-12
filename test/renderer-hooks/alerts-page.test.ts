@@ -352,6 +352,13 @@ describe("the Alerts page", () => {
     expect(dialog.textContent).toContain("Renaming the policy stops its alerts")
   })
 
+  it("shows a queue warning even when only the most recent deliveries are listed", async () => {
+    state.status = { ...empty, deliveryQueueFull: true }
+    const container = await render(DeliveriesTab, true)
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("The notification queue is full")
+    expect(container.textContent).toContain("Check again")
+  })
+
   it("filters deliveries and offers Retry on failed ones", async () => {
     state.status = { ...empty, deliveries: [
       { id: "d1", eventType: "intune.change", title: "Sent one", channelTitle: "IT Ops", state: "sent", attempts: 1, lastError: null, at: "2026-11-06T09:00:00Z" },

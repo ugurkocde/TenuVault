@@ -187,6 +187,8 @@ export async function POST(request: NextRequest) {
       ...groups.map(group => list(group.baseline.name, group.folders.filter(folder => !largeFolders.includes(folder)))),
     ])
     const drifts: Drift[] = []
+    // The result is one scan even when each category has a different baseline.
+    let driftId = Date.now()
     const warnings: DriftWarning[] = []
     const stats = { compared: 0, unchanged: 0 }
     for (const [index, group] of groups.entries()) {
@@ -196,7 +198,7 @@ export async function POST(request: NextRequest) {
         return folders.has(folder === "DeviceCompliancePolicies" ? "CompliancePolicies" : folder!)
       })
       const result = await detectDrifts(current, olderPolicies[index]!, newerBackup, group.baseline, accessToken, { signal, report, folders, documentItems })
-      drifts.push(...result.drifts)
+      for (const drift of result.drifts) drifts.push({ id: `drift-${driftId++}`, ...drift })
       warnings.push(...result.warnings)
       stats.compared += result.stats.compared
       stats.unchanged += result.stats.unchanged
@@ -472,7 +474,7 @@ async function detectDrifts(
   olderBackup: SelectedBackup,
   accessToken: string,
   options: { signal?: AbortSignal; report: (progress: DriftScanProgress) => void; /** The type folders both backups cover. */ folders: Set<string>; /** List every setting of added and deleted items as their changes. */ documentItems?: boolean }
-): Promise<{ drifts: Drift[]; warnings: DriftWarning[]; stats: DriftResult["stats"] }> {
+): Promise<{ drifts: Omit<Drift, "id">[]; warnings: DriftWarning[]; stats: DriftResult["stats"] }> {
   const { signal, report } = options
   const detectedAt = new Date().toISOString()
   const warnings: DriftWarning[] = []
@@ -624,8 +626,7 @@ async function detectDrifts(
     }
   })
 
-  let driftIdCounter = Date.now()
-  const drifts = results.filter((drift): drift is Omit<Drift, 'id'> => drift !== null).map(drift => ({ id: `drift-${driftIdCounter++}`, ...drift }))
+  const drifts = results.filter((drift): drift is Omit<Drift, 'id'> => drift !== null)
   return { drifts, warnings, stats: { compared: tasks.length, unchanged } }
 }
 

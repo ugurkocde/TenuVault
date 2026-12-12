@@ -10,6 +10,8 @@ export function bindRestoreConnection(graph: GraphCall, tenant?: string): GraphC
   if (tenant) tenants.set(graph, tenant)
   return graph
 }
+/** Tenant bound by the main process, independent of any snapshot or request data. */
+export function restoreConnectionTenant(graph: GraphCall): string | undefined { return tenants.get(graph) }
 export function setIdentityRestoreDispatch(value: NonNullable<typeof handler>): void { handler = value }
 export async function dispatchIdentityRestore(graph: GraphCall, request: IdentityRestoreRequest): Promise<RestoreOutcome> {
   const tenant = tenants.get(graph)

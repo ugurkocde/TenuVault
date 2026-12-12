@@ -36,8 +36,12 @@ it("passes an escaped bundle path by argument and removes the agent after uninst
 const sid = "S-1-5-21-1234"
 const task = `TenuVault Background ${sid}`
 const windowsExe = 'C:\\Tést & "tools"\\TenuVault.exe'
+const logon = `<LogonTrigger><UserId>${sid}</UserId></LogonTrigger>`
+const timer = '<TimeTrigger><Repetition><Interval>PT15M</Interval></Repetition><StartBoundary>2020-01-01T00:00:00</StartBoundary></TimeTrigger>'
 const taskDefinition = '<Task xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">' +
-  '<Settings><Enabled>true</Enabled></Settings><Actions><Exec>' +
+  `<Triggers>${logon}${timer}</Triggers>` +
+  `<Principals><Principal id="Author"><UserId>${sid}</UserId><LogonType>InteractiveToken</LogonType></Principal></Principals>` +
+  '<Settings><Enabled>true</Enabled></Settings><Actions Context="Author"><Exec>' +
   '<Command>"c:\\tÉST &amp; &quot;TOOLS&quot;\\tenuvault.exe"</Command>' +
   '<Arguments>--scheduled-run</Arguments></Exec></Actions></Task>'
 
@@ -113,7 +117,7 @@ it("writes UTF-16LE task XML and removes it and the legacy script", async () => 
   await expect(readFile(file)).rejects.toMatchObject({ code: "ENOENT" })
   await expect(readFile(legacy)).rejects.toMatchObject({ code: "ENOENT" })
   expect(await runner.reconcile(true, true)).toEqual(active)
-  expect(ops).toEqual(["/Query", "list", "/Create", "/Query"])
+  expect(ops).toEqual(["/Query", "list", "/Create", "/Query", "/Query"])
   expect(exec.mock.calls.every(([command]) => !command.toLowerCase().includes("powershell"))).toBe(true)
 })
 
@@ -142,10 +146,38 @@ it.each([
   taskDefinition.replace("--scheduled-run", "--Scheduled-run"),
   taskDefinition.replace(">true<", ">false<"),
   taskDefinition.replace("</Exec>", "</Exec><ComHandler />"),
+  taskDefinition.replace(logon + timer, ""),
+  taskDefinition.replace(logon, ""),
+  taskDefinition.replace(timer, ""),
+  taskDefinition.replace("</LogonTrigger>", "<Enabled>0</Enabled></LogonTrigger>"),
+  taskDefinition.replace("</TimeTrigger>", "<Enabled>false</Enabled></TimeTrigger>"),
+  taskDefinition.replace("PT15M", "P1D"),
+  taskDefinition.replace("</Repetition>", "<Duration>PT1H</Duration></Repetition>"),
+  taskDefinition.replace("2020-01-01", "2099-01-01"),
+  taskDefinition.replace("</TimeTrigger>", "<EndBoundary>2020-01-02T00:00:00</EndBoundary></TimeTrigger>"),
+  taskDefinition.replace(sid, "S-1-5-21-5678"),
+  taskDefinition.replace(`${sid}</UserId><LogonType>`, "S-1-5-21-5678</UserId><LogonType>"),
+  taskDefinition.replace("InteractiveToken", "Password"),
+  taskDefinition.replace("</Principal>", "<RunLevel>HighestAvailable</RunLevel></Principal>"),
+  taskDefinition.replace('Context="Author"', 'Context="AnotherUser"'),
+  "<Task>",
 ])("replaces a stale task", async definition => {
   const { runner, ops } = windows(definition)
   expect(await runner.reconcile(true, true)).toEqual(active)
-  expect(ops).toEqual(["/Query", "/Create"])
+  expect(ops).toEqual(["/Query", "/Create", "/Query"])
+})
+
+it("reports an inactive schedule when Windows still returns a broken timer after repair", async () => {
+  using _warning = vi.spyOn(console, "warn").mockImplementation(() => undefined)
+  const stale = taskDefinition.replace(timer, "")
+  const { runner, ops, exec } = windows(stale)
+  const execute = exec.getMockImplementation()!
+  exec.mockImplementation(async (file, args) => {
+    const output = await execute(file, args)
+    return args[0] === "/Query" ? { stdout: stale } : output
+  })
+  expect(await runner.reconcile(true, true)).toEqual({ ...inactive, error: expect.stringContaining("Task Scheduler") })
+  expect(ops).toEqual(["/Query", "/Create", "/Query"])
 })
 
 it.each([[false, false], [true, false], [false, true]])("removes the task with preference %s and enabled schedules %s", async (preference, schedules) => {

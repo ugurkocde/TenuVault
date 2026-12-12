@@ -58,15 +58,39 @@ function taskXml(sid: string, executable: string): string {
 const child = (parent: Element | undefined | null, name: string) =>
   parent && Array.from(parent.children).find(element => element.localName === name && element.namespaceURI === TASK_NAMESPACE)
 
-function currentTask(definition: string, executable: string): boolean {
-  const task = new DOMParser({ onError: onErrorStopParsing })
-    .parseFromString(definition, 'application/xml').documentElement
+const field = (parent: Element | undefined | null, name: string) => child(parent, name)?.textContent?.trim()
+const enabled = (parent: Element | undefined | null) => /^(true|1)$/i.test(field(parent, 'Enabled') ?? 'true')
+
+function activeTrigger(trigger: Element | undefined | null, requireStart = false): boolean {
+  if (!trigger || !enabled(trigger) || child(trigger, 'EndBoundary')) return false
+  const start = field(trigger, 'StartBoundary')
+  // A freshly installed timer starts at the next minute, in local time.
+  return start === undefined ? !requireStart : Date.parse(start) <= Date.now() + 60_000
+}
+
+function currentTask(definition: string, executable: string, sid: string): boolean {
+  let task: Element | null
+  try {
+    task = new DOMParser({ onError: onErrorStopParsing })
+      .parseFromString(definition, 'application/xml').documentElement
+  } catch { return false }
   if (task?.localName !== 'Task' || task.namespaceURI !== TASK_NAMESPACE) return false
-  const enabled = child(child(task, 'Settings'), 'Enabled')?.textContent?.trim().toLowerCase()
+  const triggers = child(task, 'Triggers')
+  const logon = child(triggers, 'LogonTrigger')
+  const timer = child(triggers, 'TimeTrigger')
+  const repetition = child(timer, 'Repetition')
+  if (!enabled(child(task, 'Settings')) || !activeTrigger(logon) || field(logon, 'UserId') !== sid ||
+      !activeTrigger(timer, true) || field(repetition, 'Interval') !== 'PT15M' || child(repetition, 'Duration')) return false
+
+  const principal = child(child(task, 'Principals'), 'Principal')
   const actions = child(task, 'Actions')
+  const context = actions?.getAttribute('Context')
+  if (field(principal, 'UserId') !== sid || field(principal, 'LogonType') !== 'InteractiveToken' ||
+      (field(principal, 'RunLevel') ?? 'LeastPrivilege') !== 'LeastPrivilege' ||
+      (context && context !== principal?.getAttribute('id'))) return false
   const exec = child(actions, 'Exec')
   const command = child(exec, 'Command')?.textContent?.replace(/^"(.*)"$/, '$1')
-  if (enabled === 'false' || enabled === '0' || actions?.children.length !== 1 ||
+  if (actions?.children.length !== 1 ||
       child(exec, 'Arguments')?.textContent !== SCHEDULED_ARGUMENT || !command) return false
   if (command.toLowerCase() === executable.toLowerCase()) return true
   // OEM output can replace Unicode characters. Check the stored path fingerprint and match the surviving ASCII.
@@ -111,7 +135,8 @@ export class BackgroundLaunch {
     if (!sid || !/^S-1-[0-9-]+$/.test(sid)) throw new Error('Invalid Windows user SID')
     const name = `TenuVault Background ${sid}`
     const schtasks = (args: string[]) => execute('schtasks.exe', args)
-    const definition = await schtasks(['/Query', '/TN', name, '/XML']).catch(async error => {
+    const query = () => schtasks(['/Query', '/TN', name, '/XML'])
+    const definition = await query().catch(async error => {
       const listing = await schtasks(['/Query', '/FO', 'CSV', '/NH'])
       const firstColumn = new RegExp(`^${csvField},`)
       if (listing.split(/\r?\n/).some(line => firstColumn.exec(line)?.[1]?.toLowerCase() === `\\${name.toLowerCase()}`)) {
@@ -123,7 +148,7 @@ export class BackgroundLaunch {
       if (definition !== null) await schtasks(['/Delete', '/TN', name, '/F'])
       return
     }
-    if (definition !== null && currentTask(definition, executable)) return
+    if (definition !== null && currentTask(definition, executable, sid)) return
 
     if (!win32.isAbsolute(executable) || win32.parse(executable).root.length < 2) throw new Error('Invalid application path')
     await access(executable)
@@ -133,6 +158,10 @@ export class BackgroundLaunch {
     try {
       await writeFile(file, Buffer.from('\uFEFF' + taskXml(sid, executable), 'utf16le'), { mode: 0o600 })
       await schtasks(['/Create', '/TN', name, '/XML', file, '/F'])
+      const installed = await query().catch(() => null)
+      if (!installed || !currentTask(installed, executable, sid)) {
+        throw new BackgroundLaunchError('Could not verify the Windows background task. Check the logon and 15-minute triggers in Task Scheduler, then retry.')
+      }
     } finally {
       await rm(directory, { recursive: true, force: true })
     }
@@ -154,7 +183,7 @@ export class BackgroundLaunch {
       return { ...status, installed: desired, active: desired }
     } catch (error) {
       console.warn('[background-backups] Could not update the operating system scheduler.', error)
-      return { ...status, error: error instanceof LegacyAgentError ? error.message : 'Could not update background backups.' }
+      return { ...status, error: error instanceof BackgroundLaunchError ? error.message : 'Could not update background backups.' }
     }
   }
 
@@ -171,7 +200,7 @@ export class BackgroundLaunch {
     if (service !== null && !service.includes('/usr/bin/open')) {
       await this.execute('/bin/launchctl', ['disable', target])
       await rm(this.plist, { force: true })
-      if (desired) throw new LegacyAgentError('Sign out and back in to replace the older background agent, then retry.')
+      if (desired) throw new BackgroundLaunchError('Sign out and back in to replace the older background agent, then retry.')
       return
     }
     const next = desired ? launchAgent(this.options.executable) : null
@@ -206,4 +235,4 @@ export class BackgroundLaunch {
   }
 }
 
-class LegacyAgentError extends Error {}
+class BackgroundLaunchError extends Error {}
