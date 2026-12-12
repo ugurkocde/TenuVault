@@ -7,6 +7,8 @@ This page covers the TenuVault app and the app registration that you create in y
 
 For the step-by-step setup, see [Create the app registration](/getting-started/app-registration/).
 
+::feature-video{id="FV-12"}
+
 ## TenuVault app permission packs
 
 The TenuVault app's sign-in basics are `openid`, `profile`, `offline_access`, `User.Read` and `Organization.Read.All`. The desktop client defines the following permission packs for separate administrator approval, with read-only backup access and optional restore access per service.

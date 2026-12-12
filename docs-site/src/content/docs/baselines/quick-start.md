@@ -9,6 +9,8 @@ OpenIntuneBaseline is published by SkipToTheEndpoint and contributors under the 
 
 For an overview of the workflows before you choose one, see [OpenIntuneBaseline](https://www.tenuvault.com/openintunebaseline) on the product site.
 
+::feature-video{id="FV-11"}
+
 ## Where to find it
 
 Select **OpenIntuneBaseline** in the sidebar to open the overview. Its drop-down lists **Deploy**, **Manage**, **Validate** and **Customise**; the overview cards open the same screens. **Manage** has two tabs, **Existing deployment** and **Assignments**. Links and bookmarks to the earlier `/portal/oib/new`, `/portal/oib/existing` and `/portal/oib/assign` screens still work. The section works on the tenant selected in the sidebar. OpenIntuneBaseline is not part of the [Frameworks](/baselines/frameworks/) catalog.

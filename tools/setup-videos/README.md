@@ -53,3 +53,24 @@ node tools/setup-videos/edit-azure-storage-setup-v2.mjs \
 The script checks the approved recording's SHA-256 before applying its source-specific cuts and masks. It writes the v2 MP4, WebVTT and SRT captions, transcript, chapter list, and poster beside the input. It also regenerates the three PNGs in `tools/setup-videos/screenshots/` from the finished MP4. The v1 MP4 and original stills are separate inputs and review material.
 
 Review the v2 video, caption and chapter timing, and all three PNGs before sharing. After any cut or mask change, inspect the adjacent frames at full size for flashes of the original content. The desktop scene uses a simulated access result and carries that label throughout.
+
+## Publish to the docs CDN
+
+The project owner connects a public Vercel Blob store to the `tenuvault-docs` project.
+Load `BLOB_READ_WRITE_TOKEN` into your shell from a secret manager for publishing and
+keep the token and exported media out of Git. The dry run works without credentials.
+
+From the repository root, after reviewing and verifying your export:
+
+```bash
+node tools/setup-videos/cli.mjs publish FV-04 --dir ~/tenuvault-videos/fv-04 --dry-run
+node tools/setup-videos/cli.mjs publish FV-04 --dir ~/tenuvault-videos/fv-04
+node tools/setup-videos/cli.mjs publish FV-04 --dir ~/tenuvault-videos/fv-04 --aspect 9:16
+```
+
+The publisher uploads the exported assets under immutable paths and checks every
+public asset's SHA-256 before updating `docs-site/src/data/feature-videos.json`.
+Commit the manifest change. Merging it switches the docs to the verified bundle
+on the next build. Each page can embed one 16:9 video. Its directive renders
+nothing until the video is published. Only public flagship vertical cuts can be
+published. The publisher refuses internal-only cuts.

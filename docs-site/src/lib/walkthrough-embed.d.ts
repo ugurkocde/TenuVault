@@ -6,6 +6,8 @@ export const WALKTHROUGH_EMBED_SCRIPT: string
 export interface WalkthroughEmbedOptions {
   title: string
   videoUrl: string
+  webmUrl?: string
+  crossOrigin?: "anonymous"
   posterUrl: string
   captionsUrl: string
   transcriptHtml?: string
