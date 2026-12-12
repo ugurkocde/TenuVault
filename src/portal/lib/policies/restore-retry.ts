@@ -1,3 +1,5 @@
+import type { GroupResolutionDecision, GroupResolutionOutcome } from '../../../shared/intune/assigned-groups'
+
 export interface RetryOutcome {
   path: string
   success: boolean
@@ -34,4 +36,18 @@ export function mergeOutcomes<T extends RetryOutcome>(previous: T[], updates: T[
   const merged = new Map(previous.map((item) => [key(item), item]))
   for (const item of updates) merged.set(key(item), item)
   return [...merged.values()]
+}
+
+export function retryGroupResolutions(resolved: GroupResolutionOutcome[], choices: Record<string, GroupResolutionDecision>, referenced: Set<string>): GroupResolutionDecision[] {
+  const decisions: GroupResolutionDecision[] = []
+  for (const { sourceGroupId, action, targetGroupId } of resolved) {
+    if (!referenced.has(sourceGroupId)) continue
+    if (action === 'failed') {
+      const choice = choices[sourceGroupId]
+      if (choice && choice.action !== 'skip') decisions.push(choice)
+    } else if (targetGroupId && targetGroupId !== sourceGroupId) {
+      decisions.push({ sourceGroupId, action: 'remap', targetGroupId })
+    }
+  }
+  return decisions
 }
