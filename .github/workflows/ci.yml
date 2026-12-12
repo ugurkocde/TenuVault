@@ -1,7 +1,7 @@
 name: CI
 
-# Checks every pull request and push to main. Releases (nightly on every green push to main,
-# stable from a version tag) are built by release.yml.
+# Checks every pull request and push to main. release.yml builds signed nightlies
+# after successful pushes with app changes and stable releases from version tags.
 on:
   pull_request:
   push:
@@ -25,10 +25,10 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  checks:
-    name: Typecheck, test and smoke test
+  changes:
+    name: Detect installer changes
     runs-on: ubuntu-24.04
-    timeout-minutes: 55
+    timeout-minutes: 5
     outputs:
       package_required: ${{ steps.changes.outputs.package_required }}
     steps:
@@ -63,6 +63,26 @@ jobs:
       - name: Test the Settings Catalog script
         run: node --test .github/scripts/settings-catalog.test.mjs
 
+  # Give each batch a fresh desktop build, display, and pinned media toolchain.
+  # Run the shared test suites once, before and after the first batch builds the app.
+  videos:
+    name: Verify setup videos (batch ${{ matrix.batch }})
+    needs: changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - batch: 1
+            scenarios: FV-03 FV-12 FV-13 FV-38
+          - batch: 2
+            scenarios: FV-04 FV-05 FV-08 FV-11 FV-40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
@@ -79,31 +99,12 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Audit dependencies
-        run: npm audit --audit-level=high
-
-      - name: Typecheck
-        run: npm run typecheck
-
-      - name: Lint
-        run: npm run lint
-
-      - name: Vet and test the MCP bridge
-        working-directory: native/mcp-bridge
-        run: |
-          go vet ./...
-          go test ./...
-
       - name: Build the MCP bridge
         run: node scripts/build-mcp-bridge.mjs --all-arches
 
-      - name: Install zsh for the remediation command tests
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends zsh
-
       - name: Install setup video test dependencies
         run: |
+          sudo apt-get update
           sudo apt-get install -y --no-install-recommends fontconfig xvfb xauth x11-xserver-utils libseccomp2 xz-utils
           npm ci --prefix tools/setup-videos
           node tools/setup-videos/node_modules/playwright/cli.js install --with-deps chromium
@@ -160,11 +161,102 @@ jobs:
           } >> "$GITHUB_ENV"
 
       - name: Typecheck, lint and test setup videos
+        if: matrix.batch == 1
         working-directory: tools/setup-videos
         run: |
           npm run typecheck
           npm run lint
           npm test
+
+      - name: Build
+        run: npm run build
+
+      - name: Test the video tools with the built app
+        if: matrix.batch == 1
+        env:
+          TV_VIDEO_REQUIRE_BUILT_APP: '1'
+        run: npm test --prefix tools/setup-videos
+
+      - name: Capture and verify offline videos
+        timeout-minutes: 35
+        env:
+          TV_VIDEO_REQUIRE_BUILT_APP: '1'
+          SCENARIOS: ${{ matrix.scenarios }}
+        run: |
+          test -f out/main/index.js
+          read -ra scenarios <<< "$SCENARIOS"
+          test "${#scenarios[@]}" -gt 0
+          for id in "${scenarios[@]}"; do
+            echo "::group::Capture and verify $id"
+            cap="$RUNNER_TEMP/tenuvault-video-ci/capture/$id"
+            pub="$RUNNER_TEMP/tenuvault-video-ci/publish/$id"
+            ev="$RUNNER_TEMP/tenuvault-video-ci/evidence/$id"
+            node tools/setup-videos/cli.mjs record "$id" --out "$cap"
+            node tools/setup-videos/cli.mjs edit "$id" --manifest "$cap/capture-manifest.json" --out "$pub" --aspect 16:9
+            node tools/setup-videos/cli.mjs cut-vertical "$id" --manifest "$cap/capture-manifest.json" --out "$pub"
+            for aspect in 16:9 9:16; do
+              ratio_ev="$ev/${aspect/:/x}"
+              node tools/setup-videos/cli.mjs verify "$id" --dir "$pub" --manifest "$cap/capture-manifest.json" --aspect "$aspect" \
+                --desktop-still "$ratio_ev/desktop-embed.png" --mobile-still "$ratio_ev/mobile-embed.png" \
+                --desktop-cues-dir "$ratio_ev/desktop-cues" --mobile-cues-dir "$ratio_ev/mobile-cues"
+            done
+            echo "::endgroup::"
+          done
+
+      - name: Check FV-01 parity
+        if: matrix.batch == 1
+        env:
+          TV_VIDEO_REQUIRE_BUILT_APP: '1'
+        run: node tools/setup-videos/cli.mjs parity-fv01
+
+  linux:
+    name: Linux tests and smoke
+    needs: changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            scripts/sign-in-e2e/package-lock.json
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: native/mcp-bridge/go.mod
+          cache-dependency-path: native/mcp-bridge/go.mod
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Audit dependencies
+        run: npm audit --audit-level=high
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Vet and test the MCP bridge
+        working-directory: native/mcp-bridge
+        run: |
+          go vet ./...
+          go test ./...
+
+      - name: Build the MCP bridge
+        run: node scripts/build-mcp-bridge.mjs --all-arches
+
+      - name: Install Linux test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends zsh fontconfig xvfb xauth x11-xserver-utils libseccomp2 xz-utils gnome-keyring libsecret-tools dbus-x11 libnss3-tools
 
       - name: Unit tests
         if: github.event_name == 'pull_request'
@@ -190,32 +282,15 @@ jobs:
       - name: Build
         run: npm run build
 
+      - name: Install the sign-in test
+        run: |
+          npm ci --prefix scripts/sign-in-e2e
+          browsers() { node scripts/sign-in-e2e/node_modules/playwright/cli.js install --with-deps chromium firefox webkit; }
+          browsers || { sleep 15; browsers; }
+
       - name: Verify the Local MCP setup screen with a disposable client profile
         timeout-minutes: 3
         run: xvfb-run -a npm run smoke:mcp:setup
-
-      - name: Offline built-app video capture and verification (FV-04, FV-08 and batch 1)
-        timeout-minutes: 35
-        env:
-          TV_VIDEO_REQUIRE_BUILT_APP: '1'
-        run: |
-          test -f out/main/index.js
-          npm test --prefix tools/setup-videos
-          for id in FV-03 FV-04 FV-05 FV-08 FV-11 FV-12 FV-13 FV-38 FV-40; do
-            cap="$RUNNER_TEMP/tenuvault-video-ci/capture/$id"
-            pub="$RUNNER_TEMP/tenuvault-video-ci/publish/$id"
-            ev="$RUNNER_TEMP/tenuvault-video-ci/evidence/$id"
-            node tools/setup-videos/cli.mjs record "$id" --out "$cap"
-            node tools/setup-videos/cli.mjs edit "$id" --manifest "$cap/capture-manifest.json" --out "$pub" --aspect 16:9
-            node tools/setup-videos/cli.mjs cut-vertical "$id" --manifest "$cap/capture-manifest.json" --out "$pub"
-            for aspect in 16:9 9:16; do
-              ratio_ev="$ev/${aspect/:/x}"
-              node tools/setup-videos/cli.mjs verify "$id" --dir "$pub" --manifest "$cap/capture-manifest.json" --aspect "$aspect" \
-                --desktop-still "$ratio_ev/desktop-embed.png" --mobile-still "$ratio_ev/mobile-embed.png" \
-                --desktop-cues-dir "$ratio_ev/desktop-cues" --mobile-cues-dir "$ratio_ev/mobile-cues"
-            done
-          done
-          node tools/setup-videos/cli.mjs parity-fv01
 
       - name: Test release bundle guard
         run: |
@@ -238,8 +313,6 @@ jobs:
         run: |
           npm run dist:lab
           npm run smoke:mcp
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends gnome-keyring libsecret-tools dbus-x11
           # The inner script expands in the session bus shell, not here.
           # shellcheck disable=SC2016
           dbus-run-session -- bash -euo pipefail -c '
@@ -276,14 +349,6 @@ jobs:
           TENUVAULT_SMOKE_APP: ${{ github.workspace }}/dist/linux-unpacked/tenuvault-desktop
         run: npm run smoke:mcp
 
-      - name: Install the sign-in test
-        run: |
-          npm ci --prefix scripts/sign-in-e2e
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libnss3-tools gnome-keyring libsecret-tools dbus-x11
-          browsers() { node scripts/sign-in-e2e/node_modules/playwright/cli.js install --with-deps chromium firefox webkit; }
-          browsers || { sleep 15; browsers; }
-
       # Packaged builds keep secrets in the OS credential store: an unlocked keyring in a session
       # bus, checked with secret-tool before the test starts.
       - name: Sign-in end to end in the packaged app
@@ -315,12 +380,30 @@ jobs:
           path: out/sign-in-e2e
           if-no-files-found: ignore
 
+  # Keep the protected check name. A skipped or failed prerequisite must fail it.
+  checks:
+    name: Typecheck, test and smoke test
+    needs: [changes, linux, videos]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require Linux and all video batches
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          LINUX: ${{ needs.linux.result }}
+          VIDEOS: ${{ needs.videos.result }}
+        run: |
+          test "$CHANGES" = success
+          test "$LINUX" = success
+          test "$VIDEOS" = success
+
   # Unsigned installers for pull requests, so contributors see that packaging still works.
   installers:
     name: Build installers (${{ matrix.name }})
-    if: github.event_name != 'push' && needs.checks.outputs.package_required == 'true'
-    needs: checks
-    strategy:
+    if: github.event_name == 'pull_request' && needs.changes.outputs.package_required == 'true'
+    needs: changes
+    strategy: &installer_strategy
       fail-fast: false
       matrix:
         include:
@@ -330,10 +413,12 @@ jobs:
             app: dist/win-unpacked/TenuVault.exe
           - name: macOS
             os: macos-latest
-            target: --mac
+            # One builder process writes the shared feed for both architectures.
+            # Trial concurrent signing here before changing the release workflow.
+            target: --mac -c.concurrency.jobs=2
             app: dist/mac-arm64/TenuVault.app/Contents/MacOS/TenuVault
     runs-on: ${{ matrix.os }}
-    steps:
+    steps: &installer_steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -516,7 +601,7 @@ jobs:
           export CSC_NAME="$identity"
           unset CSC_LINK CSC_KEY_PASSWORD
           npm run build
-          npx electron-builder --config electron-builder.config.cjs --mac -c.forceCodeSigning=true --publish never
+          npx electron-builder --config electron-builder.config.cjs ${{ matrix.target }} -c.forceCodeSigning=true --publish never
 
       - name: Remove macOS signing key files
         if: always() && runner.os == 'macOS' && github.event_name == 'workflow_dispatch' && inputs.signed_macos
@@ -545,6 +630,10 @@ jobs:
       - name: Verify packaged updater configuration
         shell: bash
         run: node scripts/check-app-update-config.cjs dist
+
+      - name: Verify the shared macOS update feed
+        if: runner.os == 'macOS'
+        run: node scripts/check-macos-update-feed.mjs
 
       # The runner's real policy store: managed preferences with sudo on macOS, HKCU on Windows.
       - name: Test the smoke run's update policy harness
@@ -640,12 +729,21 @@ jobs:
           path: out/sign-in-e2e
           if-no-files-found: ignore
 
+  # Manual builds can use signing credentials. Keep them behind all checks.
+  manual-installers:
+    name: Build verification installers (${{ matrix.name }})
+    if: github.event_name == 'workflow_dispatch' && needs.changes.outputs.package_required == 'true'
+    needs: [checks, changes]
+    strategy: *installer_strategy
+    runs-on: ${{ matrix.os }}
+    steps: *installer_steps
+
   # Preserve the required check names even when no installer build is needed.
   # These lightweight gates fail if validation or a required installer build fails.
   package:
     name: Package (${{ matrix.name }})
     if: always() && github.event_name != 'push'
-    needs: [checks, installers]
+    needs: [changes, checks, installers, manual-installers]
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -654,8 +752,8 @@ jobs:
       - name: Verify installer requirement
         env:
           CHECKS_RESULT: ${{ needs.checks.result }}
-          PACKAGE_REQUIRED: ${{ needs.checks.outputs.package_required }}
-          INSTALLERS_RESULT: ${{ needs.installers.result }}
+          PACKAGE_REQUIRED: ${{ needs.changes.outputs.package_required }}
+          INSTALLERS_RESULT: ${{ github.event_name == 'workflow_dispatch' && needs.manual-installers.result || needs.installers.result }}
         run: |
           test "$CHECKS_RESULT" = success
           if [ "$PACKAGE_REQUIRED" = false ]; then

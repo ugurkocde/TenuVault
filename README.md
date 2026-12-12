@@ -315,10 +315,16 @@ it on the License page; other admins can use a shared organization license witho
 Everything to set up before the first release (Polar, Vercel, GitHub variables and secrets, Apple
 and Azure signing) is in [docs/release-setup.md](docs/release-setup.md).
 
-`.github/workflows/ci.yml` typechecks, lints, runs unit tests with coverage and smoke tests on Linux,
-then builds and smoke tests installers on Windows (NSIS for x64 and arm64, MSI for Intune deployment)
-and macOS (DMG and ZIP for arm64 and x64). Pushing a `v*` tag (matching `version` in package.json) publishes the installers and
-the auto-update feed to this repository's GitHub releases.
+[CI](.github/workflows/ci.yml) runs Linux checks and two batches of setup video tests in parallel.
+On pull requests that need installers, it also builds and smoke tests unsigned Windows installers
+(NSIS for x64 and arm64, MSI for Intune deployment) and macOS installers (DMG and ZIP for arm64
+and x64) at the same time. Both package checks require all tests and both installer builds to pass.
+Documentation-only pull requests skip the installer builds.
+
+Manual verification builds wait for the Linux and video checks. After CI passes on `main`,
+[Release](.github/workflows/release.yml) builds a signed nightly if the app changed. Pushing a
+version tag matching `version` in `package.json` publishes the stable installers and auto-update
+feed to this repository's GitHub releases.
 
 The app checks for updates every 6 hours and installs them on restart. Admins can turn this off in
 Settings, or for managed devices by policy: the DWORD `DisableAutoUpdate` = 1 under
