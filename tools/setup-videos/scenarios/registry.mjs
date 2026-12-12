@@ -3,6 +3,7 @@ import * as fv03 from "./fv-03-tenant-dashboard.mjs"
 import { loadFixture as loadFv04Fixture, runFv04Steps, scenario as fv04 } from "./fv-04-manual-backup.mjs"
 import * as fv05 from "./fv-05-scheduled-backups.mjs"
 import { loadFixture as loadFv08Fixture, runFv08Steps, scenario as fv08 } from "./fv-08-alert-deliveries.mjs"
+import { scenario as fv09 } from "./fv-09-app-backup.mjs"
 import * as fv11 from "./fv-11-oib-deployment.mjs"
 import * as fv12 from "./fv-12-services-permissions.mjs"
 import * as fv13 from "./fv-13-local-storage.mjs"
@@ -13,6 +14,7 @@ import * as fv40 from "./fv-40-stored-installers.mjs"
 /** @import { CaptureContext, FixtureBundle } from "../lib/electron-host.mjs" */
 /**
  * @typedef {Omit<ScenarioRegistryEntry, "loadFixture" | "runSteps"> & {
+ *   windowsIngestOnly?: true,
  *   loadFixture?: () => FixtureBundle,
  *   runSteps?: (context: CaptureContext) => Promise<void>,
  * }} RegistryEntry
@@ -52,6 +54,12 @@ export const SCENARIO_REGISTRY = Object.freeze([
     appRoute: "/portal/alerts/deliveries",
     loadFixture: loadFv08Fixture,
     runSteps: runFv08Steps,
+  },
+  {
+    spec: fv09,
+    docsSurface: "docs-site/src/content/docs/apps/app-backup.md",
+    appRoute: "/portal/app-backup",
+    windowsIngestOnly: true,
   },
   {
     spec: fv11.scenario,
@@ -104,6 +112,7 @@ export function findScenarioEntry(idOrSlug) {
 export function getExecutableScenario(idOrSlug) {
   const entry = findScenarioEntry(idOrSlug)
   if (!entry) throw new Error("Unknown scenario " + idOrSlug)
+  if (entry.windowsIngestOnly) throw new Error(entry.spec.id + " requires Windows footage. Use preflight-win and ingest.")
   if (entry.readOnly) throw new Error(entry.spec.id + " is read-only and has no capture runner.")
   const { loadFixture, runSteps } = entry
   if (!loadFixture || !runSteps) throw new Error(entry.spec.id + " has no executable fixture capture.")

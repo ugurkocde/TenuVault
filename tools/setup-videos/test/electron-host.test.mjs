@@ -123,7 +123,7 @@ test("alert delivery fixture supplies read-only, leak-free delivery details", ()
 
 test("scenario registry exposes the executable Batch 1 walkthroughs", () => {
   const batchIds = ["FV-03", "FV-04", "FV-05", "FV-08", "FV-11", "FV-12", "FV-13", "FV-38", "FV-40"]
-  assert.deepEqual(listScenarios().map(({ id }) => id), ["FV-01", ...batchIds])
+  assert.deepEqual(listScenarios().map(({ id }) => id), ["FV-01", ...batchIds, "FV-09"].sort())
   const backup = getExecutableScenario("FV-04")
   const alerts = getExecutableScenario("FV-08")
   for (const id of batchIds) {
@@ -141,6 +141,7 @@ test("scenario registry exposes the executable Batch 1 walkthroughs", () => {
   assert.notEqual(backup.loadFixture, alerts.loadFixture)
   assert.notEqual(backup.runSteps, alerts.runSteps)
   assert.throws(() => getExecutableScenario("FV-01"), /FV-01 is read-only/)
+  assert.throws(() => getExecutableScenario("FV-09"), /requires Windows footage.*ingest/)
 })
 
 const sha256 = /^[a-f0-9]{64}$/

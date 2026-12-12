@@ -40,9 +40,12 @@ async function executablePath(command) {
 }
 
 /**
- * @param {{ ffmpeg: string, ffprobe: string, fonts: Pick<PinnedFonts, "regularSha256" | "boldSha256">, enforcePin?: boolean }} options
+ * @param {{ ffmpeg: string, ffprobe: string, enforcePin?: boolean } & (
+ *   { captureBackend?: "x11grab", fonts: Pick<PinnedFonts, "regularSha256" | "boldSha256"> } |
+ *   { captureBackend: "gdigrab", fonts?: Pick<PinnedFonts, "regularSha256" | "boldSha256"> }
+ * )} options
  */
-export async function verifyMediaToolchain({ ffmpeg, ffprobe, fonts, enforcePin = false }) {
+export async function verifyMediaToolchain({ ffmpeg, ffprobe, fonts, enforcePin = false, captureBackend = "x11grab" }) {
   const lock = loadToolchainLock()
   const mediaPin = lock.media.linuxX64
   const fontPin = lock.fonts.dejavuSans
@@ -54,7 +57,7 @@ export async function verifyMediaToolchain({ ffmpeg, ffprobe, fonts, enforcePin 
   const ffprobeVersion = ffprobeInfo.stdout.split(/\r?\n/, 1)[0].trim()
   const mediaPinned = ffmpegSha256 === mediaPin.ffmpegSha256 && ffprobeSha256 === mediaPin.ffprobeSha256
     && ffmpegVersion.startsWith(mediaPin.ffmpegVersionPrefix) && ffprobeVersion.startsWith(mediaPin.ffprobeVersionPrefix)
-  const fontsPinned = fonts.regularSha256 === fontPin.regularSha256 && fonts.boldSha256 === fontPin.boldSha256
+  const fontsPinned = fonts?.regularSha256 === fontPin.regularSha256 && fonts?.boldSha256 === fontPin.boldSha256
   if (enforcePin && (!mediaPinned || !fontsPinned)) {
     const mismatches = [
       ...(!mediaPinned ? ["FFmpeg/FFprobe"] : []),
@@ -64,7 +67,7 @@ export async function verifyMediaToolchain({ ffmpeg, ffprobe, fonts, enforcePin 
   }
 
   const capabilities = [
-    { list: "-devices", name: "x11grab", pattern: /^\s*D\S*\s+x11grab\s/m },
+    { list: "-devices", name: captureBackend, pattern: captureBackend === "gdigrab" ? /^\s*D\S*\s+gdigrab\s/m : /^\s*D\S*\s+x11grab\s/m },
     { list: "-encoders", name: "libx264", pattern: /^\s*V\S*\s+libx264\s/m },
     { list: "-filters", name: "drawtext", pattern: /^\s*(?:[.A-Z]+\s+)?drawtext\s/m },
   ]
