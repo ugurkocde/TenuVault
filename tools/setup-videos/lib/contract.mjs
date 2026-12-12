@@ -15,6 +15,7 @@ export const LIVE_REQUIRED_SCENARIO_IDS = new Set([
 export const FLAGSHIP_VERTICAL_IDS = new Set([
   "FV-01", "FV-02", "FV-04", "FV-06", "FV-07", "FV-08", "FV-09", "FV-11", "FV-16", "FV-17", "FV-19",
 ])
+// Only the existing Batch 1 exceptions qualify for internal cuts. Batch 3 is landscape only.
 const INTERNAL_VERTICAL_IDS = new Set(["FV-03", "FV-05", "FV-12", "FV-13", "FV-38", "FV-40"])
 
 /** @param {string} id @param {unknown} mode @param {unknown} internalOnly */
