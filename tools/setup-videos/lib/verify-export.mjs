@@ -8,7 +8,6 @@ import { verifyFastStart } from "./mp4-boxes.mjs"
 import { compareStillFilesToVideoFrames, drawBox, isInsideCanvas, isOpaqueFill, isRect, resolveMasksForCanvas, scanTextForLeaks, verifyMaskPixelsInPng, verifyMaskPixelsInVideoFrames } from "./redaction.mjs"
 import { getTheme } from "./theme-tokens.mjs"
 import { buildStepSegments, cardFilters, clickFramingProblem, escapeVtt, outputStills, stepClicks, timestamp, transformFilters } from "./timeline-editor.mjs"
-import { verifyDocsEmbed } from "./verify-embed.mjs"
 
 /** @import { AspectRatio, CanvasSize, CaptureManifest, EditTimeline, ResolvedMask, ScenarioSpec, VerificationReport } from "../types.ts" */
 /** @typedef {{ spec: ScenarioSpec, outputDir: string, baseName: string, aspectRatio?: AspectRatio,
@@ -524,6 +523,7 @@ export async function verifyExport(options) {
   await verifyStills(edit, video, basePath, check, checks["MP4 hygiene"] === true)
   if (report.errors.length === 0 && options.verifyEmbed !== false) {
     await check("Docs embed", async () => {
+      const { verifyDocsEmbed } = await import("./verify-embed.mjs")
       const embed = await verifyDocsEmbed({
         videoPath: video, posterPath: poster, vttPath: basePath + ".vtt", transcriptPath: basePath + "-transcript.md",
         timeline: edit, disclosureLine, disclosureBadge, desktopStillPath: options.desktopStillPath, mobileStillPath: options.mobileStillPath,

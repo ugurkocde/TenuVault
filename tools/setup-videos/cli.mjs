@@ -1,9 +1,13 @@
 #!/usr/bin/env node
 import { readFile } from "node:fs/promises"
+import { hostname } from "node:os"
 import { dirname, resolve } from "node:path"
 import { parseArgs } from "node:util"
-import { assertValidScenarioContract } from "./lib/contract.mjs"
+import { assertValidScenarioContract, validateCaptureManifest } from "./lib/contract.mjs"
 import { captureFixtureScenario, findVideoTools, repoRoot } from "./lib/electron-host.mjs"
+import { assertAllowedLiveTarget, LiveGateError } from "./lib/live-gate.mjs"
+import { assertLokkaPreflight } from "./lib/lokka-preflight.mjs"
+import { buildPreWriteReport } from "./lib/pre-write-report.mjs"
 import { buildEditTimeline, renderTimeline } from "./lib/timeline-editor.mjs"
 import { resolvePinnedFonts } from "./lib/theme-tokens.mjs"
 import { verifyMediaToolchain } from "./lib/toolchain.mjs"
@@ -16,6 +20,8 @@ import { findScenarioEntry, getExecutableScenario, listScenarios, SCENARIO_REGIS
 const commands = {
   list: {},
   validate: {},
+  "dry-run": { tenant: { type: "string" }, subscription: { type: "string" } },
+  preflight: { tenant: { type: "string" }, subscription: { type: "string" }, lokka: { type: "string" } },
   record: { out: { type: "string" } },
   edit: { manifest: { type: "string" }, out: { type: "string" }, aspect: { type: "string" }, "base-name": { type: "string" } },
   "cut-vertical": { manifest: { type: "string" }, out: { type: "string" }, "base-name": { type: "string" } },
@@ -31,6 +37,11 @@ const help = `Usage: node tools/setup-videos/cli.mjs <command>
 
   list
   validate [scenarioId]
+  dry-run <scenarioId> [--tenant <observed-guid[,guid]>] [--subscription <observed-guid>]
+  preflight <scenarioId> --tenant <observed-guid[,guid]> [--subscription <observed-guid>] --lokka <offline.json>
+      Lokka JSON describes the connection with name, environment, production (optional), and tenantIds.
+  verify <live-plan-scenarioId> [--manifest <capture.json>]
+      Offline scenario validation, optionally including capture metadata. Use --dir to verify media.
   record <scenarioId> --out <dir>
   edit <scenarioId> --manifest <path> --out <dir> [--aspect 16:9|9:16] [--base-name <name>]
   cut-vertical <scenarioId> --manifest <path> --out <dir> [--base-name <name>]
@@ -101,7 +112,7 @@ async function main(args) {
   const { positionals, values: flags } = parseArgs({ args: tail, options, allowPositionals: true })
   /** @param {string} name */
   const value = name => typeof flags[name] === "string" ? flags[name] : undefined
-  const expectsId = ["record", "edit", "cut-vertical", "verify"].includes(command)
+  const expectsId = ["record", "edit", "cut-vertical", "verify", "dry-run", "preflight"].includes(command)
   if (positionals.length > (expectsId || command === "validate" ? 1 : 0)) throw new Error("Unexpected positional arguments. Use --help.")
   const [id] = positionals
   switch (command) {
@@ -114,6 +125,37 @@ async function main(args) {
         console.log(item.id + " valid")
       }
       break
+    case "dry-run":
+    case "preflight": {
+      const spec = findScenario(required(id, "scenarioId"))
+      assertValidScenarioContract(spec, { repoRoot })
+      const plan = spec.livePlan
+      if (!plan) throw new Error(spec.id + " has no live capture plan.")
+      const tenantArg = value("tenant")
+      const subscriptionId = value("subscription")
+      const observed = tenantArg !== undefined || subscriptionId !== undefined
+        ? { tenantIds: tenantArg?.split(",") ?? [], subscriptionId } : undefined
+      if (command === "dry-run") {
+        const { markdown } = buildPreWriteReport({ scenarioId: spec.id, machine: hostname(), target: observed, plan })
+        console.log(markdown)
+        break
+      }
+      const target = assertAllowedLiveTarget(process.env, observed, plan)
+      const lokkaPath = value("lokka")
+      let client
+      if (lokkaPath) {
+        let connection
+        try {
+          connection = JSON.parse(await readFile(lokkaPath, "utf8"))
+        } catch {
+          throw new LiveGateError("LOKKA_INPUT_INVALID", "Offline Lokka input must be a readable JSON file.")
+        }
+        client = { inspectConnection: async () => connection }
+      }
+      const checks = await assertLokkaPreflight({ client, dependencies: plan.graphDependencies, tenantIds: target.tenantIds })
+      console.log(JSON.stringify({ scenarioId: spec.id, ...checks, writeExecutionEnabled: false }, null, 2))
+      break
+    }
     case "record": {
       const { spec, loadFixture, runSteps } = getExecutableScenario(required(id, "scenarioId"))
       const result = await captureFixtureScenario({
@@ -131,12 +173,31 @@ async function main(args) {
     case "verify": {
       const scenario = findScenario(required(id, "scenarioId"))
       const aspectRatio = parseAspect(value("aspect"))
+      if (scenario.livePlan) {
+        assertValidScenarioContract(scenario, { repoRoot })
+        if (aspectRatio === "9:16" && !scenario.verticalCut?.enabled) {
+          throw new Error(scenario.id + " has no vertical preset.")
+        }
+        if (["desktop-still", "mobile-still", "desktop-cues-dir", "mobile-cues-dir"].some(name => value(name))) {
+          throw new Error("Live-plan verification is browser-free and does not generate embed evidence.")
+        }
+        if (!value("dir")) {
+          const path = value("manifest")
+          const capture = path ? validateCaptureManifest(scenario, JSON.parse(await readFile(path, "utf8"))) : undefined
+          console.log(JSON.stringify({
+            scenarioId: scenario.id, ok: capture?.ok ?? true, manifestValidated: true,
+            captureMetadataChecked: !!capture, mediaChecked: false, ...(capture ? { errors: capture.errors } : {}),
+          }, null, 2))
+          if (capture?.ok === false) process.exitCode = 1
+          break
+        }
+      }
       const report = await verifyExport({
         spec: scenario, outputDir: required(value("dir"), "--dir"), aspectRatio,
         baseName: value("base-name") ?? defaultBaseName(scenario, aspectRatio),
         captureManifestPath: required(value("manifest"), "--manifest"), desktopStillPath: value("desktop-still"),
         mobileStillPath: value("mobile-still"), desktopCuesDir: value("desktop-cues-dir"),
-        mobileCuesDir: value("mobile-cues-dir"), verifyEmbed: flags["skip-embed"] !== true,
+        mobileCuesDir: value("mobile-cues-dir"), verifyEmbed: !scenario.livePlan && flags["skip-embed"] !== true,
       })
       console.log(JSON.stringify(report, null, 2))
       if (!report.ok) process.exitCode = 1
@@ -160,6 +221,7 @@ async function main(args) {
 }
 
 await main(process.argv.slice(2)).catch(error => {
-  console.error(error instanceof Error ? error.message : String(error))
+  console.error(error instanceof LiveGateError ? error.code + " " + error.message
+    : error instanceof Error ? error.message : String(error))
   process.exitCode = 1
 })

@@ -6,7 +6,6 @@ import { join, resolve } from "node:path"
 import { performance } from "node:perf_hooks"
 import { setTimeout as delay } from "node:timers/promises"
 import { promisify } from "node:util"
-import { chromium } from "playwright"
 import { assertExpectedCaptureText, watchCaptureState } from "./capture-state.mjs"
 import { assertValidScenarioContract, validateCaptureManifest } from "./contract.mjs"
 import { clampRect, expandRect, isOpaqueFill, isRect, MissingMandatoryMaskError, scanTextForLeaks } from "./redaction.mjs"
@@ -496,6 +495,7 @@ export async function openFixtureElectron(display, fixture, signal) {
     }
     await main.evaluate(`(${installMain.toString()})(${fixture.install.toString()}, ${createStrictFixtureDispatcher.toString()}, ${JSON.stringify(fixture.hash)}, ${JSON.stringify(blankPath)}); globalThis.__tvStartFixtureApp(); true`)
     const chromiumUrl = await readEndpoint(/DevTools listening on (ws:\/\/127\.0\.0\.1:[^\s]+)/, "CDP")
+    const { chromium } = await import("playwright")
     browser = await chromium.connectOverCDP(chromiumUrl, { timeout: 15_000 })
     const [context] = browser.contexts()
     if (!context) throw new Error("Built TenuVault did not expose a browser context.")
