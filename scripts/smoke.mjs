@@ -121,9 +121,11 @@ function historicalProfile(mode) {
   })
 }
 
+let labHealthRequests = 0
 // A lab build (TENUVAULT_SMOKE_LAB=1) reads the license health from its own loopback origin, where
 // nothing listens in a smoke run, so the trial policy never settles. Production builds reach the real
 // service instead. This answers the health route as that service does (shape from the sign-in stand-in).
+// The smoke run asserts that the app read health from this stub.
 if (process.env.TENUVAULT_SMOKE_LAB === "1") {
   const labOrigin = new URL(process.env.TENUVAULT_LAB_LICENSE_ORIGIN ?? "http://127.0.0.1:3000")
   const health = {
@@ -134,11 +136,14 @@ if (process.env.TENUVAULT_SMOKE_LAB === "1") {
   }
   const licenseStub = createServer((request, response) => {
     const found = request.method === "GET" && new URL(request.url ?? "/", labOrigin).pathname === "/api/desktop-license/health"
+    if (found) labHealthRequests++
     response.writeHead(found ? 200 : 404, { "content-type": "application/json" })
     response.end(JSON.stringify(found ? health : { error: "not_found" }))
   })
   await new Promise((resolveListen, rejectListen) => {
-    licenseStub.once("error", rejectListen)
+    licenseStub.once("error", (error) => rejectListen(new Error(error.code === "EADDRINUSE"
+      ? `Lab license stub port ${labOrigin.port} is already in use; stop the other process or set TENUVAULT_LAB_LICENSE_ORIGIN.`
+      : `Lab license stub could not listen on ${labOrigin.origin}: ${error.message}`, { cause: error })))
     licenseStub.listen(Number(labOrigin.port), labOrigin.hostname.replace(/^\[|\]$/g, ""), resolveListen)
   })
   licenseStub.unref()
@@ -239,6 +244,7 @@ async function waitForTrialHealth() {
     window.__smokeTrialStatus = status
     return true
   })()`), "license health did not settle with a trial policy")
+  if (process.env.TENUVAULT_SMOKE_LAB === "1") assert(labHealthRequests > 0, "lab build did not read license health from the lab origin stub")
   return evaluate(`window.__smokeTrialStatus`)
 }
 

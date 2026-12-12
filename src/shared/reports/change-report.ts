@@ -19,6 +19,8 @@ export const CHANGE_REPORT_SCHEMA = 1
 export const MAX_REPORT_SETTINGS = 300
 /** Audit activity lines that match no item. */
 export const MAX_OTHER_ACTIVITY = 100
+/** Audit events listed per item; older ones are counted, not listed. */
+export const MAX_ITEM_ACTIVITY = 50
 /** Characters of one value. */
 export const MAX_VALUE_LENGTH = 600
 
@@ -62,6 +64,8 @@ export interface ReportItem {
   moreSettings: number
   /** Audit events about this item inside the report window, oldest first. */
   activity: ReportActivity[]
+  /** Older audit events not listed because of MAX_ITEM_ACTIVITY. */
+  moreActivity?: number
   /** The backup that still holds the deleted or previous version. */
   restoreFrom?: string
   likelyRestoredCopy?: boolean
@@ -176,7 +180,8 @@ export function buildChangeReport(drift: DriftResult, audit: ReportAudit, option
       severity: entry.severity,
       settings: settings.slice(0, MAX_REPORT_SETTINGS),
       moreSettings: Math.max(0, settings.length - MAX_REPORT_SETTINGS),
-      activity: matching.map((event) => activityOf(event, options.includeActors)),
+      activity: matching.slice(-MAX_ITEM_ACTIVITY).map((event) => activityOf(event, options.includeActors)),
+      ...(matching.length > MAX_ITEM_ACTIVITY ? { moreActivity: matching.length - MAX_ITEM_ACTIVITY } : {}),
       ...(entry.changeType !== "added" ? { restoreFrom: entry.fromBackup } : {}),
       ...(entry.likelyRestoredCopy ? { likelyRestoredCopy: true } : {}),
     }
@@ -452,6 +457,7 @@ export function changeReportMarkdown(report: ChangeReport): string {
       if (item.restoreFrom) lines.push(`- Previous version in backup: ${item.restoreFrom}`)
       if (item.likelyRestoredCopy) lines.push("- Likely a copy made by a restore")
       for (const event of item.activity) lines.push(`- ${md(activityLine(event))}`)
+      if (item.moreActivity) lines.push(`- ${item.moreActivity} older audit ${item.moreActivity === 1 ? "event is" : "events are"} not listed`)
       if (!item.activity.length && report.audit.status === "included") lines.push(`- ${NO_MATCHING_EVENT[report.audit.incomplete ? "partial" : "complete"]}`)
       lines.push("")
       if (item.settings.length) {
