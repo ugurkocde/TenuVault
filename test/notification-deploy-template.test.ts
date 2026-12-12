@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import { readFileSync } from "node:fs"
 import { describe, expect, it } from "vitest"
 import { deployWatcherToAzureUrl, parseWatcherSetup } from "../src/shared/notifications/setup"
@@ -45,9 +46,11 @@ describe("the watcher Deploy to Azure template", () => {
     expect(runbookResource.properties.runbookType).toBe("PowerShell")
   })
 
-  it("pins the default runbook download to a stable release tag", () => {
-    const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"))
-    expect(template.parameters.runbookUri?.defaultValue).toBe(`https://raw.githubusercontent.com/ugurkocde/TenuVault/v${pkg.version}/resources/runbooks/Invoke-TenuVaultNotificationCheck.ps1`)
+  it("pins the default download to a published stable tag with the same runbook", () => {
+    // The desktop version can advance before its stable tag exists. Update this
+    // pin and digest together after verifying the published runbook download.
+    expect(template.parameters.runbookUri?.defaultValue).toBe("https://raw.githubusercontent.com/ugurkocde/TenuVault/v0.6.5/resources/runbooks/Invoke-TenuVaultNotificationCheck.ps1")
+    expect(createHash("sha256").update(runbook.replace(/\r\n/g, "\n")).digest("hex")).toBe("a7f6dc58ebf281bfe1dad99cd1e44f53a5f3d5308a5a60136734a092befe4e06")
     expect(runbook.match(/^\$runbookVersion = "([^"]+)"$/m)?.[1]).toBe(MIN_WATCHER_RUNBOOK_VERSION)
   })
 
