@@ -349,9 +349,10 @@ test("CLI lists and validates the registry and refuses to record read-only FV-01
     exec(process.execPath, [cli, "list"]),
     exec(process.execPath, [cli, "validate"]),
   ])
-  const ids = ["FV-01", "FV-03", "FV-04", "FV-05", "FV-08", "FV-11", "FV-12", "FV-13", "FV-38", "FV-40"]
-  assert.deepEqual(listed.stdout.trim().split("\n").map(line => line.split(/\s+/)[0]), ids)
-  assert.deepEqual(validated.stdout.trim().split("\n"), ids.map(id => id + " valid"))
+  const ids = ["FV-01", "FV-03", "FV-04", "FV-05", "FV-08", "FV-09", "FV-11", "FV-12", "FV-13", "FV-38", "FV-40"]
+  assert.deepEqual(listed.stdout.trim().split(/\r?\n/).map(line => line.split(/\s+/)[0]), ids)
+  assert.deepEqual(validated.stdout.trim().split(/\r?\n/), ids.map(id => id + " valid"))
   await assert.rejects(exec(process.execPath, [cli, "record", "FV-01", "--out", root]), /FV-01 is read-only/)
+  await assert.rejects(exec(process.execPath, [cli, "record", "FV-09", "--out", root]), /requires Windows footage.*ingest/)
   assert.deepEqual(await readdir(root), [])
 })

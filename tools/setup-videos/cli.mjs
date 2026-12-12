@@ -4,6 +4,7 @@ import { dirname, resolve } from "node:path"
 import { parseArgs } from "node:util"
 import { assertValidScenarioContract } from "./lib/contract.mjs"
 import { captureFixtureScenario, findVideoTools, repoRoot } from "./lib/electron-host.mjs"
+import { ingestWindowsCapture, windowsCapturePreflight } from "./lib/recorder-win.mjs"
 import { buildEditTimeline, renderTimeline } from "./lib/timeline-editor.mjs"
 import { resolvePinnedFonts } from "./lib/theme-tokens.mjs"
 import { verifyMediaToolchain } from "./lib/toolchain.mjs"
@@ -17,6 +18,8 @@ const commands = {
   list: {},
   validate: {},
   record: { out: { type: "string" } },
+  "preflight-win": { sidecar: { type: "string" } },
+  ingest: { raw: { type: "string" }, sidecar: { type: "string" }, out: { type: "string" }, aspect: { type: "string" } },
   edit: { manifest: { type: "string" }, out: { type: "string" }, aspect: { type: "string" }, "base-name": { type: "string" } },
   "cut-vertical": { manifest: { type: "string" }, out: { type: "string" }, "base-name": { type: "string" } },
   verify: {
@@ -32,6 +35,8 @@ const help = `Usage: node tools/setup-videos/cli.mjs <command>
   list
   validate [scenarioId]
   record <scenarioId> --out <dir>
+  preflight-win [--sidecar <json>]
+  ingest <scenarioId> --raw <file> --sidecar <json> --out <dir> [--aspect 16:9|9:16]
   edit <scenarioId> --manifest <path> --out <dir> [--aspect 16:9|9:16] [--base-name <name>]
   cut-vertical <scenarioId> --manifest <path> --out <dir> [--base-name <name>]
   verify <scenarioId> --dir <outputDir> --manifest <path> [--aspect 16:9|9:16] [--base-name <name>]
@@ -101,7 +106,7 @@ async function main(args) {
   const { positionals, values: flags } = parseArgs({ args: tail, options, allowPositionals: true })
   /** @param {string} name */
   const value = name => typeof flags[name] === "string" ? flags[name] : undefined
-  const expectsId = ["record", "edit", "cut-vertical", "verify"].includes(command)
+  const expectsId = ["record", "ingest", "edit", "cut-vertical", "verify"].includes(command)
   if (positionals.length > (expectsId || command === "validate" ? 1 : 0)) throw new Error("Unexpected positional arguments. Use --help.")
   const [id] = positionals
   switch (command) {
@@ -120,6 +125,43 @@ async function main(args) {
         spec, fixture: loadFixture(), runSteps, outputDir: required(value("out"), "--out"),
       })
       console.log(`${spec.id} captured ${result.manifest.totalFrames} frames. ${result.manifestPath}`)
+      break
+    }
+    case "preflight-win": {
+      const sidecarPath = value("sidecar")
+      const sidecar = sidecarPath ? JSON.parse((await readFile(sidecarPath, "utf8")).replace(/^\uFEFF/, "")) : undefined
+      const spec = findScenario("FV-09")
+      const markers = /** @type {Array<{ stepId?: unknown, redactionRegions?: unknown } | null>} */ (
+        Array.isArray(sidecar?.markers) ? sidecar.markers : []
+      )
+      const redactionRegions = spec.steps.flatMap(({ id }) => {
+        const matches = markers.filter(marker => marker?.stepId === id)
+        const regions = matches[0]?.redactionRegions
+        return matches.length === 1 && Array.isArray(regions) && regions.length ? regions : [null]
+      })
+      const report = await windowsCapturePreflight({ region: sidecar?.capture?.region, redactionRegions })
+      console.log(JSON.stringify(report, null, 2))
+      if (!report.ok) process.exitCode = 1
+      break
+    }
+    case "ingest": {
+      const entry = findScenarioEntry(required(id, "scenarioId"))
+      if (!entry?.windowsIngestOnly) throw new Error("Windows ingest is supported only for FV-09.")
+      const controller = new AbortController()
+      const interrupt = () => controller.abort(new Error("Ingest interrupted."))
+      process.on("SIGINT", interrupt)
+      process.on("SIGTERM", interrupt)
+      try {
+        const result = await ingestWindowsCapture({
+          rawPath: required(value("raw"), "--raw"), sidecarPath: required(value("sidecar"), "--sidecar"),
+          outputDir: required(value("out"), "--out"), aspectRatio: parseAspect(value("aspect")), repoRoot,
+          signal: controller.signal,
+        })
+        console.log(JSON.stringify(result, null, 2))
+      } finally {
+        process.off("SIGINT", interrupt)
+        process.off("SIGTERM", interrupt)
+      }
       break
     }
     case "edit":
