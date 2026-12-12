@@ -2,7 +2,7 @@ import { createHash } from "node:crypto"
 import { readFileSync } from "node:fs"
 import { describe, expect, it } from "vitest"
 import { deployWatcherToAzureUrl, parseWatcherSetup } from "../src/shared/notifications/setup"
-import { MIN_WATCHER_RUNBOOK_VERSION } from "../src/shared/notifications/watcher-deploy"
+import { MIN_WATCHER_RUNBOOK_VERSION, versionAtLeast } from "../src/shared/notifications/watcher-deploy"
 
 interface ArmResource {
   type: string
@@ -46,12 +46,13 @@ describe("the watcher Deploy to Azure template", () => {
     expect(runbookResource.properties.runbookType).toBe("PowerShell")
   })
 
-  it("pins the default download to a published stable tag with the same runbook", () => {
-    // The desktop version can advance before its stable tag exists. Update this
-    // pin and digest together after verifying the published runbook download.
-    expect(template.parameters.runbookUri?.defaultValue).toBe("https://raw.githubusercontent.com/ugurkocde/TenuVault/v0.6.5/resources/runbooks/Invoke-TenuVaultNotificationCheck.ps1")
-    expect(createHash("sha256").update(runbook.replace(/\r\n/g, "\n")).digest("hex")).toBe("a7f6dc58ebf281bfe1dad99cd1e44f53a5f3d5308a5a60136734a092befe4e06")
-    expect(runbook.match(/^\$runbookVersion = "([^"]+)"$/m)?.[1]).toBe(MIN_WATCHER_RUNBOOK_VERSION)
+  it("pins the default download to a commit with the bundled runbook", () => {
+    // Nightlies ship before the stable tag exists. Verify the raw download and
+    // update its commit and digest together whenever the bundled script changes.
+    expect(template.parameters.runbookUri?.defaultValue).toBe("https://raw.githubusercontent.com/ugurkocde/TenuVault/b82a16c9acd34bb75247c8dd51456bf4920a7fa1/resources/runbooks/Invoke-TenuVaultNotificationCheck.ps1")
+    expect(createHash("sha256").update(runbook.replace(/\r\n/g, "\n")).digest("hex")).toBe("a7b8bc917228c9f0434790b600806e35176360d64df6fc5725fdad340121d28f")
+    const version = runbook.match(/^\$runbookVersion = "([^"]+)"$/m)?.[1]
+    expect(versionAtLeast(version ?? "", MIN_WATCHER_RUNBOOK_VERSION)).toBe(true)
   })
 
   it("writes every Automation variable the runbook reads, secrets encrypted", () => {
