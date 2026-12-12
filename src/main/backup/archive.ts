@@ -44,7 +44,7 @@ async function bounded(entry: JSZip.JSZipObject, remaining: number): Promise<Buf
     const stream = entry.nodeStream('nodebuffer') as Readable
     stream.on('data', (chunk: Buffer) => {
       size += chunk.length
-      if (size > Math.min(entry.name === BACKUP_ASSIGNED_GROUPS_FILE ? MAX_BACKUP_ARCHIVE_BYTES : 8 * 1024 * 1024, remaining)) { stream.destroy(new Error('Archive expands beyond the import limit')); return }
+      if (size > Math.min(MAX_BACKUP_ARCHIVE_BYTES, remaining)) { stream.destroy(new Error('Archive expands beyond the import limit')); return }
       chunks.push(chunk)
     }).on('error', reject).on('end', () => resolve(Buffer.concat(chunks))).resume()
   })
@@ -95,6 +95,7 @@ export async function importArchive(store: LocalBlobStore, archive: ReviewedArch
     // Metadata is the completion marker and must be written last.
     for (const [name, content] of [...archive.files].sort(([a], [b]) => Number(a === 'metadata.json') - Number(b === 'metadata.json'))) {
       const data = name === 'metadata.json' ? Buffer.from(JSON.stringify({ ...JSON.parse(content.toString()), TenantId: archive.tenantId, SourceTenantId: archive.tenantId, Import: { sha256: archive.digest, reviewedAt: new Date().toISOString(), provenance: 'User-reviewed ZIP; source identity is not cryptographically verified' } })) : content
+      if (data.length > MAX_BACKUP_ARCHIVE_BYTES) throw new Error('Imported backup file exceeds the 32 MiB read limit')
       const blob = await store.put(account, container, prefix + name, data, 'application/json', true)
       written.set(blob.name, blob.etag!)
     }

@@ -2,7 +2,7 @@ import { completeHalf, largeRunProblems, matchingCompanions } from "../../shared
 import { BACKUP_ASSIGNED_GROUPS_FILE, BACKUP_CONTAINER, DOWNLOAD_CANCELLED_HEADER, MAX_BACKUP_ARCHIVE_BYTES } from "../../shared/constants"
 import { backupBlobName, backupContainer } from "../../shared/backup-storage"
 import { createHash, randomUUID } from "node:crypto"
-import { link, open, rm } from "node:fs/promises"
+import { link, lstat, open, rename, rm } from "node:fs/promises"
 import type { SaveDownload } from "./lab-download"
 import type { FileHandle } from "node:fs/promises"
 import { Readable } from "node:stream"
@@ -15,7 +15,7 @@ import type { LocalBlobStore } from "../storage/local-blob-store"
 const BLOCK = 512
 const FILES_MAX = 5_000_000
 export const LARGE_ARCHIVE_MAX = 32 * 1024 * 1024 * 1024
-const entryLimit = (name: string) => name.endsWith(`/${BACKUP_ASSIGNED_GROUPS_FILE}`) ? MAX_BACKUP_ARCHIVE_BYTES : ENTRY_MAX
+const entryLimit = (name: string) => (name === "metadata.json" || name.endsWith("/metadata.json") || name.endsWith(`/${BACKUP_ASSIGNED_GROUPS_FILE}`)) ? MAX_BACKUP_ARCHIVE_BYTES : ENTRY_MAX
 function verifyAssignedGroupsEntry(value: { file?: unknown; sha256?: unknown } | null, bytes: Buffer | null): Buffer {
   if (!bytes || value?.file !== BACKUP_ASSIGNED_GROUPS_FILE || createHash("sha256").update(bytes).digest("hex") !== value.sha256) {
     throw new Error("Assigned groups do not match the backup manifest")
@@ -147,8 +147,19 @@ export async function saveArchiveResponse(response: Response, choose: (name: str
 export async function saveLargeDownload(body: ReadableStream<Uint8Array>, destination: string): Promise<void> {
   const temporary = `${destination}.${randomUUID()}.partial`
   try {
+    const existing = await lstat(destination).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "ENOENT") throw error
+      return null
+    })
+    if (existing && !existing.isFile()) throw new Error("Choose a regular file for this export.")
     await pipeline(Readable.fromWeb(body as never), createWriteStream(temporary, { flags: "wx", mode: 0o600 }))
-    await link(temporary, destination)
+    if (existing) {
+      const current = await lstat(destination)
+      if (!current.isFile() || existing.dev !== current.dev || existing.ino !== current.ino || existing.ctimeMs !== current.ctimeMs) {
+        throw new Error("The selected file changed during export. Choose a destination again.")
+      }
+      await rename(temporary, destination)
+    } else await link(temporary, destination)
   } finally { await rm(temporary, { force: true }) }
 }
 
@@ -263,7 +274,9 @@ export async function importLargeArchive(store: LocalBlobStore, archive: Reviewe
   const put = async (id: string, name: string, value: unknown) => {
     const container = backupContainer(id)
     const previous = written.get(name)
-    const blob = await store.put(account, container, name, (Buffer.isBuffer(value) ? value : Buffer.from(JSON.stringify(value))), "application/json", !previous, undefined, previous?.etag)
+    const data = Buffer.isBuffer(value) ? value : Buffer.from(JSON.stringify(value))
+    if (data.length > MAX_BACKUP_ARCHIVE_BYTES) throw new Error("Imported backup file exceeds the 32 MiB read limit")
+    const blob = await store.put(account, container, name, data, "application/json", !previous, undefined, previous?.etag)
     written.set(name, { container, etag: blob.etag! })
   }
   const pending = new Set<Promise<void>>()

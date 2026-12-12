@@ -14,7 +14,7 @@ import type { AuditUser } from "~/lib/audit/types"
 export { assertStorageAccountName } from "../../shared/storage-account"
 export { ProtectedBlobError, isImmutabilityRefusal } from "./request"
 import { createHash, randomUUID } from "node:crypto"
-import { BACKUP_ASSIGNED_GROUPS_FILE, BACKUP_FORMAT_VERSION, BACKUP_CANCELLED_MESSAGE, BACKUP_CONTAINER, BACKUP_OWNER_FILE, BACKUP_RUN_RECORD_FILE } from "../../shared/constants"
+import { BACKUP_ASSIGNED_GROUPS_FILE, BACKUP_FORMAT_VERSION, BACKUP_CANCELLED_MESSAGE, BACKUP_CONTAINER, BACKUP_OWNER_FILE, BACKUP_RUN_RECORD_FILE, MAX_BACKUP_ARCHIVE_BYTES } from "../../shared/constants"
 import { resolveBackupOwnership, type OwnershipFile } from "../../shared/backup-ownership"
 import { BlobLeaseError, BlobWriter, ReplacementChangedError, wasDeleteConfirmedUnchanged, type ExpectedReplacement } from "./blob-writer"
 import { createRetentionLeaseManager, hardLinksUnsupportedWarning, LEASE_DURATION_MS, LEASE_DURATION_SECONDS, leaseFailureKey, PERMANENT_LEASE_FAILURE_RUNS, permanentLeaseFailureWarning } from "./retention-lease"
@@ -222,6 +222,15 @@ function graphUrl(version: GraphVersion, path: string, additional: readonly Grap
 const ORIGINAL_FOLDERS = new Set(["DeviceConfigurations", "CompliancePolicies", "ConfigurationPolicies", "GroupPolicyConfigurations"])
 
 const MAX_JOBS = 25
+
+/** A successful completion marker must fit the same byte budget as every manifest reader. */
+export function serializeManifest(metadata: Record<string, unknown>, limit = MAX_BACKUP_ARCHIVE_BYTES): string {
+  const pretty = JSON.stringify(metadata, null, 2)
+  if (Buffer.byteLength(pretty) <= limit) return pretty
+  const compact = JSON.stringify(metadata)
+  if (Buffer.byteLength(compact) > limit) throw new Error("Backup metadata exceeds the 32 MiB read limit. Choose a smaller backup scope.")
+  return compact
+}
 const CONCURRENCY = 8
 export const JOB_DEADLINE_MS = 30 * 60_000
 export const MANIFEST_COMMIT_GRACE_MS = 2 * 60_000
@@ -1193,7 +1202,7 @@ export class BackupEngine {
       let unconfirmed = false
       try {
         // The manifest is replaced in place; any other record of the run is created once.
-        await writer.put(`${folder}/${file}`, JSON.stringify(metadata, null, 2), network, file !== "metadata.json", () => { if (trackCommit) stopped.committing = true }, undefined, () => { unconfirmed = true })
+        await writer.put(`${folder}/${file}`, serializeManifest(metadata), network, file !== "metadata.json", () => { if (trackCommit) stopped.committing = true }, undefined, () => { unconfirmed = true })
       } catch (error) {
         // Keep the job failure and let audit reconcile the possible storage commit separately.
         if (unconfirmed && trackCommit) job.commitUnconfirmed = true
@@ -1394,8 +1403,13 @@ export class BackupEngine {
             ...(warnings.size ? { warnings: [...warnings].sort() } : {}),
           }
           const body = JSON.stringify(file, null, 2)
-          await storage.put(`${backupFolder}/${BACKUP_ASSIGNED_GROUPS_FILE}`, body)
-          assignedGroupsManifest = { file: BACKUP_ASSIGNED_GROUPS_FILE, count, sha256: createHash("sha256").update(body).digest("hex") }
+          if (Buffer.byteLength(body) > MAX_BACKUP_ARCHIVE_BYTES) {
+            groupWarning = true
+            warn("Referenced Entra group snapshots exceeded the size limit and were not saved. Policies and apps were backed up normally.")
+          } else {
+            await storage.put(`${backupFolder}/${BACKUP_ASSIGNED_GROUPS_FILE}`, body)
+            assignedGroupsManifest = { file: BACKUP_ASSIGNED_GROUPS_FILE, count, sha256: createHash("sha256").update(body).digest("hex") }
+          }
         }
       }
     }
@@ -1725,7 +1739,7 @@ export class BackupEngine {
     const storage = new BlobWriter(this.deps.fetch, request.storageAccountName, token, network)
     const recorded = metadata.Status === "Cancelled" ? "cancelled" : "failed"
     try {
-      await storage.put(`${metadata.BackupFolder ?? job.backupFolder}/metadata.json`, JSON.stringify(metadata, null, 2), undefined, true)
+      await storage.put(`${metadata.BackupFolder ?? job.backupFolder}/metadata.json`, serializeManifest(metadata), undefined, true)
       this.write(job, `Recorded this backup as ${recorded}. The policies it saved stay in storage but are never offered as a complete backup.`)
     } catch (error) {
       if (error instanceof BlobClaimError) this.write(job, "This backup already has a manifest, so it was left as it is.")

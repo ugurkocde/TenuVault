@@ -93,3 +93,12 @@ it('admits an archive file up to the backup download total and refuses a larger 
   expect(() => assertArchiveFileSize(64 * 1024 * 1024)).not.toThrow()
   expect(() => assertArchiveFileSize(MAX_BACKUP_ARCHIVE_TOTAL_BYTES + 1)).toThrow('Choose an archive smaller than 128 MiB')
 })
+
+it('imports metadata between 8 and 32 MiB', async () => {
+  const raw = await archive(zip => {
+    const backup = zip.file('metadata.json')!
+    // Pad the generated metadata without changing its inventory.
+    zip.file('metadata.json', backup.async('string').then(value => value + ' '.repeat(8 * 1024 * 1024)))
+  })
+  expect((await reviewArchive(raw)).count).toBe(1)
+})

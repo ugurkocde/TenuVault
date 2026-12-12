@@ -209,7 +209,7 @@ On Community, when the oldest listed backup is at least 23 days old, a line abov
 
 TenuVault saves `backup-...zip` with the backup's files, its `metadata.json` and a `tenuvault-manifest.json` that names the source tenant. If any file cannot be read, the download fails instead of producing a partial archive. The download is recorded in the [audit log](/audit-log/).
 
-A ZIP download is refused before it starts when the backup's files total more than 128 MiB, one file exceeds 32 MiB, or the backup has more than 60,000 files, the total-size and file-count bounds that also apply to [importing a backup ZIP](#import-a-backup-from-a-zip-file). ZIP imports additionally cap expanded JSON at 8 MiB per file. Restore such a backup from **Backup Details** instead of downloading it, or choose a smaller backup.
+A ZIP download is refused before it starts when the backup's files total more than 128 MiB, one file exceeds 32 MiB, or the backup has more than 60,000 files, the total-size and file-count bounds that also apply to [importing a backup ZIP](#import-a-backup-from-a-zip-file). The entry count includes the export manifest. Restore such a backup from **Backup Details** instead of downloading it, or choose a smaller backup.
 
 :::danger
 The ZIP file is not encrypted. It holds the backed-up tenant configuration in plain JSON, including encrypted OMA-URI values in plain text. Protect it like the configuration itself.
@@ -228,7 +228,7 @@ TenuVault confirms the import and tells you which tenant it belongs to. To see a
 
 The archive must meet these conditions:
 
-* A ZIP archive is at most 128 MiB, with at most 60,000 entries and at most 8 MiB of expanded JSON per file.
+* A ZIP archive is at most 128 MiB, with at most 60,000 entries and at most 32 MiB of expanded JSON per file.
 * It was exported by TenuVault and contains `tenuvault-manifest.json` with the source tenant.
 * It is a complete backup: it finished without warnings, and every file matches the backup's inventory. Archives with missing, changed or extra files are refused.
 * Your license covers the source tenant.
@@ -254,7 +254,7 @@ The current bounds are 500,000 objects per large type, 500,000 IDs per relations
 
 Use **Settings**, **Storage and recovery**, **Import backup archive** to choose either format. Large archives must contain the exact canonical inventory order. Review checks every snapshot fingerprint and relationship fingerprint before confirmation; import validates the source again, checks its digest, encrypts the files locally and writes the completion manifest last. A failed import removes its own files. Source identity is declared, not signed.
 
-Large import limits follow the validated inventory: two manifest records, one file per object, the declared index shards, and the relationship shards declared in fingerprinted snapshots, never more than five million files. The size allowance starts at 128 MiB plus 64 KiB per object and adds at most 8 MiB plus one tar header per relationship shard, never more than 32 GiB overall or 8 MiB per file. Relationship counts, shard contents and fingerprints must all agree. Traversal, duplicate paths, links, special entries, extra files, missing files, invalid counts and truncated content are refused. Archive limits remain finite even for a hostile manifest. Tar downloads are plain JSON, just like ZIP exports; protect them with the same access controls as the backup.
+Large import limits follow the validated inventory: two manifest records, one file per object, the declared index shards, and the relationship shards declared in fingerprinted snapshots, never more than five million files. The size allowance starts at 128 MiB plus 64 KiB per object and adds at most 8 MiB plus one tar header per relationship shard, never more than 32 GiB overall. Metadata and assigned group snapshots may reach 32 MiB each. Other entries are limited to 8 MiB. Relationship counts, shard contents and fingerprints must all agree. Traversal, duplicate paths, links, special entries, extra files, missing files, invalid counts and truncated content are refused. Archive limits remain finite even for a hostile manifest. Tar downloads are plain JSON, just like ZIP exports; protect them with the same access controls as the backup.
 
 ### Reproduce the scale check
 

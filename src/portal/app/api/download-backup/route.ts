@@ -96,7 +96,7 @@ export async function POST(request: NextRequest) {
     const readJsonNow = async (name: string, signal?: AbortSignal) => {
       const response = await readFile(name, signal)
       if (!response.ok) throw new Error(`A backup file could not be read (${response.status})`)
-      const content = await readJsonCapped(response, 8 * 1024 * 1024)
+      const content = await readJsonCapped(response, name.endsWith("/metadata.json") ? MAX_BACKUP_ARCHIVE_BYTES : 8 * 1024 * 1024)
       if (content.kind !== "json") throw new Error("A backup file is invalid or oversized")
       return content.value as Record<string, any>
     }
@@ -286,9 +286,9 @@ export async function POST(request: NextRequest) {
     // built in memory, so an unbounded backup could kill the app instead of
     // returning an actionable error. Files without a listed length fall back
     // to the file count cap below.
-    if (listedFiles.length > MAX_BACKUP_ARCHIVE_FILES) {
+    if (listedFiles.length + 1 > MAX_BACKUP_ARCHIVE_FILES) {
       return NextResponse.json(
-        { error: `Download refused: this backup has ${listedFiles.length} files, more than the ${MAX_BACKUP_ARCHIVE_FILES} file limit for a backup download. Restore the backup from Backup Details instead of downloading it, or choose a smaller backup.` },
+        { error: `Download refused: this backup has ${listedFiles.length + 1} files including the export manifest, more than the ${MAX_BACKUP_ARCHIVE_FILES} file limit for a backup download. Restore the backup from Backup Details instead of downloading it, or choose a smaller backup.` },
         { status: 413 }
       )
     }
@@ -348,13 +348,15 @@ export async function POST(request: NextRequest) {
               oversized = true
               return { success: false, path: filePath }
             }
-            fetchedBytes += content.byteLength
-            if (fetchedBytes > MAX_BACKUP_ARCHIVE_TOTAL_BYTES) oversized = true
-            // Remove the backup folder prefix from the path in the zip
             const zipPath = filePath.replace(`${backupId}/`, '')
-
-            // Add file to zip with folder structure
-            zip.file(zipPath, zipPath === "metadata.json" ? metadataForZip(content, ordinaryExport) : content)
+            const entry = zipPath === "metadata.json" ? metadataForZip(content, ordinaryExport) : content
+            const size = Buffer.byteLength(entry)
+            fetchedBytes += size
+            if (size > MAX_BACKUP_ARCHIVE_BYTES || fetchedBytes > MAX_BACKUP_ARCHIVE_TOTAL_BYTES) {
+              oversized = true
+              return { success: false, path: filePath }
+            }
+            zip.file(zipPath, entry, { createFolders: false })
 
             processedFiles++
             if (processedFiles % 10 === 0 || processedFiles === filePaths.length) {
@@ -398,7 +400,11 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: `Download failed: ${failedCount} backup files could not be read. Retry to download a complete archive.` }, { status: 502 })
     }
 
-    zip.file("tenuvault-manifest.json", JSON.stringify({ version: 1, sourceTenantId: tenantId, backupId }))
+    const exportManifest = JSON.stringify({ version: 1, sourceTenantId: tenantId, backupId })
+    if (fetchedBytes + Buffer.byteLength(exportManifest) > MAX_BACKUP_ARCHIVE_TOTAL_BYTES) {
+      return NextResponse.json({ error: "Backup including its export manifest exceeds 128 MiB." }, { status: 413 })
+    }
+    zip.file("tenuvault-manifest.json", exportManifest)
 
     // Generate zip file
     const zipBuffer = await zip.generateAsync({
@@ -409,6 +415,9 @@ export async function POST(request: NextRequest) {
       }
     })
 
+    if (zipBuffer.length > MAX_BACKUP_ARCHIVE_TOTAL_BYTES) {
+      return NextResponse.json({ error: "Compressed backup exceeds the 128 MiB import limit." }, { status: 413 })
+    }
     // Return the zip file as a response
     return new NextResponse(new Uint8Array(zipBuffer), {
       headers: {
