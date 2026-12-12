@@ -2187,7 +2187,8 @@ export class LicenseService {
     const tenants = tenantIds.map((tenantId): TenantLicenseStatus => {
       const entry = this.state?.activations[tenantId]
       this.coverageEndedAt(tenantId)
-      const payload = this.valid(tenantId)
+      // Keep pending deactivations visible without counting them as paid coverage.
+      const payload = this.tenantPresent(tenantId) ? this.valid(tenantId) : null
       const resumeUntil = this.trialResumeUntil(tenantId)
       const source = payload && entry ? (entry.source ?? "key") : null
       if (payload && source === "key" && (!keyToken || payload.iat > keyToken.iat)) keyToken = payload
@@ -2239,7 +2240,7 @@ export class LicenseService {
     const latestTrial = latest?.v === 2 && latest.trial === true && typeof latest.keyExp === "number"
     // A saved key activation whose token was not signed by the trusted key says so (an app
     // update or a rewriting proxy is the fix, not a retry); otherwise it asks for a retry.
-    const keyEntry = Object.entries(this.state?.activations ?? {}).find(([, entry]) => !entry.source)
+    const keyEntry = Object.entries(this.state?.activations ?? {}).find(([id, entry]) => !entry.source && this.tenantPresent(id))
     const keyMessage = !key || keyToken ? null
       : this.state?.keyFailure ? (REASONS[this.state.keyFailure] ?? null)
         : keyEntry

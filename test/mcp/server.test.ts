@@ -17,7 +17,7 @@ const dispose: Array<() => void | Promise<void>> = []
 afterEach(async () => { for (const cleanup of dispose.splice(0).reverse()) await cleanup() })
 
 async function fixture(requireEntitlement = async () => {}, port = 0,
-  extra: { registerTools?: ConstructorParameters<typeof LocalMcpServer>[0]["registerTools"]; mcpOnGuardedOff?: () => void } = {}) {
+  extra: { hasCurrentEntitlement?: () => boolean; onEntitlementLost?: () => void; registerTools?: ConstructorParameters<typeof LocalMcpServer>[0]["registerTools"]; mcpOnGuardedOff?: () => void } = {}) {
   const userData = await mkdtemp(join(tmpdir(), "tv-mcp-"))
   dispose.push(async () => { await rm(userData, { recursive: true, force: true }) })
   const runtimePath = join(userData, "mcp-runtime.json")
@@ -30,6 +30,7 @@ async function fixture(requireEntitlement = async () => {}, port = 0,
     userData, config: () => config, requireEntitlement, channel: "stable", version: "0.6.5", port,
     now: () => now,
     mcpOnGuardedOff: extra.mcpOnGuardedOff,
+    hasCurrentEntitlement: extra.hasCurrentEntitlement, onEntitlementLost: extra.onEntitlementLost,
     registerTools: extra.registerTools ?? (mcp => mcp.registerTool("ping_tool", { description: "Test", inputSchema: {} },
       () => ({ content: [{ type: "text", text: "pong" }] }))),
   })
@@ -243,4 +244,23 @@ it("defaults to disabled and persists a distinct advanced token in the configure
   const saved = saveMcpConfig(store, { enabled: true, allowedTenantIds: ["aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"], mode: "guarded-actions", advancedHttpEnabled: true })
   expect(saved.persistentToken).toMatch(/^[\w-]{43}$/)
   expect(readMcpConfig(store)).toEqual(saved)
+})
+
+it("stops and cancels pending approvals when the last shared tenant loses coverage", async () => {
+  let eligible = true
+  const cancel = vi.fn(), notify = vi.fn()
+  const { server, runtimePath } = await fixture(async () => {}, 0, {
+    hasCurrentEntitlement: () => eligible, mcpOnGuardedOff: cancel, onEntitlementLost: notify,
+  })
+  await server.start()
+  expect(server.reconcileEntitlement()).toBe(true)
+  eligible = false
+  expect(server.reconcileEntitlement()).toBe(false)
+  expect(server.isRunning()).toBe(false)
+  expect(() => statSync(runtimePath)).toThrow(/ENOENT/)
+  expect(cancel).toHaveBeenCalledOnce()
+  expect(notify).toHaveBeenCalledOnce()
+  eligible = true
+  await server.start()
+  expect(server.isRunning()).toBe(true)
 })

@@ -5,6 +5,7 @@ import { Checkbox } from "~/components/ui/checkbox"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "~/components/ui/dialog"
 import { useTenants } from "~/contexts/TenantContext"
 import type { McpPendingActionView } from "../../shared/ipc"
+import { isTenuVaultApp } from "../../shared/tenant-connection"
 import { mcpSafeText } from "../../shared/mcp-text"
 import { bridge } from "../lib/bridge"
 import { requestAcknowledgement } from "../lib/disclaimer"
@@ -224,7 +225,8 @@ function McpActionDialog({ action, onDismiss, onRefresh }: {
             {scopesBlocked && (
               <div className="rounded-2xl border border-blue-200 bg-blue-50 p-3 dark:border-blue-900 dark:bg-blue-950/40">
                 <p className="break-words">Missing Microsoft Graph permissions: {action.missingScopes.map(s => mcpSafeText(s, 120)).join(", ")}</p>
-                {clientId
+                {isTenuVaultApp(clientId) && <p>Review restore permissions in Settings &gt; Sign-in, then refresh access.</p>}
+                {clientId && !isTenuVaultApp(clientId)
                   ? <AddPermissions tenantId={destination} clientId={clientId} missing={action.missingScopes} restoring onComplete={() => void refreshScopes()} />
                   : <Button type="button" variant="outline" size="sm" className="mt-2" onClick={() => void refreshAccess()}>Refresh restore access</Button>}
               </div>

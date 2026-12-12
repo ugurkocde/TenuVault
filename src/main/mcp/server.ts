@@ -32,6 +32,8 @@ interface Options {
   serverName?: string
   config: () => McpConfig
   requireEntitlement: () => Promise<void>
+  hasCurrentEntitlement?: () => boolean
+  onEntitlementLost?: () => void
   registerTools: (server: McpServer) => unknown
   /** Called when MCP is disabled or leaves guarded-actions, so pending approvals are cancelled. */
   mcpOnGuardedOff?: () => void
@@ -161,6 +163,7 @@ export class LocalMcpServer {
         startedAt: new Date(this.now()).toISOString(),
         channel: this.options.channel,
       }
+      if (!this.reconcileEntitlement()) return
       writeRuntimeFile(this.runtimePath, runtime)
       this.runtime = runtime
       this.timer = setInterval(() => this.expire(), 60_000)
@@ -186,6 +189,16 @@ export class LocalMcpServer {
     this.http?.closeAllConnections()
     this.http = undefined
     rmSync(this.runtimePath, { force: true })
+  }
+
+  /** Use the cached signed-in plan here. Refreshing a license emits another change event. */
+  reconcileEntitlement(): boolean {
+    if (!this.options.hasCurrentEntitlement || this.options.hasCurrentEntitlement()) return true
+    try { this.stop() } finally {
+      this.options.mcpOnGuardedOff?.()
+      this.options.onEntitlementLost?.()
+    }
+    return false
   }
 
   isRunning(): boolean {
@@ -236,6 +249,7 @@ export class LocalMcpServer {
   }
 
   private expire() {
+    if (!this.reconcileEntitlement()) return
     for (const session of this.sessions.values()) {
       if (!session.busy && this.now() - session.touched >= IDLE_MS) this.closeSession(session)
     }

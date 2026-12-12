@@ -2907,6 +2907,8 @@ async function bootstrap(): Promise<void> {
     config: mcpConfig,
     mcpOnGuardedOff: () => mcpQueue.cancelAllPending(),
     requireEntitlement: () => mcpAdapter.requireAnyPlan(),
+    hasCurrentEntitlement: () => mcpAdapter.tenantIds().some(id => allows(license.plan(id) ?? "community", "mcpServer")),
+    onEntitlementLost: () => mcpSetupService?.notifyStatusChanged(),
     registerTools: server => registerMcpTools(server, {
       adapter: mcpAdapter,
       diagnostics: {
@@ -2942,7 +2944,11 @@ async function bootstrap(): Promise<void> {
     try { mcp.stop() } catch { console.warn("[mcp] Could not remove the runtime file.") }
   })
   syncMcpListener = () => {
-    if (headless || quitting || mcp.isRunning()) return
+    if (headless || quitting) return
+    if (mcp.isRunning()) {
+      mcp.reconcileEntitlement()
+      return
+    }
     void mcp.start().catch(error => {
       console.warn(error instanceof PlanRequired ? `[mcp] ${error.message}` : "[mcp] The local server could not start.")
     }).finally(() => mcpSetupService?.notifyStatusChanged())
@@ -2991,6 +2997,7 @@ async function bootstrap(): Promise<void> {
   onMcpSignOut = tenantId => {
     mcpSetupService?.invalidateVerifications()
     mcpQueue.tenantSignedOut(tenantId)
+    if (mcp.isRunning() && !mcp.reconcileEntitlement()) return
     mcpSetupService?.notifyStatusChanged()
   }
   handleTrusted("mcp:getScreenState", () => mcpSetupService!.screenState())
