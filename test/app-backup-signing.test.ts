@@ -14,9 +14,10 @@ it("signs the actual packaged helpers for every architecture before installer cr
     const value = context()
     value.appOutDir = join("build", folder)
     await signCaptureHelper(value)
-    expect(value.packager.signIf).toHaveBeenCalledTimes(2)
+    expect(value.packager.signIf).toHaveBeenCalledTimes(3)
     expect(value.packager.signIf).toHaveBeenCalledWith(join(value.appOutDir, "resources", "app-backup", "TenuVault.Capture.exe"))
     expect(value.packager.signIf).toHaveBeenCalledWith(join(value.appOutDir, "resources", "mcp", "tenuvault-mcp.exe"))
+    expect(value.packager.signIf).toHaveBeenCalledWith(join(value.appOutDir, "resources", "mcp", "tenuvault-verify.exe"))
   }
 })
 it("leaves unsigned PR packages and non-Windows builds unsigned", async () => {

@@ -386,6 +386,7 @@ export async function POST(request: NextRequest, runStatus?: RunStatus) {
     // Backups on this device: the store says how many files in the folder could not be read, so
     // the list can say that some backups may be missing from it or unavailable.
     let damagedFiles = 0
+    let damageCheckIncomplete = false
     let damagedFileNames: string[] = []
     // Why they cannot be used, by kind, so the list can say what to do about them.
     let damagedKinds: DamagedFileKinds | null = null
@@ -395,7 +396,14 @@ export async function POST(request: NextRequest, runStatus?: RunStatus) {
       let knownKinds = true
       for (const container of containers) {
         const properties = await fetch(`https://${storageAccountName}.blob.core.windows.net/${container}?restype=container`, { headers: storageHeaders(accessToken) }).catch(() => null)
-        const count = Number(properties?.headers.get('x-tenuvault-unreadable-files') ?? 0) || 0
+        // A missing optional container is normal. A failed properties read cannot prove zero damage.
+        if (properties?.status === 404) continue
+        const reported = properties?.headers.get('x-tenuvault-unreadable-files') ?? ''
+        if (!properties?.ok || !/^\d+$/.test(reported) || !Number.isSafeInteger(Number(reported))) {
+          damageCheckIncomplete = true
+          continue
+        }
+        const count = Number(reported)
         damagedFiles += count
         const names = (properties?.headers.get('x-tenuvault-unreadable-file-names') ?? '').split(',')
         damagedFileNames.push(...names.filter((name) => /^(?:\.retired-[a-z0-9]+\/)?[0-9a-f]{1,64}\.tvb$/i.test(name)))
@@ -688,7 +696,7 @@ export async function POST(request: NextRequest, runStatus?: RunStatus) {
     }
 
     for (const backup of backups) if (untrustedDates.has(backup.id)) backup.untrustedDate = true
-    return NextResponse.json({ backups: captures, ...(retryBackups.length ? { retryBackups } : {}), unresolved, sealed, ...(warnings.length ? { warnings } : {}), ...(damagedFiles ? { damagedFiles, damagedFileNames, ...(damagedKinds ? { damagedKinds } : {}) } : {}) })
+    return NextResponse.json({ backups: captures, ...(retryBackups.length ? { retryBackups } : {}), unresolved, sealed, ...(warnings.length ? { warnings } : {}), ...(damageCheckIncomplete && { damageCheckIncomplete }), ...(damagedFiles ? { damagedFiles, damagedFileNames, ...(damagedKinds ? { damagedKinds } : {}) } : {}) })
   } catch (error) {
     console.error("List backups error:", error)
     return NextResponse.json(

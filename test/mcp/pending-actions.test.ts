@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest"
 import { createMcpActionReview } from "../../src/main/mcp/action-review"
 import type { McpConfig } from "../../src/main/mcp/config"
+import { createMcpOwnerVerification } from "../../src/main/mcp/owner-verification"
 import {
   MCP_MAX_PENDING, PendingActionQueue, mcpComputePlanHash,
   type McpActionExecResult, type McpPendingAction, type McpPreviewPlan,
@@ -42,13 +43,64 @@ function enqueue(queue: PendingActionQueue, p = plan()) {
 describe("Local MCP administrator review", () => {
   const config: McpConfig = { enabled: true, mode: "guarded-actions", advancedHttpEnabled: false }
 
+  it("keeps a denied device challenge pending, never puts client text in the prompt and cannot reuse a verification", async () => {
+    const execute = vi.fn(async () => ({ mcpStatus: "completed" as const }))
+    const { queue } = queueWith(undefined, execute)
+    const prompt = vi.fn(async (_reason: string) => false)
+    const review = createMcpActionReview(queue, () => config, async () => [], () => false, createMcpOwnerVerification(prompt))
+    const action = queue.enqueueBackup({ mcpClientLabel: "Untrusted", mcpTenantLabel: "Untrusted", mcpNoteText: "Untrusted", mcpBackupTenant: TENANT_A })
+    const approve = () => review.resolve(action.mcpActionRef, "approve", undefined)
+    await expect(approve()).rejects.toThrow("Device verification")
+    expect(action.mcpStatus).toBe("pending_approval")
+    expect(execute).not.toHaveBeenCalled()
+    const purpose = prompt.mock.calls[0]![0]
+    expect(purpose).toContain(TENANT_A)
+    expect(purpose).toContain(action.mcpActionRef.slice(0, 8))
+    expect(purpose).not.toContain("Untrusted")
+    prompt.mockResolvedValue(true)
+    await approve()
+    await queue.waitForSettle(action.mcpActionRef)
+    await expect(approve()).rejects.toThrow("no longer waiting")
+    expect(prompt).toHaveBeenCalledTimes(2)
+    expect(execute).toHaveBeenCalledOnce()
+  })
+
+  it.each(["expire", "sign out", "deny", "disable", "change plan", "require consent", "require disclaimer"])(
+    "does not execute when the request changes during the system prompt (%s)", async event => {
+      let now = 1_000_000
+      let guarded = true
+      let consent = false
+      let disclaimer = false
+      const execute = vi.fn(async () => ({ mcpStatus: "completed" as const }))
+      const { queue } = queueWith(() => now, execute)
+      const { mcpAction } = enqueue(queue, plan({ mcpTargetTenant: TENANT_B }))
+      const { mcpActionRef: id, mcpPlanHash: hash } = mcpAction
+      const verify = vi.fn(async () => {
+        if (event === "expire") now = mcpAction.mcpExpiresAt
+        if (event === "sign out") queue.tenantSignedOut(TENANT_B)
+        if (event === "deny") queue.deny(id, hash)
+        if (event === "disable") guarded = false
+        if (event === "change plan") mcpAction.mcpPlanData!.mcpWithAssignments = true
+        if (event === "require consent") consent = true
+        if (event === "require disclaimer") disclaimer = true
+      })
+      const review = createMcpActionReview(queue, () => ({ ...config, enabled: guarded }),
+        async () => consent ? ["GroupMember.Read.All"] : [], () => disclaimer, verify)
+      await expect(review.resolve(id, "approve", hash)).rejects.toThrow()
+      expect(verify).toHaveBeenCalledOnce()
+      expect(execute).not.toHaveBeenCalled()
+      queue.cancelAllPending()
+    },
+  )
+
   it("only sends review fields and checks destination consent again before executing", async () => {
     const { queue } = queueWith()
     const { mcpAction } = enqueue(queue, plan({ mcpTargetTenant: TENANT_B }))
     const { mcpActionRef: id, mcpPlanHash: hash } = mcpAction
     const scopes = vi.fn(async () => ["GroupMember.Read.All"])
     const disclaimer = vi.fn((tenant: string) => tenant === TENANT_B)
-    const review = createMcpActionReview(queue, () => config, scopes, disclaimer)
+    const verify = vi.fn(async (_purpose: string) => {})
+    const review = createMcpActionReview(queue, () => config, scopes, disclaimer, verify)
     const view = review.pending()[0]!
     expect(view).toMatchObject({ actionId: id, planHash: hash, tenantId: TENANT_A, targetTenantId: TENANT_B })
     expect(JSON.stringify(view)).not.toContain("tvlocal-test")
@@ -60,14 +112,17 @@ describe("Local MCP administrator review", () => {
     expect(review.pending()[0]?.missingScopes).toEqual(["GroupMember.Read.All"])
     scopes.mockResolvedValue([])
     await expect(review.resolve(id, "approve", "changed")).rejects.toThrow("no longer matches")
+    expect(verify).not.toHaveBeenCalled()
     await review.resolve(id, "approve", hash)
+    expect(verify).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(TENANT_B))
     expect((await queue.waitForSettle(id)).mcpStatus).toBe("completed")
   })
 
   it("rejects malformed decisions, permits denial without a graph read and cancels approval when disabled", async () => {
     const { queue } = queueWith()
     const scopes = vi.fn(async () => [])
-    const review = createMcpActionReview(queue, () => ({ ...config, enabled: false }), scopes, () => false)
+    const verify = vi.fn(async () => {})
+    const review = createMcpActionReview(queue, () => ({ ...config, enabled: false }), scopes, () => false, verify)
     const a = enqueue(queue).mcpAction
     const b = enqueue(queue).mcpAction
     await expect(review.refresh(null)).rejects.toThrow("Invalid")
@@ -78,6 +133,7 @@ describe("Local MCP administrator review", () => {
     expect(a.mcpStatus).toBe("denied")
     expect(b.mcpStatus).toBe("cancelled")
     expect(scopes).not.toHaveBeenCalled()
+    expect(verify).not.toHaveBeenCalled()
   })
 })
 

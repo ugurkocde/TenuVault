@@ -5,6 +5,9 @@ dist/
 /resources/mcp/tenuvault-mcp.exe
 /resources/mcp/*/tenuvault-mcp
 /resources/mcp/*/tenuvault-mcp.exe
+/resources/mcp/*/tenuvault-verify
+/resources/mcp/*/tenuvault-verify.exe
+/resources/mcp/*/tenuvault-verify.obj
 coverage/
 .vscode/
 *.lic

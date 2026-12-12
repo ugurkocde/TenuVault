@@ -7,6 +7,7 @@ import type {
 } from "../../shared/ipc"
 import type { KeyValueStore } from "../storage/secure-store"
 import type { McpActivityEntry } from "./activity"
+import type { VerifyMcpOwner } from "./owner-verification"
 import { windowsOdrRegistrationMatches } from "./odr-manifest"
 import { mcpIsValidHttpPortNumber, mcpNewPersistentTokenText, mcpTenantSelection, readMcpConfig, saveMcpConfig, type McpConfig } from "./config"
 import { PlanRequired } from "../../shared/plans"
@@ -20,6 +21,7 @@ import {
 } from "./client-install"
 
 export interface McpClientSetupServiceDeps {
+  verifyOwner: VerifyMcpOwner
   mcpServiceStore: KeyValueStore
   mcpServiceUserDataDir: string
   mcpServiceInstallDeps: Omit<McpClientInstallDeps, "mcpInstallLocationGuard">
@@ -77,7 +79,28 @@ export function mcpValidateSettingsPatch(mcpPatchCandidate: unknown): McpSetting
 }
 
 export class McpClientSetupService {
+  private revision = 0
+
   constructor(private readonly mcpServiceDeps: McpClientSetupServiceDeps) {}
+
+  /** Sign-out must invalidate a pending prompt even if the same tenant signs back in. */
+  invalidateVerifications(): void { this.revision++ }
+
+  private requireCurrent(revision: number): void {
+    if (revision !== this.revision) throw new Error("Local MCP access changed. Review the current settings and try again.")
+  }
+
+  private async verifyAccess(revision: number, config: McpConfig, purpose: string) {
+    this.requireCurrent(revision)
+    const shared = config.allowedTenantIds ?? []
+    const target = shared.length === 1 ? `tenant ${shared[0]}` : `${shared.length} shared tenants`
+    await this.mcpServiceDeps.verifyOwner(`will ${purpose} for ${target}.`)
+    this.requireCurrent(revision)
+    const eligible = await this.eligibleTenantIds()
+    if (!shared.length || shared.some(id => !eligible.includes(id))) {
+      throw new Error("A shared tenant is no longer signed in or eligible. Review Local MCP access.")
+    }
+  }
 
   /** Run before the first listener start. Removing the policy later still requires opt-in. */
   enforceManagedPolicy(): void {
@@ -255,12 +278,14 @@ export class McpClientSetupService {
 
   async applySettingsPatch(mcpPatchCandidate: unknown): Promise<McpScreenState> {
     const mcpValidatedPatch = mcpValidateSettingsPatch(mcpPatchCandidate)
+    const revision = this.revision
     // Revoking access must also work after a license expires.
     let eligible: string[] = []
     if (mcpValidatedPatch.enabled || mcpValidatedPatch.autoLaunch || mcpValidatedPatch.autoAllowStartBackup ||
         mcpValidatedPatch.mode === "guarded-actions" || mcpValidatedPatch.advancedHttpEnabled || mcpValidatedPatch.advancedHttpPort !== undefined) {
       eligible = await this.eligibleTenantIds()
     }
+    this.requireCurrent(revision)
     const mcpPreviousConfig = this.currentConfig()
     if (mcpPreviousConfig.enabled && mcpValidatedPatch.allowedTenantIds) {
       throw new Error("Turn off Local MCP before changing the shared tenants.")
@@ -294,16 +319,26 @@ export class McpClientSetupService {
       mcpNextConfig.advancedHttpEnabled = false
     }
     if (mcpNextConfig.mode !== "guarded-actions" && mcpValidatedPatch.autoAllowStartBackup) throw new Error("Enable guarded actions first.")
+    const changes: string[] = []
+    if (mcpNextConfig.mode === "guarded-actions" && mcpPreviousConfig.mode !== "guarded-actions") changes.push("enable guarded actions")
+    if (mcpNextConfig.autoAllowStartBackup && !mcpPreviousConfig.autoAllowStartBackup) changes.push("allow unattended backups of the saved scope")
+    if (mcpNextConfig.advancedHttpEnabled && !mcpPreviousConfig.advancedHttpEnabled) changes.push("enable direct HTTP access")
+    if (changes.length) {
+      await this.verifyAccess(revision, mcpNextConfig, changes.join(" and "))
+      this.requireCurrent(revision)
+    }
     saveMcpConfig(this.mcpServiceDeps.mcpServiceStore, mcpNextConfig)
+    const savedRevision = ++this.revision
     try {
       await this.mcpServiceDeps.mcpServiceApplyConfigChange(mcpPreviousConfig)
-      if (!mcpNextConfig.enabled || mcpValidatedPatch.autoLaunch !== undefined) {
+      if (this.revision === savedRevision && (!mcpNextConfig.enabled || mcpValidatedPatch.autoLaunch !== undefined)) {
         this.writeAutoLaunch(mcpNextConfig.enabled && mcpValidatedPatch.autoLaunch === true)
       }
     } catch (error) {
       // A failed first start must not silently turn on sharing at the next launch.
-      if (!mcpPreviousConfig.enabled && mcpNextConfig.enabled) {
+      if (this.revision === savedRevision && !mcpPreviousConfig.enabled && mcpNextConfig.enabled) {
         saveMcpConfig(this.mcpServiceDeps.mcpServiceStore, mcpPreviousConfig)
+        this.revision++
         await this.mcpServiceDeps.mcpServiceApplyConfigChange(mcpNextConfig)
       }
       throw error
@@ -345,20 +380,26 @@ export class McpClientSetupService {
 
   /** Copies in main so the Advanced HTTP token never crosses IPC or reaches a log. */
   async copyAdvancedHttpToken(): Promise<boolean> {
+    const revision = this.revision
     await this.eligibleTenantIds()
     const mcpCurrentConfig = this.currentConfig()
     if (!mcpCurrentConfig.enabled || !mcpCurrentConfig.advancedHttpEnabled || !mcpCurrentConfig.persistentToken) return false
+    await this.verifyAccess(revision, mcpCurrentConfig, "copy the direct HTTP access token to the clipboard")
+    this.requireCurrent(revision)
     this.mcpServiceDeps.mcpServiceClipboardWrite(mcpCurrentConfig.persistentToken)
     return true
   }
 
   async rotateAdvancedHttpToken(): Promise<McpScreenState> {
+    const revision = this.revision
     await this.eligibleTenantIds()
+    this.requireCurrent(revision)
     const mcpPreviousConfig = this.currentConfig()
     if (!mcpPreviousConfig.enabled || !mcpPreviousConfig.advancedHttpEnabled) throw new Error("Turn on direct HTTP access first.")
     saveMcpConfig(this.mcpServiceDeps.mcpServiceStore, {
       ...mcpPreviousConfig, persistentToken: mcpNewPersistentTokenText(),
     })
+    this.revision++
     await this.mcpServiceDeps.mcpServiceApplyConfigChange(mcpPreviousConfig)
     this.notifyStatusChanged()
     return this.screenState()
