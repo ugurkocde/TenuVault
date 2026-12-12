@@ -747,3 +747,105 @@ it("records a resumed draft as created and a read-only refusal as failed for the
     outcome: "created", targetId: d.app!.id, applied: [{ operation: "publish", field: "content" }],
   })
 })
+
+it.each([400, 403, 429, "lost response"] as const)(
+  "retries a rejected creation safely after %s",
+  async (status) => {
+    const f = await fixture(),
+      d = destination()
+    let attempts = 0
+    const send: typeof fetch = async (input, init) => {
+      const url = new URL(String(input))
+      const method = init!.method as "GET" | "POST" | "PATCH"
+      const create = method === "POST" && url.pathname.endsWith("/mobileApps")
+      if (create && ++attempts === 1 && typeof status === "number") {
+        return Response.json({ error: { code: "Rejected" } }, { status })
+      }
+      const result = await d.graph(method, url.href, init?.body ? JSON.parse(String(init.body)) : undefined)
+      if (create && attempts === 1 && status === "lost response") throw new Error("lost response")
+      return Response.json(result)
+    }
+    const run = () => {
+      const opts = options(d)
+      return restoreCapturedApp(
+        new AppSourceStore(f.root, () => [f.master]),
+        f.source,
+        snapshot,
+        target,
+        "Restored",
+        { ...opts, graph: restoreGraph(async () => "mock", send, opts.signal) },
+      )
+    }
+    await expect(run()).rejects.toThrow(typeof status === "number" ? "HTTP " + status : "interrupted")
+    expect(attempts).toBe(1)
+    expect(d.app === null).toBe(typeof status === "number")
+    await expect(run()).resolves.toMatchObject({ tenantId: target, contentVersion: "1" })
+    expect(attempts).toBe(status === "lost response" ? 1 : 2)
+    expect(d.calls.filter(([m, path]) => m === "POST" && path.endsWith("/mobileApps"))).toHaveLength(1)
+  },
+)
+
+it("allows retry after cancelling during token acquisition before the creation is dispatched", async () => {
+  const f = await fixture()
+  const d = destination()
+  const cancel = new AbortController()
+  let tokens = 0
+  const send: typeof fetch = async (input, init) => {
+    const method = init!.method as "GET" | "POST" | "PATCH"
+    const result = await d.graph(method, String(input), init?.body ? JSON.parse(String(init.body)) : undefined)
+    return Response.json(result)
+  }
+  const graph = restoreGraph(async () => {
+    // The first token is for the initial destination read. No create was sent yet.
+    if (++tokens === 2) cancel.abort()
+    return "mock"
+  }, send, cancel.signal)
+  await expect(restoreCapturedApp(f.store, f.source, snapshot, target, "Restored", {
+    ...options(d, cancel.signal), graph,
+  })).rejects.toMatchObject({name:"AbortError"})
+  expect(d.calls.map(([method]) => method)).toEqual(["GET"])
+  expect(d.app).toBeNull()
+  const reopened = new AppSourceStore(f.root, () => [f.master])
+  await expect(restoreCapturedApp(reopened, f.source, snapshot, target, "Restored", options(d))).resolves.toMatchObject({ tenantId: target, contentVersion: "1" })
+})
+
+it.each([408, 503, "cancel after dispatch"] as const)("keeps an ambiguous create pending after %s and requires explicit review", async failure => {
+  const f = await fixture(), d = destination(), controller = new AbortController()
+  const send: typeof fetch = async (_url, init) => {
+    if (init?.method === "GET") return Response.json({ value: [] })
+    if (failure === "cancel after dispatch") {
+      controller.abort()
+      throw controller.signal.reason
+    }
+    return new Response(null, { status: failure })
+  }
+  const opts = options(d, controller.signal)
+  const audit = vi.fn<(state: AppRestoreAuditObservation) => void>()
+  await expect(restoreCapturedApp(f.store, f.source, snapshot, target, "Restored", {
+    ...opts, graph: restoreGraph(async () => "token", send, controller.signal), audit,
+  })).rejects.toThrow()
+  expect(appRestoreAuditItem({ folder: "Apps", outcome: "unattempted" }, audit.mock.lastCall?.[0], true).outcome).toBe("uncertain")
+  const reopened = new AppSourceStore(f.root, () => [f.master])
+  const record = await reopened.readRestoreRecord<{ creationStarted: boolean; id: string }>(tenant, f.source.id, target)
+  expect(record?.creationStarted).toBe(true)
+  const confirm = vi.fn(async () => false)
+  const resume = () => restoreCapturedApp(reopened, f.source, snapshot, target, "Restored", { ...options(d), confirmMissingCreation: confirm })
+  await expect(resume()).rejects.toThrow("could not be confirmed")
+  expect(confirm).toHaveBeenCalledWith(`[TenuVault restore ${record!.id}]`)
+  expect(d.app).toBeNull()
+  confirm.mockResolvedValue(true)
+  await expect(resume()).resolves.toMatchObject({ tenantId: target })
+  expect(d.calls.filter(([method, path]) => method === "POST" && path.endsWith("/mobileApps"))).toHaveLength(1)
+})
+
+it("checks again for a delayed app after review and never recreates it", async () => {
+  const f = await fixture(), d = destination()
+  d.loseCreate()
+  await expect(restoreCapturedApp(f.store, f.source, snapshot, target, "Restored", options(d))).rejects.toThrow("Lost create")
+  let visible = false
+  const graph: RestoreGraph = (method, url, body) => !visible && url.includes("$select=id,notes")
+    ? Promise.resolve({ value: [] }) : d.graph(method, url, body)
+  const confirmMissingCreation = async () => { visible = true; return true }
+  await expect(restoreCapturedApp(f.store, f.source, snapshot, target, "Restored", { ...options(d), graph, confirmMissingCreation })).resolves.toMatchObject({ tenantId: target })
+  expect(d.calls.filter(([method, path]) => method === "POST" && path.endsWith("/mobileApps"))).toHaveLength(1)
+})

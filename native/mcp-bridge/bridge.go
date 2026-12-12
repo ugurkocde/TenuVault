@@ -22,6 +22,11 @@ import (
 var bridgeKnownReadTools = map[string]bool{
 	"list_tenants":                true,
 	"list_backups":                true,
+	"get_backup_health":           true,
+	"get_backup_coverage":         true,
+	"get_backup_schedule":         true,
+	"get_storage_health":          true,
+	"get_connection_health":       true,
 	"get_backup_details":          true,
 	"get_policy_snapshot":         true,
 	"search_policies":             true,

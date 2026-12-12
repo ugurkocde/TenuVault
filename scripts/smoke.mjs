@@ -115,6 +115,8 @@ function historicalProfile(mode) {
   // macOS is a different Keychain client from the packaged app. Linux development smoke uses the frozen profile.
   if (packagedApp && process.platform === "darwin") throw new Error("Run the signed macOS upgrade check in RELEASING.md")
   const flags = process.platform === "linux" ? ["--no-sandbox", "--ozone-platform=x11", ...(!packagedApp ? ["--password-store=basic"] : [])] : []
+  // Seed and verify with the same keychain as the development app that opens the profile.
+  if (args.includes("--use-mock-keychain")) flags.push("--use-mock-keychain")
   execFileSync(require("electron"), [...flags, join(desktopDir, "scripts", "backup-upgrade-profile.cjs")], {
     env: { ...env, TV_SMOKE_UPGRADE_MODE: mode, TV_SMOKE_UPGRADE_PROFILE: profile, TV_SMOKE_UPGRADE_FIXTURE: process.env.TENUVAULT_SMOKE_UPGRADE_FIXTURE ?? join(desktopDir, "test", "fixtures", "backup-upgrade") },
     stdio: "inherit", timeout: 30_000,

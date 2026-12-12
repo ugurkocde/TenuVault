@@ -345,7 +345,8 @@ export class PendingActionQueue {
     return this.mcpHooks.mcpCanExecuteGuarded !== undefined && !this.mcpHooks.mcpCanExecuteGuarded(autoApproved)
   }
 
-  async approve(mcpActionRef: string, mcpPlanHash?: string): Promise<McpPendingAction> {
+  /** Run before a device prompt and repeat atomically immediately before the transition. */
+  checkApproval(mcpActionRef: string, mcpPlanHash?: string): McpPendingAction {
     const action = this.mcpChecked(mcpActionRef, mcpPlanHash)
     if (this.mcpGuardedOff()) {
       this.mcpTransition(action, "cancelled")
@@ -363,11 +364,17 @@ export class PendingActionQueue {
       }
     }
     if (action.mcpExpiresAt <= this.mcpNow()) { this.mcpTransition(action, "expired"); throw new Error("This approval has expired.") }
+    if (action.mcpStatus !== "pending_approval") throw new Error("This action is no longer waiting for approval.")
     if (action.mcpPlanData?.mcpItems.some(item => item.mcpPredicted === "blocked" || item.mcpBlocker)) {
       throw new Error("This preview contains blocked items. Resolve the blockers and preview again.")
     }
     if (action.mcpDisclaimerRequired) throw new Error("Accept the tenant disclaimer before approving this change.")
     if (action.mcpMissingScopes.length) throw new Error("Grant the listed Microsoft Graph permissions before approving this change.")
+    return action
+  }
+
+  async approve(mcpActionRef: string, mcpPlanHash?: string): Promise<McpPendingAction> {
+    const action = this.checkApproval(mcpActionRef, mcpPlanHash)
     if (!this.mcpTransition(action, "executing")) throw new Error("This action is no longer waiting for approval.")
     void this.mcpRunExecution(action)
     return action
@@ -376,7 +383,10 @@ export class PendingActionQueue {
   /** Auto-approved execution (start_backup auto-allow). */
   async executeImmediately(action: McpPendingAction): Promise<McpPendingAction> {
     if (action.mcpKind !== "backup") throw new Error("A restore requires in-app approval.")
-    if (!action.mcpAutoApproved || this.mcpGuardedOff(true)) { this.mcpTransition(action, "cancelled"); return action }
+    if (!action.mcpAutoApproved || action.mcpBackupExcluded || action.mcpBackupRetryOf || this.mcpGuardedOff(true)) {
+      this.mcpTransition(action, "cancelled")
+      return action
+    }
     if (!this.mcpTransition(action, "executing")) return action
     await this.mcpRunExecution(action)
     return action

@@ -175,7 +175,7 @@ export default function DriftDetectionPage() {
   const finishing = !!job && job.status === "completed" && sawRunningJob.current === job.jobId && result?.jobId !== job.jobId && resultReadyJobId !== job.jobId
   const showOverlay = !!selectedTenant && !!job && (running || finishing)
 
-  const [selectedDrift, setSelectedDrift] = useState<string | null>(null)
+  const [selectedDrift, setSelectedDrift] = useState<Drift | null>(null)
   const [filter, setFilter] = useState<DriftFilter>(NO_DRIFT_FILTER)
   const [error, setError] = useState("")
   // Kept between visits and refreshed in the background, so the picker does not wait for the list again.
@@ -192,10 +192,12 @@ export default function DriftDetectionPage() {
   const [pair, setPair] = useState<{ baseline: string | null; comparison: string | null }>({ baseline: null, comparison: null })
   // Set once the admin picks a backup, so loading the list or a result does not override the choice.
   const pairTouched = useRef(false)
-  const [revertingDriftId, setRevertingDriftId] = useState<string | null>(null)
-  const [confirmDialog, setConfirmDialog] = useState<{
-    isOpen: boolean
-    driftId: string
+  const [revertingDrift, setRevertingDrift] = useState<Drift | null>(null)
+  const [pending, setConfirmDialog] = useState<{
+    drift: Drift
+    tenantId?: string
+    storageAccountName?: string
+    jobId?: string
     action: "revert" | "restore"
     /** A Revert of a deleted policy, which creates it again. */
     recreate: boolean
@@ -282,6 +284,13 @@ export default function DriftDetectionPage() {
     () => (result?.drifts ?? []).map(drift => ({ ...drift, tenant: selectedTenant?.name ?? drift.tenant })),
     [result, selectedTenant?.name],
   )
+  // The dialog, permission check and request must all refer to the exact row clicked.
+  const confirmDialog = pending && !running && pending.tenantId === tenantId &&
+    pending.storageAccountName === storageAccountName && pending.jobId === result?.jobId &&
+    drifts.includes(pending.drift) ? pending : null
+  useEffect(() => {
+    if (pending && !confirmDialog) setConfirmDialog(null)
+  }, [pending, confirmDialog])
   const revertibleCount = revertibleDriftCount(drifts)
   // A failed or refused scan newer than the shown result.
   const failedJob = job && job.status === "failed" && (!result || (job.finishedAt ?? "") > result.lastScan) ? job : null
@@ -321,8 +330,7 @@ export default function DriftDetectionPage() {
   // Puts the policy back to the backed-up version in place, or recreates a deleted policy under its original name.
   const handleRevertAction = (drift: Drift) => {
     setConfirmDialog({
-      isOpen: true,
-      driftId: drift.id,
+      drift, tenantId, storageAccountName, jobId: result?.jobId,
       action: "revert",
       recreate: drift.changeType === "deleted",
       title: drift.changeType === "deleted" ? "Recreate Deleted Policy" : "Revert to Previous Version",
@@ -334,8 +342,7 @@ export default function DriftDetectionPage() {
 
   const handleRestoreAction = (drift: Drift) => {
     setConfirmDialog({
-      isOpen: true,
-      driftId: drift.id,
+      drift, tenantId, storageAccountName, jobId: result?.jobId,
       action: "restore",
       recreate: false,
       title: drift.changeType === "deleted" ? "Restore Deleted Policy" : "Restore Previous Version",
@@ -346,17 +353,14 @@ export default function DriftDetectionPage() {
   }
 
   const restoreAccess = useRestoreAccess(selectedTenant?.credentials, Boolean(confirmDialog))
-  const restoreFolder = confirmDialog && drifts.find(drift => drift.id === confirmDialog.driftId)?.backupFile?.split("/")[0]
+  const restoreFolder = confirmDialog?.drift.backupFile?.split("/")[0]
   const restoreIssues = restoreFolder ? restoreAccess.issuesFor([restoreFolder]) : []
 
   const executeRevert = async () => {
     if (!confirmDialog || !selectedTenant?.credentials || !selectedTenant?.resources?.storageAccountName) return
 
-    const drift = drifts.find(d => d.id === confirmDialog.driftId)
-    if (!drift) return
-
-    setRevertingDriftId(drift.id)
-    const action = confirmDialog.action
+    const { drift, action } = confirmDialog
+    setRevertingDrift(drift)
     setConfirmDialog(null)
 
     // Open progress modal
@@ -450,7 +454,7 @@ export default function DriftDetectionPage() {
 
       setError(errorMessage)
     } finally {
-      setRevertingDriftId(null)
+      setRevertingDrift(null)
     }
   }
 
@@ -585,7 +589,7 @@ export default function DriftDetectionPage() {
                 <FileText className="h-5 w-5 text-gray-400" />
                 <div className="flex-1">
                   <p className="text-sm font-medium text-gray-900">Policy Name</p>
-                  <p className="text-sm text-gray-600">{drifts.find(d => d.id === confirmDialog.driftId)?.configName}</p>
+                  <p className="text-sm text-gray-600">{confirmDialog.drift.configName}</p>
                 </div>
               </div>
             </div>
@@ -853,7 +857,7 @@ export default function DriftDetectionPage() {
                   </h2>
                   {group.drifts.map((drift) => {
                     const style = CHANGE_STYLE[drift.changeType]
-                    const open = selectedDrift === drift.id
+                    const open = selectedDrift === drift
                     const settings = changedSettings(drift, result.settingNames)
                     const activity = attributionById.get(drift.id)
                     // Actions Intune cannot run (such as recreating an app whose installer a backup cannot hold) are greyed out with their reason, as in the restore wizard.
@@ -868,7 +872,7 @@ export default function DriftDetectionPage() {
                           : undefined
                     return (
                       <div
-                        key={drift.id}
+                        key={`${drift.id}-${drift.configId}`}
                         className={cn(
                           "rounded-3xl border bg-white transition-colors",
                           drift.isRevertDrift && "opacity-60",
@@ -880,7 +884,7 @@ export default function DriftDetectionPage() {
                           className="flex w-full items-start gap-4 rounded-3xl p-6 text-left"
                           aria-expanded={open}
                           aria-controls={open ? `drift-${drift.id}` : undefined}
-                          onClick={() => setSelectedDrift(open ? null : drift.id)}
+                          onClick={() => setSelectedDrift(open ? null : drift)}
                         >
                           <span className={cn("flex h-12 w-12 shrink-0 items-center justify-center rounded-full", style.tone)} aria-hidden="true">
                             {getConfigTypeIcon(drift.type)}
@@ -986,7 +990,7 @@ export default function DriftDetectionPage() {
                                     size="sm"
                                     variant="outline"
                                     onClick={() => handleRevertAction(drift)}
-                                    disabled={revertingDriftId === drift.id || !!blockers.revert}
+                                    disabled={revertingDrift === drift || !!blockers.revert}
                                     title={blockers.revert}
                                   >
                                     <RefreshCw className="h-4 w-4 mr-1" />
@@ -996,10 +1000,10 @@ export default function DriftDetectionPage() {
                                     size="sm"
                                     variant="outline"
                                     onClick={() => handleRestoreAction(drift)}
-                                    disabled={revertingDriftId === drift.id || !!blockers.copy}
+                                    disabled={revertingDrift === drift || !!blockers.copy}
                                     title={blockers.copy}
                                   >
-                                    {revertingDriftId === drift.id ? (
+                                    {revertingDrift === drift ? (
                                       <Loader2 className="h-4 w-4 mr-1 animate-spin" />
                                     ) : (
                                       <Plus className="h-4 w-4 mr-1" />

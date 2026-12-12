@@ -27,6 +27,14 @@ const binary = resolveBundledMcpBridgePath({
 const tenantId = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
 const appId = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
 
+it.runIf(process.platform === "win32" || process.platform === "darwin")("ships a runnable verifier that rejects invalid requests without prompting", async () => {
+  const helper = join(dirname(binary), process.platform === "win32" ? "tenuvault-verify.exe" : "tenuvault-verify")
+  expect(existsSync(helper)).toBe(true)
+  // An extra argument on macOS and a null HWND on Windows must fail before any OS prompt.
+  await expect(promisify(execFile)(helper, ["0"], { timeout: 10_000, windowsHide: true }))
+    .rejects.toMatchObject({ code: 1, stdout: "" })
+})
+
 it.each(["stable", "lab"] as const)("connects the %s native stdio bridge to the real SDK server", async channel => {
   expect(existsSync(binary), `Build the native bridge first. Expected ${binary}`).toBe(true)
   // Use the ordinary client arguments and a private home to exercise native discovery.
@@ -86,6 +94,7 @@ it.each(["stable", "lab"] as const)("connects the %s native stdio bridge to the 
     expect(stdout.trim()).toMatch(/^self-test ok in \d+ ms$/)
     await client.connect(transport)
     expect(client.getServerVersion()?.name).toBe(mcpServerNameForBridgeChannel(channel))
+    expect(client.getInstructions()).toContain("Do not switch to computer control")
     const names = async () => (await client.listTools()).tools.map(tool => tool.name)
     const reads = await names()
     expect(reads).toContain("preview_restore")

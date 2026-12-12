@@ -48,6 +48,9 @@ $global:TvMails = [System.Collections.Generic.List[object]]::new()
 $global:TvAuditReads = 0
 $global:TvReportRecorded = $false
 $global:TvStateWrites = 0
+$global:TvHeartbeats = [System.Collections.Generic.List[object]]::new()
+$global:TvLeaseActions = [System.Collections.Generic.List[string]]::new()
+$global:TvLeaseLost = $false
 $global:TvRunPosts = [System.Collections.Generic.List[object]]::new()
 $global:TvRunAudit = $fixture.intune
 $global:TvRunAudit[0].actor.applicationId = "44444444-0000-0000-0000-000000000004"
@@ -132,7 +135,12 @@ function global:Invoke-WebRequest {
     if ($Uri -like "https://tvlab.blob.core.windows.net/*") {
         $path = ([uri]$Uri).AbsolutePath.TrimStart("/")
         $query = ([uri]$Uri).Query
-        if ($query -like "*comp=lease*") { return (& $response 201 "") }
+        if ($query -like "*comp=lease*") {
+            $action = $Headers["x-ms-lease-action"]
+            $global:TvLeaseActions.Add($action)
+            if ($action -eq "renew" -and $global:TvLeaseLost) { throw [TvHttpError]::new(412) }
+            return (& $response 201 "")
+        }
         if ($query -like "*comp=list*") {
             $listed = if ($query -like "*prefix=cloud-change-reports*" -and $global:TvRunBlobs.ContainsKey($reportKey)) { "<Blob><Name>$reportName</Name></Blob>" }
             return (& $response 200 "<EnumerationResults><Blobs>$listed</Blobs></EnumerationResults>")
@@ -147,6 +155,9 @@ function global:Invoke-WebRequest {
                 }
             }
             $global:TvRunBlobs[$path] = [Text.Encoding]::UTF8.GetString([byte[]]$Body)
+            if ($path -eq "tenuvault-notification-state/heartbeat.json") {
+                $global:TvHeartbeats.Add(($global:TvRunBlobs[$path] | ConvertFrom-Json))
+            }
             return (& $response 201 "")
         }
         if ($Method -eq "Delete") {
@@ -159,7 +170,17 @@ function global:Invoke-WebRequest {
         if ($path -eq $reportKey -and $global:TvRunBlobs.ContainsKey($path)) {
             return [pscustomobject]@{ RawContentStream = [IO.MemoryStream]::new([Text.Encoding]::UTF8.GetBytes($global:TvRunBlobs[$path])) }
         }
+        if ($path -eq "tenuvault-notification-state/alerts-last-good.json" -and $Scenario -eq "cleared-during-cache") {
+            # Setup won the lease after a slow configuration read and cleared both files.
+            $global:TvLeaseLost = $true
+            $global:TvRunBlobs.Remove("tenuvault-notification-state/alerts.json")
+            $global:TvRunBlobs.Remove($path)
+            throw [TvHttpError]::new(404)
+        }
         if ($global:TvLastGoodReadFails -and $path -eq "tenuvault-notification-state/alerts-last-good.json") { throw [TvHttpError]::new(403) }
+        if ($Scenario -eq "long-config-error" -and $path -eq "tenuvault-notification-state/alerts.json") {
+            throw ("Read failed at https://storage.example.test/secret?sig=hidden " + ("x" * 550))
+        }
         if ($global:TvRunAlertsReadFails -and $path -eq "tenuvault-notification-state/alerts.json") { throw [TvHttpError]::new(403) }
         if ($global:TvRunBlobs.ContainsKey($path)) { return (& $response 200 $global:TvRunBlobs[$path]) }
         throw [TvHttpError]::new(404)
@@ -208,7 +229,7 @@ if ($UrlsJson) {
 $output = [System.Collections.Generic.List[string]]::new()
 $runError = $null
 try {
-    & $runbook -VerifyMailOnly:($Scenario -eq "verify-mail") *>&1 | ForEach-Object { $output.Add([string]$_) }
+    & $runbook -VerifyMailOnly:($Scenario -in @("verify-mail", "verify-no-sender")) *>&1 | ForEach-Object { $output.Add([string]$_) }
 } catch {
     $runError = $_.Exception.Message
 }
@@ -229,6 +250,8 @@ Write-Output (ConvertTo-Json -Depth 15 -Compress ([ordered]@{
     posts = @($titles)
     firstPosts = $firstPosts
     heartbeat = $heartbeat
+    heartbeats = $global:TvHeartbeats.ToArray()
+    leaseActions = $global:TvLeaseActions.ToArray()
     state = $stateAfter
     createHeaders = @($global:TvRunCreateHeaders.ToArray())
     corruptCopy = if ($corruptCopy) { $global:TvRunBlobs[$corruptCopy] } else { $null }

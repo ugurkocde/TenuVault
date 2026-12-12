@@ -2,7 +2,7 @@ import type { GraphCall } from "../../portal/lib/policies/graph-restore"
 import type { AssignedGroupMember, AssignedGroupMemberType } from "../../shared/intune/assigned-groups"
 import { isGuid, normalizeGuid } from "../../shared/security"
 import type { KeyValueStore } from "../storage/secure-store"
-import { writeRecords, type WriteRecord } from "../storage/restore-journal"
+import { recordedGroupIds } from "../storage/restore-journal"
 import { directoryMappingKey } from "./directory-object-state"
 
 /**
@@ -44,19 +44,6 @@ async function liveIds(graph: GraphCall, ids: readonly string[]): Promise<{ live
   return { live, failed }
 }
 
-/** Newest #512 group creation recorded for the source ID. The tenant filter matches group-restore.ts. */
-function journalGroups(tenant: string | undefined): (sourceId: string) => string | undefined {
-  const records: WriteRecord[] = writeRecords()
-  return sourceId => {
-    const match = records.filter(record =>
-      (record.state === "complete" || record.state === "reconciled") && record.method === "POST" && record.path === "groups" &&
-      (!tenant || record.tenant.toLowerCase() === tenant.toLowerCase()) &&
-      typeof record.sourceId === "string" && isGuid(record.sourceId) && normalizeGuid(record.sourceId) === sourceId &&
-      typeof record.objectId === "string" && isGuid(record.objectId)).pop()
-    return match ? normalizeGuid(match.objectId!) : undefined
-  }
-}
-
 export async function resolveObjectIds(graph: GraphCall, tenant: string | undefined, members: readonly AssignedGroupMember[]): Promise<Map<string, ObjectIdResolution>> {
   const results = new Map<string, ObjectIdResolution>()
   const types = new Map<string, AssignedGroupMemberType>()
@@ -79,18 +66,15 @@ export async function resolveObjectIds(graph: GraphCall, tenant: string | undefi
     else pending.push(sourceId)
   }
 
-  let journal: ((sourceId: string) => string | undefined) | "unreadable" | undefined
+  let journal: ReturnType<typeof recordedGroupIds> | undefined
   const candidates = new Map<string, { targetId: string; via: "mapped" | "journal" }>()
   for (const sourceId of pending) {
     const type = types.get(sourceId)!, folder = FOLDERS[type]
     try {
       const stored = folder && tenant && mappingStore ? mappingStore.get(directoryMappingKey(tenant, folder, sourceId)) : null
       if (stored !== null && isGuid(stored)) { candidates.set(sourceId, { targetId: normalizeGuid(stored), via: "mapped" }); continue }
-      if (type === "group" && journal !== "unreadable") {
-        try { journal ??= journalGroups(tenant) } catch { journal = "unreadable" }
-      }
-      if (type === "group" && journal === "unreadable") { unresolved(sourceId, "unverified"); continue }
-      const recorded = type === "group" ? (journal as (id: string) => string | undefined)(sourceId) : undefined
+      if (type === "group") journal ??= recordedGroupIds(tenant)
+      const recorded = type === "group" ? journal?.(sourceId)[0] : undefined
       if (recorded) candidates.set(sourceId, { targetId: recorded, via: "journal" })
       else unresolved(sourceId, "missing")
     } catch {

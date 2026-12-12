@@ -72,6 +72,20 @@ test("fixture dispatch refuses unknown IPC channels and exact API paths", () => 
   ])
 })
 
+test("offline walkthroughs report Local MCP off and refuse setup and approvals", () => {
+  for (const { id, mode } of listScenarios()) {
+    if (mode !== "fixture") continue
+    const { ipcHandlers, apiRoutes } = getExecutableScenario(id).loadFixture().install()
+    const dispatcher = createStrictFixtureDispatcher(ipcHandlers, apiRoutes)
+    assert.deepEqual(dispatcher.dispatchIpc("mcp:pendingAction"), [], id)
+    assert.deepEqual(dispatcher.dispatchIpc("mcp:status"), {
+      enabled: false, serverRunning: false, pendingCount: 0, mode: "read-only",
+    }, id)
+    assert.throws(() => dispatcher.dispatchIpc("mcp:setSettings", { enabled: true }), /Unexpected IPC channel/, id)
+    assert.throws(() => dispatcher.dispatchIpc("mcp:resolveAction", "demo", "approve"), /Unexpected IPC channel/, id)
+  }
+})
+
 test("manual backup fixture exposes changes only after the third progress poll", () => {
   const { ipcHandlers, apiRoutes } = installManualBackup()
   const { dispatchApi, unexpectedCalls } = createStrictFixtureDispatcher(ipcHandlers, apiRoutes)

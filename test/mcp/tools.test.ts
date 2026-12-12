@@ -1,4 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
+import { randomBytes } from "node:crypto"
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
@@ -14,6 +18,8 @@ import { PendingActionQueue } from "../../src/main/mcp/pending-actions"
 import { mcpBackupRoute } from "../../src/main/mcp/read-backup-route"
 import { McpRouteAdapter } from "../../src/main/mcp/route-adapter"
 import { registerMcpTools } from "../../src/main/mcp/tools"
+import { LocalBlobStore } from "../../src/main/storage/local-blob-store"
+import { handleLocalBlobRequest } from "../../src/main/storage/blob-emulator"
 import { POST as listBackups } from "../../src/portal/app/api/list-backups/route"
 import { POST as listBackupContents } from "../../src/portal/app/api/list-backup-contents/route"
 import { POST as backupChanges } from "../../src/portal/app/api/backup-changes/route"
@@ -49,7 +55,7 @@ afterEach(async () => {
   vi.unstubAllGlobals()
 })
 
-async function fixture() {
+async function fixture(history?: (request: Request) => Promise<Response>) {
   let tenants = [TENANT_A, TENANT_B]
   const plans = new Map<string, Plan>([[TENANT_A, "pro"], [TENANT_B, "community"]])
   const activity = new McpActivity()
@@ -77,6 +83,7 @@ async function fixture() {
     routes: {
       "/api/list-backups": { POST: async request => {
         expect(executionMetadata.getStore()?.trigger).toBe("mcp")
+        if (history) return history(request)
         const { tenantId } = await request.json()
         const backups = tenantId === TENANT_A ? [
           { id: CURRENT, timestamp: "2026-10-02T12:00:00Z", status: "Success", companionId: LARGE },
@@ -149,8 +156,17 @@ async function fixture() {
 
   const server = new McpServer({ name: "test", version: "1" })
   const mcpConfig: McpConfig = { enabled: true, mode: "read-only", advancedHttpEnabled: false }
+  const settings = vi.fn((_id: string) => ({
+    configuredFolders: [FOLDER, LARGE_FOLDER], retentionDays: 30, attempts: [], live: [], savedScope: true,
+  }))
+  const recoveryExportRecorded = vi.fn(() => false)
   registerMcpTools(server, {
     adapter, activity, queue: new PendingActionQueue(), mcpConfigValue: () => mcpConfig,
+    diagnostics: { settings, recoveryExportRecorded, connection: id => ({
+      tenantId: id, clientId: CLIENT, evaluatedAt: "2026-10-02T12:00:00Z", graph: { state: "notChecked", checkedAt: null },
+      storage: { state: "local", checkedAt: null }, reader: { state: "notSetUp", checkedAt: null },
+      services: [], changes: [], granted: null, since: null,
+    }) },
     surfaceAction: () => undefined, disclaimerRequired: () => false,
     tenantInfo: () => ({ isActive: true, authState: "signed_in", disclaimerAccepted: true }),
   })
@@ -162,7 +178,7 @@ async function fixture() {
   const call = async (name: string, args: Record<string, unknown> = {}): Promise<CallToolResult> =>
     await client.callTool({ name, arguments: args }, CallToolResultSchema) as CallToolResult
   return {
-    call, client, adapter, metadataSeen, host, bind, auditFilter, plans, activity, fetchCalls,
+    call, client, adapter, metadataSeen, host, bind, auditFilter, plans, activity, fetchCalls, settings, recoveryExportRecorded,
     setTenants: (ids: string[]) => { tenants = ids },
     setScopes: (value: string) => { scopes = value },
     setSignedIn: (value: boolean) => { signedIn = value },
@@ -170,11 +186,98 @@ async function fixture() {
 }
 
 describe("MCP read tool integration", () => {
-  it("advertises eleven read tools in Read-Only mode and omits the write tools", async () => {
+  it("explains unreadable encrypted files and omitted types through the real history route without leaking names or reasons", async () => {
+    const root = mkdtempSync(join(tmpdir(), "tv-mcp-diagnostics-"))
+    closers.push(async () => rmSync(root, { force: true, recursive: true }))
+    const account = localStorageAccountName(TENANT_A)
+    const container = "intune-backups"
+    const store = new LocalBlobStore(root, [randomBytes(32)])
+    const unrelated = new LocalBlobStore(root, [randomBytes(32)])
+    await store.createContainer(account, container)
+    await store.put(account, container, CURRENT + "/metadata.json", Buffer.from(JSON.stringify({
+      TenantId: TENANT_A, Status: "CompletedWithWarnings", Coverage: "Incomplete", Items: {},
+      Scope: { Included: [FOLDER, "Groups"] }, Outcomes: [
+        { Folder: FOLDER, Outcome: "saved", Saved: 0 },
+        { Folder: "Groups", Outcome: "skipped", Cause: "permission", Reason: PASSWORD },
+      ],
+    })), "application/json")
+    await unrelated.put(account, container, OLD + "/Policies/private.json", Buffer.from("{}"), "application/json")
+    const f = await fixture(request => listBackups(request as Parameters<typeof listBackups>[0]))
+    let properties: (() => Response) | undefined
+    vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
+      const request = new Request(input, init)
+      const url = new URL(input)
+      if (url.hostname === "login.microsoftonline.com") return Response.json({ access_token: "storage-fixture" })
+      if (!url.hostname.startsWith(account + ".") || request.method !== "GET") throw new Error("Unexpected external request")
+      if (properties && url.searchParams.get("restype") === "container" && !url.searchParams.has("comp")) {
+        return properties()
+      }
+      return handleLocalBlobRequest(store, request)
+    })
+    const args = { tenantId: TENANT_A }
+    const answer = await f.call("get_backup_health", args)
+    expect(answer.structuredContent).toMatchObject({
+      latestCapture: { backupId: CURRENT, status: "partial", coverage: "incomplete", selectedTypes: 2, readableTypes: 1 },
+      storage: { unreadableFiles: 1, unreadableByCause: { key: 1 }, recoveryExportRecordedOnDevice: false },
+      warnings: expect.arrayContaining(["unreadable_files", "recovery_export_not_recorded", "capture_has_gaps"]),
+    })
+    const coverage = await f.call("get_backup_coverage", { ...args, folder: "Groups", backupId: CURRENT })
+    expect(coverage.structuredContent?.folders).toMatchObject([{ folder: "Groups", state: "not_read", cause: "permission" }])
+    expect((await f.call("get_backup_coverage", { ...args, folder: FOLDER })).structuredContent?.folders)
+      .toMatchObject([{ state: "empty", items: 0 }])
+    const list = await f.call("list_backups", args)
+    expect(list.structuredContent?.backups).toMatchObject([{ backupId: CURRENT, status: "partial", hasWarning: true }])
+    const json = JSON.stringify([answer, coverage, list])
+    for (const hidden of [PASSWORD, ".tvb", "private.json", root, TENANT_B]) expect(json).not.toContain(hidden)
+    for (const response of [
+      () => new Response(null, { status: 503 }), () => new Response(null),
+      () => new Response(null, { headers: { "x-tenuvault-unreadable-files": "-1" } }),
+    ]) {
+      properties = response
+      expect((await f.call("get_storage_health", args)).structuredContent)
+        .toMatchObject({ unreadableFiles: null, warnings: expect.arrayContaining(["file_check_incomplete"]) })
+    }
+  })
+
+  it("checks selection before any device data and handles offline storage without losing the schedule", async () => {
+    const f = await fixture(async () => Response.json({ error: PASSWORD }, { status: 503 }))
+    for (const name of ["get_backup_health", "get_backup_coverage", "get_backup_schedule", "get_storage_health", "get_connection_health"]) {
+      expect((await f.call(name)).structuredContent).toMatchObject({ status: 400 })
+      expect((await f.call(name, { tenantId: TENANT_B })).structuredContent).toMatchObject({ status: 402 })
+    }
+    expect(f.settings).not.toHaveBeenCalled()
+    expect(f.recoveryExportRecorded).not.toHaveBeenCalled()
+    expect(f.metadataSeen).toHaveLength(0)
+    f.setTenants([TENANT_A])
+    expect((await f.call("get_backup_coverage", { folder: "../logs" })).isError).toBe(true)
+    expect((await f.call("get_backup_schedule")).structuredContent).toMatchObject({ state: "not_configured" })
+    expect((await f.call("get_connection_health")).structuredContent).toMatchObject({ graph: { state: "notChecked" } })
+    expect(f.metadataSeen).toHaveLength(0)
+    const answer = await f.call("get_backup_health")
+    expect(answer.structuredContent).toMatchObject({ visibleCaptures: null, storage: { inventoryAvailable: false }, schedule: { retentionDays: 30 } })
+    expect(JSON.stringify(answer)).not.toContain(PASSWORD)
+    expect((await f.call("get_backup_coverage")).structuredContent).toMatchObject({ status: 503 })
+  })
+
+  it.each(["sign-out", "downgrade"])("discards diagnostic evidence on %s during the inventory read", async event => {
+    const f = await fixture(async () => {
+      if (event === "sign-out") f.setTenants([])
+      else f.plans.delete(TENANT_A)
+      return Response.json({ backups: [], damagedFiles: 42 })
+    })
+    const answer = await f.call("get_backup_health", { tenantId: TENANT_A })
+    expect(answer.isError).toBe(true)
+    expect(answer.structuredContent).toMatchObject({ status: event === "sign-out" ? 404 : 402 })
+    expect(f.settings).not.toHaveBeenCalled()
+    expect(f.recoveryExportRecorded).not.toHaveBeenCalled()
+  })
+
+  it("advertises the read catalog in Read-Only mode and omits the write tools", async () => {
     const { client } = await fixture()
     const { tools } = await client.listTools()
     expect(tools.map(tool => tool.name).sort()).toEqual([
-      "compare_backup_with_live", "diff_backups", "get_action_status", "get_audit_log", "get_backup_details", "get_policy_snapshot",
+      "compare_backup_with_live", "diff_backups", "get_action_status", "get_audit_log", "get_backup_coverage", "get_backup_details",
+      "get_backup_health", "get_backup_schedule", "get_connection_health", "get_policy_snapshot", "get_storage_health",
       "list_backups", "list_tenants", "preview_restore", "search_policies", "what_changed_since_previous",
     ])
     for (const tool of tools) expect(tool.annotations).toEqual({
@@ -302,7 +405,7 @@ it("lists only positively owned Azure backups for MCP calls", async () => {
   const request = () => new Request(INTERNAL_API_ORIGIN + "/api/list-backups", {
     method: "POST",
     body: JSON.stringify({ tenantId: TENANT_A, appId: CLIENT, clientSecret: DELEGATED_CLIENT_SECRET,
-      storageAccountName: "fixturestorage", subscriptionId: "local", resourceGroupName: "local" }),
+      storageAccountName: "fixturestorage", subscriptionId: "local", resourceGroupName: "local", summary: true }),
   })
   const mcp = await host.dispatch(request(), { trigger: "mcp" })
   const portal = await host.dispatch(request())

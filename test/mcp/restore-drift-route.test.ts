@@ -33,11 +33,11 @@ const recreatedObject: Item = { ...snapshot, id: "recreated-id", assignments: []
 
 afterEach(() => { vi.unstubAllGlobals(); setMainAuditSink(undefined); setAuditOutboxStore(); setRestoreJournalStore(memoryStore()) })
 
-function seedRecreatedJournal() {
+function seedRecreatedJournal(tenant = "tenant") {
   setRestoreJournalStore(memoryStore())
   const type = typeForFolder("DeviceConfigurations")!
   saveWrite({
-    key: writeKey("tenant", "POST", type.path, { displayName: "Example" }), tenant: "tenant", method: "POST", path: type.path,
+    key: writeKey(tenant, "POST", type.path, { displayName: "Example" }), tenant, method: "POST", path: type.path,
     at: new Date().toISOString(), state: "complete", objectId: "recreated-id", label: "Example", sourceId: "original",
   })
 }
@@ -125,9 +125,12 @@ describe("MCP restore drift hashes at the restore route", () => {
     expect(graphWrites).toEqual([])
   })
 
-  it("hashes the journal-recreated object at preview instead of reporting it absent", async () => {
-    seedRecreatedJournal()
+  it.each([
+    { sameTenant: true, expectedLookup: true },
+    { sameTenant: false, expectedLookup: false },
+  ])("restricts preview lookup of recreated objects to the authenticated tenant (same tenant: $sameTenant)", async ({ sameTenant, expectedLookup }) => {
     const tenantId = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+    seedRecreatedJournal(sameTenant ? tenantId : "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb")
     const graphReads: string[] = []
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(input instanceof Request ? input.url : String(input))
@@ -165,7 +168,12 @@ describe("MCP restore drift hashes at the restore route", () => {
         method: "POST", body: JSON.stringify(previewBody),
       })))
     const result = await response.json()
-    expect(graphReads.some(path => path.includes("recreated-id"))).toBe(true)
+    expect(graphReads.some(path => path.includes("recreated-id"))).toBe(expectedLookup)
+    if (!sameTenant) {
+      expect(result.items[0].liveHash).toBe(MCP_LIVE_ABSENT)
+      expect(result.items[0].predicted).toBe("recreate")
+      return
+    }
     expect(result.items[0].liveHash).toMatch(/^[a-f0-9]{64}$/)
     expect(result.items[0].liveHash).not.toBe(MCP_LIVE_ABSENT)
     expect(result.items[0].predicted).not.toBe("recreate")

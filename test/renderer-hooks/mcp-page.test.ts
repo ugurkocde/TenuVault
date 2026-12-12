@@ -124,6 +124,7 @@ describe("MCP workspace", () => {
     expect(button("Enable local MCP server").getAttribute("aria-checked")).toBe("false")
     expect(document.body.textContent).toContain("outside your Microsoft tenant to its AI provider")
     await click("Install Claude Desktop")
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain("Local MCP cannot click")
     expect(mcp.setSettings).not.toHaveBeenCalled()
     await click("Cancel")
     expect(mcp.installClient).not.toHaveBeenCalled()
@@ -307,9 +308,11 @@ describe("Local MCP privacy and onboarding", () => {
       expect(copies).toHaveLength(3)
       for (const item of copies) await act(async () => item.click())
       for (const [value] of writeText.mock.calls) {
-        expect(value).toContain("TenuVault")
+        expect(value).toContain("Use only TenuVault Local MCP")
+        expect(value).toContain("No computer control, terminal, files, logs or changes")
         expect(value).not.toMatch(/Example tenant|tenant-1|tenuvault-mcp/)
       }
+      expect(writeText.mock.calls[0]?.[0]).toContain("get_backup_health")
       expect(mcp.selfTest).not.toHaveBeenCalled()
       expect(mcp.installClient).not.toHaveBeenCalled()
     } finally { Reflect.deleteProperty(navigator, "clipboard") }

@@ -28,7 +28,8 @@ import type { Stored } from "../records"
 import { recordGovernanceAudit } from "../governance-audit"
 import { featureRoute, FeatureError, type Body } from "../route"
 import { parseRecipients, type EmailRecipient } from "../notifications/model"
-import { brief, graphError, nextPath, resolveRecipients } from "../notifications/service"
+import { brief, graphError, resolveRecipients } from "../notifications/service"
+import { auditEvents, nextAuditPath } from "../notifications/audit-page"
 
 /** Reports kept per tenant; the oldest are dropped first. */
 export const MAX_REPORTS = 12
@@ -430,6 +431,7 @@ async function readLog(
   denied: string,
 ): Promise<{ changes: Array<AuditChange & { source: string }>; incomplete: "pages" | { failure: string } | null } | { error: string }> {
   const changes: Array<AuditChange & { source: string }> = []
+  const pagesSeen = new Set<string>()
   let path: string | null = first
   let pages = 0
   let failure: string | null = null
@@ -439,11 +441,11 @@ async function readLog(
       const response: { status: number; body: Record<string, unknown> } = await graph("GET", path)
       if (response.status === 403) { failure = denied; break }
       if (response.status !== 200) { failure = auditFailure(source, response.status, response.body); break }
-      for (const raw of Array.isArray(response.body.value) ? (response.body.value as Array<Record<string, unknown>>) : []) {
+      for (const raw of auditEvents(response.body)) {
         const change = map(raw)
         if (change) changes.push({ ...change, source })
       }
-      path = nextPath(response.body)
+      path = nextAuditPath(response.body, first, pagesSeen)
     }
   } catch (error) {
     failure = `The ${source} audit log could not be read: ${brief((error instanceof Error ? error.message : String(error)).replace(/https?:\/\/\S+/g, ""))}`

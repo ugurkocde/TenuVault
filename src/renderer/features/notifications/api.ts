@@ -110,6 +110,8 @@ export interface NotificationsStatus {
   rules: NotificationRule[]
   auditWatch: AuditWatch | null
   deliveries: DeliveryView[]
+  /** Applies to the entire queue, even though only recent deliveries are listed. */
+  deliveryQueueFull?: boolean
   licensed: boolean
   runtimeNote: string
   /** The hash of the alerts the Azure watcher would get now, and the one its heartbeat reported (null: unknown). */

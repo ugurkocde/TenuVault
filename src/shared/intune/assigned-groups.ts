@@ -108,6 +108,12 @@ export function isDynamicGroup(group: Pick<AssignedGroupSnapshot, "groupTypes">)
   return group.groupTypes.includes("DynamicMembership")
 }
 
+/** An empty assigned group is complete only if the members list was actually read. */
+export function hasCompleteMembership(group: AssignedGroupSnapshot): boolean {
+  if (group.membersIncomplete) return false
+  return isDynamicGroup(group) ? Boolean(group.membershipRule?.trim()) : Array.isArray(group.members)
+}
+
 export function memberTypeFromOData(odataType: unknown): AssignedGroupMemberType {
   switch (typeof odataType === "string" ? odataType.toLowerCase() : undefined) {
     case "#microsoft.graph.user": return "user"
