@@ -58,6 +58,7 @@ describe("Custom backup scope", () => {
   it("keeps a saved custom selection", () => {
     const container = mount({ excluded: ["DeviceConfigurations"] })
     const text = footer(container)
+    expect(text).toMatch(/^\d+ of \d+ types/)
     const [, chosen, total] = text.match(/^(\d+) of (\d+) types/) ?? []
     expect(Number(chosen)).toBe(Number(total) - 1)
     expect(button(container, "Select all").disabled).toBe(false)
