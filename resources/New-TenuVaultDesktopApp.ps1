@@ -463,6 +463,7 @@ if ($IncludeNotifications) {
     $optional += "User.Read.All"
 }
 if ($IncludeGroupRestore) { $optional += "Group.ReadWrite.All" }
+if ($IncludeUserRestore) { Write-Warning "-IncludeUserRestore is for TenuVault lab builds only. Leave this switch off when running a release build." }
 if ($IncludeUserRestore) { $optional += "User.DeleteRestore.All" }
 
 foreach ($name in $optional) { if ($resources[0].Scopes -notcontains $name) { $resources[0].Scopes += $name } }
