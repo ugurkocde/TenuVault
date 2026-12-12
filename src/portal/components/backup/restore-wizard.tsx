@@ -50,7 +50,7 @@ import {
 import { Button } from "~/components/ui/button"
 import { Checkbox } from "~/components/ui/checkbox"
 import { cn } from "~/lib/utils"
-import { mergeOutcomes, retryBatches } from "~/lib/policies/restore-retry"
+import { mergeOutcomes, retryBatches, retryGroupResolutions } from "~/lib/policies/restore-retry"
 import { FeatureApiError } from "@desktop/lib/feature-api"
 import { showFeaturePlanError } from "@desktop/lib/plan-dialog"
 import { PlanBadge, UpgradeNote } from "@desktop/components/UpgradeNote"
@@ -765,11 +765,7 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
         attempted.push(batch)
         const referencedGroups = assignedToPaths(batch.paths)
         const resolutions = retry
-          ? [...resolvedGroups.values()].flatMap((group): GroupResolutionDecision[] =>
-            group.targetGroupId && group.targetGroupId !== group.sourceGroupId && referencedGroups.has(group.sourceGroupId)
-              ? [{ sourceGroupId: group.sourceGroupId, action: "remap", targetGroupId: group.targetGroupId }]
-              : [],
-          )
+          ? retryGroupResolutions([...resolvedGroups.values()], groupChoices, referencedGroups)
           : selectedGroupResolutions
         const data = await post<{ success: boolean; jobId?: string; message: string; details?: { restoredCount: number; unchangedCount?: number; results: Outcome[]; groupResults?: GroupResolutionOutcome[]; groupWarnings?: string[] } }>("/api/restore-backup", {
           ...tenant.credentials,
@@ -791,7 +787,10 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
         })
         completed.push(...(data.details?.results ?? []).map(outcome => ({ ...outcome, retryJobId: data.jobId })))
         for (const group of data.details?.groupResults ?? []) {
-          if (!retry || group.action === "failed" || !resolvedGroups.has(group.sourceGroupId)) resolvedGroups.set(group.sourceGroupId, group)
+          const previousGroup = resolvedGroups.get(group.sourceGroupId)
+          if (!retry || group.action === "failed" || !previousGroup || previousGroup.action === "failed") {
+            resolvedGroups.set(group.sourceGroupId, group)
+          }
         }
         for (const warning of data.details?.groupWarnings ?? []) resolutionWarnings.add(warning)
         setGroupResults([...resolvedGroups.values()])
