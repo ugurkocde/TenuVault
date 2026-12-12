@@ -39,6 +39,7 @@ interface Harness {
 }
 
 function makeHarness(options: {
+  verifyOwner?: (purpose: string) => Promise<void>
   entitled?: boolean
   disabledByPolicy?: boolean
   failStart?: boolean
@@ -75,6 +76,7 @@ function makeHarness(options: {
     return (options.execImpl ?? defaultExec)(file, args)
   }
   const service = new McpClientSetupService({
+    verifyOwner: options.verifyOwner ?? (async () => {}),
     mcpServiceStore: {
       get: key => storeValues.get(key) ?? null,
       set: (key, value) => { storeValues.set(key, value) },
@@ -312,6 +314,58 @@ describe("MCP settings plumbing", () => {
 })
 
 describe("MCP setup safety", () => {
+  it("preserves existing read access but drops pre-verification privileges and credentials on upgrade", async () => {
+    const { service, storeValues } = makeHarness()
+    storeValues.set("mcp.config", JSON.stringify({ enabled: true, mode: "guarded-actions", allowedTenantIds: [tenantId],
+      advancedHttpEnabled: true, persistentToken: "a".repeat(43), autoAllowStartBackup: true }))
+    expect((await service.screenState()).settings).toMatchObject({
+      enabled: true, allowedTenantIds: [tenantId], mode: "read-only",
+      autoAllowStartBackup: false, advancedHttpEnabled: false, hasAdvancedHttpToken: false,
+    })
+    expect(await service.copyAdvancedHttpToken()).toBe(false)
+  })
+
+  it("verifies every privilege increase and token copy, never read-only setup or revocation", async () => {
+    const verifyOwner = vi.fn(async (_purpose: string): Promise<void> => { throw new Error("cancelled") })
+    const { service, clipboardTexts } = makeHarness({ verifyOwner })
+    await service.applySettingsPatch({ enabled: true, allowedTenantIds: [tenantId] })
+    expect(verifyOwner).not.toHaveBeenCalled()
+    await expect(service.applySettingsPatch({ mode: "guarded-actions" })).rejects.toThrow("cancelled")
+    await expect(service.applySettingsPatch({ advancedHttpEnabled: true })).rejects.toThrow("cancelled")
+    expect((await service.screenState()).settings).toMatchObject({ mode: "read-only", advancedHttpEnabled: false })
+    verifyOwner.mockResolvedValueOnce(undefined)
+    await service.applySettingsPatch({ mode: "guarded-actions", advancedHttpEnabled: true })
+    await expect(service.applySettingsPatch({ autoAllowStartBackup: true })).rejects.toThrow("cancelled")
+    await expect(service.copyAdvancedHttpToken()).rejects.toThrow("cancelled")
+    expect(clipboardTexts).toEqual([])
+    expect((await service.screenState()).settings.autoAllowStartBackup).toBe(false)
+    await service.applySettingsPatch({ mode: "read-only", advancedHttpEnabled: false })
+    await service.applySettingsPatch({ enabled: false })
+    expect(verifyOwner).toHaveBeenCalledTimes(5)
+    for (const [purpose] of verifyOwner.mock.calls) expect(purpose).toContain(tenantId)
+  })
+
+  it.each(["disable", "sign out", "lose entitlement"])("never persists an outdated grant after %s", async event => {
+    const options = { entitled: true, verifyOwner: async () => {
+      if (event === "disable") await service.applySettingsPatch({ enabled: false })
+      if (event === "sign out") service.invalidateVerifications()
+      if (event === "lose entitlement") options.entitled = false
+    } }
+    const { service } = makeHarness(options)
+    await service.applySettingsPatch({ enabled: true, allowedTenantIds: [tenantId] })
+    await expect(service.applySettingsPatch({ mode: "guarded-actions", autoAllowStartBackup: true })).rejects.toThrow()
+    expect((await service.screenState()).settings).toMatchObject({ enabled: event !== "disable", mode: "read-only", autoAllowStartBackup: false })
+  })
+
+  it("does not copy a revoked or rotated token after verification", async () => {
+    const verifyOwner = vi.fn(async () => {})
+    const { service, clipboardTexts } = makeHarness({ verifyOwner })
+    await service.applySettingsPatch({ enabled: true, allowedTenantIds: [tenantId], advancedHttpEnabled: true })
+    verifyOwner.mockImplementationOnce(async () => { await service.rotateAdvancedHttpToken() })
+    await expect(service.copyAdvancedHttpToken()).rejects.toThrow("access changed")
+    expect(clipboardTexts).toEqual([])
+  })
+
   it("allows revocation after a downgrade and restarts read-only with a new HTTP credential", async () => {
     const options = { entitled: true }
     const { service, storeValues } = makeHarness(options)

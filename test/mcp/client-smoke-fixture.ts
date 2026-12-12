@@ -10,6 +10,7 @@ import { resolveBundledMcpBridgePath } from "../../src/main/mcp/bridge-path"
 import { McpClientSetupService } from "../../src/main/mcp/client-service"
 import { canExecuteMcpAction, readMcpConfig, sharedMcpTenants, signedInMcpTenants } from "../../src/main/mcp/config"
 import { PendingActionQueue } from "../../src/main/mcp/pending-actions"
+import { createMcpOwnerVerification } from "../../src/main/mcp/owner-verification"
 import { McpRouteAdapter } from "../../src/main/mcp/route-adapter"
 import { LocalMcpServer } from "../../src/main/mcp/server"
 import { createMcpActionExecutor, registerMcpTools } from "../../src/main/mcp/tools"
@@ -62,7 +63,12 @@ export function localMcpFixture(commands: Record<string, string> = {}, notify?: 
       calls.push(body.tenantId)
       if (body.tenantId !== tenantId || metadata?.trigger !== "mcp") throw new Error("Unplanned dispatch")
       const path = new URL(request.url).pathname
-      if (path === "/api/list-backups") return Response.json({ backups: [{ id: backupId, timestamp: "2026-12-10T08:00:00Z", status: "Success" }] })
+      if (path === "/api/list-backups") return Response.json({
+        backups: [{ id: backupId, timestamp: "2026-12-10T08:00:00Z", status: "Success",
+          scope: { included: ["DeviceConfigurations"], excluded: [], description: sensitiveMarker },
+          readableTypes: ["DeviceConfigurations"], totalPolicies: 1, coverage: "complete" }],
+        damagedFiles: 7, damagedFileNames: [sensitiveMarker], warnings: [sensitiveMarker],
+      })
       if (path === "/api/mcp/read-backup" && body.operation === "snapshot" && body.backupId === backupId &&
         body.folder === "DeviceConfigurations" && body.itemId === "policy-1") {
         return Response.json({
@@ -89,6 +95,7 @@ export function localMcpFixture(commands: Record<string, string> = {}, notify?: 
     } },
     tenants: () => sharedMcpTenants(eligible(), config()),
     guardedActionsEnabled: auto => canExecuteMcpAction(config(), auto),
+    hasSavedScope: () => true,
     profile: id => ({ tenantId: id, clientId: "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
       storageAccountName: "tvlocal-" + id, name: id === tenantId ? fakeName : "Excluded customer" }),
     requireEntitlement: async () => "msp",
@@ -98,12 +105,26 @@ export function localMcpFixture(commands: Record<string, string> = {}, notify?: 
     mcpExecute: createMcpActionExecutor(adapter),
     mcpNotify: pending => notify?.(pending.map(mcpToView)),
   })
-  const review = createMcpActionReview(queue, config, async () => [], () => false)
+  const verification = { allow: true, prompts: [] as string[] }
+  const verifyOwner = createMcpOwnerVerification(async message => {
+    verification.prompts.push(message)
+    return verification.allow
+  })
+  const review = createMcpActionReview(queue, config, async () => [], () => false, verifyOwner)
   const server = new LocalMcpServer({
     userData, channel: "stable", port: 0, version: "0.7.0", serverName: "tenuvault", config,
     requireEntitlement: () => adapter.requireAnyPlan(), mcpOnGuardedOff: () => queue.cancelAllPending(),
     registerTools: mcp => registerMcpTools(mcp, {
       adapter, activity, queue, mcpConfigValue: config, surfaceAction: () => {}, disclaimerRequired: () => false,
+      diagnostics: {
+        settings: () => ({ configuredFolders: ["DeviceConfigurations", "Groups"], savedScope: true, retentionDays: 30, attempts: [], live: [] }),
+        recoveryExportRecorded: () => false,
+        connection: id => ({
+          tenantId: id, clientId: "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", evaluatedAt: new Date().toISOString(),
+          graph: { state: "healthy", checkedAt: "2026-12-10T08:00:00Z" }, reader: { state: "notSetUp", checkedAt: null },
+          storage: { state: "local", checkedAt: null }, services: [], changes: [], since: null, granted: [sensitiveMarker],
+        }),
+      },
       tenantInfo: () => ({ isActive: false, authState: "signed_in", disclaimerAccepted: true }),
     }),
   })
@@ -111,6 +132,7 @@ export function localMcpFixture(commands: Record<string, string> = {}, notify?: 
   const clipboard: string[] = []
   const cliDir = join(home, ".local", "bin")
   const setup = new McpClientSetupService({
+    verifyOwner,
     mcpServiceStore: store, mcpServiceUserDataDir: userData, mcpServiceExecPath: "/Applications/TenuVault.app/Contents/MacOS/TenuVault",
     mcpServiceDisabledByPolicy: false, mcpServiceEligibleTenantIds: async () => eligible(),
     mcpServiceApplyConfigChange: previous => server.configChanged(previous),
@@ -137,7 +159,7 @@ export function localMcpFixture(commands: Record<string, string> = {}, notify?: 
     },
   })
   return {
-    setup, env, binary, home, links, clipboard, calls, writes, server, tenants, signedIn, activity, queue, review,
+    setup, env, binary, home, links, clipboard, calls, writes, server, tenants, signedIn, activity, queue, review, verification,
     start: () => setup.applySettingsPatch({ enabled: true, mode: "read-only", allowedTenantIds: [tenantId] }),
     close: () => {
       server.stop()

@@ -66,7 +66,6 @@ describe("Claude Desktop .mcpb bundle builder", () => {
     })
     expect(mcpbManifest.compatibility.platforms).toEqual(["darwin"])
     expect(mcpbManifest.tools.map(mcpbTool => mcpbTool.name)).toEqual(Object.keys(MCP_TOOL_DESCRIPTIONS))
-    expect(mcpbManifest.tools).toHaveLength(13)
   })
 
   it("builds a lab manifest with the Windows executable", () => {

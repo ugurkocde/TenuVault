@@ -48,7 +48,7 @@ Rather set it up together? Book a [free setup call](https://www.tenuvault.com/se
 - **Backup storage and schedules.** Back up on demand or on a desktop schedule, to encrypted local storage or your Azure storage account. [Azure Automation](https://docs.tenuvault.com/backups/cloud/) supports Intune and separately configured Conditional Access on Pro and MSP.
 - **[Drift detection](https://www.tenuvault.com/intune-drift-detection).** See what changed between backups, down to the setting, and export the result
   as JSON or CSV.
-- **[Local MCP](https://docs.tenuvault.com/mcp/)** lets Pro, Pro trial and MSP admins choose tenants and connect [GitHub Copilot, Codex, Claude or another local client](https://docs.tenuvault.com/mcp/clients/). Search backups, compare saved and live settings or preview a restore. Start read-only and approve each restore in TenuVault.
+- **[Local MCP](https://docs.tenuvault.com/mcp/)** lets Pro, Pro trial and MSP admins choose tenants and connect [GitHub Copilot, Codex, Claude or another local client](https://docs.tenuvault.com/mcp/clients/). Check backup health, coverage, storage, schedules and cached connection status. Search or compare policies and preview a restore. Start read-only and verify each restore on your device.
 - **OpenIntuneBaseline.** Deploy, compare and validate OpenIntuneBaseline policies from the latest
   upstream version, with a backup first and undo per run. New policies are created unassigned.
 - **Frameworks.** Compare your Intune configuration with framework controls such as NIST, ISO 27001
@@ -64,7 +64,7 @@ Rather set it up together? Book a [free setup call](https://www.tenuvault.com/se
   content from GitHub (see [Outbound network access](#outbound-network-access)). No tenant data or Microsoft access token ever reaches a
   TenuVault server, apart from feedback you choose to send: the text you write and, only if you tick it, a screenshot that may show tenant, policy or user names. License checks can send a Microsoft ID token as proof of the tenant; it is
   verified and never stored.
-- **Local MCP is off by default.** The server connects to your client on this computer. TenuVault keeps Microsoft credentials and decryption keys out of tool results. When you use a cloud model, the client sends results outside your Microsoft tenant to its AI provider, even in read-only mode. Review the [data flow and managed policy](https://docs.tenuvault.com/security/data-flows/#local-mcp-access) before enabling it.
+- **Local MCP is off by default.** The server connects to your client on this computer. TenuVault keeps Microsoft credentials and decryption keys out of tool results. When you use a cloud model, the client sends results outside your Microsoft tenant to its AI provider, even in read-only mode. Local MCP cannot control the desktop. Disable separate computer use, file and shell permissions in your client for an MCP-only session. Review the [data flow and managed policy](https://docs.tenuvault.com/security/data-flows/#local-mcp-access) before enabling it.
 - **Signs in as you.** Delegated sign-in with your own admin account through an app registration in
   your own tenant: a public client with no secret. MFA and Conditional Access apply as they do in
   the Intune portal, and every change is attributed to you in the Entra and Intune audit logs.
@@ -232,7 +232,7 @@ secrets they need are described in [RELEASING.md](RELEASING.md).
 
 ```bash
 npm ci
-node scripts/build-mcp-bridge.mjs  # Go is needed to build the local MCP bridge
+node scripts/build-mcp-bridge.mjs  # Go for the bridge and the platform SDK for device verification
 npm run dev          # Electron with hot reload
 npm run typecheck
 npm run lint

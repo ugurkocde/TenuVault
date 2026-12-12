@@ -236,17 +236,33 @@ describe("MCP delegated operations", () => {
     await expect(read(tenantId)).rejects.toMatchObject({ status: 404 })
   })
 
-  it.each(["entitlement", "guard"])("honors revocation of auto-allow while waiting for the %s", async phase => {
+  it("does not initialize unconfigured local storage while serving read requests", async () => {
+    const dispatch = vi.fn()
+    const adapter = new McpRouteAdapter({
+      host: { dispatch }, tenants: () => [tenantId], localStorageReady: () => false,
+      profile: () => ({ tenantId, name: "Test", clientId, storageAccountName }),
+      requireEntitlement: async () => "pro",
+    })
+    await expect(adapter.dispatch(tenantId, guid(6), "/api/list-backups")).rejects.toMatchObject({ status: 503 })
+    expect(dispatch).not.toHaveBeenCalled()
+  })
+
+  it.each(["entitlement", "guard", "scope"])("honors revocation of auto-allow while waiting for the %s", async phase => {
     const profile = { tenantId, name: "Test", clientId, storageAccountName }
     const start = vi.fn(() => ({ id: "job", status: "Running" }))
-    let autoAllow = true
+    let autoAllow = true, saved = true
     const host = new ApiHost({
       routes: backupRoutes({ start } as unknown as BackupEngine),
-      guard: async () => { if (phase === "guard") autoAllow = false; return null },
+      guard: async () => {
+        if (phase === "guard") autoAllow = false
+        if (phase === "scope") saved = false
+        return null
+      },
     })
     const adapter = new McpRouteAdapter({
       host, tenants: () => [tenantId], profile: () => profile,
       guardedActionsEnabled: autoApproved => !autoApproved || autoAllow,
+      hasSavedScope: () => saved,
       requireEntitlement: async () => { if (phase === "entitlement") autoAllow = false; return "pro" },
     })
     const begin = (autoApproved: boolean) => adapter.dispatchAction(tenantId, guid(6), "/api/backup/start", {}, { ...profile, autoApproved })

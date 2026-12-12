@@ -19,6 +19,10 @@ import {
 import { redactMcpPayload, REDACTED } from "./redactor"
 import { MCP_TOOL_DESCRIPTIONS, type McpToolName } from "./tool-catalog"
 import { McpRequestError, type McpRouteAdapter } from "./route-adapter"
+import {
+  connectionDetails, coverageDetails, healthDetails, listEntry, normalizeListing, scheduleDetails, statusOf, storageDetails,
+  type BackupListing, type McpDiagnostics,
+} from "./diagnostics"
 
 const tenantIdInput = z.string().max(64).optional().describe("Tenant GUID from list_tenants. Required when more than one tenant is connected.")
 const backupId = z.string().max(64).refine(isBackupName, "Invalid backup ID.")
@@ -31,16 +35,6 @@ const changeType = z.enum(["added", "removed", "modified", "all"]).optional()
 const includeActors = z.boolean().optional()
 const includeFieldDiffs = z.boolean().optional()
 
-interface ListingEntry {
-  id: string
-  timestamp: string
-  status: string
-  counts?: Record<string, number>
-  scope?: unknown
-  totalPolicies?: number
-  companionId?: string
-}
-
 interface TenantInfo {
   defaultDomain?: string
   isActive: boolean
@@ -51,23 +45,13 @@ interface TenantInfo {
 
 interface Options {
   adapter: McpRouteAdapter
+  diagnostics?: McpDiagnostics
   activity: McpActivity
   tenantInfo: (id: string) => TenantInfo
   queue: PendingActionQueue
   mcpConfigValue: () => McpConfig
   surfaceAction: () => void
   disclaimerRequired: (mcpTenantRefs: string[]) => boolean
-}
-
-function statusOf(status: string) {
-  switch (status.toLowerCase()) {
-    case "success":
-    case "completed": return "completed"
-    case "completedwithwarnings":
-    case "partial": return "partial"
-    case "failed": return "failed"
-    default: return status.toLowerCase()
-  }
 }
 
 function report(value: Record<string, unknown>, isError = false): CallToolResult {
@@ -251,7 +235,7 @@ export interface McpToolsController {
   applyMode: (mcpNextMode: McpMode) => boolean
 }
 
-export function registerMcpTools(server: McpServer, { adapter, activity, tenantInfo, queue, mcpConfigValue, surfaceAction, disclaimerRequired }: Options): McpToolsController {
+export function registerMcpTools(server: McpServer, { adapter, activity, diagnostics, tenantInfo, queue, mcpConfigValue, surfaceAction, disclaimerRequired }: Options): McpToolsController {
   queue.setMcpGuardedCheck(autoApproved => canExecuteMcpAction(mcpConfigValue(), autoApproved))
   const dispatch = <T>(ctx: RunContext, route: Parameters<McpRouteAdapter["dispatch"]>[2], body?: Record<string, unknown>) =>
     adapter.dispatch<T>(ctx.tenantId, ctx.id, route, body, ctx.signal)
@@ -271,8 +255,32 @@ export function registerMcpTools(server: McpServer, { adapter, activity, tenantI
   }
 
   async function listing(ctx: RunContext) {
-    const data = await dispatch<{ backups: ListingEntry[]; retryBackups?: ListingEntry[]; warnings?: string[] }>(ctx, "/api/list-backups")
-    return { ...data, backups: data.backups.filter(backup => isBackupName(backup.id)) }
+    return normalizeListing(await dispatch<BackupListing>(ctx, "/api/list-backups", { summary: true }))
+  }
+
+  function device(ctx: RunContext) {
+    adapter.requireConnected(ctx.tenantId)
+    if (!diagnostics) throw new McpRequestError(503, "Device diagnostics are unavailable.")
+    const profile = adapter.profile(ctx.tenantId)
+    if (!profile) throw new McpRequestError(404, "Backup storage is not configured for this tenant.")
+    return { source: diagnostics, profile }
+  }
+
+  async function inventory(ctx: RunContext) {
+    const { source, profile } = device(ctx)
+    const local = profile.storageAccountName.startsWith(LOCAL_STORAGE_PREFIX)
+    const history = await listing(ctx).catch(error => {
+      // Storage can be offline. Never turn a sign-out, cancellation or authorization error into a successful read.
+      if (ctx.signal.aborted || !(error instanceof McpRequestError) || error.status < 500) throw error
+      return null
+    })
+    await adapter.requirePlan(ctx.tenantId)
+    const current = device(ctx).profile
+    if (profile.clientId !== current.clientId || profile.storageAccountName !== current.storageAccountName) {
+      throw new McpRequestError(409, "The tenant connection changed. Check again.")
+    }
+    const storage = storageDetails(history, local, local ? source.recoveryExportRecorded() : null)
+    return { history, storage }
   }
 
   async function latest(ctx: RunContext, requested?: string, selectedFolder?: string): Promise<string> {
@@ -364,24 +372,49 @@ export function registerMcpTools(server: McpServer, { adapter, activity, tenantI
     return { tenants: tenants.filter(tenant => connected.has(tenant.tenantId)) }
   })
 
+  register("get_backup_health", { tenantId: tenantIdInput }, async (_input, ctx) => {
+    const { history, storage } = await inventory(ctx)
+    return healthDetails(ctx.tenantId, history, device(ctx).source.settings(ctx.tenantId), storage)
+  })
+
+  register("get_backup_coverage", {
+    tenantId: tenantIdInput, backupId: backupId.optional(), folder: folder.optional(),
+  }, async (input, ctx) => {
+    const { history, storage } = await inventory(ctx)
+    if (!history) throw new McpRequestError(503, "Backup inventory is unavailable. Coverage is unknown.")
+    const selected = input.folder === "DeviceCompliancePolicies" ? "CompliancePolicies" : input.folder
+    return { tenantId: ctx.tenantId, warnings: storage.warnings,
+      ...coverageDetails(history, device(ctx).source.settings(ctx.tenantId), input.backupId, selected) }
+  })
+
+  register("get_backup_schedule", { tenantId: tenantIdInput }, async (_input, ctx) =>
+    scheduleDetails(ctx.tenantId, device(ctx).source.settings(ctx.tenantId)))
+
+  register("get_storage_health", { tenantId: tenantIdInput }, async (_input, ctx) => {
+    const { storage } = await inventory(ctx)
+    return { tenantId: ctx.tenantId, ...storage }
+  })
+
+  register("get_connection_health", { tenantId: tenantIdInput }, async (_input, ctx) => {
+    const { source, profile } = device(ctx)
+    return connectionDetails(ctx.tenantId, profile.clientId, source.connection(ctx.tenantId))
+  })
+
   register("list_backups", {
     tenantId: tenantIdInput, limit: limit(20, 100), cursor, status: z.enum(["completed", "partial", "failed", "all"]).optional(),
     includeLarge: z.boolean().optional(),
   }, async (input, ctx) => {
-    const { backups, retryBackups, warnings } = await listing(ctx)
-    const all = [...backups, ...(retryBackups ?? [])].sort((a, b) => b.timestamp.localeCompare(a.timestamp))
+    const data = await listing(ctx)
+    const all = [...data.backups, ...(data.retryBackups ?? [])].sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp))
     const { entries, nextCursor } = paginate(all.filter(backup =>
       (input.includeLarge !== false || !isLargeBackup(backup.id)) &&
       (!input.status || input.status === "all" || statusOf(backup.status) === input.status)), Number(input.cursor ?? 0), input.limit)
-    const profile = adapter.profile(ctx.tenantId)
+    const local = adapter.profile(ctx.tenantId)?.storageAccountName.startsWith(LOCAL_STORAGE_PREFIX) ?? false
     return {
       backups: entries.map(entry => ({
-        backupId: entry.id, createdAt: entry.timestamp, status: statusOf(entry.status),
-        layout: isLargeBackup(entry.id) ? "large" : "ordinary", totalItems: entry.totalPolicies,
-        folderCounts: entry.counts, scopeSummary: entry.scope, companionBackupId: entry.companionId,
-        storageSource: profile?.storageAccountName.startsWith(LOCAL_STORAGE_PREFIX) ? "local" : "azure",
+        ...listEntry(entry), layout: isLargeBackup(entry.id) ? "large" : "ordinary", storageSource: local ? "local" : "azure",
       })),
-      nextCursor, warnings,
+      nextCursor, warnings: storageDetails(data, local, local ? diagnostics?.recoveryExportRecorded() ?? null : null).warnings,
     }
   })
 
@@ -565,7 +598,9 @@ export function registerMcpTools(server: McpServer, { adapter, activity, tenantI
     if (input.retryOf && input.excludedFolders) throw new McpRequestError(400, "A failed-item retry uses the original backup scope.")
     ctx.signal.throwIfAborted()
     ensureGuarded()
-    const autoApproved = mcpConfigValue().autoAllowStartBackup === true
+    // Never let an unattended request widen the saved scope or choose an earlier job's scope.
+    const autoApproved = mcpConfigValue().autoAllowStartBackup === true && !input.excludedFolders && !input.retryOf &&
+      adapter.hasSavedScope(ctx.tenantId)
     const mcpAction = queue.enqueueBackup({
       mcpAutoApproved: autoApproved,
       mcpClientLabel: plainText(ctx.clientName, 100),

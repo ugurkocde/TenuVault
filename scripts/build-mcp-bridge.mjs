@@ -35,7 +35,17 @@ function buildOneMcpBridge(root, goos, goarch) {
   // filters on both names), and go build refuses to overwrite in place.
   rmSync(join(outputDir, 'tenuvault-mcp'), { force: true })
   rmSync(join(outputDir, 'tenuvault-mcp.exe'), { force: true })
+  rmSync(join(outputDir, 'tenuvault-verify'), { force: true })
+  rmSync(join(outputDir, 'tenuvault-verify.exe'), { force: true })
   goBuild(root, goos, goarch, output)
+  // The verifier uses the platform SDK. A cross-compiled stdio bridge alone cannot be packaged.
+  if (goos === 'darwin' && process.platform === 'darwin') {
+    execFileSync('xcrun', ['clang', '-arch', arch === 'x64' ? 'x86_64' : 'arm64', '-mmacosx-version-min=12.0',
+      '-fobjc-arc', '-framework', 'Foundation', '-framework', 'LocalAuthentication',
+      'native/mcp-verification/verify.m', '-o', join(outputDir, 'tenuvault-verify')], { cwd: root, stdio: 'inherit' })
+  } else if (goos === 'windows' && process.platform === 'win32') {
+    execFileSync('cmd.exe', ['/d', '/c', 'native\\mcp-verification\\build.cmd', arch], { cwd: root, stdio: 'inherit' })
+  }
   console.log(`Built the MCP bridge for ${goos}/${goarch}: ${output}`)
   return output
 }

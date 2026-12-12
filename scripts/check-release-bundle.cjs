@@ -84,6 +84,12 @@ function checkMcpBridgePresent(electronPlatformName, electronArch, mcpResourcesD
   if (machine !== `${electronPlatformName}/${bridgeArch}`) {
     throw new Error(`Wrong MCP bridge for ${electronPlatformName}/${bridgeArch}: ${machine ?? "unknown binary"}. Rebuild the bridge for the target platform.`)
   }
+  if (electronPlatformName === "win32" || electronPlatformName === "darwin") {
+    const verifier = join(mcpResourcesDir, bridgeArch, electronPlatformName === "win32" ? "tenuvault-verify.exe" : "tenuvault-verify")
+    if (!existsSync(verifier) || bridgeMachine(readFileSync(verifier)) !== machine) {
+      throw new Error(`Missing or incompatible device verifier for ${machine}. Build the MCP helpers on the target operating system.`)
+    }
+  }
 }
 
 module.exports = { checkReleaseBundle, checkPrivilegedRestoreOff, checkMcpBridgePresent }

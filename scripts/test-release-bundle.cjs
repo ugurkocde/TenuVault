@@ -69,6 +69,10 @@ try {
   assert.throws(() => checkMcpBridgePresent("darwin", "arm64", bridgeFixture), /darwin\/x64/)
   mach.writeUInt32LE(0x0100000c, 4)
   writeFileSync(armBridge, mach)
+  assert.throws(() => checkMcpBridgePresent("darwin", "arm64", bridgeFixture), /device verifier/)
+  writeFileSync(join(bridgeFixture, "arm64", "tenuvault-verify"), elf)
+  assert.throws(() => checkMcpBridgePresent("darwin", "arm64", bridgeFixture), /device verifier/)
+  writeFileSync(join(bridgeFixture, "arm64", "tenuvault-verify"), mach)
   checkMcpBridgePresent("darwin", "arm64", bridgeFixture)
   // An arm64 binary never satisfies an x64 package (or the reverse).
   assert.throws(() => checkMcpBridgePresent("darwin", "x64", bridgeFixture), /x64\/tenuvault-mcp/)
@@ -80,6 +84,8 @@ try {
   pe.writeUInt32LE(0x4550, 64)
   pe.writeUInt16LE(0x8664, 68)
   writeFileSync(join(bridgeFixture, "x64", "tenuvault-mcp.exe"), pe)
+  assert.throws(() => checkMcpBridgePresent("win32", "x64", bridgeFixture), /device verifier/)
+  writeFileSync(join(bridgeFixture, "x64", "tenuvault-verify.exe"), pe)
   checkMcpBridgePresent("win32", "x64", bridgeFixture)
   // beforePack passes the numeric builder-util Arch enum (x64=1, arm64=3).
   checkMcpBridgePresent("win32", 1, bridgeFixture)

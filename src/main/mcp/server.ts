@@ -7,6 +7,7 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { LATEST_PROTOCOL_VERSION } from "@modelcontextprotocol/sdk/types.js"
 import type { McpConfig } from "./config"
 import { writeRuntimeFile, type McpRuntime } from "./runtime-file"
+import { MCP_INSTRUCTIONS } from "./tool-catalog"
 
 const AUTH_WINDOW_MS = 60_000
 const IDLE_MS = 30 * 60_000
@@ -302,7 +303,7 @@ export class LocalMcpServer {
     if (this.sessions.size + this.opening.size >= MAX_SESSIONS) return reply(response, 503, "Too many local MCP sessions.")
     // The SDK validates the initialization request once the transport is connected.
     const server = new McpServer({ name: this.options.serverName ?? "tenuvault", version: this.options.version },
-      { capabilities: { tools: { listChanged: true } } })
+      { capabilities: { tools: { listChanged: true } }, instructions: MCP_INSTRUCTIONS })
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: randomUUID,
       onsessioninitialized: sessionId => {

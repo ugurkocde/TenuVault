@@ -157,6 +157,11 @@ export class ConnectionHealth {
     return check
   }
 
+  /** Read cached evidence without updating baselines or issuing an acknowledgement receipt. */
+  snapshot(tenantId: string): ConnectionHealthReport {
+    return this.evaluate(tenantId.toLowerCase()).report
+  }
+
   /** What is known about the tenant now, from what was observed. Asks Microsoft nothing. */
   report(tenantId: string): ConnectionHealthReport {
     this.connectionsChanged(tenantId)

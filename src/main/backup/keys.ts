@@ -49,7 +49,17 @@ export class BackupKeys {
 
   /** Short, non-secret identifier so admins can tell keys apart. */
   fingerprint(): string {
-    return createHash("sha256").update(this.keyring()[0]!).digest("hex").slice(0, 12).toUpperCase().replace(/(.{4})(?!$)/g, "$1-")
+    return this.keyFingerprint(this.keyring()[0]!)
+  }
+
+  /** Checking readiness must never create a new key or return a key identifier to a client. */
+  recoveryExportRecorded(): boolean | null {
+    const current = this.existingKeyring()[0]
+    return current ? this.store.get("backup.recovery-exported") === this.keyFingerprint(current) : null
+  }
+
+  private keyFingerprint(key: Buffer): string {
+    return createHash("sha256").update(key).digest("hex").slice(0, 12).toUpperCase().replace(/(.{4})(?!$)/g, "$1-")
   }
 
   private read(): Buffer[] {

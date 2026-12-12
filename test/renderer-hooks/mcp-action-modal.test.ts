@@ -105,6 +105,8 @@ describe("MCP action confirmation modal", () => {
     expect(dialog.textContent).toContain("<b>Bold</b> policy")
     expect(dialog.textContent).toContain("Self-reported client (unverified)")
     expect(dialog.textContent).toContain("AI-provided note (unverified)")
+    expect(dialog.textContent).toContain("11111111")
+    expect(dialog.textContent).toContain("Never let an assistant approve for you")
     expect(dialog.textContent).not.toContain("\u001b")
     const buttons = [...dialog.querySelectorAll("button")]
     const deny = buttons.find(b => b.textContent === "Deny")!

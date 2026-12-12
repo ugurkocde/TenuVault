@@ -23,6 +23,7 @@ const hint = "text-sm leading-5 text-muted-foreground"
 const row = "flex flex-wrap items-center justify-between gap-x-4 gap-y-3"
 const warning = "rounded-2xl bg-amber-50 px-4 py-3 text-sm text-amber-950 dark:bg-amber-950/50 dark:text-amber-100"
 const cloudNotice = "When you use a cloud model, your client sends tool results outside your Microsoft tenant to its AI provider, even in read-only mode. Results can include tenant names, IDs, policy settings, assignments and audit details."
+const clientNotice = "Local MCP cannot click through the app or run commands. A request can bring TenuVault forward for review. Your client’s separate computer control, terminal or file permissions can bypass the tenant and read-only limits you set here."
 
 function message(error: unknown) {
   return error instanceof Error ? mcpSafeText(error.message, 500) : "Could not update Local MCP. Try again."
@@ -165,7 +166,7 @@ function McpWorkspace() {
   const confirmAccess = (card?: McpClientCard) => {
     const install = card?.id === "windows-odr" ? "Register" : "Install"
     const access = !guarded ? "Access is read-only." : settings.autoAllowStartBackup
-      ? "Clients can start backups without asking. Restores need your approval."
+      ? "Clients can start backups of the saved scope without asking. Other requests need your approval."
       : "Clients can request backups and restores for your approval."
     return confirm({
       title: card ? `${install} TenuVault in ${card.label}?` : "Turn on Local MCP?",
@@ -175,6 +176,7 @@ function McpWorkspace() {
           {selected.map(id => <span className="block break-words" key={id}><strong>{tenantNames.get(id)}</strong> <span className="select-text break-all font-mono text-xs">{id}</span></span>)}
         </span>
         <span className="block">{cloudNotice} Only use clients approved by your organization.</span>
+        <span className="mt-3 block">{clientNotice}</span>
       </>,
       confirmLabel: !card ? "Turn on Local MCP" : settings.enabled ? install : `Turn on and ${install.toLowerCase()}`,
     })
@@ -197,7 +199,7 @@ function McpWorkspace() {
     })) return
     if (patch.autoAllowStartBackup && !await confirm({
       title: "Allow backups without approval?",
-      description: "Any client with Local MCP access can start a backup for a shared tenant and choose its scope. Restores still require your approval.",
+      description: "After device verification, any client with Local MCP access can start a backup using the shared tenant’s saved scope. A custom scope, a retry or a restore still requires your approval.",
       confirmLabel: "Allow backups",
     })) return
     if (patch.advancedHttpEnabled === false && !await confirm({
@@ -284,6 +286,7 @@ function McpWorkspace() {
           <div className="space-y-1.5">
             <p><strong className="font-medium text-foreground">On this computer</strong> · Your client connects to the server included in TenuVault. TenuVault keeps Microsoft credentials and backup keys out of tool results.</p>
             <p><strong className="font-medium text-foreground">Data sharing</strong> · {cloudNotice}</p>
+            <p><strong className="font-medium text-foreground">Client permissions</strong> · {clientNotice} Disable those permissions in your client for an MCP-only session.</p>
           </div>
         </div>
         {test && <p role="status" className={cn("flex items-center gap-2 text-sm", test.ok ? "text-emerald-700 dark:text-emerald-400" : "text-destructive")}>
@@ -311,8 +314,8 @@ function McpWorkspace() {
           <div className="min-w-52 flex-1">
             <h3 className="text-sm font-medium">Client access</h3>
             <p className={hint}>{guarded
-              ? settings.autoAllowStartBackup ? "Backups can start automatically. Restores require your approval." : "Approve each backup and restore in TenuVault."
-              : "Search, compare and preview restores without changing the tenant."}</p>
+              ? settings.autoAllowStartBackup ? "Only backups of the saved scope can start automatically." : "Review each backup or restore in TenuVault and verify it on your device."
+              : "Check backup health, search, compare and preview restores. Turning on guarded actions requires device verification."}</p>
           </div>
           <fieldset className="flex rounded-full bg-secondary p-1 text-sm" disabled={locked || !settings.serverRunning}>
             <legend className="sr-only">Client access</legend>
@@ -329,7 +332,7 @@ function McpWorkspace() {
         {settings.enabled && <div className="space-y-3 text-sm">
           {guarded && <label className="flex items-start gap-2.5">
             <Checkbox className="mt-0.5" checked={settings.autoAllowStartBackup} disabled={locked || !settings.serverRunning} onCheckedChange={value => change({ autoAllowStartBackup: value === true })} />
-            Allow backups without asking me first
+            Allow backups of the saved scope without asking me first
           </label>}
           <label className="flex items-start gap-2.5">
             <Checkbox className="mt-0.5" checked={settings.autoLaunch} disabled={locked || !settings.serverRunning} onCheckedChange={value => change({ autoLaunch: value === true })} />
@@ -478,18 +481,19 @@ function ClientRow({ card, busy, blocked, entitled, canShare, onSetup, onExport 
 
 function StarterPrompts() {
   const prompts = [
-    "List only the tenants I’ve shared through TenuVault.",
-    "What changed between my last two complete TenuVault backups? Ask me which tenant to use if needed.",
-    "Find a policy in my latest TenuVault backup and show its assignments. Ask me for the tenant and policy name.",
+    "Check my backups with get_backup_health. Explain coverage gaps, storage warnings and the next scheduled run.",
+    "Which folders did my latest backup miss? Use get_backup_coverage to show when each was last read.",
+    "What changed between my last two complete backups? Summarize the policy changes.",
   ]
+  const promptText = (question: string) => `Use only TenuVault Local MCP. ${question} Ask me which tenant if needed. No computer control, terminal, files, logs or changes. If evidence is missing, tell me and stop.`
   return (
     <Card className="p-6">
       <h2 className={title}>Try it in your client</h2>
-      <p className={cn(hint, "mt-1")}>Copy a prompt into your approved client and check Recent activity for its tool call. Copied prompts contain no tenant data.</p>
+      <p className={cn(hint, "mt-1")}>Each prompt asks your client to use only Local MCP and stop if information is missing. Prompts cannot enforce permissions. Copied prompts contain no tenant data.</p>
       <ul className="mt-3 divide-y">
         {prompts.map(prompt => <li className={cn(row, "py-2 text-sm")} key={prompt}>
           <span className="min-w-48 flex-1">{prompt}</span>
-          <Button size="sm" variant="ghost" aria-label={`Copy prompt for ${prompt}`} onClick={() => void copy(prompt)}><Copy aria-hidden="true" /> Copy prompt</Button>
+          <Button size="sm" variant="ghost" aria-label={`Copy prompt for ${prompt}`} onClick={() => void copy(promptText(prompt))}><Copy aria-hidden="true" /> Copy prompt</Button>
         </li>)}
       </ul>
     </Card>
@@ -525,7 +529,7 @@ function ActivityFeed({ activity }: { activity: McpActivityView[] }) {
         <h2 className={title}>Recent activity</h2>
         {activity.length > 6 && <Button variant="ghost" size="sm" onClick={() => setAll(!all)}>{all ? "Show fewer" : `Show all ${activity.length}`}</Button>}
       </div>
-      <p className={cn(hint, "mt-1")}>The last 100 calls in this app session. Client names are self-reported and unverified.</p>
+      <p className={cn(hint, "mt-1")}>The last 100 Local MCP calls in this session. Client names are unverified. Desktop clicks, commands and file reads by other tools do not appear here.</p>
       {!activity.length ? <p className="mt-4 border-t pt-4 text-sm">No tool calls yet. Ask your client to list the tenants you shared.</p> : (
         <div className="mt-4 max-h-96 overflow-auto">
           <table className="w-full text-left text-sm">
@@ -571,7 +575,7 @@ function Advanced({ state, locked, change, copyToken, rotate }: {
           <div className={row}>
             <div className="min-w-52 flex-1">
               <h3 className="text-sm font-medium">Direct local HTTP access</h3>
-              <p className={hint}>Only for clients that use Streamable HTTP. Anyone on this computer with the token can use MCP. Never expose this endpoint to the internet.</p>
+              <p className={hint}>Only for clients that use Streamable HTTP. Anyone on this computer with the token can use MCP. Enabling access and copying the token require device verification. Never expose this endpoint to the internet.</p>
             </div>
             <Toggle label="Direct local HTTP access" checked={settings.advancedHttpEnabled} disabled={disabled && (!settings.advancedHttpEnabled || locked)}
               onChange={advancedHttpEnabled => change({ advancedHttpEnabled })} />
