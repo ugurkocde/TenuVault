@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { access, mkdir, mkdtemp, readFile, writeFile, rm } from 'node:fs/promises'
 import { join, dirname, win32 } from 'node:path'
+import { hostname } from 'node:os'
 import { createHash } from 'node:crypto'
 import { DOMParser, onErrorStopParsing, type Element } from '@xmldom/xmldom'
 import type { BackgroundLaunchStatus } from "../../shared/ipc"
@@ -68,37 +69,54 @@ function activeTrigger(trigger: Element | undefined | null, requireStart = false
   return start === undefined ? !requireStart : Date.parse(start) <= Date.now() + 60_000
 }
 
-function currentTask(definition: string, executable: string, sid: string): boolean {
+// Task Scheduler can export a resolved account name even when registered by SID.
+// Only use names from the same whoami record, never a lossy console transcription.
+function taskUserIds(sid: string, account: string): ReadonlySet<string> {
+  const ids = new Set([sid.toLowerCase()])
+  if (!/^[^\\?\uFFFD]+\\[^\\?\uFFFD]+$/.test(account)) return ids
+  const qualified = account.toLowerCase()
+  ids.add(qualified)
+  const [authority, name] = qualified.split('\\')
+  // An unqualified local name cannot identify a user from a different domain.
+  if (name && authority === hostname().toLowerCase()) ids.add(name)
+  return ids
+}
+
+function taskMismatch(definition: string, executable: string, userIds: ReadonlySet<string>): string | null {
   let task: Element | null
   try {
     task = new DOMParser({ onError: onErrorStopParsing })
       .parseFromString(definition, 'application/xml').documentElement
-  } catch { return false }
-  if (task?.localName !== 'Task' || task.namespaceURI !== TASK_NAMESPACE) return false
+  } catch { return 'task XML' }
+  if (task?.localName !== 'Task' || task.namespaceURI !== TASK_NAMESPACE) return 'task definition'
   const triggers = child(task, 'Triggers')
   const logon = child(triggers, 'LogonTrigger')
   const timer = child(triggers, 'TimeTrigger')
   const repetition = child(timer, 'Repetition')
-  if (!enabled(child(task, 'Settings')) || !activeTrigger(logon) || field(logon, 'UserId') !== sid ||
-      !activeTrigger(timer, true) || field(repetition, 'Interval') !== 'PT15M' || child(repetition, 'Duration')) return false
+  if (!enabled(child(task, 'Settings'))) return 'task status'
+  if (!activeTrigger(logon)) return 'logon trigger'
+  if (!userIds.has(field(logon, 'UserId')?.toLowerCase() ?? '')) return 'logon trigger account'
+  if (!activeTrigger(timer, true)) return 'timer start and status'
+  if (field(repetition, 'Interval') !== 'PT15M' || child(repetition, 'Duration')) return '15-minute repetition'
 
   const principal = child(child(task, 'Principals'), 'Principal')
   const actions = child(task, 'Actions')
   const context = actions?.getAttribute('Context')
-  if (field(principal, 'UserId') !== sid || field(principal, 'LogonType') !== 'InteractiveToken' ||
-      (field(principal, 'RunLevel') ?? 'LeastPrivilege') !== 'LeastPrivilege' ||
-      (context && context !== principal?.getAttribute('id'))) return false
+  if (!userIds.has(field(principal, 'UserId')?.toLowerCase() ?? '')) return 'task account'
+  if (field(principal, 'LogonType') !== 'InteractiveToken') return 'logon type'
+  if ((field(principal, 'RunLevel') ?? 'LeastPrivilege') !== 'LeastPrivilege') return 'run level'
+  if (context && context !== principal?.getAttribute('id')) return 'action context'
   const exec = child(actions, 'Exec')
   const command = child(exec, 'Command')?.textContent?.replace(/^"(.*)"$/, '$1')
   if (actions?.children.length !== 1 ||
-      child(exec, 'Arguments')?.textContent !== SCHEDULED_ARGUMENT || !command) return false
-  if (command.toLowerCase() === executable.toLowerCase()) return true
+      child(exec, 'Arguments')?.textContent !== SCHEDULED_ARGUMENT || !command) return 'launch action'
+  if (command.toLowerCase() === executable.toLowerCase()) return null
   // OEM output can replace Unicode characters. Check the stored path fingerprint and match the surviving ASCII.
-  if (!/[?\uFFFD]/.test(command) || child(child(task, 'RegistrationInfo'), 'Description')?.textContent !== launchFingerprint(executable)) return false
+  if (!/[?\uFFFD]/.test(command) || child(child(task, 'RegistrationInfo'), 'Description')?.textContent !== launchFingerprint(executable)) return 'application path'
   const pattern = executable.split(/([^ -~]+)/u).map((part, index) =>
     index % 2 ? '[^/:]+?' : part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   ).join('')
-  return new RegExp(`^${pattern}$`, 'iu').test(command)
+  return new RegExp(`^${pattern}$`, 'iu').test(command) ? null : 'application path'
 }
 
 function windowsOutput(stdout: Buffer | string): string {
@@ -131,7 +149,8 @@ export class BackgroundLaunch {
       return windowsOutput(stdout)
     }
     const identity = await execute('whoami.exe', ['/user', '/fo', 'csv', '/nh'])
-    const sid = new RegExp(`^${csvField},${csvField}$`).exec(identity.trim())?.[2]
+    const record = new RegExp(`^${csvField},${csvField}$`).exec(identity.trim())
+    const sid = record?.[2]
     if (!sid || !/^S-1-[0-9-]+$/.test(sid)) throw new Error('Invalid Windows user SID')
     const name = `TenuVault Background ${sid}`
     const schtasks = (args: string[]) => execute('schtasks.exe', args)
@@ -148,7 +167,8 @@ export class BackgroundLaunch {
       if (definition !== null) await schtasks(['/Delete', '/TN', name, '/F'])
       return
     }
-    if (definition !== null && currentTask(definition, executable, sid)) return
+    const userIds = taskUserIds(sid, record?.[1]?.replaceAll('""', '"') ?? '')
+    if (definition !== null && taskMismatch(definition, executable, userIds) === null) return
 
     if (!win32.isAbsolute(executable) || win32.parse(executable).root.length < 2) throw new Error('Invalid application path')
     await access(executable)
@@ -159,8 +179,9 @@ export class BackgroundLaunch {
       await writeFile(file, Buffer.from('\uFEFF' + taskXml(sid, executable), 'utf16le'), { mode: 0o600 })
       await schtasks(['/Create', '/TN', name, '/XML', file, '/F'])
       const installed = await query().catch(() => null)
-      if (!installed || !currentTask(installed, executable, sid)) {
-        throw new BackgroundLaunchError('Could not verify the Windows background task. Check the logon and 15-minute triggers in Task Scheduler, then retry.')
+      const mismatch = installed ? taskMismatch(installed, executable, userIds) : 'registration'
+      if (mismatch) {
+        throw new BackgroundLaunchError(`Could not verify the Windows background task. Check the ${mismatch} in Task Scheduler, then retry.`)
       }
     } finally {
       await rm(directory, { recursive: true, force: true })
