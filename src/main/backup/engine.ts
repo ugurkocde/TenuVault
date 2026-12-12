@@ -1653,7 +1653,7 @@ export class BackupEngine {
         } else if (error instanceof InventoryDamagedError && error.inventoryIncomplete) {
           const count = error.unreadableFiles
           const files = count === undefined ? "some files" : `${count} ${count === 1 ? "file" : "files"}`
-          this.write(job, `Retention cleanup is paused because ${files} in the backup folder cannot be read. No older backups are deleted until this is fixed. Import the recovery key the files were made with, restore them from a copy, or remove files that cannot be recovered.`, "warning")
+          this.write(job, `Retention cleanup is paused because ${files} in the backup folder cannot be read. New backups can continue. Older backups are kept to protect the last readable copy. Review the affected files in Backup & Restore.`, "warning")
         } else if (error instanceof InventoryDamagedError) {
           this.write(job, `Retention is paused. ${error.message}`, "warning")
         } else {

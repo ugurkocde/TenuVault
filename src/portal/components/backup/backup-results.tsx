@@ -1,13 +1,14 @@
 "use client"
 
 import { useEffect, useId, useRef, useState } from "react"
+import { Link } from "react-router-dom"
 import { AlertTriangle, ChevronDown, CircleStop, Check, Copy, FileText, LoaderCircle, RotateCw, XCircle } from "lucide-react"
 import { Button } from "~/components/ui/button"
 import { cn } from "~/lib/utils"
 import { NoticeCard, noticeActionClass } from "@desktop/components/NoticeCard"
 import { BackupTypeDetails } from "@desktop/components/BackupCoverage"
 import { bridge } from "@desktop/lib/bridge"
-import { formatBackupDuration, summarizeBackupResults, typeHeading, type BackupJobDisplay } from "~/lib/backup-job-display"
+import { backupDisplayTotals, formatBackupDuration, summarizeBackupResults, typeHeading, type BackupJobDisplay } from "~/lib/backup-job-display"
 import type { BackupTypeResult } from "../../../shared/backup-results"
 import { DAMAGED_BACKUP_FILES_URL } from "../../../shared/damaged-files"
 import { BACKUP_SERVICES, backupServiceForFolder, compareBackupServices } from "../../../shared/services/presentation"
@@ -20,11 +21,14 @@ interface BackupResultsProps {
   view?: "notices" | "details"
   /** Shown under the raw log, for support. */
   jobId?: string | null
+  tenantId?: string
+  onReviewFiles?: () => void
   onRetryFailed?: () => Promise<void>
 }
 
 const COMPACT_ROWS = 5
 const EXCLUDED_SCOPE_PREFIX = "Left out by the backup scope: "
+const cleanupPaused = (message: string) => message.startsWith("Retention cleanup is paused") || message.startsWith("Retention is paused")
 
 export function excludedScopeTypes(message: string): string[] | null {
   if (!message.startsWith(EXCLUDED_SCOPE_PREFIX)) return null
@@ -45,7 +49,7 @@ function compactRows(rows: BackupTypeResult[]): BackupTypeResult[] {
  * What a backup saved, per type, with problems first and the raw log folded away. Without per type
  * results (a job that has not started or failed before listing anything) only the raw log is offered.
  */
-export function BackupResults({ job, compact = false, jobId, hideStats = false, view, onRetryFailed }: BackupResultsProps) {
+export function BackupResults({ job, compact = false, jobId, hideStats = false, view, tenantId, onReviewFiles, onRetryFailed }: BackupResultsProps) {
   const retryAction = job.isComplete && job.canRetryFailed && onRetryFailed
     ? <RetryFailedButton key={jobId} onRetry={onRetryFailed} />
     : undefined
@@ -57,6 +61,14 @@ export function BackupResults({ job, compact = false, jobId, hideStats = false, 
   </>
 
   const summary = summarizeBackupResults(results, job.isComplete)
+  const totals = backupDisplayTotals(summary)
+  const paused = summary.warnings.some(cleanupPaused)
+  const otherWarnings = summary.warnings.filter(message => !cleanupPaused(message)).length
+  const review = paused && job.isComplete && tenantId ? (
+    <Link to={`/portal/backup?tenant=${encodeURIComponent(tenantId)}&review=cleanup`} className={noticeActionClass} onClick={onReviewFiles}>
+      Review files
+    </Link>
+  ) : undefined
   const duration = formatBackupDuration(job.startTime, job.endTime)
   const rows = compact ? compactRows(summary.rows) : summary.rows
   const hidden = summary.rows.length - rows.length
@@ -72,7 +84,8 @@ export function BackupResults({ job, compact = false, jobId, hideStats = false, 
     unreadable.size > 0 && `${unreadable.size} ${unreadable.size === 1 ? "type" : "types"} could not be read.`,
     failedItems > 0 && `${failedItems} ${failedItems === 1 ? "item" : "items"} could not be saved.`,
     stopped.size > 0 && `Stopped before finishing ${stopped.size} ${stopped.size === 1 ? "type" : "types"}.`,
-    summary.warnings.length > 0 && `${summary.warnings.length} backup ${summary.warnings.length === 1 ? "warning" : "warnings"}.`,
+    otherWarnings > 0 && `${otherWarnings} backup ${otherWarnings === 1 ? "warning" : "warnings"}.`,
+    paused && "Automatic cleanup is paused. New backups can continue.",
   ].filter(Boolean).join(" ")
   const problems = results.types.filter(type => skipped.has(type.folder) || unreadable.has(type.folder) || stopped.has(type.folder) || partial.has(type.folder)).map(type => ({
     folder: type.folder,
@@ -95,13 +108,13 @@ export function BackupResults({ job, compact = false, jobId, hideStats = false, 
   const notice = problemSummary || retryAction ? <NoticeCard summary={problemSummary || "Failed items can be retried."}
     tone={failedRun || unreadable.size || failedItems ? "error" : summary.warnings.length ? "warning" : "neutral"}
     className={failedRun || unreadable.size || failedItems ? "dark:border-destructive/50 dark:bg-destructive/15 dark:text-foreground" : undefined}
-    action={retryAction}
+    action={retryAction && review ? <span className="flex flex-wrap items-center gap-2">{retryAction}{review}</span> : retryAction ?? review}
     details={problems.length || summary.warnings.length ? <>
       <BackupTypeDetails entries={problems} />
       {[...new Set(summary.warnings)].map(message => (
         <p key={message}>
           {message}
-          {(message.startsWith("Retention cleanup is paused") || message.startsWith("Retention is paused")) && (
+          {cleanupPaused(message) && (
             <> <a href={DAMAGED_BACKUP_FILES_URL} className={noticeActionClass}
               onClick={(event) => { event.preventDefault(); void bridge.app.openExternal(DAMAGED_BACKUP_FILES_URL) }}>Learn more</a></>
           )}
@@ -117,17 +130,19 @@ export function BackupResults({ job, compact = false, jobId, hideStats = false, 
     <div className="space-y-3">
       {compact ? (
         <p className="text-xs text-foreground">
-          <span className="font-semibold tabular-nums">{summary.policies}</span> {summary.policies === 1 ? "policy" : "policies"} {job.isComplete ? "saved" : "saved so far"}
-          <span className="text-muted-foreground"> across {summary.typesBackedUp} type{summary.typesBackedUp === 1 ? "" : "s"}{duration ? `, ${duration}` : ""}</span>
+          <span className="font-semibold tabular-nums">{totals.saved}</span> {totals.unit} {job.isComplete ? "saved" : "saved so far"}
+          <span className="text-muted-foreground"> across {totals.types} type{totals.types === 1 ? "" : "s"}{duration ? `, ${duration}` : ""}</span>
         </p>
       ) : !hideStats && (
         <dl className="grid grid-cols-3 gap-2">
-          <Stat label={job.isComplete ? "Policies saved" : "Saved so far"} value={String(summary.policies)} />
-          <Stat label="Types backed up" value={String(summary.typesBackedUp)} />
+          <Stat label={job.isComplete ? totals.label : "Saved so far"} value={String(totals.saved)} />
+          <Stat label="Types backed up" value={String(totals.types)} />
           <Stat label={job.isComplete ? "Duration" : "Elapsed"} value={duration || "-"} />
         </dl>
       )}
-      {extras.length > 0 && <p className="text-xs text-muted-foreground">Also saved: {extras.join(", ")}.</p>}
+      {extras.length > 0 && (!totals.inventoryOnly || extras.length > 1 || compact || !job.isComplete) && (
+        <p className="text-xs text-muted-foreground">{!totals.inventoryOnly && "Also saved: "}{extras.join(", ")}.</p>
+      )}
 
       {view !== "details" && notice}
 

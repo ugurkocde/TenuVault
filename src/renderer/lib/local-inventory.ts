@@ -73,8 +73,8 @@ function settingsRead(settings: BackupSettings): number {
 }
 
 /**
- * Checks whether a backup of each tenant to the local folder would fail, by reading the tenant's
- * backup inventory there as a backup does. Checks again when the tenants or the settings change,
+ * Checks each tenant's local inventory for problems that may pause cleanup. New backups can
+ * still be saved. Checks again when the tenants or the settings change,
  * as after Choose another folder or Import recovery key. Until a new check finishes, the last
  * result stays. A check that fails or times out counts as no problem, so it never blocks; the backup still
  * reports what is wrong.

@@ -40,7 +40,7 @@ import { buildTenantProfile, fetchTenantDetails } from "../lib/desktop-tenant"
 import { clearOnboardingDraft, loadOnboardingDraft, saveOnboardingDraft } from "../lib/onboarding-draft"
 import type { StorageChoice } from "../lib/storage"
 import { desktopTenantCredentials, type TenantCredentials } from "../overrides/add-tenant-modal"
-import { completedWithWarnings, formatBackupDuration, summarizeBackupResults, resolveBackupJobDisplay, toBackupJobDisplay, type BackupJobDisplay } from "~/lib/backup-job-display"
+import { backupDisplayTotals, completedWithWarnings, formatBackupDuration, summarizeBackupResults, resolveBackupJobDisplay, toBackupJobDisplay, type BackupJobDisplay } from "~/lib/backup-job-display"
 import { BackupResults } from "~/components/backup/backup-results"
 
 /** Whether a sign-in is to the tenant and app registration a setup file names. */
@@ -744,7 +744,7 @@ export default function OnboardingPage() {
   }, [step, credentials, hasBackupTypes])
 
   const succeeded = Boolean(displayJob?.isComplete && displayJob.isSuccessful)
-  const backupSummary = succeeded && displayJob?.results ? summarizeBackupResults(displayJob.results, true) : null
+  const backupSummary = succeeded && displayJob?.results ? backupDisplayTotals(summarizeBackupResults(displayJob.results, true)) : null
   // A backup that could not start or ended with an error. Cancelling is the admin's own choice, and
   // an error next to a backup that is on screen is a failed cancel, not a failed backup.
   const backupFailed = (Boolean(jobError) && !displayJob) || (finished && !succeeded && displayJob?.status !== "Cancelled")
@@ -1157,8 +1157,8 @@ export default function OnboardingPage() {
                   : `You can change your saved choice of ${choiceLabel(services)} in Settings.`} />
               {backupSummary && displayJob && <dl className="grid grid-cols-3 divide-x divide-border rounded-2xl bg-secondary/60 py-3">
                 {[
-                  ["Policies saved", String(backupSummary.policies)],
-                  ["Types backed up", String(backupSummary.typesBackedUp)],
+                  [backupSummary.label, String(backupSummary.saved)],
+                  ["Types backed up", String(backupSummary.types)],
                   ["Duration", formatBackupDuration(displayJob.startTime, displayJob.endTime) || "Unavailable"],
                 ].map(([label, value]) => <div key={label} className="flex flex-col-reverse gap-1 px-1">
                   <dt className="text-xs text-muted-foreground">{label}</dt>
@@ -1167,7 +1167,7 @@ export default function OnboardingPage() {
               </dl>}
               {succeeded && displayJob && <span role="status" className="sr-only">{displayJob.progressMessage}</span>}
               {succeeded && displayJob && (displayJob.results
-                ? <BackupResults job={displayJob} jobId={runningJobId} view="notices" onRetryFailed={retryBackup} />
+                ? <BackupResults job={displayJob} jobId={runningJobId} tenantId={credentials?.tenantId} view="notices" onRetryFailed={retryBackup} />
                 : completedWithWarnings(displayJob) && <NoticeCard summary="The first backup completed with warnings." tone="warning" />)}
               {setup && credentials && setup.connection.tenantId === credentials.tenantId.toLowerCase() && (
                 <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-secondary/60 px-4 py-3 text-sm text-gray-700">
@@ -1198,7 +1198,7 @@ export default function OnboardingPage() {
                       {cancelling ? "Cancelling…" : "Cancel backup"}
                     </button>
                   )}
-                  {finished && <div className="text-left"><BackupResults job={displayJob} jobId={runningJobId} onRetryFailed={retryBackup} /></div>}
+                  {finished && <div className="text-left"><BackupResults job={displayJob} jobId={runningJobId} tenantId={credentials?.tenantId} onRetryFailed={retryBackup} /></div>}
                 </div>
               )}
               {backupFailed && <SetupCallLink source="first-backup-error" variant="hint" />}

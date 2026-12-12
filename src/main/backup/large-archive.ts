@@ -1,4 +1,3 @@
-import { recordedCoverage } from "../../shared/backup-outcomes"
 import { completeHalf, largeRunProblems, matchingCompanions } from "../../shared/backup-companion"
 import { BACKUP_ASSIGNED_GROUPS_FILE, BACKUP_CONTAINER, DOWNLOAD_CANCELLED_HEADER, MAX_BACKUP_ARCHIVE_BYTES } from "../../shared/constants"
 import { backupBlobName, backupContainer } from "../../shared/backup-storage"
@@ -10,13 +9,11 @@ import { Readable } from "node:stream"
 import { pipeline } from "node:stream/promises"
 import { createWriteStream } from "node:fs"
 import { largeIndexes } from "../../shared/large-backup"
-import { typeForFolder } from "../../shared/intune/registry"
-import { largeFiles, type JsonFileReader } from "./large-files"
+import { checkedLargeInventory, largeFiles, LARGE_ENTRY_MAX as ENTRY_MAX, type JsonFileReader } from "./large-files"
 import type { LocalBlobStore } from "../storage/local-blob-store"
 
 const BLOCK = 512
 const FILES_MAX = 5_000_000
-const ENTRY_MAX = 8 * 1024 * 1024
 export const LARGE_ARCHIVE_MAX = 32 * 1024 * 1024 * 1024
 const entryLimit = (name: string) => name.endsWith(`/${BACKUP_ASSIGNED_GROUPS_FILE}`) ? MAX_BACKUP_ARCHIVE_BYTES : ENTRY_MAX
 function verifyAssignedGroupsEntry(value: { file?: unknown; sha256?: unknown } | null, bytes: Buffer | null): Buffer {
@@ -60,21 +57,7 @@ async function* record(name: string, value: unknown) {
   if (body.length % BLOCK) yield Buffer.alloc(BLOCK - body.length % BLOCK)
 }
 function allowance(metadata: Record<string, any>, requireLarge = true) {
-  const indexes = largeIndexes(metadata)
-  if (!metadata.Items || typeof metadata.Items !== "object" || Array.isArray(metadata.Items) || !metadata.ItemCounts || typeof metadata.ItemCounts !== "object") throw new Error("Invalid backup inventory")
-  const legacy = Object.keys(metadata.Items).length
-  const counts: Record<string, number> = {}
-  for (const key of Object.keys(metadata.Items)) {
-    const folder = key.split("/")[0]!
-    if (!typeForFolder(folder) || typeForFolder(folder)?.volume === "large" || indexes[folder]) throw new Error("Invalid legacy inventory folder")
-    counts[folder] = (counts[folder] ?? 0) + 1
-  }
-  for (const [folder, index] of Object.entries(indexes)) counts[folder] = index.count
-  const policies = Object.entries(counts).reduce((sum, [folder, count]) => sum + (typeForFolder(folder)?.inventory ? 0 : count), 0)
-  if (metadata.ItemCounts.TotalPolicies !== policies || Object.entries(metadata.ItemCounts).some(([folder, count]) => folder !== "TotalPolicies" && count !== (counts[folder] ?? 0)) || Object.entries(counts).some(([folder, count]) => metadata.ItemCounts[folder] !== count)) throw new Error("Invalid backup counts")
-  if ((requireLarge && !Object.keys(indexes).length) || legacy > 60_000 || metadata.Status !== "Success" || metadata.Failures !== 0 || recordedCoverage(metadata) !== "Complete") throw new Error("Only complete large backups can be exported or imported")
-  for (const [folder, index] of Object.entries(indexes)) if (!index.complete || !typeForFolder(folder) || metadata.ItemCounts?.[folder] !== index.count) throw new Error("Invalid large backup counts")
-  const count = legacy + Object.values(indexes).reduce((sum, index) => sum + index.count, 0)
+  const { indexes, count } = checkedLargeInventory(metadata, requireLarge)
   const limits = { count, files: 2 + count + Object.values(indexes).reduce((sum, index) => sum + index.shards, 0), bytes: Math.min(LARGE_ARCHIVE_MAX, 128 * 1024 * 1024 + count * 65536) }
   if (limits.files > FILES_MAX) throw new Error("Archive file count exceeds the inventory allowance")
   return {

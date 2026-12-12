@@ -118,7 +118,7 @@ import { BACKUP_TOAST_PROTOCOL, backupToastArgument, parseBackupToastArgument, p
 import { backupTenantLabel, navigateToBackupSchedule, notifyBackupFailure } from "./backup/notifications"
 import { BackupKeys } from "./backup/keys"
 import { readBackupSettings } from "./backup/settings"
-import { folderToOpen, localInventoryProblem } from "./backup/local-inventory"
+import { folderToOpen, localDamageReport, localInventoryProblem } from "./backup/local-inventory"
 import { labDownloadDestination, labDownloadStream, stageLabDownload, type SaveDownload } from "./backup/lab-download"
 import { copyLabBackups, guardLabBackupWrites, isStableBackupFolder, LAB_FOLDER_ERROR } from "./backup/lab-folder"
 import { legacyAzureReader, legacyRecoveryFingerprint, registerStorageToken } from "./storage/azure-seal"
@@ -2423,6 +2423,17 @@ async function bootstrap(): Promise<void> {
   handleTrusted("backups:inventoryProblem", (_event, tenantId: unknown) => {
     if (!isGuid(tenantId)) throw new Error("Unknown tenant.")
     return localInventoryProblem(getCheckStore(), localFolder(), tenantId)
+  })
+  handleTrusted("backups:exportDamagedFiles", async (_event, tenantId: unknown) => {
+    if (!isGuid(tenantId) || tenantProfile(tenantId)?.storageAccountName !== localStorageAccountName(tenantId)) {
+      throw new Error("Select a tenant with backups on this device.")
+    }
+    const store = getCheckStore()
+    const { csv, count } = await localDamageReport(store, tenantId)
+    if (store !== getCheckStore()) throw new Error("Backup settings changed. Refresh the backup list and try again.")
+    if (!count) return { saved: false, count }
+    const { saved } = await saveFileWithDialog(prepareGeneratedFile(csv, "TenuVault backup files to review.csv", "utf8"), "Save backup file list")
+    return { saved, count }
   })
   handleTrusted("backups:cancel", async (_event, jobId: unknown) => {
     if (typeof jobId !== "string") throw new Error("Choose a running backup.")

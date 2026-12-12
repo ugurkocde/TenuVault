@@ -1,5 +1,6 @@
 import { act, createElement } from "react"
 import { createRoot, type Root } from "react-dom/client"
+import { MemoryRouter } from "react-router-dom"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type { BackupSettings } from "../../src/shared/ipc"
 import type { DamageKind, DamagedFileKinds } from "../../src/shared/damaged-files"
@@ -7,7 +8,7 @@ import type { RefreshOutcome } from "../../src/renderer/lib/backup-list"
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-const backups = vi.hoisted(() => ({ importRecoveryKey: vi.fn(), openFolder: vi.fn(), chooseFolder: vi.fn() }))
+const backups = vi.hoisted(() => ({ importRecoveryKey: vi.fn(), openFolder: vi.fn(), chooseFolder: vi.fn(), exportDamagedFiles: vi.fn() }))
 vi.mock("../../src/renderer/lib/bridge", () => ({ bridge: { backups } }))
 
 import { DamagedBackupFilesNotice } from "../../src/renderer/components/DamagedBackupFilesNotice"
@@ -53,7 +54,8 @@ function render(props: Props, onImported: () => Promise<RefreshOutcome> = vi.fn(
   containers.push(container)
   const root = createRoot(container)
   roots.push(root)
-  const draw = (next: Props, imported = onImported) => act(() => root.render(createElement(DamagedBackupFilesNotice, { key: next.identity ?? "a", names: [], unavailable: 0, tenantId: TENANT, ...next, onImported: imported })))
+  const draw = (next: Props, imported = onImported) => act(() => root.render(createElement(MemoryRouter, null,
+    createElement(DamagedBackupFilesNotice, { key: next.identity ?? "a", names: [], unavailable: 0, tenantId: TENANT, ...next, onImported: imported }))))
   draw(props)
   return { container, draw, onImported }
 }
@@ -96,12 +98,12 @@ describe("damaged backup files notice", () => {
   })
 
   it.each([
-    ["key", { key: 129 }, [], "TenuVault cannot read 129 files in this tenant's backup folder. They were most likely made with the recovery key of another device or an earlier installation, or they are damaged."],
-    ["key", { key: 1 }, [], "TenuVault cannot read 1 file in this tenant's backup folder. It was most likely made with the recovery key of another device or an earlier installation, or it is damaged."],
+    ["key", { key: 129 }, [], "TenuVault cannot read 129 files in this tenant's backup folder. They may need a recovery key from another device or an earlier installation. They could also be damaged."],
+    ["key", { key: 1 }, [], "TenuVault cannot read 1 file in this tenant's backup folder. It may need a recovery key from another device or an earlier installation. It could also be damaged."],
     ["os", { os: 9 }, ["EACCES", "EPERM"], "TenuVault cannot open 9 files in this tenant's backup folder (EACCES, EPERM). Check the folder's permissions and that a sync app has downloaded them, then select Refresh."],
     ["os", { os: 1 }, ["EACCES"], "TenuVault cannot open 1 file in this tenant's backup folder (EACCES). Check the folder's permissions and that a sync app has downloaded it, then select Refresh."],
-    ["duplicate", { duplicate: 4 }, [], "4 files in this tenant's backup folder hold the same backup items twice. Keep one copy of each, then select Refresh."],
-    ["duplicate", { duplicate: 1 }, [], "1 file in this tenant's backup folder holds a backup item that another file also holds. Keep one copy of each, then select Refresh."],
+    ["duplicate", { duplicate: 4 }, [], "4 files in this tenant's backup folder hold the same backup items twice. Keep both copies until you know which one to use. Move the extra copy outside the folder, then select Refresh."],
+    ["duplicate", { duplicate: 1 }, [], "1 file in this tenant's backup folder holds a backup item that another file also holds. Keep both copies until you know which one to use. Move the extra copy outside the folder, then select Refresh."],
     ["damaged", { damaged: 3 }, [], "TenuVault cannot read 3 files in this tenant's backup folder because they are damaged or incomplete. Restore them from a copy, then select Refresh."],
     ["damaged", { damaged: 1 }, [], "TenuVault cannot read 1 file in this tenant's backup folder because it is damaged or incomplete. Restore it from a copy, then select Refresh."],
     ["mixed with key", { key: 120, os: 9 }, ["EACCES"], "TenuVault cannot read 129 files in this tenant's backup folder for different reasons, such as another device's recovery key. Details lists them by reason."],
@@ -159,10 +161,35 @@ describe("damaged backup files notice", () => {
     expect([...list.querySelectorAll("li")].map((item) => item.textContent)).toEqual(Array.from({ length: 10 }, (_, index) => hex(index)))
     expect(list.querySelector("ul")!.className).toContain("font-mono text-xs break-all")
     expect(list.textContent).toContain("and 119 more")
-    expect(panel.textContent).toContain("If you have no copy and no recovery key, you can remove these files from the folder yourself. TenuVault never removes them for you.")
+    expect(panel.textContent).toContain("Keep a copy of the entire folder before changing any files.")
+    expect(panel.textContent).toContain("Changing the folder affects every tenant using local storage.")
+    expect(panel.querySelector('a[href="/portal/settings?section=storage"]')).not.toBeNull()
     await act(async () => toggle.click())
     expect(panel.hidden).toBe(true)
     expect(toggle.getAttribute("aria-expanded")).toBe("false")
+  })
+
+  it("saves a freshly checked full list for this tenant only and leaves the backups alone", async () => {
+    const { container } = render({ count: 1526, kinds: kinds({ key: 1526 }) })
+    await click(container, "Details")
+    expect(backups.exportDamagedFiles).not.toHaveBeenCalled()
+    backups.exportDamagedFiles.mockResolvedValueOnce({ saved: false, count: 1526 })
+      .mockResolvedValueOnce({ saved: true, count: 1525 })
+      .mockRejectedValueOnce(new Error("Cannot save the list"))
+      .mockResolvedValueOnce({ saved: false, count: 0 })
+    const save = () => click(container, "Save full file list (CSV)")
+    await save()
+    expect(container.textContent).not.toContain("Saved a list")
+    await save()
+    expect(backups.exportDamagedFiles).toHaveBeenCalledWith(TENANT)
+    expect(container.textContent).toContain("Saved a list of 1525 files for review.")
+    await save()
+    expect(container.textContent).toContain("Cannot save the list")
+    await save()
+    expect(container.textContent).toContain("No unreadable files were found. Select Refresh")
+    expect(container.textContent).not.toContain("Cannot save the list")
+    expect(backups.importRecoveryKey).not.toHaveBeenCalled()
+    expect(backups.chooseFolder).not.toHaveBeenCalled()
   })
 
   it("lists mixed files by reason, each with its count", async () => {

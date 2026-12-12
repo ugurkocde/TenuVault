@@ -235,7 +235,8 @@ export function BackupProgressModal({
                 </Alert>
               )}
 
-              <BackupResults job={jobStatus} jobId={jobId} onRetryFailed={retryBackup} />
+              <BackupResults job={jobStatus} jobId={jobId} tenantId={credentials?.tenantId}
+                onReviewFiles={() => onOpenChange(false)} onRetryFailed={retryBackup} />
             </>
           ) : (
             <div className="flex items-center justify-center py-8">
