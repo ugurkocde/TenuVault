@@ -16,7 +16,7 @@ const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 import { buildRestorePlan, buildUpdatePlan, NotRestorableError, resolveStep, restoreBlocker, writeBlocker, type WriteOperation } from "../../../shared/intune/restore-plan"
 import { assignmentsUnread, detailPath, graphVersion, listPath, locateObject, readObject, type GraphReader } from "../../../shared/intune/read"
 import { comparableSnapshot, sameSnapshot } from "../../../shared/intune/compare"
-import { saveWrite, removeWrite, writeKey, writeRecords } from "../../../main/storage/restore-journal"
+import { savedPolicyId, saveWrite, removeWrite, writeKey, writeRecords } from "../../../main/storage/restore-journal"
 import { describeRequirement, moduleForFolder, restorePermissionBlocker, SERVICES_PAGE, type GrantedPermissions } from "../../../shared/services/modules"
 import { TENANT_ADMIN, adminCenterLink, type AdminLink } from "../../../shared/intune/admin-links"
 import { restoreAdminCenter } from "../../../shared/services/presentation"
@@ -63,6 +63,7 @@ export interface RestoreOptions {
    */
   recreateMissing?: boolean
   /** A reviewed replacement may recreate only when the preview also found no live object. */
+  verifyTarget?: (path: string, id: string | null) => void
   verifyMissing?: (path: string) => void
   /**
    * The permissions in the token the writes use (see shared/services/token). A service module whose
@@ -137,6 +138,7 @@ export interface GraphCallOptions {
   justification?: string
   /** Snapshot object ID a creation restores. Recorded in the write journal for later replace runs. */
   sourceId?: string
+  copy?: boolean
   /** The Microsoft Graph version the path is relative to; beta when left out. */
   version?: GraphVersion
   /** Headers the type of the object needs on its requests. They never replace the sign-in or the approval headers. */
@@ -183,7 +185,7 @@ export function graphCaller(token: string, fetchImpl: typeof fetch = fetch, opti
     // every reference twice would rewrite the encrypted store for every group member.
     const addMember = method === "POST" && /^groups\/[a-f0-9-]{36}\/members\/\$ref$/i.test(path)
     const key = options.tenant && !readOnly && !addMember
-      ? writeKey(options.tenant, method, path, source || path === "groups" ? [source, body] : body) : undefined
+      ? writeKey(options.tenant, method, path, source && callOptions.copy ? ["copy", source, body] : source || path === "groups" ? [source, body] : body) : undefined
     if (key) {
       const records = writeRecords()
       // Before 0.6.6 policy keys omitted the source. Never replay a matching
@@ -224,7 +226,7 @@ export function graphCaller(token: string, fetchImpl: typeof fetch = fetch, opti
     let retriedForbidden = false
     for (let attempt = 0; attempt < 4; attempt++) {
       beforeAttempt?.()
-      if (key) saveWrite({ key, tenant: options.tenant!, method, path, at: new Date().toISOString(), state: "uncertain", label, ...(callOptions.sourceId ? { sourceId: callOptions.sourceId } : {}) })
+      if (key) saveWrite({ key, tenant: options.tenant!, method, path, at: new Date().toISOString(), state: "uncertain", label, ...(callOptions.sourceId ? { sourceId: callOptions.sourceId, ...(callOptions.copy ? { copy: true } : {}) } : {}) })
       let response: Response
       try {
         callOptions.onWriteDispatched?.()
@@ -275,7 +277,7 @@ export function graphCaller(token: string, fetchImpl: typeof fetch = fetch, opti
       const identified = objectId && (path !== "groups" || GUID.test(objectId))
       if (key && response.ok && !importError && (!createsObject || identified)) {
         saveWrite({ key, tenant: options.tenant!, method, path, at: new Date().toISOString(), state: "complete", label,
-          ...(callOptions.sourceId ? { sourceId: callOptions.sourceId } : {}), ...(objectId ? { objectId } : {}) })
+          ...(callOptions.sourceId ? { sourceId: callOptions.sourceId, ...(callOptions.copy ? { copy: true } : {}) } : {}), ...(objectId ? { objectId } : {}) })
       }
       return { status: response.status, body: parsed, ...(response.status === 429 ? { retryAfter: response.headers.get("retry-after") } : {}), ...(successfulCount ? { rawBody: text } : {}), ...(approval ? { approval } : {}) }
     }
@@ -435,35 +437,18 @@ export class Restorer {
       ? { ...outcome, warnings: [...(outcome.warnings ?? []), "Assignments were not restored: this backup was made by an earlier TenuVault version that could not read them. Assign the policy in Intune."] }
       : outcome
     try {
-      const current = this.options.mode === "replace" && typeof snapshot.id === "string" ? await this.current(type, snapshot.id) : undefined
-      if (current) verifyCurrent?.(current)
-      if (current && this.matches(source, current, assignments)) {
-        const name = type.singleton?.name ?? current[type.nameKey] ?? current.displayName ?? current.name
-        return withNote({ success: true, path, policyId: snapshot.id as string, policyName: typeof name === "string" ? name : undefined, action: "unchanged" })
-      }
-      if (current) return withNote(await this.update(type, path, source, snapshot.id as string, current, assignments))
-      // Added again under a new ID (such as an Autopilot device imported again): found by the type's locateBy property.
-      const located = this.options.mode === "replace" && !this.options.crossTenant && type.locateBy ? await locateLive(this.graph, type, snapshot) : undefined
-      if (located) verifyCurrent?.(located)
-      if (located && typeof located.id === "string") {
-        if (this.matches({ ...source, id: located.id }, located, assignments)) {
-          const name = located[type.nameKey] ?? located.displayName ?? located.name
-          return withNote({ success: true, path, policyId: located.id, policyName: typeof name === "string" ? name : undefined, action: "unchanged" })
-        }
-        return withNote(await this.update(type, path, source, located.id, located, assignments))
-      }
       if (this.options.mode === "replace" && typeof snapshot.id === "string") {
-        // An earlier replace run may already have recreated this deleted object under a new ID.
-        // Reuse that object instead of creating a duplicate on every fresh run.
-        const recreated = await recreatedLive(this.graph, type, snapshot)
-        if (recreated) {
-          verifyCurrent?.(recreated.object)
-          this.mappings.remember(type.path, snapshot.id, recreated.id)
-          if (this.matches({ ...source, id: recreated.id }, recreated.object, assignments)) {
-            const name = type.singleton?.name ?? recreated.object[type.nameKey] ?? recreated.object.displayName ?? recreated.object.name
-            return withNote({ success: true, path, policyId: recreated.id, policyName: typeof name === "string" ? name : undefined, action: "unchanged" })
+        const target = await resolveReplacement(this.graph, type, snapshot, !this.options.crossTenant)
+        this.options.verifyTarget?.(path, target?.id ?? null)
+        if (target) {
+          const { id, object: current } = target
+          verifyCurrent?.(current)
+          if (target.recreated) this.mappings.remember(type.path, snapshot.id, id)
+          if (this.matches({ ...source, id }, current, assignments)) {
+            const name = type.singleton?.name ?? current[type.nameKey] ?? current.displayName ?? current.name
+            return withNote({ success: true, path, policyId: id, policyName: typeof name === "string" ? name : undefined, action: "unchanged" })
           }
-          return withNote(await this.update(type, path, source, recreated.id, recreated.object, assignments))
+          return withNote(await this.update(type, path, source, id, current, assignments))
         }
       }
       if (this.options.mode === "replace") this.options.verifyMissing?.(path)
@@ -498,7 +483,7 @@ export class Restorer {
     if (references.blocking.length) return { success: false, path, action: "skipped", retryable: false, error: references.blocking.join(" ") }
     const primary = this.auditStep(type, { ...plan.create, kind: "content" }, undefined, true)
     const planned = [...primary, ...[...plan.steps, ...plan.assignments].flatMap(step => this.auditStep(type, step))]
-    const created = await this.write(type, "create", "POST", plan.create.path, plan.create.body, { ...this.trackWrite(), sourceId: typeof snapshot.id === "string" ? snapshot.id : undefined })
+    const created = await this.write(type, "create", "POST", plan.create.path, plan.create.body, { ...this.trackWrite(), ...(this.options.mode === "copy" ? { copy: true } : {}), sourceId: typeof snapshot.id === "string" ? snapshot.id : undefined })
     if (created.approval) return { ...await this.pauseApproval(type, path, { ...plan.create, kind: "content" }, [...plan.steps, ...plan.assignments], source, "created", created.approval, undefined, undefined, typeof snapshot.id === "string" ? snapshot.id : undefined, false, 1, bodies.length, primary), auditPlanned: planned }
     if (created.status >= 300) return { success: false, path, retryable: created.status < 500 && created.status !== 408, auditPlanned: planned, auditUncertain: created.status >= 500 || created.status === 408, error: writeError(type, created.body, created.status) }
     let createdObject: Item
@@ -839,7 +824,7 @@ export class Restorer {
     if (!justification.trim() || justification.length > 700) throw new Error("Enter a justification of 1 to 700 characters")
     // Intune may let a justified write through without waiting, so the object is checked as before a completion.
     await this.requireUnchanged(record, approvalType(record))
-    const response = await this.write(approvalType(record), approvalOperation(record), record.step.method, record.step.path, record.step.body ? JSON.parse(record.step.body) as Item : undefined, { exactBody: record.step.body, justification, sourceId: record.snapshotId })
+    const response = await this.write(approvalType(record), approvalOperation(record), record.step.method, record.step.path, record.step.body ? JSON.parse(record.step.body) as Item : undefined, { exactBody: record.step.body, justification, sourceId: record.snapshotId, ...(record.mode === "copy" ? { copy: true } : {}) })
     if (response.approval?.kind === "pending") {
       const draftId = record.id
       const code = response.approval.code
@@ -884,7 +869,7 @@ export class Restorer {
     if (unresolved.length) throw new Error(`Unresolved dependencies (${unresolved.join(", ")}). Restore them before completing this request.`)
     const references = await this.policyReferences(type, record.step.body ? JSON.parse(record.step.body) as Item : {})
     if (references.blocking.length) throw new Error(references.blocking.join(" "))
-    const response = await this.write(type, approvalOperation(record), record.step.method, record.step.path, record.step.body ? JSON.parse(record.step.body) as Item : undefined, { exactBody: record.step.body, approvalCode: record.id, sourceId: record.snapshotId, onWriteDispatched: this.options.auditApprovalDispatched })
+    const response = await this.write(type, approvalOperation(record), record.step.method, record.step.path, record.step.body ? JSON.parse(record.step.body) as Item : undefined, { exactBody: record.step.body, approvalCode: record.id, sourceId: record.snapshotId, ...(record.mode === "copy" ? { copy: true } : {}), onWriteDispatched: this.options.auditApprovalDispatched })
     if (response.status === 403) {
       try { await this.refreshApproval(record) } catch { /* Preserve the completion error. */ }
       throw new ApprovalCompletionRefused("Intune refused to complete this request. It may have expired, been changed, or been completed already. Check it in the Intune admin center.", response.status)
@@ -992,18 +977,33 @@ export async function recreatedLive(graph: GraphCall, type: IntuneType, snapshot
     (record.state === "complete" || record.state === "reconciled") && record.method === "POST" &&
     record.tenant.toLowerCase() === tenant.toLowerCase() && record.sourceId && sourceKey(record.sourceId) === source &&
     typeof record.objectId === "string" && record.objectId && record.objectId !== snapshot.id &&
-    record.path === creationPath &&
+    !record.copy && record.path === creationPath &&
     (!record.label || record.label === label))
-  for (const record of candidates.reverse()) {
+  const saved = savedPolicyId(tenant, creationPath, source)
+  const ids = new Set(candidates.reverse().map(record => record.objectId!))
+  if (saved && saved !== snapshot.id) ids.add(saved)
+  for (const id of ids) {
     // An inconclusive read (anything other than a confirmed deletion, which reads back as
     // undefined) must stop the restore instead of falling through to a duplicate create.
-    const object = await readLive(graph, type, record.objectId!)
+    const object = await readLive(graph, type, id)
     if (!object) continue
     const liveName = object[type.nameKey] ?? object.displayName ?? object.name
     if (liveName !== name) throw new Error("The earlier restored object has a different name. Review it in Intune before creating another copy.")
-    return { id: record.objectId!, object }
+    return { id, object }
   }
   return undefined
+}
+
+/** Preview and execution must agree about an existing replacement before offering recreation. */
+export async function resolveReplacement(graph: GraphCall, type: IntuneType, snapshot: Item, allowAlternate = true) {
+  if (typeof snapshot.id !== "string") return undefined
+  const original = await readLive(graph, type, snapshot.id)
+  if (original) return { id: snapshot.id, object: original, recreated: false }
+  if (!allowAlternate) return undefined
+  const located = type.locateBy ? await locateLive(graph, type, snapshot) : undefined
+  if (located && typeof located.id === "string") return { id: located.id, object: located, recreated: false }
+  const earlier = await recreatedLive(graph, type, snapshot)
+  return earlier && { ...earlier, recreated: true }
 }
 
 /** The live object read like a backup, or undefined when it was deleted. */

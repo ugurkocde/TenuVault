@@ -7,6 +7,8 @@ import { moduleForFolder } from "../src/shared/services/modules"
 import { POST as restorePreview } from "../src/portal/app/api/restore-preview/route"
 import { POST as restoreDirectory } from "../src/portal/app/api/restore-directory/route"
 import { POST } from "../src/portal/app/api/restore-configuration/route"
+import { setDirectoryRestoreService } from "../src/main/restore/directory-dispatch"
+import type { DirectoryRestoreService } from "../src/main/restore/directory-service"
 import { setIdentityRestoreDispatch, setIdentityRestorePreviews } from "../src/main/restore/dispatch"
 import type { IdentityRestoreService } from "../src/main/restore/service"
 import { requiredFeatures } from "../src/main/api/plan-gates"
@@ -19,6 +21,7 @@ const base = { tenantId: tenant, appId: "app", clientSecret: "placeholder", stor
 const request = (body: object) => new Request("http://localhost/api/restore-configuration", { method: "POST", body: JSON.stringify(body) }) as Parameters<typeof POST>[0]
 afterEach(() => vi.unstubAllGlobals())
 function world(owner = tenant) {
+  setDirectoryRestoreService({ unfinished: async () => ({ pages: [] }) } as unknown as DirectoryRestoreService)
   const prepare = vi.fn(async () => ({ id: "run" })), review = vi.fn(async () => ({ fingerprint: "reviewed", kind: "authentication", changes: [] })), confirm = vi.fn(async () => {})
   setIdentityRestorePreviews({ prepare, review, confirm } as unknown as IdentityRestoreService)
   const restore = vi.fn(async () => ({ path, success: true }))
@@ -105,4 +108,13 @@ it("makes backup-only Intune and Entra types unavailable in either preview mode 
     }
   }
   expect(fetcher).not.toHaveBeenCalled()
+})
+
+it("blocks desktop configuration confirmation during an unfinished identity restore", async () => {
+  const state = world()
+  setDirectoryRestoreService({ unfinished: async () => ({ pages: [{ path: "backup/Users/one.json" }] }) } as unknown as DirectoryRestoreService)
+  const result = await POST(request({ ...base, action: "restore", runId: "run", fingerprint: "reviewed" }))
+  expect(result.status).toBe(409)
+  expect(state.confirm).not.toHaveBeenCalled()
+  expect(state.restore).not.toHaveBeenCalled()
 })

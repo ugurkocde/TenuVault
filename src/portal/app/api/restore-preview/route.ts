@@ -6,7 +6,7 @@ import { identityRestoreBlocker } from "~/lib/policies/identity-order"
 import { mapLimit } from "../../../../shared/map-limit"
 import { validPolicyPath } from "~/lib/policies/restore"
 import { readOwnedBackup, UNTAGGED_BACKUP } from "~/lib/policies/backup-owner"
-import { graphCaller, locateLive, readLive } from "~/lib/policies/graph-restore"
+import { graphCaller, resolveReplacement } from "~/lib/policies/graph-restore"
 import { itemName, typeForFolder, type Item, type ReviewChange } from "../../../../shared/intune/registry"
 import { backupOnlyRestoreMessage } from "../../../../shared/intune/restore-availability"
 import { restoreCapabilities } from "../../../../shared/intune/restore-plan"
@@ -34,6 +34,7 @@ export interface PreviewItem {
   /** Only the assignments differ from the backup. */
   assignmentsOnly?: boolean
   liveName?: string
+  liveId?: string
   /** For types that describe it (IntuneType.review): what replacing the live item changes, setting by setting. */
   changes?: ReviewChange[]
   error?: string
@@ -111,8 +112,10 @@ export async function POST(request: NextRequest) {
       if (live !== true || typeof snapshot.id !== "string") return item
       try {
         // An object added again under a new ID (such as an Autopilot device imported again) is found by the type's locateBy property.
-        const current = (await readLive(graph, type, snapshot.id)) ?? (ownership ? undefined : await locateLive(graph, type, snapshot))
-        if (!current) return { ...item, live: "missing" }
+        const resolved = await resolveReplacement(graph, type, snapshot, !ownership)
+        if (!resolved) return { ...item, live: "missing" }
+        const current = resolved.object
+        item.liveId = resolved.id
         Object.assign(item, restoreCapabilities(type, snapshot, current))
         if (ownership) item.replaceBlocker = ownership
         const name = current[type.nameKey] ?? current.displayName ?? current.name

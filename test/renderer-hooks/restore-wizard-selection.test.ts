@@ -746,7 +746,7 @@ it("counts a page of a chosen large backup that never answers as unreadable, so 
   expect(container.textContent).toContain("Later team")
 })
 
-it("reviews group remaps for otherwise identical policies and requires confirmation before restore", async () => {
+it.each([false, true])("reviews confirmed group remaps, including after a disclaimer refusal (%s)", async refused => {
   const container = await renderItems(false)
   const sourceGroupId = "11111111-0000-0000-0000-000000000001"
   const targetGroupId = "22222222-0000-0000-0000-000000000002"
@@ -767,7 +767,9 @@ it("reviews group remaps for otherwise identical policies and requires confirmat
     }
     if (body.approvalAction === "detect") return Response.json({ enabled: false })
     if (url.endsWith("/api/restore-backup")) {
+      if (body.approvalAction) return Response.json({ records: [] })
       run(body)
+      if (refused && run.mock.calls.length === 1) return Response.json({ error: "Not accepted" }, { status: 428 })
       return Response.json({ details: {
         results: [{ path: preview.items[0]!.path, success: true, action: "updated" }],
         groupResults: [{ sourceGroupId, targetGroupId, action: "remapped", displayName: "Pilot Devices" }],
@@ -791,7 +793,11 @@ it("reviews group remaps for otherwise identical policies and requires confirmat
   expect(run).not.toHaveBeenCalled()
   await act(async () => checkbox("I understand").click())
   await act(async () => restore.click())
-  expect(run).toHaveBeenCalledWith(expect.objectContaining({
+  if (refused) {
+    await act(async () => [...container.querySelectorAll("button")].find(b => b.textContent?.trim() === "Retry failed items")!.click())
+    expect(run).toHaveBeenCalledTimes(2)
+  }
+  expect(run).toHaveBeenLastCalledWith(expect.objectContaining({
     groupResolutions: [{ sourceGroupId, targetGroupId, action: "remap" }], confirmGroupChanges: true,
   }))
   expect(container.textContent).toContain("Assigned Entra groups")

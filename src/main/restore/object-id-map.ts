@@ -28,7 +28,9 @@ async function liveIds(graph: GraphCall, ids: readonly string[]): Promise<{ live
     try {
       const response = await graph("POST", "directoryObjects/getByIds", { ids: batch, types: ["user", "device", "group"] }, { version: "v1.0" })
       const value = response.body?.value
-      if (response.status !== 200 || !Array.isArray(value)) throw new Error("unverified")
+      if (response.status !== 200 || !Array.isArray(value) || response.body.error !== undefined
+        || response.body["@odata.nextLink"] !== undefined || response.body["@odata.deltaLink"] !== undefined
+        || (response.body["@odata.count"] !== undefined && response.body["@odata.count"] !== value.length)) throw new Error("unverified")
       const found: string[] = []
       for (const entry of value) {
         const id = (entry as { id?: unknown } | null)?.id
@@ -36,7 +38,8 @@ async function liveIds(graph: GraphCall, ids: readonly string[]): Promise<{ live
         found.push(normalizeGuid(id))
       }
       const wanted = new Set(batch)
-      for (const id of found) if (wanted.has(id)) live.add(id)
+      if (new Set(found).size !== found.length || found.some(id => !wanted.has(id))) throw new Error("unverified")
+      for (const id of found) live.add(id)
     } catch {
       for (const id of batch) failed.add(id)
     }
@@ -44,7 +47,7 @@ async function liveIds(graph: GraphCall, ids: readonly string[]): Promise<{ live
   return { live, failed }
 }
 
-export async function resolveObjectIds(graph: GraphCall, tenant: string | undefined, members: readonly AssignedGroupMember[]): Promise<Map<string, ObjectIdResolution>> {
+export async function resolveObjectIds(graph: GraphCall, tenant: string | undefined, members: readonly AssignedGroupMember[], selectedGroups?: ReadonlyMap<string, string>): Promise<Map<string, ObjectIdResolution>> {
   const results = new Map<string, ObjectIdResolution>()
   const types = new Map<string, AssignedGroupMemberType>()
   for (const member of members) {
@@ -62,6 +65,7 @@ export async function resolveObjectIds(graph: GraphCall, tenant: string | undefi
   const pending: string[] = []
   for (const [sourceId, type] of types) {
     if (first.failed.has(sourceId)) unresolved(sourceId, "unverified")
+    else if (type === "group" && selectedGroups?.has(sourceId) && selectedGroups.get(sourceId) !== sourceId) pending.push(sourceId)
     else if (first.live.has(sourceId)) results.set(sourceId, { sourceId, type, targetId: sourceId, via: "same" })
     else pending.push(sourceId)
   }
@@ -71,6 +75,8 @@ export async function resolveObjectIds(graph: GraphCall, tenant: string | undefi
   for (const sourceId of pending) {
     const type = types.get(sourceId)!, folder = FOLDERS[type]
     try {
+      const selected = type === "group" && selectedGroups?.get(sourceId)
+      if (selected) { candidates.set(sourceId, { targetId: selected, via: "mapped" }); continue }
       const stored = folder && tenant && mappingStore ? mappingStore.get(directoryMappingKey(tenant, folder, sourceId)) : null
       if (stored !== null && isGuid(stored)) { candidates.set(sourceId, { targetId: normalizeGuid(stored), via: "mapped" }); continue }
       if (type === "group") journal ??= recordedGroupIds(tenant)

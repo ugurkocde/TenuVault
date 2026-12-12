@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { bindRestoreConnection } from '../src/main/restore/dispatch'
 import { typeForFolder } from '../src/shared/intune/registry'
 import { buildUpdatePlan } from '../src/shared/intune/restore-plan'
-import { Restorer, type GraphCall } from '../src/portal/lib/policies/graph-restore'
+import { resolveReplacement, Restorer, type GraphCall } from '../src/portal/lib/policies/graph-restore'
 import { saveWrite, setRestoreJournalStore, writeKey } from '../src/main/storage/restore-journal'
 
 const folders = ['AutopilotProfiles', 'AppleEnrollmentProfiles', 'TermsAndConditions', 'RoleDefinitions']
@@ -77,6 +77,20 @@ describe('replace restore after an earlier recreation', () => {
     if (path.includes('/assignments')) return { status: 200, body: { value: [] } } as Awaited<ReturnType<GraphCall>>
     if (path.includes('recreated-id')) return (recreatedLive ? { status: 200, body: { id: 'recreated-id', displayName: 'Deleted', omaSettings: [] } } : { status: 404, body: { error: { code: 'ResourceNotFound', message: 'Not found' } } }) as Awaited<ReturnType<GraphCall>>
     return { status: 404, body: { error: { code: 'ResourceNotFound', message: 'Not found' } } } as Awaited<ReturnType<GraphCall>>
+  })
+
+  it('previews the replacement, survives journal rollover, and refuses a target change', async () => {
+    seedJournal()
+    const calls = graph(true)
+    const bound = bindRestoreConnection(calls, 'tenant')
+    const type = typeForFolder('DeviceConfigurations')!
+    for (let i = 0; i < 1000; i++) saveWrite({ key: 'other' + i, tenant: 'tenant', method: 'PATCH', path: type.path, at: new Date().toISOString(), state: 'complete' })
+    expect(await resolveReplacement(bound, type, snapshot)).toMatchObject({ id: 'recreated-id' })
+    const restorer = new Restorer(bound, { mode: 'replace', assignments: false, verifyTarget: (_, id) => {
+      if (id !== null) throw new Error('Review again')
+    } })
+    expect(await restorer.restore('backup/DeviceConfigurations/Deleted.json', snapshot)).toMatchObject({ success: false, error: 'Review again' })
+    expect(calls.mock.calls.every(([method]) => method === 'GET')).toBe(true)
   })
 
   it('reuses the recreated object instead of creating a duplicate on a fresh replace run', async () => {

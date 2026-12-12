@@ -1,3 +1,5 @@
+import { conditionalAccessGroups, directoryReadShape } from "../../../main/restore/directory-read-shape"
+import { graphContinuation } from "../../../shared/graph-continuation"
 import { createHash } from "node:crypto"
 import { BACKUP_ASSIGNED_GROUPS_FILE, MAX_BACKUP_ARCHIVE_BYTES } from "../../../shared/constants"
 import { readBytesCapped } from "../../../shared/capped-body"
@@ -103,6 +105,32 @@ async function checkMembers(graph: GraphCall, members: AssignedGroupMember[], te
   return { memberCheckStatus: "checked", existingMemberCount, missingMembers, ...(remappedMembers.length ? { remappedMembers } : {}) }
 }
 
+const caUnknown = "Conditional Access group targeting could not be verified. Check Policy.Read.All and review again."
+const caExcluded = "This group is excluded from Conditional Access. Membership restoration is blocked."
+
+async function membershipTargeting(graph: GraphCall) {
+  const root = "https://graph.microsoft.com/v1.0/"
+  const start = root + "identity/conditionalAccess/policies?$select=id,conditions"
+  const seen = new Set<string>(), included = new Set<string>(), excluded = new Set<string>()
+  let next: string | undefined = start
+  try {
+    while (next !== undefined) {
+      if (seen.size >= 10000) throw new Error()
+      const url = graphContinuation(start, next, seen)
+      const response = await graph("GET", url.slice(root.length), undefined, V1)
+      if (response.status !== 200 || response.body.error) throw new Error()
+      const page = directoryReadShape(response.body, new URL(url))
+      for (const policy of page.value as Item[]) {
+        const groups = conditionalAccessGroups(policy)
+        for (const id of groups.included) included.add(id)
+        for (const id of groups.excluded) excluded.add(id)
+      }
+      next = page["@odata.nextLink"] as string | undefined
+    }
+    return { included, excluded }
+  } catch { throw new Error(caUnknown) }
+}
+
 export async function previewAssignedGroups(
   graph: GraphCall, snapshots: readonly Item[], assignedGroups: AssignedGroupsFile | null, granted?: GrantedPermissions, tenant?: string,
 ): Promise<GroupRestorePreview> {
@@ -122,6 +150,7 @@ export async function previewAssignedGroups(
     return preview
   }
 
+  let targeting: ReturnType<typeof membershipTargeting> | undefined
   let incomplete = false
   const groups = await mapLimit(ids, CONCURRENCY, async (sourceGroupId): Promise<GroupPreviewEntry | undefined> => {
     if (!preview.canReadGroups) return
@@ -146,14 +175,25 @@ export async function previewAssignedGroups(
         return
       }
       const matches = groupMatches(matchesResponse.body.value, snapshot.displayName)
-      const blocker = groupCreateBlocker(snapshot)
-      const canRecreate = !blocker
+      let blocker = groupCreateBlocker(snapshot)
       const isDynamic = isDynamicGroup(snapshot)
+      let caReferencedGroupId: string | undefined
+      if (!blocker && !isDynamic && snapshot.members?.length) {
+        const earlier = await previouslyCreated(graph, sourceGroupId, snapshot.displayName, tenant)
+        if (earlier === "unknown") blocker = "Could not verify an earlier group creation."
+        else if (earlier) {
+          const targets = await (targeting ??= membershipTargeting(graph)).catch(() => null)
+          if (!targets) blocker = caUnknown
+          else if (targets.excluded.has(earlier)) blocker = caExcluded
+          else if (targets.included.has(earlier)) caReferencedGroupId = earlier
+        }
+      }
+      const canRecreate = !blocker
       const memberCheck = (canRecreate || matches.length > 0) && !isDynamic && snapshot.members?.length
         ? await checkMembers(graph, snapshot.members, tenant)
         : {}
       const status = matches.length > 0 ? "remap" : canRecreate ? "recreate" : "cannot-recreate"
-      return { sourceGroupId, status, displayName: snapshot.displayName, snapshot, matches, isDynamic, canRecreate, blocker, ...memberCheck }
+      return { sourceGroupId, status, displayName: snapshot.displayName, snapshot, matches, isDynamic, canRecreate, blocker, caReferencedGroupId, ...memberCheck }
     } catch {
       incomplete = true
     }
@@ -193,7 +233,7 @@ function notYetReplicated(status: number, body: Item): boolean {
   return /source resource object or one of the objects being referenced don't exist/i.test(String(error?.message ?? ""))
 }
 
-async function restoreMembers(graph: GraphCall, groupId: string, snapshot: AssignedGroupSnapshot, tenant?: string): Promise<Pick<GroupResolutionOutcome, "addedMembers" | "remappedMembers" | "missingMembers" | "warnings">> {
+async function restoreMembers(graph: GraphCall, groupId: string, snapshot: AssignedGroupSnapshot, selected: ReadonlyMap<string, string>, tenant?: string): Promise<Pick<GroupResolutionOutcome, "addedMembers" | "remappedMembers" | "missingMembers" | "warnings">> {
   const warnings = new Set<string>()
   if (snapshot.membersIncomplete) warnings.add("The backup captured only part of the original membership.")
   let addedMembers = 0, remappedMembers = 0
@@ -202,7 +242,7 @@ async function restoreMembers(graph: GraphCall, groupId: string, snapshot: Assig
   if (!isDynamicGroup(snapshot) && members.length) {
     // Members restored under a new ID are added by that ID. An ID that could not be verified is never written.
     let resolved: Map<string, ObjectIdResolution> | undefined
-    try { resolved = await resolveObjectIds(graph, tenant, members) } catch { /* Every member is reported as unverified below. */ }
+    try { resolved = await resolveObjectIds(graph, tenant, members, selected) } catch { /* Every member is reported as unverified below. */ }
     const path = `groups/${encodeURIComponent(groupId)}/members/$ref`
     const results = await mapLimit(members, CONCURRENCY, async member => {
       const resolution = resolved && resolutionFor(resolved, member)
@@ -263,6 +303,8 @@ export async function applyGroupResolutions(
   const mappings: Array<{ sourceId: string; targetId: string }> = []
   const results: GroupResolutionOutcome[] = []
   const warnings = new Set<string>()
+  let checkedTargetingAccess = false
+  const memberships: Array<{ result: GroupResolutionOutcome; snapshot: AssignedGroupSnapshot; target: string; approved?: string }> = []
   for (const decision of resolutions) {
     const { sourceGroupId, action } = decision
     const snapshot = assignedGroups?.groups[sourceGroupId]
@@ -301,15 +343,21 @@ export async function applyGroupResolutions(
       if (earlier) {
         mappings.push({ sourceId: sourceGroupId, targetId: earlier })
         // Members may have failed on the earlier run. Adding them again is safe: existing references count as added.
-        const memberResults = await restoreMembers(graph, earlier, snapshot, tenant)
-        for (const warning of memberResults.warnings ?? []) warnings.add(warning)
-        results.push({ ...base, targetGroupId: earlier, action: "reused", ...memberResults })
+        const result: GroupResolutionOutcome = { ...base, targetGroupId: earlier, action: "reused" }
+        results.push(result)
+        memberships.push({ result, target: earlier, snapshot, approved: decision.approval?.targetGroupId })
         continue
       }
       if (hasGroupWritePermission(granted) === false) {
         warnings.add(writeWarning)
         fail(writeWarning)
         continue
+      }
+      // Do not create an empty group when this connection cannot check targeting.
+      // Check the actual destination again immediately before restoring its members.
+      if (!checkedTargetingAccess && !isDynamicGroup(snapshot) && snapshot.members?.length) {
+        await membershipTargeting(graph)
+        checkedTargetingAccess = true
       }
       const options = { ...V1, sourceId: sourceGroupId }
       let response = await graph("POST", "groups", buildGroupCreatePayload(snapshot), options)
@@ -326,11 +374,29 @@ export async function applyGroupResolutions(
       }
       const newId = normalizeGuid(response.body.id)
       mappings.push({ sourceId: sourceGroupId, targetId: newId })
-      const memberResults = await restoreMembers(graph, newId, snapshot, tenant)
-      for (const warning of memberResults.warnings ?? []) warnings.add(warning)
-      results.push({ ...base, action: "recreated", targetGroupId: newId, ...memberResults })
+      const result: GroupResolutionOutcome = { ...base, targetGroupId: newId, action: "recreated" }
+      results.push(result)
+      memberships.push({ result, target: newId, snapshot, approved: decision.approval?.targetGroupId })
     } catch (error) {
       fail(error instanceof Error ? error.message : "The Entra group resolution could not be completed.")
+    }
+  }
+  // All child destinations now exist, including remaps. Resolve their IDs live
+  // before adding members, independent of the order selected in the wizard.
+  const selected = new Map(mappings.map(({ sourceId, targetId }) => [sourceId, targetId]))
+  for (const { result, snapshot, target, approved } of memberships) {
+    try {
+      if (!isDynamicGroup(snapshot) && snapshot.members?.length) {
+        const targets = await membershipTargeting(graph)
+        if (targets.excluded.has(target)) throw new Error(caExcluded)
+        if (targets.included.has(target) && approved !== target) throw new Error("Review and approve membership for this Conditional Access group first.")
+      }
+      const memberResults = await restoreMembers(graph, target, snapshot, selected, tenant)
+      Object.assign(result, memberResults)
+      for (const warning of memberResults.warnings ?? []) warnings.add(warning)
+    } catch (error) {
+      result.action = "failed"
+      result.error = error instanceof Error ? error.message : caUnknown
     }
   }
   return { mappings, results, warnings: [...warnings] }

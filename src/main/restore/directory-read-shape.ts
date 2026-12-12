@@ -77,3 +77,15 @@ export function directoryWorkloadOnly(policy: Item): boolean {
   if (filter != null && (!object(filter) || !["include", "exclude"].includes(String(filter.mode)) || typeof filter.rule !== "string" || !filter.rule.trim())) return false
   return clients.includeServicePrincipals.length > 0 || object(filter)
 }
+
+/** Both directory and assigned-group restores require complete group targeting. */
+export function conditionalAccessGroups(policy: Item) {
+  if (directoryWorkloadOnly(policy)) return { included: [], excluded: [] }
+  const users = (policy.conditions as Item | undefined)?.users as Item | undefined
+  if (!users || !Array.isArray(users.includeGroups) || !Array.isArray(users.excludeGroups)
+    || [...users.includeGroups, ...users.excludeGroups].some(id => !isGuid(id))) throw new DirectoryReadDeferredError()
+  return {
+    included: (users.includeGroups as string[]).map(id => id.toLowerCase()),
+    excluded: (users.excludeGroups as string[]).map(id => id.toLowerCase()),
+  }
+}

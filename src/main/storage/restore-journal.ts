@@ -2,7 +2,7 @@ import { GuardedRunJournal } from '../restore/guarded-run'
 import { createHash } from 'node:crypto'
 import { isGuid, normalizeGuid } from '../../shared/security'
 import type { KeyValueStore } from './secure-store'
-export interface WriteRecord { key: string; tenant: string; method: string; path: string; at: string; state: 'uncertain' | 'complete' | 'reconciled'; objectId?: string; label?: string; /** Snapshot object ID this creation restores, when known. Binds a recreation to its source. */ sourceId?: string }
+export interface WriteRecord { key: string; tenant: string; method: string; path: string; at: string; state: 'uncertain' | 'complete' | 'reconciled'; objectId?: string; label?: string; /** Snapshot object ID this creation restores, when known. Binds a recreation to its source. */ sourceId?: string; copy?: boolean }
 const memory = new Map<string, string>()
 let store: KeyValueStore = { get: key => memory.get(key) ?? null, set: (key, value) => { memory.set(key, value) }, delete: key => { memory.delete(key) } }
 let guardedJournal: GuardedRunJournal | undefined
@@ -60,6 +60,19 @@ export function recordedGroupIds(tenant?: string): (sourceId: string) => string[
   }
 }
 
+// Like group bindings, a replacement must survive the rolling history. Store only
+// the destination ID under a tenant, collection and source-specific key.
+function policyKey(tenant: string, path: string, sourceId: string): string {
+  const id = isGuid(sourceId) ? normalizeGuid(sourceId) : sourceId
+  return 'restore.recreated-policy.' + writeKey(tenant, 'POST', path, id)
+}
+
+export function savedPolicyId(tenant: string, path: string, sourceId: string): string | null {
+  const result = store.get(policyKey(tenant, path, sourceId))
+  if (result !== null && !result.trim()) throw new Error('The saved policy replacement could not be verified.')
+  return result
+}
+
 export function saveWrite(record: WriteRecord): void {
   const entries = writeRecords().filter(entry => entry.key !== record.key)
   let evicted: WriteRecord | undefined
@@ -70,8 +83,9 @@ export function saveWrite(record: WriteRecord): void {
   }
   entries.push(record)
   const journal = JSON.stringify(entries)
-  if (evicted && isGroupCreation(evicted)) {
-    const key = groupKey(evicted.tenant, evicted.sourceId)
+  if (evicted && evicted.sourceId && evicted.objectId && evicted.method === 'POST' && !evicted.copy) {
+    const key = isGroupCreation(evicted) ? groupKey(evicted.tenant, evicted.sourceId)
+      : policyKey(evicted.tenant, evicted.path, evicted.sourceId)
     if (store.setMany) return store.setMany({ [key]: evicted.objectId, [JOURNAL_KEY]: journal })
     // With no atomic batch, save the binding first so a failure cannot lose it.
     store.set(key, evicted.objectId)

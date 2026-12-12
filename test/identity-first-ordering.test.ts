@@ -52,6 +52,7 @@ const tenantGraph: GraphCall = async (method, path) => {
   if (path === `directory/deletedItems/${RECYCLED}?$select=id`) return respond(200, { id: RECYCLED })
   if (path === `directory/deletedItems/${DELETED}?$select=id`) return respond(404)
   if (path === `directory/deletedItems/${BLOCKED}?$select=id`) return respond(403)
+  if (method === "GET" && path.startsWith("identity/conditionalAccess/policies?")) return respond(200, { value: [] })
   if (path.startsWith("groups?")) return respond(200, { value: [] })
   return respond(404)
 }
@@ -117,12 +118,13 @@ describe("Identity-first ordering guard", () => {
     expect(calls).toEqual([])
   })
 
-  it("does not check when the run has no group changes", async () => {
+  it("blocks ordinary policy writes even when group decisions are skip-only", async () => {
     const check = vi.fn(unfinished("Users"))
     service(check)
     routeFixture(tenantGraph)
-    await restoreBackup(request({ ...restoreRequest, confirmGroupChanges: undefined, groupResolutions: [{ sourceGroupId: GROUP, action: "skip" }] }))
-    expect(check).not.toHaveBeenCalled()
+    const response = await restoreBackup(request({ ...restoreRequest, confirmGroupChanges: undefined, groupResolutions: [{ sourceGroupId: GROUP, action: "skip" }] }))
+    expect(response.status).toBe(409)
+    expect(check).toHaveBeenCalled()
   })
 
   it("adds the same text to the preview instead of failing", async () => {

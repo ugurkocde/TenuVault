@@ -1,5 +1,5 @@
 import { verifySnapshot } from "../../portal/lib/policies/backup-manifest"
-import { locateLive, readLive, recreatedLive, requesterContext, Restorer } from "../../portal/lib/policies/graph-restore"
+import { resolveReplacement, requesterContext, Restorer } from "../../portal/lib/policies/graph-restore"
 import { identityRestoreBlocker } from "../../portal/lib/policies/identity-order"
 import { sameSnapshot } from "../../shared/intune/compare"
 import { liveStateHash, MCP_LIVE_ABSENT } from "../../shared/intune/live-state-hash"
@@ -106,8 +106,7 @@ async function previewRestore(ctx: ReadContext, body: McpActionToolsBody) {
         blocker = replace ? caps.replaceBlocker : caps.blocker
         if (!blocker && replace) {
           try {
-            const current = await readLive(graph, type, found.itemId) ?? await locateLive(graph, type, snapshot)
-              ?? (await recreatedLive(graph, type, snapshot))?.object
+            const current = (await resolveReplacement(graph, type, snapshot))?.object
             if (current) {
               blocker = restoreCapabilities(type, snapshot, current).replaceBlocker
               liveHash = liveStateHash(current)
