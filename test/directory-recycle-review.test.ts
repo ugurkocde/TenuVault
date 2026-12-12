@@ -5,7 +5,9 @@ import { join } from "node:path"
 import { describe, expect, it, vi } from "vitest"
 import { approveDirectory } from "../src/main/restore/directory-9a"
 import { directory9aIO, directoryAdmission } from "../src/main/restore/directory-9a-io"
+import { DirectoryReadDeferredError } from "../src/main/restore/directory-retry"
 import { restoreFingerprint, type GuardedRun, type GuardedStep } from "../src/main/restore/guarded-run"
+import * as reviewFolders from "../src/shared/intune/directory-review-folders"
 import { restoreMatrixRow } from "../src/shared/intune/restore-matrix"
 import { typeForFolder, type Item } from "../src/shared/intune/registry"
 import { graphNotFound } from "./fixtures/directory-response"
@@ -97,8 +99,30 @@ describe("recycle safety review of a deleted user", () => {
     ])
   })
 
-  it.each([[403], [500]])("fails closed and names RoleManagement.Read.Directory when the role read returns %s", async (roleStatus) => {
-    expect((await review({ roleStatus })).blocker).toContain("RoleManagement.Read.Directory")
+  it.each([403, 503])("defers recycle review when the role assignments read returns a Graph error with status %s", async roleStatus => {
+    const { io, requests } = graph({ roleStatus })
+    await expect(io.review(step)).rejects.toBeInstanceOf(DirectoryReadDeferredError)
+    expect(requests.at(-1)).toMatchObject({ method: "GET", path: "roleManagement/directory/roleAssignments" })
+    expect(requests.every(request => request.method === "GET")).toBe(true)
+  })
+
+  it("requires a separate write approval in privileged mode only if the user held a role", async () => {
+    const flag = vi.spyOn(reviewFolders, "privilegedRestoreEnabled", "get").mockReturnValue(true)
+    try {
+      expect((await review()).approvals).not.toContain("restored-directory-role")
+      expect((await review({ eligibility: [{ id: uuid(61) }] })).approvals).toContain("restored-directory-role")
+      const { io, requests } = graph({ assignments: [{ id: uuid(60) }] })
+      const target = { ...step, preview: restoreFingerprint(await io.read(step, step.targetId)) }
+      const result = await io.review(target)
+      expect(result.blocker).toBeUndefined()
+      expect(result.approvals).toContain("restored-directory-role")
+      const active = run(target)
+      for (const kind of result.approvals.filter(kind => kind !== "restored-directory-role")) approveDirectory(target, active, kind)
+      await expect(io.write(target, target.desired, target.targetId, vi.fn(), active)).rejects.toThrow("Approve each directory relationship")
+      expect(requests.every(request => request.method === "GET")).toBe(true)
+      approveDirectory(target, active, "restored-directory-role")
+      await expect(io.write(target, target.desired, target.targetId, vi.fn(), active)).resolves.toEqual({ id: uuid(10) })
+    } finally { flag.mockRestore() }
   })
 
   it("adds only the approvals and notices for a clean user, and never writes", async () => {
