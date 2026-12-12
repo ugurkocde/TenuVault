@@ -14,7 +14,9 @@ Captured with `npm run build` and `node scripts/mcp-shots.mjs` from the built de
 
 The [verification commands](../../RELEASING.md#verify-external-clients) used disposable profiles, a shared fictional tenant, an excluded customer and simulated Microsoft data. Both unpacked macOS bridges passed the native and client suites on Apple silicon. The Intel executable ran under Rosetta. These were unsigned test builds.
 
-The app suite passed 12,220 tests with 224 skipped. All 71 desktop smoke checks passed. Each Mac bridge passed seven native and SDK checks and eight client checks. The Go race tests, release bundle checks and both Entra scope checks passed. The docs build verified all internal links across 58 pages.
+After integrating the 0.6.6 fixes, the app suite passed 12,330 tests with 230 skipped across 610 files. All 71 desktop smoke checks passed. The Go race tests, release bundle checks and both Entra scope checks passed. The docs build verified all internal links across 58 pages.
+
+Each Mac package passed the six Electron fuse checks and seven native and SDK checks. Both bridges passed all eight client checks before integration. After integration, the Codex CLI, bundled Codex, Claude Code, GitHub Copilot CLI and Claude Desktop extension checks passed again on both architectures. The VS Code, Devin and Cursor checks below refer to the earlier run.
 
 | Client or surface | What ran successfully |
 | --- | --- |
