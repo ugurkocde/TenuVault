@@ -1,5 +1,7 @@
 import { existsSync } from "node:fs"
 import { isAbsolute, relative, resolve, sep } from "node:path"
+import { assertLiveOutcomes, LiveGateError, LIVE_REQUIRED_WRITE_IDS } from "./live-gate.mjs"
+import { assertGraphDependency } from "./lokka-preflight.mjs"
 import { isInsideCanvas, isOpaqueFill, isRect, MissingMandatoryMaskError, scanTextForLeaks } from "./redaction.mjs"
 import { escapeDrawtext } from "./theme-tokens.mjs"
 
@@ -10,7 +12,7 @@ export { ALLOWED_SYNTHETIC_DOMAINS, ALLOWED_SYNTHETIC_EMAILS } from "./redaction
 
 export const MAX_HOLD_SECONDS = 3
 export const LIVE_REQUIRED_SCENARIO_IDS = new Set([
-  "FV-06", "FV-07", "FV-09", "FV-16", "FV-17", "FV-19", "FV-24", "FV-25", "FV-33", "FV-39", "FV-41", "FV-42",
+  ...LIVE_REQUIRED_WRITE_IDS, "FV-09",
 ])
 export const FLAGSHIP_VERTICAL_IDS = new Set([
   "FV-01", "FV-02", "FV-04", "FV-06", "FV-07", "FV-08", "FV-09", "FV-11", "FV-16", "FV-17", "FV-19",
@@ -97,6 +99,54 @@ function checkPrivacy(value, options, errors) {
   visit(value)
 }
 
+/** @param {Record<string, unknown>} spec @param {string[]} errors */
+function validateLivePlan(spec, errors) {
+  if (spec.liveRequiredWrite !== undefined && typeof spec.liveRequiredWrite !== "boolean") {
+    errors.push("liveRequiredWrite must be a boolean when supplied.")
+  }
+  if (spec.livePlan === undefined) {
+    if (spec.liveRequiredWrite === true || (typeof spec.id === "string" && LIVE_REQUIRED_WRITE_IDS.has(spec.id))) {
+      errors.push("Live-required writes need a livePlan.")
+    }
+    return
+  }
+  const plan = spec.livePlan
+  if (spec.mode !== "live" && spec.mode !== "hybrid") errors.push("A livePlan requires live or hybrid capture mode.")
+  if (!record(plan) || typeof plan.requiresSubscription !== "boolean") {
+    errors.push("livePlan must declare whether a subscription is required.")
+    return
+  }
+  for (const key of ["proposedWrites", "rollbackPlan", "cleanupPlan", "verificationPlan"]) {
+    if (!Array.isArray(plan[key]) || !plan[key].length || !plan[key].every(nonempty)) {
+      errors.push("livePlan needs a nonempty " + key + ".")
+    }
+  }
+  if (!Array.isArray(plan.graphDependencies) || !plan.graphDependencies.length) {
+    errors.push("livePlan requires planned Graph dependencies.")
+    return
+  }
+  for (const dependency of plan.graphDependencies) {
+    try {
+      assertGraphDependency(dependency)
+    } catch (error) {
+      if (!(error instanceof LiveGateError)) throw error
+      errors.push(error.message)
+    }
+  }
+}
+
+/** @param {{ id: unknown, mode?: unknown, liveRequiredWrite?: unknown,
+ *   disclosure?: unknown, steps?: readonly unknown[] }} spec
+ * @param {readonly unknown[]} outcomes @param {string[]} errors */
+function checkLiveOutcomes(spec, outcomes, errors) {
+  try {
+    assertLiveOutcomes(spec, outcomes)
+  } catch (error) {
+    if (!(error instanceof LiveGateError)) throw error
+    errors.push(error.message)
+  }
+}
+
 /** @param {unknown} spec @param {ContractOptions} [options] */
 export function validateScenarioContract(spec, options = {}) {
   /** @type {string[]} */
@@ -118,6 +168,11 @@ export function validateScenarioContract(spec, options = {}) {
     errors.push("Scenario theme must be app-charcoal-coral. The read-only legacy-navy preset is reserved for FV-01.")
   }
 
+  validateLivePlan(spec, errors)
+  checkLiveOutcomes({
+    id: spec.id, mode: spec.mode, liveRequiredWrite: spec.liveRequiredWrite,
+    disclosure: spec.disclosure, steps: Array.isArray(spec.steps) ? spec.steps : [],
+  }, [], errors)
   const liveRequired = (typeof spec.id === "string" && LIVE_REQUIRED_SCENARIO_IDS.has(spec.id)) || spec.liveRequired === true
   let requiresSimulatedDisclosure = spec.mode === "fixture"
   if (liveRequired && spec.mode === "fixture") errors.push("The live-required policy forbids fixture capture mode.")
@@ -200,6 +255,9 @@ export function validateScenarioContract(spec, options = {}) {
   if (vertical !== undefined && (!record(vertical) || typeof vertical.enabled !== "boolean")) {
     errors.push("verticalCut must declare whether it is enabled.")
   } else if (record(vertical) && vertical.enabled) {
+    if (vertical.canvas !== undefined && (!record(vertical.canvas) || vertical.canvas.width !== 1080 || vertical.canvas.height !== 1920)) {
+      errors.push("Vertical canvas must be 1080×1920.")
+    }
     if (vertical.internalOnly !== undefined && typeof vertical.internalOnly !== "boolean") {
       errors.push("verticalCut.internalOnly must be a boolean.")
     }
@@ -260,6 +318,7 @@ export function validateCaptureManifest(spec, manifest, options = {}) {
     errors.push("Capture requires a valid appBuild identity with a package version, Git state, and four SHA-256 hashes.")
   }
   if (!Array.isArray(manifest?.stepCaptures)) return { ok: false, errors: [...errors, "Capture has no stepCaptures array."] }
+  checkLiveOutcomes(spec, manifest.stepCaptures, errors)
   if (manifest.stepCaptures.length !== spec.steps.length) errors.push("Capture must contain exactly one entry per scenario step.")
   const markers = Array.isArray(manifest.markers) ? manifest.markers : []
   // Click markers are optional. Each one needs the target rectangle and an in-frame cursor point.

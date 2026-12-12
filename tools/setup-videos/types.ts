@@ -69,6 +69,7 @@ export interface DisclosureSpec {
 export interface VerticalCutSpec {
   enabled: boolean
   internalOnly?: boolean
+  canvas?: CanvasSize
   targetSeconds: [number, number]
   stepIds: string[]
   introSeconds?: number
@@ -81,6 +82,8 @@ export interface ScenarioSpec {
   title: string
   mode: CaptureMode
   liveRequired?: boolean
+  liveRequiredWrite?: boolean
+  livePlan?: LiveCapturePlan
   theme: ThemeId
   fixture?: string
   liveAdapter?: string
@@ -285,3 +288,82 @@ export interface EmbedVerificationReport {
   warnings: string[]
   metrics: EmbedMetrics
 }
+
+export interface ObservedLiveTarget {
+  tenantIds: readonly string[]
+  subscriptionId?: string
+}
+
+export interface GraphDependency {
+  method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE"
+  path: string
+  apiVersion: "beta"
+}
+
+export interface LiveCapturePlan {
+  requiresSubscription: boolean
+  /** Graph operations the offline Lokka preflight must check. */
+  graphDependencies: GraphDependency[]
+  proposedWrites: string[]
+  rollbackPlan: string[]
+  cleanupPlan: string[]
+  verificationPlan: string[]
+}
+
+export interface LokkaConnection {
+  name: string
+  environment: "lab" | "production"
+  production?: boolean
+  tenantIds: readonly string[]
+}
+
+export interface LokkaPreflightClient {
+  inspectConnection(): Promise<unknown>
+}
+
+export interface PreWriteReport {
+  version: 1
+  reportId: string
+  scenarioId: string
+  issuedAt: string
+  machine: string
+  /** Null represents an unresolved target in a planning-only report. */
+  target: ObservedLiveTarget | null
+  plan: LiveCapturePlan
+  hash: string
+}
+
+export interface GateAcknowledgment {
+  reportHash: string
+  acknowledged: true
+  acknowledgedBy: string
+  acknowledgedAt: string
+}
+
+export type JournalState = null | boolean | number | string | JournalState[] | { [key: string]: JournalState }
+
+export interface JournalResource {
+  /** Exact tenant/subscription or equivalent authority for this resource. */
+  scope: string
+  id: string
+}
+
+export type JournalEvent = { stepId: string } & (
+  | { type: "begin-create"; scope: string }
+  | { type: "begin-update"; resource: JournalResource; before: JournalState }
+  | { type: "owned"; resource: JournalResource }
+  | { type: "verified" }
+  | { type: "failed"; reason: string }
+  | { type: "cleanup-verified" }
+  | { type: "rollback-verified" }
+)
+
+export type RecoveryTarget = { stepId: string } & (
+  | { kind: "cleanup"; resource: JournalResource }
+  | { kind: "rollback"; resource: JournalResource; before: JournalState }
+)
+
+export type RecoveryReadBack =
+  | { status: "absent"; resource: JournalResource }
+  | { status: "present"; resource: JournalResource; owned?: boolean; state?: JournalState }
+  | { status: "inconclusive" }
