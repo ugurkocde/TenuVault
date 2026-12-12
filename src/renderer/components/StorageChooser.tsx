@@ -230,7 +230,7 @@ export function StorageChooser({ tenantId, clientId, wizardId, onboarding = fals
           "local",
           <HardDrive className="h-5 w-5" />,
           "This device, encrypted",
-          onboarding ? "Keep backups on this computer." : "Backups are encrypted with AES-256-GCM and the key is protected by your Windows or macOS account. Nothing leaves this computer.",
+          onboarding ? "Keep backups on this computer." : "TenuVault saves backup files in your chosen folder and encrypts them with AES-256-GCM. Your Windows or macOS account protects the key.",
         )}
         {kind === "local" && settings && (
           <div className={cn("space-y-1 text-xs text-gray-600", onboarding ? (affected ? "px-4 pb-3" : "px-4 pb-4") : "ml-14 rounded-2xl bg-gray-50 px-4 py-3")}>

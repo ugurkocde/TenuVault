@@ -99,6 +99,7 @@ export default defineConfig({
 						'- History: the first versions of TenuVault were a free PowerShell script and a hosted web portal. TenuVault Desktop, released in October 2026, is the current product for new users; the web portal remains available for existing users. TenuVault TUI, an earlier terminal app, is no longer developed; TenuVault Desktop is a graphical app, not a command-line tool. This documentation covers TenuVault Desktop only.',
 						'- Sign-in: delegated sign-in with the admin\'s own account through an app registration in the customer\'s tenant (a public client with no secret). MFA and Conditional Access apply, and changes are attributed to the admin in the Intune and Entra audit logs.',
 						'- Storage: backups are kept on the device (a local folder or a network share) on every plan, or in the customer\'s own Azure storage account on Pro and MSP. Backups are never sent to a TenuVault server.',
+						'- Local MCP is optional on Pro, Pro trial and MSP. It starts read-only for selected tenants. Clients using cloud models send tool results outside the Microsoft tenant to their AI providers.',
 						'- Encryption: backups on the device are encrypted with AES-256-GCM, with a key protected by Windows DPAPI or the macOS Keychain; a recovery key lets them be read on another device. Backups in Azure are stored as plain JSON, protected by Azure encryption at rest and the customer\'s Azure role assignments, so every admin with access shares the same backups.',
 						'- Plans: Community is free for one tenant and needs no license key (manual and weekly scheduled backups, backup history up to 30 days, restore one item as a copy). Pro covers 2 tenants and adds daily schedules, Azure storage, history from 7 to 365 days or forever, bulk restore, replace in place and assignment restore. MSP covers the subscribed number of tenants (new subscriptions include 5) and adds the cross tenant dashboard and actions across several tenants. Every newly connected tenant starts a 14 day Pro trial automatically, with no card and no email, and the trial can be extended once; each tenant can be active on up to 5 installations.',
 						'- Product overview: [Intune backup with TenuVault](https://www.tenuvault.com/intune-backup). Plans and prices: [TenuVault pricing](https://www.tenuvault.com/pricing).',
@@ -178,6 +179,14 @@ export default defineConfig({
 						{ label: 'Drift detection', slug: 'drift' },
 						{ label: 'Change reports', slug: 'reports' },
 						{ label: 'Audit log', slug: 'audit-log' },
+						{
+							label: 'Local MCP',
+							collapsed: true,
+							items: [
+								{ label: 'Connect an AI client', slug: 'mcp' },
+								{ label: 'Clients and troubleshooting', slug: 'mcp/clients' },
+							],
+						},
 						{ label: 'Governance', slug: 'governance' },
 						{ label: 'Changes', slug: 'changes' },
 						{ label: 'Copy to Tenants', slug: 'copy-to-tenants' },

@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from "electron"
-import type { BackupSchedule, LicenseStatus, ProxySignInPrompt, SignInRequiredEvent, TenuVaultPreloadBridge, UpdateStatus } from "../shared/ipc"
+import type { BackupSchedule, LicenseStatus, McpSidebarStatus, ProxySignInPrompt, SignInRequiredEvent, TenuVaultPreloadBridge, UpdateStatus } from "../shared/ipc"
 
 /** Strips Electron's "Error invoking remote method 'x': Error: " prefix from IPC errors. */
 async function invoke<T>(channel: string, ...args: unknown[]): Promise<T> {
@@ -223,6 +223,24 @@ const bridge: TenuVaultPreloadBridge = {
   },
   disclaimer: {
     accept: (tenantIds) => invoke("disclaimer:accept", tenantIds),
+  },
+  mcp: {
+    pendingActions: () => invoke("mcp:pendingAction"),
+    resolveAction: (actionId, decision, planHash) => invoke("mcp:resolveAction", actionId, decision, planHash),
+    refreshActionGates: (actionId) => invoke("mcp:refreshActionGates", actionId),
+    onPendingAction: (listener) => subscribe("mcp:pendingAction", listener),
+    getScreenState: () => invoke("mcp:getScreenState"),
+    setSettings: (patch) => invoke("mcp:setSettings", patch),
+    installClient: (clientId) => invoke("mcp:installClient", clientId),
+    uninstallClient: (clientId) => invoke("mcp:uninstallClient", clientId),
+    repairClients: () => invoke("mcp:repairClients"),
+    exportMcpb: () => invoke("mcp:exportMcpb"),
+    selfTest: () => invoke("mcp:selfTest"),
+    copyAdvancedHttpToken: () => invoke("mcp:copyAdvancedHttpToken"),
+    rotateAdvancedHttpToken: () => invoke("mcp:rotateAdvancedHttpToken"),
+    status: () => invoke("mcp:status"),
+    onActivity: (listener) => subscribe("mcp:activity", listener),
+    onStatusChanged: (listener) => subscribe<McpSidebarStatus>("mcp:statusChanged", listener),
   },
 }
 

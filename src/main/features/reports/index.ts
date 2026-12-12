@@ -346,7 +346,7 @@ const CONDITIONAL_ACCESS_TYPES = /conditional access|named location|authenticati
  * only when the report holds Conditional Access items, since it needs the optional AuditLog.Read.All.
  * A failed Intune read leaves the whole report without actors; a failed Entra read only those items.
  */
-export async function readAudit(deps: FeatureDeps, tenantId: string, drift: Pick<DriftResult, "baseline" | "comparison" | "drifts">): Promise<ReportAudit> {
+export async function readAudit(deps: Pick<FeatureDeps, "graph">, tenantId: string, drift: Pick<DriftResult, "baseline" | "comparison" | "drifts">): Promise<ReportAudit> {
   const from = new Date(drift.drifts.reduce((oldest, entry) => {
     const timestamp = Date.parse(entry.fromBackupTimestamp ?? "")
     return Number.isFinite(timestamp) ? Math.min(oldest, timestamp) : oldest

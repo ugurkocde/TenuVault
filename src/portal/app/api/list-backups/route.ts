@@ -1,3 +1,4 @@
+import { executionMetadata } from "../../../../main/api/execution-metadata"
 import { maskedItemsNeedingRestoreAccess } from "../../../../shared/intune/scope"
 import { isBearerToken } from "../../../../shared/security"
 import { signInLogCode } from "../../../../shared/sign-in-errors"
@@ -446,7 +447,9 @@ export async function POST(request: NextRequest, runStatus?: RunStatus) {
     // Filtering and attribution use only the shared resolver's outcome, never a raw manifest field.
     const otherTenantSeen = described.some((backup) => backup.ownerKind === 'other' || (backup.foreign && !backup.sealed))
     const sealed = described.filter((backup) => backup.sealed && (backup.ownerKind === 'owned' || (backup.ownerKind !== 'other' && !otherTenantSeen))).length
-    backups.push(...described.filter((backup) => !omittedLarge.includes(backup) && !backup.foreign && !backup.unresolved && backup.ownerKind !== 'other'))
+    const requireOwner = executionMetadata.getStore()?.trigger === "mcp" && !local
+    backups.push(...described.filter((backup) => !omittedLarge.includes(backup) && !backup.foreign && !backup.unresolved &&
+      (requireOwner ? backup.ownerKind === 'owned' : backup.ownerKind !== 'other')))
 
     // Resolve only linked manifests. Existing descriptions are reused, including their cached reads.
     // Successful discovery is authoritative. A failed or partial discovery has a fixed lookup budget.

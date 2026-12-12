@@ -4,6 +4,9 @@ import type { RestoreConnection } from "../restore/service"
 import type { AuditBinding } from "./audit-sink"
 
 export interface ExecutionMetadata {
+  trigger?: "mcp"
+  mcpGraphGrant?: (token: string) => import("../../shared/services/modules").GrantedPermissions | undefined
+  correlationId?: string
   /** Tenant client IDs captured when the operation is admitted. */
   connections?: ReadonlyMap<string, string | undefined>
   /** Add validated participants loaded from a stored operation. */
@@ -34,6 +37,9 @@ export function captureTokenActor(actor: Pick<SignedInAccount, "username" | "nam
 }
 /** Main-process context only. Request bodies, headers and response JSON cannot set it. */
 export const executionMetadata = new AsyncLocalStorage<ExecutionMetadata>()
+// Browser-safe audit code reads the current trigger through this registry instead of
+// importing node:async_hooks, which the renderer bundle cannot include.
+;(globalThis as Record<symbol, unknown>)[Symbol.for("tenuvault.executionMetadata")] = executionMetadata
 export function captureDirectoryExecutionActor(connection: RestoreConnection) {
   const metadata = executionMetadata.getStore()
   if (metadata) metadata.directoryActor = { username: connection.auditActor?.username ?? connection.userId, name: connection.auditActor?.name }

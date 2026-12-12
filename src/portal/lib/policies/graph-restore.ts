@@ -62,6 +62,8 @@ export interface RestoreOptions {
    * missing instead of creating a new object from the snapshot. Defaults to true.
    */
   recreateMissing?: boolean
+  /** A reviewed replacement may recreate only when the preview also found no live object. */
+  verifyMissing?: (path: string) => void
   /**
    * The permissions in the token the writes use (see shared/services/token). A service module whose
    * restore permission is missing is reported before any write. Unknown permissions block nothing.
@@ -442,6 +444,7 @@ export class Restorer {
       if (current) return withNote(await this.update(type, path, source, snapshot.id as string, current, assignments))
       // Added again under a new ID (such as an Autopilot device imported again): found by the type's locateBy property.
       const located = this.options.mode === "replace" && !this.options.crossTenant && type.locateBy ? await locateLive(this.graph, type, snapshot) : undefined
+      if (located) verifyCurrent?.(located)
       if (located && typeof located.id === "string") {
         if (this.matches({ ...source, id: located.id }, located, assignments)) {
           const name = located[type.nameKey] ?? located.displayName ?? located.name
@@ -452,8 +455,9 @@ export class Restorer {
       if (this.options.mode === "replace" && typeof snapshot.id === "string") {
         // An earlier replace run may already have recreated this deleted object under a new ID.
         // Reuse that object instead of creating a duplicate on every fresh run.
-        const recreated = await this.recreated(type, snapshot)
+        const recreated = await recreatedLive(this.graph, type, snapshot)
         if (recreated) {
+          verifyCurrent?.(recreated.object)
           this.mappings.remember(type.path, snapshot.id, recreated.id)
           if (this.matches({ ...source, id: recreated.id }, recreated.object, assignments)) {
             const name = type.singleton?.name ?? recreated.object[type.nameKey] ?? recreated.object.displayName ?? recreated.object.name
@@ -462,6 +466,7 @@ export class Restorer {
           return withNote(await this.update(type, path, source, recreated.id, recreated.object, assignments))
         }
       }
+      if (this.options.mode === "replace") this.options.verifyMissing?.(path)
       if (this.options.mode === "replace" && this.options.recreateMissing === false) return { success: false, path, policyId: typeof snapshot.id === "string" ? snapshot.id : undefined, action: "skipped", missing: true, retryable: false, error: "The object no longer exists in Intune, so it was not recreated." }
       const blocker = restoreBlocker(type, source)
       if (blocker) return { success: false, path, action: "skipped", error: blocker }
@@ -471,39 +476,6 @@ export class Restorer {
       if (refusal) return { success: false, path, retryable: true, auditUncertain: false, error: `Not sent, nothing was changed: ${refusal.message}` }
       return { success: false, path, retryable: false, auditUncertain: this.writeDispatched, error: error instanceof Error ? error.message : String(error) }
     }
-  }
-
-  /**
-   * The object an earlier replace run created for this snapshot after the original was deleted,
-   * found in the authenticated tenant's write journal and verified live by name.
-   */
-  private async recreated(type: IntuneType, snapshot: Item): Promise<{ id: string; object: Item } | undefined> {
-    const name = snapshot[type.nameKey] ?? snapshot.displayName ?? snapshot.name
-    if (typeof name !== "string" || !name || typeof snapshot.id !== "string") return undefined
-    const label = name.replace(/[\r\n\t]/g, " ").slice(0, 240)
-    const tenant = restoreConnectionTenant(this.graph)
-    if (!tenant) return undefined
-    const records = writeRecords()
-    const source = sourceKey(snapshot.id)
-    const creationPath = type.createPath?.(snapshot) ?? type.path
-    // Only creations recorded for this exact snapshot qualify. A name match alone could bind
-    // two different policies that share a display name, and legacy records have no source ID.
-    const candidates = records.filter(record =>
-      (record.state === "complete" || record.state === "reconciled") && record.method === "POST" &&
-      record.tenant.toLowerCase() === tenant.toLowerCase() && record.sourceId && sourceKey(record.sourceId) === source &&
-      typeof record.objectId === "string" && record.objectId && record.objectId !== snapshot.id &&
-      record.path === creationPath &&
-      (!record.label || record.label === label))
-    for (const record of candidates.reverse()) {
-      // An inconclusive read (anything other than a confirmed deletion, which reads back as
-      // undefined) must stop the restore instead of falling through to a duplicate create.
-      const object = await this.current(type, record.objectId!)
-      if (!object) continue
-      const liveName = object[type.nameKey] ?? object.displayName ?? object.name
-      if (liveName !== name) throw new Error("The earlier restored object has a different name. Review it in Intune before creating another copy.")
-      return { id: record.objectId!, object }
-    }
-    return undefined
   }
 
   private auditStep(type: IntuneType, step: Step, baseline?: Item, create = false): AuditChange[] {
@@ -957,7 +929,8 @@ export class Restorer {
     next.link = record.oib
     const outcome = await next.complete(type, record.backupPath, id, record.source, record.action, steps, baseline, record.stepNumber, { priorChanges: confirmed, approvedStep })
     this.options.auditApprovalCompleted?.({ ...outcome, auditApprover: approval })
-    saveRestoreApproval({ ...record, objectId: id, status: "completed", continuationPending: false })
+    saveRestoreApproval({ ...record, objectId: id, status: "completed", continuationPending: false,
+      continuationIncomplete: !outcome.success || outcome.partial || !!outcome.approvalId || undefined })
     approvalCompleted(record, { success: outcome.success, policyId: id, partial: outcome.partial, approvalId: outcome.approvalId, warnings: outcome.warnings, error: outcome.error })
     if (record.assignments && type.assignmentWarning) outcome.warnings = [...(outcome.warnings ?? []), type.assignmentWarning]
     return withAdminLink(record.backupPath, { ...next.withWarnings(outcome, type, record.source, record.step.body ? JSON.parse(record.step.body) as Item : {}, warnings), auditApprover: outcome.approvalId ? undefined : approval }, record.source)
@@ -998,6 +971,39 @@ const approvalOperation = (record: RestoreApproval): WriteOperation => record.op
  */
 export function locateLive(graph: GraphCall, type: IntuneType, snapshot: Item): Promise<Item | undefined> {
   return locateObject(type, snapshot, liveReader(graph, type))
+}
+
+/**
+ * The object an earlier replace run created for this snapshot after the original was deleted,
+ * found in the authenticated tenant's write journal and verified live by name.
+ */
+export async function recreatedLive(graph: GraphCall, type: IntuneType, snapshot: Item): Promise<{ id: string; object: Item } | undefined> {
+  const name = snapshot[type.nameKey] ?? snapshot.displayName ?? snapshot.name
+  if (typeof name !== "string" || !name || typeof snapshot.id !== "string") return undefined
+  const label = name.replace(/[\r\n\t]/g, " ").slice(0, 240)
+  const tenant = restoreConnectionTenant(graph)
+  if (!tenant) return undefined
+  const records = writeRecords()
+  const source = sourceKey(snapshot.id)
+  const creationPath = type.createPath?.(snapshot) ?? type.path
+  // Only creations recorded for this exact snapshot qualify. A name match alone could bind
+  // two different policies that share a display name, and legacy records have no source ID.
+  const candidates = records.filter(record =>
+    (record.state === "complete" || record.state === "reconciled") && record.method === "POST" &&
+    record.tenant.toLowerCase() === tenant.toLowerCase() && record.sourceId && sourceKey(record.sourceId) === source &&
+    typeof record.objectId === "string" && record.objectId && record.objectId !== snapshot.id &&
+    record.path === creationPath &&
+    (!record.label || record.label === label))
+  for (const record of candidates.reverse()) {
+    // An inconclusive read (anything other than a confirmed deletion, which reads back as
+    // undefined) must stop the restore instead of falling through to a duplicate create.
+    const object = await readLive(graph, type, record.objectId!)
+    if (!object) continue
+    const liveName = object[type.nameKey] ?? object.displayName ?? object.name
+    if (liveName !== name) throw new Error("The earlier restored object has a different name. Review it in Intune before creating another copy.")
+    return { id: record.objectId!, object }
+  }
+  return undefined
 }
 
 /** The live object read like a backup, or undefined when it was deleted. */

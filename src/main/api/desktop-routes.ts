@@ -1,5 +1,6 @@
 import type { BackupEngine, BackupJob } from "../backup/engine"
 import { normalizeScope, type BackupScope } from "../../shared/intune/scope"
+import { executionMetadata } from "./execution-metadata"
 import type { RouteModule } from "./host"
 import type { NextRequest } from "./next-server-shim"
 
@@ -50,7 +51,14 @@ export function backupRoutes(engine: BackupEngine, scopeFor: (tenantId: string) 
       POST: async (request: NextRequest) => {
         const body = (await request.json().catch(() => ({}))) as BackupBody
         const job = body.jobId ? engine.get(body.jobId) : undefined
-        if (!job) return Response.json({ error: "This backup job is no longer available." }, { status: 404 })
+        const mcp = executionMetadata.getStore()?.trigger === "mcp"
+        if (!job || (mcp && (body.tenantId?.toLowerCase() !== job.tenantId.toLowerCase() ||
+          body.storageAccountName?.toLowerCase() !== job.storageAccountName.toLowerCase()))) return Response.json({ error: "This backup job is no longer available." }, { status: 404 })
+        if (mcp) {
+          // The desktop view also carries diagnostic output, exceptions and per-item data.
+          const { jobId, status, progress, startTime, endTime, isComplete, isSuccessful, canRetryFailed } = jobStatus(job)
+          return Response.json({ jobId, status, progress, startTime, endTime, isComplete, isSuccessful, canRetryFailed })
+        }
         return Response.json(jobStatus(job))
       },
     },

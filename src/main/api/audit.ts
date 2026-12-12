@@ -51,7 +51,7 @@ export function captureDownloadAudit(request: Request, requestBody: string, meta
 }
 
 export function createAuditRecorder(
-  dispatch: (request: Request) => Promise<Response>,
+  dispatch: (request: Request, metadata?: Pick<ExecutionMetadata, "trigger" | "correlationId">) => Promise<Response>,
   accountFor: (tenantId: string) => SignedInAccount | null,
   onRestore?: (notice: RestoreNotice) => void,
   onTrialUsage?: (tenant: string, feature: Feature) => void,
@@ -73,12 +73,15 @@ export function createAuditRecorder(
 
     // A cancelled save dialog wrote no archive, so there is no download to record.
     if (path === "/api/download-backup" && response.headers.get(DOWNLOAD_CANCELLED_HEADER)) return
+    const auditDispatch = metadata?.trigger === "mcp"
+      ? (audit: Request) => dispatch(audit, { trigger: "mcp", correlationId: metadata.correlationId })
+      : dispatch
     if (path === "/api/restore-configuration" && JSON.parse(requestBody).action !== "restore") return
     if (path === "/api/restore-directory" && !["restore", "reconcile"].includes(JSON.parse(requestBody).action)) return
     if (["/api/restore-directory", "/api/restore-configuration", "/api/restore-backup", "/api/revert-policy"].includes(path) && request.method === "POST") {
       // The policy restore routes record their own audit. This keeps their notifications and trial usage.
       const routeOwnsAudit = ["/api/restore-backup", "/api/revert-policy"].includes(path)
-      void recordRestore(requestBody, response.clone(), dispatch, accountFor, path === "/api/revert-policy", onRestore, onTrialUsage, path === "/api/restore-directory", metadata?.directoryActor, routeOwnsAudit)
+      void recordRestore(requestBody, response.clone(), auditDispatch, accountFor, path === "/api/revert-policy", onRestore, onTrialUsage, path === "/api/restore-directory", metadata?.directoryActor, routeOwnsAudit)
         .catch(() => console.error(routeOwnsAudit ? "[audit] Failed to process restore notification" : "[audit] Failed to record restore"))
       return
     }
@@ -121,7 +124,7 @@ export function createAuditRecorder(
       void mainAuditSink()?.record(actorUser ? { ...captured, user: actorUser } : captured, logEntry).catch(() => console.error("[audit] Failed to write audit entry"))
       return
     }
-    void dispatch(
+    void auditDispatch(
       new Request(`${INTERNAL_API_ORIGIN}/api/audit/log`, {
         method: "POST",
         headers: { "content-type": "application/json" },

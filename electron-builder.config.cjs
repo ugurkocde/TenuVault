@@ -21,7 +21,11 @@ const azureSignOptions = env.AZURE_TRUSTED_SIGNING_ENDPOINT
   : undefined
 
 module.exports = {
-  beforePack: () => require("./scripts/check-release-bundle.cjs").checkReleaseBundle("out"),
+  beforePack: (context) => {
+    const { checkReleaseBundle, checkMcpBridgePresent } = require("./scripts/check-release-bundle.cjs")
+    checkReleaseBundle("out")
+    checkMcpBridgePresent(context.electronPlatformName, context.arch)
+  },
   afterPack: require("./scripts/sign-capture-helper.cjs"),
   electronFuses: {
     runAsNode: false,
@@ -42,11 +46,12 @@ module.exports = {
     output: "dist",
     buildResources: "build",
   },
-  files: ["out/**/*", "!out/helper/**/*", "package.json", "resources/tray*.png"],
+  files: ["out/**/*", "!out/helper/**/*", "!out/smoke/**/*", "package.json", "resources/tray*.png"],
   extraResources: [
     { from: "resources/framework-NOTICES.txt", to: "framework-NOTICES.txt" },
     { from: "resources/licenses", to: "licenses" },
     { from: "resources/settings-catalog", to: "settings-catalog" },
+    { from: "resources/mcp/${arch}", to: "mcp", filter: ["tenuvault-mcp", "tenuvault-mcp.exe"] },
     { from: "EULA.txt", to: "EULA.txt" },
   ],
   // Native modules cannot load from inside the asar archive.
@@ -86,6 +91,8 @@ module.exports = {
       { target: "zip", arch: ["arm64", "x64"] },
     ],
     category: "public.app-category.business",
+    // The stdio bridge in extraResources is signed with the app (Developer ID + hardened runtime).
+    binaries: ["Contents/Resources/mcp/tenuvault-mcp"],
     hardenedRuntime: true,
     gatekeeperAssess: false,
     entitlements: "build/entitlements.mac.plist",

@@ -34,6 +34,7 @@ export type Feature =
   | "pdfBranding"
   | "backupReader"
   | "changeReports"
+  | "mcpServer"
   | "sync"
   | "appRestoreOtherTenant"
   | "otherTenantRestore"
@@ -66,6 +67,7 @@ export const FEATURE_PLAN: Record<Feature, Exclude<Plan, "community">> = {
   pdfBranding: "pro",
   backupReader: "pro",
   changeReports: "pro",
+  mcpServer: "pro",
   sync: "pro",
   appRestoreOtherTenant: "pro",
   otherTenantRestore: "pro",
@@ -97,6 +99,7 @@ const FEATURE_NAMES: Record<Feature, string> = {
   customBaselines: "Custom baselines from OpenIntuneBaseline or a tenant snapshot",
   pdfBranding: "Full white-label PDF reports with your logo and colors",
   backupReader: "Scheduled backups with a read-only Backup Reader that Conditional Access sign-in frequency does not interrupt",
+  mcpServer: "Local MCP",
   changeReports: "Change reports with who changed what, as PDF, Markdown or email after every scheduled backup",
   sync: "Copy to Tenants",
   appRestoreOtherTenant: "Restoring an App Backup installer into another tenant",

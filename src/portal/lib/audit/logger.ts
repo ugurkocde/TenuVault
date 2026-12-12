@@ -1,4 +1,4 @@
-import { projectEntry } from './projection'
+import { mcpExecutionContext, projectEntry } from './projection'
 import { queueEvent } from './outbox'
 import { 
   type AuditLogEntry, 
@@ -56,16 +56,21 @@ class AuditLogger {
 
   private async getContext(): Promise<AuditContext> {
     const headersList = await headers()
-    const ipAddress = headersList.get('x-forwarded-for') || 
-                     headersList.get('x-real-ip') || 
+    const ipAddress = headersList.get('x-forwarded-for') ||
+                     headersList.get('x-real-ip') ||
                      'unknown'
-    const userAgent = headersList.get('user-agent') || 'unknown'
-    
+    // MCP attribution comes from main-process execution metadata, never from request headers alone.
+    const mcpExecution = mcpExecutionContext()
+    const isMcpExecution = mcpExecution?.trigger === 'mcp'
+    const headerUserAgent = headersList.get('user-agent') || 'unknown'
+    const userAgent = isMcpExecution ? 'TenuVault Desktop (MCP)'
+      : headerUserAgent === 'TenuVault Desktop (MCP)' ? 'TenuVault Desktop' : headerUserAgent
+
     return {
       ipAddress: ipAddress.split(',')[0]?.trim() || 'unknown', // Handle multiple IPs
       userAgent,
       sessionId: this.sessionInfo?.sessionId,
-      correlationId: this.sessionInfo?.correlationId || randomUUID(),
+      correlationId: (isMcpExecution ? mcpExecution.correlationId : this.sessionInfo?.correlationId) || randomUUID(),
       requestId: randomUUID(),
     }
   }

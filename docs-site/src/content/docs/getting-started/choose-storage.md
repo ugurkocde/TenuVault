@@ -46,7 +46,9 @@ You can change the plan later on the **License** page.
 
 TenuVault also reads this tenant's backup inventory in the folder, exactly as a backup would. If the folder already holds this tenant's backups from another installation, or damaged backup files, TenuVault shows **This folder has backups this device cannot read**. You can still select **Start first backup**, but the first backup fails until you fix it. Select **Import recovery key** and paste the recovery key of that installation, or open **Details** and select **Choose another folder** to start with an empty folder. See [A folder with backups this device cannot read](/backups/storage/#a-folder-with-backups-this-device-cannot-read).
 
-Backups are encrypted with a key protected by your Windows account or macOS Keychain. Nothing leaves this computer. Each backup file is encrypted on its own, and file names reveal nothing about your policies.
+TenuVault saves backup files in the selected folder. Each file is encrypted separately with a key protected by your Windows account or macOS Keychain. File names reveal nothing about your policies.
+
+Storage and sharing are separate choices. If you enable [Local MCP](/mcp/), a client can read results from selected tenants, including locally stored backups. When you use a cloud model, the client sends those results outside your Microsoft tenant to its AI provider. Local MCP is off by default.
 
 To use a different folder, such as a network share, change it in **Settings** > **Storage and recovery** > **Change folder**. See [Backup storage and retention](/backups/storage/).
 

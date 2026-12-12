@@ -40,7 +40,11 @@ export interface ApiHostOptions {
 export class ApiHost {
   constructor(private readonly options: ApiHostOptions) {}
 
-  async dispatch(request: Request): Promise<Response> {
+  async dispatch(
+    request: Request,
+    initialMetadata?: Pick<ExecutionMetadata, "trigger" | "correlationId">,
+    recheck?: () => void,
+  ): Promise<Response> {
     const url = new URL(request.url)
     const path = url.pathname.replace(/\/$/, "")
     const route = this.options.routes[path]
@@ -55,7 +59,7 @@ export class ApiHost {
     // Every portal route shares this boundary, including internal API calls.
     let tenantId: unknown
     let storageAccountName: unknown
-    const metadata: ExecutionMetadata = {}
+    const metadata: ExecutionMetadata = { ...initialMetadata }
     let participants: string[] = []
     if (request.method !== "GET" && request.method !== "HEAD") {
       const input: unknown = await request.clone().json().catch(() => null)
@@ -90,6 +94,8 @@ export class ApiHost {
     if (blocked) return blocked
 
     const body = request.method === "GET" || request.method === "HEAD" ? "" : await request.clone().text()
+    // Internal callers can withdraw approval while the asynchronous request guards run.
+    recheck?.()
     // Bound before the route takes its token, so a sign-in that changes meanwhile never moves the audit.
     try { this.options.beforeRoute?.(request, body, metadata) } catch (error) { console.error(`[api] ${request.method} ${url.pathname} could not capture the audit binding:`, error) }
     // The archive stream keeps reading storage during the native save. Hold the route's tenant

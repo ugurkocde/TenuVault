@@ -50,7 +50,7 @@ export const frameworkUsageNotice = (product: string) => FRAMEWORK_USAGE_NOTICE.
 const KEY_STEMS = ["apikey", "privatekey", "presharedkey", "sharedkey", "recoverykey", "encryptionkey", "accesskey", "masterkey", "signingkey", "secretkey", "connectionstring"]
 const PASSWORD_MODIFIERS = ["minimum", "maximum", "required", "expiration", "history", "previous", "block", "minutes", "lockout", "agedays", "complexity", "length", "enabled", "encryptionenabled", "encryptionprincipal", "reset", "warning", "quality", "signin", "inactivity"]
 const TOKEN_MODIFIERS = ["lifetime", "expiration", "creation", "expiry", "usagecount", "name", "type"]
-function isSecretKey(key: string): boolean {
+export function isSecretKey(key: string): boolean {
   const name = key.toLowerCase().replace(/[^a-z0-9]/g, "")
   if (name.includes("secret") || name.includes("credential")) return true
   if (KEY_STEMS.some((stem) => name.includes(stem))) return true

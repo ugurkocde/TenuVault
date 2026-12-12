@@ -30,6 +30,22 @@ trap 'hdiutil detach "$work/mount" -quiet 2>/dev/null || true; rm -rf "$work"' E
 verify() {
   local app="$1"
   codesign --verify --deep --strict "$app"
+  local mcp_bridge="$app/Contents/Resources/mcp/tenuvault-mcp"
+  if [ ! -f "$mcp_bridge" ]; then
+    echo "::error::$app is missing the MCP stdio bridge at Contents/Resources/mcp/tenuvault-mcp"; exit 1
+  fi
+  codesign --verify --strict "$mcp_bridge"
+  local bridge_details
+  bridge_details=$(codesign -dv --verbose=4 "$mcp_bridge" 2>&1)
+  if ! grep -q '^Authority=Developer ID Application: ' <<< "$bridge_details"; then
+    echo "::error::The MCP stdio bridge in $app is not signed with a Developer ID Application certificate"; exit 1
+  fi
+  if ! grep -Fxq "TeamIdentifier=$EXPECTED_TEAM_ID" <<< "$bridge_details"; then
+    echo "::error::The MCP stdio bridge in $app is not signed by TenuVault's team"; exit 1
+  fi
+  if ! grep -E '^CodeDirectory .*flags=.*runtime' <<< "$bridge_details" > /dev/null; then
+    echo "::error::The MCP stdio bridge in $app is not signed with the hardened runtime"; exit 1
+  fi
   local details
   details=$(codesign -dv --verbose=4 "$app" 2>&1)
   if ! grep -q '^Authority=Developer ID Application: ' <<< "$details"; then

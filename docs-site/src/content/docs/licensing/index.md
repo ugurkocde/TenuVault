@@ -57,6 +57,7 @@ Eligible nonprofits can use Pro at no cost. Email [support@tenuvault.com](mailto
 | Backups in your own Azure storage account | | Yes | Yes |
 | Backup history | Up to 30 days | 7 days to 365 days, or forever | 7 days to 365 days, or forever |
 | Compare backups and detect drift | Yes | Yes | Yes |
+| [Local MCP](/mcp/) | | Yes | Yes |
 | Restore one item as a copy | Yes | Yes | Yes |
 | Restore several items at once | | Yes | Yes |
 | Replace items in place | | Yes | Yes |

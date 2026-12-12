@@ -1,3 +1,6 @@
+import { executionMetadata } from "../../../../main/api/execution-metadata"
+import { McpBackupReader } from "../../../../main/mcp/backup-reader"
+import { McpRequestError } from "../../../../main/mcp/route-adapter"
 import { LOCAL_STORAGE_PREFIX } from "../../../../shared/constants"
 import { isBearerToken } from "../../../../shared/security"
 import { signInLogCode } from "../../../../shared/sign-in-errors"
@@ -87,9 +90,15 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Microsoft returned an invalid sign-in response. Try again." }, { status: 502 })
     }
 
-    const owner = await readOwnedBackup(name => fetch(`https://${storageAccountName}.blob.core.windows.net/${backupStoragePath(name)}`, {
+    const readBackupBlob = (name: string) => fetch(`https://${storageAccountName}.blob.core.windows.net/${backupStoragePath(name)}`, {
       headers: { "x-ms-version": "2021-12-02", Authorization: `Bearer ${accessToken}` },
-    }), backupId, tenantId, storageAccountName)
+      ...(executionMetadata.getStore()?.trigger === "mcp" ? { signal: request.signal } : {}),
+    })
+    const owner = await readOwnedBackup(readBackupBlob, backupId, tenantId, storageAccountName)
+    if (executionMetadata.getStore()?.trigger === "mcp") {
+      const inventory = McpBackupReader.fromOwnership(backupId, owner, readBackupBlob)
+      return NextResponse.json(await inventory.details(body.folder, body.offset, body.limit))
+    }
     if (!owner.ok) return NextResponse.json({ error: owner.error }, { status: owner.status })
     if (owner.metadata?.LargeItems) {
       const read = async (name: string) => {
@@ -138,6 +147,11 @@ export async function POST(request: NextRequest) {
       totalPolicies: ordered.reduce((sum, group) => sum + group.policies.length, 0),
     })
   } catch (error) {
+    if (executionMetadata.getStore()?.trigger === "mcp") {
+      return error instanceof McpRequestError
+        ? NextResponse.json({ error: error.message }, { status: error.status })
+        : NextResponse.json({ error: "The backup inventory could not be read." }, { status: 500 })
+    }
     if (error instanceof BlobListError) console.error("blob_request_failed", "backup contents listing", error.status)
     else console.error("List backup contents error:", error)
     return NextResponse.json(

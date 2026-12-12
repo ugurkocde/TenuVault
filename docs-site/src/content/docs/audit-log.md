@@ -7,6 +7,8 @@ The audit log is TenuVault's own operation history. It is not a complete Microso
 
 The audit log records the actions TenuVault performs for a tenant: backups, downloads, restores, reverts, baseline deployments and change set applies and rollbacks. Each job records what ran, which identity ran it and the result. The log is stored with the tenant’s backups, in your own storage.
 
+An operation started through the [Local MCP](/mcp/) uses the same audit trail. The MCP client receives an action ID for correlation. Client names and AI-provided reasons are unverified and stay out of the tenant audit entry. Read requests, denials and expired requests appear in **Local MCP → Recent activity** for this app session.
+
 ## What is recorded
 
 | Action | Event type | Recorded when |

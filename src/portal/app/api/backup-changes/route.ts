@@ -1,3 +1,4 @@
+import { executionMetadata } from "../../../../main/api/execution-metadata"
 import { LOCAL_STORAGE_PREFIX } from "../../../../shared/constants"
 import { backupStoragePath, isLargeBackup, LARGE_BACKUP_CONTAINER, LARGE_STORAGE_UNAVAILABLE } from "../../../../shared/backup-storage"
 import { backupFoldersIn, isFailedItemBackup, parseBackupName } from "../../../../shared/intune/backup-names"
@@ -20,6 +21,7 @@ const BACKUP_ID = /^backup-(?:large-)?\d{4}-\d{2}-\d{2}-\d{6}$/
  * Only types both backups hold are compared.
  */
 export async function POST(request: NextRequest) {
+  const mcp = executionMetadata.getStore()?.trigger === "mcp"
   const body = await request.json().catch(() => ({}))
   const { tenantId, appId, clientSecret, storageAccountName, backupId } = body as Record<string, string | undefined>
   const local = typeof storageAccountName === "string" && storageAccountName.startsWith(LOCAL_STORAGE_PREFIX)
@@ -49,8 +51,9 @@ export async function POST(request: NextRequest) {
     const readBlob = (name: string) => fetch(`https://${storageAccountName}.blob.core.windows.net/${backupStoragePath(name)}`, {
       headers: { "x-ms-version": "2021-12-02", Authorization: `Bearer ${accessToken}` },
     })
-    const owned = await readOwnedBackup(readBlob, backupId, tenantId)
+    const owned = await readOwnedBackup(readBlob, backupId, tenantId, mcp ? storageAccountName : undefined)
     if (!owned.ok) return NextResponse.json({ error: isLargeBackup(backupId) ? `${LARGE_STORAGE_UNAVAILABLE} ${owned.error}` : owned.error }, { status: owned.status })
+    if (mcp && !owned.owned) return NextResponse.json({ error: "The backup does not identify this tenant." }, { status: 403 })
     const current = owned.metadata as BackupFingerprint | null
     if (!current || !comparable(current)) {
       return NextResponse.json({ error: "This backup was made by an older version of TenuVault or did not finish, so its changes cannot be listed.", code: "NOT_COMPARABLE" }, { status: 409 })
@@ -69,11 +72,14 @@ export async function POST(request: NextRequest) {
     for (const id of older.slice(0, MAX_BASELINE_READS)) {
       // A shared container also holds other tenants' backups; only this tenant's are compared,
       // placed as the backup list places them. A backup that cannot be placed is skipped.
-      const candidate = await readOwnedBackup(readBlob, id, tenantId)
-      const metadata = candidate.ok ? candidate.metadata as BackupFingerprint | null : null
+      const candidate = await readOwnedBackup(readBlob, id, tenantId, mcp ? storageAccountName : undefined)
+      const metadata = candidate.ok && (!mcp || candidate.owned) ? candidate.metadata as BackupFingerprint | null : null
       if (metadata && comparable(metadata) && search.add({ id, metadata })) break
     }
     const { changes, comparedWith, baselineByFolder, unknownTypes, legacyReadFailure } = search.result()
+    if (mcp) {
+      return NextResponse.json({ backupId, comparedWith, baselineByFolder, warnings, unknownTypes, legacyReadFailure })
+    }
     if (!comparedWith) {
       return NextResponse.json({ backupId, comparedWith: null, changes: [], warnings })
     }

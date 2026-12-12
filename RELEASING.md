@@ -127,8 +127,8 @@ checks:
   must carry a valid Authenticode signature with the publisher in
   `AZURE_TRUSTED_SIGNING_PUBLISHER_NAME`, all with the same certificate subject. The x64 MSI
   installs silently for all users, is checked and removed, then the x64 NSIS installer installs
-  silently for the current user; on both installations `TenuVault.exe` and
-  `resources/app-backup/TenuVault.Capture.exe` must be signed by that publisher, and the
+  silently for the current user. On both installations `TenuVault.exe`,
+  `resources/app-backup/TenuVault.Capture.exe` and `resources/mcp/tenuvault-mcp.exe` must be signed by that publisher, and the
   installed app by the installers' subject. On `macos-latest` the app in every published disk
   image and update zip (both architectures) must pass `codesign --verify --deep --strict` with
   a Developer ID Application authority of Team ID `D259ULY2B4`, carry a stapled notarization
@@ -254,6 +254,80 @@ changes reach nightly users first.
 
 The audit log (viewing, searching, exporting and removing old entries) is Pro and MSP. Every
 plan records events; Community sees a locked preview on the Audit Log page.
+
+## Verify the local MCP server
+
+Build the native bridge on each packaging runner with Go from `native/mcp-bridge/go.mod`. The two architecture folders are shared by targets, so build the intended platform immediately before packaging. The build checks both executable format and processor type.
+
+```sh
+(cd native/mcp-bridge && go vet ./... && go test ./...)
+node scripts/build-mcp-bridge.mjs --all-arches
+npm run smoke:mcp
+npm run build
+npm run build:lab
+npm run test:release-bundle
+```
+
+The smoke test runs the compiled stdio bridge against an isolated loopback server and fixture tenant for both channels. It checks discovery under a temporary home, the real MCP handshake, tool availability, Windows manifest capture, approval denial, reconnection, entitlement expiry and shutdown. With `TENUVAULT_SMOKE_APP` set to the **executable** inside an unpacked app, it runs that app's packaged bridge. Run it on the runner's native architecture. Also run the normal desktop smoke suite with its disposable profile. The Community check verifies that MCP starts off and refuses activation.
+
+### macOS bridge
+
+For each signed Apple silicon and Intel app, verify the outer application and the bridge. Check for a Developer ID Application authority, Team ID `D259ULY2B4` on both and the hardened runtime flag on the bridge. The nightly installer verification also checks Gatekeeper and the stapled ticket.
+
+```sh
+app="dist/mac-arm64/TenuVault.app"
+bridge="$app/Contents/Resources/mcp/tenuvault-mcp"
+codesign --verify --deep --strict "$app"
+codesign --verify --strict "$bridge"
+codesign -dv --verbose=4 "$app" 2>&1
+codesign -dv --verbose=4 "$bridge" 2>&1
+file "$bridge"
+node scripts/check-fuses.cjs "$app/Contents/MacOS/TenuVault"
+TENUVAULT_SMOKE_APP="$PWD/$app/Contents/MacOS/TenuVault" npm run smoke:mcp
+```
+
+### Windows bridge
+
+Check both x64 and arm64 unpacked directories. The script verifies the Authenticode signature and matching publisher for the application, capture helper and MCP bridge. The installed MSI and NSIS copies go through the same signature checks during nightly verification.
+
+```powershell
+foreach ($directory in @("dist/win-unpacked", "dist/win-arm64-unpacked")) {
+    ./scripts/check-capture-signatures.ps1 -AppDirectory $directory -ExpectedPublisher $env:AZURE_TRUSTED_SIGNING_PUBLISHER_NAME
+    Get-AuthenticodeSignature -LiteralPath (Join-Path $directory "resources/mcp/tenuvault-mcp.exe")
+}
+$env:TENUVAULT_SMOKE_APP = (Resolve-Path "dist/win-unpacked/TenuVault.exe").Path
+npm run smoke:mcp
+Remove-Item Env:TENUVAULT_SMOKE_APP
+```
+
+### Verify external clients
+
+After `npm run build` and the bridge build, run `npm run smoke:mcp:setup` in a graphical session. On Linux use `xvfb-run -a npm run smoke:mcp:setup`. The built renderer and preload drive the setup service with fictional tenants in a temporary Electron profile. The check cancels once, then confirms an installation into Copilot Global, runs the self-test, calls the configured bridge through the SDK and verifies tenant isolation and activity. It denies a backup, defers and reopens a restore, and checks that a confirmed replacement reaches the simulated write route only once. It then resets read-only access, removes the entry and stops sharing. Use the development Electron executable for this check. Packaged release builds keep their inspector fuses disabled.
+
+`npm run smoke:mcp:clients` runs the clients whose absolute executable paths you supply. It requires at least one path. Use a disposable machine or test account, trusted binaries and the built bridge. Set `TENUVAULT_SMOKE_APP` as above to exercise the copy inside an unpacked app.
+
+```sh
+TV_MCP_TEST_CODEX="$(command -v codex)" \
+TV_MCP_TEST_CLAUDE="$(command -v claude)" \
+TV_MCP_TEST_COPILOT="$(command -v copilot)" \
+npm run smoke:mcp:clients
+```
+
+| Variable | What the check verifies |
+| --- | --- |
+| `TV_MCP_TEST_CODEX` | Installs via the Codex CLI, checks tenant isolation, backup reads and policy redaction through Codex app-server, switches to guarded actions, denies a backup and returns to read-only. Uses `codex exec` with a loopback Responses API to verify what reaches the model and then removes the entry. |
+| `TV_MCP_TEST_CHATGPT_CODEX` | Uses the same checks with the Codex executable bundled in ChatGPT desktop and a TOML installation. On macOS look under `ChatGPT.app/Contents/Resources/codex-cli/bin/`. |
+| `TV_MCP_TEST_CLAUDE` and `TV_MCP_TEST_COPILOT` | Uses Claude Code or GitHub Copilot CLI with a deterministic loopback model. Checks the tenant list and redacted policy in model requests and rejects an excluded tenant, access token or sensitive test value. Also checks Copilot's manual installation command. |
+| `TV_MCP_TEST_CURSOR` | Enables the server with Cursor CLI, checks all 11 read tools, confirms the two additional tools in guarded mode and checks removal. |
+| `TV_MCP_TEST_VSCODE` | Gives VS Code's `code --add-mcp` the generated definition, then calls the saved server through the MCP SDK. |
+| `TV_MCP_TEST_DEVIN` | Checks the installation with Devin CLI and runs the command it reports through the SDK. |
+| `TV_MCP_TEST_MCPB` | Uses Anthropic's `mcpb` CLI to unpack and validate the exported Claude Desktop extension and calls its embedded executable through the SDK. |
+
+These checks use temporary profiles, a fictional tenant, an excluded customer and fixture backup data. Run only on a host that can execute the selected clients. The tests do not exercise provider billing, signed-in desktop prompts or a live Microsoft tenant. Validate those separately with approved test accounts. Keep real credentials, tenant data and production AI accounts out of fixtures and captures.
+
+### Check the desktop experience
+
+On disposable user profiles, open **Local MCP** with a covered tenant and a test backup. Confirm that the disclosure explains cloud processing and the selected tenants before activation. Leave a second tenant unchecked and verify that both enumeration and direct access by ID exclude it. Install and remove a client with an existing configuration, verify its other entries and rolling backup, run **Test local server**, request a read and deny a guarded action. Verify a restart, **Repair client paths**, token rotation and the read-only reset after disabling. For Claude Desktop, validate the exported manifest with `mcpb validate manifest.json` and import the platform-specific `.mcpb`. In a trusted test project, check `claude mcp list` and `codex mcp get tenuvault`. Confirm the client sees 11 tools in read-only mode and 13 in guarded mode. On an eligible Windows preview PC also check **Register** and **Unregister** for Windows Agent Registry. Verify that changing modes flags a stale registration and that registering again clears the warning. See the [client instructions](docs-site/src/content/docs/mcp/clients.md). Do not use tenant data in screenshots.
 
 ## Verify a signed macOS upgrade
 

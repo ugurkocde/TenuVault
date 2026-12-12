@@ -3,9 +3,13 @@ import { PlanRequired } from "../../../../shared/plans"
 import { NextResponse, type NextRequest } from "next/server"
 import { backupStoragePath } from "../../../../shared/backup-storage"
 import { typeForFolder, restoreCapability, type Item } from "../../../../shared/intune/registry"
+import { checkRestoreManifest, verifySnapshot } from "~/lib/policies/backup-manifest"
+import { mcpGraphGrant, mcpMissingScopesForFolders } from "../../../../main/mcp/restore-guards"
 import { readOwnedBackup } from "~/lib/policies/backup-owner"
 import { validPolicyPath } from "~/lib/policies/restore"
 import { graphCaller } from "~/lib/policies/graph-restore"
+import { identityRestoreBlocker } from "~/lib/policies/identity-order"
+import { executionMetadata } from "../../../../main/api/execution-metadata"
 import { previewIdentityRestore, confirmIdentityRestore } from "../../../../main/restore/dispatch"
 
 async function token(tenantId: string, appId: string, clientSecret: string, scope: string) {
@@ -36,6 +40,20 @@ export async function POST(request: NextRequest) {
     const restore = { path, snapshot, origin: "restore" as const, runId: typeof body.runId === "string" ? body.runId : undefined }
     if (action === "preview") return NextResponse.json(await previewIdentityRestore(graph, restore, operation, body.allowRemoval === true))
     if (typeof body.fingerprint !== "string") throw new Error("Review the exact difference first.")
+    if (executionMetadata.getStore()?.trigger === "mcp") {
+      const checked = checkRestoreManifest(owned.metadata, backupId, [path], false)
+      const entry = checked.ok && checked.manifest?.get(path)
+      if (!entry || entry.id !== body.itemId || entry.hash !== body.hash) {
+        return NextResponse.json({ error: "The backup changed since preview. Preview again." }, { status: 409 })
+      }
+      verifySnapshot(snapshot, entry)
+      const grant = mcpGraphGrant(graphToken)
+      if (grant?.kind !== "delegated" || mcpMissingScopesForFolders([folder], grant).length) {
+        return NextResponse.json({ error: "Check delegated restore access in TenuVault." }, { status: 403 })
+      }
+      const blocker = await identityRestoreBlocker(tenantId)
+      if (blocker) return NextResponse.json({ error: blocker }, { status: 409 })
+    }
     const outcome = await confirmIdentityRestore(graph, restore, body.fingerprint)
     return NextResponse.json({ ...outcome, details: { restoredCount: outcome.success ? 1 : 0, failedCount: !outcome.success && !outcome.partial ? 1 : 0, partialCount: outcome.partial ? 1 : 0, duration: 0, results: [outcome] } })
   } catch (error) {

@@ -1,4 +1,4 @@
-const { readdirSync, readFileSync } = require("node:fs")
+const { existsSync, readdirSync, readFileSync } = require("node:fs")
 const { join } = require("node:path")
 const { runInNewContext } = require("node:vm")
 
@@ -42,7 +42,51 @@ function checkReleaseBundle(root, version = require("../package.json").version) 
   }
 }
 
-module.exports = { checkReleaseBundle, checkPrivilegedRestoreOff }
+// Packaging must never ship without the MCP stdio bridge that extraResources copies
+// from resources/mcp/<arch>. electron-builder's beforePack calls this for every
+// platform and arch (context.arch is the numeric builder-util Arch enum), so an
+// arm64 installer can never silently pick up the x64 binary, or the reverse.
+const MCP_BRIDGE_ARCH_BY_BUILDER_VALUE = { 0: "ia32", 1: "x64", 2: "armv7l", 3: "arm64", 4: "universal" }
+
+// Linux and macOS share a filename. Inspect the executable itself so that
+// switching targets in one checkout cannot silently ship the last build.
+function bridgeMachine(bytes) {
+  if (bytes.length < 64) return
+  if (bytes.readUInt32LE(0) === 0xfeedfacf) {
+    return { 0x01000007: "darwin/x64", 0x0100000c: "darwin/arm64" }[bytes.readUInt32LE(4)]
+  }
+  if (bytes.readUInt32BE(0) === 0x7f454c46 && bytes[4] === 2 && bytes[5] === 1) {
+    return { 0x3e: "linux/x64", 0xb7: "linux/arm64" }[bytes.readUInt16LE(18)]
+  }
+  if (bytes.readUInt16LE(0) === 0x5a4d) {
+    const pe = bytes.readUInt32LE(0x3c)
+    if (pe + 6 <= bytes.length && bytes.readUInt32LE(pe) === 0x4550) {
+      return { 0x8664: "win32/x64", 0xaa64: "win32/arm64" }[bytes.readUInt16LE(pe + 4)]
+    }
+  }
+}
+
+function checkMcpBridgePresent(electronPlatformName, electronArch, mcpResourcesDir = join(__dirname, "..", "resources", "mcp")) {
+  // Tolerate the former (platform, resourcesDir) call shape.
+  if (typeof electronArch === "string" && (electronArch.includes("/") || electronArch.includes("\\"))) {
+    mcpResourcesDir = electronArch
+    electronArch = undefined
+  }
+  const bridgeArch = typeof electronArch === "number"
+    ? MCP_BRIDGE_ARCH_BY_BUILDER_VALUE[electronArch]
+    : (electronArch || process.arch)
+  const bridgeName = electronPlatformName === "win32" ? "tenuvault-mcp.exe" : "tenuvault-mcp"
+  const file = bridgeArch && join(mcpResourcesDir, bridgeArch, bridgeName)
+  if (!file || !existsSync(file)) {
+    throw new Error(`The MCP stdio bridge is missing: resources/mcp/${bridgeArch}/${bridgeName}. Run node scripts/build-mcp-bridge.mjs --all-arches before packaging.`)
+  }
+  const machine = bridgeMachine(readFileSync(file))
+  if (machine !== `${electronPlatformName}/${bridgeArch}`) {
+    throw new Error(`Wrong MCP bridge for ${electronPlatformName}/${bridgeArch}: ${machine ?? "unknown binary"}. Rebuild the bridge for the target platform.`)
+  }
+}
+
+module.exports = { checkReleaseBundle, checkPrivilegedRestoreOff, checkMcpBridgePresent }
 
 if (require.main === module) {
   checkReleaseBundle(process.argv[2] ?? "out")

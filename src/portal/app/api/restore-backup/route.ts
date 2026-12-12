@@ -20,6 +20,29 @@ import { restoreOrder, type Item } from "../../../../shared/intune/registry"
 import { DRILL_PREFIX } from "../../../../shared/intune/drill"
 import { grantedPermissions } from "../../../../shared/services/token"
 import { type NextRequest, NextResponse } from "next/server"
+import { liveStateHash, LiveDriftedError, MCP_LIVE_ABSENT } from "../../../../shared/intune/live-state-hash"
+import { executionMetadata } from "../../../../main/api/execution-metadata"
+import { assignmentBlocker, mcpGraphGrant, mcpMissingScopesForFolders } from "../../../../main/mcp/restore-guards"
+
+/** MCP TOCTOU hashes are honored only for main-process MCP dispatches, never renderer bodies. */
+export function mcpLiveStateHashes(body: { liveStateHashes?: unknown }): Record<string, string> | undefined {
+  if (executionMetadata.getStore()?.trigger !== "mcp") return undefined
+  const raw = body.liveStateHashes
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined
+  const out: Record<string, string> = {}
+  for (const [k, v] of Object.entries(raw)) {
+    if (typeof v === "string" && (/^[a-f0-9]{64}$/.test(v) || v === MCP_LIVE_ABSENT)) out[k] = v
+  }
+  return Object.keys(out).length ? out : undefined
+}
+
+/** Per-item drift check for an MCP replace dispatch; the absent sentinel fails if anything now exists. */
+export function mcpVerifyCurrentFor(mcpExpectedHash: string): (current: Item) => void {
+  return (current: Item) => {
+    if (mcpExpectedHash === MCP_LIVE_ABSENT) throw new LiveDriftedError()
+    if (liveStateHash(current) !== mcpExpectedHash) throw new LiveDriftedError()
+  }
+}
 export async function getAccessToken(tenantId: string, appId: string, clientSecret: string, scope: string, forceRefresh = false) {
   const tokenResponse = await fetch(
     `https://login.microsoftonline.com/${encodeURIComponent(tenantId)}/oauth2/v2.0/token`,
@@ -57,10 +80,10 @@ async function readSnapshot(policyPath: string, storageAccountName: string, stor
   return snapshot
 }
 
-async function restoreSinglePolicy(restorer: Restorer, policyPath: string, storageAccountName: string, storageToken: string, expected?: ManifestEntry, repairToken?: string): Promise<RestoreOutcome> {
+async function restoreSinglePolicy(restorer: Restorer, policyPath: string, storageAccountName: string, storageToken: string, expected?: ManifestEntry, repairToken?: string, verifyCurrent?: (current: Item) => void): Promise<RestoreOutcome> {
   try {
     if (repairToken) return await restorer.repair(policyPath, repairToken)
-    return await restorer.restore(policyPath, await readSnapshot(policyPath, storageAccountName, storageToken, expected))
+    return await restorer.restore(policyPath, await readSnapshot(policyPath, storageAccountName, storageToken, expected), undefined, verifyCurrent)
   } catch (error) {
     return { success: false, path: policyPath, error: error instanceof Error ? error.message : "Unknown error" }
   }
@@ -115,6 +138,20 @@ export async function POST(request: NextRequest) {
     if (targetTenants !== undefined && (!Array.isArray(targetTenants) || !targetTenants.length || targetTenants.length > 50 || mode !== 'copy' || assignments ||
       targetTenants.some((t: any) => !guid.test(t?.tenantId ?? '') || !guid.test(t?.appId ?? '') || String(t.tenantId).toLowerCase() === String(tenantId).toLowerCase()))) {
       return NextResponse.json({ error: 'Choose other connected tenants to copy to. Copies are created without assignments.' }, { status: 400 })
+    }
+
+    const mcp = executionMetadata.getStore()?.trigger === "mcp"
+    const mcpLiveHashes = mcpLiveStateHashes(body)
+    if (mcp) {
+      if (restoreType !== "selective" || selectedPolicies.length > 10 || body.groupResolutions || body.dependencyMappings ||
+          selectedPolicies.some((item: { path: string; repairToken?: string }) => item.repairToken ||
+            (mode === "replace" && !mcpLiveHashes?.[item.path]))) {
+        return NextResponse.json({ error: "Preview the selected policies in TenuVault again." }, { status: 409 })
+      }
+      for (const target of targetTenants ?? [{ tenantId }]) {
+        const blocker = await identityRestoreBlocker(target.tenantId)
+        if (blocker) return NextResponse.json({ error: blocker }, { status: 409 })
+      }
     }
 
     let groupResolutions
@@ -231,7 +268,7 @@ export async function POST(request: NextRequest) {
     const readBlob = (name: string) => fetch(blobUrl(storageAccountName, name), { headers: storageHeaders(storageToken) })
     const owned = await readOwnedBackup(readBlob, backupId, tenantId, storageAccountName)
     if (!owned.ok) return NextResponse.json({ error: owned.error }, { status: owned.status })
-    if (!owned.owned && (mode === 'replace' || assignments)) return NextResponse.json({ error: UNTAGGED_BACKUP }, { status: 400 })
+    if (!owned.owned && (mcp || mode === 'replace' || assignments)) return NextResponse.json({ error: UNTAGGED_BACKUP }, { status: 400 })
     const metadata = owned.metadata
 
     // Correlate the completed operation with its desktop audit event.
@@ -277,7 +314,7 @@ export async function POST(request: NextRequest) {
     const onProgress = (result: RestoreOutcome) => auditProgress.save?.(result)
     const onSubmitted = (result: RestoreOutcome) => auditProgress.submitted?.(result)
     const graph = graphCaller(graphToken, fetch, { tenant: tenantId, refreshToken: () => getAccessToken(tenantId, appId, clientSecret, "https://graph.microsoft.com/.default", true) })
-    const granted = grantedPermissions(graphToken)
+    const granted = mcp ? mcpGraphGrant(graphToken) : grantedPermissions(graphToken)
     const targets: Array<{ restorer: Restorer; graphToken: string; targetTenantId?: string }> = targetTenants
       ? await Promise.all((targetTenants as Array<{ tenantId: string; appId: string }>).map(async (target, index) => {
           const targetToken = await getAccessToken(target.tenantId, target.appId, clientSecret, "https://graph.microsoft.com/.default")
@@ -285,10 +322,12 @@ export async function POST(request: NextRequest) {
           return {
             targetTenantId: target.tenantId.toLowerCase(), graphToken: targetToken,
             restorer: new Restorer(graphCaller(targetToken, fetch, { tenant: target.tenantId, refreshToken: () => getAccessToken(target.tenantId, target.appId, clientSecret, "https://graph.microsoft.com/.default", true) }),
-              { mode: 'copy', assignments: false, prefix: prefix ?? '', crossTenant: true, repairScope: repairScope(target.tenantId), granted: grantedPermissions(targetToken), clientId: target.appId, operationId: correlated, auditProgress: onProgress, auditSubmitted: onSubmitted }),
+              { mode: 'copy', assignments: false, prefix: prefix ?? '', crossTenant: true, repairScope: repairScope(target.tenantId), granted: mcp ? mcpGraphGrant(targetToken) : grantedPermissions(targetToken), clientId: target.appId, operationId: correlated, auditProgress: onProgress, auditSubmitted: onSubmitted }),
           }
         }))
-      : [{ graphToken, restorer: new Restorer(graph, { mode, assignments, ...(prefix ? { prefix } : {}), guardedRunId: typeof body.guardedRunId === "string" ? body.guardedRunId : undefined, approvalContext: requesterContext(graphToken, tenantId, body.justification), repairScope: repairScope(tenantId), granted, clientId: appId, operationId: correlated, auditProgress: onProgress, auditSubmitted: onSubmitted }) }]
+      : [{ graphToken, restorer: new Restorer(graph, { mode, assignments, ...(prefix ? { prefix } : {}),
+        verifyMissing: mcp ? path => { if (mcpLiveHashes?.[path] !== MCP_LIVE_ABSENT) throw new LiveDriftedError() } : undefined,
+        guardedRunId: typeof body.guardedRunId === "string" ? body.guardedRunId : undefined, approvalContext: requesterContext(graphToken, tenantId, body.justification), repairScope: repairScope(tenantId), granted, clientId: appId, operationId: correlated, auditProgress: onProgress, auditSubmitted: onSubmitted }) }]
     try {
       if (dependencyMappings.length) for (const { restorer } of targets) await restorer.mapDependencies(dependencyMappings)
     } catch (error) {
@@ -299,6 +338,27 @@ export async function POST(request: NextRequest) {
     const checked = checkRestoreManifest(metadata, backupId, paths, restoreType !== 'selective')
     if (!checked.ok) return NextResponse.json({ error: checked.error }, { status: 400 })
     const manifest = checked.manifest
+    if (mcp) {
+      // The current backup must match the one the admin reviewed, even if a different
+      // manifest and its matching files have replaced it in the meantime.
+      for (const item of selectedPolicies as Array<{ path: string; id: string; hash: string }>) {
+        const entry = manifest?.get(item.path)
+        if (!entry || entry.id !== item.id || entry.hash !== item.hash) {
+          return NextResponse.json({ error: "The backup changed since preview. Preview again." }, { status: 409 })
+        }
+      }
+      for (const target of targets) {
+        const grant = mcpGraphGrant(target.graphToken)
+        if (grant?.kind !== "delegated" || mcpMissingScopesForFolders(paths.map(path => path.split("/")[1]!), grant).length) {
+          return NextResponse.json({ error: "Check delegated restore access in TenuVault." }, { status: 403 })
+        }
+      }
+      if (assignments) {
+        const snapshots = await mapLimit(paths, 6, path => readSnapshot(path, storageAccountName, storageToken, manifest?.get(path)))
+        const blocker = await assignmentBlocker(graph, snapshots, granted)
+        if (blocker) return NextResponse.json({ error: blocker }, { status: 409 })
+      }
+    }
     let groupsFailed = false
     if (groupResolutions.length) {
       if (groupChanges) {
@@ -357,9 +417,11 @@ export async function POST(request: NextRequest) {
                 eventType: AuditEventType.CONFIG_UPDATED, items: [item],
               })?.finish()
             }
+            const mcpExpectedHash = mcpLiveHashes?.[path]
             const result: RestoreOutcome = backupOnly.get(path) ?? (groupsFailed
               ? { path, success: false, retryable: false, auditUncertain: false, error: "No policies or apps were written. Review the failed Entra group changes and start a new restore." }
-              : await restoreSinglePolicy(restorer, path, storageAccountName, storageToken, manifest?.get(path), eligibleRepairs.find((p: any) => p.path === path)?.repairToken))
+              : await restoreSinglePolicy(restorer, path, storageAccountName, storageToken, manifest?.get(path), eligibleRepairs.find((p: any) => p.path === path)?.repairToken,
+                  mode === "replace" && typeof mcpExpectedHash === "string" ? mcpVerifyCurrentFor(mcpExpectedHash) : undefined))
             auditProgress.save(result)
             auditProgress.save = undefined
             auditProgress.submitted = undefined

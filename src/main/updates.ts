@@ -11,7 +11,7 @@ import { RELEASE_FEED, ReleaseProvider } from "./update-provider"
 const { autoUpdater } = electronUpdater
 const CHECK_EVERY_MS = 6 * 60 * 60 * 1000
 
-type PolicyName = "DisableAutoUpdate" | "DisableSetupDiagnostics"
+type PolicyName = "DisableAutoUpdate" | "DisableSetupDiagnostics" | "DisableLocalMcp"
 
 /** Where macOS keeps the preferences that configuration profiles (MDM) enforce. Only root can write here. */
 export const MANAGED_PREFERENCES = "/Library/Managed Preferences"

@@ -79,7 +79,9 @@ describe("connection health wiring", () => {
 
   it("captures identity changes where the account, reader and tenant profile are written", () => {
     const accountMutations = main.match(/const notifyAccountChange = ([\s\S]*?)\n {2}\}/)?.[1] ?? ""
-    expect(accountMutations).toContain("if (!accounts.get(tenantId)) health.signedOut(tenantId)")
+    const signOut = accountMutations.match(/if \(!accounts\.get\(tenantId\)\) \{([^}]+)\}/)?.[1] ?? ""
+    expect(signOut).toContain("health.signedOut(tenantId)")
+    expect(signOut).toContain("onMcpSignOut?.(tenantId)")
     expect(accountMutations).toContain("else health.connectionsChanged(tenantId)")
     expect(main).toContain("connectionChanged: (tenantId) => health.connectionsChanged(tenantId)")
     expect(host).toContain("credential: backupReader.connectionIdentity(tenantId)!")
