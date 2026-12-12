@@ -1,15 +1,58 @@
 import { spawn } from "node:child_process"
 import { randomBytes, randomUUID } from "node:crypto"
 import { setTimeout as delay } from "node:timers/promises"
+import { scanTextForLeaks } from "./redaction.mjs"
 
 export const ADMIN_GROUP = "TenuVault Intune Admins"
 export const RUN_TAG = "tenuvault-recording-run"
 const GRAPH = "https://graph.microsoft.com/beta"
 const ARM = "https://management.azure.com"
-const OWNER = "8e3af657-a8ff-443c-a75c-2fe8c4bcb635"
+const CONTRIBUTOR = "b24988ac-6180-42a0-ab88-20f7382dd24c"
+const RBAC_ADMIN = "f58310d9-a9f6-439a-9e8d-f62e7b41a168"
+const STORAGE_BLOB_DATA_CONTRIBUTOR = "ba92f5b4-2d11-453d-a403-e96b0029c9fe"
+const READER = "acdd72a7-3385-48ef-bd42-f606fba81ae7"
 const UUID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
 
 export class SetupError extends Error {}
+
+export function findCaptureLeaks(text, maskTargets) {
+  const findings = new Set()
+  const lower = text.toLowerCase()
+  const { tenantId, subscriptionId, tenantName, subscriptionName, userEmail, verifiedDomains = [], domainPrefixes = [] } = maskTargets
+  for (const value of [tenantId, subscriptionId, tenantName, subscriptionName, userEmail, ...verifiedDomains]) {
+    const target = value?.trim().toLowerCase()
+    if (target?.length >= 4 && lower.includes(target)) findings.add("mask-target")
+  }
+  for (const value of domainPrefixes) {
+    const prefix = value.trim().toLowerCase()
+    if (prefix.length < 4) continue
+    const escaped = prefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+    if (new RegExp(`(?<![\\p{L}\\p{N}_])${escaped}(?![\\p{L}\\p{N}_])`, "u").test(lower)) findings.add("domain-prefix")
+  }
+  for (const { kind } of scanTextForLeaks(text).findings) {
+    if (["email", "secret", "metadata"].includes(kind)) findings.add(kind)
+  }
+  return [...findings]
+}
+
+export function recorderRoleAssignments(subscriptionId, principalId, groupId) {
+  if (typeof groupId !== "string" || !UUID.test(groupId)) throw new SetupError("The Intune admin group ID is invalid.")
+  const authorization = `/subscriptions/${subscriptionId}/providers/Microsoft.Authorization`
+  const roleIds = `{${STORAGE_BLOB_DATA_CONTRIBUTOR}, ${READER}}`
+  const condition = [["write", "Request"], ["delete", "Resource"]].map(([action, source]) =>
+    `((!(ActionMatches{'Microsoft.Authorization/roleAssignments/${action}'})) OR (`
+    + `@${source}[Microsoft.Authorization/roleAssignments:RoleDefinitionId] ForAnyOfAnyValues:GuidEquals ${roleIds} AND `
+    + `@${source}[Microsoft.Authorization/roleAssignments:PrincipalId] ForAnyOfAnyValues:GuidEquals {${groupId}}))`
+  ).join(" AND ")
+  return [CONTRIBUTOR, RBAC_ADMIN].map(role => ({
+    id: `${authorization}/roleAssignments/${randomUUID()}`,
+    body: { properties: {
+      roleDefinitionId: `${authorization}/roleDefinitions/${role}`,
+      principalId, principalType: "User",
+      ...(role === RBAC_ADMIN ? { condition, conditionVersion: "2.0" } : {}),
+    } },
+  }))
+}
 
 export function childEnvironment(overrides = {}) {
   const env = { ...process.env, ...overrides }
@@ -158,14 +201,13 @@ export async function provisionDemoContext(ctx) {
     await graph(ctx, "Add the temporary user to the Intune admin group", "post", `/groups/${ctx.groupId}/members/$ref`, { body: {
       "@odata.id": `${GRAPH}/directoryObjects/${ctx.createdUserId}`,
     } })
-    const scope = `/subscriptions/${ctx.subscriptionId}`
-    ctx.roleAssignmentId = `${scope}/providers/Microsoft.Authorization/roleAssignments/${randomUUID()}`
-    await az("Assign temporary subscription Owner", [
-      "rest", "--method", "put", "--url", roleAssignmentUrl(ctx), "--subscription", ctx.subscriptionId,
-    ], { body: { properties: {
-      roleDefinitionId: `${scope}/providers/Microsoft.Authorization/roleDefinitions/${OWNER}`,
-      principalId: ctx.createdUserId, principalType: "User",
-    } } })
+    ctx.roleAssignmentIds = []
+    for (const { id, body } of recorderRoleAssignments(ctx.subscriptionId, ctx.createdUserId, ctx.groupId)) {
+      ctx.roleAssignmentIds.push(id)
+      await az("Assign temporary subscription roles", [
+        "rest", "--method", "put", "--url", roleAssignmentUrl(id), "--subscription", ctx.subscriptionId,
+      ], { body })
+    }
     await delay(10_000)
     user = { displayName }
   }
@@ -174,8 +216,8 @@ export async function provisionDemoContext(ctx) {
   return ctx
 }
 
-function roleAssignmentUrl(ctx) {
-  return `${ARM}${ctx.roleAssignmentId}?api-version=2022-04-01`
+function roleAssignmentUrl(id) {
+  return `${ARM}${id}?api-version=2022-04-01`
 }
 
 async function findResourceGroup(ctx) {
@@ -253,9 +295,9 @@ export async function cleanupDemoContext(ctx) {
         { missing: true, timeout: 900_000 })
     })
   }
-  if (ctx.createdUserId && ctx.roleAssignmentId) {
-    await attempt("remove the temporary subscription role", () => az("Remove the temporary subscription role", [
-      "rest", "--method", "delete", "--url", roleAssignmentUrl(ctx), "--subscription", ctx.subscriptionId,
+  for (const id of ctx.roleAssignmentIds ?? []) {
+    await attempt("remove a temporary subscription role", () => az("Remove a temporary subscription role", [
+      "rest", "--method", "delete", "--url", roleAssignmentUrl(id), "--subscription", ctx.subscriptionId,
     ], { missing: true }))
   }
   if (ctx.createdUserId) {

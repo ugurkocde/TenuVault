@@ -1,10 +1,9 @@
 import { createHash } from "node:crypto"
 import { createReadStream } from "node:fs"
-import { copyFile, mkdtemp, rename, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, rename, rm, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { basename, join, resolve } from "node:path"
 import { spawnSync } from "node:child_process"
-import { fileURLToPath } from "node:url"
 import { findVideoTools } from "./lib/recorder.mjs"
 
 const approvedHash = "1276d33a2058d9dad898e35f350e1ea8b92ba25db7f547ea2e53a9debbaa68f7"
@@ -243,7 +242,7 @@ function run(cmd, args, options = {}) {
   return result.stdout
 }
 
-async function render(source, output, screenshots) {
+async function render(source, output) {
   const hash = createHash("sha256")
   for await (const chunk of createReadStream(source)) hash.update(chunk)
   if (hash.digest("hex") !== approvedHash) throw new Error("This edit requires the approved v1 recording. The input SHA-256 differs.")
@@ -337,8 +336,7 @@ async function render(source, output, screenshots) {
     for (const suffix of [".mp4", ...Object.keys(docs)]) {
       await rename(join(staging, baseName + suffix), join(output, baseName + suffix))
     }
-    await rename(join(staging, "poster.png"), join(output, baseName + "-poster.png"))
-    for (const [name] of stills.slice(1)) await copyFile(join(staging, name), join(screenshots, name))
+    for (const [name] of stills) await rename(join(staging, name), join(output, `${baseName}-${name}`))
     console.log(`Rendered ${frame} frames (${frame / fps} seconds) to ${output}`)
   } finally {
     await rm(staging, { recursive: true, force: true })
@@ -347,4 +345,4 @@ async function render(source, output, screenshots) {
 
 const [source = join(homedir(), "tenuvault-videos", "azure-storage-setup-v1.mp4")] = process.argv.slice(2)
 const sourcePath = resolve(source)
-await render(sourcePath, resolve(sourcePath, ".."), fileURLToPath(new URL("./screenshots/", import.meta.url)))
+await render(sourcePath, resolve(sourcePath, ".."))

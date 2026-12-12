@@ -6,7 +6,7 @@ import { dirname, join, resolve } from "node:path"
 import { parseArgs } from "node:util"
 import { chromium } from "playwright"
 import {
-  assertResourceGroupAbsent, cleanupDemoContext, inspectAzure, provisionDemoContext, resolveAzureRegion, SetupError, verifyStorageAccount,
+  assertResourceGroupAbsent, cleanupDemoContext, findCaptureLeaks, inspectAzure, provisionDemoContext, resolveAzureRegion, SetupError, verifyStorageAccount,
 } from "./lib/azure-env.mjs"
 import { buildOverlayInitScript, pause } from "./lib/overlay.mjs"
 import { signInToAzurePortal } from "./lib/portal-auth.mjs"
@@ -119,6 +119,7 @@ async function publishCapture(videoPath, stagedStills, config) {
 
 async function run(config) {
   const chapters = []
+  const auditText = []
   const accountName = `tenuvaultdemostore${randomBytes(3).toString("hex")}`
   let ctx
   let display
@@ -192,6 +193,7 @@ async function run(config) {
         "--no-default-browser-check", "--ozone-platform=x11", "--force-device-scale-factor=1", "--lang=en-US"],
     })
     const page = browser.pages()[0] ?? await browser.newPage()
+    let activePage = page
     page.setDefaultTimeout(12_000)
     await signInToAzurePortal(page, { tenantId: ctx.tenantId, ...ctx.credentials })
     ctx.credentials = {}
@@ -205,6 +207,13 @@ async function run(config) {
     capture = await startRecording({ ...display, fps: config.fps, outputPath: videoPath, ffmpeg: tools.ffmpeg })
     const mark = async id => {
       chapters.push({ id, seconds: Number(capture.timestamp().toFixed(3)) })
+      for (const frame of activePage.frames()) {
+        try {
+          auditText.push(await frame.evaluate(() => document.body?.innerText ?? ""))
+        } catch (error) {
+          if (!frame.isDetached() && !/execution context was destroyed|cannot find context/i.test(String(error))) throw error
+        }
+      }
       // Keep the chapter on screen while mouse movement and captured frames settle.
       await pause(900)
     }
@@ -222,6 +231,7 @@ async function run(config) {
     checkSignal()
     await app.show()
     const { page: desktop } = app
+    activePage = desktop
     await ensureFullscreen(desktop, "TenuVault")
     await desktop.evaluate(() => window.__tvOverlay.setCaption({ step: "Step 10 of 10", title: "Choose Azure storage in TenuVault",
       detail: "Open Sign-in, change storage, and confirm access.", position: "bottom-center" }))
@@ -244,9 +254,13 @@ async function run(config) {
     const verification = await verifyStorageAccount(ctx.resourceGroupName, accountName, ctx.groupId, ctx.subscriptionId)
     const media = await extractStills(videoPath, chapters, stillsWork, tools)
     const containerCheck = realCheck ? (await realCheck ? "created-or-present" : "unconfirmed") : "not-requested"
-    await writeFile(join(stillsWork, "recording-metadata.json"), JSON.stringify({
+    const metadata = JSON.stringify({
       ...media, fps: config.fps, chapters, verification, desktopAccessCheck: "fixture", containerCheck,
-    }, null, 2) + "\n", { mode: 0o600 })
+    }, null, 2) + "\n"
+    await writeFile(join(stillsWork, "recording-metadata.json"), metadata, { mode: 0o600 })
+    if (findCaptureLeaks(auditText.join("\n"), ctx.maskTargets).length || findCaptureLeaks(metadata, ctx.maskTargets).length) {
+      throw new SetupError("The capture leak check found unredacted tenant details. Nothing was published.")
+    }
     checkSignal()
     finalMedia = { videoPath, media }
   } catch (error) {

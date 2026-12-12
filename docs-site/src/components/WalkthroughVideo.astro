@@ -7,14 +7,14 @@ import {
 } from '../lib/walkthrough-embed.mjs';
 import type { WalkthroughEmbedOptions } from '../lib/walkthrough-embed';
 
-interface Props extends WalkthroughEmbedOptions {
+interface Props extends Omit<WalkthroughEmbedOptions, 'transcriptHtml'> {
   transcriptMarkdown?: string;
 }
 
-const { transcriptMarkdown, transcriptHtml, ...options } = Astro.props;
+const { transcriptMarkdown, ...options } = Astro.props;
 const markup = renderWalkthroughEmbed({
   ...options,
-  transcriptHtml: transcriptHtml ?? formatTranscriptHtml(transcriptMarkdown ?? '', options.disclosureLine),
+  transcriptHtml: formatTranscriptHtml(transcriptMarkdown ?? '', options.disclosureLine),
 });
 ---
 

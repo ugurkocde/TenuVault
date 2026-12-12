@@ -11,7 +11,7 @@ const exec = promisify(execFile)
 const baseName = "azure-storage-setup-v2"
 const legacyEditor = "tools/setup-videos/edit-azure-storage-setup-v2.mjs"
 const editorPath = resolve(import.meta.dirname, "../../..", legacyEditor)
-const historicalEditorSha256 = "6ed1768fc1d78d739f63f4456419e182a41ed2a1e52aa779eca2d89f8b22d39b"
+const historicalEditorSha256 = "ee11615ddd376501575a86ba7f4f3b7b1375bf82b0a91b93f7fa6f2aa27ed8f3"
 
 /** @type {ScenarioSpec} */
 export const scenario = {
