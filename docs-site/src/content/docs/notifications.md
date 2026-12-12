@@ -267,13 +267,15 @@ The watcher uses one webhook, one Teams Workflows URL and one list of mail recip
 * Click **Update watcher** on the **Azure watcher** card of the **Alerts** tab. TenuVault writes `alerts.json` in the `tenuvault-notification-state` container using your sign-in. Your account needs Storage Blob Data Contributor there. Turn on **Update the watcher whenever its settings change** to keep it current as you edit alerts, channels, change watching or the Teams layout. The watcher reads updates on its next run.
 * You can also click **Copy for Azure watcher**, save the text as a JSON file and run the watcher setup with `-AlertRulesPath ./alerts.json`. The script first checks that `runbooks/Invoke-TenuVaultNotificationCheck.ps1` sits next to it and says where to put it when it does not, then validates the file before writing it to Azure.
 
-If the card says **Needs a setup rerun**, use the current setup script to update the runbook and let it run once. The current runbook reads older alert files and uses the Automation variable `TenuVaultAlertRules` when `alerts.json` does not exist. With no file and no variable rules, it sends every watcher event to the configured Azure destinations.
+To upgrade an existing Azure watcher to runbook 1.6.1, rerun the current setup script with your existing settings and let the watcher run once. The runbook reads older alert files. If both `alerts.json` and its last validated copy are absent, it checks the legacy Automation variable `TenuVaultAlertRules`. With no rules, it sends every watcher event to the configured Azure destinations.
 
 The file contains the alert rules, destination channel IDs, actor visibility, change filters and Teams card layout. Destination credentials stay in Azure. Each destination is associated with one desktop channel. The app lists alerts it left out in whole or in part if they have no bound Azure channel or use additional unbound remote channels.
 
 Removing or turning off the last alert that uses an Azure destination pauses sends. You can also select **Pause watcher** on any plan. The watcher still writes a heartbeat while paused. Select **Resume watcher** on Pro or MSP to send alerts again.
 
-If the file is unreadable, empty or invalid, the watcher warns in the job output and uses its last validated file. If it has no validated copy, it suspends sends and records the error in its heartbeat. Use **Check now** to refresh the Azure watcher card after a run. A setup rerun with no `-AlertRulesPath` keeps the saved file. Passing `-AlertRulesPath ''` removes it and restores the fallback to setup variables.
+If the file is missing, unreadable, empty or invalid, the watcher can use its last validated copy. The heartbeat shows the configuration warning alongside any delivery failure that exhausts retries or an error that stops the job. If the file is unreadable or invalid and there is no usable copy, the watcher suspends sends. Use **Check now** to refresh the Azure watcher card after a run.
+
+A setup rerun without `-AlertRulesPath` keeps the saved rules. Passing `-AlertRulesPath ''` removes `alerts.json`, `alerts-last-good.json` and the legacy rules. This sends every watcher event to every configured destination. Use **Pause watcher** to stop sends. Setup and the watcher use the same lease on `state.json` when changing the rules. If a job holds the lease, wait for it to finish and retry setup.
 
 ### If the watcher itself breaks
 

@@ -1,4 +1,5 @@
 import { BACKUP_ASSIGNED_GROUPS_FILE, BACKUP_OWNER_FILE, BACKUP_RUN_RECORD_FILE } from "../../shared/constants"
+import { hasCompleteMembership, parseAssignedGroupsFile } from "../../shared/intune/assigned-groups"
 import { largeIndexes, type LargeEntry } from "../../shared/large-backup"
 import { typeForFolder, type Item } from "../../shared/intune/registry"
 import { backupTypeUse } from "../../shared/services/backup-use"
@@ -13,6 +14,8 @@ export interface VerifiedHalf {
   blobs: Map<string, string>
   listing: Awaited<ReturnType<BlobWriter["listFolder"]>>
   counts: Map<string, number>
+  /** Authenticated group snapshots with a full member list or a dynamic rule. */
+  completeGroups?: string[]
 }
 
 /** Conflicting manifest evidence invalidates the entire retention plan. */
@@ -27,8 +30,10 @@ export async function verifyHalf(storage: BlobWriter, prefix: string, manifest: 
   const receiptIdentity = (evidence: unknown[]) => retentionIdentity([prefix, ...evidence, keyFingerprint])
   const listedIdentity = progress && listedIdentities.every(([, etag]) => etag) && remaining.size === listing.blobs.length
     ? receiptIdentity([manifest, expectedOwner, listedIdentities]) : undefined
-  if (listedIdentity && progress?.complete?.identity === listedIdentity) {
-    return { blobs: new Map(listing.etags), listing, counts: new Map(progress.complete.counts) }
+  // Older receipts did not record group coverage. Re-read those files once.
+  if (listedIdentity && progress?.complete?.identity === listedIdentity &&
+    (manifest?.AssignedGroups === undefined || progress.complete.completeGroups !== undefined)) {
+    return { blobs: new Map(listing.etags), listing, counts: new Map(progress.complete.counts), completeGroups: progress.complete.completeGroups }
   }
   // A sealed read is reusable only if it was opened with the keyring in the receipt.
   let unmatchedAuthentication = 0
@@ -54,13 +59,17 @@ export async function verifyHalf(storage: BlobWriter, prefix: string, manifest: 
   if (expectedOwner?.kind === "found" && JSON.stringify(await read(BACKUP_OWNER_FILE)) !== JSON.stringify(expectedOwner.value)) reject(BACKUP_OWNER_FILE)
   if (expectedOwner?.kind === "missing" && remaining.has(prefix + BACKUP_OWNER_FILE)) reject(BACKUP_OWNER_FILE)
   if (manifest?.Items !== undefined && (!manifest.Items || typeof manifest.Items !== "object" || Array.isArray(manifest.Items))) reject("metadata.json")
+  let completeGroups: string[] | undefined
   if (manifest?.AssignedGroups !== undefined) {
-    const entry = manifest.AssignedGroups as { file?: unknown; sha256?: unknown } | null
+    const entry = manifest.AssignedGroups as { file?: unknown; sha256?: unknown; count?: unknown } | null
     if (entry?.file !== BACKUP_ASSIGNED_GROUPS_FILE || typeof entry.sha256 !== "string") {
       mismatch(BACKUP_ASSIGNED_GROUPS_FILE)
     } else {
-      await read(BACKUP_ASSIGNED_GROUPS_FILE)
+      const data = await read(BACKUP_ASSIGNED_GROUPS_FILE)
       authenticate(BACKUP_ASSIGNED_GROUPS_FILE, entry.sha256)
+      const parsed = parseAssignedGroupsFile(data)
+      if (!parsed || Object.keys(parsed.groups).length !== entry.count) return mismatch(BACKUP_ASSIGNED_GROUPS_FILE)
+      completeGroups = Object.values(parsed.groups).filter(hasCompleteMembership).map(group => group.id)
     }
   }
   const counts = new Map<string, number>()
@@ -164,8 +173,8 @@ export async function verifyHalf(storage: BlobWriter, prefix: string, manifest: 
     if (!outcome || typeof outcome.Folder !== "string" || (outcome.Saved !== undefined && outcome.Saved !== (counts.get(outcome.Folder) ?? 0))) reject("metadata.json outcomes")
   }
   if (progress && listedIdentity && unmatchedAuthentication === 0 && [...blobs].every(([name, etag]) => listing.etags.get(name) === etag)) {
-    progress.complete = { identity: listedIdentity, counts: [...counts] }
+    progress.complete = { identity: listedIdentity, counts: [...counts], completeGroups }
     progress.files = {}
   }
-  return { blobs, listing, counts }
+  return { blobs, listing, counts, completeGroups }
 }

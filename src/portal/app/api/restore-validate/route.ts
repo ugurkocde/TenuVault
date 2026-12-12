@@ -4,6 +4,7 @@ import { decodeXml, listBlobPages } from "~/lib/storage/list"
 import { validPolicyPath } from "~/lib/policies/restore"
 import { validateBackup, type SnapshotRead } from "~/lib/policies/restore-validation"
 import { readOwnedBackup } from "~/lib/policies/backup-owner"
+import { readAssignedGroups } from "~/lib/policies/group-restore"
 import type { Item } from "../../../../shared/intune/registry"
 
 const blobUrl = (storageAccountName: string, name: string) => `https://${storageAccountName}.blob.core.windows.net/${backupStoragePath(name)}`
@@ -37,7 +38,8 @@ export async function POST(request: NextRequest) {
   try {
     const token = await storageToken(tenantId, appId, clientSecret)
 
-    const owned = await readOwnedBackup((name) => fetch(blobUrl(storageAccountName, name), { headers: storageHeaders(token) }), backupId, tenantId)
+    const readBlob = (name: string) => fetch(blobUrl(storageAccountName, name), { headers: storageHeaders(token) })
+    const owned = await readOwnedBackup(readBlob, backupId, tenantId)
     if (!owned.ok) return NextResponse.json({ error: owned.error }, { status: owned.status })
     const metadata = owned.metadata
     const listedPaths: string[] = []
@@ -58,7 +60,7 @@ export async function POST(request: NextRequest) {
     const readSnapshot = async (path: string): Promise<SnapshotRead> => {
       let response: Response
       try {
-        response = await fetch(blobUrl(storageAccountName, path), { headers: storageHeaders(token) })
+        response = await readBlob(path)
       } catch (error) {
         return { ok: false, error: `The backup file could not be read: ${error instanceof Error ? error.message : String(error)}` }
       }
@@ -73,6 +75,13 @@ export async function POST(request: NextRequest) {
     }
 
     const report = await validateBackup({ backupId, metadata, listedPaths, readSnapshot })
+    try {
+      await readAssignedGroups(readBlob, backupId, metadata)
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : "The assigned groups file could not be verified."
+      report.ok = false
+      report.manifest = { ok: false, detail: report.manifest.ok ? detail : `${report.manifest.detail} ${detail}` }
+    }
     return NextResponse.json(report)
   } catch (error) {
     return NextResponse.json({ error: error instanceof Error ? error.message : "The backup validation failed." }, { status: 500 })

@@ -1,5 +1,8 @@
 import { FetchPreconditionError } from "../api/network-error"
 
+/** Graph explicitly refused a request. A timeout or lost response remains ambiguous. */
+export class AppRestoreRejected extends Error {}
+
 const BASE = "https://graph.microsoft.com/beta/deviceAppManagement/mobileApps"
 export type RestoreGraph = (method: "GET" | "POST" | "PATCH", path: string, body?: Record<string, unknown>) => Promise<Record<string, unknown>>
 
@@ -11,28 +14,43 @@ export function restoreGraph(token: () => Promise<string>, fetchImpl: typeof fet
     // Intune's void actions can return 200 with an empty body as well as 204.
     // Their result is verified by subsequent file/app reads in the restore engine.
     const voidResponse = method === "PATCH" || (method === "POST" && /\/contentVersions\/\d+\/files\/[a-f0-9-]{36}\/(?:renewUpload|commit)$/.test(url.pathname))
-    signal.throwIfAborted()
+    const checkBeforeDispatch = () => {
+      // Preserve the unsent evidence across the creation journal boundary. After
+      // fetch starts an abort may already have reached the destination.
+      if (signal.aborted && method === "POST" && url.href === BASE) throw new FetchPreconditionError(signal.reason)
+      signal.throwIfAborted()
+    }
+    checkBeforeDispatch()
     let bearer: string
     try {
       bearer = await token()
     } catch (error) {
-      signal.throwIfAborted()
+      checkBeforeDispatch()
       if (error instanceof FetchPreconditionError) throw error
       throw new FetchPreconditionError(new Error("Microsoft sign-in for the destination failed before any change was sent. Sign in again and retry this restore."))
     }
     try {
       await authorizeDispatch?.()
     } catch (error) {
-      signal.throwIfAborted()
+      checkBeforeDispatch()
       if (error instanceof FetchPreconditionError) throw error
       throw new FetchPreconditionError(error)
     }
-    signal.throwIfAborted()
+    checkBeforeDispatch()
     let response: Response
     try {
       response = await fetchImpl(url.href, { method, redirect: "error", credentials: "omit", headers: { authorization: `Bearer ${bearer}`, "content-type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}), signal: AbortSignal.any([signal, AbortSignal.timeout(60000)]) })
-    } catch (error) { signal.throwIfAborted(); if (error instanceof FetchPreconditionError) throw error; throw new Error("The destination request was interrupted. Retry to reconcile the existing restore; a second app will not be created automatically.") }
-    if (![200, 201, 204].includes(response.status)) { await response.body?.cancel(); throw new Error(`The destination tenant refused the restore request (HTTP ${response.status}). Check Microsoft sign-in, Intune permissions and service availability.`) }
+    } catch (error) {
+      if (error instanceof FetchPreconditionError) throw error
+      signal.throwIfAborted()
+      throw new Error("The destination request was interrupted. Retry to reconcile the existing restore. A second app will not be created automatically.")
+    }
+    if (![200, 201, 204].includes(response.status)) {
+      await response.body?.cancel().catch(() => {})
+      const message = `The destination tenant refused the restore request (HTTP ${response.status}). Check Microsoft sign-in, Intune permissions and service availability.`
+      if (response.status >= 400 && response.status < 500 && response.status !== 408) throw new AppRestoreRejected(message)
+      throw new Error(message)
+    }
     if (response.status === 204) { await response.body?.cancel(); if (voidResponse) return {}; throw new Error("The destination returned no metadata.") }
     const reader = response.body?.getReader()
     if (!reader) { if (voidResponse) return {}; throw new Error("The destination returned no metadata.") }

@@ -75,7 +75,19 @@ function WithStatus({ tenant, plan, children }: { tenant: Tenant; plan: FeatureT
     )
   }
   if (!status.data) return null
-  return <div className="space-y-4">{plan === "community" && (status.data.channels.some((channel) => channel.enabled) || status.data.rules.some((rule) => rule.enabled) || status.data.auditWatch?.enabled || status.data.auditWatch?.conditionalAccess?.enabled) && <PausedOnCommunity />}{children(status.data, refresh)}</div>
+  return (
+    <div className="space-y-4">
+      {plan === "community" && (status.data.channels.some((channel) => channel.enabled) || status.data.rules.some((rule) => rule.enabled) || status.data.auditWatch?.enabled || status.data.auditWatch?.conditionalAccess?.enabled) && <PausedOnCommunity />}
+      {status.data.deliveryQueueFull && (
+        <div role="alert" className="flex items-center gap-3 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100">
+          <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <p className="flex-1">The notification queue is full. New alerts cannot be queued until pending deliveries clear. Check your channels and sign-in.</p>
+          <Button type="button" size="sm" variant="outline" onClick={refresh}>Check again</Button>
+        </div>
+      )}
+      {children(status.data, refresh)}
+    </div>
+  )
 }
 
 /** Whether a tenant ever set anything up, so a tab below a locked preview can show it or stay empty. */

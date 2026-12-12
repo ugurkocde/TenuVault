@@ -299,6 +299,7 @@ export async function POST(request: NextRequest) {
     const checked = checkRestoreManifest(metadata, backupId, paths, restoreType !== 'selective')
     if (!checked.ok) return NextResponse.json({ error: checked.error }, { status: 400 })
     const manifest = checked.manifest
+    let groupsFailed = false
     if (groupResolutions.length) {
       if (groupChanges) {
         // Only resolve groups assigned to an item selected for this run, using verified backup data.
@@ -315,11 +316,14 @@ export async function POST(request: NextRequest) {
       }
       const assignedGroups = groupChanges ? await readAssignedGroups(readBlob, backupId, metadata) : null
       const applied = await applyGroupResolutions(graph, groupResolutions, assignedGroups, granted, tenantId)
-      targets[0]!.restorer.mapGroups(applied.mappings)
       groupResults = applied.results
       groupWarnings = applied.warnings
+      groupsFailed = groupResults.some(group => group.action === "failed")
+      if (!groupsFailed) targets[0]!.restorer.mapGroups(applied.mappings)
     }
 
+    // Keep the normal per-item progress and audit trail, but never fall back to the
+    // source assignments after a requested change failed. A fresh review is required.
     const progress = progressId ? startProgress(progressId, (paths.length + backupOnly.size) * targets.length) : null
     preparationFailed = undefined
     try {
@@ -353,8 +357,9 @@ export async function POST(request: NextRequest) {
                 eventType: AuditEventType.CONFIG_UPDATED, items: [item],
               })?.finish()
             }
-            const result = backupOnly.get(path) ??
-              await restoreSinglePolicy(restorer, path, storageAccountName, storageToken, manifest?.get(path), eligibleRepairs.find((p: any) => p.path === path)?.repairToken)
+            const result: RestoreOutcome = backupOnly.get(path) ?? (groupsFailed
+              ? { path, success: false, retryable: false, auditUncertain: false, error: "No policies or apps were written. Review the failed Entra group changes and start a new restore." }
+              : await restoreSinglePolicy(restorer, path, storageAccountName, storageToken, manifest?.get(path), eligibleRepairs.find((p: any) => p.path === path)?.repairToken))
             auditProgress.save(result)
             auditProgress.save = undefined
             auditProgress.submitted = undefined
