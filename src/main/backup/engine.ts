@@ -36,7 +36,7 @@ import { comparableSnapshot, roleAssignmentSnapshot } from "../../shared/intune/
 import type { BackupItems } from "../../shared/intune/backup-changes"
 import { EVERYTHING, includedTypes, normalizeScope, restorableFolders, type BackupScope } from "../../shared/intune/scope"
 import { backupNeed, canBackUp, DEFAULT_SELECTION, describeRequirement, disabledFolders, MODULES, OMA_SECRET_RESTORE_SCOPE, moduleForFolder, SERVICES_PAGE, signedInOnly, type Requirement, type ServiceSelection, type SignInMode } from "../../shared/services/modules"
-import { extractAssignmentGroupIds, isDynamicGroup, memberTypeFromOData, parseAssignedGroupSnapshot, type AssignedGroupMember, type AssignedGroupsFile } from "../../shared/intune/assigned-groups"
+import { extractAssignmentGroupIds, hasCompleteMembership, isDynamicGroup, parseAssignedGroupsFile, memberTypeFromOData, parseAssignedGroupSnapshot, type AssignedGroupMember, type AssignedGroupsFile } from "../../shared/intune/assigned-groups"
 import { hasGroupReadPermission } from "../../shared/group-access"
 import { grantedPermissions } from "../../shared/services/token"
 import { MAX_ITEM_ERRORS, type BackupNotice, type BackupResults, type BackupTypeResult } from "../../shared/backup-results"
@@ -1319,18 +1319,20 @@ export class BackupEngine {
       }
     }, network.signal)
 
+    let groupWarning = false
     if (!isLargeBackup(backupFolder) && referencedGroupIds.size > 0) {
       const readWarning = "Referenced Entra groups were not backed up: add GroupMember.Read.All (or Group.Read.All) to capture assigned group snapshots. Policies and apps were backed up normally."
       if (hasGroupReadPermission(lastToken ? readGrant(lastToken) ?? granted : granted) === false) {
+        groupWarning = true
         this.write(job, readWarning, "warning")
       } else {
         const session = new GraphSession(fetchImpl, graphToken, network, { isolated: true, grantForToken: readGrant })
         const groups: AssignedGroupsFile["groups"] = {}
         const warnings = new Set<string>()
-        const warn = (message: string, level: "info" | "warning" = "warning") => {
+        const warn = (message: string) => {
           if (warnings.has(message)) return
           warnings.add(message)
-          this.write(job, message, level)
+          this.write(job, message, "warning")
         }
         let refused = false
         const memberLimit = 10_000
@@ -1354,13 +1356,13 @@ export class BackupEngine {
                       continue
                     }
                     const memberId = normalizeGuid(member.id)
-                    members.set(memberId, { id: memberId, type: memberTypeFromOData(member["@odata.type"]) })
-                    if (members.size === memberLimit) {
+                    if (members.size === memberLimit && !members.has(memberId)) {
                       group.membersIncomplete = true
                       break
                     }
+                    members.set(memberId, { id: memberId, type: memberTypeFromOData(member["@odata.type"]) })
                   }
-                  if (members.size === memberLimit) break
+                  if (members.size === memberLimit && group.membersIncomplete) break
                 }
               } catch {
                 network.signal.throwIfAborted()
@@ -1368,6 +1370,8 @@ export class BackupEngine {
               }
               group.members = [...members.values()].sort((a, b) => a.id.localeCompare(b.id))
               if (group.membersIncomplete) warn(`Membership for Entra group ${id} was only partially captured.`)
+            } else if (!hasCompleteMembership(group)) {
+              warn(`The dynamic membership rule for Entra group ${id} could not be captured.`)
             }
             groups[id] = group
           } catch (error) {
@@ -1376,13 +1380,14 @@ export class BackupEngine {
               refused = true
               warn("Microsoft Graph refused access to referenced Entra groups. Add GroupMember.Read.All (or Group.Read.All) to capture all assigned group snapshots.")
             } else if (error instanceof GraphError && error.status === 404) {
-              warn(`Entra group ${id} no longer exists and was skipped.`, "info")
+              warn(`Entra group ${id} no longer exists and was skipped.`)
             } else {
               warn(`Entra group ${id} could not be read and was skipped.`)
             }
           }
         }, network.signal)
         const count = Object.keys(groups).length
+        groupWarning = count !== referencedGroupIds.size || Object.values(groups).some(group => !hasCompleteMembership(group))
         if (count) {
           const file: AssignedGroupsFile = {
             version: BACKUP_FORMAT_VERSION, capturedAt: this.now().toISOString(), groups: sortKeys(groups),
@@ -1685,8 +1690,9 @@ export class BackupEngine {
     if (maskedForReader.length) {
       this.write(job, `Saved ${maskedForReader.length} object${maskedForReader.length === 1 ? "" : "s"} with encrypted OMA-URI values masked (****): Microsoft refused the plain-text read, so these copies cannot be restored. A manual backup with your sign-in captures them when Microsoft returns the values.`, "warning")
     }
-    const warnings = failures + retentionWarnings + (maskedForReader.length ? 1 : 0)
+    const warnings = failures + retentionWarnings + (groupWarning ? 1 : 0) + (maskedForReader.length ? 1 : 0)
     results.warnings = warnings
+    if (groupWarning) results.assignedGroupsIncomplete = true
     if (unread) {
       // The reason is the job's error, so the result, the schedule and the notification show it like any other failure's.
       job.progressMessage = "Backup failed: nothing could be read"
@@ -2063,6 +2069,25 @@ export class BackupEngine {
     let companionProgress: ReturnType<typeof review> | undefined
     let beforeCompanionFiles = 0
     const replacements: Array<{ prefix: string; blobs: Map<string, string> }> = []
+    // A verified policy folder says nothing about group membership. Walk newest
+    // first and protect each complete group's provider just like a type provider.
+    const groupProviders = new Map<string, { prefix: string; time: number }>()
+    const newerGroupProvider = (id: string, time: number) => {
+      const provider = groupProviders.get(id)
+      return provider && provider.time > time ? provider.prefix : undefined
+    }
+    const addGroupCoverage = (prefix: string, half: VerifiedHalf) => {
+      if (!half.completeGroups?.length) return false
+      // A budget-limited review may start with a resumed anchor older than a candidate.
+      const time = Date.parse(parseBackupName(prefix.slice(0, -1))!.timestamp)
+      let needed = false
+      for (const id of half.completeGroups) {
+        if (newerGroupProvider(id, time)) continue
+        groupProviders.set(id, { prefix, time })
+        needed = true
+      }
+      return needed
+    }
     const verifyCurrentAnchor = async (): Promise<Set<string>> => {
       const manifest = anchorManifest!
       const nextCovered = completeFolders(manifest)
@@ -2076,8 +2101,10 @@ export class BackupEngine {
       companionProgress = limits && companionPrefix ? review(companionPrefix) : undefined
       beforeCompanionFiles = Object.keys(companionProgress?.files ?? {}).length
       replacements.length = 0
+      groupProviders.clear()
       const verifiedAnchor = await verifyHalf(metered(), anchorPrefix, manifest, undefined, anchorClaim, latestProgress, keyFingerprint)
       replacements.push({ prefix: anchorPrefix, blobs: verifiedAnchor.blobs })
+      addGroupCoverage(anchorPrefix, verifiedAnchor)
       if (companionPrefix && anchorCompanionManifest) {
         if (!matchingCompanions(anchorFolder, manifest, currentCompanion as string, anchorCompanionManifest)) throw new Error("The latest backup's companion does not match")
         const verifiedCompanion = await verifyHalf(metered(), companionPrefix, anchorCompanionManifest, undefined, undefined, companionProgress, keyFingerprint)
@@ -2155,13 +2182,14 @@ export class BackupEngine {
             }
           }
           try {
-            await verifyHalf(metered(), targetPrefix, targetManifest, undefined, targetClaim, newestProgress, keyFingerprint)
+            const newest = await verifyHalf(metered(), targetPrefix, targetManifest, undefined, targetClaim, newestProgress, keyFingerprint)
             if (targetCompanionPrefix && targetCompanionManifest) {
               if (!matchingCompanions(targetPrefix.slice(0, -1), targetManifest, companionId as string, targetCompanionManifest)) {
                 throw new Error("The newest backup's companion does not match")
               }
               await verifyHalf(metered(), targetCompanionPrefix, targetCompanionManifest, undefined, undefined, targetCompanionProgress, keyFingerprint)
             }
+            if (addGroupCoverage(targetPrefix, newest)) replacements.push({ prefix: targetPrefix, blobs: newest.blobs })
             newestTarget = targetPrefix
             newestTargetCompanion = targetCompanionPrefix
             persistNewest()
@@ -2277,6 +2305,7 @@ export class BackupEngine {
     const uncovered = new Set(INTUNE_TYPES.map((type) => type.folder).filter((folder) => !covered.has(folder)))
     let removed = 0
     let kept = 0
+    let keptForGroups = 0
     let unowned = 0
     let protectedKept = 0
     let unverified = unreadable.size + newestCompanionWarnings
@@ -2608,6 +2637,24 @@ export class BackupEngine {
       const expired = journal.remnant
         ? backupTime < cutoff - REMNANT_RECOVERY_DAYS * DAY_MS
         : backupTime < cutoff && (companionTime === undefined || companionTime < cutoff)
+      // A deletion interrupted before the group file was removed must meet the
+      // same protection on resume, including journals created before 0.6.6.
+      const groupPath = primaryPrefix + BACKUP_ASSIGNED_GROUPS_FILE
+      const neededProviders = new Set<string>()
+      if (expired && listedAll.has(groupPath)) {
+        const saved = await writer.readForRetention(groupPath)
+        const file = parseAssignedGroupsFile(saved.value)
+        if (!file || saved.etag !== journal.remaining[groupPath]) throw new Error("The assigned groups file changed during retention.")
+        for (const group of Object.values(file.groups)) {
+          if (!hasCompleteMembership(group)) continue
+          const provider = newerGroupProvider(group.id, backupTime)
+          if (!provider) {
+            keptForGroups++
+            return
+          }
+          neededProviders.add(provider)
+        }
+      }
       const coveredNow = journal.folders.every(folder => !uncovered.has(folder) && Boolean(typeForFolder(folder)))
       if (!expired || !coveredNow) {
         if (missing.length > 0) {
@@ -2722,6 +2769,7 @@ export class BackupEngine {
               this.write(job, `Kept remaining backups because replacement backup ${replacement.prefix} changed during retention.`, "warning")
               return
             }
+            neededProviders.delete(replacement.prefix)
             if (replacement.prefix === anchorPrefix) freshAnchorOk = true
             for (const folder of completeFolders(resolved.manifest.metadata)) freshCovered.add(folder)
           } catch (error) {
@@ -2730,7 +2778,7 @@ export class BackupEngine {
             clearFreshEntry()
           }
         }
-        const coveredFresh = freshAnchorOk && journal.folders.every(folder => freshCovered.has(folder) && Boolean(typeForFolder(folder)))
+        const coveredFresh = freshAnchorOk && neededProviders.size === 0 && journal.folders.every(folder => freshCovered.has(folder) && Boolean(typeForFolder(folder)))
         if (!coveredFresh) {
           unverified++
           if (journal.remnant) remnants.kept++
@@ -2834,7 +2882,8 @@ export class BackupEngine {
           const inGrace = backup.time >= cutoff - REMNANT_RECOVERY_DAYS * 86400_000
           // An unfinished half cannot replace a complete backup.
           const verified = !inGrace && !providesCoverage.length ? await verify(writer, backup.prefix, metadata ?? null, listing, marker) : null
-          if (!verified || [...verified.counts.keys()].some(folder => uncovered.has(folder) || !typeForFolder(folder))) {
+          if (!verified || verified.completeGroups?.some(id => !newerGroupProvider(id, backup.time)) ||
+            [...verified.counts.keys()].some(folder => uncovered.has(folder) || !typeForFolder(folder))) {
             remnants.kept++; remnants.keptBytes += bytes; continue
           }
           const deletion = deletionWriter(verified.blobs.size)
@@ -2880,13 +2929,15 @@ export class BackupEngine {
           return inventory.Items !== undefined || inventory.ItemCounts !== undefined || inventory.LargeItems !== undefined || Array.isArray(inventory.Outcomes)
         })
         for (const folder of coverage) uncovered.delete(folder)
-        if (coverage.length) {
+        const holdsNewestGroups = addGroupCoverage(backup.prefix, verified)
+        if (coverage.length || holdsNewestGroups) {
           replacements.push({ prefix: backup.prefix, blobs: verified.blobs })
           if (other && typeof companionId === "string") replacements.push({ prefix: `${companionId}/`, blobs: other.blobs })
         }
         if (expired) {
           const payloadFolders = [...verified.counts.keys(), ...(other ? other.counts.keys() : [])]
-          if (providesCoverage.length || payloadFolders.some(folder => uncovered.has(folder) || !typeForFolder(folder))) kept++
+          if (holdsNewestGroups) keptForGroups++
+          else if (providesCoverage.length || payloadFolders.some(folder => uncovered.has(folder) || !typeForFolder(folder))) kept++
           else {
             const deletion = deletionWriter(verified.blobs.size + (other ? other.blobs.size : 0))
             plan.push({
@@ -3186,6 +3237,7 @@ export class BackupEngine {
       reportRemnants()
       if (removed > 0) this.write(job, `Removed ${removed} backup${removed === 1 ? "" : "s"} older than ${days} days.`, "info")
       if (kept > 0) this.write(job, `Kept ${kept} older backup${kept === 1 ? "" : "s"} because ${kept === 1 ? "it holds" : "they hold"} the newest copy of types this backup leaves out.`, "info")
+      if (keptForGroups > 0) this.write(job, `Kept ${keptForGroups} older backup${keptForGroups === 1 ? "" : "s"} with the newest complete membership for one or more assigned Entra groups.`, "info")
       if (protectedKept > 0) {
         this.write(job, `Kept ${protectedKept} older backup${protectedKept === 1 ? "" : "s"} protected by the storage account's immutability policy or legal hold.`, "info")
       }

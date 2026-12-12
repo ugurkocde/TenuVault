@@ -244,6 +244,16 @@ describe("Restoring Conditional Access", () => {
     expect(writes).toEqual([])
   })
 
+  it("still verifies an excluded group when its ID was a target of an Intune assignment remap", async () => {
+    const { graph, writes } = fakeGraph({ [`identity/conditionalAccess/namedLocations/${LOCATION}`]: { id: LOCATION }, [`identity/conditionalAccess/authenticationStrength/policies/${STRENGTH}`]: { id: STRENGTH } })
+    const restorer = new Restorer(graph, { mode: "copy", assignments: false, granted: PERMITTED })
+    restorer.mapGroups([{ sourceId: "old-group", targetId: BREAK_GLASS }])
+    const outcome = await restorer.restore(path, policy())
+    expect(outcome).toMatchObject({ success: false, action: "skipped" })
+    expect(outcome.error).toContain(`excluded group ${BREAK_GLASS}`)
+    expect(writes).toEqual([])
+  })
+
   it("creates a copy in report-only mode and says what it could not check", async () => {
     const { graph, writes } = fakeGraph({
       [`identity/conditionalAccess/namedLocations/${LOCATION}`]: { id: LOCATION },

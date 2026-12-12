@@ -33,6 +33,9 @@ describe('Policy copies', () => {
   it('accepts literal URL punctuation in filenames because fetch encodes each segment', () => {
     expect(validPolicyPath(`${backupId}/DeviceConfigurations/100% #policy.json`, backupId)).toBe(true)
   })
+  it.each(["\\", "\0", "\n", "\u001f"])("rejects backslashes and control characters in policy paths (%j)", char => {
+    expect(validPolicyPath(`${backupId}/DeviceConfigurations/name${char}.json`, backupId)).toBe(false)
+  })
   it('preserves nested polymorphic types without mutating snapshots', () => {
     const policy = { id: 'original', name: 'Catalog', settings: [{ id: '0', settingInstance: { '@odata.type': '#microsoft.graph.deviceManagementConfigurationChoiceSettingInstance', choiceSettingValue: { value: 'choice', children: [{ '@odata.type': '#microsoft.graph.deviceManagementConfigurationSimpleSettingInstance', simpleSettingValue: { '@odata.type': '#microsoft.graph.deviceManagementConfigurationIntegerSettingValue', value: 8 } }] } } }], assignments: [{ target: 'allDevices' }] }
     const original = structuredClone(policy)

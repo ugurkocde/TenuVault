@@ -59,6 +59,8 @@ function runWatcher(blob: string | null, variable = "", readFails = false, lastG
     const result = JSON.parse(process.stdout.trim()) as {
       posts: Array<{ host: string; title: string; body: string }>
       heartbeat: Record<string, unknown>
+      heartbeats: Array<{ alertsSource: string; lastError: string | null }>
+      leaseActions: string[]
       output: string[]
       lastGood: string
       runError: string | null
@@ -255,23 +257,54 @@ describe("Azure notification watcher scripts", () => {
     const script = fileURLToPath(new URL("./fixtures/notifications/setup-harness.ps1", import.meta.url))
     const [before, written, kept, cleared] = execFileSync(pwsh!, ["-NoProfile", "-File", script, "-Scenario", "alerts"], { encoding: "utf8" }).trim().split(/\r?\n/).filter((line) => line.startsWith("{")).map((line) => JSON.parse(line))
     expect(before.alertsBlob).toBeNull()
+    expect(before.stateBlob).toBeNull()
+    expect(before.actions).toEqual([])
+    expect(JSON.parse(written.stateBlob)).toMatchObject({
+      tenantId: "11111111-1111-1111-1111-111111111111", configVersion: "1",
+      watermark: expect.stringMatching(/Z$/), sentEventIds: [], pendingEnvelopes: [], mailVerified: false,
+    })
+    expect(written.actions).toEqual(["create", "acquire", "renew", "write", "renew", "variable", "release"])
     expect(JSON.parse(written.alertsBlob).alerts[0].conditions.policyNameMatch).toBe("exact")
     expect(written.alertsBlobType).toBe("application/json; charset=utf-8")
     // The older variable is emptied, so only one copy of the alerts exists.
     expect(written.alertRulesVariable).toBe("")
     expect(kept.alertsBlob).toBe(written.alertsBlob)
     expect(kept.lastGoodBlob).toBe(written.alertsBlob)
+    expect(kept.actions).toEqual([])
+    expect(cleared.stateBlob).toBe(written.stateBlob)
     expect(cleared.alertsBlob).toBeNull()
     expect(cleared.lastGoodBlob).toBeNull()
     // A file that cannot be checked is never reported as removed.
     const [failed, after] = execFileSync(pwsh!, ["-NoProfile", "-File", script, "-Scenario", "forbidden"], { encoding: "utf8" }).trim().split(/\r?\n/).filter((line) => line.startsWith("{")).map((line) => JSON.parse(line))
     expect(failed.error).toContain("Could not check 'alerts.json'")
+    expect(failed.actions).toEqual(["acquire", "release"])
     expect(after.kept).toBe(true)
+  }, 120_000)
+
+  it.runIf(Boolean(pwsh))("serializes setup with the watcher, preserves a concurrent first run and permits a retry", () => {
+    const script = fileURLToPath(new URL("./fixtures/notifications/setup-harness.ps1", import.meta.url))
+    const [preview, clear, write, lost, refused, retried, again] = execFileSync(pwsh!, ["-NoProfile", "-File", script, "-Scenario", "lease"], { encoding: "utf8" }).trim().split(/\r?\n/).filter((line) => line.startsWith("{")).map((line) => JSON.parse(line))
+    expect(preview).toMatchObject({ actions: [], stateBlob: null, alertsBlob: "live", lastGoodBlob: "cache", alertRulesVariable: "legacy" })
+    for (const attempt of [clear, write, lost]) {
+      expect(attempt).toMatchObject({ owner: "watcher", live: "live", cache: "cache", variable: "legacy" })
+      expect(attempt.actions).not.toContain("release")
+    }
+    for (const busy of [clear, write]) expect(busy.error).toMatch(/state lease.*retry/i)
+    expect(clear.actions).toEqual(["create", "acquire"])
+    expect(write.actions).toEqual(["acquire"])
+    expect(lost.error).toContain("renew")
+    expect(refused).toMatchObject({ error: expect.stringContaining("Delete refused"), owner: "", live: "live", cache: "cache", variable: "legacy" })
+    expect(refused.actions.at(-1)).toBe("release")
+    expect(retried.actions).toEqual(["acquire", "renew", "delete alerts-last-good.json", "renew", "variable", "renew", "delete alerts.json", "release"])
+    for (const done of [retried, again]) {
+      expect(done).toMatchObject({ owner: "", alertsBlob: null, lastGoodBlob: null, alertRulesVariable: "" })
+      expect(JSON.parse(done.stateBlob)).toEqual({ sentEventIds: ["winner"] })
+    }
   }, 120_000)
 
   it.runIf(Boolean(pwsh))("routes v2 with the configured layout, actor visibility and watch filters", () => {
     const result = runWatcher(JSON.stringify(watcherDocument))
-    expect(result.heartbeat).toMatchObject({ alertsSource: "storage", alertsState: "active", alertsHash: watcherAlertsHash(watcherDocument), runbookVersion: "1.6.0", watcherAlertsSchema: WATCHER_ALERTS_SCHEMA, lastError: null, identityPrincipalId: "33333333-3333-4333-8333-333333333333", jobId: "55555555-5555-4555-8555-555555555555" })
+    expect(result.heartbeat).toMatchObject({ alertsSource: "storage", alertsState: "active", alertsHash: watcherAlertsHash(watcherDocument), runbookVersion: "1.6.1", watcherAlertsSchema: WATCHER_ALERTS_SCHEMA, lastError: null, identityPrincipalId: "33333333-3333-4333-8333-333333333333", jobId: "55555555-5555-4555-8555-555555555555" })
     expect(JSON.parse(result.lastGood)).toEqual(watcherDocument)
     expect(result.posts.map((post) => post.host)).toEqual(["hooks.example.test", "contoso.webhook.office.com"])
     const webhook = JSON.parse(result.posts[0]!.body)
@@ -332,6 +365,52 @@ describe("Azure notification watcher scripts", () => {
   )
 
   const paused: WatcherAlerts = { ...watcherDocument, state: "paused", destinations: {}, alerts: [] }
+
+  it.runIf(Boolean(pwsh))("does not restore cleared rules or send from them after losing the state lease during caching", () => {
+    const result = runWatcher(JSON.stringify(watcherDocument), "", false, undefined, ["-Scenario", "cleared-during-cache"])
+    expect(result.exitCode).toBe(1)
+    expect(result.runError).toContain("renew the state lease")
+    expect(result.lastGood).toBeNull()
+    expect(result.auditReads).toBe(0)
+    expect(result.posts).toEqual([])
+    expect(result.leaseActions).toContain("renew")
+  }, 60_000)
+
+  it.runIf(Boolean(pwsh)).each([true, false])("preserves fallback and delivery errors on every heartbeat (one destination %s)", (one) => {
+    const cached = one ? { ...watcherDocument, alerts: [{ ...watcherDocument.alerts[0]!, destinations: ["webhook-id"] }] } : watcherDocument
+    const result = runWatcher(one ? null : "invalid", "", false, JSON.stringify(cached), ["-WebhookStatus", "410"])
+    expect(result.exitCode).toBe(1)
+    expect(result.runError).toContain("exhausted its retries")
+    expect(result.heartbeats).toHaveLength(2)
+    for (const beat of result.heartbeats) {
+      expect(beat.alertsSource).toBe("last-good")
+      expect(beat.lastError).toContain(one ? "alerts.json was not found." : "alerts.json is empty or invalid.")
+      expect(beat.lastError?.match(/alerts\.json/g)).toHaveLength(1)
+      expect(beat.lastError).toContain("410")
+    }
+    expect(result.heartbeats[0]?.lastError).toContain(one ? "deadEnvelopes" : "dead destination")
+    expect(result.heartbeat.lastError).toContain("exhausted its retries")
+  }, 60_000)
+
+  it.runIf(Boolean(pwsh))("keeps a fallback warning when mail verification throws before delivery", () => {
+    const result = runWatcher(null, "", false, JSON.stringify(watcherDocument), ["-Scenario", "verify-no-sender"])
+    expect(result.exitCode).toBe(1)
+    expect(result.heartbeats).toHaveLength(1)
+    expect(result.heartbeat.alertsSource).toBe("last-good")
+    expect(result.heartbeat.lastError).toContain("alerts.json was not found.")
+    expect(result.heartbeat.lastError).toContain("TenuVaultMailSender is not set")
+    expect(result.posts).toHaveLength(0)
+  }, 60_000)
+
+  it.runIf(Boolean(pwsh))("keeps a second failure visible in the desktop heartbeat without exposing URLs", () => {
+    const result = runWatcher(null, "", false, JSON.stringify(watcherDocument), ["-Scenario", "long-config-error", "-WebhookStatus", "410"])
+    expect(result.exitCode).toBe(1)
+    const message = String(result.heartbeat.lastError)
+    expect(message.length).toBeLessThanOrEqual(300)
+    expect(message).toContain("alerts.json could not be read")
+    expect(message).toContain("410")
+    expect(message).not.toMatch(/https:|sig=hidden/)
+  }, 60_000)
 
   it.runIf(Boolean(pwsh)).each([watcherDocument, paused])("uses a cached $state configuration when alerts.json is missing", (cached) => {
     const recovered = runWatcher(null, JSON.stringify(legacyWatcherDocument), false, JSON.stringify(cached), ["-Scenario", "unverified-mail"])

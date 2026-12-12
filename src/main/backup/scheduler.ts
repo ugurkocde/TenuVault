@@ -37,8 +37,9 @@ export function scheduledResult(job: BackupJob): ScheduledRunResult {
  * status, its failures and its warnings, never its coverage: a type the sign-in may not read is
  * left out of a backup that still completed.
  */
-export function notifiedStatus(job: Pick<BackupJob, "status" | "failures" | "progressMessage">): "Success" | "CompletedWithWarnings" | "Failed" {
-  return job.status === "Failed" ? "Failed" : job.failures || /completed with \d+ warnings?/i.test(job.progressMessage) ? "CompletedWithWarnings" : "Success"
+export function notifiedStatus(job: Pick<BackupJob, "status" | "failures" | "progressMessage" | "results">): "Success" | "CompletedWithWarnings" | "Failed" {
+  const warnings = job.results?.warnings ?? /completed with \d+ warnings?/i.test(job.progressMessage)
+  return job.status === "Failed" ? "Failed" : job.failures || warnings ? "CompletedWithWarnings" : "Success"
 }
 
 /**

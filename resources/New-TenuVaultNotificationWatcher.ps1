@@ -162,8 +162,10 @@
     Teams layout and whether sends are paused.
     The file is written to alerts.json in the state container, the same file the
     "Update watcher" button in TenuVault writes, so later alert changes need no rerun.
-    A rerun without it keeps the saved alerts. An empty string clears the file and
-    setup rules so every event goes to every configured destination.
+    A rerun without it keeps the saved alerts. An empty string clears the file,
+    its last validated copy and the legacy setup rules. Every event then goes to
+    every configured destination. If a watcher job holds the state lease, retry
+    after the job finishes.
 
 .PARAMETER GrantGraphRoles
     Assign the Graph application roles to the managed identity now (needs Global
@@ -321,11 +323,13 @@ if ((-not $Remove) -and -not (Test-Path $runbookPath)) {
 }
 # Validate the alerts file before making any changes in Azure.
 $alertRulesJson = ""
+if (-not $Remove -and $PSBoundParameters.ContainsKey("AlertRulesPath")) {
+    . $runbookPath -LibraryOnly
+}
 if (-not $Remove -and $AlertRulesPath) {
     if (-not (Test-Path -LiteralPath $AlertRulesPath)) { throw "Alerts file not found: $AlertRulesPath" }
     $alertRulesText = (Get-Content -LiteralPath $AlertRulesPath -Raw -Encoding UTF8).Trim()
     if ($alertRulesText.Length -gt 500000) { throw "The alerts file is larger than 500 KB. Shorten the alert conditions." }
-    . $runbookPath -LibraryOnly
     $parsedAlerts = ConvertFrom-TvWatcherAlerts $alertRulesText
     if (-not $parsedAlerts) { throw "The alerts file has no alert the watcher can use, or its configuration is invalid. Copy it again from TenuVault." }
     $usable = $parsedAlerts.Alerts
@@ -394,6 +398,81 @@ function Set-TenuVaultAutomationVariable {
         New-AzAutomationVariable -ResourceGroupName $ResourceGroupName `
             -AutomationAccountName $AutomationAccountName -Name $Name `
             -Encrypted:$Encrypted -Value $Value | Out-Null
+    }
+}
+
+# Use the connected account's Az.Storage client. The runbook locks this same blob
+# before reading alerts.json and updating its last validated copy.
+function Enter-TvWatcherStateLease {
+    param($Client)
+    if (-not $Client) { throw "Update Az.Storage to a version that provides BlobContainerClient and retry setup." }
+    $stateBlob = $Client.GetBlobClient("state.json")
+    if (-not $stateBlob.Exists().Value) {
+        # A first setup can race the first scheduled run. Never replace its history.
+        $initial = New-TvInitialWatcherState -TenantId $TenantId -Now ([DateTime]::UtcNow)
+        $stream = [IO.MemoryStream]::new([Text.Encoding]::UTF8.GetBytes((ConvertTo-TenuVaultCanonicalJson $initial)))
+        try {
+            $stateBlob.Upload($stream, $false, [Threading.CancellationToken]::None) | Out-Null
+        } catch {
+            if ($_.Exception.GetBaseException().ErrorCode -notin @("BlobAlreadyExists", "ConditionNotMet")) { throw }
+        } finally { $stream.Dispose() }
+    }
+    $lease = [Azure.Storage.Blobs.Specialized.SpecializedBlobExtensions]::GetBlobLeaseClient($stateBlob, [Guid]::NewGuid().ToString())
+    try {
+        $lease.Acquire([TimeSpan]::FromSeconds(60), $null, [Threading.CancellationToken]::None) | Out-Null
+    } catch {
+        if ($_.Exception.GetBaseException().ErrorCode -eq "LeaseAlreadyPresent") {
+            throw "Another watcher job or setup holds the state lease. Saved alerts were not changed. Retry after it finishes."
+        }
+        throw "Could not acquire the watcher state lease. Check Storage Blob Data Contributor access and retry. $(Get-TvSafeError $_.Exception.Message)"
+    }
+    return $lease
+}
+
+# Renew after any slow reads or Automation calls. Bound each blob change to
+# half of the new lease so a stalled request cannot keep retrying past expiry.
+function Invoke-TvLeasedAlertChange {
+    param($Lease, [scriptblock]$Change)
+    try { $Lease.Renew() | Out-Null }
+    catch { throw "Could not renew the watcher state lease. Retry setup after the active job finishes. $(Get-TvSafeError $_.Exception.Message)" }
+    $timeout = [Threading.CancellationTokenSource]::new(30000)
+    try { & $Change $timeout.Token | Out-Null }
+    finally { $timeout.Dispose() }
+}
+
+function Update-TvWatcherAlerts {
+    param($Client, [string]$Json)
+    $lease = Enter-TvWatcherStateLease -Client $Client
+    try {
+        $live = $Client.GetBlobClient($alertsBlobName)
+        if ($Json) {
+            $options = [Azure.Storage.Blobs.Models.BlobUploadOptions]::new()
+            $options.HttpHeaders = [Azure.Storage.Blobs.Models.BlobHttpHeaders]::new()
+            $options.HttpHeaders.ContentType = "application/json; charset=utf-8"
+            $stream = [IO.MemoryStream]::new([Text.Encoding]::UTF8.GetBytes($Json))
+            try { Invoke-TvLeasedAlertChange $lease { param($token) $live.Upload($stream, $options, $token) } }
+            finally { $stream.Dispose() }
+        } else {
+            # Check both before removing either. Clear the fallbacks first so a
+            # partial failure leaves live rules in use.
+            $cache = $Client.GetBlobClient("alerts-last-good.json")
+            try { $hasLive = $live.Exists().Value }
+            catch { throw "Could not check '$alertsBlobName' in '$stateContainer'. Check Storage Blob Data Contributor access. $(Get-TvSafeError $_.Exception.Message)" }
+            try { $hasCache = $cache.Exists().Value }
+            catch { throw "Could not check 'alerts-last-good.json' in '$stateContainer'. Check Storage Blob Data Contributor access. $(Get-TvSafeError $_.Exception.Message)" }
+            if ($hasCache) {
+                Invoke-TvLeasedAlertChange $lease { param($token) $cache.DeleteIfExists("None", $null, $token) }
+            }
+        }
+        Invoke-TvLeasedAlertChange $lease {
+            Set-TenuVaultAutomationVariable -Name "TenuVaultAlertRules" -Value "" -Confirm:$false
+        }
+        if (-not $Json -and $hasLive) {
+            Invoke-TvLeasedAlertChange $lease { param($token) $live.DeleteIfExists("None", $null, $token) }
+        }
+    } finally {
+        try { $lease.Release() | Out-Null }
+        catch { Write-Warning "Could not release the watcher state lease. It expires on its own within 60 seconds." }
     }
 }
 
@@ -575,7 +654,7 @@ $container = Get-AzStorageContainer -Name $stateContainer -Context $storageConte
 if (-not $container) {
     Write-Host "Creating state container '$stateContainer'..."
     if ($PSCmdlet.ShouldProcess($stateContainer, "Create storage container")) {
-        New-AzStorageContainer -Name $stateContainer -Context $storageContext -Permission Off | Out-Null
+        $container = New-AzStorageContainer -Name $stateContainer -Context $storageContext -Permission Off
     }
 } else {
     Write-Host "State container '$stateContainer' already exists."
@@ -653,38 +732,10 @@ if ($PSBoundParameters.ContainsKey("TeamsCardLayoutPath")) {
 # without this script. The older TenuVaultAlertRules variable is emptied, so only one copy
 # of the alerts exists.
 if ($PSBoundParameters.ContainsKey("AlertRulesPath")) {
-    if ($alertRulesJson) {
-        Write-Host "Writing the alerts to '$alertsBlobName' in '$stateContainer'..."
-        if ($PSCmdlet.ShouldProcess("$stateContainer/$alertsBlobName", "Write watcher alerts")) {
-            $alertsFile = Join-Path ([IO.Path]::GetTempPath()) ("tenuvault-alerts-" + [Guid]::NewGuid().ToString("N") + ".json")
-            try {
-                # UTF-8 without a byte order mark, as the desktop app writes it.
-                [IO.File]::WriteAllText($alertsFile, $alertRulesJson, [Text.UTF8Encoding]::new($false))
-                Set-AzStorageBlobContent -File $alertsFile -Container $stateContainer -Blob $alertsBlobName -Context $storageContext `
-                    -Properties @{ ContentType = "application/json; charset=utf-8" } -Force | Out-Null
-            } finally {
-                Remove-Item -LiteralPath $alertsFile -Force -ErrorAction SilentlyContinue
-            }
-        }
-    } else {
-        # Only "not found" means there is nothing to delete. Any other failure (for example a
-        # missing data role) stops here: the watcher would otherwise keep filtering by the old file.
-        foreach ($blobName in @($alertsBlobName, "alerts-last-good.json")) {
-            $savedAlerts = $null
-            try {
-                $savedAlerts = Get-AzStorageBlob -Container $stateContainer -Blob $blobName -Context $storageContext -ErrorAction Stop
-            } catch {
-                if ($_.Exception.GetType().Name -notmatch "NotFound" -and $_.Exception.Message -notmatch "not exist|not found|Can not find") {
-                    throw "Could not check '$blobName' in '$stateContainer', so the saved alerts were not removed. Check that your account has Storage Blob Data Contributor on the storage account. Cause: $($_.Exception.Message)"
-                }
-            }
-            if ($savedAlerts -and $PSCmdlet.ShouldProcess("$stateContainer/$blobName", "Delete watcher alerts")) {
-                Write-Host "Deleting '$blobName': every event goes to every destination."
-                Remove-AzStorageBlob -Container $stateContainer -Blob $blobName -Context $storageContext -Force | Out-Null
-            }
-        }
+    $action = if ($alertRulesJson) { "Write watcher alerts and clear legacy rules" } else { "Clear watcher alerts, their cached copy and legacy rules" }
+    if ($PSCmdlet.ShouldProcess("$stateContainer/$alertsBlobName", $action)) {
+        Update-TvWatcherAlerts -Client $container.BlobContainerClient -Json $alertRulesJson
     }
-    Set-TenuVaultAutomationVariable -Name "TenuVaultAlertRules" -Value ""
 }
 Set-TenuVaultAutomationVariable -Name "TenuVaultConfigVersion" -Value "1"
 

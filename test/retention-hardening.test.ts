@@ -788,6 +788,85 @@ describe("candidate-local failures, discovery budget, and newest-backup progress
   })
 })
 
+describe("retention of assigned groups in Azure backups", () => {
+  const pilot = "aaaa0000-0000-4000-8000-000000000001"
+  const broad = "aaaa0000-0000-4000-8000-000000000002"
+  const groupsFile = "assigned-groups.json"
+  function withGroups(azure: ReturnType<typeof setupAzure>, prefix: string, completeness: Record<string, boolean>) {
+    const groups = Object.fromEntries(Object.entries(completeness).map(([id, complete]) => [id, {
+      id, displayName: "Pilot", description: null, mailNickname: "pilot", groupTypes: [], securityEnabled: true,
+      mailEnabled: false, members: [], ...(!complete ? { membersIncomplete: true } : {}),
+    }]))
+    const data = { version: 2, capturedAt: NOW.toISOString(), groups }
+    azure.folder(prefix)
+    azure.seed(prefix + groupsFile, data)
+    azure.seed(prefix + "metadata.json", {
+      ...COMPLETE_MANIFEST, FormatVersion: 2,
+      AssignedGroups: { file: groupsFile, count: Object.keys(groups).length, sha256: sha256(data) },
+    })
+  }
+
+  it("keeps the newest complete membership of each group across partial reads and resumed verification", async () => {
+    const progress = memoryStore()
+    const azure = setupAzure({ progress })
+    const older = "backup-2026-07-01-020000/"
+    const lastBroad = "backup-2026-08-01-020000/"
+    const lastPilot = "backup-2026-08-02-020000/"
+    const anchor = "backup-2026-10-01-020000/"
+    withGroups(azure, older, { [pilot]: true, [broad]: true })
+    withGroups(azure, lastBroad, { [pilot]: false, [broad]: true })
+    withGroups(azure, lastPilot, { [pilot]: true, [broad]: false })
+    withGroups(azure, anchor, { [pilot]: false, [broad]: false })
+    progress.set(`${TENANT}/contoso/false`, JSON.stringify({
+      latest: anchor, reviews: { [anchor]: { attempts: 0, files: { "DeviceConfigurations/Old.json": "stale" } } },
+    }))
+    const job = await runBackup(azure.createEngine())
+    expect(azure.has(older + groupsFile), job.log.join("\n")).toBe(false)
+    expect(azure.has(lastBroad + groupsFile)).toBe(true)
+    expect(azure.has(lastPilot + groupsFile)).toBe(true)
+
+    // A verified replacement for only one group should free exactly one old backup.
+    withGroups(azure, "backup-2026-10-02-020000/", { [pilot]: true })
+    await vi.advanceTimersByTimeAsync(1000)
+    await runBackup(azure.createEngine())
+    expect(azure.has(lastPilot + groupsFile)).toBe(false)
+    expect(azure.has(lastBroad + groupsFile)).toBe(true)
+  })
+
+  it("will not resume an interrupted deletion when the only complete group replacement is gone", async () => {
+    const old = "backup-2026-08-01-020000/"
+    const newer = "backup-2026-10-01-020000/"
+    let interrupt = true
+    const azure = setupAzure({
+      progress: memoryStore(),
+      override: (url, request) => {
+        if (interrupt && request.method === "DELETE" && url.pathname.endsWith(old + groupsFile)) {
+          return new Response(null, { status: 409, headers: { "x-ms-error-code": "BlobImmutableDueToPolicy" } })
+        }
+      },
+    })
+    withGroups(azure, old, { [pilot]: true })
+    withGroups(azure, newer, { [pilot]: true })
+    const first = await runBackup(azure.createEngine())
+    expect(first.log.join("\n")).toContain("Retention partly removed")
+    expect(azure.has(old + "DeviceConfigurations/Old.json")).toBe(false)
+    expect(azure.has(old + groupsFile)).toBe(true)
+
+    interrupt = false
+    withGroups(azure, newer, { [pilot]: false })
+    await vi.advanceTimersByTimeAsync(1000)
+    const second = await runBackup(azure.createEngine())
+    expect(azure.has(old + groupsFile), second.log.join("\n")).toBe(true)
+    expect(azure.has(old + "metadata.json")).toBe(true)
+
+    withGroups(azure, newer, { [pilot]: true })
+    await vi.advanceTimersByTimeAsync(1000)
+    const third = await runBackup(azure.createEngine())
+    expect(azure.has(old + groupsFile), third.log.join("\n")).toBe(false)
+    expect(azure.has(old + "metadata.json")).toBe(false)
+  })
+})
+
 describe("replacement protection, deletion journal, cursor safety, and per-backup guards (items 2, 3, 7, 8)", () => {
   it("stops deleting immediately if the replacing backup changes before a candidate's deletes (item 2, Azure)", async () => {
     const first = "backup-2026-08-02-020000/"

@@ -6,8 +6,9 @@ import type { AuditJobItem } from "~/lib/audit/types"
 import type { AppSourceStore } from "../app-sources/store"
 import type { ContentEncryption } from "./content-stream"
 import { encryptRestoreContent, newRestoreSecrets, type RestoreSecrets } from "./restore-encryption"
+import { graphContinuation } from "../../shared/graph-continuation"
 import { FetchPreconditionError } from "../api/network-error"
-import { putRestoreBlock, restoreGraph, type RestoreGraph } from "./restore-graph"
+import { AppRestoreRejected, putRestoreBlock, restoreGraph, type RestoreGraph } from "./restore-graph"
 import { assertRestoredSettings, restoreBody, snapshotHash, type AppRestoreSnapshot } from "./restore-snapshot"
 
 const BASE = "https://graph.microsoft.com/beta/deviceAppManagement/mobileApps"
@@ -22,6 +23,7 @@ export interface RestoreOptions {
   graph: RestoreGraph; fetch: typeof fetch; signal: AbortSignal
   progress: (value: AppRestoreProgress) => void
   authorizeUpload?: () => Promise<void>
+  confirmMissingCreation?: (marker: string) => Promise<boolean>
   audit?: (value: AppRestoreAuditObservation) => void
   wait?: (milliseconds: number, signal: AbortSignal) => Promise<void>
 }
@@ -29,6 +31,7 @@ export interface AppRestoreAuditObservation {
   operationId: string
   appId?: string
   creationApplied?: boolean
+  creationRejected?: boolean
   metadataVerified?: boolean
   publicationApplied?: boolean
   publicationVerified?: boolean
@@ -38,6 +41,7 @@ export interface AppRestoreAuditObservation {
 }
 
 export async function restoreAppWithAudit(store: AppSourceStore, source: CapturedAppSource, snapshot: AppRestoreSnapshot, target: string, name: string, options: {
+  confirmMissingCreation?: RestoreOptions["confirmMissingCreation"]
   getGraphToken: () => Promise<string>; authorizeDispatch?: () => Promise<void>; authorizeUpload: () => Promise<void>; fetch: typeof fetch; signal: AbortSignal; progress: RestoreOptions["progress"]; operationId: string
 }): Promise<AppRestoreResult> {
   const { getGraphToken, fetch, signal, progress, operationId } = options
@@ -59,7 +63,7 @@ export async function restoreAppWithAudit(store: AppSourceStore, source: Capture
   }, fetch, signal, options.authorizeDispatch)
   try {
     return await restoreCapturedApp(store, source, snapshot, target, name, {
-      graph, fetch, signal, progress, authorizeUpload: options.authorizeUpload,
+      graph, fetch, signal, progress, authorizeUpload: options.authorizeUpload, confirmMissingCreation: options.confirmMissingCreation,
       audit: state => {
         if (observed?.operationId !== state.operationId) audit?.correlate(state.operationId)
         observed = state
@@ -80,7 +84,7 @@ export async function restoreAppWithAudit(store: AppSourceStore, source: Capture
 export function appRestoreAuditItem(original: AuditJobItem, state: AppRestoreAuditObservation | undefined, failed = false): AuditJobItem {
   return {
     ...original, targetId: state?.appId,
-    outcome: failed ? state?.wrote ? "partial" : state?.dispatched ? "uncertain" : "failed"
+    outcome: failed ? state?.wrote ? "partial" : state?.dispatched && !state.creationRejected ? "uncertain" : "failed"
       : state?.publicationVerified ? state.unchanged ? "unchanged" : "created"
         : state?.wrote ? "partial" : "uncertain",
     reason: failed ? "APP_RESTORE_FAILED" : undefined,
@@ -98,6 +102,7 @@ export function appRestoreAuditItem(original: AuditJobItem, state: AppRestoreAud
 const pause = (ms: number, signal: AbortSignal) => delay(ms, undefined, { signal })
 async function all(graph: RestoreGraph, initial: string): Promise<Record<string, unknown>[]> {
   const values: Record<string, unknown>[] = []; let next: string | null = initial, count = 0, bytes = 0
+  const seen = new Set([initial])
   while (next) {
     if (++count > 500) throw new Error("The destination list is too large to reconcile safely.")
     const page = await graph("GET", next)
@@ -105,8 +110,9 @@ async function all(graph: RestoreGraph, initial: string): Promise<Record<string,
     bytes += Buffer.byteLength(JSON.stringify(page.value))
     if (bytes > 32 * 1024 ** 2 || values.length + page.value.length > 10000) throw new Error("The destination list exceeds the reconciliation limit.")
     values.push(...page.value)
-    next = typeof page["@odata.nextLink"] === "string" ? page["@odata.nextLink"] : null
-    if (next && !next.startsWith(initial.split("?")[0]!)) throw new Error("Invalid destination list continuation.")
+    const link = page["@odata.nextLink"]
+    if (link !== undefined && (typeof link !== "string" || !link.trim())) throw new Error("Invalid destination list continuation.")
+    next = link === undefined ? null : graphContinuation(initial, link, seen)
   }
   return values
 }
@@ -154,10 +160,28 @@ async function restoreOwnedApp(store: AppSourceStore, source: CapturedAppSource,
   for await (const _part of encryptRestoreContent(store.content(source.tenantId, source.id, signal), record.secrets, source, encryption)) { signal.throwIfAborted() }
   await save()
   if (!record.appId && record.creationStarted) {
-    const found = (await all(graph, `${BASE}?$select=id,notes&$top=100`)).filter(app => typeof app.notes === "string" && app.notes.split("\n").includes(marker))
-    if (found.length !== 1) throw new Error("The earlier app creation could not be confirmed. Check Intune before retrying. TenuVault will not create a duplicate automatically.")
-    record.appId = identifier(found[0]!.id); await save()
-    audit()
+    const findCreation = async () => {
+      const apps = await all(graph, `${BASE}?$select=id,notes&$top=100`)
+      const matches = apps.filter(app => typeof app.notes === "string" && app.notes.split(/\r?\n/).includes(marker))
+      if (matches.length > 1 || (!matches.length && apps.some(app => typeof app.id !== "string" || !GUID.test(app.id) || (app.notes !== null && typeof app.notes !== "string")))) {
+        throw new Error("The earlier app creation could not be verified. Review the destination apps in Intune.")
+      }
+      return matches[0]
+    }
+    let found = await findCreation()
+    if (!found) {
+      // Older records do not distinguish a refused create from a lost reply. An
+      // empty search alone never authorizes another POST. Recheck after review.
+      signal.throwIfAborted()
+      if (!await options.confirmMissingCreation?.(marker)) throw new Error("The earlier app creation could not be confirmed. Check Intune before retrying. TenuVault will not create a duplicate automatically.")
+      signal.throwIfAborted()
+      found = await findCreation()
+    }
+    if (found) {
+      record.appId = identifier(found.id)
+      await save()
+      audit()
+    }
   }
   if (!record.appId) {
     report("creating"); record.creationStarted = true; await save()
@@ -169,10 +193,11 @@ async function restoreOwnedApp(store: AppSourceStore, source: CapturedAppSource,
     try {
       record.appId = identifier((await write(() => graph("POST", BASE, body), { creationApplied: true })).id)
     } catch (error) {
-      if (error instanceof FetchPreconditionError) {
+      if (error instanceof FetchPreconditionError || error instanceof AppRestoreRejected) {
         record.creationStarted = false
-        audit({ dispatched: false })
+        audit(error instanceof AppRestoreRejected ? { creationRejected: true } : { dispatched: false })
         await save()
+        signal.throwIfAborted()
       }
       throw error
     }

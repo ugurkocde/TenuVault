@@ -1,5 +1,6 @@
 import { GuardedRunJournal } from '../restore/guarded-run'
 import { createHash } from 'node:crypto'
+import { isGuid, normalizeGuid } from '../../shared/security'
 import type { KeyValueStore } from './secure-store'
 export interface WriteRecord { key: string; tenant: string; method: string; path: string; at: string; state: 'uncertain' | 'complete' | 'reconciled'; objectId?: string; label?: string; /** Snapshot object ID this creation restores, when known. Binds a recreation to its source. */ sourceId?: string }
 const memory = new Map<string, string>()
@@ -28,15 +29,54 @@ export function writeRecords(): WriteRecord[] {
   console.warn('[restore-journal] Set aside an unreadable write journal.')
   return []
 }
+// Group identity must outlive the rolling write history. Keep one destination per
+// tenant and source after eviction, including creations made by older versions.
+function groupKey(tenant: string, sourceId: string): string {
+  return `restore.created-group.${tenant.toLowerCase()}.${normalizeGuid(sourceId)}`
+}
+
+function isGroupCreation(record: WriteRecord): record is WriteRecord & { sourceId: string; objectId: string } {
+  return record.method === 'POST' && record.path === 'groups' &&
+    (record.state === 'complete' || record.state === 'reconciled') && isGuid(record.sourceId) && isGuid(record.objectId)
+}
+
+/** Newest first. Callers must still prove that a recorded destination is live. */
+export function recordedGroupIds(tenant?: string): (sourceId: string) => string[] {
+  if (!tenant) return () => []
+  const recent = new Map<string, string[]>()
+  for (const record of writeRecords()) {
+    if (!isGroupCreation(record) || record.tenant.toLowerCase() !== tenant.toLowerCase()) continue
+    const id = normalizeGuid(record.sourceId)
+    const targets = recent.get(id) ?? []
+    targets.unshift(normalizeGuid(record.objectId))
+    recent.set(id, targets)
+  }
+  return sourceId => {
+    const targets = recent.get(normalizeGuid(sourceId)) ?? []
+    const saved = store.get(groupKey(tenant, sourceId))
+    if (saved === null) return targets
+    if (!isGuid(saved)) throw new Error('The saved group ID could not be verified.')
+    return [...new Set([...targets, normalizeGuid(saved)])]
+  }
+}
+
 export function saveWrite(record: WriteRecord): void {
   const entries = writeRecords().filter(entry => entry.key !== record.key)
+  let evicted: WriteRecord | undefined
   if (entries.length >= 1000) {
     const index = entries.findIndex(entry => entry.state === 'complete' || (entry.state === 'reconciled' && Date.parse(entry.at) < Date.now() - 60 * 60 * 1000))
     if (index < 0) throw new Error('Restore journal is full. Review write history in Settings before continuing; recent reconciliations stay protected for one hour.')
-    entries.splice(index, 1)
+    evicted = entries.splice(index, 1)[0]
   }
   entries.push(record)
-  store.set(JOURNAL_KEY, JSON.stringify(entries))
+  const journal = JSON.stringify(entries)
+  if (evicted && isGroupCreation(evicted)) {
+    const key = groupKey(evicted.tenant, evicted.sourceId)
+    if (store.setMany) return store.setMany({ [key]: evicted.objectId, [JOURNAL_KEY]: journal })
+    // With no atomic batch, save the binding first so a failure cannot lose it.
+    store.set(key, evicted.objectId)
+  }
+  store.set(JOURNAL_KEY, journal)
 }
 export function removeWrite(key: string): void { store.set(JOURNAL_KEY, JSON.stringify(writeRecords().filter(entry => entry.key !== key))) }
 

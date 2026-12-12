@@ -1382,7 +1382,9 @@ async function bootstrap(): Promise<void> {
       failures: job.failures ?? 0,
       failedTypes: job.failedTypes ?? [],
       trigger,
-      message: null,
+      message: job.status === "Completed" && job.results?.assignedGroupsIncomplete
+        ? "Some assigned Entra groups or their memberships could not be backed up in full. Open TenuVault to review the warnings."
+        : null,
     }).catch(() => ({ created: 0, localCreated: false }))
     return result.localCreated
   }
@@ -2663,6 +2665,15 @@ async function bootstrap(): Promise<void> {
         getGraphToken: () => appRestoreToken(auth, target, signedInClient(target), authorizeRestore),
         authorizeDispatch: authorizeRestore,
         authorizeUpload: authorizeRestore,
+        confirmMissingCreation: async marker => {
+          if (!mainWindow || mainWindow.isDestroyed()) return false
+          const review = await dialog.showMessageBox(mainWindow, {
+            type: "warning", title: "Review interrupted app restore", message: `Allow another attempt to create “${name}”?`,
+            detail: `TenuVault could not find this restore in tenant ${target}. Check Intune for an unassigned app with the following note.\n\n${marker}\n\nContinue only if you verified the app was never created. An earlier request may still complete and create a duplicate.`,
+            buttons: ["Cancel", "I checked Intune, try again"], defaultId: 0, cancelId: 0,
+          })
+          return review.response === 1
+        },
         fetch: bridgedFetch, signal, progress, operationId,
       }))
     },
