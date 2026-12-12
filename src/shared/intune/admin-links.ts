@@ -7,6 +7,8 @@ import { isGuid } from "../security"
  * were checked against a live tenant in November 2026. Directory configuration opens its setting
  * area; policies with no dedicated portal editor open the applications or Conditional Access list.
  * A link never invents the parameters of an individual object page.
+ * As an exception, `entraUserLink` adds a user ID to the overview address and is marked inexact
+ * because the address has yet to be verified in a live admin center.
  */
 
 const INTUNE = "https://intune.microsoft.com"
@@ -229,7 +231,7 @@ export function adminCenterListLink(folder: string): AdminLink | undefined {
 
 /** A user's overview page in Entra, where an admin resets sign-in. Only a GUID reaches the address. */
 export function entraUserLink(id: string): AdminLink | undefined {
-  return isGuid(id) ? entra(`Microsoft_AAD_UsersAndTenants/UserProfileMenuBlade/~/overview/userId/${id}`, true) : undefined
+  return isGuid(id) ? entra(`Microsoft_AAD_UsersAndTenants/UserProfileMenuBlade/~/overview/userId/${id}`, false) : undefined
 }
 
 /** The same link opened in a given tenant, so an admin of several tenants lands in the right one. */
