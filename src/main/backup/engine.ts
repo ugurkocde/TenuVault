@@ -14,7 +14,7 @@ import type { AuditUser } from "~/lib/audit/types"
 export { assertStorageAccountName } from "../../shared/storage-account"
 export { ProtectedBlobError, isImmutabilityRefusal } from "./request"
 import { createHash, randomUUID } from "node:crypto"
-import { BACKUP_ASSIGNED_GROUPS_FILE, BACKUP_FORMAT_VERSION, BACKUP_CANCELLED_MESSAGE, BACKUP_CONTAINER, BACKUP_OWNER_FILE, BACKUP_RUN_RECORD_FILE } from "../../shared/constants"
+import { BACKUP_ASSIGNED_GROUPS_FILE, BACKUP_FORMAT_VERSION, BACKUP_CANCELLED_MESSAGE, BACKUP_CONTAINER, BACKUP_OWNER_FILE, BACKUP_RUN_RECORD_FILE, MAX_BACKUP_ARCHIVE_BYTES } from "../../shared/constants"
 import { resolveBackupOwnership, type OwnershipFile } from "../../shared/backup-ownership"
 import { BlobLeaseError, BlobWriter, ReplacementChangedError, wasDeleteConfirmedUnchanged, type ExpectedReplacement } from "./blob-writer"
 import { createRetentionLeaseManager, hardLinksUnsupportedWarning, LEASE_DURATION_MS, LEASE_DURATION_SECONDS, leaseFailureKey, PERMANENT_LEASE_FAILURE_RUNS, permanentLeaseFailureWarning } from "./retention-lease"
@@ -1362,9 +1362,12 @@ export class BackupEngine {
                   }
                   if (members.size === memberLimit) break
                 }
-              } catch {
+              } catch (error) {
                 network.signal.throwIfAborted()
                 group.membersIncomplete = true
+                if (error instanceof GraphError && error.status === 403) {
+                  warn("Microsoft Graph refused access to members of referenced Entra groups. Add GroupMember.Read.All (or Group.Read.All) to capture group membership.")
+                }
               }
               group.members = [...members.values()].sort((a, b) => a.id.localeCompare(b.id))
               if (group.membersIncomplete) warn(`Membership for Entra group ${id} was only partially captured.`)
@@ -1389,8 +1392,12 @@ export class BackupEngine {
             ...(warnings.size ? { warnings: [...warnings].sort() } : {}),
           }
           const body = JSON.stringify(file, null, 2)
-          await storage.put(`${backupFolder}/${BACKUP_ASSIGNED_GROUPS_FILE}`, body)
-          assignedGroupsManifest = { file: BACKUP_ASSIGNED_GROUPS_FILE, count, sha256: createHash("sha256").update(body).digest("hex") }
+          if (Buffer.byteLength(body) > MAX_BACKUP_ARCHIVE_BYTES) {
+            warn("Referenced Entra group snapshots exceeded the size limit and were not saved. Policies and apps were backed up normally.")
+          } else {
+            await storage.put(`${backupFolder}/${BACKUP_ASSIGNED_GROUPS_FILE}`, body)
+            assignedGroupsManifest = { file: BACKUP_ASSIGNED_GROUPS_FILE, count, sha256: createHash("sha256").update(body).digest("hex") }
+          }
         }
       }
     }
@@ -1430,12 +1437,12 @@ export class BackupEngine {
       typeTimer.unref?.()
       const budget = typeReadBudget(typeSignal, limits)
       const { session } = serviceOf(type)
-      const boundedPages = async function* (path: string) {
+      const budgetedPages = async function* (createIterator: (controls: ReadControl) => AsyncGenerator<Item[]>) {
         // Every concurrent relationship iterator owns its request controls. The allowance and
         // type signal remain shared across all pages, retries and relationships.
         const pageControl: { current: ReadControl } = { current: {} }
         const controls = { get signal() { return pageControl.current.signal }, beforeRequest: () => pageControl.current.beforeRequest?.() }
-        const iterator = session.pages(graphUrl(readVersion(type), path, type.additionalReadVersions), { get signal() { return controls.signal }, beforeRequest: controls.beforeRequest, headers: type.headers, ...(path === listPath(type) ? { filter: type.filter } : {}) })
+        const iterator = createIterator(controls)
         try {
           for (;;) {
             const next = await budget(async control => {
@@ -1449,12 +1456,15 @@ export class BackupEngine {
           }
         } finally { await iterator.return(undefined) }
       }
+      const boundedPages = (path: string) => budgetedPages(controls =>
+        session.pages(graphUrl(readVersion(type), path, type.additionalReadVersions), { get signal() { return controls.signal }, beforeRequest: controls.beforeRequest, headers: type.headers, ...(path === listPath(type) ? { filter: type.filter } : {}) }))
       try {
         // Hardware keys come from one read of the Intune managed devices. Without them the devices are still backed up.
         let deviceKeys: Awaited<ReturnType<typeof collectIntuneDeviceKeys>> | undefined
         if (type.folder === "EntraDevices" && expandedEntraScope) {
           try {
-            deviceKeys = await collectIntuneDeviceKeys(new GraphSession(fetchImpl, graphToken, network, { isolated: true, grantForToken: readGrant }).pages(MANAGED_DEVICES_PATH, { signal: typeSignal }))
+            const managedDevices = new GraphSession(fetchImpl, graphToken, network, { isolated: true, grantForToken: readGrant })
+            deviceKeys = await collectIntuneDeviceKeys(budgetedPages(controls => managedDevices.pages(MANAGED_DEVICES_PATH, controls)))
           } catch (error) {
             network.signal.throwIfAborted()
             if (signInEnded(error)) throw error

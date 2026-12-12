@@ -45,7 +45,9 @@ export async function deviceGroupSources(read: (path: string) => Promise<unknown
     if (!file) limited = true
     for (const group of Object.values(file?.groups ?? {})) {
       assigned.add(group.id)
-      if (!isDynamicGroup(group) && group.members?.some(member => member.type === "device" && member.id === device)) found.add(group.id)
+      if (isDynamicGroup(group)) continue
+      if (group.members?.some(member => member.type === "device" && member.id === device)) found.add(group.id)
+      else if (group.membersIncomplete === true) limited = true
     }
   } catch { /* Backups without the file keep reviewing. */ }
   try {

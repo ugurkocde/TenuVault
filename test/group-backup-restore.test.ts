@@ -5,6 +5,7 @@ import { join } from "node:path"
 import JSZip from "jszip"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { directoryMappingKey } from "../src/main/restore/directory-object-state"
+import { deviceGroupSources } from "../src/main/restore/device-groups"
 import { setDirectoryRestoreService } from "../src/main/restore/directory-dispatch"
 import type { DirectoryRestoreService } from "../src/main/restore/directory-service"
 import { setObjectIdMapStore } from "../src/main/restore/object-id-map"
@@ -14,6 +15,7 @@ import { RetentionManifestMismatch, verifyHalf } from "../src/main/backup/retent
 import { importArchive, reviewArchive } from "../src/main/backup/archive"
 import { importLargeArchive, exportMixedArchive, reviewLargeArchive } from "../src/main/backup/large-archive"
 import { NextRequest } from "../src/main/api/next-server-shim"
+import { backupBlobName, LARGE_BACKUP_CONTAINER } from "../src/shared/backup-storage"
 import { LocalBlobStore } from "../src/main/storage/local-blob-store"
 import { POST as restoreBackup } from "../src/portal/app/api/restore-backup/route"
 import { POST as restorePreview } from "../src/portal/app/api/restore-preview/route"
@@ -28,6 +30,11 @@ import {
 } from "../src/shared/intune/assigned-groups"
 import { INTUNE_TYPES, type Item } from "../src/shared/intune/registry"
 import { fixture, CLIENT, jwt, refusal, scriptedGraph, TENANT } from "./helpers/backup-fixture"
+
+vi.mock(import("../src/shared/constants"), async importOriginal => ({
+  ...await importOriginal(),
+  MAX_BACKUP_ARCHIVE_BYTES: 8192,
+}))
 
 const STATIC = "abcdef00-0000-0000-0000-000000000001"
 const DYNAMIC = "abcdef00-0000-0000-0000-000000000002"
@@ -129,14 +136,14 @@ describe("Assigned group snapshots", () => {
 
 const captureScope = { excluded: INTUNE_TYPES.filter(type => !["Apps", "DeviceConfigurations"].includes(type.folder)).map(type => type.folder) }
 const groupDetail = (id: string) => `/v1.0/groups/${id}?$select=id,displayName,description,mailNickname,securityEnabled,mailEnabled,groupTypes,membershipRule,membershipRuleProcessingState,onPremisesSyncEnabled`
-function captureFixture(token?: string, deny = false, denyMembers = false) {
+function captureFixture(token?: string, deny = false, denyMembers = false, description = staticGroup.description) {
   return fixture(scriptedGraph({
     "/beta/deviceManagement/deviceConfigurations": { value: [{ id: POLICY, displayName: "Pilot policy" }] },
     [`/beta/deviceManagement/deviceConfigurations/${POLICY}?$expand=assignments`]: { ...policy(STATIC, DYNAMIC), assignments: [{ id: "include", ...assignment(STATIC) }, { id: "exclude", ...assignment(DYNAMIC, "exclusionGroupAssignmentTarget") }] },
     "/beta/deviceAppManagement/mobileApps": { value: [{ id: "app", displayName: "Pilot app" }] },
     "/beta/deviceAppManagement/mobileApps/app?$expand=assignments,categories": { id: "app", displayName: "Pilot app", assignments: [{ id: "include", ...assignment(STATIC) }], categories: [] },
     "/beta/deviceAppManagement/mobileApps/app/relationships": { value: [] },
-    [groupDetail(STATIC)]: deny ? refusal(403, "Forbidden", "Forbidden") : { ...staticGroup, members: undefined },
+    [groupDetail(STATIC)]: deny ? refusal(403, "Forbidden", "Forbidden") : { ...staticGroup, description, members: undefined },
     [groupDetail(DYNAMIC)]: deny ? refusal(403, "Forbidden", "Forbidden") : dynamicGroup,
     [`/v1.0/groups/${STATIC}/members?$select=id&$top=999`]: denyMembers ? refusal(403, "Forbidden", "Forbidden") : {
       value: [{ id: NESTED, "@odata.type": "#microsoft.graph.group" }, { id: USER, "@odata.type": "#microsoft.graph.user" }],
@@ -178,7 +185,31 @@ describe("BackupEngine and archives", () => {
     const f = captureFixture(undefined, false, true)
     const job = await f.run({ scope: captureScope })
     expect(job, job.log.join("\n")).toMatchObject({ status: "Completed", failures: 0 })
-    expect(await f.file(job, BACKUP_ASSIGNED_GROUPS_FILE)).toMatchObject({ groups: { [STATIC]: { members: [], membersIncomplete: true } }, warnings: [expect.stringContaining("partially captured")] })
+    expect(await f.file(job, BACKUP_ASSIGNED_GROUPS_FILE)).toMatchObject({
+      groups: { [STATIC]: { members: [], membersIncomplete: true } },
+      warnings: expect.arrayContaining([expect.stringContaining("partially captured"), expect.stringContaining("GroupMember.Read.All")]),
+    })
+    expect(job.results?.notices?.filter(notice => notice.level === "warning" && notice.message.includes("GroupMember.Read.All"))).toHaveLength(1)
+  })
+
+  it("omits an oversized assigned-groups file and its manifest entry", async () => {
+    const f = captureFixture(undefined, false, false, "é".repeat(4096))
+    const job = await f.run({ scope: captureScope })
+    expect(job).toMatchObject({ status: "Completed", failures: 0 })
+    const metadata = await f.manifest(job)
+    expect(metadata).toMatchObject({ Status: "Success", ItemCounts: { Apps: 1, DeviceConfigurations: 1 } })
+    expect(metadata).not.toHaveProperty("AssignedGroups")
+    expect(await f.files(job)).not.toContain(BACKUP_ASSIGNED_GROUPS_FILE)
+    expect(job.results?.notices?.filter(notice => notice.level === "warning" && notice.message.includes("exceeded the size limit"))).toHaveLength(1)
+  })
+
+  it("flags a device group scan as incomplete when an assigned group may have uncaptured members", async () => {
+    const snapshot = { ...staticGroup, membersIncomplete: true }
+    const read = async (path: string) => path.endsWith(BACKUP_ASSIGNED_GROUPS_FILE)
+      ? { ...file, groups: { [STATIC]: snapshot } }
+      : {}
+    expect(await deviceGroupSources(read, BACKUP, MISSING)).toEqual({ groupIds: [], limited: true })
+    expect(await deviceGroupSources(read, BACKUP, DEVICE)).toEqual({ groupIds: [STATIC], limited: false })
   })
 
   it("imports v2 ZIPs and rejects missing, tampered, or unlisted assigned group data", async () => {
@@ -228,12 +259,13 @@ describe("BackupEngine and archives", () => {
     await expect(verifyHalf(storage, prefix, metadata)).rejects.toThrow(RetentionManifestMismatch)
   })
 
-  it("preserves authenticated group bytes across mixed TAR export and import", async () => {
+  it.each(["ordinary", "large"])("preserves authenticated group bytes on the %s half of a mixed TAR", async half => {
     const item = policy(STATIC)
     const common = { Status: "Success", Failures: 0, TenantId: TENANT, RunId: "run", Coverage: "Complete", FormatVersion: 2 }
-    const ordinary = { ...common, BackupFolder: BACKUP, CompanionBackup: LARGE, AssignedGroups: groupManifest,
+    const assignedGroups = { AssignedGroups: groupManifest }
+    const ordinary = { ...common, BackupFolder: BACKUP, CompanionBackup: LARGE, ...(half === "ordinary" ? assignedGroups : {}),
       ItemCounts: { DeviceConfigurations: 1, TotalPolicies: 1 }, Items: { [`DeviceConfigurations/${POLICY}`]: { file: "Pilot.json", hash: snapshotHash(item) } } }
-    const large = { ...common, BackupFolder: LARGE, CompanionBackup: BACKUP, ItemCounts: { TotalPolicies: 0, AutopilotDevices: 0 }, Items: {},
+    const large = { ...common, BackupFolder: LARGE, CompanionBackup: BACKUP, ...(half === "large" ? assignedGroups : {}), ItemCounts: { TotalPolicies: 0, AutopilotDevices: 0 }, Items: {},
       LargeItems: { AutopilotDevices: { version: 1, count: 0, shards: 0, complete: true } } }
     const root = await mkdtemp(join(tmpdir(), "tv-group-mixed-"))
     try {
@@ -244,7 +276,9 @@ describe("BackupEngine and archives", () => {
       const reviewed = await reviewLargeArchive(path)
       const storage = new LocalBlobStore(join(root, "imported"), [Buffer.alloc(32, 3)])
       await importLargeArchive(storage, reviewed)
-      expect((await storage.get(localStorageAccountName(TENANT), BACKUP_CONTAINER, `${BACKUP}/${BACKUP_ASSIGNED_GROUPS_FILE}`)).data.toString()).toBe(fileBody)
+      const container = half === "ordinary" ? BACKUP_CONTAINER : LARGE_BACKUP_CONTAINER
+      const folder = half === "ordinary" ? BACKUP : LARGE
+      expect((await storage.get(localStorageAccountName(TENANT), container, backupBlobName(`${folder}/${BACKUP_ASSIGNED_GROUPS_FILE}`))).data.toString()).toBe(fileBody)
       const modified = Buffer.concat(chunks)
       const offset = modified.indexOf(Buffer.from(fileBody))
       expect(offset).toBeGreaterThan(0)
@@ -471,6 +505,19 @@ describe("Group member remapping", () => {
     expect(posts).toHaveLength(1 + 4)
     expect(waits).toEqual([1000, 2000, 4000, 8000])
     expect(waits.reduce((sum, ms) => sum + ms, 0)).toBeLessThanOrEqual(15_000)
+  })
+
+  it("shares the replication backoff budget across concurrent members", async () => {
+    const graph: GraphCall = async (_method, path, body) => {
+      if (path === "groups") return respond(201, { id: CREATED })
+      return live(USER, DEVICE, NESTED)(path, body) ?? respond(404)
+    }
+    const applied = await applyGroupResolutions(graph, [{ sourceGroupId: STATIC, action: "recreate" }], file, undefined, TENANT)
+    expect(waits.reduce((sum, ms) => sum + ms, 0)).toBeLessThanOrEqual(15_000)
+    expect(waits.filter(ms => ms === 1000)).toHaveLength(3)
+    expect(applied.results[0]).toMatchObject({
+      addedMembers: 0, missingMembers: staticGroup.members, warnings: [expect.stringContaining("still replicating")],
+    })
   })
 
   it("does not retry other member failures", async () => {
