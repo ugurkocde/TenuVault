@@ -3,7 +3,7 @@ import { sameSnapshot } from "../../shared/intune/compare"
 import { assignmentsUnread } from "../../shared/intune/read"
 import { typeForFolder } from "../../shared/intune/registry"
 import { backupNeed, meets } from "../../shared/services/modules"
-import { grantedPermissions } from "../../shared/services/token"
+import { mcpGraphGrant } from "./restore-guards"
 import { assignmentDiff, policyFields } from "./backup-diff"
 import { delegatedToken, publicItem, type BackupItem, type McpBackupReader, type ReadContext } from "./backup-reader"
 import { McpRequestError } from "./route-adapter"
@@ -23,7 +23,7 @@ export function readGraph(token: string, context: ReadContext): GraphCall {
 
 export async function auditGraph(context: ReadContext): Promise<GraphCall | null> {
   const token = await delegatedToken(context, "graph.microsoft.com").catch(() => undefined)
-  const granted = grantedPermissions(token)
+  const granted = token ? mcpGraphGrant(token) : undefined
   return token && granted?.kind === "delegated" && granted.permissions.has("AuditLog.Read.All") ? readGraph(token, context) : null
 }
 
@@ -37,7 +37,7 @@ export async function compareWithLive(context: ReadContext, backup: McpBackupRea
   if (supported) {
     try {
       const token = await delegatedToken(context, "graph.microsoft.com")
-      const granted = grantedPermissions(token)
+      const granted = mcpGraphGrant(token)
       if (granted?.kind !== "delegated") throw new McpRequestError(401, "A delegated sign-in is required.")
       for (const scope of granted.permissions) permissions.add(scope)
       graph = readGraph(token, context)

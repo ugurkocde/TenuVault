@@ -8,7 +8,7 @@ import { liveStateHash } from "../../src/shared/intune/live-state-hash"
 import type { Plan } from "../../src/shared/plans"
 import { ApiHost } from "../../src/main/api/host"
 import { McpActivity } from "../../src/main/mcp/activity"
-import type { McpConfig } from "../../src/main/mcp/config"
+import { sharedMcpTenants, type McpConfig } from "../../src/main/mcp/config"
 import { PendingActionQueue } from "../../src/main/mcp/pending-actions"
 import { McpRouteAdapter } from "../../src/main/mcp/route-adapter"
 import { createMcpActionExecutor, registerMcpTools } from "../../src/main/mcp/tools"
@@ -32,6 +32,9 @@ async function fixture(mode: McpConfig["mode"] = "guarded-actions") {
   const backupBodies: Array<Record<string, unknown>> = []
   const metadataSeen: Array<{ trigger?: string; correlationId?: string }> = []
   let disclaimer = false
+  let approvalStatus = { status: "needsApproval", followUpRequired: false }
+  let responseStatus = 200
+  let backupStart: Record<string, unknown> = { success: true, jobId: "desktop-job-1", status: "Running" }
   let liveCurrent: Record<string, unknown> = { ...LIVE }
   let previewLiveHash: string | null | undefined
   let restoreHandler: (body: Record<string, unknown>) => unknown = () => ({
@@ -45,6 +48,7 @@ async function fixture(mode: McpConfig["mode"] = "guarded-actions") {
       "/api/restore-preview": { POST: async () => Response.json({ backupId: BACKUP, items: [{ path: PATH, folder: FOLDER, live: "changed" }] }) },
       "/api/mcp/action-tools": { POST: async request => {
         const body = await request.json()
+        if (body.mcpOp === "approval_status") return Response.json({ approvals: body.approvalIds.map((approvalId: string) => ({ approvalId, ...approvalStatus })) })
         return Response.json({
           backupId: BACKUP, ownerVerified: true, missingScopes: [],
           items: (body.items as Array<{ folder: string; itemId: string }>).map(ref => ({
@@ -60,6 +64,7 @@ async function fixture(mode: McpConfig["mode"] = "guarded-actions") {
       "/api/restore-backup": { POST: async request => {
         const body = await request.json() as Record<string, unknown>
         restoreBodies.push(body)
+        if (responseStatus !== 200) return Response.json({ error: "Confidential Graph diagnostic" }, { status: responseStatus })
         const hashes = body.liveStateHashes as Record<string, string> | undefined
         if (hashes?.[PATH] === "absent" || (hashes?.[PATH] && hashes[PATH] !== liveStateHash(liveCurrent))) {
           return Response.json({ success: false, status: "PartiallyCompleted", details: { results: [{ success: false, path: PATH, error: "skipped_drifted: changed" }] } })
@@ -68,13 +73,16 @@ async function fixture(mode: McpConfig["mode"] = "guarded-actions") {
       } },
       "/api/backup/start": { POST: async request => {
         backupBodies.push(await request.json() as Record<string, unknown>)
-        return Response.json({ success: true, jobId: "desktop-job-1", status: "Running" })
+        return Response.json(backupStart)
       } },
       "/api/backup/status": { POST: async () => Response.json({ success: true, jobId: "desktop-job-1", status: "Running", progress: 40 }) },
     },
   })
+  const config: McpConfig = {
+    enabled: true, mode, advancedHttpEnabled: false, autoAllowStartBackup: false, allowedTenantIds: [TENANT_A, TENANT_B],
+  }
   const adapter = new McpRouteAdapter({
-    host, tenants: () => [TENANT_A, TENANT_B],
+    host, tenants: () => sharedMcpTenants([TENANT_A, TENANT_B], config),
     profile: id => ({ tenantId: id, name: "Lab tenant", clientId: CLIENT, storageAccountName: localStorageAccountName(id) }),
     requireEntitlement: async id => {
       const plan = plans.get(id)
@@ -83,7 +91,6 @@ async function fixture(mode: McpConfig["mode"] = "guarded-actions") {
     },
   })
   const queue = new PendingActionQueue({ mcpExecute: createMcpActionExecutor(adapter) })
-  const config: McpConfig = { enabled: true, mode, advancedHttpEnabled: false, autoAllowStartBackup: false }
   const surfaced = vi.fn()
   const server = new McpServer({ name: "test", version: "1" })
   const toolsController = registerMcpTools(server, {
@@ -104,6 +111,9 @@ async function fixture(mode: McpConfig["mode"] = "guarded-actions") {
   }
   return {
     call, client, queue, config, plans, restoreBodies, backupBodies, metadataSeen, activity, surfaced, preview, toolsController,
+    setBackupStart: (result: Record<string, unknown>) => { backupStart = result },
+    setApproval: (status: string, followUpRequired = false) => { approvalStatus = { status, followUpRequired } },
+    setResponseStatus: (status: number) => { responseStatus = status },
     setDisclaimer: (v: boolean) => { disclaimer = v },
     setRestoreHandler: (fn: typeof restoreHandler) => { restoreHandler = fn },
     driftLive: () => { liveCurrent = { ...liveCurrent, settingMode: "other" } },
@@ -173,12 +183,9 @@ describe("MCP guarded action tools", () => {
     const f = await fixture()
     f.setPreviewLiveHash(null)
     const p = await f.preview()
-    const calling = f.call("request_restore", { tenantId: TENANT_A, previewId: p.previewId, reason: "Please" })
-    await approveWhenQueued(f)
-    expect((await calling).structuredContent).toMatchObject({
-      status: "failed",
-      results: [{ outcome: "skipped_drifted", message: "Live state could not be read; preview again" }],
-    })
+    const result = await f.call("request_restore", { tenantId: TENANT_A, previewId: p.previewId, reason: "Please" })
+    expect(result.structuredContent).toMatchObject({ status: 409, error: expect.stringContaining("blocked") })
+    expect(f.surfaced).not.toHaveBeenCalled()
     expect(f.restoreBodies).toHaveLength(0)
   })
 
@@ -205,8 +212,85 @@ describe("MCP guarded action tools", () => {
     }))
     const p = await f.preview()
     const calling = f.call("request_restore", { tenantId: TENANT_A, previewId: p.previewId, reason: "Please" })
-    await approveWhenQueued(f)
+    const action = await approveWhenQueued(f)
     expect((await calling).structuredContent).toMatchObject({ status: "awaiting_intune_approval", approvalId: "approval-9" })
+    for (const [status, followUp, expected] of [
+      ["needsApproval", false, "awaiting_intune_approval"], ["approved", false, "awaiting_intune_approval"],
+      ["unavailable", false, "awaiting_intune_approval"], ["completed", true, "partial"],
+      ["rejected", false, "failed"], ["completed", false, "completed"],
+    ] as const) {
+      f.setApproval(status, followUp)
+      const current = await f.call("get_action_status", { actionId: action.mcpActionRef })
+      expect(current.structuredContent).toMatchObject({
+        status: expected, results: [{ outcome: expected }], approvals: [{ status, approvalId: "approval-9" }],
+      })
+    }
+    expect(f.restoreBodies).toHaveLength(1)
+  })
+
+  it.each([[401, "sign_in"], [428, "disclaimer_required"], [409, undefined], [402, undefined]] as const)(
+    "reports safe execution diagnostics after a late HTTP %i refusal", async (code, requiresUserAction) => {
+      const f = await fixture()
+      const p = await f.preview()
+      f.setResponseStatus(code)
+      const calling = f.call("request_restore", { tenantId: TENANT_A, previewId: p.previewId, reason: "Please" })
+      await approveWhenQueued(f)
+      const result = await calling
+      expect(result.structuredContent?.status).toBe("failed")
+      expect(result.structuredContent?.requiresUserAction).toBe(requiresUserAction)
+      expect(JSON.stringify(result)).not.toContain("Confidential")
+    },
+  )
+
+  it("blocks unshared tenants on both sides of a preview, backup starts and job lookups even on MSP", async () => {
+    const f = await fixture()
+    f.plans.set(TENANT_A, "msp")
+    f.plans.set(TENANT_B, "msp")
+    f.config.allowedTenantIds = [TENANT_A]
+    const preview = { backupId: BACKUP, items: [{ folder: FOLDER, itemId: ITEM_ID }] }
+    for (const result of [
+      await f.call("preview_restore", { ...preview, tenantId: TENANT_A, targetTenantId: TENANT_B }),
+      await f.call("preview_restore", { ...preview, tenantId: TENANT_B, targetTenantId: TENANT_A }),
+      await f.call("start_backup", { tenantId: TENANT_B }),
+      await f.call("get_action_status", { tenantId: TENANT_B, jobId: "desktop-job-1" }),
+    ]) expect(result).toMatchObject({ isError: true, structuredContent: { status: 404 } })
+    expect(f.metadataSeen).toHaveLength(0)
+    expect(f.surfaced).not.toHaveBeenCalled()
+  })
+
+  it("rechecks shared tenants for existing preview IDs, queued writes and later status reads", async () => {
+    const f = await fixture()
+    f.plans.set(TENANT_A, "msp")
+    f.plans.set(TENANT_B, "msp")
+    const preview = await f.preview({ targetTenantId: TENANT_B, mode: "copy" })
+    const input = { tenantId: TENANT_A, previewId: preview.previewId, reason: "Test copy" }
+    f.config.allowedTenantIds = [TENANT_A]
+    expect(await f.call("request_restore", input)).toMatchObject({ isError: true, structuredContent: { status: 404 } })
+    expect(f.surfaced).not.toHaveBeenCalled()
+    f.config.allowedTenantIds = [TENANT_A, TENANT_B]
+    const calling = f.call("request_restore", input)
+    await vi.waitFor(() => expect(f.surfaced).toHaveBeenCalled())
+    f.config.allowedTenantIds = [TENANT_A]
+    const action = await approveWhenQueued(f)
+    expect((await calling).structuredContent).toMatchObject({ status: "failed" })
+    for (const shared of [TENANT_A, TENANT_B]) {
+      f.config.allowedTenantIds = [shared]
+      expect(await f.call("get_action_status", { actionId: action.mcpActionRef }))
+        .toMatchObject({ isError: true, structuredContent: { status: 404 } })
+    }
+    expect(f.restoreBodies).toHaveLength(0)
+  })
+
+  it("binds a cross-tenant copy to the destination and checks its plan again before dispatch", async () => {
+    const f = await fixture()
+    f.plans.set(TENANT_B, "pro")
+    const p = await f.preview({ targetTenantId: TENANT_B, mode: "copy" })
+    const calling = f.call("request_restore", { tenantId: TENANT_A, previewId: p.previewId, reason: "Copy" })
+    await vi.waitFor(() => expect(f.surfaced).toHaveBeenCalled())
+    f.plans.set(TENANT_B, "community")
+    await approveWhenQueued(f)
+    expect((await calling).structuredContent).toMatchObject({ status: "failed" })
+    expect(f.restoreBodies).toHaveLength(0)
   })
 
   it("rejects cross-tenant replace and cross-tenant assignments at preview", async () => {
@@ -259,10 +343,37 @@ describe("MCP guarded action tools", () => {
     expect(job.structuredContent).toMatchObject({ status: "Running", progress: 40 })
 
     f.config.autoAllowStartBackup = true
-    const auto = await f.call("start_backup", { tenantId: TENANT_A })
+    const auto = await f.call("start_backup", { tenantId: TENANT_A, excludedFolders: [] })
+    expect(f.backupBodies[0]).not.toHaveProperty("scope")
+    expect(f.backupBodies[1]).toHaveProperty("scope", { excluded: [] })
+    const running = await f.call("get_action_status", { actionId: auto.structuredContent?.actionId })
+    expect(running.structuredContent).toMatchObject({ job: { jobId: "desktop-job-1", status: "Running", progress: 40 } })
     expect(auto.structuredContent).toMatchObject({ status: "completed", jobId: "desktop-job-1" })
     expect(f.queue.listPending()).toHaveLength(0)
     expect(f.backupBodies).toHaveLength(2)
+  })
+
+  it("normalizes legacy backup folder names before approval and when starting the job", async () => {
+    const f = await fixture()
+    const calling = f.call("start_backup", { tenantId: TENANT_A, excludedFolders: ["DeviceCompliancePolicies", "compliancepolicies"] })
+    expect((await approveWhenQueued(f)).mcpBackupExcluded).toEqual(["CompliancePolicies"])
+    expect((await calling).structuredContent).toMatchObject({ status: "completed" })
+    expect(f.backupBodies[0]).toHaveProperty("scope", { excluded: ["CompliancePolicies"] })
+  })
+
+  it.each([
+    { success: true, jobId: "conflict", status: "Failed" },
+    { success: true, jobId: "cancelled", status: "Cancelled" },
+    { success: false, jobId: "rejected", status: "Running" },
+    { success: true, status: "Running" },
+  ])("reports an unsuccessful start for %j", async result => {
+    const f = await fixture()
+    f.config.autoAllowStartBackup = true
+    f.setBackupStart({ ...result, exception: "Private diagnostic" })
+    const response = await f.call("start_backup", { tenantId: TENANT_A })
+    expect(response.structuredContent).toMatchObject({ status: "failed", message: expect.stringContaining("could not start") })
+    expect(response.structuredContent?.jobId).toBe(result.jobId)
+    expect(JSON.stringify(response)).not.toContain("Private diagnostic")
   })
 
   it("rejects duplicate items and >10 items at preview", async () => {

@@ -5,7 +5,7 @@ export interface McpActivityEntry {
   clientNameUnverified: true
   tool: string
   tenantId?: string
-  status: "completed" | "failed" | "denied" | "expired" | "cancelled" | "partial" | "awaiting_intune_approval" | "pending_approval"
+  status: "executing" | "completed" | "failed" | "denied" | "expired" | "cancelled" | "partial" | "awaiting_intune_approval" | "pending_approval"
   summary: string
 }
 
@@ -20,11 +20,16 @@ export function plainText(value: string, limit: number): string {
 }
 
 export class McpActivity {
-  private cursor = 0
   private readonly entries: McpActivityEntry[] = []
 
+  constructor(private readonly onEntry?: (entry: McpActivityEntry) => void) {}
+
   record(entry: Omit<McpActivityEntry, "clientNameUnverified" | "timestamp">): void {
-    this.entries[this.cursor] = {
+    // A later approval may outlive the 45 second MCP reply. Move its row to
+    // the front without duplicating it or retaining raw request arguments.
+    const existing = this.entries.findIndex(item => item.id === entry.id)
+    if (existing >= 0) this.entries.splice(existing, 1)
+    const safe: McpActivityEntry = {
       ...entry,
       timestamp: new Date().toISOString(),
       clientName: plainText(entry.clientName, 100),
@@ -32,18 +37,18 @@ export class McpActivity {
       tool: plainText(entry.tool, 80),
       summary: plainText(entry.summary, 240),
     }
-    this.cursor = (this.cursor + 1) % 100
+    this.entries.unshift(safe)
+    if (this.entries.length > 100) this.entries.pop()
+    try { this.onEntry?.(safe) } catch { /* The renderer can close during a call. */ }
   }
 
   recent(tenantId: string, limit: number, since?: string, action?: string): McpActivityEntry[] {
-    const entries = [...this.entries.slice(this.cursor), ...this.entries.slice(0, this.cursor)].reverse()
-    return entries.filter(entry => entry.tenantId === tenantId &&
+    return this.entries.filter(entry => entry.tenantId === tenantId &&
       (!since || entry.timestamp >= since) && (!action || entry.tool === action)).slice(0, limit)
   }
 
   /** Every tenant's recent entries, newest first, for the MCP screen feed. */
   recentAll(limit: number): McpActivityEntry[] {
-    const entries = [...this.entries.slice(this.cursor), ...this.entries.slice(0, this.cursor)].reverse()
-    return entries.filter(entry => entry !== undefined).slice(0, Math.max(0, Math.min(limit, 100)))
+    return this.entries.slice(0, Math.max(0, Math.min(limit, 100)))
   }
 }

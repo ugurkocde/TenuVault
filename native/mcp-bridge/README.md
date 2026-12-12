@@ -22,16 +22,18 @@ configs, and without weakening Electron's `RunAsNode` fuse.
   known read tools is never retried.
 - When TenuVault is closed it answers `initialize` with a clear error.
   With `{"autoLaunch": true}` in `<userData>/mcp-bridge-prefs.json` it
-  instead starts TenuVault with `--hidden` and waits up to 10 seconds
-  for a verified runtime file. It never fabricates handshake or
-  `tools/list` responses.
+  starts TenuVault with `--hidden` and waits up to 10 seconds for a
+  verified runtime file. The packaged bridge launches its own app.
+  The copy inside a Claude Desktop extension checks Applications on
+  macOS and the standard user and Program Files locations on Windows.
+  It never fabricates handshake or `tools/list` responses.
 
 ## Flags
 
 - `--channel stable|lab` (default `stable`)
 - `--runtime-file <path>` (tests)
 - `--self-test` — `initialize`, then `tools/call list_tenants`, print
-  the result and latency, exit 0/1
+  only the latency, close the session and exit 0/1
 
 ## Build and test
 

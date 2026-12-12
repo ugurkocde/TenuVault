@@ -14,7 +14,7 @@ let root = ""
 beforeEach(() => { root = mkdtempSync(join(tmpdir(), "tv-mcp-odr-")) })
 afterEach(() => { rmSync(root, { recursive: true, force: true }) })
 
-const odrExePath = "C:\\Users\\Admin\\AppData\\Roaming\\npm\\odr.exe"
+const odrExePath = "C:\\Windows\\System32\\odr.exe"
 const winBridgePath = "C:\\Program Files\\TenuVault\\resources\\mcp\\tenuvault-mcp.exe"
 const runtimeBearer = "odr-test-bearer-value-that-must-not-leak-000000"
 
@@ -31,7 +31,7 @@ function odrDeps(execCalls: Array<{ file: string; args: string[] }>): McpClientI
     const body = JSON.parse(init?.body ?? "{}") as { id?: number; method?: string }
     if (body.method === "initialize") {
       return {
-        headers: new Headers({ "mcp-session-id": "session-1" }),
+        ok: true, headers: new Headers({ "mcp-session-id": "session-1" }),
         text: async () => `event: message\ndata: ${JSON.stringify({
           jsonrpc: "2.0", id: 1,
           result: { protocolVersion: "2025-03-26", capabilities: {}, serverInfo: { name: "tenuvault", version: "0.7.0" } },
@@ -40,13 +40,13 @@ function odrDeps(execCalls: Array<{ file: string; args: string[] }>): McpClientI
     }
     if (body.method === "tools/list") {
       return {
-        headers: new Headers(),
+        ok: true, headers: new Headers(),
         text: async () => JSON.stringify({
-          jsonrpc: "2.0", id: 2, result: { tools: [{ name: "list_tenants", inputSchema: { type: "object" } }] },
+          jsonrpc: "2.0", id: 2, result: { tools: [{ name: "list_tenants", description: "List tenants.", inputSchema: { type: "object" } }] },
         }),
       }
     }
-    return { headers: new Headers(), text: async () => "" }
+    return { ok: true, headers: new Headers(), text: async () => "" }
   }) as unknown as typeof fetch
   return {
     mcpInstallEnv: {
@@ -60,7 +60,7 @@ function odrDeps(execCalls: Array<{ file: string; args: string[] }>): McpClientI
     mcpInstallExecFile: execRunner,
     mcpInstallOpenExternal: async () => undefined,
     mcpInstallLocationGuard: { blocked: false, message: null },
-    mcpInstallRuntimeFilePath: runtimePath,
+    mcpInstallRuntime: () => JSON.parse(readFileSync(runtimePath, "utf8")),
     mcpInstallOdrManifestPath: join(root, "mcp-odr-manifest.json"),
     mcpInstallAppVersionText: "0.7.0",
     mcpInstallFetchImpl: fetchImpl,
@@ -80,7 +80,8 @@ describe("Windows ODR registration (Experimental)", () => {
     expect(execCalls).toEqual([{ file: odrExePath, args: ["mcp", "add", deps.mcpInstallOdrManifestPath] }])
     const manifestText = readFileSync(deps.mcpInstallOdrManifestPath, "utf8")
     expect(manifestText).toContain("static_responses")
-    expect(manifestText).toContain("list_tenants")
+    expect(JSON.parse(manifestText).tools).toEqual([{ name: "list_tenants", description: "List tenants." }])
+    expect(manifestText).not.toContain("request_restore")
     expect(manifestText).not.toContain(runtimeBearer)
     expect(JSON.stringify(execCalls)).not.toContain(runtimeBearer)
 
@@ -92,7 +93,7 @@ describe("Windows ODR registration (Experimental)", () => {
   it("refuses to register while the MCP server is off", async () => {
     const execCalls: Array<{ file: string; args: string[] }> = []
     const deps = odrDeps(execCalls)
-    rmSync(deps.mcpInstallRuntimeFilePath)
+    deps.mcpInstallRuntime = () => null
     const installed = await mcpInstallClient(deps, "windows-odr")
     expect(installed.ok).toBe(false)
     expect(installed.message).toContain("Turn on the local MCP server first")

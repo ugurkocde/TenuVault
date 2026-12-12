@@ -1,17 +1,29 @@
 # Local MCP Server for TenuVault Desktop (v0.7 Design)
 
-- **Status:** Design Approved — Decisions Recorded (ready for v0.7 build pass; no product code yet)
-- **Target Version:** `0.7.0` (does not touch `0.6.5`)
+- **Status** — Implemented on the 0.7 integration branch. See the [setup guide](../../docs-site/src/content/docs/mcp/index.md) and [release verification](../../RELEASING.md#verify-the-local-mcp-server).
+- **Target version** — `0.7.0`
 - **Author:** Design-first pass (independently reviewed by Muse Code + Ugur's decisions recorded)
-- **Scope:** Local Model Context Protocol (MCP) server inside TenuVault Desktop, bundled signed `stdio` bridge, guarded write/restore confirmation flow, and new `MCP` sidebar screen with one-click client setup.
+- **Scope:** Local Model Context Protocol (MCP) server inside TenuVault Desktop, bundled signed `stdio` bridge, guarded write/restore confirmation flow, and new `Local MCP` sidebar screen with one-click client setup.
 
 ---
+
+## Implementation notes
+
+The sections below preserve the design history. The 0.7 implementation uses **Local MCP** in the sidebar. **Configured** indicates a matching client entry. **Test local server** checks the bundled bridge. A call in **Recent activity** verifies a particular client. Clients using cloud models send tool results outside the Microsoft tenant to their AI provider, even in read-only mode.
+
+Setup uses a separate catalog of signed-in, eligible tenants. Activation requires an explicit selection. The server intersects the saved IDs with current connections and rechecks entitlements on each call, including both sides of a cross-tenant copy. A new customer or a preview configuration with no selection never grants implicit access. All clients share the same selection. Turning off Local MCP clears it. The managed `DisableLocalMcp` policy disables setup and the server at startup.
+
+The GitHub Copilot entry writes Copilot Global for the CLI and current Copilot sessions in VS Code. A separate VS Code entry supports editor-managed profiles. Local Codex sessions in ChatGPT desktop, IDE extensions and Codex CLI use the same local configuration. Claude Desktop and Claude Code have separate entries. Current Devin Local and older Windsurf clients use separate files. The [client guide](../../docs-site/src/content/docs/mcp/clients.md) lists the supported installation paths and limitations.
+
+Read-only mode always hides both action tools. Turning the server off revokes direct HTTP access and resets guarded actions and background launch. MCP can check existing assignment groups. Remapping, recreating groups and directory recovery require the desktop wizard. A supported Entra configuration uses its own single-item guarded review. The release registry and lab-only scope remain separate.
+
+The approval queue uses the destination tenant for consent, entitlement and the write lock. Policy restores, backup jobs and configuration restores use their existing desktop audit paths. The MCP action ID is the correlation ID. Rechecking an Intune approval only reads the approval state. Submission and completion remain in TenuVault.
 
 ## 0. Goal, Privacy Boundary & Repository Constraints
 
 TenuVault 0.7 adds a **local MCP server** so Intune and Entra administrators can chat with their TenuVault backups from local AI clients—asking what changed, comparing two snapshots or checking a policy against the live tenant, searching policies, and triggering guarded actions like restores or backups—with **zero TenuVault cloud relay** and **zero Microsoft Graph credentials exported to AI clients**.
 
-> **Important AI-provider data boundary:** While the MCP server itself runs 100% locally on the admin's device, any tool response returned to a cloud-backed AI client (e.g., Claude Desktop, Cursor, Codex, VS Code Copilot) is transmitted by that client to its configured AI model provider. The `MCP` screen will display this clearly, and MCP read tools redact high-risk secret/script payloads by default (§3.1).
+> **Important AI-provider data boundary:** While the MCP server itself runs 100% locally on the admin's device, any tool response returned to a cloud-backed AI client (e.g., Claude Desktop, Cursor, Codex, VS Code Copilot) is transmitted by that client to its configured AI model provider. The `Local MCP` screen will display this clearly, and MCP read tools redact high-risk secret/script payloads by default (§3.1).
 
 Five concrete facts from the current TenuVault codebase (`0.6.5`) shape this design:
 
@@ -73,7 +85,7 @@ flowchart LR
   - **Owner-only ACLs & shared-host threat model:** On macOS/Linux, `mcp-runtime.json` is created atomically with mode `0600`. On Windows, TenuVault writes to a temp file and applies a restrictive current-user SID + `SYSTEM` DACL (stripping inherited ACEs via Win32 `SetNamedSecurityInfo` / `icacls` before writing token bytes) so other local accounts on shared admin jumpboxes/AVD hosts cannot read the token even though `127.0.0.1` is host-local. *(We chose loopback HTTP + DACL-protected runtime file over Windows Named Pipes / Unix sockets so the bridge and optional Advanced HTTP mode share `@modelcontextprotocol/sdk`'s standard `StreamableHTTPServerTransport` without custom pipe shims.)* Any process running as the **same OS user** can read `mcp-runtime.json` and connect—and self-report any client name—which is why **in-app confirmation inside TenuVault** (§4), not local transport identity, is the authorization boundary for every write.
 - **`McpRouteAdapter` & `ApiHost.dispatch` integration (`src/main/api/host.ts`, `src/main/features/deps.ts:103`):**
   - Portal routes expect desktop-injected credentials and explicit tenant/storage fields (`tenantId`, `appId`, `clientSecret: DELEGATED_CLIENT_SECRET`, `storageAccountName`, `subscriptionId: "local"`, `resourceGroupName: "local"`). Raw MCP tool arguments cannot be forwarded directly to `ApiHost.dispatch`.
-  - `McpRouteAdapter` resolves the target tenant **before** dispatch: if `tenantId` is omitted and exactly one tenant is connected, it binds that GUID; if multiple tenants are connected and `tenantId` is omitted, it requires an explicit `tenantId` (avoiding ambient-tenant races, since `host.ts:82` binds connections only when a GUID `tenantId` is present). It then loads the tenant's `TenantProfile` and builds the payload via `apiBody(tenantId, profile, routeBody)` (`src/main/features/deps.ts:103`).
+  - `McpRouteAdapter` resolves the target tenant **before** dispatch: if `tenantId` is omitted and exactly one tenant is shared and connected, it binds that GUID; if multiple tenants are shared and connected and `tenantId` is omitted, it requires an explicit `tenantId` (avoiding ambient-tenant races, since `host.ts:82` binds connections only when a GUID `tenantId` is present). It then loads the tenant's `TenantProfile` and builds the payload via `apiBody(tenantId, profile, routeBody)` (`src/main/features/deps.ts:103`).
   - `ApiHost.dispatch` is extended to accept optional `initialMetadata` (carrying `trigger: "mcp"` and `correlationId: actionId` on `ExecutionMetadata`) so `ApiHost`'s existing `bindConnections`, `withRouteTenant`, `planGuard`, `disclaimerGuard`, and `onHandled` audit recorder (`src/main/index.ts:1030`) run through **one canonical path** with zero duplicate audit entries.
 
 #### Component B: Bundled Signed Native `stdio` Bridge (`native/mcp-bridge/`)
@@ -109,11 +121,11 @@ Every client Ugur mentioned is evaluated honestly below—splitting **Truly Loca
 | **Claude Desktop** | **Yes** | `stdio` (via `tenuvault-mcp --channel ...`) | **JSON:** `~/Library/Application Support/Claude/claude_desktop_config.json` (macOS), `%APPDATA%\Claude\claude_desktop_config.json` (Windows, plus MSIX Store virtualized `%LOCALAPPDATA%\Packages\Claude_<pfn>\LocalCache\Roaming\Claude\`, resolved dynamically from the installed Claude package family).<br>**Bundle:** Platform-specific `.mcpb` Desktop Extension (`manifest_version: "0.3"`, `server.type: "binary"`). | `claude_desktop_config.json` **only supports `stdio`** (rejects raw `"url"` entries) and requires a full quit & restart after edits. An exported `.mcpb` embeds a frozen copy of the bridge binary for the current OS/arch (survives TenuVault moving on disk via `mcp-runtime.json`, but needs re-export if a future version bumps bridge protocol). Public Anthropic directory listing is post-0.7. |
 | **Claude Code** | **Yes** | `stdio` (or local `http`) | CLI: `claude mcp add --scope user tenuvault -- "<bridge-path>" --channel stable`<br>File: `~/.claude.json` (`mcpServers`). | Supports both `stdio` and `http`/`streamable-http` natively. Using `stdio` avoids storing bearer tokens in `~/.claude.json`. |
 | **Codex CLI** *(+ Codex IDE & ChatGPT Codex/Work mode)* | **Yes** | `stdio` (or local `http` with env-var bearer token) | CLI: `codex mcp add tenuvault -- "<bridge-path>" --channel stable`<br>File: `~/.codex/config.toml` / `%USERPROFILE%\.codex\config.toml` under `[mcp_servers.tenuvault]`. | Shared config powers Codex CLI, Codex IDE extensions, and local Codex/Work mode in the ChatGPT desktop app. |
-| **VS Code** *(GitHub Copilot Agent Mode)* | **Yes** | `stdio` (or local `http` with prompt inputs) | Deeplink: `vscode:mcp/install?<encoded-json>` (and `vscode-insiders:`)<br>User file: `~/Library/Application Support/Code/User/mcp.json` (macOS), `%APPDATA%\Code\User\mcp.json` (Windows). | Uses top-level `"servers"` key (not `"mcpServers"`) and allows JSONC comments. GitHub Copilot CLI separately uses `~/.copilot/mcp-config.json`. Deeplink opens VS Code's native install review UI. |
+| **VS Code** *(GitHub Copilot Agent Mode)* | **Yes** | `stdio` (or local `http` with prompt inputs) | Deeplink: `vscode:mcp/install?<encoded-json>` (and `vscode-insiders:`)<br>User file: `~/Library/Application Support/Code/User/mcp.json` (macOS), `%APPDATA%\Code\User\mcp.json` (Windows). | Uses top-level `"servers"` key (not `"mcpServers"`) and allows JSONC comments. Copilot Global and GitHub Copilot CLI share `~/.copilot/mcp-config.json`. Deeplink opens VS Code's native install review UI. |
 | **Cursor** | **Yes** | `stdio` (or local `http`) | Deeplink: `cursor://anysphere.cursor-deeplink/mcp/install?name=tenuvault&config=<base64-json>`<br>User file: `~/.cursor/mcp.json` / `%USERPROFILE%\.cursor\mcp.json` (`mcpServers`). | Deeplink gives native one-click confirmation; direct JSON merge available as fallback. |
 | **Windsurf** | **Yes** | `stdio` (or local `http` via `serverUrl`) | User file: `~/.codeium/windsurf/mcp_config.json` / `%USERPROFILE%\.codeium\windsurf\mcp_config.json` (`mcpServers`). | No standard deeplink; TenuVault merges the JSON file atomically and prompts the user to refresh MCP in Windsurf. *(Note: remote HTTP entries in Windsurf use `serverUrl`, not `url`.)* |
 | **ChatGPT App (Standard Chat & Web)** | **No (Cloud-only)** | Remote HTTPS only | Settings → Connectors (Developer Mode) requires a **public `https://` URL**. | **Standard ChatGPT chat rejects `http://localhost` / `127.0.0.1` as unsafe and does not spawn `stdio` servers.** Only the desktop app's **Codex / Work** mode reads `~/.codex/config.toml` locally. Connecting regular ChatGPT chat would require a public tunnel (ngrok/Cloudflare) + OAuth, which breaks TenuVault's local-only security model. **Not supported in 0.7.** |
-| **Microsoft 365 Copilot & Copilot Studio** | **No (Cloud-only)** | Remote HTTPS Streamable HTTP only (SSE deprecated) | Declarative agent (`agentConnectors`) or Copilot Studio custom connector pointing to a **public HTTPS (TLS 1.2+) endpoint** (or enterprise Azure API Management). | Runs in Microsoft's cloud; has no supported 100% local `localhost`/`stdio` path. **Not supported in 0.7.** *(GitHub Copilot in VS Code IS fully local via VS Code `mcp.json`.)* |
+| **Microsoft 365 Copilot & Copilot Studio** | **No (Cloud-only)** | Remote HTTPS Streamable HTTP only (SSE deprecated) | Declarative agent (`agentConnectors`) or Copilot Studio custom connector pointing to a **public HTTPS (TLS 1.2+) endpoint** (or enterprise Azure API Management). | Runs in Microsoft's cloud; has no supported 100% local `localhost`/`stdio` path. **Not supported in 0.7.** *(GitHub Copilot in VS Code can connect locally via `mcp.json`. Cloud models receive the results.)* |
 | **Windows 11 On-Device Agent Registry (ODR / `odr.exe`)** | **Preview / Experimental** | Local Windows ODR registration (`odr.exe` + manifest) | `odr.exe mcp add <manifest-path>` / `odr.exe mcp remove <name>` (requires Windows 11 preview AI components). | Preview-gated on Windows 11 and uses its own Windows registration model (auto-registration favors MSIX while TenuVault ships NSIS/MSI). **Supported in 0.7.0 as an opt-in button clearly labeled `Experimental` on Windows** (when `odr.exe` is present). |
 
 ---
@@ -123,7 +135,7 @@ Every client Ugur mentioned is evaluated honestly below—splitting **Truly Loca
 All tools declare MCP annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`) and return bounded, structured JSON + concise text summaries so large tenants never overflow LLM context windows.
 
 **Tenant & item resolution rules:**
-- `tenantId`: Required when multiple tenants are connected (defaults automatically only when exactly 1 tenant is connected). Always resolved to a lowercase GUID by `McpRouteAdapter` before dispatching to `ApiHost`.
+- `tenantId`: Required when multiple tenants are shared and connected (defaults automatically only when exactly 1 tenant is shared and connected). Always resolved to a lowercase GUID by `McpRouteAdapter` before dispatching to `ApiHost`.
 - `itemId` → backup payload path: Resolved strictly through the backup manifest (`BackupItems` keyed by `<folder>/<Intune ID>` for ordinary backups, or `LargeIndex` shards in `_index/<folder>/` for large backups)—never by trusting raw caller-supplied filesystem/blob paths.
 
 ### 3.1 Read-Only Tools (Default Enabled)
@@ -211,7 +223,7 @@ sequenceDiagram
    - `readOwnedBackup` ownership checks and `planGuard` entitlement checks run on every MCP call.
 7. **Single-Path Auditability (`src/main/api/audit-sink.ts:79`, `src/portal/lib/audit/projection.ts:140`):**
    - Executed MCP restores and backups are audited **once** through `ApiHost`'s existing `onHandled` recorder (`src/main/index.ts:1030`), setting `user` = signed-in desktop user and `context.correlationId = actionId`. `projectEntry` (`src/portal/lib/audit/projection.ts:140`) is extended strictly with an enum `userAgent` value (`"TenuVault Desktop (MCP)"`)—no free-text `reason` or unverified `clientName` is injected into the whitelisted Azure/local audit schema, and no synchronous `auditEventId` is promised (returns `correlationId` instead).
-   - Denied/expired/cancelled MCP approvals, read tool calls, unverified `clientName`, and `reason` live in the local rolling **MCP Activity Feed** (last 100 entries, visible on the `MCP` screen, explicitly marking `clientName` as self-reported).
+   - Denied/expired/cancelled MCP approvals, read tool calls, unverified `clientName`, and `reason` live in the local rolling **MCP Activity Feed** (last 100 entries, visible on the `Local MCP` screen, explicitly marking `clientName` as self-reported).
 
 ---
 
@@ -231,7 +243,7 @@ sequenceDiagram
    - Safety mode switch: **Read-Only (Recommended default)** vs. **Allow Guarded Actions (Confirm in TenuVault)**.
    - Checkbox: **Auto-launch TenuVault in background when an AI client connects** (default off).
    - Compact privacy note explaining that tool responses are sent to the AI provider configured in the connected client, with secrets/scripts redacted by default.
-   - **Test Connection** button: runs `execFile(bridgePath, ["--channel", channel, "--self-test"])` to verify end-to-end `stdio` → `127.0.0.1` → `initialize` → `list_tenants` handshake and displays latency/result.
+   - **Test local server** button: runs `execFile(bridgePath, ["--channel", channel, "--self-test"])` to verify end-to-end `stdio` → `127.0.0.1` → `initialize` → `list_tenants` handshake and displays latency/result.
 2. **Client Cards (One-Click Install, Detection & Uninstall):**
    Each card shows detected status (`Not detected`, `Detected`, `Connected`, `Needs repair`, or `Cloud-only`), a primary **Install** (or **Uninstall**) button, and a secondary **Copy config / command** action.
 
@@ -246,7 +258,7 @@ sequenceDiagram
    | **Other MCP Clients** | Always available. | Shows copyable `stdio` JSON snippet (`command` + `args`) and, when Advanced HTTP is enabled, local URL + header snippet. | N/A |
    | **Windows Agent Registry (`odr.exe`)** *(Windows only, **`Experimental`** badge)* | Check Windows 11 + `odr.exe` availability via GUI-safe system binary lookup. | Opt-in button clearly labeled **`Experimental`**: generates the local ODR manifest pointing to `tenuvault-mcp.exe` and runs `execFile("odr.exe", ["mcp", "add", manifestPath])`, noting that Windows 11 AI preview components must be enabled. | Runs `execFile("odr.exe", ["mcp", "remove", serverName])`. |
 
-   *(ChatGPT standard chat and Microsoft 365 Copilot / Copilot Studio are intentionally left off the `MCP` screen to keep the UI focused on locally connectable clients; their cloud-only limitations are documented in §2 and user docs.)*
+   *(ChatGPT standard chat and Microsoft 365 Copilot / Copilot Studio are intentionally left off the `Local MCP` screen to keep the UI focused on locally connectable clients; their cloud-only limitations are documented in §2 and user docs.)*
 
    - **Safe config file writes, CLI execution & deeplink allowlist:**
      - CLI installers always use `execFile` with an argv array (never shell interpolation) and a GUI-safe executable search (checking `/opt/homebrew/bin`, `/usr/local/bin`, `~/.local/bin`, `%APPDATA%\npm`, etc., since macOS GUI apps do not inherit login-shell `PATH`).
@@ -330,5 +342,5 @@ All eight design decisions were confirmed for `0.7.0`:
 | **4** | **When TenuVault is closed** | **Clear error default + opt-in auto-launch (`--hidden`)** | Returns an actionable error on `initialize` by default; optional toggle buffers `initialize`, launches TenuVault `--hidden`, waits up to 10s, and connects cleanly. |
 | **5** | **Claude Desktop install** | **Config merge primary + `.mcpb` export** | One-click atomic merge into `claude_desktop_config.json` plus platform-specific `.mcpb` Desktop Extension export (directory submission post-0.7). |
 | **6** | **Sidebar placement** | **Right above `Settings`** | Dedicated `MCP` item in the sidebar footer above `Settings` with live status dot, pending-approval badge, and `NavPlanBadge`. |
-| **7** | **ChatGPT & Microsoft Copilot on the MCP screen** | **Leave them out** | Keep the `MCP` screen focused on locally connectable clients; document cloud-only caveats in §2 and user docs only. |
+| **7** | **ChatGPT & Microsoft Copilot on the MCP screen** | **Leave them out** | Keep the `Local MCP` screen focused on locally connectable clients; document cloud-only caveats in §2 and user docs only. |
 | **8** | **Windows On-Device Agent Registry (`odr.exe`)** | **Experimental opt-in button in `0.7.0`** | Windows-only opt-in register/unregister button clearly labeled **`Experimental`** when `odr.exe` is detected on the system. |

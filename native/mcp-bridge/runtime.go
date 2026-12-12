@@ -43,7 +43,7 @@ var bridgeTokenPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{43}$`)
 
 var errTenuVaultNotRunning = errors.New("tenuvault is not running")
 
-const bridgeNotRunningMessage = "TenuVault is not running. Open TenuVault (or enable 'Auto-launch in background' in TenuVault \u2192 MCP) and reconnect."
+const bridgeNotRunningMessage = "Open TenuVault, enable Local MCP and reconnect. To start the app on demand, allow background launch under Local MCP."
 
 func bridgeUserDataFolderName(bridgeChannel string) string {
 	if bridgeChannel == "lab" {
@@ -161,11 +161,11 @@ func bridgeValidateRuntimeFile(candidate *runtimeFile, bridgeChannel string) err
 		return errTenuVaultNotRunning
 	}
 	hostname := endpointURL.Hostname()
-	if hostname != "127.0.0.1" && hostname != "localhost" {
+	if hostname != "127.0.0.1" || candidate.Endpoint != fmt.Sprintf("http://127.0.0.1:%d/mcp", candidate.Port) {
 		return errTenuVaultNotRunning
 	}
 	endpointPort, err := strconv.Atoi(endpointURL.Port())
-	if err != nil || endpointPort <= 0 || (candidate.Port != 0 && candidate.Port != endpointPort) {
+	if err != nil || endpointPort <= 0 || endpointPort > 65535 {
 		return errTenuVaultNotRunning
 	}
 	return nil
@@ -219,25 +219,44 @@ func bridgeVerifyRuntimeHealth(ctx context.Context, bridgeHTTPClient *http.Clien
 func bridgeAppExecutableCandidates(bridgeGOOS string, bridgeChannel string, bridgeExecutablePath string, bridgeHomeDir string) []string {
 	appDisplayName := bridgeUserDataFolderName(bridgeChannel)
 	bridgeDir := filepath.Dir(bridgeExecutablePath)
-	switch bridgeGOOS {
-	case "darwin":
-		candidates := []string{filepath.Join(bridgeDir, "..", "..", "MacOS", appDisplayName)}
-		candidates = append(candidates, filepath.Join(string(filepath.Separator), "Applications", appDisplayName+".app", "Contents", "MacOS", appDisplayName))
-		if bridgeHomeDir != "" {
-			candidates = append(candidates, filepath.Join(bridgeHomeDir, "Applications", appDisplayName+".app", "Contents", "MacOS", appDisplayName))
-		}
-		return candidates
-	case "windows":
-		return []string{
-			filepath.Join(bridgeDir, "..", "..", appDisplayName+".exe"),
-			filepath.Join(bridgeDir, "..", "..", "TenuVault.exe"),
-		}
-	default:
-		return []string{
-			filepath.Join(bridgeDir, "..", "..", "tenuvault-desktop"),
-			filepath.Join(bridgeDir, "..", "..", appDisplayName),
+	resources := filepath.Dir(bridgeDir)
+	// A Claude Desktop extension runs a copy under its own server/ directory.
+	// Only the packaged resources/mcp bridge has an app next to its resources.
+	packaged := filepath.IsAbs(bridgeExecutablePath) && filepath.Base(bridgeDir) == "mcp" &&
+		strings.EqualFold(filepath.Base(resources), "resources")
+	var candidates []string
+	if packaged {
+		root := filepath.Dir(resources)
+		switch bridgeGOOS {
+		case "darwin":
+			return []string{filepath.Join(root, "MacOS", appDisplayName)}
+		case "windows":
+			return []string{filepath.Join(root, appDisplayName+".exe")}
+		default:
+			return []string{filepath.Join(root, "tenuvault-desktop"), filepath.Join(root, appDisplayName)}
 		}
 	}
+	switch bridgeGOOS {
+	case "darwin":
+		candidates = append(candidates, filepath.Join(string(filepath.Separator), "Applications", appDisplayName+".app", "Contents", "MacOS", appDisplayName))
+		if filepath.IsAbs(bridgeHomeDir) {
+			candidates = append(candidates, filepath.Join(bridgeHomeDir, "Applications", appDisplayName+".app", "Contents", "MacOS", appDisplayName))
+		}
+	case "windows":
+		// The standard user setup installs below LocalAppData. Managed MSI
+		// installations normally use Program Files. Never search the client's PATH.
+		local := os.Getenv("LOCALAPPDATA")
+		if !filepath.IsAbs(local) && filepath.IsAbs(bridgeHomeDir) {
+			local = filepath.Join(bridgeHomeDir, "AppData", "Local")
+		}
+		if filepath.IsAbs(local) {
+			candidates = append(candidates, filepath.Join(local, "Programs", appDisplayName, appDisplayName+".exe"))
+		}
+		if programs := os.Getenv("ProgramFiles"); filepath.IsAbs(programs) {
+			candidates = append(candidates, filepath.Join(programs, appDisplayName, appDisplayName+".exe"))
+		}
+	}
+	return candidates
 }
 
 // bridgeLaunchTenuVaultHidden starts TenuVault detached with --hidden so

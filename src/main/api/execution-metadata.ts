@@ -5,6 +5,7 @@ import type { AuditBinding } from "./audit-sink"
 
 export interface ExecutionMetadata {
   trigger?: "mcp"
+  mcpGraphGrant?: (token: string) => import("../../shared/services/modules").GrantedPermissions | undefined
   correlationId?: string
   /** Tenant client IDs captured when the operation is admitted. */
   connections?: ReadonlyMap<string, string | undefined>

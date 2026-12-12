@@ -195,3 +195,45 @@ describe("macOS translocation guard", () => {
     }).blocked).toBe(false)
   })
 })
+
+describe("desktop applications and Copilot CLI", () => {
+  it("distinguishes a ChatGPT desktop local Codex runtime from a chat-only build", () => {
+    const chat = "/Applications/ChatGPT.app"
+    expect(card(envInputs({ mcpClientPathExists: fakeExists([chat]) }), "codex").status).toBe("not_detected")
+    const bundled = envInputs({ mcpClientPathExists: fakeExists([chat + "/Contents/Resources/codex-cli/bin/codex"]) })
+    expect(card(bundled, "codex")).toMatchObject({ status: "detected", canInstall: true, copyCommand: null })
+    expect(card(bundled, "codex").detail).toContain("ChatGPT desktop")
+  })
+
+  it("detects Store Codex, system-wide VS Code and the Copilot CLI Windows shim", () => {
+    const inputs = envInputs({
+      mcpClientPlatformName: "win32", mcpClientHomeDir: "C:\\Users\\Fictional",
+      mcpClientEnvVars: { ProgramFiles: "C:\\Program Files", COPILOT_HOME: "D:\\Copilot" },
+      mcpClientPathExists: fakeExists(["C:\\Program Files\\Microsoft VS Code\\Code.exe", "C:\\Users\\Fictional\\AppData\\Roaming\\npm\\copilot.cmd"]),
+      mcpClientListDir: () => ["OpenAI.Codex_123ab"],
+    })
+    expect(card(inputs, "codex").status).toBe("detected")
+    expect(card(inputs, "vscode").status).toBe("detected")
+    expect(card(inputs, "copilot-cli")).toMatchObject({ status: "detected", configPath: "D:\\Copilot\\mcp-config.json" })
+  })
+
+  it("supports a custom COPILOT_HOME and the lab channel without assuming an account", () => {
+    const folder = join(home, "custom")
+    mkdirSync(folder)
+    writeFileSync(join(folder, "mcp-config.json"), "{ // personal settings\n}")
+    const inputs = envInputs({ mcpClientEnvVars: { COPILOT_HOME: folder }, mcpClientBridgeChannel: "lab",
+      mcpClientPathExists: fakeExists(["/opt/homebrew/bin/copilot"]) })
+    expect(card(inputs, "copilot-cli").copyCommand).toContain("copilot mcp add --timeout 120000 tenuvault-lab --")
+    expect(card(inputs, "copilot-cli").status).toBe("detected")
+    expect(card(inputs, "vscode").status).toBe("not_detected")
+  })
+
+  it("offers Copilot Global with a portable stdio configuration on an editor-only install", () => {
+    const inputs = envInputs({ mcpClientPathExists: fakeExists(["/Applications/Visual Studio Code.app"]) })
+    const copilot = card(inputs, "copilot-cli")
+    expect(copilot).toMatchObject({ label: "GitHub Copilot", status: "detected", canInstall: true, copyCommand: null })
+    expect(JSON.parse(copilot.copySnippet).mcpServers.tenuvault).toMatchObject({ type: "stdio", tools: ["*"] })
+    expect(card(inputs, "vscode").detail).toContain("editor-managed")
+    expect(card(inputs, "vscode").configPath).not.toBe(copilot.configPath)
+  })
+})

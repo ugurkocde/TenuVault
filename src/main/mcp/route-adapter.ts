@@ -15,11 +15,14 @@ interface Options {
   tenants: () => readonly string[]
   profile: (tenantId: string) => TenantProfile | null
   requireEntitlement: (tenantId: string) => Promise<Plan>
+  guardedActionsEnabled?: (autoApproved: boolean) => boolean
 }
+
+type WriteBinding = Pick<TenantProfile, "storageAccountName" | "clientId"> & { autoApproved?: boolean; expiresAt?: number }
 
 type ReadRoute = "/api/list-backups" | "/api/list-backup-contents" | "/api/backup-changes" | "/api/audit/logs" | "/api/mcp/read-backup"
   | "/api/mcp/action-tools" | "/api/restore-validate" | "/api/restore-preview" | "/api/backup/status"
-export type McpActionRoute = "/api/restore-backup" | "/api/backup/start"
+export type McpActionRoute = "/api/restore-backup" | "/api/restore-configuration" | "/api/backup/start"
 
 export class McpRouteAdapter {
   constructor(private readonly options: Options) {}
@@ -28,11 +31,16 @@ export class McpRouteAdapter {
     return [...new Set(this.options.tenants().filter(isGuid).map(id => id.toLowerCase()))]
   }
 
+  requireConnected(...ids: string[]): void {
+    const connected = this.tenantIds()
+    if (!ids.every(id => connected.includes(id))) throw new McpRequestError(404, "The selected tenant is not connected.")
+  }
+
   async requirePlan(tenantId: string): Promise<Plan> {
-    if (!this.tenantIds().includes(tenantId)) throw new McpRequestError(404, "The selected tenant is not connected.")
+    this.requireConnected(tenantId)
     const plan = await this.options.requireEntitlement(tenantId).catch(() => null)
     if (!plan || !allows(plan, "mcpServer")) throw new PlanRequired("mcpServer")
-    if (!this.tenantIds().includes(tenantId)) throw new McpRequestError(404, "The selected tenant is not connected.")
+    this.requireConnected(tenantId)
     return plan
   }
 
@@ -91,39 +99,44 @@ export class McpRouteAdapter {
       const message = typeof error?.error === "string" ? error.error : "TenuVault could not complete the backup or audit request."
       throw new McpRequestError(response.status, message)
     }
-    return response.json() as Promise<T>
+    const result = await response.json() as T
+    // A read from Azure, Graph or disk can finish after the user signs out.
+    this.requireConnected(tenantId)
+    return result
+  }
+
+  // Entitlement checks can yield to sign-out, connection edits and mode changes.
+  // Bind the final request to the exact connection the admin reviewed.
+  private writeProfile(tenantId: string, expected: WriteBinding): TenantProfile {
+    const current = this.profile(tenantId)
+    if (expected.expiresAt !== undefined && expected.expiresAt <= Date.now()) throw new McpRequestError(409, "The approved request expired. Review it again.")
+    if (this.options.guardedActionsEnabled?.(!!expected.autoApproved) === false) throw new McpRequestError(403, "The current MCP settings no longer allow this action.")
+    if (!current || current.clientId !== expected.clientId || current.storageAccountName !== expected.storageAccountName ||
+        !this.tenantIds().includes(tenantId)) {
+      throw new McpRequestError(409, "The tenant connection changed. Review the request again.")
+    }
+    return current
   }
 
   /** Write dispatch: audited once through ApiHost onHandled with correlationId = actionId. */
-  async dispatchAction<T>(tenantId: string, correlationId: string, path: McpActionRoute, body: Record<string, unknown> = {}, signal?: AbortSignal): Promise<T> {
+  async dispatchAction<T>(tenantId: string, correlationId: string, path: McpActionRoute, body: Record<string, unknown>, expected: WriteBinding, signal?: AbortSignal): Promise<T> {
     const plan = await this.requirePlan(tenantId)
-    const profile = this.profile(tenantId)
-    if (!profile) throw new McpRequestError(404, "Backup storage is not configured for this tenant.")
+    const profile = this.writeProfile(tenantId, expected)
     const request = new Request(INTERNAL_API_ORIGIN + path, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(apiBody(tenantId, profile, { ...body, subscriptionId: "local", resourceGroupName: "local", mcpPlan: plan })),
       signal,
     })
-    const response = await this.options.host.dispatch(request, { trigger: "mcp", correlationId })
-    if (!response.ok) {
-      if (response.status === 402) throw new PlanRequired("mcpServer")
-      if (response.status === 428) throw new McpRequestError(428, "Accept the tenant disclaimer in TenuVault first.", { requiresUserAction: "disclaimer_required", disclaimerRequired: true })
-      if (response.status === 401) throw new McpRequestError(401, "Sign in to this tenant in TenuVault.", { requiresUserAction: "sign_in", missingScopes: [] })
-      const error = await response.json().catch(() => null)
-      const message = typeof error?.error === "string" ? error.error : "TenuVault could not complete the write request."
-      throw new McpRequestError(response.status, message)
-    }
-    return response.json() as Promise<T>
+    return this.writeResponse<T>(request, correlationId, () => this.writeProfile(tenantId, expected))
   }
 
   /** Cross-tenant restore dispatch: source storage + target Graph sign-in, via targetTenants. */
-  async dispatchCrossTenantRestore<T>(sourceTenantId: string, targetTenantId: string, correlationId: string, body: Record<string, unknown>, signal?: AbortSignal): Promise<T> {
+  async dispatchCrossTenantRestore<T>(sourceTenantId: string, targetTenantId: string, correlationId: string, body: Record<string, unknown>, source: WriteBinding, target: WriteBinding, signal?: AbortSignal): Promise<T> {
     await this.requirePlan(sourceTenantId)
     await this.requirePlan(targetTenantId)
-    const sourceProfile = this.profile(sourceTenantId)
-    const targetProfile = this.profile(targetTenantId)
-    if (!sourceProfile || !targetProfile) throw new McpRequestError(404, "Backup storage is not configured for this tenant.")
+    const sourceProfile = this.writeProfile(sourceTenantId, source)
+    const targetProfile = this.writeProfile(targetTenantId, target)
     const request = new Request(INTERNAL_API_ORIGIN + "/api/restore-backup", {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -133,13 +146,21 @@ export class McpRouteAdapter {
       })),
       signal,
     })
-    const response = await this.options.host.dispatch(request, { trigger: "mcp", correlationId })
-    if (!response.ok) {
-      if (response.status === 402) throw new PlanRequired("mcpServer")
-      if (response.status === 428) throw new McpRequestError(428, "Accept the tenant disclaimer in TenuVault first.", { requiresUserAction: "disclaimer_required", disclaimerRequired: true })
-      const error = await response.json().catch(() => null)
-      throw new McpRequestError(response.status, typeof error?.error === "string" ? error.error : "TenuVault could not complete the write request.")
-    }
-    return response.json() as Promise<T>
+    return this.writeResponse<T>(request, correlationId, () => {
+      this.writeProfile(sourceTenantId, source)
+      this.writeProfile(targetTenantId, target)
+    })
+  }
+
+  private async writeResponse<T>(request: Request, correlationId: string, recheck: () => void): Promise<T> {
+    const response = await this.options.host.dispatch(request, { trigger: "mcp", correlationId }, recheck)
+    if (response.ok) return response.json() as Promise<T>
+    // The portal may include a Graph error or other sensitive diagnostic text.
+    if (response.status === 402) throw new PlanRequired("mcpServer")
+    if (response.status === 401) throw new McpRequestError(401, "Sign in to this tenant in TenuVault.")
+    if (response.status === 428) throw new McpRequestError(428, "Accept the tenant disclaimer in TenuVault first.")
+    if (response.status === 403) throw new McpRequestError(403, "Check access for this action in TenuVault.")
+    if (response.status === 409) throw new McpRequestError(409, "The request could not proceed. Review its current state in TenuVault.")
+    throw new McpRequestError(response.status, "TenuVault could not complete the request. Check the activity in TenuVault.")
   }
 }

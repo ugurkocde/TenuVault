@@ -28,6 +28,8 @@ export interface RestoreApproval {
   requesterId: string
   requesterName?: string
   continuationPending?: boolean
+  /** A finished approval step can still have failed or pending follow-up writes. */
+  continuationIncomplete?: boolean
   completedOutside?: boolean
   origin: "restore" | "oib"
   oib?: OibApprovalLink

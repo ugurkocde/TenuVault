@@ -239,6 +239,7 @@ const bridge: TenuVaultPreloadBridge = {
     copyAdvancedHttpToken: () => invoke("mcp:copyAdvancedHttpToken"),
     rotateAdvancedHttpToken: () => invoke("mcp:rotateAdvancedHttpToken"),
     status: () => invoke("mcp:status"),
+    onActivity: (listener) => subscribe("mcp:activity", listener),
     onStatusChanged: (listener) => subscribe<McpSidebarStatus>("mcp:statusChanged", listener),
   },
 }

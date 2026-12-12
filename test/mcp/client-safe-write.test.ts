@@ -194,3 +194,52 @@ command = "b"
     expect(readFileSync(path, "utf8")).toBe(broken)
   })
 })
+
+describe("client config edit boundaries", () => {
+  it.each([
+    '{"mcpServers":null}', '{"mcpServers":[]}', '{"mcpServers":{},"mcpServers":{}}',
+    '{"mcpServers":{"tenuvault":{"url":"https://example.com"}}}',
+    '{"mcpServers":{"tenuvault":{"command":"unrelated"}}}',
+    '{"mcpServers":{"tenuvault":{"command":"tenuvault-mcp","args":"wrong"}}}',
+    '{"mcpServers":{"tenuvault":{"command":"tenuvault-mcp"},"tenuvault":{"command":"other"}}}',
+  ])("leaves ambiguous or conflicting JSON unchanged (%s)", text => {
+    const filePath = file("config.json", text)
+    const input = { filePath, serverName: "tenuvault", topLevelKey: "mcpServers" }
+    expect(mcpMergeJsonServerEntry({ ...input, entry }).ok).toBe(false)
+    expect(mcpRemoveJsonServerEntry(input).ok).toBe(false)
+    expect(readFileSync(filePath, "utf8")).toBe(text)
+    expect(existsSync(mcpBackupPathForClientFile(filePath))).toBe(false)
+  })
+
+  it.each([
+    "bad = unquoted", 'bad = """unterminated', 'mcp_servers = { tenuvault = { command = "manual" } }',
+    '[mcp_servers]\ntenuvault.command = "manual"', '[mcp_servers.tenuvault]\ncommand = "different"',
+    '[mcp_servers.tenuvault]\ncommand = "tenuvault-mcp"\nargs = [1]',
+    '[mcp_servers.tenuvault]\ncommand = "tenuvault-mcp"\nargs = []\nargs = []',
+  ])("never rewrites malformed or unsupported TOML (%s)", text => {
+    const filePath = file("config.toml", text)
+    expect(mcpUpsertTomlServerEntry({ filePath, serverName: "tenuvault", entry }).ok).toBe(false)
+    expect(mcpRemoveTomlServerEntry({ filePath, serverName: "tenuvault" }).ok).toBe(false)
+    expect(readFileSync(filePath, "utf8")).toBe(text)
+    expect(existsSync(mcpBackupPathForClientFile(filePath))).toBe(false)
+  })
+
+  it("preserves UTF-8 BOM, JSONC comments, exact integer literals and sibling secrets on uninstall", () => {
+    const text = '\uFEFF{"servers": {\r\n  "other":{"secret":"keep","id":9007199254740993}, // keep me, too\r\n  "tenuvault":{"command":"tenuvault-mcp"}\r\n}}\r\n'
+    const filePath = file("mcp.json", text)
+    expect(mcpRemoveJsoncServerEntry({ filePath, topLevelKey: "servers", serverName: "tenuvault" }).ok).toBe(true)
+    const next = readFileSync(filePath, "utf8")
+    expect(next).toBe(text.replace('}, //', '} //').replace('"tenuvault":{"command":"tenuvault-mcp"}', ""))
+    expect(readFileSync(mcpBackupPathForClientFile(filePath), "utf8")).toBe(text)
+    if (process.platform !== "win32") expect(statSync(filePath).mode & 0o777).toBe(0o600)
+  })
+
+  it("preserves a multiline TOML string that looks like a table, comments and quoted table names", () => {
+    const original = 'notes = """\n[mcp_servers.tenuvault]\nlooks like a table\n"""\n[mcp_servers."other"]\ncommand = "keep" # keep me\n'
+    const filePath = file("config.toml", original)
+    expect(mcpUpsertTomlServerEntry({ filePath, serverName: "tenuvault", entry }).ok).toBe(true)
+    expect(readFileSync(filePath, "utf8").startsWith(original)).toBe(true)
+    expect(mcpRemoveTomlServerEntry({ filePath, serverName: "tenuvault" }).ok).toBe(true)
+    expect(readFileSync(filePath, "utf8").trim()).toBe(original.trim())
+  })
+})

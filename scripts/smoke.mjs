@@ -2211,6 +2211,22 @@ await check("correlated restore audit row expands and exports its item details",
   }
 })
 
+await check("Local MCP explains cloud processing and refuses activation on Community", async () => {
+  const links = await evaluate(`[...document.querySelectorAll("aside.tv-sidebar a")].map(link => link.getAttribute("href"))`)
+  const position = links.indexOf("#/portal/mcp")
+  assert(position >= 0 && links[position + 1]?.startsWith("#/portal/settings"), "MCP is not directly above Settings")
+  await go("#/portal/mcp", "Connect AI clients on this computer")
+  assert(await waitForCondition(`document.querySelector("main h1")?.textContent === "Local MCP"`), "Local MCP title missing")
+  assert(await waitForCondition(`document.querySelector("main")?.innerText.includes("outside your Microsoft tenant")`), "Local MCP cloud disclosure missing")
+  assert(await waitForCondition(`document.querySelector("main")?.innerText.includes("Ask a local AI client")`), "MCP upgrade preview missing")
+  assert(!await evaluate(`Boolean(document.querySelector('button[aria-label="Enable local MCP server"]'))`), "Community rendered MCP controls")
+  const state = await evaluate(`window.tenuvault.mcp.status()`)
+  assert(!state.enabled && !state.serverRunning && state.mode === "read-only" && state.pendingCount === 0, "MCP was not off and read-only by default")
+  const refused = await evaluate(`window.tenuvault.mcp.setSettings({ enabled: true }).then(() => false, () => true)`)
+  assert(refused && !await evaluate(`window.tenuvault.mcp.status().then(value => value.enabled || value.serverRunning)`), "Community could start MCP")
+  await screenshot("12-mcp-community")
+})
+
 await check("paid roadmap screens explain their plan and the server refuses Community", async () => {
   // The sidebar entries of paid screens stay links; a plan without any of their screens adds the plan badge.
   for (const [hash, name] of [["#/portal/audit", "Audit Log"], ["#/portal/governance", "Governance"], ["#/portal/changes", "Changes"], ["#/portal/operations", "Operations"]]) {

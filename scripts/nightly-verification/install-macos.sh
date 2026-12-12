@@ -40,6 +40,9 @@ verify() {
   if ! grep -q '^Authority=Developer ID Application: ' <<< "$bridge_details"; then
     echo "::error::The MCP stdio bridge in $app is not signed with a Developer ID Application certificate"; exit 1
   fi
+  if ! grep -Fxq "TeamIdentifier=$EXPECTED_TEAM_ID" <<< "$bridge_details"; then
+    echo "::error::The MCP stdio bridge in $app is not signed by TenuVault's team"; exit 1
+  fi
   if ! grep -E '^CodeDirectory .*flags=.*runtime' <<< "$bridge_details" > /dev/null; then
     echo "::error::The MCP stdio bridge in $app is not signed with the hardened runtime"; exit 1
   fi

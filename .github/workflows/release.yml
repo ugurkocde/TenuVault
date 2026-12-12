@@ -319,6 +319,11 @@ jobs:
         if: runner.os == 'Windows'
         run: node scripts/test-app-backup-helper.mjs
 
+      - name: Exercise the packaged MCP bridge
+        env:
+          TENUVAULT_SMOKE_APP: ${{ github.workspace }}/${{ matrix.app }}
+        run: npm run smoke:mcp
+
       - name: Verify packaged security fuses
         run: node scripts/check-fuses.cjs "${{ matrix.app }}"
 

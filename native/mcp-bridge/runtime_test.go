@@ -1,6 +1,58 @@
 package main
 
-import "testing"
+import (
+	"path/filepath"
+	"slices"
+	"testing"
+)
+
+func TestAppLaunchFollowsBundledBridgeAndChannel(t *testing.T) {
+	root := t.TempDir()
+	bridge := filepath.Join(root, "resources", "mcp", "tenuvault-mcp")
+	for _, spec := range []struct {
+		os, channel string
+		want        []string
+	}{
+		{"darwin", "stable", []string{filepath.Join(root, "MacOS", "TenuVault")}},
+		{"darwin", "lab", []string{filepath.Join(root, "MacOS", "TenuVault Lab")}},
+		{"windows", "stable", []string{filepath.Join(root, "TenuVault.exe")}},
+		{"windows", "lab", []string{filepath.Join(root, "TenuVault Lab.exe")}},
+		{"linux", "stable", []string{filepath.Join(root, "tenuvault-desktop"), filepath.Join(root, "TenuVault")}},
+	} {
+		if got := bridgeAppExecutableCandidates(spec.os, spec.channel, bridge, root); !slices.Equal(got, spec.want) {
+			t.Errorf("%s %s: got %q, want %q", spec.os, spec.channel, got, spec.want)
+		}
+	}
+}
+
+func TestCopiedDesktopExtensionLaunchesKnownInstallationsOnly(t *testing.T) {
+	root := t.TempDir()
+	bridge := filepath.Join(root, "extensions", "tenuvault", "server", "tenuvault-mcp")
+	local := filepath.Join(root, "AppData", "Local")
+	programs := filepath.Join(root, "Program Files")
+	t.Setenv("LOCALAPPDATA", local)
+	t.Setenv("ProgramFiles", programs)
+	windows := bridgeAppExecutableCandidates("windows", "stable", bridge, root)
+	want := []string{
+		filepath.Join(local, "Programs", "TenuVault", "TenuVault.exe"),
+		filepath.Join(programs, "TenuVault", "TenuVault.exe"),
+	}
+	if !slices.Equal(windows, want) {
+		t.Fatalf("Windows extension: got %q, want %q", windows, want)
+	}
+	t.Setenv("LOCALAPPDATA", "relative")
+	t.Setenv("ProgramFiles", ".")
+	if got := bridgeAppExecutableCandidates("windows", "stable", bridge, ""); len(got) != 0 {
+		t.Errorf("unexpected launch paths: %q", got)
+	}
+	if got := bridgeAppExecutableCandidates("windows", "stable", bridge, root); !slices.Equal(got, want[:1]) {
+		t.Errorf("Windows home fallback: %q", got)
+	}
+	mac := bridgeAppExecutableCandidates("darwin", "stable", bridge, root)
+	if len(mac) != 2 || mac[1] != filepath.Join(root, "Applications", "TenuVault.app", "Contents", "MacOS", "TenuVault") {
+		t.Errorf("macOS extension paths: %q", mac)
+	}
+}
 
 func TestBridgeUserDataDirPerOSAndChannel(t *testing.T) {
 	noEnv := func(string) string { return "" }
@@ -59,6 +111,8 @@ func TestBridgeValidateRuntimeFile(t *testing.T) {
 		{"remote endpoint", func(candidate *runtimeFile) { candidate.Endpoint = "http://example.com:47621/mcp" }},
 		{"https loopback", func(candidate *runtimeFile) { candidate.Endpoint = "https://127.0.0.1:47621/mcp" }},
 		{"port mismatch", func(candidate *runtimeFile) { candidate.Port = 47622 }},
+		{"URL credentials", func(candidate *runtimeFile) { candidate.Endpoint = "http://name@127.0.0.1:47621/mcp" }},
+		{"unexpected query", func(candidate *runtimeFile) { candidate.Endpoint += "?secret=1" }},
 		{"missing instance", func(candidate *runtimeFile) { candidate.InstanceID = "" }},
 		{"wrong version", func(candidate *runtimeFile) { candidate.Version = 2 }},
 	}
@@ -87,6 +141,7 @@ func TestBridgeIsRetryable(t *testing.T) {
 		{`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"unknown_future_tool"}}`, false},
 		{`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{}}`, false},
 		{`{"jsonrpc":"2.0","id":1,"result":{}}`, false},
+		{`{"jsonrpc":"2.0","id":1,"method":"future/write"}`, false},
 	}
 	for _, testCase := range testCases {
 		parsed, err := bridgeParseRPCMessage([]byte(testCase.line))

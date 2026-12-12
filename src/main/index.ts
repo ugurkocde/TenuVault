@@ -2,16 +2,16 @@ import { resolveBundledMcpBridgePath, type McpBridgeChannelName } from "./mcp/br
 import { mcpIsAllowedInstallDeeplink } from "./mcp/client-detect"
 import { mcpDefaultExecFileRunner, mcpIsSupportedClientId } from "./mcp/client-install"
 import { McpClientSetupService } from "./mcp/client-service"
-import { McpActivity, plainText as mcpPlainText } from "./mcp/activity"
-import { mcpActionToolsRoute, mcpMissingScopesForFolders } from "./mcp/action-tools-route"
-import { grantedPermissions as mcpGrantedPermissions } from "../shared/services/token"
-import { readMcpConfig } from "./mcp/config"
+import { McpActivity } from "./mcp/activity"
+import { createMcpActionReview, mcpToView } from "./mcp/action-review"
+import { mcpActionToolsRoute } from "./mcp/action-tools-route"
+import { mcpMissingScopesForFolders } from "./mcp/restore-guards"
+import { canExecuteMcpAction, readMcpConfig, sharedMcpTenants, signedInMcpTenants } from "./mcp/config"
 import { PendingActionQueue, type McpPendingAction } from "./mcp/pending-actions"
 import { mcpBackupRoute } from "./mcp/read-backup-route"
 import { McpRouteAdapter } from "./mcp/route-adapter"
 import { LocalMcpServer } from "./mcp/server"
 import { createMcpActionExecutor, registerMcpTools } from "./mcp/tools"
-import type { McpPendingActionView } from "../shared/ipc"
 import { WATCHER_ALERTS_SCHEMA } from "../shared/notifications/alerts"
 import { stagedPackActions } from "./auth/staged-pack-actions"
 import { discoverAzureResources } from "../shared/azure-discovery"
@@ -164,7 +164,7 @@ import { Preferences } from "./preferences"
 import { AppTray } from "./tray"
 import { checkAppAssignments } from "./app-backup/assignments"
 import { readAssignmentDevice } from "./app-backup/assignment-device"
-import { installedBySetup, isNightly, setupDiagnosticsDisabledByPolicy, Updates, updatesDisabledByPolicy } from "./updates"
+import { installedBySetup, isNightly, policyEnabled, setupDiagnosticsDisabledByPolicy, Updates, updatesDisabledByPolicy } from "./updates"
 import { SetupDiagnostics } from "./setup-diagnostics/service"
 import { firstLaunchProps, isNetworkFolder, rendererEvent } from "./setup-diagnostics/events"
 import { firstBackupEvent, isSetupError, licenseEvent, licenseFailureEvent, signInEvent } from "./setup-diagnostics/hooks"
@@ -414,11 +414,14 @@ async function bootstrap(): Promise<void> {
     return savedProxyAuth.list()
   })
 
+  let onMcpSignOut: ((tenantId: string) => void) | undefined
   const notifyAccountChange = (tenantId: string) => {
     // Sign-out removes the account before MSAL finishes clearing its cache. Invalidate all pending
     // observations now, including the reader's, even when that later cache operation fails.
-    if (!accounts.get(tenantId)) health.signedOut(tenantId)
-    else health.connectionsChanged(tenantId)
+    if (!accounts.get(tenantId)) {
+      health.signedOut(tenantId)
+      onMcpSignOut?.(tenantId)
+    } else health.connectionsChanged(tenantId)
     mainWindow?.webContents.send("auth:accountsChanged", tenantId)
   }
   // MSAL token traffic goes through the bridged fetch, which is only created below (it needs
@@ -507,9 +510,11 @@ async function bootstrap(): Promise<void> {
     })
     return status
   }
+  let syncMcpListener: (() => void) | undefined
   const pushLicense = () => {
     const status = currentLicenseStatus()
     mainWindow?.webContents.send("license:changed", status)
+    syncMcpListener?.()
   }
   const license = new LicenseService({
     store: appStore,
@@ -1029,7 +1034,10 @@ async function bootstrap(): Promise<void> {
   })
   const host: ApiHost = new ApiHost({
     bindConnections: tenants => capabilities.bindConnections(tenants),
-    beforeRoute: captureDownloadAudit,
+    beforeRoute: (request, body, metadata) => {
+      captureDownloadAudit(request, body, metadata)
+      if (metadata.trigger === "mcp") metadata.mcpGraphGrant = token => capabilities.graphGrant(token)
+    },
     saveDownload: response => saveArchiveResponse(response, name => dialog.showSaveDialog(mainWindow!, { title: "Export backup", defaultPath: name, filters: [{ name: "Large backup archive", extensions: ["tar"] }] }), saveLabDownload),
     routes: {
       ...routes,
@@ -1049,7 +1057,7 @@ async function bootstrap(): Promise<void> {
     // Disabled CIS routes refuse before any licensing work. The plan comes next, so the
     // disclaimer is never accepted for a change the plan refuses anyway.
     guard: async (request) => (await capabilities.guard(request)) ?? (await checkCis(request)) ?? (await recordPlanRefusal(failedAttempts, request, await checkPlan(request))) ?? checkDisclaimer(request),
-    onHandled: createAuditRecorder((request) => host.dispatch(request), (tenantId) => accounts.get(tenantId), (notice) => {
+    onHandled: createAuditRecorder((request, metadata) => host.dispatch(request, metadata), (tenantId) => accounts.get(tenantId), (notice) => {
       void emitRestoreOutcome(featureDeps, notice.tenantId, {
         status: notice.status,
         jobId: notice.jobId,
@@ -2803,39 +2811,22 @@ async function bootstrap(): Promise<void> {
   tickScheduler = () => {
     if (!headless) void scheduler.tick().catch(() => console.warn("[backup-scheduler] Tick failed."))
   }
-  const mcpActivity = new McpActivity()
-  const mcpAdapter = new McpRouteAdapter({
+  const mcpActivity = new McpActivity(entry => mainWindow?.webContents.send("mcp:activity", entry))
+  const mcpDisabledByPolicy = await policyEnabled("DisableLocalMcp")
+  const mcpConfig = () => readMcpConfig(appStore, mcpDisabledByPolicy)
+  const mcpConnections = {
     host,
-    tenants: connectedTenantIds,
     profile: featureDeps.tenant,
-    requireEntitlement: tenantId => license.requireEntitlement(tenantId),
-  })
-  const mcpToView = (mcpPendingItem: McpPendingAction): McpPendingActionView => ({
-    actionId: mcpPendingItem.mcpActionRef,
-    kind: mcpPendingItem.mcpKind,
-    planHash: mcpPendingItem.mcpPlanHash,
-    clientName: mcpPlainText(mcpPendingItem.mcpClientLabel, 100),
-    reason: mcpPendingItem.mcpNoteText ? mcpPlainText(mcpPendingItem.mcpNoteText, 240) : undefined,
-    tenantId: mcpPendingItem.mcpPlanData?.mcpSourceTenant ?? mcpPendingItem.mcpSourceTenant,
-    tenantName: mcpPlainText(mcpPendingItem.mcpTenantLabel, 200),
-    targetTenantId: mcpPendingItem.mcpPlanData?.mcpTargetTenant,
-    targetTenantName: mcpPendingItem.mcpTargetLabel ? mcpPlainText(mcpPendingItem.mcpTargetLabel, 200) : undefined,
-    mode: mcpPendingItem.mcpPlanData?.mcpModeName,
-    includeAssignments: mcpPendingItem.mcpPlanData?.mcpWithAssignments,
-    items: (mcpPendingItem.mcpPlanData?.mcpItems ?? []).map(mcpPlanEntry => ({
-      folder: mcpPlanEntry.mcpFolderName, itemId: mcpPlanEntry.mcpItemRef,
-      displayName: mcpPlainText(mcpPlanEntry.mcpDisplayName, 200), predicted: mcpPlanEntry.mcpPredicted,
-      blocker: mcpPlanEntry.mcpBlocker ? mcpPlainText(mcpPlanEntry.mcpBlocker, 300) : undefined,
-      diffSummary: mcpPlanEntry.mcpDiffSummary.map(mcpDiffLine => mcpPlainText(mcpDiffLine, 300)),
-    })),
-    excludedFolders: mcpPendingItem.mcpBackupExcluded,
-    retryOf: mcpPendingItem.mcpBackupRetryOf,
-    disclaimerRequired: mcpPendingItem.mcpDisclaimerRequired,
-    missingScopes: mcpPendingItem.mcpMissingScopes,
-    requiresUserAction: mcpPendingItem.mcpRequiresUserAction,
-    expiresAt: new Date(mcpPendingItem.mcpExpiresAt).toISOString(),
-    createdAt: new Date(mcpPendingItem.mcpCreatedAt).toISOString(),
-    status: mcpPendingItem.mcpStatus,
+    requireEntitlement: (tenantId: string) => license.requireEntitlement(tenantId),
+  }
+  // Only setup may enumerate every covered connection. All tools, including
+  // status checks and both sides of a restore, use the restricted adapter.
+  const mcpSignedIn = () => signedInMcpTenants(connectedTenantIds(), signedInTenants())
+  const mcpSetupCatalog = new McpRouteAdapter({ ...mcpConnections, tenants: mcpSignedIn })
+  const mcpAdapter = new McpRouteAdapter({
+    ...mcpConnections,
+    tenants: () => sharedMcpTenants(mcpSignedIn(), mcpConfig()),
+    guardedActionsEnabled: autoApproved => canExecuteMcpAction(mcpConfig(), autoApproved),
   })
   let mcpSetupService: McpClientSetupService | null = null
   const mcpQueue = new PendingActionQueue({
@@ -2850,8 +2841,8 @@ async function bootstrap(): Promise<void> {
         id: mcpDoneAction.mcpActionRef, clientName: mcpDoneAction.mcpClientLabel,
         tenantId: mcpDoneAction.mcpSourceTenant,
         tool: mcpDoneAction.mcpKind === "restore" ? "request_restore" : "start_backup",
-        status: mcpDoneStatus === "denied" ? "denied" : mcpDoneStatus === "expired" ? "expired" : "cancelled",
-        summary: mcpDoneStatus === "denied" ? "Denied in TenuVault." : mcpDoneStatus === "expired" ? "Approval expired." : "Cancelled by the MCP client.",
+        status: mcpDoneStatus,
+        summary: mcpDoneAction.mcpResult?.mcpMessage ?? mcpDoneStatus.replaceAll("_", " "),
       })
     },
   })
@@ -2862,58 +2853,32 @@ async function bootstrap(): Promise<void> {
       const mcpGateProfile = featureDeps.tenant(mcpGateTenant)
       if (!mcpGateProfile) return mcpGateAction.mcpMissingScopes
       const mcpGateToken = await auth.getAccessToken(mcpGateTenant, mcpGateProfile.clientId, RESOURCE_SCOPES.graph, true)
-      const mcpGateGranted = mcpGrantedPermissions(mcpGateToken.accessToken)
-      return mcpMissingScopesForFolders(mcpGateAction.mcpPlanData.mcpItems.map(mcpGateItem => mcpGateItem.mcpFolderName), mcpGateGranted, mcpGateProfile.clientId)
+      const mcpGateGranted = capabilities.graphGrant(mcpGateToken.accessToken)
+      return mcpMissingScopesForFolders(mcpGateAction.mcpPlanData.mcpItems.map(mcpGateItem => mcpGateItem.mcpFolderName), mcpGateGranted)
     } catch {
       return mcpGateAction.mcpMissingScopes
     }
   }
-  handleTrusted("mcp:pendingAction", () => mcpQueue.listPending().map(mcpToView))
-  handleTrusted("mcp:refreshActionGates", async (_event, mcpActionRef: unknown) => {
-    if (typeof mcpActionRef !== "string") throw new Error("Invalid MCP action.")
-    const mcpGateAction = mcpQueue.getAction(mcpActionRef)
-    if (!mcpGateAction) throw new Error("This action was not found.")
-    mcpQueue.refreshGates(mcpActionRef, {
-      mcpDisclaimerRequired: disclaimer.required([mcpGateAction.mcpSourceTenant]) !== null,
-      mcpMissingScopes: await mcpRecheckMissingScopes(mcpGateAction),
-    })
-    return mcpQueue.listPending().map(mcpToView)
-  })
-  handleTrusted("mcp:resolveAction", async (_event, mcpActionRef: unknown, mcpDecision: unknown, mcpPlanHashArg: unknown) => {
-    if (typeof mcpActionRef !== "string" || (mcpDecision !== "approve" && mcpDecision !== "deny")) throw new Error("Invalid MCP action decision.")
-    const mcpHashText = typeof mcpPlanHashArg === "string" ? mcpPlanHashArg : undefined
-    if (mcpDecision === "deny") {
-      mcpQueue.deny(mcpActionRef, mcpHashText)
-      return
-    }
-    const mcpCfgAtApprove = readMcpConfig(appStore)
-    if (!mcpCfgAtApprove.enabled || mcpCfgAtApprove.mode !== "guarded-actions") {
-      mcpQueue.cancelAllPending()
-      throw new Error("Guarded actions are off. Enable them on the MCP screen in TenuVault first.")
-    }
-    const mcpTargetAction = mcpQueue.getAction(mcpActionRef)
-    if (!mcpTargetAction) throw new Error("This action was not found.")
-    mcpQueue.refreshGates(mcpActionRef, {
-      mcpDisclaimerRequired: disclaimer.required([mcpTargetAction.mcpSourceTenant]) !== null,
-      mcpMissingScopes: await mcpRecheckMissingScopes(mcpTargetAction),
-    })
-    await mcpQueue.approve(mcpActionRef, mcpHashText)
-  })
+  const review = createMcpActionReview(mcpQueue, mcpConfig, mcpRecheckMissingScopes,
+    tenantId => disclaimer.required([tenantId]) !== null)
+  handleTrusted("mcp:pendingAction", review.pending)
+  handleTrusted("mcp:refreshActionGates", (_event, actionId: unknown) => review.refresh(actionId))
+  handleTrusted("mcp:resolveAction", (_event, actionId: unknown, decision: unknown, hash: unknown) => review.resolve(actionId, decision, hash))
   const mcp = new LocalMcpServer({
     userData,
     channel: __TV_LAB_BUILD__ ? "lab" : "stable",
     port: __TV_LAB_BUILD__ ? 47622 : 47621,
     serverName: __TV_LAB_BUILD__ ? "tenuvault-lab" : "tenuvault",
     version: app.getVersion(),
-    mcpPreferredPort: () => readMcpConfig(appStore).advancedHttpPort,
-    config: () => readMcpConfig(appStore),
+    mcpPreferredPort: () => mcpConfig().advancedHttpPort,
+    config: mcpConfig,
     mcpOnGuardedOff: () => mcpQueue.cancelAllPending(),
     requireEntitlement: () => mcpAdapter.requireAnyPlan(),
     registerTools: server => registerMcpTools(server, {
       adapter: mcpAdapter,
       activity: mcpActivity,
       queue: mcpQueue,
-      mcpConfigValue: () => readMcpConfig(appStore),
+      mcpConfigValue: mcpConfig,
       surfaceAction: () => returnToApp(),
       disclaimerRequired: (mcpTenantRefs) => disclaimer.required(mcpTenantRefs) !== null,
       tenantInfo: tenantId => ({
@@ -2928,9 +2893,12 @@ async function bootstrap(): Promise<void> {
   app.on("before-quit", () => {
     try { mcp.stop() } catch { console.warn("[mcp] Could not remove the runtime file.") }
   })
-  void mcp.start().catch(error => {
-    console.warn(error instanceof PlanRequired ? `[mcp] ${error.message}` : "[mcp] The local server could not start.")
-  }).finally(() => mcpSetupService?.notifyStatusChanged())
+  syncMcpListener = () => {
+    if (headless || quitting || mcp.isRunning()) return
+    void mcp.start().catch(error => {
+      console.warn(error instanceof PlanRequired ? `[mcp] ${error.message}` : "[mcp] The local server could not start.")
+    }).finally(() => mcpSetupService?.notifyStatusChanged())
+  }
 
   // MCP screen backend: client detection/setup, settings, self-test. Only a
   // client id or a settings patch crosses IPC; bridge paths, deeplinks and
@@ -2959,23 +2927,29 @@ async function bootstrap(): Promise<void> {
         if (!mcpIsAllowedInstallDeeplink(mcpDeeplinkUrl)) return Promise.reject(new Error("Refusing to open this link."))
         return shell.openExternal(mcpDeeplinkUrl)
       },
-      mcpInstallRuntimeFilePath: join(userData, "mcp-runtime.json"),
+      mcpInstallRuntime: () => mcp.localRegistrationRuntime(),
       mcpInstallOdrManifestPath: join(userData, "mcp-odr-manifest.json"),
       mcpInstallAppVersionText: app.getVersion(),
     },
     mcpServiceExecPath: process.execPath,
-    mcpServiceRequireEntitlement: () => mcpAdapter.requireAnyPlan(),
+    mcpServiceDisabledByPolicy: mcpDisabledByPolicy,
+    mcpServiceEligibleTenantIds: async () => (await mcpSetupCatalog.entitledTenants()).map(entry => entry.tenantId),
     mcpServiceApplyConfigChange: (mcpPreviousConfig) => mcp.configChanged(mcpPreviousConfig),
     mcpServiceServerRunning: () => mcp.isRunning(),
     mcpServiceServerPort: () => mcp.currentPort(),
     mcpServiceServerEndpoint: () => mcp.currentEndpoint(),
-    mcpServicePendingCount: () => mcpQueue.pendingCount(),
-    mcpServicePendingViews: () => mcpQueue.listPending().map(mcpToView),
+    mcpServicePendingCount: () => mcpQueue.listPending().filter(action => action.mcpStatus === "pending_approval").length,
+    mcpServicePendingViews: review.pending,
     mcpServiceRecentActivity: () => mcpActivity.recentAll(100),
     mcpServiceClipboardWrite: (mcpClipboardText) => clipboard.writeText(mcpClipboardText),
     mcpServiceDefaultPort: __TV_LAB_BUILD__ ? 47622 : 47621,
     mcpServiceOnStatusChanged: (mcpNextStatus) => mainWindow?.webContents.send("mcp:statusChanged", mcpNextStatus),
   })
+  mcpSetupService.enforceManagedPolicy()
+  onMcpSignOut = tenantId => {
+    mcpQueue.tenantSignedOut(tenantId)
+    mcpSetupService?.notifyStatusChanged()
+  }
   handleTrusted("mcp:getScreenState", () => mcpSetupService!.screenState())
   handleTrusted("mcp:setSettings", (_event, mcpSettingsPatchArg: unknown) => mcpSetupService!.applySettingsPatch(mcpSettingsPatchArg))
   handleTrusted("mcp:installClient", (_event, mcpClientIdArg: unknown) => {
@@ -3043,6 +3017,7 @@ async function bootstrap(): Promise<void> {
     if (!startInteractive) return
     startInteractive = undefined
     headless = false
+    syncMcpListener?.()
     app.dock?.show().catch(() => undefined)
     void prepareInteractive().then(ready => {
       if (!ready) return

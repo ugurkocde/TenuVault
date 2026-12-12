@@ -5,24 +5,7 @@ import {
   mcpServerNameForBridgeChannel,
   type McpBridgeChannelName,
 } from "./bridge-path"
-
-// Kept in step with the read tools registered in tools.ts so the Claude
-// Desktop install screen describes what the server actually offers.
-export const MCPB_READ_TOOL_SUMMARIES = [
-  { name: "list_tenants", description: "List connected tenants covered by TenuVault Pro or MSP." },
-  { name: "list_backups", description: "List backups for the selected tenant." },
-  { name: "get_backup_details", description: "Read a backup manifest and its paginated item inventory." },
-  { name: "get_policy_snapshot", description: "Read a backed-up policy and its redacted settings." },
-  { name: "search_policies", description: "Search the backup inventory by policy name, ID, or setting value." },
-  { name: "diff_backups", description: "Compare two backup inventories and their redacted field changes." },
-  { name: "what_changed_since_previous", description: "Compare a backup with the previous comparable backup for each folder." },
-  { name: "compare_backup_with_live", description: "Compare up to 25 backed-up items with the live tenant." },
-  { name: "get_audit_log", description: "Read tenant audit entries and recent MCP activity." },
-  { name: "preview_restore", description: "Preview what restoring up to 10 backed-up items would do, without changing anything." },
-  { name: "request_restore", description: "Ask the admin in TenuVault to approve a previewed restore. Never runs without in-app approval." },
-  { name: "start_backup", description: "Ask the admin in TenuVault to approve starting a backup, unless auto-allow is on." },
-  { name: "get_action_status", description: "Read the live state of an MCP action or a backup job." },
-] as const
+import { mcpToolSummaries } from "./tool-catalog"
 
 export interface McpbManifestInputs {
   mcpbAppVersionText: string
@@ -51,9 +34,9 @@ export function buildMcpbManifest(mcpbManifestInputs: McpbManifestInputs) {
   return {
     manifest_version: "0.3",
     name: mcpbServerName,
-    display_name: `TenuVault${mcpbManifestInputs.mcpbBridgeChannel === "lab" ? " Lab" : ""}`,
+    display_name: `TenuVault${mcpbManifestInputs.mcpbBridgeChannel === "lab" ? " Lab" : ""} Local MCP`,
     version: mcpbManifestInputs.mcpbAppVersionText,
-    description: "Chat with your TenuVault Intune and Entra backups from a local AI client, without exporting Microsoft Graph credentials.",
+    description: "Local MCP connects this client to selected TenuVault backups on this computer. Cloud models receive tool results outside your Microsoft tenant.",
     author: { name: "Ugur Koc" },
     license: "BUSL-1.1",
     server: {
@@ -65,7 +48,7 @@ export function buildMcpbManifest(mcpbManifestInputs: McpbManifestInputs) {
         env: {},
       },
     },
-    tools: MCPB_READ_TOOL_SUMMARIES.map(mcpbToolSummary => ({ ...mcpbToolSummary })),
+    tools: mcpToolSummaries(),
     compatibility: { platforms: [mcpbManifestInputs.mcpbTargetPlatformName] },
   }
 }
@@ -76,7 +59,10 @@ export async function createMcpbBundleBytes(mcpbBundleInputs: McpbBundleInputs):
   const mcpbArchive = new JSZip()
   mcpbArchive.file("manifest.json", `${JSON.stringify(mcpbManifest, null, 2)}\n`)
   mcpbArchive.file(mcpbEntryPoint, mcpbBundleInputs.mcpbBridgeBytes, {
+    // Anthropic's unpacker creates parents from file paths. A standalone
+    // "server/" directory entry is otherwise treated as a file.
+    createFolders: false,
     unixPermissions: mcpbBundleInputs.mcpbTargetPlatformName === "win32" ? 0o644 : 0o755,
   })
-  return mcpbArchive.generateAsync({ type: "nodebuffer", compression: "DEFLATE" })
+  return mcpbArchive.generateAsync({ type: "nodebuffer", platform: "UNIX", compression: "DEFLATE" })
 }

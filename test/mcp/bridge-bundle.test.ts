@@ -7,7 +7,8 @@ import {
   mcpServerNameForBridgeChannel,
   resolveBundledMcpBridgePath,
 } from "../../src/main/mcp/bridge-path"
-import { buildMcpbManifest, createMcpbBundleBytes, MCPB_READ_TOOL_SUMMARIES } from "../../src/main/mcp/mcpb-bundle"
+import { buildMcpbManifest, createMcpbBundleBytes } from "../../src/main/mcp/mcpb-bundle"
+import { MCP_TOOL_DESCRIPTIONS } from "../../src/main/mcp/tool-catalog"
 import { buildWindowsOdrManifest, serializeWindowsOdrManifest, type WindowsOdrManifestInputs } from "../../src/main/mcp/odr-manifest"
 
 describe("bundled MCP bridge path", () => {
@@ -64,14 +65,14 @@ describe("Claude Desktop .mcpb bundle builder", () => {
       mcp_config: { command: "${__dirname}/server/tenuvault-mcp", args: ["--channel", "stable"], env: {} },
     })
     expect(mcpbManifest.compatibility.platforms).toEqual(["darwin"])
-    expect(mcpbManifest.tools.map(mcpbTool => mcpbTool.name)).toEqual(MCPB_READ_TOOL_SUMMARIES.map(mcpbTool => mcpbTool.name))
+    expect(mcpbManifest.tools.map(mcpbTool => mcpbTool.name)).toEqual(Object.keys(MCP_TOOL_DESCRIPTIONS))
     expect(mcpbManifest.tools).toHaveLength(13)
   })
 
   it("builds a lab manifest with the Windows executable", () => {
     const mcpbManifest = buildMcpbManifest({ mcpbAppVersionText: "0.7.0", mcpbBridgeChannel: "lab", mcpbTargetPlatformName: "win32" })
     expect(mcpbManifest.name).toBe("tenuvault-lab")
-    expect(mcpbManifest.display_name).toBe("TenuVault Lab")
+    expect(mcpbManifest.display_name).toBe("TenuVault Lab Local MCP")
     expect(mcpbManifest.server.entry_point).toBe("server/tenuvault-mcp.exe")
     expect(mcpbManifest.server.mcp_config.args).toEqual(["--channel", "lab"])
   })
@@ -87,9 +88,11 @@ describe("Claude Desktop .mcpb bundle builder", () => {
       mcpbAppVersionText: "0.7.0", mcpbBridgeChannel: "stable", mcpbTargetPlatformName: "darwin", mcpbBridgeBytes,
     })
     const mcpbArchive = await JSZip.loadAsync(mcpbBundleBytes)
+    expect(Object.keys(mcpbArchive.files).sort()).toEqual(["manifest.json", "server/tenuvault-mcp"])
     const mcpbManifest = JSON.parse(await mcpbArchive.file("manifest.json")!.async("string"))
     expect(mcpbManifest.manifest_version).toBe("0.3")
     expect(mcpbManifest.server.type).toBe("binary")
+    expect(Number(mcpbArchive.file("server/tenuvault-mcp")!.unixPermissions) & 0o777).toBe(0o755)
     expect(await mcpbArchive.file("server/tenuvault-mcp")!.async("nodebuffer")).toEqual(mcpbBridgeBytes)
   })
 })
@@ -115,6 +118,7 @@ describe("Windows ODR manifest generator", () => {
     expect(odrManifest.server.mcp_config.command).toBe(odrManifestInputs.odrBridgeExecutablePath)
     expect(odrManifest.server.mcp_config.args).toEqual(["--channel", "lab"])
     expect(odrManifest.compatibility.platforms).toEqual(["win32"])
+    expect(odrManifest.tools).toEqual([{ name: "list_tenants", description: "List tenants." }])
     expect(odrManifest._meta["com.microsoft.windows"].static_responses.initialize).toEqual(odrManifestInputs.odrStaticInitializeResult)
     expect(odrManifest._meta["com.microsoft.windows"].static_responses["tools/list"]).toEqual({ tools: odrManifestInputs.odrStaticToolsList })
     const odrSerialized = serializeWindowsOdrManifest(odrManifestInputs)
@@ -127,6 +131,8 @@ describe("Windows ODR manifest generator", () => {
       .toThrow("tenuvault-mcp.exe")
     expect(() => buildWindowsOdrManifest({ ...odrManifestInputs, odrStaticInitializeResult: {} }))
       .toThrow("initialize result")
+    expect(() => buildWindowsOdrManifest({ ...odrManifestInputs, odrAppVersionText: "0.6.5" })).toThrow("does not match")
+    expect(() => buildWindowsOdrManifest({ ...odrManifestInputs, odrBridgeChannel: "stable" })).toThrow("does not match")
     expect(() => buildWindowsOdrManifest({ ...odrManifestInputs, odrStaticToolsList: [] }))
       .toThrow("tools list")
   })

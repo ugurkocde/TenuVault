@@ -7,6 +7,7 @@ import { POST, mcpLiveStateHashes, mcpVerifyCurrentFor } from "../../src/portal/
 import { liveStateHash, LiveDriftedError, MCP_LIVE_ABSENT } from "../../src/shared/intune/live-state-hash"
 import { typeForFolder, type Item } from "../../src/shared/intune/registry"
 import { saveWrite, setRestoreJournalStore, writeKey } from "../../src/main/storage/restore-journal"
+import { snapshotHash } from "../../src/portal/lib/policies/backup-manifest"
 import { mcpActionToolsRoute } from "../../src/main/mcp/action-tools-route"
 import { localStorageAccountName } from "../../src/shared/constants"
 import { memoryStore } from "../helpers"
@@ -18,9 +19,11 @@ const snapshot: Item = {
   "@odata.type": "#microsoft.graph.windows10CustomConfiguration", omaSettings: [],
 }
 const liveObject: Item = { ...snapshot, displayName: "Changed live", assignments: [] }
+const token = `header.${Buffer.from(JSON.stringify({ scp: "DeviceManagementConfiguration.ReadWrite.All" })).toString("base64url")}.sig`
+const manifest = { Status: "Success", TenantId: "tenant", Items: { "DeviceConfigurations/original": { file: "Example.json", hash: snapshotHash(snapshot) } } }
 const baseBody = {
   tenantId: "tenant", appId: "app", clientSecret: "placeholder", storageAccountName: "storage",
-  backupId, restoreType: "selective", selectedPolicies: [{ path: policyPath }], mode: "replace", assignments: false,
+  backupId, restoreType: "selective", selectedPolicies: [{ path: policyPath, id: snapshot.id, hash: snapshotHash(snapshot) }], mode: "replace", assignments: false,
 }
 const request = (data: object) => new NextRequest("http://tenuvault.internal/api/restore-backup", {
   method: "POST", body: JSON.stringify(data),
@@ -43,10 +46,10 @@ function stubRecreatedRestoreFetch() {
   const graphWrites: string[] = []
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input))
-    if (url.hostname === "login.microsoftonline.com") return Response.json({ access_token: "test" })
+    if (url.hostname === "login.microsoftonline.com") return Response.json({ access_token: token })
     if (url.hostname.endsWith(".blob.core.windows.net")) {
       const name = url.pathname.split("/").slice(2).map(decodeURIComponent).join("/")
-      if (name === `${backupId}/metadata.json`) return Response.json({ Status: "Success", TenantId: "tenant" })
+      if (name === `${backupId}/metadata.json`) return Response.json(manifest)
       if (name === policyPath) return Response.json(snapshot)
       return new Response("", { status: 404 })
     }
@@ -65,19 +68,20 @@ function stubRecreatedRestoreFetch() {
   return graphWrites
 }
 
-function stubRestoreFetch() {
+function stubRestoreFetch(deleted = false) {
   const graphWrites: string[] = []
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input))
-    if (url.hostname === "login.microsoftonline.com") return Response.json({ access_token: "test" })
+    if (url.hostname === "login.microsoftonline.com") return Response.json({ access_token: token })
     if (url.hostname.endsWith(".blob.core.windows.net")) {
       const name = url.pathname.split("/").slice(2).map(decodeURIComponent).join("/")
-      if (name === `${backupId}/metadata.json`) return Response.json({ Status: "Success", TenantId: "tenant" })
+      if (name === `${backupId}/metadata.json`) return Response.json(manifest)
       if (name === policyPath) return Response.json(snapshot)
       return new Response("", { status: 404 })
     }
     if (url.hostname === "graph.microsoft.com") {
       const method = init?.method ?? "GET"
+      if (method === "GET" && deleted) return Response.json({ error: { code: "ResourceNotFound" } }, { status: 404 })
       if (method === "GET") return Response.json({ ...liveObject })
       graphWrites.push(`${method} ${url.pathname}`)
       return Response.json({ id: "original" })
@@ -144,7 +148,7 @@ describe("MCP restore drift hashes at the restore route", () => {
         if (path.endsWith(`/${backupId}/metadata.json`)) {
           return Response.json({
             TenantId: tenantId, Status: "Success",
-            Items: { "DeviceConfigurations/original": { file: "Example.json", hash: "hash-1" } },
+            Items: { "DeviceConfigurations/original": { file: "Example.json", hash: snapshotHash(snapshot) } },
           })
         }
         if (path.endsWith(`/${backupId}/DeviceConfigurations/Example.json`)) return Response.json({ ...snapshot })
@@ -165,6 +169,23 @@ describe("MCP restore drift hashes at the restore route", () => {
     expect(result.items[0].liveHash).toMatch(/^[a-f0-9]{64}$/)
     expect(result.items[0].liveHash).not.toBe(MCP_LIVE_ABSENT)
     expect(result.items[0].predicted).not.toBe("recreate")
+  })
+
+  it("does not recreate a policy deleted after the admin previewed an update", async () => {
+    const writes = stubRestoreFetch(true)
+    const body = { ...baseBody, liveStateHashes: { [policyPath]: liveStateHash(liveObject) } }
+    const response = await executionMetadata.run({ trigger: "mcp" }, () => POST(request(body)))
+    expect((await response.json()).details.results[0].error).toContain("skipped_drifted")
+    expect(writes).toEqual([])
+  })
+
+  it("refuses a changed inventory and a missing live hash before any write", async () => {
+    const writes = stubRestoreFetch()
+    for (const body of [baseBody, { ...baseBody, mode: "copy", selectedPolicies: [{ path: policyPath, id: snapshot.id, hash: "different" }] }]) {
+      const response = await executionMetadata.run({ trigger: "mcp" }, () => POST(request(body)))
+      expect(response.status).toBe(409)
+    }
+    expect(writes).toEqual([])
   })
 
   it("ignores liveStateHashes for non-MCP dispatches and restores as before", async () => {

@@ -492,6 +492,8 @@ export interface McpPendingActionView {
   tenantName: string
   targetTenantId?: string
   targetTenantName?: string
+  backupId?: string
+  planNote?: string
   mode?: "copy" | "replace"
   includeAssignments?: boolean
   items: Array<{ folder: string; itemId: string; displayName: string; predicted: string; blocker?: string; diffSummary: string[] }>
@@ -506,7 +508,7 @@ export interface McpPendingActionView {
 }
 
 /** A local AI client the MCP screen can detect and set up. */
-export type McpClientId = "claude-desktop" | "claude-code" | "codex" | "vscode" | "cursor" | "windsurf" | "windows-odr" | "other"
+export type McpClientId = "claude-desktop" | "claude-code" | "codex" | "copilot-cli" | "vscode" | "cursor" | "devin" | "windsurf" | "windows-odr" | "other"
 
 export type McpClientStatus = "not_detected" | "detected" | "connected" | "needs_repair"
 
@@ -560,6 +562,9 @@ export interface McpSelfTestResult {
 /** MCP screen settings and live server state. Never includes the Advanced HTTP token. */
 export interface McpSettingsView {
   enabled: boolean
+  disabledByPolicy: boolean
+  /** Shared by all local clients. Changing the sidebar selection does not change this list. */
+  allowedTenantIds: string[]
   mode: "read-only" | "guarded-actions"
   autoAllowStartBackup: boolean
   autoLaunch: boolean
@@ -584,6 +589,7 @@ export interface McpSettingsView {
 
 export interface McpSettingsPatch {
   enabled?: boolean
+  allowedTenantIds?: string[]
   mode?: "read-only" | "guarded-actions"
   autoAllowStartBackup?: boolean
   autoLaunch?: boolean
@@ -604,6 +610,7 @@ export interface McpActivityView {
 
 export interface McpScreenState {
   settings: McpSettingsView
+  eligibleTenantIds: string[]
   clients: McpClientCard[]
   /** Clients whose installed entry points at a stale bridge path. */
   repairNeeded: McpClientId[]
@@ -965,6 +972,7 @@ export interface TenuVaultBridge {
     rotateAdvancedHttpToken: () => Promise<McpScreenState>
     /** Compact state for the sidebar status dot. */
     status: () => Promise<McpSidebarStatus>
+    onActivity: (listener: (entry: McpActivityView) => void) => () => void
     onStatusChanged: (listener: (status: McpSidebarStatus) => void) => () => void
   }
 }

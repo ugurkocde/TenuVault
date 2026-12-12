@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from "vitest"
+import { createMcpActionReview } from "../../src/main/mcp/action-review"
+import type { McpConfig } from "../../src/main/mcp/config"
 import {
   MCP_MAX_PENDING, PendingActionQueue, mcpComputePlanHash,
   type McpActionExecResult, type McpPendingAction, type McpPreviewPlan,
@@ -37,7 +39,70 @@ function enqueue(queue: PendingActionQueue, p = plan()) {
   return queue.enqueueRestore(record.mcpPreviewRef, { mcpClientLabel: "Fixture client", mcpTenantLabel: "Lab tenant" })
 }
 
+describe("Local MCP administrator review", () => {
+  const config: McpConfig = { enabled: true, mode: "guarded-actions", advancedHttpEnabled: false }
+
+  it("only sends review fields and checks destination consent again before executing", async () => {
+    const { queue } = queueWith()
+    const { mcpAction } = enqueue(queue, plan({ mcpTargetTenant: TENANT_B }))
+    const { mcpActionRef: id, mcpPlanHash: hash } = mcpAction
+    const scopes = vi.fn(async () => ["GroupMember.Read.All"])
+    const disclaimer = vi.fn((tenant: string) => tenant === TENANT_B)
+    const review = createMcpActionReview(queue, () => config, scopes, disclaimer)
+    const view = review.pending()[0]!
+    expect(view).toMatchObject({ actionId: id, planHash: hash, tenantId: TENANT_A, targetTenantId: TENANT_B })
+    expect(JSON.stringify(view)).not.toContain("tvlocal-test")
+    expect(JSON.stringify(view)).not.toContain("hash-1")
+    await expect(review.resolve(id, "approve", hash)).rejects.toThrow("disclaimer")
+    expect(disclaimer).toHaveBeenCalledWith(TENANT_B)
+    disclaimer.mockReturnValue(false)
+    await expect(review.resolve(id, "approve", hash)).rejects.toThrow("permissions")
+    expect(review.pending()[0]?.missingScopes).toEqual(["GroupMember.Read.All"])
+    scopes.mockResolvedValue([])
+    await expect(review.resolve(id, "approve", "changed")).rejects.toThrow("no longer matches")
+    await review.resolve(id, "approve", hash)
+    expect((await queue.waitForSettle(id)).mcpStatus).toBe("completed")
+  })
+
+  it("rejects malformed decisions, permits denial without a graph read and cancels approval when disabled", async () => {
+    const { queue } = queueWith()
+    const scopes = vi.fn(async () => [])
+    const review = createMcpActionReview(queue, () => ({ ...config, enabled: false }), scopes, () => false)
+    const a = enqueue(queue).mcpAction
+    const b = enqueue(queue).mcpAction
+    await expect(review.refresh(null)).rejects.toThrow("Invalid")
+    await expect(review.refresh("unknown")).rejects.toThrow("not found")
+    await expect(review.resolve(a.mcpActionRef, true, a.mcpPlanHash)).rejects.toThrow("Invalid")
+    await review.resolve(a.mcpActionRef, "deny", a.mcpPlanHash)
+    await expect(review.resolve(b.mcpActionRef, "approve", b.mcpPlanHash)).rejects.toThrow("off")
+    expect(a.mcpStatus).toBe("denied")
+    expect(b.mcpStatus).toBe("cancelled")
+    expect(scopes).not.toHaveBeenCalled()
+  })
+})
+
 describe("PendingActionQueue", () => {
+  it("invalidates unused previews and pending actions on either side of a sign-out", () => {
+    const { queue } = queueWith()
+    const preview = queue.createPreview(plan({ mcpTargetTenant: TENANT_B }))
+    const cross = enqueue(queue, plan({ mcpTargetTenant: TENANT_B })).mcpAction
+    const restore = enqueue(queue).mcpAction
+    const backup = queue.enqueueBackup({ mcpBackupTenant: TENANT_B, mcpClientLabel: "Client", mcpTenantLabel: "B" })
+    queue.tenantSignedOut(TENANT_B.toUpperCase())
+    expect(queue.previewByRef(preview.mcpPreviewRef)).toBeUndefined()
+    expect(cross.mcpStatus).toBe("cancelled")
+    expect(backup.mcpStatus).toBe("cancelled")
+    expect(queue.listPending()).toEqual([restore])
+    // Reusing the consumed preview cannot request another approval.
+    expect(queue.enqueueRestore(cross.mcpPreviewRef!, { mcpClientLabel: "Client", mcpTenantLabel: "A" })).toMatchObject({
+      mcpDuplicate: true, mcpAction: { mcpStatus: "cancelled" },
+    })
+    const from = queue.createPreview(plan({ mcpTargetTenant: TENANT_B }))
+    queue.tenantSignedOut(TENANT_A)
+    expect(queue.previewByRef(from.mcpPreviewRef)).toBeUndefined()
+    expect(queue.listPending()).toHaveLength(0)
+  })
+
   it("binds the full plan into the hash so any tampered field changes it", () => {
     const base = mcpComputePlanHash(plan(), 42)
     expect(mcpComputePlanHash(plan(), 42)).toBe(base)
@@ -216,5 +281,44 @@ describe("PendingActionQueue", () => {
     const settled = await waiting
     expect(settled.mcpStatus).toBe("cancelled")
     expect(activity.map(a => a.status)).toEqual(["cancelled"])
+  })
+})
+
+describe("queued approval boundaries", () => {
+  it.each(["expiry", "disable", "stop auto-allow"])("rechecks %s after waiting behind an in-flight write", async reason => {
+    let now = 0, enabled = true, autoAllow = true
+    let finish!: () => void
+    const inFlight = new Promise<void>(resolve => { finish = resolve })
+    const execute = vi.fn(async (): Promise<McpActionExecResult> => {
+      await inFlight
+      return { mcpStatus: "completed" }
+    })
+    const { queue } = queueWith(() => now, execute)
+    queue.setMcpGuardedCheck(auto => enabled && (!auto || autoAllow))
+    const first = enqueue(queue).mcpAction
+    await queue.approve(first.mcpActionRef, first.mcpPlanHash)
+    const second = queue.enqueueBackup({ mcpAutoApproved: true, mcpBackupTenant: TENANT_A, mcpClientLabel: "Client", mcpTenantLabel: "A" })
+    const waiting = queue.executeImmediately(second)
+    if (reason === "expiry") now = second.mcpExpiresAt
+    if (reason === "disable") enabled = false
+    if (reason === "stop auto-allow") autoAllow = false
+    finish()
+    await waiting
+    expect(second.mcpStatus).toBe(reason === "expiry" ? "expired" : "cancelled")
+    expect(execute).toHaveBeenCalledTimes(1)
+    expect(first.mcpStatus).toBe("completed")
+    expect(queue.tenantLockHeld(TENANT_A)).toBe(false)
+  })
+
+  it("limits the approval window to the remaining preview lifetime", async () => {
+    let now = 0
+    const { queue } = queueWith(() => now)
+    const preview = queue.createPreview(plan())
+    now = preview.mcpExpiresAt - 100
+    const { mcpAction } = queue.enqueueRestore(preview.mcpPreviewRef, { mcpClientLabel: "Client", mcpTenantLabel: "A" })
+    expect(mcpAction.mcpExpiresAt).toBe(preview.mcpExpiresAt)
+    now += 101
+    await expect(queue.approve(mcpAction.mcpActionRef, mcpAction.mcpPlanHash)).rejects.toThrow("expired")
+    expect(mcpAction.mcpStatus).toBe("expired")
   })
 })

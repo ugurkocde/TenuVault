@@ -3,7 +3,8 @@ import {
   mcpServerNameForBridgeChannel,
   type McpBridgeChannelName,
 } from "./bridge-path"
-import { MCPB_READ_TOOL_SUMMARIES } from "./mcpb-bundle"
+import type { McpMode } from "./config"
+import { MCP_TOOL_DESCRIPTIONS } from "./tool-catalog"
 
 export interface WindowsOdrManifestInputs {
   odrAppVersionText: string
@@ -36,12 +37,24 @@ export function buildWindowsOdrManifest(odrManifestInputs: WindowsOdrManifestInp
     throw new Error("The Windows ODR manifest needs the live server tools list.")
   }
   const odrServerName = mcpServerNameForBridgeChannel(odrManifestInputs.odrBridgeChannel)
+  const info = odrManifestInputs.odrStaticInitializeResult.serverInfo as { name?: unknown; version?: unknown } | undefined
+  if (info?.name !== odrServerName || info.version !== odrManifestInputs.odrAppVersionText) {
+    throw new Error("The running server does not match this TenuVault installation.")
+  }
+  // ODR validates the summary against tools/list. Do not advertise action tools
+  // when the live server has hidden them in read-only mode.
+  const tools = odrManifestInputs.odrStaticToolsList.map(({ name, description }) => {
+    if (typeof name !== "string" || !Object.hasOwn(MCP_TOOL_DESCRIPTIONS, name) || typeof description !== "string") {
+      throw new Error("The live server returned an invalid Windows tool description.")
+    }
+    return { name, description }
+  })
   return {
     manifest_version: "0.3",
     name: odrServerName,
-    display_name: `TenuVault${odrManifestInputs.odrBridgeChannel === "lab" ? " Lab" : ""}`,
+    display_name: `TenuVault${odrManifestInputs.odrBridgeChannel === "lab" ? " Lab" : ""} Local MCP`,
     version: odrManifestInputs.odrAppVersionText,
-    description: "Chat with your TenuVault Intune and Entra backups from a local AI client, without exporting Microsoft Graph credentials.",
+    description: "Local MCP connects this client to selected TenuVault backups on this computer. Cloud models receive tool results outside your Microsoft tenant.",
     author: { name: "Ugur Koc" },
     license: "BUSL-1.1",
     server: {
@@ -53,7 +66,7 @@ export function buildWindowsOdrManifest(odrManifestInputs: WindowsOdrManifestInp
         env: {},
       },
     },
-    tools: MCPB_READ_TOOL_SUMMARIES.map(odrToolSummary => ({ ...odrToolSummary })),
+    tools,
     compatibility: { platforms: ["win32"] },
     _meta: {
       "com.microsoft.windows": {
@@ -64,6 +77,24 @@ export function buildWindowsOdrManifest(odrManifestInputs: WindowsOdrManifestInp
       },
     },
   }
+}
+
+/** A Windows registration captures a fixed server version, command and set of tools. */
+export function windowsOdrRegistrationMatches(
+  text: string, version: string, channel: McpBridgeChannelName, command: string, mode: McpMode,
+): boolean {
+  const saved = JSON.parse(text) as ReturnType<typeof buildWindowsOdrManifest>
+  const config = saved.server?.mcp_config
+  const responses = saved._meta?.["com.microsoft.windows"]?.static_responses
+  const tools = responses?.["tools/list"]?.tools
+  const expected = Object.entries(MCP_TOOL_DESCRIPTIONS).filter(([name]) =>
+    mode === "guarded-actions" || (name !== "start_backup" && name !== "request_restore"))
+  if (saved.name !== mcpServerNameForBridgeChannel(channel) || saved.version !== version ||
+      config?.command !== command || JSON.stringify(config.args) !== JSON.stringify(mcpBridgeChannelArguments(channel)) ||
+      !Array.isArray(saved.tools) || !Array.isArray(tools) || saved.tools.length !== expected.length || tools.length !== expected.length) return false
+  return expected.every(([name, description]) =>
+    saved.tools.some(item => item.name === name && item.description === description) &&
+    tools.some(item => item.name === name && item.description === description))
 }
 
 export function serializeWindowsOdrManifest(odrManifestInputs: WindowsOdrManifestInputs): string {

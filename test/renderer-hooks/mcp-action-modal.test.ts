@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 const MISSING_SCOPE = "DeviceManagementConfiguration.ReadWrite.All"
-const { resolveAction, refreshActionGates, additionPreview, modalState } = vi.hoisted(() => {
+const { resolveAction, refreshActionGates, additionPreview, modalState, onPendingAction } = vi.hoisted(() => {
   const preview = {
     id: "preview-1", tenantId: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
     clientId: "cccccccc-cccc-cccc-cccc-cccccccccccc", displayName: "Lab app",
@@ -14,6 +14,7 @@ const { resolveAction, refreshActionGates, additionPreview, modalState } = vi.ho
   }
   return {
     resolveAction: vi.fn(async () => undefined),
+    onPendingAction: vi.fn((_fn: (value: unknown[]) => void) => () => undefined),
     refreshActionGates: vi.fn(async () => [] as unknown[]),
     additionPreview: preview,
     modalState: { missingScopes: [] as string[] },
@@ -36,7 +37,7 @@ vi.mock("../../src/renderer/lib/bridge", () => ({
       pendingActions: async () => [{ ...ACTION, missingScopes: modalState.missingScopes }],
       resolveAction,
       refreshActionGates,
-      onPendingAction: () => () => undefined,
+      onPendingAction,
     },
     auth: { refreshRestoreAccess: async () => undefined },
     services: {
@@ -64,7 +65,7 @@ vi.mock("~/contexts/TenantContext", () => ({
   useTenants: () => [{ name: "Lab Tenant", credentials: { tenantId: ACTION.tenantId, appId: "cccccccc-cccc-cccc-cccc-cccccccccccc" } }],
 }))
 
-import { McpActionHost, mcpCountdownText } from "../../src/renderer/components/McpActionHost"
+import { McpActionHost, mcpCountdownText, reviewMcpAction } from "../../src/renderer/components/McpActionHost"
 import { mcpSafeText } from "../../src/shared/mcp-text"
 import { plainText } from "../../src/main/mcp/activity"
 
@@ -73,6 +74,7 @@ afterEach(() => {
   for (const root of roots.splice(0)) act(() => root.unmount())
   document.body.replaceChildren()
   resolveAction.mockClear()
+  onPendingAction.mockClear()
   refreshActionGates.mockClear()
   modalState.missingScopes = []
 })
@@ -142,6 +144,32 @@ describe("MCP action confirmation modal", () => {
     expect(approveButton().disabled).toBe(false)
     await act(async () => approveButton().click())
     expect(resolveAction).toHaveBeenCalledWith(ACTION.actionId, "approve", ACTION.planHash)
+  })
+
+  it("defers and reopens a waiting request without carrying over the replace confirmation", async () => {
+    const dialog = await render()
+    const checkbox = dialog.querySelector<HTMLElement>('[role="checkbox"]')!
+    await act(async () => checkbox.click())
+    const later = [...dialog.querySelectorAll("button")].find(b => b.textContent === "Review later in Local MCP")!
+    await act(async () => later.click())
+    expect(document.querySelector('[data-testid="mcp-action-modal"]')).toBeNull()
+    await act(async () => reviewMcpAction(ACTION.actionId))
+    expect(document.querySelector('[role="checkbox"]')?.getAttribute("aria-checked")).toBe("false")
+    expect(resolveAction).not.toHaveBeenCalled()
+    const update = onPendingAction.mock.calls[0]![0]
+    await act(async () => update([{ ...ACTION, status: "executing" }]))
+    expect(document.querySelector('[data-testid="mcp-action-modal"]')).toBeNull()
+  })
+
+  it("distinguishes an explicit empty backup exclusion list from the saved scope", async () => {
+    await render()
+    const update = onPendingAction.mock.calls[0]![0]
+    const backup = { ...ACTION, kind: "backup", actionId: "backup", items: [], mode: undefined }
+    await act(async () => update([backup]))
+    expect(document.body.textContent).toContain("tenant’s saved scope")
+    await act(async () => update([{ ...backup, actionId: "all", excludedFolders: [] }]))
+    expect(document.body.textContent).toContain("no folders excluded")
+    expect(resolveAction).not.toHaveBeenCalled()
   })
 
   it("denies on Escape", async () => {

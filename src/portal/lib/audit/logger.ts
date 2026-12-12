@@ -63,14 +63,14 @@ class AuditLogger {
     const mcpExecution = mcpExecutionContext()
     const isMcpExecution = mcpExecution?.trigger === 'mcp'
     const headerUserAgent = headersList.get('user-agent') || 'unknown'
-    const userAgent = headerUserAgent === 'TenuVault Desktop (MCP)' && !isMcpExecution ? 'TenuVault Desktop' : headerUserAgent
-    const headerCorrelation = isMcpExecution ? headersList.get('x-correlation-id') : null
+    const userAgent = isMcpExecution ? 'TenuVault Desktop (MCP)'
+      : headerUserAgent === 'TenuVault Desktop (MCP)' ? 'TenuVault Desktop' : headerUserAgent
 
     return {
       ipAddress: ipAddress.split(',')[0]?.trim() || 'unknown', // Handle multiple IPs
       userAgent,
       sessionId: this.sessionInfo?.sessionId,
-      correlationId: this.sessionInfo?.correlationId || (isMcpExecution ? mcpExecution.correlationId : undefined) || (headerCorrelation && /^[0-9a-f-]{36}$/i.test(headerCorrelation) ? headerCorrelation : randomUUID()),
+      correlationId: (isMcpExecution ? mcpExecution.correlationId : this.sessionInfo?.correlationId) || randomUUID(),
       requestId: randomUUID(),
     }
   }

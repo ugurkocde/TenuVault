@@ -61,6 +61,8 @@ export interface RestoreOptions {
    * missing instead of creating a new object from the snapshot. Defaults to true.
    */
   recreateMissing?: boolean
+  /** A reviewed replacement may recreate only when the preview also found no live object. */
+  verifyMissing?: (path: string) => void
   /**
    * The permissions in the token the writes use (see shared/services/token). A service module whose
    * restore permission is missing is reported before any write. Unknown permissions block nothing.
@@ -435,6 +437,7 @@ export class Restorer {
           return withNote(await this.update(type, path, source, recreated.id, recreated.object, assignments))
         }
       }
+      if (this.options.mode === "replace") this.options.verifyMissing?.(path)
       if (this.options.mode === "replace" && this.options.recreateMissing === false) return { success: false, path, policyId: typeof snapshot.id === "string" ? snapshot.id : undefined, action: "skipped", missing: true, retryable: false, error: "The object no longer exists in Intune, so it was not recreated." }
       const blocker = restoreBlocker(type, source)
       if (blocker) return { success: false, path, action: "skipped", error: blocker }
@@ -900,7 +903,8 @@ export class Restorer {
     next.link = record.oib
     const outcome = await next.complete(type, record.backupPath, id, record.source, record.action, steps, baseline, record.stepNumber, { priorChanges: confirmed, approvedStep })
     this.options.auditApprovalCompleted?.({ ...outcome, auditApprover: approval })
-    saveRestoreApproval({ ...record, objectId: id, status: "completed", continuationPending: false })
+    saveRestoreApproval({ ...record, objectId: id, status: "completed", continuationPending: false,
+      continuationIncomplete: !outcome.success || outcome.partial || !!outcome.approvalId || undefined })
     approvalCompleted(record, { success: outcome.success, policyId: id, partial: outcome.partial, approvalId: outcome.approvalId, warnings: outcome.warnings, error: outcome.error })
     if (record.assignments && type.assignmentWarning) outcome.warnings = [...(outcome.warnings ?? []), type.assignmentWarning]
     return withAdminLink(record.backupPath, { ...next.withWarnings(outcome, type, record.source, record.step.body ? JSON.parse(record.step.body) as Item : {}, warnings), auditApprover: outcome.approvalId ? undefined : approval }, record.source)

@@ -5,12 +5,13 @@ description: Every outbound connection TenuVault makes, what it sends, and what 
 
 TenuVault connects to three groups of services: Microsoft (for your tenant and storage), tenuvault.com (for license checks, the capture check of App Backup, feedback you choose to send, setup diagnostics a new install chooses to share and, on Pro and MSP, CIS Benchmarks content) and GitHub (for updates and baseline content), plus any notification webhook you configure yourself. This page lists every destination and exactly what is sent to it, so you can review the data flows and configure your firewall or proxy.
 
-All connections use HTTPS on TCP port 443. TenuVault opens no inbound ports. During browser sign-in, Microsoft redirects your browser to `http://localhost` on your own machine, where TenuVault receives the sign-in result.
+Remote services use HTTPS on TCP port 443. The optional [Local MCP server](#local-mcp-access) listens on the loopback interface of this computer only. During browser sign-in, Microsoft redirects your browser to `http://localhost` on your own machine, where TenuVault receives the sign-in result.
 
 ## Summary
 
 | Destination | Purpose | Carries tenant data? |
 | --- | --- | --- |
+| Local MCP client on this device (optional) | [Read backups and request guarded actions](#local-mcp-access) | Yes. With a cloud model, the client sends results outside your Microsoft tenant to its AI provider. |
 | `login.microsoftonline.com` | Microsoft sign-in and tokens | Your sign-in only. With the optional Backup Reader, also its certificate sign-in for scheduled backups (no tenant data) |
 | `graph.microsoft.com` | Read Entra ID and Intune configuration and write supported changes | Yes, between your machine and Microsoft |
 | `management.azure.com` | List subscriptions and storage accounts for the storage picker | No |
@@ -29,6 +30,31 @@ All connections use HTTPS on TCP port 443. TenuVault opens no inbound ports. Dur
 | `management.azure.com`, Azure Automation and your Blob storage (optional) | Azure watcher setup and operation | Watcher configuration, alert rules, state, heartbeat and backup result notes |
 
 TenuVault contains no analytics or crash reporting. Apart from the destinations above, it sends nothing. Feedback goes to tenuvault.com only when you click **Send feedback**. Setup diagnostics are sent only when a new install chooses **Share** after the first backup or enables sharing in Settings, and only for 30 days after that.
+
+## Local MCP access
+
+[Local MCP](/mcp/) is off by default. The server and AI client communicate on the same computer. **When your client uses a cloud model, it sends tool results outside your Microsoft tenant to its AI provider, including in read-only mode.** Only connect a client and model approved for this data. TenuVault does not send the whole backup archive to a model when you install a client.
+
+You choose the signed-in, eligible tenants to share. All clients have the same selection, independent of the sidebar. A newly connected tenant stays outside the selection. Turn off Local MCP before changing it. Both tenants must be shared for a cross-tenant copy. A client cannot select a different tenant by supplying its ID.
+
+Signing out of a tenant suspends access through Local MCP, including to its local backups. TenuVault cancels waiting requests involving that tenant and discards unused restore previews. An operation that already started can finish. Signing back in can resume sharing while the tenant remains selected. Turning off Local MCP clears the selection. Neither action removes earlier results from your AI client or its provider.
+
+When you enable Local MCP, TenuVault listens on `127.0.0.1` using an available local port, normally `47621`. You do not need an inbound firewall rule. The bundled bridge accepts requests from a local client over standard input and output and authenticates to this listener. TenuVault checks the host and bearer token and rejects browser-origin requests. It has no cloud relay for MCP.
+
+The bridge reads a short-lived connection credential from `mcp-runtime.json` in the desktop app's user data folder. The app creates a fresh credential on each start and removes the file when it stops normally. The file is restricted to the current user, plus SYSTEM on Windows. The separate [direct HTTP token](/mcp/clients/#direct-local-http) is optional and stored encrypted. Direct sessions end when you revoke or rotate the token. Idle sessions expire after 30 minutes.
+
+Any process running as the same operating system user can read the bridge credential and claim a client name. Treat this account as the trust boundary for reads. Run TenuVault under your own account, restrict which programs run there and turn off Local MCP when it is no longer needed. Each restore requires review in TenuVault. Backup starts also require approval unless you separately allow them.
+
+TenuVault keeps Microsoft credentials and backup decryption keys in the desktop app. Tool responses filter known secret fields, script bodies, certificate material and encrypted values. Other fields, including free text, policy names, identifiers, assignments and audit history, may contain sensitive information. A client can pass any of these results to its model provider or keep them in conversation history. Review that client's data retention, training and access policies. Disconnecting a client cannot delete results it already received.
+
+### Disable Local MCP by policy
+
+Administrators can prevent use of Local MCP on managed computers.
+
+* On Windows set the DWORD `DisableLocalMcp` to `1` under `HKLM\SOFTWARE\Policies\TenuVault` or `HKCU\SOFTWARE\Policies\TenuVault`.
+* On macOS deploy a configuration profile for `com.tenuvault.desktop` with the Boolean `DisableLocalMcp` set to `true`. Device and user profiles are supported.
+
+Fully quit and reopen TenuVault after changing the policy. When disabled, the app clears the sharing selection and direct HTTP credential, turns off background launch, skips client discovery and blocks setup. Existing client configuration files stay in place. After the policy is removed, restart TenuVault and explicitly enable sharing again. Neither revoking access nor removing a client removes copies of previous results from the provider.
 
 ## Microsoft
 

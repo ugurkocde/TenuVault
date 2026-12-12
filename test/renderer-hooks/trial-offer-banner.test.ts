@@ -15,6 +15,7 @@ const saved = vi.hoisted(() => ({ current: {} as Record<string, unknown> }))
 
 vi.mock("../../src/renderer/lib/bridge", () => ({
   bridge: {
+    mcp: { status: async () => ({ enabled: false, serverRunning: false, pendingCount: 0, mode: "read-only" }), onStatusChanged: () => () => undefined },
     app: { info: async () => ({}) },
     auth: { accounts: async () => [] },
     schedules: { list: async () => [] },

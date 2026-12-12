@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto"
 import {
-  closeSync, existsSync, fchmodSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync,
+  closeSync, fchmodSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync,
 } from "node:fs"
 import { dirname } from "node:path"
-import { applyEdits, modify, parse as mcpParseJsoncText, type ParseError } from "jsonc-parser"
+import { applyEdits, createScanner, modify, parseTree, type Node, type ParseError } from "jsonc-parser"
+import { parseTOML, type AST } from "toml-eslint-parser"
 import { restrictWindowsFile } from "./runtime-file"
 
 export interface McpClientServerEntry {
@@ -21,418 +22,302 @@ export interface McpClientEntryReadResult {
   entry: McpClientServerEntry | null
 }
 
-export function mcpBackupPathForClientFile(mcpClientFilePath: string): string {
-  return `${mcpClientFilePath}.tenuvault.bak`
+type ServerKey = { filePath: string; serverName: string }
+type JsonKey = ServerKey & {
+  topLevelKey: string
+  /** Defaults for a new server only. Repair never widens the user's tool allowlist. */
+  defaults?: { type: "local" | "stdio"; tools?: string[]; timeout?: number }
+}
+type Install = { entry: McpClientServerEntry }
+type ParsedFile = {
+  entry: McpClientServerEntry | null
+  edit: (entry: McpClientServerEntry | null) => string
+}
+type Parser = (text: string) => ParsedFile
+
+export function mcpBackupPathForClientFile(filePath: string): string {
+  return `${filePath}.tenuvault.bak`
 }
 
-/** Writes bytes so only the current OS user can read them (0600, or a current-user DACL on Windows). */
-function mcpWriteOwnerOnlyFile(mcpOwnerOnlyPath: string, mcpOwnerOnlyBytes: Buffer): void {
-  const mcpOwnerOnlyTempPath = `${mcpOwnerOnlyPath}.${randomUUID()}.tmp`
-  const mcpOwnerOnlyFd = openSync(mcpOwnerOnlyTempPath, "wx", 0o600)
+// Both the replacement and the backup may contain secrets for unrelated servers.
+// Apply the DACL before writing any bytes, including to a temporary file.
+function writeOwnerOnly(path: string, bytes: Buffer): void {
+  const temp = `${path}.${randomUUID()}.tmp`
+  const fd = openSync(temp, "wx", 0o600)
   try {
     try {
-      if (process.platform === "win32") restrictWindowsFile(mcpOwnerOnlyTempPath)
-      else fchmodSync(mcpOwnerOnlyFd, 0o600)
-      writeFileSync(mcpOwnerOnlyFd, mcpOwnerOnlyBytes)
+      if (process.platform === "win32") restrictWindowsFile(temp)
+      else fchmodSync(fd, 0o600)
+      writeFileSync(fd, bytes)
     } finally {
-      closeSync(mcpOwnerOnlyFd)
+      closeSync(fd)
     }
-    renameSync(mcpOwnerOnlyTempPath, mcpOwnerOnlyPath)
+    renameSync(temp, path)
   } finally {
-    rmSync(mcpOwnerOnlyTempPath, { force: true })
+    rmSync(temp, { force: true })
   }
 }
 
-/**
- * Replaces a client config file atomically. When the file already exists its
- * current bytes are first copied to a single rolling `.tenuvault.bak` with
- * owner-only permissions, because the file may hold other servers' secrets.
- */
-export function mcpWriteClientFileAtomically(mcpClientFilePath: string, mcpClientFileText: string): string | null {
-  mkdirSync(dirname(mcpClientFilePath), { recursive: true })
-  let mcpBackupPath: string | null = null
-  if (existsSync(mcpClientFilePath)) {
-    mcpBackupPath = mcpBackupPathForClientFile(mcpClientFilePath)
-    mcpWriteOwnerOnlyFile(mcpBackupPath, readFileSync(mcpClientFilePath))
-  }
-  const mcpClientTempPath = `${mcpClientFilePath}.${randomUUID()}.tmp`
+function readFile(path: string): string | null {
+  const stat = lstatSync(path, { throwIfNoEntry: false })
+  if (!stat) return null
+  // Do not block main on a pipe, follow a symlink, or replace a managed link.
+  if (!stat.isFile() || stat.size > 16 * 1024 * 1024) throw new Error("Unsupported config file.")
+  return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(readFileSync(path))
+}
+
+export function mcpBackUpClientFile(path: string): string | null {
+  const text = readFile(path)
+  if (text === null) return null
+  const backupPath = mcpBackupPathForClientFile(path)
+  writeOwnerOnly(backupPath, Buffer.from(text))
+  return backupPath
+}
+
+export function mcpWriteClientFileAtomically(path: string, text: string, expected?: string | null): string | null {
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
+  if (expected !== undefined && readFile(path) !== expected) throw new Error("Config changed during setup.")
+  const backupPath = mcpBackUpClientFile(path)
+  writeOwnerOnly(path, Buffer.from(text))
+  return backupPath
+}
+
+function assertSafe(condition: unknown): asserts condition {
+  if (!condition) throw new Error("Cannot safely edit this client configuration.")
+}
+
+function checkOwnership(serverName: string, entry: McpClientServerEntry | null): void {
+  if (!entry || !["tenuvault", "tenuvault-lab"].includes(serverName)) return
+  // A URL or a different command under the same name is a manual configuration.
+  assertSafe(/(?:^|[\\/])tenuvault-mcp(?:\.exe)?$/i.test(entry.command))
+}
+
+function readEntry({ filePath, serverName }: ServerKey, parse: Parser): McpClientEntryReadResult {
   try {
-    writeFileSync(mcpClientTempPath, mcpClientFileText, "utf8")
-    renameSync(mcpClientTempPath, mcpClientFilePath)
-  } finally {
-    rmSync(mcpClientTempPath, { force: true })
-  }
-  return mcpBackupPath
-}
-
-function mcpReadClientFileText(mcpClientFilePath: string): string | null {
-  if (!existsSync(mcpClientFilePath)) return null
-  return readFileSync(mcpClientFilePath, "utf8")
-}
-
-function mcpEntryFromUnknownValue(mcpEntryCandidate: unknown): McpClientServerEntry | null {
-  if (!mcpEntryCandidate || typeof mcpEntryCandidate !== "object" || Array.isArray(mcpEntryCandidate)) return null
-  const mcpEntryRecord = mcpEntryCandidate as Record<string, unknown>
-  if (typeof mcpEntryRecord.command !== "string") return null
-  const mcpEntryArgs = Array.isArray(mcpEntryRecord.args)
-    ? mcpEntryRecord.args.filter((mcpArgCandidate): mcpArgCandidate is string => typeof mcpArgCandidate === "string")
-    : []
-  return { command: mcpEntryRecord.command, args: mcpEntryArgs }
-}
-
-// -- Strict JSON files (Claude Desktop, Claude Code, Cursor, Windsurf) -----
-
-function mcpParseJsonClientFile(mcpJsonFileText: string): Record<string, unknown> | null {
-  if (mcpJsonFileText.trim() === "") return {}
-  try {
-    const mcpParsedJson: unknown = JSON.parse(mcpJsonFileText)
-    if (!mcpParsedJson || typeof mcpParsedJson !== "object" || Array.isArray(mcpParsedJson)) return null
-    return mcpParsedJson as Record<string, unknown>
+    const text = readFile(filePath)
+    if (text === null) return { exists: false, parseOk: true, entry: null }
+    const { entry } = parse(text.replace(/^\uFEFF/, ""))
+    checkOwnership(serverName, entry)
+    return { exists: true, parseOk: true, entry }
   } catch {
-    return null
+    return { exists: true, parseOk: false, entry: null }
   }
 }
 
-export function mcpReadJsonServerEntry(
-  mcpJsonFilePath: string, mcpJsonTopLevelKey: string, mcpJsonServerName: string,
-): McpClientEntryReadResult {
-  const mcpJsonFileText = mcpReadClientFileText(mcpJsonFilePath)
-  if (mcpJsonFileText === null) return { exists: false, parseOk: true, entry: null }
-  const mcpParsedJson = mcpParseJsonClientFile(mcpJsonFileText)
-  if (mcpParsedJson === null) return { exists: true, parseOk: false, entry: null }
-  const mcpServersRecord = mcpParsedJson[mcpJsonTopLevelKey]
-  if (!mcpServersRecord || typeof mcpServersRecord !== "object" || Array.isArray(mcpServersRecord)) {
-    return { exists: true, parseOk: true, entry: null }
-  }
-  return { exists: true, parseOk: true, entry: mcpEntryFromUnknownValue((mcpServersRecord as Record<string, unknown>)[mcpJsonServerName]) }
-}
-
-export function mcpMergeJsonServerEntry(mcpJsonMergeInputs: {
-  filePath: string
-  topLevelKey: string
-  serverName: string
-  entry: McpClientServerEntry
-}): McpClientFileWriteResult {
-  const mcpJsonFileText = mcpReadClientFileText(mcpJsonMergeInputs.filePath)
-  const mcpParsedJson = mcpJsonFileText === null ? {} : mcpParseJsonClientFile(mcpJsonFileText)
-  if (mcpParsedJson === null) {
-    return { ok: false, filePath: mcpJsonMergeInputs.filePath, reason: "unparseable", message: "The existing file is not valid JSON, so TenuVault left it unchanged." }
-  }
-  const mcpExistingServers = mcpParsedJson[mcpJsonMergeInputs.topLevelKey]
-  const mcpServersRecord = mcpExistingServers && typeof mcpExistingServers === "object" && !Array.isArray(mcpExistingServers)
-    ? { ...(mcpExistingServers as Record<string, unknown>) } : {}
-  mcpServersRecord[mcpJsonMergeInputs.serverName] = { command: mcpJsonMergeInputs.entry.command, args: [...mcpJsonMergeInputs.entry.args] }
-  mcpParsedJson[mcpJsonMergeInputs.topLevelKey] = mcpServersRecord
+function editEntry({ filePath, serverName }: ServerKey, parse: Parser, entry: McpClientServerEntry | null): McpClientFileWriteResult {
+  let original: string | null
+  let next: string
   try {
-    const mcpBackupPath = mcpWriteClientFileAtomically(mcpJsonMergeInputs.filePath, `${JSON.stringify(mcpParsedJson, null, 2)}\n`)
-    return { ok: true, filePath: mcpJsonMergeInputs.filePath, backupPath: mcpBackupPath }
+    original = readFile(filePath)
+    const bom = original?.startsWith("\uFEFF") ? "\uFEFF" : ""
+    const current = parse(original?.slice(bom.length) ?? "")
+    checkOwnership(serverName, current.entry)
+    if (!current.entry && !entry) return { ok: true, filePath, backupPath: null }
+    next = current.edit(entry)
+    assertSafe(JSON.stringify(parse(next).entry) === JSON.stringify(entry))
+    next = bom + next
+    if (next === original) return { ok: true, filePath, backupPath: null }
   } catch {
-    return { ok: false, filePath: mcpJsonMergeInputs.filePath, reason: "write_failed", message: "TenuVault could not write the client config file." }
-  }
-}
-
-export function mcpRemoveJsonServerEntry(mcpJsonRemoveInputs: {
-  filePath: string
-  topLevelKey: string
-  serverName: string
-}): McpClientFileWriteResult {
-  const mcpJsonFileText = mcpReadClientFileText(mcpJsonRemoveInputs.filePath)
-  if (mcpJsonFileText === null) return { ok: true, filePath: mcpJsonRemoveInputs.filePath, backupPath: null }
-  const mcpParsedJson = mcpParseJsonClientFile(mcpJsonFileText)
-  if (mcpParsedJson === null) {
-    return { ok: false, filePath: mcpJsonRemoveInputs.filePath, reason: "unparseable", message: "The existing file is not valid JSON, so TenuVault left it unchanged." }
-  }
-  const mcpExistingServers = mcpParsedJson[mcpJsonRemoveInputs.topLevelKey]
-  if (mcpExistingServers && typeof mcpExistingServers === "object" && !Array.isArray(mcpExistingServers)) {
-    const mcpServersRecord = { ...(mcpExistingServers as Record<string, unknown>) }
-    if (!(mcpJsonRemoveInputs.serverName in mcpServersRecord)) {
-      return { ok: true, filePath: mcpJsonRemoveInputs.filePath, backupPath: null }
+    return {
+      ok: false, filePath, reason: "unparseable",
+      message: "TenuVault could not safely edit this file. Check its format and any existing entry with the same name.",
     }
-    delete mcpServersRecord[mcpJsonRemoveInputs.serverName]
-    mcpParsedJson[mcpJsonRemoveInputs.topLevelKey] = mcpServersRecord
-  } else {
-    return { ok: true, filePath: mcpJsonRemoveInputs.filePath, backupPath: null }
   }
   try {
-    const mcpBackupPath = mcpWriteClientFileAtomically(mcpJsonRemoveInputs.filePath, `${JSON.stringify(mcpParsedJson, null, 2)}\n`)
-    return { ok: true, filePath: mcpJsonRemoveInputs.filePath, backupPath: mcpBackupPath }
+    return { ok: true, filePath, backupPath: mcpWriteClientFileAtomically(filePath, next, original) }
   } catch {
-    return { ok: false, filePath: mcpJsonRemoveInputs.filePath, reason: "write_failed", message: "TenuVault could not write the client config file." }
+    return { ok: false, filePath, reason: "write_failed", message: "Could not save the client configuration. Check file permissions and retry." }
   }
 }
 
-// -- JSONC files (VS Code user mcp.json, top-level "servers") --------------
-
-const MCP_JSONC_FORMATTING = { tabSize: 2, insertSpaces: true, eol: "\n" } as const
-
-function mcpParseJsoncClientFile(mcpJsoncFileText: string): { value: Record<string, unknown> } | null {
-  if (mcpJsoncFileText.trim() === "") return { value: {} }
-  const mcpJsoncErrors: ParseError[] = []
-  const mcpParsedJsonc: unknown = mcpParseJsoncText(mcpJsoncFileText, mcpJsoncErrors, {
-    allowTrailingComma: true, disallowComments: false, allowEmptyContent: false,
-  })
-  if (mcpJsoncErrors.length > 0) return null
-  if (!mcpParsedJsonc || typeof mcpParsedJsonc !== "object" || Array.isArray(mcpParsedJsonc)) return null
-  return { value: mcpParsedJsonc as Record<string, unknown> }
+// Work with syntax trees so we can detect ambiguous keys and leave comments,
+// large numeric literals, unrelated client options and other servers intact.
+function property(node: Node | undefined, key: string): Node | undefined {
+  if (!node) return undefined
+  assertSafe(node.type === "object")
+  const matches = node.children?.filter(child => child.children?.[0]?.value === key) ?? []
+  assertSafe(matches.length <= 1)
+  return matches[0]?.children?.[1]
 }
 
-export function mcpReadJsoncServerEntry(
-  mcpJsoncFilePath: string, mcpJsoncTopLevelKey: string, mcpJsoncServerName: string,
-): McpClientEntryReadResult {
-  const mcpJsoncFileText = mcpReadClientFileText(mcpJsoncFilePath)
-  if (mcpJsoncFileText === null) return { exists: false, parseOk: true, entry: null }
-  const mcpParsedJsonc = mcpParseJsoncClientFile(mcpJsoncFileText)
-  if (mcpParsedJsonc === null) return { exists: true, parseOk: false, entry: null }
-  const mcpServersRecord = mcpParsedJsonc.value[mcpJsoncTopLevelKey]
-  if (!mcpServersRecord || typeof mcpServersRecord !== "object" || Array.isArray(mcpServersRecord)) {
-    return { exists: true, parseOk: true, entry: null }
+// jsonc-parser's default delete range can swallow comments belonging to
+// adjacent servers. Remove only the property and one separator token.
+function removeJsonProperty(source: string, value: Node): string {
+  const prop = value.parent
+  const siblings = prop?.parent?.children
+  assertSafe(prop && siblings)
+  const index = siblings.indexOf(prop)
+  const edits = [{ offset: prop.offset, length: prop.length, content: "" }]
+  const scanner = createScanner(source, true)
+  scanner.setPosition(prop.offset + prop.length)
+  scanner.scan()
+  const atComma = () => source[scanner.getTokenOffset()] === ","
+  if (!atComma() && index > 0) {
+    const previous = siblings[index - 1]!
+    scanner.setPosition(previous.offset + previous.length)
+    scanner.scan()
+    assertSafe(atComma())
   }
-  return { exists: true, parseOk: true, entry: mcpEntryFromUnknownValue((mcpServersRecord as Record<string, unknown>)[mcpJsoncServerName]) }
+  if (atComma()) edits.push({ offset: scanner.getTokenOffset(), length: 1, content: "" })
+  return applyEdits(source, edits)
 }
 
-export function mcpMergeJsoncServerEntry(mcpJsoncMergeInputs: {
-  filePath: string
-  topLevelKey: string
-  serverName: string
-  entry: McpClientServerEntry
-}): McpClientFileWriteResult {
-  const mcpJsoncFileText = mcpReadClientFileText(mcpJsoncMergeInputs.filePath)
-  if (mcpJsoncFileText !== null && mcpParseJsoncClientFile(mcpJsoncFileText) === null) {
-    return { ok: false, filePath: mcpJsoncMergeInputs.filePath, reason: "unparseable", message: "The existing file could not be read as JSONC, so TenuVault left it unchanged." }
-  }
-  const mcpJsoncBaseText = mcpJsoncFileText === null || mcpJsoncFileText.trim() === "" ? "{}\n" : mcpJsoncFileText
-  const mcpJsoncEdits = modify(mcpJsoncBaseText, [mcpJsoncMergeInputs.topLevelKey, mcpJsoncMergeInputs.serverName],
-    { command: mcpJsoncMergeInputs.entry.command, args: [...mcpJsoncMergeInputs.entry.args] },
-    { formattingOptions: MCP_JSONC_FORMATTING })
-  try {
-    const mcpBackupPath = mcpWriteClientFileAtomically(mcpJsoncMergeInputs.filePath, applyEdits(mcpJsoncBaseText, mcpJsoncEdits))
-    return { ok: true, filePath: mcpJsoncMergeInputs.filePath, backupPath: mcpBackupPath }
-  } catch {
-    return { ok: false, filePath: mcpJsoncMergeInputs.filePath, reason: "write_failed", message: "TenuVault could not write the client config file." }
-  }
-}
-
-export function mcpRemoveJsoncServerEntry(mcpJsoncRemoveInputs: {
-  filePath: string
-  topLevelKey: string
-  serverName: string
-}): McpClientFileWriteResult {
-  const mcpJsoncFileText = mcpReadClientFileText(mcpJsoncRemoveInputs.filePath)
-  if (mcpJsoncFileText === null) return { ok: true, filePath: mcpJsoncRemoveInputs.filePath, backupPath: null }
-  if (mcpParseJsoncClientFile(mcpJsoncFileText) === null) {
-    return { ok: false, filePath: mcpJsoncRemoveInputs.filePath, reason: "unparseable", message: "The existing file could not be read as JSONC, so TenuVault left it unchanged." }
-  }
-  if (mcpReadJsoncServerEntry(mcpJsoncRemoveInputs.filePath, mcpJsoncRemoveInputs.topLevelKey, mcpJsoncRemoveInputs.serverName).entry === null) {
-    return { ok: true, filePath: mcpJsoncRemoveInputs.filePath, backupPath: null }
-  }
-  const mcpJsoncEdits = modify(mcpJsoncFileText, [mcpJsoncRemoveInputs.topLevelKey, mcpJsoncRemoveInputs.serverName],
-    undefined, { formattingOptions: MCP_JSONC_FORMATTING })
-  try {
-    const mcpBackupPath = mcpWriteClientFileAtomically(mcpJsoncRemoveInputs.filePath, applyEdits(mcpJsoncFileText, mcpJsoncEdits))
-    return { ok: true, filePath: mcpJsoncRemoveInputs.filePath, backupPath: mcpBackupPath }
-  } catch {
-    return { ok: false, filePath: mcpJsoncRemoveInputs.filePath, reason: "write_failed", message: "TenuVault could not write the client config file." }
-  }
-}
-
-// -- TOML files (Codex ~/.codex/config.toml, [mcp_servers.<name>]) ---------
-// Targeted line edits only, so comments and unrelated tables stay untouched.
-
-export function mcpTomlBasicString(mcpTomlRawText: string): string {
-  const mcpTomlEscaped = mcpTomlRawText
-    .replace(/\\/g, "\\\\").replace(/"/g, '\\"')
-    .replace(/\n/g, "\\n").replace(/\r/g, "\\r").replace(/\t/g, "\\t")
-  return `"${mcpTomlEscaped}"`
-}
-
-export function mcpTomlTableHeaderForServer(mcpTomlServerName: string): string {
-  return `[mcp_servers.${mcpTomlServerName}]`
-}
-
-export function mcpTomlSnippetForServer(mcpTomlServerName: string, mcpTomlEntry: McpClientServerEntry): string {
-  const mcpTomlArgsText = mcpTomlEntry.args.map(mcpTomlBasicString).join(", ")
-  return `${mcpTomlTableHeaderForServer(mcpTomlServerName)}\ncommand = ${mcpTomlBasicString(mcpTomlEntry.command)}\nargs = [${mcpTomlArgsText}]\n`
-}
-
-function mcpTomlNormalizedHeader(mcpTomlHeaderInner: string): string {
-  return mcpTomlHeaderInner.split(".").map(mcpTomlKeyPart => mcpTomlKeyPart.trim().replace(/^"(.*)"$/, "$1").replace(/^'(.*)'$/, "$1")).join(".")
-}
-
-interface McpTomlScanResult {
-  valid: boolean
-  lines: string[]
-  /** Line index of the target table header, or -1. */
-  targetHeader: number
-  /** First line index after the target table body (next header or EOF). */
-  targetEnd: number
-}
-
-function mcpScanTomlClientFile(mcpTomlFileText: string, mcpTomlServerName: string): McpTomlScanResult {
-  const mcpTomlLines = mcpTomlFileText.split(/\r?\n/)
-  const mcpTomlTargetKey = `mcp_servers.${mcpTomlServerName}`
-  let mcpTomlHeaderIndex = -1
-  let mcpTomlHeaderCount = 0
-  let mcpTomlTargetEnd = mcpTomlLines.length
-  for (let mcpTomlLineIndex = 0; mcpTomlLineIndex < mcpTomlLines.length; mcpTomlLineIndex++) {
-    const mcpTomlTrimmedLine = mcpTomlLines[mcpTomlLineIndex]!.trim()
-    if (!mcpTomlTrimmedLine.startsWith("[")) continue
-    const mcpTomlArrayHeader = /^\[\[([^\]]+)\]\]\s*(?:#.*)?$/.exec(mcpTomlTrimmedLine)
-    const mcpTomlTableHeader = /^\[([^\]]+)\]\s*(?:#.*)?$/.exec(mcpTomlTrimmedLine)
-    if (!mcpTomlArrayHeader && !mcpTomlTableHeader) return { valid: false, lines: mcpTomlLines, targetHeader: -1, targetEnd: mcpTomlLines.length }
-    // An array-of-tables or inline mcp_servers table conflicts with a plain table edit.
-    if (mcpTomlArrayHeader && mcpTomlNormalizedHeader(mcpTomlArrayHeader[1]!) === mcpTomlTargetKey) {
-      return { valid: false, lines: mcpTomlLines, targetHeader: -1, targetEnd: mcpTomlLines.length }
+function jsonParser({ topLevelKey, serverName, defaults }: JsonKey, comments: boolean): Parser {
+  return text => {
+    const source = text.trim() ? text : "{}\n"
+    const errors: ParseError[] = []
+    const root = parseTree(source, errors, { allowTrailingComma: comments, disallowComments: !comments })
+    assertSafe(root && errors.length === 0)
+    const server = property(property(root, topLevelKey), serverName)
+    let entry: McpClientServerEntry | null = null
+    if (server) {
+      const command = property(server, "command")
+      const args = property(server, "args")
+      const type = property(server, "type")
+      const transport = property(server, "transport")
+      assertSafe(!transport || transport.value === "stdio")
+      assertSafe(!type || type.value === "local" || type.value === "stdio")
+      assertSafe(command?.type === "string" && !property(server, "url") && !property(server, "serverUrl"))
+      assertSafe(!args || (args.type === "array" && args.children?.every(arg => arg.type === "string")))
+      entry = { command: command.value, args: args?.children?.map(arg => arg.value) ?? [] }
     }
-    if (mcpTomlHeaderIndex >= 0 && mcpTomlLineIndex > mcpTomlHeaderIndex && mcpTomlTargetEnd === mcpTomlLines.length) {
-      mcpTomlTargetEnd = mcpTomlLineIndex
-    }
-    if (mcpTomlTableHeader && mcpTomlNormalizedHeader(mcpTomlTableHeader[1]!) === mcpTomlTargetKey) {
-      mcpTomlHeaderCount++
-      mcpTomlHeaderIndex = mcpTomlLineIndex
-      mcpTomlTargetEnd = mcpTomlLines.length
+    return {
+      entry,
+      edit: next => {
+        const path = [topLevelKey, serverName]
+        const options = { formattingOptions: { tabSize: 2, insertSpaces: true, eol: source.includes("\r\n") ? "\r\n" : "\n" } }
+        const set = (base: string, keys: string[], value: unknown) => applyEdits(base, modify(base, keys, value, options))
+        if (!next && server) return removeJsonProperty(source, server)
+        if (!next || !server) return set(source, path, next ? { ...defaults, ...next } : undefined)
+        return set(set(source, [...path, "command"], next.command), [...path, "args"], next.args)
+      },
     }
   }
-  if (mcpTomlHeaderCount > 1) return { valid: false, lines: mcpTomlLines, targetHeader: -1, targetEnd: mcpTomlLines.length }
-  return { valid: true, lines: mcpTomlLines, targetHeader: mcpTomlHeaderIndex, targetEnd: mcpTomlTargetEnd }
 }
 
-function mcpParseTomlStringValue(mcpTomlValueText: string): string | null {
-  const mcpTomlTrimmedValue = mcpTomlValueText.trim()
-  if (mcpTomlTrimmedValue.startsWith("'") && mcpTomlTrimmedValue.endsWith("'") && mcpTomlTrimmedValue.length >= 2) {
-    return mcpTomlTrimmedValue.slice(1, -1)
-  }
-  if (!mcpTomlTrimmedValue.startsWith('"')) return null
-  try {
-    const mcpTomlParsedValue: unknown = JSON.parse(mcpTomlTrimmedValue)
-    return typeof mcpTomlParsedValue === "string" ? mcpTomlParsedValue : null
-  } catch {
-    return null
-  }
+function readJson(filePath: string, topLevelKey: string, serverName: string, comments: boolean) {
+  const key = { filePath, topLevelKey, serverName }
+  return readEntry(key, jsonParser(key, comments))
 }
 
-function mcpParseTomlStringArray(mcpTomlValueText: string): string[] {
-  const mcpTomlArrayItems: string[] = []
-  const mcpTomlStringPattern = /"((?:\\.|[^"\\])*)"|'([^']*)'/g
-  let mcpTomlStringMatch: RegExpExecArray | null
-  while ((mcpTomlStringMatch = mcpTomlStringPattern.exec(mcpTomlValueText)) !== null) {
-    if (mcpTomlStringMatch[2] !== undefined) mcpTomlArrayItems.push(mcpTomlStringMatch[2])
-    else {
-      const mcpTomlUnescaped = mcpParseTomlStringValue(`"${mcpTomlStringMatch[1]!}"`)
-      if (mcpTomlUnescaped !== null) mcpTomlArrayItems.push(mcpTomlUnescaped)
-    }
-  }
-  return mcpTomlArrayItems
+export function mcpReadJsonServerEntry(filePath: string, topLevelKey: string, serverName: string) {
+  return readJson(filePath, topLevelKey, serverName, false)
 }
 
-export function mcpReadTomlServerEntry(mcpTomlFilePath: string, mcpTomlServerName: string): McpClientEntryReadResult {
-  const mcpTomlFileText = mcpReadClientFileText(mcpTomlFilePath)
-  if (mcpTomlFileText === null) return { exists: false, parseOk: true, entry: null }
-  const mcpTomlScan = mcpScanTomlClientFile(mcpTomlFileText, mcpTomlServerName)
-  if (!mcpTomlScan.valid) return { exists: true, parseOk: false, entry: null }
-  if (mcpTomlScan.targetHeader < 0) return { exists: true, parseOk: true, entry: null }
-  let mcpTomlCommand: string | null = null
-  let mcpTomlArgs: string[] = []
-  for (let mcpTomlLineIndex = mcpTomlScan.targetHeader + 1; mcpTomlLineIndex < mcpTomlScan.targetEnd; mcpTomlLineIndex++) {
-    const mcpTomlLine = mcpTomlScan.lines[mcpTomlLineIndex]!
-    const mcpTomlCommandMatch = /^\s*command\s*=\s*(.+?)\s*$/.exec(mcpTomlLine)
-    if (mcpTomlCommandMatch) mcpTomlCommand = mcpParseTomlStringValue(mcpTomlCommandMatch[1]!.replace(/\s+#.*$/, ""))
-    const mcpTomlArgsMatch = /^\s*args\s*=\s*(\[.*)$/.exec(mcpTomlLine)
-    if (mcpTomlArgsMatch) {
-      let mcpTomlArrayText = mcpTomlArgsMatch[1]!
-      let mcpTomlArrayEndIndex = mcpTomlLineIndex
-      while (!mcpTomlArrayText.includes("]") && mcpTomlArrayEndIndex + 1 < mcpTomlScan.targetEnd) {
-        mcpTomlArrayEndIndex++
-        mcpTomlArrayText += `\n${mcpTomlScan.lines[mcpTomlArrayEndIndex]!}`
-      }
-      mcpTomlArgs = mcpParseTomlStringArray(mcpTomlArrayText)
-      mcpTomlLineIndex = mcpTomlArrayEndIndex
-    }
-  }
-  if (mcpTomlCommand === null) return { exists: true, parseOk: true, entry: null }
-  return { exists: true, parseOk: true, entry: { command: mcpTomlCommand, args: mcpTomlArgs } }
+export function mcpReadJsoncServerEntry(filePath: string, topLevelKey: string, serverName: string) {
+  return readJson(filePath, topLevelKey, serverName, true)
 }
 
-export function mcpUpsertTomlServerEntry(mcpTomlUpsertInputs: {
-  filePath: string
-  serverName: string
-  entry: McpClientServerEntry
-}): McpClientFileWriteResult {
-  const mcpTomlFileText = mcpReadClientFileText(mcpTomlUpsertInputs.filePath)
-  const mcpTomlSnippetText = mcpTomlSnippetForServer(mcpTomlUpsertInputs.serverName, mcpTomlUpsertInputs.entry)
-  if (mcpTomlFileText === null) {
-    try {
-      const mcpBackupPath = mcpWriteClientFileAtomically(mcpTomlUpsertInputs.filePath, mcpTomlSnippetText)
-      return { ok: true, filePath: mcpTomlUpsertInputs.filePath, backupPath: mcpBackupPath }
-    } catch {
-      return { ok: false, filePath: mcpTomlUpsertInputs.filePath, reason: "write_failed", message: "TenuVault could not write the client config file." }
-    }
-  }
-  const mcpTomlScan = mcpScanTomlClientFile(mcpTomlFileText, mcpTomlUpsertInputs.serverName)
-  if (!mcpTomlScan.valid) {
-    return { ok: false, filePath: mcpTomlUpsertInputs.filePath, reason: "unparseable", message: "The existing TOML file could not be edited safely, so TenuVault left it unchanged." }
-  }
-  const mcpTomlCommandLine = `command = ${mcpTomlBasicString(mcpTomlUpsertInputs.entry.command)}`
-  const mcpTomlArgsLine = `args = [${mcpTomlUpsertInputs.entry.args.map(mcpTomlBasicString).join(", ")}]`
-  let mcpTomlNextText: string
-  if (mcpTomlScan.targetHeader < 0) {
-    const mcpTomlSeparator = mcpTomlFileText === "" || mcpTomlFileText.endsWith("\n\n") ? "" : mcpTomlFileText.endsWith("\n") ? "\n" : "\n\n"
-    mcpTomlNextText = `${mcpTomlFileText}${mcpTomlSeparator}${mcpTomlSnippetText}`
-  } else {
-    const mcpTomlLines = [...mcpTomlScan.lines]
-    let mcpTomlSawCommand = false
-    let mcpTomlSawArgs = false
-    for (let mcpTomlLineIndex = mcpTomlScan.targetHeader + 1; mcpTomlLineIndex < mcpTomlScan.targetEnd; mcpTomlLineIndex++) {
-      if (/^\s*command\s*=/.test(mcpTomlLines[mcpTomlLineIndex]!)) { mcpTomlLines[mcpTomlLineIndex] = mcpTomlCommandLine; mcpTomlSawCommand = true }
-    }
-    for (let mcpTomlLineIndex = mcpTomlScan.targetHeader + 1; mcpTomlLineIndex < mcpTomlScan.targetEnd; mcpTomlLineIndex++) {
-      if (/^\s*args\s*=/.test(mcpTomlLines[mcpTomlLineIndex]!)) {
-        // Collapse a multi-line array into the single replacement line.
-        let mcpTomlArrayEndIndex = mcpTomlLineIndex
-        while (!mcpTomlLines[mcpTomlArrayEndIndex]!.includes("]") && mcpTomlArrayEndIndex + 1 < mcpTomlScan.targetEnd) mcpTomlArrayEndIndex++
-        mcpTomlLines.splice(mcpTomlLineIndex, mcpTomlArrayEndIndex - mcpTomlLineIndex + 1, mcpTomlArgsLine)
-        mcpTomlSawArgs = true
-        break
+export function mcpMergeJsonServerEntry(input: JsonKey & Install) {
+  return editEntry(input, jsonParser(input, false), input.entry)
+}
+
+export function mcpMergeJsoncServerEntry(input: JsonKey & Install) {
+  return editEntry(input, jsonParser(input, true), input.entry)
+}
+
+export function mcpRemoveJsonServerEntry(input: JsonKey) {
+  return editEntry(input, jsonParser(input, false), null)
+}
+
+export function mcpRemoveJsoncServerEntry(input: JsonKey) {
+  return editEntry(input, jsonParser(input, true), null)
+}
+
+export function mcpTomlBasicString(text: string): string {
+  return JSON.stringify(text).replaceAll(String.fromCharCode(127), "\\u007f")
+}
+
+export function mcpTomlTableHeaderForServer(serverName: string): string {
+  return `[mcp_servers.${serverName}]`
+}
+
+function tomlArgs(entry: McpClientServerEntry): string {
+  return `[${entry.args.map(mcpTomlBasicString).join(", ")}]`
+}
+
+export function mcpTomlSnippetForServer(serverName: string, entry: McpClientServerEntry): string {
+  return `${mcpTomlTableHeaderForServer(serverName)}\ncommand = ${mcpTomlBasicString(entry.command)}\nargs = ${tomlArgs(entry)}\n`
+}
+
+function keyParts(node: AST.TOMLKeyValue): string[] {
+  return node.key.keys.map(key => key.type === "TOMLBare" ? key.name : key.value)
+}
+
+function tomlString(node: AST.TOMLContentNode | undefined): string {
+  assertSafe(node?.type === "TOMLValue" && node.kind === "string")
+  return node.value
+}
+
+function tomlParser(serverName: string): Parser {
+  return source => {
+    const tables: AST.TOMLTable[] = []
+    for (const node of parseTOML(source, { tomlVersion: "1.0" }).body[0].body) {
+      // Inline and dotted declarations require restructuring the user's file.
+      // Offer manual setup instead. Never guess table boundaries from lines.
+      if (node.type === "TOMLKeyValue") {
+        const [root, child] = keyParts(node)
+        assertSafe(root !== "mcp_servers" || (child !== undefined && child !== serverName))
+      } else if (node.resolvedKey[0] === "mcp_servers") {
+        const child = node.resolvedKey[1]
+        assertSafe(typeof child !== "number")
+        if (child === undefined) assertSafe(!node.body.some(pair => keyParts(pair)[0] === serverName))
+        if (child === serverName) tables.push(node)
       }
     }
-    const mcpTomlMissingLines: string[] = []
-    if (!mcpTomlSawCommand) mcpTomlMissingLines.push(mcpTomlCommandLine)
-    if (!mcpTomlSawArgs) mcpTomlMissingLines.push(mcpTomlArgsLine)
-    if (mcpTomlMissingLines.length > 0) {
-      const mcpTomlRescan = mcpScanTomlClientFile(mcpTomlLines.join("\n"), mcpTomlUpsertInputs.serverName)
-      mcpTomlLines.splice(mcpTomlRescan.targetEnd, 0, ...mcpTomlMissingLines)
+    const table = tables.find(node => node.resolvedKey.length === 2)
+    const eol = source.includes("\r\n") ? "\r\n" : "\n"
+    if (!table) {
+      assertSafe(!tables.length)
+      return {
+        entry: null,
+        edit: next => {
+          assertSafe(next)
+          const separator = !source || source.endsWith(eol + eol) ? "" : source.endsWith(eol) ? eol : eol + eol
+          return source + separator + mcpTomlSnippetForServer(serverName, next).replaceAll("\n", eol)
+        },
+      }
     }
-    mcpTomlNextText = mcpTomlLines.join("\n")
-    if (!mcpTomlNextText.endsWith("\n")) mcpTomlNextText += "\n"
-  }
-  try {
-    const mcpBackupPath = mcpWriteClientFileAtomically(mcpTomlUpsertInputs.filePath, mcpTomlNextText)
-    return { ok: true, filePath: mcpTomlUpsertInputs.filePath, backupPath: mcpBackupPath }
-  } catch {
-    return { ok: false, filePath: mcpTomlUpsertInputs.filePath, reason: "write_failed", message: "TenuVault could not write the client config file." }
+    const value = (name: string) => table.body.find(pair => pair.key.keys.length === 1 && keyParts(pair)[0] === name)?.value
+    const command = value("command")
+    const argsNode = value("args")
+    const args = argsNode?.type === "TOMLArray" ? argsNode : undefined
+    assertSafe(command && !value("url") && (!argsNode || args))
+    return {
+      entry: { command: tomlString(command), args: args?.elements.map(tomlString) ?? [] },
+      edit: next => {
+        const edits: { range: AST.Range; text: string }[] = []
+        if (!next) {
+          for (const { range } of tables) edits.push({ range, text: "" })
+        } else {
+          edits.push({ range: command.range, text: mcpTomlBasicString(next.command) })
+          if (args) {
+            if (JSON.stringify(args.elements.map(tomlString)) !== JSON.stringify(next.args)) {
+              edits.push({ range: args.range, text: tomlArgs(next) })
+            }
+          } else {
+            const start = table.body[0]!.range[0]
+            edits.push({ range: [start, start], text: `args = ${tomlArgs(next)}${eol}` })
+          }
+        }
+        let result = source
+        for (const { range: [start, end], text } of edits.sort((a, b) => b.range[0] - a.range[0])) {
+          result = result.slice(0, start) + text + result.slice(end)
+        }
+        return result
+      },
+    }
   }
 }
 
-export function mcpRemoveTomlServerEntry(mcpTomlRemoveInputs: {
-  filePath: string
-  serverName: string
-}): McpClientFileWriteResult {
-  const mcpTomlFileText = mcpReadClientFileText(mcpTomlRemoveInputs.filePath)
-  if (mcpTomlFileText === null) return { ok: true, filePath: mcpTomlRemoveInputs.filePath, backupPath: null }
-  const mcpTomlScan = mcpScanTomlClientFile(mcpTomlFileText, mcpTomlRemoveInputs.serverName)
-  if (!mcpTomlScan.valid) {
-    return { ok: false, filePath: mcpTomlRemoveInputs.filePath, reason: "unparseable", message: "The existing TOML file could not be edited safely, so TenuVault left it unchanged." }
-  }
-  if (mcpTomlScan.targetHeader < 0) return { ok: true, filePath: mcpTomlRemoveInputs.filePath, backupPath: null }
-  const mcpTomlKeptLines = [
-    ...mcpTomlScan.lines.slice(0, mcpTomlScan.targetHeader),
-    ...mcpTomlScan.lines.slice(mcpTomlScan.targetEnd),
-  ]
-  let mcpTomlNextText = mcpTomlKeptLines.join("\n").replace(/\n{3,}/g, "\n\n")
-  if (mcpTomlNextText !== "" && !mcpTomlNextText.endsWith("\n")) mcpTomlNextText += "\n"
-  try {
-    const mcpBackupPath = mcpWriteClientFileAtomically(mcpTomlRemoveInputs.filePath, mcpTomlNextText)
-    return { ok: true, filePath: mcpTomlRemoveInputs.filePath, backupPath: mcpBackupPath }
-  } catch {
-    return { ok: false, filePath: mcpTomlRemoveInputs.filePath, reason: "write_failed", message: "TenuVault could not write the client config file." }
-  }
+export function mcpReadTomlServerEntry(filePath: string, serverName: string) {
+  return readEntry({ filePath, serverName }, tomlParser(serverName))
+}
+
+export function mcpUpsertTomlServerEntry(input: ServerKey & Install) {
+  return editEntry(input, tomlParser(input.serverName), input.entry)
+}
+
+export function mcpRemoveTomlServerEntry(input: ServerKey) {
+  return editEntry(input, tomlParser(input.serverName), null)
 }

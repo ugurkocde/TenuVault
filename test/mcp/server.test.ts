@@ -240,7 +240,7 @@ it("defaults to disabled and persists a distinct advanced token in the configure
     delete: (key: string) => { values.delete(key) },
   }
   expect(readMcpConfig(store)).toMatchObject({ enabled: false, mode: "read-only", advancedHttpEnabled: false })
-  const saved = saveMcpConfig(store, { enabled: true, mode: "guarded-actions", advancedHttpEnabled: true })
+  const saved = saveMcpConfig(store, { enabled: true, allowedTenantIds: ["aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"], mode: "guarded-actions", advancedHttpEnabled: true })
   expect(saved.persistentToken).toMatch(/^[\w-]{43}$/)
   expect(readMcpConfig(store)).toEqual(saved)
 })

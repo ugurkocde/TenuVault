@@ -7,7 +7,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"strings"
@@ -33,7 +32,7 @@ func runBridgeMain(arguments []string, stdinSource io.Reader, stdoutDestination 
 	flagSet.SetOutput(stderrDestination)
 	bridgeChannelFlag := flagSet.String("channel", "stable", "TenuVault channel: stable or lab")
 	bridgeRuntimeFileFlag := flagSet.String("runtime-file", "", "path to mcp-runtime.json (tests)")
-	bridgeSelfTestFlag := flagSet.Bool("self-test", false, "run initialize plus tools/call list_tenants, print the result and latency, then exit")
+	bridgeSelfTestFlag := flagSet.Bool("self-test", false, "run initialize plus tools/call list_tenants, print latency, then exit")
 	if flagSet.Parse(arguments) != nil {
 		return 2
 	}
@@ -78,6 +77,9 @@ func bridgeSelfTestPost(ctx context.Context, bridgeHTTPClient *http.Client, brid
 	if responseSessionID := response.Header.Get("Mcp-Session-Id"); responseSessionID != "" {
 		sessionID = responseSessionID
 	}
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		return nil, sessionID, fmt.Errorf("local server returned HTTP %d", response.StatusCode)
+	}
 	if response.StatusCode == http.StatusAccepted || response.StatusCode == http.StatusNoContent {
 		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 64*1024))
 		return nil, sessionID, nil
@@ -115,7 +117,13 @@ func bridgeFindSelfTestResult(collectedMessages []json.RawMessage, expectedID in
 			continue
 		}
 		if responseEnvelope.Error != nil {
-			return nil, fmt.Errorf("mcp error: %s", responseEnvelope.Error.Message)
+			return nil, fmt.Errorf("the local MCP server rejected request %d", expectedID)
+		}
+		var result struct {
+			IsError bool `json:"isError"`
+		}
+		if len(responseEnvelope.Result) == 0 || bytes.Equal(responseEnvelope.Result, []byte("null")) || json.Unmarshal(responseEnvelope.Result, &result) != nil || result.IsError {
+			return nil, fmt.Errorf("request %d failed, check your sign-in and plan in TenuVault", expectedID)
 		}
 		return responseEnvelope.Result, nil
 	}
@@ -123,6 +131,8 @@ func bridgeFindSelfTestResult(collectedMessages []json.RawMessage, expectedID in
 }
 
 func bridgeRunSelfTest(ctx context.Context, bridgeOpts bridgeOptions, stdoutDestination io.Writer, stderrDestination io.Writer) int {
+	ctx, cancel := context.WithTimeout(ctx, 18*time.Second)
+	defer cancel()
 	selfTestBridge := newStdioBridge(bridgeOpts, io.Discard, stderrDestination)
 	selfTestBridge.bridgeRootContext = ctx
 	selfTestStart := time.Now()
@@ -137,8 +147,7 @@ func bridgeRunSelfTest(ctx context.Context, bridgeOpts bridgeOptions, stdoutDest
 		return 1
 	}
 	verifiedRuntime := selfTestBridge.currentRuntime()
-	selfTestTransport := &http.Transport{Proxy: nil, DialContext: (&net.Dialer{Timeout: 2 * time.Second}).DialContext}
-	selfTestClient := &http.Client{Transport: selfTestTransport}
+	selfTestClient := selfTestBridge.bridgeHTTPClient
 	protocolVersion := verifiedRuntime.ProtocolVersion
 	if protocolVersion == "" {
 		protocolVersion = "2025-03-26"
@@ -157,6 +166,11 @@ func bridgeRunSelfTest(ctx context.Context, bridgeOpts bridgeOptions, stdoutDest
 	if err != nil {
 		return failSelfTest(err)
 	}
+	if sessionID == "" {
+		return failSelfTest(fmt.Errorf("the local server did not start a session"))
+	}
+	selfTestBridge.rememberSession(sessionID, protocolVersion)
+	defer selfTestBridge.bridgeDeleteSession()
 	initializeResult, err := bridgeFindSelfTestResult(initializeMessages, 1)
 	if err != nil {
 		return failSelfTest(err)
@@ -180,12 +194,11 @@ func bridgeRunSelfTest(ctx context.Context, bridgeOpts bridgeOptions, stdoutDest
 	if err != nil {
 		return failSelfTest(err)
 	}
-	listTenantsResult, err := bridgeFindSelfTestResult(listTenantsMessages, 2)
+	_, err = bridgeFindSelfTestResult(listTenantsMessages, 2)
 	if err != nil {
 		return failSelfTest(err)
 	}
 	latencyMillis := time.Since(selfTestStart).Milliseconds()
-	_, _ = fmt.Fprintf(stdoutDestination, "%s\n", string(listTenantsResult))
 	_, _ = fmt.Fprintf(stdoutDestination, "self-test ok in %d ms\n", latencyMillis)
 	return 0
 }

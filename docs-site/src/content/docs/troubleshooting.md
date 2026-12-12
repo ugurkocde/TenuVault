@@ -255,6 +255,10 @@ For a backup access problem, open **Settings > Services and permissions** for th
 | The original target tenant is no longer connected. | A retry targets a tenant that was removed from TenuVault. | Connect the tenant again, or start a new restore. |
 | Sign in with a license and management access to this tenant before viewing or changing restore history. | Restore write history requires sign-in, a license and live access to a service the tenant backs up: Intune, or Entra Conditional Access when Intune is turned off for the tenant. | Sign in to the tenant again and check its license and your Intune role, or your Entra role when Intune is off. If neither Intune nor Conditional Access is on for the tenant, turn one of them on under **Settings** > **Services and permissions**. |
 
+## Local MCP
+
+For connection errors, a missing client, stale paths or a request that timed out, see [Local MCP clients and troubleshooting](/mcp/clients/#troubleshooting).
+
 ## Updates
 
 | Message | Cause | Fix |

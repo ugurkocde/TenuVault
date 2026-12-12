@@ -116,7 +116,7 @@ func bridgeIsRetryable(parsed bridgeRPCMessage) bool {
 	if parsed.Method == "tools/call" {
 		return bridgeKnownReadTools[parsed.toolCallName()]
 	}
-	return true
+	return parsed.Method == "tools/list" || parsed.Method == "ping"
 }
 
 type bridgeStdoutWriter struct {
@@ -188,11 +188,13 @@ func newStdioBridge(bridgeOpts bridgeOptions, stdoutDestination io.Writer, stder
 		TLSHandshakeTimeout: 2 * time.Second,
 	}
 	return &stdioBridge{
-		bridgeOpts:       bridgeOpts,
-		bridgeStdout:     &bridgeStdoutWriter{destination: stdoutDestination},
-		bridgeLogger:     log.New(stderrDestination, "tenuvault-mcp: ", 0),
-		bridgeHTTPClient: &http.Client{Transport: bridgeTransport},
-		bridgeInflight:   map[string]context.CancelFunc{},
+		bridgeOpts:   bridgeOpts,
+		bridgeStdout: &bridgeStdoutWriter{destination: stdoutDestination},
+		bridgeLogger: log.New(stderrDestination, "tenuvault-mcp: ", 0),
+		bridgeHTTPClient: &http.Client{Transport: bridgeTransport, CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		}},
+		bridgeInflight: map[string]context.CancelFunc{},
 	}
 }
 
@@ -408,7 +410,7 @@ func (activeBridge *stdioBridge) bridgePostMessage(ctx context.Context, parsed b
 		// file and only replays the handshake when it changed.
 		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 64*1024))
 		return errBridgeAuthFailed
-	case response.StatusCode >= 400:
+	case response.StatusCode >= 300:
 		// Every other HTTP error body also carries id:null. Answer a
 		// request under its own id instead of forwarding that body,
 		// which would leave the client waiting forever.
@@ -460,6 +462,9 @@ func (activeBridge *stdioBridge) bridgePostMessage(ctx context.Context, parsed b
 				return ctx.Err()
 			}
 			return fmt.Errorf("%w: %v", errBridgeTransportLost, readErr)
+		}
+		if parsed.isRequest() && !bridgePayloadIsResponseFor(responseBody, parsed.idKey()) {
+			return fmt.Errorf("%w: missing JSON-RPC response", errBridgeTransportLost)
 		}
 		if len(bytes.TrimSpace(responseBody)) > 0 {
 			deliverPayload(responseBody)
@@ -628,7 +633,9 @@ func (activeBridge *stdioBridge) bridgeDispatchMessage(parsed bridgeRPCMessage) 
 			return
 		}
 		if !bridgeIsReconnectTrigger(postErr) {
-			activeBridge.bridgeLogger.Printf("forwarding %s failed: %v", parsed.Method, postErr)
+			if parsed.isRequest() {
+				activeBridge.bridgeStdout.writeRPCError(parsed.ID, "The local MCP request failed. Check TenuVault and reconnect.")
+			}
 			return
 		}
 		if reconnectErr := activeBridge.bridgeReconnectIfStale(rootContext, generationAtStart, errors.Is(postErr, errBridgeAuthFailed)); reconnectErr != nil {
@@ -641,7 +648,7 @@ func (activeBridge *stdioBridge) bridgeDispatchMessage(parsed bridgeRPCMessage) 
 			return
 		}
 		if !bridgeIsRetryable(parsed) {
-			activeBridge.bridgeStdout.writeRPCError(parsed.ID, "TenuVault restarted during this request, so it was not retried. Run the action again.")
+			activeBridge.bridgeStdout.writeRPCError(parsed.ID, "TenuVault restarted during this request, so it was not retried. Check the activity and audit log before trying again.")
 			return
 		}
 		if retryErr := activeBridge.bridgePostMessage(requestContext, parsed, true); retryErr != nil && parsed.isRequest() && !errors.Is(retryErr, context.Canceled) {

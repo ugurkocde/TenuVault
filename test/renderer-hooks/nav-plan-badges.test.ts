@@ -22,6 +22,7 @@ const discardCapture = vi.hoisted(() => vi.fn(async (_id: string) => undefined))
 
 vi.mock("../../src/renderer/lib/bridge", () => ({
   bridge: {
+    mcp: { status: async () => ({ enabled: true, serverRunning: true, pendingCount: 2, mode: "guarded-actions" }), onStatusChanged: () => () => undefined },
     app: { info: async () => ({}) },
     auth: { accounts: async () => [], packConsentPlan: async () => null },
     schedules: { list: async () => [] },
@@ -134,10 +135,11 @@ describe("sidebar plan badges for paid screens", () => {
   })
 
   it("badges each hub by all of its tabs, and the audit log and Sync by their feature", () => {
+    expect(NAV_PLAN_FEATURES["/portal/mcp"]).toEqual(["mcpServer"])
     expect(NAV_PLAN_FEATURES["/portal/audit"]).toEqual(["auditLog"])
     expect(NAV_PLAN_FEATURES["/portal/sync"]).toEqual(["sync"])
     for (const hub of HUBS) expect(NAV_PLAN_FEATURES[`/portal/${hub.id}`]).toEqual(hub.tabs.map((tab) => tab.feature))
-    expect(Object.keys(NAV_PLAN_FEATURES).sort()).toEqual(["/portal/alerts", "/portal/audit", "/portal/changes", "/portal/governance", "/portal/operations", "/portal/reports", "/portal/sync"])
+    expect(Object.keys(NAV_PLAN_FEATURES).sort()).toEqual(["/portal/alerts", "/portal/audit", "/portal/changes", "/portal/governance", "/portal/mcp", "/portal/operations", "/portal/reports", "/portal/sync"])
   })
 
   it("lists Sync directly under Drift Detection, with its hint", async () => {
@@ -489,6 +491,17 @@ describe("sidebar groups and Help", () => {
     expect(hrefs(groupOf(container, "Protect"))).toEqual(["/portal/backup", "/portal/app-backup", "/portal/drift", "/portal/sync", "/portal/alerts"])
     expect(hrefs(groupOf(container, "Baselines"))).toEqual(expect.arrayContaining(["/portal/oib", "/portal/frameworks/cis-benchmarks", "/portal/frameworks"]))
     expect(hrefs(groupOf(container, "Oversight"))).toEqual(["/portal/reports", "/portal/audit", "/portal/governance", "/portal/changes", "/portal/operations"])
+  })
+
+  it("keeps MCP above Settings and shows the listener, approvals and upgrade badge", async () => {
+    licenseStatus.current = statusFor("community")
+    selectTenant()
+    const container = await render(createElement(DesktopLayout))
+    const link = container.querySelector('aside a[href="/portal/mcp"]')!
+    expect(link.nextElementSibling?.getAttribute("href")).toBe("/portal/settings")
+    expect(link.textContent).toContain("Pro")
+    expect(link.querySelector('[aria-label="2 pending approvals"]')).not.toBeNull()
+    expect(link.querySelector('[aria-label="Local MCP server running"]')).not.toBeNull()
   })
 
   it("keeps Settings and License in the footer and moves What's new, Share feedback and Support into Help", async () => {

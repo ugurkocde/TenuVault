@@ -7,10 +7,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 // On macOS the real plutil reads the fixtures. Elsewhere (CI runs the unit tests on Linux) a
 // stand-in answers like `plutil -extract <key> raw -expect bool -o - <file>` for the XML fixtures below.
 const calls = vi.hoisted(() => [] as { command: string; args: string[] }[])
+const registry = vi.hoisted(() => new Map<string, string>())
 vi.mock("node:child_process", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:child_process")>()
   const execFile = (command: string, args: string[], callback: (error: Error | null, stdout: string, stderr: string) => void) => {
     calls.push({ command, args })
+    if (command.endsWith("reg.exe")) {
+      const value = registry.get(args[1] ?? "")
+      return callback(value ? null : new Error("Missing registry key"), value ?? "", "")
+    }
     if (process.platform === "darwin") return actual.execFile(command, args, callback)
     const [, key, , , , , , file = ""] = args
     try {
@@ -35,7 +40,7 @@ vi.mock("electron-updater", async (importOriginal) => {
   return { default: { autoUpdater: { on: vi.fn(), setFeedURL: vi.fn() } }, CancellationToken: original.CancellationToken }
 })
 
-const { managedPreferenceEnabled } = await import("../src/main/updates")
+const { managedPreferenceEnabled, policyEnabled } = await import("../src/main/updates")
 
 const plist = (body: string) =>
   `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0">\n<dict>\n${body}\n</dict>\n</plist>\n`
@@ -45,7 +50,31 @@ beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "tenuvault-managed-prefs-"))
   calls.length = 0
 })
-afterEach(() => rmSync(root, { recursive: true, force: true }))
+afterEach(() => {
+  vi.unstubAllGlobals()
+  registry.clear()
+  rmSync(root, { recursive: true, force: true })
+})
+
+describe("Windows Local MCP policy", () => {
+  it("checks both policy hives and only honors a DWORD set to one", async () => {
+    vi.stubGlobal("process", Object.create(process, { platform: { value: "win32" } }))
+    const path = "\\SOFTWARE\\Policies\\TenuVault"
+    expect(await policyEnabled("DisableLocalMcp")).toBe(false)
+    expect(calls).toEqual(["HKLM", "HKCU"].map(hive => ({
+      command: join(process.env.SystemRoot ?? "C:\\Windows", "System32", "reg.exe"),
+      args: ["query", hive + path, "/v", "DisableLocalMcp"],
+    })))
+    registry.set("HKLM" + path, "DisableLocalMcp    REG_DWORD    0x10")
+    registry.set("HKCU" + path, "DisableLocalMcp    REG_SZ    0x1")
+    expect(await policyEnabled("DisableLocalMcp")).toBe(false)
+    registry.set("HKCU" + path, "DisableLocalMcp    REG_DWORD    0x1")
+    expect(await policyEnabled("DisableLocalMcp")).toBe(true)
+    registry.delete("HKCU" + path)
+    registry.set("HKLM" + path, "DisableLocalMcp    REG_DWORD    0x00000001")
+    expect(await policyEnabled("DisableLocalMcp")).toBe(true)
+  })
+})
 
 function profile(body: string, user?: string) {
   const folder = user ? join(root, user) : root
@@ -56,6 +85,17 @@ function profile(body: string, user?: string) {
 }
 
 describe("macOS managed preferences", () => {
+  it("only disables Local MCP for a managed Boolean on this device or user", async () => {
+    profile("<key>DisableSetupDiagnostics</key>\n<true/>\n<key>DisableLocalMcp</key>\n<false/>")
+    profile("<key>DisableLocalMcp</key>\n<true/>", "admin")
+    expect(await managedPreferenceEnabled("DisableLocalMcp", root, "admin")).toBe(true)
+    expect(await managedPreferenceEnabled("DisableLocalMcp", root, "another")).toBe(false)
+    profile("<key>DisableLocalMcp</key>\n<string>true</string>", "admin")
+    expect(await managedPreferenceEnabled("DisableLocalMcp", root, "admin")).toBe(false)
+    profile("<key>DisableLocalMcp</key>\n<true/>")
+    expect(await managedPreferenceEnabled("DisableLocalMcp", root, null)).toBe(true)
+  })
+
   it("is off without a configuration profile", async () => {
     expect(await managedPreferenceEnabled("DisableAutoUpdate", root, "admin")).toBe(false)
   })

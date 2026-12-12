@@ -28,7 +28,7 @@ export function redactMcpPayload(value: unknown, depth = 0): unknown {
     const hide = isSecretKey(key) && item !== null && typeof item !== "boolean" ||
       scriptKey.test(key) || certificateKey.test(key) || otherKey.test(key) ||
       /^(?:encrypted|secret)?omauri(?:encrypted|secret)?value/.test(key) ||
-      ((secretValue || opaqueProfile) && /value|data|content|payload|blob|bytes|plaintext/.test(key))
+      ((secretValue || opaqueProfile) && /value|data|content|payload|blob|bytes|plaintext|^before$|^after$|^from$|^to$/.test(key))
     return [field, hide ? REDACTED : redactMcpPayload(item, depth + 1)]
   }))
 }

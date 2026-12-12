@@ -191,6 +191,13 @@ export class LocalMcpServer {
     return this.runtime !== undefined
   }
 
+  /** Main-process only. Never return this value via IPC. */
+  localRegistrationRuntime() {
+    if (!this.runtime) return null
+    const { endpoint, token, protocolVersion } = this.runtime
+    return { endpoint, token, protocolVersion }
+  }
+
   currentPort(): number | null {
     return this.runtime?.port ?? null
   }
@@ -211,12 +218,12 @@ export class LocalMcpServer {
     const mcpNextPreferredPort = this.options.mcpPreferredPort?.() ?? this.options.port ?? 47621
     if (this.runtime && mcpNextPreferredPort !== this.mcpLastPreferredPort) this.stop()
     await this.start()
-    for (const session of this.sessions.values()) {
+    for (const session of [...this.sessions.values(), ...this.opening]) {
       if (session.tokenClass === "persistent" &&
           (!config.advancedHttpEnabled || previous.persistentToken !== config.persistentToken)) this.closeSession(session)
-      else if (session.initialized && previous.mode !== config.mode) {
+      else if (previous.mode !== config.mode) {
         session.mcpToolsController?.applyMode(config.mode)
-        await session.server.server.sendToolListChanged().catch(() => undefined)
+        if (session.initialized) await session.server.server.sendToolListChanged().catch(() => undefined)
       }
     }
   }
@@ -279,7 +286,9 @@ export class LocalMcpServer {
       if (request.method === "POST") session.busy++
       try {
         const body = request.method === "POST" ? await readRequestBody(request, response) : undefined
-        if (!response.writableEnded) await session.transport.handleRequest(request, response, body)
+        if (response.writableEnded) return
+        if (this.sessions.get(id as string) !== session) return reply(response, 404, "The MCP session is unavailable.")
+        await session.transport.handleRequest(request, response, body)
       } finally {
         if (request.method === "POST") {
           session.busy--
@@ -297,7 +306,7 @@ export class LocalMcpServer {
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: randomUUID,
       onsessioninitialized: sessionId => {
-        if (this.runtime !== runtime) throw new Error("The local MCP server is stopping.")
+        if (this.runtime !== runtime || !this.opening.has(session)) throw new Error("The local MCP server is stopping.")
         this.opening.delete(session)
         this.sessions.set(sessionId, session)
       },
@@ -312,7 +321,9 @@ export class LocalMcpServer {
       await server.connect(transport)
       if (this.runtime !== runtime) return reply(response, 503, "The local MCP server is stopping.")
       const body = await readRequestBody(request, response)
-      if (!response.writableEnded) await transport.handleRequest(request, response, body)
+      if (response.writableEnded) return
+      if (!this.opening.has(session)) return reply(response, 404, "The MCP session is unavailable.")
+      await transport.handleRequest(request, response, body)
     } finally {
       if (!transport.sessionId || !this.sessions.has(transport.sessionId)) this.closeSession(session)
     }

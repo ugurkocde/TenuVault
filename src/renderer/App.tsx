@@ -27,6 +27,7 @@ const AppBackupPage = lazy(() => import("./pages/AppBackupPage"))
 
 // Desktop pages.
 const OnboardingPage = lazy(() => import("./pages/OnboardingPage"))
+const McpPage = lazy(() => import("./pages/McpPage"))
 const SettingsPage = lazy(() => import("./pages/SettingsPage"))
 const OverviewPage = lazy(() => import("./pages/OverviewPage"))
 const FrameworksPage = lazy(() => import("./pages/FrameworksPage"))
@@ -128,6 +129,7 @@ export function App() {
                       <Route path="sync" element={<IntunePageGuard><SyncPage /></IntunePageGuard>} />
                       <Route path="audit" element={<AuditPage />} />
                       <Route path="onboarding" element={<OnboardingPage />} />
+                      <Route path="mcp" element={<McpPage />} />
                       <Route path="settings" element={<SettingsPage />} />
                       <Route path="overview" element={<OverviewPage />} />
                       <Route path="frameworks" element={<IntunePageGuard><FrameworksPage /></IntunePageGuard>} />

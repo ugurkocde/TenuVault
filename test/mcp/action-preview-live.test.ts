@@ -10,8 +10,14 @@ import { mcpActionToolsRoute } from "../../src/main/mcp/action-tools-route"
 import type { McpConfig } from "../../src/main/mcp/config"
 import { PendingActionQueue } from "../../src/main/mcp/pending-actions"
 import { McpRouteAdapter } from "../../src/main/mcp/route-adapter"
-import { registerMcpTools } from "../../src/main/mcp/tools"
-import { mcpMissingScopesForFolders } from "../../src/main/mcp/action-tools-route"
+import { createMcpActionExecutor, registerMcpTools } from "../../src/main/mcp/tools"
+import { setRestoreJournalStore } from "../../src/main/storage/restore-journal"
+import { POST as validate } from "../../src/portal/app/api/restore-validate/route"
+import { POST as preview } from "../../src/portal/app/api/restore-preview/route"
+import { POST as restore } from "../../src/portal/app/api/restore-backup/route"
+import { memoryStore } from "../helpers"
+import { snapshotHash } from "../../src/portal/lib/policies/backup-manifest"
+import { mcpMissingScopesForFolders } from "../../src/main/mcp/restore-guards"
 import { grantedPermissions } from "../../src/shared/services/token"
 
 const TENANT_A = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
@@ -31,9 +37,13 @@ const closers: Array<() => Promise<void>> = []
 afterEach(async () => {
   for (const close of closers.splice(0)) await close()
   vi.unstubAllGlobals()
+  setRestoreJournalStore(memoryStore())
 })
 
-async function previewWithLive(liveMode: LiveMode) {
+async function previewWithLive(liveMode: LiveMode, name = LIVE_OBJECT.displayName) {
+  setRestoreJournalStore(memoryStore())
+  const live = { ...LIVE_OBJECT, displayName: name }
+  const writes: string[] = []
   const fakeFetch: typeof fetch = async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : String(input))
     const path = decodeURIComponent(url.pathname)
@@ -48,13 +58,17 @@ async function previewWithLive(liveMode: LiveMode) {
       if (liveMode === "absent") return Response.json({ error: { code: "ResourceNotFound", message: "Not found" } }, { status: 404 })
       if (liveMode === "failed") return Response.json({ error: { message: "Graph read failed" } }, { status: 403 })
       if (path.includes("/assignments")) return Response.json({ value: [] })
-      return Response.json({ ...LIVE_OBJECT })
+      if (init?.method && init.method !== "GET") {
+        writes.push(`${init.method} ${path}`)
+        return Response.json({ ...SNAPSHOT })
+      }
+      return Response.json(live)
     }
     if (url.hostname.endsWith(".blob.core.windows.net")) {
       if (path.endsWith(`/${BACKUP_ID}/metadata.json`)) {
         return Response.json({
           TenantId: TENANT_A, Status: "Success",
-          Items: { [`${FOLDER_NAME}/${ITEM_ID}`]: { file: "Example policy.json", hash: "hash-1" } },
+          Items: { [`${FOLDER_NAME}/${ITEM_ID}`]: { file: "Example policy.json", hash: snapshotHash(SNAPSHOT) } },
         })
       }
       if (path.endsWith(`/${BACKUP_ID}/${FOLDER_NAME}/Example policy.json`)) return Response.json({ ...SNAPSHOT })
@@ -65,8 +79,9 @@ async function previewWithLive(liveMode: LiveMode) {
   vi.stubGlobal("fetch", fakeFetch)
   const host = new ApiHost({
     routes: {
-      "/api/restore-validate": { POST: async () => Response.json({ valid: true }) },
-      "/api/restore-preview": { POST: async () => Response.json({ backupId: BACKUP_ID, items: [] }) },
+      "/api/restore-validate": { POST: validate },
+      "/api/restore-preview": { POST: preview },
+      "/api/restore-backup": { POST: restore },
       "/api/mcp/action-tools": mcpActionToolsRoute,
     },
   })
@@ -75,7 +90,7 @@ async function previewWithLive(liveMode: LiveMode) {
     profile: id => ({ tenantId: id, name: "Lab tenant", clientId: CLIENT_ID, storageAccountName: localStorageAccountName(id) }),
     requireEntitlement: async () => "pro",
   })
-  const queue = new PendingActionQueue()
+  const queue = new PendingActionQueue({ mcpExecute: createMcpActionExecutor(adapter) })
   const config: McpConfig = { enabled: true, mode: "guarded-actions", advancedHttpEnabled: false }
   const server = new McpServer({ name: "test", version: "1" })
   registerMcpTools(server, {
@@ -98,22 +113,41 @@ async function previewWithLive(liveMode: LiveMode) {
     error?: string
   }
   const planItem = structured.previewId ? queue.previewByRef(structured.previewId)?.mcpPlanData.mcpItems[0] : undefined
-  return { structured, planItem }
+  return { structured, planItem, client, queue, live, writes }
 }
 
 describe("MCP missing-scope re-check helper", () => {
   const tokenWith = (scp: string) => `header.${Buffer.from(JSON.stringify({ scp })).toString("base64url")}.sig`
   it("reports the restore scope until a fresh token grants it", () => {
-    expect(mcpMissingScopesForFolders(["ConditionalAccessPolicies"], grantedPermissions(tokenWith("User.Read")), CLIENT_ID))
+    expect(mcpMissingScopesForFolders(["ConditionalAccessPolicies"], grantedPermissions(tokenWith("User.Read"))))
       .toEqual(["Policy.Read.All", "Policy.ReadWrite.ConditionalAccess"])
     expect(mcpMissingScopesForFolders(
       ["ConditionalAccessPolicies"],
-      grantedPermissions(tokenWith("Policy.Read.All Policy.ReadWrite.ConditionalAccess")), CLIENT_ID,
+      grantedPermissions(tokenWith("Policy.Read.All Policy.ReadWrite.ConditionalAccess")),
     )).toEqual([])
   })
 })
 
 describe("MCP replace preview live-state handling", () => {
+  it.each([false, true])("applies only the approved snapshot through the desktop routes (live drift %s)", async drift => {
+    const { structured, planItem, client, queue, live, writes } = await previewWithLive("present", "Live policy")
+    expect(structured.error).toBeUndefined()
+    expect(planItem?.mcpPredicted).toBe("update_in_place")
+    const request = client.callTool({ name: "request_restore", arguments: {
+      tenantId: TENANT_A, previewId: structured.previewId, reason: "Restore the saved policy.",
+    } }, CallToolResultSchema)
+    await vi.waitFor(() => expect(queue.listPending()).toHaveLength(1))
+    expect(writes).toEqual([])
+    if (drift) live.displayName = "Changed after preview"
+    const action = queue.listPending()[0]!
+    await queue.approve(action.mcpActionRef, action.mcpPlanHash)
+    expect((await request).structuredContent).toMatchObject({
+      status: drift ? "failed" : "completed", correlationId: action.mcpActionRef,
+      results: [{ itemId: ITEM_ID, outcome: drift ? "skipped_drifted" : "updated" }],
+    })
+    expect(writes).toEqual(drift ? [] : [expect.stringMatching(/^PATCH .*deviceConfigurations\/policy-1$/)])
+  })
+
   it("hashes a present live object", async () => {
     const { structured, planItem } = await previewWithLive("present")
     expect(structured.error).toBeUndefined()

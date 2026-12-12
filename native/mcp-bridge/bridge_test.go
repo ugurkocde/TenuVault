@@ -419,7 +419,7 @@ func TestBridgeForwardsSSEResponsesAndProgress(t *testing.T) {
 func TestBridgeReportsNotRunningWithoutFabricatingHandshake(t *testing.T) {
 	runtimePath := filepath.Join(t.TempDir(), "mcp-runtime.json")
 	stdoutText, _ := runBridgeToCompletion(t, bridgeOptions{BridgeChannel: "stable", BridgeRuntimeFile: runtimePath}, fakeInitializeLine)
-	if !strings.Contains(stdoutText, "TenuVault is not running") {
+	if !strings.Contains(stdoutText, "Open TenuVault, enable Local MCP") {
 		t.Fatalf("stdout = %q", stdoutText)
 	}
 	if strings.Contains(stdoutText, `"result"`) {
@@ -583,7 +583,7 @@ func TestBridgeForwardsCancellation(t *testing.T) {
 	t.Fatal("fake server never observed the cancellation")
 }
 
-func TestBridgeSelfTestReportsResultAndLatency(t *testing.T) {
+func TestBridgeSelfTestReportsOnlyLatencyAndClosesSession(t *testing.T) {
 	fakeToken := newFakeBridgeToken(t)
 	fakeServer := newFakeBridgeMCPServer(t, fakeToken, "instance-self-test")
 	runtimePath := filepath.Join(t.TempDir(), "mcp-runtime.json")
@@ -594,7 +594,12 @@ func TestBridgeSelfTestReportsResultAndLatency(t *testing.T) {
 	if exitCode != 0 {
 		t.Fatalf("self-test exit = %d, stderr %q", exitCode, stderrBuffer.String())
 	}
-	if !strings.Contains(stdoutBuffer.String(), "ok:list_tenants") || !strings.Contains(stdoutBuffer.String(), "self-test ok in") {
+	fakeServer.fakeMutex.Lock()
+	defer fakeServer.fakeMutex.Unlock()
+	if len(fakeServer.fakeSessions) != 0 || fakeServer.fakeToolCalls["list_tenants"] != 1 {
+		t.Fatal("expected a successful list_tenants call and no open sessions")
+	}
+	if strings.Contains(stdoutBuffer.String(), "ok:list_tenants") || !strings.Contains(stdoutBuffer.String(), "self-test ok in") {
 		t.Fatalf("self-test stdout = %q", stdoutBuffer.String())
 	}
 	if strings.Contains(stdoutBuffer.String()+stderrBuffer.String(), fakeToken) {
@@ -691,7 +696,7 @@ func TestBridgeDoesNotLoopOnUnauthorizedWithStaleRuntimeFile(t *testing.T) {
 	// The runtime file deliberately still names the old token and
 	// instance, so the 401 must not replay the handshake at all.
 	harness.sendLine(t, `{"jsonrpc":"2.0","id":18,"method":"tools/call","params":{"name":"list_tenants","arguments":{}}}`+"\n")
-	waitForBridgeOutput(t, harness.stdoutBuf, "TenuVault is not running")
+	waitForBridgeOutput(t, harness.stdoutBuf, "Open TenuVault, enable Local MCP")
 	harness.finish(t)
 	stdoutText := harness.stdoutBuf.String()
 	if !strings.Contains(stdoutText, `"id":18`) || strings.Contains(stdoutText, `"id":null`) {

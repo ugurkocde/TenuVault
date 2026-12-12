@@ -29,6 +29,7 @@ import {
   MessageSquareHeart,
   Copy,
   Settings,
+  Unplug,
   Shield,
   Siren,
   Sparkles,
@@ -62,6 +63,7 @@ import { WhatsNewAnnouncement, WhatsNewDialog } from "./WhatsNewDialog"
 import { useWhatsNew } from "../lib/whats-new"
 import { TenantAccessNotice } from "./TenantAccessNotice"
 import { CisBenchmarksNavigation } from "./CisBenchmarksNavigation"
+import { McpSidebarIndicator } from "./McpSidebarIndicator"
 import { NAV_PLAN_FEATURES, NavPlanBadge } from "./NavPlanBadge"
 import { FrameworkNavigation } from "./FrameworkNavigation"
 import { ServicesNavigation } from "./ServicesNavigation"
@@ -646,6 +648,12 @@ export function DesktopLayout() {
         <OibJobIndicator />
         <div className="space-y-0.5 px-3 pb-3 pt-1">
           <UpdateSidebarLabel />
+          <Link to="/portal/mcp" className={linkClass(pathname === "/portal/mcp")}>
+            <Unplug className="h-[18px] w-[18px]" aria-hidden="true" />
+            Local MCP
+            <McpSidebarIndicator />
+            <NavPlanBadge features={NAV_PLAN_FEATURES["/portal/mcp"]!} />
+          </Link>
           <Link to="/portal/settings" className={linkClass(pathname === "/portal/settings" || pathname.startsWith("/portal/settings/"))}>
             <Settings className="h-[18px] w-[18px]" />
             Settings

@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, lstatSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { randomUUID } from "node:crypto"
 import { join } from "node:path"
 import type {
@@ -7,7 +7,9 @@ import type {
 } from "../../shared/ipc"
 import type { KeyValueStore } from "../storage/secure-store"
 import type { McpActivityEntry } from "./activity"
-import { mcpIsValidHttpPortNumber, mcpNewPersistentTokenText, readMcpConfig, saveMcpConfig, type McpConfig } from "./config"
+import { windowsOdrRegistrationMatches } from "./odr-manifest"
+import { mcpIsValidHttpPortNumber, mcpNewPersistentTokenText, mcpTenantSelection, readMcpConfig, saveMcpConfig, type McpConfig } from "./config"
+import { PlanRequired } from "../../shared/plans"
 import {
   mcpAppTranslocationGuard, mcpDetectClients, mcpExpectedServerEntry, mcpExpectedServerName,
   mcpHttpEndpointSnippet, mcpStdioJsonSnippet,
@@ -23,7 +25,8 @@ export interface McpClientSetupServiceDeps {
   mcpServiceInstallDeps: Omit<McpClientInstallDeps, "mcpInstallLocationGuard">
   /** Inputs for the macOS translocation guard, resolved once in main. */
   mcpServiceExecPath: string
-  mcpServiceRequireEntitlement: () => Promise<void>
+  mcpServiceEligibleTenantIds: () => Promise<string[]>
+  mcpServiceDisabledByPolicy: boolean
   mcpServiceApplyConfigChange: (mcpPreviousConfig: McpConfig) => Promise<void>
   mcpServiceServerRunning: () => boolean
   mcpServiceServerPort: () => number | null
@@ -45,6 +48,8 @@ export function mcpValidateSettingsPatch(mcpPatchCandidate: unknown): McpSetting
   const mcpPatchRecord = mcpPatchCandidate as Record<string, unknown>
   const mcpValidatedPatch: McpSettingsPatch = {}
   const mcpBooleanKeys = ["enabled", "autoAllowStartBackup", "autoLaunch", "advancedHttpEnabled"] as const
+  const validKeys = new Set<string>([...mcpBooleanKeys, "mode", "advancedHttpPort", "allowedTenantIds"])
+  if (Object.keys(mcpPatchRecord).some(key => !validKeys.has(key))) throw new Error("Invalid MCP settings.")
   for (const mcpBooleanKey of mcpBooleanKeys) {
     if (mcpPatchRecord[mcpBooleanKey] !== undefined) {
       if (typeof mcpPatchRecord[mcpBooleanKey] !== "boolean") throw new Error("Invalid MCP settings.")
@@ -57,6 +62,11 @@ export function mcpValidateSettingsPatch(mcpPatchCandidate: unknown): McpSetting
     }
     mcpValidatedPatch.mode = mcpPatchRecord.mode
   }
+  if (mcpPatchRecord.allowedTenantIds !== undefined) {
+    const ids = mcpTenantSelection(mcpPatchRecord.allowedTenantIds)
+    if (mcpPatchRecord.enabled !== true || !ids.length) throw new Error("Choose a tenant before turning on Local MCP.")
+    mcpValidatedPatch.allowedTenantIds = ids
+  }
   if (mcpPatchRecord.advancedHttpPort !== undefined) {
     if (!mcpIsValidHttpPortNumber(mcpPatchRecord.advancedHttpPort)) {
       throw new Error("Choose a port between 1024 and 65535.")
@@ -68,6 +78,33 @@ export function mcpValidateSettingsPatch(mcpPatchCandidate: unknown): McpSetting
 
 export class McpClientSetupService {
   constructor(private readonly mcpServiceDeps: McpClientSetupServiceDeps) {}
+
+  /** Run before the first listener start. Removing the policy later still requires opt-in. */
+  enforceManagedPolicy(): void {
+    if (!this.mcpServiceDeps.mcpServiceDisabledByPolicy) return
+    const store = this.mcpServiceDeps.mcpServiceStore
+    try {
+      if (readMcpConfig(store).enabled) saveMcpConfig(store, { enabled: false, mode: "read-only", advancedHttpEnabled: false })
+    } catch {
+      console.warn("[mcp] Local MCP disabled by policy. Could not clear the saved settings.")
+    }
+    try {
+      if (this.readAutoLaunch()) this.writeAutoLaunch(false)
+    } catch {
+      console.warn("[mcp] Local MCP disabled by policy. Could not clear the launch preference.")
+    }
+  }
+
+  private currentConfig(): McpConfig {
+    return readMcpConfig(this.mcpServiceDeps.mcpServiceStore, this.mcpServiceDeps.mcpServiceDisabledByPolicy)
+  }
+
+  private async eligibleTenantIds(): Promise<string[]> {
+    if (this.mcpServiceDeps.mcpServiceDisabledByPolicy) throw new Error("Your organization has disabled Local MCP.")
+    const ids = mcpTenantSelection(await this.mcpServiceDeps.mcpServiceEligibleTenantIds())
+    if (!ids.length) throw new PlanRequired("mcpServer")
+    return ids
+  }
 
   private mcpLocationGuard() {
     return mcpAppTranslocationGuard({
@@ -118,9 +155,11 @@ export class McpClientSetupService {
     const mcpRunningEndpoint = this.mcpServiceDeps.mcpServiceServerEndpoint()
     return {
       enabled: mcpCurrentConfig.enabled,
+      allowedTenantIds: mcpCurrentConfig.allowedTenantIds ?? [],
+      disabledByPolicy: this.mcpServiceDeps.mcpServiceDisabledByPolicy,
       mode: mcpCurrentConfig.mode,
       autoAllowStartBackup: mcpCurrentConfig.autoAllowStartBackup === true,
-      autoLaunch: this.readAutoLaunch(),
+      autoLaunch: mcpCurrentConfig.enabled && this.readAutoLaunch(),
       advancedHttpEnabled: mcpCurrentConfig.advancedHttpEnabled,
       advancedHttpPort: this.mcpEffectivePort(mcpCurrentConfig),
       hasAdvancedHttpToken: typeof mcpCurrentConfig.persistentToken === "string",
@@ -139,7 +178,7 @@ export class McpClientSetupService {
   }
 
   sidebarStatus(): McpSidebarStatus {
-    const mcpCurrentConfig = readMcpConfig(this.mcpServiceDeps.mcpServiceStore)
+    const mcpCurrentConfig = this.currentConfig()
     return {
       enabled: mcpCurrentConfig.enabled,
       serverRunning: this.mcpServiceDeps.mcpServiceServerRunning(),
@@ -156,21 +195,22 @@ export class McpClientSetupService {
     }
   }
 
-  private async mcpEntitledNow(): Promise<boolean> {
+  private currentWindowsRegistration(deps: McpClientInstallDeps, mode: McpConfig["mode"]): boolean {
     try {
-      await this.mcpServiceDeps.mcpServiceRequireEntitlement()
-      return true
-    } catch {
-      return false
-    }
+      const file = deps.mcpInstallOdrManifestPath
+      const stat = lstatSync(file)
+      if (!stat.isFile() || stat.size > 1024 * 1024) return false
+      return windowsOdrRegistrationMatches(readFileSync(file, "utf8"), deps.mcpInstallAppVersionText,
+        deps.mcpInstallEnv.mcpClientBridgeChannel, deps.mcpInstallEnv.mcpClientBridgePath, mode)
+    } catch { return false }
   }
 
   async screenState(): Promise<McpScreenState> {
     const mcpInstallDeps = this.mcpInstallDeps()
-    const mcpCurrentConfig = readMcpConfig(this.mcpServiceDeps.mcpServiceStore)
-    const mcpSettings = this.mcpSettingsView(mcpCurrentConfig, await this.mcpEntitledNow())
-    const mcpClients = mcpDetectClients(mcpInstallDeps.mcpInstallEnv)
-    for (const mcpClientCard of mcpClients) {
+    const entitlement = this.eligibleTenantIds().catch(() => [])
+    const mcpClients = this.mcpServiceDeps.mcpServiceDisabledByPolicy ? [] : mcpDetectClients(mcpInstallDeps.mcpInstallEnv)
+    await Promise.all(mcpClients.map(async mcpClientCard => {
+      if (mcpClientCard.status === "not_detected") return
       if (mcpClientCard.id === "claude-desktop" || mcpClientCard.id === "windsurf") {
         mcpClientCard.clientRunning = await mcpIsClientProcessRunning(mcpInstallDeps, mcpClientCard.id)
       }
@@ -181,12 +221,21 @@ export class McpClientSetupService {
           mcpClientCard.canUninstall = true
         }
       }
-    }
+    }))
+    // Process detection may take time. Read live settings and queue state together.
+    const eligibleTenantIds = await entitlement
+    const mcpSettings = this.mcpSettingsView(this.currentConfig(), eligibleTenantIds.length > 0)
     const mcpEnvInputs = mcpInstallDeps.mcpInstallEnv
+    const windows = mcpClients.find(client => client.id === "windows-odr" && client.status === "connected")
+    if (windows && !this.currentWindowsRegistration(mcpInstallDeps, mcpSettings.mode)) {
+      windows.status = "needs_repair"
+      windows.detail = "The Windows registration is out of date. Unregister it, then register again to use the current tools."
+    }
     return {
       settings: mcpSettings,
+      eligibleTenantIds,
       clients: mcpClients,
-      repairNeeded: mcpClients.filter(mcpClientCard => mcpClientCard.status === "needs_repair").map(mcpClientCard => mcpClientCard.id),
+      repairNeeded: mcpClients.filter(mcpClientCard => mcpClientCard.status === "needs_repair" && mcpClientCard.id !== "windows-odr").map(mcpClientCard => mcpClientCard.id),
       activity: this.mcpServiceDeps.mcpServiceRecentActivity().map(mcpActivityEntry => ({
         id: mcpActivityEntry.id,
         timestamp: mcpActivityEntry.timestamp,
@@ -206,11 +255,25 @@ export class McpClientSetupService {
 
   async applySettingsPatch(mcpPatchCandidate: unknown): Promise<McpScreenState> {
     const mcpValidatedPatch = mcpValidateSettingsPatch(mcpPatchCandidate)
-    // Pro gate: only turning the server on needs a covered tenant.
-    if (mcpValidatedPatch.enabled === true) await this.mcpServiceDeps.mcpServiceRequireEntitlement()
-    const mcpPreviousConfig = readMcpConfig(this.mcpServiceDeps.mcpServiceStore)
+    // Revoking access must also work after a license expires.
+    let eligible: string[] = []
+    if (mcpValidatedPatch.enabled || mcpValidatedPatch.autoLaunch || mcpValidatedPatch.autoAllowStartBackup ||
+        mcpValidatedPatch.mode === "guarded-actions" || mcpValidatedPatch.advancedHttpEnabled || mcpValidatedPatch.advancedHttpPort !== undefined) {
+      eligible = await this.eligibleTenantIds()
+    }
+    const mcpPreviousConfig = this.currentConfig()
+    if (mcpPreviousConfig.enabled && mcpValidatedPatch.allowedTenantIds) {
+      throw new Error("Turn off Local MCP before changing the shared tenants.")
+    }
+    if (mcpValidatedPatch.enabled && !mcpPreviousConfig.enabled) {
+      const selected = mcpValidatedPatch.allowedTenantIds
+      if (!selected?.length || selected.some(id => !eligible.includes(id))) {
+        throw new Error("Choose at least one signed-in tenant covered by Pro, a Pro trial or MSP.")
+      }
+    }
     const mcpNextConfig: McpConfig = {
       enabled: mcpValidatedPatch.enabled ?? mcpPreviousConfig.enabled,
+      allowedTenantIds: mcpValidatedPatch.allowedTenantIds ?? mcpPreviousConfig.allowedTenantIds,
       mode: mcpValidatedPatch.mode ?? mcpPreviousConfig.mode,
       advancedHttpEnabled: mcpValidatedPatch.advancedHttpEnabled ?? mcpPreviousConfig.advancedHttpEnabled,
       ...(mcpPreviousConfig.persistentToken !== undefined ? { persistentToken: mcpPreviousConfig.persistentToken } : {}),
@@ -220,14 +283,38 @@ export class McpClientSetupService {
         ? { advancedHttpPort: mcpValidatedPatch.advancedHttpPort }
         : mcpPreviousConfig.advancedHttpPort !== undefined ? { advancedHttpPort: mcpPreviousConfig.advancedHttpPort } : {}),
     }
+    if (!mcpNextConfig.enabled) {
+      if (mcpValidatedPatch.autoLaunch || mcpValidatedPatch.autoAllowStartBackup ||
+          mcpValidatedPatch.advancedHttpEnabled || mcpValidatedPatch.mode === "guarded-actions") {
+        throw new Error("Turn on Local MCP before enabling client access.")
+      }
+      // A fresh start must never quietly reinstate a previous HTTP token or auto-approval.
+      mcpNextConfig.mode = "read-only"
+      mcpNextConfig.autoAllowStartBackup = false
+      mcpNextConfig.advancedHttpEnabled = false
+    }
+    if (mcpNextConfig.mode !== "guarded-actions" && mcpValidatedPatch.autoAllowStartBackup) throw new Error("Enable guarded actions first.")
     saveMcpConfig(this.mcpServiceDeps.mcpServiceStore, mcpNextConfig)
-    if (mcpValidatedPatch.autoLaunch !== undefined) this.writeAutoLaunch(mcpValidatedPatch.autoLaunch)
-    await this.mcpServiceDeps.mcpServiceApplyConfigChange(mcpPreviousConfig)
-    this.notifyStatusChanged()
+    try {
+      await this.mcpServiceDeps.mcpServiceApplyConfigChange(mcpPreviousConfig)
+      if (!mcpNextConfig.enabled || mcpValidatedPatch.autoLaunch !== undefined) {
+        this.writeAutoLaunch(mcpNextConfig.enabled && mcpValidatedPatch.autoLaunch === true)
+      }
+    } catch (error) {
+      // A failed first start must not silently turn on sharing at the next launch.
+      if (!mcpPreviousConfig.enabled && mcpNextConfig.enabled) {
+        saveMcpConfig(this.mcpServiceDeps.mcpServiceStore, mcpPreviousConfig)
+        await this.mcpServiceDeps.mcpServiceApplyConfigChange(mcpNextConfig)
+      }
+      throw error
+    } finally {
+      this.notifyStatusChanged()
+    }
     return this.screenState()
   }
 
   async installClient(mcpTargetClientId: McpClientId): Promise<McpInstallResult> {
+    await this.eligibleTenantIds()
     const mcpInstallOutcome = await mcpInstallClient(this.mcpInstallDeps(), mcpTargetClientId)
     this.notifyStatusChanged()
     return mcpInstallOutcome
@@ -240,32 +327,35 @@ export class McpClientSetupService {
   }
 
   async repairClients(): Promise<McpInstallResult[]> {
+    await this.eligibleTenantIds()
     const mcpRepairOutcomes = await mcpRepairClientPaths(this.mcpInstallDeps())
     this.notifyStatusChanged()
     return mcpRepairOutcomes
   }
 
   async selfTest(): Promise<McpSelfTestResult> {
+    await this.eligibleTenantIds()
     return mcpRunBridgeSelfTest(this.mcpInstallDeps())
   }
 
   async exportMcpb(): Promise<{ fileName: string; bytes: Buffer }> {
+    await this.eligibleTenantIds()
     return mcpBuildMcpbExport(this.mcpInstallDeps())
   }
 
   /** Copies in main so the Advanced HTTP token never crosses IPC or reaches a log. */
-  copyAdvancedHttpToken(): boolean {
-    let mcpCurrentConfig = readMcpConfig(this.mcpServiceDeps.mcpServiceStore)
-    if (mcpCurrentConfig.advancedHttpEnabled && mcpCurrentConfig.persistentToken === undefined) {
-      mcpCurrentConfig = saveMcpConfig(this.mcpServiceDeps.mcpServiceStore, mcpCurrentConfig)
-    }
-    if (mcpCurrentConfig.persistentToken === undefined) return false
+  async copyAdvancedHttpToken(): Promise<boolean> {
+    await this.eligibleTenantIds()
+    const mcpCurrentConfig = this.currentConfig()
+    if (!mcpCurrentConfig.enabled || !mcpCurrentConfig.advancedHttpEnabled || !mcpCurrentConfig.persistentToken) return false
     this.mcpServiceDeps.mcpServiceClipboardWrite(mcpCurrentConfig.persistentToken)
     return true
   }
 
   async rotateAdvancedHttpToken(): Promise<McpScreenState> {
-    const mcpPreviousConfig = readMcpConfig(this.mcpServiceDeps.mcpServiceStore)
+    await this.eligibleTenantIds()
+    const mcpPreviousConfig = this.currentConfig()
+    if (!mcpPreviousConfig.enabled || !mcpPreviousConfig.advancedHttpEnabled) throw new Error("Turn on direct HTTP access first.")
     saveMcpConfig(this.mcpServiceDeps.mcpServiceStore, {
       ...mcpPreviousConfig, persistentToken: mcpNewPersistentTokenText(),
     })

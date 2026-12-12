@@ -5,15 +5,16 @@ import type { McpClientId, McpInstallResult, McpSelfTestResult } from "../../sha
 import { serializeWindowsOdrManifest } from "./odr-manifest"
 import { createMcpbBundleBytes } from "./mcpb-bundle"
 import {
-  mcpClaudeCodeConfigPath, mcpClaudeDesktopConfigPath, mcpCodexConfigPath, mcpCursorConfigPath,
-  mcpCursorInstallDeeplink, mcpDetectClients, mcpDetectVsCodeFlavor, mcpExpectedServerEntry,
+  COPILOT_SERVER_DEFAULTS, mcpCopilotConfigPath, mcpCopilotSnippet,
+  cursorCliOnly, mcpClaudeCodeConfigPath, mcpClaudeDesktopConfigPath, mcpCodexConfigPath, mcpCursorConfigPath,
+  mcpCursorInstallDeeplink, mcpDetectClients, mcpDetectVsCodeFlavor, mcpDevinConfigPath, mcpExpectedServerEntry,
   mcpExpectedServerName, mcpFindGuiExecutable, mcpIsAllowedInstallDeeplink, mcpIsWindowsShellShim,
   mcpJoinForClientPlatform, mcpStdioJsonSnippet, mcpVsCodeConfigPath, mcpVsCodeInstallDeeplink,
-  mcpVsCodeJsonSnippet, mcpWindsurfConfigPath,
+  mcpVsCodeJsonSnippet, mcpWindsurfConfigPath, mcpWindowsOdrPath,
   type McpAppLocationGuard, type McpClientEnvironmentInputs,
 } from "./client-detect"
 import {
-  mcpMergeJsonServerEntry, mcpMergeJsoncServerEntry, mcpRemoveJsonServerEntry, mcpRemoveJsoncServerEntry,
+  mcpBackUpClientFile, mcpMergeJsonServerEntry, mcpMergeJsoncServerEntry, mcpRemoveJsonServerEntry, mcpRemoveJsoncServerEntry,
   mcpRemoveTomlServerEntry, mcpTomlSnippetForServer, mcpUpsertTomlServerEntry, mcpWriteClientFileAtomically,
   type McpClientFileWriteResult,
 } from "./client-safe-write"
@@ -40,8 +41,8 @@ export interface McpClientInstallDeps {
   mcpInstallExecFile: McpExecFileRunner
   mcpInstallOpenExternal: (mcpExternalUrl: string) => Promise<void>
   mcpInstallLocationGuard: McpAppLocationGuard
-  /** <userData>/mcp-runtime.json of the running server, for the ODR static-response capture. */
-  mcpInstallRuntimeFilePath: string
+  /** In-memory listener details, never a URL supplied by a client or the renderer. */
+  mcpInstallRuntime: () => { endpoint: string; token: string; protocolVersion: string } | null
   /** Where the generated ODR manifest is kept so the registration stays valid. */
   mcpInstallOdrManifestPath: string
   mcpInstallAppVersionText: string
@@ -53,15 +54,17 @@ const MCP_CLIENT_LABELS: Record<McpClientId, string> = {
   "claude-desktop": "Claude Desktop",
   "claude-code": "Claude Code",
   codex: "Codex",
+  "copilot-cli": "GitHub Copilot",
   vscode: "VS Code",
   cursor: "Cursor",
+  devin: "Devin Desktop and CLI",
   windsurf: "Windsurf",
   "windows-odr": "Windows Agent Registry",
   other: "Other MCP clients",
 }
 
 export function mcpIsSupportedClientId(mcpClientCandidate: unknown): mcpClientCandidate is McpClientId {
-  return typeof mcpClientCandidate === "string" && mcpClientCandidate in MCP_CLIENT_LABELS
+  return typeof mcpClientCandidate === "string" && Object.hasOwn(MCP_CLIENT_LABELS, mcpClientCandidate)
 }
 
 function mcpBlockedResult(mcpBlockedClientId: McpClientId, mcpGuard: McpAppLocationGuard): McpInstallResult | null {
@@ -105,13 +108,12 @@ export async function mcpIsClientProcessRunning(
   const mcpEnvInputs = mcpInstallDeps.mcpInstallEnv
   try {
     if (mcpEnvInputs.mcpClientPlatformName === "win32") {
-      const mcpTasklistPath = mcpFindGuiExecutable(mcpEnvInputs, "tasklist", mcpEnvInputs.mcpClientPathExists) ??
-        mcpJoinForClientPlatform("win32", mcpEnvInputs.mcpClientEnvVars.SystemRoot ?? "C:\\Windows", "System32", "tasklist.exe")
+      const mcpTasklistPath = mcpJoinForClientPlatform("win32", mcpEnvInputs.mcpClientEnvVars.SystemRoot ?? "C:\\Windows", "System32", "tasklist.exe")
       const mcpTasklistOutcome = await mcpInstallDeps.mcpInstallExecFile(
         mcpTasklistPath, ["/FI", `IMAGENAME eq ${mcpProcessNames.windowsImage}`, "/NH"], 10_000)
       return mcpTasklistOutcome.stdout.toLowerCase().includes(mcpProcessNames.windowsImage.toLowerCase())
     }
-    const mcpPgrepPath = mcpFindGuiExecutable(mcpEnvInputs, "pgrep", mcpEnvInputs.mcpClientPathExists) ?? "/usr/bin/pgrep"
+    const mcpPgrepPath = "/usr/bin/pgrep"
     await mcpInstallDeps.mcpInstallExecFile(mcpPgrepPath, ["-x", mcpProcessNames.posixName], 10_000)
     return true
   } catch (mcpProbeError) {
@@ -119,6 +121,27 @@ export async function mcpIsClientProcessRunning(
     const mcpProbeExitCode = (mcpProbeError as { code?: unknown })?.code
     return mcpProbeExitCode === 1 ? false : null
   }
+}
+
+// Check the target file even for CLI/deeplink setup. A native installer may
+// otherwise replace an unreadable or unrelated entry before we can fall back.
+function prepareClient(deps: McpClientInstallDeps, id: McpClientId, remove: boolean): McpInstallResult | null {
+  const card = mcpDetectClients(deps.mcpInstallEnv).find(client => client.id === id)
+  if (!card?.configPath) return null
+  const { configPath, copySnippet: snippet } = card
+  if (card.configParseError) {
+    return { clientId: id, ok: false, method: "snippet", configPath, snippet,
+      message: `Cannot safely edit ${configPath}. Check its format and any existing entry with the same name.` }
+  }
+  if (remove && !card.canUninstall) return { clientId: id, ok: true, method: "none", message: "There is no TenuVault entry to remove." }
+  if (["codex", "claude-code", "vscode", "cursor"].includes(id)) {
+    try {
+      mcpBackUpClientFile(configPath)
+    } catch {
+      return { clientId: id, ok: false, method: "none", configPath, message: "Could not back up the client configuration. Check file permissions." }
+    }
+  }
+  return null
 }
 
 // -- Install --------------------------------------------------------------------
@@ -134,6 +157,8 @@ export async function mcpInstallClient(
 ): Promise<McpInstallResult> {
   const mcpBlocked = mcpBlockedResult(mcpTargetClientId, mcpInstallDeps.mcpInstallLocationGuard)
   if (mcpBlocked !== null) return mcpBlocked
+  const unsafe = prepareClient(mcpInstallDeps, mcpTargetClientId, false)
+  if (unsafe) return unsafe
   const mcpEnvInputs = mcpInstallDeps.mcpInstallEnv
   const mcpServerName = mcpExpectedServerName(mcpEnvInputs)
   const mcpExpectedEntry = mcpExpectedServerEntry(mcpEnvInputs)
@@ -174,11 +199,18 @@ export async function mcpInstallClient(
           filePath: mcpCodexConfigPath(mcpEnvInputs), serverName: mcpServerName, entry: mcpExpectedEntry,
         }), mcpTomlSnippetForServer(mcpServerName, mcpExpectedEntry), mcpInstallOptions)
     }
+    case "copilot-cli":
+      // Edit the user file directly. This preserves JSONC comments, works with
+      // Windows npm shims, and never starts an interactive Copilot session.
+      return mcpFileWriteResult(mcpTargetClientId, mcpMergeJsoncServerEntry({
+        filePath: mcpCopilotConfigPath(mcpEnvInputs), topLevelKey: "mcpServers",
+        serverName: mcpServerName, entry: mcpExpectedEntry, defaults: COPILOT_SERVER_DEFAULTS,
+      }), mcpCopilotSnippet(mcpServerName, mcpExpectedEntry), "Added to Copilot Global. Start a new Copilot session or run /mcp reload in the CLI.")
     case "vscode": {
       const mcpVsCodeFlavor = mcpDetectVsCodeFlavor(mcpEnvInputs)
       const mcpConfigPath = mcpVsCodeConfigPath(mcpEnvInputs, mcpVsCodeFlavor)
       const mcpFileInstall = () => mcpFileWriteResult(mcpTargetClientId,
-        mcpMergeJsoncServerEntry({ filePath: mcpConfigPath, topLevelKey: "servers", serverName: mcpServerName, entry: mcpExpectedEntry }),
+        mcpMergeJsoncServerEntry({ filePath: mcpConfigPath, topLevelKey: "servers", serverName: mcpServerName, entry: mcpExpectedEntry, defaults: { type: "stdio" } }),
         mcpVsCodeJsonSnippet(mcpServerName, mcpExpectedEntry), "TenuVault was added to VS Code.")
       if (mcpInstallOptions.mcpFileOnly) return mcpFileInstall()
       const mcpDeeplinkUrl = mcpVsCodeInstallDeeplink(mcpVsCodeFlavor, mcpServerName, mcpExpectedEntry)
@@ -191,12 +223,16 @@ export async function mcpInstallClient(
       const mcpFileInstall = () => mcpFileWriteResult(mcpTargetClientId,
         mcpMergeJsonServerEntry({ filePath: mcpConfigPath, topLevelKey: "mcpServers", serverName: mcpServerName, entry: mcpExpectedEntry }),
         mcpStdioSnippet, "TenuVault was added to Cursor.")
-      if (mcpInstallOptions.mcpFileOnly) return mcpFileInstall()
+      if (mcpInstallOptions.mcpFileOnly || cursorCliOnly(mcpEnvInputs)) return mcpFileInstall()
       const mcpDeeplinkUrl = mcpCursorInstallDeeplink(mcpServerName, mcpExpectedEntry)
       const mcpDeeplinkOutcome = await mcpOpenInstallDeeplink(mcpInstallDeps, mcpTargetClientId, mcpDeeplinkUrl,
         "Finish adding TenuVault in Cursor. Cursor shows the settings before it saves them.")
       return mcpDeeplinkOutcome ?? mcpFileInstall()
     }
+    case "devin":
+      return mcpFileWriteResult(mcpTargetClientId, mcpMergeJsonServerEntry({
+        filePath: mcpDevinConfigPath(mcpEnvInputs), topLevelKey: "mcpServers", serverName: mcpServerName, entry: mcpExpectedEntry,
+      }), mcpStdioSnippet, "Added to Devin Local. Refresh MCPs under This computer.")
     case "windsurf": {
       const mcpWriteOutcome = mcpMergeJsonServerEntry({
         filePath: mcpWindsurfConfigPath(mcpEnvInputs), topLevelKey: "mcpServers",
@@ -230,6 +266,19 @@ async function mcpOpenInstallDeeplink(
   }
 }
 
+// A CLI can exit successfully after editing a different profile. Verify the
+// same user entry that the setup screen will report before announcing success.
+function verifyCliChange(deps: McpClientInstallDeps, id: McpClientId, remove: boolean): McpInstallResult {
+  const card = mcpDetectClients(deps.mcpInstallEnv).find(client => client.id === id)
+  const ok = !!card && !card.configParseError && (remove ? !card.canUninstall : card.status === "connected")
+  const label = MCP_CLIENT_LABELS[id]
+  return {
+    clientId: id, ok, method: "cli",
+    message: ok ? `TenuVault was ${remove ? "removed from" : "added to"} ${label}.`
+      : `Could not verify the ${label} settings. Check the user profile and configuration path, then refresh Local MCP.`,
+  }
+}
+
 async function mcpInstallViaCliOrFile(
   mcpInstallDeps: McpClientInstallDeps, mcpTargetClientId: McpClientId, mcpCliBaseName: string,
   mcpCliArgList: string[], mcpFileFallback: () => McpClientFileWriteResult, mcpFallbackSnippet: string,
@@ -241,7 +290,7 @@ async function mcpInstallViaCliOrFile(
     if (mcpCliPath !== null && !mcpIsWindowsShellShim(mcpCliPath)) {
       try {
         await mcpInstallDeps.mcpInstallExecFile(mcpCliPath, mcpCliArgList, 30_000)
-        return { clientId: mcpTargetClientId, ok: true, method: "cli", message: `TenuVault was added to ${mcpClientLabel}.` }
+        return verifyCliChange(mcpInstallDeps, mcpTargetClientId, false)
       } catch {
         // The CLI refused (for example the entry already exists); write the file instead.
       }
@@ -258,6 +307,8 @@ export async function mcpUninstallClient(
 ): Promise<McpInstallResult> {
   const mcpBlocked = mcpBlockedResult(mcpTargetClientId, mcpInstallDeps.mcpInstallLocationGuard)
   if (mcpBlocked !== null) return mcpBlocked
+  const unsafe = prepareClient(mcpInstallDeps, mcpTargetClientId, true)
+  if (unsafe) return unsafe
   const mcpEnvInputs = mcpInstallDeps.mcpInstallEnv
   const mcpServerName = mcpExpectedServerName(mcpEnvInputs)
   const mcpExpectedEntry = mcpExpectedServerEntry(mcpEnvInputs)
@@ -290,6 +341,10 @@ export async function mcpUninstallClient(
         ["mcp", "remove", mcpServerName],
         () => mcpRemoveTomlServerEntry({ filePath: mcpCodexConfigPath(mcpEnvInputs), serverName: mcpServerName }),
         mcpTomlSnippetForServer(mcpServerName, mcpExpectedEntry))
+    case "copilot-cli":
+      return mcpFileWriteResult(mcpTargetClientId, mcpRemoveJsoncServerEntry({
+        filePath: mcpCopilotConfigPath(mcpEnvInputs), topLevelKey: "mcpServers", serverName: mcpServerName,
+      }), mcpCopilotSnippet(mcpServerName, mcpExpectedEntry), mcpRemovedMessage)
     case "vscode": {
       const mcpVsCodeFlavor = mcpDetectVsCodeFlavor(mcpEnvInputs)
       return mcpFileWriteResult(mcpTargetClientId,
@@ -302,6 +357,10 @@ export async function mcpUninstallClient(
         mcpRemoveJsonServerEntry({
           filePath: mcpCursorConfigPath(mcpEnvInputs), topLevelKey: "mcpServers", serverName: mcpServerName,
         }), mcpStdioSnippet, mcpRemovedMessage)
+    case "devin":
+      return mcpFileWriteResult(mcpTargetClientId, mcpRemoveJsonServerEntry({
+        filePath: mcpDevinConfigPath(mcpEnvInputs), topLevelKey: "mcpServers", serverName: mcpServerName,
+      }), mcpStdioSnippet, mcpRemovedMessage)
     case "windsurf":
       return mcpFileWriteResult(mcpTargetClientId,
         mcpRemoveJsonServerEntry({
@@ -323,7 +382,7 @@ async function mcpUninstallViaCliOrFile(
   if (mcpCliPath !== null && !mcpIsWindowsShellShim(mcpCliPath)) {
     try {
       await mcpInstallDeps.mcpInstallExecFile(mcpCliPath, mcpCliArgList, 30_000)
-      return { clientId: mcpTargetClientId, ok: true, method: "cli", message: `TenuVault was removed from ${mcpClientLabel}.` }
+      return verifyCliChange(mcpInstallDeps, mcpTargetClientId, true)
     } catch {
       // Fall back to editing the config file directly.
     }
@@ -398,57 +457,55 @@ function mcpParseMcpHttpResponseText(mcpResponseText: string, mcpExpectedId: num
  * server, which Windows validates the ODR manifest against. The runtime
  * bearer value is used for these two calls only and never returned or logged.
  */
-export async function mcpCaptureOdrStaticResponses(mcpInstallDeps: McpClientInstallDeps): Promise<{
+export async function mcpCaptureOdrStaticResponses(
+  mcpInstallDeps: Pick<McpClientInstallDeps, "mcpInstallRuntime" | "mcpInstallFetchImpl" | "mcpInstallAppVersionText">,
+): Promise<{
   odrStaticInitializeResult: Record<string, unknown>
   odrStaticToolsList: Array<Record<string, unknown>>
 }> {
-  let mcpRuntimeRecord: Record<string, unknown>
-  try {
-    mcpRuntimeRecord = JSON.parse(readFileSync(mcpInstallDeps.mcpInstallRuntimeFilePath, "utf8")) as Record<string, unknown>
-  } catch {
+  const runtime = mcpInstallDeps.mcpInstallRuntime()
+  if (!runtime || !/^http:\/\/127\.0\.0\.1:\d{1,5}\/mcp$/.test(runtime.endpoint)) {
     throw new Error("Turn on the local MCP server first, then register with Windows.")
   }
-  const mcpRuntimeEndpoint = mcpRuntimeRecord.endpoint
-  const mcpRuntimeBearer = mcpRuntimeRecord.token
-  if (typeof mcpRuntimeEndpoint !== "string" || typeof mcpRuntimeBearer !== "string") {
-    throw new Error("Turn on the local MCP server first, then register with Windows.")
+  const request = mcpInstallDeps.mcpInstallFetchImpl ?? fetch
+  const headers: Record<string, string> = {
+    authorization: `Bearer ${runtime.token}`,
+    "content-type": "application/json",
+    accept: "application/json, text/event-stream",
   }
-  const mcpFetchImpl = mcpInstallDeps.mcpInstallFetchImpl ?? fetch
-  const mcpPostMessage = async (mcpMessageBody: Record<string, unknown>, mcpSessionHeader?: string) => {
-    const mcpHttpResponse = await mcpFetchImpl(mcpRuntimeEndpoint, {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${mcpRuntimeBearer}`,
-        "content-type": "application/json",
-        accept: "application/json, text/event-stream",
-        ...(mcpSessionHeader ? { "mcp-session-id": mcpSessionHeader } : {}),
-      },
-      body: JSON.stringify(mcpMessageBody),
+  const post = async (message: Record<string, unknown>) => {
+    const response = await request(runtime.endpoint, {
+      method: "POST", headers: { ...headers }, redirect: "error", signal: AbortSignal.timeout(5_000),
+      body: JSON.stringify(message),
     })
-    return { text: await mcpHttpResponse.text(), sessionId: mcpHttpResponse.headers.get("mcp-session-id") }
+    if (!response.ok) throw new Error("The local MCP server did not accept the registration request.")
+    return response
   }
-  const mcpInitializeOutcome = await mcpPostMessage({
+  const response = await post({
     jsonrpc: "2.0", id: 1, method: "initialize",
     params: {
-      protocolVersion: typeof mcpRuntimeRecord.protocolVersion === "string" ? mcpRuntimeRecord.protocolVersion : "2025-03-26",
+      protocolVersion: runtime.protocolVersion,
       capabilities: {},
       clientInfo: { name: "tenuvault-odr-capture", version: mcpInstallDeps.mcpInstallAppVersionText },
     },
   })
-  const odrStaticInitializeResult = mcpParseMcpHttpResponseText(mcpInitializeOutcome.text, 1)
-  if (odrStaticInitializeResult === null || mcpInitializeOutcome.sessionId === null) {
-    throw new Error("TenuVault could not read its own MCP server answer for the Windows registration.")
+  const session = response.headers.get("mcp-session-id")
+  if (!session) throw new Error("Could not start the local registration session.")
+  headers["mcp-session-id"] = session
+  headers["mcp-protocol-version"] = runtime.protocolVersion
+  try {
+    const initialize = mcpParseMcpHttpResponseText(await response.text(), 1)
+    if (!initialize) throw new Error("Missing MCP initialization result.")
+    await (await post({ jsonrpc: "2.0", method: "notifications/initialized" })).text()
+    const result = await post({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} })
+    const tools = mcpParseMcpHttpResponseText(await result.text(), 2)?.tools
+    if (!Array.isArray(tools) || !tools.length) throw new Error("Missing MCP tool list.")
+    return { odrStaticInitializeResult: initialize, odrStaticToolsList: tools }
+  } finally {
+    await request(runtime.endpoint, {
+      method: "DELETE", headers, redirect: "error", signal: AbortSignal.timeout(3_000),
+    }).catch(() => undefined)
   }
-  await mcpPostMessage({ jsonrpc: "2.0", method: "notifications/initialized" }, mcpInitializeOutcome.sessionId)
-  const mcpToolsOutcome = await mcpPostMessage(
-    { jsonrpc: "2.0", id: 2, method: "tools/list", params: {} }, mcpInitializeOutcome.sessionId)
-  const mcpToolsResult = mcpParseMcpHttpResponseText(mcpToolsOutcome.text, 2)
-  const odrStaticToolsList = Array.isArray(mcpToolsResult?.tools)
-    ? mcpToolsResult.tools as Array<Record<string, unknown>> : []
-  if (odrStaticToolsList.length === 0) {
-    throw new Error("TenuVault could not read its own MCP tool list for the Windows registration.")
-  }
-  return { odrStaticInitializeResult, odrStaticToolsList }
 }
 
 function mcpFirstExecErrorLine(mcpExecError: unknown): string {
@@ -463,7 +520,7 @@ async function mcpInstallWindowsOdr(mcpInstallDeps: McpClientInstallDeps): Promi
   if (mcpInstallDeps.mcpInstallEnv.mcpClientPlatformName !== "win32") {
     return { clientId: mcpOdrClientId, ok: false, method: "none", message: "The Windows Agent Registry is only available on Windows." }
   }
-  const mcpOdrPath = mcpFindGuiExecutable(mcpInstallDeps.mcpInstallEnv, "odr", mcpInstallDeps.mcpInstallEnv.mcpClientPathExists)
+  const mcpOdrPath = mcpWindowsOdrPath(mcpInstallDeps.mcpInstallEnv)
   if (mcpOdrPath === null || mcpIsWindowsShellShim(mcpOdrPath)) {
     return { clientId: mcpOdrClientId, ok: false, method: "none", message: "odr.exe was not found. Registration needs the Windows 11 AI preview parts." }
   }
@@ -496,7 +553,7 @@ async function mcpUninstallWindowsOdr(mcpInstallDeps: McpClientInstallDeps): Pro
   if (mcpInstallDeps.mcpInstallEnv.mcpClientPlatformName !== "win32") {
     return { clientId: mcpOdrClientId, ok: false, method: "none", message: "The Windows Agent Registry is only available on Windows." }
   }
-  const mcpOdrPath = mcpFindGuiExecutable(mcpInstallDeps.mcpInstallEnv, "odr", mcpInstallDeps.mcpInstallEnv.mcpClientPathExists)
+  const mcpOdrPath = mcpWindowsOdrPath(mcpInstallDeps.mcpInstallEnv)
   if (mcpOdrPath === null || mcpIsWindowsShellShim(mcpOdrPath)) {
     return { clientId: mcpOdrClientId, ok: false, method: "none", message: "odr.exe was not found. Registration needs the Windows 11 AI preview parts." }
   }
@@ -512,11 +569,11 @@ async function mcpUninstallWindowsOdr(mcpInstallDeps: McpClientInstallDeps): Pro
 /** Best-effort registration check; null when `odr.exe mcp list` cannot answer. */
 export async function mcpProbeWindowsOdrRegistered(mcpInstallDeps: McpClientInstallDeps): Promise<boolean | null> {
   if (mcpInstallDeps.mcpInstallEnv.mcpClientPlatformName !== "win32") return null
-  const mcpOdrPath = mcpFindGuiExecutable(mcpInstallDeps.mcpInstallEnv, "odr", mcpInstallDeps.mcpInstallEnv.mcpClientPathExists)
+  const mcpOdrPath = mcpWindowsOdrPath(mcpInstallDeps.mcpInstallEnv)
   if (mcpOdrPath === null || mcpIsWindowsShellShim(mcpOdrPath)) return null
   try {
     const mcpOdrListOutcome = await mcpInstallDeps.mcpInstallExecFile(mcpOdrPath, ["mcp", "list"], 15_000)
-    return mcpOdrListOutcome.stdout.includes(mcpExpectedServerName(mcpInstallDeps.mcpInstallEnv))
+    return mcpOdrListOutcome.stdout.split(/[^A-Za-z0-9_-]+/).includes(mcpExpectedServerName(mcpInstallDeps.mcpInstallEnv))
   } catch {
     return null
   }

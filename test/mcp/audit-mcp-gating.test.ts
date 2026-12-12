@@ -11,6 +11,13 @@ vi.mock("next/headers", () => ({
   }),
 }))
 
+import { createAuditRecorder } from "../../src/main/api/audit"
+import { AuditSink } from "../../src/main/api/audit-sink"
+import { backupRoutes } from "../../src/main/api/desktop-routes"
+import { ApiHost } from "../../src/main/api/host"
+import { recordBackupAudit } from "../../src/main/backup/audit"
+import type { BackupEngine, BackupJob, BackupRequest } from "../../src/main/backup/engine"
+import { McpRouteAdapter } from "../../src/main/mcp/route-adapter"
 import { executionMetadata } from "../../src/main/api/execution-metadata"
 import { createAuditLogger } from "../../src/portal/lib/audit/logger"
 import { pendingEvents, setAuditOutboxStore } from "../../src/portal/lib/audit/outbox"
@@ -34,6 +41,43 @@ function entryWithMcpAgent(): AuditLogEntry {
 }
 
 describe("MCP audit attribution gating", () => {
+  it("records one attributed terminal event when a backup finishes after the start request returns", async () => {
+    const store = memoryStore()
+    setAuditOutboxStore(store)
+    const tenantId = "22222222-2222-4222-8222-222222222222"
+    const profile = { tenantId, name: "Test", clientId: SPOOFED_CORRELATION, storageAccountName: "audittest" }
+    const delivered: AuditLogEntry[] = []
+    const sink = new AuditSink({
+      store, bind: () => undefined,
+      transport: async () => ({ deliver: async (entry: AuditLogEntry) => { delivered.push(entry) } }) as AuditStorageService,
+    })
+    let finish!: () => void
+    const release = new Promise<void>(resolve => { finish = resolve })
+    let recorded: Promise<void> | undefined
+    const engine = { start: (request: BackupRequest) => {
+      const job: BackupJob = {
+        tenantId, storageAccountName: profile.storageAccountName, id: "desktop-12345678-2222-4333-8444-555555555555",
+        status: "Running", progress: 5, progressMessage: "", startTime: new Date().toISOString(), log: [],
+      }
+      recorded = release.then(() => recordBackupAudit(sink, { ...job, status: "Completed" }, request,
+        { mode: "delegated", graph: vi.fn(), storage: vi.fn() }, entryWithMcpAgent().user, "0.7.0"))
+      return job
+    } } as unknown as BackupEngine
+    const duplicate = vi.fn(async () => Response.json({}))
+    const host = new ApiHost({ routes: backupRoutes(engine), onHandled: createAuditRecorder(duplicate, () => null) })
+    const adapter = new McpRouteAdapter({ host, tenants: () => [tenantId], profile: () => profile, requireEntitlement: async () => "pro" })
+    await adapter.dispatchAction(tenantId, MCP_CORRELATION, "/api/backup/start", {}, profile)
+    expect(delivered).toHaveLength(0)
+    finish()
+    await recorded
+    expect(duplicate).not.toHaveBeenCalled()
+    expect(delivered).toHaveLength(1)
+    expect(delivered[0]).toMatchObject({
+      eventType: AuditEventType.BACKUP_COMPLETED, user: { tenantId },
+      context: { userAgent: "TenuVault Desktop (MCP)", correlationId: MCP_CORRELATION },
+    })
+  })
+
   it("passes through the stored MCP userAgent enum in projection so retries keep attribution", async () => {
     expect(projectEntry(entryWithMcpAgent()).context.userAgent).toBe("TenuVault Desktop (MCP)")
     const projected = await executionMetadata.run({ trigger: "mcp", correlationId: MCP_CORRELATION }, async () => projectEntry(entryWithMcpAgent()))
@@ -75,6 +119,7 @@ describe("MCP audit attribution gating", () => {
     expect(spoofed.context.userAgent).toBe("TenuVault Desktop")
     expect(spoofed.context.correlationId).not.toBe(SPOOFED_CORRELATION)
 
+    logger.setSession({ sessionId: "test", user: entryWithMcpAgent().user, correlationId: SPOOFED_CORRELATION })
     const genuine = await executionMetadata.run({ trigger: "mcp", correlationId: MCP_CORRELATION }, () => logger.queue(input))
     expect(genuine.context.userAgent).toBe("TenuVault Desktop (MCP)")
     expect(genuine.context.correlationId).toBe(MCP_CORRELATION)

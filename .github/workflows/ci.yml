@@ -190,6 +190,10 @@ jobs:
       - name: Build
         run: npm run build
 
+      - name: Verify the Local MCP setup screen with a disposable client profile
+        timeout-minutes: 3
+        run: xvfb-run -a npm run smoke:mcp:setup
+
       - name: Offline built-app video capture and verification (FV-04, FV-08 and batch 1)
         timeout-minutes: 35
         env:
@@ -233,6 +237,7 @@ jobs:
           XDG_CURRENT_DESKTOP: GNOME
         run: |
           npm run dist:lab
+          npm run smoke:mcp
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends gnome-keyring libsecret-tools dbus-x11
           # The inner script expands in the session bus shell, not here.
@@ -265,6 +270,11 @@ jobs:
       # hosts file and trust store point to (scripts/sign-in-e2e).
       - name: Package the Linux app
         run: npx electron-builder --config electron-builder.config.cjs --linux dir --publish never
+
+      - name: Exercise the packaged Linux MCP bridge
+        env:
+          TENUVAULT_SMOKE_APP: ${{ github.workspace }}/dist/linux-unpacked/tenuvault-desktop
+        run: npm run smoke:mcp
 
       - name: Install the sign-in test
         run: |
@@ -523,6 +533,11 @@ jobs:
       - name: Test Windows capture helper
         if: runner.os == 'Windows'
         run: node scripts/test-app-backup-helper.mjs
+
+      - name: Exercise the packaged MCP bridge
+        env:
+          TENUVAULT_SMOKE_APP: ${{ github.workspace }}/${{ matrix.app }}
+        run: npm run smoke:mcp
 
       - name: Verify packaged security fuses
         run: node scripts/check-fuses.cjs "${{ matrix.app }}"

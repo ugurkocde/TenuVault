@@ -150,6 +150,36 @@ Set the managed preference `DisableSetupDiagnostics` to `true` (boolean) for the
 </TabItem>
 </Tabs>
 
+## Disable Local MCP
+
+Starting with 0.7, [Local MCP](/mcp/) lets admins share selected tenants with an AI client on the same computer. It is off by default. When the client uses a cloud model, tool results leave your Microsoft tenant for the AI provider, including in read-only mode. To prevent local access through TenuVault, set `DisableLocalMcp` before launch.
+
+<Tabs>
+<TabItem label="Windows">
+
+Set the DWORD `DisableLocalMcp` to `1` under `HKEY_LOCAL_MACHINE\SOFTWARE\Policies\TenuVault` for the whole device or `HKEY_CURRENT_USER\SOFTWARE\Policies\TenuVault` for one user. For example, an Intune platform script can set the device policy.
+
+```powershell
+$key = "HKLM:\SOFTWARE\Policies\TenuVault"
+New-Item -Path $key -Force | Out-Null
+New-ItemProperty -Path $key -Name "DisableLocalMcp" -PropertyType DWord -Value 1 -Force | Out-Null
+```
+
+</TabItem>
+<TabItem label="macOS">
+
+Deploy the Boolean preference `DisableLocalMcp` in a configuration profile for `com.tenuvault.desktop`. Add this key to the same managed preferences dictionary as other TenuVault policies.
+
+```xml
+<key>DisableLocalMcp</key>
+<true/>
+```
+
+</TabItem>
+</Tabs>
+
+Quit TenuVault completely and reopen it. The **Local MCP** screen on a covered plan should say the organization disabled access. The app skips client detection and turns off sharing and background launch. It leaves client settings in place. If you remove the policy, restart the app. An admin must select tenants and enable sharing again. See [Local MCP access](/security/data-flows/#local-mcp-access) for credential and data handling.
+
 ## Restrict who can sign in
 
 By default, any user in the tenant can sign in through the TenuVault app registration. What they can do is still limited by their own Intune and Azure roles, because every permission is delegated.

@@ -1,150 +1,189 @@
+import { verifySnapshot } from "../../portal/lib/policies/backup-manifest"
+import { locateLive, readLive, recreatedLive, requesterContext, Restorer } from "../../portal/lib/policies/graph-restore"
+import { identityRestoreBlocker } from "../../portal/lib/policies/identity-order"
 import { sameSnapshot } from "../../shared/intune/compare"
 import { liveStateHash, MCP_LIVE_ABSENT } from "../../shared/intune/live-state-hash"
 import { assignmentsUnread } from "../../shared/intune/read"
-import { itemName, typeForFolder } from "../../shared/intune/registry"
+import { itemName, typeForFolder, type Item } from "../../shared/intune/registry"
+import { backupOnlyRestoreMessage } from "../../shared/intune/restore-availability"
 import { restoreCapabilities } from "../../shared/intune/restore-plan"
-import { restorePermissionBlocker } from "../../shared/services/modules"
-import { grantedPermissions } from "../../shared/services/token"
-import { graphCaller, locateLive, readLive, recreatedLive } from "../../portal/lib/policies/graph-restore"
-import { bindRestoreConnection, previewIdentityRestore } from "../restore/dispatch"
+import { moduleForFolder } from "../../shared/services/modules"
+import { restoreApprovals } from "../storage/restore-approvals"
 import { executionMetadata } from "../api/execution-metadata"
 import type { RouteModule } from "../api/host"
+import { bindRestoreConnection, previewIdentityRestore } from "../restore/dispatch"
+import { isEntraConfiguration } from "../restore/entra-configuration"
+import { plainText } from "./activity"
+import { policyFields } from "./backup-diff"
 import { delegatedToken, McpBackupReader, type ReadContext } from "./backup-reader"
-import { redactMcpPayload } from "./redactor"
+import { readGraph } from "./live-comparison"
+import { redactMcpPayload, REDACTED } from "./redactor"
+import { assignmentBlocker, mcpGraphGrant, mcpMissingScopesForFolders } from "./restore-guards"
 import { McpRequestError } from "./route-adapter"
 
 interface McpActionToolsBody extends ReadContext {
-  mcpOp?: string
+  mcpOp: "preview"
   backupId: string
   items: Array<{ folder: string; itemId: string }>
   mode: "copy" | "replace"
-  includeAssignments?: boolean
-  crossTenant?: boolean
+  includeAssignments: boolean
+  target?: { tenantId: string; appId: string }
 }
 
-export function mcpScopeNamesFromBlocker(mcpBlockerText: string): string[] {
-  return [...new Set(mcpBlockerText.match(/[A-Za-z]+\.(?:ReadWrite\.ConditionalAccess|ReadWrite\.AuthenticationMethod|ReadWrite\.All|Read\.All)/g) ?? [])]
+const unreadable = "Live state could not be read; preview again"
+const directoryReview = "Use the dedicated directory review in TenuVault for this item."
+
+function reviewLines(current: Item, desired: Item): string[] {
+  // Redact the source structures before turning values into display text.
+  const { fields, fieldsTruncated } = policyFields(current, desired, 8192)
+  const lines = fields.slice(0, 18).map(change =>
+    `${change.field}: ${JSON.stringify(change.oldValue) ?? "—"} → ${JSON.stringify(change.newValue) ?? "—"}`)
+  if (fieldsTruncated || fields.length > 18) lines.push("Only part of this comparison is shown. Review the full policy in TenuVault.")
+  return lines
 }
 
-/** Missing restore scopes for the given folders under the granted token permissions. */
-export function mcpMissingScopesForFolders(
-  mcpFolderNames: Iterable<string>,
-  mcpGrantedPerms: ReturnType<typeof grantedPermissions>,
-  mcpAppRef?: string,
-): string[] {
-  const mcpMissingSet = new Set<string>()
-  for (const mcpFolderName of mcpFolderNames) {
-    const mcpBlockerText = restorePermissionBlocker(mcpFolderName, mcpGrantedPerms, mcpAppRef)
-    if (mcpBlockerText) for (const mcpScopeName of mcpScopeNamesFromBlocker(mcpBlockerText)) mcpMissingSet.add(mcpScopeName)
-  }
-  return [...mcpMissingSet]
-}
-
-async function mcpPreviewRestore(mcpCtx: ReadContext, mcpBody: McpActionToolsBody) {
-  const mcpStorageToken = await delegatedToken(mcpCtx, "storage.azure.com")
-  const mcpBackup = await McpBackupReader.open(mcpCtx, mcpStorageToken, mcpBody.backupId)
-  const mcpGraphToken = await delegatedToken(mcpCtx, "graph.microsoft.com").catch(() => "")
-  const mcpGranted = mcpGraphToken ? grantedPermissions(mcpGraphToken) : undefined
-  const mcpGraph = mcpGraphToken
-    ? bindRestoreConnection(graphCaller(mcpGraphToken, fetch, {
-        tenant: mcpCtx.tenantId,
-        refreshToken: () => delegatedToken(mcpCtx, "graph.microsoft.com", true),
-      }), mcpCtx.tenantId)
-    : undefined
-  const mcpMissing = new Set<string>()
-  const mcpItems = []
-  for (const mcpRef of mcpBody.items) {
-    const mcpFound = await mcpBackup.find(mcpRef)
-    if (!mcpFound) throw new McpRequestError(404, "One of the selected items is absent from the backup inventory.")
-    const mcpType = typeForFolder(mcpFound.folder === "DeviceCompliancePolicies" ? "CompliancePolicies" : mcpFound.folder)
-    const mcpSnapshot = await mcpBackup.snapshot(mcpFound)
-    const mcpCaps = mcpType ? restoreCapabilities(mcpType, mcpSnapshot) : undefined
-    const mcpPermBlocker = mcpType ? restorePermissionBlocker(mcpType.folder, mcpGranted, mcpCtx.appId) : undefined
-    if (mcpPermBlocker) for (const s of mcpScopeNamesFromBlocker(mcpPermBlocker)) mcpMissing.add(s)
-    const mcpBlockerBase = !mcpType ? "This backup file is not an Intune type TenuVault can restore."
-      : mcpBody.mode === "replace" ? (mcpCaps?.replaceBlocker ?? mcpPermBlocker) : (mcpCaps?.blocker ?? mcpPermBlocker)
-
-    let mcpLiveHash: string | null = null
-    let mcpPredicted: string = mcpBody.mode === "copy" ? "create_copy" : "recreate"
-    let mcpDiffSummary: string[] = []
-    let mcpGuardedRunId: string | undefined
-    let mcpReviewFingerprint: string | undefined
-    let mcpBlocker = mcpBlockerBase
-    const mcpIsIdentity = mcpType?.restoreSafety === "identity"
-
-    const mcpLiveUnreadBlocker = "Live state could not be read; preview again"
-    if (mcpIsIdentity && mcpBody.crossTenant) {
-      mcpBlocker = mcpBlocker ?? "Entra configuration cannot be copied to another tenant from MCP. Use the restore review in TenuVault."
-    } else if (mcpIsIdentity && !mcpGraph) {
-      if (mcpBody.mode === "replace") mcpBlocker = mcpBlocker ?? mcpLiveUnreadBlocker
-    } else if (mcpIsIdentity && mcpGraph && !mcpBlocker) {
-      try {
-        const mcpReview = await previewIdentityRestore(mcpGraph,
-          { path: mcpFound.path, snapshot: mcpSnapshot, origin: "restore" },
-          mcpBody.mode === "replace" ? "update" : "create")
-        mcpGuardedRunId = mcpReview.runId
-        mcpReviewFingerprint = mcpReview.fingerprint
-        mcpDiffSummary = (mcpReview.changes ?? []).slice(0, 20).map(c => `${c.property}: ${JSON.stringify(c.before) ?? "—"} → ${JSON.stringify(c.after) ?? "—"}`)
-        mcpPredicted = mcpBody.mode === "copy" ? "create_copy" : "update_in_place"
-      } catch (mcpErr) {
-        mcpBlocker = mcpErr instanceof Error ? mcpErr.message : "This Entra configuration could not be previewed."
-      }
-    } else if (!mcpBody.crossTenant && mcpType && (typeof mcpSnapshot.id === "string" || mcpType.locateBy)) {
-      if (!mcpGraph) {
-        if (mcpBody.mode === "replace") mcpBlocker = mcpBlocker ?? mcpLiveUnreadBlocker
-      } else {
-        try {
-          const mcpDirectOrLocated = (typeof mcpSnapshot.id === "string" ? await readLive(mcpGraph, mcpType, mcpSnapshot.id) : undefined)
-            ?? await locateLive(mcpGraph, mcpType, mcpSnapshot)
-          const mcpRecreated = !mcpDirectOrLocated && mcpBody.mode === "replace" && typeof mcpSnapshot.id === "string"
-            ? await recreatedLive(mcpGraph, mcpType, mcpSnapshot)
-            : undefined
-          const mcpCurrent = mcpDirectOrLocated ?? mcpRecreated?.object
-          if (mcpCurrent) {
-            mcpLiveHash = liveStateHash(mcpCurrent)
-            if (mcpBody.mode === "replace") {
-              const { assignments: _a, ...mcpWanted } = typeof mcpCurrent.id === "string" ? { ...mcpSnapshot, id: mcpCurrent.id } : mcpSnapshot
-              const { assignments: _b, ...mcpNowObj } = mcpCurrent
-              const mcpSettingsSame = sameSnapshot(mcpWanted, mcpNowObj)
-              const mcpSame = mcpSettingsSame && (assignmentsUnread(mcpType, mcpSnapshot) || sameSnapshot(mcpSnapshot.assignments ?? [], mcpCurrent.assignments ?? []))
-              mcpPredicted = mcpSame ? "skip_unchanged" : "update_in_place"
-              const mcpChanges = !mcpSettingsSame ? mcpType.review?.(mcpSnapshot, mcpCurrent) : undefined
-              if (mcpChanges) mcpDiffSummary = mcpChanges.slice(0, 20).map(c => `${c.label}: ${c.from} → ${c.to}`)
+async function previewRestore(ctx: ReadContext, body: McpActionToolsBody) {
+  const storageToken = await delegatedToken(ctx, "storage.azure.com")
+  const backup = await McpBackupReader.open(ctx, storageToken, body.backupId)
+  const target = { ...ctx, ...body.target }
+  const crossTenant = target.tenantId !== ctx.tenantId
+  if (crossTenant) executionMetadata.getStore()?.bindParticipants?.([target.tenantId])
+  const token = await delegatedToken(target, "graph.microsoft.com").catch(() => "")
+  const grant = token ? mcpGraphGrant(token) : undefined
+  const graph = grant?.kind === "delegated" ? bindRestoreConnection(readGraph(token, target), target.tenantId) : undefined
+  const missingScopes = graph ? mcpMissingScopesForFolders(body.items.map(item => item.folder), grant) : []
+  const ordering = await identityRestoreBlocker(target.tenantId)
+  const items = []
+  for (const ref of body.items) {
+    ctx.signal.throwIfAborted()
+    const found = await backup.find(ref)
+    if (!found) throw new McpRequestError(404, "One of the selected items is absent from the backup inventory.")
+    const type = typeForFolder(found.folder === "DeviceCompliancePolicies" ? "CompliancePolicies" : found.folder)
+    const snapshot = await backup.snapshot(found)
+    const identity = type?.restoreSafety === "identity"
+    const replace = body.mode === "replace"
+    let blocker = ordering ?? backupOnlyRestoreMessage(found.folder)
+    let liveHash: string | null = null
+    let predicted = replace ? "recreate" : "create_copy"
+    let diffSummary: string[] = []
+    let guardedRunId: string | undefined
+    let reviewFingerprint: string | undefined
+    if (!type || type.volume === "large" || (identity && !isEntraConfiguration(type.folder))) {
+      blocker ??= directoryReview
+    } else if (moduleForFolder(type.folder)?.part.restore.delegated === "unsupported") {
+      blocker ??= "This item cannot be restored with a delegated sign-in."
+    } else {
+      try { verifySnapshot(snapshot, { id: found.itemId, hash: found.fingerprint }) }
+      catch { blocker = "This item does not match the backup fingerprint. Verify the backup in TenuVault." }
+      if (!graph) blocker ??= unreadable
+      if (identity) {
+        if (crossTenant || body.items.length !== 1 || body.includeAssignments) {
+          blocker ??= "Review one Entra configuration at a time in its original tenant, without assignments."
+        }
+        if (missingScopes.length) blocker ??= "Grant restore access in TenuVault, then preview this configuration again."
+        if (!blocker && graph) {
+          try {
+            const review = await previewIdentityRestore(graph,
+              { path: found.path, snapshot, origin: "restore" }, replace ? "update" : "create")
+            const safe = redactMcpPayload(review.changes) as typeof review.changes
+            diffSummary = safe.map(change =>
+              `${change.property}: ${JSON.stringify(change.before) ?? "—"} → ${JSON.stringify(change.after) ?? "—"}`)
+            // A configuration confirmation must cover the exact difference in the desktop dialog.
+            if (diffSummary.length > 20 || diffSummary.some(line => plainText(line, 300) !== line || line.includes(REDACTED))) {
+              blocker = "Review the complete configuration difference in TenuVault."
+              diffSummary = []
+            } else {
+              guardedRunId = review.runId
+              reviewFingerprint = review.fingerprint
+              predicted = replace ? "update_in_place" : "recreate"
             }
-          } else if (mcpBody.mode === "replace") {
-            mcpPredicted = "recreate"
-            mcpLiveHash = MCP_LIVE_ABSENT
+          } catch {
+            blocker = "The Entra configuration review did not pass. Review this item in TenuVault."
           }
-        } catch {
-          if (mcpBody.mode === "replace") mcpBlocker = mcpBlocker ?? mcpLiveUnreadBlocker
+        }
+      } else if (graph && !blocker) {
+        const caps = restoreCapabilities(type, snapshot)
+        blocker = replace ? caps.replaceBlocker : caps.blocker
+        if (!blocker && replace) {
+          try {
+            const current = await readLive(graph, type, found.itemId) ?? await locateLive(graph, type, snapshot)
+              ?? (await recreatedLive(graph, type, snapshot))?.object
+            if (current) {
+              blocker = restoreCapabilities(type, snapshot, current).replaceBlocker
+              liveHash = liveStateHash(current)
+              const { assignments: _a, ...wanted } = typeof current.id === "string" ? { ...snapshot, id: current.id } : snapshot
+              const { assignments: _b, ...now } = current
+              const compareAssignments = body.includeAssignments && !assignmentsUnread(type, snapshot)
+              const same = sameSnapshot(wanted, now) && (!compareAssignments || sameSnapshot(snapshot.assignments ?? [], current.assignments ?? []))
+              predicted = same ? "skip_unchanged" : "update_in_place"
+              if (!same) diffSummary = compareAssignments ? reviewLines(current, snapshot) : reviewLines(now, wanted)
+            } else {
+              blocker = caps.blocker
+              liveHash = MCP_LIVE_ABSENT
+            }
+          } catch { blocker = unreadable }
+        }
+        if (body.includeAssignments && !blocker) {
+          if (assignmentsUnread(type, snapshot)) blocker = "This backup could not read assignments. Preview without assignments."
+          else blocker = await assignmentBlocker(graph, [snapshot], grant)
+          if (!blocker) diffSummary.unshift(`Restore ${Array.isArray(snapshot.assignments) ? snapshot.assignments.length : 0} saved assignments.`)
+        }
+        if (type.folder === "ConditionalAccessPolicies" && predicted !== "skip_unchanged") {
+          diffSummary.unshift("New Conditional Access policies start in report-only mode.")
         }
       }
     }
-    if (mcpBlocker) mcpPredicted = "blocked"
-    mcpItems.push({
-      folder: mcpFound.folder, itemId: mcpFound.itemId, manifestPath: mcpFound.path,
-      fingerprint: mcpFound.fingerprint,
-      displayName: mcpType ? itemName(mcpType, mcpSnapshot).slice(0, 512) : mcpFound.displayName,
-      predicted: mcpPredicted, blocker: mcpBlocker, liveHash: mcpLiveHash,
-      diffSummary: mcpDiffSummary, guardedRunId: mcpGuardedRunId, reviewFingerprint: mcpReviewFingerprint,
-      identity: mcpIsIdentity === true,
+    items.push({
+      folder: found.folder, itemId: found.itemId, manifestPath: found.path, fingerprint: found.fingerprint,
+      displayName: type ? itemName(type, snapshot).slice(0, 512) : found.displayName,
+      predicted: blocker ? "blocked" : predicted, blocker, liveHash, diffSummary,
+      guardedRunId, reviewFingerprint, identity,
     })
   }
-  return { backupId: mcpBackup.backupId, ownerVerified: mcpBackup.owned, items: mcpItems, missingScopes: [...mcpMissing] }
+  return { backupId: backup.backupId, ownerVerified: backup.owned, items, missingScopes, signInRequired: !graph }
+}
+
+const approvalStates = new Set([
+  "justification-required", "needsApproval", "pending", "submitted", "approved", "rejected", "cancelled", "expired", "completed", "stale",
+])
+
+// Only refresh the approvals returned by this action. Never return the saved
+// step payload, approver, justification, or unrelated tenant requests.
+async function approvalStatus(ctx: ReadContext, ids: string[]) {
+  const token = await delegatedToken(ctx, "graph.microsoft.com")
+  const context = requesterContext(token, ctx.tenantId)
+  if (!context || mcpGraphGrant(token)?.kind !== "delegated") throw new McpRequestError(401, "Sign in to this tenant in TenuVault.")
+  const restorer = new Restorer(readGraph(token, ctx), { mode: "copy", assignments: false, approvalContext: context })
+  const records = restoreApprovals(ctx.tenantId)
+  const approvals = await Promise.all(ids.map(async approvalId => {
+    const record = records.find(entry => entry.id === approvalId && entry.origin === "restore")
+    if (record) {
+      try {
+        const latest = await restorer.refreshApproval(record)
+        return {
+          approvalId, status: approvalStates.has(latest.status) ? latest.status : "unknown",
+          step: latest.stepNumber, totalSteps: latest.totalSteps, followUpRequired: !!latest.continuationPending || !!latest.continuationIncomplete ||
+            (latest.completedOutside === true && latest.stepNumber < latest.totalSteps),
+        }
+      } catch { ctx.signal.throwIfAborted() }
+    }
+    return { approvalId, status: "unavailable" }
+  }))
+  return { approvals }
 }
 
 export const mcpActionToolsRoute: RouteModule = {
   POST: async request => {
     if (executionMetadata.getStore()?.trigger !== "mcp") return Response.json({ error: "Forbidden" }, { status: 403 })
     try {
-      const mcpBody = await request.json() as McpActionToolsBody
-      const { tenantId, appId, clientSecret, storageAccountName } = mcpBody
-      const mcpCtx: ReadContext = { tenantId, appId, clientSecret, storageAccountName, signal: request.signal }
-      if (mcpBody.mcpOp !== "preview") return Response.json({ error: "Unknown MCP action operation." }, { status: 400 })
-      const mcpResult = await mcpPreviewRestore(mcpCtx, mcpBody)
-      return Response.json(redactMcpPayload(mcpResult))
-    } catch (mcpError) {
-      if (mcpError instanceof McpRequestError) return Response.json({ error: mcpError.message }, { status: mcpError.status })
+      const body = await request.json() as McpActionToolsBody | (ReadContext & { mcpOp: "approval_status"; approvalIds: string[] })
+      const { tenantId, appId, clientSecret, storageAccountName } = body
+      const ctx: ReadContext = { tenantId, appId, clientSecret, storageAccountName, signal: request.signal }
+      if (body.mcpOp === "approval_status") return Response.json(await approvalStatus(ctx, body.approvalIds))
+      if (body.mcpOp !== "preview") return Response.json({ error: "Unknown MCP action operation." }, { status: 400 })
+      return Response.json(redactMcpPayload(await previewRestore(ctx, body)))
+    } catch (error) {
+      if (error instanceof McpRequestError) return Response.json({ error: error.message }, { status: error.status })
       return Response.json({ error: "The restore preview could not be completed." }, { status: 500 })
     }
   },

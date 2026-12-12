@@ -46,7 +46,7 @@ module.exports = {
     output: "dist",
     buildResources: "build",
   },
-  files: ["out/**/*", "!out/helper/**/*", "package.json", "resources/tray*.png"],
+  files: ["out/**/*", "!out/helper/**/*", "!out/smoke/**/*", "package.json", "resources/tray*.png"],
   extraResources: [
     { from: "resources/framework-NOTICES.txt", to: "framework-NOTICES.txt" },
     { from: "resources/licenses", to: "licenses" },
