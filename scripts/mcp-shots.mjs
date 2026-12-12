@@ -186,7 +186,7 @@ try {
   }).map(card => ["claude-desktop", "codex"].includes(card.id)
     ? { ...card, status: "connected", canInstall: false, canUninstall: true, installedCommand: bridgePath }
     : card)
-  const activity = ["diff_backups", "search_policies", "list_backups"].map((tool, i) => ({
+  const activity = ["get_backup_coverage", "get_backup_health", "list_tenants"].map((tool, i) => ({
     id: String(i), timestamp: new Date(2026, 11, 10, 9, 41 - i * 2, 31 - i).toISOString(),
     clientName: i === 1 ? "Codex" : "Claude Desktop", tool, tenantId: TENANT_ID, status: "completed", summary: "",
   }))
@@ -262,7 +262,7 @@ try {
   await resize(1024, 800)
   await checkWidth()
   await evaluate(`document.querySelector('input[value="guarded-actions"]').click()`)
-  if (!await waitFor(`document.body.innerText.includes("Allow backups without asking")`)) throw new Error("Could not select guarded actions")
+  if (!await waitFor(`document.body.innerText.includes("Allow backups of the saved scope")`)) throw new Error("Could not select guarded actions")
   if (!modalOnly) {
     await evaluate(`[...document.querySelectorAll("button")].find(button => button.textContent.includes("Test local server")).click()`)
     if (!await waitFor(`document.body.innerText.includes("Local server responded in 16 ms")`)) throw new Error("Self-test status missing")

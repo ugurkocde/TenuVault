@@ -81,7 +81,9 @@ async function fixture(mode: McpConfig["mode"] = "guarded-actions") {
   const config: McpConfig = {
     enabled: true, mode, advancedHttpEnabled: false, autoAllowStartBackup: false, allowedTenantIds: [TENANT_A, TENANT_B],
   }
+  const hasSavedScope = vi.fn(() => true)
   const adapter = new McpRouteAdapter({
+    hasSavedScope,
     host, tenants: () => sharedMcpTenants([TENANT_A, TENANT_B], config),
     profile: id => ({ tenantId: id, name: "Lab tenant", clientId: CLIENT, storageAccountName: localStorageAccountName(id) }),
     requireEntitlement: async id => {
@@ -110,7 +112,7 @@ async function fixture(mode: McpConfig["mode"] = "guarded-actions") {
     return result.structuredContent as { previewId: string; planHash: string; disclaimerRequired: boolean }
   }
   return {
-    call, client, queue, config, plans, restoreBodies, backupBodies, metadataSeen, activity, surfaced, preview, toolsController,
+    call, client, queue, config, plans, restoreBodies, backupBodies, metadataSeen, activity, surfaced, preview, toolsController, hasSavedScope,
     setBackupStart: (result: Record<string, unknown>) => { backupStart = result },
     setApproval: (status: string, followUpRequired = false) => { approvalStatus = { status, followUpRequired } },
     setResponseStatus: (status: number) => { responseStatus = status },
@@ -343,13 +345,23 @@ describe("MCP guarded action tools", () => {
     expect(job.structuredContent).toMatchObject({ status: "Running", progress: 40 })
 
     f.config.autoAllowStartBackup = true
-    const auto = await f.call("start_backup", { tenantId: TENANT_A, excludedFolders: [] })
+    const auto = await f.call("start_backup", { tenantId: TENANT_A })
     expect(f.backupBodies[0]).not.toHaveProperty("scope")
-    expect(f.backupBodies[1]).toHaveProperty("scope", { excluded: [] })
+    expect(f.backupBodies[1]).not.toHaveProperty("scope")
     const running = await f.call("get_action_status", { actionId: auto.structuredContent?.actionId })
     expect(running.structuredContent).toMatchObject({ job: { jobId: "desktop-job-1", status: "Running", progress: 40 } })
     expect(auto.structuredContent).toMatchObject({ status: "completed", jobId: "desktop-job-1" })
     expect(f.queue.listPending()).toHaveLength(0)
+    expect(f.backupBodies).toHaveLength(2)
+    for (const options of [{ excludedFolders: [] }, { retryOf: "earlier-job" }, {}]) {
+      if (!Object.keys(options).length) f.hasSavedScope.mockReturnValue(false)
+      const request = f.call("start_backup", { tenantId: TENANT_A, ...options })
+      await vi.waitFor(() => expect(f.queue.listPending()).toHaveLength(1))
+      const [pending] = f.queue.listPending()
+      expect(pending?.mcpAutoApproved).toBe(false)
+      f.queue.deny(pending!.mcpActionRef)
+      expect((await request).structuredContent).toMatchObject({ status: "denied" })
+    }
     expect(f.backupBodies).toHaveLength(2)
   })
 

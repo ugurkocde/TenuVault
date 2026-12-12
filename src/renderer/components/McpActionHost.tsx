@@ -160,7 +160,7 @@ function McpActionDialog({ action, onDismiss, onRefresh }: {
               {action.kind === "restore" ? "Approve restore from AI client?" : "Approve backup from AI client?"}
             </DialogTitle>
             <DialogDescription>
-              Review this request in TenuVault. Nothing runs unless you approve it here. This request expires in{" "}
+              Check request <strong className="font-mono">{action.actionId.slice(0, 8)}</strong> and the tenant in your device prompt before verifying. Never let an assistant approve for you. This request expires in{" "}
               <strong className="text-gray-900 dark:text-gray-100">{mcpCountdownText(action.expiresAt, nowMs)}</strong>.
             </DialogDescription>
           </DialogHeader>
@@ -206,7 +206,7 @@ function McpActionDialog({ action, onDismiss, onRefresh }: {
             {action.kind === "backup" && (
               <p>
                 {action.retryOf ? `Retry failed items from backup ${mcpSafeText(action.retryOf, 80)}.`
-                  : action.excludedFolders === undefined ? "Start a backup using the tenant’s saved scope."
+                  : action.excludedFolders === undefined ? "Start a backup using the tenant’s saved scope or the default scope if none is saved."
                   : action.excludedFolders.length ? `Back up everything except ${action.excludedFolders.map(f => mcpSafeText(f, 80)).join(", ")}.`
                   : "Start a backup with no folders excluded."}
               </p>

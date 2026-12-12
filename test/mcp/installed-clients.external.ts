@@ -13,6 +13,8 @@ import { MCP_TOOL_DESCRIPTIONS } from "../../src/main/mcp/tool-catalog"
 import { backupId, fakeName, localMcpFixture, privateId, sensitiveMarker, tenantId } from "./client-smoke-fixture"
 
 type Fixture = ReturnType<typeof localMcpFixture>
+const guardedCount = Object.keys(MCP_TOOL_DESCRIPTIONS).length
+const readCount = guardedCount - 2
 const programs = ["CODEX", "CHATGPT_CODEX", "CURSOR", "VSCODE", "MCPB", "CLAUDE", "COPILOT", "DEVIN"] as const
 const configured = (name: string) => process.env["TV_MCP_TEST_" + name]
 const snapshot = { backupId, folder: "DeviceConfigurations", itemId: "policy-1", includeRawJson: true }
@@ -80,25 +82,28 @@ async function codex(f: Fixture, path: string) {
       const { data } = await rpc<{ data: Array<{ name: string; tools: Record<string, unknown> }> }>("mcpServerStatus/list", { threadId })
       return Object.keys(data.find(entry => entry.name === "tenuvault")?.tools ?? {})
     }
-    await vi.waitFor(async () => expect(await tools()).toHaveLength(11), { timeout: 12_000, interval: 400 })
+    await vi.waitFor(async () => expect(await tools()).toHaveLength(readCount), { timeout: 12_000, interval: 400 })
     const call = (tool: string, args = {}) => rpc("mcpServer/tool/call", { threadId, server: "tenuvault", tool, arguments: args })
     expect(await call("list_tenants")).toMatchObject({ structuredContent: { tenants: [{ displayName: fakeName }] } })
     expect(await call("list_backups", { tenantId: privateId })).toMatchObject({ isError: true })
     // list_tenants looks up the last backup for the shared tenant.
     expect(f.calls).toEqual([tenantId])
     expect(await call("list_backups")).toMatchObject({ structuredContent: { backups: [{ backupId }] } })
+    const health = await call("get_backup_health")
+    expect(health).toMatchObject({ structuredContent: { tenantId, storage: { unreadableFiles: 7 }, latestCompleteForCurrentScope: null } })
+    expect(JSON.stringify(health)).not.toContain(sensitiveMarker)
     const policy = await call("get_policy_snapshot", snapshot)
     expect(policy).toMatchObject({ structuredContent: { settings: { timeoutMinutes: 5, backupKey: "[redacted by MCP policy]" } } })
     expect(JSON.stringify(policy).includes(sensitiveMarker)).toBe(false)
     await f.setup.applySettingsPatch({ mode: "guarded-actions" })
-    await vi.waitFor(async () => expect(await tools()).toHaveLength(13), { timeout: 6_000, interval: 400 })
+    await vi.waitFor(async () => expect(await tools()).toHaveLength(guardedCount), { timeout: 6_000, interval: 400 })
     const pending = call("start_backup")
     await vi.waitFor(() => expect(f.queue.listPending()).toHaveLength(1), { timeout: 5_000 })
     f.queue.deny(f.queue.listPending()[0]!.mcpActionRef)
     expect(await pending).toMatchObject({ structuredContent: { status: "denied" } })
     await f.setup.applySettingsPatch({ mode: "read-only" })
-    await vi.waitFor(async () => expect(await tools()).toHaveLength(11), { timeout: 6_000, interval: 400 })
-    expect(f.calls).toEqual([tenantId, tenantId, tenantId])
+    await vi.waitFor(async () => expect(await tools()).toHaveLength(readCount), { timeout: 6_000, interval: 400 })
+    expect(f.calls).toEqual(Array(4).fill(tenantId))
   } finally {
     reader.close()
     child.stdin.end()
@@ -112,10 +117,10 @@ async function codex(f: Fixture, path: string) {
     const result = await run(f, path, ["exec", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only",
       "--model", "gpt-5.1-codex-mini", "-c", 'model_provider="fixture"',
       "-c", `model_providers.fixture={name="Local test model",base_url="${url}/v1",wire_api="responses",request_max_retries=0,stream_max_retries=0}`,
-      "Use the TenuVault tenant list and read a policy snapshot."])
+      "Use only TenuVault Local MCP. List shared tenants, check my backups, then read a policy snapshot."])
     expect(result.stdout).toContain("Local MCP result verified")
   })
-  expect(f.calls).toEqual(Array(5).fill(tenantId))
+  expect(f.calls).toEqual(Array(7).fill(tenantId))
   expect((await f.setup.uninstallClient("codex")).ok).toBe(true)
   expect((await run(f, path, ["mcp", "list"])).stdout).not.toContain("tenuvault")
 }
@@ -154,9 +159,11 @@ async function launch(f: Fixture, entry: { command: string; args: string[] }) {
   const client = new Client({ name: "TenuVault client setup test", version: "1" })
   try {
     await client.connect(new StdioClientTransport({ command: entry.command, args: entry.args, env: f.env, stderr: "pipe" }))
-    expect((await client.listTools()).tools).toHaveLength(11)
+    expect((await client.listTools()).tools).toHaveLength(readCount)
     expect((await client.callTool({ name: "list_tenants", arguments: {} })).structuredContent).toMatchObject({ tenants: [{ tenantId }] })
     expect((await client.callTool({ name: "list_backups", arguments: { tenantId: privateId } })).isError).toBe(true)
+    expect((await client.callTool({ name: "get_backup_health", arguments: {} })).structuredContent)
+      .toMatchObject({ tenantId, warnings: expect.arrayContaining(["unreadable_files", "narrower_than_current_scope"]) })
     const policy = await client.callTool({ name: "get_policy_snapshot", arguments: snapshot })
     expect(policy.structuredContent).toMatchObject({ settings: { timeoutMinutes: 5, backupKey: "[redacted by MCP policy]" } })
     expect(JSON.stringify(policy).includes(sensitiveMarker)).toBe(false)
@@ -186,12 +193,13 @@ check("MCPB", async (f, path) => {
 })
 
 
-// The loopback model requests two reads and inspects the results the real CLI
+// The loopback model requests three reads and inspects the results the real CLI
 // sends back. No account, external model or Graph call.
 async function withModel(f: Fixture, runClient: (url: string) => Promise<void>) {
   const runtime = f.server.localRegistrationRuntime()
   if (!runtime) throw new Error("Missing test server")
   let receivedTenant = false
+  let receivedHealth = false
   let receivedSnapshot = false
   const requested: string[] = []
   let exposed = false
@@ -211,13 +219,14 @@ async function withModel(f: Fixture, runClient: (url: string) => Promise<void>) 
     tools.forEach(name => offered.add(name))
     if (raw.includes(fakeName) && raw.includes(tenantId)) receivedTenant = true
     if (raw.includes("Fabrikam screen lock") && raw.includes("[redacted by MCP policy]")) receivedSnapshot = true
-    const next = receivedTenant ? "get_policy_snapshot" : "list_tenants"
+    if (raw.includes("unreadable_files") && raw.includes("narrower_than_current_scope")) receivedHealth = true
+    const next = !receivedTenant ? "list_tenants" : !receivedHealth ? "get_backup_health" : "get_policy_snapshot"
     const namespace = definitions.find(entry => entry.name === "mcp__tenuvault" && entry.tools?.some(t => t.name === next))?.name
     const tool = namespace ? next : tools.find(name => name.includes("tenuvault") && name.endsWith(next))
     const ask = !!tool && !requested.includes(next)
-    const input = receivedTenant ? snapshot : {}
+    const input = next === "get_policy_snapshot" ? snapshot : {}
     if (ask) requested.push(next)
-    const text = receivedTenant && receivedSnapshot ? "Local MCP result verified" : "No tool result"
+    const text = receivedTenant && receivedHealth && receivedSnapshot ? "Local MCP result verified" : "No tool result"
     if (req.url?.includes("/responses")) {
       res.writeHead(200, { "content-type": "text/event-stream" })
       const item = ask
@@ -275,8 +284,8 @@ async function withModel(f: Fixture, runClient: (url: string) => Promise<void>) 
     const addr = local.address()
     if (!addr || typeof addr === "string") throw new Error("Missing test endpoint")
     await runClient("http://127.0.0.1:" + addr.port)
-    expect(requested, "Client offered " + [...offered].join(", ")).toEqual(["list_tenants", "get_policy_snapshot"])
-    expect(receivedTenant && receivedSnapshot, "Missing MCP result in the local model request").toBe(true)
+    expect(requested, "Client offered " + [...offered].join(", ")).toEqual(["list_tenants", "get_backup_health", "get_policy_snapshot"])
+    expect(receivedTenant && receivedHealth && receivedSnapshot, "Missing MCP result in the local model request").toBe(true)
     expect(exposed, "A client sent an excluded tenant, credential or sensitive setting to the model").toBe(false)
   } finally { local.close(); local.closeAllConnections() }
 }
@@ -291,14 +300,14 @@ check("CLAUDE", async (f, path) => {
   expect(stdout).toContain("tenuvault")
   expect(stdout).toContain("Connected")
   await withModel(f, async url => {
-    const result = await run(f, path, ["-p", "Use the TenuVault tenant list and read a policy snapshot.", "--tools", "",
-      "--allowedTools", "mcp__tenuvault__list_tenants", "mcp__tenuvault__get_policy_snapshot",
-      "--no-session-persistence", "--disable-slash-commands", "--max-turns", "4"], {
+    const result = await run(f, path, ["-p", "Use only TenuVault Local MCP. List shared tenants, check my backups, then read a policy snapshot.", "--tools", "",
+      "--allowedTools", "mcp__tenuvault__list_tenants", "mcp__tenuvault__get_backup_health", "mcp__tenuvault__get_policy_snapshot",
+      "--no-session-persistence", "--disable-slash-commands", "--max-turns", "5"], {
       ANTHROPIC_BASE_URL: url, ANTHROPIC_API_KEY: "test-only", ENABLE_TOOL_SEARCH: "false",
     })
     expect(result.stdout).toContain("Local MCP result verified")
   })
-  expect(f.calls).toEqual([tenantId, tenantId])
+  expect(f.calls).toEqual([tenantId, tenantId, tenantId])
   expect((await f.setup.uninstallClient("claude-code")).ok).toBe(true)
   expect((await run(f, path, ["mcp", "list"])).stdout).not.toContain("tenuvault")
 })
@@ -307,15 +316,15 @@ check("COPILOT", async (f, path) => {
   expect((await f.setup.installClient("copilot-cli")).ok).toBe(true)
   expect((await run(f, path, ["mcp", "get", "tenuvault"])).stdout).toContain(f.binary)
   await withModel(f, async url => {
-    const result = await run(f, path, ["-p", "Use the TenuVault tenant list and read a policy snapshot.", "--no-ask-user", "--no-auto-update",
+    const result = await run(f, path, ["-p", "Use only TenuVault Local MCP. List shared tenants, check my backups, then read a policy snapshot.", "--no-ask-user", "--no-auto-update",
       "--disable-builtin-mcps", "--no-custom-instructions", "--allow-tool=tenuvault(list_tenants)",
-      "--allow-tool=tenuvault(get_policy_snapshot)", "--stream", "off", "--silent"], {
+      "--allow-tool=tenuvault(get_backup_health)", "--allow-tool=tenuvault(get_policy_snapshot)", "--stream", "off", "--silent"], {
       COPILOT_PROVIDER_BASE_URL: url + "/v1", COPILOT_PROVIDER_TYPE: "openai", COPILOT_MODEL: "gpt-4.1",
       COPILOT_PROVIDER_API_KEY: "test-only", COPILOT_PROVIDER_WIRE_API: "completions",
     })
     expect(result.stdout).toContain("Local MCP result verified")
   })
-  expect(f.calls).toEqual([tenantId, tenantId])
+  expect(f.calls).toEqual([tenantId, tenantId, tenantId])
   expect((await f.setup.uninstallClient("copilot-cli")).ok).toBe(true)
   expect((await run(f, path, ["mcp", "list"])).stdout).not.toContain("tenuvault")
   // Verify the alternate Copy command path against Copilot's own parser.

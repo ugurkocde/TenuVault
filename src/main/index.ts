@@ -2,6 +2,7 @@ import { resolveBundledMcpBridgePath, type McpBridgeChannelName } from "./mcp/br
 import { mcpIsAllowedInstallDeeplink } from "./mcp/client-detect"
 import { mcpDefaultExecFileRunner, mcpIsSupportedClientId } from "./mcp/client-install"
 import { McpClientSetupService } from "./mcp/client-service"
+import { nativeMcpOwnerVerification } from "./mcp/owner-verification"
 import { McpActivity } from "./mcp/activity"
 import { createMcpActionReview, mcpToView } from "./mcp/action-review"
 import { mcpActionToolsRoute } from "./mcp/action-tools-route"
@@ -628,7 +629,7 @@ async function bootstrap(): Promise<void> {
   const bridgedFetch = createBridgedFetch({
     dispatch: (request) => host.dispatch(request),
     // Azure backups are written as plain JSON; backups sealed by earlier versions open with the device keyring.
-    fetch: legacyAzureReader(withNetworkErrors(chromiumFetch), () => backupKeys.keyring()),
+    fetch: legacyAzureReader(withNetworkErrors(chromiumFetch), () => backupKeys.existingKeyring()),
     authorizeTenant,
     authorizeRequest: (url, input, init, tenant) => capabilities.authorizeRequest(url, input, init, tenant),
     authorizeResource: (tenant, scope) => capabilities.requireResource(tenant, scope),
@@ -2838,6 +2839,8 @@ async function bootstrap(): Promise<void> {
     ...mcpConnections,
     tenants: () => sharedMcpTenants(mcpSignedIn(), mcpConfig()),
     guardedActionsEnabled: autoApproved => canExecuteMcpAction(mcpConfig(), autoApproved),
+    hasSavedScope: tenantId => scopes.get(tenantId).saved,
+    localStorageReady: () => backupKeys.existingKeyring().length > 0,
   })
   let mcpSetupService: McpClientSetupService | null = null
   const mcpQueue = new PendingActionQueue({
@@ -2870,8 +2873,16 @@ async function bootstrap(): Promise<void> {
       return mcpGateAction.mcpMissingScopes
     }
   }
+  const mcpBridgePathValue = resolveBundledMcpBridgePath({
+    mcpBridgeIsPackaged: app.isPackaged,
+    mcpBridgeResourcesPath: process.resourcesPath,
+    mcpBridgeAppPath: app.getAppPath(),
+    mcpBridgePlatformName: process.platform,
+    mcpBridgeArchName: process.arch,
+  })
+  const verifyMcpOwner = nativeMcpOwnerVerification(mcpBridgePathValue, () => mainWindow)
   const review = createMcpActionReview(mcpQueue, mcpConfig, mcpRecheckMissingScopes,
-    tenantId => disclaimer.required([tenantId]) !== null)
+    tenantId => disclaimer.required([tenantId]) !== null, verifyMcpOwner)
   handleTrusted("mcp:pendingAction", review.pending)
   handleTrusted("mcp:refreshActionGates", (_event, actionId: unknown) => review.refresh(actionId))
   handleTrusted("mcp:resolveAction", (_event, actionId: unknown, decision: unknown, hash: unknown) => review.resolve(actionId, decision, hash))
@@ -2887,6 +2898,21 @@ async function bootstrap(): Promise<void> {
     requireEntitlement: () => mcpAdapter.requireAnyPlan(),
     registerTools: server => registerMcpTools(server, {
       adapter: mcpAdapter,
+      diagnostics: {
+        settings: tenantId => {
+          const { scope, saved } = scopes.get(tenantId)
+          const schedule = scheduler.stored().find(entry => entry.tenantId.toLowerCase() === tenantId)
+          return {
+            configuredFolders: includedTypes(scope, moduleSettings.selection(tenantId)).map(type => type.folder),
+            savedScope: saved, retentionDays: backupAccess.retentionDays(tenantId),
+            schedule: schedule && { ...schedule, nextRunAt: scheduler.nextRun(schedule)?.toISOString() ?? null },
+            attempts: failedAttempts.list(tenantId, { prune: false }),
+            live: engine.liveRuns(tenantId).filter(runId => !engine.get(runId)?.retryOf),
+          }
+        },
+        recoveryExportRecorded: () => backupKeys.recoveryExportRecorded(),
+        connection: tenantId => health.snapshot(tenantId),
+      },
       activity: mcpActivity,
       queue: mcpQueue,
       mcpConfigValue: mcpConfig,
@@ -2915,14 +2941,8 @@ async function bootstrap(): Promise<void> {
   // client id or a settings patch crosses IPC; bridge paths, deeplinks and
   // the Advanced HTTP token stay in main.
   const mcpBridgeChannelValue: McpBridgeChannelName = __TV_LAB_BUILD__ ? "lab" : "stable"
-  const mcpBridgePathValue = resolveBundledMcpBridgePath({
-    mcpBridgeIsPackaged: app.isPackaged,
-    mcpBridgeResourcesPath: process.resourcesPath,
-    mcpBridgeAppPath: app.getAppPath(),
-    mcpBridgePlatformName: process.platform,
-    mcpBridgeArchName: process.arch,
-  })
   mcpSetupService = new McpClientSetupService({
+    verifyOwner: verifyMcpOwner,
     mcpServiceStore: appStore,
     mcpServiceUserDataDir: userData,
     mcpServiceInstallDeps: {
@@ -2958,6 +2978,7 @@ async function bootstrap(): Promise<void> {
   })
   mcpSetupService.enforceManagedPolicy()
   onMcpSignOut = tenantId => {
+    mcpSetupService?.invalidateVerifications()
     mcpQueue.tenantSignedOut(tenantId)
     mcpSetupService?.notifyStatusChanged()
   }

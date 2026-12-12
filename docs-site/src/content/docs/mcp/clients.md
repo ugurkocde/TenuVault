@@ -131,17 +131,25 @@ On Windows the program is `resources\mcp\tenuvault-mcp.exe` under the installed 
 
 Use this only for clients on the same computer that support Streamable HTTP and can provide a bearer token. The bundled bridge already handles authentication.
 
-1. Expand **Advanced** and enable **Direct local HTTP access**.
+1. Expand **Advanced**, enable **Direct local HTTP access** and verify on your device.
 2. Copy the URL and header template. The standard URL is `http://127.0.0.1:47621/mcp`. The lab default is `47622`. If a port is busy, TenuVault chooses a free loopback port. Always check the displayed URL after a restart.
-3. Select **Copy token**, put it into the client's protected credential store and clear your clipboard. Replace the placeholder in `Authorization: Bearer <token>` through that store. Keep the token out of prompts, source control, shared settings and screenshots.
+3. Select **Copy token**, verify again, put the token into the client's protected credential store and clear your clipboard. Replace the placeholder in `Authorization: Bearer <token>` through that store. Keep the token out of prompts, source control, shared settings and screenshots.
 4. To change the preferred port, enter a number from 1024 through 65535, select **Apply port** and update direct clients. **Rotate token** invalidates the previous token. Copy the new value to each direct client.
 
 Anyone who can reach the local endpoint with this token has MCP access. Keep the endpoint on loopback. Do not proxy, tunnel or expose it to the internet. Browser-origin requests are refused. See [local MCP access](/security/data-flows/#local-mcp-access).
+
+## When a client starts clicking through TenuVault
+
+Stop the task in the AI client. Check its transcript for computer use, screenshots, shell commands or file reads. Those actions use the client's own permissions. The server may focus TenuVault for a pending approval, but it has no tool for navigating the app. **Recent activity** records Local MCP calls only.
+
+In Codex, check the session's enabled plugins and tools as well as the `tenuvault` server. In Claude, Copilot or another agent, review the tools enabled for that session. Disable computer use, terminal and file access for this task where supported. If your client cannot isolate them, use a client or profile that can. Start a new session and [try the backup health prompt](/mcp/#ask-about-a-backup). Never grant an assistant permission to approve its own request.
 
 ## Troubleshooting
 
 | Symptom | What to check |
 | --- | --- |
+| The new backup tools are missing | Restart the client and refresh its tool list. Check any per-tool restrictions. Re-export a copied extension or refresh a Windows registration after an update. |
+| Device verification is unavailable | Bring TenuVault to the foreground. On Windows, [desktop verification](https://learn.microsoft.com/windows/win32/api/userconsentverifierinterop/nn-userconsentverifierinterop-iuserconsentverifierinterop) requires Windows 11 build 22000 or later. Check your Windows Hello settings and organization policy, or your Mac login settings. Read-only access and denial still work. |
 | The client says TenuVault is closed | Open TenuVault, confirm **Running** and reconnect. The server stays available in the tray or menu bar. To start the app on demand, opt in to **Start TenuVault in the background when a client connects**. |
 | Claude Code reports **Not checked (folder not trusted)** | Run `claude mcp list` from a project you already trust. Claude Code skips local server health checks in untrusted folders. |
 | Your organization disabled Local MCP | Ask your administrator about [DisableLocalMcp](/security/data-flows/#local-mcp-access). The app checks it at startup. |

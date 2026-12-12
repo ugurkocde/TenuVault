@@ -7,6 +7,7 @@ module.exports = async function signCaptureHelper(context) {
   const packagedHelpers = [
     ["capture helper", join(context.appOutDir, "resources", "app-backup", "TenuVault.Capture.exe")],
     ["MCP stdio bridge", join(context.appOutDir, "resources", "mcp", "tenuvault-mcp.exe")],
+    ["MCP device verifier", join(context.appOutDir, "resources", "mcp", "tenuvault-verify.exe")],
   ]
   for (const [helperLabel, helperPath] of packagedHelpers) {
     if (!await context.packager.signIf(helperPath)) throw new Error(`The packaged Windows ${helperLabel} was not signed.`)

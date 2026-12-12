@@ -2,6 +2,23 @@ import type { McpPendingActionView } from "../../shared/ipc"
 import { plainText } from "./activity"
 import { canExecuteMcpAction, type McpConfig } from "./config"
 import type { McpPendingAction, PendingActionQueue } from "./pending-actions"
+import type { VerifyMcpOwner } from "./owner-verification"
+import { isGuid } from "../../shared/security"
+
+/** Leave all client names, reasons, policy names and other untrusted text out of the system prompt. */
+function operation(action: McpPendingAction) {
+  const plan = action.mcpPlanData
+  const tenant = plan?.mcpTargetTenant ?? action.mcpBackupTenant
+  if (!tenant || !isGuid(tenant)) throw new Error("Invalid destination tenant.")
+  const request = action.mcpActionRef.slice(0, 8)
+  if (!plan) {
+    const scope = action.mcpBackupRetryOf ? "retry failed items" : action.mcpBackupExcluded ? "custom scope" : "saved scope"
+    return `request ${request}. Start a backup (${scope}) for tenant ${tenant}.`
+  }
+  const change = plan.mcpModeName === "replace" ? "Replace" : "Copy"
+  const assignments = plan.mcpWithAssignments ? " with assignments" : ""
+  return `request ${request}. ${change} ${plan.mcpItems.length} item(s)${assignments} in tenant ${tenant}.`
+}
 
 /** Only the fields shown to the administrator cross the desktop IPC boundary. */
 export function mcpToView(action: McpPendingAction): McpPendingActionView {
@@ -41,6 +58,7 @@ export function createMcpActionReview(
   config: () => McpConfig,
   missingScopes: (action: McpPendingAction) => Promise<string[]>,
   disclaimerRequired: (tenantId: string) => boolean,
+  verifyOwner: VerifyMcpOwner,
 ) {
   const pending = () => queue.listPending().map(mcpToView)
 
@@ -63,11 +81,21 @@ export function createMcpActionReview(
       queue.deny(actionId, hash)
       return
     }
-    if (!canExecuteMcpAction(config())) {
-      queue.cancelAllPending()
-      throw new Error("Guarded actions are off. Enable them under Local MCP in TenuVault first.")
+    function requireGuarded() {
+      if (!canExecuteMcpAction(config())) {
+        queue.cancelAllPending()
+        throw new Error("Guarded actions are off. Enable them under Local MCP in TenuVault first.")
+      }
     }
+    requireGuarded()
     await refresh(actionId)
+    requireGuarded()
+    const action = queue.checkApproval(actionId, hash)
+    await verifyOwner(operation(action))
+    requireGuarded()
+    queue.checkApproval(actionId, hash)
+    await refresh(actionId)
+    requireGuarded()
     await queue.approve(actionId, hash)
   }
 

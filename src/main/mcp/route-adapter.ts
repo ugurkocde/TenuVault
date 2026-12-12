@@ -1,4 +1,4 @@
-import { INTERNAL_API_ORIGIN } from "../../shared/constants"
+import { INTERNAL_API_ORIGIN, LOCAL_STORAGE_PREFIX } from "../../shared/constants"
 import { allows, PlanRequired, type Plan } from "../../shared/plans"
 import { isGuid } from "../../shared/security"
 import type { ApiHost } from "../api/host"
@@ -16,6 +16,8 @@ interface Options {
   profile: (tenantId: string) => TenantProfile | null
   requireEntitlement: (tenantId: string) => Promise<Plan>
   guardedActionsEnabled?: (autoApproved: boolean) => boolean
+  hasSavedScope?: (tenantId: string) => boolean
+  localStorageReady?: () => boolean
 }
 
 type WriteBinding = Pick<TenantProfile, "storageAccountName" | "clientId"> & { autoApproved?: boolean; expiresAt?: number }
@@ -78,10 +80,19 @@ export class McpRouteAdapter {
     return this.options.profile(id)
   }
 
+  hasSavedScope(tenantId: string): boolean {
+    return this.options.hasSavedScope?.(tenantId) === true
+  }
+
   async dispatch<T>(tenantId: string, correlationId: string, path: ReadRoute, body: Record<string, unknown> = {}, signal?: AbortSignal): Promise<T> {
     const plan = await this.requirePlan(tenantId)
     const profile = this.profile(tenantId)
     if (!profile) throw new McpRequestError(404, "Backup storage is not configured for this tenant.")
+    // The local store can initialize its first key on demand. A read must not do that.
+    if (path !== "/api/backup/status" && path !== "/api/audit/logs" &&
+        profile.storageAccountName.startsWith(LOCAL_STORAGE_PREFIX) && this.options.localStorageReady?.() === false) {
+      throw new McpRequestError(503, "Local backup keys are unavailable. Check backup storage in TenuVault.")
+    }
     const request = new Request(INTERNAL_API_ORIGIN + path, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -111,6 +122,7 @@ export class McpRouteAdapter {
     const current = this.profile(tenantId)
     if (expected.expiresAt !== undefined && expected.expiresAt <= Date.now()) throw new McpRequestError(409, "The approved request expired. Review it again.")
     if (this.options.guardedActionsEnabled?.(!!expected.autoApproved) === false) throw new McpRequestError(403, "The current MCP settings no longer allow this action.")
+    if (expected.autoApproved && !this.hasSavedScope(tenantId)) throw new McpRequestError(403, "An unattended backup requires a saved scope.")
     if (!current || current.clientId !== expected.clientId || current.storageAccountName !== expected.storageAccountName ||
         !this.tenantIds().includes(tenantId)) {
       throw new McpRequestError(409, "The tenant connection changed. Review the request again.")

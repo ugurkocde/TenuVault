@@ -6,14 +6,16 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import JSZip from "jszip"
 import { expect, it, vi } from "vitest"
 import { mcpReadTomlServerEntry, type McpClientServerEntry } from "../../src/main/mcp/client-safe-write"
-import { backupId, fakeName, localMcpFixture, privateId, tenantId } from "./client-smoke-fixture"
+import { MCP_INSTRUCTIONS, MCP_TOOL_DESCRIPTIONS } from "../../src/main/mcp/tool-catalog"
+import { backupId, fakeName, localMcpFixture, privateId, sensitiveMarker, tenantId } from "./client-smoke-fixture"
 
 async function verify(entry: McpClientServerEntry, env: Record<string, string>, name: string) {
   const client = new Client({ name, version: "1" })
   try {
     await client.connect(new StdioClientTransport({ ...entry, env, stderr: "pipe" }))
     const tools = await client.listTools()
-    expect(tools.tools).toHaveLength(11)
+    expect(client.getInstructions()).toBe(MCP_INSTRUCTIONS)
+    expect(tools.tools).toHaveLength(Object.keys(MCP_TOOL_DESCRIPTIONS).length - 2)
     const result = await client.callTool({ name: "list_tenants", arguments: {} })
     expect(result.structuredContent).toMatchObject({ tenants: [{ tenantId, displayName: fakeName }] })
     expect(JSON.stringify(result)).not.toContain(privateId)
@@ -21,6 +23,13 @@ async function verify(entry: McpClientServerEntry, env: Record<string, string>, 
     expect((await client.callTool({ name: "list_backups", arguments: { tenantId: privateId } })).isError).toBe(true)
     const backups = await client.callTool({ name: "list_backups", arguments: { tenantId } })
     expect(backups.structuredContent).toMatchObject({ backups: [{ backupId }] })
+    for (const name of ["get_backup_health", "get_backup_coverage", "get_storage_health", "get_backup_schedule", "get_connection_health"]) {
+      const result = await client.callTool({ name, arguments: { tenantId } })
+      expect(result.isError).not.toBe(true)
+      expect(result.structuredContent).toMatchObject({ tenantId })
+      expect(JSON.stringify(result)).not.toContain(sensitiveMarker)
+      expect((await client.callTool({ name, arguments: { tenantId: privateId } })).isError).toBe(true)
+    }
   } finally { await client.close() }
 }
 
