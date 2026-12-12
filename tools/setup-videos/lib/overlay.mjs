@@ -83,15 +83,21 @@ function installOverlay(replacements) {
       if (value !== root.data) root.data = value
       return
     }
-    if (root.nodeType !== Node.ELEMENT_NODE || root.matches("script,style")) return
+    if (root.nodeType !== Node.ELEMENT_NODE || root.closest("script,style")) return
     redactElement(root)
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
-      acceptNode: node => node.nodeType === Node.ELEMENT_NODE && node.matches("script,style") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
-    })
+    let walker
+    try {
+      walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT)
+    } catch (error) {
+      if (window !== window.top && window.origin === "null" && error instanceof DOMException && error.name === "SecurityError") return
+      throw error
+    }
     while (walker.nextNode()) {
       const node = walker.currentNode
-      if (node.nodeType === Node.ELEMENT_NODE) redactElement(node)
-      else if (!node.parentElement?.matches("textarea")) {
+      const element = node.nodeType === Node.ELEMENT_NODE
+      if (element ? node.closest("script,style") : node.parentElement?.closest("script,style,textarea")) continue
+      if (element) redactElement(node)
+      else {
         const value = scrub(node.data)
         if (value !== node.data) node.data = value
       }
@@ -221,12 +227,17 @@ async function pointAt(page, locator, duration) {
   const x = (Math.max(0, box.x) + Math.min(viewport[0], box.x + box.width)) / 2
   const y = (Math.max(0, box.y) + Math.min(viewport[1], box.y + box.height)) / 2
   await page.evaluate(({ x, y, duration }) => window.__tvOverlay.moveTo(x, y, duration), { x, y, duration })
-  return { x, y }
+  return { x, y, rect: { x: box.x, y: box.y, width: box.width, height: box.height } }
 }
 
-export async function smoothClick(page, locator, { duration = 340, before = 120, after = 380, timeout = 12_000 } = {}) {
-  const point = await pointAt(page, locator, duration)
+/**
+ * `onArrive` runs once the cursor has reached the target, with the target's viewport rectangle
+ * and the cursor point (both in page coordinates), just before the click lands.
+ */
+export async function smoothClick(page, locator, { duration = 340, before = 120, after = 380, timeout = 12_000, onArrive } = {}) {
+  const { rect, ...point } = await pointAt(page, locator, duration)
   await pause(before)
+  await onArrive?.({ rect, point })
   await page.evaluate(({ x, y }) => window.__tvOverlay.clickEffect(x, y), point)
   await locator.click({ timeout })
   await pause(after)

@@ -64,6 +64,8 @@ export const MAX_BACKUP_ARCHIVE_TOTAL_BYTES = 128 * 1024 * 1024
 export const MAX_BACKUP_ARCHIVE_FILES = 60000
 
 /** Encrypted ownership evidence for abandoned folders, excluded from exported archives. */
+export const BACKUP_FORMAT_VERSION = 2
+export const BACKUP_ASSIGNED_GROUPS_FILE = "assigned-groups.json"
 export const BACKUP_OWNER_FILE = ".tenuvault-owner.json"
 /** A split run's own record, created once when storage refuses replacing its early ordinary manifest. */
 export const BACKUP_RUN_RECORD_FILE = "run-status.json"

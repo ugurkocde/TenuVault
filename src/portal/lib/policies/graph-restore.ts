@@ -167,10 +167,11 @@ export function graphCaller(token: string, fetchImpl: typeof fetch = fetch, opti
   return bindRestoreConnection(async (method, path, body, callOptions = {}) => {
     const beforeAttempt = callOptions.beforeAttempt ?? options.beforeAttempt
     beforeAttempt?.()
-    const createsObject = method === "POST" && (path.split("/").length === 2 || path.endsWith("/createInstance"))
+    const createsObject = method === "POST" && (path === "groups" || path.split("/").length === 2 || path.endsWith("/createInstance"))
     const name = body?.displayName ?? body?.name
     const label = typeof name === "string" ? name.replace(/[\r\n\t]/g, " ").slice(0, 240) : undefined
-    const key = options.tenant && method !== "GET" ? writeKey(options.tenant, method, path, body) : undefined
+    const readOnly = method === "GET" || (method === "POST" && path === "directoryObjects/getByIds")
+    const key = options.tenant && !readOnly ? writeKey(options.tenant, method, path, path === "groups" ? [callOptions.sourceId, body] : body) : undefined
     if (key) {
       const previous = writeRecords().find(entry => entry.key === key)
       if (previous?.state === "uncertain") throw new RestoreReconcileRequired()
@@ -184,7 +185,7 @@ export function graphCaller(token: string, fetchImpl: typeof fetch = fetch, opti
             const templateId = path.split("/")[2]
             if (!intent || typeof intent.templateId !== "string" || intent.templateId.toLowerCase() !== templateId?.toLowerCase() || !Array.isArray(intent.settings)) throw new Error("The reconciled intent or its settings could not be verified. No follow-up writes were sent.")
             current = { status: 200, body: { ...intent, settingsDelta: intent.settings } }
-          } else current = await reader("GET", `${path}/${encodeURIComponent(previous.objectId)}`)
+          } else current = await reader("GET", `${path}/${encodeURIComponent(previous.objectId)}`, undefined, { version: callOptions.version })
           const sameId = current.body.id === previous.objectId || (GUID.test(previous.objectId) && typeof current.body.id === "string" && current.body.id.toLowerCase() === previous.objectId.toLowerCase())
           if (current.status !== 200 || !sameId || !matchesCreationFields(body!, current.body)) throw new Error(`The reconciled object does not match the original creation request, or its fields cannot be verified. No follow-up writes were sent. Review the ID and complete recovery manually in ${restoreAdminCenter(path)}.`)
         }
@@ -350,6 +351,10 @@ export class Restorer {
     for (const mapping of mappings) this.reviewed.set(mapping.sourceId.toLowerCase(), mapping.targetId)
   }
 
+  mapGroups(mappings: ReadonlyArray<{ sourceId: string; targetId: string }>): void {
+    for (const mapping of mappings) this.reviewed.set(mapping.sourceId.toLowerCase(), mapping.targetId)
+  }
+
   /** `link` ties approval requests this restore pauses on to an OpenIntuneBaseline run change. */
   async restore(path: string, snapshot: Item, link?: OibApprovalLink, verifyCurrent?: (current: Item) => void): Promise<RestoreOutcome> {
     this.writeDispatched = false
@@ -401,7 +406,7 @@ export class Restorer {
     try {
       const current = this.options.mode === "replace" && typeof snapshot.id === "string" ? await this.current(type, snapshot.id) : undefined
       if (current) verifyCurrent?.(current)
-      if (current && this.matches(snapshot, current, assignments)) {
+      if (current && this.matches(source, current, assignments)) {
         const name = type.singleton?.name ?? current[type.nameKey] ?? current.displayName ?? current.name
         return withNote({ success: true, path, policyId: snapshot.id as string, policyName: typeof name === "string" ? name : undefined, action: "unchanged" })
       }
@@ -410,7 +415,7 @@ export class Restorer {
       const located = this.options.mode === "replace" && !this.options.crossTenant && type.locateBy ? await locateLive(this.graph, type, snapshot) : undefined
       if (located) verifyCurrent?.(located)
       if (located && typeof located.id === "string") {
-        if (this.matches({ ...snapshot, id: located.id }, located, assignments)) {
+        if (this.matches({ ...source, id: located.id }, located, assignments)) {
           const name = located[type.nameKey] ?? located.displayName ?? located.name
           return withNote({ success: true, path, policyId: located.id, policyName: typeof name === "string" ? name : undefined, action: "unchanged" })
         }
@@ -423,7 +428,7 @@ export class Restorer {
         if (recreated) verifyCurrent?.(recreated.object)
         if (recreated) {
           if (!this.reviewed.has(snapshot.id.toLowerCase())) this.remapped.set(snapshot.id, recreated.id)
-          if (this.matches({ ...snapshot, id: recreated.id }, recreated.object, assignments)) {
+          if (this.matches({ ...source, id: recreated.id }, recreated.object, assignments)) {
             const name = type.singleton?.name ?? recreated.object[type.nameKey] ?? recreated.object.displayName ?? recreated.object.name
             return withNote({ success: true, path, policyId: recreated.id, policyName: typeof name === "string" ? name : undefined, action: "unchanged" })
           }

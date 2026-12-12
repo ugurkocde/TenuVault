@@ -299,13 +299,13 @@ function ReportRow({ tenant, report, open, onToggle, recipients, readOnly, onCha
                 {regenerating ? "Generating in background" : "Regenerate this report"}
               </Button>
             )}
-            {!readOnly && !confirmingRemove && (
+            {!confirmingRemove && (
               <Button type="button" variant="ghost" size="sm" className="ml-auto" disabled={remove.isPending} onClick={() => setConfirmingRemove(true)}>
                 <Trash2 className="h-4 w-4" aria-hidden="true" />
                 Remove
               </Button>
             )}
-            {!readOnly && confirmingRemove && (
+            {confirmingRemove && (
               <span className="ml-auto flex items-center gap-2 text-sm text-gray-700">
                 Remove this report from this computer?
                 <Button type="button" variant="destructive" size="sm" disabled={remove.isPending} onClick={() => remove.mutate()}>

@@ -1,0 +1,23 @@
+---
+import {
+  formatTranscriptHtml,
+  renderWalkthroughEmbed,
+  WALKTHROUGH_EMBED_SCRIPT,
+  WALKTHROUGH_EMBED_STYLES,
+} from '../lib/walkthrough-embed.mjs';
+import type { WalkthroughEmbedOptions } from '../lib/walkthrough-embed';
+
+interface Props extends WalkthroughEmbedOptions {
+  transcriptMarkdown?: string;
+}
+
+const { transcriptMarkdown, transcriptHtml, ...options } = Astro.props;
+const markup = renderWalkthroughEmbed({
+  ...options,
+  transcriptHtml: transcriptHtml ?? formatTranscriptHtml(transcriptMarkdown ?? '', options.disclosureLine),
+});
+---
+
+<style is:inline set:html={WALKTHROUGH_EMBED_STYLES}></style>
+<Fragment set:html={markup} />
+<script is:inline set:html={WALKTHROUGH_EMBED_SCRIPT}></script>

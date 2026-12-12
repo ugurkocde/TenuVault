@@ -7,7 +7,8 @@ import { checkIdentityRestoreSafety } from "./identity-restore-safety-smoke.mjs"
  *   node scripts/smoke.mjs [screenshot-dir] [license-key-file]
  *
  * Set TENUVAULT_SMOKE_APP to a packaged executable to test an installer build instead
- * of the development build.
+ * of the development build. For a lab build (`npm run dist:lab`) also set TENUVAULT_SMOKE_LAB=1, so
+ * the smoke answers the license health route on the lab origin.
  *
  * Launches Electron with a throwaway profile, drives it over the Chrome DevTools
  * Protocol and checks the first-run welcome screen, the shell, the portal pages, the
@@ -17,6 +18,7 @@ import { checkIdentityRestoreSafety } from "./identity-restore-safety-smoke.mjs"
 import { deepStrictEqual } from "node:assert"
 import { execFileSync, spawn, spawnSync } from "node:child_process"
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { createServer } from "node:http"
 import { createRequire } from "node:module"
 import { availableParallelism, tmpdir, uptime } from "node:os"
 import { join, resolve } from "node:path"
@@ -119,6 +121,30 @@ function historicalProfile(mode) {
   })
 }
 
+// A lab build (TENUVAULT_SMOKE_LAB=1) reads the license health from its own loopback origin, where
+// nothing listens in a smoke run, so the trial policy never settles. Production builds reach the real
+// service instead. This answers the health route as that service does (shape from the sign-in stand-in).
+if (process.env.TENUVAULT_SMOKE_LAB === "1") {
+  const labOrigin = new URL(process.env.TENUVAULT_LAB_LICENSE_ORIGIN ?? "http://127.0.0.1:3000")
+  const health = {
+    ok: true, missing: [],
+    organizationLicenses: { ok: true, missing: [] },
+    tenantTrials: { days: 14, extensionDays: 14, extensionWindowDays: 5, extensionGraceDays: 14, enabled: true, ok: true, missing: [] },
+    desktopFeedback: { ok: true, missing: [] },
+  }
+  const licenseStub = createServer((request, response) => {
+    const found = request.method === "GET" && new URL(request.url ?? "/", labOrigin).pathname === "/api/desktop-license/health"
+    response.writeHead(found ? 200 : 404, { "content-type": "application/json" })
+    response.end(JSON.stringify(found ? health : { error: "not_found" }))
+  })
+  await new Promise((resolveListen, rejectListen) => {
+    licenseStub.once("error", rejectListen)
+    licenseStub.listen(Number(labOrigin.port), labOrigin.hostname.replace(/^\[|\]$/g, ""), resolveListen)
+  })
+  licenseStub.unref()
+  console.log(`Lab license health stub listening on ${labOrigin.origin}`)
+}
+
 if (upgradeProfile) historicalProfile("seed")
 // Only a development run needs the electron package, and it loads after the policy step, so a
 // missing package cannot skip the recovery of a packaged run.
@@ -137,7 +163,7 @@ let failures = 0
 async function connect() {
   for (let i = 0; i < 60; i++) {
     try {
-      const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()
+      const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(2000) })).json()
       const page = targets.find((t) => t.type === "page")
       if (page) return page.webSocketDebuggerUrl
     } catch {
@@ -149,7 +175,11 @@ async function connect() {
 }
 
 const ws = new WebSocket(await connect())
-await new Promise((r) => ws.addEventListener("open", r, { once: true }))
+// A blocked app (a modal before the window loads) must fail the run instead of hanging it.
+await new Promise((r, rejectOpen) => {
+  const timer = setTimeout(() => rejectOpen(new Error(`DevTools connection did not open. App log:\n${appLog.slice(-4000)}`)), 30000)
+  ws.addEventListener("open", () => { clearTimeout(timer); r() }, { once: true })
+})
 let nextId = 1
 let renderFailures = 0
 // Render failures the error-boundary check provokes on purpose; any beyond

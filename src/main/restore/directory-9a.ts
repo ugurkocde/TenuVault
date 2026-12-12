@@ -1,9 +1,10 @@
 import { randomBytes } from "node:crypto"
 import type { Item } from "../../shared/intune/registry"
 import { RestoreSafetyError, guardRestoreItem, type RestoreActor } from "../../shared/intune/restore-guards"
+import { NEVER_RESTORED } from "../../shared/intune/never-restored"
 import { restoreFingerprint, type GuardedRun, type GuardedStep } from "./guarded-run"
 
-export type DirectoryAction = "create" | "update" | "recycle" | "invite" | "member" | "owner" | "manager" | "license" | "gallery" | "consent" | "app-role" | "policy"
+export type DirectoryAction = "create" | "update" | "profile" | "recycle" | "invite" | "member" | "owner" | "manager" | "license" | "gallery" | "consent" | "app-role" | "policy"
 export interface DirectoryIntent {
   metadataNotices?: string[]
   action: DirectoryAction
@@ -15,6 +16,8 @@ export interface DirectoryIntent {
   roleName?: string
   unresolved?: string
   principalId?: string
+  /** A device principal is admitted only through its own "device member" contract. */
+  principalType?: "device"
   /** Exact membership/ownership is selected for this resource, never the whole run. */
   exact?: boolean
 }
@@ -28,19 +31,12 @@ export interface DirectoryReview {
   blocker?: string
   roleAssignable: boolean
   changes: Array<{ property: string; before: unknown; after: unknown }>
+  /** The match an admin confirms for a re-registered device. Candidates carry only name, OS and registration date. */
+  deviceMatch?: { status: string; via?: string; candidates: Array<{ id: string; displayName: string; operatingSystem: string | null; registrationDateTime: string | null }> }
 }
+export const RECYCLE_BIN_DAYS = 30
 export const DIRECTORY_9A_BLOCKER = "Directory restore is staged. Live lab lifecycle and cleanup evidence are required before this operation is admitted."
-export const NEVER_RESTORED = {
-  "Application and service principal credentials": "Secrets and private keys were never backed up.",
-  "Federated identity credentials": "Trust credentials must be established again by the owner.",
-  "User passwords and authentication methods": "Sign-in credentials were never backed up. A recreated account needs sign-in setup in Entra.",
-  "Dynamic group members": "Membership follows the restored rule and is not written directly.",
-  "Microsoft first-party service principals": "Microsoft manages these service identities.",
-  "Activated PIM instances": "An activation cannot be replayed as an assignment or eligibility.",
-  "On-premises synchronized objects": "The source directory owns these objects, including formerly synced identities.",
-  Devices: "Devices are created by device registration.",
-  Domains: "Domain ownership and federation cannot be recovered by replaying a backup.",
-} as const
+export { NEVER_RESTORED }
 const fail = (message: string): never => { throw new RestoreSafetyError(message) }
 export function cloudObject(snapshot: Item): void {
   if ((snapshot.onPremisesSyncEnabled === true || snapshot.onPremisesSyncEnabled === false) || snapshot.onPremisesImmutableId || snapshot.onPremisesLastSyncDateTime) fail(NEVER_RESTORED["On-premises synchronized objects"])
@@ -54,6 +50,59 @@ const strings = (source: Item, fields: readonly string[]): Item => Object.fromEn
 export function disabledUserBody(body: Item): Item {
   return { ...body, accountEnabled: false, passwordProfile: { password: randomBytes(48).toString("base64url") + "aA1!", forceChangePasswordNextSignIn: true } }
 }
+const PROFILE_STRINGS = ["givenName", "surname", "jobTitle", "department", "companyName", "officeLocation", "mobilePhone", "faxNumber", "streetAddress", "city", "state", "postalCode", "country", "usageLocation", "preferredLanguage", "employeeId", "employeeType", "employeeHireDate"] as const
+const PROFILE_LISTS = ["businessPhones", "otherMails"] as const
+const PROFILE_GROUPS = { employeeOrgData: ["division", "costCenter"], onPremisesExtensionAttributes: Array.from({ length: 15 }, (_, index) => `extensionAttribute${index + 1}`) } as const
+/** A later step of the same run must not fingerprint what a profile write changes, or that write would invalidate its own preview. */
+export const withoutProfileFields = (user: Item): Item => Object.fromEntries(Object.entries(user).filter(([key]) => !(PROFILE_STRINGS as readonly string[]).includes(key) && !(PROFILE_LISTS as readonly string[]).includes(key) && !(key in PROFILE_GROUPS)))
+/** Everything the profile read needs, including the fields that identify a synced or guest account. */
+export const PROFILE_SELECT = ["id", "displayName", "userType", "onPremisesSyncEnabled", "onPremisesImmutableId", "onPremisesLastSyncDateTime", ...PROFILE_STRINGS, ...PROFILE_LISTS, ...Object.keys(PROFILE_GROUPS)].join(",")
+const record = (value: unknown): value is Item => !!value && typeof value === "object" && !Array.isArray(value)
+/** The closed profile subset of a user snapshot. Mail, aliases, identities, account state, manager, licenses and passwords are never part of it. */
+export function profilePayload(source: Item): Item {
+  cloudObject(source)
+  if (source.userType === "Guest") fail("Guests must be restored through an invitation, not user creation.")
+  const result: Item = {}
+  for (const key of PROFILE_STRINGS) {
+    if (source[key] == null) continue
+    if (typeof source[key] !== "string") fail("A profile property has an unsupported value.")
+    result[key] = source[key]
+  }
+  for (const key of PROFILE_LISTS) {
+    if (source[key] == null) continue
+    if (!Array.isArray(source[key]) || source[key].some(value => typeof value !== "string")) fail("A profile list must contain only text.")
+    result[key] = source[key]
+  }
+  for (const [key, names] of Object.entries(PROFILE_GROUPS)) {
+    const group = source[key]
+    if (group == null) continue
+    if (!record(group)) return fail("A profile property has an unsupported value.")
+    const inner: Item = {}
+    for (const name of names) {
+      if (group[name] == null) continue
+      if (typeof group[name] !== "string") fail("A profile property has an unsupported value.")
+      inner[name] = group[name]
+    }
+    if (Object.keys(inner).length) result[key] = inner
+  }
+  return result
+}
+/** Only the profile properties that differ from the live user. Grouped properties keep only their differing members. */
+export function profileDifference(desired: Item, live: Item | null): Item {
+  const result: Item = {}
+  for (const [key, value] of Object.entries(desired)) {
+    if (record(value)) {
+      const current = record(live?.[key]) ? live[key] as Item : {}
+      const changed = Object.fromEntries(Object.entries(value).filter(([name, member]) => current[name] !== member))
+      if (Object.keys(changed).length) result[key] = changed
+    } else if (JSON.stringify(live?.[key] ?? null) !== JSON.stringify(value)) result[key] = value
+  }
+  return result
+}
+const profileSummary = (desired: Item): string => Object.entries(desired).map(([key, value]) => {
+  if (!record(value)) return `${key} → ${Array.isArray(value) ? value.join(", ") : String(value)}`
+  return key === "onPremisesExtensionAttributes" ? `${key} → ${Object.keys(value).join(", ")}` : `${key} → ${Object.entries(value).map(([name, member]) => `${name}: ${String(member)}`).join(", ")}`
+}).join("; ")
 export function directoryPayload(folder: string, action: "create" | "update", source: Item): Item {
   cloudObject(source)
   if (folder === "Users") {
@@ -103,9 +152,10 @@ export function approveDirectory(step: GuardedStep, run: GuardedRun, kind: strin
 export function requireDirectoryApprovals(step: GuardedStep, run: GuardedRun | undefined, kinds: string[]): void {
   if (!run || kinds.some(kind => step.directoryApprovals?.[kind] !== directoryApproval(step, run, kind))) fail("Approve each directory relationship and security response separately from its current preview.")
 }
-export function directoryReview(step: GuardedStep, live: Item | null, principal: Item | null, actor: RestoreActor, excludedFromCA: boolean): DirectoryReview {
+export function directoryReview(step: GuardedStep, live: Item | null, principal: Item | null, actor: RestoreActor, excludedFromCA: boolean, usedByCA = false): DirectoryReview {
   const intent = step.directory ?? fail("A directory intent is required.")
   const resource = { id: step.targetId ?? step.sourceId, name: String(live?.displayName ?? step.desired.displayName ?? "Unresolved resource"), type: step.folder === "Users" ? "user" : "group" }
+  const device = intent.principalType === "device" && intent.action === "member"
   const person = principal && typeof principal.id === "string" && typeof principal.displayName === "string" && typeof principal["@odata.type"] === "string"
     ? { id: principal.id, name: principal.displayName, type: principal["@odata.type"].replace("#microsoft.graph.", "") } : null
   const approvals = ["directory-item"], notices: string[] = []
@@ -113,7 +163,7 @@ export function directoryReview(step: GuardedStep, live: Item | null, principal:
   const relationship = ["member", "owner", "manager"].includes(intent.action)
   if (relationship && !person) blocker = "The principal no longer resolves to a name and type. This item is blocked."
   if (intent.action === "member" && Array.isArray(live?.groupTypes) && live.groupTypes.includes("DynamicMembership")) blocker = NEVER_RESTORED["Dynamic group members"]
-  if (person && !["user", "group"].includes(person.type)) blocker = "This principal type needs its own verified permission contract."
+  if (person && !["user", "group"].includes(person.type) && !(device && person.type === "device")) blocker = "This principal type needs its own verified permission contract."
   if (person && ["owner", "manager"].includes(intent.action) && person.type !== "user") blocker = "This relationship requires a user principal. Other types need a separate verified contract."
   const roleAssignable = live?.isAssignableToRole === true || step.desired.isAssignableToRole === true
   const privileged = roleAssignable || excludedFromCA
@@ -131,7 +181,19 @@ export function directoryReview(step: GuardedStep, live: Item | null, principal:
   if (intent.action === "recycle") {
     approvals.push("security-response", "recycle-relationships")
     notices.push("Recycle-bin restore keeps the ID and can recover previous relationships and account state. Review these as a possible reversal of a security response.")
+    if (step.folder === "Users") {
+      const deletedAt = typeof live?.deletedDateTime === "string" ? Date.parse(live.deletedDateTime) : NaN
+      const left = Math.ceil((deletedAt + RECYCLE_BIN_DAYS * 86_400_000 - Date.now()) / 86_400_000)
+      if (!Number.isFinite(deletedAt) || left <= 0) blocker ??= "This user is no longer in the recycle bin. It can only be recreated."
+      else notices.push(`Deleted on ${new Date(deletedAt).toISOString().slice(0, 10)}. ${left} ${left === 1 ? "day" : "days"} left in the recycle bin.`)
+      notices.push(typeof live?.accountEnabled === "boolean" ? `The account comes back ${live.accountEnabled ? "enabled" : "disabled"}.` : "The account state could not be read. Check it in Entra after the restore.")
+    }
   }
+  if (device && usedByCA) {
+    approvals.push("ca-referenced-group")
+    notices.push("Conditional Access policies use this group. Adding this device can change which policies apply to it.")
+  }
+  if (intent.action === "profile") notices.push(`Sets on the recreated user: ${profileSummary(step.desired)}. Mail, aliases, manager, licenses and sign-in are not restored.`)
   if (intent.action === "create") notices.push("Recreation gets a new ID. Review policy references to the old ID before activation.")
   if (step.folder === "Users" && intent.action === "create") notices.push("The user starts disabled. Set up sign-in and enable the account in Entra. The random password is never retained or shown.")
   const groupTypes = live?.groupTypes ?? step.desired.groupTypes

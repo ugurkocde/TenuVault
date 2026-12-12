@@ -64,6 +64,15 @@
     recipients. Without it, email channels fail with a Graph permission error while
     webhook and Teams channels keep working. Off by default.
 
+.PARAMETER IncludeGroupRestore
+    When set, also requests the delegated Group.ReadWrite.All permission to recreate missing
+    Entra groups and restore their memberships. Off by default.
+
+.PARAMETER IncludeUserRestore
+    For TenuVault lab builds only: release builds do not use this permission. When set, also
+    requests the delegated User.DeleteRestore.All permission to restore deleted users from the
+    Entra recycle bin in a lab build. Off by default.
+
 .PARAMETER IncludeAuditLog
     When set, also requests the delegated AuditLog.Read.All permission, so notification
     change watching can read Conditional Access, named location and authentication strength
@@ -111,6 +120,8 @@ param(
     [switch]$IncludeGroupRead,
     [switch]$IncludeNotifications,
     [switch]$IncludeAuditLog,
+    [switch]$IncludeGroupRestore,
+    [switch]$IncludeUserRestore,
     [switch]$IncludeConditionalAccessRestore,
     [switch]$UseDeviceCode
 )
@@ -451,6 +462,9 @@ if ($IncludeNotifications) {
     # Reading other members' mail and userType needs their basic profile properties.
     $optional += "User.Read.All"
 }
+if ($IncludeGroupRestore) { $optional += "Group.ReadWrite.All" }
+if ($IncludeUserRestore) { $optional += "User.DeleteRestore.All" }
+
 foreach ($name in $optional) { if ($resources[0].Scopes -notcontains $name) { $resources[0].Scopes += $name } }
 
 $requiredResourceAccess = @()

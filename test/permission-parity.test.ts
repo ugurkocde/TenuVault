@@ -69,7 +69,7 @@ describe("Copies written from the manifest", () => {
     // Outside its table, a script names a permission only where an existing switch adds one.
     const outside = (script: string) => script.slice(0, script.indexOf("# BEGIN PERMISSION TABLE")) + script.slice(script.indexOf("# END PERMISSION TABLE"))
     const quoted = (script: string) => [...outside(script).matchAll(/\$\w+ \+= "([A-Za-z.-]+)"/g)].map((match) => match[1]!)
-    expect(quoted(desktopScript)).toEqual(["Policy.ReadWrite.ConditionalAccess", "Policy.Read.All", "AuditLog.Read.All", "Mail.Send", "User.Read.All"])
+    expect(quoted(desktopScript)).toEqual(["Policy.ReadWrite.ConditionalAccess", "Policy.Read.All", "AuditLog.Read.All", "Mail.Send", "User.Read.All", "Group.ReadWrite.All", "User.DeleteRestore.All"])
     expect(quoted(readerScript)).toEqual(["DeviceManagementManagedDevices.Read.All", "Policy.Read.All"])
   })
 })
@@ -123,7 +123,8 @@ describe("Optional permissions and restore access", () => {
     // Every permission a switch adds belongs to an optional permission or to Conditional Access restore.
     const switched = [...desktopScript.matchAll(/\$optional \+= "([A-Za-z.]+)"/g)].map((match) => match[1]!)
     const restore = MODULE_BY_ID.get("conditionalAccess")!.restoreAccess!
-    expect(new Set(switched)).toEqual(new Set([...OPTIONAL_PERMISSIONS.flatMap((entry) => entry.setupSwitch ? entry.permissions : []), ...restore.permissions.map((permission) => permission.name), "Policy.Read.All"]))
+    // User.DeleteRestore.All is listed only in the expanded lab scope, which this suite does not build.
+    expect(new Set(switched)).toEqual(new Set([...OPTIONAL_PERMISSIONS.flatMap((entry) => entry.setupSwitch ? entry.permissions : []), ...restore.permissions.map((permission) => permission.name), "Policy.Read.All", "User.DeleteRestore.All"]))
   })
 
   it("names for Conditional Access restore what the manifest adds for it, behind the switch the script has", () => {

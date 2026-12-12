@@ -29,6 +29,8 @@ async function admitted<T>(fn: () => Promise<T>): Promise<T> {
   for (const value of saved) { value.type.restore = "create"; value.row.directoryRestore!.phase = "enabled"; value.row.directoryRestore!.evidence = Object.fromEntries(["create", "update", "recycle", "invite", "member", "owner", "manager", "license", "owner remove", "account state", "dynamic rule", "role-assignable", "role-assignable creation", "microsoft365", "privileged-links", "nested-links"].map(action => [action, { date: "test-only", result: "round-trip-matched" as const }])) }
   try { return await fn() } finally { for (const value of saved) { value.type.restore = value.restore; value.row.directoryRestore!.phase = value.phase; if (value.evidence) value.row.directoryRestore!.evidence = value.evidence; else delete value.row.directoryRestore!.evidence } }
 }
+const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString()
+const deletedSixDaysAgo = daysAgo(6)
 const refs = async () => ({ complete: true, principals: [], applications: [], remainingAdministrators: { global: [uuid(100)], privilegedRole: [uuid(101)] } })
 
 it("admits only individually evidenced operations and refuses licenses and invitations", async () => {
@@ -105,7 +107,7 @@ for (const action of ["create", "update", "recycle", "invite", "member", "owner"
       if (path.endsWith("/memberOf")) return Response.json({ value: [] })
       if (path.startsWith("identity/conditionalAccess/")) return Response.json({ value: [] })
       if (path === `users/${principal.id}`) return Response.json(principal)
-      if (path.startsWith("directory/deletedItems/")) return deleted ? Response.json(base) : graphNotFound()
+      if (path.startsWith("directory/deletedItems/")) return deleted ? Response.json({ ...base, deletedDateTime: deletedSixDaysAgo }) : graphNotFound()
       if (url.searchParams.has("$filter")) return Response.json({ value: live ? [live] : [] })
       if (/\/(members|owners)\//.test(path) || path.endsWith("/manager")) return related ? Response.json(principal) : graphNotFound()
       return live ? Response.json({ ...live, ...(action === "license" ? { assignedLicenses: licensed ? step.desired.assignedLicenses : [] } : {}) }) : graphNotFound()
@@ -124,6 +126,9 @@ for (const action of ["create", "update", "recycle", "invite", "member", "owner"
     const state = result.run.entries[0]!.state
     expect(state).toBe(outcome === "refused" ? "failed" : outcome === "stale" ? "blocked" : outcome === "unapproved" ? "failed-before-send" : "applied")
     expect(writes).toBe(["stale", "unapproved"].includes(outcome) ? 0 : outcome === "throttled" ? 2 : 1)
+    // An applied recycle restore is acknowledged, so the replication window can defer follow-up reads of the restored object.
+    // A write reconciled after a lost answer is not acknowledged, as for every other update.
+    if (action === "recycle" && state === "applied" && outcome !== "timeout") expect(result.run.entries[0]).toMatchObject({ acknowledged: true, acknowledgedAt: expect.any(Number) })
     if (secret) { expect(secret.length).toBeGreaterThan(60); expect([...saved.values.values()].join()).not.toContain(secret); expect([...saved.values.values()].join()).not.toContain("passwordProfile") }
   }))
 })
@@ -136,7 +141,7 @@ it.each([
   step.desired = { restored: true }
   step.properties = ["restored"]
   const base = folder === "Users" ? user : group
-  const deleted = { ...base, ...(objectType ? { "@odata.type": `#microsoft.graph.${objectType}` } : {}) }
+  const deleted = { ...base, deletedDateTime: deletedSixDaysAgo, ...(objectType ? { "@odata.type": `#microsoft.graph.${objectType}` } : {}) }
   const appActor = { ...actor, clientId: TENUVAULT_CLIENT_ID }
   const pack = servicePack("entra", "restore", ["groups", "usersAndDevices"])
   const accessToken = `header.${Buffer.from(JSON.stringify({
@@ -148,6 +153,7 @@ it.each([
   }), () => [pack], async () => true)
   const network = vi.fn<typeof fetch>(async (input, init) => {
     if (init?.method === "POST") return Response.json({ id: base.id })
+    if (String(input).includes("$filter") || String(input).includes("%24filter")) return Response.json({ value: [] })
     return String(input).includes("/directory/deletedItems/") ? Response.json(deleted) : graphNotFound()
   })
   const fetcher = createBridgedFetch({

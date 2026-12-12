@@ -1,4 +1,5 @@
 import type { Item } from "./registry"
+import { isGuid } from "../security"
 
 /**
  * Where an admin opens a restored object: the Intune admin center, or the Entra admin center for
@@ -224,6 +225,11 @@ export function adminCenterListLink(folder: string): AdminLink | undefined {
     case "EndpointSecurityIntents": return SECURITY("overview")
     default: return undefined
   }
+}
+
+/** A user's overview page in Entra, where an admin resets sign-in. Only a GUID reaches the address. */
+export function entraUserLink(id: string): AdminLink | undefined {
+  return isGuid(id) ? entra(`Microsoft_AAD_UsersAndTenants/UserProfileMenuBlade/~/overview/userId/${id}`, true) : undefined
 }
 
 /** The same link opened in a given tenant, so an admin of several tenants lands in the right one. */

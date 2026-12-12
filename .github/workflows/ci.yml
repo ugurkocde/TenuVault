@@ -27,8 +27,8 @@ concurrency:
 jobs:
   checks:
     name: Typecheck, test and smoke test
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
     outputs:
       package_required: ${{ steps.changes.outputs.package_required }}
     steps:
@@ -67,7 +67,9 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: package-lock.json
+          cache-dependency-path: |
+            package-lock.json
+            tools/setup-videos/package-lock.json
 
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
@@ -100,6 +102,70 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends zsh
 
+      - name: Install setup video test dependencies
+        run: |
+          sudo apt-get install -y --no-install-recommends fontconfig xvfb xauth x11-xserver-utils libseccomp2 xz-utils
+          npm ci --prefix tools/setup-videos
+          node tools/setup-videos/node_modules/playwright/cli.js install --with-deps chromium
+
+      - name: Cache pinned setup video media tools
+        id: video-media-cache
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: ${{ runner.temp }}/tenuvault-media-toolchain
+          key: setup-video-media-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/setup-videos/toolchain-lock.json') }}
+
+      - name: Install pinned media tools and fonts
+        if: steps.video-media-cache.outputs.cache-hit != 'true'
+        run: |
+          lock=tools/setup-videos/toolchain-lock.json
+          toolchain="$RUNNER_TEMP/tenuvault-media-toolchain"
+          archive_name=$(jq -er '.media.linuxX64.archiveName' "$lock")
+          archive_url=$(jq -er '.media.linuxX64.url' "$lock")
+          archive_sha=$(jq -er '.media.linuxX64.archiveSha256' "$lock")
+          ffmpeg_sha=$(jq -er '.media.linuxX64.ffmpegSha256' "$lock")
+          ffprobe_sha=$(jq -er '.media.linuxX64.ffprobeSha256' "$lock")
+          archive="$RUNNER_TEMP/$archive_name"
+          curl --fail --location --retry 3 --output "$archive" "$archive_url"
+          printf '%s  %s\n' "$archive_sha" "$archive" | sha256sum --check
+          mkdir -p "$toolchain"
+          tar -xJf "$archive" -C "$toolchain" --strip-components=2 \
+            "${archive_name%.tar.xz}/bin/ffmpeg" "${archive_name%.tar.xz}/bin/ffprobe"
+          printf '%s  %s\n' "$ffmpeg_sha" "$toolchain/ffmpeg" "$ffprobe_sha" "$toolchain/ffprobe" | sha256sum --check
+          rm "$archive"
+          font_url=$(jq -er '.fonts.dejavuSans.packageUrl' "$lock")
+          font_sha=$(jq -er '.fonts.dejavuSans.packageSha256' "$lock")
+          font_package="$RUNNER_TEMP/tenuvault-video-fonts.deb"
+          curl --fail --location --retry 3 --output "$font_package" "$font_url"
+          printf '%s  %s\n' "$font_sha" "$font_package" | sha256sum --check
+          dpkg-deb --extract "$font_package" "$toolchain/fonts"
+          rm "$font_package"
+
+      - name: Configure and verify the setup video toolchain
+        env:
+          TV_VIDEO_ENFORCE_TOOLCHAIN_PIN: '1'
+        run: |
+          export FFMPEG_PATH="$RUNNER_TEMP/tenuvault-media-toolchain/ffmpeg"
+          export FFPROBE_PATH="$RUNNER_TEMP/tenuvault-media-toolchain/ffprobe"
+          fonts="$RUNNER_TEMP/tenuvault-media-toolchain/fonts/usr/share/fonts/truetype/dejavu"
+          export TV_VIDEO_FONT_REGULAR="$fonts/DejaVuSans.ttf"
+          export TV_VIDEO_FONT_BOLD="$fonts/DejaVuSans-Bold.ttf"
+          node tools/setup-videos/cli.mjs toolchain-check --enforce-pin
+          {
+            printf 'FFMPEG_PATH=%s\n' "$FFMPEG_PATH"
+            printf 'FFPROBE_PATH=%s\n' "$FFPROBE_PATH"
+            printf 'TV_VIDEO_FONT_REGULAR=%s\n' "$TV_VIDEO_FONT_REGULAR"
+            printf 'TV_VIDEO_FONT_BOLD=%s\n' "$TV_VIDEO_FONT_BOLD"
+            printf 'TV_VIDEO_ENFORCE_TOOLCHAIN_PIN=%s\n' "$TV_VIDEO_ENFORCE_TOOLCHAIN_PIN"
+          } >> "$GITHUB_ENV"
+
+      - name: Typecheck, lint and test setup videos
+        working-directory: tools/setup-videos
+        run: |
+          npm run typecheck
+          npm run lint
+          npm test
+
       - name: Unit tests
         if: github.event_name == 'pull_request'
         run: npm test
@@ -124,6 +190,29 @@ jobs:
       - name: Build
         run: npm run build
 
+      - name: Offline built-app video capture and verification (FV-04, FV-08 and batch 1)
+        timeout-minutes: 35
+        env:
+          TV_VIDEO_REQUIRE_BUILT_APP: '1'
+        run: |
+          test -f out/main/index.js
+          npm test --prefix tools/setup-videos
+          for id in FV-03 FV-04 FV-05 FV-08 FV-11 FV-12 FV-13 FV-38 FV-40; do
+            cap="$RUNNER_TEMP/tenuvault-video-ci/capture/$id"
+            pub="$RUNNER_TEMP/tenuvault-video-ci/publish/$id"
+            ev="$RUNNER_TEMP/tenuvault-video-ci/evidence/$id"
+            node tools/setup-videos/cli.mjs record "$id" --out "$cap"
+            node tools/setup-videos/cli.mjs edit "$id" --manifest "$cap/capture-manifest.json" --out "$pub" --aspect 16:9
+            node tools/setup-videos/cli.mjs cut-vertical "$id" --manifest "$cap/capture-manifest.json" --out "$pub"
+            for aspect in 16:9 9:16; do
+              ratio_ev="$ev/${aspect/:/x}"
+              node tools/setup-videos/cli.mjs verify "$id" --dir "$pub" --manifest "$cap/capture-manifest.json" --aspect "$aspect" \
+                --desktop-still "$ratio_ev/desktop-embed.png" --mobile-still "$ratio_ev/mobile-embed.png" \
+                --desktop-cues-dir "$ratio_ev/desktop-cues" --mobile-cues-dir "$ratio_ev/mobile-cues"
+            done
+          done
+          node tools/setup-videos/cli.mjs parity-fv01
+
       - name: Test release bundle guard
         run: |
           npm run build:lab
@@ -132,6 +221,30 @@ jobs:
       - name: Smoke test
         timeout-minutes: 5
         run: xvfb-run -a npm run smoke -- out/smoke
+
+      # The lab build reads license health from a loopback origin; the smoke serves a stand-in there.
+      # It is packaged, so it keeps secrets in the OS credential store: an unlocked keyring in a
+      # session bus, checked with secret-tool, as in the packaged sign-in test.
+      - name: Lab smoke test
+        timeout-minutes: 10
+        env:
+          TENUVAULT_SMOKE_LAB: "1"
+          TENUVAULT_SMOKE_APP: ${{ github.workspace }}/dist-lab/linux-unpacked/tenuvault-desktop
+          XDG_CURRENT_DESKTOP: GNOME
+        run: |
+          npm run dist:lab
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gnome-keyring libsecret-tools dbus-x11
+          # The inner script expands in the session bus shell, not here.
+          # shellcheck disable=SC2016
+          dbus-run-session -- bash -euo pipefail -c '
+            mkdir -p ~/.local/share/keyrings
+            eval "$(printf "\n" | gnome-keyring-daemon --unlock)"
+            eval "$(printf "\n" | gnome-keyring-daemon --start --components=secrets)"
+            printf probe | secret-tool store --label=probe tenuvault-lab-smoke probe
+            test "$(secret-tool lookup tenuvault-lab-smoke probe)" = probe
+            xvfb-run -a node scripts/smoke.mjs out/smoke-lab
+          '
 
       - name: Upload screenshots
         if: always()

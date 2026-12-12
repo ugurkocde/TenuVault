@@ -16,6 +16,7 @@ import {
   reportTitle,
   summaryLine,
   reportHasNoChanges,
+  limitReport,
   type ReportInventory,
   type ChangeReport,
   type ReportAudit,
@@ -31,8 +32,6 @@ import { brief, graphError, nextPath, resolveRecipients } from "../notifications
 
 /** Reports kept per tenant; the oldest are dropped first. */
 export const MAX_REPORTS = 12
-/** Audit events read for one report, across both logs. */
-export const MAX_AUDIT_EVENTS = 2000
 /**
  * Largest attachment sent inline with Microsoft Graph sendMail, whose whole request is capped at
  * 4 MB; base64 adds a third. A larger PDF is replaced by the Markdown, or left out with a note.
@@ -257,6 +256,15 @@ export async function generateReport(
   /** Both backups, neither (the two newest complete ones), or only the comparison (it and the complete backup before it). */
   input: { baseline: string | null; comparison: string | null; trigger: ChangeReport["trigger"]; actor: string | null },
 ): Promise<Stored<ReportRecord>> {
+  return storeReport(deps, tenantId, await composeReport(deps, tenantId, input), input)
+}
+
+/** Builds the report without storing it, so a caller can drop one it does not want to keep. */
+async function composeReport(
+  deps: FeatureDeps,
+  tenantId: string,
+  input: { baseline: string | null; comparison: string | null; trigger: ChangeReport["trigger"] },
+): Promise<ChangeReport> {
   const tenant = tenantId.toLowerCase()
   const profile = deps.tenant(tenant)
   if (!profile) throw new FeatureError("This tenant is not connected.", 404)
@@ -271,7 +279,7 @@ export async function generateReport(
   }
   const settings = currentSettings(deps, tenant)
   const audit = await readAudit(deps, tenant, body)
-  const report = buildChangeReport(body, audit, {
+  return buildChangeReport(body, audit, {
     tenantId: tenant,
     tenantName: profile.name,
     generatedAt: deps.now().toISOString(),
@@ -279,6 +287,10 @@ export async function generateReport(
     includeValues: settings.includeValues,
     includeActors: settings.includeActors,
   }, await compareReportInventories(deps, tenant, body))
+}
+
+function storeReport(deps: FeatureDeps, tenantId: string, report: ChangeReport, input: { trigger: ChangeReport["trigger"]; actor: string | null }): Stored<ReportRecord> {
+  const tenant = tenantId.toLowerCase()
   const created = deps.records.create<ReportRecord>(DOMAINS.changeReports, tenant, {
     title: reportTitle(report),
     status: "ready",
@@ -286,7 +298,8 @@ export async function generateReport(
     report,
     sends: [],
   }, { actor: input.actor, reason: `Change report generated (${input.trigger})` })
-  deps.records.prune<ReportRecord>(DOMAINS.changeReports, tenant, MAX_REPORTS, (record) => record.id !== created.id)
+  // By age: sending a report updates it, which must not keep an old report past newer ones.
+  deps.records.prune<ReportRecord>(DOMAINS.changeReports, tenant, MAX_REPORTS, (record) => record.id !== created.id, "createdAt")
   return created
 }
 
@@ -371,16 +384,16 @@ export async function readAudit(deps: Pick<FeatureDeps, "graph">, tenantId: stri
       if (entra.incomplete) notes.push(incompleteNote("Conditional Access", entra.incomplete))
     }
   }
-  return { changes, note: notes.length ? notes.join(" ") : null }
+  // Every note means some events are missing, so an item without events cannot be called unchanged.
+  return { changes, note: notes.length ? notes.join(" ") : null, ...(notes.length ? { incomplete: true } : {}) }
 }
 
 /** Pages one audit log read follows; Graph can answer with empty pages while it moves through its partitions. */
 export const MAX_AUDIT_PAGES = 200
 
-function incompleteNote(source: string, reason: "events" | "pages"): string {
-  return reason === "events"
-    ? `More than ${MAX_AUDIT_EVENTS} ${source} audit events in this window; not all of them were read, so some changes may have no actors.`
-    : `The ${source} audit log was not read to the end of this window, so some changes may have no actors.`
+function incompleteNote(source: string, reason: "pages" | { failure: string }): string {
+  if (reason === "pages") return `The ${source} audit log was not read to the end of this window, so some changes may have no actors.`
+  return `${reason.failure}${/[.!?]$/.test(reason.failure) ? "" : "."} The events read before that are kept, but some changes may have no actors.`
 }
 
 /** The oldest start Entra accepts, from its "Minimum allowed time for activityDateTime is ..." refusal, as an ISO time. */
@@ -415,16 +428,17 @@ async function readLog(
   map: (raw: Record<string, unknown>) => AuditChange | null,
   source: string,
   denied: string,
-): Promise<{ changes: Array<AuditChange & { source: string }>; incomplete: "events" | "pages" | null } | { error: string }> {
+): Promise<{ changes: Array<AuditChange & { source: string }>; incomplete: "pages" | { failure: string } | null } | { error: string }> {
   const changes: Array<AuditChange & { source: string }> = []
   let path: string | null = first
   let pages = 0
+  let failure: string | null = null
   try {
-    while (path && pages < MAX_AUDIT_PAGES && changes.length <= MAX_AUDIT_EVENTS) {
+    while (path && pages < MAX_AUDIT_PAGES) {
       pages++
       const response: { status: number; body: Record<string, unknown> } = await graph("GET", path)
-      if (response.status === 403) return { error: denied }
-      if (response.status !== 200) return { error: auditFailure(source, response.status, response.body) }
+      if (response.status === 403) { failure = denied; break }
+      if (response.status !== 200) { failure = auditFailure(source, response.status, response.body); break }
       for (const raw of Array.isArray(response.body.value) ? (response.body.value as Array<Record<string, unknown>>) : []) {
         const change = map(raw)
         if (change) changes.push({ ...change, source })
@@ -432,12 +446,12 @@ async function readLog(
       path = nextPath(response.body)
     }
   } catch (error) {
-    return { error: `The ${source} audit log could not be read: ${brief((error instanceof Error ? error.message : String(error)).replace(/https?:\/\/\S+/g, ""))}` }
+    failure = `The ${source} audit log could not be read: ${brief((error instanceof Error ? error.message : String(error)).replace(/https?:\/\/\S+/g, ""))}`
   }
-  const incomplete = changes.length > MAX_AUDIT_EVENTS ? "events" : path ? "pages" : null
-  // Unordered pages: the oldest events are kept, so the report still names who started the changes.
-  const kept = changes.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0)).slice(0, MAX_AUDIT_EVENTS)
-  return { changes: kept, incomplete }
+  // Pages are unordered, so every event is kept: the report decides which ones belong to an item,
+  // and only its "Other activity" section is capped. A page that fails later keeps what was read.
+  if (failure) return changes.length ? { changes, incomplete: { failure } } : { error: failure }
+  return { changes, incomplete: path ? "pages" : null }
 }
 
 async function printReport(deps: FeatureDeps, tenantId: string, report: ChangeReport): Promise<Uint8Array> {
@@ -481,8 +495,9 @@ export function reportEmail(record: Pick<ReportRecord, "report">, attachmentNote
     items: report.items.slice(0, 20).map((item) => ({
       title: `${verbs[item.change]}: ${item.name}`,
       detail: `${item.type}${item.settings.length ? `, ${item.settings.length + item.moreSettings} ${item.change === "modified" ? "changed " : ""}${item.settings.length + item.moreSettings === 1 ? "setting" : "settings"}` : ""}`,
-      ...(item.activity[0]?.who ? { actor: item.activity[0].who } : {}),
-      ...(item.activity[0] ? { at: item.activity[0].at } : {}),
+      // Activity is oldest first: the email names who made the latest change.
+      ...(item.activity.at(-1)?.who ? { actor: item.activity.at(-1)!.who! } : {}),
+      ...(item.activity.at(-1) ? { at: item.activity.at(-1)!.at } : {}),
     })),
     moreCount: Math.max(0, report.items.length - 20),
     source,
@@ -505,6 +520,10 @@ export async function sendReport(
 ): Promise<SendResult> {
   const at = deps.now().toISOString()
   const name = reportFileName(record.report)
+  // The settings now decide what leaves the device, not the ones the report was generated under.
+  const outgoing = limitReport(record.report, currentSettings(deps, tenantId))
+  // Headless runs (no app window) have no PDF renderer; that is not a failure to print.
+  const pdfAvailable = Boolean(deps.printPdf)
   let result: SendResult
   try {
     const graph = await deps.graph(tenantId)
@@ -513,8 +532,8 @@ export async function sendReport(
       result = { at, ok: false, recipients: 0, attachment: null, error: resolved.error, automatic: options.automatic }
     } else {
       const candidates: Array<{ format: AttachmentFormat; file: () => Promise<{ name: string; type: string; bytes: Buffer }> }> = [
-        ...(preferred === "pdf" ? [{ format: "pdf" as const, file: async () => ({ name: `${name}.pdf`, type: "application/pdf", bytes: Buffer.from(await printReport(deps, tenantId, record.report)) }) }] : []),
-        { format: "markdown" as const, file: async () => ({ name: `${name}.md`, type: "text/markdown", bytes: Buffer.from(changeReportMarkdown(record.report), "utf8") }) },
+        ...(preferred === "pdf" && pdfAvailable ? [{ format: "pdf" as const, file: async () => ({ name: `${name}.pdf`, type: "application/pdf", bytes: Buffer.from(await printReport(deps, tenantId, outgoing)) }) }] : []),
+        { format: "markdown" as const, file: async () => ({ name: `${name}.md`, type: "text/markdown", bytes: Buffer.from(changeReportMarkdown(outgoing), "utf8") }) },
       ]
       let attachment: { format: AttachmentFormat; name: string; type: string; bytes: Buffer } | null = null
       let printError: string | null = null
@@ -533,10 +552,11 @@ export async function sendReport(
       if (printError) console.warn("[reports] The PDF report could not be printed for email:", printError)
       const note = attachment
         ? attachment.format !== preferred
-          ? printError ? "The PDF could not be created, so the report is attached as Markdown." : "The PDF was too large to attach, so the report is attached as Markdown."
+          ? !pdfAvailable ? "PDF rendering is not available in headless runs, so the report is attached as Markdown."
+            : printError ? "The PDF could not be created, so the report is attached as Markdown." : "The PDF was too large to attach, so the report is attached as Markdown."
           : null
         : "The report could not be attached; open it in TenuVault."
-      const email = reportEmail(record, note)
+      const email = reportEmail({ report: outgoing }, note)
       const message = {
         subject: email.subject,
         body: { contentType: "HTML", content: email.html },
@@ -593,16 +613,18 @@ export async function afterScheduledBackup(deps: FeatureDeps, tenantId: string, 
   }
   try {
     // This backup and the complete backup before it, even when another backup finished meanwhile.
-    let record: Stored<ReportRecord>
+    let report: ChangeReport
     try {
-      record = await generateReport(deps, tenant, { baseline: null, comparison: backupFolder, trigger: "scheduled", actor: null })
+      report = await composeReport(deps, tenant, { baseline: null, comparison: backupFolder, trigger: "scheduled" })
     } catch (error) {
       // Completed with warnings, the first backup, or removed by retention: nothing to compare, not a failure.
       if (error instanceof FeatureError && (error.status === 404 || error.status === 409)) return void remember("skipped", error.message, null)
       throw error
     }
+    // An empty report is not stored: it would count toward MAX_REPORTS and push out a report with changes.
+    if (reportHasNoChanges(report) && settings.skipEmpty) return void remember("skipped", "Nothing changed, so no report was saved or sent.", null)
+    const record = storeReport(deps, tenant, report, { trigger: "scheduled", actor: null })
     if (!settings.recipients.length) return void remember("skipped", "The report was saved. No recipients are set, so it was not sent.", record.id)
-    if (reportHasNoChanges(record.report) && settings.skipEmpty) return void remember("skipped", "Nothing changed, so no report was sent.", record.id)
     const sent = await sendReport(deps, tenant, record, settings.recipients, settings.attachment, { automatic: true, actor: null })
     remember(sent.ok ? "sent" : "failed", sent.ok ? `Sent to ${sent.recipients} ${sent.recipients === 1 ? "recipient" : "recipients"}.` : sent.error ?? "The report could not be sent.", record.id)
   } catch (error) {

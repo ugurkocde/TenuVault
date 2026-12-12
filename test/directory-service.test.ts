@@ -20,11 +20,13 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DirectoryRestoreStore } from "../src/main/storage/directory-restore-store"
 import { createHash } from "node:crypto"
-import { expect, it, vi } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import { DirectoryRestoreService, directoryExistingObjectBlocker } from "../src/main/restore/directory-service"
 import { ModuleSettings } from "../src/main/services/settings"
 import { RecoveryAccounts, resolveRestoreActor } from "../src/main/restore/safety-resolvers"
 import { directoryMappedId } from "../src/main/restore/directory-9a-batches"
+import { PROFILE_SELECT } from "../src/main/restore/directory-9a"
+import { resolveObjectIds, setObjectIdMapStore } from "../src/main/restore/object-id-map"
 import { directoryObjectState, directoryPagePrefix, directoryMappingKey } from "../src/main/restore/directory-object-state"
 import { DIRECTORY_REPLICATION_WINDOW_MS } from "../src/main/restore/directory-relationship-history"
 import { GuardedRunJournal, restoreFingerprint, restorePersistence, RestorePersistenceError } from "../src/main/restore/guarded-run"
@@ -3298,6 +3300,37 @@ it("defers exact removal for a Conditional Access collection with the wrong cont
   expect(env.writes).toEqual([`DELETE groups/${resource}/members/${id(100)}/$ref`])
 })
 
+it.each([
+  { name: "an applied, acknowledged recycle restore", change: {}, deferred: true },
+  { name: "a recycle restore that was never acknowledged", change: { acknowledged: undefined, acknowledgedAt: undefined }, deferred: false },
+  { name: "a recycle restore that was not applied", change: { state: "failed" }, deferred: false },
+  { name: "a recycle restore acknowledged before the replication window", change: { acknowledgedAt: Date.now() - 31 * 60_000 }, deferred: false },
+])("defers a missing-object 404 right after $name only inside the replication window", async ({ change, deferred }) => {
+  const env = world(1, true), original = env.fetcher.getMockImplementation()!, target = id(900)
+  const connection = vi.fn(env.connection)
+  const service = () => new DirectoryRestoreService(env.store, new RecoveryAccounts(env.store), connection, connection, env.fetcher, () => [], env.settings)
+  const created = await service().prepare(tenant, env.request, options, env.read)
+  expect(await service().execute(tenant, { ...env.request, runId: created.runId }, created.fingerprint, { [created.rows[0]!.key]: created.rows[0]!.review.approvals })).toMatchObject({ outcomes: [{ state: "applied", targetId: target }] })
+  // The journal now says the object came back from the recycle bin instead of being created.
+  const journalKey = `restore.directory.${tenant}.${created.runId}.batch.0.restore.guarded.${tenant}`, journal = JSON.parse(env.data.get(journalKey)!)
+  const entry = journal.runs[created.runId].entries[0]
+  expect(entry).toMatchObject({ state: "applied", acknowledged: true })
+  entry.step.directory.action = "recycle"; entry.step.operation = "update"; entry.step.desired = { restored: true }
+  for (const [field, value] of Object.entries(change)) { if (value === undefined) delete entry[field]; else entry[field] = value }
+  env.data.set(journalKey, JSON.stringify(journal))
+  env.fetcher.mockImplementation((input, init) => {
+    const url = new URL(String(input))
+    if (url.pathname === `/beta/groups/${target}/members/$ref` && init?.method === "POST") return Promise.resolve(Response.json({ error: { code: "Request_ResourceNotFound", message: "Sensitive replication response" } }, { status: 404 }))
+    url.pathname = url.pathname.replace(`/groups/${target}/`, `/groups/${resource}/`)
+    return original(url, init)
+  })
+  const page = await service().prepare(tenant, env.request, { ...options, stage: "relationships" }, env.read)
+  const request = { ...env.request, runId: page.runId }, approvals = { [page.rows[0]!.key]: page.rows[0]!.review.approvals }
+  const result = await service().execute(tenant, request, page.fingerprint, approvals)
+  if (deferred) expect(result).toMatchObject({ failed: 0, outcomes: [{ state: "deferred", deferralCause: "replication", reason: expect.stringContaining("replicating") }] })
+  else expect(result.outcomes[0]).not.toMatchObject({ state: "deferred", deferralCause: "replication" })
+})
+
 it("defers a recreated group's member add during replication and sends once on checked resume", async () => {
   const env = world(1, true), original = env.fetcher.getMockImplementation()!, target = id(900)
   const connection = vi.fn(env.connection)
@@ -3517,4 +3550,54 @@ it("defers a journal-proven recent object write 404 and repeats every check on r
     await service().execute(tenant, request, page.fingerprint, approvals)
     expect(sends).toBe(2); expect(env.writes).toEqual(["POST groups", `POST groups/${resource}/members/$ref`]); expect(env.members).toEqual(new Set([id(100)]))
   } finally { vi.useRealTimers() }
+})
+
+describe("recreated user profile", () => {
+  const source = id(100), target = id(900)
+  const snapshot: Item = { id: source, userType: "Member", displayName: "Avery Chen", userPrincipalName: "avery.chen@contoso.com", mailNickname: "avery.chen", accountEnabled: true, givenName: "Avery", jobTitle: "Analyst", mail: "avery.chen@contoso.com", proxyAddresses: ["SMTP:avery.chen@contoso.com"] }
+  const userRequest: IdentityRestoreRequest = { origin: "restore", path: `backup/Users/${source}.json`, snapshot }
+  const unset = Object.fromEntries(PROFILE_SELECT.split(",").map(field => [field, null]))
+  function created() {
+    const env = world(1), original = env.fetcher.getMockImplementation()!
+    const sent: { body?: Item } = {}
+    env.fetcher.mockImplementation(async (input, init) => {
+      const path = new URL(String(input)).pathname
+      if (path === "/beta/users" && init?.method === "POST") { sent.body = JSON.parse(String(init.body)); env.writes.push("POST users"); return Response.json(graphUserCreateResponse({ ...snapshot, ...sent.body, id: target }), { status: 201 }) }
+      if (path === "/beta/users") return Response.json({ value: [] })
+      if (path === `/beta/users/${source}`) return graphNotFound()
+      if (path === `/beta/users/${target}`) return sent.body ? Response.json({ ...unsetUserFields, ...unset, businessPhones: [], otherMails: [], userPrincipalName: snapshot.userPrincipalName, mailNickname: snapshot.mailNickname, id: target, displayName: "Avery Chen", userType: "Member", accountEnabled: false }) : graphNotFound()
+      return original(input, init)
+    })
+    return { env, sent }
+  }
+  it("publishes the old to new mapping after a confirmed create and never retains the password", async () => {
+    const { env, sent } = created(), service = env.service()
+    const page = await service.prepare(tenant, userRequest, options, env.read)
+    const result = await service.execute(tenant, { ...userRequest, runId: page.runId }, page.fingerprint, Object.fromEntries(page.rows.map(row => [row.key, row.review.approvals])))
+    expect(result).toMatchObject({ failed: 0, outcomes: [{ key: `Users:${source}:create`, state: "applied", targetId: target }] })
+    expect(Object.keys(sent.body!).sort()).toEqual(["accountEnabled", "displayName", "mailNickname", "passwordProfile", "userPrincipalName"])
+    expect(sent.body).toMatchObject({ accountEnabled: false, passwordProfile: { forceChangePasswordNextSignIn: true } })
+    const password = (sent.body!.passwordProfile as Item).password as string
+    expect(password.length).toBeGreaterThan(40)
+    expect(JSON.stringify([page, result, [...env.data.values()]])).not.toContain(password)
+    expect(JSON.stringify([page, result, [...env.data.values()]])).not.toContain("passwordProfile")
+    expect(directoryMappedId(env.store, tenant, "Users", source)).toBe(target)
+    setObjectIdMapStore(env.store)
+    const graph = vi.fn(async (_method: string, _path: string, body?: unknown) => ({ status: 200, body: { value: (body as { ids: string[] }).ids.filter(value => value === target).map(value => ({ id: value })) } }))
+    expect((await resolveObjectIds(graph, tenant, [{ id: source, type: "user" }])).get(source)).toEqual({ sourceId: source, type: "user", targetId: target, via: "mapped" })
+  })
+  it("offers the profile first in the relationships stage, blocked until lab evidence exists", async () => {
+    const { env } = created(), service = env.service()
+    const page = await service.prepare(tenant, userRequest, options, env.read)
+    await service.execute(tenant, { ...userRequest, runId: page.runId }, page.fingerprint, Object.fromEntries(page.rows.map(row => [row.key, row.review.approvals])))
+    const next = await service.prepare(tenant, userRequest, { ...options, stage: "relationships" }, env.read)
+    expect(next.rows).toHaveLength(1)
+    expect(next.rows[0]!.review).toMatchObject({ privilege: "profile", blocker: "Profile restore waits for live lab evidence.", changes: [{ property: "givenName", before: null, after: "Avery" }, { property: "jobTitle", before: null, after: "Analyst" }] })
+    expect(env.writes).toEqual(["POST users"])
+  })
+  it("keeps a live user's relationships free of profile rows", async () => {
+    const env = world(0), service = env.service()
+    const live: IdentityRestoreRequest = { origin: "restore", path: `backup/Users/${resource}.json`, snapshot: { id: resource, userType: "Member", displayName: "Person", givenName: "Avery" } }
+    expect((await service.prepare(tenant, live, { ...options, stage: "relationships" }, env.read)).rows).toEqual([])
+  })
 })

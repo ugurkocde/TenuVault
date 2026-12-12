@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from "react"
 import { FolderOpen, Loader2, Upload } from "lucide-react"
 import { Button } from "~/components/ui/button"
-import { DAMAGE_KINDS, type DamageKind, type DamagedFileKinds } from "../../shared/damaged-files"
+import { DAMAGED_BACKUP_FILES_URL, DAMAGE_KINDS, type DamageKind, type DamagedFileKinds } from "../../shared/damaged-files"
 import type { RefreshOutcome } from "../lib/backup-list"
 import { bridge } from "../lib/bridge"
 import { announceBackupSettings } from "../lib/local-inventory"
-import { NoticeCard } from "./NoticeCard"
+import { NoticeCard, noticeActionClass } from "./NoticeCard"
 import { RecoveryKeyImport } from "./RecoveryKeyImport"
 
 interface DamagedBackupFilesNoticeProps {
@@ -186,7 +186,11 @@ export function DamagedBackupFilesNotice({ count, kinds, names, unavailable, ten
               ))
               : <FileNames names={known && present[0] ? known.names[present[0]] : names} more={count - (known && present[0] ? known.names[present[0]] : names).length} />}
           </div>
-          <p>If you have no copy and no recovery key, you can remove these files from the folder yourself. TenuVault never removes them for you.</p>
+          <p>
+            If you have no copy and no recovery key, you can remove these files from the folder yourself. TenuVault never removes them for you.{" "}
+            <a href={DAMAGED_BACKUP_FILES_URL} className={noticeActionClass}
+              onClick={(event) => { event.preventDefault(); void bridge.app.openExternal(DAMAGED_BACKUP_FILES_URL) }}>Learn more</a>
+          </p>
           {keyFiles > 0 && <button type="button" className="underline" onClick={() => void openFolder()}>Open backup folder</button>}
         </div>
       </>}

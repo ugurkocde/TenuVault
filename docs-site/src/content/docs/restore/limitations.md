@@ -183,6 +183,8 @@ These exclusions also apply to staged directory recovery. The preview reports th
 
 Mail-enabled security groups and distribution groups cannot be recreated through the directory Graph flow. Microsoft 365 recovery covers its directory object only. Teams, SharePoint and mailbox content are excluded. Only the admitted closed directory subsets are available. See [Directory recovery](/restore/identity/#groups).
 
+Missing groups that Intune assignments target follow their own rules. Groups synced from on-premises, distribution groups and mail-enabled security groups cannot be recreated, and only static members that still exist are added back. See [Missing assigned groups](/restore/modes/#missing-assigned-groups).
+
 ## Directory restore boundaries
 
 Directory restore supports individually reviewed subsets for eligible cloud security groups. Devices are backup-only. See [Entra ID restore](/restore/identity/#groups).
@@ -195,7 +197,7 @@ Clearing a group description is blocked because a live null restore did not cons
 
 Group link restore also refuses a resource with any current directory membership, including parent groups, directory roles and administrative units. This avoids granting inherited privilege through an unverified ancestor. The lookup uses existing group read access.
 
-User display-name and manager changes are blocked when Conditional Access group targeting or exclusions exist or cannot be completely read. Their dynamic-membership effects need a separate verified review. Every access addition and manager change also has separate privilege and security-response approvals.
+Every access addition also has separate privilege and security-response approvals.
 
 App registrations, enterprise apps, privileged roles and user restore are outside stable coverage.
 
@@ -204,9 +206,9 @@ App registrations, enterprise apps, privileged roles and user restore are outsid
 
 A saved user or group restore owns the live target across its batches. A newer backup cannot bypass that ownership. Microsoft Graph throttling is deferred until the displayed earliest retry time; cancelling does not erase that deadline. A dispatched request with no confirmed result stays uncertain and is never resent automatically.
 
-Use the saved page ID with **Confirm saved page results** for read-only reconciliation, including after backup retention or restore opt-out. Only a unique matching read-back confirms application. Old values or an empty lookup do not establish that an uncertain request failed. Group aliases cannot uniquely identify an unanswered create, so such a create can remain locked.
+The **Restore** tab automatically detects unfinished directory restores for the signed-in owner. Choose **Confirm results** next to a page for read-only reconciliation, including after the backup was deleted, your plan ended, or you turned off directory restore. Only a unique matching read-back confirms application. Old values or an empty lookup do not establish that an uncertain request failed. Group aliases cannot uniquely identify an unanswered create, so such a create can remain locked.
 
-**Discard saved restore** is available only when the page is idle and has no uncertain step. Discard releases its locks and permanently prevents that page from sending again, while keeping applied changes and throttle deadlines. It does not roll back tenant changes. Enable the relevant area with Backup and restore access before previewing or sending any new write.
+Use **Discard** when the page is idle and has no uncertain step. Discard releases its locks and permanently prevents that page from sending again, while keeping applied changes and throttle deadlines. It does not roll back tenant changes. Enable the relevant area with Backup and restore access before previewing or sending any new write.
 
 The 30 minute directory consistency rule applies only to confirming TenuVault's own uncertain relationship writes, both additions and removals, when its journal has an acknowledged opposite write for the same member and object within that window. Matching reads remain uncertain until the window passes. Acknowledged results survive same-session save retries. Preview reads can still be stale after TenuVault's own write; run a fresh preview when needed.
 

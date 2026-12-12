@@ -5,10 +5,11 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { BackupEngine } from "../src/main/backup/engine"
+import { InventoryDamagedError, storageFailure } from "../src/main/backup/request"
 import { handleLocalBlobRequest, localAccountFromUrl } from "../src/main/storage/blob-emulator"
 import { IncompleteInventoryError, LocalBlobStore } from "../src/main/storage/local-blob-store"
 import { BACKUP_OWNER_FILE, localStorageAccountName } from "../src/shared/constants"
-import { backupBlobName, LARGE_BACKUP_CONTAINER } from "../src/shared/backup-storage"
+import { backupBlobName, LARGE_BACKUP_CONTAINER, untrustedTimeMarker } from "../src/shared/backup-storage"
 
 const TENANT = "11111111-1111-1111-1111-111111111111"
 const CLIENT = "22222222-2222-2222-2222-222222222222"
@@ -270,7 +271,64 @@ describe("damaged local backup files", () => {
     expect(await text(store, `${NEW}/CompliancePolicies/b.json`)).toBe('{"id":"b"}')
   })
 
-  it("pauses retention with the reason in the backup log and still saves the new backup", async () => {
+  it.each([
+    { count: 3, omitCount: false, files: "3 files" },
+    { count: 1, omitCount: false, files: "1 file" },
+    { count: 3, omitCount: true, files: "some files" },
+  ])("pauses retention for $files without naming the marker it could not read", async ({ count, omitCount, files }) => {
+    const { store, root } = await setup()
+    await backup(store, OLD)
+    const companion = OLD.replace("backup-", "backup-large-")
+    const manifest = JSON.parse(await text(store, `${OLD}/metadata.json`))
+    const run = { TenantId: TENANT, RunId: "test-run", Status: "Success", RunStatus: "Success", Coverage: "Complete", Failures: 0 }
+    await store.put(account, CONTAINER, `${OLD}/metadata.json`, Buffer.from(JSON.stringify({
+      ...manifest, ...run, BackupFolder: OLD, CompanionBackup: companion,
+    })), "application/json")
+    await store.createContainer(account, LARGE_BACKUP_CONTAINER)
+    await store.put(account, LARGE_BACKUP_CONTAINER, `${companion}/metadata.json`, Buffer.from(JSON.stringify({
+      ...run, BackupFolder: companion, CompanionBackup: OLD, Items: {},
+    })), "application/json")
+
+    const foreign = await setup()
+    await foreign.store.createContainer(account, LARGE_BACKUP_CONTAINER)
+    const foreignDir = join(foreign.root, account, LARGE_BACKUP_CONTAINER)
+    const dir = join(root, account, LARGE_BACKUP_CONTAINER)
+    for (let i = 0; i < count; i++) {
+      const name = backupBlobName(`${companion}/AuthorizationPolicy/${i}.json`)
+      await foreign.store.put(account, LARGE_BACKUP_CONTAINER, name, Buffer.from("{}"), "application/json")
+    }
+    for (const file of readdirSync(foreignDir).filter(name => name.endsWith(".tvb"))) {
+      writeFileSync(join(dir, file), readFileSync(join(foreignDir, file)))
+    }
+    expect(await store.damage(account, LARGE_BACKUP_CONTAINER)).toMatchObject({ unattributed: count })
+
+    let markerRefusal: string | null = null
+    const now = new Date("2026-09-24T12:00:00Z")
+    const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = new Request(input, init)
+      const url = new URL(request.url)
+      if (!localAccountFromUrl(url)) return withServerDate(emptyIntuneRead(url.pathname), now)
+      const response = await handleLocalBlobRequest(store, request)
+      if (request.method === "GET" && url.pathname.endsWith(`/${untrustedTimeMarker(companion)}`)) {
+        markerRefusal = response.headers.get("x-ms-error-code")
+        if (omitCount) response.headers.delete("x-tenuvault-unreadable-files")
+      }
+      return response
+    }) as typeof fetch
+    const engine = new BackupEngine({ fetch: fetchImpl, getToken: async () => "token", retentionDays: () => 30, now: () => now })
+    const job = await engine.waitForJob(engine.get(engine.start({ tenantId: TENANT, clientId: CLIENT, storageAccountName: account }).id)!)
+    expect(markerRefusal, job.log.join("\n")).toBe("InventoryIncomplete")
+    expect(job.status).toBe("Completed")
+    const warnings = job.log.filter(line => line.includes("Retention cleanup is paused"))
+    expect(warnings).toHaveLength(1)
+    expect(warnings[0]).toContain(`Retention cleanup is paused because ${files} in the backup folder cannot be read. No older backups are deleted until this is fixed. Import the recovery key the files were made with, restore them from a copy, or remove files that cannot be recovered.`)
+    expect(warnings[0]).not.toMatch(/untrusted-time|\.json/)
+    const folders = new Set((await store.list(account, CONTAINER)).map(blob => blob.name.split("/")[0]))
+    expect([...folders].sort()).toEqual([OLD, "backup-2026-09-24-120000"])
+    expect((await store.list(account, LARGE_BACKUP_CONTAINER)).map(blob => blob.name)).toContain(`${companion}/metadata.json`)
+  })
+
+  it("keeps the named retention warning for an unavailable backup and still saves the new backup", async () => {
     const { store, dir } = await setup()
     await backup(store, OLD)
     await backup(store, NEW)
@@ -290,6 +348,26 @@ describe("damaged local backup files", () => {
     // The expired backup is still there, next to the one just written.
     const folders = new Set((await store.list(account, CONTAINER)).map((blob) => blob.name.split("/")[0]))
     expect([...folders].sort()).toEqual([OLD, NEW, "backup-2026-09-24-120000"])
+  })
+})
+
+describe("storage damage errors", () => {
+  it.each([
+    ["3", 3],
+    [undefined, undefined],
+    ["junk", undefined],
+    ["3files", undefined],
+    ["0", undefined],
+    ["-1", undefined],
+    ["1.5", undefined],
+    ["1e2", undefined],
+    ["9007199254740993", undefined],
+  ] as const)("reads an unreadable-file count only from a positive integer header (%s)", async (header, expected) => {
+    const headers = new Headers({ "x-ms-error-code": "InventoryIncomplete" })
+    if (header !== undefined) headers.set("x-tenuvault-unreadable-files", header)
+    const failure = await storageFailure(new Response("<Message>Inventory is incomplete.</Message>", { status: 409, headers }), account)
+    expect(failure).toBeInstanceOf(InventoryDamagedError)
+    expect(failure).toMatchObject({ inventoryIncomplete: true, unreadableFiles: expected, message: "Inventory is incomplete." })
   })
 })
 

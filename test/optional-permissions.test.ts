@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest"
-import { optionalPermissionStatus } from "../src/shared/services/optional-permissions"
+import { readFileSync } from "node:fs"
+import { describe, expect, it, vi } from "vitest"
+import { OPTIONAL_PERMISSIONS, optionalPermissionStatus } from "../src/shared/services/optional-permissions"
 
 describe("optional permissions", () => {
   it("reports each optional permission from a delegated token, counting ReadWrite as Read", () => {
@@ -26,5 +27,23 @@ describe("optional permissions", () => {
   it("cannot judge an unreadable or app-only token", () => {
     expect(optionalPermissionStatus(undefined).every((entry) => entry.granted === null)).toBe(true)
     expect(optionalPermissionStatus({ kind: "application", permissions: new Set(["AuditLog.Read.All"]) }).every((entry) => entry.granted === null)).toBe(true)
+  })
+
+  it("lists user restore only in the expanded lab scope", async () => {
+    expect(OPTIONAL_PERMISSIONS.some(entry => entry.id === "userRestore")).toBe(false)
+    vi.resetModules(); vi.stubGlobal("__TV_LAB_EXPANDED_ENTRA__", true)
+    try {
+      const lab = await import("../src/shared/services/optional-permissions")
+      expect(lab.OPTIONAL_PERMISSIONS.find(entry => entry.id === "userRestore")).toEqual({ id: "userRestore", label: "User restore (restore deleted users from the Entra recycle bin)", permissions: ["User.DeleteRestore.All"], setupSwitch: "-IncludeUserRestore" })
+      expect(lab.optionalPermissionStatus({ kind: "delegated", permissions: new Set(["User.DeleteRestore.All"]) }).find(entry => entry.id === "userRestore")).toMatchObject({ granted: true, missing: [] })
+      expect(lab.optionalPermissionStatus({ kind: "delegated", permissions: new Set() }).find(entry => entry.id === "userRestore")).toMatchObject({ granted: false, missing: ["User.DeleteRestore.All"] })
+    } finally { vi.unstubAllGlobals(); vi.resetModules() }
+  })
+
+  it("has the -IncludeUserRestore setup switch add User.DeleteRestore.All, and nothing else", () => {
+    const script = readFileSync(new URL("../resources/New-TenuVaultDesktopApp.ps1", import.meta.url), "utf8")
+    expect(script).toContain("[switch]$IncludeUserRestore")
+    expect(script).toContain(".PARAMETER IncludeUserRestore")
+    expect(script).toContain('if ($IncludeUserRestore) { $optional += "User.DeleteRestore.All" }')
   })
 })
