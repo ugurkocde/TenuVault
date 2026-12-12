@@ -8,6 +8,20 @@ import * as fv12 from "./fv-12-services-permissions.mjs"
 import * as fv13 from "./fv-13-local-storage.mjs"
 import * as fv38 from "./fv-38-backup-history.mjs"
 import * as fv40 from "./fv-40-stored-installers.mjs"
+import * as fv18 from "./fv-18-change-reports.mjs"
+import * as fv20 from "./fv-20-native-assessment.mjs"
+import * as fv21 from "./fv-21-custom-baselines.mjs"
+import * as fv22 from "./fv-22-settings-explorer.mjs"
+import * as fv23 from "./fv-23-connected-tenants.mjs"
+import * as fv26 from "./fv-26-audit-log.mjs"
+import * as fv27 from "./fv-27-settings-transfer.mjs"
+import * as fv28 from "./fv-28-licensing.mjs"
+import * as fv43 from "./fv-43-oib-existing-deployment.mjs"
+import * as fv44 from "./fv-44-oib-assignments.mjs"
+import * as fv45 from "./fv-45-oib-validation.mjs"
+import * as fv46 from "./fv-46-policy-pack-comparison.mjs"
+import * as fv47 from "./fv-47-restore-write-history.mjs"
+import * as fv48 from "./fv-48-fleet-health.mjs"
 
 /** @import { ScenarioRegistryEntry } from "../types.ts" */
 /** @import { CaptureContext, FixtureBundle } from "../lib/electron-host.mjs" */
@@ -87,6 +101,104 @@ export const SCENARIO_REGISTRY = Object.freeze([
     appRoute: "/portal/app-backup/versions",
     loadFixture: fv40.loadFixture,
     runSteps: fv40.runSteps,
+  },
+  {
+    spec: fv18.scenario,
+    docsSurface: "docs-site/src/content/docs/reports.md",
+    appRoute: "/portal/reports/changes",
+    loadFixture: fv18.loadFixture,
+    runSteps: fv18.runSteps,
+  },
+  {
+    spec: fv20.scenario,
+    docsSurface: "docs-site/src/content/docs/baselines/frameworks.md",
+    appRoute: "/portal/frameworks/nist-csf",
+    loadFixture: fv20.loadFixture,
+    runSteps: fv20.runSteps,
+  },
+  {
+    spec: fv21.scenario,
+    docsSurface: "docs-site/src/content/docs/baselines/custom-baselines.md",
+    appRoute: "/portal/baselines",
+    loadFixture: fv21.loadFixture,
+    runSteps: fv21.runSteps,
+  },
+  {
+    spec: fv22.scenario,
+    docsSurface: "docs-site/src/content/docs/baselines/settings-explorer.md",
+    appRoute: "/portal/settings-explorer",
+    loadFixture: fv22.loadFixture,
+    runSteps: fv22.runSteps,
+  },
+  {
+    spec: fv23.scenario,
+    docsSurface: "docs-site/src/content/docs/tenants.md",
+    appRoute: "/portal/tenants",
+    loadFixture: fv23.loadFixture,
+    runSteps: fv23.runSteps,
+  },
+  {
+    spec: fv26.scenario,
+    docsSurface: "docs-site/src/content/docs/audit-log.md",
+    appRoute: "/portal/audit",
+    loadFixture: fv26.loadFixture,
+    runSteps: fv26.runSteps,
+  },
+  {
+    spec: fv27.scenario,
+    docsSurface: "docs-site/src/content/docs/getting-started/multiple-admins.md",
+    appRoute: "/portal/settings?section=transfer",
+    loadFixture: fv27.loadFixture,
+    runSteps: fv27.runSteps,
+  },
+  {
+    spec: fv28.scenario,
+    docsSurface: "docs-site/src/content/docs/licensing/manage.md",
+    appRoute: "/license",
+    loadFixture: fv28.loadFixture,
+    runSteps: fv28.runSteps,
+  },
+  {
+    spec: fv43.scenario,
+    docsSurface: "docs-site/src/content/docs/deploy.mdx",
+    appRoute: "/portal/oib/manage/existing",
+    loadFixture: fv43.loadFixture,
+    runSteps: fv43.runSteps,
+  },
+  {
+    spec: fv44.scenario,
+    docsSurface: "docs-site/src/content/docs/deploy.mdx",
+    appRoute: "/portal/oib/manage/assignments",
+    loadFixture: fv44.loadFixture,
+    runSteps: fv44.runSteps,
+  },
+  {
+    spec: fv45.scenario,
+    docsSurface: "docs-site/src/content/docs/baselines/quick-start.md",
+    appRoute: "/portal/oib/validate",
+    loadFixture: fv45.loadFixture,
+    runSteps: fv45.runSteps,
+  },
+  {
+    spec: fv46.scenario,
+    docsSurface: "docs-site/src/content/docs/baselines/frameworks.md",
+    appRoute: "/portal/frameworks/ncsc-dsg",
+    loadFixture: fv46.loadFixture,
+    runSteps: fv46.runSteps,
+  },
+  {
+    spec: fv47.scenario,
+    docsSurface: "docs-site/src/content/docs/restore/limitations.md",
+    appRoute: "/portal/settings?section=storage",
+    loadFixture: fv47.loadFixture,
+    runSteps: fv47.runSteps,
+  },
+  {
+    spec: fv48.scenario,
+    docsSurface: "docs-site/src/content/docs/tenants.md",
+    appRoute: "/portal/overview",
+    loadFixture: fv48.loadFixture,
+    runSteps: fv48.runSteps,
   },
 ])
 

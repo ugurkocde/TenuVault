@@ -6,15 +6,17 @@ export const storageAccountName = "tvlocal-contoso-demo"
 export const clockSeed = "2026-12-09T10:00:00.000Z"
 
 // Serialized into Electron. The arguments bind only the synthetic IDs and seed.
-/** @returns {FixtureHandlers} */
-export function installManualBackup() {
-  const tenantId = "11111111-2222-4333-8444-555555555551"
-  const clientId = "11111111-2222-4333-8444-555555555552"
-  const storageAccountName = "tvlocal-contoso-demo"
+/** @param {{tenantId: string, clientId: string, storageAccountName: string, tenantName: string, domain: string, username: string}} [identity] @returns {FixtureHandlers} */
+export function installManualBackup(identity) {
+  const tenantId = identity?.tenantId ?? "11111111-2222-4333-8444-555555555551"
+  const clientId = identity?.clientId ?? "11111111-2222-4333-8444-555555555552"
+  const storageAccountName = identity?.storageAccountName ?? "tvlocal-contoso-demo"
+  const tenantName = identity?.tenantName ?? "Contoso Demo"
+  const domain = identity?.domain ?? "contoso.example"
   const clockSeed = "2026-12-09T10:00:00.000Z"
-  const account = { tenantId, clientId, username: "admin@contoso.example", name: "Demo Admin" }
+  const account = { tenantId, clientId, username: identity?.username ?? "admin@contoso.example", name: "Demo Admin" }
   const tenant = {
-    id: 1, name: "Contoso Demo", domain: "contoso.example", status: "healthy", tags: [], configCount: 34,
+    id: 1, name: tenantName, domain, status: "healthy", tags: [], configCount: 34,
     users: 0, devices: 0, policies: { compliance: 0, configuration: 34, apps: 0 },
     credentials: { tenantId, appId: clientId, clientSecret: "tenuvault-desktop-delegated-auth" },
     resources: { subscriptionId: "local", resourceGroupName: "local", storageAccountName, automationAccountName: "" },
@@ -182,7 +184,7 @@ export function installManualBackup() {
       if (postBody(request).backupId !== jobId || polls < 3) throw new Error("Unknown completed demo backup.")
       return { changes, unknownTypes: [unread] }
     },
-    "/api/fetch-tenant-details": () => ({ organization: { id: tenantId, displayName: "Contoso Demo" } }),
+    "/api/fetch-tenant-details": () => ({ organization: { id: tenantId, displayName: tenantName } }),
   }
   return { ipcHandlers, apiRoutes, storage }
 }
