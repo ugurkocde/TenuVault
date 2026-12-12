@@ -41,6 +41,8 @@ export function installAlertDeliveries() {
     "auth:connection": () => ({ ...account, graphScopes: [] }),
     "auth:tenuvaultAppAvailable": () => true,
     "license:status": () => license,
+    "mcp:pendingAction": () => [],
+    "mcp:status": () => ({ enabled: false, serverRunning: false, pendingCount: 0, mode: "read-only" }),
     "services:status": () => ({ tenantId, modules, needsAccess: [], checkedAt: clockSeed }),
     "health:check": () => health,
     "health:report": () => health,
