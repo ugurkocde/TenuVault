@@ -2,14 +2,33 @@
 // Page title with the frontmatter description as a muted subtitle directly under it.
 // The id must stay "_top": Starlight's skip link and table of contents point at it.
 import oibMark from "../assets/oib-mark.svg?raw";
+import WalkthroughVideo from "./WalkthroughVideo.astro";
+import { walkthroughFor } from "../lib/walkthroughs";
 const route = Astro.locals.starlightRoute;
 const { title, description } = route.entry.data;
+// Published by .github/workflows/docs-videos.yml. A page shows at most one walkthrough.
+const walkthrough = walkthroughFor(route.entry.filePath);
 // The OpenIntuneBaseline page carries the OIB glyph, drawn in the title colour.
 const showOibMark = route.entry.id.replace(/\.mdx?$/, "") === "baselines/quick-start";
 ---
 
 <h1 id="_top">{showOibMark && <span class="oib-mark" aria-hidden="true" set:html={oibMark} />}{title}</h1>
 {description && <p class="page-description">{description}</p>}
+{walkthrough && (
+	<div class="page-walkthrough">
+		<WalkthroughVideo
+			title={walkthrough.title}
+			videoUrl={walkthrough.videoUrl}
+			posterUrl={walkthrough.posterUrl}
+			captionsUrl={walkthrough.captionsUrl}
+			transcriptMarkdown={walkthrough.transcriptMarkdown}
+			disclosureBadge={walkthrough.disclosureBadge}
+			disclosureLine={walkthrough.disclosureLine}
+			aspectRatio={walkthrough.aspectRatio}
+			showHeading={false}
+		/>
+	</div>
+)}
 
 <style>
 	.oib-mark {
@@ -37,6 +56,9 @@ const showOibMark = route.entry.id.replace(/\.mdx?$/, "") === "baselines/quick-s
 		line-height: 1.55;
 		color: var(--sl-color-gray-3);
 		text-wrap: pretty;
+	}
+	.page-walkthrough {
+		margin-top: 1.5rem;
 	}
 	@media (max-width: 49.99rem) {
 		.page-description {

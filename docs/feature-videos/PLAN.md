@@ -13,7 +13,7 @@ To keep this plan verifiable against the repository without unverified live API 
 - **Known Gate:** Constraint or behavior verified directly in source code or checked-in tooling.
 - **Unknown Gate:** Runtime, portal, cloud, or publishing behavior that cannot be verified offline and must be validated before or during protected live runs.
 
-**Azure Storage v2** is the one confirmed video. The owner approved the local edit, and PR #508 merged the recorder, editor and three stills. The MP4 stays outside Git. Per the Dec 9 decisions (§7), the approved navy v2 stays intact as a **historical hybrid** artifact and guide for timeline structure and repeatability. The other **52** rows are marked **Not recorded** because the repository and supplied artifacts contain no confirmed video for them. Publication status for v2 is unverified. **Batch 1 is held entirely (`lock_and_batch1` superseded), and future rollout is paused until explicitly asked.**
+**Azure Storage v2** is the one confirmed video. The owner approved the local edit, and PR #508 merged the recorder, editor and three stills. The MP4 stays outside Git. Per the Dec 9 decisions (§7), the approved navy v2 stays intact as a **historical hybrid** artifact and guide for timeline structure and repeatability. The other **52** rows are marked **Not recorded** because the repository and supplied artifacts contain no confirmed video for them. Publication status for v2 is unverified. Batch 1 was held until Dec 13, 2026, when the owner asked to publish the nine offline walkthroughs and FV-01 to the docs (see §8).
 
 *Excluded disabled catalog entry:* `cis-controls` (`src/shared/frameworks/catalog.ts`) is currently disabled (`"CIS comparisons are coming soon."`) on `main` and is excluded from the 53 active feature rows until shipped.
 
@@ -254,7 +254,7 @@ When the owner explicitly authorizes resuming rollout (currently paused; `lock_a
 
 ## 7. Dec 9 Decisions (Locked)
 
-The owner locked these seven production decisions on **Dec 9, 2026**. The rollout remains on hold as described in §6.
+The owner locked these seven production decisions on **Dec 9, 2026**. The hold described in §6 was lifted for the docs walkthroughs on Dec 13, 2026 (§8).
 
 1. **Hosting & `docs-site/` Embedding:**
    - Host published MP4, poster, and WebVTT bundles on an **object store / CDN with immutable versioned assets** embedded in `docs-site/`, keeping video binaries **out of Git** (`tools/setup-videos/.gitignore`).
@@ -285,3 +285,12 @@ The owner locked these seven production decisions on **Dec 9, 2026**. The rollou
 
 7. **Audio & Caption Language Baseline:**
    - Keep all masters **silent (`-an`) in English** with **WebVTT (`.vtt`), SRT (`.srt`), and Markdown transcript (`-transcript.md`)** derived from the shared edit timeline (so additional caption locales can be added offline later without re-encoding MP4s).
+
+## 8. Docs Publication (Dec 13, 2026)
+
+The owner asked to publish the offline walkthroughs (FV-03, FV-04, FV-05, FV-08, FV-11, FV-12, FV-13, FV-38, FV-40) and FV-01 on the docs pages.
+
+- **Store:** Vercel Blob store `tenuvault-docs-videos` (public, fra1), connected to the `tenuvault-docs` project. Files live under `walkthroughs/<slug>/<first 16 hex of the video SHA-256>/`, are never overwritten and are cached for a year.
+- **Pipeline:** `.github/workflows/docs-videos.yml`, run by hand. It records the chosen fixture scenarios, uploads each landscape export as a `walkthrough-<id>` artifact (video, captions, poster, transcript, cut boundary stills, embed stills) and waits for approval in the `docs-videos` environment. That approval is the human publication gate. After approval `.github/scripts/docs-videos.mjs` uploads the files, checks each public URL for HTTP 200, content type, CORS and SHA-256, and opens a pull request that updates `docs-site/src/data/walkthroughs.json`.
+- **Embed:** the docs `PageTitle` override renders `WalkthroughVideo` under the description of the page named by the scenario's `docsSurface`. One walkthrough per page.
+- **Live scenarios:** FV-01 records the live Azure Portal and cannot run in CI. Publish its approved v2 export by writing a `walkthrough.json` beside the files and running `docs-videos.mjs publish` locally with the store token.

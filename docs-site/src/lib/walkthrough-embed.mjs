@@ -308,7 +308,7 @@ export function renderWalkthroughEmbed({
   ${disclosure}
   <div class="tv-walkthrough-player">
     <div id="walkthrough-stage" class="tv-walkthrough-stage" data-aspect-ratio="${aspectRatio}">
-      <video id="walkthrough-video" aria-label="${escapeHtml(title)}" muted playsinline preload="auto" poster="${escapeHtml(posterUrl)}" width="${width}" height="${height}">
+      <video id="walkthrough-video" aria-label="${escapeHtml(title)}" muted playsinline preload="metadata" crossorigin="anonymous" poster="${escapeHtml(posterUrl)}" width="${width}" height="${height}">
         <source src="${escapeHtml(videoUrl)}" type="video/mp4">
         <track id="walkthrough-captions" kind="captions" srclang="en" label="English" src="${escapeHtml(captionsUrl)}" default>
       </video>

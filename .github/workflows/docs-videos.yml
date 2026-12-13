@@ -1,0 +1,152 @@
+name: Docs videos
+
+# Records the offline setup walkthroughs, waits for a reviewer to approve them in the docs-videos
+# environment, uploads them to the tenuvault-docs-videos Blob store and opens a pull request that
+# adds them to docs-site/src/data/walkthroughs.json. Review the walkthrough-* artifacts (video,
+# captions, poster, cut boundary stills and embed stills) before approving. See docs/feature-videos/PLAN.md.
+on:
+  workflow_dispatch:
+    inputs:
+      scenarios:
+        description: Offline scenarios to record and publish, separated by spaces
+        type: string
+        default: FV-03 FV-04 FV-05 FV-08 FV-11 FV-12 FV-13 FV-38 FV-40
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-videos
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: Plan scenarios
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      scenarios: ${{ steps.plan.outputs.scenarios }}
+    steps:
+      - id: plan
+        env:
+          SCENARIOS: ${{ inputs.scenarios }}
+        run: |
+          set -euo pipefail
+          read -ra ids <<< "$SCENARIOS"
+          test "${#ids[@]}" -gt 0
+          for id in "${ids[@]}"; do
+            [[ "$id" =~ ^FV-[0-9]{2}$ ]] || { echo "::error::Invalid scenario ID: $id"; exit 1; }
+          done
+          printf 'scenarios=%s\n' "$(printf '%s\n' "${ids[@]}" | sort -u | jq -Rnc '[inputs]')" >> "$GITHUB_OUTPUT"
+
+  record:
+    name: Record ${{ matrix.scenario }}
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: ${{ fromJSON(needs.plan.outputs.scenarios) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+
+      - name: Set up the setup video toolchain
+        uses: ./.github/actions/setup-videos-env
+
+      - name: Build
+        run: npm run build
+
+      - name: Capture, edit and verify the landscape walkthrough
+        timeout-minutes: 35
+        env:
+          TV_VIDEO_REQUIRE_BUILT_APP: '1'
+          ID: ${{ matrix.scenario }}
+        run: |
+          set -euo pipefail
+          docs_file=$(node tools/setup-videos/cli.mjs list | awk -v id="$ID" '$1 == id { print $NF }')
+          mode=$(node tools/setup-videos/cli.mjs list | awk -v id="$ID" '$1 == id { for (i = 1; i <= NF; i++) if ($i ~ /^\(.*\)$/) print $i }')
+          test -n "$docs_file" || { echo "::error::$ID is not a registered scenario"; exit 1; }
+          test "$mode" = "(fixture)" || { echo "::error::$ID records a live service and cannot run in CI. Publish it from a reviewed local export."; exit 1; }
+          cap="$RUNNER_TEMP/video/capture"
+          pub="$RUNNER_TEMP/video/walkthrough"
+          ev="$pub/review"
+          node tools/setup-videos/cli.mjs record "$ID" --out "$cap"
+          node tools/setup-videos/cli.mjs edit "$ID" --manifest "$cap/capture-manifest.json" --out "$pub" --aspect 16:9
+          node tools/setup-videos/cli.mjs verify "$ID" --dir "$pub" --manifest "$cap/capture-manifest.json" --aspect 16:9 \
+            --desktop-still "$ev/desktop-embed.png" --mobile-still "$ev/mobile-embed.png" \
+            --desktop-cues-dir "$ev/desktop-cues" --mobile-cues-dir "$ev/mobile-cues"
+          node .github/scripts/docs-videos.mjs describe "$pub" "$ID" "$docs_file"
+          cat "$pub/walkthrough.json"
+
+      # The artifact is what the reviewer approves. Raw captures stay on the runner.
+      - name: Upload the walkthrough for review
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: walkthrough-${{ matrix.scenario }}
+          path: ${{ runner.temp }}/video/walkthrough
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    name: Publish to the docs
+    needs: [plan, record]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # Required reviewers on this environment are the human publication gate.
+    environment: docs-videos
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: .github/scripts/package-lock.json
+
+      - name: Install the Vercel Blob client
+        run: npm ci --prefix .github/scripts --ignore-scripts --no-audit --no-fund
+
+      - name: Download the approved walkthroughs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: walkthrough-*
+          path: ${{ runner.temp }}/walkthroughs
+
+      - name: Upload to Vercel Blob and update the manifest
+        env:
+          BLOB_READ_WRITE_TOKEN: ${{ secrets.DOCS_VIDEOS_BLOB_READ_WRITE_TOKEN }}
+        run: node .github/scripts/docs-videos.mjs publish "$RUNNER_TEMP/walkthroughs" docs-site/src/data/walkthroughs.json
+
+      # Pull requests opened with the workflow token do not start CI. Close and reopen it to run the checks.
+      - name: Open the docs pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_BRANCH: ${{ github.event.repository.default_branch }}
+          SCENARIOS: ${{ join(fromJSON(needs.plan.outputs.scenarios), ' ') }}
+        run: |
+          set -euo pipefail
+          manifest=docs-site/src/data/walkthroughs.json
+          if git diff --quiet -- "$manifest"; then
+            echo "The docs already list these walkthroughs."
+            exit 0
+          fi
+          branch="docs/walkthrough-videos-$GITHUB_RUN_ID"
+          title="docs: publish walkthrough videos"
+          git switch -c "$branch"
+          git add -- "$manifest"
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -m "$title" -m "Recorded and approved in $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          git push origin "HEAD:refs/heads/$branch"
+          body=$(printf '%s\n\n%s\n\n%s\n' \
+            "Adds the approved walkthrough videos for $SCENARIOS to the docs. Recorded and approved in $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID." \
+            "The files are on the tenuvault-docs-videos Blob store under versioned paths. Check the Vercel preview of the docs pages before merging." \
+            "This pull request was opened by the workflow token, so CI does not start on its own. Close and reopen it to run the checks.")
+          gh pr create --base "$BASE_BRANCH" --head "$branch" --title "$title" --body "$body"
