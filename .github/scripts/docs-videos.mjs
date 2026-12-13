@@ -6,7 +6,7 @@
  *
  * describe writes walkthrough.json into a `tools/setup-videos` export directory, taking the title
  * and disclosure from its landscape timeline. A hand-made walkthrough.json works the same way, for
- * videos recorded outside CI such as the Azure storage setup.
+ * a reviewed export recorded outside CI.
  *
  * publish uploads each walkthrough's video, captions and poster under walkthroughs/<slug>/<hash>/,
  * where <hash> comes from the video bytes, so a published URL never changes and an existing object is

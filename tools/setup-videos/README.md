@@ -41,6 +41,33 @@ The Portal creates the resource group with a unique run tag in the **Resource gr
 
 The stills directory includes chapter PNGs and `recording-metadata.json` with timecodes, video properties, and verification results. A failed run discards its staged media. If Azure refuses a cleanup operation, the error names the operation so you can check the development subscription before rerunning.
 
+## Record FV-01 with the scenario engine
+
+`cli.mjs record FV-01` records the same Portal workflow as a scenario capture, so the walkthrough goes through `edit`, `cut-vertical` and `verify` like the offline scenarios and publishes through `.github/workflows/docs-videos.yml`. It uses the same Azure CLI checks, Portal sign-in with recording off, identifier masking and cleanup as `record-azure-storage-setup.mjs`, and it also replaces any other GUID the Portal shows, such as deployment correlation IDs, with the zero GUID. The desktop part runs the offline fixture app: **Settings → Sign-in → Change storage**, the new storage account, **Check access** (the access result comes from the fixture) and **Save**.
+
+```bash
+export AZURE_DEV_TENANT_ID='your-development-tenant-id'
+node tools/setup-videos/cli.mjs record FV-01 --out "$capture_dir" [--location westeurope] [--rg tenuvault-backup-rg]
+node tools/setup-videos/cli.mjs edit FV-01 --manifest "$capture_dir/capture-manifest.json" --out "$export_dir"
+node tools/setup-videos/cli.mjs verify FV-01 --dir "$export_dir" --manifest "$capture_dir/capture-manifest.json"
+```
+
+Each scenario step keeps only its on-screen work. Navigation, Azure validation, the storage deployment and the switch to TenuVault happen before a step is ready and are cut. The capture warns when the landscape edit would fall outside 120 to 180 seconds. After recording it verifies the storage settings and both role assignments with Azure CLI and refuses to publish the capture if any check or any cleanup fails.
+
+### Service principal for CI
+
+In GitHub Actions the FV-01 leg runs in the `docs-videos-azure` environment and signs in with `az login --service-principal` from the `AZURE_RECORDER_CLIENT_ID`, `AZURE_RECORDER_CLIENT_SECRET`, `AZURE_RECORDER_TENANT_ID` and `AZURE_RECORDER_SUBSCRIPTION_ID` secrets. Use a dedicated development tenant and subscription. The service principal needs:
+
+| Where | Permission | Used for |
+| --- | --- | --- |
+| Microsoft Graph (application) | `Organization.Read.All` | Read `/organization` for the tenant name and verified domains the overlay masks. |
+| Microsoft Graph (application) | `Group.ReadWrite.All`, or `Group.Read.All` with `Group.Create` | Find the `TenuVault Intune Admins` security group and create it on the first run. |
+| Microsoft Graph (application) | `GroupMember.ReadWrite.All` | Add the temporary Portal user to the group. |
+| Microsoft Graph (application) | `User.ReadWrite.All` | Create the temporary Portal user and delete it afterwards. |
+| Azure RBAC, subscription scope | **Owner**, or **Contributor** with **User Access Administrator** | Create, check and delete the tagged resource group, read the storage account and its role assignments, and grant and remove the temporary user's subscription **Owner** assignment, which the Portal user needs to create the account and assign both storage roles. |
+
+The temporary user enrolls a third-party authenticator app through the TOTP flow in `lib/portal-auth.mjs` before recording starts, so the tenant must allow software OATH tokens, and Conditional Access or Identity Protection must not block a new user signing in from GitHub-hosted runner addresses. If the job is cancelled before the recorder cleans up, a final workflow step deletes resource groups tagged `tenuvault-recording-run` and users named `tv-video-user-*`. A subscription **Owner** assignment for a deleted user can remain and shows as an unknown principal. Remove it by hand.
+
 ## Regenerate the v2 publication edit
 
 From the repository root, run the offline edit with Node.js, FFmpeg with `drawtext` and `libx264`, ffprobe, and DejaVu Sans available through Fontconfig (`fc-match`). No Azure session is needed.

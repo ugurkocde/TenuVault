@@ -154,13 +154,14 @@ test("scenario registry exposes the executable Batch 1 walkthroughs", () => {
   assert.notEqual(backup.appRoute, alerts.appRoute)
   assert.notEqual(backup.loadFixture, alerts.loadFixture)
   assert.notEqual(backup.runSteps, alerts.runSteps)
-  assert.throws(() => getExecutableScenario("FV-01"), /FV-01 is read-only/)
+  assert.throws(() => getExecutableScenario("FV-01"), /FV-01 records a live service/)
 })
 
-test("the CI batches capture every executable walkthrough exactly once", async () => {
+test("the CI batches capture every offline walkthrough exactly once", async () => {
   const workflow = await readFile(join(repoRoot, ".github/workflows/ci.yml"), "utf8")
   const batches = [...workflow.matchAll(/^ +scenarios: (.+)$/gm)].map(match => match[1].trim().split(/\s+/))
-  const expected = SCENARIO_REGISTRY.filter(entry => !entry.readOnly).map(entry => entry.spec.id)
+  // Live scenarios (FV-01) need Azure and run only in the docs videos workflow.
+  const expected = SCENARIO_REGISTRY.filter(entry => !entry.readOnly && !entry.captureLive).map(entry => entry.spec.id)
   assert.deepEqual(batches.flat().sort(), expected.sort())
 })
 

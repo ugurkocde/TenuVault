@@ -9,14 +9,14 @@ import { resolvePinnedFonts } from "./lib/theme-tokens.mjs"
 import { verifyMediaToolchain } from "./lib/toolchain.mjs"
 import { verifyExport } from "./lib/verify-export.mjs"
 import { checkFv01PrivateParity } from "./scenarios/fv-01-azure-storage.mjs"
-import { findScenarioEntry, getExecutableScenario, listScenarios, SCENARIO_REGISTRY } from "./scenarios/registry.mjs"
+import { findScenarioEntry, getRecordableScenario, listScenarios, SCENARIO_REGISTRY } from "./scenarios/registry.mjs"
 
 /** @import { AspectRatio, CaptureManifest, ScenarioSpec } from "./types.ts" */
 
 const commands = {
   list: {},
   validate: {},
-  record: { out: { type: "string" } },
+  record: { out: { type: "string" }, location: { type: "string" }, rg: { type: "string" } },
   edit: { manifest: { type: "string" }, out: { type: "string" }, aspect: { type: "string" }, "base-name": { type: "string" } },
   "cut-vertical": { manifest: { type: "string" }, out: { type: "string" }, "base-name": { type: "string" } },
   verify: {
@@ -31,7 +31,8 @@ const help = `Usage: node tools/setup-videos/cli.mjs <command>
 
   list
   validate [scenarioId]
-  record <scenarioId> --out <dir>
+  record <scenarioId> --out <dir> [--location <region>] [--rg <name>]
+      --location and --rg apply to live scenarios (FV-01). Defaults: westeurope, tenuvault-backup-rg.
   edit <scenarioId> --manifest <path> --out <dir> [--aspect 16:9|9:16] [--base-name <name>]
   cut-vertical <scenarioId> --manifest <path> --out <dir> [--base-name <name>]
   verify <scenarioId> --dir <outputDir> --manifest <path> [--aspect 16:9|9:16] [--base-name <name>]
@@ -115,11 +116,15 @@ async function main(args) {
       }
       break
     case "record": {
-      const { spec, loadFixture, runSteps } = getExecutableScenario(required(id, "scenarioId"))
-      const result = await captureFixtureScenario({
-        spec, fixture: loadFixture(), runSteps, outputDir: required(value("out"), "--out"),
-      })
-      console.log(`${spec.id} captured ${result.manifest.totalFrames} frames. ${result.manifestPath}`)
+      const entry = getRecordableScenario(required(id, "scenarioId"))
+      const outputDir = required(value("out"), "--out")
+      const location = value("location")
+      const resourceGroup = value("rg")
+      if (entry.kind === "fixture" && (location || resourceGroup)) throw new Error("--location and --rg apply only to live scenarios.")
+      const result = entry.kind === "live"
+        ? await entry.captureLive({ outputDir, location, resourceGroup })
+        : await captureFixtureScenario({ spec: entry.spec, fixture: entry.loadFixture(), runSteps: entry.runSteps, outputDir })
+      console.log(`${entry.spec.id} captured ${result.manifest.totalFrames} frames. ${result.manifestPath}`)
       break
     }
     case "edit":

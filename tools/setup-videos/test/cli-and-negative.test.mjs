@@ -342,7 +342,7 @@ test("an interrupted CLI edit removes staging and lock files and can be retried"
   await assert.rejects(exec(process.execPath, [cli, "verify", spec.id, "--dir", outputDir]), /Missing --manifest/)
 })
 
-test("CLI lists and validates the registry and refuses to record read-only FV-01", async t => {
+test("CLI lists and validates the registry and refuses to record FV-01 without its tenant pin", async t => {
   const root = await mkdtemp(join(tmpdir(), "tenuvault-cli-registry-"))
   t.after(() => rm(root, { force: true, recursive: true }))
   const [listed, validated] = await Promise.all([
@@ -352,6 +352,10 @@ test("CLI lists and validates the registry and refuses to record read-only FV-01
   const ids = ["FV-01", "FV-03", "FV-04", "FV-05", "FV-08", "FV-11", "FV-12", "FV-13", "FV-38", "FV-40"]
   assert.deepEqual(listed.stdout.trim().split("\n").map(line => line.split(/\s+/)[0]), ids)
   assert.deepEqual(validated.stdout.trim().split("\n"), ids.map(id => id + " valid"))
-  await assert.rejects(exec(process.execPath, [cli, "record", "FV-01", "--out", root]), /FV-01 is read-only/)
+  // The live runner checks AZURE_DEV_TENANT_ID before Linux, the display or any Azure CLI call.
+  const env = { ...process.env }
+  delete env.AZURE_DEV_TENANT_ID
+  await assert.rejects(exec(process.execPath, [cli, "record", "FV-01", "--out", root], { env }), /Set AZURE_DEV_TENANT_ID/)
+  await assert.rejects(exec(process.execPath, [cli, "record", "FV-04", "--out", root, "--rg", "other-rg"]), /apply only to live scenarios/)
   assert.deepEqual(await readdir(root), [])
 })
