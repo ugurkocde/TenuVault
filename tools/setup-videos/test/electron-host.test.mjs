@@ -157,12 +157,14 @@ test("scenario registry exposes the executable Batch 1 walkthroughs", () => {
   assert.throws(() => getExecutableScenario("FV-01"), /FV-01 records a live service/)
 })
 
-test("the CI batches capture every offline walkthrough exactly once", async () => {
-  const workflow = await readFile(join(repoRoot, ".github/workflows/ci.yml"), "utf8")
-  const batches = [...workflow.matchAll(/^ +scenarios: (.+)$/gm)].map(match => match[1].trim().split(/\s+/))
-  // Live scenarios (FV-01) need Azure and run only in the docs videos workflow.
+test("the local check captures every offline walkthrough", async () => {
+  // docker/run.sh check records every scenario that cli.mjs list marks (fixture).
+  const runScript = await readFile(join(repoRoot, "tools/setup-videos/docker/run.sh"), "utf8")
+  assert.match(runScript, /cli list \| awk '\/\\\(fixture\\\)\/ \{ print \$1 \}'/)
+  // Live scenarios (FV-01) need Azure and are recorded with local.mjs record.
   const expected = SCENARIO_REGISTRY.filter(entry => !entry.readOnly && !entry.captureLive).map(entry => entry.spec.id)
-  assert.deepEqual(batches.flat().sort(), expected.sort())
+  const checked = SCENARIO_REGISTRY.filter(entry => entry.spec.mode === "fixture").map(entry => entry.spec.id)
+  assert.deepEqual(checked.sort(), expected.sort())
 })
 
 const sha256 = /^[a-f0-9]{64}$/
