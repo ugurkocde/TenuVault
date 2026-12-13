@@ -665,10 +665,11 @@ async function captureFixture({ spec, fixture, runSteps, outputDir, signal }) {
           await prepare?.()
           await waitForReady(page, step.ready)
           await assertNoUnexpectedCalls()
-          // Give Chromium a paint opportunity before waiting for a fresh X11 sample.
+          // Give Chromium a paint opportunity before waiting for a fresh X11 sample. Busy CI runners
+          // throttle animation frames on the Xvfb window, so allow well over the usual two frames.
           await page.waitForFunction(
             () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)))),
-            undefined, { timeout: 2000 },
+            undefined, { timeout: 10_000 },
           )
           const readyFrame = await mark("ready", { readyOk: true, spinnerCount: 0 })
           /** @type {Rect | undefined} */
