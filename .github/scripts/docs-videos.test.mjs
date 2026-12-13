@@ -1,10 +1,10 @@
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
-import { describeExport, mergeManifest, publishWalkthrough, validateDescriptor } from "./docs-videos.mjs"
+import { describeExport, mergeManifest, publishWalkthrough, validateDescriptor, walkthroughDirs } from "./docs-videos.mjs"
 
 const sha = (text) => createHash("sha256").update(text).digest("hex")
 
@@ -106,4 +106,16 @@ test("the manifest replaces entries by id and keeps one walkthrough per page", (
   assert.deepEqual(merged.walkthroughs.map(item => `${item.id} ${item.title}`), ["FV-04 new", "FV-05 FV-05"])
   assert.throws(() => mergeManifest(merged, [entry("FV-08", "src/content/docs/a.md")]), /one walkthrough/)
   assert.deepEqual(mergeManifest(undefined, []), { version: 1, walkthroughs: [] })
+})
+
+test("publish finds one artifact unpacked into the root and several in subfolders", () => {
+  const single = exportDir()
+  writeFileSync(join(single, "walkthrough.json"), "{}")
+  assert.deepEqual(walkthroughDirs(single), [single])
+  const root = mkdtempSync(join(tmpdir(), "docs-videos-root-"))
+  for (const name of ["walkthrough-FV-05", "walkthrough-FV-04", "review-FV-04"]) {
+    mkdirSync(join(root, name))
+    if (name.startsWith("walkthrough-")) writeFileSync(join(root, name, "walkthrough.json"), "{}")
+  }
+  assert.deepEqual(walkthroughDirs(root), [join(root, "walkthrough-FV-04"), join(root, "walkthrough-FV-05")])
 })

@@ -168,6 +168,13 @@ export function mergeManifest(manifest, entries) {
   return { version: 1, walkthroughs }
 }
 
+/** Export directories under root. A single downloaded artifact lands in root itself. */
+export function walkthroughDirs(root) {
+  if (existsSync(join(root, DESCRIPTOR))) return [root]
+  return readdirSync(root, { withFileTypes: true }).filter(entry => entry.isDirectory() && existsSync(join(root, entry.name, DESCRIPTOR)))
+    .map(entry => join(root, entry.name)).sort()
+}
+
 export function summary(entries) {
   return ["## Published walkthrough videos", "", ...entries.map(entry => `- ${entry.id} ${entry.title} on \`${entry.docsFile}\`: ${entry.videoUrl}`), ""].join("\n")
 }
@@ -199,8 +206,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
         multipart: true,
       }),
     }
-    const dirs = readdirSync(root, { withFileTypes: true }).filter(entry => entry.isDirectory() && existsSync(join(root, entry.name, DESCRIPTOR)))
-      .map(entry => join(root, entry.name)).sort()
+    const dirs = walkthroughDirs(root)
     if (!dirs.length) throw new Error(`No ${DESCRIPTOR} found under ${root}`)
     const entries = []
     for (const dir of dirs) entries.push(await publishWalkthrough({ dir, blob, fetchImpl: fetch }))

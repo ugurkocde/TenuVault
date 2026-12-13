@@ -2,6 +2,18 @@
   "version": 1,
   "walkthroughs": [
     {
+      "id": "FV-01",
+      "title": "Back up to Azure Storage",
+      "docsFile": "src/content/docs/getting-started/create-storage-account.md",
+      "aspectRatio": "16:9",
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-01-azure-storage/d0e77a8927339ca0/fv-01-azure-storage.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-01-azure-storage/d0e77a8927339ca0/fv-01-azure-storage-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-01-azure-storage/d0e77a8927339ca0/fv-01-azure-storage.vtt",
+      "transcriptMarkdown": "# Back up to Azure Storage\n\n**00:00:04.000** In the Azure Portal, create a dedicated resource group for TenuVault backups in your subscription.\n\n**00:00:17.467** Create a storage account in that group with Azure Blob Storage, Standard performance and locally redundant storage.\n\n**00:00:31.767** Keep the Hot tier, turn on seven-day soft delete, require HTTPS and TLS 1.2, and turn off anonymous access and shared keys.\n\n**00:00:49.533** Review the settings, then create the storage account.\n\n**00:00:56.000** On the storage account, assign Storage Blob Data Contributor and Reader to the TenuVault Intune Admins group.\n\n**00:01:48.967** In TenuVault, open Settings, Sign-in, then Change storage. Choose the storage account and select Check access.\n\n**00:01:58.900** Save the choice. New backups for this tenant go to the storage account.\n",
+      "videoSha256": "d0e77a8927339ca00d58891e33eee2066ebe2fc4f636c589325ba8fcc5749f26",
+      "publishedAt": "2026-12-13T16:27:23.595Z"
+    },
+    {
       "id": "FV-03",
       "title": "Tenant Dashboard & First-Backup Next Steps",
       "docsFile": "src/content/docs/getting-started/first-backup.md",
