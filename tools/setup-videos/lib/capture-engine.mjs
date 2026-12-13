@@ -119,7 +119,7 @@ export function createStepEngine({ spec, maskFill, waitForFrame, signal }) {
         else masks.push({ ...mask, rect: { ...mask.rect } })
       }
       for (const line of await current.auditText()) {
-        assertExpectedCaptureText(line)
+        assertExpectedCaptureText(line, spec.expectedPrompts)
         if (!scanTextForLeaks(line).ok) throw new CaptureError("Capture DOM audit detected an unredacted value at step " + id)
         audit.add(line)
       }
