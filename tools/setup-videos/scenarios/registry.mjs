@@ -6,6 +6,12 @@ import { loadFixture as loadFv08Fixture, runFv08Steps, scenario as fv08 } from "
 import * as fv11 from "./fv-11-oib-deployment.mjs"
 import * as fv12 from "./fv-12-services-permissions.mjs"
 import * as fv13 from "./fv-13-local-storage.mjs"
+import * as fv23 from "./fv-23-connected-tenants.mjs"
+import * as fv26 from "./fv-26-audit-log.mjs"
+import * as fv27 from "./fv-27-settings-transfer.mjs"
+import * as fv28 from "./fv-28-licensing.mjs"
+import * as fv36 from "./fv-36-pdf-branding.mjs"
+import * as fv37 from "./fv-37-update-channels.mjs"
 import * as fv38 from "./fv-38-backup-history.mjs"
 import * as fv40 from "./fv-40-stored-installers.mjs"
 
@@ -77,6 +83,48 @@ export const SCENARIO_REGISTRY = Object.freeze([
     appRoute: "/portal/settings?section=storage",
     loadFixture: fv13.loadFixture,
     runSteps: fv13.runSteps,
+  },
+  {
+    spec: fv23.scenario,
+    docsSurface: "docs-site/src/content/docs/tenants.md",
+    appRoute: "/portal/tenants",
+    loadFixture: fv23.loadFixture,
+    runSteps: fv23.runSteps,
+  },
+  {
+    spec: fv26.scenario,
+    docsSurface: "docs-site/src/content/docs/audit-log.md",
+    appRoute: "/portal/audit",
+    loadFixture: fv26.loadFixture,
+    runSteps: fv26.runSteps,
+  },
+  {
+    spec: fv27.scenario,
+    docsSurface: "docs-site/src/content/docs/getting-started/multiple-admins.md",
+    appRoute: "/portal/settings?section=transfer",
+    loadFixture: fv27.loadFixture,
+    runSteps: fv27.runSteps,
+  },
+  {
+    spec: fv28.scenario,
+    docsSurface: "docs-site/src/content/docs/licensing/manage.md",
+    appRoute: "/license",
+    loadFixture: fv28.loadFixture,
+    runSteps: fv28.runSteps,
+  },
+  {
+    spec: fv36.scenario,
+    docsSurface: "docs-site/src/content/docs/settings.md",
+    appRoute: "/portal/settings?section=branding",
+    loadFixture: fv36.loadFixture,
+    runSteps: fv36.runSteps,
+  },
+  {
+    spec: fv37.scenario,
+    docsSurface: "docs-site/src/content/docs/getting-started/install.mdx",
+    appRoute: "/portal/settings?section=updates",
+    loadFixture: fv37.loadFixture,
+    runSteps: fv37.runSteps,
   },
   {
     spec: fv38.scenario,
