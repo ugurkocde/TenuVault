@@ -88,6 +88,8 @@ function McpWorkspace() {
   const [error, setError] = useState("")
   const [test, setTest] = useState<{ ok: boolean; message: string }>()
   const [checking, setChecking] = useState(false)
+  const [tenantPrompt, setTenantPrompt] = useState(false)
+  const tenantList = useRef<HTMLFieldSetElement>(null)
   const generation = useRef(0)
   const working = useRef(false)
   const { confirm, confirmDialog } = useConfirm()
@@ -184,6 +186,16 @@ function McpWorkspace() {
   const start = () => bridge.mcp.setSettings(settings.enabled
     ? { enabled: true }
     : { enabled: true, mode: "read-only", allowedTenantIds: selected })
+  const toggle = (enabled: boolean) => {
+    if (enabled && !settings.enabled && !canShare) {
+      // Point to the missing step instead of a disabled switch with no explanation.
+      setTenantPrompt(true)
+      tenantList.current?.scrollIntoView?.({ block: "nearest", behavior: "smooth" })
+      tenantList.current?.querySelector<HTMLElement>('[role="checkbox"]:not([disabled])')?.focus()
+      return
+    }
+    change({ enabled })
+  }
   const change = (patch: McpSettingsPatch) => void run("settings", async () => {
     if (patch.enabled && !settings.enabled && !await confirmAccess()) return
     if (patch.enabled === false && settings.advancedHttpEnabled) {
@@ -278,7 +290,7 @@ function McpWorkspace() {
             {settings.serverRunning && <Button size="sm" variant="outline" disabled={locked} onClick={testConnection}>
               {busy === "test" && <Loader2 className="animate-spin" aria-hidden="true" />} Test local server
             </Button>}
-            <Toggle label="Enable local MCP server" checked={settings.enabled} disabled={locked || (!settings.enabled && !canShare)} onChange={enabled => change({ enabled })} />
+            <Toggle label="Enable local MCP server" checked={settings.enabled} disabled={locked || (!settings.enabled && !settings.entitled)} onChange={toggle} />
           </div>
         </div>
         <div className={cn(hint, "flex items-start gap-3 rounded-2xl bg-secondary/60 p-4")}>
@@ -294,20 +306,25 @@ function McpWorkspace() {
         </p>}
         {settings.enabled && !settings.serverRunning && <p className={warning}>Local MCP could not start. Check your sign-in and retry, or turn it off to choose tenants again.</p>}
         {(settings.enabled || settings.entitled) && (
-          <fieldset className="min-w-0 space-y-2" disabled={locked}>
+          <fieldset ref={tenantList} className="min-w-0 space-y-2" disabled={locked}>
             <legend className="text-sm font-medium">{settings.enabled ? "Shared tenants" : "Choose tenants to share"}</legend>
             <div className="max-h-44 space-y-2 overflow-y-auto">
               {(settings.enabled ? selected : eligibleTenantIds).map(id => (
                 <label key={id} className="flex items-start gap-2 text-sm">
                   {!settings.enabled && <Checkbox className="mt-0.5" checked={selected.includes(id)} disabled={locked}
-                    onCheckedChange={value => setChosen(value === true ? [...selected, id] : selected.filter(item => item !== id))} />}
+                    onCheckedChange={value => {
+                      setChosen(value === true ? [...selected, id] : selected.filter(item => item !== id))
+                      if (value === true) setTenantPrompt(false)
+                    }} />}
                   <span className="min-w-0 break-words">{tenantNames.get(id)} <span className="select-text break-all font-mono text-xs text-muted-foreground">{id}</span>
                     {settings.enabled && !eligibleTenantIds.includes(id) && <span className="ml-1 text-muted-foreground">Currently unavailable</span>}
                   </span>
                 </label>
               ))}
             </div>
-            <p className={hint}>All apps running under your local user account can use this selection, regardless of the tenant in the sidebar. {settings.enabled ? "Turn off Local MCP to change it." : "Select at least one tenant, then install in a client below."}</p>
+            {!settings.enabled && eligibleTenantIds.length === 0 && <p className={warning}>No signed-in tenant can be shared yet. <Link className="underline" to="/portal/tenants">Manage tenants</Link></p>}
+            {tenantPrompt && !settings.enabled && !canShare && eligibleTenantIds.length > 0 && <p role="alert" className={warning}>Select at least one tenant to turn on Local MCP.</p>}
+            <p className={hint}>All apps running under your local user account can use this selection, regardless of the tenant in the sidebar. {settings.enabled ? "Turn off Local MCP to change it." : "Select at least one tenant, then turn on Local MCP or install in a client below."}</p>
           </fieldset>
         )}
         <div className={cn(row, "border-t pt-4")}>
