@@ -137,7 +137,7 @@ test("alert delivery fixture supplies read-only, leak-free delivery details", ()
 
 test("scenario registry exposes the executable Batch 1 walkthroughs", () => {
   const batchIds = ["FV-03", "FV-04", "FV-05", "FV-08", "FV-11", "FV-12", "FV-13", "FV-38", "FV-40"]
-  assert.deepEqual(listScenarios().map(({ id }) => id), ["FV-01", ...batchIds])
+  assert.deepEqual(listScenarios().map(({ id }) => id).filter(id => id === "FV-01" || batchIds.includes(id)), ["FV-01", ...batchIds])
   const backup = getExecutableScenario("FV-04")
   const alerts = getExecutableScenario("FV-08")
   for (const id of batchIds) {
@@ -155,6 +155,23 @@ test("scenario registry exposes the executable Batch 1 walkthroughs", () => {
   assert.notEqual(backup.loadFixture, alerts.loadFixture)
   assert.notEqual(backup.runSteps, alerts.runSteps)
   assert.throws(() => getExecutableScenario("FV-01"), /FV-01 records a live service/)
+})
+
+test("scenario registry exposes the operations and app walkthroughs", () => {
+  const ids = ["FV-18", "FV-47", "FV-48", "FV-49", "FV-50", "FV-51", "FV-52", "FV-53"]
+  for (const id of ids) {
+    const entry = getExecutableScenario(id)
+    assert.match(entry.docsSurface, /^docs-site\/src\/content\/docs\/.+\.mdx?$/)
+    assert.ok(entry.appRoute)
+    assert.equal(typeof entry.loadFixture, "function")
+    assert.equal(typeof entry.runSteps, "function")
+    assert.equal(entry.spec.mode, "fixture")
+    // Only flagship and Batch 1 scenarios may have a vertical cut.
+    assert.equal(entry.spec.verticalCut, undefined)
+  }
+  // One walkthrough per docs page across the whole registry.
+  const surfaces = SCENARIO_REGISTRY.map(entry => entry.docsSurface)
+  assert.equal(new Set(surfaces).size, surfaces.length)
 })
 
 test("the local check captures every offline walkthrough", async () => {

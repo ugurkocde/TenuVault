@@ -6,8 +6,16 @@ import { loadFixture as loadFv08Fixture, runFv08Steps, scenario as fv08 } from "
 import * as fv11 from "./fv-11-oib-deployment.mjs"
 import * as fv12 from "./fv-12-services-permissions.mjs"
 import * as fv13 from "./fv-13-local-storage.mjs"
+import * as fv18 from "./fv-18-change-reports.mjs"
 import * as fv38 from "./fv-38-backup-history.mjs"
 import * as fv40 from "./fv-40-stored-installers.mjs"
+import * as fv47 from "./fv-47-restore-write-history.mjs"
+import * as fv48 from "./fv-48-fleet-health.mjs"
+import * as fv49 from "./fv-49-app-appearance.mjs"
+import * as fv50 from "./fv-50-proxy-sign-in.mjs"
+import * as fv51 from "./fv-51-support-feedback.mjs"
+import * as fv52 from "./fv-52-background-tasks.mjs"
+import * as fv53 from "./fv-53-tenant-reconnect.mjs"
 
 /** @import { CaptureManifest, ScenarioRegistryEntry } from "../types.ts" */
 /** @import { CaptureContext, FixtureBundle } from "../lib/electron-host.mjs" */
@@ -79,6 +87,13 @@ export const SCENARIO_REGISTRY = Object.freeze([
     runSteps: fv13.runSteps,
   },
   {
+    spec: fv18.scenario,
+    docsSurface: "docs-site/src/content/docs/reports.md",
+    appRoute: "/portal/reports/changes",
+    loadFixture: fv18.loadFixture,
+    runSteps: fv18.runSteps,
+  },
+  {
     spec: fv38.scenario,
     docsSurface: "docs-site/src/content/docs/backups/compare.md",
     appRoute: "/portal/backup?tab=backup",
@@ -91,6 +106,55 @@ export const SCENARIO_REGISTRY = Object.freeze([
     appRoute: "/portal/app-backup/versions",
     loadFixture: fv40.loadFixture,
     runSteps: fv40.runSteps,
+  },
+  {
+    spec: fv47.scenario,
+    docsSurface: "docs-site/src/content/docs/restore/limitations.md",
+    appRoute: "/portal/settings?section=storage",
+    loadFixture: fv47.loadFixture,
+    runSteps: fv47.runSteps,
+  },
+  {
+    spec: fv48.scenario,
+    docsSurface: "docs-site/src/content/docs/tenants.md",
+    appRoute: "/portal/overview",
+    loadFixture: fv48.loadFixture,
+    runSteps: fv48.runSteps,
+  },
+  {
+    spec: fv49.scenario,
+    docsSurface: "docs-site/src/content/docs/settings.md",
+    appRoute: "/portal/settings?section=appearance",
+    loadFixture: fv49.loadFixture,
+    runSteps: fv49.runSteps,
+  },
+  {
+    spec: fv50.scenario,
+    docsSurface: "docs-site/src/content/docs/getting-started/requirements.md",
+    appRoute: "/portal/settings?section=signin",
+    loadFixture: fv50.loadFixture,
+    runSteps: fv50.runSteps,
+  },
+  {
+    spec: fv51.scenario,
+    docsSurface: "docs-site/src/content/docs/troubleshooting.md",
+    appRoute: "/portal/settings?section=about",
+    loadFixture: fv51.loadFixture,
+    runSteps: fv51.runSteps,
+  },
+  {
+    spec: fv52.scenario,
+    docsSurface: "docs-site/src/content/docs/operations.md",
+    appRoute: "/portal/operations/health-review",
+    loadFixture: fv52.loadFixture,
+    runSteps: fv52.runSteps,
+  },
+  {
+    spec: fv53.scenario,
+    docsSurface: "docs-site/src/content/docs/getting-started/connect-tenant.mdx",
+    appRoute: "/portal/settings?section=signin",
+    loadFixture: fv53.loadFixture,
+    runSteps: fv53.runSteps,
   },
 ])
 
