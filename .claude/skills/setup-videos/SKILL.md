@@ -1,0 +1,44 @@
+---
+name: setup-videos
+description: Record, check or publish TenuVault setup and docs walkthrough videos (FV-xx scenarios) with the local video engine in tools/setup-videos. Use when asked to make, re-record, update or publish videos, or to run the setup video checks after installer or setup changes.
+---
+
+# Setup and docs videos
+
+Videos are made **only on request, on the local machine**. Never record or publish them in GitHub Actions, and never add a workflow for it.
+
+## Where it runs
+
+- The engine needs **Linux** (Xvfb, x11grab, Landlock, the pinned FFmpeg). On the Mac it runs in a container under **OrbStack** (`brew install --cask orbstack`, then `orb start`). `local.mjs` finds Docker on `PATH` or at `/Applications/OrbStack.app/Contents/MacOS/xbin/docker`.
+- The container matches the host architecture: **native arm64** on Apple silicon. Don't force `linux/amd64`. Rosetta has no Landlock syscalls, so the offline Electron app fails with "requires Landlock ABI 4". The pinned FFmpeg is x64 only and runs through Rosetta inside the arm64 image, using the amd64 libc and XCB libraries the Dockerfile installs.
+- `tools/setup-videos/docker/Dockerfile` builds the image and `docker/run.sh` runs inside it. The repository is mounted read-only and copied into the container, so the host's macOS `node_modules` are never touched.
+
+## Commands (from the repository root)
+
+```bash
+node tools/setup-videos/local.mjs record FV-04 FV-05   # record, edit (16:9), verify into .video-runs/<run>/
+node tools/setup-videos/local.mjs publish [run dir]    # upload to Vercel Blob, update docs-site/src/data/walkthroughs.json
+node tools/setup-videos/local.mjs check                # tool tests, all offline scenarios in both ratios, FV-01 parity
+node tools/setup-videos/local.mjs secrets              # store credentials in the macOS keychain
+```
+
+Run long recordings in the background. The first run builds the image, which takes several minutes.
+
+## Workflow
+
+1. **Record** the scenarios that were asked for. A run with a failed scenario has no `walkthrough` folder for it.
+2. **Review** before publishing. Look at `<id>/review/*.png` and frames of the MP4. Check that no tenant, domain, email or GUID is visible and that no on-screen text says "demo" or "simulated".
+3. **Publish** with `publish`, then commit `walkthroughs.json` in a normal pull request. Published Blob paths are hash-versioned and never overwritten.
+4. Run **check** after changes to installer, setup or video tooling files. It replaces the old CI video job.
+
+## FV-01 (live Azure Portal)
+
+- It records in the lab tenant **Ugur Koc Lab** with the "TenuVault Video Recorder" service principal. Use the Lokka-Microsoft MCP for Graph work in that tenant.
+- Credentials are in the keychain service `tenuvault-setup-videos`, one item per name: `AZURE_RECORDER_CLIENT_ID`, `AZURE_RECORDER_CLIENT_SECRET`, `AZURE_RECORDER_TENANT_ID`, `AZURE_RECORDER_SUBSCRIPTION_ID`. `BLOB_READ_WRITE_TOKEN` is for publishing. An environment variable with the same name wins.
+- `run.sh` deletes leftover `tenuvault-recording-run` resource groups and `tv-video-user-*` users after the run. Confirm the tenant is clean afterwards.
+
+## Secrets
+
+Never print a credential. Pass them through the environment, never as arguments. Write keychain items with `security -i` on stdin, not `-w <value>` on the command line.
+
+See `tools/setup-videos/README.md` ("Record and publish locally") and `docs/feature-videos/PLAN.md` §8 for details.
