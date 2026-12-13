@@ -1,3 +1,4 @@
+import { identityRestoreBlocker } from "~/lib/policies/identity-order"
 import { backupStoragePath } from "../../../../shared/backup-storage"
 import { randomUUID } from "node:crypto"
 import { beginRestoreAudit, recordRestorePreparationFailure, restoreAuditItem } from "~/lib/audit/restore"
@@ -107,6 +108,9 @@ export async function POST(request: NextRequest) {
         operationId, runId: operationId, action: auditAction,
       }).catch(() => console.warn("[audit] Restore preparation failure could not be recorded"))
     }
+
+    const blocker = await identityRestoreBlocker(tenantId)
+    if (blocker) return NextResponse.json({ error: blocker }, { status: 409 })
 
     // Get access tokens for both Azure Storage and Microsoft Graph
     const [storageToken, graphToken] = await Promise.all([

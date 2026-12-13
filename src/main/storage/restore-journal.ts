@@ -62,13 +62,13 @@ export function recordedGroupIds(tenant?: string): (sourceId: string) => string[
 
 // Like group bindings, a replacement must survive the rolling history. Store only
 // the destination ID under a tenant, collection and source-specific key.
-function policyKey(tenant: string, path: string, sourceId: string): string {
+function policyKey(tenant: string, path: string, sourceId: string, legacyLabel?: string): string {
   const id = isGuid(sourceId) ? normalizeGuid(sourceId) : sourceId
-  return 'restore.recreated-policy.' + writeKey(tenant, 'POST', path, id)
+  return 'restore.recreated-policy.' + writeKey(tenant, 'POST', path, legacyLabel ? [id, legacyLabel] : id)
 }
 
-export function savedPolicyId(tenant: string, path: string, sourceId: string): string | null {
-  const result = store.get(policyKey(tenant, path, sourceId))
+export function savedPolicyId(tenant: string, path: string, sourceId: string, legacyLabel?: string): string | null {
+  const result = store.get(policyKey(tenant, path, sourceId, legacyLabel))
   if (result !== null && !result.trim()) throw new Error('The saved policy replacement could not be verified.')
   return result
 }
@@ -85,7 +85,7 @@ export function saveWrite(record: WriteRecord): void {
   const journal = JSON.stringify(entries)
   if (evicted && evicted.sourceId && evicted.objectId && evicted.method === 'POST' && !evicted.copy) {
     const key = isGroupCreation(evicted) ? groupKey(evicted.tenant, evicted.sourceId)
-      : policyKey(evicted.tenant, evicted.path, evicted.sourceId)
+      : policyKey(evicted.tenant, evicted.path, evicted.sourceId, evicted.copy === undefined ? evicted.label : undefined)
     if (store.setMany) return store.setMany({ [key]: evicted.objectId, [JOURNAL_KEY]: journal })
     // With no atomic batch, save the binding first so a failure cannot lose it.
     store.set(key, evicted.objectId)

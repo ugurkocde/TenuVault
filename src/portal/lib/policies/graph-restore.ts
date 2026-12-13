@@ -226,7 +226,7 @@ export function graphCaller(token: string, fetchImpl: typeof fetch = fetch, opti
     let retriedForbidden = false
     for (let attempt = 0; attempt < 4; attempt++) {
       beforeAttempt?.()
-      if (key) saveWrite({ key, tenant: options.tenant!, method, path, at: new Date().toISOString(), state: "uncertain", label, ...(callOptions.sourceId ? { sourceId: callOptions.sourceId, ...(callOptions.copy ? { copy: true } : {}) } : {}) })
+      if (key) saveWrite({ key, tenant: options.tenant!, method, path, at: new Date().toISOString(), state: "uncertain", label, ...(callOptions.sourceId ? { sourceId: callOptions.sourceId, copy: callOptions.copy } : {}) })
       let response: Response
       try {
         callOptions.onWriteDispatched?.()
@@ -277,7 +277,7 @@ export function graphCaller(token: string, fetchImpl: typeof fetch = fetch, opti
       const identified = objectId && (path !== "groups" || GUID.test(objectId))
       if (key && response.ok && !importError && (!createsObject || identified)) {
         saveWrite({ key, tenant: options.tenant!, method, path, at: new Date().toISOString(), state: "complete", label,
-          ...(callOptions.sourceId ? { sourceId: callOptions.sourceId, ...(callOptions.copy ? { copy: true } : {}) } : {}), ...(objectId ? { objectId } : {}) })
+          ...(callOptions.sourceId ? { sourceId: callOptions.sourceId, copy: callOptions.copy } : {}), ...(objectId ? { objectId } : {}) })
       }
       return { status: response.status, body: parsed, ...(response.status === 429 ? { retryAfter: response.headers.get("retry-after") } : {}), ...(successfulCount ? { rawBody: text } : {}), ...(approval ? { approval } : {}) }
     }
@@ -483,7 +483,7 @@ export class Restorer {
     if (references.blocking.length) return { success: false, path, action: "skipped", retryable: false, error: references.blocking.join(" ") }
     const primary = this.auditStep(type, { ...plan.create, kind: "content" }, undefined, true)
     const planned = [...primary, ...[...plan.steps, ...plan.assignments].flatMap(step => this.auditStep(type, step))]
-    const created = await this.write(type, "create", "POST", plan.create.path, plan.create.body, { ...this.trackWrite(), ...(this.options.mode === "copy" ? { copy: true } : {}), sourceId: typeof snapshot.id === "string" ? snapshot.id : undefined })
+    const created = await this.write(type, "create", "POST", plan.create.path, plan.create.body, { ...this.trackWrite(), copy: this.options.mode === "copy", sourceId: typeof snapshot.id === "string" ? snapshot.id : undefined })
     if (created.approval) return { ...await this.pauseApproval(type, path, { ...plan.create, kind: "content" }, [...plan.steps, ...plan.assignments], source, "created", created.approval, undefined, undefined, typeof snapshot.id === "string" ? snapshot.id : undefined, false, 1, bodies.length, primary), auditPlanned: planned }
     if (created.status >= 300) return { success: false, path, retryable: created.status < 500 && created.status !== 408, auditPlanned: planned, auditUncertain: created.status >= 500 || created.status === 408, error: writeError(type, created.body, created.status) }
     let createdObject: Item
@@ -824,7 +824,7 @@ export class Restorer {
     if (!justification.trim() || justification.length > 700) throw new Error("Enter a justification of 1 to 700 characters")
     // Intune may let a justified write through without waiting, so the object is checked as before a completion.
     await this.requireUnchanged(record, approvalType(record))
-    const response = await this.write(approvalType(record), approvalOperation(record), record.step.method, record.step.path, record.step.body ? JSON.parse(record.step.body) as Item : undefined, { exactBody: record.step.body, justification, sourceId: record.snapshotId, ...(record.mode === "copy" ? { copy: true } : {}) })
+    const response = await this.write(approvalType(record), approvalOperation(record), record.step.method, record.step.path, record.step.body ? JSON.parse(record.step.body) as Item : undefined, { exactBody: record.step.body, justification, sourceId: record.snapshotId, copy: record.mode === "copy" })
     if (response.approval?.kind === "pending") {
       const draftId = record.id
       const code = response.approval.code
@@ -869,7 +869,7 @@ export class Restorer {
     if (unresolved.length) throw new Error(`Unresolved dependencies (${unresolved.join(", ")}). Restore them before completing this request.`)
     const references = await this.policyReferences(type, record.step.body ? JSON.parse(record.step.body) as Item : {})
     if (references.blocking.length) throw new Error(references.blocking.join(" "))
-    const response = await this.write(type, approvalOperation(record), record.step.method, record.step.path, record.step.body ? JSON.parse(record.step.body) as Item : undefined, { exactBody: record.step.body, approvalCode: record.id, sourceId: record.snapshotId, ...(record.mode === "copy" ? { copy: true } : {}), onWriteDispatched: this.options.auditApprovalDispatched })
+    const response = await this.write(type, approvalOperation(record), record.step.method, record.step.path, record.step.body ? JSON.parse(record.step.body) as Item : undefined, { exactBody: record.step.body, approvalCode: record.id, sourceId: record.snapshotId, copy: record.mode === "copy", onWriteDispatched: this.options.auditApprovalDispatched })
     if (response.status === 403) {
       try { await this.refreshApproval(record) } catch { /* Preserve the completion error. */ }
       throw new ApprovalCompletionRefused("Intune refused to complete this request. It may have expired, been changed, or been completed already. Check it in the Intune admin center.", response.status)
@@ -978,10 +978,12 @@ export async function recreatedLive(graph: GraphCall, type: IntuneType, snapshot
     record.tenant.toLowerCase() === tenant.toLowerCase() && record.sourceId && sourceKey(record.sourceId) === source &&
     typeof record.objectId === "string" && record.objectId && record.objectId !== snapshot.id &&
     !record.copy && record.path === creationPath &&
-    (!record.label || record.label === label))
-  const saved = savedPolicyId(tenant, creationPath, source)
+    (record.copy === false || !record.label || record.label === label))
   const ids = new Set(candidates.reverse().map(record => record.objectId!))
-  if (saved && saved !== snapshot.id) ids.add(saved)
+  // Before explicit copy markers, a matching creation label was required.
+  for (const saved of [savedPolicyId(tenant, creationPath, source), savedPolicyId(tenant, creationPath, source, label)]) {
+    if (saved && saved !== snapshot.id) ids.add(saved)
+  }
   for (const id of ids) {
     // An inconclusive read (anything other than a confirmed deletion, which reads back as
     // undefined) must stop the restore instead of falling through to a duplicate create.

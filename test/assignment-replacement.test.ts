@@ -66,17 +66,32 @@ describe('create with assignments to a deleted group', () => {
 
 describe('replace restore after an earlier recreation', () => {
   const snapshot = { id: 'gone', displayName: 'Deleted', omaSettings: [] }
-  const seedJournal = (sourceId: string | null = 'gone') => {
+  const seedJournal = (sourceId: string | null = 'gone', label = 'Deleted', copy?: boolean) => {
     const data = new Map<string, string>()
     setRestoreJournalStore({ get: k => data.get(k) ?? null, set: (k, v) => { data.set(k, v) }, delete: k => { data.delete(k) } })
     const type = typeForFolder('DeviceConfigurations')!
-    saveWrite({ key: writeKey('tenant', 'POST', type.path, { displayName: 'Deleted' }), tenant: 'tenant', method: 'POST', path: type.path, at: new Date().toISOString(), state: 'complete', objectId: 'recreated-id', label: 'Deleted', ...(sourceId ? { sourceId } : {}) })
+    saveWrite({ key: writeKey('tenant', 'POST', type.path, { displayName: 'Deleted' }), tenant: 'tenant', method: 'POST', path: type.path, at: new Date().toISOString(), state: 'complete', objectId: 'recreated-id', label, copy, ...(sourceId ? { sourceId } : {}) })
   }
   const graph = (recreatedLive: boolean) => vi.fn<GraphCall>(async (method, path) => {
     if (method === 'POST') return { status: 201, body: { id: 'duplicate' } } as Awaited<ReturnType<GraphCall>>
     if (path.includes('/assignments')) return { status: 200, body: { value: [] } } as Awaited<ReturnType<GraphCall>>
     if (path.includes('recreated-id')) return (recreatedLive ? { status: 200, body: { id: 'recreated-id', displayName: 'Deleted', omaSettings: [] } } : { status: 404, body: { error: { code: 'ResourceNotFound', message: 'Not found' } } }) as Awaited<ReturnType<GraphCall>>
     return { status: 404, body: { error: { code: 'ResourceNotFound', message: 'Not found' } } } as Awaited<ReturnType<GraphCall>>
+  })
+
+  it.each([undefined, true, false])('keeps label eligibility consistent through rollover for copy=%s', async copy => {
+    seedJournal('gone', '[Restored] Deleted', copy)
+    const calls = graph(true)
+    const bound = bindRestoreConnection(calls, 'tenant')
+    const type = typeForFolder('DeviceConfigurations')!
+    const check = async () => {
+      if (copy === false) await expect(resolveReplacement(bound, type, { ...snapshot, displayName: 'Renamed' })).rejects.toThrow('different name')
+      else expect(await resolveReplacement(bound, type, snapshot)).toBeUndefined()
+    }
+    await check()
+    for (let i = 0; i < 1000; i++) saveWrite({ key: 'other' + i, tenant: 'tenant', method: 'PATCH', path: type.path, at: new Date().toISOString(), state: 'complete' })
+    await check()
+    expect(calls.mock.calls.every(([method]) => method === 'GET')).toBe(true)
   })
 
   it('previews the replacement, survives journal rollover, and refuses a target change', async () => {

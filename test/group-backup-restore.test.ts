@@ -311,6 +311,7 @@ describe("BackupEngine and archives", () => {
 describe("Assigned group preview", () => {
   it("finds live groups, suggests exact name matches, and checks static members without writing", async () => {
     const graph = vi.fn<GraphCall>(async (method, path, body) => {
+      if (path.startsWith("identity/conditionalAccess/policies")) return respond(200, { value: [] })
       if (path.startsWith(`groups/${LIVE}?`)) return respond(200, { id: LIVE, displayName: "Live Devices", groupTypes: [] })
       if (path.startsWith("groups?$filter=")) {
         const query = new URL(`https://graph.microsoft.com/v1.0/${path}`).searchParams.get("$filter")
@@ -349,7 +350,7 @@ describe("Assigned group preview", () => {
     expect(await previewAssignedGroups(graph, [policy(STATIC, DYNAMIC)], file)).toMatchObject({
       canReadGroups: false, groups: [], readPermissionWarning: expect.stringContaining("GroupMember.Read.All"),
     })
-    graph.mockImplementation(async (method, path) => method === "POST" ? respond(403) : path.startsWith("groups?") ? respond(200, { value: [] }) : respond(404))
+    graph.mockImplementation(async (method, path) => method === "POST" ? respond(403) : (path.startsWith("groups?") || path.startsWith("identity/conditionalAccess/policies")) ? respond(200, { value: [] }) : respond(404))
     expect(await previewAssignedGroups(graph, [policy(STATIC)], file, grant("GroupMember.Read.All"))).toMatchObject({
       canReadGroups: true, canWriteGroups: false, writePermissionWarning: expect.stringContaining("Group.ReadWrite.All"),
       groups: [{ status: "recreate", memberCheckStatus: "unverified" }],
@@ -366,7 +367,7 @@ describe("Assigned group preview", () => {
         batches.push(body.ids.length)
         return respond(200, { value: body.ids.map(id => ({ id })) })
       }
-      return path.startsWith("groups?") ? respond(200, { value: [] }) : respond(404)
+      return (path.startsWith("groups?") || path.startsWith("identity/conditionalAccess/policies")) ? respond(200, { value: [] }) : respond(404)
     }
     const preview = await previewAssignedGroups(graph, [policy(STATIC)], { ...file, groups: { [STATIC]: { ...staticGroup, members } } })
     expect(batches).toEqual([1000, 1])
@@ -382,7 +383,7 @@ describe("Group member remapping", () => {
     map("EntraDevices", DEVICE, NEW_DEVICE)
     const graph: GraphCall = async (method, path, body) => {
       if (method === "POST") return byIds(NESTED, NEW_USER, NEW_DEVICE)(body)
-      return path.startsWith("groups?") ? respond(200, { value: [] }) : respond(404)
+      return (path.startsWith("groups?") || path.startsWith("identity/conditionalAccess/policies")) ? respond(200, { value: [] }) : respond(404)
     }
     const preview = await previewAssignedGroups(graph, [policy(STATIC)], file, undefined, TENANT)
     expect(preview.groups[0]).toMatchObject({
@@ -392,7 +393,7 @@ describe("Group member remapping", () => {
   })
 
   it("keeps the preview and the restore order unchanged without the lab flag", async () => {
-    const graph = vi.fn<GraphCall>(async (method, path, body) => method === "POST" ? byIds(NESTED)(body) : path.startsWith("groups?") ? respond(200, { value: [] }) : respond(404))
+    const graph = vi.fn<GraphCall>(async (method, path, body) => method === "POST" ? byIds(NESTED)(body) : (path.startsWith("groups?") || path.startsWith("identity/conditionalAccess/policies")) ? respond(200, { value: [] }) : respond(404))
     const preview = await previewAssignedGroups(graph, [policy(STATIC)], file, undefined, TENANT)
     expect(preview.groups[0]!.missingMembers).toEqual([{ id: USER, type: "user" }, { id: DEVICE, type: "device" }])
     expect(preview).not.toHaveProperty("identityWarning")
@@ -412,12 +413,12 @@ describe("Group member remapping", () => {
 
   it("reports a stale mapping as missing and fails the check when a member cannot be verified", async () => {
     map("Users", USER, NEW_USER)
-    const stale: GraphCall = async (method, path, body) => method === "POST" ? byIds(NESTED)(body) : path.startsWith("groups?") ? respond(200, { value: [] }) : respond(404)
+    const stale: GraphCall = async (method, path, body) => method === "POST" ? byIds(NESTED)(body) : (path.startsWith("groups?") || path.startsWith("identity/conditionalAccess/policies")) ? respond(200, { value: [] }) : respond(404)
     const preview = await previewAssignedGroups(stale, [policy(STATIC)], file, undefined, TENANT)
     expect(preview.groups[0]).toMatchObject({ memberCheckStatus: "checked", existingMemberCount: 1, missingMembers: [{ id: USER }, { id: DEVICE }] })
     expect(preview.groups[0]!.remappedMembers).toBeUndefined()
 
-    const failing: GraphCall = async (method, path) => method === "POST" ? respond(500) : path.startsWith("groups?") ? respond(200, { value: [] }) : respond(404)
+    const failing: GraphCall = async (method, path) => method === "POST" ? respond(500) : (path.startsWith("groups?") || path.startsWith("identity/conditionalAccess/policies")) ? respond(200, { value: [] }) : respond(404)
     const unverified = await previewAssignedGroups(failing, [policy(STATIC)], file, undefined, TENANT)
     expect(unverified.groups[0]).toMatchObject({ memberCheckStatus: "unverified" })
     expect(unverified.groups[0]).not.toHaveProperty("existingMemberCount")
@@ -873,15 +874,36 @@ describe("Group resolution through restore", () => {
 })
 
 describe("membership admission and ordering", () => {
-  it.each(["excluded", "included", "unreadable", "incomplete", "approved"])("checks Conditional Access on group reuse (%s)", async state => {
+  it("reports unavailable targeting on the first preview", async () => {
+    const graph: GraphCall = async (_, path) => path.startsWith("groups?") ? respond(200, { value: [] }) : respond(path.startsWith("identity/") ? 403 : 404)
+    const preview = await previewAssignedGroups(graph, [policy(STATIC)], file, undefined, TENANT)
+    expect(preview.groups[0]).toMatchObject({ canRecreate: false, blocker: expect.stringContaining("Policy.Read.All") })
+  })
+
+  it("refuses a failed nested remap even when an older journal binding is live", async () => {
+    saveWrite({ key: "prior", tenant: TENANT, method: "POST", path: "groups", at: new Date().toISOString(), state: "complete", sourceId: NESTED, objectId: LIVE })
+    const graph = vi.fn<GraphCall>(async (_, path, body) => {
+      if (path === "groups") return respond(201, { id: CREATED })
+      if (path.startsWith("identity/conditionalAccess/policies")) return respond(200, { value: [] })
+      if (path === "directoryObjects/getByIds") return byIds(LIVE, USER, DEVICE)(body)
+      return respond(404)
+    })
+    const { results } = await applyGroupResolutions(graph, [{ sourceGroupId: STATIC, action: "recreate" },
+      { sourceGroupId: NESTED, action: "remap", targetGroupId: TARGET }], file, undefined, TENANT)
+    expect(results.map(r => r.action)).toEqual(["failed", "failed"])
+    expect(graph.mock.calls.some(([, path]) => path.endsWith("members/$ref"))).toBe(false)
+  })
+
+  it.each(["excluded", "included", "unreadable", "incomplete", "approved", "inherited", "parentsDenied"])("checks Conditional Access on group reuse (%s)", async state => {
     saveWrite({ key: "prior", tenant: TENANT, method: "POST", path: "groups", at: new Date().toISOString(), state: "complete", sourceId: STATIC, objectId: CREATED })
     const graph = vi.fn<GraphCall>(async (_method, path, body) => {
       if (path.startsWith("identity/conditionalAccess/policies")) {
         if (state === "unreadable") return respond(403)
         if (state === "incomplete") return respond(200, { value: [{ conditions: { users: { includeGroups: [] } } }] })
-        return respond(200, { value: [{ id: LIVE, conditions: { users: { includeGroups: [CREATED], excludeGroups: state === "excluded" ? [CREATED] : [] } } }] })
+        return respond(200, { value: [{ id: LIVE, conditions: { users: { includeGroups: [CREATED], excludeGroups: state === "excluded" ? [CREATED] : [TARGET] } } }] })
       }
       if (path.startsWith(`groups/${CREATED}?`)) return respond(200, { id: CREATED, displayName: staticGroup.displayName })
+      if (path.includes("/transitiveMemberOf?")) return state === "parentsDenied" ? respond(403) : respond(200, { value: state === "inherited" ? [{ id: TARGET }] : [] })
       if (path === "directoryObjects/getByIds") return byIds(USER, DEVICE, NESTED)(body)
       if (path.endsWith("members/$ref")) return respond(204)
       return respond(404)

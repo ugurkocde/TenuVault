@@ -108,10 +108,10 @@ async function checkMembers(graph: GraphCall, members: AssignedGroupMember[], te
 const caUnknown = "Conditional Access group targeting could not be verified. Check Policy.Read.All and review again."
 const caExcluded = "This group is excluded from Conditional Access. Membership restoration is blocked."
 
-async function membershipTargeting(graph: GraphCall) {
+async function* membershipRows(graph: GraphCall, path: string) {
   const root = "https://graph.microsoft.com/v1.0/"
-  const start = root + "identity/conditionalAccess/policies?$select=id,conditions"
-  const seen = new Set<string>(), included = new Set<string>(), excluded = new Set<string>()
+  const start = root + path
+  const seen = new Set<string>()
   let next: string | undefined = start
   try {
     while (next !== undefined) {
@@ -120,15 +120,33 @@ async function membershipTargeting(graph: GraphCall) {
       const response = await graph("GET", url.slice(root.length), undefined, V1)
       if (response.status !== 200 || response.body.error) throw new Error()
       const page = directoryReadShape(response.body, new URL(url))
-      for (const policy of page.value as Item[]) {
-        const groups = conditionalAccessGroups(policy)
-        for (const id of groups.included) included.add(id)
-        for (const id of groups.excluded) excluded.add(id)
-      }
+      yield* page.value as Item[]
       next = page["@odata.nextLink"] as string | undefined
     }
-    return { included, excluded }
   } catch { throw new Error(caUnknown) }
+}
+
+async function membershipTargeting(graph: GraphCall) {
+  const included = new Set<string>(), excluded = new Set<string>()
+  for await (const policy of membershipRows(graph, "identity/conditionalAccess/policies?$select=id,conditions")) {
+    const groups = conditionalAccessGroups(policy)
+    for (const id of groups.included) included.add(id)
+    for (const id of groups.excluded) excluded.add(id)
+  }
+  return async (target: string) => {
+    if (excluded.has(target)) return "excluded"
+    let referenced = included.has(target)
+    if (included.size || excluded.size) {
+      // A member added here also joins every parent group. Exclusions take precedence.
+      for await (const parent of membershipRows(graph, `groups/${target}/transitiveMemberOf?$select=id`)) {
+        if (!isGuid(parent.id)) throw new Error(caUnknown)
+        const id = normalizeGuid(parent.id)
+        if (excluded.has(id)) return "excluded"
+        if (included.has(id)) referenced = true
+      }
+    }
+    return referenced ? "included" : "clear"
+  }
 }
 
 export async function previewAssignedGroups(
@@ -181,12 +199,14 @@ export async function previewAssignedGroups(
       if (!blocker && !isDynamic && snapshot.members?.length) {
         const earlier = await previouslyCreated(graph, sourceGroupId, snapshot.displayName, tenant)
         if (earlier === "unknown") blocker = "Could not verify an earlier group creation."
-        else if (earlier) {
-          const targets = await (targeting ??= membershipTargeting(graph)).catch(() => null)
-          if (!targets) blocker = caUnknown
-          else if (targets.excluded.has(earlier)) blocker = caExcluded
-          else if (targets.included.has(earlier)) caReferencedGroupId = earlier
-        }
+        else try {
+          const check = await (targeting ??= membershipTargeting(graph))
+          if (earlier) {
+            const status = await check(earlier)
+            if (status === "excluded") blocker = caExcluded
+            else if (status === "included") caReferencedGroupId = earlier
+          }
+        } catch { blocker = caUnknown }
       }
       const canRecreate = !blocker
       const memberCheck = (canRecreate || matches.length > 0) && !isDynamic && snapshot.members?.length
@@ -384,12 +404,17 @@ export async function applyGroupResolutions(
   // All child destinations now exist, including remaps. Resolve their IDs live
   // before adding members, independent of the order selected in the wizard.
   const selected = new Map(mappings.map(({ sourceId, targetId }) => [sourceId, targetId]))
+  const failed = new Set(results.filter(r => r.action === "failed").map(r => r.sourceGroupId))
   for (const { result, snapshot, target, approved } of memberships) {
     try {
       if (!isDynamicGroup(snapshot) && snapshot.members?.length) {
-        const targets = await membershipTargeting(graph)
-        if (targets.excluded.has(target)) throw new Error(caExcluded)
-        if (targets.included.has(target) && approved !== target) throw new Error("Review and approve membership for this Conditional Access group first.")
+        if (snapshot.members.some(member => member.type === "group" && failed.has(normalizeGuid(member.id)))) {
+          throw new Error("A selected nested group could not be resolved. Review the group choices before retrying.")
+        }
+        const check = await membershipTargeting(graph)
+        const status = await check(target)
+        if (status === "excluded") throw new Error(caExcluded)
+        if (status === "included" && approved !== target) throw new Error("Review and approve membership for this Conditional Access group first.")
       }
       const memberResults = await restoreMembers(graph, target, snapshot, selected, tenant)
       Object.assign(result, memberResults)
