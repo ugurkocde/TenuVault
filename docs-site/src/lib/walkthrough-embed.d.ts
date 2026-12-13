@@ -12,6 +12,8 @@ export interface WalkthroughEmbedOptions {
   disclosureLine?: string
   disclosureBadge?: string
   showHeading?: boolean
+  /** Defaults to true. The docs pages turn it off. */
+  showTranscript?: boolean
   aspectRatio?: "16:9" | "9:16"
 }
 
