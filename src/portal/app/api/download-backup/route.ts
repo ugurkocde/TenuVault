@@ -2,6 +2,7 @@ import { completeHalf, largeRunProblems, matchingCompanions, ordinaryOnlyManifes
 import { backupStoragePath, isLargeBackup } from "../../../../shared/backup-storage"
 import { maskBackupAccountIdentifiers } from "../../../../shared/backup-log"
 import { manifestStatus } from "../../../../shared/intune/backup-status"
+import { importedZipMetadata } from "../../../../main/backup/archive"
 import { exportLargeArchive, exportMixedArchive } from "../../../../main/backup/large-archive"
 import { Readable } from "node:stream"
 import { readJsonCapped } from "../../../../shared/capped-body"
@@ -19,12 +20,13 @@ interface ListedFile {
   size: number | null
 }
 
-function metadataForZip(content: Uint8Array, ordinaryExport: Record<string, unknown> | null): string | Uint8Array {
+function metadataForZip(content: Uint8Array, ordinaryExport: Record<string, unknown> | null, tenantId: string): string | Uint8Array | null {
   let metadata: Record<string, unknown> | null = ordinaryExport
   if (!metadata) {
     try { metadata = JSON.parse(new TextDecoder().decode(content)) }
     catch { return content }
   }
+  if (metadata?.Status === "Success" && importedZipMetadata(metadata, tenantId).length > MAX_BACKUP_ARCHIVE_BYTES) return null
   if (metadata && typeof metadata.Error === "string" && String(manifestStatus(metadata)).trim().toLowerCase() === "failed") {
     const error = maskBackupAccountIdentifiers(metadata.Error)
     if (error !== metadata.Error) return JSON.stringify({ ...metadata, Error: error })
@@ -349,7 +351,11 @@ export async function POST(request: NextRequest) {
               return { success: false, path: filePath }
             }
             const zipPath = filePath.replace(`${backupId}/`, '')
-            const entry = zipPath === "metadata.json" ? metadataForZip(content, ordinaryExport) : content
+            const entry = zipPath === "metadata.json" ? metadataForZip(content, ordinaryExport, tenantId) : content
+            if (entry === null) {
+              oversized = true
+              return { success: false, path: filePath }
+            }
             const size = Buffer.byteLength(entry)
             fetchedBytes += size
             if (size > MAX_BACKUP_ARCHIVE_BYTES || fetchedBytes > MAX_BACKUP_ARCHIVE_TOTAL_BYTES) {
@@ -378,7 +384,7 @@ export async function POST(request: NextRequest) {
       results.push(...batchResults)
       if (oversized) {
         return NextResponse.json(
-          { error: `Download refused: this backup's files are larger than a backup download allows (32 MiB per file, 128 MiB in total), although the listing reported less. Restore the backup from Backup Details instead of downloading it, or choose a smaller backup.` },
+          { error: `Download refused: this backup exceeds the archive limits including import details (32 MiB per file, 128 MiB in total). Restore the backup from Backup Details instead of downloading it, or choose a smaller backup.` },
           { status: 413 }
         )
       }

@@ -155,7 +155,7 @@ export async function saveLargeDownload(body: ReadableStream<Uint8Array>, destin
     await pipeline(Readable.fromWeb(body as never), createWriteStream(temporary, { flags: "wx", mode: 0o600 }))
     if (existing) {
       const current = await lstat(destination)
-      if (!current.isFile() || existing.dev !== current.dev || existing.ino !== current.ino || existing.ctimeMs !== current.ctimeMs) {
+      if (!current.isFile() || existing.dev !== current.dev || existing.ino !== current.ino || existing.ctimeMs !== current.ctimeMs || existing.size !== current.size) {
         throw new Error("The selected file changed during export. Choose a destination again.")
       }
       await rename(temporary, destination)

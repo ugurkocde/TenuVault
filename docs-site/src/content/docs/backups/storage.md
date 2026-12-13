@@ -209,7 +209,7 @@ On Community, when the oldest listed backup is at least 23 days old, a line abov
 
 TenuVault saves `backup-...zip` with the backup's files, its `metadata.json` and a `tenuvault-manifest.json` that names the source tenant. If any file cannot be read, the download fails instead of producing a partial archive. The download is recorded in the [audit log](/audit-log/).
 
-A ZIP download is refused before it starts when the backup's files total more than 128 MiB, one file exceeds 32 MiB, or the backup has more than 60,000 files, the total-size and file-count bounds that also apply to [importing a backup ZIP](#import-a-backup-from-a-zip-file). The entry count includes the export manifest. Restore such a backup from **Backup Details** instead of downloading it, or choose a smaller backup.
+A ZIP download is refused before it starts when the backup's files total more than 128 MiB, one file exceeds 32 MiB, or the backup has more than 60,000 files, the total-size and file-count bounds that also apply to [importing a backup ZIP](#import-a-backup-from-a-zip-file). The entry count includes the export manifest. The metadata must still fit within 32 MiB after import adds the source tenant, archive fingerprint and review time. Restore such a backup from **Backup Details** instead of downloading it, or choose a smaller backup.
 
 :::danger
 The ZIP file is not encrypted. It holds the backed-up tenant configuration in plain JSON, including encrypted OMA-URI values in plain text. Protect it like the configuration itself.
@@ -250,7 +250,9 @@ The current bounds are 500,000 objects per large type, 500,000 IDs per relations
 
 ### Large archives
 
-**Download** saves a large backup as an uncompressed POSIX `.tar` archive (ustar with bounded extended path records for long Unicode policy names) through a native save dialog. It streams directly to disk and publishes the chosen file only after every indexed file has been read and verified. Tar supports more than 60,000 files and avoids compression expansion bombs. Other backups continue to export as ZIP; older TenuVault ZIP exports still import.
+**Download** saves a large backup as an uncompressed POSIX `.tar` archive (ustar with bounded extended path records for long Unicode policy names) through a native save dialog. It streams directly to disk and publishes the chosen file only after every indexed file has been read and verified. If you confirm replacement, the existing file stays in place until the export succeeds. Choose a new filename in lab builds, which preserve existing files.
+
+Tar supports more than 60,000 files and avoids compression expansion bombs. Other backups continue to export as ZIP; older TenuVault ZIP exports still import.
 
 Use **Settings**, **Storage and recovery**, **Import backup archive** to choose either format. Large archives must contain the exact canonical inventory order. Review checks every snapshot fingerprint and relationship fingerprint before confirmation; import validates the source again, checks its digest, encrypts the files locally and writes the completion manifest last. A failed import removes its own files. Source identity is declared, not signed.
 
