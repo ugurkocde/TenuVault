@@ -31,6 +31,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       package_required: ${{ steps.changes.outputs.package_required }}
+      videos_required: ${{ steps.changes.outputs.videos_required }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -43,12 +44,19 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: git fetch --no-tags --depth=1 origin "$BASE_SHA" "$HEAD_SHA"
 
+      - name: Fetch the previous main tip for change detection
+        if: github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000'
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
+        # A force push can leave the previous tip unreachable. Detection then runs everything.
+        run: git fetch --no-tags --depth=1 origin "$BEFORE_SHA" || true
+
       - name: Detect installer changes
         id: changes
         env:
           EVENT_NAME: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: node .github/scripts/ci-packaging.mjs
 
       - name: Test installer change detection
@@ -65,9 +73,11 @@ jobs:
 
   # Give each batch a fresh desktop build, display, and pinned media toolchain.
   # Run the shared test suites once, before and after the first batch builds the app.
+  # Only installer, setup and video tooling changes run it (see ci-packaging.mjs).
   videos:
     name: Verify setup videos (batch ${{ matrix.batch }})
     needs: changes
+    if: needs.changes.outputs.videos_required == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
@@ -388,15 +398,16 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Require Linux and all video batches
+      - name: Require Linux and all needed video batches
         env:
           CHANGES: ${{ needs.changes.result }}
           LINUX: ${{ needs.linux.result }}
           VIDEOS: ${{ needs.videos.result }}
+          VIDEOS_REQUIRED: ${{ needs.changes.outputs.videos_required }}
         run: |
           test "$CHANGES" = success
           test "$LINUX" = success
-          test "$VIDEOS" = success
+          if [ "$VIDEOS_REQUIRED" = false ]; then test "$VIDEOS" = skipped; else test "$VIDEOS" = success; fi
 
   # Unsigned installers for pull requests, so contributors see that packaging still works.
   installers:
