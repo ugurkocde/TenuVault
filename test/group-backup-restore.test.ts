@@ -184,6 +184,18 @@ describe("BackupEngine and archives", () => {
     expect(await f.file(job, BACKUP_ASSIGNED_GROUPS_FILE)).toMatchObject({ groups: { [STATIC]: { members: [], membersIncomplete: true } }, warnings: [expect.stringContaining("partially captured")] })
   })
 
+  it.each([
+    ["group details", groupDetail(STATIC)],
+    ["group members", `/v1.0/groups/${STATIC}/members?$select=id&$top=999`],
+  ])("fails the backup when sign-in ends while reading %s", async (_read, path) => {
+    const f = captureFixture(undefined, false, false, {
+      [path]: refusal(401, "InvalidAuthenticationToken", "Access token has expired or is not yet valid."),
+    })
+    const job = await f.run({ scope: captureScope })
+    expect(job, job.log.join("\n")).toMatchObject({ status: "Failed" })
+    expect(await f.files(job)).not.toContain(BACKUP_ASSIGNED_GROUPS_FILE)
+  })
+
   it.each([10_000, 10_001])("counts membership as partial only if unique members exceed the limit (%i)", async count => {
     const member = (i: number) => ({ id: `10000000-0000-4000-8000-${String(i).padStart(12, "0")}`, "@odata.type": "#microsoft.graph.user" })
     const path = `/v1.0/groups/${STATIC}/members?$select=id&$top=999`
