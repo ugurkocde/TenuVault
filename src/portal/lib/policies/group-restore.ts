@@ -113,6 +113,8 @@ async function* membershipRows(graph: GraphCall, path: string) {
   const start = root + path
   const seen = new Set<string>()
   let next: string | undefined = start
+  let expected: number | undefined
+  const received = new Set<string>()
   try {
     while (next !== undefined) {
       if (seen.size >= 10000) throw new Error()
@@ -120,8 +122,21 @@ async function* membershipRows(graph: GraphCall, path: string) {
       const response = await graph("GET", url.slice(root.length), undefined, V1)
       if (response.status !== 200 || response.body.error) throw new Error()
       const page = directoryReadShape(response.body, new URL(url))
-      yield* page.value as Item[]
+      const count = page["@odata.count"]
+      if (count !== undefined) {
+        if (typeof count !== "number" || !Number.isSafeInteger(count) || count < 0 || (expected !== undefined && count !== expected)) throw new Error()
+        expected = count
+      }
+      if (page["@odata.deltaLink"] !== undefined) throw new Error()
+      for (const row of page.value as Item[]) {
+        if (!isGuid(row.id)) throw new Error()
+        const id = normalizeGuid(row.id)
+        if (received.has(id)) throw new Error()
+        received.add(id)
+        yield row
+      }
       next = page["@odata.nextLink"] as string | undefined
+      if (expected !== undefined && (received.size > expected || (!next && received.size !== expected))) throw new Error()
     }
   } catch { throw new Error(caUnknown) }
 }
@@ -408,7 +423,7 @@ export async function applyGroupResolutions(
   for (const { result, snapshot, target, approved } of memberships) {
     try {
       if (!isDynamicGroup(snapshot) && snapshot.members?.length) {
-        if (snapshot.members.some(member => member.type === "group" && failed.has(normalizeGuid(member.id)))) {
+        if (snapshot.members.some(member => isGuid(member.id) && failed.has(normalizeGuid(member.id)))) {
           throw new Error("A selected nested group could not be resolved. Review the group choices before retrying.")
         }
         const check = await membershipTargeting(graph)

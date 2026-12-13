@@ -178,7 +178,7 @@ export function graphCaller(token: string, fetchImpl: typeof fetch = fetch, opti
     const source = method === "POST" && callOptions.sourceId ? sourceKey(callOptions.sourceId) : undefined
     const createsObject = method === "POST" && path !== CORPORATE_IDENTIFIER_IMPORT &&
       (Boolean(source) || path === "groups" || path.split("/").length === 2 || path.endsWith("/createInstance"))
-    const name = body?.displayName ?? body?.name
+    const name = body?.displayName ?? body?.name ?? body?.profileName
     const label = typeof name === "string" ? name.replace(/[\r\n\t]/g, " ").slice(0, 240) : undefined
     const readOnly = method === "GET" || (method === "POST" && path === "directoryObjects/getByIds")
     // Adding an existing member is idempotent and handled by restoreMembers. Recording
@@ -978,7 +978,7 @@ export async function recreatedLive(graph: GraphCall, type: IntuneType, snapshot
     record.tenant.toLowerCase() === tenant.toLowerCase() && record.sourceId && sourceKey(record.sourceId) === source &&
     typeof record.objectId === "string" && record.objectId && record.objectId !== snapshot.id &&
     !record.copy && record.path === creationPath &&
-    (record.copy === false || !record.label || record.label === label))
+    (record.copy === false || (record.copy === undefined && record.label?.trim() && record.label === label)))
   const ids = new Set(candidates.reverse().map(record => record.objectId!))
   // Before explicit copy markers, a matching creation label was required.
   for (const saved of [savedPolicyId(tenant, creationPath, source), savedPolicyId(tenant, creationPath, source, label)]) {

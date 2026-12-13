@@ -65,7 +65,13 @@ export async function resolveObjectIds(graph: GraphCall, tenant: string | undefi
   const pending: string[] = []
   for (const [sourceId, type] of types) {
     if (first.failed.has(sourceId)) unresolved(sourceId, "unverified")
-    else if (type === "group" && selectedGroups?.has(sourceId) && selectedGroups.get(sourceId) !== sourceId) pending.push(sourceId)
+    // A verified group decision is keyed by directory ID, even when the
+    // snapshot omitted @odata.type. Never substitute an older mapping for it.
+    else if (selectedGroups?.has(sourceId)) {
+      if (selectedGroups.get(sourceId) !== sourceId) pending.push(sourceId)
+      else if (first.live.has(sourceId)) results.set(sourceId, { sourceId, type, targetId: sourceId, via: "same" })
+      else unresolved(sourceId, "stale-mapping")
+    }
     else if (first.live.has(sourceId)) results.set(sourceId, { sourceId, type, targetId: sourceId, via: "same" })
     else pending.push(sourceId)
   }
@@ -75,7 +81,7 @@ export async function resolveObjectIds(graph: GraphCall, tenant: string | undefi
   for (const sourceId of pending) {
     const type = types.get(sourceId)!, folder = FOLDERS[type]
     try {
-      const selected = type === "group" && selectedGroups?.get(sourceId)
+      const selected = selectedGroups?.get(sourceId)
       if (selected) { candidates.set(sourceId, { targetId: selected, via: "mapped" }); continue }
       const stored = folder && tenant && mappingStore ? mappingStore.get(directoryMappingKey(tenant, folder, sourceId)) : null
       if (stored !== null && isGuid(stored)) { candidates.set(sourceId, { targetId: normalizeGuid(stored), via: "mapped" }); continue }

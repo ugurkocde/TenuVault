@@ -83,7 +83,10 @@ export function saveWrite(record: WriteRecord): void {
   }
   entries.push(record)
   const journal = JSON.stringify(entries)
-  if (evicted && evicted.sourceId && evicted.objectId && evicted.method === 'POST' && !evicted.copy) {
+  // A legacy policy write without a creation label cannot distinguish a
+  // replacement from a copy. Never promote it to a confirmed replacement.
+  if (evicted && evicted.sourceId && evicted.objectId && evicted.method === 'POST' && !evicted.copy &&
+      (isGroupCreation(evicted) || evicted.copy === false || evicted.label?.trim())) {
     const key = isGroupCreation(evicted) ? groupKey(evicted.tenant, evicted.sourceId)
       : policyKey(evicted.tenant, evicted.path, evicted.sourceId, evicted.copy === undefined ? evicted.label : undefined)
     if (store.setMany) return store.setMany({ [key]: evicted.objectId, [JOURNAL_KEY]: journal })

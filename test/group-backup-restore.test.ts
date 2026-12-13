@@ -880,55 +880,65 @@ describe("membership admission and ordering", () => {
     expect(preview.groups[0]).toMatchObject({ canRecreate: false, blocker: expect.stringContaining("Policy.Read.All") })
   })
 
-  it("refuses a failed nested remap even when an older journal binding is live", async () => {
+  it.each(["group", "other"] as const)("refuses a failed nested remap even when an older journal binding is live (%s)", async type => {
+    const groups = { ...file, groups: { [STATIC]: { ...staticGroup, members: [{ id: NESTED, type }] } } }
     saveWrite({ key: "prior", tenant: TENANT, method: "POST", path: "groups", at: new Date().toISOString(), state: "complete", sourceId: NESTED, objectId: LIVE })
     const graph = vi.fn<GraphCall>(async (_, path, body) => {
       if (path === "groups") return respond(201, { id: CREATED })
       if (path.startsWith("identity/conditionalAccess/policies")) return respond(200, { value: [] })
-      if (path === "directoryObjects/getByIds") return byIds(LIVE, USER, DEVICE)(body)
+      if (path === "directoryObjects/getByIds") return byIds(LIVE, ...(type === "other" ? [NESTED] : []))(body)
       return respond(404)
     })
     const { results } = await applyGroupResolutions(graph, [{ sourceGroupId: STATIC, action: "recreate" },
-      { sourceGroupId: NESTED, action: "remap", targetGroupId: TARGET }], file, undefined, TENANT)
+      { sourceGroupId: NESTED, action: "remap", targetGroupId: TARGET }], groups, undefined, TENANT)
     expect(results.map(r => r.action)).toEqual(["failed", "failed"])
     expect(graph.mock.calls.some(([, path]) => path.endsWith("members/$ref"))).toBe(false)
   })
 
-  it.each(["excluded", "included", "unreadable", "incomplete", "approved", "inherited", "parentsDenied"])("checks Conditional Access on group reuse (%s)", async state => {
+  it.each(["excluded", "included", "unreadable", "incomplete", "approved", "inherited", "parentsDenied", "parentCount", "policyCount", "duplicateParents", "pagedParents"])("checks Conditional Access on group reuse (%s)", async state => {
     saveWrite({ key: "prior", tenant: TENANT, method: "POST", path: "groups", at: new Date().toISOString(), state: "complete", sourceId: STATIC, objectId: CREATED })
     const graph = vi.fn<GraphCall>(async (_method, path, body) => {
       if (path.startsWith("identity/conditionalAccess/policies")) {
         if (state === "unreadable") return respond(403)
+        if (state === "policyCount") return respond(200, { "@odata.count": 1, value: [] })
         if (state === "incomplete") return respond(200, { value: [{ conditions: { users: { includeGroups: [] } } }] })
         return respond(200, { value: [{ id: LIVE, conditions: { users: { includeGroups: [CREATED], excludeGroups: state === "excluded" ? [CREATED] : [TARGET] } } }] })
       }
       if (path.startsWith(`groups/${CREATED}?`)) return respond(200, { id: CREATED, displayName: staticGroup.displayName })
-      if (path.includes("/transitiveMemberOf?")) return state === "parentsDenied" ? respond(403) : respond(200, { value: state === "inherited" ? [{ id: TARGET }] : [] })
+      if (path.includes("/transitiveMemberOf?")) {
+        if (state === "parentsDenied") return respond(403)
+        if (state === "parentCount") return respond(200, { "@odata.count": 1, value: [] })
+        if (state === "duplicateParents") return respond(200, { "@odata.count": 2, value: [{ id: STATIC }, { id: STATIC }] })
+        if (state === "pagedParents") return path.includes("skiptoken") ? respond(200, { value: [{ id: NESTED }] })
+          : respond(200, { "@odata.count": 2, value: [{ id: STATIC }], "@odata.nextLink": `https://graph.microsoft.com/v1.0/${path}&$skiptoken=next` })
+        return respond(200, { value: state === "inherited" ? [{ id: TARGET }] : [] })
+      }
       if (path === "directoryObjects/getByIds") return byIds(USER, DEVICE, NESTED)(body)
       if (path.endsWith("members/$ref")) return respond(204)
       return respond(404)
     })
     const approval = { kind: "ca-referenced-group" as const, targetGroupId: state === "included" ? TARGET : CREATED }
     const applied = await applyGroupResolutions(graph, [{ sourceGroupId: STATIC, action: "recreate", approval }], file, undefined, TENANT)
-    expect(applied.results[0]?.action).toBe(state === "approved" ? "reused" : "failed")
-    expect(graph.mock.calls.filter(([, path]) => path.endsWith("members/$ref"))).toHaveLength(state === "approved" ? 3 : 0)
+    const allowed = state === "approved" || state === "pagedParents"
+    expect(applied.results[0]?.action).toBe(allowed ? "reused" : "failed")
+    expect(graph.mock.calls.filter(([, path]) => path.endsWith("members/$ref"))).toHaveLength(allowed ? 3 : 0)
   })
 
-  it.each(["parent-first", "child-first", "remap"])("restores nested groups after destination resolution (%s)", async order => {
+  it.each(["parent-first", "child-first", "remap", "other"])("restores nested groups after destination resolution (%s)", async order => {
     const groups = { ...file, groups: {
-      [STATIC]: { ...staticGroup, members: [{ id: NESTED, type: "group" as const }] },
+      [STATIC]: { ...staticGroup, members: [{ id: NESTED, type: order === "other" ? "other" as const : "group" as const }] },
       [NESTED]: { ...staticGroup, id: NESTED, displayName: "Child", members: [] },
     } }
     const graph = vi.fn<GraphCall>(async (_method, path, body) => {
       if (path === "groups") return respond(201, { id: body?.displayName === "Child" ? TARGET : CREATED })
       if (path.startsWith(`groups/${TARGET}?`)) return respond(200, { id: TARGET })
       if (path.startsWith("identity/conditionalAccess/policies")) return respond(200, { value: [] })
-      if (path === "directoryObjects/getByIds") return byIds(TARGET)(body)
+      if (path === "directoryObjects/getByIds") return byIds(TARGET, ...(order === "other" ? [NESTED] : []))(body)
       if (path.endsWith("members/$ref")) return respond(204)
       return respond(404)
     })
     const parent = { sourceGroupId: STATIC, action: "recreate" as const }
-    const child = order === "remap" ? { sourceGroupId: NESTED, action: "remap" as const, targetGroupId: TARGET }
+    const child = order === "remap" || order === "other" ? { sourceGroupId: NESTED, action: "remap" as const, targetGroupId: TARGET }
       : { sourceGroupId: NESTED, action: "recreate" as const }
     const applied = await applyGroupResolutions(graph, order === "child-first" ? [child, parent] : [parent, child], groups, undefined, TENANT)
     expect(applied.results.find(r => r.sourceGroupId === STATIC)).toMatchObject({ addedMembers: 1, missingMembers: [] })
