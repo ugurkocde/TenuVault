@@ -111,7 +111,7 @@ test("strict capture fixture rejects unregistered IPC and API routes", () => {
   assert.throws(() => fixture.dispatchApi({ path: "/api/backup/unexpected" }), /Unexpected API route/)
 })
 
-test("the header check detects fixed Starlight chrome after an anchor jump", async () => {
+test("the jump link lands below the fixed Starlight chrome and the header check catches a missing offset", async () => {
   const browser = await chromium.launch()
   try {
     for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
@@ -120,7 +120,9 @@ test("the header check detects fixed Starlight chrome after an anchor jump", asy
       const embed = page.locator(".tv-walkthrough")
       await page.getByRole("link", { name: "Jump to walkthrough" }).click()
       await assertWalkthroughHeaderClear(embed)
-      await page.addStyleTag({ content: ".page > .header, mobile-starlight-toc > nav { position: fixed !important; }" })
+      await page.addStyleTag({ content: ".tv-walkthrough .tv-walkthrough-stage { scroll-margin-top: 0 !important; }" })
+      await page.evaluate(() => window.scrollTo(0, 0))
+      await page.getByRole("link", { name: "Jump to walkthrough" }).click()
       await assert.rejects(assertWalkthroughHeaderClear(embed), /header overlaps/)
       await page.close()
     }
