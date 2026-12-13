@@ -18,7 +18,7 @@ test("moving an app file into docs still requires installers", () => {
 })
 
 test("installer, setup and video tooling changes require setup videos", () => {
-  for (const path of ["tools/setup-videos/cli.mjs", "build/icon.png", "resources/New-TenuVaultDesktopApp.ps1", "native/mcp-bridge/main.go", "electron-builder.config.cjs", "electron-builder.lab.config.cjs", ".github/workflows/ci.yml", ".github/scripts/ci-packaging.mjs"]) {
+  for (const path of ["tools/setup-videos/cli.mjs", "build/icon.png", "resources/New-TenuVaultDesktopApp.ps1", "native/mcp-bridge/main.go", "electron-builder.config.cjs", "electron-builder.lab.config.cjs", ".github/workflows/ci.yml", ".github/actions/setup-videos-env/action.yml", "docs-site/src/lib/walkthrough-embed.mjs", "docs-site/src/styles/custom.css", ".github/scripts/ci-packaging.mjs"]) {
     assert.equal(requiresSetupVideos(["src/main/index.ts", path]), true, path)
   }
 })

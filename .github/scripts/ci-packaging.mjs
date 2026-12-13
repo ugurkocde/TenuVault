@@ -22,6 +22,10 @@ export function requiresSetupVideos(paths) {
     path.startsWith("native/") ||
     /^electron-builder(\.[^/]+)?\.config\.cjs$/.test(path) ||
     path === ".github/workflows/ci.yml" ||
+    path.startsWith(".github/actions/setup-videos-env/") ||
+    // The video tools render the docs player with the docs styles to verify each embed.
+    path.startsWith("docs-site/src/lib/walkthrough-embed") ||
+    path === "docs-site/src/styles/custom.css" ||
     path.startsWith(".github/scripts/ci-packaging"),
   )
 }
