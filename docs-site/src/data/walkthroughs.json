@@ -1,4 +1,113 @@
 {
   "version": 1,
-  "walkthroughs": []
+  "walkthroughs": [
+    {
+      "id": "FV-03",
+      "title": "Tenant Dashboard & First-Backup Next Steps",
+      "docsFile": "src/content/docs/getting-started/first-backup.md",
+      "aspectRatio": "16:9",
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-03-tenant-dashboard/07f46c826493f29d/fv-03-tenant-dashboard.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-03-tenant-dashboard/07f46c826493f29d/fv-03-tenant-dashboard-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-03-tenant-dashboard/07f46c826493f29d/fv-03-tenant-dashboard.vtt",
+      "transcriptMarkdown": "# Tenant Dashboard & First-Backup Next Steps\n\n**00:00:04.000** Last backup shows when the run finished. Tenant Health reflects the newest successful backup.\n\n**00:00:16.933** Policies protected counts items in the latest complete backup and breaks them down by policy type.\n\n**00:00:30.000** On Pro, read the saved baseline score alongside its assessed date, coverage, and unknown count.\n\n**00:00:42.967** The first-backup banner links to your saved backup and to the schedule for future runs.\n\n**00:00:56.133** View backup opens the saved run in Backup History. Review its coverage and contents there.\n",
+      "videoSha256": "07f46c826493f29d416ee86b257b33b72b9d0e603c320c5b0aec687c9f8318e4",
+      "publishedAt": "2026-12-13T12:46:22.684Z"
+    },
+    {
+      "id": "FV-04",
+      "title": "Run a manual backup",
+      "docsFile": "src/content/docs/backups/index.md",
+      "aspectRatio": "16:9",
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-04-manual-backup/433ad7ae3a91fe2d/fv-04-manual-backup.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-04-manual-backup/433ad7ae3a91fe2d/fv-04-manual-backup-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-04-manual-backup/433ad7ae3a91fe2d/fv-04-manual-backup.vtt",
+      "transcriptMarkdown": "# Run a manual backup\n\n**00:00:04.000** In Backup & Restore, open Backup History and find Run Backup.\n\n**00:00:14.833** Use Custom to inspect the available areas, then choose Everything except apps.\n\n**00:00:29.367** Start the backup. When it finishes, review saved items and any types it could not read.\n\n**00:00:40.533** Open What’s covered and filter to Endpoint security to see which features have limits.\n\n**00:00:55.867** Open View Changes and expand the MFA and Defender policies to compare setting values.\n",
+      "videoSha256": "433ad7ae3a91fe2d5289dcfbc592dff8e8fa9d136b4f144ca87d8eb3547dacb0",
+      "publishedAt": "2026-12-13T12:46:35.588Z"
+    },
+    {
+      "id": "FV-05",
+      "title": "Schedule local backups",
+      "docsFile": "src/content/docs/backups/schedules.mdx",
+      "aspectRatio": "16:9",
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-05-scheduled-backups/b4aa76499695432e/fv-05-scheduled-backups.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-05-scheduled-backups/b4aa76499695432e/fv-05-scheduled-backups-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-05-scheduled-backups/b4aa76499695432e/fv-05-scheduled-backups.vtt",
+      "transcriptMarkdown": "# Schedule local backups\n\n**00:00:04.000** In Backup, open Schedule and find On this computer under Automatic backups.\n\n**00:00:13.533** This example runs on Mondays at 9:00. Community supports one weekly run.\n\n**00:00:23.667** On Pro or MSP, choose Daily and Add time. These changes are a draft until you select Save.\n\n**00:00:34.733** Use Next runs to confirm when the draft would run in the selected time zone.\n\n**00:00:44.767** Background backups shows an active Windows runner. The computer must be awake and you must be signed in.\n\n**00:00:55.800** This Pro example keeps 90 days. Cleanup runs after a successful backup and always keeps the newest backup.\n",
+      "videoSha256": "b4aa76499695432eef72a986e20e25d1c905ed7b7b6800c5795f78cce2ead9a4",
+      "publishedAt": "2026-12-13T12:46:48.657Z"
+    },
+    {
+      "id": "FV-08",
+      "title": "Review alert deliveries",
+      "docsFile": "src/content/docs/notifications.md",
+      "aspectRatio": "16:9",
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-08-alert-deliveries/50b88d68e484cef4/fv-08-alert-deliveries.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-08-alert-deliveries/50b88d68e484cef4/fv-08-alert-deliveries-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-08-alert-deliveries/50b88d68e484cef4/fv-08-alert-deliveries.vtt",
+      "transcriptMarkdown": "# Review alert deliveries\n\n**00:00:04.000** In Alerts, open Deliveries to see what was sent, what failed, and what is waiting.\n\n**00:00:15.067** Choose Failed or Waiting to find deliveries that need attention.\n\n**00:00:27.600** Open View and select Email to review the formatted message.\n\n**00:00:45.467** Select Teams card to review the alert summary, policy, and changed settings.\n\n**00:00:57.500** Select Webhook JSON to find the schema, stable event ID, and changed setting names.\n",
+      "videoSha256": "50b88d68e484cef4015f3c2f4e1116b10cc0b0c0f592a7ae1a045e244b23e680",
+      "publishedAt": "2026-12-13T12:47:02.228Z"
+    },
+    {
+      "id": "FV-11",
+      "title": "Review an OpenIntuneBaseline deployment",
+      "docsFile": "src/content/docs/baselines/quick-start.md",
+      "aspectRatio": "16:9",
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-11-oib-deployment/a999f8fada95057f/fv-11-oib-deployment.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-11-oib-deployment/a999f8fada95057f/fv-11-oib-deployment-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-11-oib-deployment/a999f8fada95057f/fv-11-oib-deployment.vtt",
+      "transcriptMarkdown": "# Review an OpenIntuneBaseline deployment\n\n**00:00:04.000** In New Deployment, choose the platform to review. Here, we’ll prepare macOS policies.\n\n**00:00:14.833** Open Change versions to check which release is selected for macOS.\n\n**00:00:24.367** Review the policy types available for this release. Keep Settings Catalog and Compliance Policies selected.\n\n**00:00:32.633** Review the policies marked New. Existing policies are listed separately and cannot be selected here.\n\n**00:00:43.467** Open Review deployment. Expand the policy list and check the version and backup choice.\n\n**00:00:54.100** Choose a device pilot group for the new policies. The walkthrough ends here, on review.\n",
+      "videoSha256": "a999f8fada95057f20c9c8799ebbdb47033a3fc65da14245dac14cc3299a8f62",
+      "publishedAt": "2026-12-13T12:47:14.184Z"
+    },
+    {
+      "id": "FV-12",
+      "title": "Check services and permissions",
+      "docsFile": "src/content/docs/security/permissions.md",
+      "aspectRatio": "16:9",
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-12-services-permissions/dc92e5db0ef38365/fv-12-services-permissions.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-12-services-permissions/dc92e5db0ef38365/fv-12-services-permissions-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-12-services-permissions/dc92e5db0ef38365/fv-12-services-permissions.vtt",
+      "transcriptMarkdown": "# Check services and permissions\n\n**00:00:04.000** In Settings, open Services and permissions. Review sign-in, Backup Reader, and storage readiness.\n\n**00:00:13.567** Intune is on. The last backup verified read access for the types it selected.\n\n**00:00:23.100** Turning off Intune would exclude it from future backups. Cancel to leave the switch on.\n\n**00:00:32.633** The sidebar’s Needs access badge leads to Entra ID. Open Areas and access to find the separate Conditional Access switch.\n\n**00:00:42.700** Conditional Access is on, but this check reports a missing backup permission. Expand the details to review the available ways to address it.\n\n**00:00:53.233** Add in the app shows the permission to review and the sign-in prerequisite. This preview stops before sign-in.\n\n**00:01:03.267** After an administrator addresses a permission gap, use Check again. A backup verifies what the connection can read.\n",
+      "videoSha256": "dc92e5db0ef383654f9f8bf5e16d29bc7250b0caaf98878d9ddecf0815af44c4",
+      "publishedAt": "2026-12-13T12:47:25.236Z"
+    },
+    {
+      "id": "FV-13",
+      "title": "Local encrypted storage and recovery",
+      "docsFile": "src/content/docs/backups/storage.md",
+      "aspectRatio": "16:9",
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-13-local-storage/fb2e94bfe64cdbbd/fv-13-local-storage.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-13-local-storage/fb2e94bfe64cdbbd/fv-13-local-storage-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-13-local-storage/fb2e94bfe64cdbbd/fv-13-local-storage.vtt",
+      "transcriptMarkdown": "# Local encrypted storage and recovery\n\n**00:00:04.000** In Settings, open Storage and recovery. TenuVault encrypts each local backup file with AES-256-GCM.\n\n**00:00:14.033** Change folder chooses where TenuVault looks for local backups. Move existing backup files separately to keep them visible.\n\n**00:00:24.967** Save recovery key prepares a bundle with this device’s current and previous keys. Keep it in a safe place, such as a password manager.\n\n**00:00:35.833** Import a recovery key opens a form for a matching bundle. Import makes that key active for new backups and keeps earlier keys readable.\n\n**00:00:46.167** Import backup archive opens the file picker for a ZIP or TAR backup. The next scene stages the review you would see after selecting a file.\n\n**00:00:56.733** In this staged review, check the source tenant, backup ID, and SHA-256. A trusted archive can be imported for offline preview without applying policy changes.\n",
+      "videoSha256": "fb2e94bfe64cdbbd7583e95d4fdc0eac9c49362df28a22123faefd94f82dcf4e",
+      "publishedAt": "2026-12-13T12:47:37.071Z"
+    },
+    {
+      "id": "FV-38",
+      "title": "Inspect backup history and compare contents",
+      "docsFile": "src/content/docs/backups/compare.md",
+      "aspectRatio": "16:9",
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-38-backup-history/8439e37b9e43b939/fv-38-backup-history.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-38-backup-history/8439e37b9e43b939/fv-38-backup-history-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-38-backup-history/8439e37b9e43b939/fv-38-backup-history.vtt",
+      "transcriptMarkdown": "# Inspect backup history and compare contents\n\n**00:00:04.000** In Backup History, read the run dates, triggers, item counts, and changes since the earlier backup.\n\n**00:00:17.133** Open the latest backup and expand Details to see which type it could not read.\n\n**00:00:29.600** Use What’s covered to look up general requirements and features saved for reference.\n\n**00:00:44.833** View Changes compares this run with the previous backup. Expand a changed policy to read its before and after values.\n\n**00:00:58.300** Open the Autopilot inventory group and use Next page to browse saved device names.\n",
+      "videoSha256": "8439e37b9e43b939c98aca032ab455c68a48f7fe8c84445b5ca61d68cc459389",
+      "publishedAt": "2026-12-13T12:47:48.274Z"
+    },
+    {
+      "id": "FV-40",
+      "title": "Browse and export stored app installers",
+      "docsFile": "src/content/docs/apps/app-backup.md",
+      "aspectRatio": "16:9",
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-40-stored-installers/fe3d15b642516f14/fv-40-stored-installers.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-40-stored-installers/fe3d15b642516f14/fv-40-stored-installers-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-40-stored-installers/fe3d15b642516f14/fv-40-stored-installers.vtt",
+      "transcriptMarkdown": "# Browse and export stored app installers\n\n**00:00:04.000** In App Backup, open Backups to see the stored packages in this tenant’s connected installer folder.\n\n**00:00:13.933** Search backups and archives by app label or filename to narrow the list.\n\n**00:00:24.867** Captured from Intune identifies an Intune backup. Open File details to check its SHA-256 and content version before you use it.\n\n**00:00:35.933** A legacy local archive is a previously selected file. Export archive retrieves that file. Restore to tenant is available for captured backups.\n\n**00:00:46.967** If a stored source is unreadable, check its folder and the matching recovery key. The warning can appear alongside other readable packages.\n\n**00:00:57.500** Export installer retrieves the original installer payload. Choose a new filename on a destination with hard-link support. Existing files are preserved.\n",
+      "videoSha256": "fe3d15b642516f149f4d2f16d3eeb2fd26677d4f04728ee8a4c94cefdf90f181",
+      "publishedAt": "2026-12-13T12:48:00.533Z"
+    }
+  ]
 }
