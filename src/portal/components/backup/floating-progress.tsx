@@ -90,7 +90,7 @@ function JobRow({ job, expanded, cancelling, cancelError, onToggleExpanded, onCa
             <FirstBackupNote plan={tenantPlan(tenantLicense(licenseStatus, job.tenantId))} />
           )}
 
-          {job.isComplete && (job.results || job.canRetryFailed) && <div className="mt-1.5"><BackupResults job={job} jobId={job.jobId} compact view="notices" onRetryFailed={async () => { await retryFailed(job.jobId) }} /></div>}
+          {job.isComplete && (job.results || job.canRetryFailed) && <div className="mt-1.5"><BackupResults job={job} jobId={job.jobId} tenantId={job.tenantId} compact view="notices" onRetryFailed={async () => { await retryFailed(job.jobId) }} /></div>}
           <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-medium">
             {active && job.jobId.startsWith("desktop-") && (
               <button

@@ -646,7 +646,8 @@ describe("LicenseService key activations", () => {
 
     answer = () => Response.json({ reason: "upstream" }, { status: 502 })
     await expect(license.releaseTenant(TENANT)).rejects.toThrow("unavailable")
-    expect(license.status([]).tenants[0]).toMatchObject({ tenantId: TENANT, activated: true })
+    expect(license.status([]).tenants[0]).toMatchObject({ tenantId: TENANT, activated: true, entitled: false })
+    expect(license.status([])).toMatchObject({ keyState: "pending", plan: null, validUntil: null })
 
     answer = () => Response.json({ success: true })
     await license.releaseTenant(TENANT)

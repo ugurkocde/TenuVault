@@ -162,18 +162,20 @@ type stdioBridge struct {
 	bridgeLogger     *log.Logger
 	bridgeHTTPClient *http.Client
 
-	bridgeStateMutex    sync.Mutex
-	bridgeRuntime       *runtimeFile
-	bridgeSessionID     string
-	bridgeProtocol      string
-	bridgeInitializeRaw []byte
-	bridgeInitialized   bool
-	bridgeStreamCancel  context.CancelFunc
-	bridgeLastEventID   string
-	bridgeGeneration    int
-	bridgeRootContext   context.Context
+	bridgeStateMutex     sync.Mutex
+	bridgeRuntime        *runtimeFile
+	bridgeSessionID      string
+	bridgeProtocol       string
+	bridgeInitializeRaw  []byte
+	bridgeInitialized    bool // The stdio client completed its own handshake.
+	bridgeNeedsReconnect bool
+	bridgeStreamCancel   context.CancelFunc
+	bridgeLastEventID    string
+	bridgeGeneration     int
+	bridgeRootContext    context.Context
 
-	bridgeReconnectMutex sync.Mutex
+	bridgeReconnectMutex  sync.Mutex
+	bridgeNeedsNewRuntime bool // Protected by bridgeReconnectMutex across reconnect attempts.
 
 	bridgeInflightMutex sync.Mutex
 	bridgeInflight      map[string]context.CancelFunc
@@ -239,7 +241,7 @@ func (activeBridge *stdioBridge) clearSessionLocked() {
 	}
 	activeBridge.bridgeSessionID = ""
 	activeBridge.bridgeProtocol = ""
-	activeBridge.bridgeInitialized = false
+	activeBridge.bridgeNeedsReconnect = true
 	activeBridge.bridgeLastEventID = ""
 }
 
@@ -550,12 +552,14 @@ func (activeBridge *stdioBridge) bridgeReconnectIfStale(ctx context.Context, gen
 	if len(initializeRaw) == 0 {
 		return errTenuVaultNotRunning
 	}
-	if requireRuntimeChange && !activeBridge.bridgeRuntimeFileChanged(oldToken, oldInstanceID) {
+	if (requireRuntimeChange || activeBridge.bridgeNeedsNewRuntime) && !activeBridge.bridgeRuntimeFileChanged(oldToken, oldInstanceID) {
 		activeBridge.bridgeStateMutex.Lock()
 		activeBridge.clearSessionLocked()
+		activeBridge.bridgeNeedsNewRuntime = true
 		activeBridge.bridgeStateMutex.Unlock()
 		return errTenuVaultNotRunning
 	}
+	activeBridge.bridgeNeedsNewRuntime = false
 	activeBridge.bridgeStateMutex.Lock()
 	activeBridge.clearSessionLocked()
 	activeBridge.bridgeStateMutex.Unlock()
@@ -574,7 +578,7 @@ func (activeBridge *stdioBridge) bridgeReconnectIfStale(ctx context.Context, gen
 		return errTenuVaultNotRunning
 	}
 	activeBridge.bridgeStateMutex.Lock()
-	activeBridge.bridgeInitialized = true
+	activeBridge.bridgeNeedsReconnect = false
 	activeBridge.bridgeGeneration++
 	activeBridge.bridgeStateMutex.Unlock()
 	activeBridge.bridgeStartNotificationStream()
@@ -632,7 +636,20 @@ func (activeBridge *stdioBridge) bridgeDispatchMessage(parsed bridgeRPCMessage) 
 			activeBridge.bridgeRegisterInflight(parsed.idKey(), cancelRequest)
 			defer activeBridge.bridgeUnregisterInflight(parsed.idKey())
 		}
-		generationAtStart := activeBridge.currentGeneration()
+		activeBridge.bridgeStateMutex.Lock()
+		generationAtStart, reconnect := activeBridge.bridgeGeneration, activeBridge.bridgeNeedsReconnect
+		activeBridge.bridgeStateMutex.Unlock()
+		// A prior request failed while the app was offline. Rebuild before
+		// sending this new request. Never replay a previously attempted write.
+		if reconnect {
+			if err := activeBridge.bridgeReconnectIfStale(rootContext, generationAtStart, false); err != nil {
+				if parsed.isRequest() {
+					activeBridge.bridgeStdout.writeRPCError(parsed.ID, bridgeNotRunningMessage)
+				}
+				return
+			}
+			generationAtStart = activeBridge.currentGeneration()
+		}
 		postErr := activeBridge.bridgePostMessage(requestContext, parsed, true)
 		if postErr == nil || errors.Is(postErr, context.Canceled) {
 			return
@@ -690,6 +707,7 @@ func (activeBridge *stdioBridge) bridgeHandleInitialize(ctx context.Context, par
 	}
 	activeBridge.bridgeStateMutex.Lock()
 	activeBridge.bridgeInitialized = true
+	activeBridge.bridgeNeedsReconnect = false
 	activeBridge.bridgeStateMutex.Unlock()
 }
 

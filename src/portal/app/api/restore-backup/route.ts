@@ -148,10 +148,6 @@ export async function POST(request: NextRequest) {
             (mode === "replace" && !mcpLiveHashes?.[item.path]))) {
         return NextResponse.json({ error: "Preview the selected policies in TenuVault again." }, { status: 409 })
       }
-      for (const target of targetTenants ?? [{ tenantId }]) {
-        const blocker = await identityRestoreBlocker(target.tenantId)
-        if (blocker) return NextResponse.json({ error: blocker }, { status: 409 })
-      }
     }
 
     let groupResolutions
@@ -165,8 +161,16 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Confirm group changes before restoring." }, { status: 400 })
     }
     // Lab only: members are added under restored IDs, so identity restores must be settled before any write.
-    const identityBlocker = groupChanges ? await identityRestoreBlocker(tenantId) : undefined
-    if (identityBlocker) return NextResponse.json({ error: identityBlocker }, { status: 409 })
+    for (const target of targetTenants ?? [{ tenantId }]) {
+      const blocker = await identityRestoreBlocker(target.tenantId)
+      if (blocker) return NextResponse.json({ error: blocker }, { status: 409 })
+    }
+    const reviewedTargets = new Map<string, string | null>()
+    if (!mcp && mode === "replace" && restoreType === "selective") {
+      for (const item of selectedPolicies) {
+        if (item.reviewedTarget !== undefined) reviewedTargets.set(item.path, item.reviewedTarget)
+      }
+    }
 
     let dependencyMappings
     try { dependencyMappings = parseDependencyMappings(body.dependencyMappings) }
@@ -326,6 +330,11 @@ export async function POST(request: NextRequest) {
           }
         }))
       : [{ graphToken, restorer: new Restorer(graph, { mode, assignments, ...(prefix ? { prefix } : {}),
+        verifyTarget: (path, id) => {
+          if (reviewedTargets.has(path) && reviewedTargets.get(path) !== id) {
+            throw new Error("The replacement target changed after preview. Review the restore again.")
+          }
+        },
         verifyMissing: mcp ? path => { if (mcpLiveHashes?.[path] !== MCP_LIVE_ABSENT) throw new LiveDriftedError() } : undefined,
         guardedRunId: typeof body.guardedRunId === "string" ? body.guardedRunId : undefined, approvalContext: requesterContext(graphToken, tenantId, body.justification), repairScope: repairScope(tenantId), granted, clientId: appId, operationId: correlated, auditProgress: onProgress, auditSubmitted: onSubmitted }) }]
     try {
@@ -493,6 +502,10 @@ async function approvalAction(body: any): Promise<Response> {
   }
   const record = restoreApprovals(tenantId).find(entry => entry.id === approvalId)
   if (!record) return NextResponse.json({ error: "Request not found" }, { status: 404 })
+  if (action === "submit" || action === "complete") {
+    const blocker = await identityRestoreBlocker(tenantId)
+    if (blocker) return NextResponse.json({ error: blocker }, { status: 409 })
+  }
   // A request an OpenIntuneBaseline run started updates that run's undo record, so it takes the
   // tenant's write lock like the run itself and never interleaves with a deployment.
   if (record.origin === "oib" && ["submit", "complete", "withdraw"].includes(action)) {

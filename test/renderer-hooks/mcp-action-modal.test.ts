@@ -1,3 +1,4 @@
+import { TENUVAULT_CLIENT_ID } from "../../src/shared/tenant-connection"
 import { act, createElement } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, describe, expect, it, vi } from "vitest"
@@ -17,7 +18,7 @@ const { resolveAction, refreshActionGates, additionPreview, modalState, onPendin
     onPendingAction: vi.fn((_fn: (value: unknown[]) => void) => () => undefined),
     refreshActionGates: vi.fn(async () => [] as unknown[]),
     additionPreview: preview,
-    modalState: { missingScopes: [] as string[] },
+    modalState: { appId: "", refresh: vi.fn(), missingScopes: [] as string[] },
   }
 })
 const ACTION = {
@@ -39,7 +40,7 @@ vi.mock("../../src/renderer/lib/bridge", () => ({
       refreshActionGates,
       onPendingAction,
     },
-    auth: { refreshRestoreAccess: async () => undefined },
+    auth: { refreshRestoreAccess: modalState.refresh },
     services: {
       cancelAddition: async () => undefined,
       onAdditionWaiting: () => () => undefined,
@@ -62,7 +63,7 @@ vi.mock("../../src/renderer/lib/license", async (original) => ({
   useLicense: () => ({ status: null, signedInTenantIds: undefined, error: null, refresh: async () => undefined }),
 }))
 vi.mock("~/contexts/TenantContext", () => ({
-  useTenants: () => [{ name: "Lab Tenant", credentials: { tenantId: ACTION.tenantId, appId: "cccccccc-cccc-cccc-cccc-cccccccccccc" } }],
+  useTenants: () => [{ name: "Lab Tenant", credentials: { tenantId: ACTION.tenantId, appId: modalState.appId || "cccccccc-cccc-cccc-cccc-cccccccccccc" } }],
 }))
 
 import { McpActionHost, mcpCountdownText, reviewMcpAction } from "../../src/renderer/components/McpActionHost"
@@ -73,6 +74,7 @@ const roots: Root[] = []
 afterEach(() => {
   for (const root of roots.splice(0)) act(() => root.unmount())
   document.body.replaceChildren()
+  modalState.appId = ""
   resolveAction.mockClear()
   onPendingAction.mockClear()
   refreshActionGates.mockClear()
@@ -121,6 +123,33 @@ describe("MCP action confirmation modal", () => {
     await act(async () => approve.click())
     expect(resolveAction).toHaveBeenCalledWith(ACTION.actionId, "approve", ACTION.planHash)
     expect(deny).toBeTruthy()
+  })
+
+  it("disables repeated refreshes and explains a pending consent", async () => {
+    modalState.appId = TENUVAULT_CLIENT_ID
+    modalState.missingScopes = [MISSING_SCOPE]
+    let finish!: () => void
+    modalState.refresh.mockReturnValueOnce(new Promise<void>(resolve => { finish = resolve }))
+    refreshActionGates.mockResolvedValue([{ ...ACTION, missingScopes: [MISSING_SCOPE] }])
+    const dialog = await render()
+    const button = [...dialog.querySelectorAll("button")].find(b => b.textContent === "Refresh restore access")!
+    await act(async () => button.click())
+    expect(button.disabled).toBe(true)
+    await act(async () => finish())
+    expect(dialog.textContent).toContain("wait a minute")
+    expect(button.disabled).toBe(false)
+  })
+
+  it("refreshes first-party restore consent without editing a registration", async () => {
+    modalState.appId = TENUVAULT_CLIENT_ID
+    modalState.missingScopes = [MISSING_SCOPE]
+    refreshActionGates.mockResolvedValue([{ ...ACTION, missingScopes: [] }])
+    const dialog = await render()
+    expect(dialog.textContent).not.toContain("Add in the app")
+    await act(async () => [...dialog.querySelectorAll("button")].find(b => b.textContent === "Refresh restore access")!.click())
+    expect(modalState.refresh).toHaveBeenCalledWith(ACTION.tenantId)
+    expect(refreshActionGates).toHaveBeenCalledWith(ACTION.actionId)
+    expect(dialog.textContent).not.toContain("Missing Microsoft Graph permissions")
   })
 
   it("re-checks scopes in main after AddPermissions and re-enables Approve", async () => {

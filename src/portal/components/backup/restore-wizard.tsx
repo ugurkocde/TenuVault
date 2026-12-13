@@ -137,6 +137,7 @@ interface LiveState {
   live?: "missing" | "same" | "changed" | "error"
   assignmentsOnly?: boolean
   liveName?: string
+  liveId?: string
   /** What overwriting changes, setting by setting, for types that describe it. */
   changes?: ReviewChange[]
   error?: string
@@ -629,6 +630,10 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
   const selectedGroupResolutions = Object.values(groupChoices).filter(choice => actionableGroups.has(choice.sourceGroupId))
   const remapCount = selectedGroupResolutions.filter(choice => choice.action === "remap").length
   const recreateCount = selectedGroupResolutions.filter(choice => choice.action === "recreate").length
+  const needsGroupApproval = selectedGroupResolutions.some(choice => {
+    const target = groupPreview?.groups.find(group => group.sourceGroupId === choice.sourceGroupId)?.caReferencedGroupId
+    return target && choice.action === "recreate" && choice.approval?.targetGroupId !== target
+  })
   const hasGroupChanges = remapCount + recreateCount > 0
   const groupChangesText = [
     recreateCount > 0 && `${recreateCount} missing Entra ${recreateCount === 1 ? "group" : "groups"} will be recreated`,
@@ -722,7 +727,7 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
 
   const progressId = useRef("")
   const run = async (paths: string[], retry = false) => {
-    if (!backupId || !paths.length || (!retry && (changesTenant || hasGroupChanges) && !confirmed)) return
+    if (!backupId || !paths.length || needsGroupApproval || (!retry && (changesTenant || hasGroupChanges) && !confirmed)) return
     let dependencyMappings
     try { dependencyMappings = copying ? reviewedDependencyMappings(mappingJson, mappingsConfirmed, copyTargets.length) : undefined }
     catch (error) { setReviewError(error instanceof Error ? error.message : String(error)); setStep("review"); return }
@@ -765,19 +770,23 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
         if (copying && !targets.length) throw new Error("The original target tenant is no longer connected.")
         attempted.push(batch)
         const referencedGroups = assignedToPaths(batch.paths)
-        const resolutions = retry
-          ? [...resolvedGroups.values()].flatMap((group): GroupResolutionDecision[] =>
-            group.targetGroupId && group.targetGroupId !== group.sourceGroupId && referencedGroups.has(group.sourceGroupId)
-              ? [{ sourceGroupId: group.sourceGroupId, action: "remap", targetGroupId: group.targetGroupId }]
-              : [],
-          )
-          : selectedGroupResolutions
+        // A disclaimer refusal has no group results. Keep the original confirmed
+        // choices for this batch, and reuse successful creations as verified remaps.
+        const resolutions = selectedGroupResolutions.filter(choice => referencedGroups.has(choice.sourceGroupId)).map((choice): GroupResolutionDecision => {
+          const prior = retry && resolvedGroups.get(choice.sourceGroupId)
+          if (prior && prior.action !== "failed" && prior.targetGroupId && prior.targetGroupId !== choice.sourceGroupId) {
+            return { sourceGroupId: choice.sourceGroupId, action: "remap", targetGroupId: prior.targetGroupId }
+          }
+          return choice
+        })
         const data = await post<{ success: boolean; jobId?: string; message: string; details?: { restoredCount: number; unchangedCount?: number; results: Outcome[]; groupResults?: GroupResolutionOutcome[]; groupWarnings?: string[] } }>("/api/restore-backup", {
           ...tenant.credentials,
           storageAccountName: tenant.storageAccountName,
           backupId,
           restoreType: "selective",
-          selectedPolicies: batch.paths.map((path) => ({ path, repairToken: previous.find((item) => item.path === path && item.targetTenantId?.toLowerCase() === batch.targetTenantId)?.repairToken })),
+          selectedPolicies: batch.paths.map((path) => ({ path,
+            reviewedTarget: !copying && mode === "replace" ? (review?.[path]?.live === "missing" ? null : review?.[path]?.liveId) : undefined,
+            repairToken: previous.find((item) => item.path === path && item.targetTenantId?.toLowerCase() === batch.targetTenantId)?.repairToken })),
           dependencyMappings,
           confirmMappings: mappingsConfirmed,
           justification: copying ? undefined : justification.trim() || undefined,
@@ -792,7 +801,7 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
         })
         completed.push(...(data.details?.results ?? []).map(outcome => ({ ...outcome, retryJobId: data.jobId })))
         for (const group of data.details?.groupResults ?? []) {
-          if (!retry || group.action === "failed" || !resolvedGroups.has(group.sourceGroupId)) resolvedGroups.set(group.sourceGroupId, group)
+          if (!retry || group.action === "failed" || resolvedGroups.get(group.sourceGroupId)?.action === "failed" || !resolvedGroups.has(group.sourceGroupId)) resolvedGroups.set(group.sourceGroupId, group)
         }
         for (const warning of data.details?.groupWarnings ?? []) resolutionWarnings.add(warning)
         setGroupResults([...resolvedGroups.values()])
@@ -1327,6 +1336,7 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
                           <span className="block break-words text-gray-900">{item?.name ?? path}</span>
                           <span className="block text-xs text-gray-500">
                             {item ? capitalize(item.label) : ""}
+                            {state?.liveId && state.liveId !== (state.snapshot as { id?: string } | undefined)?.id && `, replacement ID ${state.liveId}`}
                             {state?.liveName && state.liveName !== item?.name && `, now named "${state.liveName}"`}
                           </span>
                           {state?.snapshot !== undefined && <SnapshotDetails snapshot={state.snapshot} />}
@@ -1436,7 +1446,7 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
               </Button>
               <Button
                 className="bg-coral-600 text-white hover:bg-coral-700"
-                disabled={!review || actionable.length === 0 || ((changesTenant || hasGroupChanges) && !confirmed) || (usesApproval && !justification.trim())}
+                disabled={!review || needsGroupApproval || actionable.length === 0 || ((changesTenant || hasGroupChanges) && !confirmed) || (usesApproval && !justification.trim())}
                 onClick={() => void run(actionable)}
               >
                 <RefreshCw className="h-4 w-4" /> Restore {actionable.length} item{actionable.length === 1 ? "" : "s"}
@@ -1665,6 +1675,14 @@ function AssignedGroupReview({ preview, choices, onChoice }: {
                   : `${snapshot.members?.length ?? 0} static members captured`}
                 {snapshot.membersIncomplete && " · Membership snapshot is incomplete"}
               </p>}
+              {entry.caReferencedGroupId && choice?.action === "recreate" && (
+                <label className="flex items-start gap-2">
+                  <input type="checkbox" checked={choice.approval?.targetGroupId === entry.caReferencedGroupId}
+                    onChange={event => onChoice({ sourceGroupId, action: "recreate", approval: event.target.checked
+                      ? { kind: "ca-referenced-group", targetGroupId: entry.caReferencedGroupId! } : undefined })} />
+                  Approve adding members to group {entry.caReferencedGroupId} used by Conditional Access
+                </label>
+              )}
               {!!entry.missingMembers?.length && <MissingGroupMembers members={entry.missingMembers} />}
               {entry.blocker && <p className="text-amber-900 dark:text-amber-200">{entry.blocker}</p>}
               {status === "missing-no-snapshot" && <p className="text-amber-900 dark:text-amber-200">This group is missing and the backup has no group snapshot. The assignment keeps its original ID.</p>}

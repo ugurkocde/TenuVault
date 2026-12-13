@@ -719,12 +719,10 @@ export interface TenuVaultBridge {
     cancel: (jobId: string) => Promise<void>
     importArchive: () => Promise<{ imported: boolean; tenantId?: string; backupId?: string }>
     settings: () => Promise<BackupSettings>
-    /**
-     * Why a backup of the tenant to the local folder would fail, such as backups made with a key
-     * this device does not have or damaged files; null when it would not. Reads the tenant's
-     * backup inventory in the folder, exactly as a backup does.
-     */
+    /** Issues with existing local backups that may pause cleanup. New backups can still be saved. */
     inventoryProblem: (tenantId: string) => Promise<string | null>
+    /** Saves the tenant's complete list of affected local files through a native dialog. */
+    exportDamagedFiles: (tenantId: string) => Promise<{ saved: boolean; count: number }>
     /** Lets the admin pick a new folder. Existing backups stay where they are. */
     chooseFolder: () => Promise<BackupSettings>
     useLabFolder: (copy: boolean) => Promise<BackupSettings>

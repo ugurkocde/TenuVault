@@ -189,9 +189,9 @@ export function directoryReview(step: GuardedStep, live: Item | null, principal:
       notices.push(typeof live?.accountEnabled === "boolean" ? `The account comes back ${live.accountEnabled ? "enabled" : "disabled"}.` : "The account state could not be read. Check it in Entra after the restore.")
     }
   }
-  if (device && usedByCA) {
+  if (intent.action === "member" && step.desired.present !== false && usedByCA) {
     approvals.push("ca-referenced-group")
-    notices.push("Conditional Access policies use this group. Adding this device can change which policies apply to it.")
+    notices.push(`Conditional Access policies use this group. Adding this ${device ? "device" : person?.type === "user" ? "user" : "member"} can change which policies apply to it.`)
   }
   if (intent.action === "profile") notices.push(`Sets on the recreated user: ${profileSummary(step.desired)}. Mail, aliases, manager, licenses and sign-in are not restored.`)
   if (intent.action === "create") notices.push("Recreation gets a new ID. Review policy references to the old ID before activation.")

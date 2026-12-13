@@ -806,3 +806,28 @@ func TestBridgeDoesNotRetryWriteWhenSSEStreamEndsWithoutResponse(t *testing.T) {
 		t.Fatalf("counts initialize=%d calls=%v, want reconnect without a write retry", initializeCount, toolCalls)
 	}
 }
+func TestBridgeRetriesReadAfterOfflineGap(t *testing.T) {
+	fakeToken := newFakeBridgeToken(t)
+	firstServer := newFakeBridgeMCPServer(t, fakeToken, "instance-before-restart")
+	runtimePath := filepath.Join(t.TempDir(), "mcp-runtime.json")
+	writeFakeRuntimeFile(t, runtimePath, firstServer)
+	harness := startInteractiveBridge(t, bridgeOptions{BridgeChannel: "stable", BridgeRuntimeFile: runtimePath})
+	harness.handshake(t)
+	// TenuVault exits and a new instance writes a fresh runtime file.
+	firstServer.closeFake()
+	harness.sendLine(t, `{"jsonrpc":"2.0","id":6,"method":"ping"}`+"\n")
+	waitForBridgeOutput(t, harness.stdoutBuf, bridgeNotRunningMessage)
+	secondServer := newFakeBridgeMCPServer(t, fakeToken, "instance-after-restart")
+	writeFakeRuntimeFile(t, runtimePath, secondServer)
+	harness.sendLine(t, `{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"list_tenants","arguments":{}}}`+"\n")
+	waitForBridgeOutput(t, harness.stdoutBuf, "ok:list_tenants")
+	harness.finish(t)
+	initializeCount, initializedCount, toolCalls, _ := secondServer.snapshot()
+	if initializeCount != 1 || initializedCount != 1 || toolCalls["list_tenants"] != 1 {
+		t.Fatalf("second instance counts initialize=%d initialized=%d calls=%v", initializeCount, initializedCount, toolCalls)
+	}
+	_, _, firstCalls, _ := firstServer.snapshot()
+	if len(firstCalls) != 0 {
+		t.Fatalf("first instance calls = %v", firstCalls)
+	}
+}

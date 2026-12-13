@@ -96,6 +96,7 @@ export class BlobWriter {
    * that finds identical bytes knows its own earlier attempt created the blob.
    */
   async put(name: string, body: string, beforeCommit?: NetworkCircuit, createOnly = false, onDispatch?: () => void, signal?: AbortSignal, onUnconfirmed?: () => void): Promise<void> {
+    if (Buffer.byteLength(body) > MAX_BACKUP_ARCHIVE_BYTES) throw new Error("Backup file exceeds the 32 MiB read limit.")
     const path = backupStoragePath(name)
     // The earlier PUT may have landed. Read it back and compare it with what this writer sent.
     const landed = async (response: Response, signal: AbortSignal) => {

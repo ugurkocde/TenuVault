@@ -1,4 +1,4 @@
-import { useId, useState, type ReactElement, type ReactNode } from "react"
+import { useEffect, useId, useState, type ReactElement, type ReactNode } from "react"
 import { AlertCircle, AlertTriangle, ChevronDown, Info, X } from "lucide-react"
 import { cn } from "~/lib/utils"
 
@@ -11,6 +11,8 @@ const tones = {
 type CompactNoticeCardProps = {
   summary: string
   details?: ReactNode
+  /** A deep link can reveal the details of an already mounted notice. */
+  revealDetails?: boolean
   action?: ReactElement | false | null
   children?: ReactNode
   className?: string
@@ -21,9 +23,10 @@ type CompactNoticeCardProps = {
 
 export const noticeActionClass = "shrink-0 rounded-sm text-xs font-medium text-blue-700 underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
 
-export function NoticeCard({ summary, details, action, children, tone = "neutral", dismiss, className }: CompactNoticeCardProps) {
+export function NoticeCard({ summary, details, revealDetails, action, children, tone = "neutral", dismiss, className }: CompactNoticeCardProps) {
   const id = useId()
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useState(Boolean(revealDetails))
+  useEffect(() => { if (revealDetails) setOpen(true) }, [revealDetails])
   const [dismissedKey, setDismissedKey] = useState<string>()
   const key = dismiss && `tenuvault.notice.${dismiss.kind}.${dismiss.tenantId.toLowerCase()}.${dismiss.id}`
   const { icon: Icon, style, role } = tones[tone]

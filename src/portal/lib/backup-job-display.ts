@@ -156,6 +156,20 @@ export function summarizeBackupResults(results: BackupResults, finished = false)
   }
 }
 
+/** Keep inventory separate from policy counts, but don't show two zeroes for a successful inventory backup. */
+export function backupDisplayTotals(summary: BackupResultsSummary) {
+  const inventoryOnly = summary.policies === 0 && summary.inventory.length > 0
+  const single = inventoryOnly && summary.inventory.length === 1 ? summary.inventory[0] : undefined
+  const saved = inventoryOnly ? summary.inventory.reduce((sum, entry) => sum + entry.count, 0) : summary.policies
+  return {
+    label: single ? `${typeHeading(single.label)} saved` : inventoryOnly ? "Items saved" : "Policies saved",
+    saved,
+    unit: inventoryOnly ? (saved === 1 ? "item" : "items") : (saved === 1 ? "policy" : "policies"),
+    types: inventoryOnly ? summary.inventory.length : summary.typesBackedUp,
+    inventoryOnly,
+  }
+}
+
 /** A completed backup with warnings: the engine's count, or its message for a job without results. */
 export function completedWithWarnings(job: { isComplete: boolean; isSuccessful: boolean; progressMessage: string; results?: BackupResults }): boolean {
   if (!job.isComplete || !job.isSuccessful) return false

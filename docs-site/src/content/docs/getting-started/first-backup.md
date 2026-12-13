@@ -66,7 +66,7 @@ For more on manual backups, see [Run a backup](/backups/).
 
 Below the result, TenuVault shows:
 
-* **Policies saved**, **Types backed up** and **Duration**, plus inventory such as Autopilot devices, which is counted apart from policies
+* **Policies saved**, **Types backed up** and **Duration**. Inventory such as groups and Autopilot devices is counted separately. If the run saved only groups, the first number shows **Groups saved**.
 * Separate counts for missing access, read failures and save failures. **Details** groups affected types by service.
 * every type that was backed up, with the number of objects saved
 * **&lt;n&gt; types had nothing to back up**, which you can expand to see the types your tenant has none of

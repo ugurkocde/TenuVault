@@ -69,7 +69,7 @@ describe("Copies written from the manifest", () => {
     // Outside its table, a script names a permission only where an existing switch adds one.
     const outside = (script: string) => script.slice(0, script.indexOf("# BEGIN PERMISSION TABLE")) + script.slice(script.indexOf("# END PERMISSION TABLE"))
     const quoted = (script: string) => [...outside(script).matchAll(/\$\w+ \+= "([A-Za-z.-]+)"/g)].map((match) => match[1]!)
-    expect(quoted(desktopScript)).toEqual(["Policy.ReadWrite.ConditionalAccess", "Policy.Read.All", "AuditLog.Read.All", "Mail.Send", "User.Read.All", "Group.ReadWrite.All", "User.DeleteRestore.All"])
+    expect(quoted(desktopScript)).toEqual(["Policy.ReadWrite.ConditionalAccess", "Policy.Read.All", "AuditLog.Read.All", "Mail.Send", "User.Read.All", "Group.ReadWrite.All", "Policy.Read.All", "User.DeleteRestore.All"])
     expect(quoted(readerScript)).toEqual(["DeviceManagementManagedDevices.Read.All", "Policy.Read.All"])
   })
 })
@@ -241,7 +241,11 @@ describe("The docs permission tables", () => {
     const optionalRows = rows.filter((row) => optional(row[0]!)).map((row) => named(row[0]!))
     const known = knownPermissions("delegated")[0]!.permissions
     for (const permission of optionalRows) expect(known, permission).toContain(permission)
-    for (const permission of [...OPTIONAL_PERMISSIONS.flatMap((entry) => entry.setupSwitch ? entry.permissions : []), ...MODULE_BY_ID.get("conditionalAccess")!.restoreAccess!.permissions.map((entry) => entry.name)]) expect(optionalRows, permission).toContain(permission)
+    for (const permission of [...OPTIONAL_PERMISSIONS.flatMap((entry) => entry.setupSwitch ? entry.permissions : []), ...MODULE_BY_ID.get("conditionalAccess")!.restoreAccess!.permissions.map((entry) => entry.name)]) {
+      // A setup switch can also need a default permission for a custom service selection.
+      expect(rows.map(row => named(row[0]!)), permission).toContain(permission)
+    }
+    expect(rows.find(row => named(row[0]!) === "Policy.Read.All")?.[1]).toContain("group membership")
     for (const api of ["Azure Service Management", "Azure Storage"]) expect(table(permissionsPage, `### ${api}`).map((row) => named(row[0]!))).toEqual(["user_impersonation"])
   })
 

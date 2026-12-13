@@ -32,6 +32,8 @@ interface Options {
   serverName?: string
   config: () => McpConfig
   requireEntitlement: () => Promise<void>
+  hasCurrentEntitlement?: () => boolean
+  onEntitlementLost?: () => void
   registerTools: (server: McpServer) => unknown
   /** Called when MCP is disabled or leaves guarded-actions, so pending approvals are cancelled. */
   mcpOnGuardedOff?: () => void
@@ -161,6 +163,7 @@ export class LocalMcpServer {
         startedAt: new Date(this.now()).toISOString(),
         channel: this.options.channel,
       }
+      if (!this.reconcileEntitlement()) return
       writeRuntimeFile(this.runtimePath, runtime)
       this.runtime = runtime
       this.timer = setInterval(() => this.expire(), 60_000)
@@ -186,6 +189,16 @@ export class LocalMcpServer {
     this.http?.closeAllConnections()
     this.http = undefined
     rmSync(this.runtimePath, { force: true })
+  }
+
+  /** Use the cached signed-in plan here. Refreshing a license emits another change event. */
+  reconcileEntitlement(): boolean {
+    if (!this.options.hasCurrentEntitlement || this.options.hasCurrentEntitlement()) return true
+    try { this.stop() } finally {
+      this.options.mcpOnGuardedOff?.()
+      this.options.onEntitlementLost?.()
+    }
+    return false
   }
 
   isRunning(): boolean {
@@ -236,6 +249,7 @@ export class LocalMcpServer {
   }
 
   private expire() {
+    if (!this.reconcileEntitlement()) return
     for (const session of this.sessions.values()) {
       if (!session.busy && this.now() - session.touched >= IDLE_MS) this.closeSession(session)
     }
@@ -262,6 +276,8 @@ export class LocalMcpServer {
       response.setHeader("www-authenticate", "Bearer")
       return reply(response, 401, "A valid local MCP bearer token is required.")
     }
+    this.expire()
+    if (this.runtime !== runtime) return reply(response, 503, "The local MCP server is unavailable.")
     response.setHeader("cache-control", "no-store")
     if (request.method === "GET" && request.url === "/mcp/health") {
       const { instanceId, pid, port, channel, protocolVersion } = runtime
@@ -278,7 +294,6 @@ export class LocalMcpServer {
       return reply(response, 405, "This method is not supported.")
     }
 
-    this.expire()
     const id = request.headers["mcp-session-id"]
     if (id !== undefined) {
       const session = typeof id === "string" ? this.sessions.get(id) : undefined

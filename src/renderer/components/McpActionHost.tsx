@@ -5,6 +5,7 @@ import { Checkbox } from "~/components/ui/checkbox"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "~/components/ui/dialog"
 import { useTenants } from "~/contexts/TenantContext"
 import type { McpPendingActionView } from "../../shared/ipc"
+import { isTenuVaultApp } from "../../shared/tenant-connection"
 import { mcpSafeText } from "../../shared/mcp-text"
 import { bridge } from "../lib/bridge"
 import { requestAcknowledgement } from "../lib/disclaimer"
@@ -118,22 +119,27 @@ function McpActionDialog({ action, onDismiss, onRefresh }: {
     } catch { setErrorText("Could not save your acknowledgement. Try again.") }
   }
 
-  const refreshScopes = async () => {
+  const refreshScopes = async (explicit = false) => {
     try {
       const next = await bridge.mcp.refreshActionGates(action.actionId)
       const refreshed = next.find(item => item.actionId === action.actionId)
-      if (refreshed?.status === "pending_approval") onRefresh(refreshed)
-      else onDismiss()
+      if (refreshed?.status === "pending_approval") {
+        onRefresh(refreshed)
+        if (explicit && refreshed.missingScopes.length) {
+          setErrorText("Restore permissions are still missing. After granting consent, wait a minute before refreshing again.")
+        }
+      } else onDismiss()
     } catch (failure) {
       setErrorText(failure instanceof Error ? failure.message : "Permissions could not be checked again.")
     }
   }
 
   const refreshAccess = async () => {
+    if (busy) return
     setBusy(true); setErrorText(null)
     try {
       await bridge.auth.refreshRestoreAccess(destination)
-      await refreshScopes()
+      await refreshScopes(true)
     } catch (failure) {
       setErrorText(failure instanceof Error ? failure.message : "Restore access could not be refreshed.")
     } finally { setBusy(false) }
@@ -224,9 +230,10 @@ function McpActionDialog({ action, onDismiss, onRefresh }: {
             {scopesBlocked && (
               <div className="rounded-2xl border border-blue-200 bg-blue-50 p-3 dark:border-blue-900 dark:bg-blue-950/40">
                 <p className="break-words">Missing Microsoft Graph permissions: {action.missingScopes.map(s => mcpSafeText(s, 120)).join(", ")}</p>
-                {clientId
+                {isTenuVaultApp(clientId) && <p>Review restore permissions in Settings &gt; Sign-in, then refresh access.</p>}
+                {clientId && !isTenuVaultApp(clientId)
                   ? <AddPermissions tenantId={destination} clientId={clientId} missing={action.missingScopes} restoring onComplete={() => void refreshScopes()} />
-                  : <Button type="button" variant="outline" size="sm" className="mt-2" onClick={() => void refreshAccess()}>Refresh restore access</Button>}
+                  : <Button type="button" variant="outline" size="sm" className="mt-2" disabled={busy} onClick={() => void refreshAccess()}>Refresh restore access</Button>}
               </div>
             )}
 

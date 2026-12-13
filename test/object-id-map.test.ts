@@ -159,6 +159,8 @@ describe("object id map", () => {
   })
 
   it.each<[string, GraphCall]>([
+    ["an incomplete page", async () => ({ status: 200, body: { value: [], "@odata.nextLink": "next" } })],
+    ["a count mismatch", async () => ({ status: 200, body: { value: [], "@odata.count": 1 } })],
     ["403", async () => ({ status: 403, body: {} })],
     ["500", async () => ({ status: 500, body: {} })],
     ["a malformed body", async () => ({ status: 200, body: { value: "nope" } })],

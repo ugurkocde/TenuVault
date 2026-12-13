@@ -119,7 +119,7 @@ import { BACKUP_TOAST_PROTOCOL, backupToastArgument, parseBackupToastArgument, p
 import { backupTenantLabel, navigateToBackupSchedule, notifyBackupFailure } from "./backup/notifications"
 import { BackupKeys } from "./backup/keys"
 import { readBackupSettings } from "./backup/settings"
-import { folderToOpen, localInventoryProblem } from "./backup/local-inventory"
+import { folderToOpen, localDamageReport, localInventoryProblem } from "./backup/local-inventory"
 import { labDownloadDestination, labDownloadStream, stageLabDownload, type SaveDownload } from "./backup/lab-download"
 import { copyLabBackups, guardLabBackupWrites, isStableBackupFolder, LAB_FOLDER_ERROR } from "./backup/lab-folder"
 import { legacyAzureReader, legacyRecoveryFingerprint, registerStorageToken } from "./storage/azure-seal"
@@ -1039,7 +1039,7 @@ async function bootstrap(): Promise<void> {
       captureDownloadAudit(request, body, metadata)
       if (metadata.trigger === "mcp") metadata.mcpGraphGrant = token => capabilities.graphGrant(token)
     },
-    saveDownload: response => saveArchiveResponse(response, name => dialog.showSaveDialog(mainWindow!, { title: "Export backup", defaultPath: name, filters: [{ name: "Large backup archive", extensions: ["tar"] }] }), saveLabDownload),
+    saveDownload: response => saveArchiveResponse(response, name => dialog.showSaveDialog(mainWindow!, { title: saveLabDownload ? "Export backup to a new file" : "Export backup", defaultPath: name, filters: [{ name: "Large backup archive", extensions: ["tar"] }] }), saveLabDownload),
     routes: {
       ...routes,
       "/api/mcp/read-backup": mcpBackupRoute,
@@ -2427,6 +2427,17 @@ async function bootstrap(): Promise<void> {
     if (!isGuid(tenantId)) throw new Error("Unknown tenant.")
     return localInventoryProblem(getCheckStore(), localFolder(), tenantId)
   })
+  handleTrusted("backups:exportDamagedFiles", async (_event, tenantId: unknown) => {
+    if (!isGuid(tenantId) || tenantProfile(tenantId)?.storageAccountName !== localStorageAccountName(tenantId)) {
+      throw new Error("Select a tenant with backups on this device.")
+    }
+    const store = getCheckStore()
+    const { csv, count } = await localDamageReport(store, tenantId)
+    if (store !== getCheckStore()) throw new Error("Backup settings changed. Refresh the backup list and try again.")
+    if (!count) return { saved: false, count }
+    const { saved } = await saveFileWithDialog(prepareGeneratedFile(csv, "TenuVault backup files to review.csv", "utf8"), "Save backup file list")
+    return { saved, count }
+  })
   handleTrusted("backups:cancel", async (_event, jobId: unknown) => {
     if (typeof jobId !== "string") throw new Error("Choose a running backup.")
     const job = engine.cancel(jobId)
@@ -2896,6 +2907,12 @@ async function bootstrap(): Promise<void> {
     config: mcpConfig,
     mcpOnGuardedOff: () => mcpQueue.cancelAllPending(),
     requireEntitlement: () => mcpAdapter.requireAnyPlan(),
+    hasCurrentEntitlement: () => {
+      const eligible = new Set(mcpAdapter.tenantIds().filter(id => allows(license.plan(id) ?? "community", "mcpServer")))
+      mcpQueue.retainTenants(id => eligible.has(id))
+      return eligible.size > 0
+    },
+    onEntitlementLost: () => mcpSetupService?.notifyStatusChanged(),
     registerTools: server => registerMcpTools(server, {
       adapter: mcpAdapter,
       diagnostics: {
@@ -2931,7 +2948,11 @@ async function bootstrap(): Promise<void> {
     try { mcp.stop() } catch { console.warn("[mcp] Could not remove the runtime file.") }
   })
   syncMcpListener = () => {
-    if (headless || quitting || mcp.isRunning()) return
+    if (headless || quitting) return
+    if (mcp.isRunning()) {
+      mcp.reconcileEntitlement()
+      return
+    }
     void mcp.start().catch(error => {
       console.warn(error instanceof PlanRequired ? `[mcp] ${error.message}` : "[mcp] The local server could not start.")
     }).finally(() => mcpSetupService?.notifyStatusChanged())
@@ -2980,6 +3001,7 @@ async function bootstrap(): Promise<void> {
   onMcpSignOut = tenantId => {
     mcpSetupService?.invalidateVerifications()
     mcpQueue.tenantSignedOut(tenantId)
+    if (mcp.isRunning() && !mcp.reconcileEntitlement()) return
     mcpSetupService?.notifyStatusChanged()
   }
   handleTrusted("mcp:getScreenState", () => mcpSetupService!.screenState())

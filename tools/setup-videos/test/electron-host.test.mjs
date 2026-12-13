@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { execFile } from "node:child_process"
 import { existsSync } from "node:fs"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp, readFile, rm } from "node:fs/promises"
 import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -15,7 +15,7 @@ import { clientId, installManualBackup, storageAccountName, tenantId } from "../
 import { scanTextForLeaks } from "../lib/redaction.mjs"
 import { resolvePinnedFonts } from "../lib/theme-tokens.mjs"
 import { computeAppBuildIdentity, loadToolchainLock, verifyMediaToolchain } from "../lib/toolchain.mjs"
-import { getExecutableScenario, listScenarios } from "../scenarios/registry.mjs"
+import { getExecutableScenario, listScenarios, SCENARIO_REGISTRY } from "../scenarios/registry.mjs"
 
 const exec = promisify(execFile)
 const { startDisplay, startRecording } = createRequire(import.meta.url)("../lib/recorder.mjs")
@@ -155,6 +155,13 @@ test("scenario registry exposes the executable Batch 1 walkthroughs", () => {
   assert.notEqual(backup.loadFixture, alerts.loadFixture)
   assert.notEqual(backup.runSteps, alerts.runSteps)
   assert.throws(() => getExecutableScenario("FV-01"), /FV-01 is read-only/)
+})
+
+test("the CI batches capture every executable walkthrough exactly once", async () => {
+  const workflow = await readFile(join(repoRoot, ".github/workflows/ci.yml"), "utf8")
+  const batches = [...workflow.matchAll(/^ +scenarios: (.+)$/gm)].map(match => match[1].trim().split(/\s+/))
+  const expected = SCENARIO_REGISTRY.filter(entry => !entry.readOnly).map(entry => entry.spec.id)
+  assert.deepEqual(batches.flat().sort(), expected.sort())
 })
 
 const sha256 = /^[a-f0-9]{64}$/

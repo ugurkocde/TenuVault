@@ -48,6 +48,7 @@ import { BACKUP_SERVICES, BACKUP_SERVICE_AREAS, matchesBackupService, parseBacku
 import { LEGACY_FOLDERS } from "../../../../shared/intune/scope"
 
 import { TENUVAULT_CLIENT_ID } from "../../../../shared/tenant-connection"
+import { LOCAL_STORAGE_PREFIX } from "../../../../shared/constants"
 import { servicePack } from "../../../../shared/services/permission-packs"
 import { TenuVaultConsent } from "@desktop/components/TenuVaultConsent"
 
@@ -123,13 +124,17 @@ export default function BackupRestorePage() {
   }
   const requestedBackup = searchParams.get("backup")
   const requestedTenant = searchParams.get("tenant")?.toLowerCase()
+  const [reviewTenant, setReviewTenant] = useState<string>()
+  const timelineRef = useRef<HTMLDivElement>(null)
   // Notification links select the affected tenant and keep the requested tab.
   useEffect(() => {
     if (!requestedTenant || !tenants.length) return
     const match = tenants.find(t => t.credentials?.tenantId.toLowerCase() === requestedTenant)
     if (match && match.id !== selectedTenantId) setSelectedTenantId(match.id)
+    if (match && searchParams.get("review") === "cleanup") setReviewTenant(requestedTenant)
     const next = new URLSearchParams(searchParams)
     next.delete("tenant")
+    next.delete("review")
     setSearchParams(next, { replace: true })
   }, [requestedTenant, tenants, selectedTenantId, setSelectedTenantId, searchParams, setSearchParams])
   const plan = useTenantPlan(selectedTenant?.credentials?.tenantId)
@@ -143,6 +148,7 @@ export default function BackupRestorePage() {
   const backups = useMemo(() => backupList.retryBackups?.length
     ? [...captures, ...backupList.retryBackups].sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp))
     : captures, [captures, backupList.retryBackups])
+  const unavailableBackups = backups.filter(backup => backup.status.toLowerCase() === "unavailable")
   const retentionMessage = retentionNote(plan, captures, new Date())
   const isLoading = backupList.loading && backupList.backups === null
   // The tenant and storage the list is for. Notices are keyed by it, so their state, such as a check
@@ -220,6 +226,18 @@ export default function BackupRestorePage() {
   }, [requestedBackup, requestedTenant, backupList.backups, backups, setSearchParams])
 
   const fetchBackups = () => backupList.refresh({ force: true })
+
+  const reviewingFiles = Boolean(reviewTenant && reviewTenant === selectedTenant?.credentials?.tenantId.toLowerCase())
+  useEffect(() => {
+    // A cached list can predate the backup that opened this link. Wait for its fresh
+    // file counts before consuming the request to expand the notice.
+    if (!reviewTenant || requestedTenant || backupList.loading || (reviewingFiles && backupList.backups === null && !blockingError)) return
+    if (reviewingFiles) {
+      timelineRef.current?.focus({ preventScroll: true })
+      timelineRef.current?.scrollIntoView({ block: "start" })
+    }
+    setReviewTenant(undefined)
+  }, [reviewTenant, requestedTenant, backupList.loading, backupList.backups, blockingError, reviewingFiles])
 
   useEffect(() => {
     setRestoreFrom(null)
@@ -416,7 +434,7 @@ export default function BackupRestorePage() {
 
       {activeTab === "backup" && selectedTenant && !isLoading && !blockingError && (
         <div className="space-y-6">
-          <div className="rounded-3xl bg-white p-6 sm:p-8">
+          <div ref={timelineRef} tabIndex={-1} aria-label="Backup Timeline" role="region" className="scroll-mt-4 rounded-3xl bg-white p-6 sm:p-8">
             <div className="mb-6 flex items-center justify-between">
               <h2 className="text-xl font-medium tracking-tight text-gray-900">Backup Timeline</h2>
               <Button variant="outline" size="sm" onClick={() => void fetchBackups()} disabled={backupList.loading}>
@@ -430,15 +448,27 @@ export default function BackupRestorePage() {
             )}
             <DamagedBackupFilesNotice
               key={`damaged:${listIdentity}`}
+              revealDetails={reviewingFiles}
               count={backupList.damagedFiles}
               kinds={backupList.damagedKinds}
               names={backupList.damagedFileNames}
-              unavailable={backups.filter((backup) => backup.status.toLowerCase() === "unavailable").length}
+              unavailable={unavailableBackups.length}
               tenantId={selectedTenant.credentials?.tenantId}
               onImported={() => backupList.refresh({ force: true })}
               listLoading={backupList.loading}
               listError={backupList.error}
             />
+            {/* A missing file can block cleanup even when every file still on disk opens. */}
+            {backupList.damagedFiles === 0 && unavailableBackups.length > 0 && tenant?.storageAccountName.startsWith(LOCAL_STORAGE_PREFIX) && (
+              <NoticeCard key={`unavailable:${listIdentity}`} className="mb-4" tone="warning" revealDetails={reviewingFiles}
+                summary={`${unavailableBackups.length} ${unavailableBackups.length === 1 ? "backup is" : "backups are"} unavailable. New backups can continue.`}
+                details={<>
+                  <p>Missing files can keep automatic cleanup paused. Restore them from a copy, then select Refresh.</p>
+                  <ul className="space-y-2">{unavailableBackups.map(backup => (
+                    <li key={backup.id}><span className="font-medium">{formatDate(backup.timestamp)}</span> {backup.error || "This backup could not be opened."}</li>
+                  ))}</ul>
+                </>} />
+            )}
             {(backupList.unresolved > 0 || Boolean(backupList.warnings?.length)) && <NoticeCard className="mb-4"
               tone={backupList.unresolved > 0 ? "error" : "warning"}
               summary={backupList.unresolved > 0 ? unresolvedNotice(backupList.unresolved)

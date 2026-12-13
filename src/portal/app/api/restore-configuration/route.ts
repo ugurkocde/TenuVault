@@ -51,9 +51,9 @@ export async function POST(request: NextRequest) {
       if (grant?.kind !== "delegated" || mcpMissingScopesForFolders([folder], grant).length) {
         return NextResponse.json({ error: "Check delegated restore access in TenuVault." }, { status: 403 })
       }
-      const blocker = await identityRestoreBlocker(tenantId)
-      if (blocker) return NextResponse.json({ error: blocker }, { status: 409 })
     }
+    const blocker = await identityRestoreBlocker(tenantId)
+    if (blocker) return NextResponse.json({ error: blocker }, { status: 409 })
     const outcome = await confirmIdentityRestore(graph, restore, body.fingerprint)
     return NextResponse.json({ ...outcome, details: { restoredCount: outcome.success ? 1 : 0, failedCount: !outcome.success && !outcome.partial ? 1 : 0, partialCount: outcome.partial ? 1 : 0, duration: 0, results: [outcome] } })
   } catch (error) {
