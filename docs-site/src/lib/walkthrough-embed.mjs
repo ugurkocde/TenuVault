@@ -14,12 +14,15 @@ export function formatTranscriptHtml(transcriptMarkdown, disclosureLine) {
 }
 
 export const WALKTHROUGH_EMBED_STYLES = `
-/* Starlight reserves space for this fixed chrome in the page frame. Keep that
-   space, but let the chrome scroll away on pages that contain a player. */
-.page:has(.tv-walkthrough) > .header,
-.page:has(.tv-walkthrough) mobile-starlight-toc > nav,
-.page:has(.tv-walkthrough) .sl-menu-button {
-  position: absolute;
+/* The docs header, menu button and mobile table of contents stay fixed. Links
+   to the player land below them. */
+.tv-walkthrough .tv-walkthrough-stage {
+  scroll-margin-top: calc(var(--sl-nav-height, 3.5rem) + var(--sl-mobile-toc-height, 3rem) + 1rem);
+}
+@media (min-width: 50rem) {
+  .tv-walkthrough .tv-walkthrough-stage {
+    scroll-margin-top: calc(var(--sl-nav-height, 3.5rem) + 1rem);
+  }
 }
 .tv-walkthrough {
   max-inline-size: var(--sl-content-width, 48rem);
@@ -192,19 +195,19 @@ export const WALKTHROUGH_EMBED_SCRIPT = `
     const player = embed.querySelector(".tv-walkthrough-player");
     const fullscreenButton = embed.querySelector("#fullscreen-toggle");
     const transcript = embed.querySelector(".tv-walkthrough-transcript");
-    const transcriptHeading = transcript.querySelector("h2");
+    const transcriptHeading = transcript?.querySelector("h2");
     let captionsEnabled = true;
 
     // Keep the first embed's anchors and give subsequent instances distinct IDs.
     for (const element of [embed, ...embed.querySelectorAll("[id]")]) {
-      if (transcript.contains(element) && element !== transcript && element !== transcriptHeading) continue;
+      if (transcript?.contains(element) && element !== transcript && element !== transcriptHeading) continue;
       if (document.getElementById(element.id) === element) continue;
       const base = element.id;
       let suffix = 2;
       while (document.getElementById(base + "-" + suffix)) suffix++;
       element.id = base + "-" + suffix;
     }
-    transcript.setAttribute("aria-labelledby", transcriptHeading.id);
+    if (transcript && transcriptHeading) transcript.setAttribute("aria-labelledby", transcriptHeading.id);
 
     function syncCaptionText() {
       const text = Array.from(track.activeCues ?? [], cue =>
@@ -289,11 +292,11 @@ export const WALKTHROUGH_EMBED_SCRIPT = `
 
 /**
  * @param {{ title: string, videoUrl: string, posterUrl: string, captionsUrl: string,
- *   transcriptHtml?: string, disclosureLine?: string, disclosureBadge?: string, showHeading?: boolean,
+ *   transcriptHtml?: string, disclosureLine?: string, disclosureBadge?: string, showHeading?: boolean, showTranscript?: boolean,
  *   aspectRatio?: "16:9" | "9:16" }} options
  */
 export function renderWalkthroughEmbed({
-  title, videoUrl, posterUrl, captionsUrl, transcriptHtml = "", disclosureLine, disclosureBadge, showHeading = true,
+  title, videoUrl, posterUrl, captionsUrl, transcriptHtml = "", disclosureLine, disclosureBadge, showHeading = true, showTranscript = true,
   aspectRatio = "16:9",
 }) {
   const [width, height] = aspectRatio === "9:16" ? [1080, 1920] : [1920, 1080]
@@ -324,10 +327,10 @@ export function renderWalkthroughEmbed({
       <button id="fullscreen-toggle" type="button" aria-pressed="false">Fullscreen</button>
     </div>
   </div>
-  <section id="walkthrough-transcript" class="tv-walkthrough-transcript" aria-labelledby="transcript-heading">
+  ${showTranscript ? `<section id="walkthrough-transcript" class="tv-walkthrough-transcript" aria-labelledby="transcript-heading">
     <h2 id="transcript-heading">Transcript</h2>
     ${disclosureLine ? `<p>${escapeHtml(disclosureLine)}</p>` : ""}
     ${transcriptHtml}
-  </section>
+  </section>` : ""}
 </article>`
 }
