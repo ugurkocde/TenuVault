@@ -10,7 +10,10 @@ import { promisify } from "node:util"
 import { FLAGSHIP_VERTICAL_IDS } from "../lib/contract.mjs"
 import { createStrictFixtureDispatcher, findVideoTools, repoRoot } from "../lib/electron-host.mjs"
 import { installAlertDeliveries, loadAlertDeliveriesFixture } from "../lib/fixtures/alert-deliveries.mjs"
+import { loadCustomBaselinesFixture } from "../lib/fixtures/custom-baselines.mjs"
 import { clientId, installManualBackup, storageAccountName, tenantId } from "../lib/fixtures/manual-backup.mjs"
+import { loadNativeFrameworkFixture } from "../lib/fixtures/native-framework.mjs"
+import { loadSettingsExplorerFixture } from "../lib/fixtures/settings-explorer.mjs"
 
 import { scanTextForLeaks } from "../lib/redaction.mjs"
 import { resolvePinnedFonts } from "../lib/theme-tokens.mjs"
@@ -137,7 +140,8 @@ test("alert delivery fixture supplies read-only, leak-free delivery details", ()
 
 test("scenario registry exposes the executable Batch 1 walkthroughs", () => {
   const batchIds = ["FV-03", "FV-04", "FV-05", "FV-08", "FV-11", "FV-12", "FV-13", "FV-38", "FV-40"]
-  assert.deepEqual(listScenarios().map(({ id }) => id), ["FV-01", ...batchIds])
+  const baselineIds = ["FV-20", "FV-21", "FV-22"]
+  assert.deepEqual(listScenarios().map(({ id }) => id).sort(), ["FV-01", ...batchIds, ...baselineIds].sort())
   const backup = getExecutableScenario("FV-04")
   const alerts = getExecutableScenario("FV-08")
   for (const id of batchIds) {
@@ -155,6 +159,63 @@ test("scenario registry exposes the executable Batch 1 walkthroughs", () => {
   assert.notEqual(backup.loadFixture, alerts.loadFixture)
   assert.notEqual(backup.runSteps, alerts.runSteps)
   assert.throws(() => getExecutableScenario("FV-01"), /FV-01 records a live service/)
+})
+
+test("each walkthrough has its own existing docs page", () => {
+  const pages = SCENARIO_REGISTRY.map(entry => entry.docsSurface)
+  assert.equal(new Set(pages).size, pages.length)
+  for (const page of pages) assert.ok(existsSync(join(repoRoot, page)), page)
+})
+
+test("baseline and framework walkthroughs run offline with internal vertical cuts", () => {
+  for (const id of ["FV-20", "FV-21", "FV-22"]) {
+    const entry = getExecutableScenario(id)
+    assert.equal(entry.spec.mode, "fixture")
+    assert.match(entry.docsSurface, /^docs-site\/src\/content\/docs\/baselines\//)
+    assert.equal(entry.spec.verticalCut?.enabled, true)
+    assert.equal(entry.spec.verticalCut?.internalOnly, true)
+    assert.equal(entry.loadFixture().hash, entry.appRoute)
+  }
+})
+
+/** @param {(request: import("../lib/electron-host.mjs").FixtureRequest) => unknown} route @param {Record<string, unknown>} body */
+const post = (route, body) => route({ path: "", method: "POST", body: new TextEncoder().encode(JSON.stringify({ tenantId, ...body })) })
+
+test("settings explorer fixture shows tenant usage only after a scan", async () => {
+  const { apiRoutes } = loadSettingsExplorerFixture().install()
+  const oib = apiRoutes["/api/oib"]
+  const id = "device_vendor_msft_policy_config_defender_allowrealtimemonitoring"
+  assert.equal(/** @type {any} */ (await post(oib, { action: "settings-explorer-usage", id })).scannedAt, null)
+  assert.equal(/** @type {any} */ (await post(oib, { action: "settings-explorer-search", query: "real-time", category: "", page: 0 })).total, 6)
+  await post(oib, { action: "oib-conflict-scan", appId: clientId })
+  assert.equal(/** @type {any} */ (await post(oib, { action: "settings-explorer-usage", id })).policies.length, 3)
+  await assert.rejects(async () => post(oib, { action: "oib-deploy" }), /forbids action: oib-deploy/)
+})
+
+test("custom baseline fixture saves versions and rebases in memory only", () => {
+  const { apiRoutes } = loadCustomBaselinesFixture().install()
+  const route = apiRoutes["/api/custom-baselines"]
+  const get = () => /** @type {any} */ (post(route, { action: "get", id: "baseline-contoso-windows" }))
+  assert.equal(get().baseline.currentVersion, 2)
+  assert.equal(get().baseline.latestKnownRelease.tag, "windows-v3.7")
+  for (const action of ["deploy", "delete", "archive", "compare-tenant"]) {
+    assert.throws(() => post(route, { action, id: "baseline-contoso-windows" }), { message: "Read-only custom baseline fixture forbids action: " + action })
+  }
+})
+
+test("native framework fixture runs one comparison job and keeps its scope", () => {
+  const { apiRoutes } = loadNativeFrameworkFixture().install()
+  const route = apiRoutes["/api/frameworks"]
+  const target = { appId: clientId, frameworkId: "cyber-essentials" }
+  assert.equal(/** @type {any} */ (post(route, { ...target, action: "native-history" })).history.length, 2)
+  assert.throws(() => post(route, { ...target, action: "native-start", scope: { platforms: ["windows"] } }), /Unexpected framework fixture comparison/)
+  post(route, { ...target, action: "native-start", scope: { platforms: ["windows", "macos", "tenant"] } })
+  /** @type {any} */
+  let job
+  for (let poll = 0; poll < 5; poll++) job = /** @type {any} */ (post(route, { action: "native-jobs" })).jobs[0]
+  assert.equal(job.status, "completed")
+  assert.equal(/** @type {any} */ (post(route, { ...target, action: "native-history" })).history[0].runId, job.runId)
+  assert.throws(() => post(route, { ...target, action: "native-delete", runId: job.runId }), /forbids action: native-delete/)
 })
 
 test("the local check captures every offline walkthrough", async () => {
