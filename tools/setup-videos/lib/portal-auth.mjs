@@ -1,6 +1,7 @@
 import { createHmac } from "node:crypto"
 import { SetupError } from "./azure-env.mjs"
 import { pause } from "./overlay.mjs"
+import { redactSignInText } from "./signin-redaction.mjs"
 
 const ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
 
@@ -52,9 +53,9 @@ const USE_PASSWORD = /use your password|sign in with (a |your )?password|use a p
  * Submits the username until the password field appears. A user created seconds earlier can be
  * unknown to the sign-in service for a while, and a passwordless prompt can hide the password field.
  * @param {import("playwright").Page} page
- * @param {{ loginfmt: import("playwright").Locator, passwd: import("playwright").Locator, ahead: () => import("playwright").Locator[], username: string, tenantId: string }} controls
+ * @param {{ loginfmt: import("playwright").Locator, passwd: import("playwright").Locator, ahead: () => import("playwright").Locator[], username: string, tenantId: string, redactNames: string[] }} controls
  */
-async function enterUsername(page, { loginfmt, passwd, ahead, username, tenantId }) {
+async function enterUsername(page, { loginfmt, passwd, ahead, username, tenantId, redactNames }) {
   const deadline = Date.now() + 180_000
   let lastProblem = "the password field"
   while (Date.now() < deadline) {
@@ -83,12 +84,42 @@ async function enterUsername(page, { loginfmt, passwd, ahead, username, tenantId
     await pause(15_000)
     await page.goto(`https://portal.azure.com/${tenantId}`, { waitUntil: "domcontentloaded" })
   }
-  throw new SetupError(`Azure sign-in could not find ${lastProblem}.`)
+  throw new SetupError(`Azure sign-in could not find ${lastProblem}. ${await describeSignInPage(page, [username, ...redactNames])}`)
 }
 
-export async function signInToAzurePortal(page, { tenantId, username, password, totpSecret }) {
+/**
+ * Summarises what the sign-in page shows, for the CI log, without account details: the host and
+ * path, the title, headings and the labels of buttons and links, each redacted.
+ * @param {import("playwright").Page} page @param {string[]} names
+ */
+async function describeSignInPage(page, names) {
+  try {
+    const url = new URL(page.url())
+    const summary = await page.evaluate(() => {
+      const visible = (/** @type {Element} */ element) => {
+        const box = element.getBoundingClientRect()
+        return box.width > 0 && box.height > 0 && getComputedStyle(element).visibility !== "hidden"
+      }
+      const texts = (/** @type {string} */ selector) => [...document.querySelectorAll(selector)].filter(visible)
+        .map(element => (element.getAttribute("aria-label") || element.textContent || (element instanceof HTMLInputElement ? element.value : "") || "").trim())
+        .filter(Boolean).slice(0, 12)
+      return {
+        title: document.title,
+        headings: texts("h1, h2, h3, [role='heading'], .title, #loginHeader"),
+        controls: texts("button, a, input[type='submit'], input[type='button'], [role='button'], [role='link']"),
+        inputs: [...document.querySelectorAll("input")].filter(visible).map(input => `${input.type}:${input.name || input.id || "?"}`).slice(0, 12),
+      }
+    })
+    const list = (/** @type {string[]} */ items) => items.map(item => redactSignInText(item, names)).filter(Boolean).join(" | ") || "none"
+    return `Page ${url.host}${url.pathname.replace(/[0-9a-f-]{36}/gi, "<guid>")}, title "${redactSignInText(summary.title, names)}", headings: ${list(summary.headings)}, controls: ${list(summary.controls)}, inputs: ${summary.inputs.join(" ") || "none"}.`
+  } catch {
+    return "The sign-in page could not be described."
+  }
+}
+
+export async function signInToAzurePortal(page, { tenantId, username, password, totpSecret, redactNames = [] }) {
   const loginfmt = page.locator('input[name="loginfmt"]:not(.moveOffScreen):not([aria-hidden="true"])')
-  const passwd = page.locator('input[name="passwd"]:not(.moveOffScreen):not([aria-hidden="true"])')
+  const passwd = page.locator('input[name="passwd"]:not(.moveOffScreen):not([aria-hidden="true"]), input[type="password"]:not(.moveOffScreen):not([aria-hidden="true"])')
   const ahead = () => [page.getByRole("button", { name: /^(next|continue|verify|sign in)$/i }), page.locator("#idSIButton9")]
   const click = async (locators, label) => (await waitForControl(locators, label)).click()
   const codeFields = [
@@ -100,7 +131,7 @@ export async function signInToAzurePortal(page, { tenantId, username, password, 
   try {
     await page.goto(`https://portal.azure.com/${tenantId}`, { waitUntil: "domcontentloaded" })
     stage = "entering the username"
-    await enterUsername(page, { loginfmt, passwd, ahead, username, tenantId })
+    await enterUsername(page, { loginfmt, passwd, ahead, username, tenantId, redactNames })
     stage = "entering the password"
     await (await waitForControl([passwd], "the password field")).fill(password)
     await click(ahead(), "the password Sign in button")

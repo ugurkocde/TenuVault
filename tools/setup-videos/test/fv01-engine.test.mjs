@@ -217,3 +217,11 @@ test("Portal identifiers are scrubbed, failures stay generic and the live runner
     else process.env.AZURE_DEV_TENANT_ID = pinned
   }
 })
+
+test("sign-in diagnostics redact accounts, domains and GUIDs", async () => {
+  const { redactSignInText } = await import("../lib/signin-redaction.mjs")
+  const text = redactSignInText("Enter password for tv-video-user-ab12@contoso.onmicrosoft.com in 00000000-1111-2222-3333-444444444444 at login.microsoftonline.com")
+  assert.equal(text, "Enter password for <email> in <guid> at <domain>")
+  assert.equal(redactSignInText("  Use   your password\n instead "), "Use your password instead")
+  assert.equal(redactSignInText("Welcome to Ugur Koc Lab", ["Ugur Koc Lab"]), "Welcome to <tenant>")
+})

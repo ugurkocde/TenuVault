@@ -46,7 +46,7 @@ const azure = /** @type {{
   cleanupDemoContext: (ctx: AzureContext) => Promise<void>,
 }} */ (videoRequire("./azure-env.mjs"))
 const { signInToAzurePortal } = /** @type {{
-  signInToAzurePortal: (page: Page, options: { tenantId: string } & Record<string, string | undefined>) => Promise<void>,
+  signInToAzurePortal: (page: Page, options: { tenantId: string, redactNames?: string[], username?: string, password?: string, totpSecret?: string }) => Promise<void>,
 }} */ (videoRequire("./portal-auth.mjs"))
 const { portalStoragePhases } = /** @type {{
   portalStoragePhases: (page: Page, options: { ctx: AzureContext, accountName: string, region: RegExp,
@@ -398,7 +398,10 @@ async function capture({ spec, outputDir, signal, loadFixture, runSteps, progres
     })
     const page = browser.pages()[0] ?? await browser.newPage()
     page.setDefaultTimeout(12_000)
-    await signInToAzurePortal(page, { tenantId: ctx.tenantId, ...ctx.credentials })
+    const targets = ctx.maskTargets
+    const redactNames = [targets.tenantName, targets.verifiedDomains, targets.domainPrefixes].flat()
+      .filter(/** @returns {value is string} */ value => typeof value === "string" && value.length > 0)
+    await signInToAzurePortal(page, { tenantId: ctx.tenantId, ...ctx.credentials, redactNames })
     ctx.credentials = {}
     await protectPortalFrames(page, buildOverlayInitScript(ctx.maskTargets) + ";\n" + buildIdentifierScrubScript())
     await ensureFullscreen(page, "Chromium")
