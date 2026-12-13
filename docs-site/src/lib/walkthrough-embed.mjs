@@ -14,12 +14,15 @@ export function formatTranscriptHtml(transcriptMarkdown, disclosureLine) {
 }
 
 export const WALKTHROUGH_EMBED_STYLES = `
-/* Starlight reserves space for this fixed chrome in the page frame. Keep that
-   space, but let the chrome scroll away on pages that contain a player. */
-.page:has(.tv-walkthrough) > .header,
-.page:has(.tv-walkthrough) mobile-starlight-toc > nav,
-.page:has(.tv-walkthrough) .sl-menu-button {
-  position: absolute;
+/* The docs header, menu button and mobile table of contents stay fixed. Links
+   to the player land below them. */
+.tv-walkthrough .tv-walkthrough-stage {
+  scroll-margin-top: calc(var(--sl-nav-height, 3.5rem) + var(--sl-mobile-toc-height, 3rem) + 1rem);
+}
+@media (min-width: 50rem) {
+  .tv-walkthrough .tv-walkthrough-stage {
+    scroll-margin-top: calc(var(--sl-nav-height, 3.5rem) + 1rem);
+  }
 }
 .tv-walkthrough {
   max-inline-size: var(--sl-content-width, 48rem);
