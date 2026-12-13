@@ -43,7 +43,7 @@ The stills directory includes chapter PNGs and `recording-metadata.json` with ti
 
 ## Record FV-01 with the scenario engine
 
-`cli.mjs record FV-01` records the same Portal workflow as a scenario capture, so the walkthrough goes through `edit`, `cut-vertical` and `verify` like the offline scenarios and publishes through `.github/workflows/docs-videos.yml`. It uses the same Azure CLI checks, Portal sign-in with recording off, identifier masking and cleanup as `record-azure-storage-setup.mjs`, and it also replaces any other GUID the Portal shows, such as deployment correlation IDs, with the zero GUID. The desktop part runs the offline fixture app: **Settings → Sign-in → Change storage**, the new storage account, **Check access** (the access result comes from the fixture) and **Save**.
+`cli.mjs record FV-01` records the same Portal workflow as a scenario capture, so the walkthrough goes through `edit`, `cut-vertical` and `verify` like the offline scenarios and publishes through `local.mjs` (see [Record and publish locally](#record-and-publish-locally)). It uses the same Azure CLI checks, Portal sign-in with recording off, identifier masking and cleanup as `record-azure-storage-setup.mjs`, and it also replaces any other GUID the Portal shows, such as deployment correlation IDs, with the zero GUID. The desktop part runs the offline fixture app: **Settings → Sign-in → Change storage**, the new storage account, **Check access** (the access result comes from the fixture) and **Save**.
 
 ```bash
 export AZURE_DEV_TENANT_ID='your-development-tenant-id'
@@ -54,9 +54,9 @@ node tools/setup-videos/cli.mjs verify FV-01 --dir "$export_dir" --manifest "$ca
 
 Each scenario step keeps only its on-screen work. Navigation, Azure validation, the storage deployment and the switch to TenuVault happen before a step is ready and are cut. The capture warns when the landscape edit would fall outside 120 to 180 seconds. After recording it verifies the storage settings and both role assignments with Azure CLI and refuses to publish the capture if any check or any cleanup fails.
 
-### Service principal for CI
+### Recorder service principal
 
-In GitHub Actions the FV-01 leg runs in the `docs-videos-azure` environment and signs in with `az login --service-principal` from the `AZURE_RECORDER_CLIENT_ID`, `AZURE_RECORDER_CLIENT_SECRET`, `AZURE_RECORDER_TENANT_ID` and `AZURE_RECORDER_SUBSCRIPTION_ID` secrets. Use a dedicated development tenant and subscription. The service principal needs:
+`local.mjs record FV-01` signs in inside the container with `az login --service-principal` from `AZURE_RECORDER_CLIENT_ID`, `AZURE_RECORDER_CLIENT_SECRET`, `AZURE_RECORDER_TENANT_ID` and `AZURE_RECORDER_SUBSCRIPTION_ID`, read from the macOS keychain. Use a dedicated development tenant and subscription. The service principal needs:
 
 | Where | Permission | Used for |
 | --- | --- | --- |
@@ -66,7 +66,24 @@ In GitHub Actions the FV-01 leg runs in the `docs-videos-azure` environment and 
 | Microsoft Graph (application) | `User.ReadWrite.All` | Create the temporary Portal user and delete it afterwards. |
 | Azure RBAC, subscription scope | **Owner**, or **Contributor** with **User Access Administrator** | Create, check and delete the tagged resource group, read the storage account and its role assignments, and grant and remove the temporary user's subscription **Owner** assignment, which the Portal user needs to create the account and assign both storage roles. |
 
-The temporary user enrolls a third-party authenticator app through the TOTP flow in `lib/portal-auth.mjs` before recording starts, so the tenant must allow software OATH tokens, and Conditional Access or Identity Protection must not block a new user signing in from GitHub-hosted runner addresses. If the job is cancelled before the recorder cleans up, a final workflow step deletes resource groups tagged `tenuvault-recording-run` and users named `tv-video-user-*`. A subscription **Owner** assignment for a deleted user can remain and shows as an unknown principal. Remove it by hand.
+The temporary user enrolls a third-party authenticator app through the TOTP flow in `lib/portal-auth.mjs` before recording starts, so the tenant must allow software OATH tokens, and Conditional Access or Identity Protection must not block a new user signing in from your network. After every FV-01 run, `docker/run.sh` deletes any remaining resource groups tagged `tenuvault-recording-run` and users named `tv-video-user-*`. A subscription **Owner** assignment for a deleted user can remain and shows as an unknown principal. Remove it by hand.
+
+## Record and publish locally
+
+No video is recorded in GitHub Actions. Videos are made on a developer machine, only when someone asks for them. The engine needs Linux (Xvfb, x11grab, Landlock and the pinned Linux FFmpeg), so `local.mjs` runs it in a container built from `docker/Dockerfile` for the host's architecture. Rosetta-emulated amd64 containers lack the Landlock syscalls that confine the offline app, so Apple silicon uses a native arm64 image, and the x64-only pinned FFmpeg runs inside it through Rosetta. OrbStack (`brew install --cask orbstack`) is the tested runtime.
+
+```bash
+node tools/setup-videos/local.mjs record FV-04 FV-05   # record, edit and verify into .video-runs/<run>/
+node tools/setup-videos/local.mjs publish              # upload the latest run and update walkthroughs.json
+node tools/setup-videos/local.mjs check                # tool tests, every offline scenario in both ratios, FV-01 parity
+node tools/setup-videos/local.mjs secrets              # store the FV-01 and Blob credentials in the keychain
+```
+
+- **Record.** The container copies the tracked files of the checkout, installs Linux dependencies, builds the app and runs `record`, `edit` (16:9) and `verify` for each scenario. Each run gets a folder under `.video-runs/` (ignored by Git) with `<id>/walkthrough` (video, captions, poster, `walkthrough.json`) and `<id>/review` (embed stills). The first run builds the image, which takes a few minutes. FV-01 also needs the recorder credentials.
+- **Review.** Watch each video and look at the embed stills before publishing.
+- **Publish.** `publish` runs on the host. It uploads each walkthrough to the `tenuvault-docs-videos` Vercel Blob store under a hash-versioned path, checks every public URL and updates `docs-site/src/data/walkthroughs.json`. Commit that file in a normal pull request. Its CI starts like any other pull request's.
+- **Check.** Run `check` after changing installer, setup or video tooling files. It replaces the setup video job that used to run in CI.
+- **Credentials.** The macOS keychain holds them under the service `tenuvault-setup-videos`: `BLOB_READ_WRITE_TOKEN` for publishing, and the four `AZURE_RECORDER_*` values for FV-01. An environment variable with the same name takes precedence. They reach the container as environment variables, never as command arguments.
 
 ## Regenerate the v2 publication edit
 

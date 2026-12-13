@@ -1,12 +1,12 @@
 /**
  * Publishes reviewed setup walkthrough videos to Vercel Blob and records them in the docs manifest.
  *
- *   node .github/scripts/docs-videos.mjs describe <export dir> <scenario id> <docs file>
- *   node .github/scripts/docs-videos.mjs publish <dir of export dirs> <manifest path>
+ *   node tools/setup-videos/publish.mjs describe <export dir> <scenario id> <docs file>
+ *   node tools/setup-videos/publish.mjs publish <dir of export dirs> <manifest path>
  *
- * describe writes walkthrough.json into a `tools/setup-videos` export directory, taking the title
- * and disclosure from its landscape timeline. A hand-made walkthrough.json works the same way, for
- * a reviewed export recorded outside CI.
+ * Normally run through local.mjs, which records in the Linux container and publishes from the host.
+ * describe writes walkthrough.json into an export directory, taking the title from its landscape
+ * timeline. A hand-made walkthrough.json works the same way.
  *
  * publish uploads each walkthrough's video, captions and poster under walkthroughs/<slug>/<hash>/,
  * where <hash> comes from the video bytes, so a published URL never changes and an existing object is
@@ -16,7 +16,7 @@
  */
 
 import { createHash } from "node:crypto"
-import { appendFileSync, createReadStream, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
+import { createReadStream, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
 import { basename, join } from "node:path"
 import { pathToFileURL } from "node:url"
 
@@ -175,6 +175,26 @@ export function walkthroughDirs(root) {
     .map(entry => join(root, entry.name)).sort()
 }
 
+/** The Vercel Blob calls publishWalkthrough needs, bound to the store token. */
+export async function blobClient(token) {
+  const { head, put, BlobNotFoundError } = await import("@vercel/blob")
+  return {
+    head: (pathname) => head(pathname, { token }).catch((error) => {
+      if (error instanceof BlobNotFoundError) return null
+      throw error
+    }),
+    put: (pathname, path, contentType) => put(pathname, createReadStream(path), {
+      token,
+      access: "public",
+      addRandomSuffix: false,
+      allowOverwrite: false,
+      contentType,
+      cacheControlMaxAge: CACHE_MAX_AGE,
+      multipart: true,
+    }),
+  }
+}
+
 export function summary(entries) {
   return ["## Published walkthrough videos", "", ...entries.map(entry => `- ${entry.id} ${entry.title} on \`${entry.docsFile}\`: ${entry.videoUrl}`), ""].join("\n")
 }
@@ -183,37 +203,22 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const [command, ...args] = process.argv.slice(2)
   if (command === "describe") {
     const [dir, id, docsFile] = args
-    if (!dir || !id || !docsFile) throw new Error("Usage: docs-videos.mjs describe <export dir> <scenario id> <docs file>")
+    if (!dir || !id || !docsFile) throw new Error("Usage: publish.mjs describe <export dir> <scenario id> <docs file>")
     writeFileSync(join(dir, DESCRIPTOR), JSON.stringify(describeExport(dir, id, docsFile), null, 2) + "\n")
   } else if (command === "publish") {
     const [root, manifestPath] = args
-    if (!root || !manifestPath) throw new Error("Usage: docs-videos.mjs publish <dir of export dirs> <manifest path>")
+    if (!root || !manifestPath) throw new Error("Usage: publish.mjs publish <dir of export dirs> <manifest path>")
     const token = process.env.BLOB_READ_WRITE_TOKEN
-    if (!token) throw new Error("Publishing needs the DOCS_VIDEOS_BLOB_READ_WRITE_TOKEN secret as BLOB_READ_WRITE_TOKEN")
-    const { head, put, BlobNotFoundError } = await import("@vercel/blob")
-    const blob = {
-      head: (pathname) => head(pathname, { token }).catch((error) => {
-        if (error instanceof BlobNotFoundError) return null
-        throw error
-      }),
-      put: (pathname, path, contentType) => put(pathname, createReadStream(path), {
-        token,
-        access: "public",
-        addRandomSuffix: false,
-        allowOverwrite: false,
-        contentType,
-        cacheControlMaxAge: CACHE_MAX_AGE,
-        multipart: true,
-      }),
-    }
+    if (!token) throw new Error("Publishing needs the tenuvault-docs-videos store token in BLOB_READ_WRITE_TOKEN")
+    const blob = await blobClient(token)
     const dirs = walkthroughDirs(root)
     if (!dirs.length) throw new Error(`No ${DESCRIPTOR} found under ${root}`)
     const entries = []
     for (const dir of dirs) entries.push(await publishWalkthrough({ dir, blob, fetchImpl: fetch }))
     const manifest = existsSync(manifestPath) ? JSON.parse(readFileSync(manifestPath, "utf8")) : undefined
     writeFileSync(manifestPath, JSON.stringify(mergeManifest(manifest, entries), null, 2) + "\n")
-    if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary(entries))
+    console.log(summary(entries))
   } else {
-    throw new Error("Usage: docs-videos.mjs describe|publish …")
+    throw new Error("Usage: publish.mjs describe|publish …")
   }
 }
