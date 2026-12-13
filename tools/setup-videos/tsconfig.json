@@ -28,5 +28,7 @@
     "lib/fixtures/**/*.mjs",
     "scenarios/**/*.mjs",
     "test/**/*.mjs"
-  ]
+  ],
+  // The publish and local launcher scripts moved here from .github/scripts untyped. Their test stays out of the typecheck.
+  "exclude": ["test/publish.test.mjs"]
 }

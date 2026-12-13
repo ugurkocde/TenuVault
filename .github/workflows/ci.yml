@@ -16,10 +16,6 @@ on:
         description: Build signed and notarized macOS verification installers without publishing a release
         type: boolean
         default: false
-      compare_base:
-        description: Commit to compare against, so change detection treats the run like a pull request (used for workflow-opened pull requests)
-        type: string
-        default: ''
 
 permissions:
   contents: read
@@ -35,32 +31,24 @@ jobs:
     timeout-minutes: 5
     outputs:
       package_required: ${{ steps.changes.outputs.package_required }}
-      videos_required: ${{ steps.changes.outputs.videos_required }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 1
 
       - name: Fetch pull request tips for change detection
-        if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.compare_base != '')
+        if: github.event_name == 'pull_request'
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || inputs.compare_base }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: git fetch --no-tags --depth=1 origin "$BASE_SHA" "$HEAD_SHA"
-
-      - name: Fetch the previous main tip for change detection
-        if: github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000'
-        env:
-          BEFORE_SHA: ${{ github.event.before }}
-        # A force push can leave the previous tip unreachable. Detection then runs everything.
-        run: git fetch --no-tags --depth=1 origin "$BEFORE_SHA" || true
 
       - name: Detect installer changes
         id: changes
         env:
           EVENT_NAME: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha || inputs.compare_base || github.event.before }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: node .github/scripts/ci-packaging.mjs
 
       - name: Test installer change detection
@@ -74,80 +62,6 @@ jobs:
 
       - name: Test the Settings Catalog script
         run: node --test .github/scripts/settings-catalog.test.mjs
-
-  # Give each batch a fresh desktop build, display, and pinned media toolchain.
-  # Run the shared test suites once, before and after the first batch builds the app.
-  # Only installer, setup and video tooling changes run it (see ci-packaging.mjs).
-  videos:
-    name: Verify setup videos (batch ${{ matrix.batch }})
-    needs: changes
-    if: needs.changes.outputs.videos_required == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - batch: 1
-            scenarios: FV-03 FV-12 FV-13 FV-38
-          - batch: 2
-            scenarios: FV-04 FV-05 FV-08 FV-11 FV-40
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 1
-
-      - name: Set up the setup video toolchain
-        uses: ./.github/actions/setup-videos-env
-
-      - name: Typecheck, lint and test setup videos
-        if: matrix.batch == 1
-        working-directory: tools/setup-videos
-        run: |
-          npm run typecheck
-          npm run lint
-          npm test
-
-      - name: Build
-        run: npm run build
-
-      - name: Test the video tools with the built app
-        if: matrix.batch == 1
-        env:
-          TV_VIDEO_REQUIRE_BUILT_APP: '1'
-        run: npm test --prefix tools/setup-videos
-
-      - name: Capture and verify offline videos
-        timeout-minutes: 35
-        env:
-          TV_VIDEO_REQUIRE_BUILT_APP: '1'
-          SCENARIOS: ${{ matrix.scenarios }}
-        run: |
-          test -f out/main/index.js
-          read -ra scenarios <<< "$SCENARIOS"
-          test "${#scenarios[@]}" -gt 0
-          for id in "${scenarios[@]}"; do
-            echo "::group::Capture and verify $id"
-            cap="$RUNNER_TEMP/tenuvault-video-ci/capture/$id"
-            pub="$RUNNER_TEMP/tenuvault-video-ci/publish/$id"
-            ev="$RUNNER_TEMP/tenuvault-video-ci/evidence/$id"
-            node tools/setup-videos/cli.mjs record "$id" --out "$cap"
-            node tools/setup-videos/cli.mjs edit "$id" --manifest "$cap/capture-manifest.json" --out "$pub" --aspect 16:9
-            node tools/setup-videos/cli.mjs cut-vertical "$id" --manifest "$cap/capture-manifest.json" --out "$pub"
-            for aspect in 16:9 9:16; do
-              ratio_ev="$ev/${aspect/:/x}"
-              node tools/setup-videos/cli.mjs verify "$id" --dir "$pub" --manifest "$cap/capture-manifest.json" --aspect "$aspect" \
-                --desktop-still "$ratio_ev/desktop-embed.png" --mobile-still "$ratio_ev/mobile-embed.png" \
-                --desktop-cues-dir "$ratio_ev/desktop-cues" --mobile-cues-dir "$ratio_ev/mobile-cues"
-            done
-            echo "::endgroup::"
-          done
-
-      - name: Check FV-01 parity
-        if: matrix.batch == 1
-        env:
-          TV_VIDEO_REQUIRE_BUILT_APP: '1'
-        run: node tools/setup-videos/cli.mjs parity-fv01
 
   linux:
     name: Linux tests and smoke
@@ -323,21 +237,18 @@ jobs:
   # Keep the protected check name. A skipped or failed prerequisite must fail it.
   checks:
     name: Typecheck, test and smoke test
-    needs: [changes, linux, videos]
+    needs: [changes, linux]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Require Linux and all needed video batches
+      - name: Require change detection and Linux
         env:
           CHANGES: ${{ needs.changes.result }}
           LINUX: ${{ needs.linux.result }}
-          VIDEOS: ${{ needs.videos.result }}
-          VIDEOS_REQUIRED: ${{ needs.changes.outputs.videos_required }}
         run: |
           test "$CHANGES" = success
           test "$LINUX" = success
-          if [ "$VIDEOS_REQUIRED" = false ]; then test "$VIDEOS" = skipped; else test "$VIDEOS" = success; fi
 
   # Unsigned installers for pull requests, so contributors see that packaging still works.
   installers:

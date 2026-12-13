@@ -6,7 +6,7 @@ import WalkthroughVideo from "./WalkthroughVideo.astro";
 import { walkthroughFor } from "../lib/walkthroughs";
 const route = Astro.locals.starlightRoute;
 const { title, description } = route.entry.data;
-// Published by .github/workflows/docs-videos.yml. A page shows at most one walkthrough.
+// Published with tools/setup-videos/local.mjs publish. A page shows at most one walkthrough.
 const walkthrough = walkthroughFor(route.entry.filePath);
 // The OpenIntuneBaseline page carries the OIB glyph, drawn in the title colour.
 const showOibMark = route.entry.id.replace(/\.mdx?$/, "") === "baselines/quick-start";

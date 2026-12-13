@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
-import { describeExport, mergeManifest, publishWalkthrough, validateDescriptor, walkthroughDirs } from "./docs-videos.mjs"
+import { describeExport, mergeManifest, publishWalkthrough, validateDescriptor, walkthroughDirs } from "../publish.mjs"
 
 const sha = (text) => createHash("sha256").update(text).digest("hex")
 
