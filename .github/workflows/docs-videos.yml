@@ -1,9 +1,10 @@
 name: Docs videos
 
-# Records the setup walkthroughs, waits for a reviewer to approve them in the docs-videos
-# environment, uploads them to the tenuvault-docs-videos Blob store and opens a pull request that
-# adds them to docs-site/src/data/walkthroughs.json. Review the walkthrough-* artifacts (video,
-# captions, poster, cut boundary stills) and review-* artifacts (embed stills) before approving. See docs/feature-videos/PLAN.md.
+# Records the setup walkthroughs, uploads the ones that pass verification to the
+# tenuvault-docs-videos Blob store and opens a pull request that adds them to
+# docs-site/src/data/walkthroughs.json. There is no approval step: review the walkthrough-*
+# artifacts (video, captions, poster, cut boundary stills), the review-* artifacts (embed stills)
+# and the docs pull request before merging it. See docs/feature-videos/PLAN.md.
 #
 # The offline scenarios need no secrets. FV-01 records the live Azure Portal: add it to the list to
 # run its leg in the docs-videos-azure environment, which holds the recorder service principal.
@@ -130,7 +131,7 @@ jobs:
           done
           az logout || true
 
-      # The reviewer approves these two artifacts. Only walkthrough-* is published.
+      # Kept for review of the docs pull request. Only walkthrough-* is published.
       # Raw captures stay on the runner.
       - name: Upload the walkthrough
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -153,7 +154,7 @@ jobs:
     needs: [plan, record]
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    # Required reviewers on this environment are the human publication gate.
+    # The environment only limits publishing to protected branches. It has no required reviewers.
     environment: docs-videos
     permissions:
       contents: write
@@ -172,7 +173,7 @@ jobs:
       - name: Install the Vercel Blob client
         run: npm ci --prefix .github/scripts --ignore-scripts --no-audit --no-fund
 
-      - name: Download the approved walkthroughs
+      - name: Download the recorded walkthroughs
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: walkthrough-*
@@ -201,10 +202,10 @@ jobs:
           git switch -c "$branch"
           git add -- "$manifest"
           git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
-            commit -m "$title" -m "Recorded and approved in $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            commit -m "$title" -m "Recorded in $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           git push origin "HEAD:refs/heads/$branch"
           body=$(printf '%s\n\n%s\n\n%s\n' \
-            "Adds the approved walkthrough videos for $SCENARIOS to the docs. Recorded and approved in $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID." \
+            "Adds the walkthrough videos for $SCENARIOS to the docs. Recorded in $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID." \
             "The files are on the tenuvault-docs-videos Blob store under versioned paths. Check the Vercel preview of the docs pages before merging." \
             "This pull request was opened by the workflow token, so CI does not start on its own. Close and reopen it to run the checks.")
           gh pr create --base "$BASE_BRANCH" --head "$branch" --title "$title" --body "$body"
