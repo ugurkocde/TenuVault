@@ -118,7 +118,10 @@ export class ApiHost {
           response = await this.options.saveDownload(response)
         } catch (error) {
           console.error(`[api] ${request.method} ${url.pathname} could not save the archive:`, error)
-          response = Response.json({ error: "The archive could not be saved. No file was written." }, { status: 500 })
+          // Keep raw filesystem errors and paths out of the renderer.
+          response = error instanceof Error && "code" in error && error.code === "EEXIST"
+            ? Response.json({ error: "A file already exists at the selected location. Choose a new filename and try again." }, { status: 409 })
+            : Response.json({ error: "The archive could not be saved. No file was written." }, { status: 500 })
         }
       }
       return response
