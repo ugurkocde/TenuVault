@@ -54,14 +54,22 @@ export function portalControls(page, { onArrive, captions = true } = {}) {
     caption: async (step, title, detail) => {
       if (captions) await page.evaluate(data => window.__tvOverlay.setCaption(data), { step: `Step ${step} of 10`, title, detail, position: "bottom-right" })
     },
+    // Portal lists re-render while results load, which detaches a matched element. Find it
+    // again and retry before giving up.
     click: async (label, ...candidates) => {
-      const locator = await find(label, { enabled: true }, ...candidates)
-      try {
-        await tap(locator)
-      } catch (error) {
-        if (error instanceof SetupError) throw error
-        throw new SetupError(`Azure Portal could not click ${label} (${error?.name ?? "error"}).`)
+      let lastError
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        const locator = await find(label, { enabled: true }, ...candidates)
+        try {
+          await tap(locator)
+          return
+        } catch (error) {
+          if (error instanceof SetupError) throw error
+          lastError = error
+          await pause(800)
+        }
       }
+      throw new SetupError(`Azure Portal could not click ${label} (${lastError?.name ?? "error"}).`)
     },
     fill: async (label, value, ...candidates) => {
       const locator = await find(label, { enabled: true }, ...candidates)
@@ -365,6 +373,8 @@ async function assignRole(page, portal, roleName) {
   await portal.click("Select members", button(/^(?:\+\s*)?select members$/i), link(/^(?:\+\s*)?select members$/i), words(/^(?:\+\s*)?select members$/i))
   const memberSearch = /search by name|search for (a |an )?member|search members|^select members$|^search$/i
   await portal.fill("the Select members search input", ADMIN_GROUP, role("searchbox", memberSearch), textbox(memberSearch), placeholder(memberSearch))
+  // The member picker searches as you type and redraws its results a moment later.
+  await pause(1500)
   await portal.click("the TenuVault Intune Admins result", role("option", new RegExp(`^${ADMIN_GROUP}(?:\\s|$)`, "i")), words(ADMIN_GROUP))
   await portal.click("Select the Intune admin group", button("Select"))
   await portal.show("the selected Intune admin group", words(ADMIN_GROUP))
