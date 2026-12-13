@@ -71,6 +71,13 @@ function runContainer(args, { output, env = {} } = {}) {
   const dockerBin = docker()
   const tag = image(dockerBin)
   const mounts = ["-v", `${REPO}:/src:ro`, "-v", "tenuvault-setup-videos-npm:/root/.npm", "-v", "tenuvault-setup-videos-go:/root/go"]
+  // In a git worktree, .git is a file pointing into the main repository's .git directory. Mount
+  // that directory read-only at the same path so run.sh can list the tracked files.
+  if (statSync(join(REPO, ".git")).isFile()) {
+    const common = spawnSync("git", ["-C", REPO, "rev-parse", "--path-format=absolute", "--git-common-dir"], { encoding: "utf8" }).stdout?.trim()
+    if (!common) fail("Could not find the git directory of this worktree.")
+    mounts.push("-v", `${common}:${common}:ro`)
+  }
   if (output) mounts.push("-v", `${output}:/output`)
   // Secrets reach the container through the environment of this process, never its arguments.
   const envFlags = Object.keys(env).flatMap(name => ["-e", name])

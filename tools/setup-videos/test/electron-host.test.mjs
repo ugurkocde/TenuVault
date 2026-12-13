@@ -10,6 +10,7 @@ import { promisify } from "node:util"
 import { FLAGSHIP_VERTICAL_IDS } from "../lib/contract.mjs"
 import { createStrictFixtureDispatcher, findVideoTools, repoRoot } from "../lib/electron-host.mjs"
 import { installAlertDeliveries, loadAlertDeliveriesFixture } from "../lib/fixtures/alert-deliveries.mjs"
+import { installGovernance } from "../lib/fixtures/governance.mjs"
 import { clientId, installManualBackup, storageAccountName, tenantId } from "../lib/fixtures/manual-backup.mjs"
 
 import { scanTextForLeaks } from "../lib/redaction.mjs"
@@ -86,6 +87,29 @@ test("offline walkthroughs report Local MCP off and refuse setup and approvals",
   }
 })
 
+test("governance fixture applies the baseline upgrade only after resolve, review and approval", () => {
+  const { ipcHandlers, apiRoutes } = installGovernance()
+  const { dispatchApi } = createStrictFixtureDispatcher(ipcHandlers, apiRoutes)
+  const contoso = "11111111-2222-4333-8444-555555555551"
+  /** @param {Record<string, unknown>} body @returns {any} */
+  const call = body => dispatchApi({ path: "/api/baseline-upgrades", method: "POST", body: new TextEncoder().encode(JSON.stringify({ tenantId: contoso, ...body })) })
+  assert.deepEqual(call({ action: "list" }).upgrades, [])
+  assert.throws(() => call({ action: "get", id: "upgrade-oib-36" }), /Upgrade not found/)
+  call({ action: "compare", installId: "install-oib-windows", commit: "8d4e7b0" })
+  assert.throws(() => call({ action: "create-change-set", id: "upgrade-oib-36", policyKeys: null }), /Resolve every conflict/)
+  const settings = [{ policyKey: "defender", settingKey: "device_vendor_msft_policy_config_defender_cloudblocklevel", choice: "local" }]
+  assert.equal(call({ action: "resolve", id: "upgrade-oib-36", settings, policies: [] }).upgrade.status, "ready")
+  const { changeSet } = call({ action: "create-change-set", id: "upgrade-oib-36", policyKeys: null })
+  const base = { id: "upgrade-oib-36", changeSetId: changeSet.id }
+  assert.throws(() => call({ action: "change-apply", ...base, contentHash: changeSet.contentHash, confirm: true }), /Approve the change set first/)
+  const preview = call({ action: "change-preview", ...base })
+  assert.equal(preview.approval.valid, false)
+  call({ action: "change-approve", ...base, contentHash: preview.contentHash, targetFingerprint: preview.targetFingerprint, reviewer: "", note: "" })
+  assert.equal(call({ action: "change-apply", ...base, contentHash: changeSet.contentHash, confirm: true }).changeSet.status, "applied")
+  assert.equal(call({ action: "get", id: "upgrade-oib-36" }).upgrade.status, "applied")
+  assert.throws(() => call({ tenantId: "11111111-2222-4333-8444-555555555553", action: "list" }), /Only the selected tenant/)
+})
+
 test("manual backup fixture exposes changes only after the third progress poll", () => {
   const { ipcHandlers, apiRoutes } = installManualBackup()
   const { dispatchApi, unexpectedCalls } = createStrictFixtureDispatcher(ipcHandlers, apiRoutes)
@@ -137,7 +161,18 @@ test("alert delivery fixture supplies read-only, leak-free delivery details", ()
 
 test("scenario registry exposes the executable Batch 1 walkthroughs", () => {
   const batchIds = ["FV-03", "FV-04", "FV-05", "FV-08", "FV-11", "FV-12", "FV-13", "FV-38", "FV-40"]
-  assert.deepEqual(listScenarios().map(({ id }) => id), ["FV-01", ...batchIds])
+  // Governance, Changes and Operations walkthroughs: landscape only, without a vertical cut.
+  const governanceIds = ["FV-29", "FV-34", "FV-35"]
+  assert.deepEqual(listScenarios().map(({ id }) => id).sort(), ["FV-01", ...batchIds, ...governanceIds].sort())
+  for (const id of governanceIds) {
+    const entry = getExecutableScenario(id)
+    assert.equal(entry.spec.mode, "fixture")
+    assert.equal(entry.spec.verticalCut, undefined)
+    assert.equal(entry.loadFixture().hash, entry.appRoute)
+  }
+  // One walkthrough per docs page.
+  const surfaces = SCENARIO_REGISTRY.map(({ docsSurface }) => docsSurface)
+  assert.equal(new Set(surfaces).size, surfaces.length)
   const backup = getExecutableScenario("FV-04")
   const alerts = getExecutableScenario("FV-08")
   for (const id of batchIds) {

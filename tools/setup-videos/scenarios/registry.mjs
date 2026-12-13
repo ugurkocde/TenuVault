@@ -6,6 +6,9 @@ import { loadFixture as loadFv08Fixture, runFv08Steps, scenario as fv08 } from "
 import * as fv11 from "./fv-11-oib-deployment.mjs"
 import * as fv12 from "./fv-12-services-permissions.mjs"
 import * as fv13 from "./fv-13-local-storage.mjs"
+import * as fv29 from "./fv-29-governance-scores.mjs"
+import * as fv34 from "./fv-34-baseline-upgrades.mjs"
+import * as fv35 from "./fv-35-health-review.mjs"
 import * as fv38 from "./fv-38-backup-history.mjs"
 import * as fv40 from "./fv-40-stored-installers.mjs"
 
@@ -77,6 +80,27 @@ export const SCENARIO_REGISTRY = Object.freeze([
     appRoute: "/portal/settings?section=storage",
     loadFixture: fv13.loadFixture,
     runSteps: fv13.runSteps,
+  },
+  {
+    spec: fv29.scenario,
+    docsSurface: "docs-site/src/content/docs/governance.md",
+    appRoute: "/portal/governance/overview",
+    loadFixture: fv29.loadFixture,
+    runSteps: fv29.runSteps,
+  },
+  {
+    spec: fv34.scenario,
+    docsSurface: "docs-site/src/content/docs/changes.md",
+    appRoute: "/portal/changes/baseline-upgrades",
+    loadFixture: fv34.loadFixture,
+    runSteps: fv34.runSteps,
+  },
+  {
+    spec: fv35.scenario,
+    docsSurface: "docs-site/src/content/docs/operations.md",
+    appRoute: "/portal/operations/health-review",
+    loadFixture: fv35.loadFixture,
+    runSteps: fv35.runSteps,
   },
   {
     spec: fv38.scenario,
