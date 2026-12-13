@@ -162,20 +162,20 @@ type stdioBridge struct {
 	bridgeLogger     *log.Logger
 	bridgeHTTPClient *http.Client
 
-	bridgeStateMutex      sync.Mutex
-	bridgeRuntime         *runtimeFile
-	bridgeSessionID       string
-	bridgeProtocol        string
-	bridgeInitializeRaw   []byte
-	bridgeInitialized     bool // The stdio client completed its own handshake.
-	bridgeNeedsReconnect  bool
-	bridgeNeedsNewRuntime bool
-	bridgeStreamCancel    context.CancelFunc
-	bridgeLastEventID     string
-	bridgeGeneration      int
-	bridgeRootContext     context.Context
+	bridgeStateMutex     sync.Mutex
+	bridgeRuntime        *runtimeFile
+	bridgeSessionID      string
+	bridgeProtocol       string
+	bridgeInitializeRaw  []byte
+	bridgeInitialized    bool // The stdio client completed its own handshake.
+	bridgeNeedsReconnect bool
+	bridgeStreamCancel   context.CancelFunc
+	bridgeLastEventID    string
+	bridgeGeneration     int
+	bridgeRootContext    context.Context
 
-	bridgeReconnectMutex sync.Mutex
+	bridgeReconnectMutex  sync.Mutex
+	bridgeNeedsNewRuntime bool // Protected by bridgeReconnectMutex across reconnect attempts.
 
 	bridgeInflightMutex sync.Mutex
 	bridgeInflight      map[string]context.CancelFunc

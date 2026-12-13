@@ -304,13 +304,18 @@ export class PendingActionQueue {
   /** A later sign-in must never inherit an approval request or an unused preview. */
   tenantSignedOut(tenantId: string): void {
     const id = tenantId.toLowerCase()
-    const involves = (plan: McpPreviewPlan | undefined) =>
-      plan?.mcpSourceTenant.toLowerCase() === id || plan?.mcpTargetTenant.toLowerCase() === id
+    this.retainTenants(tenant => tenant !== id)
+  }
+
+  /** A shared server can remain active while one source or destination loses its plan. */
+  retainTenants(eligible: (tenant: string) => boolean): void {
+    const involves = (plan: McpPreviewPlan | undefined) => plan &&
+      (!eligible(plan.mcpSourceTenant.toLowerCase()) || !eligible(plan.mcpTargetTenant.toLowerCase()))
     for (const [ref, preview] of this.mcpPreviews) {
       if (!preview.mcpUsedByAction && involves(preview.mcpPlanData)) this.mcpPreviews.delete(ref)
     }
     for (const action of this.mcpActions.values()) {
-      if (action.mcpStatus === "pending_approval" && (action.mcpSourceTenant.toLowerCase() === id || involves(action.mcpPlanData))) {
+      if (action.mcpStatus === "pending_approval" && (!eligible(action.mcpSourceTenant.toLowerCase()) || involves(action.mcpPlanData))) {
         this.mcpTransition(action, "cancelled")
       }
     }

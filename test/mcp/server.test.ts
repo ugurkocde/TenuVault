@@ -246,6 +246,18 @@ it("defaults to disabled and persists a distinct advanced token in the configure
   expect(readMcpConfig(store)).toEqual(saved)
 })
 
+it("does not register tools for a request arriving after coverage expires", async () => {
+  let eligible = true
+  const registerTools = vi.fn()
+  const { server, readRuntime } = await fixture(async () => {}, 0, { hasCurrentEntitlement: () => eligible, registerTools })
+  await server.start()
+  const runtime = readRuntime()
+  eligible = false
+  await connect(runtime).catch(() => undefined)
+  expect(server.isRunning()).toBe(false)
+  expect(registerTools).not.toHaveBeenCalled()
+})
+
 it("stops and cancels pending approvals when the last shared tenant loses coverage", async () => {
   let eligible = true
   const cancel = vi.fn(), notify = vi.fn()

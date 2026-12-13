@@ -138,6 +138,17 @@ describe("Local MCP administrator review", () => {
 })
 
 describe("PendingActionQueue", () => {
+  it("cancels only requests involving a tenant whose plan expired", () => {
+    const { queue } = queueWith()
+    const cross = enqueue(queue, plan({ mcpTargetTenant: TENANT_B })).mcpAction
+    const local = enqueue(queue).mcpAction
+    const backup = queue.enqueueBackup({ mcpBackupTenant: TENANT_B, mcpClientLabel: "Client", mcpTenantLabel: "B" })
+    queue.retainTenants(id => id === TENANT_A)
+    expect(cross.mcpStatus).toBe("cancelled")
+    expect(backup.mcpStatus).toBe("cancelled")
+    expect(queue.listPending()).toEqual([local])
+  })
+
   it("invalidates unused previews and pending actions on either side of a sign-out", () => {
     const { queue } = queueWith()
     const preview = queue.createPreview(plan({ mcpTargetTenant: TENANT_B }))

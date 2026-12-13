@@ -2907,7 +2907,11 @@ async function bootstrap(): Promise<void> {
     config: mcpConfig,
     mcpOnGuardedOff: () => mcpQueue.cancelAllPending(),
     requireEntitlement: () => mcpAdapter.requireAnyPlan(),
-    hasCurrentEntitlement: () => mcpAdapter.tenantIds().some(id => allows(license.plan(id) ?? "community", "mcpServer")),
+    hasCurrentEntitlement: () => {
+      const eligible = new Set(mcpAdapter.tenantIds().filter(id => allows(license.plan(id) ?? "community", "mcpServer")))
+      mcpQueue.retainTenants(id => eligible.has(id))
+      return eligible.size > 0
+    },
     onEntitlementLost: () => mcpSetupService?.notifyStatusChanged(),
     registerTools: server => registerMcpTools(server, {
       adapter: mcpAdapter,

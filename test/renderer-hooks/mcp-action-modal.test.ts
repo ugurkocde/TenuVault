@@ -125,6 +125,21 @@ describe("MCP action confirmation modal", () => {
     expect(deny).toBeTruthy()
   })
 
+  it("disables repeated refreshes and explains a pending consent", async () => {
+    modalState.appId = TENUVAULT_CLIENT_ID
+    modalState.missingScopes = [MISSING_SCOPE]
+    let finish!: () => void
+    modalState.refresh.mockReturnValueOnce(new Promise<void>(resolve => { finish = resolve }))
+    refreshActionGates.mockResolvedValue([{ ...ACTION, missingScopes: [MISSING_SCOPE] }])
+    const dialog = await render()
+    const button = [...dialog.querySelectorAll("button")].find(b => b.textContent === "Refresh restore access")!
+    await act(async () => button.click())
+    expect(button.disabled).toBe(true)
+    await act(async () => finish())
+    expect(dialog.textContent).toContain("wait a minute")
+    expect(button.disabled).toBe(false)
+  })
+
   it("refreshes first-party restore consent without editing a registration", async () => {
     modalState.appId = TENUVAULT_CLIENT_ID
     modalState.missingScopes = [MISSING_SCOPE]

@@ -276,6 +276,8 @@ export class LocalMcpServer {
       response.setHeader("www-authenticate", "Bearer")
       return reply(response, 401, "A valid local MCP bearer token is required.")
     }
+    this.expire()
+    if (this.runtime !== runtime) return reply(response, 503, "The local MCP server is unavailable.")
     response.setHeader("cache-control", "no-store")
     if (request.method === "GET" && request.url === "/mcp/health") {
       const { instanceId, pid, port, channel, protocolVersion } = runtime
@@ -292,7 +294,6 @@ export class LocalMcpServer {
       return reply(response, 405, "This method is not supported.")
     }
 
-    this.expire()
     const id = request.headers["mcp-session-id"]
     if (id !== undefined) {
       const session = typeof id === "string" ? this.sessions.get(id) : undefined
