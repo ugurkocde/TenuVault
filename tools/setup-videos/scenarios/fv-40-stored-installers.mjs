@@ -10,8 +10,8 @@ const { smoothScrollTo } = /** @type {{
 }} */ (createRequire(import.meta.url)("../lib/overlay.mjs"))
 
 const installerSection = 'section[aria-labelledby="stored-sources-heading"]'
-const capturedName = "Demo Support Toolkit"
-const legacyName = "Demo Inventory Utility"
+const capturedName = "Contoso Support Toolkit"
+const legacyName = "Contoso Inventory Utility"
 const capturedRow = `${installerSection} li:has(> div > h3:text-is("${capturedName}"))`
 const legacyRow = `${installerSection} li:has(> div > h3:text-is("${legacyName}"))`
 
@@ -123,7 +123,7 @@ export async function runSteps({ page, step, click, observe }) {
   })
   await step("search-installer-backups", () => smoothScrollTo(page, search), async () => {
     await click(search, "Focus the installer search")
-    await search.fill("Demo-Support-Toolkit.zip")
+    await search.fill("Contoso-Support-Toolkit.zip")
     await legacy.waitFor({ state: "hidden" })
     await captured.waitFor()
     await observe()
@@ -138,7 +138,7 @@ export async function runSteps({ page, step, click, observe }) {
     await delay(7700)
   })
   await step("inspect-legacy-installer", async () => {
-    await search.fill("Demo-Inventory-Utility.intunewin")
+    await search.fill("Contoso-Inventory-Utility.intunewin")
     await captured.waitFor({ state: "hidden" })
     await click(legacy.locator("summary").filter({ hasText: "File details" }), "Open the legacy archive’s file details")
   }, async () => {

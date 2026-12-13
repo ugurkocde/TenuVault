@@ -21,7 +21,7 @@ export AZURE_DEV_TENANT_ID='your-development-tenant-id'
 node tools/setup-videos/record-azure-storage-setup.mjs \
   --output ~/tenuvault-videos/azure-storage-setup-v1.mp4 \
   --stills-dir ~/tenuvault-videos/stills \
-  --fps 30 --location westeurope --rg tenuvault-demo-rg
+  --fps 30 --location westeurope --rg tenuvault-backup-rg
 ```
 
 Use new output paths for each run. Run with `--help` for all options. Use `--verify-real` to also try creating `intune-backups` with Azure CLI's Entra identity. That optional check can remain unconfirmed while Azure permissions propagate. The desktop's **Access confirmed** state is scripted for the demonstration. The post-recording Azure CLI checks verify the actual storage settings and role assignments before publishing the local files.

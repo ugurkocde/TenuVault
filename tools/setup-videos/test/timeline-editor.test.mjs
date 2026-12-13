@@ -68,7 +68,7 @@ test("scenario and capture gates require provenance, readiness and in-frame mask
   capture.stepCaptures[0].masks[0].rect.x = 1919
   assert.match(validateCaptureManifest(spec, capture).errors.join("\n"), /required mask/)
   assert.throws(() => resolveMasksForCanvas(capture.stepCaptures[0].masks, capture), MissingMandatoryMaskError)
-  assert.equal(scanTextForLeaks("Contoso Demo, operator@contoso.example, 00000000-0000-0000-0000-000000000000").ok, true)
+  assert.equal(scanTextForLeaks("Contoso, operator@contoso.example, 00000000-0000-0000-0000-000000000000").ok, true)
   assert.deepEqual(scanTextForLeaks("sig=secret Fabrikam Inc lab-vm client@example.org", { denylist: ["Fabrikam Inc"] }).findings.map(f => f.kind), [
     "email", "secret", "metadata",
   ])

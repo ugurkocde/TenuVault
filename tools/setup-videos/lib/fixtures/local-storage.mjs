@@ -6,8 +6,8 @@ import { extendReadOnlyFixture } from "./batch-read-only.mjs"
 function customize({ ipcHandlers, apiRoutes }) {
   const [account] = /** @type {{ tenantId: string }[]} */ (ipcHandlers["auth:accounts"]())
   ipcHandlers["backups:settings"] = () => ({
-    localFolder: "TenuVault Demo Backups",
-    keyFingerprint: "DEMO-BACKUP-KEY",
+    localFolder: "TenuVault Backups",
+    keyFingerprint: "XXXX-XXXX-XXXX-XXXX",
     recoveryExported: false,
     hasLocalBackups: true,
   })

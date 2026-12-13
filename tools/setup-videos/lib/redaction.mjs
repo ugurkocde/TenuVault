@@ -5,7 +5,7 @@ import { promisify } from "node:util"
 /** @import { CanvasSize, LeakScanOptions, Rect, ResolvedMask, VideoTransform } from "../types.ts" */
 
 export const ALLOWED_SYNTHETIC_DOMAINS = Object.freeze(["contoso.example", "fabrikam.example", "northwind.example"])
-export const ALLOWED_SYNTHETIC_EMAILS = Object.freeze(["admin@contoso.example", "operator@contoso.example", "demo@fabrikam.example"])
+export const ALLOWED_SYNTHETIC_EMAILS = Object.freeze(["admin@contoso.example", "operator@contoso.example", "it@fabrikam.example"])
 
 const DEFAULT_DENYLIST = ["Amazon Web Services", "Apple Inc", "Google LLC", "Meta Platforms", "Walmart", "Shell plc"]
 const ALLOWED_GUID = "00000000-0000-0000-0000-000000000000"
@@ -145,7 +145,7 @@ export function scanTextForLeaks(text, options = {}) {
   scan("metadata", /dev[-_]tenant|lab[-_]vm|localhost:|127\.0\.0\.1:|https?:\/\/127\.0\.0\.1\b|\/(?:home|Users)\/|[a-z]:\\Users\\/gi)
   for (const name of new Set([...DEFAULT_DENYLIST, ...(options.denylist ?? [])])) {
     const term = name.trim()
-    if (!term || /^(?:Contoso Demo|Fabrikam Inc|Northwind Traders)$/i.test(term)) continue
+    if (!term || /^(?:Contoso|Fabrikam Inc|Northwind Traders)$/i.test(term)) continue
     const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
     scan("forbidden-name", new RegExp("(?<![\\p{L}\\p{N}])" + escaped + "(?![\\p{L}\\p{N}])", "giu"))
   }

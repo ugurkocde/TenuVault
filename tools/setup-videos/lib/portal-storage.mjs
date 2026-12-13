@@ -12,7 +12,7 @@ const textbox = name => role("textbox", name)
 const escaped = text => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 const reviewAndCreate = /^review\s*(?:\+|and)\s*create$/i
 const subscription = /^subscriptions?$/i
-const demoSubscription = /^Demo Subscription(?:$|\s*\()/i
+const demoSubscription = /^Contoso Subscription(?:$|\s*\()/i
 
 // Blades can live in the shell or nested frames. Use semantic selectors in the
 // deepest active frames first and ignore detached, hidden and inert controls.

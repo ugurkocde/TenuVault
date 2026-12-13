@@ -5,8 +5,8 @@ export const pause = delay
 export function buildOverlayInitScript(config) {
   const id = "00000000-0000-0000-0000-000000000000"
   const replacements = [
-    [config.tenantId, id], [config.subscriptionId, id], [config.tenantName, "Contoso Demo"],
-    [config.subscriptionName, "Demo Subscription"], [config.userEmail, "admin@contoso.example"], [config.userDisplayName, "Demo Admin"],
+    [config.tenantId, id], [config.subscriptionId, id], [config.tenantName, "Contoso"],
+    [config.subscriptionName, "Contoso Subscription"], [config.userEmail, "admin@contoso.example"], [config.userDisplayName, "Contoso Admin"],
     ...(config.verifiedDomains ?? []).map(domain => [domain, "contoso.example"]),
     ...(config.domainPrefixes ?? []).map(prefix => [prefix, "contoso", true]),
   ].filter(([value]) => typeof value === "string" && value.trim()).sort((a, b) => b[0].length - a[0].length)
@@ -27,7 +27,7 @@ function installOverlay(replacements) {
     '[data-tv-secret]',
   ].join(",")
   const authPage = /(^|\.)(login\.microsoftonline\.com|login\.live\.com|login\.windows\.net|mysignins\.microsoft\.com)$/.test(location.hostname)
-  const subscriptionAlias = encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="145" height="22"><text y="15" fill="#202020" font-family="Segoe UI, sans-serif" font-size="14">Demo Subscription</text></svg>')
+  const subscriptionAlias = encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="145" height="22"><text y="15" fill="#202020" font-family="Segoe UI, sans-serif" font-size="14">Contoso Subscription</text></svg>')
   const style = document.createElement("style")
   style.textContent = `
     ${authPage ? "html { visibility: hidden !important; background: #101927 !important; }" : ""}
@@ -64,7 +64,7 @@ function installOverlay(replacements) {
       if (previous !== null && scrub(previous) !== previous) element.setAttribute(attr, scrub(previous))
     }
     if (element.matches(avatarRows)) {
-      const identity = element.matches(".fxs-avatarmenu-username") ? "admin@contoso.example" : "CONTOSO DEMO"
+      const identity = element.matches(".fxs-avatarmenu-username") ? "admin@contoso.example" : "CONTOSO"
       if (element.textContent !== identity) element.textContent = identity
       element.setAttribute("data-tv-clean", "")
     }

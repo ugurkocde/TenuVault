@@ -119,8 +119,8 @@ async function stageArchiveReview(importButton) {
         <h2 id="fv13-archive-title" style="font-size:23px;font-weight:600;margin:8px 0">Review backup archive (staged)</h2>
         <p style="font-weight:600">Import 12 policy snapshots?</p>
         <dl style="margin:14px 0;font-size:14px;line-height:1.55">
-          <div><dt style="display:inline;font-weight:600">Source tenant</dt> <dd style="display:inline">Demo tenant</dd></div>
-          <div><dt style="display:inline;font-weight:600">Backup ID</dt> <dd style="display:inline">demo-backup-dec-08</dd></div>
+          <div><dt style="display:inline;font-weight:600">Source tenant</dt> <dd style="display:inline">Contoso</dd></div>
+          <div><dt style="display:inline;font-weight:600">Backup ID</dt> <dd style="display:inline">backup-dec-08</dd></div>
           <div><dt style="display:inline;font-weight:600">SHA-256</dt> <dd style="overflow-wrap:anywhere;font-family:monospace">${"0a13c6b7".repeat(8)}</dd></div>
         </dl>
         <p style="font-size:14px">The archive declares its source and is unsigned. Use a file from a trusted source. Importing would encrypt the snapshots on this device.</p>
@@ -145,7 +145,7 @@ export async function runSteps({ page, step, click, observe }) {
 
   await step("open-local-storage", undefined, async () => {
     await page.getByRole("link", { name: "Storage and recovery", exact: true }).and(page.locator('[aria-current="page"]')).waitFor()
-    await panel.getByText("TenuVault Demo Backups", { exact: true }).waitFor()
+    await panel.getByText("TenuVault Backups", { exact: true }).waitFor()
     await delay(7400)
   })
   await step("find-local-folder", () => smoothScrollTo(page, folder), async () => {
@@ -154,7 +154,7 @@ export async function runSteps({ page, step, click, observe }) {
     await delay(7300)
   })
   await step("find-save-recovery-bundle", () => smoothScrollTo(page, saveKey), async () => {
-    await panel.getByText("DEMO-BACKUP-KEY", { exact: true }).waitFor()
+    await panel.getByText("XXXX-XXXX-XXXX-XXXX", { exact: true }).waitFor()
     await observe()
     await smoothScrollTo(page, saveKey)
     await delay(7300)
