@@ -57,13 +57,15 @@ const USE_PASSWORD = /use your password|sign in with (a |your )?password|use a p
  */
 async function enterUsername(page, { loginfmt, passwd, ahead, username, tenantId, redactNames }) {
   const deadline = Date.now() + 180_000
+  const names = [username, ...redactNames]
   let lastProblem = "the password field"
+  let attempt = 0
   while (Date.now() < deadline) {
-    const field = await firstVisible([loginfmt])
-    if (field) {
-      await field.fill(username)
-      await (await waitForControl(ahead(), "the username Next button")).click()
-    }
+    attempt++
+    // After a reload the Portal takes a moment to redirect to the sign-in page.
+    const field = await waitForControl([loginfmt], "the username field")
+    await field.fill(username)
+    await (await waitForControl(ahead(), "the username Next button")).click()
     const settle = Date.now() + 20_000
     while (Date.now() < settle) {
       if (await firstVisible([passwd])) return
@@ -80,11 +82,12 @@ async function enterUsername(page, { loginfmt, passwd, ahead, username, tenantId
       await pause(250)
     }
     if (await firstVisible([passwd])) return
+    console.log(`Sign-in attempt ${attempt} saw no password field. ${await describeSignInPage(page, names)}`)
     // Start over from the tenant portal so the next attempt asks for the username again.
     await pause(15_000)
     await page.goto(`https://portal.azure.com/${tenantId}`, { waitUntil: "domcontentloaded" })
   }
-  throw new SetupError(`Azure sign-in could not find ${lastProblem}. ${await describeSignInPage(page, [username, ...redactNames])}`)
+  throw new SetupError(`Azure sign-in could not find ${lastProblem} after ${attempt} attempts.`)
 }
 
 /**
@@ -110,8 +113,11 @@ async function describeSignInPage(page, names) {
         inputs: [...document.querySelectorAll("input")].filter(visible).map(input => `${input.type}:${input.name || input.id || "?"}`).slice(0, 12),
       }
     })
+    const frames = page.frames().filter(frame => frame !== page.mainFrame()).map(frame => {
+      try { return new URL(frame.url()).host || "about:blank" } catch { return "unknown" }
+    })
     const list = (/** @type {string[]} */ items) => items.map(item => redactSignInText(item, names)).filter(Boolean).join(" | ") || "none"
-    return `Page ${url.host}${url.pathname.replace(/[0-9a-f-]{36}/gi, "<guid>")}, title "${redactSignInText(summary.title, names)}", headings: ${list(summary.headings)}, controls: ${list(summary.controls)}, inputs: ${summary.inputs.join(" ") || "none"}.`
+    return `Page ${url.host}${url.pathname.replace(/[0-9a-f-]{36}/gi, "<guid>")}, title "${redactSignInText(summary.title, names)}", headings: ${list(summary.headings)}, controls: ${list(summary.controls)}, inputs: ${summary.inputs.join(" ") || "none"}, frames: ${frames.map(host => redactSignInText(host, names)).join(" ") || "none"}.`
   } catch {
     return "The sign-in page could not be described."
   }
