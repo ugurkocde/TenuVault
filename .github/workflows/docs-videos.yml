@@ -3,7 +3,7 @@ name: Docs videos
 # Records the offline setup walkthroughs, waits for a reviewer to approve them in the docs-videos
 # environment, uploads them to the tenuvault-docs-videos Blob store and opens a pull request that
 # adds them to docs-site/src/data/walkthroughs.json. Review the walkthrough-* artifacts (video,
-# captions, poster, cut boundary stills and embed stills) before approving. See docs/feature-videos/PLAN.md.
+# captions, poster, cut boundary stills) and review-* artifacts (embed stills) before approving. See docs/feature-videos/PLAN.md.
 on:
   workflow_dispatch:
     inputs:
@@ -72,7 +72,8 @@ jobs:
           test "$mode" = "(fixture)" || { echo "::error::$ID records a live service and cannot run in CI. Publish it from a reviewed local export."; exit 1; }
           cap="$RUNNER_TEMP/video/capture"
           pub="$RUNNER_TEMP/video/walkthrough"
-          ev="$pub/review"
+          # The video tools refuse review stills inside the publishable export.
+          ev="$RUNNER_TEMP/video/review"
           node tools/setup-videos/cli.mjs record "$ID" --out "$cap"
           node tools/setup-videos/cli.mjs edit "$ID" --manifest "$cap/capture-manifest.json" --out "$pub" --aspect 16:9
           node tools/setup-videos/cli.mjs verify "$ID" --dir "$pub" --manifest "$cap/capture-manifest.json" --aspect 16:9 \
@@ -81,12 +82,21 @@ jobs:
           node .github/scripts/docs-videos.mjs describe "$pub" "$ID" "$docs_file"
           cat "$pub/walkthrough.json"
 
-      # The artifact is what the reviewer approves. Raw captures stay on the runner.
-      - name: Upload the walkthrough for review
+      # The reviewer approves these two artifacts. Only walkthrough-* is published.
+      # Raw captures stay on the runner.
+      - name: Upload the walkthrough
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: walkthrough-${{ matrix.scenario }}
           path: ${{ runner.temp }}/video/walkthrough
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload the embed stills for review
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: review-${{ matrix.scenario }}
+          path: ${{ runner.temp }}/video/review
           if-no-files-found: error
           retention-days: 14
 
