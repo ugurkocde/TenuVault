@@ -45,6 +45,47 @@ async function waitForControl(locators, label, timeout = 30_000) {
   throw new SetupError(`Azure sign-in could not find ${label}.`)
 }
 
+const UNKNOWN_ACCOUNT = /couldn.t find an account|this username may be incorrect|account doesn.t exist|we couldn.t find/i
+const USE_PASSWORD = /use your password|sign in with (a |your )?password|use a password instead|other ways to sign in/i
+
+/**
+ * Submits the username until the password field appears. A user created seconds earlier can be
+ * unknown to the sign-in service for a while, and a passwordless prompt can hide the password field.
+ * @param {import("playwright").Page} page
+ * @param {{ loginfmt: import("playwright").Locator, passwd: import("playwright").Locator, ahead: () => import("playwright").Locator[], username: string, tenantId: string }} controls
+ */
+async function enterUsername(page, { loginfmt, passwd, ahead, username, tenantId }) {
+  const deadline = Date.now() + 180_000
+  let lastProblem = "the password field"
+  while (Date.now() < deadline) {
+    const field = await firstVisible([loginfmt])
+    if (field) {
+      await field.fill(username)
+      await (await waitForControl(ahead(), "the username Next button")).click()
+    }
+    const settle = Date.now() + 20_000
+    while (Date.now() < settle) {
+      if (await firstVisible([passwd])) return
+      const usePassword = await firstVisible([page.getByRole("link", { name: USE_PASSWORD }), page.getByRole("button", { name: USE_PASSWORD })])
+      if (usePassword) {
+        await usePassword.click()
+        await pause(700)
+        continue
+      }
+      if (await page.getByText(UNKNOWN_ACCOUNT).first().isVisible().catch(() => false)) {
+        lastProblem = "the new account (the sign-in service did not know it yet)"
+        break
+      }
+      await pause(250)
+    }
+    if (await firstVisible([passwd])) return
+    // Start over from the tenant portal so the next attempt asks for the username again.
+    await pause(15_000)
+    await page.goto(`https://portal.azure.com/${tenantId}`, { waitUntil: "domcontentloaded" })
+  }
+  throw new SetupError(`Azure sign-in could not find ${lastProblem}.`)
+}
+
 export async function signInToAzurePortal(page, { tenantId, username, password, totpSecret }) {
   const loginfmt = page.locator('input[name="loginfmt"]:not(.moveOffScreen):not([aria-hidden="true"])')
   const passwd = page.locator('input[name="passwd"]:not(.moveOffScreen):not([aria-hidden="true"])')
@@ -59,8 +100,7 @@ export async function signInToAzurePortal(page, { tenantId, username, password, 
   try {
     await page.goto(`https://portal.azure.com/${tenantId}`, { waitUntil: "domcontentloaded" })
     stage = "entering the username"
-    await (await waitForControl([loginfmt], "the username field")).fill(username)
-    await click(ahead(), "the username Next button")
+    await enterUsername(page, { loginfmt, passwd, ahead, username, tenantId })
     stage = "entering the password"
     await (await waitForControl([passwd], "the password field")).fill(password)
     await click(ahead(), "the password Sign in button")
