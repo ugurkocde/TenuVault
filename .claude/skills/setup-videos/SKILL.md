@@ -18,7 +18,7 @@ Videos are made **only on request, on the local machine**. Never record or publi
 ```bash
 node tools/setup-videos/local.mjs record FV-04 FV-05   # record, edit (16:9), verify into .video-runs/<run>/
 node tools/setup-videos/local.mjs publish [run dir]    # upload to Vercel Blob, update docs-site/src/data/walkthroughs.json
-node tools/setup-videos/local.mjs check                # tool tests, all offline scenarios in both ratios, FV-01 parity
+node tools/setup-videos/local.mjs check                # tool tests, all offline scenarios (16:9, plus 9:16 where defined), FV-01 parity
 node tools/setup-videos/local.mjs secrets              # store credentials in the macOS keychain
 ```
 

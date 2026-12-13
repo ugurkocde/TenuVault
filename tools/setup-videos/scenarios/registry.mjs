@@ -18,8 +18,13 @@ import * as fv27 from "./fv-27-settings-transfer.mjs"
 import * as fv28 from "./fv-28-licensing.mjs"
 import * as fv36 from "./fv-36-pdf-branding.mjs"
 import * as fv37 from "./fv-37-update-channels.mjs"
+import * as fv18 from "./fv-18-change-reports.mjs"
 import * as fv38 from "./fv-38-backup-history.mjs"
 import * as fv40 from "./fv-40-stored-installers.mjs"
+import * as fv47 from "./fv-47-restore-write-history.mjs"
+import * as fv50 from "./fv-50-proxy-sign-in.mjs"
+import * as fv51 from "./fv-51-support-feedback.mjs"
+import * as fv53 from "./fv-53-tenant-reconnect.mjs"
 
 /** @import { CaptureManifest, ScenarioRegistryEntry } from "../types.ts" */
 /** @import { CaptureContext, FixtureBundle } from "../lib/electron-host.mjs" */
@@ -91,6 +96,13 @@ export const SCENARIO_REGISTRY = Object.freeze([
     runSteps: fv13.runSteps,
   },
   {
+    spec: fv18.scenario,
+    docsSurface: "docs-site/src/content/docs/reports.md",
+    appRoute: "/portal/reports/changes",
+    loadFixture: fv18.loadFixture,
+    runSteps: fv18.runSteps,
+  },
+  {
     spec: fv20.scenario,
     docsSurface: "docs-site/src/content/docs/baselines/frameworks.md",
     appRoute: "/portal/frameworks/cyber-essentials",
@@ -110,27 +122,6 @@ export const SCENARIO_REGISTRY = Object.freeze([
     appRoute: "/portal/settings-explorer",
     loadFixture: fv22.loadFixture,
     runSteps: fv22.runSteps,
-  },
-  {
-    spec: fv29.scenario,
-    docsSurface: "docs-site/src/content/docs/governance.md",
-    appRoute: "/portal/governance/overview",
-    loadFixture: fv29.loadFixture,
-    runSteps: fv29.runSteps,
-  },
-  {
-    spec: fv34.scenario,
-    docsSurface: "docs-site/src/content/docs/changes.md",
-    appRoute: "/portal/changes/baseline-upgrades",
-    loadFixture: fv34.loadFixture,
-    runSteps: fv34.runSteps,
-  },
-  {
-    spec: fv35.scenario,
-    docsSurface: "docs-site/src/content/docs/operations.md",
-    appRoute: "/portal/operations/health-review",
-    loadFixture: fv35.loadFixture,
-    runSteps: fv35.runSteps,
   },
   {
     spec: fv23.scenario,
@@ -161,6 +152,27 @@ export const SCENARIO_REGISTRY = Object.freeze([
     runSteps: fv28.runSteps,
   },
   {
+    spec: fv29.scenario,
+    docsSurface: "docs-site/src/content/docs/governance.md",
+    appRoute: "/portal/governance/overview",
+    loadFixture: fv29.loadFixture,
+    runSteps: fv29.runSteps,
+  },
+  {
+    spec: fv34.scenario,
+    docsSurface: "docs-site/src/content/docs/changes.md",
+    appRoute: "/portal/changes/baseline-upgrades",
+    loadFixture: fv34.loadFixture,
+    runSteps: fv34.runSteps,
+  },
+  {
+    spec: fv35.scenario,
+    docsSurface: "docs-site/src/content/docs/operations.md",
+    appRoute: "/portal/operations/health-review",
+    loadFixture: fv35.loadFixture,
+    runSteps: fv35.runSteps,
+  },
+  {
     spec: fv36.scenario,
     docsSurface: "docs-site/src/content/docs/settings.md",
     appRoute: "/portal/settings?section=branding",
@@ -187,6 +199,34 @@ export const SCENARIO_REGISTRY = Object.freeze([
     appRoute: "/portal/app-backup/versions",
     loadFixture: fv40.loadFixture,
     runSteps: fv40.runSteps,
+  },
+  {
+    spec: fv47.scenario,
+    docsSurface: "docs-site/src/content/docs/restore/limitations.md",
+    appRoute: "/portal/settings?section=storage",
+    loadFixture: fv47.loadFixture,
+    runSteps: fv47.runSteps,
+  },
+  {
+    spec: fv50.scenario,
+    docsSurface: "docs-site/src/content/docs/getting-started/requirements.md",
+    appRoute: "/portal/settings?section=signin",
+    loadFixture: fv50.loadFixture,
+    runSteps: fv50.runSteps,
+  },
+  {
+    spec: fv51.scenario,
+    docsSurface: "docs-site/src/content/docs/troubleshooting.md",
+    appRoute: "/portal/settings?section=about",
+    loadFixture: fv51.loadFixture,
+    runSteps: fv51.runSteps,
+  },
+  {
+    spec: fv53.scenario,
+    docsSurface: "docs-site/src/content/docs/getting-started/connect-tenant.mdx",
+    appRoute: "/portal/settings?section=signin",
+    loadFixture: fv53.loadFixture,
+    runSteps: fv53.runSteps,
   },
 ])
 

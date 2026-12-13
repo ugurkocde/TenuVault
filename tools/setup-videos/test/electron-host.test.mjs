@@ -190,6 +190,18 @@ test("scenario registry exposes the executable Batch 1 walkthroughs", () => {
   assert.throws(() => getExecutableScenario("FV-01"), /FV-01 records a live service/)
 })
 
+test("scenario registry exposes the operations and app walkthroughs", () => {
+  for (const id of ["FV-18", "FV-47", "FV-50", "FV-51", "FV-53"]) {
+    const entry = getExecutableScenario(id)
+    assert.match(entry.docsSurface, /^docs-site\/src\/content\/docs\/.+\.mdx?$/)
+    assert.ok(entry.appRoute)
+    assert.equal(typeof entry.loadFixture, "function")
+    assert.equal(typeof entry.runSteps, "function")
+    assert.equal(entry.spec.mode, "fixture")
+    assert.equal(entry.spec.verticalCut, undefined)
+  }
+})
+
 test("each walkthrough has its own existing docs page", () => {
   const pages = SCENARIO_REGISTRY.map(entry => entry.docsSurface)
   assert.equal(new Set(pages).size, pages.length)
