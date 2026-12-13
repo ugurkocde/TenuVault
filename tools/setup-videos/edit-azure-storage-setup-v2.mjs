@@ -169,7 +169,7 @@ const scenes = [
   },
   {
     layout: "modal", title: "Run Check access",
-    copy: ["Select Check access and wait for confirmation.", "This demo uses a simulated access result."],
+    copy: ["Select Check access and wait", "for confirmation."],
     parts: [clip(163.4, 166.7, { hold: 2.7, filters: modal, still: ["app-access-confirmed.png", 4.1] })],
   },
   {
@@ -211,8 +211,6 @@ function sceneFilters({ title, copy, layout, label }) {
     const x = layout === "modal" ? 1018 : 96
     const y = layout === "modal" ? 452 : 729
     return [
-      box(96, 48, 550, 52, "0x234571"),
-      text("Desktop demo · Simulated access", 112, 62, 27, { bold: true }),
       box(x, y - 28, 72, 4, blue),
       text(title, x, y, 46, { bold: true }),
       ...copy.map((line, index) => text(line, x, y + 77 + index * 45, 31, { color: pale })),
@@ -320,7 +318,6 @@ async function render(source, output, screenshots) {
       ".srt": cues.map((cue, index) => `${index + 1}\n${subtitle(cue, ",")}`).join("\n\n") + "\n",
       "-chapters.txt": chapters.map(([start, title]) => `${chapterTime(start)} ${title}`).join("\n") + "\n",
       "-transcript.md": "# Back up to Azure Storage with TenuVault\n\n"
-        + "Silent walkthrough. The desktop portion uses a simulated access result.\n\n"
         + cues.map(({ start, lines: [title, ...copy] }) => `## ${chapterTime(start)} ${title}\n\n${copy.join(" ")}`).join("\n\n") + "\n",
     }
     for (const [suffix, content] of Object.entries(docs)) {

@@ -24,7 +24,6 @@ const ffmpeg = process.env.FFMPEG_PATH ?? "ffmpeg"
 const spec = {
   id: "FV-04", slug: "offline-backup", title: "Verify a backup", mode: "fixture", theme: "app-charcoal-coral",
   fixture: "offline-backup", sourceAnchors: ["tools/setup-videos/lib/timeline-editor.mjs"], targetSeconds: [60, 120],
-  disclosure: { badgeText: "Simulated data", transcriptLine: "This silent walkthrough uses simulated results." },
   intro: { eyebrow: "TenuVault", title: "Run a backup", subtitleLines: ["Review changes & scope"], durationSeconds: 0.1 },
   outro: { eyebrow: "TenuVault", title: "Review the backup", subtitleLines: [], durationSeconds: 0.1 },
   mandatoryMasks: [{ id: "identity", selector: ".identity", required: true, reason: "Cover identity." }],
@@ -55,7 +54,7 @@ function captureManifest() {
       rendererIndexSha256: "4".repeat(64), rendererAssetsSha256: "5".repeat(64),
     },
     sourceVideo: "source.mp4", sourceSha256: "1".repeat(64), totalFrames: 18,
-    capturedAt: "2025-01-01T00:00:00Z", toolVersions: {}, domAuditText: ["Contoso Demo"],
+    capturedAt: "2025-01-01T00:00:00Z", toolVersions: {}, domAuditText: ["Contoso"],
     markers: spec.steps.map((step, index) => ({
       type: "ready", stepId: step.id, frame: starts[index], timeSeconds: starts[index] / 30, readyOk: true, spinnerCount: 0,
     })),
@@ -254,7 +253,7 @@ test("offline export verification checks both aspect ratios and rejects damaged 
       assert.match(result.errors.join("\n"), /Docs evidence must be outside/)
       assert.ok(!(await readdir(outputDir)).includes("desktop.png"))
       await rejectsChangedText("-timeline.json", value => JSON.stringify({
-        ...JSON.parse(value), domAuditText: ["Contoso Demo"],
+        ...JSON.parse(value), domAuditText: ["Contoso"],
       }), /DOM audit key in publishable JSON/)
     })
     await t.test("batch MP4 verification detects an unmasked interior frame with intact stills", async () => {
@@ -318,9 +317,9 @@ test("offline export verification checks both aspect ratios and rejects damaged 
         await writeFile(captureManifestPath, JSON.stringify(capture))
       }
     })
-    await t.test("overlapping VTT cues and missing disclosure fail sync checks", async () => {
+    await t.test("overlapping VTT cues and a demo disclosure fail sync checks", async () => {
       await rejectsChangedText(".vtt", value => value.replace(/\n[\d:.]+ --> ([\d:.]+)\nReview/, "\n00:00:00.101 --> $1\nReview"), /overlaps, is out of order/)
-      await rejectsChangedText("-transcript.md", value => value.replace(spec.disclosure?.transcriptLine ?? "", ""), /missing the simulated disclosure line/)
+      await rejectsChangedText("-transcript.md", value => value + "\nThis walkthrough uses simulated results.\n", /must not call the walkthrough simulated/)
     })
     await t.test("MP4 metadata and moov after mdat are rejected", async () => {
       const mp4 = basePath + ".mp4"

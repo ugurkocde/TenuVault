@@ -11,7 +11,8 @@ const exec = promisify(execFile)
 const baseName = "azure-storage-setup-v2"
 const legacyEditor = "tools/setup-videos/edit-azure-storage-setup-v2.mjs"
 const editorPath = resolve(import.meta.dirname, "../../..", legacyEditor)
-const historicalEditorSha256 = "6ed1768fc1d78d739f63f4456419e182a41ed2a1e52aa779eca2d89f8b22d39b"
+// Re-pinned on Dec 13, 2026 after removing the demo badge, caption line and transcript line.
+const historicalEditorSha256 = "552221b6f63ac80c38e572e69ae4230d8b9ce5b8f8311319ec3ced16ff8d2c67"
 
 /** @type {ScenarioSpec} */
 export const scenario = {
@@ -21,10 +22,6 @@ export const scenario = {
     "tools/setup-videos/record-azure-storage-setup.mjs", legacyEditor,
     "tools/setup-videos/lib/portal-storage.mjs", "tools/setup-videos/lib/tenuvault-app.mjs",
   ],
-  disclosure: {
-    badgeText: "Desktop demo · Simulated access check",
-    transcriptLine: "The desktop access check shown uses simulated demo data.",
-  },
   intro: { eyebrow: "TenuVault", title: "Back up to Azure Storage", subtitleLines: ["Create a storage account, grant access, and connect it to TenuVault."], durationSeconds: 4 },
   outro: { eyebrow: "TenuVault", title: "Azure Storage is connected", subtitleLines: [], durationSeconds: 5 },
   steps: [
