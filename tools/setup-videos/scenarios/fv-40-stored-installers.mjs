@@ -40,10 +40,6 @@ export const scenario = {
     "src/main/app-sources/service.ts",
     "src/main/index.ts",
   ],
-  disclosure: {
-    badgeText: "Desktop demo · Simulated installers",
-    transcriptLine: "Silent walkthrough with synthetic installer records, file details, and an unreadable-source warning. The export control is shown for reference. No file was exported.",
-  },
   intro: {
     eyebrow: "TenuVault Desktop", title: "Browse and export stored app installers",
     subtitleLines: ["Find a stored package, inspect its details, and locate its export control."], durationSeconds: 4,
@@ -92,7 +88,7 @@ export const scenario = {
     {
       id: "review-unreadable-source", chapter: "Check unreadable sources",
       caption: "If a stored source is unreadable, check its folder and the matching recovery key. The warning can appear alongside other readable packages.",
-      action: "Show the simulated unreadable-source warning above the list.",
+      action: "Show the unreadable-source warning above the list.",
       ready: { text: "A stored source could not be read. Check the source folder and recovery key.", timeoutMs: 12_000, dismissHover: true },
       focus: { id: "installer-recovery-warning", selector: `${installerSection} p[role="status"]:has-text("Check the source folder and recovery key")`, padding: 24 },
       holdSeconds: 2, resultProvenance: "fixture",

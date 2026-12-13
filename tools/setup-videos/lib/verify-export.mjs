@@ -3,7 +3,7 @@ import { readFile, readdir, realpath, stat } from "node:fs/promises"
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
 import { isDeepStrictEqual, promisify } from "node:util"
 import { assertExpectedCaptureText } from "./capture-state.mjs"
-import { allowsVerticalCut, MAX_HOLD_SECONDS, validateCaptureManifest, validateScenarioContract } from "./contract.mjs"
+import { allowsVerticalCut, FORBIDDEN_ON_SCREEN, MAX_HOLD_SECONDS, validateCaptureManifest, validateScenarioContract } from "./contract.mjs"
 import { verifyFastStart } from "./mp4-boxes.mjs"
 import { compareStillFilesToVideoFrames, drawBox, isInsideCanvas, isOpaqueFill, isRect, resolveMasksForCanvas, scanTextForLeaks, verifyMaskPixelsInPng, verifyMaskPixelsInVideoFrames } from "./redaction.mjs"
 import { getTheme } from "./theme-tokens.mjs"
@@ -80,8 +80,8 @@ async function verifyVideo(video, timeline) {
   }
 }
 
-/** @param {EditTimeline} timeline @param {VerifyOptions} options @param {boolean} needsDisclosure */
-function verifyTimeline(timeline, { spec, aspectRatio = "16:9", skipDurationBounds }, needsDisclosure) {
+/** @param {EditTimeline} timeline @param {VerifyOptions} options */
+function verifyTimeline(timeline, { spec, aspectRatio = "16:9", skipDurationBounds }) {
   const [width, height] = aspectRatio === "16:9" ? [1920, 1080] : [1080, 1920]
   if (timeline.schemaVersion !== 1 || timeline.scenarioId !== spec.id || timeline.aspectRatio !== aspectRatio
       || timeline.title !== spec.title || timeline.theme !== spec.theme || timeline.fps !== 30 || timeline.width !== width || timeline.height !== height
@@ -89,10 +89,7 @@ function verifyTimeline(timeline, { spec, aspectRatio = "16:9", skipDurationBoun
       || !Number.isSafeInteger(timeline.totalFrames) || timeline.totalFrames <= 0) {
     throw new Error("Timeline identity, source SHA-256, frame count, or export canvas is invalid.")
   }
-  if (needsDisclosure && (!timeline.disclosure?.badgeText || !timeline.disclosure.transcriptLine
-      || timeline.disclosure.badgeText !== spec.disclosure?.badgeText || timeline.disclosure.transcriptLine !== spec.disclosure?.transcriptLine)) {
-    throw new Error("Timeline simulated disclosure is missing or differs from the scenario.")
-  }
+  if (timeline.disclosure !== undefined) throw new Error("Timeline must not carry a demo disclosure.")
   const vertical = aspectRatio === "9:16" ? spec.verticalCut : undefined
   if (aspectRatio === "9:16" && (!vertical?.enabled || !allowsVerticalCut(spec.id, spec.mode, vertical.internalOnly))) {
     throw new Error("Scenario does not define an authorized vertical cut.")
@@ -107,7 +104,6 @@ function verifyTimeline(timeline, { spec, aspectRatio = "16:9", skipDurationBoun
       || timeline.cues.length !== steps.length) throw new Error("Timeline segments, cues, chapters, or cuts are incomplete.")
   const sourceSize = { width: 1920, height: 1080 }
   const size = { width, height }
-  const badge = needsDisclosure ? spec.disclosure?.badgeText : undefined
   let previousEnd = 0
   let stepCursor = -1
   /** @type {string | undefined} */
@@ -127,7 +123,7 @@ function verifyTimeline(timeline, { spec, aspectRatio = "16:9", skipDurationBoun
     if (index === 0 || index === timeline.segments.length - 1) {
       const expectedKind = index === 0 ? "intro" : "outro"
       if (segment.kind !== expectedKind) throw new Error("Timeline is missing its " + expectedKind + " card.")
-      if (!isDeepStrictEqual(segment.filters, cardFilters(spec[expectedKind], size, theme, badge))) {
+      if (!isDeepStrictEqual(segment.filters, cardFilters(spec[expectedKind], size, theme, undefined))) {
         throw new Error("Timeline " + expectedKind + " card filters differ from the scenario.")
       }
       continue
@@ -335,8 +331,7 @@ async function verifyBundleBoundary(options, manifestPath, capture) {
         || !["16:9", "9:16"].includes(timeline.aspectRatio)) {
       throw new Error("Publish timeline must use the verified capture and a supported ratio: " + entry.name)
     }
-    verifyTimeline(timeline, { ...options, aspectRatio: timeline.aspectRatio, skipDurationBounds: true },
-      validateScenarioContract(options.spec).requiresSimulatedDisclosure)
+    verifyTimeline(timeline, { ...options, aspectRatio: timeline.aspectRatio, skipDurationBounds: true })
     const declaredStills = new Set(options.spec.steps.map(step => step.stillName).filter(Boolean))
     if (timeline.evidenceStills.some(still => !declaredStills.has(still.name))) {
       throw new Error("Publish timeline contains an undeclared still: " + entry.name)
@@ -471,13 +466,12 @@ export async function verifyExport(options) {
   if (serializedTimeline !== undefined) {
     await check("Timeline and contract", () => {
       const parsed = /** @type {EditTimeline} */ (JSON.parse(serializedTimeline))
-      verifyTimeline(parsed, options, contract.requiresSimulatedDisclosure)
+      verifyTimeline(parsed, options)
       timeline = parsed
     })
   }
   if (!timeline) return report
   const edit = timeline
-  const disclosureBadge = contract.requiresSimulatedDisclosure ? spec.disclosure?.badgeText : undefined
   if (capture) {
     const manifest = capture
     await check("Timeline matches capture", () => {
@@ -485,7 +479,7 @@ export async function verifyExport(options) {
       /** @type {Map<string, StepSegment[]>} */
       const groups = new Map()
       for (const segment of edit.segments) if (segment.kind === "step") groups.set(segment.stepId, [...groups.get(segment.stepId) ?? [], segment])
-      for (const segments of groups.values()) verifyStepCapture(segments, manifest, edit, spec, disclosureBadge)
+      for (const segments of groups.values()) verifyStepCapture(segments, manifest, edit, spec)
     })
     await check("Click targets in frame", () => verifyClickTargets(edit, manifest))
   }
@@ -500,12 +494,9 @@ export async function verifyExport(options) {
     if (!isDeepStrictEqual(chapters, expected)) throw new Error("Chapter timestamps or text differ from the timeline.")
   })
   const transcript = text.get("-transcript.md")
-  const disclosureLine = contract.requiresSimulatedDisclosure ? spec.disclosure?.transcriptLine : undefined
   await check("Transcript", () => {
     if (!transcript?.trim()) throw new Error("Transcript must be nonempty.")
-    if (disclosureLine && !transcript.split(/\r?\n/).some(line => line.trim() === disclosureLine)) {
-      throw new Error("Transcript is missing the simulated disclosure line.")
-    }
+    if (FORBIDDEN_ON_SCREEN.test(transcript)) throw new Error("Transcript must not call the walkthrough simulated or a desktop demo.")
     for (const cue of edit.cues) {
       if (!transcript.includes(cue.text)) throw new Error("Transcript is missing a timeline cue.")
     }
@@ -526,7 +517,7 @@ export async function verifyExport(options) {
     await check("Docs embed", async () => {
       const embed = await verifyDocsEmbed({
         videoPath: video, posterPath: poster, vttPath: basePath + ".vtt", transcriptPath: basePath + "-transcript.md",
-        timeline: edit, disclosureLine, disclosureBadge, desktopStillPath: options.desktopStillPath, mobileStillPath: options.mobileStillPath,
+        timeline: edit, desktopStillPath: options.desktopStillPath, mobileStillPath: options.mobileStillPath,
         desktopCuesDir: options.desktopCuesDir, mobileCuesDir: options.mobileCuesDir,
         sampleTimeSeconds: options.sampleTimeSeconds,
       })

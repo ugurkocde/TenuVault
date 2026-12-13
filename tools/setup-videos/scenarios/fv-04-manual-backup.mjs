@@ -46,10 +46,6 @@ export const scenario = {
     "src/portal/components/backup/coverage-dialog.tsx",
     "src/portal/components/backup/backup-changes-dialog.tsx",
   ],
-  disclosure: {
-    badgeText: "Desktop demo · Simulated backup",
-    transcriptLine: "Silent walkthrough. The manual backup run, progress, and results shown use simulated demo data.",
-  },
   intro: {
     eyebrow: "TenuVault Desktop", title: "Run a manual backup",
     subtitleLines: ["Choose a scope, follow progress, and review what changed."], durationSeconds: 4,
@@ -154,7 +150,7 @@ export async function runFv04Steps({ page, step, click, observe }) {
 
   await step("follow-backup-progress", undefined, async () => {
     await observe()
-    await click(button("Start backup"), "Start the simulated backup")
+    await click(button("Start backup"), "Start the backup")
     await dialog.getByText("Reading Intune policies...", { exact: true }).waitFor({ state: "visible" })
     await dialog.getByText("35%", { exact: true }).waitFor({ state: "visible" })
     await observe()

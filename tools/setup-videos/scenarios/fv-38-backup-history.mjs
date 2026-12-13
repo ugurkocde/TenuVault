@@ -52,10 +52,6 @@ export const scenario = {
     "src/portal/components/backup/backup-changes-dialog.tsx",
     "src/portal/components/backup/large-inventory.tsx",
   ],
-  disclosure: {
-    badgeText: "Desktop demo · Simulated backup history",
-    transcriptLine: "Silent walkthrough. The backup history, coverage, setting changes, and inventory shown use simulated demo data.",
-  },
   intro: {
     eyebrow: "TenuVault Desktop", title: "Inspect and compare backups",
     subtitleLines: ["Read the timeline, check coverage, and review saved changes."], durationSeconds: 4,

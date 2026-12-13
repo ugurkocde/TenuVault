@@ -21,10 +21,6 @@ export const scenario = {
     "tools/setup-videos/record-azure-storage-setup.mjs", legacyEditor,
     "tools/setup-videos/lib/portal-storage.mjs", "tools/setup-videos/lib/tenuvault-app.mjs",
   ],
-  disclosure: {
-    badgeText: "Desktop demo · Simulated access check",
-    transcriptLine: "The desktop access check shown uses simulated demo data.",
-  },
   intro: { eyebrow: "TenuVault", title: "Back up to Azure Storage", subtitleLines: ["Create a storage account, grant access, and connect it to TenuVault."], durationSeconds: 4 },
   outro: { eyebrow: "TenuVault", title: "Azure Storage is connected", subtitleLines: [], durationSeconds: 5 },
   steps: [

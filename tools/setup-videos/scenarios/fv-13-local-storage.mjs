@@ -37,10 +37,6 @@ export const scenario = {
     "src/renderer/components/RecoveryKeyImport.tsx",
     "src/main/index.ts",
   ],
-  disclosure: {
-    badgeText: "Desktop demo · Simulated storage",
-    transcriptLine: "Silent walkthrough with simulated storage settings and a staged archive review. No folder changed, no recovery key was used or saved, and no archive was imported.",
-  },
   intro: {
     eyebrow: "TenuVault Desktop", title: "Local encrypted storage and recovery",
     subtitleLines: ["Find the backup folder, recovery key controls, and archive review."], durationSeconds: 4,
