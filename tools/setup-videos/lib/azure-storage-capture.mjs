@@ -425,7 +425,7 @@ async function capture({ spec, outputDir, signal, loadFixture, runSteps, progres
       progress("Recording the TenuVault Settings steps.")
       await desktopHost.show()
       await ensureFullscreen(desktopHost.page, "TenuVault")
-      const assertState = await watchCaptureState(desktopHost.page, spec.expectedDialogs ?? [])
+      const assertState = await watchCaptureState(desktopHost.page, spec.expectedDialogs ?? [], spec.expectedPrompts)
       steps.use(desktopSurface(desktopHost, assertState))
       desktop = {
         page: desktopHost.page,

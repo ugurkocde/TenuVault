@@ -435,7 +435,7 @@ export async function verifyExport(options) {
       if (parsed.domAuditText !== undefined && (!Array.isArray(parsed.domAuditText)
           || parsed.domAuditText.some(line => typeof line !== "string"))) throw new Error("Capture DOM audit must be an array of strings.")
       for (const line of parsed.domAuditText ?? []) {
-        assertExpectedCaptureText(line)
+        assertExpectedCaptureText(line, spec.expectedPrompts)
         verifyPrivacy(line, "Capture DOM audit")
       }
     })

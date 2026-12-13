@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs"
 import { isAbsolute, relative, resolve, sep } from "node:path"
+import { isGuardedPrompt } from "./capture-state.mjs"
 import { isInsideCanvas, isOpaqueFill, isRect, MissingMandatoryMaskError, scanTextForLeaks } from "./redaction.mjs"
 import { escapeDrawtext } from "./theme-tokens.mjs"
 
@@ -15,7 +16,7 @@ export const LIVE_REQUIRED_SCENARIO_IDS = new Set([
 export const FLAGSHIP_VERTICAL_IDS = new Set([
   "FV-01", "FV-02", "FV-04", "FV-06", "FV-07", "FV-08", "FV-09", "FV-11", "FV-16", "FV-17", "FV-19",
 ])
-const INTERNAL_VERTICAL_IDS = new Set(["FV-03", "FV-05", "FV-12", "FV-13", "FV-20", "FV-21", "FV-22", "FV-38", "FV-40"])
+const INTERNAL_VERTICAL_IDS = new Set(["FV-03", "FV-05", "FV-12", "FV-13", "FV-20", "FV-21", "FV-22", "FV-23", "FV-26", "FV-27", "FV-28", "FV-36", "FV-37", "FV-38", "FV-40"])
 
 /** @param {string} id @param {unknown} mode @param {unknown} internalOnly */
 export function allowsVerticalCut(id, mode, internalOnly) {
@@ -113,6 +114,10 @@ export function validateScenarioContract(spec, options = {}) {
   if (spec.mode !== "fixture" && spec.mode !== "live" && spec.mode !== "hybrid") errors.push("Scenario mode must be fixture, live, or hybrid.")
   if (spec.expectedDialogs !== undefined && (!Array.isArray(spec.expectedDialogs)
       || !spec.expectedDialogs.every(nonempty))) errors.push("Expected dialogs must be an array of nonempty titles.")
+  if (spec.expectedPrompts !== undefined && (!Array.isArray(spec.expectedPrompts)
+      || !spec.expectedPrompts.every(phrase => nonempty(phrase) && isGuardedPrompt(phrase)))) {
+    errors.push("Expected prompts must be an array of exact phrases the capture guard refuses.")
+  }
   if (spec.liveRequired !== undefined && typeof spec.liveRequired !== "boolean") {
     errors.push("liveRequired must be a boolean when supplied.")
   }

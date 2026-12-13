@@ -620,7 +620,7 @@ async function captureFixture({ spec, fixture, runSteps, outputDir, signal }) {
       const { page, assertNoUnexpectedCalls } = host
       await host.show()
       await waitForReady(page, spec.steps[0].ready)
-      const assertExpectedState = await watchCaptureState(page, spec.expectedDialogs ?? [])
+      const assertExpectedState = await watchCaptureState(page, spec.expectedDialogs ?? [], spec.expectedPrompts)
       await assertExpectedState()
       const capture = await startRecording({ display: display.display, env: display.env, fps: FPS, outputPath: raw, ffmpeg, trackFrames: true })
       recording = capture
@@ -697,7 +697,7 @@ async function captureFixture({ spec, fixture, runSteps, outputDir, signal }) {
               else masks.push({ ...mask })
             }
             for (const line of await collectDomAuditText(page)) {
-              assertExpectedCaptureText(line)
+              assertExpectedCaptureText(line, spec.expectedPrompts)
               if (!scanTextForLeaks(line).ok) throw new Error("Capture DOM audit detected an unredacted value at step " + id)
               audit.add(line)
             }
