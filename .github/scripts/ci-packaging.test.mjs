@@ -27,3 +27,32 @@ test("app, dependency and docs changes skip setup videos", () => {
   assert.equal(requiresSetupVideos(["src/renderer/pages/McpPage.tsx", "test/renderer-hooks/mcp-page.test.ts", "package.json", "package-lock.json", "docs-site/src/content/docs/mcp.md", "README.md"]), false)
   assert.equal(requiresSetupVideos([]), false)
 })
+
+test("a dispatch with compare_base is checked like a pull request, without it everything runs", async () => {
+  const { execFileSync } = await import("node:child_process")
+  const { mkdtempSync, mkdirSync, readFileSync, writeFileSync } = await import("node:fs")
+  const { tmpdir } = await import("node:os")
+  const { join } = await import("node:path")
+  const script = new URL("./ci-packaging.mjs", import.meta.url).pathname
+  const repo = mkdtempSync(join(tmpdir(), "ci-packaging-"))
+  const git = (...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { cwd: repo, encoding: "utf8" }).trim()
+  git("init", "-q")
+  writeFileSync(join(repo, "README.md"), "base\n")
+  git("add", "-A")
+  git("commit", "-q", "-m", "base")
+  const base = git("rev-parse", "HEAD")
+  mkdirSync(join(repo, "docs-site/src/data"), { recursive: true })
+  writeFileSync(join(repo, "docs-site/src/data/walkthroughs.json"), "{}\n")
+  git("add", "-A")
+  git("commit", "-q", "-m", "docs")
+  const head = git("rev-parse", "HEAD")
+  const run = (env) => {
+    const output = join(repo, `out-${Math.random()}`)
+    writeFileSync(output, "")
+    execFileSync(process.execPath, [script], { cwd: repo, env: { ...process.env, GITHUB_OUTPUT: output, ...env }, stdio: "ignore" })
+    return readFileSync(output, "utf8")
+  }
+  assert.equal(run({ EVENT_NAME: "workflow_dispatch", BASE_SHA: base, HEAD_SHA: head }), "package_required=false\nvideos_required=false\n")
+  assert.equal(run({ EVENT_NAME: "workflow_dispatch", BASE_SHA: "", HEAD_SHA: head }), "package_required=true\nvideos_required=true\n")
+  assert.throws(() => run({ EVENT_NAME: "workflow_dispatch", BASE_SHA: "not-a-sha", HEAD_SHA: head }))
+})

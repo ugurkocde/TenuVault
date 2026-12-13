@@ -16,6 +16,10 @@ on:
         description: Build signed and notarized macOS verification installers without publishing a release
         type: boolean
         default: false
+      compare_base:
+        description: Commit to compare against, so change detection treats the run like a pull request (used for workflow-opened pull requests)
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -38,10 +42,10 @@ jobs:
           fetch-depth: 1
 
       - name: Fetch pull request tips for change detection
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.compare_base != '')
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || inputs.compare_base }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: git fetch --no-tags --depth=1 origin "$BASE_SHA" "$HEAD_SHA"
 
       - name: Fetch the previous main tip for change detection
@@ -55,7 +59,7 @@ jobs:
         id: changes
         env:
           EVENT_NAME: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || inputs.compare_base || github.event.before }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: node .github/scripts/ci-packaging.mjs
 

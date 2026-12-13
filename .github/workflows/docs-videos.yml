@@ -157,6 +157,7 @@ jobs:
     # The environment only limits publishing to protected branches. It has no required reviewers.
     environment: docs-videos
     permissions:
+      actions: write
       contents: write
       pull-requests: write
     steps:
@@ -184,7 +185,7 @@ jobs:
           BLOB_READ_WRITE_TOKEN: ${{ secrets.DOCS_VIDEOS_BLOB_READ_WRITE_TOKEN }}
         run: node .github/scripts/docs-videos.mjs publish "$RUNNER_TEMP/walkthroughs" docs-site/src/data/walkthroughs.json
 
-      # Pull requests opened with the workflow token do not start CI. Close and reopen it to run the checks.
+      # Pull requests opened with the workflow token do not start CI, so this step dispatches CI on the branch.
       - name: Open the docs pull request
         env:
           GH_TOKEN: ${{ github.token }}
@@ -207,5 +208,9 @@ jobs:
           body=$(printf '%s\n\n%s\n\n%s\n' \
             "Adds the walkthrough videos for $SCENARIOS to the docs. Recorded in $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID." \
             "The files are on the tenuvault-docs-videos Blob store under versioned paths. Check the Vercel preview of the docs pages before merging." \
-            "This pull request was opened by the workflow token, so CI does not start on its own. Close and reopen it to run the checks.")
+            "CI was started for this branch by the docs videos workflow, because pull requests opened with the workflow token do not start it.")
           gh pr create --base "$BASE_BRANCH" --head "$branch" --title "$title" --body "$body"
+          # A workflow_dispatch is the one event the workflow token may start. Its check runs land
+          # on the branch head, which is this pull request's head, so the required checks report there.
+          gh workflow run ci.yml --ref "$branch" -f compare_base="$GITHUB_SHA"
+          echo "Started CI on $branch, compared with $GITHUB_SHA."
