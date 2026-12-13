@@ -45,8 +45,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   let required = true
   let videos = true
   const { EVENT_NAME: event, BASE_SHA: base, HEAD_SHA: head } = process.env
-  if (event === "pull_request") {
-    if (!sha(base) || !sha(head)) throw new Error("Missing or invalid pull request commit IDs")
+  if (event === "pull_request" || (event === "workflow_dispatch" && base)) {
+    // A dispatch with compare_base (for example from the docs videos workflow, whose pull
+    // requests cannot start CI themselves) is checked like a pull request against that base.
+    if (!sha(base) || !sha(head)) throw new Error("Missing or invalid pull request or compare_base commit IDs")
     const paths = changedPaths(base, head)
     required = requiresPackaging(paths)
     videos = requiresSetupVideos(paths)
