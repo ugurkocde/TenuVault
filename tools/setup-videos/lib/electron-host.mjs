@@ -14,7 +14,7 @@ import { getTheme, resolvePinnedFonts } from "./theme-tokens.mjs"
 import { sha256File } from "./timeline-editor.mjs"
 import { computeAppBuildIdentity, verifyMediaToolchain } from "./toolchain.mjs"
 
-/** @import { Browser, BrowserContext, Locator, Page } from "playwright" */
+/** @import { Browser, BrowserContext, Frame, Locator, Page } from "playwright" */
 /** @import { CaptureManifest, CapturedMarker, FocusAnchor, MaskAnchor, ReadyAnchor, Rect, ResolvedMask, ScenarioSpec, StepCapture } from "../types.ts" */
 /** @typedef {{ kind: "ipc" | "api" | "network", target: string }} UnexpectedCall */
 /** @typedef {(...args: unknown[]) => unknown} IpcHandler */
@@ -223,7 +223,7 @@ export async function measureMaskRects(page, anchors, defaultFill) {
   return masks
 }
 
-/** @param {Page} page */
+/** @param {Page | Frame} page */
 export function collectDomAuditText(page) {
   return page.evaluate(() => {
     /** @type {Set<string>} */

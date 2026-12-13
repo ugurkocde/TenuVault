@@ -1,14 +1,17 @@
 name: Docs videos
 
-# Records the offline setup walkthroughs, waits for a reviewer to approve them in the docs-videos
+# Records the setup walkthroughs, waits for a reviewer to approve them in the docs-videos
 # environment, uploads them to the tenuvault-docs-videos Blob store and opens a pull request that
 # adds them to docs-site/src/data/walkthroughs.json. Review the walkthrough-* artifacts (video,
 # captions, poster, cut boundary stills) and review-* artifacts (embed stills) before approving. See docs/feature-videos/PLAN.md.
+#
+# The offline scenarios need no secrets. FV-01 records the live Azure Portal: add it to the list to
+# run its leg in the docs-videos-azure environment, which holds the recorder service principal.
 on:
   workflow_dispatch:
     inputs:
       scenarios:
-        description: Offline scenarios to record and publish, separated by spaces
+        description: Scenarios to record and publish, separated by spaces. FV-01 records the live Azure Portal.
         type: string
         default: FV-03 FV-04 FV-05 FV-08 FV-11 FV-12 FV-13 FV-38 FV-40
 
@@ -43,7 +46,11 @@ jobs:
     name: Record ${{ matrix.scenario }}
     needs: plan
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    # FV-01 waits for an Azure deployment and deletes its resource group afterwards.
+    timeout-minutes: ${{ matrix.scenario == 'FV-01' && 90 || 45 }}
+    # Only the live FV-01 leg uses the environment that holds the Azure recorder secrets.
+    # An empty name leaves the offline legs outside any environment, as before.
+    environment: ${{ matrix.scenario == 'FV-01' && 'docs-videos-azure' || '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -59,17 +66,41 @@ jobs:
       - name: Build
         run: npm run build
 
+      # The recorder service principal prepares the Portal identity, checks the storage account and
+      # cleans up. Its secrets exist only in the docs-videos-azure environment.
+      - name: Sign in to Azure for the live recording
+        if: matrix.scenario == 'FV-01'
+        env:
+          AZURE_RECORDER_CLIENT_ID: ${{ secrets.AZURE_RECORDER_CLIENT_ID }}
+          AZURE_RECORDER_CLIENT_SECRET: ${{ secrets.AZURE_RECORDER_CLIENT_SECRET }}
+          AZURE_RECORDER_TENANT_ID: ${{ secrets.AZURE_RECORDER_TENANT_ID }}
+          AZURE_RECORDER_SUBSCRIPTION_ID: ${{ secrets.AZURE_RECORDER_SUBSCRIPTION_ID }}
+        run: |
+          set -euo pipefail
+          for name in AZURE_RECORDER_CLIENT_ID AZURE_RECORDER_CLIENT_SECRET AZURE_RECORDER_TENANT_ID AZURE_RECORDER_SUBSCRIPTION_ID; do
+            test -n "${!name}" || { echo "::error::The docs-videos-azure environment has no $name secret."; exit 1; }
+          done
+          az login --service-principal --username "$AZURE_RECORDER_CLIENT_ID" --password "$AZURE_RECORDER_CLIENT_SECRET" \
+            --tenant "$AZURE_RECORDER_TENANT_ID" --output none
+          az account set --subscription "$AZURE_RECORDER_SUBSCRIPTION_ID"
+
       - name: Capture, edit and verify the landscape walkthrough
-        timeout-minutes: 35
+        timeout-minutes: ${{ matrix.scenario == 'FV-01' && 75 || 35 }}
         env:
           TV_VIDEO_REQUIRE_BUILT_APP: '1'
           ID: ${{ matrix.scenario }}
+          # Empty on the offline legs. The live recorder refuses any other active tenant.
+          AZURE_DEV_TENANT_ID: ${{ matrix.scenario == 'FV-01' && secrets.AZURE_RECORDER_TENANT_ID || '' }}
         run: |
           set -euo pipefail
           docs_file=$(node tools/setup-videos/cli.mjs list | awk -v id="$ID" '$1 == id { print $NF }')
           mode=$(node tools/setup-videos/cli.mjs list | awk -v id="$ID" '$1 == id { for (i = 1; i <= NF; i++) if ($i ~ /^\(.*\)$/) print $i }')
           test -n "$docs_file" || { echo "::error::$ID is not a registered scenario"; exit 1; }
-          test "$mode" = "(fixture)" || { echo "::error::$ID records a live service and cannot run in CI. Publish it from a reviewed local export."; exit 1; }
+          # FV-01 is the only live scenario with an engine runner and a CI environment.
+          if [ "$mode" != "(fixture)" ] && { [ "$ID" != "FV-01" ] || [ "$mode" != "(hybrid)" ]; }; then
+            echo "::error::$ID records a live service and cannot run in CI. Publish it from a reviewed local export."
+            exit 1
+          fi
           cap="$RUNNER_TEMP/video/capture"
           pub="$RUNNER_TEMP/video/walkthrough"
           # The video tools refuse review stills inside the publishable export.
@@ -81,6 +112,23 @@ jobs:
             --desktop-cues-dir "$ev/desktop-cues" --mobile-cues-dir "$ev/mobile-cues"
           node .github/scripts/docs-videos.mjs describe "$pub" "$ID" "$docs_file"
           cat "$pub/walkthrough.json"
+
+      # The recorder deletes what it created in a finally block. A cancelled job can stop it first,
+      # so remove any tagged recording resource group and temporary recorder user that remain.
+      - name: Remove leftover Azure recording objects
+        if: always() && matrix.scenario == 'FV-01'
+        run: |
+          set -uo pipefail
+          az account show --output none 2>/dev/null || exit 0
+          for rg in $(az group list --tag tenuvault-recording-run --query "[].name" --output tsv); do
+            echo "Deleting leftover recording resource group $rg"
+            az group delete --name "$rg" --yes --no-wait || echo "::warning::Could not delete resource group $rg"
+          done
+          for user in $(az ad user list --filter "startswith(userPrincipalName,'tv-video-user-')" --query "[].id" --output tsv); do
+            echo "Deleting leftover temporary recorder user $user"
+            az ad user delete --id "$user" || echo "::warning::Could not delete user $user"
+          done
+          az logout || true
 
       # The reviewer approves these two artifacts. Only walkthrough-* is published.
       # Raw captures stay on the runner.

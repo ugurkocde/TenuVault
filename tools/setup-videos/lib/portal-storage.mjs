@@ -37,19 +37,27 @@ async function locate(page, candidates, { timeout = 30_000, enabled = false } = 
   return null
 }
 
-function portalControls(page) {
+// `onArrive` sees every cursor click (see smoothClick). `captions: false` leaves the
+// burned-in overlay captions off so an editor can add its own.
+export function portalControls(page, { onArrive, captions = true } = {}) {
   async function find(label, options, ...candidates) {
     const locator = await locate(page, candidates, options)
     if (!locator) throw new SetupError(`Azure Portal could not find ${label}.`)
     return locator
   }
+  const tap = (locator, options = {}) => smoothClick(page, locator, { ...options, onArrive })
   return {
     page,
     find,
+    tap,
+    onArrive,
+    caption: async (step, title, detail) => {
+      if (captions) await page.evaluate(data => window.__tvOverlay.setCaption(data), { step: `Step ${step} of 10`, title, detail, position: "bottom-right" })
+    },
     click: async (label, ...candidates) => {
       const locator = await find(label, { enabled: true }, ...candidates)
       try {
-        await smoothClick(page, locator)
+        await tap(locator)
       } catch (error) {
         if (error instanceof SetupError) throw error
         throw new SetupError(`Azure Portal could not click ${label} (${error?.name ?? "error"}).`)
@@ -58,7 +66,7 @@ function portalControls(page) {
     fill: async (label, value, ...candidates) => {
       const locator = await find(label, { enabled: true }, ...candidates)
       try {
-        await smoothFill(page, locator, value)
+        await smoothFill(page, locator, value, { onArrive })
       } catch (error) {
         if (error instanceof SetupError) throw error
         throw new SetupError(`Azure Portal could not fill ${label} (${error?.name ?? "error"}).`)
@@ -66,10 +74,6 @@ function portalControls(page) {
     },
     show: (label, ...candidates) => find(label, {}, ...candidates),
   }
-}
-
-async function caption(page, step, title, detail) {
-  await page.evaluate(data => window.__tvOverlay.setCaption(data), { step: `Step ${step} of 10`, title, detail, position: "bottom-right" })
 }
 
 async function openService(portal, name) {
@@ -82,7 +86,7 @@ async function openService(portal, name) {
     link(exact),
   ], { timeout: 1500, enabled: true })
   if (direct) {
-    await smoothClick(portal.page, direct)
+    await portal.tap(direct)
   } else {
     const search = /search (resources|services)|search the portal/i
     await portal.fill("the global search field", name, role("combobox", search), role("searchbox", search), textbox(search), placeholder(search))
@@ -143,7 +147,7 @@ async function choose(page, portal, label, valuePattern) {
     await control.selectOption(await option.evaluate(element => element.value))
     await pause(350)
   } else {
-    await smoothClick(page, control)
+    await portal.tap(control)
     await portal.click(`the ${label} option`, role("option", valuePattern), role("menuitem", valuePattern), button(valuePattern), words(valuePattern))
   }
 }
@@ -164,7 +168,7 @@ async function setChecked(page, portal, label, value, type = "checkbox") {
   if (before === value) {
     await smoothScrollTo(page, control)
   } else {
-    await smoothClick(page, control)
+    await portal.tap(control)
     if (await checked() !== value) throw new SetupError(`Azure Portal did not apply the requested state for ${label}.`)
   }
 }
@@ -177,15 +181,18 @@ async function selectStorageRadio(page, portal, value) {
     return input instanceof HTMLInputElement && input.checked
   }, value)
   if (await selected()) await smoothScrollTo(page, label)
-  else await smoothClick(page, label)
+  else await portal.tap(label)
   if (!await selected()) throw new SetupError(`Azure Portal did not select ${value}.`)
 }
 
-async function createResourceGroup(page, portal, ctx, region) {
+async function openResourceGroupCreate(page, portal) {
   await openService(portal, "Resource groups")
   await waitForResourceGroupAccess(page, portal)
   await createAction(portal)
   await portal.show("the resource group creation blade", role("heading", /create a? resource group/i), words(/^create (a )?resource group$/i))
+}
+
+async function submitResourceGroup(page, portal, ctx, region) {
   await choose(page, portal, subscription, demoSubscription)
   await portal.fill("the resource group name field", ctx.resourceGroupName, textbox(/^resource group( name)?$/i), named(/^resource group( name)?$/i))
   await choose(page, portal, /^region$/i, region)
@@ -204,6 +211,9 @@ async function createResourceGroup(page, portal, ctx, region) {
   await assertResourceGroupAbsent(ctx)
   ctx.resourceGroupCreateAttempted = true
   await createAction(portal)
+}
+
+async function awaitResourceGroup(ctx) {
   const deadline = Date.now() + 90_000
   while (Date.now() < deadline) {
     if (await confirmResourceGroup(ctx).then(() => true, () => false)) return
@@ -212,19 +222,16 @@ async function createResourceGroup(page, portal, ctx, region) {
   throw new SetupError("Azure did not confirm the tagged recording resource group.")
 }
 
-async function createStorage(page, portal, ctx, accountName, region, mark, progress) {
-  progress("01 · Open Storage accounts and create the dedicated resource group")
-  await caption(page, 1, "Create a storage account", "Start with a dedicated resource group in the backup subscription.")
-  await createResourceGroup(page, portal, ctx, region)
+async function openStorageCreate(page, portal) {
   await portal.click("the Azure Portal Home breadcrumb", link("Home"), button("Home"))
   await page.waitForURL(url => url.hash === "#home", { timeout: 15_000 }).catch(() => {
     throw new SetupError("Azure Portal did not return to Home.")
   })
   await openService(portal, "Storage accounts")
   await createAction(portal)
+}
 
-  progress("02 · Fill the storage account Basics")
-  await caption(page, 2, "Choose the account basics", "Choose Azure Blob Storage, Standard performance, and locally redundant storage.")
+async function fillStorageBasics(page, portal, ctx, accountName, region) {
   await portal.show("the storage account name", textbox(/storage account name/i), named(/storage account name/i))
   await choose(page, portal, subscription, demoSubscription)
   await choose(page, portal, /^resource group$/i, new RegExp(`^${escaped(ctx.resourceGroupName)}$`, "i"))
@@ -235,26 +242,22 @@ async function createStorage(page, portal, ctx, accountName, region, mark, progr
   await selectStorageRadio(page, portal, "Standard")
   await choose(page, portal, /^redundancy\s*\*?$/i, /Locally[- ]redundant storage.*LRS/i)
   await pause(500)
-  await mark("basics")
+}
 
-  progress("03 · Confirm the Advanced settings")
-  await caption(page, 3, "Confirm Hot tier and hierarchy", "Keep Hot access tier enabled and hierarchical namespace off.")
+async function fillStorageAdvanced(page, portal) {
   await wizardTab(portal, "Advanced")
   await setChecked(page, portal, /(?:enable |use )?hierarchical namespace/i, false)
   await selectStorageRadio(page, portal, "Hot")
   await pause(550)
-  await mark("advanced")
+}
 
-  progress("04 · Review Networking")
-  await caption(page, 4, "Review networking", "If you restrict access by IP, allow the computers that run TenuVault.")
+async function showStorageNetworking(portal) {
   await wizardTab(portal, "Networking")
   const networkOptions = /^enable from (?:all networks|selected virtual networks and IP addresses)\b/i
   await portal.show("the Networking options", role("radio", networkOptions), words(networkOptions))
-  await pause(1700)
-  await mark("networking")
+}
 
-  progress("05 · Configure seven-day soft delete")
-  await caption(page, 5, "Enable soft delete", "Keep deleted blobs and containers recoverable for seven days.")
+async function fillStorageDataProtection(page, portal) {
   await wizardTab(portal, "Data protection")
   await setChecked(page, portal, /enable soft delete for blobs|soft delete for blobs/i, true)
   await setChecked(page, portal, /enable soft delete for containers|soft delete for containers/i, true)
@@ -264,31 +267,33 @@ async function createStorage(page, portal, ctx, accountName, region, mark, progr
   }
   await setChecked(page, portal, /(?:enable )?version.level immutability support/i, false)
   await pause(550)
-  await mark("data-protection")
+}
 
-  progress("06 · Apply the Security settings")
-  await caption(page, 6, "Secure the storage account", "Require HTTPS and TLS 1.2. Turn off anonymous access and shared keys.")
+async function fillStorageSecurity(page, portal) {
   await wizardTab(portal, "Security")
   await setChecked(page, portal, /require secure transfer/i, true)
   await setChecked(page, portal, /allow (enabling )?(blob )?anonymous access|allow blob public access/i, false)
   await setChecked(page, portal, /(?:enable|allow) storage account key access/i, false)
   await choose(page, portal, /minimum tls version|min tls version/i, /^(?:version\s+|tls\s*)?1\.2$/i)
   await pause(550)
-  await mark("security")
+}
 
-  progress("07 · Review, create, and wait for deployment")
-  await caption(page, 7, "Review and deploy", "Review the settings, then create the storage account.")
+// Returns the enabled Create button once Azure has validated the storage account.
+async function reviewStorage(portal, ctx, accountName) {
   await portal.click("Review + create for the storage account", button(reviewAndCreate), tab(reviewAndCreate))
   const create = await portal.find("the validated storage account Create button", { timeout: 90_000, enabled: true }, button("Create"))
   await portal.show("the new storage account name in the review", words(accountName))
   await portal.show("the recording resource group in the review", words(ctx.resourceGroupName))
   await confirmResourceGroup(ctx)
-  await mark("review-and-create")
-  await smoothClick(page, create)
-  const resource = await portal.find("Go to resource after deployment", { timeout: 480_000, enabled: true }, button("Go to resource"), link("Go to resource"))
-  await pause(750)
-  await mark("deployment-complete")
-  await smoothClick(page, resource)
+  return create
+}
+
+function awaitStorageDeployment(portal) {
+  return portal.find("Go to resource after deployment", { timeout: 480_000, enabled: true }, button("Go to resource"), link("Go to resource"))
+}
+
+async function openStorageResource(page, portal, ctx, accountName, resource) {
+  await portal.tap(resource)
   await portal.show("the newly created storage account overview", role("heading", new RegExp(`^${accountName}(?:\\s|$)`, "i")), words(accountName))
   const expectedScope = `/subscriptions/${ctx.subscriptionId}/resourceGroups/${ctx.resourceGroupName}/providers/Microsoft.Storage/storageAccounts/${accountName}`
   await page.waitForFunction(scope => {
@@ -301,12 +306,57 @@ async function createStorage(page, portal, ctx, accountName, region, mark, progr
   await confirmResourceGroup(ctx)
 }
 
+async function createStorage(page, portal, ctx, accountName, region, mark, progress) {
+  progress("01 · Open Storage accounts and create the dedicated resource group")
+  await portal.caption(1, "Create a storage account", "Start with a dedicated resource group in the backup subscription.")
+  await openResourceGroupCreate(page, portal)
+  await submitResourceGroup(page, portal, ctx, region)
+  await awaitResourceGroup(ctx)
+  await openStorageCreate(page, portal)
+
+  progress("02 · Fill the storage account Basics")
+  await portal.caption(2, "Choose the account basics", "Choose Azure Blob Storage, Standard performance, and locally redundant storage.")
+  await fillStorageBasics(page, portal, ctx, accountName, region)
+  await mark("basics")
+
+  progress("03 · Confirm the Advanced settings")
+  await portal.caption(3, "Confirm Hot tier and hierarchy", "Keep Hot access tier enabled and hierarchical namespace off.")
+  await fillStorageAdvanced(page, portal)
+  await mark("advanced")
+
+  progress("04 · Review Networking")
+  await portal.caption(4, "Review networking", "If you restrict access by IP, allow the computers that run TenuVault.")
+  await showStorageNetworking(portal)
+  await pause(1700)
+  await mark("networking")
+
+  progress("05 · Configure seven-day soft delete")
+  await portal.caption(5, "Enable soft delete", "Keep deleted blobs and containers recoverable for seven days.")
+  await fillStorageDataProtection(page, portal)
+  await mark("data-protection")
+
+  progress("06 · Apply the Security settings")
+  await portal.caption(6, "Secure the storage account", "Require HTTPS and TLS 1.2. Turn off anonymous access and shared keys.")
+  await fillStorageSecurity(page, portal)
+  await mark("security")
+
+  progress("07 · Review, create, and wait for deployment")
+  await portal.caption(7, "Review and deploy", "Review the settings, then create the storage account.")
+  const create = await reviewStorage(portal, ctx, accountName)
+  await mark("review-and-create")
+  await portal.tap(create)
+  const resource = await awaitStorageDeployment(portal)
+  await pause(750)
+  await mark("deployment-complete")
+  await openStorageResource(page, portal, ctx, accountName, resource)
+}
+
 async function assignRole(page, portal, roleName) {
   await portal.click("the IAM Add menu", button("Add"), role("menuitem", "Add"))
   await portal.click("Add role assignment", role("menuitem", "Add role assignment"), button("Add role assignment"), link("Add role assignment"), words("Add role assignment"))
   const jobRoles = "Job function roles"
   const roleTab = await locate(page, [tab(jobRoles), button(jobRoles), link(jobRoles), words(jobRoles)], { timeout: 3500, enabled: true })
-  if (roleTab && await roleTab.getAttribute("aria-selected") !== "true") await smoothClick(page, roleTab)
+  if (roleTab && await roleTab.getAttribute("aria-selected") !== "true") await portal.tap(roleTab)
   const roleSearch = /^search(?:$| by role name\b| by name or description\b)/i
   await portal.fill("the role search field", roleName, textbox(roleSearch), placeholder(roleSearch), role("searchbox", roleSearch), role("combobox", roleSearch))
   const roleRow = frame => frame.getByRole("row").filter({ has: words(roleName)(frame) })
@@ -323,9 +373,9 @@ async function assignRole(page, portal, roleName) {
   // Where PIM is offered, the assignment must be active and permanent.
   const assignmentType = await locate(page, [role("radio", /^active$/i)], { timeout: 1500 })
   if (assignmentType) {
-    await smoothClick(page, assignmentType)
+    await portal.tap(assignmentType)
     const permanent = await locate(page, [role("checkbox", /permanently assigned|permanent assignment/i)], { timeout: 1500 })
-    if (permanent && !await permanent.isChecked()) await smoothClick(page, permanent)
+    if (permanent && !await permanent.isChecked()) await portal.tap(permanent)
     await portal.click("review the permanent role assignment", button(review), tab(review))
   }
   await portal.click("confirm the role assignment", button(review))
@@ -349,14 +399,12 @@ function maskAssignmentRows(groupName) {
   update()
 }
 
-export async function recordPortalStorage(page, { ctx, accountName, region, mark, progress }) {
-  const portal = portalControls(page)
-  await createStorage(page, portal, ctx, accountName, region, mark, progress)
-
-  progress("08 · Assign Storage Blob Data Contributor and Reader")
-  await caption(page, 8, "Grant access to the admin group", "Assign Storage Blob Data Contributor and Reader on this storage account.")
+async function openIam(portal) {
   const iam = /^access control\s*\(iam\)$/i
   await portal.click("Access Control (IAM)", link(iam), button(iam), role("treeitem", iam), words(iam))
+}
+
+async function assignStorageRoles(page, portal) {
   await assignRole(page, portal, "Storage Blob Data Contributor")
   await assignRole(page, portal, "Reader")
   // The unfiltered table can briefly display inherited users and service principals.
@@ -365,15 +413,25 @@ export async function recordPortalStorage(page, { ctx, accountName, region, mark
   await portal.click("the Role assignments list", tab("Role assignments"), button("Role assignments"), link("Role assignments"))
   const assignmentsSearch = /search by (name|principal)|search role assignments/i
   const filter = await locate(page, [textbox(assignmentsSearch), role("searchbox", assignmentsSearch), placeholder(assignmentsSearch)], { timeout: 2500, enabled: true })
-  if (filter) await smoothFill(page, filter, ADMIN_GROUP)
+  if (filter) await smoothFill(page, filter, ADMIN_GROUP, { onArrive: portal.onArrive })
   const assignment = name => frame => frame.getByRole("row").filter({ hasText: ADMIN_GROUP }).filter({ has: frame.getByText(name, { exact: true }) })
   await portal.show("the Storage Blob Data Contributor assignment for the Intune group", assignment("Storage Blob Data Contributor"))
   await portal.show("the Reader assignment for the Intune group", assignment("Reader"))
   await pause(650)
+}
+
+export async function recordPortalStorage(page, { ctx, accountName, region, mark, progress }) {
+  const portal = portalControls(page)
+  await createStorage(page, portal, ctx, accountName, region, mark, progress)
+
+  progress("08 · Assign Storage Blob Data Contributor and Reader")
+  await portal.caption(8, "Grant access to the admin group", "Assign Storage Blob Data Contributor and Reader on this storage account.")
+  await openIam(portal)
+  await assignStorageRoles(page, portal)
   await mark("role-assignments")
 
   progress("09 · Open the Containers blade")
-  await caption(page, 9, "Find the backup containers", "TenuVault creates intune-backups and audit-logs on first use.")
+  await portal.caption(9, "Find the backup containers", "TenuVault creates intune-backups and audit-logs on first use.")
   const containers = [link("Containers"), button("Containers"), role("treeitem", "Containers"), words("Containers")]
   if (!await locate(page, containers, { timeout: 1500, enabled: true })) {
     const dataStorage = "Data storage"
@@ -383,4 +441,53 @@ export async function recordPortalStorage(page, { ctx, accountName, region, mark
   await portal.show("the Containers blade", role("heading", /containers/i), button(/^\+?\s*(container|add container)$/i), words(/no containers to display/i))
   await pause(1800)
   await mark("containers")
+}
+
+/**
+ * The FV-01 engine capture splits the same Portal workflow into scenario steps. Each
+ * `prepare` holds navigation and Azure waits that the edit cuts, and each `perform`
+ * holds the on-screen work. Captions come from the editor, not the overlay.
+ */
+export function portalStoragePhases(page, { ctx, accountName, region, onArrive }) {
+  const portal = portalControls(page, { onArrive, captions: false })
+  let create
+  return {
+    resourceGroup: {
+      prepare: () => openResourceGroupCreate(page, portal),
+      perform: () => submitResourceGroup(page, portal, ctx, region),
+    },
+    basics: {
+      prepare: async () => {
+        await awaitResourceGroup(ctx)
+        await openStorageCreate(page, portal)
+        await portal.show("the storage account name", textbox(/storage account name/i), named(/storage account name/i))
+      },
+      perform: () => fillStorageBasics(page, portal, ctx, accountName, region),
+    },
+    security: {
+      perform: async () => {
+        await fillStorageAdvanced(page, portal)
+        await fillStorageDataProtection(page, portal)
+        await fillStorageSecurity(page, portal)
+      },
+    },
+    review: {
+      prepare: async () => { create = await reviewStorage(portal, ctx, accountName) },
+      perform: async () => {
+        if (!create) throw new SetupError("The storage account review did not finish.")
+        await pause(2500)
+        await portal.tap(create)
+        await pause(1500)
+      },
+    },
+    roles: {
+      prepare: async () => {
+        const resource = await awaitStorageDeployment(portal)
+        await openStorageResource(page, portal, ctx, accountName, resource)
+        await openIam(portal)
+        await portal.show("the IAM Role assignments tab", tab("Role assignments"), button("Role assignments"), link("Role assignments"), words("Role assignments"))
+      },
+      perform: () => assignStorageRoles(page, portal),
+    },
+  }
 }

@@ -1,4 +1,4 @@
-import { scenario as fv01 } from "./fv-01-azure-storage.mjs"
+import * as fv01 from "./fv-01-azure-storage.mjs"
 import * as fv03 from "./fv-03-tenant-dashboard.mjs"
 import { loadFixture as loadFv04Fixture, runFv04Steps, scenario as fv04 } from "./fv-04-manual-backup.mjs"
 import * as fv05 from "./fv-05-scheduled-backups.mjs"
@@ -9,21 +9,25 @@ import * as fv13 from "./fv-13-local-storage.mjs"
 import * as fv38 from "./fv-38-backup-history.mjs"
 import * as fv40 from "./fv-40-stored-installers.mjs"
 
-/** @import { ScenarioRegistryEntry } from "../types.ts" */
+/** @import { CaptureManifest, ScenarioRegistryEntry } from "../types.ts" */
 /** @import { CaptureContext, FixtureBundle } from "../lib/electron-host.mjs" */
 /**
+ * @typedef {{ outputDir: string, location?: string, resourceGroup?: string, signal?: AbortSignal }} LiveCaptureOptions
  * @typedef {Omit<ScenarioRegistryEntry, "loadFixture" | "runSteps"> & {
  *   loadFixture?: () => FixtureBundle,
  *   runSteps?: (context: CaptureContext) => Promise<void>,
+ *   captureLive?: (options: LiveCaptureOptions) => Promise<{ manifest: CaptureManifest, manifestPath: string }>,
  * }} RegistryEntry
  */
 
 /** @type {readonly RegistryEntry[]} */
 export const SCENARIO_REGISTRY = Object.freeze([
   {
-    spec: fv01,
+    // Hybrid: records the live Azure Portal, then the desktop with a fixture access check.
+    spec: fv01.scenario,
     docsSurface: "docs-site/src/content/docs/getting-started/create-storage-account.md",
-    readOnly: true,
+    appRoute: "/portal/settings?section=signin",
+    captureLive: fv01.capture,
   },
   {
     spec: fv03.scenario,
@@ -101,11 +105,26 @@ export function findScenarioEntry(idOrSlug) {
 }
 
 /** @param {string} idOrSlug */
-export function getExecutableScenario(idOrSlug) {
+function findEntry(idOrSlug) {
   const entry = findScenarioEntry(idOrSlug)
   if (!entry) throw new Error("Unknown scenario " + idOrSlug)
   if (entry.readOnly) throw new Error(entry.spec.id + " is read-only and has no capture runner.")
+  return entry
+}
+
+/** An offline fixture scenario with its fixture and step script. @param {string} idOrSlug */
+export function getExecutableScenario(idOrSlug) {
+  const entry = findEntry(idOrSlug)
   const { loadFixture, runSteps } = entry
+  if (entry.captureLive) throw new Error(entry.spec.id + " records a live service and has no offline fixture capture.")
   if (!loadFixture || !runSteps) throw new Error(entry.spec.id + " has no executable fixture capture.")
   return { ...entry, loadFixture, runSteps }
+}
+
+/** Any scenario `cli.mjs record` can capture: offline fixture or live. @param {string} idOrSlug */
+export function getRecordableScenario(idOrSlug) {
+  const entry = findEntry(idOrSlug)
+  const { captureLive } = entry
+  if (captureLive) return { ...entry, kind: /** @type {const} */ ("live"), captureLive }
+  return { ...getExecutableScenario(idOrSlug), kind: /** @type {const} */ ("fixture") }
 }
