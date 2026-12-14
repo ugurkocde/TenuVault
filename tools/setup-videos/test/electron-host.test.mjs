@@ -113,6 +113,35 @@ test("governance fixture applies the baseline upgrade only after resolve, review
   assert.throws(() => call({ tenantId: "11111111-2222-4333-8444-555555555553", action: "list" }), /Only the selected tenant/)
 })
 
+test("governance fixture records hygiene reviews, customizations and standards only for valid requests", () => {
+  const { ipcHandlers, apiRoutes } = installGovernance()
+  const { dispatchApi, unexpectedCalls } = createStrictFixtureDispatcher(ipcHandlers, apiRoutes)
+  const contoso = "11111111-2222-4333-8444-555555555551"
+  /** @param {string} path @param {Record<string, unknown>} body @returns {any} */
+  const call = (path, body) => dispatchApi({ path, method: "POST", body: new TextEncoder().encode(JSON.stringify({ tenantId: contoso, ...body })) })
+  assert.equal(call("/api/hygiene", { action: "scan" }).scans.length, 2)
+  assert.equal(call("/api/hygiene", { action: "acknowledge", findingId: "hyg-wifi-duplicate", note: "Kept" }).finding.status, "acknowledged")
+  assert.throws(() => call("/api/hygiene", { action: "acknowledge", findingId: "hyg-wifi-duplicate", note: "" }), /Only an open finding/)
+
+  assert.throws(() => call("/api/standards", { action: "create-customization", title: "No owner", settingKey: "a", reason: "b", owner: "" }), /needs owner/)
+  const { customization } = call("/api/standards", { action: "create-customization", title: "T", settingKey: "s", policyName: "", value: "", reason: "r", owner: "o", expiresAt: "2027-06-30" })
+  assert.equal(customization.expiresAt, "2027-06-30T00:00:00.000Z")
+  assert.equal(call("/api/standards", { action: "revise-customization", id: "cust-meeting-lock", owner: "Facilities IT", why: "Owner changed" }).customization.version, 2)
+  assert.throws(() => call("/api/standards", { action: "revise-customization", id: "cust-usb-imaging", owner: "x", why: "y" }), /Only an active/)
+
+  const source = { type: "manual", reference: "exports" }
+  const created = call("/api/standards", { action: "standard-create", standardKey: "edge-browser-security", name: "Edge Browser Security", changeNotes: "n", source,
+    policies: [{ name: "Edge browser security" }], parameters: [{ name: "idle", label: "Idle", type: "integer", required: false, default: 30 }], bindings: [] }).standard
+  assert.equal(created.title, "Edge Browser Security v1")
+  assert.throws(() => call("/api/standards", { action: "standard-create", standardKey: "secure-workstation", name: "Again", changeNotes: "n", source, policies: [{ name: "x" }], parameters: [] }), /Unexpected standard key/)
+  assert.throws(() => call("/api/standards", { action: "standard-configure", id: "adopt-workstation", versionId: "std-workstation-v1" }), /Unexpected adoption configuration/)
+  call("/api/standards", { action: "standard-configure", id: "adopt-workstation", versionId: "std-workstation-v2" })
+  const { adoption, state } = call("/api/standards", { action: "get-adoption", id: "adopt-workstation" })
+  assert.equal(adoption.versionId, "std-workstation-v2")
+  assert.equal(state.configuredVersion, 2)
+  assert.deepEqual(unexpectedCalls, [])
+})
+
 test("manual backup fixture exposes changes only after the third progress poll", () => {
   const { ipcHandlers, apiRoutes } = installManualBackup()
   const { dispatchApi, unexpectedCalls } = createStrictFixtureDispatcher(ipcHandlers, apiRoutes)

@@ -10,6 +10,9 @@ import * as fv20 from "./fv-20-native-framework.mjs"
 import * as fv21 from "./fv-21-custom-baselines.mjs"
 import * as fv22 from "./fv-22-settings-explorer.mjs"
 import * as fv29 from "./fv-29-governance-scores.mjs"
+import * as fv30 from "./fv-30-hygiene.mjs"
+import * as fv31 from "./fv-31-deviations.mjs"
+import * as fv32 from "./fv-32-golden-standards.mjs"
 import * as fv34 from "./fv-34-baseline-upgrades.mjs"
 import * as fv35 from "./fv-35-health-review.mjs"
 import * as fv23 from "./fv-23-connected-tenants.mjs"
@@ -160,6 +163,27 @@ export const SCENARIO_REGISTRY = Object.freeze([
     appRoute: "/portal/governance/overview",
     loadFixture: fv29.loadFixture,
     runSteps: fv29.runSteps,
+  },
+  {
+    spec: fv30.scenario,
+    docsSurface: "docs-site/src/content/docs/governance.md#conflicts-and-hygiene",
+    appRoute: "/portal/governance/hygiene",
+    loadFixture: fv30.loadFixture,
+    runSteps: fv30.runSteps,
+  },
+  {
+    spec: fv31.scenario,
+    docsSurface: "docs-site/src/content/docs/governance.md#accepted-deviations",
+    appRoute: "/portal/governance/customizations",
+    loadFixture: fv31.loadFixture,
+    runSteps: fv31.runSteps,
+  },
+  {
+    spec: fv32.scenario,
+    docsSurface: "docs-site/src/content/docs/governance.md#create-a-golden-standard-msp",
+    appRoute: "/portal/governance/standards",
+    loadFixture: fv32.loadFixture,
+    runSteps: fv32.runSteps,
   },
   {
     spec: fv34.scenario,
