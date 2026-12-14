@@ -203,6 +203,7 @@ test("scenario registry exposes the operations and app walkthroughs", () => {
 })
 
 // The heading id Astro gives a markdown heading (github-slugger), for the plain headings the docs use.
+/** @param {string} text */
 const headingId = (text) => text.replace(/`/g, "").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").trim().toLowerCase()
   .replace(/[^a-z0-9 _-]/g, "").replace(/ /g, "-")
 
