@@ -74,7 +74,8 @@ function installOverlay(replacements, maskGuids = false) {
     if (!element.matches('input:not([type="checkbox"],[type="radio"]),textarea')) return
     const labels = [element.getAttribute("aria-label"), element.title, ...Array.from(element.labels ?? [], label => label.textContent)]
     if (labels.some(label => label && sensitiveLabel.test(label))) element.setAttribute("data-tv-secret", "")
-    if (!element.matches(secretControls) && scrub(element.value) !== element.value) {
+    // A live recording's unrecorded preparation types real IDs into forms; it pauses input masking meanwhile.
+    if (!window.__tvKeepInputs && !element.matches(secretControls) && scrub(element.value) !== element.value) {
       element.value = scrub(element.value)
     }
   }

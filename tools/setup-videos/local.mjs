@@ -33,7 +33,7 @@ const AZURE_SECRETS = ["AZURE_RECORDER_CLIENT_ID", "AZURE_RECORDER_CLIENT_SECRET
 const BLOB_SECRET = "BLOB_READ_WRITE_TOKEN"
 // Live desktop scenarios sign the built app in to the lab tenant as a dedicated lab admin.
 const LAB_SECRETS = ["AZURE_RECORDER_CLIENT_ID", "AZURE_RECORDER_CLIENT_SECRET", "AZURE_RECORDER_TENANT_ID", "TV_VIDEO_ADMIN_UPN", "TV_VIDEO_ADMIN_PASSWORD"]
-const LAB_OPTIONAL_SECRETS = ["AZURE_RECORDER_SUBSCRIPTION_ID", "TV_VIDEO_LICENSE_KEY"]
+const LAB_OPTIONAL_SECRETS = ["AZURE_RECORDER_SUBSCRIPTION_ID", "TV_VIDEO_LICENSE_KEY", "TV_VIDEO_CLIENT_ID", "TV_VIDEO_INSTALL_ID"]
 // Landlock is unavailable under Rosetta, so the container always matches the host architecture.
 const PLATFORM = process.arch === "arm64" ? "linux/arm64" : "linux/amd64"
 const DOCKER_CANDIDATES = ["docker", "/Applications/OrbStack.app/Contents/MacOS/xbin/docker", `${process.env.HOME}/.orbstack/bin/docker`, "/usr/local/bin/docker"]
@@ -104,6 +104,10 @@ async function record(ids) {
       const value = keychain(name)
       if (value) env[name] = value
     }
+    // The organization license only verifies in a build that trusts the production license key. It is
+    // public (every installer carries it); development builds use a placeholder without it.
+    const publicKey = keychain("TV_VIDEO_LICENSE_PUBLIC_KEY")
+    if (publicKey) env.TENUVAULT_LICENSE_PUBLIC_KEY = publicKey
   }
   if (ids.includes("FV-01")) {
     for (const name of AZURE_SECRETS) {

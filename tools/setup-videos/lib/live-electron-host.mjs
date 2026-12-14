@@ -11,7 +11,7 @@
  *   steps, which the editor never exports.
  */
 import { spawn } from "node:child_process"
-import { mkdir, mkdtemp, rm } from "node:fs/promises"
+import { appendFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -70,11 +70,22 @@ export async function openLiveElectron(display, { lab, identity, signal, log = l
     XDG_CONFIG_HOME: join(profile, "config"), XDG_CACHE_HOME: join(profile, "cache"), TMPDIR: join(profile, "tmp"),
   }
   await Promise.all([env.HOME, env.XDG_CONFIG_HOME, env.XDG_CACHE_HOME, env.TMPDIR].map(path => mkdir(path)))
+  if (lab.installId) {
+    // A fresh profile is a new installation, and a tenant's license allows five. Every recording reuses one
+    // installation ID instead, so it reuses one activation. Without OS encryption (Linux, basic store) the
+    // development build keeps its app state as plain JSON.
+    await mkdir(join(profile, "user-data"))
+    await writeFile(join(profile, "user-data", "app-state.bin"), JSON.stringify({ "license.installId": lab.installId }))
+  }
   const app = spawn(electron, [repoRoot, "--hidden", "--no-sandbox", "--ozone-platform=x11", "--password-store=basic",
     "--remote-debugging-address=127.0.0.1", `--remote-debugging-port=${Number(process.env.TV_LIVE_DEBUG_PORT) || 0}`, "--inspect=127.0.0.1:0", `--user-data-dir=${join(profile, "user-data")}`],
   { cwd: repoRoot, env, detached: true, stdio: ["ignore", "ignore", "pipe"] })
   let stderr = ""
-  app.stderr.setEncoding("utf8").on("data", chunk => { stderr = (stderr + chunk).slice(-32_768) })
+  app.stderr.setEncoding("utf8").on("data", chunk => {
+    stderr = (stderr + chunk).slice(-32_768)
+    // Local debugging only: the app log can name the lab tenant, so it never goes to a run folder.
+    if (process.env.TV_LIVE_DEBUG_DIR) void appendFile(join(process.env.TV_LIVE_DEBUG_DIR, "electron.log"), chunk).catch(() => {})
+  })
   const stopped = new Promise(resolveExit => { app.once("error", resolveExit); app.once("exit", resolveExit) })
   /** @type {import("playwright").Browser | undefined} */
   let browser
@@ -185,12 +196,14 @@ export async function openLiveElectron(display, { lab, identity, signal, log = l
 /**
  * Connects the lab tenant from the Welcome screen and finishes onboarding with an encrypted local first backup.
  * Pass `clientId` to sign in through an existing app registration instead of the TenuVault app.
- * @param {LiveHost} host @param {{ clientId?: string, firstBackupTimeoutMs?: number }} [options]
+ * @param {LiveHost} host @param {{ clientId?: string, licensed?: boolean, firstBackupTimeoutMs?: number }} [options]
  */
-export async function onboardLabTenant(host, { clientId, firstBackupTimeoutMs = 600_000 } = {}) {
+export async function onboardLabTenant(host, { clientId, licensed = false, firstBackupTimeoutMs = 600_000 } = {}) {
   const { page } = host
-  await startLabSignIn(host, { clientId })
+  if (licensed && !host.lab.appClientId && !host.lab.licenseKey) throw new Error("This scenario needs Pro: set TV_VIDEO_CLIENT_ID (the lab registration with the organization license) or TV_VIDEO_LICENSE_KEY.")
+  await startLabSignIn(host, { clientId: clientId ?? (licensed && !host.lab.licenseKey ? host.lab.appClientId : undefined) })
   await page.getByRole("heading", { name: "Where should backups go?" }).waitFor({ timeout: 180_000 })
+  await page.evaluate(() => { Reflect.deleteProperty(window, "__tvKeepInputs") })
   await page.getByRole("button", { name: /^This device, encrypted/ }).click()
   await page.getByRole("button", { name: "Start first backup", exact: true }).click()
   await page.getByRole("heading", { name: "Your first backup is done" }).waitFor({ timeout: firstBackupTimeoutMs })
@@ -198,7 +211,19 @@ export async function onboardLabTenant(host, { clientId, firstBackupTimeoutMs = 
   if (await noThanks.isVisible()) await noThanks.click()
   await page.getByRole("button", { name: "Go to dashboard", exact: true }).click()
   await page.getByRole("heading", { name: "Dashboard", exact: true }).waitFor({ timeout: 60_000 })
-  if (host.lab.licenseKey) await activateLicense(host)
+  if (licensed && host.lab.licenseKey) await activateLicense(host)
+  if (licensed) await expectPro(host)
+}
+
+/** Fails before recording when the lab tenant is not on Pro or MSP. @param {LiveHost} host */
+async function expectPro({ page }) {
+  for (let attempt = 0; attempt < 20; attempt++) {
+    const status = await page.evaluate(() => /** @type {{ tenuvault: { license: { status: () => Promise<any> } } }} */ (/** @type {unknown} */ (window)).tenuvault.license.status())
+    const tenant = status?.tenants?.[0]
+    if (tenant?.entitled && tenant.plan !== "community") return
+    if (attempt === 19) throw new Error("The lab tenant is not licensed for Pro: " + (tenant?.message ?? tenant?.trialRefusal ?? "no entitlement"))
+    await page.waitForTimeout(1500)
+  }
 }
 
 /** Starts the first sign-in; the watcher completes the Microsoft pages. @param {LiveHost} host @param {{ clientId?: string }} options */
@@ -210,6 +235,7 @@ export async function startLabSignIn({ page, lab }, { clientId }) {
     const alternate = page.getByText("Can't sign in as an admin here?", { exact: true })
     if (await alternate.isVisible()) await alternate.click()
     await page.getByRole("button", { name: "I already have an app registration", exact: true }).click()
+    await page.evaluate(() => { Reflect.set(window, "__tvKeepInputs", true) })
     await page.locator("#tenant").fill(lab.tenantId)
     await page.locator("#clientId").fill(clientId)
   } else {

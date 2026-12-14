@@ -5,16 +5,18 @@
  * Everything comes from the environment, which local.mjs fills from the macOS keychain:
  *   AZURE_RECORDER_TENANT_ID, AZURE_RECORDER_CLIENT_ID, AZURE_RECORDER_CLIENT_SECRET   app-only setup and cleanup
  *   TV_VIDEO_ADMIN_UPN, TV_VIDEO_ADMIN_PASSWORD                                        the lab admin the app signs in as
- *   TV_VIDEO_LICENSE_KEY (optional)                                                    a Pro key for Pro features
+ *   TV_VIDEO_CLIENT_ID (optional)       the lab app registration its organization license is shared through (Pro)
+ *   TV_VIDEO_INSTALL_ID (optional)      one fixed installation ID, so every recording reuses one license activation
+ *   TV_VIDEO_LICENSE_KEY (optional)     a Pro key, instead of the organization license
  * No value is ever printed or passed as a process argument.
  */
 import { chromium } from "playwright"
 
-/** @typedef {{ tenantId: string, clientId: string, clientSecret: string, upn: string, password: string, licenseKey?: string }} LabCredentials */
+/** @typedef {{ tenantId: string, clientId: string, clientSecret: string, upn: string, password: string, licenseKey?: string, appClientId?: string, installId?: string }} LabCredentials */
 /** @typedef {{ tenantName: string, verifiedDomains: string[], domainPrefixes: string[], adminDisplayName: string, peopleNames: string[] }} LabIdentity */
 
 export const LAB_ENV = ["AZURE_RECORDER_TENANT_ID", "AZURE_RECORDER_CLIENT_ID", "AZURE_RECORDER_CLIENT_SECRET", "TV_VIDEO_ADMIN_UPN", "TV_VIDEO_ADMIN_PASSWORD"]
-export const LAB_OPTIONAL_ENV = ["TV_VIDEO_LICENSE_KEY"]
+export const LAB_OPTIONAL_ENV = ["TV_VIDEO_LICENSE_KEY", "TV_VIDEO_CLIENT_ID", "TV_VIDEO_INSTALL_ID"]
 /** Lab objects that live scenarios create carry this prefix, so cleanup can find leftovers by name. */
 export const LAB_PREFIX = "TV Video"
 
@@ -26,6 +28,7 @@ export function labCredentials(env = process.env) {
     tenantId: /** @type {string} */ (env.AZURE_RECORDER_TENANT_ID), clientId: /** @type {string} */ (env.AZURE_RECORDER_CLIENT_ID),
     clientSecret: /** @type {string} */ (env.AZURE_RECORDER_CLIENT_SECRET), upn: /** @type {string} */ (env.TV_VIDEO_ADMIN_UPN),
     password: /** @type {string} */ (env.TV_VIDEO_ADMIN_PASSWORD), ...(env.TV_VIDEO_LICENSE_KEY ? { licenseKey: env.TV_VIDEO_LICENSE_KEY } : {}),
+    ...(env.TV_VIDEO_CLIENT_ID ? { appClientId: env.TV_VIDEO_CLIENT_ID } : {}), ...(env.TV_VIDEO_INSTALL_ID ? { installId: env.TV_VIDEO_INSTALL_ID } : {}),
   }
 }
 
