@@ -206,6 +206,45 @@
       "publishedAt": "2026-12-14T00:18:54.773Z"
     },
     {
+      "id": "FV-30",
+      "title": "Find policy conflicts and hygiene problems",
+      "docsFile": "src/content/docs/governance.md",
+      "docsSection": "conflicts-and-hygiene",
+      "aspectRatio": "16:9",
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-30-hygiene/f54496c2f5b94887/fv-30-hygiene.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-30-hygiene/f54496c2f5b94887/fv-30-hygiene-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-30-hygiene/f54496c2f5b94887/fv-30-hygiene.vtt",
+      "transcriptMarkdown": "# Find policy conflicts and hygiene problems\n\n**00:00:04.000** In Conflicts and hygiene, select Scan latest backup. The scan reads the latest complete backup and never changes the tenant.\n\n**00:00:14.233** The scan names its source backup, the objects inspected, definite and possible findings, and when the Settings Catalog was checked.\n\n**00:00:24.967** Filter by status, classification, rule or name. Export CSV or Export JSON saves the findings shown.\n\n**00:00:37.133** A deprecated setting names the setting, every policy that sets it, and when the Settings Catalog was checked.\n\n**00:00:46.733** A conflict shows the rule and its limits, the evidence backup, and the value each policy sets.\n\n**00:00:57.700** Write a note and select Acknowledge. Mark as false positive needs a reason. A review never changes a policy.\n\n**00:01:10.433** On MSP, Load fleet summary shows each customer’s latest collection, open findings and top of the queue.\n",
+      "videoSha256": "f54496c2f5b9488724351262aea4895ca409bc0ab3422195151342739b612c29",
+      "publishedAt": "2026-12-14T11:23:28.172Z"
+    },
+    {
+      "id": "FV-31",
+      "title": "Document customizations and review accepted deviations",
+      "docsFile": "src/content/docs/governance.md",
+      "docsSection": "accepted-deviations",
+      "aspectRatio": "16:9",
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-31-deviations/9dbee288690874a5/fv-31-deviations.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-31-deviations/9dbee288690874a5/fv-31-deviations-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-31-deviations/9dbee288690874a5/fv-31-deviations.vtt",
+      "transcriptMarkdown": "# Document customizations and review accepted deviations\n\n**00:00:04.000** Customizations records where this tenant deliberately differs from its baseline, with the reason, owner and re-review date.\n\n**00:00:16.967** Fill in the title, setting, reason and owner, add a re-review date, and select Document customization. The tenant is not changed.\n\n**00:00:37.467** Change owner saves a new version of the record. Retire ends it and keeps its history.\n\n**00:00:47.433** Accepted deviations lists customizations, reviewed hygiene findings and approved standard exceptions in one read-only register.\n\n**00:01:01.000** Expired entries sort first. Expired only shows what needs a new decision on its owning screen.\n\n**00:01:08.133** Filter by kind, then select Export CSV or Export JSON to save the register as shown.\n",
+      "videoSha256": "9dbee288690874a5b7cd9ba38e856cae9ea94fe09a05508afc6a090e4bb632f3",
+      "publishedAt": "2026-12-14T11:23:36.718Z"
+    },
+    {
+      "id": "FV-32",
+      "title": "Publish a golden standard and adopt it per customer",
+      "docsFile": "src/content/docs/governance.md",
+      "docsSection": "create-a-golden-standard-msp",
+      "aspectRatio": "16:9",
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-32-golden-standards/7b638f49ac5af31a/fv-32-golden-standards.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-32-golden-standards/7b638f49ac5af31a/fv-32-golden-standards-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-32-golden-standards/7b638f49ac5af31a/fv-32-golden-standards.vtt",
+      "transcriptMarkdown": "# Publish a golden standard and adopt it per customer\n\n**00:00:04.000** Golden standards keeps immutable versions with their source and change notes. What changed compares a version with the one before.\n\n**00:00:13.900** In New standard, enter a key and name, keep Settings Catalog exports as the source, and paste the policy exports.\n\n**00:00:26.133** Tenant-specific values become parameters. Add a parameter appends one entry to the JSON below, which stays editable.\n\n**00:00:43.267** Select Publish standard. The version is stored without tenant evidence and can be adopted for each customer.\n\n**00:00:51.833** A customer keeps its adopted version. Configure for the new version starts the upgrade with the customer’s own parameters and overlay.\n\n**00:01:06.000** Preview effective settings shows the changes per policy. Create change set then sends them through review before anything is written.\n\n**00:01:18.033** Load portfolio shows each customer’s adopted version, pending upgrade and deviation. Unassessed deviation is never shown as 0.\n",
+      "videoSha256": "7b638f49ac5af31a0690eb9add0fe72d7fa70d85c82b0487e17093d82405cbd0",
+      "publishedAt": "2026-12-14T11:23:44.328Z"
+    },
+    {
       "id": "FV-34",
       "title": "Upgrade a baseline and keep your customizations",
       "docsFile": "src/content/docs/changes.md",
@@ -278,6 +317,58 @@
       "publishedAt": "2026-12-13T19:23:33.829Z"
     },
     {
+      "id": "FV-43",
+      "title": "Update an existing OpenIntuneBaseline deployment",
+      "docsFile": "src/content/docs/baselines/quick-start.md",
+      "docsSection": "existing-deployment",
+      "aspectRatio": "16:9",
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-43-oib-existing-deployment/ba07cfa53bd4020e/fv-43-oib-existing-deployment.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-43-oib-existing-deployment/ba07cfa53bd4020e/fv-43-oib-existing-deployment-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-43-oib-existing-deployment/ba07cfa53bd4020e/fv-43-oib-existing-deployment.vtt",
+      "transcriptMarkdown": "# Update an existing OpenIntuneBaseline deployment\n\n**00:00:04.000** In Existing deployment, choose the platform to compare. Here, Windows.\n\n**00:00:12.767** Compare matches tenant policies by OIBID or name. The cards count each status.\n\n**00:00:21.333** Filter on Update available. Show what changes reads the tenant policy and compares it setting by setting.\n\n**00:00:30.700** Select the policy. Update the existing policy in place keeps its assignments.\n\n**00:00:39.067** Accepted lists versions an admin chose to keep, with the reason. Undo returns them to the list.\n\n**00:00:47.133** Select all missing and outdated adds the new Edge policy. Then open Review deployment.\n\n**00:00:54.000** Choose Replace the existing policy, then keep or take each setting changed on both sides.\n",
+      "videoSha256": "ba07cfa53bd4020e17c709886a78bf33282bc99515118a0bd20087625a8664ba",
+      "publishedAt": "2026-12-14T11:23:51.305Z"
+    },
+    {
+      "id": "FV-44",
+      "title": "Manage OpenIntuneBaseline assignments",
+      "docsFile": "src/content/docs/baselines/quick-start.md",
+      "docsSection": "assignments",
+      "aspectRatio": "16:9",
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-44-oib-assignments/81667f0a637b9e66/fv-44-oib-assignments.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-44-oib-assignments/81667f0a637b9e66/fv-44-oib-assignments-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-44-oib-assignments/81667f0a637b9e66/fv-44-oib-assignments.vtt",
+      "transcriptMarkdown": "# Manage OpenIntuneBaseline assignments\n\n**00:00:04.000** Open Assignments under Manage and choose the platform. Here, Windows.\n\n**00:00:12.900** Find deployed policies lists the OIB policies in the tenant, each marked as a device or user policy.\n\n**00:00:21.433** Filter on Device, then Select all selects only the policies shown.\n\n**00:00:29.000** The review reads each policy’s current assignments. Add keeps them and adds the groups you choose.\n\n**00:00:39.100** Search for a device group and select it. Each policy shows its assignments now and after the change.\n\n**00:00:52.900** Continue to confirm the change. It backs up the affected policy types first, and nothing changes if that fails.\n",
+      "videoSha256": "81667f0a637b9e6617f00668b8821d8d3d268b972ebff079d1aeaea1797a723d",
+      "publishedAt": "2026-12-14T11:23:58.460Z"
+    },
+    {
+      "id": "FV-45",
+      "title": "Validate OpenIntuneBaseline policies",
+      "docsFile": "src/content/docs/baselines/quick-start.md",
+      "docsSection": "policy-validation",
+      "aspectRatio": "16:9",
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-45-oib-validation/67d3ad347a3df7fe/fv-45-oib-validation.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-45-oib-validation/67d3ad347a3df7fe/fv-45-oib-validation-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-45-oib-validation/67d3ad347a3df7fe/fv-45-oib-validation.vtt",
+      "transcriptMarkdown": "# Validate OpenIntuneBaseline policies\n\n**00:00:04.000** In Policy Validation, choose the platforms to validate. Here, Windows.\n\n**00:00:12.833** Validate all compares each matched policy setting by setting. It only reads the tenant.\n\n**00:00:23.833** Accepted shows differences an admin chose to keep, with the reason. They count as matching.\n\n**00:00:32.667** Drift lists value mismatches and settings missing in the tenant, with the OIB and tenant values.\n\n**00:00:41.967** Accept a difference you intend to keep and add a reason. This does not change Intune.\n\n**00:00:53.833** Fix drift opens a review of the remaining differences. Nothing is applied until you confirm.\n",
+      "videoSha256": "67d3ad347a3df7feca1467cb7fe09e3a7e32140c8366ddcb77d770e8658f4e24",
+      "publishedAt": "2026-12-14T11:24:06.101Z"
+    },
+    {
+      "id": "FV-46",
+      "title": "Compare a policy pack",
+      "docsFile": "src/content/docs/baselines/frameworks.md",
+      "docsSection": "compare-your-tenant-with-a-policy-pack",
+      "aspectRatio": "16:9",
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-46-policy-pack/11e8d5a68dad59b4/fv-46-policy-pack.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-46-policy-pack/11e8d5a68dad59b4/fv-46-policy-pack-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-46-policy-pack/11e8d5a68dad59b4/fv-46-policy-pack.vtt",
+      "transcriptMarkdown": "# Compare a policy pack\n\n**00:00:04.000** Open UK NCSC Device Security Guidance and select Load NCSC Windows 2025.\n\n**00:00:15.733** The source version is filled in. Expand the loaded policies and remove a profile you do not use.\n\n**00:00:28.700** Select Run comparison. TenuVault reads your Settings Catalog policies and their assignments.\n\n**00:00:40.633** Each setting is Present, Missing, Different or Review. The header counts the tenant policies read.\n\n**00:00:49.400** Select Different and expand a finding. The recommended value sits next to your policy and its targeting.\n\n**00:00:59.900** Review means the pack holds two values for a setting. Decide which one applies to your devices.\n\n**00:01:08.167** Search a setting or policy name. The counts on each filter follow the search.\n\n**00:01:19.100** The NCSC pack is for comparison and reports. Export a PDF report, CSV or JSON.\n",
+      "videoSha256": "11e8d5a68dad59b404bbedf7dfe6f8297d035debdb9758c94a4c5485e98da2a8",
+      "publishedAt": "2026-12-14T11:24:13.173Z"
+    },
+    {
       "id": "FV-47",
       "title": "Review interrupted restore writes",
       "docsFile": "src/content/docs/restore/limitations.md",
@@ -288,6 +379,32 @@
       "transcriptMarkdown": "# Review interrupted restore writes\n\n**00:00:04.000** In Settings, Storage and recovery holds the restore write history for the tenant you choose, newest first.\n\n**00:00:17.267** Uncertain means the response was lost. TenuVault blocks the same write until you resolve it.\n\n**00:00:31.533** If the object exists in the Intune admin center, Confirm applied asks for its object ID. Cancel closes the form without saving.\n\n**00:00:43.867** If it does not exist, Confirm not applied allows another attempt. Only choose it after checking the tenant.\n\n**00:00:52.833** A reconciled write keeps its object ID. Correct applied ID fixes a wrong ID, and Allow a new operation clears the record.\n\n**00:01:08.333** Refresh history reads the journal again, for example after a retry from the restore wizard.\n",
       "videoSha256": "c9047753c01417adb25c7f7275e5abed52512d84cba8ad1b66ab99ef43df0303",
       "publishedAt": "2026-12-14T00:19:34.179Z"
+    },
+    {
+      "id": "FV-48",
+      "title": "Read fleet health and run a bulk action",
+      "docsFile": "src/content/docs/tenants.md",
+      "docsSection": "the-all-tenants-overview",
+      "aspectRatio": "16:9",
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-48-fleet-health/daf4b6575a847e4d/fv-48-fleet-health.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-48-fleet-health/daf4b6575a847e4d/fv-48-fleet-health-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-48-fleet-health/daf4b6575a847e4d/fv-48-fleet-health.vtt",
+      "transcriptMarkdown": "# Read fleet health and run a bulk action\n\n**00:00:04.000** All tenants counts connected, signed-in and licensed tenants, and how many back up automatically.\n\n**00:00:16.733** Each card shows the account, license, storage, schedule and last backup. Fabrikam needs attention.\n\n**00:00:30.967** Tenants lists every tenant. The list view adds plan, last backup and a Drift column.\n\n**00:00:40.333** Check all compares each tenant’s two newest backups. It reads backups only and changes nothing.\n\n**00:00:55.767** Select tenants to act on several at once. The bar above shows how many are selected.\n\n**00:01:06.200** Tag Selected sets the same tags on every selected tenant. Choose a tag and save.\n\n**00:01:17.433** Both tenants now carry the Production tag, saved with each tenant’s details.\n",
+      "videoSha256": "daf4b6575a847e4ddfc82b1f85872a724e927610cba89aadbb09105c22bd3007",
+      "publishedAt": "2026-12-14T11:24:21.863Z"
+    },
+    {
+      "id": "FV-49",
+      "title": "Choose app appearance",
+      "docsFile": "src/content/docs/settings.md",
+      "docsSection": "appearance",
+      "aspectRatio": "16:9",
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-49-app-appearance/fa5decd0f90e1f3e/fv-49-app-appearance.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-49-app-appearance/fa5decd0f90e1f3e/fv-49-app-appearance-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-49-app-appearance/fa5decd0f90e1f3e/fv-49-app-appearance.vtt",
+      "transcriptMarkdown": "# Choose app appearance\n\n**00:00:04.000** Open Settings. The sections on the left include Appearance near the bottom.\n\n**00:00:12.000** Select Appearance. Use system setting follows the theme of Windows or macOS.\n\n**00:00:22.900** Choose Dark. TenuVault switches at once, without a restart.\n\n**00:00:32.600** Every page uses the dark theme, including the other Settings sections.\n\n**00:00:43.867** Back in Appearance, choose Light to keep the light theme whatever the system uses.\n\n**00:00:53.433** Choose Use system setting to follow the operating system again. The choice is saved on this computer only.\n",
+      "videoSha256": "fa5decd0f90e1f3e7fd9a908fc47e3b171e316c0e1ce4e4d5b59c18ed75598af",
+      "publishedAt": "2026-12-14T11:24:29.830Z"
     },
     {
       "id": "FV-50",
@@ -312,6 +429,19 @@
       "transcriptMarkdown": "# Find support and send feedback\n\n**00:00:04.000** In Settings, open About to see the installed TenuVault version and links to the license and website.\n\n**00:00:17.800** Help at the bottom of the sidebar opens What’s new, Share feedback and Support.\n\n**00:00:26.833** Support links to the documentation, email support on Pro and MSP, and a free setup call.\n\n**00:00:39.500** Share feedback asks two questions. The screenshot is optional and starts unticked every time.\n\n**00:00:51.367** Describe what you tried and what got in your way. Sent with your feedback lists everything that goes along.\n\n**00:01:12.067** Nothing is sent until you select Send feedback. Cancel keeps your answers while TenuVault runs.\n",
       "videoSha256": "ffbf50ef3bee35c1dd6701a89d6a2b57a47452dc2bf05ffc7749d117346fd6c0",
       "publishedAt": "2026-12-14T00:19:50.123Z"
+    },
+    {
+      "id": "FV-52",
+      "title": "Monitor background tasks",
+      "docsFile": "src/content/docs/operations.md",
+      "docsSection": "run-a-review-now",
+      "aspectRatio": "16:9",
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-52-background-tasks/8021cfcfe7974bec/fv-52-background-tasks.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-52-background-tasks/8021cfcfe7974bec/fv-52-background-tasks-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-52-background-tasks/8021cfcfe7974bec/fv-52-background-tasks.vtt",
+      "transcriptMarkdown": "# Monitor background tasks\n\n**00:00:04.000** In Operations, a health review reads every stored backup. The last review found one open finding.\n\n**00:00:16.767** Select Review now. Background activity shows the running task, and you can move on to another page.\n\n**00:00:26.067** When it finishes, the panel marks it done and a notice links to the result.\n\n**00:00:34.967** View results opens the page with the new review. The open finding is resolved.\n\n**00:00:45.700** Hide folds the panel away. Clear removes finished tasks. Failures stay until you dismiss them.\n\n**00:00:57.267** In Settings, Background backups keeps TenuVault running in the tray or menu bar when you close the window.\n",
+      "videoSha256": "8021cfcfe7974becbf3fdeac4f6e1618b864cd531082fda3947d4b70c18190fc",
+      "publishedAt": "2026-12-14T11:24:36.872Z"
     },
     {
       "id": "FV-53",
