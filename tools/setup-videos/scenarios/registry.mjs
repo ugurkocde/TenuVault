@@ -24,6 +24,7 @@ import * as fv37 from "./fv-37-update-channels.mjs"
 import * as fv18 from "./fv-18-change-reports.mjs"
 import * as fv38 from "./fv-38-backup-history.mjs"
 import * as fv40 from "./fv-40-stored-installers.mjs"
+import * as fv46 from "./fv-46-policy-pack.mjs"
 import * as fv47 from "./fv-47-restore-write-history.mjs"
 import * as fv48 from "./fv-48-fleet-health.mjs"
 import * as fv49 from "./fv-49-app-appearance.mjs"
@@ -226,6 +227,13 @@ export const SCENARIO_REGISTRY = Object.freeze([
     appRoute: "/portal/app-backup/versions",
     loadFixture: fv40.loadFixture,
     runSteps: fv40.runSteps,
+  },
+  {
+    spec: fv46.scenario,
+    docsSurface: "docs-site/src/content/docs/baselines/frameworks.md#compare-your-tenant-with-a-policy-pack",
+    appRoute: "/portal/frameworks/ncsc-dsg",
+    loadFixture: fv46.loadFixture,
+    runSteps: fv46.runSteps,
   },
   {
     spec: fv47.scenario,
