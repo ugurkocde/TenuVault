@@ -113,6 +113,35 @@ test("governance fixture applies the baseline upgrade only after resolve, review
   assert.throws(() => call({ tenantId: "11111111-2222-4333-8444-555555555553", action: "list" }), /Only the selected tenant/)
 })
 
+test("governance fixture records hygiene reviews, customizations and standards only for valid requests", () => {
+  const { ipcHandlers, apiRoutes } = installGovernance()
+  const { dispatchApi, unexpectedCalls } = createStrictFixtureDispatcher(ipcHandlers, apiRoutes)
+  const contoso = "11111111-2222-4333-8444-555555555551"
+  /** @param {string} path @param {Record<string, unknown>} body @returns {any} */
+  const call = (path, body) => dispatchApi({ path, method: "POST", body: new TextEncoder().encode(JSON.stringify({ tenantId: contoso, ...body })) })
+  assert.equal(call("/api/hygiene", { action: "scan" }).scans.length, 2)
+  assert.equal(call("/api/hygiene", { action: "acknowledge", findingId: "hyg-wifi-duplicate", note: "Kept" }).finding.status, "acknowledged")
+  assert.throws(() => call("/api/hygiene", { action: "acknowledge", findingId: "hyg-wifi-duplicate", note: "" }), /Only an open finding/)
+
+  assert.throws(() => call("/api/standards", { action: "create-customization", title: "No owner", settingKey: "a", reason: "b", owner: "" }), /needs owner/)
+  const { customization } = call("/api/standards", { action: "create-customization", title: "T", settingKey: "s", policyName: "", value: "", reason: "r", owner: "o", expiresAt: "2027-06-30" })
+  assert.equal(customization.expiresAt, "2027-06-30T00:00:00.000Z")
+  assert.equal(call("/api/standards", { action: "revise-customization", id: "cust-meeting-lock", owner: "Facilities IT", why: "Owner changed" }).customization.version, 2)
+  assert.throws(() => call("/api/standards", { action: "revise-customization", id: "cust-usb-imaging", owner: "x", why: "y" }), /Only an active/)
+
+  const source = { type: "manual", reference: "exports" }
+  const created = call("/api/standards", { action: "standard-create", standardKey: "edge-browser-security", name: "Edge Browser Security", changeNotes: "n", source,
+    policies: [{ name: "Edge browser security" }], parameters: [{ name: "idle", label: "Idle", type: "integer", required: false, default: 30 }], bindings: [] }).standard
+  assert.equal(created.title, "Edge Browser Security v1")
+  assert.throws(() => call("/api/standards", { action: "standard-create", standardKey: "secure-workstation", name: "Again", changeNotes: "n", source, policies: [{ name: "x" }], parameters: [] }), /Unexpected standard key/)
+  assert.throws(() => call("/api/standards", { action: "standard-configure", id: "adopt-workstation", versionId: "std-workstation-v1" }), /Unexpected adoption configuration/)
+  call("/api/standards", { action: "standard-configure", id: "adopt-workstation", versionId: "std-workstation-v2" })
+  const { adoption, state } = call("/api/standards", { action: "get-adoption", id: "adopt-workstation" })
+  assert.equal(adoption.versionId, "std-workstation-v2")
+  assert.equal(state.configuredVersion, 2)
+  assert.deepEqual(unexpectedCalls, [])
+})
+
 test("manual backup fixture exposes changes only after the third progress poll", () => {
   const { ipcHandlers, apiRoutes } = installManualBackup()
   const { dispatchApi, unexpectedCalls } = createStrictFixtureDispatcher(ipcHandlers, apiRoutes)
@@ -168,7 +197,7 @@ test("scenario registry exposes the executable Batch 1 walkthroughs", () => {
   const laterIds = SCENARIO_REGISTRY.map(({ spec }) => spec.id).filter(id => id !== "FV-01" && !batchIds.includes(id))
   assert.ok(laterIds.length > 0)
   for (const id of laterIds) assert.equal(getExecutableScenario(id).spec.mode, "fixture", id)
-  // One walkthrough per docs page.
+  // One walkthrough per docs page or section.
   const surfaces = SCENARIO_REGISTRY.map(({ docsSurface }) => docsSurface)
   assert.equal(new Set(surfaces).size, surfaces.length)
   const backup = getExecutableScenario("FV-04")
@@ -191,9 +220,9 @@ test("scenario registry exposes the executable Batch 1 walkthroughs", () => {
 })
 
 test("scenario registry exposes the operations and app walkthroughs", () => {
-  for (const id of ["FV-18", "FV-47", "FV-50", "FV-51", "FV-53"]) {
+  for (const id of ["FV-18", "FV-46", "FV-47", "FV-48", "FV-49", "FV-50", "FV-51", "FV-52", "FV-53"]) {
     const entry = getExecutableScenario(id)
-    assert.match(entry.docsSurface, /^docs-site\/src\/content\/docs\/.+\.mdx?$/)
+    assert.match(entry.docsSurface, /^docs-site\/src\/content\/docs\/.+\.mdx?(#[a-z0-9-]+)?$/)
     assert.ok(entry.appRoute)
     assert.equal(typeof entry.loadFixture, "function")
     assert.equal(typeof entry.runSteps, "function")
@@ -202,10 +231,22 @@ test("scenario registry exposes the operations and app walkthroughs", () => {
   }
 })
 
-test("each walkthrough has its own existing docs page", () => {
-  const pages = SCENARIO_REGISTRY.map(entry => entry.docsSurface)
-  assert.equal(new Set(pages).size, pages.length)
-  for (const page of pages) assert.ok(existsSync(join(repoRoot, page)), page)
+// The heading id Astro gives a markdown heading (github-slugger), for the plain headings the docs use.
+/** @param {string} text */
+const headingId = (text) => text.replace(/`/g, "").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").trim().toLowerCase()
+  .replace(/[^a-z0-9 _-]/g, "").replace(/ /g, "-")
+
+test("each walkthrough has its own place on an existing docs page", async () => {
+  const surfaces = SCENARIO_REGISTRY.map(entry => entry.docsSurface)
+  assert.equal(new Set(surfaces).size, surfaces.length)
+  for (const surface of surfaces) {
+    const [page, section] = surface.split("#")
+    assert.ok(existsSync(join(repoRoot, page)), page)
+    if (!section) continue
+    const headings = (await readFile(join(repoRoot, page), "utf8")).split("\n").filter(line => /^#{2,4} /.test(line))
+      .map(line => headingId(line.replace(/^#+ /, "")))
+    assert.ok(headings.includes(section), `${surface}: no heading with that id`)
+  }
 })
 
 test("baseline and framework walkthroughs run offline with internal vertical cuts", () => {

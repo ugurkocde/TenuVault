@@ -29,7 +29,8 @@ Run long recordings in the background. The first run builds the image, which tak
 1. **Record** the scenarios that were asked for. A run with a failed scenario has no `walkthrough` folder for it.
 2. **Review** before publishing. Look at `<id>/review/*.png` and frames of the MP4. Check that no tenant, domain, email or GUID is visible and that no on-screen text says "demo" or "simulated".
 3. **Publish** with `publish`, then commit `walkthroughs.json` in a normal pull request. Published Blob paths are hash-versioned and never overwritten.
-4. Run **check** after changes to installer, setup or video tooling files. It replaces the old CI video job.
+4. **Placement** comes from the scenario's `docsSurface` in `scenarios/registry.mjs`. A plain page puts the video under the page title. `page.md#heading-id` puts it under that section heading. A page holds one video under its title and one per section, and the docs build fails if a section's heading is renamed or removed.
+5. Run **check** after changes to installer, setup or video tooling files. It replaces the old CI video job.
 
 ## FV-01 (live Azure Portal)
 

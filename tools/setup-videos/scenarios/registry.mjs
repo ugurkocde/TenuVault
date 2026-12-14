@@ -10,6 +10,9 @@ import * as fv20 from "./fv-20-native-framework.mjs"
 import * as fv21 from "./fv-21-custom-baselines.mjs"
 import * as fv22 from "./fv-22-settings-explorer.mjs"
 import * as fv29 from "./fv-29-governance-scores.mjs"
+import * as fv30 from "./fv-30-hygiene.mjs"
+import * as fv31 from "./fv-31-deviations.mjs"
+import * as fv32 from "./fv-32-golden-standards.mjs"
 import * as fv34 from "./fv-34-baseline-upgrades.mjs"
 import * as fv35 from "./fv-35-health-review.mjs"
 import * as fv23 from "./fv-23-connected-tenants.mjs"
@@ -21,9 +24,16 @@ import * as fv37 from "./fv-37-update-channels.mjs"
 import * as fv18 from "./fv-18-change-reports.mjs"
 import * as fv38 from "./fv-38-backup-history.mjs"
 import * as fv40 from "./fv-40-stored-installers.mjs"
+import * as fv43 from "./fv-43-oib-existing-deployment.mjs"
+import * as fv44 from "./fv-44-oib-assignments.mjs"
+import * as fv45 from "./fv-45-oib-validation.mjs"
+import * as fv46 from "./fv-46-policy-pack.mjs"
 import * as fv47 from "./fv-47-restore-write-history.mjs"
+import * as fv48 from "./fv-48-fleet-health.mjs"
+import * as fv49 from "./fv-49-app-appearance.mjs"
 import * as fv50 from "./fv-50-proxy-sign-in.mjs"
 import * as fv51 from "./fv-51-support-feedback.mjs"
+import * as fv52 from "./fv-52-background-tasks.mjs"
 import * as fv53 from "./fv-53-tenant-reconnect.mjs"
 
 /** @import { CaptureManifest, ScenarioRegistryEntry } from "../types.ts" */
@@ -159,6 +169,27 @@ export const SCENARIO_REGISTRY = Object.freeze([
     runSteps: fv29.runSteps,
   },
   {
+    spec: fv30.scenario,
+    docsSurface: "docs-site/src/content/docs/governance.md#conflicts-and-hygiene",
+    appRoute: "/portal/governance/hygiene",
+    loadFixture: fv30.loadFixture,
+    runSteps: fv30.runSteps,
+  },
+  {
+    spec: fv31.scenario,
+    docsSurface: "docs-site/src/content/docs/governance.md#accepted-deviations",
+    appRoute: "/portal/governance/customizations",
+    loadFixture: fv31.loadFixture,
+    runSteps: fv31.runSteps,
+  },
+  {
+    spec: fv32.scenario,
+    docsSurface: "docs-site/src/content/docs/governance.md#create-a-golden-standard-msp",
+    appRoute: "/portal/governance/standards",
+    loadFixture: fv32.loadFixture,
+    runSteps: fv32.runSteps,
+  },
+  {
     spec: fv34.scenario,
     docsSurface: "docs-site/src/content/docs/changes.md",
     appRoute: "/portal/changes/baseline-upgrades",
@@ -201,11 +232,53 @@ export const SCENARIO_REGISTRY = Object.freeze([
     runSteps: fv40.runSteps,
   },
   {
+    spec: fv43.scenario,
+    docsSurface: "docs-site/src/content/docs/baselines/quick-start.md#existing-deployment",
+    appRoute: "/portal/oib/manage/existing",
+    loadFixture: fv43.loadFixture,
+    runSteps: fv43.runSteps,
+  },
+  {
+    spec: fv44.scenario,
+    docsSurface: "docs-site/src/content/docs/baselines/quick-start.md#assignments",
+    appRoute: "/portal/oib/manage/assignments",
+    loadFixture: fv44.loadFixture,
+    runSteps: fv44.runSteps,
+  },
+  {
+    spec: fv45.scenario,
+    docsSurface: "docs-site/src/content/docs/baselines/quick-start.md#policy-validation",
+    appRoute: "/portal/oib/validate",
+    loadFixture: fv45.loadFixture,
+    runSteps: fv45.runSteps,
+  },
+  {
+    spec: fv46.scenario,
+    docsSurface: "docs-site/src/content/docs/baselines/frameworks.md#compare-your-tenant-with-a-policy-pack",
+    appRoute: "/portal/frameworks/ncsc-dsg",
+    loadFixture: fv46.loadFixture,
+    runSteps: fv46.runSteps,
+  },
+  {
     spec: fv47.scenario,
     docsSurface: "docs-site/src/content/docs/restore/limitations.md",
     appRoute: "/portal/settings?section=storage",
     loadFixture: fv47.loadFixture,
     runSteps: fv47.runSteps,
+  },
+  {
+    spec: fv48.scenario,
+    docsSurface: "docs-site/src/content/docs/tenants.md#the-all-tenants-overview",
+    appRoute: "/portal/overview",
+    loadFixture: fv48.loadFixture,
+    runSteps: fv48.runSteps,
+  },
+  {
+    spec: fv49.scenario,
+    docsSurface: "docs-site/src/content/docs/settings.md#appearance",
+    appRoute: "/portal/settings?section=appearance",
+    loadFixture: fv49.loadFixture,
+    runSteps: fv49.runSteps,
   },
   {
     spec: fv50.scenario,
@@ -220,6 +293,13 @@ export const SCENARIO_REGISTRY = Object.freeze([
     appRoute: "/portal/settings?section=about",
     loadFixture: fv51.loadFixture,
     runSteps: fv51.runSteps,
+  },
+  {
+    spec: fv52.scenario,
+    docsSurface: "docs-site/src/content/docs/operations.md#run-a-review-now",
+    appRoute: "/portal/operations/health-review",
+    loadFixture: fv52.loadFixture,
+    runSteps: fv52.runSteps,
   },
   {
     spec: fv53.scenario,

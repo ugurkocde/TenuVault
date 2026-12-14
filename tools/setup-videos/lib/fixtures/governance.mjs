@@ -322,7 +322,9 @@ export function installGovernance() {
     catalog: { state: "checked", checkedAt: "2026-12-09T09:11:00.000Z", total: 18_542, reason: null },
     counts: { definite: 3, possible: 2 },
   }
-  const hygieneList = () => ({ rules, scans: [scan], findings, total: findings.length })
+  /** @type {any[]} */
+  const scans = [scan]
+  const hygieneList = () => ({ rules, scans, findings, total: findings.length })
   const fleet = { tenants: [
     { tenantId: fabrikamId, name: "Fabrikam", latestScan: { collectedAt: "2026-12-08T21:00:00.000Z", completeness: "complete", notCollected: 0, unknowns: 0 },
       counts: { openDefinite: 1, openPossible: 4, acknowledged: 2, falsePositive: 1, resolved: 6 },
@@ -625,7 +627,13 @@ export function installGovernance() {
         onContoso(body)
         const finding = findings.find(entry => entry.id === body.findingId)
         if (!finding) throw new Error("Finding not found.")
-        return { finding, rule: rules.find(rule => rule.id === finding.ruleId), scan }
+        return { finding, rule: rules.find(rule => rule.id === finding.ruleId), scan: scans[0] }
+      },
+      // A rescan reads the same latest complete backup, so it records a new scan with the same findings.
+      scan: body => {
+        onContoso(body)
+        scans.unshift({ ...scan, id: "scan-1209-rescan", createdAt: now() })
+        return hygieneList()
       },
       acknowledge: body => {
         onContoso(body)
@@ -647,7 +655,46 @@ export function installGovernance() {
         onContoso(body)
         return { customizations }
       },
+      "create-customization": body => {
+        onContoso(body)
+        for (const field of ["title", "settingKey", "reason", "owner"]) {
+          if (typeof body[field] !== "string" || !body[field].trim()) throw new Error("A customization needs " + field + ".")
+        }
+        if (body.expiresAt !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(body.expiresAt)) throw new Error("Unexpected re-review date.")
+        const at = now()
+        const customization = stored({ id: "cust-" + customizations.length, title: body.title, status: "active", summary: "Documented customization.",
+          installId: null, baselineReference: null, policyName: body.policyName || null, settingKey: body.settingKey, value: body.value || null,
+          reason: body.reason, owner: body.owner, expiresAt: body.expiresAt ? body.expiresAt + "T00:00:00.000Z" : null, version: 1, createdAt: at, updatedAt: at })
+        customizations.unshift(customization)
+        return { customization }
+      },
+      "revise-customization": body => {
+        onContoso(body)
+        const index = customizations.findIndex(entry => entry.id === body.id && entry.status === "active")
+        if (index < 0 || typeof body.owner !== "string" || !body.owner.trim() || body.value !== undefined) throw new Error("Only an active customization's owner can be revised.")
+        customizations[index] = { ...customizations[index], owner: body.owner, version: customizations[index].version + 1, updatedAt: now() }
+        return { customization: customizations[index] }
+      },
       "list-standards": () => ({ standards }),
+      "standard-create": body => {
+        const key = String(body.standardKey ?? "")
+        if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(key) || standards.some(entry => entry.standardKey === key)) throw new Error("Unexpected standard key.")
+        if (body.source?.type !== "manual" || !Array.isArray(body.policies) || !body.policies.length || !Array.isArray(body.parameters)) throw new Error("Unexpected standard source.")
+        const created = { ...standardBase, id: "std-" + key + "-v1", title: body.name + " v1", summary: "New standard.", standardKey: key, version: 1,
+          previousVersionId: null, changeNotes: body.changeNotes, createdAt: now(), source: { ...standardBase.source, reference: body.source.reference },
+          parameters: body.parameters.map((/** @type {any} */ entry) => parameter(entry.name, entry.label, entry.type, { required: !!entry.required, default: entry.default ?? null })),
+          policies: body.policies.map((/** @type {any} */ entry) => standardPolicy(String(entry.name).toLowerCase().replace(/[^a-z0-9]+/g, "-"), entry.name)), contentHash: hash(24) }
+        standards.unshift(created)
+        return { standard: created }
+      },
+      "standard-configure": body => {
+        onContoso(body)
+        if (body.id !== adoption.id || body.versionId !== "std-workstation-v2") throw new Error("Unexpected adoption configuration.")
+        Object.assign(adoption, { versionId: "std-workstation-v2", version: 2, updatedAt: now(), summary: "Adopted v1; configured for v2. Preview the effective settings.",
+          mappings: [...adoption.mappings, { policyKey: "workstation-edge", objectId: null }] })
+        Object.assign(contosoState, { configuredVersion: 2 })
+        return { adoption }
+      },
       "list-adoptions": body => {
         onContoso(body)
         return { adoptions: [{ ...adoption, state: contosoState }] }
