@@ -50,7 +50,7 @@ function installPolicyPack({ apiRoutes }) {
   const missingEvery = every => index => index % every === every - 1 ? "missing" : "match"
 
   const packs = [
-    { name: "NCSC - Windows - Attack Surface Reduction", tenant: "Win - OIB - ES - Attack Surface Reduction - D - ASR Rules", entries: [
+    { name: "2025-NCSC-ASR", tenant: "Win - OIB - ES - Attack Surface Reduction - D - ASR Rules", entries: [
       { setting: asrRules(recommendedAsr), state: ["differ", asrRules({ ...recommendedAsr, blockexecutionofpotentiallyobfuscatedscripts: "audit", blockwin32apicallsfromofficemacros: "audit" })] },
       ...fill(D + "defender_", ["enablecontrolledfolderaccess", "allowonaccessprotection", "allowintrusionpreventionsystem", "allowscanningnetworkfiles",
         "allowuseruiaccess", "disablelocaladminmerge", "enablelowcpupriority", "hideexclusionsfromlocaladmins", "hideexclusionsfromlocalusers",
@@ -58,9 +58,9 @@ function installPolicyPack({ apiRoutes }) {
         "allownetworkprotectiondownlevel", "allowswitchtoasyncinspection", "disablednsovertcpparsing", "disablehttpparsing", "disablesshparsing"],
       missingEvery(6)),
     ] },
-    { name: "NCSC - Windows - App Control for Business", tenant: "", entries: fill("device_vendor_msft_policy_config_applicationcontrol_", [
+    { name: "2025-NCSC-App-Control-for-Business", tenant: "", entries: fill("device_vendor_msft_policy_config_applicationcontrol_", [
       "builtincontrols", "trust_apps", "audit_mode", "managedinstaller", "smartappcontrol", "policies_options"], () => "missing") },
-    { name: "NCSC - Windows - BitLocker", tenant: "Win - OIB - SC - Device Security - D - BitLocker (OS Disk)", entries: [
+    { name: "2025-NCSC-BitLocker", tenant: "Win - OIB - SC - Device Security - D - BitLocker (OS Disk)", entries: [
       { setting: choice("device_vendor_msft_bitlocker_requiredeviceencryption", "1"), state: "match" },
       { setting: choice("device_vendor_msft_bitlocker_systemdrivesrequirestartupauthentication", "1"), state: "match" },
       { setting: integer("device_vendor_msft_bitlocker_systemdrivesminimumpinlength", 8), state: ["differ", integer("device_vendor_msft_bitlocker_systemdrivesminimumpinlength", 6)] },
@@ -72,7 +72,7 @@ function installPolicyPack({ apiRoutes }) {
         "systemdrivesencryptiontype", "fixeddrivesencryptiontype", "removabledrivesconfigurebde", "removabledrivesexcludedfromencryption",
         "systemdrivesenableprebootrecovery", "systemdrivesrecoverymessage", "systemdrivesrecoveryurl", "rotaterecoverypasswords"], missingEvery(5)),
     ] },
-    { name: "NCSC - Windows - Defender Antivirus", tenant: "Win - OIB - ES - Defender Antivirus - D - AV Configuration", entries: [
+    { name: "2025-NCSC-Defender-Antivirus", tenant: "Win - OIB - ES - Defender Antivirus - D - AV Configuration", entries: [
       { setting: choice(D + "defender_allowrealtimemonitoring", "1"), state: "match" },
       { setting: choice(D + "defender_allowcloudprotection", "1"), state: "match" },
       { setting: choice(D + "defender_cloudblocklevel", "4"), state: ["differ", choice(D + "defender_cloudblocklevel", "2")] },
@@ -92,7 +92,7 @@ function installPolicyPack({ apiRoutes }) {
         "remediationactionsevereseverity", "threatseveritydefaultaction", "disablegradualrelease", "enginesupdateschannel",
         "platformupdateschannel", "securityintelligenceupdateschannel"], missingEvery(4)),
     ] },
-    { name: "NCSC - Windows - Defender", tenant: "Win - OIB - ES - Defender for Endpoint - D - Configuration", entries: [
+    { name: "2025-NCSC-Defender", tenant: "Win - OIB - ES - Defender for Endpoint - D - Configuration", entries: [
       { setting: choice(D + "defender_submitsamplesconsent", "3"), state: "review" },
       { setting: choice(D + "defender_puaprotection", "2"), state: "review" },
       { setting: choice(D + "defender_enablenetworkprotection", "2"), state: "review" },
@@ -101,11 +101,11 @@ function installPolicyPack({ apiRoutes }) {
       ...fill("device_vendor_msft_windowsadvancedthreatprotection_", ["configuration_samplesharing", "configuration_telemetryreportingfrequency",
         "onboarding_fromconnector", "configuration_devicetagging", "health_onboardingstate", "offboarding_status", "configuration_autoir"], missingEvery(3)),
     ] },
-    { name: "NCSC - Windows - Device Control", tenant: "Win - OIB - ES - Device Control - D - Removable Storage", entries: fill(D + "deviceinstallation_", [
+    { name: "2025-NCSC-Device-Control", tenant: "Win - OIB - ES - Device Control - D - Removable Storage", entries: fill(D + "deviceinstallation_", [
       "preventinstallationofmatchingdeviceids", "preventinstallationofmatchingdevicesetupclasses", "preventdevicemetadatafromnetwork",
       "preventinstallationofmatchingdeviceinstanceids", "allowinstallationofmatchingdeviceids", "allowadministratoroverridedevicerestrictionpolicies",
       "enableinstallationpolicylayering", "preventinstallationofdevicesnotdescribedbyotherpolicysettings"], index => index < 5 ? "match" : "missing") },
-    { name: "NCSC - Windows - Microsoft Edge", tenant: "Contoso - Microsoft Edge security", unassigned: true, entries: fill("device_vendor_msft_policy_config_microsoft_edge~policy~microsoft_edge_", [
+    { name: "2025-NCSC-Edge", tenant: "Contoso - Microsoft Edge security", unassigned: true, entries: fill("device_vendor_msft_policy_config_microsoft_edge~policy~microsoft_edge_", [
       "smartscreenenabled", "smartscreenpuaenabled", "preventsmartscreenpromptoverride",
       "preventsmartscreenpromptoverrideforfiles", "sitepersite", "sslerroroverrideallowed",
       "typosquattingcheckerenabled", "downloadrestrictions", "passwordmanagerenabled",
@@ -120,7 +120,7 @@ function installPolicyPack({ apiRoutes }) {
       "diagnosticdata", "trackingprevention", "alternateerrorpagesenabled",
       "networkpredictionoptions", "resolvenavigationerrorsusewebservice", "hubssidebarenabled",
       "edgeshoppingassistantenabled", "spotlightexperiencesandrecommendationsenabled"], missingEvery(7)) },
-    { name: "NCSC - Windows - General", tenant: "Win - OIB - SC - Device Security - D - Security Hardening", entries: [
+    { name: "2025-NCSC-General", tenant: "Win - OIB - SC - Device Security - D - Security Hardening", entries: [
       { setting: choice(D + "localpoliciessecurityoptions_useraccountcontrol_behavioroftheelevationpromptforstandardusers", "0"),
         state: ["differ", choice(D + "localpoliciessecurityoptions_useraccountcontrol_behavioroftheelevationpromptforstandardusers", "1")] },
       ...fill(D, ["devicelock_devicepasswordenabled", "devicelock_mindevicepasswordlength", "devicelock_maxinactivitytimedevicelock",
@@ -135,23 +135,25 @@ function installPolicyPack({ apiRoutes }) {
         "remotedesktopservices_donotallowpasswordsaving", "remotedesktopservices_promptforpassworduponconnection", "smartscreen_enablesmartscreeninshell",
         "windowslogon_allowautomaticrestartsignon", "wirelessdisplay_requirepinforpairing", "autoplay_disallowautoplayfornonvolumedevices"], missingEvery(4)),
     ] },
-    { name: "NCSC - Windows - Windows Security Experience", tenant: "Win - OIB - ES - Windows Security Experience - D - Configuration", entries: fill(D + "windowsdefendersecuritycenter_", [
+    { name: "2025-NCSC-Windows-Security-Experience", tenant: "Win - OIB - ES - Windows Security Experience - D - Configuration", entries: fill(D + "windowsdefendersecuritycenter_", [
       "disableaccountprotectionui", "disableappbrowserui", "disabledevicesecurityui", "disablefamilyui", "disablehealthui",
       "disablenetworkui", "disablenotifications", "hideransomwaredatarecovery"], missingEvery(5)) },
   ]
   const totalSettings = packs.reduce((sum, pack) => sum + pack.entries.length, 0)
   if (totalSettings !== 187) throw new Error("The NCSC fixture pack must hold 187 root settings, not " + totalSettings + ".")
 
+  // Pinned file hashes from src/main/frameworks/ncsc.ts.
+  const hashes = /** @type {Record<string, string>} */ ({"2025-NCSC-ASR.json": "bd962026a1ad1bdb3f0c6de41f7836fb14a49b93e8eef3976e8202e6e29f6db4", "2025-NCSC-App-Control-for-Business.json": "82ec2b8eabbbf72414348d86d6589504bc049ec8d667d94ebaeff08b1a887700", "2025-NCSC-BitLocker.json": "e4c793fe2160a95646da7ba043473d25336babce15de632a3a0e3f1f2f260a0c", "2025-NCSC-Defender-Antivirus.json": "289a052bf1778d1e50a616127a7b9b1f85224601fba0c9858835229931c9c9db", "2025-NCSC-Defender.json": "049a13610f9984b5452da1b6e2d6f070d38dae86cf4528ab7e5a13f145509aed", "2025-NCSC-Device-Control.json": "4374b5a31ae149248293f20d3640f4560dfb3b33c45f54fda642c2ed57e9b7b6", "2025-NCSC-Edge.json": "b2e9a94ecd98ba9e13b2e8f7de9803f974fa80cb172bfea2cf965f3de40f09e6", "2025-NCSC-General.json": "5ceb5de8549b8edd30d29a14729226e4bd869d00358a3af806ad0a3c1a00b2b7", "2025-NCSC-Windows-Security-Experience.json": "e6b5f091679efb1f3edecf6ae414ccb503be3ebb445aba76737804ccacebf0ea"})
   const provenance = (/** @type {string} */ file) => ({
     schemaVersion: 1, publisher: "UK National Cyber Security Centre",
     source: "https://github.com/ukncsc/Device-Security-Guidance-Configuration-Packs/blob/" + commit + "/Microsoft/Windows/MDM/Configurations/SettingsCatalog/" + file,
     commit, version: "2025", profile: "Windows Settings Catalog", license: "Apache-2.0", copyright: "Crown Copyright",
-    sha256: "5ceb5de8549b8edd30d29a14729226e4bd869d00358a3af806ad0a3c1a00b2b7",
+    sha256: hashes[file],
     modifications: "Decoded from UTF-16; export metadata, IDs, assignments and scope tags removed for comparison",
     verification: "SHA-256 of the pinned source file checked at load; retained exports are not signed",
   })
   const policies = packs.map(pack => ({
-    provenance: provenance("2025-NCSC-" + pack.name.replace("NCSC - Windows - ", "").replace(/ /g, "-") + ".json"),
+    provenance: provenance(pack.name + ".json"),
     name: pack.name, platforms, technologies, description: "UK NCSC Device Security Guidance 2025, Windows Settings Catalog.",
     settings: pack.entries.map(entry => ({ settingInstance: entry.setting })),
   }))
