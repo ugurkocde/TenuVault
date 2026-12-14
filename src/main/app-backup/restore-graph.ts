@@ -1,4 +1,4 @@
-import { FetchPreconditionError } from "../api/network-error"
+import { asPrecondition, FetchPreconditionError } from "../api/network-error"
 
 /** Graph explicitly refused a request. A timeout or lost response remains ambiguous. */
 export class AppRestoreRejected extends Error {}
@@ -26,15 +26,13 @@ export function restoreGraph(token: () => Promise<string>, fetchImpl: typeof fet
       bearer = await token()
     } catch (error) {
       checkBeforeDispatch()
-      if (error instanceof FetchPreconditionError) throw error
-      throw new FetchPreconditionError(new Error("Microsoft sign-in for the destination failed before any change was sent. Sign in again and retry this restore."))
+      throw asPrecondition(error, "Microsoft sign-in for the destination failed before any change was sent. Sign in again and retry this restore.")
     }
     try {
       await authorizeDispatch?.()
     } catch (error) {
       checkBeforeDispatch()
-      if (error instanceof FetchPreconditionError) throw error
-      throw new FetchPreconditionError(error)
+      throw asPrecondition(error)
     }
     checkBeforeDispatch()
     let response: Response
@@ -76,7 +74,12 @@ export async function putRestoreBlock(sas: string, query: Record<string, string>
   const url = new URL(sas)
   if (url.protocol !== "https:" || !/^[a-z0-9]+\.blob\.core\.windows\.net$/.test(url.hostname) || url.port || url.username || url.password || url.hash || !url.searchParams.has("sig")) throw new Error("Intune returned an unsupported upload location.")
   for (const [key, value] of Object.entries(query)) url.searchParams.set(key, value)
-  await authorizeUpload?.()
+  try {
+    await authorizeUpload?.()
+  } catch (error) {
+    signal.throwIfAborted()
+    throw asPrecondition(error)
+  }
   signal.throwIfAborted()
   let response: Response
   try { response = await fetchImpl(url.href, { method: "PUT", redirect: "error", credentials: "omit", headers: { "content-type": typeof body === "string" ? "application/xml" : "application/octet-stream", "x-ms-version": "2021-12-02" }, body: typeof body === "string" ? body : new Uint8Array(body), signal: AbortSignal.any([signal, AbortSignal.timeout(120000)]) }) }
