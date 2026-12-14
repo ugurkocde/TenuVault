@@ -25,6 +25,7 @@ import * as fv36 from "./fv-36-pdf-branding.mjs"
 import * as fv37 from "./fv-37-update-channels.mjs"
 import * as fv18 from "./fv-18-change-reports.mjs"
 import * as fv38 from "./fv-38-backup-history.mjs"
+import * as fv39 from "./fv-39-replace-in-place.mjs"
 import * as fv40 from "./fv-40-stored-installers.mjs"
 import * as fv43 from "./fv-43-oib-existing-deployment.mjs"
 import * as fv44 from "./fv-44-oib-assignments.mjs"
@@ -238,6 +239,12 @@ export const SCENARIO_REGISTRY = Object.freeze([
     appRoute: "/portal/backup?tab=backup",
     loadFixture: fv38.loadFixture,
     runSteps: fv38.runSteps,
+  },
+  {
+    spec: fv39.scenario,
+    docsSurface: "docs-site/src/content/docs/restore/modes.md",
+    appRoute: "/portal/backup?tab=restore",
+    captureLive: fv39.capture,
   },
   {
     spec: fv40.scenario,

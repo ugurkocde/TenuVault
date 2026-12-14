@@ -154,3 +154,20 @@ export async function completeMicrosoftFlow(url, lab, { log = () => {}, timeoutM
     await browser.close()
   }
 }
+
+/**
+ * Deletes every object in a Graph collection whose display name is exactly one of `names`, so a scenario's
+ * setup can start clean and its cleanup removes what it made, even after a failed run.
+ * @param {ReturnType<typeof labGraph>} graph @param {string} collection like "/deviceManagement/deviceConfigurations"
+ * @param {string[]} names @param {(line: string) => void} [log] @param {string} [version]
+ */
+export async function deleteByDisplayName(graph, collection, names, log = () => {}, version = "beta") {
+  for (const name of names) {
+    const filter = encodeURIComponent(`displayName eq '${name.replace(/'/g, "''")}'`)
+    const page = await graph.request("GET", `${collection}?$filter=${filter}&$select=id,displayName`, undefined, { version })
+    for (const item of page?.value ?? []) {
+      await graph.request("DELETE", `${collection}/${item.id}`, undefined, { version, allow404: true })
+      log("Deleted " + item.displayName)
+    }
+  }
+}
