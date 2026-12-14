@@ -9,6 +9,7 @@ import { loadFixture as loadFv08Fixture, runFv08Steps, scenario as fv08 } from "
 import * as fv11 from "./fv-11-oib-deployment.mjs"
 import * as fv12 from "./fv-12-services-permissions.mjs"
 import * as fv13 from "./fv-13-local-storage.mjs"
+import * as fv19 from "./fv-19-cis-remediation.mjs"
 import * as fv20 from "./fv-20-native-framework.mjs"
 import * as fv21 from "./fv-21-custom-baselines.mjs"
 import * as fv22 from "./fv-22-settings-explorer.mjs"
@@ -141,6 +142,12 @@ export const SCENARIO_REGISTRY = Object.freeze([
     appRoute: "/portal/reports/changes",
     loadFixture: fv18.loadFixture,
     runSteps: fv18.runSteps,
+  },
+  {
+    spec: fv19.scenario,
+    docsSurface: "docs-site/src/content/docs/baselines/cis-benchmarks.md",
+    appRoute: "/portal/frameworks/cis-benchmarks",
+    captureLive: fv19.capture,
   },
   {
     spec: fv20.scenario,
