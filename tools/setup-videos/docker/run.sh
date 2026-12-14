@@ -76,13 +76,18 @@ for id in "$@"; do
   docs_surface=$(awk '{ print $NF }' <<< "$line")
   scenario_mode=$(awk '{ for (i = 1; i <= NF; i++) if ($i ~ /^\(.*\)$/) print $i }' <<< "$line")
   live=false
-  if [ "$scenario_mode" != "(fixture)" ]; then
-    # FV-01 is the only live scenario with an engine runner.
-    [ "$id" = FV-01 ] && [ "$scenario_mode" = "(hybrid)" ] || { echo "$id records a live service and has no engine runner." >&2; exit 2; }
+  if [ "$id" = FV-01 ] && [ "$scenario_mode" = "(hybrid)" ]; then
     for name in AZURE_RECORDER_CLIENT_ID AZURE_RECORDER_CLIENT_SECRET AZURE_RECORDER_TENANT_ID AZURE_RECORDER_SUBSCRIPTION_ID; do
       [ -n "${!name:-}" ] || { echo "FV-01 needs $name. local.mjs reads it from the macOS keychain." >&2; exit 2; }
     done
     live=true
+  elif [ "$scenario_mode" = "(live)" ]; then
+    # Live desktop scenarios sign the built app in to the lab tenant (lib/live-electron-host.mjs).
+    for name in AZURE_RECORDER_CLIENT_ID AZURE_RECORDER_CLIENT_SECRET AZURE_RECORDER_TENANT_ID TV_VIDEO_ADMIN_UPN TV_VIDEO_ADMIN_PASSWORD; do
+      [ -n "${!name:-}" ] || { echo "$id needs $name. local.mjs reads it from the macOS keychain." >&2; exit 2; }
+    done
+  elif [ "$scenario_mode" != "(fixture)" ]; then
+    echo "$id records a live service and has no engine runner." >&2; exit 2
   fi
 
   echo "== Record $id"

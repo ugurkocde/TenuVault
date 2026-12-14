@@ -1,4 +1,5 @@
 import * as fv01 from "./fv-01-azure-storage.mjs"
+import * as fv02 from "./fv-02-onboarding.mjs"
 import * as fv03 from "./fv-03-tenant-dashboard.mjs"
 import { loadFixture as loadFv04Fixture, runFv04Steps, scenario as fv04 } from "./fv-04-manual-backup.mjs"
 import * as fv05 from "./fv-05-scheduled-backups.mjs"
@@ -55,6 +56,13 @@ export const SCENARIO_REGISTRY = Object.freeze([
     docsSurface: "docs-site/src/content/docs/getting-started/create-storage-account.md",
     appRoute: "/portal/settings?section=signin",
     captureLive: fv01.capture,
+  },
+  {
+    // Live: the built app signs in to the lab tenant as the lab video admin (lib/live-electron-host.mjs).
+    spec: fv02.scenario,
+    docsSurface: "docs-site/src/content/docs/getting-started/first-launch.md",
+    appRoute: "/portal/onboarding",
+    captureLive: fv02.capture,
   },
   {
     spec: fv03.scenario,
