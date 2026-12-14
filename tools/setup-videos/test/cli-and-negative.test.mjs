@@ -350,7 +350,7 @@ test("CLI lists and validates the registry and refuses to record FV-01 without i
     exec(process.execPath, [cli, "list"]),
     exec(process.execPath, [cli, "validate"]),
   ])
-  const ids = ["FV-01", "FV-03", "FV-04", "FV-05", "FV-08", "FV-11", "FV-12", "FV-13", "FV-18", "FV-20", "FV-21", "FV-22", "FV-23", "FV-26", "FV-27", "FV-28", "FV-29", "FV-34", "FV-35", "FV-36", "FV-37", "FV-38", "FV-40", "FV-47", "FV-48", "FV-49", "FV-50", "FV-51", "FV-52", "FV-53"]
+  const ids = ["FV-01", "FV-03", "FV-04", "FV-05", "FV-08", "FV-11", "FV-12", "FV-13", "FV-18", "FV-20", "FV-21", "FV-22", "FV-23", "FV-26", "FV-27", "FV-28", "FV-29", "FV-34", "FV-35", "FV-36", "FV-37", "FV-38", "FV-40", "FV-46", "FV-47", "FV-48", "FV-49", "FV-50", "FV-51", "FV-52", "FV-53"]
   assert.deepEqual(listed.stdout.trim().split("\n").map(line => line.split(/\s+/)[0]), ids)
   assert.deepEqual(validated.stdout.trim().split("\n"), ids.map(id => id + " valid"))
   // The live runner checks AZURE_DEV_TENANT_ID before Linux, the display or any Azure CLI call.

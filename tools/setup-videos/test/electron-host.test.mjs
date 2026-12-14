@@ -191,7 +191,7 @@ test("scenario registry exposes the executable Batch 1 walkthroughs", () => {
 })
 
 test("scenario registry exposes the operations and app walkthroughs", () => {
-  for (const id of ["FV-18", "FV-47", "FV-48", "FV-49", "FV-50", "FV-51", "FV-52", "FV-53"]) {
+  for (const id of ["FV-18", "FV-46", "FV-47", "FV-48", "FV-49", "FV-50", "FV-51", "FV-52", "FV-53"]) {
     const entry = getExecutableScenario(id)
     assert.match(entry.docsSurface, /^docs-site\/src\/content\/docs\/.+\.mdx?(#[a-z0-9-]+)?$/)
     assert.ok(entry.appRoute)
