@@ -21,6 +21,9 @@ import * as fv37 from "./fv-37-update-channels.mjs"
 import * as fv18 from "./fv-18-change-reports.mjs"
 import * as fv38 from "./fv-38-backup-history.mjs"
 import * as fv40 from "./fv-40-stored-installers.mjs"
+import * as fv43 from "./fv-43-oib-existing-deployment.mjs"
+import * as fv44 from "./fv-44-oib-assignments.mjs"
+import * as fv45 from "./fv-45-oib-validation.mjs"
 import * as fv47 from "./fv-47-restore-write-history.mjs"
 import * as fv48 from "./fv-48-fleet-health.mjs"
 import * as fv49 from "./fv-49-app-appearance.mjs"
@@ -202,6 +205,27 @@ export const SCENARIO_REGISTRY = Object.freeze([
     appRoute: "/portal/app-backup/versions",
     loadFixture: fv40.loadFixture,
     runSteps: fv40.runSteps,
+  },
+  {
+    spec: fv43.scenario,
+    docsSurface: "docs-site/src/content/docs/baselines/quick-start.md#existing-deployment",
+    appRoute: "/portal/oib/manage/existing",
+    loadFixture: fv43.loadFixture,
+    runSteps: fv43.runSteps,
+  },
+  {
+    spec: fv44.scenario,
+    docsSurface: "docs-site/src/content/docs/baselines/quick-start.md#assignments",
+    appRoute: "/portal/oib/manage/assignments",
+    loadFixture: fv44.loadFixture,
+    runSteps: fv44.runSteps,
+  },
+  {
+    spec: fv45.scenario,
+    docsSurface: "docs-site/src/content/docs/baselines/quick-start.md#policy-validation",
+    appRoute: "/portal/oib/validate",
+    loadFixture: fv45.loadFixture,
+    runSteps: fv45.runSteps,
   },
   {
     spec: fv47.scenario,
