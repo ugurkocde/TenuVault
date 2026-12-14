@@ -109,6 +109,9 @@ export async function openLiveElectron(display, { lab, identity, signal, log = l
       }
     }
     await stopped
+    // Electron's helper processes can keep the inherited pipe open; release it so the recorder can exit.
+    app.stderr?.destroy()
+    app.unref()
     await rm(profile, { force: true, recursive: true })
   }
   try {
@@ -326,4 +329,21 @@ export async function waitBetweenSteps(page, done, timeoutMs, label) {
     await page.waitForTimeout(1000)
   }
   throw new Error("Timed out waiting for " + label + ".")
+}
+
+/** Runs a manual backup of everything except apps before recording, and waits until it has finished. @param {LiveHost} host */
+export async function runAppBackup({ page }) {
+  await page.evaluate(() => { location.hash = "#/portal/backup?tab=backup" })
+  await page.getByRole("heading", { name: "Backup Timeline" }).waitFor({ timeout: 30_000 })
+  await page.getByRole("button", { name: "Run Backup", exact: true }).first().click()
+  const dialog = page.locator('[role="dialog"]')
+  await dialog.getByRole("radio", { name: /^Everything except apps/ }).click()
+  await dialog.getByRole("button", { name: "Start backup", exact: true }).click()
+  await page.waitForTimeout(3000)
+  await waitBetweenSteps(page, async () => !await dialog.count() || !/in progress|Starting|Reading/.test(await dialog.innerText().catch(() => "")), 600_000, "the backup")
+  // The progress dialog closes with Close or Done, or is already gone when the backup finished quickly.
+  const close = dialog.getByRole("button", { name: /^(Close|Done)$/ }).first()
+  if (await dialog.count() && await close.isVisible().catch(() => false)) await close.click()
+  if (await dialog.count()) await page.keyboard.press("Escape")
+  await dialog.waitFor({ state: "hidden", timeout: 10_000 })
 }
