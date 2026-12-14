@@ -85,6 +85,10 @@ node tools/setup-videos/local.mjs secrets              # store the FV-01 and Blo
 - **Check.** Run `check` after changing installer, setup or video tooling files. It replaces the setup video job that used to run in CI.
 - **Credentials.** The macOS keychain holds them under the service `tenuvault-setup-videos`: `BLOB_READ_WRITE_TOKEN` for publishing, and the four `AZURE_RECORDER_*` values for FV-01. An environment variable with the same name takes precedence. They reach the container as environment variables, never as command arguments.
 
+## Live desktop scenarios
+
+`node tools/setup-videos/local.mjs record FV-06` records a live desktop scenario: the built app, signed in to the lab tenant, with real Graph writes on disposable objects that the scenario creates and deletes. See the `setup-videos` skill for the lab account, license and keychain items. Long operations (backups, restores, applies) run between steps, so the editor never exports the wait.
+
 ## Regenerate the v2 publication edit
 
 From the repository root, run the offline edit with Node.js, FFmpeg with `drawtext` and `libx264`, ffprobe, and DejaVu Sans available through Fontconfig (`fc-match`). No Azure session is needed.
