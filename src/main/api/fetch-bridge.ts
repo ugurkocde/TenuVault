@@ -1,6 +1,6 @@
 import { namedSignInCode } from "../../shared/sign-in-errors"
 import { registerStorageToken } from "../storage/azure-seal"
-import { FetchPreconditionError } from "./network-error"
+import { asPrecondition } from "./network-error"
 import { DELEGATED_CLIENT_SECRET, INTERNAL_API_ORIGIN, LOCAL_STORAGE_PREFIX } from "../../shared/constants"
 import { currentRouteTenant, localAccountFromUrl, routeUsesLocalStorage } from "../storage/blob-emulator"
 
@@ -144,8 +144,8 @@ export function createBridgedFetch(options: FetchBridgeOptions): typeof fetch {
       }
       return realFetch(input, init)
     } catch (error) {
-      if (networkAttempted || error instanceof FetchPreconditionError) throw error
-      throw new FetchPreconditionError(error)
+      if (networkAttempted) throw error
+      throw asPrecondition(error)
     }
   }
 }
