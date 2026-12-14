@@ -211,6 +211,12 @@ export async function onboardLabTenant(host, { clientId, licensed = false, first
   if (await noThanks.isVisible()) await noThanks.click()
   await page.getByRole("button", { name: "Go to dashboard", exact: true }).click()
   await page.getByRole("heading", { name: "Dashboard", exact: true }).waitFor({ timeout: 60_000 })
+  // The tenant's name arrives after onboarding; until then the switcher says "New tenant".
+  const named = page.locator('aside button[aria-label^="Switch tenant. Current: Contoso"]')
+  for (let attempt = 0; attempt < 3 && !await named.isVisible(); attempt++) {
+    await named.waitFor({ timeout: 20_000 }).catch(async () => { await page.reload({ waitUntil: "domcontentloaded" }) })
+  }
+  await named.waitFor({ timeout: 20_000 })
   if (licensed && host.lab.licenseKey) await activateLicense(host)
   if (licensed) await expectPro(host)
 }

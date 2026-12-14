@@ -23,6 +23,7 @@ import * as fv27 from "./fv-27-settings-transfer.mjs"
 import * as fv28 from "./fv-28-licensing.mjs"
 import * as fv36 from "./fv-36-pdf-branding.mjs"
 import * as fv37 from "./fv-37-update-channels.mjs"
+import * as fv17 from "./fv-17-recovery-drill.mjs"
 import * as fv18 from "./fv-18-change-reports.mjs"
 import * as fv38 from "./fv-38-backup-history.mjs"
 import * as fv39 from "./fv-39-replace-in-place.mjs"
@@ -120,6 +121,12 @@ export const SCENARIO_REGISTRY = Object.freeze([
     appRoute: "/portal/settings?section=storage",
     loadFixture: fv13.loadFixture,
     runSteps: fv13.runSteps,
+  },
+  {
+    spec: fv17.scenario,
+    docsSurface: "docs-site/src/content/docs/restore/recovery-drill.md",
+    appRoute: "/portal/backup?tab=drill",
+    captureLive: fv17.capture,
   },
   {
     spec: fv18.scenario,
