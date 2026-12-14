@@ -71,7 +71,7 @@ export async function openLiveElectron(display, { lab, identity, signal, log = l
   }
   await Promise.all([env.HOME, env.XDG_CONFIG_HOME, env.XDG_CACHE_HOME, env.TMPDIR].map(path => mkdir(path)))
   const app = spawn(electron, [repoRoot, "--hidden", "--no-sandbox", "--ozone-platform=x11", "--password-store=basic",
-    "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=0", "--inspect=127.0.0.1:0", `--user-data-dir=${join(profile, "user-data")}`],
+    "--remote-debugging-address=127.0.0.1", `--remote-debugging-port=${Number(process.env.TV_LIVE_DEBUG_PORT) || 0}`, "--inspect=127.0.0.1:0", `--user-data-dir=${join(profile, "user-data")}`],
   { cwd: repoRoot, env, detached: true, stdio: ["ignore", "ignore", "pipe"] })
   let stderr = ""
   app.stderr.setEncoding("utf8").on("data", chunk => { stderr = (stderr + chunk).slice(-32_768) })
@@ -121,25 +121,26 @@ export async function openLiveElectron(display, { lab, identity, signal, log = l
       tenantId: lab.tenantId, tenantName: identity.tenantName, userEmail: lab.upn, userDisplayName: identity.adminDisplayName,
       verifiedDomains: identity.verifiedDomains, domainPrefixes: identity.domainPrefixes, maskGuids: true,
     }) })
-    // Member names become a neutral placeholder; the overlay only knows one person alias.
-    if (identity.peopleNames.length) {
-      await context.addInitScript(names => {
-        const pattern = new RegExp(names.map(name => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).sort((a, b) => b.length - a.length).join("|"), "g")
-        const scrub = (/** @type {Node} */ root) => {
-          const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
-          while (walker.nextNode()) {
-            const node = /** @type {Text} */ (walker.currentNode)
-            if (pattern.test(node.data)) node.data = node.data.replace(pattern, "Contoso User")
-            pattern.lastIndex = 0
-          }
+    // Member names become a neutral placeholder (the overlay only knows one person alias), and the tenant's
+    // avatar initials, a text node of their own, become Contoso's.
+    const initials = identity.tenantName.split(/\s+/).filter(Boolean).slice(0, 2).map(word => word[0]?.toUpperCase() ?? "").join("")
+    await context.addInitScript(({ names, initials }) => {
+      const pattern = names.length ? new RegExp(names.map(name => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).sort((a, b) => b.length - a.length).join("|"), "g") : undefined
+      const scrub = (/** @type {Node} */ root) => {
+        const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+        for (let node = root.nodeType === Node.TEXT_NODE ? root : walker.nextNode(); node; node = walker.nextNode()) {
+          const text = /** @type {Text} */ (node)
+          if (initials.length === 2 && text.data.trim() === initials) text.data = text.data.replace(initials, "CO")
+          if (pattern?.test(text.data)) text.data = text.data.replace(pattern, "Contoso User")
+          if (pattern) pattern.lastIndex = 0
         }
-        new MutationObserver(records => records.forEach(record => {
-          if (record.type === "characterData") scrub(/** @type {Node} */ (record.target.parentNode ?? record.target))
-          else record.addedNodes.forEach(scrub)
-        })).observe(document, { childList: true, subtree: true, characterData: true })
-        document.addEventListener("DOMContentLoaded", () => scrub(document.body))
-      }, identity.peopleNames)
-    }
+      }
+      new MutationObserver(records => records.forEach(record => {
+        if (record.type === "characterData") scrub(record.target)
+        else record.addedNodes.forEach(scrub)
+      })).observe(document, { childList: true, subtree: true, characterData: true })
+      document.addEventListener("DOMContentLoaded", () => scrub(document.body))
+    }, { names: identity.peopleNames, initials })
     await context.addInitScript(() => {
       const style = document.createElement("style")
       style.textContent = "*, *::before, *::after { caret-color: transparent !important; scroll-behavior: auto !important; }"
@@ -215,6 +216,15 @@ export async function startLabSignIn({ page, lab }, { clientId }) {
     await page.getByRole("button", { name: "Choose TenuVault app", exact: true }).click()
   }
   await page.getByRole("button", { name: "Sign in with Microsoft", exact: true }).first().click()
+}
+
+/**
+ * Accepts the once-per-tenant change disclaimer before recording, for scenarios whose subject is not the
+ * first change. FV-06 shows it on screen instead.
+ * @param {LiveHost} host
+ */
+export async function acceptChangeDisclaimer({ page, lab }) {
+  await page.evaluate(tenantId => /** @type {{ tenuvault: { disclaimer: { accept: (ids: string[]) => Promise<unknown> } } }} */ (/** @type {unknown} */ (window)).tenuvault.disclaimer.accept([tenantId]), lab.tenantId)
 }
 
 /** Adds the Pro key through the License API, before recording. @param {LiveHost} host */

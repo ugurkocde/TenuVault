@@ -3,6 +3,7 @@ import * as fv02 from "./fv-02-onboarding.mjs"
 import * as fv03 from "./fv-03-tenant-dashboard.mjs"
 import { loadFixture as loadFv04Fixture, runFv04Steps, scenario as fv04 } from "./fv-04-manual-backup.mjs"
 import * as fv05 from "./fv-05-scheduled-backups.mjs"
+import * as fv06 from "./fv-06-restore-copy.mjs"
 import { loadFixture as loadFv08Fixture, runFv08Steps, scenario as fv08 } from "./fv-08-alert-deliveries.mjs"
 import * as fv11 from "./fv-11-oib-deployment.mjs"
 import * as fv12 from "./fv-12-services-permissions.mjs"
@@ -84,6 +85,12 @@ export const SCENARIO_REGISTRY = Object.freeze([
     appRoute: "/portal/backup?tab=schedule",
     loadFixture: fv05.loadFixture,
     runSteps: fv05.runSteps,
+  },
+  {
+    spec: fv06.scenario,
+    docsSurface: "docs-site/src/content/docs/restore/index.md",
+    appRoute: "/portal/backup?tab=restore",
+    captureLive: fv06.capture,
   },
   {
     spec: fv08,
