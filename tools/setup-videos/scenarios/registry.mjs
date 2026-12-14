@@ -22,8 +22,11 @@ import * as fv18 from "./fv-18-change-reports.mjs"
 import * as fv38 from "./fv-38-backup-history.mjs"
 import * as fv40 from "./fv-40-stored-installers.mjs"
 import * as fv47 from "./fv-47-restore-write-history.mjs"
+import * as fv48 from "./fv-48-fleet-health.mjs"
+import * as fv49 from "./fv-49-app-appearance.mjs"
 import * as fv50 from "./fv-50-proxy-sign-in.mjs"
 import * as fv51 from "./fv-51-support-feedback.mjs"
+import * as fv52 from "./fv-52-background-tasks.mjs"
 import * as fv53 from "./fv-53-tenant-reconnect.mjs"
 
 /** @import { CaptureManifest, ScenarioRegistryEntry } from "../types.ts" */
@@ -208,6 +211,20 @@ export const SCENARIO_REGISTRY = Object.freeze([
     runSteps: fv47.runSteps,
   },
   {
+    spec: fv48.scenario,
+    docsSurface: "docs-site/src/content/docs/tenants.md#the-all-tenants-overview",
+    appRoute: "/portal/overview",
+    loadFixture: fv48.loadFixture,
+    runSteps: fv48.runSteps,
+  },
+  {
+    spec: fv49.scenario,
+    docsSurface: "docs-site/src/content/docs/settings.md#appearance",
+    appRoute: "/portal/settings?section=appearance",
+    loadFixture: fv49.loadFixture,
+    runSteps: fv49.runSteps,
+  },
+  {
     spec: fv50.scenario,
     docsSurface: "docs-site/src/content/docs/getting-started/requirements.md",
     appRoute: "/portal/settings?section=signin",
@@ -220,6 +237,13 @@ export const SCENARIO_REGISTRY = Object.freeze([
     appRoute: "/portal/settings?section=about",
     loadFixture: fv51.loadFixture,
     runSteps: fv51.runSteps,
+  },
+  {
+    spec: fv52.scenario,
+    docsSurface: "docs-site/src/content/docs/operations.md#run-a-review-now",
+    appRoute: "/portal/operations/health-review",
+    loadFixture: fv52.loadFixture,
+    runSteps: fv52.runSteps,
   },
   {
     spec: fv53.scenario,
