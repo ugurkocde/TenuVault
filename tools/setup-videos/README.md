@@ -75,7 +75,7 @@ No video is recorded in GitHub Actions. Videos are made on a developer machine, 
 ```bash
 node tools/setup-videos/local.mjs record FV-04 FV-05   # record, edit and verify into .video-runs/<run>/
 node tools/setup-videos/local.mjs publish              # upload the latest run and update walkthroughs.json
-node tools/setup-videos/local.mjs check                # tool tests, every offline scenario in both ratios, FV-01 parity
+node tools/setup-videos/local.mjs check                # tool tests, every offline scenario (16:9, plus 9:16 where the scenario defines a vertical cut), FV-01 parity
 node tools/setup-videos/local.mjs secrets              # store the FV-01 and Blob credentials in the keychain
 ```
 

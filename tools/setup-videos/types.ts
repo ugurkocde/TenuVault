@@ -94,6 +94,8 @@ export interface ScenarioSpec {
   verticalCut?: VerticalCutSpec
   mandatoryMasks?: MaskAnchor[]
   expectedDialogs?: string[]
+  /** Exact on-screen phrases the capture guard would refuse but this walkthrough shows on purpose, such as a trial offer. */
+  expectedPrompts?: string[]
 }
 
 export interface ScenarioRegistryEntry {

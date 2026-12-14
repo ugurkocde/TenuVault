@@ -36,8 +36,13 @@ if [ "$mode" = check ]; then
     cap=/tmp/check/capture/$id pub=/tmp/check/publish/$id ev=/tmp/check/evidence/$id
     cli record "$id" --out "$cap"
     cli edit "$id" --manifest "$cap/capture-manifest.json" --out "$pub" --aspect 16:9
-    cli cut-vertical "$id" --manifest "$cap/capture-manifest.json" --out "$pub"
-    for aspect in 16:9 9:16; do
+    aspects="16:9"
+    # Only scenarios whose spec enables a vertical cut get the 9:16 export.
+    if node --input-type=module -e "const { findScenarioEntry } = await import('./tools/setup-videos/scenarios/registry.mjs'); process.exit(findScenarioEntry(process.argv[1])?.spec.verticalCut?.enabled ? 0 : 1)" "$id"; then
+      cli cut-vertical "$id" --manifest "$cap/capture-manifest.json" --out "$pub"
+      aspects="16:9 9:16"
+    fi
+    for aspect in $aspects; do
       r="$ev/${aspect/:/x}"
       cli verify "$id" --dir "$pub" --manifest "$cap/capture-manifest.json" --aspect "$aspect" \
         --desktop-still "$r/desktop-embed.png" --mobile-still "$r/mobile-embed.png" \
