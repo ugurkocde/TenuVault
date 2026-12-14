@@ -1,5 +1,6 @@
 import { ADMIN_GROUP, RUN_TAG, SetupError, assertResourceGroupAbsent, confirmResourceGroup } from "./azure-env.mjs"
 import { pause, smoothClick, smoothFill, smoothScrollTo } from "./overlay.mjs"
+import { retry } from "./retry.mjs"
 
 const role = (type, name) => frame => frame.getByRole(type, { name, exact: typeof name === "string" })
 const named = name => frame => frame.getByLabel(name, { exact: typeof name === "string" })
@@ -57,19 +58,20 @@ export function portalControls(page, { onArrive, captions = true } = {}) {
     // Portal lists re-render while results load, which detaches a matched element. Find it
     // again and retry before giving up.
     click: async (label, ...candidates) => {
-      let lastError
-      for (let attempt = 1; attempt <= 3; attempt++) {
-        const locator = await find(label, { enabled: true }, ...candidates)
-        try {
+      let tapping = false
+      const retryable = error => tapping && !(error instanceof SetupError)
+      try {
+        await retry(async () => {
+          tapping = false
+          const locator = await find(label, { enabled: true }, ...candidates)
+          tapping = true
           await tap(locator)
-          return
-        } catch (error) {
-          if (error instanceof SetupError) throw error
-          lastError = error
-          await pause(800)
-        }
+        }, { attempts: 3, delayMs: 800, retryable })
+      } catch (error) {
+        if (!retryable(error)) throw error
+        await pause(800)
+        throw new SetupError(`Azure Portal could not click ${label} (${error?.name ?? "error"}).`)
       }
-      throw new SetupError(`Azure Portal could not click ${label} (${lastError?.name ?? "error"}).`)
     },
     fill: async (label, value, ...candidates) => {
       const locator = await find(label, { enabled: true }, ...candidates)

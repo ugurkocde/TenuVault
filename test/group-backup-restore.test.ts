@@ -27,45 +27,24 @@ import { BACKUP_ASSIGNED_GROUPS_FILE, BACKUP_CONTAINER, BACKUP_FORMAT_VERSION, l
 import { hasGroupReadPermission, hasGroupWritePermission } from "../src/shared/group-access"
 import {
   buildGroupCreatePayload, extractAssignmentGroupIds, groupCreateBlocker, parseAssignedGroupsFile, parseGroupResolutions, sanitizeMailNickname,
-  type AssignedGroupSnapshot, type AssignedGroupsFile,
+  type AssignedGroupsFile,
 } from "../src/shared/intune/assigned-groups"
 import { INTUNE_TYPES, type Item } from "../src/shared/intune/registry"
 import { memoryStore } from "./helpers"
-import { fixture, CLIENT, jwt, refusal, scriptedGraph, TENANT } from "./helpers/backup-fixture"
+import { fixture, CLIENT, jwt, scriptedGraph, TENANT } from "./helpers/backup-fixture"
+import { assignment, assignedGroupMembersPath, assignedGroupRoutes, DEVICE, DYNAMIC, dynamicGroup, groupDetail, NESTED, POLICY, policy, STATIC, staticGroup, USER } from "./helpers/assigned-group-fixture"
 
-const STATIC = "abcdef00-0000-0000-0000-000000000001"
-const DYNAMIC = "abcdef00-0000-0000-0000-000000000002"
 const LIVE = "abcdef00-0000-0000-0000-000000000003"
 const MISSING = "abcdef00-0000-0000-0000-000000000004"
 const UNSUPPORTED = "abcdef00-0000-0000-0000-000000000005"
 const TARGET = "abcdef00-0000-0000-0000-000000000006"
 const CREATED = "abcdef00-0000-0000-0000-000000000007"
-const USER = "abcdef00-0000-0000-0000-000000000008"
-const DEVICE = "abcdef00-0000-0000-0000-000000000009"
-const NESTED = "abcdef00-0000-0000-0000-000000000010"
 const BACKUP = "backup-2026-09-25-120000"
 const LARGE = "backup-large-2026-09-25-120000"
-const POLICY = "12345678-0000-0000-0000-000000000001"
 const POLICY_PATH = `${BACKUP}/DeviceConfigurations/Pilot.json`
 const V1 = { version: "v1.0" }
 const sha256 = (value: string | Buffer) => createHash("sha256").update(value).digest("hex")
 const grant = (...scopes: string[]) => ({ kind: "delegated" as const, permissions: new Set(scopes) })
-const assignment = (groupId: string, type = "groupAssignmentTarget") => ({
-  target: { "@odata.type": `#microsoft.graph.${type}`, groupId },
-})
-const policy = (...ids: string[]): Item => ({
-  id: POLICY, displayName: "Pilot policy", "@odata.type": "#microsoft.graph.windows10CustomConfiguration", omaSettings: [],
-  assignments: ids.map(id => assignment(id)),
-})
-const staticGroup: AssignedGroupSnapshot = {
-  id: STATIC, displayName: "Pilot Devices", description: null, mailNickname: "Pilot.Devices",
-  securityEnabled: true, mailEnabled: false, groupTypes: [],
-  members: [{ id: USER, type: "user" }, { id: DEVICE, type: "device" }, { id: NESTED, type: "group" }],
-}
-const dynamicGroup: AssignedGroupSnapshot = {
-  ...staticGroup, id: DYNAMIC, displayName: "Pilot's Dynamic Devices", mailNickname: null, members: undefined,
-  groupTypes: ["DynamicMembership"], membershipRule: '(device.deviceOSType -eq "Windows")', membershipRuleProcessingState: "Paused",
-}
 const unsupported = { ...staticGroup, id: UNSUPPORTED, displayName: "Synced Devices", onPremisesSyncEnabled: true }
 const file: AssignedGroupsFile = { version: 2, capturedAt: "2026-09-25T12:00:00Z", groups: { [STATIC]: staticGroup, [DYNAMIC]: dynamicGroup, [UNSUPPORTED]: unsupported } }
 const fileBody = JSON.stringify(file, null, 2)
@@ -139,23 +118,10 @@ it("compacts metadata before refusing a manifest over the reader byte budget", (
 })
 
 const captureScope = { excluded: INTUNE_TYPES.filter(type => !["Apps", "DeviceConfigurations"].includes(type.folder)).map(type => type.folder) }
-const groupDetail = (id: string) => `/v1.0/groups/${id}?$select=id,displayName,description,mailNickname,securityEnabled,mailEnabled,groupTypes,membershipRule,membershipRuleProcessingState,onPremisesSyncEnabled`
 function captureFixture(token?: string, deny = false, denyMembers = false, overrides: Record<string, unknown> = {}) {
-  return fixture(scriptedGraph({
-    "/beta/deviceManagement/deviceConfigurations": { value: [{ id: POLICY, displayName: "Pilot policy" }] },
-    [`/beta/deviceManagement/deviceConfigurations/${POLICY}?$expand=assignments`]: { ...policy(STATIC, DYNAMIC), assignments: [{ id: "include", ...assignment(STATIC) }, { id: "exclude", ...assignment(DYNAMIC, "exclusionGroupAssignmentTarget") }] },
-    "/beta/deviceAppManagement/mobileApps": { value: [{ id: "app", displayName: "Pilot app" }] },
-    "/beta/deviceAppManagement/mobileApps/app?$expand=assignments,categories": { id: "app", displayName: "Pilot app", assignments: [{ id: "include", ...assignment(STATIC) }], categories: [] },
-    "/beta/deviceAppManagement/mobileApps/app/relationships": { value: [] },
-    [groupDetail(STATIC)]: deny ? refusal(403, "Forbidden", "Forbidden") : { ...staticGroup, members: undefined },
-    [groupDetail(DYNAMIC)]: deny ? refusal(403, "Forbidden", "Forbidden") : dynamicGroup,
-    [`/v1.0/groups/${STATIC}/members?$select=id&$top=999`]: denyMembers ? refusal(403, "Forbidden", "Forbidden") : {
-      value: [{ id: NESTED, "@odata.type": "#microsoft.graph.group" }, { id: USER, "@odata.type": "#microsoft.graph.user" }],
-      "@odata.nextLink": `https://graph.microsoft.com/v1.0/groups/${STATIC}/members?$select=id&$top=999&$skiptoken=next`,
-    },
-    [`/v1.0/groups/${STATIC}/members?$select=id&$top=999&$skiptoken=next`]: { value: [{ id: DEVICE, "@odata.type": "#microsoft.graph.device" }] },
-    ...overrides,
-  }), { services: () => ({ services: ["intune"] }), ...(token ? { getToken: async () => token } : {}), concurrency: 1 })
+  return fixture(scriptedGraph({ ...assignedGroupRoutes(deny, denyMembers), ...overrides }), {
+    services: () => ({ services: ["intune"] }), ...(token ? { getToken: async () => token } : {}), concurrency: 1,
+  })
 }
 
 describe("BackupEngine and archives", () => {
@@ -209,7 +175,7 @@ describe("BackupEngine and archives", () => {
 
   it.each([10_000, 10_001])("counts membership as partial only if unique members exceed the limit (%i)", async count => {
     const member = (i: number) => ({ id: `10000000-0000-4000-8000-${String(i).padStart(12, "0")}`, "@odata.type": "#microsoft.graph.user" })
-    const path = `/v1.0/groups/${STATIC}/members?$select=id&$top=999`
+    const path = assignedGroupMembersPath
     const f = captureFixture(undefined, false, false, {
       [path]: { value: Array.from({ length: 10_000 }, (_, i) => member(i)), "@odata.nextLink": `https://graph.microsoft.com${path}&$skiptoken=last` },
       [path + "&$skiptoken=last"]: { value: [member(count - 1)] },

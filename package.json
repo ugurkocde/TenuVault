@@ -18,7 +18,7 @@
     "prepreview": "node scripts/install-electron.mjs",
     "preview": "electron-vite preview",
     "typecheck": "tsc --noEmit",
-    "lint": "oxlint",
+    "lint": "oxlint --deny-warnings",
     "test": "node scripts/test-app-backup-helper.mjs && vitest run",
     "test:coverage": "vitest run --coverage",
     "dist": "node scripts/build-mcp-bridge.mjs --all-arches && npm run build && electron-builder --config electron-builder.config.cjs --publish never",

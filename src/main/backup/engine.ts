@@ -1373,8 +1373,9 @@ export class BackupEngine {
                   }
                   if (members.size === memberLimit && group.membersIncomplete) break
                 }
-              } catch {
+              } catch (error) {
                 network.signal.throwIfAborted()
+                if (signInEnded(error)) throw error
                 group.membersIncomplete = true
               }
               group.members = [...members.values()].sort((a, b) => a.id.localeCompare(b.id))
@@ -1385,6 +1386,7 @@ export class BackupEngine {
             groups[id] = group
           } catch (error) {
             network.signal.throwIfAborted()
+            if (signInEnded(error)) throw error
             if (error instanceof GraphError && error.status === 403) {
               refused = true
               warn("Microsoft Graph refused access to referenced Entra groups. Add GroupMember.Read.All (or Group.Read.All) to capture all assigned group snapshots.")
