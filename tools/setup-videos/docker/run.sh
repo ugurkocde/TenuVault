@@ -73,7 +73,7 @@ for id in "$@"; do
   [[ "$id" =~ ^FV-[0-9]{2}$ ]] || { echo "Invalid scenario ID: $id" >&2; exit 2; }
   line=$(cli list | awk -v id="$id" '$1 == id')
   [ -n "$line" ] || { echo "$id is not a registered scenario" >&2; exit 2; }
-  docs_file=$(awk '{ print $NF }' <<< "$line")
+  docs_surface=$(awk '{ print $NF }' <<< "$line")
   scenario_mode=$(awk '{ for (i = 1; i <= NF; i++) if ($i ~ /^\(.*\)$/) print $i }' <<< "$line")
   live=false
   if [ "$scenario_mode" != "(fixture)" ]; then
@@ -104,7 +104,7 @@ for id in "$@"; do
     cli verify "$id" --dir "$pub" --manifest "$cap/capture-manifest.json" --aspect 16:9 \
       --desktop-still "$ev/desktop-embed.png" --mobile-still "$ev/mobile-embed.png" \
       --desktop-cues-dir "$ev/desktop-cues" --mobile-cues-dir "$ev/mobile-cues"
-    node tools/setup-videos/publish.mjs describe "$pub" "$id" "$docs_file"
+    node tools/setup-videos/publish.mjs describe "$pub" "$id" "$docs_surface"
   )
   status=$?
   set -e

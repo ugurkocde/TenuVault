@@ -3,7 +3,9 @@ import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
 import starlightLinksValidator from 'starlight-links-validator';
 import starlightLlmsTxt from 'starlight-llms-txt';
+import { rehypeHeadingIds } from '@astrojs/markdown-remark';
 import rehypeTableWrap from './src/plugins/rehype-table-wrap.mjs';
+import rehypeWalkthroughs from './src/plugins/rehype-walkthroughs.mjs';
 import remarkFaq from './src/plugins/remark-faq.mjs';
 
 export default defineConfig({
@@ -13,7 +15,8 @@ export default defineConfig({
 	redirects: { '/': '/getting-started/', '/sync': '/copy-to-tenants/' },
 	markdown: {
 		remarkPlugins: [remarkFaq],
-		rehypePlugins: [rehypeTableWrap],
+		// Heading ids first, so section walkthroughs can find their heading.
+		rehypePlugins: [rehypeHeadingIds, rehypeTableWrap, rehypeWalkthroughs],
 	},
 	integrations: [
 		starlight({

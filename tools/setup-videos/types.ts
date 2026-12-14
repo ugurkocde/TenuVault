@@ -100,6 +100,7 @@ export interface ScenarioSpec {
 
 export interface ScenarioRegistryEntry {
   spec: ScenarioSpec
+  /** The docs page, with #heading-id to place the video under a section instead of the page title. */
   docsSurface: string
   appRoute?: string
   readOnly?: boolean

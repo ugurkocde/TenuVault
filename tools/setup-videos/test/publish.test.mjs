@@ -49,7 +49,15 @@ test("describe reads the landscape timeline and maps the docs page", () => {
   assert.equal(descriptor.docsFile, "src/content/docs/backups/index.md")
   assert.equal(descriptor.disclosureBadge, "Desktop demo")
   assert.deepEqual(descriptor.files, { video: "manual-backup.mp4", captions: "manual-backup.vtt", poster: "manual-backup-poster.png", transcript: "manual-backup-transcript.md" })
+  assert.equal(descriptor.docsSection, undefined)
   assert.equal(describeExport(exportDir({ disclosure: false }), "FV-04", "docs-site/src/content/docs/backups/index.md").disclosureBadge, undefined)
+})
+
+test("describe maps a #heading suffix to the section the video sits under", () => {
+  const descriptor = describeExport(exportDir(), "FV-30", "docs-site/src/content/docs/governance.md#conflicts-and-hygiene")
+  assert.equal(descriptor.docsFile, "src/content/docs/governance.md")
+  assert.equal(descriptor.docsSection, "conflicts-and-hygiene")
+  assert.throws(() => validateDescriptor({ ...descriptor, docsSection: "Conflicts and hygiene" }), /docsSection/)
 })
 
 test("descriptors reject paths outside the export and pages outside the docs", () => {
@@ -100,11 +108,15 @@ test("publish fails when the store would break captions", async () => {
   await assert.rejects(publishWalkthrough({ dir, ...store, log: () => {} }), /CORS/)
 })
 
-test("the manifest replaces entries by id and keeps one walkthrough per page", () => {
-  const entry = (id, docsFile, title = id) => ({ id, docsFile, title })
+test("the manifest replaces entries by id and keeps one walkthrough per place", () => {
+  const entry = (id, docsFile, title = id, docsSection) => ({ id, docsFile, title, ...(docsSection ? { docsSection } : {}) })
   const merged = mergeManifest({ version: 1, walkthroughs: [entry("FV-05", "src/content/docs/b.md"), entry("FV-04", "src/content/docs/a.md", "old")] }, [entry("FV-04", "src/content/docs/a.md", "new")])
   assert.deepEqual(merged.walkthroughs.map(item => `${item.id} ${item.title}`), ["FV-04 new", "FV-05 FV-05"])
   assert.throws(() => mergeManifest(merged, [entry("FV-08", "src/content/docs/a.md")]), /one walkthrough/)
+  // Sections of a page each hold their own walkthrough, next to the one under the title.
+  const sections = mergeManifest(merged, [entry("FV-30", "src/content/docs/a.md", "x", "one"), entry("FV-31", "src/content/docs/a.md", "y", "two")])
+  assert.equal(sections.walkthroughs.length, 4)
+  assert.throws(() => mergeManifest(sections, [entry("FV-32", "src/content/docs/a.md", "z", "one")]), /a\.md#one/)
   assert.deepEqual(mergeManifest(undefined, []), { version: 1, walkthroughs: [] })
 })
 

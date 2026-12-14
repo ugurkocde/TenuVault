@@ -1,7 +1,7 @@
 /**
  * Publishes reviewed setup walkthrough videos to Vercel Blob and records them in the docs manifest.
  *
- *   node tools/setup-videos/publish.mjs describe <export dir> <scenario id> <docs file>
+ *   node tools/setup-videos/publish.mjs describe <export dir> <scenario id> <docs file[#section]>
  *   node tools/setup-videos/publish.mjs publish <dir of export dirs> <manifest path>
  *
  * Normally run through local.mjs, which records in the Linux container and publishes from the host.
@@ -27,6 +27,8 @@ const CONTENT_TYPES = { video: "video/mp4", captions: "text/vtt", poster: "image
 const EXTENSIONS = { video: ".mp4", captions: ".vtt", poster: ".png" }
 const SLUG = /^[a-z0-9][a-z0-9-]*$/
 const DOCS_FILE = /^src\/content\/docs\/[a-z0-9/_-]+\.mdx?$/
+// A heading id on the page, as Astro generates it. Without one the video sits under the page title.
+const DOCS_SECTION = /^[a-z0-9][a-z0-9-]*$/
 
 export function validateDescriptor(value) {
   const fail = (reason) => { throw new Error(`Invalid ${DESCRIPTOR}${value?.id ? ` for ${value.id}` : ""}: ${reason}`) }
@@ -35,6 +37,7 @@ export function validateDescriptor(value) {
   if (!SLUG.test(value.slug ?? "")) fail("slug must be lowercase letters, digits and hyphens")
   if (typeof value.title !== "string" || !value.title.trim()) fail("title is missing")
   if (!DOCS_FILE.test(value.docsFile ?? "")) fail("docsFile must be a page under src/content/docs")
+  if (value.docsSection !== undefined && !DOCS_SECTION.test(value.docsSection)) fail("docsSection must be a heading id such as conflicts-and-hygiene")
   if (!["16:9", "9:16"].includes(value.aspectRatio)) fail("aspectRatio must be 16:9 or 9:16")
   for (const key of ["disclosureBadge", "disclosureLine"]) {
     if (value[key] !== undefined && typeof value[key] !== "string") fail(`${key} must be text`)
@@ -48,8 +51,12 @@ export function validateDescriptor(value) {
   return value
 }
 
-/** Builds walkthrough.json for a landscape export written by `tools/setup-videos/cli.mjs edit`. */
-export function describeExport(dir, id, docsFile) {
+/**
+ * Builds walkthrough.json for a landscape export written by `tools/setup-videos/cli.mjs edit`.
+ * docsSurface is a docs page, optionally with #heading-id to place the video under that section.
+ */
+export function describeExport(dir, id, docsSurface) {
+  const [docsFile, docsSection] = docsSurface.split("#")
   const timelines = readdirSync(dir).filter(name => name.endsWith("-timeline.json") && !name.endsWith("-vertical-timeline.json"))
   if (timelines.length !== 1) throw new Error(`${dir} must hold exactly one landscape timeline, found ${timelines.length}`)
   const slug = timelines[0].slice(0, -"-timeline.json".length)
@@ -59,6 +66,7 @@ export function describeExport(dir, id, docsFile) {
     slug,
     title: timeline.title,
     docsFile: docsFile.replace(/^docs-site\//, ""),
+    ...(docsSection ? { docsSection } : {}),
     aspectRatio: "16:9",
     ...(timeline.disclosure ? { disclosureBadge: timeline.disclosure.badgeText, disclosureLine: timeline.disclosure.transcriptLine } : {}),
     files: { video: `${slug}.mp4`, captions: `${slug}.vtt`, poster: `${slug}-poster.png`, transcript: `${slug}-transcript.md` },
@@ -144,6 +152,7 @@ export async function publishWalkthrough({ dir, blob, fetchImpl, now = new Date(
     id: descriptor.id,
     title: descriptor.title,
     docsFile: descriptor.docsFile,
+    ...(descriptor.docsSection ? { docsSection: descriptor.docsSection } : {}),
     aspectRatio: descriptor.aspectRatio,
     videoUrl: urls.video,
     posterUrl: urls.poster,
@@ -156,14 +165,20 @@ export async function publishWalkthrough({ dir, blob, fetchImpl, now = new Date(
   }
 }
 
-/** Replaces entries with the same id, keeps the rest and refuses two videos for one docs page. */
+export const docsTarget = (item) => item.docsSection ? `${item.docsFile}#${item.docsSection}` : item.docsFile
+
+/**
+ * Replaces entries with the same id, keeps the rest and refuses two videos for one place: a page holds
+ * one walkthrough under its title and one under each section heading.
+ */
 export function mergeManifest(manifest, entries) {
   const walkthroughs = [...(manifest?.walkthroughs ?? []).filter(item => !entries.some(entry => entry.id === item.id)), ...entries]
     .sort((a, b) => a.id.localeCompare(b.id))
-  const pages = new Map()
+  const places = new Map()
   for (const item of walkthroughs) {
-    if (pages.has(item.docsFile)) throw new Error(`${item.id} and ${pages.get(item.docsFile)} both target ${item.docsFile}. A docs page holds one walkthrough.`)
-    pages.set(item.docsFile, item.id)
+    const place = docsTarget(item)
+    if (places.has(place)) throw new Error(`${item.id} and ${places.get(place)} both target ${place}. A page holds one walkthrough under its title and one per section.`)
+    places.set(place, item.id)
   }
   return { version: 1, walkthroughs }
 }
@@ -196,15 +211,15 @@ export async function blobClient(token) {
 }
 
 export function summary(entries) {
-  return ["## Published walkthrough videos", "", ...entries.map(entry => `- ${entry.id} ${entry.title} on \`${entry.docsFile}\`: ${entry.videoUrl}`), ""].join("\n")
+  return ["## Published walkthrough videos", "", ...entries.map(entry => `- ${entry.id} ${entry.title} on \`${docsTarget(entry)}\`: ${entry.videoUrl}`), ""].join("\n")
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [command, ...args] = process.argv.slice(2)
   if (command === "describe") {
-    const [dir, id, docsFile] = args
-    if (!dir || !id || !docsFile) throw new Error("Usage: publish.mjs describe <export dir> <scenario id> <docs file>")
-    writeFileSync(join(dir, DESCRIPTOR), JSON.stringify(describeExport(dir, id, docsFile), null, 2) + "\n")
+    const [dir, id, docsSurface] = args
+    if (!dir || !id || !docsSurface) throw new Error("Usage: publish.mjs describe <export dir> <scenario id> <docs file[#section]>")
+    writeFileSync(join(dir, DESCRIPTOR), JSON.stringify(describeExport(dir, id, docsSurface), null, 2) + "\n")
   } else if (command === "publish") {
     const [root, manifestPath] = args
     if (!root || !manifestPath) throw new Error("Usage: publish.mjs publish <dir of export dirs> <manifest path>")

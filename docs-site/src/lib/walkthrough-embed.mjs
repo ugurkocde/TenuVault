@@ -183,6 +183,9 @@ export const WALKTHROUGH_EMBED_STYLES = `
 
 export const WALKTHROUGH_EMBED_SCRIPT = `
 (() => {
+  // Runs where it is included and again once the page has parsed, so players further down the page,
+  // such as one under a section heading, are set up too. Ready players are skipped.
+  const setUp = () => {
   for (const embed of document.querySelectorAll(".tv-walkthrough:not([data-walkthrough-ready])")) {
     const video = embed.querySelector("video");
     const track = video.textTracks[0];
@@ -287,6 +290,9 @@ export const WALKTHROUGH_EMBED_SCRIPT = `
     });
     for (const event of ["play", "pause", "ended"]) video.addEventListener(event, syncPlayback);
   }
+  };
+  setUp();
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", setUp, { once: true });
 })();
 `
 

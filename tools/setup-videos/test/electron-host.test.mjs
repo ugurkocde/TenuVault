@@ -168,7 +168,7 @@ test("scenario registry exposes the executable Batch 1 walkthroughs", () => {
   const laterIds = SCENARIO_REGISTRY.map(({ spec }) => spec.id).filter(id => id !== "FV-01" && !batchIds.includes(id))
   assert.ok(laterIds.length > 0)
   for (const id of laterIds) assert.equal(getExecutableScenario(id).spec.mode, "fixture", id)
-  // One walkthrough per docs page.
+  // One walkthrough per docs page or section.
   const surfaces = SCENARIO_REGISTRY.map(({ docsSurface }) => docsSurface)
   assert.equal(new Set(surfaces).size, surfaces.length)
   const backup = getExecutableScenario("FV-04")
@@ -193,7 +193,7 @@ test("scenario registry exposes the executable Batch 1 walkthroughs", () => {
 test("scenario registry exposes the operations and app walkthroughs", () => {
   for (const id of ["FV-18", "FV-47", "FV-50", "FV-51", "FV-53"]) {
     const entry = getExecutableScenario(id)
-    assert.match(entry.docsSurface, /^docs-site\/src\/content\/docs\/.+\.mdx?$/)
+    assert.match(entry.docsSurface, /^docs-site\/src\/content\/docs\/.+\.mdx?(#[a-z0-9-]+)?$/)
     assert.ok(entry.appRoute)
     assert.equal(typeof entry.loadFixture, "function")
     assert.equal(typeof entry.runSteps, "function")
@@ -202,10 +202,21 @@ test("scenario registry exposes the operations and app walkthroughs", () => {
   }
 })
 
-test("each walkthrough has its own existing docs page", () => {
-  const pages = SCENARIO_REGISTRY.map(entry => entry.docsSurface)
-  assert.equal(new Set(pages).size, pages.length)
-  for (const page of pages) assert.ok(existsSync(join(repoRoot, page)), page)
+// The heading id Astro gives a markdown heading (github-slugger), for the plain headings the docs use.
+const headingId = (text) => text.replace(/`/g, "").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").trim().toLowerCase()
+  .replace(/[^a-z0-9 _-]/g, "").replace(/ /g, "-")
+
+test("each walkthrough has its own place on an existing docs page", async () => {
+  const surfaces = SCENARIO_REGISTRY.map(entry => entry.docsSurface)
+  assert.equal(new Set(surfaces).size, surfaces.length)
+  for (const surface of surfaces) {
+    const [page, section] = surface.split("#")
+    assert.ok(existsSync(join(repoRoot, page)), page)
+    if (!section) continue
+    const headings = (await readFile(join(repoRoot, page), "utf8")).split("\n").filter(line => /^#{2,4} /.test(line))
+      .map(line => headingId(line.replace(/^#+ /, "")))
+    assert.ok(headings.includes(section), `${surface}: no heading with that id`)
+  }
 })
 
 test("baseline and framework walkthroughs run offline with internal vertical cuts", () => {

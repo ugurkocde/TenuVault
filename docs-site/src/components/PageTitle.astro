@@ -3,11 +3,15 @@
 // The id must stay "_top": Starlight's skip link and table of contents point at it.
 import oibMark from "../assets/oib-mark.svg?raw";
 import WalkthroughVideo from "./WalkthroughVideo.astro";
-import { walkthroughFor } from "../lib/walkthroughs";
+import { hasSectionWalkthroughs, walkthroughFor } from "../lib/walkthroughs";
+import { WALKTHROUGH_EMBED_SCRIPT, WALKTHROUGH_EMBED_STYLES } from "../lib/walkthrough-embed.mjs";
 const route = Astro.locals.starlightRoute;
 const { title, description } = route.entry.data;
-// Published with tools/setup-videos/local.mjs publish. A page shows at most one walkthrough.
+// Published with tools/setup-videos/local.mjs publish. A page shows at most one walkthrough under its
+// title; section walkthroughs are placed under their headings by src/plugins/rehype-walkthroughs.mjs
+// and use the player styles and script included here.
 const walkthrough = walkthroughFor(route.entry.filePath);
+const sectionPlayers = !walkthrough && hasSectionWalkthroughs(route.entry.filePath);
 // The OpenIntuneBaseline page carries the OIB glyph, drawn in the title colour.
 const showOibMark = route.entry.id.replace(/\.mdx?$/, "") === "baselines/quick-start";
 ---
@@ -28,6 +32,12 @@ const showOibMark = route.entry.id.replace(/\.mdx?$/, "") === "baselines/quick-s
 			showTranscript={false}
 		/>
 	</div>
+)}
+{sectionPlayers && (
+	<>
+		<style is:inline set:html={WALKTHROUGH_EMBED_STYLES}></style>
+		<script is:inline set:html={WALKTHROUGH_EMBED_SCRIPT}></script>
+	</>
 )}
 
 <style>
