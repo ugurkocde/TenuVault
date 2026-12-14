@@ -11,6 +11,16 @@
  * No value is ever printed or passed as a process argument.
  */
 import { chromium } from "playwright"
+import { retry } from "./retry.mjs"
+
+/** A throttled or failed Graph response worth another attempt. */
+class TransientGraphError extends Error {
+  /** @param {Response} response */
+  constructor(response) {
+    super("Graph HTTP " + response.status)
+    this.response = response
+  }
+}
 
 /** @typedef {{ tenantId: string, clientId: string, clientSecret: string, upn: string, password: string, licenseKey?: string, appClientId?: string, installId?: string }} LabCredentials */
 /** @typedef {{ tenantName: string, verifiedDomains: string[], domainPrefixes: string[], adminDisplayName: string, peopleNames: string[] }} LabIdentity */
@@ -47,21 +57,20 @@ export function labGraph(lab) {
   }
   /** @param {string} method @param {string} path @param {unknown} [body] @param {{ version?: string, allow404?: boolean }} [options] */
   const request = async (method, path, body, { version = "beta", allow404 = false } = {}) => {
-    for (let attempt = 0; ; attempt++) {
-      const response = await fetch(`https://graph.microsoft.com/${version}${path}`, {
+    const response = await retry(async () => {
+      const result = await fetch(`https://graph.microsoft.com/${version}${path}`, {
         method, headers: { authorization: "Bearer " + await accessToken(), "content-type": "application/json" },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       })
-      if (allow404 && response.status === 404) return undefined
-      if ((response.status === 429 || response.status >= 500) && attempt < 4) {
-        await new Promise(resolve => setTimeout(resolve, 2000 * (attempt + 1)))
-        continue
-      }
-      const text = await response.text()
-      // Error bodies can echo IDs from the request path, never secrets; keep them short.
-      if (!response.ok) throw new Error(`Graph ${method} ${path.split("?")[0]} failed: HTTP ${response.status} ${text.slice(0, 300)}`)
-      return text ? JSON.parse(text) : undefined
-    }
+      if (result.status === 429 || result.status >= 500) throw new TransientGraphError(result)
+      return result
+    }, { attempts: 5, delayMs: 4000, retryable: error => error instanceof TransientGraphError })
+      .catch(error => { if (error instanceof TransientGraphError) return error.response; throw error })
+    if (allow404 && response.status === 404) return undefined
+    const text = await response.text()
+    // Error bodies can echo IDs from the request path, never secrets; keep them short.
+    if (!response.ok) throw new Error(`Graph ${method} ${path.split("?")[0]} failed: HTTP ${response.status} ${text.slice(0, 300)}`)
+    return text ? JSON.parse(text) : undefined
   }
   /** @param {string} path */
   const list = async path => {

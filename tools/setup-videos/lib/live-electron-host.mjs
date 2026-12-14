@@ -19,6 +19,7 @@ import { setTimeout as delay } from "node:timers/promises"
 import { chromium } from "playwright"
 import { captureHostScenario, connectMain, repoRoot } from "./electron-host.mjs"
 import { completeMicrosoftFlow, isMicrosoftSignIn, labCredentials, labIdentity } from "./live-lab.mjs"
+import { retry } from "./retry.mjs"
 
 /** @import { Page } from "playwright" */
 /** @import { CaptureContext, CaptureHost } from "./electron-host.mjs" */
@@ -216,23 +217,21 @@ export async function onboardLabTenant(host, { clientId, licensed = false, first
   await page.getByRole("heading", { name: "Dashboard", exact: true }).waitFor({ timeout: 60_000 })
   // The tenant's name arrives after onboarding; until then the switcher says "New tenant".
   const named = page.locator('aside button[aria-label^="Switch tenant. Current: Contoso"]')
-  for (let attempt = 0; attempt < 3 && !await named.isVisible(); attempt++) {
-    await named.waitFor({ timeout: 20_000 }).catch(async () => { await page.reload({ waitUntil: "domcontentloaded" }) })
-  }
-  await named.waitFor({ timeout: 20_000 })
+  await retry(() => named.waitFor({ timeout: 20_000 }), {
+    attempts: 4, delayMs: 0, onRetry: () => page.reload({ waitUntil: "domcontentloaded" }).then(() => undefined),
+  })
   if (licensed && host.lab.licenseKey) await activateLicense(host)
   if (licensed) await expectPro(host)
 }
 
 /** Fails before recording when the lab tenant is not on Pro or MSP. @param {LiveHost} host */
 async function expectPro({ page }) {
-  for (let attempt = 0; attempt < 20; attempt++) {
+  await retry(async () => {
     const status = await page.evaluate(() => /** @type {{ tenuvault: { license: { status: () => Promise<any> } } }} */ (/** @type {unknown} */ (window)).tenuvault.license.status())
     const tenant = status?.tenants?.[0]
     if (tenant?.entitled && tenant.plan !== "community") return
-    if (attempt === 19) throw new Error("The lab tenant is not licensed for Pro: " + (tenant?.message ?? tenant?.trialRefusal ?? "no entitlement"))
-    await page.waitForTimeout(1500)
-  }
+    throw new Error("The lab tenant is not licensed for Pro: " + (tenant?.message ?? tenant?.trialRefusal ?? "no entitlement"))
+  }, { attempts: 20, delayMs: 1500 })
 }
 
 /** Starts the first sign-in; the watcher completes the Microsoft pages. @param {LiveHost} host @param {{ clientId?: string }} options */
