@@ -659,6 +659,20 @@ it("classifies refused upload authorization before dispatch", async () => {
   expect(fetcher).not.toHaveBeenCalled()
 })
 
+it("keeps an abort during upload authorization as the abort", async () => {
+  const fetcher = vi.fn<typeof fetch>()
+  const controller = new AbortController()
+  const authorizeUpload = vi.fn(async () => {
+    controller.abort()
+    throw new Error("connection changed")
+  })
+  const result = putRestoreBlock("https://example.blob.core.windows.net/file?sig=test", { comp: "block" },
+    Buffer.from("test"), fetcher, controller.signal, authorizeUpload)
+
+  await expect(result).rejects.toBe(controller.signal.reason)
+  expect(fetcher).not.toHaveBeenCalled()
+})
+
 it("uses the precondition helper to wrap existing errors in src/main", async () => {
   const root = join(import.meta.dirname, "../src/main")
   const helper = join(root, "api/network-error.ts")

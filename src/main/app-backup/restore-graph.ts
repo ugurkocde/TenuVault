@@ -77,6 +77,7 @@ export async function putRestoreBlock(sas: string, query: Record<string, string>
   try {
     await authorizeUpload?.()
   } catch (error) {
+    signal.throwIfAborted()
     throw asPrecondition(error)
   }
   signal.throwIfAborted()
