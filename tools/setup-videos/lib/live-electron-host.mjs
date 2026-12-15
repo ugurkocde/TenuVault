@@ -279,6 +279,32 @@ export async function activateLicense({ page, lab }) {
  * }} LiveDesktopOptions
  */
 
+/**
+ * Opens a live host, shows the window, runs scenario preparation, and closes the host if any step throws.
+ * @template {{ show: () => Promise<void>, close: () => Promise<void>, page: { evaluate: (fn: () => string) => Promise<string> } }} Host
+ * @param {{
+ *   open: () => Promise<Host>,
+ *   prepare: (host: Host, setup: unknown) => Promise<void>,
+ *   prepared: unknown,
+ *   log: (line: string) => void,
+ * }} options
+ * @returns {Promise<Host>}
+ */
+export async function openPreparedLiveHost({ open, prepare, prepared, log }) {
+  const host = await open()
+  try {
+    await host.show()
+    log("Preparing the app before recording.")
+    await prepare(host, prepared)
+    log("Prepared. Recording starts.")
+    if (process.env.TV_LIVE_DEBUG) log("DEBUG page text: " + (await host.page.evaluate(() => document.body.innerText)).replace(/\s+/g, " ").slice(0, 1500))
+    return host
+  } catch (error) {
+    await host.close().catch(() => {})
+    throw error
+  }
+}
+
 /** Records a live desktop scenario in the lab tenant, with setup before and cleanup after, always. @param {LiveDesktopOptions} options */
 export async function captureLiveDesktopScenario({ spec, outputDir, signal, setup, prepare, runSteps, cleanup }) {
   const lab = labCredentials()
@@ -293,12 +319,12 @@ export async function captureLiveDesktopScenario({ spec, outputDir, signal, setu
     return await captureHostScenario({
       spec, outputDir, signal, mode: "live", clockSeed: new Date().toISOString(),
       openHost: async (display, hostSignal) => {
-        host = await openLiveElectron(display, { lab, identity, signal: hostSignal, log })
-        await host.show()
-        log("Preparing the app before recording.")
-        await prepare(host, prepared)
-        log("Prepared. Recording starts.")
-        if (process.env.TV_LIVE_DEBUG) log("DEBUG page text: " + (await host.page.evaluate(() => document.body.innerText)).replace(/\s+/g, " ").slice(0, 1500))
+        host = await openPreparedLiveHost({
+          open: () => openLiveElectron(display, { lab, identity, signal: hostSignal, log }),
+          prepare,
+          prepared,
+          log,
+        })
         return host
       },
       runSteps: async context => {
