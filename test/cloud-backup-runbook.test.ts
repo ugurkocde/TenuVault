@@ -1654,6 +1654,13 @@ it.runIf(Boolean(pwsh))("fails closed when the profile scope is missing and reco
   })
 })
 
+it.runIf(Boolean(pwsh))("ignores TenuVaultExcludedFolders when running a backup profile", () => {
+  const script = fileURLToPath(new URL("./fixtures/cloud-backup/profile.ps1", import.meta.url))
+  const result = JSON.parse(execFileSync(pwsh!, ["-NoProfile", "-File", script, "-Scenario", "excluded-overlap"], { encoding: "utf8" }))
+  expect(result.reason).not.toContain("The configured scope leaves nothing to back up.")
+  expect(result.graphTokenResource).toBe("https://graph.microsoft.com/")
+})
+
 describe("cloud backup profile setup", () => {
   function run(scenario: string) {
     const script = fileURLToPath(new URL("./fixtures/cloud-backup/profile-setup.ps1", import.meta.url))
