@@ -1643,12 +1643,11 @@ it.runIf(Boolean(pwsh))("documents added and deleted role assignments with the s
   }
 })
 
-it.runIf(Boolean(pwsh))("fails closed when the profile scope is missing and records both statuses", () => {
+it.runIf(Boolean(pwsh))("fails closed when the profile scope is missing and records only the profile status", () => {
   const script = fileURLToPath(new URL("./fixtures/cloud-backup/profile.ps1", import.meta.url))
   const result = JSON.parse(execFileSync(pwsh!, ["-NoProfile", "-File", script], { encoding: "utf8" }))
   expect(result.reason).toContain("requires a non-empty TenuVaultProfileFolders-11111111-daily variable")
-  expect(result.blobs[cloudStatusBlobName(TENANT)]).toMatchObject({ LastStatus: "Failed" })
-  expect(result.blobs[cloudStatusBlobName(TENANT)]).not.toHaveProperty("Profile")
+  expect(result.blobs[cloudStatusBlobName(TENANT)]).toBeUndefined()
   expect(parseCloudStatus(result.blobs[cloudStatusBlobName(TENANT, "daily")], TENANT)).toMatchObject({
     profile: "daily", expectedEveryHours: 24, lastStatus: "Failed",
   })
