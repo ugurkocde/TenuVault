@@ -35,7 +35,8 @@ describe("FailedAttemptLog", () => {
     log.record({ tenantId: TENANT, runId: "desktop-conflict", trigger: "manual", message: "A different backup is already running for this tenant." })
     log.record({ tenantId: OTHER, trigger: "tray", message: "Not backed up: a license is required." })
 
-    const restarted = new FailedAttemptLog(store)
+    // The test's clock, not the real one: the attempts would otherwise age out of the retention window.
+    const restarted = new FailedAttemptLog(store, () => now)
     expect(restarted.list(TENANT)).toEqual([
       { at: "2026-10-17T02:00:00.000Z", tenantId: TENANT, runId: "desktop-conflict", trigger: "manual", message: "A different backup is already running for this tenant." },
       { at: "2026-10-16T02:00:00.000Z", tenantId: TENANT, runId: expect.stringMatching(/^refused-/), trigger: "scheduled", message: "Sign in again." },
