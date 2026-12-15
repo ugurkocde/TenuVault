@@ -372,8 +372,10 @@ const listFilters = (filters: string[]) => filters.join("; ")
 
 /** Policies whose type takes no All users or All devices target: they get only the groups. */
 function builtInLines(spec: OibAssignmentSpec, targets: AssignmentTargets): string[] {
-  const unmarked = (scope: "device" | "user") => spec.unmarked === "both" || spec.unmarked === scope ? targets.noBuiltIn.unmarked : 0
-  const count = (spec.allDevices ? targets.noBuiltIn.device + unmarked("device") : 0) + (spec.allUsers ? targets.noBuiltIn.user + unmarked("user") : 0)
+  const reaches = (scope: "device" | "user") => spec.unmarked === "both" || spec.unmarked === scope
+  // An unmarked policy counts once, even when it would get both built-in targets.
+  const unmarked = (spec.allDevices && reaches("device")) || (spec.allUsers && reaches("user")) ? targets.noBuiltIn.unmarked : 0
+  const count = (spec.allDevices ? targets.noBuiltIn.device : 0) + (spec.allUsers ? targets.noBuiltIn.user : 0) + unmarked
   return count ? [`${count === 1 ? "1 policy takes" : `${count} policies take`} no All users or All devices target (app protection or Windows update profiles), so ${count === 1 ? "it gets" : "they get"} only the chosen groups`] : []
 }
 

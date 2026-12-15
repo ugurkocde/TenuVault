@@ -220,6 +220,11 @@ export interface PolicyAssignments {
   filter?: OibFilterChoice
   /** What was left out, in words: unsupported exclusions or filters. */
   notes: string[]
+  /**
+   * True when the policy gets nothing only because its type takes no All users or All devices: a
+   * replace must leave it alone instead of removing its assignments.
+   */
+  builtInOnlyUnsupported?: true
 }
 
 /** The assignments one policy gets from the spec. */
@@ -229,7 +234,7 @@ export function assignmentsFor(policy: { folder: string; scope?: OibScope; typeL
   const notes: string[] = []
   const skippedBuiltIn = takesBuiltInTargets(policy.folder) ? [] : builtInTargetsFor(policy.scope, spec).map((type) => type === ALL_DEVICES_TARGET ? "All devices" : "All users")
   if (skippedBuiltIn.length) notes.push(`${skippedBuiltIn.join(" and ")} ${skippedBuiltIn.length === 1 ? "was" : "were"} left out: ${policy.typeLabel ?? "this policy type"} does not support ${skippedBuiltIn.length === 1 ? "it" : "them"}.`)
-  if (!includes.length && !builtIn.length) return { assignments: [], include: 0, exclude: 0, notes }
+  if (!includes.length && !builtIn.length) return { assignments: [], include: 0, exclude: 0, notes, ...(skippedBuiltIn.length ? { builtInOnlyUnsupported: true as const } : {}) }
   const filterPlatform = filterPlatformFor(policy.folder, platform)
   const chosenFilters = Object.values(spec.filters).filter(Boolean)
   const filter = filterPlatform ? spec.filters[filterPlatform] : undefined
@@ -314,7 +319,10 @@ export function mergeAssignments(current: Item[], added: Item[], options: { keep
  */
 export const assignmentKey = (assignment: Item): string => {
   const entry = writableAssignment(assignment)
-  return JSON.stringify(Object.keys(targetOf(entry)).sort().map((k) => [k, targetOf(entry)[k]]).concat([["intent", entry.intent ?? "apply"]]))
+  const target = targetOf(entry)
+  // All users under either Graph type is the same target (see targetOfAssignment).
+  const value = (k: string) => k === "@odata.type" && target[k] === "#microsoft.graph.allUsersAssignmentTarget" ? `#microsoft.graph.${ALL_USERS_TARGET}` : target[k]
+  return JSON.stringify(Object.keys(target).sort().map((k) => [k, value(k)]).concat([["intent", entry.intent ?? "apply"]]))
 }
 
 export function sameAssignments(a: Item[], b: Item[]): boolean {

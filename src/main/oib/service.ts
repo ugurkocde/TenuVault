@@ -1292,6 +1292,10 @@ async function assign(body: RecordJson): Promise<OibRun> {
           continue
         }
         const planned = assignmentsFor({ folder: policy.folder, scope: oibScope(item.meta ?? { name: policy.name }), typeLabel: type.label, exclusionsUnsupported: type.exclusionsUnsupported }, platform, checked.spec)
+        if (mode === "replace" && planned.builtInOnlyUnsupported) {
+          run.skipped!.push({ name, reason: BUILT_IN_ONLY_UNSUPPORTED })
+          continue
+        }
         if (mode === "add" && !planned.assignments.length) {
           run.skipped!.push({ name, reason: "No group was chosen for this policy's scope." })
           continue
@@ -1377,6 +1381,8 @@ async function assign(body: RecordJson): Promise<OibRun> {
  * and for add only the entries the change really adds (an app protection add leaves groups it
  * already targets alone).
  */
+const BUILT_IN_ONLY_UNSUPPORTED = "This policy type takes no All users or All devices target and no group of its kind was chosen, so its assignments were left as they are."
+
 function assignmentCount(mode: OibAssignMode, current: Item[], next: Item[], planned: { include: number; exclude: number }): { assignment?: { include: number; exclude: number } } {
   if (mode === "replace") return planned.include || planned.exclude ? { assignment: { include: planned.include, exclude: planned.exclude } } : {}
   const before = new Set(current.map(assignmentKey))

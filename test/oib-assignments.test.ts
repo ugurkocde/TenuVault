@@ -182,7 +182,11 @@ describe("All users and All devices", () => {
   it("leaves them out of app protection and Windows update profiles, and says so", () => {
     const spec = { ...emptySpec(), allUsers: true, allDevices: true, excludeUserGroups: [{ id: X }] }
     const app = assignmentsFor({ folder: "AppProtectionIOS", scope: "user", typeLabel: "iOS app protection" }, "byod", spec)
-    expect(app).toEqual({ assignments: [], include: 0, exclude: 0, notes: ["All users was left out: iOS app protection does not support it."] })
+    expect(app).toEqual({ assignments: [], include: 0, exclude: 0, notes: ["All users was left out: iOS app protection does not support it."], builtInOnlyUnsupported: true })
+    // A group of its kind still reaches it, so a replace may write it.
+    expect(assignmentsFor({ folder: "DriverUpdateProfiles", scope: "device" }, "windows", { ...spec, deviceGroups: [{ id: A }] }).builtInOnlyUnsupported).toBeUndefined()
+    // Nothing chosen for its kind at all is an ordinary empty plan.
+    expect(assignmentsFor({ folder: "DriverUpdateProfiles", scope: "device" }, "windows", { ...emptySpec(), allUsers: true }).builtInOnlyUnsupported).toBeUndefined()
     expect(excludesFor("user", spec, "AppProtectionIOS")).toEqual([])
     expect(excludesFor("user", spec, "ConfigurationPolicies")).toEqual([{ id: X }])
     const feature = assignmentsFor({ folder: "FeatureUpdateProfiles", scope: "device", typeLabel: "feature update profiles" }, "windows", { ...spec, deviceGroups: [{ id: A }] })
@@ -197,5 +201,9 @@ describe("All users and All devices", () => {
     expect(mergeAssignments([allDevices(filter)], [allDevices(), include(B)], { keepExisting: true })).toEqual([allDevices(filter), include(B)])
     expect(alreadyTargeted([allDevices()], [allDevices(), include(A)])).toEqual(["all-devices"])
     expect(sameAssignments(mergeAssignments([allDevices()], [allDevices()]), [allDevices()])).toBe(true)
+    // All users read back under the other Graph type is the same assignment, so nothing is written and undo still matches.
+    const aliased = { target: { "@odata.type": "#microsoft.graph.allUsersAssignmentTarget" } }
+    expect(sameAssignments([aliased], [allUsers()])).toBe(true)
+    expect(sameAssignments([aliased], [allUsers(filter)])).toBe(false)
   })
 })
