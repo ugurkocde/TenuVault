@@ -199,7 +199,7 @@ export function ReviewDeploy({ batches: given, flow, kind = "deploy", onBack, ba
     if (!assigning) return undefined
     const data = index === 0 ? assignment : extraAssignment(target.tenantId)
     const spec = specFor(data, assignmentTargets(batch.items.filter(i => i.mode === "create").map(i => ({ platform: batch.platform, folder: i.folder, scope: i.scope }))))
-    return specGroupIds(spec).length || Object.values(spec.filters).some(Boolean) ? spec : undefined
+    return specGroupIds(spec).length || spec.allDevices || spec.allUsers || Object.values(spec.filters).some(Boolean) ? spec : undefined
   }
   const fallback: BackupRequest["mode"] = !storage ? "none" : backup.usable ? "reuse" : "new"
   const mode = !storage ? "none" : choice === "reuse" && !backup.usable ? fallback : choice ?? fallback
@@ -436,7 +436,7 @@ function createdAssignments(run: OibRun): string {
   const unknown = run.created.filter(c => c.assignmentUnknown).length
   const unassigned = run.created.length - assigned - unknown
   return [
-    assigned ? ` ${plural(assigned, "new policy was", "new policies were")} assigned to the groups chosen for ${assigned === 1 ? "its" : "their"} scope.` : "",
+    assigned ? ` ${plural(assigned, "new policy was", "new policies were")} assigned to the groups and targets chosen for ${assigned === 1 ? "its" : "their"} scope.` : "",
     unknown ? ` ${plural(unknown, "new policy", "new policies")} may or may not be assigned, because ${unknown === 1 ? "its" : "their"} creation did not finish cleanly: check ${unknown === 1 ? "it" : "them"} in Intune.` : "",
     unassigned ? ` ${plural(unassigned, "new policy is", "new policies are")} unassigned: review ${unassigned === 1 ? "it" : "them"} in Intune before assigning.` : "",
   ].join("")

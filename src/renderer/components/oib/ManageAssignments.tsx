@@ -310,7 +310,7 @@ export function ReviewAssign({ batches: given, onBack, onFinished, next }: { bat
     : accessMissing ? "Group access is needed first."
     : assignment.checking ? `Checking groups in ${tenant.name}…`
     : unknownGroups(assignment, targets).length ? "Remove the groups that were not found."
-    : mode === "add" && !assignsAnything(spec) ? "Add at least one device or user group." : ""
+    : mode === "add" && !assignsAnything(spec) ? "Add at least one device or user group, All devices or All users." : ""
   const ready = !blockedReason && assignmentReady(assignment, targets) && !current.loading && !!known
   const unreadable = known?.policies.filter(p => p.error) ?? []
   const title = (text: string) => <h3 ref={headingRef} tabIndex={-1} className="scroll-mt-6 text-lg font-medium text-gray-900 outline-none text-balance tracking-tight leading-tight">{text}</h3>
@@ -320,12 +320,15 @@ export function ReviewAssign({ batches: given, onBack, onFinished, next }: { bat
     const live = known?.policies.find(p => p.targetId === item.targetId)
     // Intune reports policy set assignments of app protection as direct, so replacing them is refused (see the main process).
     const appProtection = REPORTS_SET_AS_DIRECT.has(item.folder ?? "")
-    const blocked = appProtection && (mode === "replace" || ((!!live?.assignments?.length || !!live?.inherited) && excludesFor(item.scope, spec).length > 0))
-    const planned = assignmentsFor({ folder: item.folder ?? "", scope: item.scope, exclusionsUnsupported: typeForFolder(item.folder ?? "")?.exclusionsUnsupported }, item.platform, spec).assignments
+    const blocked = appProtection && (mode === "replace" || ((!!live?.assignments?.length || !!live?.inherited) && excludesFor(item.scope, spec, item.folder).length > 0))
+    const plan = assignmentsFor({ folder: item.folder ?? "", scope: item.scope, exclusionsUnsupported: typeForFolder(item.folder ?? "")?.exclusionsUnsupported }, item.platform, spec)
+    const planned = plan.assignments
+    // As in the main process: a replace leaves a policy alone when it would lose its assignments only because its type takes no All users or All devices.
+    const builtInOnly = mode === "replace" && !!plan.builtInOnlyUnsupported
     // As in the main process: app protection never adds a group a policy set already targets.
     const additions = appProtection ? planned.filter(entry => !live?.inheritedGroups?.includes(String((entry.target as Item | undefined)?.groupId ?? "").toLowerCase())) : planned
-    const after = live?.assignments && !blocked ? mode === "replace" ? planned : mergeAssignments(live.assignments, additions, { keepExisting: appProtection }) : undefined
-    return { item, live, after, blocked, unchanged: !!live?.assignments && !!after && sameAssignments(live.assignments, after) }
+    const after = live?.assignments && !blocked && !builtInOnly ? mode === "replace" ? planned : mergeAssignments(live.assignments, additions, { keepExisting: appProtection }) : undefined
+    return { item, live, after, blocked, builtInOnly, unchanged: !!live?.assignments && !!after && sameAssignments(live.assignments, after) }
   })
   const changing = preview.filter(p => p.after && !p.unchanged).length
   const describe = (list: Item[]) => list.length ? list.map(a => describeAssignment(a, names, filterNames)).join("; ") : "Not assigned"
@@ -418,9 +421,9 @@ export function ReviewAssign({ batches: given, onBack, onFinished, next }: { bat
       <h4 id="oib-assign-preview" className="text-sm font-medium text-gray-800 text-balance">Current and new assignments</h4>
       {current.loading ? <p role="status" className="mt-2 text-sm text-gray-500 text-pretty">Reading the current assignments…</p>
         : current.error ? <p role="alert" className="mt-2 rounded-2xl bg-red-50 px-4 py-3 text-sm text-red-800 text-pretty">{current.error}</p>
-        : <ul className="mt-2 max-h-96 divide-y divide-gray-100 overflow-auto rounded-2xl bg-gray-50 text-sm">{preview.map(({ item, live, after, unchanged, blocked }) => <li key={item.targetId} className="p-3">
+        : <ul className="mt-2 max-h-96 divide-y divide-gray-100 overflow-auto rounded-2xl bg-gray-50 text-sm">{preview.map(({ item, live, after, unchanged, blocked, builtInOnly }) => <li key={item.targetId} className="p-3">
           <p className="text-gray-900 text-pretty">{live?.name ?? item.targetName ?? item.name}<span className="ml-2 text-xs text-gray-500">{item.scope ? `${SCOPE_LABEL[item.scope]} policy` : "Not marked"}</span></p>
-          {live?.error ? <p className="mt-1 text-xs text-red-800 text-pretty">{live.error} It is left unchanged.</p> : blocked ? <p className="mt-1 text-xs text-amber-800 text-pretty">{mode === "replace" ? "Replace is not available for app protection policies, because Intune reports their policy set assignments as direct ones. It is left unchanged; add groups to it instead." : "Excluded groups cannot be added to an app protection policy that is already assigned, because an exclusion could remove protection from people a policy set targets. It is left unchanged; add groups without exclusions."}</p> : <>
+          {live?.error ? <p className="mt-1 text-xs text-red-800 text-pretty">{live.error} It is left unchanged.</p> : builtInOnly ? <p className="mt-1 text-xs text-amber-800 text-pretty">This policy type takes no All users or All devices target, and no group of its kind was chosen. It is left unchanged instead of losing its assignments.</p> : blocked ? <p className="mt-1 text-xs text-amber-800 text-pretty">{mode === "replace" ? "Replace is not available for app protection policies, because Intune reports their policy set assignments as direct ones. It is left unchanged; add groups to it instead." : "Excluded groups cannot be added to an app protection policy that is already assigned, because an exclusion could remove protection from people a policy set targets. It is left unchanged; add groups without exclusions."}</p> : <>
             <p className="mt-1 text-xs text-gray-600 text-pretty">Now: {describe(live?.assignments ?? [])}{live?.inherited ? ` (and ${plural(live.inherited, "assignment", "assignments")} from a policy set)` : ""}</p>
             <p className={cn("mt-0.5 text-xs", unchanged ? "text-gray-500" : "text-gray-900")}>{unchanged ? "No change" : `After: ${describe(after ?? [])}`}</p>
           </>}
@@ -448,7 +451,7 @@ function AssignResult({ outcomes }: { outcomes: DeployOutcome[] }) {
     if (error || !run) return <div key={index} role="alert" className="flex items-start gap-3 rounded-2xl bg-red-50 p-4 text-sm text-red-800"><XCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" /><p><strong className="font-medium">{name}:</strong> {error ?? "No result."}</p></div>
     const list = [
       ...(run.reassigned ?? []).filter(r => r.pending).map(r => ({ text: `${r.name}: outcome unknown, check the policy in Intune${r.warnings ? `. ${r.warnings.join(" ")}` : ""}`, tone: "text-amber-900" })),
-      ...(run.reassigned ?? []).filter(r => !r.pending).map(r => ({ text: `${r.name}: ${r.assignment ? `assigned (${plural(r.assignment.include, "group", "groups")}${r.assignment.exclude ? `, ${r.assignment.exclude} excluded` : ""})` : "assignments removed"}${r.warnings ? `. ${r.warnings.join(" ")}` : ""}`, tone: "" })),
+      ...(run.reassigned ?? []).filter(r => !r.pending).map(r => ({ text: `${r.name}: ${r.assignment ? `assigned (${plural(r.assignment.include, "target", "targets")}${r.assignment.exclude ? `, ${r.assignment.exclude} excluded` : ""})` : "assignments removed"}${r.warnings ? `. ${r.warnings.join(" ")}` : ""}`, tone: "" })),
       ...(run.skipped ?? []).map(s => ({ text: `${s.name}: ${s.reason}`, tone: "text-gray-600" })),
       ...(run.approvals ?? []).map(a => ({ text: approvalText(a), tone: "text-amber-900" })),
       ...run.failed.map(f => ({ text: `${f.name}: ${f.error}`, tone: "text-red-800" })),
@@ -465,6 +468,6 @@ function AssignResult({ outcomes }: { outcomes: DeployOutcome[] }) {
 function groupNamesLine(run: OibRun): string {
   const spec = run.assignments!
   const data = newAssignment(spec)
-  const parts = [spec.deviceGroups.length && `device groups ${groupNames(data, spec.deviceGroups).join(", ")}`, spec.userGroups.length && `user groups ${groupNames(data, spec.userGroups).join(", ")}`, spec.excludeDeviceGroups.length && `excluded device groups ${groupNames(data, spec.excludeDeviceGroups).join(", ")}`, spec.excludeUserGroups.length && `excluded user groups ${groupNames(data, spec.excludeUserGroups).join(", ")}`].filter(Boolean) as string[]
+  const parts = [spec.allDevices && "All devices", spec.allUsers && "All users", spec.deviceGroups.length && `device groups ${groupNames(data, spec.deviceGroups).join(", ")}`, spec.userGroups.length && `user groups ${groupNames(data, spec.userGroups).join(", ")}`, spec.excludeDeviceGroups.length && `excluded device groups ${groupNames(data, spec.excludeDeviceGroups).join(", ")}`, spec.excludeUserGroups.length && `excluded user groups ${groupNames(data, spec.excludeUserGroups).join(", ")}`].filter(Boolean) as string[]
   return parts.length ? ` Chosen: ${listJoin(parts)}.` : ""
 }

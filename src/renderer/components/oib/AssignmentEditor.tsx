@@ -4,7 +4,7 @@ import { GroupAccessCard } from "../GroupAccess"
 import { GroupCountLabel, GroupSearch, useGroupCounts, type GroupDirectory } from "../GroupSearch"
 import type { GroupCounts, GroupSearchResult, TenantGroup } from "../../../shared/group-access"
 import { cn } from "~/lib/utils"
-import { emptySpec, FILTER_PLATFORM_LABELS, filterManagementType, filterPlatformFor, MAX_GROUPS_PER_LIST, platformFilterPlatform, specGroupIds, type FilterPlatform, type OibAssignmentSpec, type OibGroupRef, type OibScope, type UnmarkedChoice } from "../../../shared/oib/assignments"
+import { emptySpec, FILTER_PLATFORM_LABELS, filterManagementType, filterPlatformFor, includesKind, MAX_GROUPS_PER_LIST, platformFilterPlatform, specGroupIds, takesBuiltInTargets, type FilterPlatform, type OibAssignmentSpec, type OibGroupRef, type OibScope, type UnmarkedChoice } from "../../../shared/oib/assignments"
 import type { OibPlatform } from "../../../shared/oib/types"
 import { errorText, oibRequest, type OibTenant } from "./common"
 
@@ -24,6 +24,8 @@ export interface AssignmentTargets {
   filterPlatforms: FilterPlatform[]
   /** Policies whose type takes no filter, by the filter platform the rest of their platform uses. */
   unfiltered: Partial<Record<FilterPlatform, number>>
+  /** Policies whose type takes no All users or All devices target (app protection, Windows update profiles), by scope. */
+  noBuiltIn: { device: number; user: number; unmarked: number }
 }
 
 export function assignmentTargets(policies: Array<{ platform: OibPlatform; folder?: string; scope?: OibScope }>): AssignmentTargets {
@@ -40,6 +42,11 @@ export function assignmentTargets(policies: Array<{ platform: OibPlatform; folde
     user: policies.filter(p => p.scope === "user").length,
     unmarked: policies.filter(p => !p.scope).length,
     filterPlatforms: [...platforms],
+    noBuiltIn: {
+      device: policies.filter(p => p.scope === "device" && !takesBuiltInTargets(p.folder)).length,
+      user: policies.filter(p => p.scope === "user" && !takesBuiltInTargets(p.folder)).length,
+      unmarked: policies.filter(p => !p.scope && !takesBuiltInTargets(p.folder)).length,
+    },
     unfiltered: Object.fromEntries(Object.entries(unfiltered).filter(([platform]) => platforms.has(platform as FilterPlatform))),
   }
 }
@@ -111,8 +118,10 @@ export function specFor(data: AssignmentData, targets: AssignmentTargets): OibAs
     ...spec,
     deviceGroups: devices ? named(spec.deviceGroups) : [],
     userGroups: users ? named(spec.userGroups) : [],
-    excludeDeviceGroups: devices && spec.deviceGroups.length ? named(spec.excludeDeviceGroups) : [],
-    excludeUserGroups: users && spec.userGroups.length ? named(spec.excludeUserGroups) : [],
+    excludeDeviceGroups: devices && includesKind(spec, "device") ? named(spec.excludeDeviceGroups) : [],
+    excludeUserGroups: users && includesKind(spec, "user") ? named(spec.excludeUserGroups) : [],
+    allDevices: devices && !!spec.allDevices,
+    allUsers: users && !!spec.allUsers,
     filters,
   }
 }
@@ -144,7 +153,16 @@ function SelectionChip({ name, id, notFound, onRemove, children }: {
   </li>
 }
 
-function GroupPicker({ state, directory, list, onChange, label, hint, blocked, scope, used, exclusionNotice }: {
+/** Intune's built-in All devices or All users target, picked next to the groups of its kind. */
+interface BuiltInChoice {
+  label: string
+  selected: boolean
+  onChange: (selected: boolean) => void
+  /** Selected policies of this kind whose type does not take it. */
+  unsupported: number
+}
+
+function GroupPicker({ state, directory, list, onChange, label, hint, blocked, scope, used, exclusionNotice, builtIn }: {
   state: AssignmentState
   directory: GroupDirectory
   list: OibGroupRef[]
@@ -155,6 +173,7 @@ function GroupPicker({ state, directory, list, onChange, label, hint, blocked, s
   scope: "device" | "user"
   used: boolean
   exclusionNotice?: string
+  builtIn?: BuiltInChoice
 }) {
   const { data, update } = state
   const unavailable = new Map(blocked.map(g => [g.id, "Already chosen on the other side. A group cannot be both included and excluded."]))
@@ -164,7 +183,8 @@ function GroupPicker({ state, directory, list, onChange, label, hint, blocked, s
   return <div>
     <p className={cn("text-sm font-medium", used ? "text-gray-800" : "text-gray-500")}>{label}</p>
     <p className="mt-0.5 text-xs text-gray-500">{used ? hint : `Not used: no ${scope} policy is selected.`}</p>
-    {list.length > 0 && <ul className="mt-2 flex flex-wrap gap-2" aria-label={label}>{list.map(group => {
+    {(list.length > 0 || (used && builtIn?.selected)) && <ul className="mt-2 flex flex-wrap gap-2" aria-label={label}>{used && builtIn?.selected &&
+      <SelectionChip key="built-in" name={builtIn.label} id={`Intune built-in target: ${builtIn.label}`} onRemove={() => builtIn.onChange(false)} />}{list.map(group => {
       const notFound = data.missing.includes(group.id)
       return <SelectionChip key={group.id} name={groupName(data, group.id)} id={group.id} notFound={notFound} onRemove={() => onChange(list.filter(entry => entry.id !== group.id))}>
         {!notFound && <GroupCountLabel counts={counts?.[group.id]} scope={scope} />}
@@ -173,6 +193,8 @@ function GroupPicker({ state, directory, list, onChange, label, hint, blocked, s
     {used && <>
       {exclusionNotice && <p className="mt-1 text-xs text-amber-800">{exclusionNotice}</p>}
       {full && <p className="mt-1 text-xs text-gray-500">At most {MAX_GROUPS_PER_LIST} groups.</p>}
+      {builtIn?.selected && builtIn.unsupported > 0 && <p className="mt-1 text-xs text-amber-800">{builtIn.unsupported === 1 ? "1 selected policy is an app protection policy or a Windows update profile, which does" : `${builtIn.unsupported} selected policies are app protection policies or Windows update profiles, which do`} not take {builtIn.label}: {builtIn.unsupported === 1 ? "it gets" : "they get"} only the groups chosen here.</p>}
+      {builtIn && !builtIn.selected && <button type="button" className="mt-2 rounded-full border border-gray-300 px-3 py-1 text-xs text-gray-800 hover:bg-gray-100 dark:border-gray-700 dark:text-gray-200 dark:hover:bg-gray-800" onClick={() => builtIn.onChange(true)}>Add {builtIn.label}</button>}
       <div className="sm:w-[28rem]">
         <GroupSearch directory={directory} label={label} scope={scope} disabled={full} unavailable={unavailable} onPick={group => {
           update(current => ({ ...current, names: { ...current.names, [group.id]: group.displayName }, missing: current.missing.filter(id => id !== group.id) }))
@@ -221,6 +243,7 @@ export function AssignmentEditor({ state, targets, accessMissing, accessContext,
     ].filter(Boolean)
     return `Assigned to the ${counts.join(" and ")}.`
   }
+  const noBuiltIn = (scope: "device" | "user") => targets.noBuiltIn[scope] + (spec.unmarked === "both" || spec.unmarked === scope ? targets.noBuiltIn.unmarked : 0)
   const credentials = { tenantId: tenant.tenantId, appId: tenant.appId }
   const directory: GroupDirectory = {
     tenantKey: `${tenant.tenantId}:${tenant.appId}`,
@@ -241,17 +264,25 @@ export function AssignmentEditor({ state, targets, accessMissing, accessContext,
       ["excludeUserGroups", "Excluded user groups"],
     ] as const
     const hasChosenGroups = specGroupIds(spec).length > 0
+    const builtInChosen = [spec.allDevices && "All devices", spec.allUsers && "All users"].filter((name): name is string => !!name)
     const chosenFilters = Object.entries(spec.filters).flatMap(([platform, choice]) => choice ? [{ platform: platform as FilterPlatform, ...choice }] : [])
     return <div className="space-y-4">
       <GroupAccessCard tenant={tenant} context={accessContext} verifyingSelection={hasChosenGroups} onRecheck={() => {
         update(d => ({ ...d, readable: null, missing: [] }))
         onRecheck?.()
       }} />
-      {(hasChosenGroups || chosenFilters.length > 0) && <div className="space-y-3">
+      {(hasChosenGroups || builtInChosen.length > 0 || chosenFilters.length > 0) && <div className="space-y-3">
         <div className="flex items-center justify-between gap-2">
           <p className="text-sm font-medium text-gray-800 dark:text-gray-200">Selected assignments</p>
           <button type="button" className="rounded-full border border-gray-300 px-3 py-1 text-xs hover:bg-gray-100 dark:border-gray-700 dark:text-gray-200 dark:hover:bg-gray-800" onClick={() => setSpec(s => ({ ...emptySpec(), unmarked: s.unmarked }))}>Remove all</button>
         </div>
+        {builtInChosen.length > 0 && <div>
+          <p className="text-xs font-medium text-gray-600 dark:text-gray-300">Built-in targets</p>
+          <ul className="mt-2 flex flex-wrap gap-2" aria-label="Built-in targets">{builtInChosen.map(name =>
+            <SelectionChip key={name} name={name} id={`Intune built-in target: ${name}`}
+              onRemove={() => setSpec(s => name === "All devices" ? { ...s, allDevices: false } : { ...s, allUsers: false })} />
+          )}</ul>
+        </div>}
         {groupLists.map(([key, label]) => spec[key].length > 0 && <div key={key}>
           <p className="text-xs font-medium text-gray-600 dark:text-gray-300">{label}</p>
           <ul className="mt-2 flex flex-wrap gap-2" aria-label={label}>{spec[key].map(group =>
@@ -272,12 +303,14 @@ export function AssignmentEditor({ state, targets, accessMissing, accessContext,
   }
   return (
     <div className="space-y-5">
-      <GroupPicker state={state} directory={directory} list={spec.deviceGroups} onChange={list => setSpec(s => ({ ...s, deviceGroups: list }))} blocked={exclusions} label="Device groups" hint={hintFor("device")} scope="device" used={device} />
-      <GroupPicker state={state} directory={directory} list={spec.userGroups} onChange={list => setSpec(s => ({ ...s, userGroups: list }))} blocked={exclusions} label="User groups" hint={hintFor("user")} scope="user" used={user} />
+      <GroupPicker state={state} directory={directory} list={spec.deviceGroups} onChange={list => setSpec(s => ({ ...s, deviceGroups: list }))} blocked={exclusions} label="Device groups" hint={hintFor("device")} scope="device" used={device}
+        builtIn={{ label: "All devices", selected: !!spec.allDevices, onChange: selected => setSpec(s => ({ ...s, allDevices: selected })), unsupported: noBuiltIn("device") }} />
+      <GroupPicker state={state} directory={directory} list={spec.userGroups} onChange={list => setSpec(s => ({ ...s, userGroups: list }))} blocked={exclusions} label="User groups" hint={hintFor("user")} scope="user" used={user}
+        builtIn={{ label: "All users", selected: !!spec.allUsers, onChange: selected => setSpec(s => ({ ...s, allUsers: selected })), unsupported: noBuiltIn("user") }} />
       <GroupPicker state={state} directory={directory} list={spec.excludeDeviceGroups} onChange={list => setSpec(s => ({ ...s, excludeDeviceGroups: list }))} blocked={inclusions} label="Excluded device groups" hint="Excluded from the policies that get device groups. Intune only applies exclusions of the same kind as the include." scope="device" used={device}
-        exclusionNotice={spec.excludeDeviceGroups.length && !spec.deviceGroups.length ? "Exclusions only apply together with device groups. On their own they change nothing." : undefined} />
+        exclusionNotice={spec.excludeDeviceGroups.length && !includesKind(spec, "device") ? "Exclusions only apply together with device groups or All devices. On their own they change nothing." : undefined} />
       <GroupPicker state={state} directory={directory} list={spec.excludeUserGroups} onChange={list => setSpec(s => ({ ...s, excludeUserGroups: list }))} blocked={inclusions} label="Excluded user groups" hint="Excluded from the policies that get user groups. Intune only applies exclusions of the same kind as the include." scope="user" used={user}
-        exclusionNotice={spec.excludeUserGroups.length && !spec.userGroups.length ? "Exclusions only apply together with user groups. On their own they change nothing." : undefined} />
+        exclusionNotice={spec.excludeUserGroups.length && !includesKind(spec, "user") ? "Exclusions only apply together with user groups or All users. On their own they change nothing." : undefined} />
       {targets.unmarked > 0 && <label className="block text-sm font-medium text-gray-800">Policies without a device or user marker ({targets.unmarked})
         <select value={spec.unmarked} onChange={e => setSpec(s => ({ ...s, unmarked: e.target.value as UnmarkedChoice }))} className="mt-2 block h-10 w-full rounded-full border border-gray-300 bg-white px-4 text-sm font-normal sm:w-[28rem]">
           {(["both", "device", "user", "none"] as const).map(choice => <option key={choice} value={choice}>Assign to {unmarkedTo(choice)}</option>)}
@@ -315,21 +348,36 @@ export function assignmentSummary(data: AssignmentData, targets: AssignmentTarge
   const spec = specFor(data, targets)
   const names = (list: OibGroupRef[]) => groupNames(data, list).join(", ")
   const unmarkedGroups = spec.unmarked === "both" ? [...spec.deviceGroups, ...spec.userGroups] : spec.unmarked === "device" ? spec.deviceGroups : spec.unmarked === "user" ? spec.userGroups : []
-  const line = (count: number, scope: string, list: OibGroupRef[]) => count ? `${scopeCount(count, scope)}: ${list.length ? names(list) : "unassigned"}` : ""
-  const assigned = (targets.device && spec.deviceGroups.length) || (targets.user && spec.userGroups.length) || (targets.unmarked && unmarkedGroups.length)
+  const builtIn = (kinds: Array<"device" | "user">) => [...(kinds.includes("device") && spec.allDevices ? ["All devices"] : []), ...(kinds.includes("user") && spec.allUsers ? ["All users"] : [])]
+  const unmarkedKinds = spec.unmarked === "both" ? ["device", "user"] as const : spec.unmarked === "none" ? [] : [spec.unmarked]
+  const line = (count: number, scope: string, list: OibGroupRef[], targetsBuiltIn: string[]) => {
+    const all = [...targetsBuiltIn, ...(list.length ? [names(list)] : [])]
+    return count ? `${scopeCount(count, scope)}: ${all.length ? all.join(", ") : "unassigned"}` : ""
+  }
+  const assigned = (targets.device && includesKind(spec, "device")) || (targets.user && includesKind(spec, "user")) || (targets.unmarked && (unmarkedGroups.length || builtIn([...unmarkedKinds]).length))
   const filters = Object.entries(spec.filters).flatMap(([p, c]) => c ? [`${FILTER_PLATFORM_LABELS[p as FilterPlatform]} filter: ${c.name ?? c.id} (${c.mode})`] : [])
   return [
-    line(targets.device, "device", spec.deviceGroups),
-    line(targets.user, "user", spec.userGroups),
-    line(targets.unmarked, "unmarked", [...new Map(unmarkedGroups.map(g => [g.id, g])).values()]),
-    assigned && spec.deviceGroups.length && spec.excludeDeviceGroups.length ? `Excluded device groups: ${names(spec.excludeDeviceGroups)}` : "",
-    assigned && spec.userGroups.length && spec.excludeUserGroups.length ? `Excluded user groups: ${names(spec.excludeUserGroups)}` : "",
+    line(targets.device, "device", spec.deviceGroups, builtIn(["device"])),
+    line(targets.user, "user", spec.userGroups, builtIn(["user"])),
+    line(targets.unmarked, "unmarked", [...new Map(unmarkedGroups.map(g => [g.id, g])).values()], builtIn([...unmarkedKinds])),
+    assigned && includesKind(spec, "device") && spec.excludeDeviceGroups.length ? `Excluded device groups: ${names(spec.excludeDeviceGroups)}` : "",
+    assigned && includesKind(spec, "user") && spec.excludeUserGroups.length ? `Excluded user groups: ${names(spec.excludeUserGroups)}` : "",
+    ...(assigned ? builtInLines(spec, targets) : []),
     assigned && filters.length ? listFilters(filters) : "",
     ...(assigned ? unfilteredLines(spec, targets) : []),
   ].filter(Boolean)
 }
 
 const listFilters = (filters: string[]) => filters.join("; ")
+
+/** Policies whose type takes no All users or All devices target: they get only the groups. */
+function builtInLines(spec: OibAssignmentSpec, targets: AssignmentTargets): string[] {
+  const reaches = (scope: "device" | "user") => spec.unmarked === "both" || spec.unmarked === scope
+  // An unmarked policy counts once, even when it would get both built-in targets.
+  const unmarked = (spec.allDevices && reaches("device")) || (spec.allUsers && reaches("user")) ? targets.noBuiltIn.unmarked : 0
+  const count = (spec.allDevices ? targets.noBuiltIn.device : 0) + (spec.allUsers ? targets.noBuiltIn.user : 0) + unmarked
+  return count ? [`${count === 1 ? "1 policy takes" : `${count} policies take`} no All users or All devices target (app protection or Windows update profiles), so ${count === 1 ? "it gets" : "they get"} only the chosen groups`] : []
+}
 
 /** Policies on a platform with a chosen filter whose type takes none: they get the whole group. */
 function unfilteredLines(spec: OibAssignmentSpec, targets: AssignmentTargets): string[] {
