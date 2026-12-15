@@ -33,6 +33,7 @@
     "smoke:mcp:clients": "vitest run --mode mcp-clients"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1191.0",
     "@azure/msal-node": "^7.2.3",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@xmldom/xmldom": "^0.9.12",

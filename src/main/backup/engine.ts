@@ -193,6 +193,8 @@ export interface BackupEngineDeps {
    * request that joined a running job, or was refused because of one, started nothing and is not announced.
    */
   onQueued?: (job: BackupJob, request: BackupRequest) => void
+  /** Optional post-commit staging. Delivery is asynchronous and independent of primary success. */
+  stageSecondary?: (run: { tenantId: string; storageAccountName: string; backupId: string; manifest: string }) => Promise<void>
   /** Called once before the job reads Graph or starts writing its assigned folder. */
   onStarted?: (job: BackupJob, request: BackupRequest, tokens: RunTokens) => void
   /** Called once when a job has ended, with the request that started it. */
@@ -1613,6 +1615,13 @@ export class BackupEngine {
       // Mark the committed halves separately so either can be discovered on its own.
       for (const folder of [backupFolder, ...(mixed && committedLargeManifest ? [largeFolder] : [])]) {
         if (!await this.markUntrustedTime(job, isLargeBackup(folder) ? largeStorage : storage, folder)) retentionWarnings++
+      }
+    }
+    if (this.deps.stageSecondary && !job.commitUnconfirmed && !mixed && !isLargeBackup(backupFolder) && completeHalf(metadata)) {
+      try {
+        await this.deps.stageSecondary({ tenantId: request.tenantId, storageAccountName: request.storageAccountName, backupId: backupFolder, manifest: serializeManifest(metadata) })
+      } catch {
+        this.write(job, "The primary backup was saved, but its secondary copy could not be staged.", "warning")
       }
     }
     // The Backup Reader cannot delete from Azure Storage. The next backup with an admin's sign-in applies
