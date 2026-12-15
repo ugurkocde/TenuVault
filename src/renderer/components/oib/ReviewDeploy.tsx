@@ -199,7 +199,7 @@ export function ReviewDeploy({ batches: given, flow, kind = "deploy", onBack, ba
     if (!assigning) return undefined
     const data = index === 0 ? assignment : extraAssignment(target.tenantId)
     const spec = specFor(data, assignmentTargets(batch.items.filter(i => i.mode === "create").map(i => ({ platform: batch.platform, folder: i.folder, scope: i.scope }))))
-    return specGroupIds(spec).length || Object.values(spec.filters).some(Boolean) ? spec : undefined
+    return specGroupIds(spec).length || spec.allDevices || spec.allUsers || Object.values(spec.filters).some(Boolean) ? spec : undefined
   }
   const fallback: BackupRequest["mode"] = !storage ? "none" : backup.usable ? "reuse" : "new"
   const mode = !storage ? "none" : choice === "reuse" && !backup.usable ? fallback : choice ?? fallback

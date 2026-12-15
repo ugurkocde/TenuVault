@@ -310,7 +310,7 @@ export function ReviewAssign({ batches: given, onBack, onFinished, next }: { bat
     : accessMissing ? "Group access is needed first."
     : assignment.checking ? `Checking groups in ${tenant.name}…`
     : unknownGroups(assignment, targets).length ? "Remove the groups that were not found."
-    : mode === "add" && !assignsAnything(spec) ? "Add at least one device or user group." : ""
+    : mode === "add" && !assignsAnything(spec) ? "Add at least one device or user group, All devices or All users." : ""
   const ready = !blockedReason && assignmentReady(assignment, targets) && !current.loading && !!known
   const unreadable = known?.policies.filter(p => p.error) ?? []
   const title = (text: string) => <h3 ref={headingRef} tabIndex={-1} className="scroll-mt-6 text-lg font-medium text-gray-900 outline-none text-balance tracking-tight leading-tight">{text}</h3>
@@ -320,7 +320,7 @@ export function ReviewAssign({ batches: given, onBack, onFinished, next }: { bat
     const live = known?.policies.find(p => p.targetId === item.targetId)
     // Intune reports policy set assignments of app protection as direct, so replacing them is refused (see the main process).
     const appProtection = REPORTS_SET_AS_DIRECT.has(item.folder ?? "")
-    const blocked = appProtection && (mode === "replace" || ((!!live?.assignments?.length || !!live?.inherited) && excludesFor(item.scope, spec).length > 0))
+    const blocked = appProtection && (mode === "replace" || ((!!live?.assignments?.length || !!live?.inherited) && excludesFor(item.scope, spec, item.folder).length > 0))
     const planned = assignmentsFor({ folder: item.folder ?? "", scope: item.scope, exclusionsUnsupported: typeForFolder(item.folder ?? "")?.exclusionsUnsupported }, item.platform, spec).assignments
     // As in the main process: app protection never adds a group a policy set already targets.
     const additions = appProtection ? planned.filter(entry => !live?.inheritedGroups?.includes(String((entry.target as Item | undefined)?.groupId ?? "").toLowerCase())) : planned

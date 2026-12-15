@@ -176,14 +176,16 @@ OpenIntuneBaseline marks most policies as a device policy or a user policy: in i
 
 You choose:
 
-* **Device groups**: assigned to device policies.
-* **User groups**: assigned to user policies.
+* **Device groups**: assigned to device policies. Select **Add All devices** to also assign Intune's built-in All devices target.
+* **User groups**: assigned to user policies. Select **Add All users** to also assign Intune's built-in All users target.
 * **Excluded device groups**: excluded from the policies that get device groups.
 * **Excluded user groups**: excluded from the policies that get user groups.
 * **Policies without a device or user marker**: shown only when the selection has policies OIB does not mark. Assign them to device and user groups, device groups only, user groups only, or no groups.
 * **Assignment filters** (optional): one filter per platform the selected policies use, for example Windows or macOS, and whether it includes or excludes matching devices. The filter applies to each device and user group of the policies on that platform. Only filters of that platform are offered; app protection policies (BYOD) use app filters. Windows driver, feature and quality update profiles take no filter: when the selection has some, the editor and the confirmation say that they go to the whole group.
 
 Intune only applies an exclusion of the same kind as the include: a user group excluded from a policy assigned to device groups has no effect. That is why device and user exclusions are separate lists, and each goes only with its own kind of include. In Intune an exclusion wins over an include of the same kind.
+
+All devices and All users are Intune targets, not Entra groups, so they have no object ID and do not appear in group search. They work with exclusions and assignment filters like a group of the same kind. Intune does not take them for app protection policies or for Windows driver, feature and quality update profiles: those policies get only the chosen groups, and the editor and the confirmation say so.
 
 Each list takes up to 25 groups. A group cannot be both included and excluded.
 
