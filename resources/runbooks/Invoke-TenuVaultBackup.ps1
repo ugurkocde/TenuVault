@@ -3603,7 +3603,7 @@ function Invoke-TvBackup {
     if ($storageAccount -notmatch '^[a-z0-9]{3,24}$') { throw "TenuVaultStorageAccount is not a storage account name." }
 
     $scope = Get-TvAutomationVariable "TenuVaultScope"
-    $excluded = Get-TvFolderList (Get-TvAutomationVariable "TenuVaultExcludedFolders")
+    $excluded = if ($BackupProfile) { @() } else { Get-TvFolderList (Get-TvAutomationVariable "TenuVaultExcludedFolders") }
     if (-not $BackupProfile -and -not $excluded.Count -and $scope -eq "policies") { $excluded = @("Apps") }
     if ([string](Get-TvAutomationVariable "TenuVaultIncludeConditionalAccess") -ne "true") { $excluded = @($excluded) + $script:ConditionalAccessFolders }
     $appOnlyExcluded = Get-TvFolderList (Get-TvAutomationVariable "TenuVaultAppOnlyExcluded")
