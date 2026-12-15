@@ -97,6 +97,8 @@ const bridge: TenuVaultPreloadBridge = {
   backups: {
     cancel: (jobId) => invoke("backups:cancel", jobId),
     importArchive: () => invoke("backups:importArchive"),
+    managed: (tenant, action) => invoke("backups:managed", tenant, action),
+    copies: (tenant, action) => invoke("backups:copies", tenant, action),
     settings: () => invoke("backups:settings"),
     inventoryProblem: (tenantId) => invoke("backups:inventoryProblem", tenantId),
     exportDamagedFiles: (tenantId) => invoke("backups:exportDamagedFiles", tenantId),
@@ -213,6 +215,7 @@ const bridge: TenuVaultPreloadBridge = {
     discardCapture: (openingId) => invoke("feedback:discardCapture", openingId),
   },
   settingsTransfer: {
+    joinManaged: (tenant, appearance) => invoke("settings:joinManaged", tenant, appearance),
     export: (options) => invoke("settings:export", options),
     import: (appearance) => invoke("settings:import", appearance),
     preview: (importId, appearance) => invoke("settings:preview", importId, appearance),

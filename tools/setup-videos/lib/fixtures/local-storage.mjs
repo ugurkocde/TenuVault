@@ -13,6 +13,10 @@ function customize({ ipcHandlers, apiRoutes }) {
   })
 
   // Settings mounts its other panels too. Their fixture responses cover reads only.
+  ipcHandlers["backups:copies"] = (_tenant, request) => {
+    if (/** @type {{action?: string}} */ (request)?.action !== "status") throw new Error("Unexpected copy change")
+    return { pending: 0, failed: 0 }
+  }
   ipcHandlers["proxy:saved"] = () => []
   ipcHandlers["auth:packConsentPlan"] = () => null
   ipcHandlers["pdfBranding:get"] = () => ({ branding: null })

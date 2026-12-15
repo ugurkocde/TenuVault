@@ -1,0 +1,163 @@
+import { expect, it } from "vitest"
+import { DatabaseSync } from "node:sqlite"
+import { createHash, randomBytes, randomUUID } from "node:crypto"
+import { mkdir, mkdtemp, readdir, rm, unlink } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { BackupKeys } from "../src/main/backup/keys"
+import { LocalBlobStore } from "../src/main/storage/local-blob-store"
+import { CopyQueue, reviewStoredCopy } from "../src/main/managed-backup/copies"
+import { DesktopCopies } from "../src/main/managed-backup/desktop"
+import { folderTarget } from "../src/main/managed-backup/targets"
+import { stageCopy } from "../src/main/managed-backup/stage"
+import { importLargeArchive } from "../src/main/backup/large-archive"
+import { BACKUP_ASSIGNED_GROUPS_FILE, BACKUP_CONTAINER } from "../src/shared/constants"
+import { snapshotHash } from "../src/portal/lib/policies/backup-manifest"
+import { memoryStore } from "./helpers"
+
+const tenant = randomUUID(), account = "azureprimary"
+const backup = "backup-2026-12-15-010000", large = "backup-large-2026-12-15-010000"
+const base = { Status: "Success", Failures: 0, TenantId: tenant, RunId: "run", Coverage: "Complete", FormatVersion: 2 }
+const inventory = { ...base, BackupFolder: large, Items: {}, ItemCounts: { AutopilotDevices: 0, TotalPolicies: 0 },
+  LargeItems: { AutopilotDevices: { version: 1, count: 0, shards: 0, complete: true } } }
+
+it.each([true, false])("streams encrypted recovery and imports without a plaintext tar (mixed=%s)", async mixed => {
+  const root = await mkdtemp(join(tmpdir(), "tv-service-test-"))
+  const db = new DatabaseSync(":memory:")
+  try {
+    const queue = new CopyQueue(db), key = randomBytes(32), id = randomUUID()
+    const target = folderTarget(id, root)
+    const groups = Buffer.from(JSON.stringify({ version: 1, groups: {}, capturedAt: new Date().toISOString() }))
+    const item = { id: "sample", displayName: "Example" }
+    const manifest = { ...base, BackupFolder: backup, CompanionBackup: large, RunStatus: "Success",
+      AssignedGroups: { file: BACKUP_ASSIGNED_GROUPS_FILE, sha256: createHash("sha256").update(groups).digest("hex"), count: 0 },
+      ItemCounts: { DeviceConfigurations: 1, TotalPolicies: 1 },
+      Items: { "DeviceConfigurations/sample": { file: "sample.json", hash: snapshotHash(item) } } }
+    const backupId = mixed ? backup : large
+    await stageCopy(queue, tenant, account, id, key)({ jobId: "test", tenantId: tenant, storageAccountName: account, backupId,
+      manifest: JSON.stringify(mixed ? manifest : inventory),
+      companion: mixed ? JSON.stringify({ ...inventory, CompanionBackup: backup }) : undefined,
+      read: async path => path.endsWith(BACKUP_ASSIGNED_GROUPS_FILE) ? groups : Buffer.from(JSON.stringify(item)),
+    })
+    const name = await queue.deliverNext(target, tenant)
+    expect(name).toBeTruthy()
+    const reviewed = await reviewStoredCopy(target, name!, [randomBytes(32), key], tenant, backupId)
+    if (!("path" in reviewed)) throw new Error("Missing archive stream")
+    const store = new LocalBlobStore(join(root, "imported"), [randomBytes(32)])
+    await importLargeArchive(store, reviewed)
+    if (mixed) expect((await store.get("tvlocal-" + tenant, BACKUP_CONTAINER, backup + "/" + BACKUP_ASSIGNED_GROUPS_FILE)).data.equals(groups)).toBe(true)
+    const names = await readdir(root)
+    expect(names.some(name => name.endsWith(".tar"))).toBe(false)
+    await unlink(join(root, names.find(name => name.endsWith(".part"))!))
+    await expect(reviewStoredCopy(target, name!, [key], tenant, backupId)).rejects.toThrow()
+  } finally { db.close(); await rm(root, { force: true, recursive: true }) }
+})
+
+it("pins the selected destination, checks recovery export, and refuses a partial source", async () => {
+  const root = await mkdtemp(join(tmpdir(), "tv-copy-test-"))
+  try {
+    const store = memoryStore(), keys = new BackupKeys(store)
+    let committed = Buffer.alloc(0)
+    const copies = new DesktopCopies({ source: () => async () => committed, store, keys, path: ":memory:", primary: () => join(root, "primary"), account: () => account, allowed: () => true })
+    const folder = { kind: "folder" as const, root: join(root, "secondary") }
+    expect(() => copies.configure(tenant, folder)).toThrow("recovery key")
+    store.set("backup.recovery-exported", keys.fingerprint())
+    expect(() => copies.configure(tenant, { ...folder, root })).toThrow("separate")
+    copies.configure(tenant, folder)
+    const id = copies.config(tenant)!.id
+    const metadata = { ...base, BackupFolder: backup, Items: {}, ItemCounts: { TotalPolicies: 0 } }
+    const run = { jobId: "run", auth: "delegated" as const, tenantId: tenant, backupId: backup, storageAccountName: account, read: async () => Buffer.alloc(0), manifest: JSON.stringify(metadata) }
+    copies.prepare(run, randomUUID())
+    expect(copies.status(tenant).pending).toBe(0)
+    copies.prepare(run, id)
+    expect(copies.waiting(tenant)).toBe(true)
+    await expect(copies.deliver(tenant)).rejects.toThrow("Commit")
+    expect(copies.waiting(tenant)).toBe(true)
+    committed = Buffer.from(run.manifest)
+    await expect(copies.deliver(tenant, true)).rejects.toThrow()
+    expect(copies.waiting(tenant)).toBe(false)
+    expect(copies.status(tenant)).toMatchObject({ pending: 1, failed: 1 })
+    expect(() => copies.configure(tenant, null)).toThrow("pending")
+    await mkdir(folder.root)
+    await copies.deliver(tenant, true)
+    const result = copies.status(tenant)
+    expect(result).toMatchObject({ pending: 0, failed: 0, lastBackup: backup })
+    expect((await copies.review(tenant, result.lastObject!, "")).backupId).toBe(backup)
+    copies.prepare(run, id)
+    copies.abandon(tenant, id)
+    expect(copies.status(tenant).pending).toBe(0)
+    expect(await readdir(folder.root)).toContain(result.lastObject)
+  } finally { await rm(root, { recursive: true, force: true }) }
+})
+
+it("resumes a segmented delivery without republishing verified parts or publishing a partial catalog", async () => {
+  const db = new DatabaseSync(":memory:")
+  try {
+    const queue = new CopyQueue(db), id = randomUUID()
+    const stream = (async function* () { yield Buffer.alloc(17 * 1024 * 1024, 17) })()
+    const catalog = await queue.enqueueLarge(id, tenant, large, stream, randomBytes(32))
+    const objects = new Map<string, Buffer>()
+    let fail = true
+    const target = {
+      id,
+      async putOnce(name: string, data: Buffer) {
+        if (objects.size && fail) { fail = false; throw new Error("Disconnected") }
+        expect(objects.has(name)).toBe(false)
+        objects.set(name, data)
+      },
+      async read(name: string) { return objects.get(name)! },
+    }
+    await expect(queue.deliverNext(target, tenant)).rejects.toThrow("Disconnected")
+    expect(objects.size).toBe(1)
+    expect(objects.has(catalog)).toBe(false)
+    const restarted = new CopyQueue(db)
+    restarted.retry(id, tenant)
+    expect(await restarted.deliverNext(target, tenant)).toBe(catalog)
+    expect([...objects.keys()].at(-1)).toBe(catalog)
+    expect(objects.size).toBe(3)
+    expect(db.prepare("SELECT count(*) AS n FROM segments").get()?.n).toBe(0)
+  } finally { db.close() }
+})
+
+it("retires missing primary reads after bounded retries and lets the operator retry or discard them", async () => {
+  const db = new DatabaseSync(":memory:")
+  try {
+    const queue = new CopyQueue(db), id = randomUUID(), key = randomBytes(32)
+    const intent = { jobId: "run", auth: "delegated" as const, tenantId: tenant, backupId: backup, storageAccountName: account,
+      manifest: JSON.stringify({ ...base, BackupFolder: backup, Items: {}, ItemCounts: { TotalPolicies: 0 } }) }
+    queue.prepare(id, intent, key)
+    expect(queue.waiting(tenant, undefined, randomUUID())).toBe(false)
+    expect(queue.waiting(tenant, intent.jobId, id)).toBe(false)
+    const source = () => async () => { throw new Error("Missing") }
+    for (let attempt = 0; attempt < 24; attempt++) {
+      await expect(queue.materialize(id, tenant, [key], source, attempt * 4_000_000)).rejects.toThrow("Missing")
+    }
+    expect(queue.waiting(tenant)).toBe(false)
+    expect(queue.status(id, tenant)).toMatchObject({ pending: 1, failed: 1 })
+    expect(await queue.materialize(id, tenant, [key], source)).toBe(false)
+    queue.retry(id, tenant)
+    expect(queue.waiting(tenant)).toBe(true)
+    queue.cancelIntent("run")
+    expect(queue.pendingDestinations(tenant)).toEqual([])
+  } finally { db.close() }
+})
+
+it("returns disk space after a stopped transfer is discarded in a service transaction", async () => {
+  const root = await mkdtemp(join(tmpdir(), "tv-service-db-"))
+  const db = new DatabaseSync(join(root, "queue.sqlite"))
+  try {
+    const queue = new CopyQueue(db), id = randomUUID()
+    const pages = () => Number(db.prepare("PRAGMA page_count").get()?.page_count)
+    const before = pages()
+    await queue.enqueueLarge(id, tenant, large, (async function* () { yield Buffer.alloc(1024 * 1024) })(), randomBytes(32))
+    expect(pages()).toBeGreaterThan(before + 100)
+    const controller = new AbortController()
+    controller.abort()
+    await expect(queue.deliverNext(folderTarget(id, root), tenant, Date.now(), undefined, controller.signal)).rejects.toThrow()
+    expect(queue.status(id, tenant)).toMatchObject({ pending: 1, failed: 0 })
+    db.exec("BEGIN IMMEDIATE")
+    queue.abandon(id, tenant, false)
+    db.exec("COMMIT")
+    expect(pages()).toBeLessThanOrEqual(before + 1)
+  } finally { db.close(); await rm(root, { recursive: true, force: true }) }
+})

@@ -718,6 +718,8 @@ export interface TenuVaultBridge {
   backups: {
     cancel: (jobId: string) => Promise<void>
     importArchive: () => Promise<{ imported: boolean; tenantId?: string; backupId?: string }>
+    managed: (tenant: string, action: import("./managed-backup").ManagedAction) => Promise<import("./managed-backup").ManagedStatus>
+    copies: (tenant: string, action: import("./managed-backup").CopyAction) => Promise<import("./managed-backup").CopyStatus>
     settings: () => Promise<BackupSettings>
     /** Issues with existing local backups that may pause cleanup. New backups can still be saved. */
     inventoryProblem: (tenantId: string) => Promise<string | null>
@@ -861,6 +863,7 @@ export interface TenuVaultBridge {
   }
   /** Settings files: a copy of the app's settings to keep, or to set up another admin's TenuVault. */
   settingsTransfer: {
+    joinManaged: (tenant: string, appearance: AppearanceSetting) => Promise<TransferPreview>
     /** Builds the file in the main process and asks where to save it. */
     export: (options: SettingsExportOptions) => Promise<{ saved: boolean; path?: string }>
     /** Asks for a settings file and returns its preview, or null when no file was chosen. Rejects for a file that cannot be used. */

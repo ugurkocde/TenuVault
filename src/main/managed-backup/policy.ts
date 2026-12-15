@@ -1,3 +1,4 @@
+import { DEFAULT_SELECTION, MODULES, type ServiceSelection } from "../../shared/services/modules"
 import type { DatabaseSync } from "node:sqlite"
 import { randomUUID } from "node:crypto"
 import type { ScheduledRunResult } from "../backup/scheduler"
@@ -8,6 +9,7 @@ import { includedTypes, normalizeScope, type BackupScope } from "../../shared/in
 import type { ScheduleInput } from "../../shared/ipc"
 
 export interface SharedPolicy {
+  selection?: ServiceSelection
   schedule: ScheduleInput
   scope: BackupScope
   retentionDays: number
@@ -47,12 +49,18 @@ export class SharedPolicies {
   private validate(tenant: string, input: SharedPolicy, editing: boolean): SharedPolicy {
     const schedule = normalizeSchedule(input.schedule)
     const scope = normalizeScope(input.scope)
+    const selection = input.selection ?? DEFAULT_SELECTION
+    if (!Array.isArray(selection.services) || !selection.services.length || selection.services.some(id => !MODULES.some(m => m.id === id))) throw new Error("Invalid workload")
+    for (const [id, areas] of Object.entries(selection.areas ?? {})) {
+      const module = MODULES.find(m => m.id === id)
+      if (!module || !Array.isArray(areas) || areas.some(area => !module.areas.some(a => a.id === area && a.optIn))) throw new Error("Invalid workload area")
+    }
     const { retentionDays, secondaryId } = input
     if (canonical(schedule.tenantId) !== tenant || !schedule.timeZone) throw new Error("Check tenant and time zone")
-    if (!Array.isArray(input.scope?.excluded) || (editing && scope.excluded.length !== input.scope.excluded.length) || !includedTypes(scope).length) throw new Error("Invalid backup scope")
+    if (!Array.isArray(input.scope?.excluded) || (editing && scope.excluded.length !== input.scope.excluded.length) || !includedTypes(scope, selection).length) throw new Error("Invalid backup scope")
     if (!Number.isInteger(retentionDays) || retentionDays < 0 || retentionDays > 3650) throw new Error("Invalid retention")
     if (secondaryId !== null && (!isGuid(secondaryId) || (editing && !this.authority.enrolled(tenant, secondaryId)))) throw new Error("Destination unavailable")
-    return { schedule: { ...schedule, tenantId: tenant }, scope, retentionDays, secondaryId }
+    return { ...(input.selection ? { selection } : {}), schedule: { ...schedule, tenantId: tenant }, scope, retentionDays, secondaryId }
   }
 
   read(id: string) {

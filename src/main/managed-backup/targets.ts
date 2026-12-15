@@ -1,12 +1,20 @@
 import { createHash, randomUUID } from "node:crypto"
-import { constants, copyFile, link, open, unlink } from "node:fs/promises"
+import { link, open, unlink } from "node:fs/promises"
 import { join } from "node:path"
-import { GetObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3"
+import { AbortMultipartUploadCommand, CompleteMultipartUploadCommand, CreateMultipartUploadCommand, GetObjectCommand, PutObjectCommand, S3Client, UploadPartCommand } from "@aws-sdk/client-s3"
 import { copyLimit, type CopyTarget } from "./copies"
 
 function objectName(name: string) {
-  if (!/^[a-f0-9]{64}\.tvc$/.test(name)) throw new Error("Invalid recovery object name")
+  if (!/^[a-f0-9]{64}\.(?:tvc|part|check)$/.test(name)) throw new Error("Invalid recovery object name")
   return name
+}
+
+// The small, content-addressed check object is kept so deployments do not need delete rights.
+export async function checkDestination(target: CopyTarget) {
+  const marker = Buffer.from("TenuVault destination check " + randomUUID())
+  const name = createHash("sha256").update(marker).digest("hex") + ".check"
+  await target.putOnce(name, marker)
+  if (!(await target.read(name)).equals(marker)) throw new Error("Destination read-back failed")
 }
 
 // A destination ID is immutable. Changing the path or AWS location requires a new enrollment.
@@ -22,11 +30,9 @@ export function folderTarget(id: string, root: string): CopyTarget {
         try { await link(temporary, final) } catch (error) {
           const code = (error as NodeJS.ErrnoException).code
           if (code === "EPERM" || code === "ENOTSUP" || code === "ENOSYS") {
-            try { await copyFile(temporary, final, constants.COPYFILE_EXCL) }
-            catch (copyError) { if ((copyError as NodeJS.ErrnoException).code !== "EEXIST") throw copyError }
-            const copied = await open(final, "r+")
-            try { await copied.sync() } finally { await copied.close() }
-          } else if (code !== "EEXIST") throw error
+            throw new Error("Choose a destination that supports atomic hard links.")
+          }
+          if (code !== "EEXIST") throw error
         }
         // Windows does not support fsync on a directory handle.
         if (process.platform !== "win32") {
@@ -54,28 +60,53 @@ export function folderTarget(id: string, root: string): CopyTarget {
   }
 }
 
-export interface BucketLocation { id: string; bucket: string; owner: string; prefix: string; region: string }
-export function s3Target(location: BucketLocation, client?: S3Client): CopyTarget {
-  const { id, bucket, owner, prefix, region } = location
+export interface BucketLocation { id: string; bucket: string; owner: string; prefix: string; region: string; kmsKey?: string }
+export function s3Target(location: BucketLocation, client?: S3Client, signal?: AbortSignal): CopyTarget {
+  const { id, bucket, owner, prefix, region, kmsKey } = location
   if (!/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(bucket) || bucket.includes("..") || /^\d+\.\d+\.\d+\.\d+$/.test(bucket) || !/^\d{12}$/.test(owner)
     || !/^[a-z]{2}-(?:gov-)?[a-z]+-\d+$/.test(region) || !/^[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)*$/.test(prefix) || prefix.length > 512) {
     throw new Error("Invalid S3 location")
   }
-  const s3 = client ?? new S3Client({ region, forcePathStyle: bucket.includes("."), ignoreConfiguredEndpointUrls: true })
+  if (kmsKey && !/^arn:aws(?:-us-gov|-cn)?:kms:[a-z0-9-]+:\d{12}:key\/[a-zA-Z0-9-]+$/.test(kmsKey)) throw new Error("Enter a KMS key ARN")
+  const encryption = kmsKey ? { ServerSideEncryption: "aws:kms" as const, SSEKMSKeyId: kmsKey } : {}
+  const s3 = client ?? new S3Client({ region, forcePathStyle: bucket.includes("."), ignoreConfiguredEndpointUrls: true, requestHandler: { connectionTimeout: 10000, requestTimeout: 90000, throwOnRequestTimeout: true } })
+  const options = { abortSignal: signal }
   const object = (name: string) => ({ Bucket: bucket, ExpectedBucketOwner: owner, Key: prefix + "/" + objectName(name) })
   return {
     id,
+    close: () => { if (!client) s3.destroy() },
     async putOnce(name, data) {
       try {
-        await s3.send(new PutObjectCommand({ ...object(name), Body: data, IfNoneMatch: "*",
-          ChecksumSHA256: createHash("sha256").update(data).digest("base64") }))
+        if (data.length > 8 * 1024 * 1024) {
+          const base = object(name)
+          const { UploadId } = await s3.send(new CreateMultipartUploadCommand({ ...base, ...encryption, ChecksumAlgorithm: "SHA256" }), options)
+          if (!UploadId) throw new Error("Missing multipart upload ID")
+          const Parts = []
+          try {
+            for (let offset = 0; offset < data.length; offset += 8 * 1024 * 1024) {
+              const Body = data.subarray(offset, offset + 8 * 1024 * 1024)
+              const PartNumber: number = Parts.length + 1
+              const ChecksumSHA256 = createHash("sha256").update(Body).digest("base64")
+              const { ETag } = await s3.send(new UploadPartCommand({ ...base, UploadId, PartNumber, Body, ChecksumSHA256 }), options)
+              if (!ETag) throw new Error("Missing uploaded part receipt")
+              Parts.push({ PartNumber, ETag, ChecksumSHA256 })
+            }
+            await s3.send(new CompleteMultipartUploadCommand({ ...base, UploadId, IfNoneMatch: "*", MultipartUpload: { Parts } }), options)
+            return
+          } catch (error) {
+            await s3.send(new AbortMultipartUploadCommand({ ...base, UploadId })).catch(() => undefined)
+            throw error
+          }
+        }
+        await s3.send(new PutObjectCommand({ ...object(name), ...encryption, Body: data, IfNoneMatch: "*",
+          ChecksumSHA256: createHash("sha256").update(data).digest("base64") }), options)
       } catch (error) {
         // An earlier attempt may have completed before its response was lost. Always read back.
         if ((error as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode !== 412) throw error
       }
     },
     async read(name) {
-      const { Body, ContentLength } = await s3.send(new GetObjectCommand(object(name)))
+      const { Body, ContentLength } = await s3.send(new GetObjectCommand(object(name)), options)
       if (!Body) throw new Error("Missing S3 copy")
       const chunks: Buffer[] = []
       let size = 0

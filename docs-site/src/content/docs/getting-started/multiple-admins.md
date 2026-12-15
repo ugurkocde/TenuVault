@@ -5,6 +5,37 @@ description: Let several Microsoft tenant admins share one TenuVault setup for a
 
 Several admins can use TenuVault for the same tenant, each on their own computer and with their own sign-in. When the tenant's backups are in an Azure storage account, every admin sees, compares and restores the same backups, with no key to hand over. This page lists what the admins share and what stays on each computer.
 
+## Share a schedule on one Windows computer
+
+In 0.7.0, Pro and MSP operators can manage one tenant schedule from separate Windows profiles. The optional service runs while everyone is signed out. Each operator still signs in personally for manual actions and restores. Limit the operator group to people trusted to change the schedule and export the service recovery key.
+
+### Install the tenant service
+
+Install TenuVault machine-wide and Node.js 24 or newer in `Program Files\\nodejs`. In elevated Windows PowerShell, open the installation's `resources\\managed` directory. Supply the actual tenant ID and trusted Windows group. The following example uses local encrypted primary storage and an existing secondary folder.
+
+```powershell
+$tenant = Read-Host 'Tenant ID'
+.\\Install-TenuVaultService.ps1 -TenantId $tenant -OperatorGroup 'CONTOSO\\Backup Operators' -SecondaryFolder 'E:\\Offsite'
+```
+
+* Omit `-SecondaryFolder` to run without secondary copies. For S3, replace that argument with `-S3Bucket`, `-S3Region`, `-S3AccountId` and `-S3Prefix`. Optionally supply `-S3KmsKey`, `-AwsProfile` and `-AwsConfigFile`. Use an administrator-controlled config under Program Files and credentials available to the service, such as a workload role. An interactive user's AWS profile is separate. See [Secondary copies](/settings/#secondary-copies).
+* Grant the virtual account `NT SERVICE\\TenuVaultBackup-<tenant-guid>` read and modify rights to the secondary folder. For a UNC share, grant share and file permissions to the domain computer account. Mapped user drives are unavailable when signed out.
+* To share live history, use `-AzureStorageAccount` with the same storage account in each profile. Provision the containers and grant the application's Backup Reader access to read and create blobs. The service cannot prune Azure backups. Connected desktops keep the longer of the personal and shared retention periods. Either setting can keep all backups. Cleanup waits if the service is unreachable, running or is waiting to read a primary backup for copying. Align retention separately on desktops that have never connected to the service.
+* Without Azure, service backups live in the protected `Backups` directory under `%ProgramData%\\TenuVaultBackup-<tenant-guid>`. Operators can read the encrypted files. For a local copy, import the service recovery key and use **Copy service history**. This verifies the copied files. Repeat to pick up later runs. Keep the desktop's own recovery key before importing another key.
+
+### Enroll and hand off
+
+1. Open **Settings** > **Storage and recovery** > **Shared administration**. Connect to the service. Save a paused policy with the intended workloads and scope. This publishes the desktop app registration for other operators.
+2. Save the service recovery key separately from the backups. Save the public certificate, upload it to the read-only Backup Reader registration and verify its client ID with Microsoft. The service keeps its own private key.
+3. Pause personal schedules in each profile and check Azure Automation for duplicate runs. Set the time, time zone and retention. Enable the approved destination if desired. Saving with copies enabled writes and reads back a small `.check` file. Enable the shared schedule and save.
+4. The next operator selects **Join this computer’s shared setup**, enters the tenant ID and signs in. Reload shared settings before editing. A stale revision cannot overwrite a colleague's changes.
+
+The service needs a valid signed entitlement. Open a licensed, connected desktop periodically to renew it. Review the displayed expiry and last result. After an interrupted run, check storage before starting a replacement. Later scheduled slots continue automatically.
+
+### Upgrade or remove
+
+Desktop updates leave the running service in its own Program Files directory. After an update, run `.\\Install-TenuVaultService.ps1 -TenantId $tenant -Update` from the updated installation. Before uninstalling the desktop, remove the service with `-Remove` in place of `-Update`. Removal keeps encrypted state and backup data. Finish or explicitly discard outstanding copies before changing destinations. Reinstall with the new options and save the revised policy.
+
 ## What the admins share
 
 | | How |
