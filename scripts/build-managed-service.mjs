@@ -9,7 +9,7 @@ const source = join(root, "native/managed-backup")
 mkdirSync(dir, { recursive: true })
 if (process.platform === "win32") {
   const compiler = join(process.env.SystemRoot ?? "C:\\Windows", "Microsoft.NET", "Framework64", "v4.0.30319", "csc.exe")
-  const { version } = JSON.parse(readFileSync(join(root, "package.json"), "utf8"))
+  const version = process.argv[3] ?? JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version
   const buildInfo = join(dir, "BuildInfo.cs")
   writeFileSync(buildInfo, `static class BuildInfo { public const string Handshake = ${JSON.stringify(managedHandshake(version))}; }`)
   try {

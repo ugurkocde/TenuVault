@@ -1,15 +1,27 @@
 #Requires -RunAsAdministrator
 param([Parameter(Mandatory)][string]$FixtureRuntime)
 $ErrorActionPreference = 'Stop'
-$id=(Get-Content "$PSScriptRoot\example.json" -Raw | ConvertFrom-Json).request.policy.schedule.tenantId
+$fixtureConfig=Get-Content "$PSScriptRoot\example.json" -Raw | ConvertFrom-Json
+$id=$fixtureConfig.request.policy.schedule.tenantId
+$version=$fixtureConfig.version
+$taskName='TenuVault Backup Service Updates'
+if ((Get-Service 'TenuVaultBackup-*') -or (Get-ScheduledTask -TaskPath '\' -TaskName $taskName -ErrorAction SilentlyContinue)) {
+    throw 'Run this test on a disposable machine without managed backup services or an existing update task.'
+}
+$size=[Math]::Ceiling((Get-ChildItem "$PSScriptRoot\win-unpacked" -File -Recurse -Force | Measure-Object Length -Sum).Sum / 1MB)
+Write-Output "Windows x64 unpacked size: $size MiB"
+if ($size -gt 512) { throw 'Update the documented per-tenant disk budget.' }
+$otherId=[Guid]::NewGuid().ToString()
+$otherName="TenuVaultBackup-$otherId"
+$otherData=Join-Path $env:ProgramData $otherName
 $name="TenuVaultBackup-$id"
 $install="$env:ProgramFiles\TenuVaultSmoke-$id"
 $bin="$install\resources\managed"
 $serviceBin="$env:ProgramFiles\Managed $name"
 $data="$env:ProgramData\$name"
-if ((Test-Path $data) -or (Test-Path $install) -or (Test-Path $serviceBin) -or (Get-Service $name -ErrorAction SilentlyContinue)) {throw 'Already present'}
+if ((Test-Path $otherData) -or (Test-Path $data) -or (Test-Path $install) -or (Test-Path $serviceBin) -or (Get-Service $name -ErrorAction SilentlyContinue)) {throw 'Already present'}
 try {
-    Copy-Item -LiteralPath "$PSScriptRoot\win-unpacked" -Destination $install -Recurse
+    Copy-Item -LiteralPath "$PSScriptRoot\older\win-unpacked" -Destination $install -Recurse
     if (Test-Path "$bin\worker.cjs") { throw 'Unexpected standalone worker' }
     # Removing a partial installation must work without an SCM registration.
     [void](New-Item $serviceBin -ItemType Directory)
@@ -24,15 +36,15 @@ try {
     if (!$process -or $process.SessionId -ne 0 -or !(Test-Path "$data\Profile")) { throw 'Missing Session 0 worker' }
     $interactive = Start-Process "$install\TenuVault.exe" -ArgumentList '--managed-worker',$id -PassThru
     if (!$interactive.WaitForExit(15000) -or $interactive.ExitCode -ne 1) { throw 'Interactive worker was not refused' }
-    function Invoke-WorkerCheck([string]$Request) {
-        $raw=$Request | & "$bin\TenuVault.Service.exe" client $id
+    function Invoke-WorkerCheck([string]$Request, [string]$Tenant=$id) {
+        $raw=$Request | & "$bin\TenuVault.Service.exe" client $Tenant
         if ($LASTEXITCODE -ne 0 -or !$raw) {throw "Client failed ($LASTEXITCODE)"}
         $raw | ConvertFrom-Json
     }
     Write-Output "Read status"
     $initial=Invoke-WorkerCheck '{"request":{"action":"read"}}'
     if ($initial.status.revision -ne 0) {throw 'Initial state failed'}
-    if (!$initial.status.serviceVersion -or $initial.status.protocolVersion -ne 1 -or $initial.status.schemaVersion -ne 2) { throw 'Missing version handshake' }
+    if ($initial.status.serviceVersion -ne '0.0.1' -or $initial.status.protocolVersion -ne 1 -or $initial.status.schemaVersion -ne 2) { throw 'Missing version handshake' }
     Write-Output "Check denial"
     $refusal=Invoke-WorkerCheck '{"request":{"action":"certificate"}}'
     if ($refusal.error -notlike 'Activate Pro*') {throw 'Unlicensed certificate was not refused'}
@@ -80,19 +92,65 @@ process.stdout.write(digest)
     }
     if (!$tick.status.lastTick -or $tick.status.copies.lastObject -ne "$digest.tvc" -or
         (Get-FileHash "$data\TestCopies\$digest.tvc").Hash -ne $digest) { throw 'Local service tick did not deliver the fixture' }
-    # Break only the staged runtime, leaving the installed worker untouched.
+    function Invoke-UpdateTask([bool]$ExpectFailure) {
+        $task = Get-ScheduledTask -TaskPath '\' -TaskName $taskName
+        if ($task.Principal.UserId -notin @('SYSTEM','S-1-5-18','NT AUTHORITY\SYSTEM') -or $task.Triggers.Count -ne 2) {
+            throw 'Unexpected task principal or triggers'
+        }
+        $previous = ($task | Get-ScheduledTaskInfo).LastRunTime
+        Start-Sleep -Seconds 1
+        $task | Start-ScheduledTask
+        for ($i=0; $i -lt 240; $i++) {
+            Start-Sleep -Milliseconds 500
+            $task = Get-ScheduledTask -TaskPath '\' -TaskName $taskName
+            $info = $task | Get-ScheduledTaskInfo
+            if ($info.LastRunTime -gt $previous -and $task.State -eq 'Ready') {
+                if (($info.LastTaskResult -ne 0) -ne $ExpectFailure) { throw "Unexpected update task result $($info.LastTaskResult)" }
+                return
+            }
+        }
+        throw 'Update task did not finish'
+    }
+    function Set-DesktopPackage([string]$Path) {
+        Remove-Item -LiteralPath $install -Recurse -Force
+        Copy-Item -LiteralPath $Path -Destination $install -Recurse
+    }
+    # Installing a second tenant must reuse the machine task and update both copies.
+    & "$bin\Install-TenuVaultService.ps1" -TenantId $otherId -OperatorGroup $me
+    Set-DesktopPackage "$PSScriptRoot\win-unpacked"
+    # Break only the newer runtime. The rollback must restore a responsive worker.
     Rename-Item "$install\icudtl.dat" 'icudtl.disabled'
-    $failed = $false
-    try { & "$bin\Install-TenuVaultService.ps1" -TenantId $id -Update } catch { $failed = $true }
+    Invoke-UpdateTask $true
+    $rollback=(Invoke-WorkerCheck '{"request":{"action":"read"}}').status
+    if ($rollback.serviceVersion -ne '0.0.1' -or $rollback.revision -ne 1 -or $rollback.lastUpdate.result -ne 'failed' -or
+        $rollback.lastUpdate.version -ne $version -or !$rollback.lastUpdate.time) { throw 'Automatic update rollback failed' }
     Rename-Item "$install\icudtl.disabled" 'icudtl.dat'
-    if (!$failed -or (Invoke-WorkerCheck '{"request":{"action":"read"}}').status.revision -ne 1) { throw 'Update rollback failed' }
+    Invoke-UpdateTask $false
+    $updated=(Invoke-WorkerCheck '{"request":{"action":"read"}}').status
+    if ($updated.serviceVersion -ne $version -or $updated.lastUpdate.result -ne 'updated' -or
+        $updated.lastUpdate.version -ne $version -or !$updated.lastUpdate.time -or
+        (Test-Path "$serviceBin.old-*") -or (Test-Path "$serviceBin.new-*")) { throw 'Automatic upgrade failed' }
+    $other=(Invoke-WorkerCheck '{"request":{"action":"read"}}' $otherId).status
+    if ($other.serviceVersion -ne $version -or $other.lastUpdate.result -ne 'updated') { throw 'Second tenant was not updated' }
+    & "$bin\Install-TenuVaultService.ps1" -TenantId $otherId -Remove
+    # Neither a repeat nor an older desktop may replace the worker.
+    Invoke-UpdateTask $false
+    Set-DesktopPackage "$PSScriptRoot\older\win-unpacked"
+    Invoke-UpdateTask $false
+    $unchanged=(Invoke-WorkerCheck '{"request":{"action":"read"}}').status
+    if ($unchanged.serviceVersion -ne $version -or $unchanged.lastUpdate.time -ne $updated.lastUpdate.time) { throw 'Unexpected automatic reinstall or downgrade' }
     & "$bin\Install-TenuVaultService.ps1" -TenantId $id -Update -InformationAction Continue
     $restored=Invoke-WorkerCheck '{"request":{"action":"read"}}'
-    if ($restored.status.revision -ne 1 -or $restored.status.reader.state -ne 'pending') {throw 'Service did not restore state'}
+    if ($restored.status.serviceVersion -ne '0.0.1' -or $restored.status.revision -ne 1 -or $restored.status.reader.state -ne 'pending') {throw 'Service did not restore state'}
     & "$bin\Install-TenuVaultService.ps1" -TenantId $id -Remove
     if ((Get-Service $name -ErrorAction SilentlyContinue) -or (Test-Path $serviceBin) -or !(Test-Path "$data\state.bin")) { throw 'Removal failed' }
-    Write-Output 'PASS Session 0, named pipe, entitlement refusal, local tick, certificate, policy, update rollback, DPAPI restart and removal'
+    if (Get-ScheduledTask -TaskPath '\' -TaskName $taskName -ErrorAction SilentlyContinue) { throw 'Last service left its update task' }
+    Write-Output 'PASS Session 0, named pipe, entitlement refusal, local tick, certificate, policy, automatic upgrade, rollback, manual downgrade, DPAPI restart and removal'
 } finally {
+    if (Get-Service $otherName -ErrorAction SilentlyContinue) {
+        & "$bin\Install-TenuVaultService.ps1" -TenantId $otherId -Remove
+    }
+    if (Test-Path $otherData) { Remove-Item $otherData -Recurse -Force }
     if (Get-Service $name -ErrorAction SilentlyContinue) {
         & "$bin\Install-TenuVaultService.ps1" -TenantId $id -Remove
     }
