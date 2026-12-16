@@ -1,7 +1,8 @@
 #Requires -RunAsAdministrator
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][Guid]$TenantId,
+    [Parameter(Mandatory, ParameterSetName='Tenant')][Guid]$TenantId,
+    [Parameter(Mandatory, ParameterSetName='Automatic')][switch]$UpdateAll,
     [string]$OperatorGroup,
     [string]$AzureStorageAccount,
     [string]$SecondaryFolder,
@@ -12,27 +13,96 @@ param(
     [string]$S3KmsKey,
     [string]$AwsProfile,
     [string]$AwsConfigFile,
-    [switch]$Update,
-    [switch]$Remove
+    [Parameter(ParameterSetName='Tenant')][switch]$Update,
+    [Parameter(ParameterSetName='Tenant')][switch]$Remove
 )
 $ErrorActionPreference = 'Stop'
-$name = "TenuVaultBackup-$TenantId"
-$root = Join-Path $env:ProgramData $name
+if ($Update -and ($PSBoundParameters.Keys | Where-Object { $_ -notin (@('TenantId','Update') +
+        [System.Management.Automation.Cmdlet]::CommonParameters + [System.Management.Automation.Cmdlet]::OptionalCommonParameters) })) {
+    throw 'Update only replaces binaries. Remove and reinstall to change deployment options.'
+}
+
+$programFiles = [Environment]::GetFolderPath('ProgramFiles')
+$taskName = 'TenuVault Backup Service Updates'
 $source = Join-Path $PSScriptRoot 'TenuVault.Service.exe'
-$existing = Get-CimInstance Win32_Service -Filter "Name='$name'"
-# Keep the path outside the desktop installer's process path prefix.
-$bin = Join-Path $env:ProgramFiles "Managed $name"
-$legacy = Join-Path $env:ProgramFiles $name
-if (($existing -and $existing.PathName.StartsWith(('"'+$legacy+'\'),[StringComparison]::OrdinalIgnoreCase)) -or
-    (!$existing -and $Remove -and !(Test-Path -LiteralPath $bin) -and (Test-Path -LiteralPath $legacy))) { $bin = $legacy }
-$exe = Join-Path $bin 'TenuVault.Service.exe'
-if ($existing -and !$existing.PathName.StartsWith(('"{0}" service {1} ' -f $exe,$TenantId),[StringComparison]::OrdinalIgnoreCase)) {throw 'Unexpected service image. Check the installed version.'}
-if ((Test-Path -LiteralPath $bin) -and ((Get-Item -LiteralPath $bin -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-    throw 'Unexpected service directory.'
+$install = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
+function Get-TenantServices {
+    Get-CimInstance Win32_Service -Filter "Name LIKE 'TenuVaultBackup-%'" | Where-Object {
+        $_.Name -match '^TenuVaultBackup-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$'
+    }
+}
+function Assert-ProtectedPath([string]$Path) {
+    $item = Get-Item -LiteralPath $Path -Force
+    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Unexpected link in the installation.' }
+    $acl = Get-Acl -LiteralPath $Path
+    # Administrators, LocalSystem and TrustedInstaller. Ignore inherit-only creator rules.
+    $trusted = @('S-1-5-32-544','S-1-5-18','S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464')
+    $write = [Security.AccessControl.FileSystemRights]'Write,Delete,DeleteSubdirectoriesAndFiles,ChangePermissions,TakeOwnership'
+    if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -notin $trusted) {
+        throw 'The installation must be owned by administrators or Windows.'
+    }
+    foreach ($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])) {
+        if ($rule.AccessControlType -eq 'Allow' -and ($rule.FileSystemRights -band $write) -and
+            !($rule.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly) -and
+            $rule.IdentityReference.Value -notin $trusted) { throw 'The installation must be administrator-controlled.' }
+    }
+}
+function Assert-InstallPath {
+    if (!$install.StartsWith($programFiles + '\', [StringComparison]::OrdinalIgnoreCase) -or
+        $install.Contains('%') -or $PSScriptRoot -ne (Join-Path $install 'resources\managed')) {
+        throw 'Run this script from the machine-wide TenuVault installation in Program Files.'
+    }
+    # The task runs this exact file as SYSTEM. Check each ancestor, including custom install directories.
+    for ($path = $PSCommandPath; $path -ne $programFiles; $path = Split-Path $path -Parent) {
+        Assert-ProtectedPath $path
+    }
+}
+function Register-UpdateTask {
+    $shell = Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
+    # Windows client defaults to Restricted if no policy is configured. Preserve explicit machine policies.
+    $policy = if ((Get-ExecutionPolicy -Scope LocalMachine) -eq 'Undefined') { '-ExecutionPolicy RemoteSigned ' } else { '' }
+    $arguments = '-NoProfile -NonInteractive {0}-File "{1}" -UpdateAll' -f $policy,$PSCommandPath
+    $action = New-ScheduledTaskAction -Execute $shell -Argument $arguments
+    $boot = New-ScheduledTaskTrigger -AtStartup
+    $repeat = New-ScheduledTaskTrigger -Once -At (Get-Date).AddHours(4) -RepetitionInterval (New-TimeSpan -Hours 4)
+    $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew
+    Register-ScheduledTask -TaskPath '\' -TaskName $taskName -User 'SYSTEM' -RunLevel Highest -Trigger @($boot,$repeat) `
+        -Action $action -Settings $settings -Force | Out-Null
+}
+function Get-AppVersion([string]$Path) {
+    $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($Path)
+    if (!$info.ProductVersion) { throw 'Missing app version.' }
+    return [version]::new($info.ProductMajorPart,$info.ProductMinorPart,$info.ProductBuildPart)
+}
+function Assert-SamePublisher($Current, $Candidate) {
+    if ($Current.Status -eq 'NotSigned' -and $Candidate.Status -eq 'NotSigned' -and
+        !$Current.SignerCertificate -and !$Candidate.SignerCertificate) { return }
+    # Timestamped releases can have different short-lived certificates for the same publisher.
+    if ($Current.Status -ne 'Valid' -or $Candidate.Status -ne 'Valid' -or !$Current.SignerCertificate.Subject -or
+        ![string]::Equals($Current.SignerCertificate.Subject,$Candidate.SignerCertificate.Subject,[StringComparison]::Ordinal)) {
+        throw 'The service update signature or publisher is invalid.'
+    }
+}
+function Write-UpdateResult([string]$Result) {
+    $record = @{ time=$attempt; version=[string]$version; result=$Result } | ConvertTo-Json -Compress
+    [IO.File]::WriteAllText((Join-Path $bin 'update.json'),$record)
+}
+function Get-ServiceDirectory {
+    # Keep the path outside the desktop installer's process path prefix.
+    $bin = Join-Path $programFiles "Managed $name"
+    $legacy = Join-Path $programFiles $name
+    if (($existing -and $existing.PathName.StartsWith(('"'+$legacy+'\'),[StringComparison]::OrdinalIgnoreCase)) -or
+        (!$existing -and $Remove -and !(Test-Path -LiteralPath $bin) -and (Test-Path -LiteralPath $legacy))) { $bin = $legacy }
+    $exe = Join-Path $bin 'TenuVault.Service.exe'
+    if ($existing -and !$existing.PathName.StartsWith(('"{0}" service {1} ' -f $exe,$TenantId),[StringComparison]::OrdinalIgnoreCase)) {throw 'Unexpected service image. Check the installed version.'}
+    if ((Test-Path -LiteralPath $bin) -and ((Get-Item -LiteralPath $bin -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'Unexpected service directory.'
+    }
+    return $bin
 }
 function Remove-ServiceFiles {
     if (!(Test-Path -LiteralPath $bin)) { return }
-    foreach ($file in @('worker.cjs','TenuVault.Service.exe','app')) {
+    foreach ($file in @('worker.cjs','TenuVault.Service.exe','app','update.json')) {
         $path = Join-Path $bin $file
         if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force }
     }
@@ -43,40 +113,25 @@ function Remove-Registration {
     & sc.exe delete $name | Out-Null
     if ($LASTEXITCODE) { throw 'Service removal failed.' }
 }
-if ($Update -and ($PSBoundParameters.Keys | Where-Object { $_ -notin (@('TenantId','Update') +
-        [System.Management.Automation.Cmdlet]::CommonParameters + [System.Management.Automation.Cmdlet]::OptionalCommonParameters) })) {
-    throw 'Update only replaces binaries. Remove and reinstall to change deployment options.'
-}
-if ($Remove) {
-    if ($existing) { Remove-Registration }
-    Remove-ServiceFiles
-    Write-Output "Kept encrypted data in $root."
-    return
-}
-if ($AwsConfigFile) { $AwsConfigFile = [IO.Path]::GetFullPath($AwsConfigFile) }
-if (!$Update -and !$OperatorGroup) { throw 'Specify a trusted Windows operator group.' }
-if ($AwsProfile -and $AwsProfile -notmatch '^[A-Za-z0-9._-]{1,128}$') { throw 'Invalid AWS profile.' }
-if ($AwsConfigFile -and !$AwsConfigFile.StartsWith($env:ProgramFiles + '\',[StringComparison]::OrdinalIgnoreCase)) { throw 'Use an administrator-controlled AWS config file under Program Files.' }
-if ($AzureStorageAccount -and $AzureStorageAccount -notmatch '^[a-z0-9]{3,24}$') { throw 'Invalid Azure account.' }
-if ($SecondaryFolder -and $S3Bucket) { throw 'Choose only one secondary destination.' }
-if ($SecondaryFolder -and $SecondaryFolder -notmatch '^(?:[A-Za-z]:\\|\\\\)') { throw 'Choose an absolute secondary folder.' }
-if ($S3Bucket -and (!$S3Region -or !$S3Prefix -or !$S3AccountId)) { throw 'Specify the region, prefix and AWS account.' }
-$install = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
-if (!$install.StartsWith($env:ProgramFiles + '\', [StringComparison]::OrdinalIgnoreCase) -or
-    $PSScriptRoot -ne (Join-Path $install 'resources\managed') -or !(Test-Path -LiteralPath $source) -or
-    !(Test-Path -LiteralPath (Join-Path $install 'TenuVault.exe')) -or !(Test-Path -LiteralPath (Join-Path $install 'resources\app.asar'))) {
-    throw 'Run this script from the machine-wide TenuVault installation in Program Files.'
-}
 function Copy-ServiceFiles([string]$Destination) {
+    if (!(Test-Path -LiteralPath (Join-Path $install 'TenuVault.exe') -PathType Leaf) -or
+        !(Test-Path -LiteralPath (Join-Path $install 'resources\app.asar') -PathType Leaf)) { throw 'Missing desktop application.' }
+    Assert-ProtectedPath $source
     Copy-Item -LiteralPath $source -Destination $Destination
     $app = Join-Path $Destination 'app'
     [void](New-Item $app -ItemType Directory)
     # Copy the installed, fused executable and its matching runtime, resources and integrity-bound archive.
     Get-ChildItem -LiteralPath $install -File | Where-Object {
         $_.Name -eq 'TenuVault.exe' -or $_.Extension -in @('.dll','.pak','.dat','.bin','.json')
-    } | Copy-Item -Destination $app
+    } | ForEach-Object {
+        Assert-ProtectedPath $_.FullName
+        Copy-Item -LiteralPath $_.FullName -Destination $app
+    }
     foreach ($directory in @('locales','resources')) {
-        Copy-Item -LiteralPath (Join-Path $install $directory) -Destination $app -Recurse
+        $folder = Join-Path $install $directory
+        Assert-ProtectedPath $folder
+        Get-ChildItem -LiteralPath $folder -Recurse -Force | ForEach-Object { Assert-ProtectedPath $_.FullName }
+        Copy-Item -LiteralPath $folder -Destination $app -Recurse
     }
 }
 function Start-CheckedService {
@@ -84,88 +139,175 @@ function Start-CheckedService {
     Start-Service -Name $name
     (Get-Service -Name $name).WaitForStatus('Running', [TimeSpan]::FromSeconds(30))
 }
-if ($Update) {
-    if (!$existing) {throw 'The service has not been installed.'}
+function Move-ServiceDirectory([string]$From, [string]$To) {
+    # SCM can report Stopped just before the worker releases its last file handle.
+    for ($retry = 0; ; $retry++) {
+        try { [IO.Directory]::Move($From,$To); return }
+        catch [IO.IOException], [UnauthorizedAccessException] {
+            if ($retry -ge 20) { throw }
+            Start-Sleep -Milliseconds 250
+        }
+    }
+}
+function Update-ServiceFiles {
     $stage = $bin + '.new-' + [Guid]::NewGuid()
     $backup = $bin + '.old-' + [Guid]::NewGuid()
     [void](New-Item $stage -ItemType Directory)
     try {
         Copy-ServiceFiles $stage
+        if ($UpdateAll) {
+            $staged = Join-Path $stage 'app\TenuVault.exe'
+            if ((Get-AppVersion $staged) -ne $version) { throw 'The desktop changed while staging.' }
+            foreach ($file in @($staged,(Join-Path $stage 'TenuVault.Service.exe'),(Join-Path $stage 'app\resources\managed\TenuVault.Service.exe'))) {
+                Assert-SamePublisher $publisher (Get-AuthenticodeSignature -LiteralPath $file)
+            }
+        }
         Stop-Service -Name $name
         try {
-            [IO.Directory]::Move($bin,$backup)
-            [IO.Directory]::Move($stage,$bin)
+            Move-ServiceDirectory $bin $backup
+            Move-ServiceDirectory $stage $bin
             Start-CheckedService
         } catch {
             Stop-Service -Name $name
             if (Test-Path $backup) {
-                if (Test-Path $bin) { [IO.Directory]::Move($bin,$stage) }
-                [IO.Directory]::Move($backup,$bin)
+                if (Test-Path $bin) { Move-ServiceDirectory $bin $stage }
+                Move-ServiceDirectory $backup $bin
             }
-            Start-Service -Name $name
+            Start-CheckedService
             throw
         }
-        Remove-Item -LiteralPath $backup -Force -Recurse
+        Remove-Item -LiteralPath $backup -Force -Recurse -ErrorAction Continue
     } finally { if (Test-Path $stage) { Remove-Item -LiteralPath $stage -Recurse -Force } }
-    return
 }
-$sid = ([Security.Principal.NTAccount]$OperatorGroup).Translate([Security.Principal.SecurityIdentifier]).Value
-if (Get-Service -Name $name -ErrorAction SilentlyContinue) { throw 'Remove the existing service before changing its deployment settings.' }
-if (Test-Path $root) {
-    $directory = Get-Item -LiteralPath $root -Force
-    if (($directory.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
-        (Get-Acl -LiteralPath $root).GetOwner([Security.Principal.SecurityIdentifier]).Value -notin @('S-1-5-32-544','S-1-5-18')) { throw 'Refusing to reuse an untrusted service data directory.' }
-} else {
-    $acl = New-Object Security.AccessControl.DirectorySecurity
-    $acl.SetAccessRuleProtection($true, $false)
-    $admin = [Security.Principal.SecurityIdentifier]'S-1-5-32-544'
-    $acl.SetOwner($admin)
-    foreach ($principal in @($admin, [Security.Principal.SecurityIdentifier]'S-1-5-18')) {
-        $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($principal,'FullControl','ContainerInherit,ObjectInherit','None','Allow'))
+
+function Invoke-TenantUpdate([Guid]$TenantId) {
+    $name = "TenuVaultBackup-$TenantId"
+    $existing = Get-CimInstance Win32_Service -Filter "Name='$name'"
+    if (!$existing) { throw 'The service has not been installed.' }
+    $bin = Get-ServiceDirectory
+    Assert-ProtectedPath $bin
+    $attempt = [DateTime]::UtcNow.ToString('o')
+    $version = $null
+    try {
+        $candidate = Join-Path $install 'TenuVault.exe'
+        Assert-ProtectedPath $candidate
+        $version = Get-AppVersion $candidate
+        if ($UpdateAll) {
+            $current = Join-Path $bin 'app\TenuVault.exe'
+            Assert-ProtectedPath (Join-Path $bin 'app')
+            Assert-ProtectedPath $current
+            if ($version -le (Get-AppVersion $current)) { return }
+            $publisher = Get-AuthenticodeSignature -LiteralPath $current
+            Assert-SamePublisher $publisher (Get-AuthenticodeSignature -LiteralPath $candidate)
+        }
+        Update-ServiceFiles
+    } catch {
+        Write-UpdateResult 'failed'
+        throw
     }
-    if ($PSVersionTable.PSVersion.Major -ge 7) {
-        [IO.FileSystemAclExtensions]::Create([IO.DirectoryInfo]::new($root),$acl)
-    } else { [void][IO.Directory]::CreateDirectory($root,$acl) }
+    Write-UpdateResult 'updated'
 }
-if (Test-Path -LiteralPath $bin) { throw 'The target service installation directory already exists.' }
-[void](New-Item $bin -ItemType Directory)
-$registered = $false
+function Install-OrRemoveService {
+    $name = "TenuVaultBackup-$TenantId"
+    $root = Join-Path $env:ProgramData $name
+    $existing = Get-CimInstance Win32_Service -Filter "Name='$name'"
+    $bin = Get-ServiceDirectory
+    $exe = Join-Path $bin 'TenuVault.Service.exe'
+    if ($Remove) {
+        if ($existing) { Remove-Registration }
+        Remove-ServiceFiles
+        if (!(Get-TenantServices | Where-Object { $_.Name -ne $name }) -and (Get-ScheduledTask -TaskPath '\' -TaskName $taskName -ErrorAction SilentlyContinue)) {
+            Unregister-ScheduledTask -TaskPath '\' -TaskName $taskName -Confirm:$false
+        }
+        Write-Output "Kept encrypted data in $root."
+        return
+    }
+    if ($AwsConfigFile) { $AwsConfigFile = [IO.Path]::GetFullPath($AwsConfigFile) }
+    if (!$OperatorGroup) { throw 'Specify a trusted Windows operator group.' }
+    if ($AwsProfile -and $AwsProfile -notmatch '^[A-Za-z0-9._-]{1,128}$') { throw 'Invalid AWS profile.' }
+    if ($AwsConfigFile -and !$AwsConfigFile.StartsWith($programFiles + '\',[StringComparison]::OrdinalIgnoreCase)) { throw 'Use an administrator-controlled AWS config file under Program Files.' }
+    if ($AzureStorageAccount -and $AzureStorageAccount -notmatch '^[a-z0-9]{3,24}$') { throw 'Invalid Azure account.' }
+    if ($SecondaryFolder -and $S3Bucket) { throw 'Choose only one secondary destination.' }
+    if ($SecondaryFolder -and $SecondaryFolder -notmatch '^(?:[A-Za-z]:\\|\\\\)') { throw 'Choose an absolute secondary folder.' }
+    if ($S3Bucket -and (!$S3Region -or !$S3Prefix -or !$S3AccountId)) { throw 'Specify the region, prefix and AWS account.' }
+    $sid = ([Security.Principal.NTAccount]$OperatorGroup).Translate([Security.Principal.SecurityIdentifier]).Value
+    if (Get-Service -Name $name -ErrorAction SilentlyContinue) { throw 'Remove the existing service before changing its deployment settings.' }
+    if (Test-Path $root) {
+        $directory = Get-Item -LiteralPath $root -Force
+        if (($directory.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+            (Get-Acl -LiteralPath $root).GetOwner([Security.Principal.SecurityIdentifier]).Value -notin @('S-1-5-32-544','S-1-5-18')) { throw 'Refusing to reuse an untrusted service data directory.' }
+    } else {
+        $acl = New-Object Security.AccessControl.DirectorySecurity
+        $acl.SetAccessRuleProtection($true, $false)
+        $admin = [Security.Principal.SecurityIdentifier]'S-1-5-32-544'
+        $acl.SetOwner($admin)
+        foreach ($principal in @($admin, [Security.Principal.SecurityIdentifier]'S-1-5-18')) {
+            $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($principal,'FullControl','ContainerInherit,ObjectInherit','None','Allow'))
+        }
+        if ($PSVersionTable.PSVersion.Major -ge 7) {
+            [IO.FileSystemAclExtensions]::Create([IO.DirectoryInfo]::new($root),$acl)
+        } else { [void][IO.Directory]::CreateDirectory($root,$acl) }
+    }
+    if (Test-Path -LiteralPath $bin) { throw 'The target service installation directory already exists.' }
+    [void](New-Item $bin -ItemType Directory)
+    $registered = $false
+    try {
+        Copy-ServiceFiles $bin
+        $line = '"{0}" service {1} {2}' -f $exe,$TenantId,$sid
+        # Omit the password for the virtual service account.
+        $created = Invoke-CimMethod -ClassName Win32_Service -MethodName Create -Arguments @{
+            Name=$name; DisplayName=$name; PathName=$line; ServiceType=[byte]16; ErrorControl=[byte]1
+            StartMode='Automatic'; DesktopInteract=$false; StartName="NT SERVICE\$name"
+        }
+        if ($created.ReturnValue -ne 0) { throw "Windows refused service creation ($($created.ReturnValue))." }
+        $registered = $true
+        & sc.exe sidtype $name unrestricted | Out-Null
+        if ($LASTEXITCODE) { throw 'Could not set service SID.' }
+        & icacls.exe $root /grant:r "NT SERVICE\${name}:(OI)(CI)M" | Out-Null
+        if ($LASTEXITCODE) { throw 'Cannot grant service storage access.' }
+        # Grant operators read access only to encrypted local backup files, never to service state.
+        $history = Join-Path $root 'Backups'
+        if (!(Test-Path -LiteralPath $history)) { [void](New-Item $history -ItemType Directory) }
+        if ((Get-Item -LiteralPath $history -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Unexpected backup directory.' }
+        $historyAcl = Get-Acl -LiteralPath $history
+        foreach ($rule in $historyAcl.Access) {
+            if (!$rule.IsInherited) { $historyAcl.RemoveAccessRuleSpecific($rule) }
+        }
+        if (!$AzureStorageAccount) {
+            $historyAcl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]$sid,'ReadAndExecute','ContainerInherit,ObjectInherit','None','Allow'))
+        }
+        Set-Acl -LiteralPath $history -AclObject $historyAcl
+        $target = $null
+        if ($SecondaryFolder) { $target = @{ kind='folder'; root=$SecondaryFolder } }
+        if ($S3Bucket) { $target = @{ kind='s3'; region=$S3Region; bucket=$S3Bucket; prefix=$S3Prefix; owner=$S3AccountId; kmsKey=$S3KmsKey } }
+        $config = @{ account=$AzureStorageAccount; secondary=$target; awsProfile=$AwsProfile; awsConfigFile=$AwsConfigFile } | ConvertTo-Json -Compress
+        [IO.File]::WriteAllText((Join-Path $root 'deployment.json'),$config)
+        & sc.exe failure $name reset= 86400 actions= restart/60000/restart/60000/restart/60000 | Out-Null
+        Start-CheckedService
+        Register-UpdateTask
+    } catch {
+        if ($registered) { Remove-Registration }
+        Remove-ServiceFiles
+        throw
+    }
+    Write-Output "Started $name. Open Storage and recovery in TenuVault to finish enrollment."
+}
+
+if (!$Remove) { Assert-InstallPath }
+# Serialize task, manual changes and last-service removal across Windows sessions.
+$lock = [IO.FileStream]::new((Join-Path $programFiles 'TenuVaultBackup.lock'), 'OpenOrCreate', 'ReadWrite', 'None', 1, 'DeleteOnClose')
 try {
-    Copy-ServiceFiles $bin
-    $line = '"{0}" service {1} {2}' -f $exe,$TenantId,$sid
-    # Omit the password for the virtual service account.
-    $created = Invoke-CimMethod -ClassName Win32_Service -MethodName Create -Arguments @{
-        Name=$name; DisplayName=$name; PathName=$line; ServiceType=[byte]16; ErrorControl=[byte]1
-        StartMode='Automatic'; DesktopInteract=$false; StartName="NT SERVICE\$name"
+    if ($UpdateAll) {
+        $failed = $false
+        foreach ($service in Get-TenantServices) {
+            try { Invoke-TenantUpdate ([Guid]$service.Name.Substring('TenuVaultBackup-'.Length)) }
+            catch { $failed = $true; Write-Warning "Service update failed for $($service.Name). $($_.Exception.Message)" }
+        }
+        if ($failed) { throw 'One or more service updates failed.' }
+    } elseif ($Update) {
+        Invoke-TenantUpdate $TenantId
+        Register-UpdateTask
+    } else {
+        Install-OrRemoveService
     }
-    if ($created.ReturnValue -ne 0) { throw "Windows refused service creation ($($created.ReturnValue))." }
-    $registered = $true
-    & sc.exe sidtype $name unrestricted | Out-Null
-    if ($LASTEXITCODE) { throw 'Could not set service SID.' }
-    & icacls.exe $root /grant:r "NT SERVICE\${name}:(OI)(CI)M" | Out-Null
-    if ($LASTEXITCODE) { throw 'Cannot grant service storage access.' }
-    # Grant operators read access only to encrypted local backup files, never to service state.
-    $history = Join-Path $root 'Backups'
-    if (!(Test-Path -LiteralPath $history)) { [void](New-Item $history -ItemType Directory) }
-    if ((Get-Item -LiteralPath $history -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Unexpected backup directory.' }
-    $historyAcl = Get-Acl -LiteralPath $history
-    foreach ($rule in $historyAcl.Access) {
-        if (!$rule.IsInherited) { $historyAcl.RemoveAccessRuleSpecific($rule) }
-    }
-    if (!$AzureStorageAccount) {
-        $historyAcl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]$sid,'ReadAndExecute','ContainerInherit,ObjectInherit','None','Allow'))
-    }
-    Set-Acl -LiteralPath $history -AclObject $historyAcl
-    $target = $null
-    if ($SecondaryFolder) { $target = @{ kind='folder'; root=$SecondaryFolder } }
-    if ($S3Bucket) { $target = @{ kind='s3'; region=$S3Region; bucket=$S3Bucket; prefix=$S3Prefix; owner=$S3AccountId; kmsKey=$S3KmsKey } }
-    $config = @{ account=$AzureStorageAccount; secondary=$target; awsProfile=$AwsProfile; awsConfigFile=$AwsConfigFile } | ConvertTo-Json -Compress
-    [IO.File]::WriteAllText((Join-Path $root 'deployment.json'),$config)
-    & sc.exe failure $name reset= 86400 actions= restart/60000/restart/60000/restart/60000 | Out-Null
-    Start-CheckedService
-} catch {
-    if ($registered) { Remove-Registration }
-    Remove-ServiceFiles
-    throw
-}
-Write-Output "Started $name. Open Storage and recovery in TenuVault to finish enrollment."
+} finally { $lock.Dispose() }

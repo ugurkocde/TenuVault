@@ -6,7 +6,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { expect, it } from "vitest"
-import { managedResult, serveWorker, startWorker } from "../src/main/managed-backup/worker"
+import { managedResult, readServiceUpdate, serveWorker, startWorker } from "../src/main/managed-backup/worker"
 import { workerTenant } from "../src/main/managed-backup/launch"
 import { CopyQueue } from "../src/main/managed-backup/copies"
 import { localStorageAccountName } from "../src/shared/constants"
@@ -17,6 +17,22 @@ it("accepts only a canonical tenant and no worker configuration switches", () =>
   expect(workerTenant(argv)).toBe(tenant)
   for (const extra of ["--hidden", "--user-data-dir=test", "--scheduled-run"]) expect(() => workerTenant([...argv, extra])).toThrow()
   expect(() => workerTenant([...argv.slice(0, 2), "../other"])).toThrow()
+})
+
+it("reads the latest update beside the host even when a failed update leaves the worker running", () => {
+  const root = mkdtempSync(join(tmpdir(), "tv-service-test-"))
+  try {
+    const exe = join(root, "app", "TenuVault.exe")
+    const record = join(root, "update.json")
+    expect(readServiceUpdate(exe)).toBeUndefined()
+    for (const result of ["updated", "failed"]) {
+      const update = { time: "2026-12-15T00:00:00.0000000Z", version: "0.8.0", result }
+      writeFileSync(record, JSON.stringify(update))
+      expect(readServiceUpdate(exe)).toEqual(update)
+    }
+    writeFileSync(record, "{")
+    expect(readServiceUpdate(exe)).toBeUndefined()
+  } finally { rmSync(root, { force: true, recursive: true }) }
 })
 
 it("distinguishes partial and unconfirmed runs", () => {

@@ -63,7 +63,11 @@ function ServiceSettings({ tenant }: { tenant: string }) {
         <p className="font-medium">{status.running ? "Running" : status.policy?.schedule.enabled ? "Scheduled" : "Paused"} · Revision {status.revision}</p>
         <p>{status.account.startsWith("tvlocal-") ? "Encrypted service storage on this computer" : "Azure storage · " + status.account}</p>
         <p>Service {status.serviceVersion} · Protocol {status.protocolVersion} · Schema {status.schemaVersion}</p>
-        {status.desktopVersion !== status.serviceVersion && <p role="alert">Service and desktop versions differ. For an outdated service, run Install-TenuVaultService.ps1 with -Update from the latest installation.</p>}
+        {status.desktopVersion !== status.serviceVersion && <p role="alert">Service and desktop versions differ. Windows checks for a newer machine-wide installation at startup and every four hours.</p>}
+        {status.lastUpdate && <p role={status.lastUpdate.result === "failed" ? "alert" : undefined}>
+          Last service update{status.lastUpdate.version && " to " + status.lastUpdate.version} · {new Date(status.lastUpdate.time).toLocaleString()} · {status.lastUpdate.result === "updated"
+            ? "Installed" : "Failed. Check the installed publisher, disk space and Windows service logs before retrying."}
+        </p>}
         {status.last?.staging === "failed" && <p role="alert">The secondary copy could not be queued. Check disk space and run another backup.</p>}
         {status.actor && <p className="break-all">Last changed by Windows SID {status.actor}</p>}
         {status.last && <p>{status.last.status} · {new Date(status.last.time).toLocaleString()} · {status.last.backup}</p>}

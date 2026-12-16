@@ -4,7 +4,7 @@ import { DatabaseSync } from "node:sqlite"
 import { readFileSync } from "node:fs"
 import { createInterface } from "node:readline"
 import { hostname } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { isGuid } from "../../shared/security"
 import { assertStorageAccountName } from "../../shared/storage-account"
 import { localStorageAccountName } from "../../shared/constants"
@@ -19,6 +19,18 @@ import { CopyQueue } from "./copies"
 import { SharedPolicies } from "./policy"
 import { runManagedTick } from "./runner"
 import { checkDestination, folderTarget, s3Target } from "./targets"
+
+// The updater writes beside the service host, outside the writable worker profile.
+// Read on demand so staging and signature failures are visible without a restart.
+export function readServiceUpdate(executable: string): ManagedStatus["lastUpdate"] {
+  try {
+    const { time, version, result } = JSON.parse(readFileSync(join(dirname(executable), "..", "update.json"), "utf8"))
+    if (typeof time === "string" && Number.isFinite(Date.parse(time)) && typeof version === "string" &&
+        (version === "" || /^\d+\.\d+\.\d+$/.test(version)) && (result === "updated" || result === "failed")) {
+      return { time, version, result }
+    }
+  } catch { /* No update yet, or a concurrent replacement. */ }
+}
 
 export function startWorker(tenant: string, root: string, serviceVersion: string, publicKeys: readonly string[], master: Buffer) {
   const trusted = publicKeys.map(key => createPublicKey(key))
@@ -230,7 +242,7 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
     const status: ManagedStatus = {
       account, connection: JSON.parse(state.get("connection") ?? "null") ?? undefined, revision: current?.revision ?? 0, policy: current?.policy, actor: current?.actor,
       reader: identity ? { state: identity.state, clientId: identity.clientId, notAfter: identity.notAfter, renewal: identity.renewalPending } : undefined,
-      serviceVersion, protocolVersion: MANAGED_PROTOCOL, schemaVersion: MANAGED_SCHEMA, lastTick,
+      serviceVersion, protocolVersion: MANAGED_PROTOCOL, schemaVersion: MANAGED_SCHEMA, lastTick, lastUpdate: readServiceUpdate(process.execPath),
       savedKey: keySaved(), secondaryId: destinationId,
       destination: location?.kind === "folder" ? location.root : location ? "s3://" + location.bucket + "/" + location.prefix : undefined,
       stagingPending: queue.waiting(tenant),
