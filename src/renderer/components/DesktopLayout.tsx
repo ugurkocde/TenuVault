@@ -27,7 +27,6 @@ import {
   LayoutGrid,
   LifeBuoy,
   MessageSquareHeart,
-  Menu,
   Copy,
   Settings,
   Unplug,
@@ -619,7 +618,7 @@ export function DesktopLayout() {
           </nav>
         </header>
       ) : (
-      <aside className="tv-sidebar fixed bottom-3 left-3 top-3 z-40 hidden w-[16.75rem] min-[800px]:flex flex-col rounded-3xl bg-card shadow-[0_1px_2px_rgba(22,21,20,0.04)]">
+      <aside className="tv-sidebar fixed bottom-3 left-3 top-3 z-40 flex w-[16.75rem] flex-col rounded-3xl bg-card shadow-[0_1px_2px_rgba(22,21,20,0.04)]">
         <div className="flex items-center gap-3 px-5 pb-3 pt-4">
           <BrandMark className="size-9" />
           <div className="text-lg font-semibold tracking-tight text-foreground">TenuVault</div>
@@ -669,21 +668,7 @@ export function DesktopLayout() {
       </aside>
       )}
 
-      {!focus && <header className="flex items-center justify-between gap-3 px-5 pt-4 min-[800px]:hidden">
-        <Link to="/portal" aria-label="TenuVault home" className="flex items-center gap-2 font-semibold"><BrandMark className="size-8" />TenuVault</Link>
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild><Button type="button" size="icon" variant="outline" aria-label="Main navigation"><Menu className="size-4" /></Button></DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            {groups.flatMap((group) => group.items).flatMap((item) => item.href ? [item] : item.children ?? []).map((item) => item.href && (
-              <DropdownMenuItem key={item.href} asChild><Link to={item.href}>{item.name}</Link></DropdownMenuItem>
-            ))}
-            <DropdownMenuItem asChild><Link to="/portal/settings">Settings</Link></DropdownMenuItem>
-            <DropdownMenuItem asChild><Link to="/license">License</Link></DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-      </header>}
-
-      <div className={focus ? undefined : "min-[800px]:pl-70"}>
+      <div className={focus ? undefined : "pl-70"}>
         {!appBackupPage && <TenantTrialNotices showWelcome={pathname !== "/portal/onboarding" && pathname !== "/portal/dashboard" && pathname !== "/license"} />}
         {!appBackupPage && !trialEndVisible(licenseStatus) && <CommunityChoiceBanner />}
         {!appBackupPage && !focus && <LicenseBanner />}

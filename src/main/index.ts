@@ -3521,7 +3521,7 @@ function createWindow(schedule?: string): void {
   mainWindow = new BrowserWindow({
     width: 1440,
     height: 920,
-    minWidth: 420,
+    minWidth: 1024,
     minHeight: 700,
     title: "TenuVault",
     show: false,
