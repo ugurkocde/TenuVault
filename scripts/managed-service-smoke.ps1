@@ -1,18 +1,29 @@
 #Requires -RunAsAdministrator
+param([Parameter(Mandatory)][string]$FixtureRuntime)
 $ErrorActionPreference = 'Stop'
 $id=(Get-Content "$PSScriptRoot\example.json" -Raw | ConvertFrom-Json).request.policy.schedule.tenantId
 $name="TenuVaultBackup-$id"
-$bin="$env:ProgramFiles\TenuVaultSmoke-$id"
+$install="$env:ProgramFiles\TenuVaultSmoke-$id"
+$bin="$install\resources\managed"
+$serviceBin="$env:ProgramFiles\Managed $name"
 $data="$env:ProgramData\$name"
-if ((Test-Path $data) -or (Test-Path $bin) -or (Get-Service $name -ErrorAction SilentlyContinue)) {throw 'Already present'}
+if ((Test-Path $data) -or (Test-Path $install) -or (Test-Path $serviceBin) -or (Get-Service $name -ErrorAction SilentlyContinue)) {throw 'Already present'}
 try {
-    [void](New-Item $bin -ItemType Directory)
-    Copy-Item "$PSScriptRoot\TenuVault.Service.exe","$PSScriptRoot\worker.cjs","$PSScriptRoot\Install-TenuVaultService.ps1" $bin
+    Copy-Item -LiteralPath "$PSScriptRoot\win-unpacked" -Destination $install -Recurse
+    if (Test-Path "$bin\worker.cjs") { throw 'Unexpected standalone worker' }
+    # Removing a partial installation must work without an SCM registration.
+    [void](New-Item $serviceBin -ItemType Directory)
+    Copy-Item "$bin\TenuVault.Service.exe" $serviceBin
+    & "$bin\Install-TenuVaultService.ps1" -TenantId $id -Remove
+    if (Test-Path $serviceBin) { throw 'Partial installation survived removal' }
     $me=[Security.Principal.WindowsIdentity]::GetCurrent().Name
     & "$bin\Install-TenuVaultService.ps1" -TenantId $id -OperatorGroup $me -SecondaryFolder "$data\TestCopies"
-    Start-Sleep -Seconds 2
-    Get-Service $name | Format-Table Status,Name
-    Get-ChildItem $data | Format-Table Name,Length
+    $process = Get-CimInstance Win32_Process -Filter "Name='TenuVault.exe'" | Where-Object {
+        $_.ExecutablePath -eq "$serviceBin\app\TenuVault.exe" -and $_.CommandLine -like "*--managed-worker $id*"
+    }
+    if (!$process -or $process.SessionId -ne 0 -or !(Test-Path "$data\Profile")) { throw 'Missing Session 0 worker' }
+    $interactive = Start-Process "$install\TenuVault.exe" -ArgumentList '--managed-worker',$id -PassThru
+    if (!$interactive.WaitForExit(15000) -or $interactive.ExitCode -ne 1) { throw 'Interactive worker was not refused' }
     function Invoke-WorkerCheck([string]$Request) {
         $raw=$Request | & "$bin\TenuVault.Service.exe" client $id
         if ($LASTEXITCODE -ne 0 -or !$raw) {throw "Client failed ($LASTEXITCODE)"}
@@ -21,6 +32,7 @@ try {
     Write-Output "Read status"
     $initial=Invoke-WorkerCheck '{"request":{"action":"read"}}'
     if ($initial.status.revision -ne 0) {throw 'Initial state failed'}
+    if (!$initial.status.serviceVersion -or $initial.status.protocolVersion -ne 1 -or $initial.status.schemaVersion -ne 2) { throw 'Missing version handshake' }
     Write-Output "Check denial"
     $refusal=Invoke-WorkerCheck '{"request":{"action":"certificate"}}'
     if ($refusal.error -notlike 'Activate Pro*') {throw 'Unlicensed certificate was not refused'}
@@ -46,15 +58,44 @@ try {
     if ($export.file -notlike 'TVK2.*') {throw 'Service key was unavailable'}
     $ack=Invoke-WorkerCheck ($licensed.Replace('ACTION','saved'))
     if (!$ack.status.savedKey) { throw 'Key acknowledgement failed' }
-    & "$bin\Install-TenuVaultService.ps1" -TenantId $id -Update
-    Start-Sleep -Seconds 2
+    # A licensed, paused local schedule runs the real tick and outbox without a tenant request.
+    $fixture = @'
+const { DatabaseSync } = require("node:sqlite")
+const { randomBytes, createHash } = require("node:crypto")
+const db = new DatabaseSync(process.argv[2])
+const data = randomBytes(4096)
+const digest = createHash("sha256").update(data).digest("hex")
+db.prepare("INSERT INTO copies(destination,tenant,backup,digest,name,payload) VALUES(?,?,?,?,?,?)")
+  .run(process.argv[3], process.argv[4], "backup-2026-12-15-010000", digest, digest + ".tvc", data)
+db.close()
+process.stdout.write(digest)
+'@
+    $digest = $fixture | & $FixtureRuntime --no-warnings - "$data\managed.sqlite" $initial.status.secondaryId $id
+    if ($LASTEXITCODE -or !$digest) { throw 'Could not stage local test data' }
+    [void](Invoke-WorkerCheck ($licensed.Replace('ACTION','retryCopies')))
+    for ($attempt=0; $attempt -lt 30; $attempt++) {
+        $tick=Invoke-WorkerCheck '{"request":{"action":"read"}}'
+        if ($tick.status.lastTick -and $tick.status.copies.lastObject -eq "$digest.tvc") { break }
+        Start-Sleep -Milliseconds 250
+    }
+    if (!$tick.status.lastTick -or $tick.status.copies.lastObject -ne "$digest.tvc" -or
+        (Get-FileHash "$data\TestCopies\$digest.tvc").Hash -ne $digest) { throw 'Local service tick did not deliver the fixture' }
+    # Break only the staged runtime, leaving the installed worker untouched.
+    Rename-Item "$install\icudtl.dat" 'icudtl.disabled'
+    $failed = $false
+    try { & "$bin\Install-TenuVaultService.ps1" -TenantId $id -Update } catch { $failed = $true }
+    Rename-Item "$install\icudtl.disabled" 'icudtl.dat'
+    if (!$failed -or (Invoke-WorkerCheck '{"request":{"action":"read"}}').status.revision -ne 1) { throw 'Update rollback failed' }
+    & "$bin\Install-TenuVaultService.ps1" -TenantId $id -Update -InformationAction Continue
     $restored=Invoke-WorkerCheck '{"request":{"action":"read"}}'
     if ($restored.status.revision -ne 1 -or $restored.status.reader.state -ne 'pending') {throw 'Service did not restore state'}
-    Write-Output 'PASS Windows SCM identity, named pipe, entitlement refusal, certificate, policy, conflicting edits, DPAPI restart'
+    & "$bin\Install-TenuVaultService.ps1" -TenantId $id -Remove
+    if ((Get-Service $name -ErrorAction SilentlyContinue) -or (Test-Path $serviceBin) -or !(Test-Path "$data\state.bin")) { throw 'Removal failed' }
+    Write-Output 'PASS Session 0, named pipe, entitlement refusal, local tick, certificate, policy, update rollback, DPAPI restart and removal'
 } finally {
     if (Get-Service $name -ErrorAction SilentlyContinue) {
         & "$bin\Install-TenuVaultService.ps1" -TenantId $id -Remove
     }
-    if (Test-Path $bin) {Remove-Item $bin -Recurse -Force}
+    if (Test-Path $install) {Remove-Item $install -Recurse -Force}
     if (Test-Path $data) {Remove-Item $data -Recurse -Force}
 }
