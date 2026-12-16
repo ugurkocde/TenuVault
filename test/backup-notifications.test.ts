@@ -242,9 +242,20 @@ describe("Windows backup toast activation", () => {
     )
   })
 
-  const registrationSource = index.slice(index.indexOf("const useToastActivator ="), index.indexOf("// Route code"))
+  const registrationSource = index.slice(index.indexOf("const workerMode ="), index.indexOf("// Route code"))
   const secondInstanceSource = index.slice(index.indexOf('app.on("second-instance"'), index.indexOf('app.on("before-quit", () => {\n  quitting'))
   const startupSource = index.slice(index.indexOf("if (shouldStart) void app.whenReady()"))
+
+  it("starts a managed worker without desktop registration, lock or bootstrap", () => {
+    const launchWorker = vi.fn(() => new Promise(() => {}))
+    const app = { requestSingleInstanceLock: vi.fn(), exit: vi.fn() }
+    const dependencies = { app, process: { platform: "win32", argv: ["TenuVault.exe", "--managed-worker", tenant.tenantId, "a".repeat(32)] },
+      __TV_LAB_BUILD__: false, launchWorker, failWorker: vi.fn(), LICENSE_PUBLIC_KEYS: [] }
+    new Function(...Object.keys(dependencies), transformSync(registrationSource + startupSource, { loader: "ts" }).code)(...Object.values(dependencies))
+    expect(launchWorker).toHaveBeenCalledOnce()
+    expect(app.requestSingleInstanceLock).not.toHaveBeenCalled()
+    expect(app.exit).not.toHaveBeenCalled()
+  })
 
   function activationFixture(connected: boolean, interactiveReady: boolean, earlyClick?: string, launchArg?: string, ownsLock = true) {
     const { window, webContents } = windowFixture()

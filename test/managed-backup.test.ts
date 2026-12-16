@@ -1,3 +1,7 @@
+import { DEFAULT_SELECTION } from "../src/shared/services/modules"
+import { committedRun, runManagedTick } from "../src/main/managed-backup/runner"
+import { LocalBlobStore } from "../src/main/storage/local-blob-store"
+import { localStorageAccountName } from "../src/shared/constants"
 import { it, expect } from "vitest"
 import { DatabaseSync } from "node:sqlite"
 import { createHash, randomBytes, randomUUID } from "node:crypto"
@@ -78,5 +82,57 @@ it("refuses partial, mixed and changed group snapshots", async () => {
     for (const extra of [{ Coverage: "Incomplete" }, { CompanionBackup: "backup-large-x" }, { AssignedGroups: { file: "assigned-groups.json", sha256: "wrong" } }]) {
       await expect(queue.enqueue(destination, tenant, await archive(2026, extra, true), randomBytes(32))).rejects.toThrow()
     }
+  } finally { db.close() }
+})
+
+it("normalizes retired workload choices, pauses empty selections and permits a repair", () => {
+  const db = new DatabaseSync(":memory:")
+  try {
+    const policies = new SharedPolicies(db, { authorize: () => "operator", plan: () => "pro", enrolled: () => true }, () => date("00:10").getTime())
+    const policy = { schedule: { tenantId: tenant, enabled: true, frequency: "daily" as const, time: "01:00", timeZone: "UTC" },
+      secondaryId: destination, scope: { excluded: [] }, retentionDays: 30 }
+    policies.save(tenant, 0, policy)
+    const retired = { ...policy, scope: { excluded: ["retired"] }, selection: { services: [...DEFAULT_SELECTION.services, "old"], areas: { old: ["removed"] } } }
+    db.prepare("UPDATE policy_history SET policy=?").run(JSON.stringify(retired))
+    expect(policies.read(tenant)?.policy.selection?.services).toEqual(DEFAULT_SELECTION.services)
+    expect(policies.deliveryDestination(tenant)).toBe(destination)
+    expect(() => policies.save(tenant, 1, { ...policy, scope: retired.scope })).toThrow("scope")
+    db.prepare("UPDATE policy_history SET policy=?").run(JSON.stringify({ ...retired, selection: { services: ["old"] } }))
+    expect(policies.read(tenant)?.policy.schedule.enabled).toBe(false)
+    expect(policies.claim(tenant, date("02:00"))).toBeNull()
+    expect(policies.save(tenant, 1, policy)).toBe(2)
+    policies.pauseForStorageChange(tenant)
+    expect(policies.read(tenant)?.policy.schedule.enabled).toBe(false)
+    expect(policies.claim(tenant, date("02:00"))).toBeNull()
+  } finally { db.close() }
+})
+
+it("checks an unanswered commit after restart and never replays a confirmed slot", async () => {
+  const db = new DatabaseSync(":memory:")
+  try {
+    let now = date("00:10")
+    const open = () => new SharedPolicies(db, { authorize: () => "service", plan: () => "pro", enrolled: () => true }, () => now.getTime())
+    const policy = open()
+    policy.save(tenant, 0, { schedule: { tenantId: tenant, enabled: true, frequency: "daily", time: "01:00", timeZone: "UTC" },
+      secondaryId: null, scope: { excluded: [] }, retentionDays: 0 })
+    now = date("01:00")
+    const claim = policy.claim(tenant, now)!
+    const pending = { job: randomUUID(), folder: backup, account: localStorageAccountName(tenant) }
+    policy.finish(tenant, claim.token, { status: "Failed", message: "lost response" }, pending)
+    const manifest = { TenantId: tenant, RunId: pending.job, BackupFolder: backup, AuthMode: "app-only", Status: "Success" }
+    expect(await committedRun({ readJson: async () => null }, tenant, pending)).toBe(false)
+    expect(await committedRun({ readJson: async file => file.endsWith("metadata.json")
+      ? { ...manifest, CompanionBackup: "large" } : { ...manifest, RunStatus: "Success" } }, tenant, pending)).toBe(true)
+    const tick = (record: object) => runManagedTick({
+      policies: open(), queue: new CopyQueue(db), store: new LocalBlobStore("unused", [randomBytes(32)]),
+      fetch: async (_input, init) => { expect(init?.method).toBe("GET"); return Response.json(record) },
+      reader: () => ({ mode: "app-only", registrationId: randomUUID(), graph: async () => { throw new Error("Unexpected replay") }, storage: async () => "" }),
+      destination: () => { throw new Error("No copies") },
+    }, tenant, now)
+    now = date("01:15")
+    await expect(tick({ ...manifest, RunId: "other" })).rejects.toThrow("Conflicting")
+    now = date("01:30")
+    expect((await tick(manifest)).reconciled).toBe(backup)
+    expect(open().claim(tenant, date("02:00"))).toBeNull()
   } finally { db.close() }
 })

@@ -1656,7 +1656,7 @@ export class BackupEngine {
       } catch { days = 0 }
       if (!days) this.write(job, "Kept older backups. Check the Windows service policy and its pending copies.", "info")
     }
-    if (held && complete) {
+    if (held && complete && days > 0) {
       this.write(job, "Older backups were kept while secondary copies await staging.", "info")
     } else if (!deletesAllowed && complete && days > 0) {
       this.write(job, "Older backups were kept: the Backup Reader cannot delete from Azure Storage. The next backup made with an admin's sign-in removes expired ones.", "info")

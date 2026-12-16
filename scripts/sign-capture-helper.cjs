@@ -5,6 +5,8 @@ const { join } = require("node:path")
 module.exports = async function signCaptureHelper(context) {
   if (context.electronPlatformName !== "win32" || !context.packager.platformSpecificBuildOptions.azureSignOptions) return
   const packagedHelpers = [
+    ["managed backup service", join(context.appOutDir, "resources", "managed", "TenuVault.Service.exe")],
+    ["managed backup installer", join(context.appOutDir, "resources", "managed", "Install-TenuVaultService.ps1")],
     ["capture helper", join(context.appOutDir, "resources", "app-backup", "TenuVault.Capture.exe")],
     ["MCP stdio bridge", join(context.appOutDir, "resources", "mcp", "tenuvault-mcp.exe")],
     ["MCP device verifier", join(context.appOutDir, "resources", "mcp", "tenuvault-verify.exe")],

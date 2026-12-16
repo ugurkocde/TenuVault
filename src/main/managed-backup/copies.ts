@@ -296,12 +296,21 @@ export class CopyQueue {
     const payload = Buffer.from(row.payload as Uint8Array)
     try {
       // Each segment is independently resumable. Publish the encrypted catalog last.
-      const segments = this.db.prepare("SELECT hash FROM segments WHERE batch=? AND verified=0").all(name)
-      for (const { hash } of segments) {
+      const segments = this.db.prepare("SELECT hash,verified FROM segments WHERE batch=?").all(name)
+      for (const { hash, verified } of segments) {
         signal?.throwIfAborted()
+        const object = hash + ".part"
+        // A replacement drive or bucket can be empty even after a successful read-back.
+        if (verified) {
+          const existing = await target.read(object).catch(() => undefined)
+          if (existing) {
+            if (sha(existing) !== hash) throw new Error("Secondary segment verification failed")
+            continue
+          }
+          signal?.throwIfAborted()
+        }
         const part = this.db.prepare("SELECT payload FROM segments WHERE batch=? AND hash=?").get(name, String(hash))
         if (!part || sha(Buffer.from(part.payload as Uint8Array)) !== hash) throw new Error("Staged segment changed")
-        const object = hash + ".part"
         await target.putOnce(object, Buffer.from(part.payload as Uint8Array))
         if (sha(await target.read(object)) !== hash) throw new Error("Secondary segment verification failed")
         this.db.prepare("UPDATE segments SET verified=1 WHERE batch=? AND hash=?").run(name, String(hash))

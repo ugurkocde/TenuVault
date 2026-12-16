@@ -9,7 +9,7 @@ function objectName(name: string) {
   return name
 }
 
-// The small, content-addressed check object is kept so deployments do not need delete rights.
+// The small, content-addressed check object is kept so S3 deployments do not need object deletion rights.
 export async function checkDestination(target: CopyTarget) {
   const marker = Buffer.from("TenuVault destination check " + randomUUID())
   const name = createHash("sha256").update(marker).digest("hex") + ".check"

@@ -39,7 +39,24 @@ export type ManagedAction =
   | { action: "verify"; clientId: string }
   | { action: "save"; expected: number; policy: SharedDraft; connection?: SharedConnection }
 
+export const MANAGED_PROTOCOL = 1
+export const MANAGED_SCHEMA = 2
+
+export function managedHandshake(version: string) {
+  return `TVS1 ${version} ${MANAGED_PROTOCOL} ${MANAGED_SCHEMA}`
+}
+
+export function compatibleService(status: ManagedStatus) {
+  return !!status.serviceVersion && status.protocolVersion === MANAGED_PROTOCOL && status.schemaVersion === MANAGED_SCHEMA
+}
+
 export interface ManagedStatus {
+  serviceVersion: string
+  protocolVersion: number
+  schemaVersion: number
+  desktopVersion?: string
+  lastTick?: string
+  lastUpdate?: { time: string; version: string; result: "updated" | "failed" }
   account: string
   connection?: SharedConnection
   policy?: SharedDraft

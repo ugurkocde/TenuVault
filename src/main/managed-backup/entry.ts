@@ -1,0 +1,19 @@
+import { app } from "electron"
+import { startup } from "./startup"
+
+let exiting = false
+export function failWorker(error: unknown) {
+  if (exiting) return
+  exiting = true
+  startup.failed(error)
+  // Leave the failing callback before asking Electron to tear down the main process.
+  setImmediate(() => app.exit(1))
+}
+
+// Install the handlers before the rest of the bundle to avoid interactive dialogs in Session 0.
+if (process.platform === "win32" && process.versions.electron && process.argv.includes("--managed-worker")) {
+  startup.early("process start")
+  console.log = console.info = console.warn = console.error = () => undefined
+  process.on("uncaughtException", failWorker)
+  process.on("unhandledRejection", failWorker)
+}
