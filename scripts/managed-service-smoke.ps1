@@ -20,6 +20,63 @@ $bin="$install\resources\managed"
 $serviceBin="$env:ProgramFiles\Managed $name"
 $data="$env:ProgramData\$name"
 if ((Test-Path $otherData) -or (Test-Path $data) -or (Test-Path $install) -or (Test-Path $serviceBin) -or (Get-Service $name -ErrorAction SilentlyContinue)) {throw 'Already present'}
+function Test-WorkerStdio([bool]$NoAttach) {
+    # Match the host's anonymous pipes and environment, but run as the interactive administrator.
+    # No key or other input is sent. The identity check must reject this account.
+    $info = [Diagnostics.ProcessStartInfo]::new((Join-Path $install 'TenuVault.exe'), "--managed-worker $id")
+    $info.WorkingDirectory = $install
+    $info.UseShellExecute = $false
+    $info.CreateNoWindow = $true
+    $info.RedirectStandardInput = $info.RedirectStandardOutput = $info.RedirectStandardError = $true
+    $info.EnvironmentVariables.Clear()
+    foreach ($key in @('SystemRoot','SystemDrive','windir','ProgramFiles','ProgramFiles(x86)','ProgramData',
+                       'COMPUTERNAME','USERNAME','USERDOMAIN','USERPROFILE','APPDATA','LOCALAPPDATA','TEMP','TMP')) {
+        $value = [Environment]::GetEnvironmentVariable($key)
+        if ($value) { $info.EnvironmentVariables[$key] = $value }
+    }
+    $info.EnvironmentVariables['PATH'] = [Environment]::SystemDirectory
+    $setting = if ($NoAttach) { '1' } else { 'unset' }
+    if ($NoAttach) { $info.EnvironmentVariables['ELECTRON_NO_ATTACH_CONSOLE'] = '1' }
+    $probe = [Diagnostics.Process]::Start($info)
+    try {
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        $stdout = $probe.StandardOutput.BaseStream
+        $first = $stdout.ReadAsync([byte[]]::new(1),0,1)
+        $stderr = $probe.StandardError.ReadToEndAsync()
+        $result = 'pending'
+        $aliveAtRead = 'unknown'
+        $alive = $false
+        while ($clock.ElapsedMilliseconds -lt 25000) {
+            if ($first.IsCompleted -and $result -eq 'pending') {
+                $ms = $clock.ElapsedMilliseconds
+                $aliveAtRead = !$probe.HasExited
+                $kind = if ($first.IsFaulted) { 'read error' } elseif ($first.Result -eq 0) { 'EOF' } else {
+                    [void]$stdout.CopyToAsync([IO.Stream]::Null)
+                    'byte'
+                }
+                $result = "$kind at $ms ms"
+            }
+            if ($clock.ElapsedMilliseconds -ge 3000 -and !$probe.HasExited) { $alive = $true }
+            if ($probe.HasExited -and $first.IsCompleted -and $result -ne 'pending') { break }
+            Start-Sleep -Milliseconds 5
+        }
+        $killed = !$probe.HasExited
+        if ($killed) { $probe.Kill() }
+        $exitCode = if ($probe.WaitForExit(2000)) { $probe.ExitCode } else { 'unknown' }
+        $elapsed = $clock.ElapsedMilliseconds
+        $markers = 'none'
+        if ([Threading.Tasks.Task]::WaitAny([Threading.Tasks.Task[]]@($stderr),2000) -eq 0 -and !$stderr.IsFaulted) {
+            $known = $stderr.Result -split '\r?\n' | Where-Object {
+                $_ -cmatch '^TVS1 (process start|identity check|invalid arguments|identity refused|identity timeout|identity failed|startup exception)$'
+            }
+            if ($known) { $markers = $known -join ', ' }
+        }
+        Write-Host "Worker probe ELECTRON_NO_ATTACH_CONSOLE=$setting stdout=$result aliveAt3s=$alive exitCode=$exitCode killed=$killed aliveAtRead=$aliveAtRead elapsedMs=$elapsed stderr=$markers"
+    } finally {
+        if (!$probe.HasExited) { $probe.Kill(); [void]$probe.WaitForExit(2000) }
+        $probe.Dispose()
+    }
+}
 function Show-StartupDiagnostics {
     # Never print service state, raw event messages, Chromium stderr or the contents of memory dumps.
     $ErrorActionPreference = 'Continue'
@@ -67,6 +124,10 @@ try {
     Copy-Item "$bin\TenuVault.Service.exe" $serviceBin
     & "$bin\Install-TenuVaultService.ps1" -TenantId $id -Remove
     if (Test-Path $serviceBin) { throw 'Partial installation survived removal' }
+    if ($env:GITHUB_ACTIONS -eq 'true') {
+        Test-WorkerStdio $false
+        Test-WorkerStdio $true
+    }
     $me=[Security.Principal.WindowsIdentity]::GetCurrent().Name
     & "$bin\Install-TenuVaultService.ps1" -TenantId $id -OperatorGroup $me -SecondaryFolder "$data\TestCopies"
     if (!(Select-String -LiteralPath "$data\Logs\worker-startup.log" -Pattern ' ready$' -Quiet) -or

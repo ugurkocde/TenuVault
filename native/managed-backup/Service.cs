@@ -73,15 +73,27 @@ sealed class ManagedBackup : ServiceBase {
         CanShutdown = true;
     }
 
-    static string Read(Stream input, int limit) {
+    static string Read(Stream input, int limit, bool requireNewline = false) {
         using (var buffer = new MemoryStream()) {
             while (buffer.Length <= limit) {
                 int next = input.ReadByte();
+                if (next < 0 && requireNewline) throw new EndOfStreamException();
                 if (next < 0 || next == 10) return Utf8.GetString(buffer.ToArray()).TrimEnd('\r');
                 buffer.WriteByte((byte)next);
             }
             throw new InvalidDataException();
         }
+    }
+
+    static string ReadStartupFrame(Stream input, int limit, string expected, Action<string> log) {
+        string line;
+        try { line = Read(input, limit, true); }
+        catch (EndOfStreamException) { log("worker stdout EOF"); throw; }
+        catch (InvalidDataException) { log("worker stdout overflow"); throw; }
+        catch (DecoderFallbackException) { line = null; }
+        if (line == expected) return line;
+        log("worker stdout unexpected data");
+        throw new InvalidDataException();
     }
 
     static void Write(Stream output, string text) {
@@ -133,9 +145,11 @@ sealed class ManagedBackup : ServiceBase {
             WorkingDirectory = folder, UseShellExecute = false, CreateNoWindow = true,
             RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true
         };
-        // Allow only Windows profile and OS paths. Exclude NODE_OPTIONS, NODE_PATH,
-        // ELECTRON_* and provider overrides. Configuration comes from deployment.json.
+        // Inherit only Windows profile and OS paths. Configuration comes from deployment.json.
         info.EnvironmentVariables.Clear();
+        // Keep Electron's Windows entry point from routing the protocol pipes to a console.
+        // Set this here, never inherit ELECTRON_*, NODE_OPTIONS or NODE_PATH from the host.
+        info.EnvironmentVariables["ELECTRON_NO_ATTACH_CONSOLE"] = "1";
         foreach (var name in new[] { "SystemRoot", "SystemDrive", "windir", "ProgramFiles", "ProgramFiles(x86)",
             "ProgramData", "COMPUTERNAME", "USERNAME", "USERDOMAIN" }) {
             var value = Environment.GetEnvironmentVariable(name);
@@ -182,7 +196,7 @@ sealed class ManagedBackup : ServiceBase {
         Phase("send key");
         Write(worker.StandardInput.BaseStream, "TVS1 " + key);
         Phase("wait for worker READY");
-        if (Read(worker.StandardOutput.BaseStream, 64) != "TVS1 READY") throw new InvalidDataException();
+        ReadStartupFrame(worker.StandardOutput.BaseStream, 64, "TVS1 READY", Log);
         Phase("create listener");
         var acl = new PipeSecurity();
         var user = WindowsIdentity.GetCurrent().User;
@@ -239,8 +253,7 @@ sealed class ManagedBackup : ServiceBase {
                             if (actor != self || request != BuildInfo.Handshake) throw new UnauthorizedAccessException();
                             Phase("worker version handshake");
                             Write(worker.StandardInput.BaseStream, request);
-                            var reply = Read(worker.StandardOutput.BaseStream, 256);
-                            if (reply != request) throw new InvalidDataException();
+                            var reply = ReadStartupFrame(worker.StandardOutput.BaseStream, 256, request, Log);
                             Phase("return listener probe");
                             ready = true;
                             Write(pipe, reply);
@@ -318,7 +331,9 @@ sealed class ManagedBackup : ServiceBase {
         try {
             var tenant = Guid.ParseExact(args[1], "D").ToString("D");
             if (args[0] == "identity" && args.Length == 2) {
-                var expected = new NTAccount("NT SERVICE", Prefix + tenant).Translate(typeof(SecurityIdentifier));
+                IdentityReference expected;
+                try { expected = new NTAccount("NT SERVICE", Prefix + tenant).Translate(typeof(SecurityIdentifier)); }
+                catch (IdentityNotMappedException) { return 4; } // No virtual account before installation.
                 if (!expected.Equals(WindowsIdentity.GetCurrent().User)) return 4;
                 Write(Console.OpenStandardOutput(), Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), Prefix + tenant));
                 return 0;
