@@ -20,7 +20,7 @@ $bin="$install\resources\managed"
 $serviceBin="$env:ProgramFiles\Managed $name"
 $data="$env:ProgramData\$name"
 if ((Test-Path $otherData) -or (Test-Path $data) -or (Test-Path $install) -or (Test-Path $serviceBin) -or (Get-Service $name -ErrorAction SilentlyContinue)) {throw 'Already present'}
-function Test-WorkerStdio([bool]$NoAttach) {
+function Test-WorkerStdio {
     # Match the host's anonymous pipes and environment, but run as the interactive administrator.
     # No key or other input is sent. The identity check must reject this account.
     $info = [Diagnostics.ProcessStartInfo]::new((Join-Path $install 'TenuVault.exe'), "--managed-worker $id")
@@ -35,35 +35,43 @@ function Test-WorkerStdio([bool]$NoAttach) {
         if ($value) { $info.EnvironmentVariables[$key] = $value }
     }
     $info.EnvironmentVariables['PATH'] = [Environment]::SystemDirectory
-    $setting = if ($NoAttach) { '1' } else { 'unset' }
-    if ($NoAttach) { $info.EnvironmentVariables['ELECTRON_NO_ATTACH_CONSOLE'] = '1' }
     $probe = [Diagnostics.Process]::Start($info)
     try {
         $clock = [Diagnostics.Stopwatch]::StartNew()
         $stdout = $probe.StandardOutput.BaseStream
-        $first = $stdout.ReadAsync([byte[]]::new(1),0,1)
+        $sample = [byte[]]::new(256)
+        $count = 0
+        $read = $stdout.ReadAsync($sample,0,$sample.Length)
         $stderr = $probe.StandardError.ReadToEndAsync()
         $result = 'pending'
         $aliveAtRead = 'unknown'
         $alive = $false
         while ($clock.ElapsedMilliseconds -lt 25000) {
-            if ($first.IsCompleted -and $result -eq 'pending') {
-                $ms = $clock.ElapsedMilliseconds
-                $aliveAtRead = !$probe.HasExited
-                $kind = if ($first.IsFaulted) { 'read error' } elseif ($first.Result -eq 0) { 'EOF' } else {
-                    [void]$stdout.CopyToAsync([IO.Stream]::Null)
-                    'byte'
+            if ($read -and $read.IsCompleted) {
+                if ($result -eq 'pending') {
+                    $aliveAtRead = !$probe.HasExited
+                    $kind = if ($read.IsFaulted) { 'read error' } elseif ($read.Result -eq 0) { 'EOF' } else { 'byte' }
+                    $result = "$kind at $($clock.ElapsedMilliseconds) ms"
                 }
-                $result = "$kind at $ms ms"
+                if ($read.IsFaulted -or !$read.Result) {
+                    $read = $null
+                } else {
+                    $count += $read.Result
+                    if ($count -eq $sample.Length) {
+                        [void]$stdout.CopyToAsync([IO.Stream]::Null)
+                        $read = $null
+                    } else { $read = $stdout.ReadAsync($sample,$count,($sample.Length - $count)) }
+                }
             }
             if ($clock.ElapsedMilliseconds -ge 3000 -and !$probe.HasExited) { $alive = $true }
-            if ($probe.HasExited -and $first.IsCompleted -and $result -ne 'pending') { break }
+            if ($probe.HasExited -and !$read) { break }
             Start-Sleep -Milliseconds 5
         }
         $killed = !$probe.HasExited
         if ($killed) { $probe.Kill() }
         $exitCode = if ($probe.WaitForExit(2000)) { $probe.ExitCode } else { 'unknown' }
         $elapsed = $clock.ElapsedMilliseconds
+        $known = @()
         $markers = 'none'
         if ([Threading.Tasks.Task]::WaitAny([Threading.Tasks.Task[]]@($stderr),2000) -eq 0 -and !$stderr.IsFaulted) {
             $known = $stderr.Result -split '\r?\n' | Where-Object {
@@ -71,7 +79,13 @@ function Test-WorkerStdio([bool]$NoAttach) {
             }
             if ($known) { $markers = $known -join ', ' }
         }
-        Write-Host "Worker probe ELECTRON_NO_ATTACH_CONSOLE=$setting stdout=$result aliveAt3s=$alive exitCode=$exitCode killed=$killed aliveAtRead=$aliveAtRead elapsedMs=$elapsed stderr=$markers"
+        Write-Host "Worker probe stdout=$result aliveAt3s=$alive exitCode=$exitCode killed=$killed aliveAtRead=$aliveAtRead elapsedMs=$elapsed stderr=$markers"
+        # Sample only this keyless, refused CI launch. The service never inspects its worker's stdout.
+        if ($env:GITHUB_ACTIONS -eq 'true' -and !$killed -and $exitCode -eq 1 -and $known -ccontains 'TVS1 identity refused' -and $count) {
+            $hex = [BitConverter]::ToString($sample,0,$count)
+            $printable = [Text.Encoding]::GetEncoding(28591).GetString($sample,0,$count) -replace '[^ -~]', '.'
+            Write-Host "Refused probe stdout ($count bytes) hex=$hex printable=$printable"
+        }
     } finally {
         if (!$probe.HasExited) { $probe.Kill(); [void]$probe.WaitForExit(2000) }
         $probe.Dispose()
@@ -125,13 +139,15 @@ try {
     & "$bin\Install-TenuVaultService.ps1" -TenantId $id -Remove
     if (Test-Path $serviceBin) { throw 'Partial installation survived removal' }
     if ($env:GITHUB_ACTIONS -eq 'true') {
-        Test-WorkerStdio $false
-        Test-WorkerStdio $true
+        Test-WorkerStdio
     }
     $me=[Security.Principal.WindowsIdentity]::GetCurrent().Name
     & "$bin\Install-TenuVaultService.ps1" -TenantId $id -OperatorGroup $me -SecondaryFolder "$data\TestCopies"
-    if (!(Select-String -LiteralPath "$data\Logs\worker-startup.log" -Pattern ' ready$' -Quiet) -or
-        !(Select-String -LiteralPath "$data\Logs\host-startup.log" -Pattern ' ready$' -Quiet)) { throw 'Missing startup diagnostics' }
+    $hostLog = Get-Content -LiteralPath "$data\Logs\host-startup.log" -Raw
+    $workerLog = Get-Content -LiteralPath "$data\Logs\worker-startup.log" -Raw
+    if ($hostLog -notmatch '(?s)worker pipe created.*worker connected.*worker PID verified.*send key.* ready' -or
+        $workerLog -notmatch '(?s)worker pipe connected.*key received.*handshake.* ready') { throw 'Missing private worker handshake' }
+    if (($hostLog + $workerLog) -match 'TenuVaultWorker-') { throw 'Worker pipe name appeared in startup logs' }
     $process = Get-CimInstance Win32_Process -Filter "Name='TenuVault.exe'" | Where-Object {
         $_.ExecutablePath -eq "$serviceBin\app\TenuVault.exe" -and $_.CommandLine -like "*--managed-worker $id*"
     }
