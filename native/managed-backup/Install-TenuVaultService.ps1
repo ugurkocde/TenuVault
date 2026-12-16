@@ -17,6 +17,9 @@ param(
     [Parameter(ParameterSetName='Tenant')][switch]$Remove
 )
 $ErrorActionPreference = 'Stop'
+# Load modules only from this PowerShell's own directory and the machine path. A PSModulePath inherited
+# from another PowerShell edition breaks built-in cmdlets, and user module folders must not load as SYSTEM.
+$env:PSModulePath = (Join-Path $PSHOME 'Modules') + ';' + [Environment]::GetEnvironmentVariable('PSModulePath', 'Machine')
 if ($Update -and ($PSBoundParameters.Keys | Where-Object { $_ -notin (@('TenantId','Update') +
         [System.Management.Automation.Cmdlet]::CommonParameters + [System.Management.Automation.Cmdlet]::OptionalCommonParameters) })) {
     throw 'Update only replaces binaries. Remove and reinstall to change deployment options.'
