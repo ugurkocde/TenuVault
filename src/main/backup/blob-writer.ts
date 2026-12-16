@@ -189,6 +189,15 @@ export class BlobWriter {
     }
   }
 
+  async readArchiveBytes(name: string): Promise<Buffer> {
+    return this.request(backupStoragePath(name), { method: "GET", redirect: "error" }, async response => {
+      if (!response.ok) throw await storageFailure(response, this.account)
+      const bytes = await readBytesCapped(response, MAX_BACKUP_ARCHIVE_BYTES)
+      if (!bytes) throw new Error("Secondary source exceeds the file limit")
+      return Buffer.from(bytes)
+    })
+  }
+
   /**
    * A JSON object blob, or null when it does not exist. A blob that exists but is not a JSON object
    * (damaged, or written by something else) throws a FetchApplicationError: it is unreadable, never

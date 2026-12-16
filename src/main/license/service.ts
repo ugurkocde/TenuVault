@@ -271,7 +271,7 @@ function licenseGroupOf(sub: unknown): string | undefined {
   return createHash("sha256").update(`tenuvault-license-group:${sub}`).digest("hex").slice(0, 32)
 }
 
-function decodeToken(token: string, publicKeys: readonly KeyObject[]): Entitlement | null {
+export function decodeToken(token: string, publicKeys: readonly KeyObject[]): Entitlement | null {
   try {
     // Stored state is only shape-checked on load, so a token can in principle be a non-string
     // here; that must read as "not valid", never throw into a license check.

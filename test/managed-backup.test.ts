@@ -1,0 +1,82 @@
+import { it, expect } from "vitest"
+import { DatabaseSync } from "node:sqlite"
+import { createHash, randomBytes, randomUUID } from "node:crypto"
+import JSZip from "jszip"
+import { SharedPolicies } from "../src/main/managed-backup/policy"
+import { CopyQueue, recoverCopy } from "../src/main/managed-backup/copies"
+
+const tenant = randomUUID(), destination = randomUUID()
+const backup = "backup-2026-12-15-010000"
+const date = (time: string) => new Date("2026-12-15T" + time + ":00Z")
+it("defers blackout slots, ignores pre-enrollment slots and keeps the primary running after secondary removal", () => {
+  const db = new DatabaseSync(":memory:")
+  try {
+    let now = date("00:10"), available = true
+    const policies = new SharedPolicies(db, {
+      authorize: () => "operator", plan: () => "pro", enrolled: () => available,
+    }, () => now.getTime())
+    policies.save(tenant, 0, {
+      schedule: { tenantId: tenant, enabled: true, frequency: "daily", time: "01:00", timeZone: "UTC", blackout: { start: "00:55", end: "02:00" } },
+      scope: { excluded: [] }, secondaryId: destination, retentionDays: 60,
+    })
+    expect(policies.claim(tenant, now)).toBeNull()
+    expect(policies.claim(tenant, date("01:30"))).toBeNull()
+    available = false
+    now = date("02:00")
+    const first = policies.claim(tenant, now)!
+    expect(first).toMatchObject({ secondaryUnavailable: true, policy: { secondaryId: null } })
+    policies.finish(tenant, first.token, { status: "Failed", message: "offline", unreachable: true })
+    expect(policies.claim(tenant, date("02:14"))).toBeNull()
+    for (const time of ["02:15", "02:30", "02:45"]) {
+      now = date(time)
+      const retry = policies.claim(tenant, now)!
+      expect(retry.slot).toBe(first.slot)
+      expect(() => policies.finish(tenant, first.token, { status: "Completed", message: "" })).toThrow("active")
+      policies.finish(tenant, retry.token, { status: "Failed", message: "failed" })
+    }
+    expect(policies.claim(tenant, date("03:00"))).toBeNull()
+  } finally { db.close() }
+})
+
+async function archive(year: number, extra: Record<string, unknown> = {}, groups = false) {
+  const zip = new JSZip()
+  const options = { date: new Date(year, 1, 1) }
+  const content = JSON.stringify({ version: 1, capturedAt: "2026-12-15", groups: {} })
+  const file = "assigned-groups.json"
+  if (groups) zip.file(file, content, options)
+  zip.file("metadata.json", JSON.stringify({ TenantId: tenant, BackupFolder: backup, Status: "Success", Coverage: "Complete",
+    Failures: 0, Items: {}, ItemCounts: { TotalPolicies: 0 }, FormatVersion: groups ? 2 : 1,
+    ...(groups ? { AssignedGroups: { file, count: 0, sha256: createHash("sha256").update(content).digest("hex") } } : {}), ...extra }), options)
+  zip.file("tenuvault-manifest.json", JSON.stringify({ version: 1, sourceTenantId: tenant, backupId: backup }), options)
+  return zip.generateAsync({ type: "nodebuffer" })
+}
+
+it.each([false, true])("deduplicates exports after ZIP time changes and reconciles a rebuilt queue (groups=%s)", async groups => {
+  const db = new DatabaseSync(":memory:"), rebuilt = new DatabaseSync(":memory:")
+  try {
+    const queue = new CopyQueue(db), key = randomBytes(32)
+    const name = await queue.enqueue(destination, tenant, await archive(2025, {}, groups), key)
+    const again = await archive(2026, {}, groups)
+    expect(await queue.enqueue(destination, tenant, again, key)).toBe(name)
+    await expect(queue.enqueue(destination, tenant, await archive(2026, { RunId: "different" }, groups), key)).rejects.toThrow("changed")
+    let stored: Buffer | undefined
+    const target = { id: destination, putOnce: async (_: string, data: Buffer) => { stored ??= data }, read: async () => stored! }
+    expect(await queue.deliverNext(target, tenant)).toBe(name)
+    await expect(recoverCopy(stored!, key, tenant, "another")).rejects.toThrow("identity")
+    await expect(recoverCopy(stored!, randomBytes(32), tenant, backup)).rejects.toThrow("recovery key")
+    const replacement = new CopyQueue(rebuilt)
+    await replacement.enqueue(destination, tenant, again, key)
+    expect(await replacement.deliverNext(target, tenant, Date.now(), key)).toBe(name)
+    expect((await recoverCopy(stored!, key, tenant, backup)).files.has("assigned-groups.json")).toBe(groups)
+  } finally { db.close(); rebuilt.close() }
+})
+
+it("refuses partial, mixed and changed group snapshots", async () => {
+  const db = new DatabaseSync(":memory:")
+  try {
+    const queue = new CopyQueue(db)
+    for (const extra of [{ Coverage: "Incomplete" }, { CompanionBackup: "backup-large-x" }, { AssignedGroups: { file: "assigned-groups.json", sha256: "wrong" } }]) {
+      await expect(queue.enqueue(destination, tenant, await archive(2026, extra, true), randomBytes(32))).rejects.toThrow()
+    }
+  } finally { db.close() }
+})

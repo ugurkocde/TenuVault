@@ -1,5 +1,10 @@
 vi.hoisted(() => vi.stubGlobal("__TV_LAB_EXPANDED_ENTRA__", true))
 
+import { DatabaseSync } from "node:sqlite"
+import { randomBytes, randomUUID } from "node:crypto"
+import { CopyQueue, reviewStoredCopy } from "../src/main/managed-backup/copies"
+import { folderTarget } from "../src/main/managed-backup/targets"
+import { BlobWriter } from "../src/main/backup/blob-writer"
 import { notifiedStatus, scheduledResult } from "../src/main/backup/scheduler"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { mkdtemp, rm } from "node:fs/promises"
@@ -69,6 +74,36 @@ for (const azure of [false, true]) describe(azure ? "Azure emulator isolation" :
     }
     return { root, store, account, fetcher, requests, write, read, request, seed, refuse: (status: number, at = "all", code?: string) => { refused = status; failAt = at; refusalCode = code } }
   }
+  it.each(["mixed", "large", "partial"])("reopens committed primary storage for a %s secondary copy", async kind => {
+    undo = registerTestTypes([largeType])
+    const f = await setup()
+    if (kind === "partial") f.refuse(403)
+    const db = new DatabaseSync(":memory:")
+    try {
+      const id = randomUUID(), key = randomBytes(32), queue = new CopyQueue(db)
+      const engine = new BackupEngine({
+        fetch: f.fetcher, getToken: async () => jwt({ scp: "Policy.Read.All" }),
+        services: () => ({ services: ["intune", "entra"] }),
+        prepareCopy: intent => queue.prepare(id, intent, key),
+      })
+      const folders = kind === "large" ? ["AuthorizationPolicy"] : ["DeviceCategories", "AuthorizationPolicy"]
+      const scope = { excluded: INTUNE_TYPES.filter(type => !folders.includes(type.folder)).map(type => type.folder) }
+      const job = await engine.waitForJob(engine.start({ tenantId: TENANT, clientId: CLIENT, storageAccountName: f.account, scope }))
+      expect(job.status, job.exception).toBe("Completed")
+      expect(queue.waiting(TENANT)).toBe(kind !== "partial")
+      if (kind === "partial") return
+      const token = vi.fn(async () => "storage")
+      const writer = new BlobWriter(f.fetcher, f.account, token)
+      const restarted = new CopyQueue(db)
+      expect(await restarted.materialize(id, TENANT, [key], () => path => writer.readArchiveBytes(path))).toBe(true)
+      if (azure) expect(token.mock.calls.length).toBeGreaterThan(1)
+      const target = folderTarget(id, f.root)
+      const name = await restarted.deliverNext(target, TENANT)
+      const recovered = await reviewStoredCopy(target, name!, [key], TENANT, job.backupFolder!)
+      expect(recovered.count).toBe(kind === "large" ? 1 : 3)
+    } finally { db.close() }
+  })
+
   if (azure) it.each([
     [403, "AuthenticationFailed", "Sign in again to this tenant."],
     [404, "BlobNotFound", "Check the configured container or backup location."],

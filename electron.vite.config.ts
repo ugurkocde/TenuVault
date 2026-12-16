@@ -91,6 +91,12 @@ export default defineConfig(({ command, mode }) => {
     console.warn("Using the placeholder license public key; set TENUVAULT_LICENSE_PUBLIC_KEY.")
   }
 
+  if (process.platform === "win32" && command === "build" && !labBuild) {
+    execFileSync(process.execPath, [resolve(desktopRoot, "scripts/build-managed-service.mjs")], {
+      stdio: "inherit", env: { ...process.env, TV_SERVICE_PUBLIC_KEYS: JSON.stringify([license.publicKey, ...rotationKeys]) },
+    })
+  }
+
   /** Resolves the `~/` import alias used by the portal UI and API code. */
   const webAlias = { find: /^~\//, replacement: `${webSrc}/` }
 

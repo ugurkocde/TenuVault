@@ -1,3 +1,9 @@
+import { folderTarget } from "./managed-backup/targets"
+import { reviewStoredCopy } from "./managed-backup/copies"
+import { managedRequest } from "./managed-backup/client"
+import { BlobWriter } from "./backup/blob-writer"
+import { DesktopCopies, checkedS3 } from "./managed-backup/desktop"
+import type { CopyAction, CopyLocation, ManagedAction } from "../shared/managed-backup"
 import { resolveBundledMcpBridgePath, type McpBridgeChannelName } from "./mcp/bridge-path"
 import { mcpIsAllowedInstallDeeplink } from "./mcp/client-detect"
 import { mcpDefaultExecFileRunner, mcpIsSupportedClientId } from "./mcp/client-install"
@@ -82,7 +88,7 @@ import { rendererStorageKey, rendererStorageValue } from "./renderer-storage"
 import { prepareGeneratedFile, prepareSaveFile, type PreparedFile } from "./save-file"
 import { pdfBrandingFor, PdfBrandingPolicy, PdfBrandingStore, setPdfBrandingPolicy, validateBranding } from "./pdf-branding"
 import { SettingsTransfer } from "./settings-transfer/service"
-import { readSettingsFile } from "./settings-transfer/file"
+import { readSettingsFile, writeSettingsFile } from "./settings-transfer/file"
 import { settingsFileName } from "../shared/settings-transfer"
 import { prepareOibReportFile, printHtmlToPdf } from "./report-export"
 import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, net, Notification, powerMonitor, safeStorage, session, shell } from "electron"
@@ -121,7 +127,7 @@ import { BackupKeys } from "./backup/keys"
 import { readBackupSettings } from "./backup/settings"
 import { folderToOpen, localDamageReport, localInventoryProblem } from "./backup/local-inventory"
 import { labDownloadDestination, labDownloadStream, stageLabDownload, type SaveDownload } from "./backup/lab-download"
-import { copyLabBackups, guardLabBackupWrites, isStableBackupFolder, LAB_FOLDER_ERROR } from "./backup/lab-folder"
+import { copyVerifiedBackups, copyLabBackups, guardLabBackupWrites, isStableBackupFolder, LAB_FOLDER_ERROR } from "./backup/lab-folder"
 import { legacyAzureReader, legacyRecoveryFingerprint, registerStorageToken } from "./storage/azure-seal"
 import { createArmCaller } from "./azure/arm"
 import { BackupReaderService, readerConfidenceRead } from "./auth/backup-reader"
@@ -773,7 +779,45 @@ async function bootstrap(): Promise<void> {
     const account = accounts.get(tenantId)
     return { id: account?.username ?? "unknown", email: account?.username ?? "", name: account?.name ?? account?.username ?? "Unknown user" }
   }
+  const copies = new DesktopCopies({
+    store: appStore, keys: backupKeys, primary: localFolder, guard: guardBackupWrites,
+    path: join(userData, "secondary-copies.sqlite"),
+    allowed: tenant => ["pro", "msp"].includes(license.plan(tenant) ?? "") && !!tenantProfile(tenant),
+    account: tenant => tenantProfile(tenant)?.storageAccountName,
+    source: ({ tenantId, storageAccountName, auth }) => {
+      const writer = new BlobWriter(bridgedFetch, storageAccountName, async () => {
+        if (isLocalAccount(storageAccountName)) return ""
+        const profile = tenantProfile(tenantId)
+        if (!profile || profile.storageAccountName !== storageAccountName) throw new Error("Primary changed")
+        if (auth === "delegated") return backupAccess.getToken(tenantId, profile.clientId, "https://storage.azure.com/.default")
+        await license.requireEntitlement(tenantId)
+        const tokens = readerScheduled(tenantId) && backupReader.tokens({ tenantId, storageAccountName, clientId: profile.clientId, trigger: "scheduled" })
+        if (!tokens) throw new Error("Verify Backup Reader")
+        const token = await tokens.storage()
+        registerStorageToken(token, tenantId)
+        return token
+      })
+      return path => writer.readArchiveBytes(path)
+    },
+  })
+  const destinations = new Map<string, string>()
+  const deliverCopies = (tenant: string) => copies.deliver(tenant.toLowerCase()).catch(() => {
+    console.warn("[secondary] Delivery pending. Check Storage and recovery.")
+  })
   const engine = new BackupEngine({
+    prepareCopy: run => {
+      const expected = destinations.get(run.jobId)
+      if (expected) copies.prepare(run, expected)
+    },
+    holdRetention: (tenant, job) => copies.waiting(tenant, job),
+    sharedRetention: async (tenant, account, days) => {
+      const id = tenant.toLowerCase()
+      if (process.platform !== "win32" || __TV_LAB_BUILD__ || appStore.get("managed.connected." + id) !== "yes") return days
+      const { status } = await managedRequest(managedExecutable, id, { action: "read" }, license.entitlementToken(id))
+      if (status.account !== account || !status.policy) return days
+      if (status.stagingPending !== false || status.running || !status.policy.retentionDays) return 0
+      return Math.max(days, status.policy.retentionDays)
+    },
     fetch: bridgedFetch,
     getToken: backupAccess.getToken,
     graphGrant: token => capabilities.graphGrant(token),
@@ -817,6 +861,10 @@ async function bootstrap(): Promise<void> {
     onQueued: (job, request) => {
       if (!job.retryOf) {
         health.runStarted(job, request)
+        try {
+          const config = copies.config(job.tenantId)
+          if (config) destinations.set(job.id, config.id)
+        } catch { console.warn("[secondary] Check destination settings.") }
         if (!headless) void health.check(request.tenantId, "beforeBackup", { reader: job.authMode === "app-only" }).catch(() => undefined)
       }
     },
@@ -827,6 +875,12 @@ async function bootstrap(): Promise<void> {
     onOutcomes: (outcomes, request) => health.recordRun(outcomes, request),
     onToken: (runId, granted) => health.runToken(runId, granted),
     onFinished: (job, request, tokens) => {
+      if (destinations.delete(job.id)) {
+        if (!job.commitUnconfirmed && job.status !== "Completed") {
+          try { copies.cancelIntent(job.id) } catch { console.warn("[secondary] Check pending copies.") }
+        }
+        if (!headless) void deliverCopies(job.tenantId)
+      }
       mainWindow?.webContents.send("backups:finished", { tenantId: job.tenantId, storageAccountName: job.storageAccountName })
       if (tokens) {
         finishRunWork(recordBackupAudit(auditSink, job, request, tokens, backupAuditActor(job.tenantId), app.getVersion())
@@ -1577,7 +1631,12 @@ async function bootstrap(): Promise<void> {
   handleTrusted("backgroundLaunch:retry", () => reconcileBackgroundLaunch(true))
 
   handleTrusted("schedules:list", () => scheduler.list())
-  handleTrusted("schedules:set", (_event, schedule: ScheduleInput) => withPlanError(() => {
+  handleTrusted("schedules:set", (_event, schedule: ScheduleInput) => withPlanError(async () => {
+    const id = schedule.tenantId.toLowerCase()
+    if (schedule.enabled && process.platform === "win32" && !__TV_LAB_BUILD__ && appStore.get("managed.connected." + id) === "yes") {
+      const current = await managedRequest(managedExecutable, id, { action: "read" }, license.entitlementToken(id))
+      if (current.status.policy?.schedule.enabled) throw new Error("Pause the shared schedule before enabling a personal schedule.")
+    }
     const current = scheduler.list().find((saved) => saved.tenantId === schedule.tenantId.toLowerCase())
     scheduler.set(prepareScheduleInput(schedule, license.plan(schedule.tenantId), current))
     return scheduler.list()
@@ -2476,6 +2535,159 @@ async function bootstrap(): Promise<void> {
     if (typeof tenantId !== "string" || !tenantProfile(tenantId)) throw new Error("Connect this tenant first.")
     return tenantId
   }
+  const managedExecutable = app.isPackaged ? join(process.resourcesPath, "managed", "TenuVault.Service.exe")
+    : join(app.getAppPath(), "out", "helper", "managed", "TenuVault.Service.exe")
+  handleTrusted("settings:joinManaged", async (_event, tenant: unknown, appearance: unknown) => {
+    if (!isGuid(tenant) || process.platform !== "win32" || __TV_LAB_BUILD__) throw new Error("Enter the shared Windows tenant ID.")
+    const id = tenant.toLowerCase()
+    const { status } = await managedRequest(managedExecutable, id, { action: "read" }, null)
+    if (!status.connection || !isGuid(status.connection.clientId)) throw new Error("Ask the first operator to save this tenant's shared settings.")
+    return settingsTransfer.open(writeSettingsFile({
+      exportedAt: new Date().toISOString(), appVersion: app.getVersion(),
+      tenants: [{ tenantId: id, name: status.connection.name, connection: status.connection, backupScope: status.policy?.scope }],
+    }), appearance)
+  })
+  handleTrusted("backups:managed", async (_event, tenant: unknown, action: ManagedAction) => {
+    if (process.platform !== "win32" || __TV_LAB_BUILD__) throw new Error("Shared scheduling requires a Windows installation.")
+    const id = connectedTenant(tenant).toLowerCase()
+    const token = license.entitlementToken(id)
+    if (!token && action.action !== "read" && action.action !== "discard") throw new Error("Activate Pro or MSP for this tenant first.")
+    const send = (request: ManagedAction) => managedRequest(managedExecutable, id, request, token)
+    if (action.action === "save") {
+      const profile = tenantProfile(id)!
+      const storage = profile.storageAccountName === localStorageAccountName(id) ? { kind: "local" as const }
+        : { kind: "azure" as const, storageAccountName: profile.storageAccountName, subscriptionId: profile.subscriptionId,
+            resourceGroupName: profile.resourceGroupName, location: profile.location }
+      action = { ...action, connection: { clientId: profile.clientId, name: profile.name, storage } }
+      const current = scheduler.stored().find(item => item.tenantId.toLowerCase() === id)
+      if (current?.enabled && action.policy.schedule.enabled) throw new Error("Pause the personal schedule for this tenant before enabling its shared schedule.")
+    }
+    if (action.action === "history") {
+      const current = (await send({ action: "read" })).status
+      if (current.account !== localStorageAccountName(id) || current.running || !process.env.ProgramData) throw new Error("Check service storage and wait for the backup to finish.")
+      const source = join(process.env.ProgramData, "TenuVaultBackup-" + id, "Backups")
+      const choice = await dialog.showMessageBox(mainWindow!, { type: "question", title: "Copy service history",
+        message: "Copy encrypted service backups for " + id + " to this profile?",
+        detail: "Import the service recovery key first. Existing backups will be kept. No changes will be made to Microsoft Intune.",
+        buttons: ["Cancel", "Copy and verify"], defaultId: 0, cancelId: 0 })
+      if (choice.response !== 1) return current
+      assertLocalFolderIdle(false)
+      importingArchive = true
+      try {
+        const { copied, skipped } = await copyVerifiedBackups(source, localFolder(), backupKeys.existingKeyring(), path => {
+          if (isStableBackupFolder(path, source) || isStableBackupFolder(source, path)) throw new Error("Choose a separate local folder.")
+        }, current.account)
+        await dialog.showMessageBox(mainWindow!, { type: skipped ? "warning" : "info", title: "Shared backup history",
+          message: "Verified " + copied + " backup folders. Skipped " + skipped + " unreadable or conflicting folders or files.",
+          detail: "If backups are missing, check the service recovery key and try again after the backup finishes." })
+      } finally { importingArchive = false }
+      return current
+    }
+    if (action.action === "certificate" || action.action === "recovery") {
+      const recovery = action.action === "recovery"
+      const result = await dialog.showSaveDialog(mainWindow!, {
+        title: recovery ? "Save the service recovery key in a protected location" : "Save the public Backup Reader certificate",
+        defaultPath: recovery ? "TenuVault-service-recovery-" + id + ".txt" : "TenuVault-service-" + id + ".cer",
+      })
+      if (result.canceled || !result.filePath) return (await send({ action: "read" })).status
+      const response = await send(action)
+      if (!response.file) throw new Error("The service returned no file.")
+      await writeSelectedFile(result.filePath, response.file, { mode: 0o600 })
+      if (recovery) return (await send({ action: "saved" })).status
+      return response.status
+    }
+    if (action.action === "discard") {
+      const current = (await send({ action: "read" })).status
+      if (current.revision !== action.expected || current.pending !== action.pending) throw new Error("Reload shared settings first.")
+      const choice = await dialog.showMessageBox(mainWindow!, { type: "warning", title: "Discard pending service copies",
+        message: "Discard " + current.pending + " pending copies for " + id + " and stop shared copies?",
+        detail: "Primary backups, the shared schedule and delivered objects are kept.",
+        buttons: ["Cancel", "Discard and stop"], cancelId: 0, defaultId: 0 })
+      return choice.response === 1 ? (await send(action)).status : current
+    }
+    if (!["read", "verify", "save", "acknowledge", "cancelRenewal", "retryCopies"].includes(action.action)) throw new Error("Unknown shared action")
+    const response = await send(action)
+    appStore.set("managed.connected." + id, "yes")
+    return response.status
+  })
+  const renewManaged = async () => {
+    if (process.platform !== "win32" || __TV_LAB_BUILD__) return
+    for (const id of connectedTenantIds()) {
+      if (!isGuid(id) || appStore.get("managed.connected." + id.toLowerCase()) !== "yes") continue
+      const token = license.entitlementToken(id)
+      if (token) await managedRequest(managedExecutable, id, { action: "read" }, token).catch(() => undefined)
+    }
+  }
+  void renewManaged()
+  const renewalTimer = setInterval(() => void renewManaged(), 6 * 3600_000)
+  renewalTimer.unref()
+  app.on("before-quit", () => clearInterval(renewalTimer))
+  handleTrusted("backups:copies", async (_event, tenant: unknown, action: CopyAction) => {
+    const id = connectedTenant(tenant).toLowerCase()
+    if (!isGuid(id)) throw new Error("Connect a tenant first.")
+    if (action.action === "status") return copies.status(id)
+    if (action.action === "abandon") {
+      const current = copies.config(id)
+      if (!current) return copies.status(id)
+      const pending = copies.status(id).pending
+      const choice = await dialog.showMessageBox(mainWindow!, { type: "warning", title: "Stop secondary copies",
+        message: "Discard " + pending + " pending copies for " + id + "?",
+        detail: "This removes the encrypted queue from this computer and stops future transfers. Already delivered objects and your primary backups are kept.",
+        buttons: ["Cancel", "Discard and stop"], cancelId: 0, defaultId: 0 })
+      if (choice.response === 1) {
+        if (engine.liveRuns(id).length || copies.status(id).pending !== pending) throw new Error("The queue changed. Review it again.")
+        copies.abandon(id, current.id)
+      }
+      return copies.status(id)
+    }
+    if (action.action === "recover" || action.action === "file") {
+      const file = action.action === "file" ? (await dialog.showOpenDialog(mainWindow!, {
+        title: "Choose an encrypted secondary copy", properties: ["openFile"], filters: [{ name: "TenuVault copy", extensions: ["tvc"] }],
+      })).filePaths[0] : undefined
+      if (action.action === "file" && !file) return copies.status(id)
+      assertLocalFolderIdle(false)
+      importingArchive = true
+      let close: (() => void) | undefined
+      try {
+        const archive = action.action === "recover" ? await copies.review(id, action.name, action.backup, action.source)
+          : await reviewStoredCopy(folderTarget(randomUUID(), dirname(file!)), basename(file!), backupKeys.existingKeyring(), id, "")
+        if ("close" in archive && typeof archive.close === "function") close = archive.close as () => void
+        const confirm = async () => (await dialog.showMessageBox(mainWindow!, { type: "warning", title: "Recover secondary copy",
+          message: "Import " + archive.backupId + " to encrypted local storage?",
+          detail: "Tenant " + id + "\n" + archive.count + " snapshots. This does not change Microsoft Intune." + ("path" in archive ? " Import reads the archive a second time and may incur storage transfer costs." : ""),
+          buttons: ["Cancel", "Import locally"], defaultId: 0, cancelId: 0 })).response === 1
+        if ("path" in archive) {
+          if (await confirm()) {
+            await license.checkNewTenant(id, { retry: false })
+            await importLargeArchive(getLocalStore(), archive)
+          }
+        } else await importConfirmedArchive(getLocalStore(), archive, confirm, tenantId => license.checkNewTenant(tenantId, { retry: false }))
+      } finally { close?.(); importingArchive = false }
+      return copies.status(id)
+    }
+    if (action.action === "retry") {
+      try { await copies.deliver(id, true) } catch { throw new Error("Delivery failed. Check destination access and retry.") }
+      return copies.status(id)
+    }
+    let location: CopyLocation | null = null
+    if (action.action === "folder") {
+      const selection = await dialog.showOpenDialog(mainWindow!, { title: "Select a separate backup destination", properties: ["openDirectory", "createDirectory"] })
+      if (selection.canceled || !selection.filePaths[0]) return copies.status(id)
+      location = { kind: "folder", root: selection.filePaths[0] }
+    } else if (action.action === "s3") location = checkedS3(action.location)
+    else if (action.action !== "disable") throw new Error("Invalid destination")
+    const label = !location ? "Existing copies will be kept." : location.kind === "folder" ? location.root :
+      "s3://" + location.bucket + "/" + location.prefix + "\nRegion " + location.region + " · AWS account " + location.owner + (location.kmsKey ? "\n" + location.kmsKey : "")
+    const consent = await dialog.showMessageBox(mainWindow!, { type: "warning", title: "Secondary backup destination",
+      message: location ? "Send encrypted copies of future complete backups here?" : "Stop sending secondary copies?",
+      detail: "Tenant " + id + "\n" + label + (location ? "\nCreates a small .check file to verify write and read access." : ""), buttons: ["Cancel", location ? "Enable copies" : "Stop copies"], defaultId: 0, cancelId: 0 })
+    if (consent.response === 1) {
+      if (engine.liveRuns(id).length) throw new Error("Wait for this backup to finish.")
+      if (location) await copies.enroll(id, location)
+      else copies.configure(id, null)
+    }
+    return copies.status(id)
+  })
   const permissionAdditions = new AddPermissionsFlow({
     fetch: bridgedFetch,
     connection: async (tenantId, restoring) => {
@@ -2531,8 +2743,8 @@ async function bootstrap(): Promise<void> {
   })
   // Every local storage request resolves the folder when it is made, so a change while a backup,
   // restore, download or import uses it would split that work across two folders.
-  const assertLocalFolderIdle = () => {
-    if (importingArchive || engine.hasLocalWork() || localRoutesRunning()) {
+  const assertLocalFolderIdle = (changingFolder = true) => {
+    if (importingArchive || engine.hasLocalWork() || localRoutesRunning() || copies.readingPrimary() || (changingFolder && connectedTenantIds().some(id => isGuid(id) && isLocalAccount(tenantProfile(id)?.storageAccountName ?? "") && copies.waiting(id)))) {
       throw new Error("A backup, restore, download or archive import is using the backup folder. Wait for it to finish, then change the folder.")
     }
   }
@@ -2830,7 +3042,16 @@ async function bootstrap(): Promise<void> {
   handleTrusted("reports:saveFile", (_event, data: unknown, fileName: unknown, encoding: unknown) => saveExportFile(data, fileName, encoding))
 
   scopes.migrate(scheduler.stored().map((schedule) => schedule.tenantId))
-  app.on("before-quit", () => scheduler.stop())
+  const retryCopies = async () => {
+    const waiting = connectedTenantIds().filter(isGuid)
+    await Promise.all(Array.from({ length: Math.min(3, waiting.length) }, async () => {
+      while (waiting.length) await deliverCopies(waiting.shift()!)
+    }))
+  }
+  const copyTimer = setInterval(() => void retryCopies(), 60_000)
+  copyTimer.unref()
+  if (!headless) void retryCopies()
+  app.on("before-quit", () => { clearInterval(copyTimer); scheduler.stop() })
   tickScheduler = () => {
     if (!headless) void scheduler.tick().catch(() => console.warn("[backup-scheduler] Tick failed."))
   }
@@ -3098,6 +3319,10 @@ async function bootstrap(): Promise<void> {
       },
       drain: async () => {
         await scheduler.drain()
+        // Leave undelivered encrypted work for the next launch without holding the desktop lock indefinitely.
+        let timeout: ReturnType<typeof setTimeout> | undefined
+        try { await Promise.race([retryCopies(), new Promise(resolve => { timeout = setTimeout(resolve, 60_000) })]) }
+        finally { clearTimeout(timeout) }
         while (pendingRunWork.size) await Promise.allSettled(pendingRunWork)
         await backgroundLaunchPending
         logScheduledRun?.(`Slots attempted: ${attemptedSlots}`)

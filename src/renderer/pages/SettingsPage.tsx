@@ -1,3 +1,5 @@
+import { SharedAdministration } from "../components/SharedAdministration"
+import { SecondaryCopies } from "../components/SecondaryCopies"
 import { CLOUD_BACKUP_GUIDE_URL } from "../../shared/cloud-backup"
 import { TenantConnectionSettings } from "../components/TenantConnectionSettings"
 import { isTenuVaultApp } from "../../shared/tenant-connection"
@@ -1002,7 +1004,7 @@ export default function SettingsPage() {
         <div className="min-w-0 w-full max-w-5xl flex-1">
           {panel("signin", <div className="space-y-6"><TenantSettings active={section === "signin"} /><ProxySignInSettings /></div>)}
           {panel("services", <ServicesSettings active={section === "services"} />)}
-          {panel("storage", <div className="space-y-6"><BackupsOnDevice /><RestoreWrites active={section === "storage"} /></div>)}
+          {panel("storage", <div className="space-y-6"><BackupsOnDevice /><SecondaryCopies active={section === "storage"} /><SharedAdministration /><RestoreWrites active={section === "storage"} /></div>)}
           {/* Only the preferences card loads again after an import, so a Backup Reader draft stays. */}
           {panel("background", <div className="space-y-6"><BackgroundAndRetention key={reloads.background ?? 0} /><BackupReaderSettings /></div>)}
           {panel("notifications", <NotificationSettings />)}

@@ -1143,6 +1143,16 @@ await check("several tenants get the overview, switcher and schedule tab", async
   await screenshot("09-schedule-cloud")
 })
 
+await check("secondary copies expose offline recovery and AWS destination settings", async () => {
+  await go("#/portal/settings?section=storage", "Storage and recovery")
+  await evaluate(`[...document.querySelectorAll('nav[aria-label="Settings sections"] a')].find(a => a.textContent.trim() === "Storage and recovery").click()`)
+  assert(await waitForText("Open encrypted copy"), "offline recovery missing")
+  await evaluate(`[...document.querySelectorAll("button")].find(b => b.innerText.trim() === "Amazon S3").click()`)
+  assert(await waitForText("AWS account ID") && await waitForText("Review S3 destination"), "S3 configuration missing")
+  await evaluate(`[...document.querySelectorAll("button")].find(b => b.innerText.includes("Recover from Amazon S3")).click()`)
+  assert(await waitForText("Review and import from S3") && await waitForText("Read-only recovery"), "read-only recovery missing")
+})
+
 await check("App Backup keeps stored access independent of sign-in and exposes guarded capture", async () => {
   await go("#/portal/app-backup", "Installer backups from Intune")
   await assertPageInMain("Your Win32 apps in Intune", "App Backup")

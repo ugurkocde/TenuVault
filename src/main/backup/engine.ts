@@ -164,6 +164,16 @@ interface BackupRetry extends FailedItemRetry {
   source: BackupJob
 }
 
+export interface CopyIntent {
+  tenantId: string
+  jobId: string
+  backupId: string
+  storageAccountName: string
+  auth: BackupAuthMode
+  manifest: string
+  companion?: string
+}
+
 export interface BackupEngineDeps {
   /** The main-process fetch (bridged, so local storage accounts are served from disk). */
   fetch: typeof fetch
@@ -193,6 +203,10 @@ export interface BackupEngineDeps {
    * request that joined a running job, or was refused because of one, started nothing and is not announced.
    */
   onQueued?: (job: BackupJob, request: BackupRequest) => void
+  /** Record an encrypted intent before the final commit, without waiting for any transfer. */
+  prepareCopy?: (intent: CopyIntent) => void
+  holdRetention?: (tenant: string, jobId: string) => boolean
+  sharedRetention?: (tenant: string, account: string, days: number) => Promise<number>
   /** Called once before the job reads Graph or starts writing its assigned folder. */
   onStarted?: (job: BackupJob, request: BackupRequest, tokens: RunTokens) => void
   /** Called once when a job has ended, with the request that started it. */
@@ -1525,6 +1539,16 @@ export class BackupEngine {
       } finally { clearTimeout(typeTimer) }
     }
 
+    const prepareCopy = (primary: Record<string, unknown>, companion?: Record<string, unknown>) => {
+      if (!this.deps.prepareCopy || retry || !completeHalf(primary) || (mixed && (!companion || !completeHalf(companion)))) return
+      try {
+        this.deps.prepareCopy({ jobId: job.id, tenantId: request.tenantId.toLowerCase(), auth: tokens.mode,
+          storageAccountName: request.storageAccountName, backupId: backupFolder, manifest: serializeManifest(primary),
+          companion: companion ? serializeManifest(companion) : undefined })
+      } catch {
+        this.write(job, "The secondary copy could not be queued. Check Storage and recovery.", "warning")
+      }
+    }
     let committedLargeManifest: Record<string, unknown> | null = null
     if (largeClaimed) {
       try {
@@ -1534,6 +1558,7 @@ export class BackupEngine {
         // In a split run the final ordinary manifest is the run's record, so only its commit can leave the
         // run unconfirmed; an ambiguous large commit is a failure of the large types below.
         const largeManifest = manifest(status, this.now(), outcomesNow(status, this.now(), false), {}, largeFolder)
+        if (!mixed && status === "Success") prepareCopy(largeManifest)
         await commitManifest(largeFolder, largeManifest, !mixed)
         committedLargeManifest = largeManifest
       } catch (error) {
@@ -1590,6 +1615,7 @@ export class BackupEngine {
 
     if (!isLargeBackup(backupFolder)) {
       try {
+        if (status === "Success") prepareCopy(metadata, committedLargeManifest ?? undefined)
         await commitManifest(backupFolder, metadata)
       } catch (error) {
         // A split run replaces its early ordinary manifest. Storage with an immutability policy or legal
@@ -1619,9 +1645,22 @@ export class BackupEngine {
     // retention to every backup of the tenant, Backup Reader backups included, with the same protections.
     const deletesAllowed = local || tokens.mode === "delegated"
     const complete = !retry && (mixed ? coverageOf(outcomes.types.filter(type => typeForFolder(type.folder)?.volume !== "large")) === "complete" : failures === 0 && !unread && Object.values(largeItems).every(index => index.complete))
-    if (!deletesAllowed && complete && (this.deps.retentionDays?.(job.tenantId) ?? 0) > 0) {
+    let held = false
+    try { held = !!this.deps.holdRetention?.(job.tenantId, job.id) } catch { held = true }
+    let days = this.deps.retentionDays?.(job.tenantId) ?? 0
+    if (!local && deletesAllowed && complete && !held && days > 0 && this.deps.sharedRetention) {
+      try {
+        const shared = await this.deps.sharedRetention(job.tenantId, job.storageAccountName, days)
+        // A shared policy may only extend this profile's retention, never shorten it.
+        days = Number.isSafeInteger(shared) && shared >= days ? shared : 0
+      } catch { days = 0 }
+      if (!days) this.write(job, "Kept older backups. Check the Windows service policy and its pending copies.", "info")
+    }
+    if (held && complete) {
+      this.write(job, "Older backups were kept while secondary copies await staging.", "info")
+    } else if (!deletesAllowed && complete && days > 0) {
       this.write(job, "Older backups were kept: the Backup Reader cannot delete from Azure Storage. The next backup made with an admin's sign-in removes expired ones.", "info")
-    } else if (deletesAllowed && complete && (this.deps.retentionDays?.(job.tenantId) ?? 0) > 0) {
+    } else if (deletesAllowed && complete && days > 0) {
       const retentionNetwork = new NetworkCircuit(3 * concurrency, signal, deadline)
       const limits = local ? undefined : this.deps.retentionLimits ?? RETENTION_LIMITS
       const retentionStorage = new BlobWriter(fetchImpl, request.storageAccountName, storageToken, retentionNetwork)
@@ -1642,10 +1681,10 @@ export class BackupEngine {
         this.updateTimeDeferral(timeProgressKey, false)
         const keyFingerprint = limits ? this.deps.recoveryKeyFingerprint?.() : undefined
         const pending: Array<(checkClock: () => void) => Promise<number>> = []
-        const unreadableOlder = await this.applyRetention(job, retentionStorage, backupFolder, isLargeBackup(backupFolder) ? committedLargeManifest : metadata, pending, retentionNetwork.signal, now, keyFingerprint, limits, mixed, committedLargeManifest)
+        const unreadableOlder = await this.applyRetention(job, retentionStorage, backupFolder, isLargeBackup(backupFolder) ? committedLargeManifest : metadata, pending, retentionNetwork.signal, now, keyFingerprint, limits, mixed, committedLargeManifest, days)
         let unreadableLarge = 0
         if (mixed && committedLargeManifest) {
-          unreadableLarge = await this.applyRetention(job, retentionStorage, largeFolder, committedLargeManifest, pending, retentionNetwork.signal, now, keyFingerprint, limits, mixed)
+          unreadableLarge = await this.applyRetention(job, retentionStorage, largeFolder, committedLargeManifest, pending, retentionNetwork.signal, now, keyFingerprint, limits, mixed, undefined, days)
         }
         const beforeDelete = () => {
           checkClock()
@@ -1765,8 +1804,7 @@ export class BackupEngine {
    * either count as this tenant's unless the container also holds a backup recorded as another
    * tenant's, or one whose metadata or marker cannot be read.
    */
-  private async applyRetention(job: BackupJob, storage: BlobWriter, current: string, written: Record<string, unknown> | null, pending: Array<(checkClock: () => void) => Promise<number>>, signal: AbortSignal, now: number, keyFingerprint?: string, limits?: RetentionLimits, mixed = false, writtenCompanion?: Record<string, unknown> | null): Promise<number> {
-    const days = this.deps.retentionDays?.(job.tenantId) ?? 0
+  private async applyRetention(job: BackupJob, storage: BlobWriter, current: string, written: Record<string, unknown> | null, pending: Array<(checkClock: () => void) => Promise<number>>, signal: AbortSignal, now: number, keyFingerprint?: string, limits?: RetentionLimits, mixed = false, writtenCompanion?: Record<string, unknown> | null, days = this.deps.retentionDays?.(job.tenantId) ?? 0): Promise<number> {
     if (days <= 0) return 0
     const cutoff = now - days * DAY_MS
     const metered = () => limits ? storage.withBudget(new RetentionBudget(limits)) : storage

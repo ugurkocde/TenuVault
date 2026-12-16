@@ -147,6 +147,7 @@ export default function OnboardingPage() {
   // A setup file waiting for a service choice that has to be confirmed again; Continue picks it up.
   const [setupChoices, setSetupChoices] = useState<{ importId: string; connections: SetupConnection[] } | null>(null)
   const [setupError, setSetupError] = useState("")
+  const [sharedTenant, setSharedTenant] = useState("")
   const [openingSetup, setOpeningSetup] = useState(false)
   // Each setup file starts a new attempt. An in-app setup started before it may still finish in the
   // browser; its result then belongs to the attempt the admin left and must not sign in by itself.
@@ -842,6 +843,19 @@ export default function OnboardingPage() {
     <button type="button" className={onboardingLink} aria-label="Another admin sent you a setup file? Set up from a file" disabled={openingSetup || releasing} onClick={() => void openSetupFile()}>
       {openingSetup ? "Opening setup file…" : "Another admin sent you a setup file?"}
     </button>
+    {navigator.platform?.startsWith("Win") && !(typeof __TV_LAB_BUILD__ !== "undefined" && __TV_LAB_BUILD__) && <details>
+      <summary className="cursor-pointer text-sm">Join this computer’s shared setup</summary>
+      <div className="mt-3 space-y-3">
+        <label className="block text-left text-sm">Tenant ID<input className="mt-1 w-full rounded-lg border bg-background p-2" value={sharedTenant} onChange={event => setSharedTenant(event.target.value.trim())} /></label>
+        <Button type="button" variant="outline" disabled={!sharedTenant || openingSetup || releasing} onClick={async () => {
+          setOpeningSetup(true)
+          setSetupError("")
+          try { latest.current.setupFrom(await bridge.settingsTransfer.joinManaged(sharedTenant, currentAppearance())) }
+          catch (error) { setSetupError(error instanceof Error ? error.message : String(error)) }
+          finally { setOpeningSetup(false) }
+        }}>Load setup and continue to sign-in</Button>
+      </div>
+    </details>}
     {setupError && <p role="alert" className="text-sm text-red-700">{setupError}</p>}
     {setupChoices && <div className="space-y-2 text-sm">
       <p className="font-medium">Which tenant do you want to connect?</p>

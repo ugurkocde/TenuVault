@@ -4,7 +4,6 @@ import { backupBlobName, backupContainer } from "../../shared/backup-storage"
 import { createHash, randomUUID } from "node:crypto"
 import { link, lstat, open, rename, rm } from "node:fs/promises"
 import type { SaveDownload } from "./lab-download"
-import type { FileHandle } from "node:fs/promises"
 import { Readable } from "node:stream"
 import { pipeline } from "node:stream/promises"
 import { createWriteStream } from "node:fs"
@@ -163,11 +162,17 @@ export async function saveLargeDownload(body: ReadableStream<Uint8Array>, destin
   } finally { await rm(temporary, { force: true }) }
 }
 
+export interface ArchiveSource {
+  stat(): Promise<{ size: number }>
+  read(buffer: Buffer, offset: number, length: number, position: number): Promise<{ bytesRead: number }>
+  close(): Promise<void>
+}
+
 class TarReader {
   offset = 0
   files = 0
   readonly hash = createHash("sha256")
-  constructor(private readonly file: FileHandle, readonly size: number) {}
+  constructor(private readonly file: ArchiveSource, readonly size: number) {}
   async bytes(size: number): Promise<Buffer> {
     if (this.offset + size > this.size) throw new Error("Truncated archive")
     const buffer = Buffer.alloc(size)
@@ -215,9 +220,9 @@ class TarReader {
     return this.hash.digest("hex")
   }
 }
-export interface ReviewedLargeArchive { tenantId: string; backupId: string; digest: string; count: number; path: string; companionId?: string }
-async function visitArchive(path: string, visit?: (name: string, value: unknown) => Promise<void>): Promise<ReviewedLargeArchive> {
-  const file = await open(path, "r")
+export interface ReviewedLargeArchive { tenantId: string; backupId: string; digest: string; count: number; path: string; companionId?: string; source?: () => ArchiveSource }
+async function visitArchive(path: string, visit?: (name: string, value: unknown) => Promise<void>, source?: () => ArchiveSource): Promise<ReviewedLargeArchive> {
+  const file: ArchiveSource = source ? source() : await open(path, "r")
   try {
     const size = (await file.stat()).size
     if (size > LARGE_ARCHIVE_MAX) throw new Error("Archive exceeds 32 GiB")
@@ -260,6 +265,9 @@ async function visitArchive(path: string, visit?: (name: string, value: unknown)
     return { tenantId: manifest.sourceTenantId.toLowerCase(), backupId: manifest.backupId, ...(mixed ? { companionId: manifest.companionId } : {}), digest, count, path }
   } finally { await file.close() }
 }
+export async function reviewEncryptedArchive(source: () => ArchiveSource): Promise<ReviewedLargeArchive> {
+  return { ...await visitArchive("", undefined, source), source }
+}
 export const reviewLargeArchive = (path: string) => visitArchive(path)
 export async function importLargeArchive(store: LocalBlobStore, archive: ReviewedLargeArchive): Promise<void> {
   const account = `tvlocal-${archive.tenantId}`
@@ -294,7 +302,7 @@ export async function importLargeArchive(store: LocalBlobStore, archive: Reviewe
       pending.add(task)
       if (pending.size >= 16) await Promise.race(pending)
       if (failure) throw failure
-    })
+    }, archive.source)
     await Promise.all(pending)
     if (failure) throw failure
     if (checked.digest !== archive.digest || checked.tenantId !== archive.tenantId || checked.backupId !== archive.backupId || checked.companionId !== archive.companionId) throw new Error("The archive changed since review")
