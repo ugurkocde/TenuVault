@@ -104,7 +104,7 @@ export function HostedSettingsCard({ active, requestedTenant }: { active: boolea
             <section className="space-y-2 rounded-xl border px-4 py-3">
               <h3 className="text-sm font-semibold">Hosted by TenuVault</h3>
               <p className="text-sm text-muted-foreground"><strong>Optional and off by default for each tenant.</strong> TenuVault checks for shared settings at sign-in. The first upload happens after an admin turns on sharing.</p>
-              <p className="text-sm text-muted-foreground">Settings apply automatically when admins sign in to the same tenant, including when you sign in on a new device. Turn off the switch to stop syncing in this profile.</p>
+              <p className="text-sm text-muted-foreground">Settings apply automatically when a Global Administrator or Intune Administrator signs in to the same tenant, including on a new device. Turn off the switch to stop syncing in this profile.</p>
               {tenantId && api ? <>
                 <div className="flex items-center justify-between gap-3">
                   <span className="text-sm font-medium">{SYNC_LABEL}</span>

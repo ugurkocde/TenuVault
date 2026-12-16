@@ -29,6 +29,7 @@ const state = vi.hoisted(() => ({
   tenantsLoaded: true,
   tenants: [] as { credentials?: { tenantId?: string } }[],
   storageChoice: null as unknown,
+  hostedOnboarding: vi.fn(),
   checkNewTenant: vi.fn(async (): Promise<unknown> => undefined),
   addTenant: vi.fn(),
   trialAction: vi.fn(async () => undefined),
@@ -59,6 +60,7 @@ vi.mock("../../src/renderer/lib/bridge", () => ({
     preferences: { get: async () => ({ firstBackupNoteSeen: true }) },
     schedules: { list: async () => [] },
     backups: { settings: async () => ({ recoveryExported: true }) },
+    hostedSettings: { onboarding: state.hostedOnboarding },
     app: { openExternal: state.openExternal },
     settingsTransfer: { preview: state.transferPreview, import: state.transferImport },
     diagnostics: { record: state.record, status: async () => state.diagnostics, reminderShown: async () => undefined, consent: async () => state.diagnostics, decline: async () => state.diagnostics },
@@ -123,6 +125,7 @@ beforeEach(() => {
   state.tenants = []
   state.tenantsLoaded = true
   state.storageChoice = null
+  state.hostedOnboarding.mockReset().mockResolvedValue({})
   state.license = null
   state.activeJobs = []
   state.diagnostics = { state: "ineligible", policy: false, reminder: { setup: false, signin: false } }
@@ -354,6 +357,16 @@ describe("OnboardingPage", () => {
     container = await render(createElement(OnboardingPage))
     expect(container.textContent).toContain("Sign in to your tenant")
     expect(container.querySelector<HTMLInputElement>("#clientId")!.value).toBe(CLIENT)
+  })
+
+  it("shows a hosted settings role denial and keeps the storage choice available", async () => {
+    const account = { tenantId: TENANT, clientId: CLIENT, username: "admin@example.test" }
+    state.store.set(DRAFT_KEY, JSON.stringify({ method: "ownApp", savedAt: Date.now(), step: 2, tenant: TENANT, clientId: CLIENT, displayName: "", account, signedInAt: Date.now() }))
+    state.accounts.mockResolvedValueOnce([account])
+    state.hostedOnboarding.mockResolvedValue({ notice: "Hosted sync requires an active Global Administrator or Intune Administrator role." })
+    const container = await render(createElement(OnboardingPage))
+    expect(container.textContent).toContain("Hosted sync requires an active Global Administrator or Intune Administrator role.")
+    expect(container.textContent).toContain("Storage chooser")
   })
 
   it("frees the sign-in of an unsaved tenant before signing in to another one", async () => {

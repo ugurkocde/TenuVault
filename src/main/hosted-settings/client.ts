@@ -65,8 +65,14 @@ export class HostedSettingsClient {
     }
     const conflict = request.action === "write" && response.status === 409
     if (!response.ok && !conflict) {
+      if (response.status === 403) {
+        const data = record(await response.json().catch(() => null))
+        if (data?.error === "admin_required") {
+          throw new HostedSettingsError("admin-required", "Hosted sync requires an active Global Administrator or Intune Administrator role. If you already have one, check that the app registration includes directory roles in the ID token, then sign in again.")
+        }
+        throw new HostedSettingsError("not-licensed", "Hosted sync needs a TenuVault license shared with this tenant or the tenant trial.")
+      }
       void response.body?.cancel().catch(() => undefined)
-      if (response.status === 403) throw new HostedSettingsError("not-licensed", "Hosted sync needs a TenuVault license shared with this tenant or the tenant trial.")
       if (response.status === 401) throw signInError()
       if (response.status === 413) throw tooLarge()
       if (response.status === 400) throw new HostedSettingsError("invalid", "TenuVault could not accept the shared settings.")

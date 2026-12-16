@@ -1147,6 +1147,7 @@ export default function OnboardingPage() {
                 <p className="text-sm text-gray-600">The setup file chose {setup.connection.storage.kind === "local" ? "This device" : `the storage account ${setup.connection.storage.storageAccountName}`}. {setup.connection.storage.kind === "azure" ? "TenuVault checks access automatically." : ""}</p>
               )}
               {checkingSharedSetup && <p role="status" aria-live="polite" className="text-sm text-muted-foreground">Checking for a shared backup setup…</p>}
+              {setupAccess?.notice && <p role="status" className="text-sm text-muted-foreground">{setupAccess.notice} You can still choose where to store your backups below.</p>}
               <SharedSetupNotice key={account.tenantId} state={setupAccess} tenantId={account.tenantId} onCheck={readSetup}
                 onDifferent={async () => {
                   await bridge.hostedSettings.useDifferentSetup(account.tenantId.toLowerCase(), true, true)

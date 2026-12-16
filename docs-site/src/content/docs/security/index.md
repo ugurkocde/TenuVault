@@ -86,7 +86,7 @@ TenuVault contains no analytics or crash reporting.
 
 **Optional and off by default for each tenant.** When an eligible admin enables sharing, TenuVault automatically applies the shared settings for eligible admins who sign in to the same tenant, including the same admin on a new device, unless that profile has opted out.
 
-Shared settings include app preferences, appearance, PDF branding, services, backup scope and schedule, alert settings, and Azure resource details for storage and runbooks. Backup contents, credentials, backup keys and alert destination addresses and secrets are excluded. The TenuVault service verifies the Microsoft sign-in's tenant and registered app against the tenant's license or trial. It can read the shared settings stored in TenuVault's Supabase database in Ireland (EU, AWS eu-west-1).
+Shared settings include app preferences, appearance, PDF branding, services, backup scope and schedule, alert settings, and Azure resource details for storage and runbooks. Backup contents, credentials, backup keys and alert destination addresses and secrets are excluded. For reads, writes and deletes, the TenuVault service verifies an active Global Administrator or Intune Administrator role from the Microsoft ID token and checks the tenant and registered app against the tenant's license or trial. It can read the shared settings stored in TenuVault's Supabase database in Ireland (EU, AWS eu-west-1).
 
 Turning the switch off opts out this profile. Confirming **Stop sharing for everyone…** deletes the live shared settings for the tenant. Both actions keep local copies. [Review the data flow](/security/data-flows/#hosted-settings-sync).
 

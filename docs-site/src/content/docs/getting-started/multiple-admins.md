@@ -48,7 +48,7 @@ Desktop updates leave the running service in its own Program Files directory. Af
 
 ## Set up a second admin
 
-[Hosted settings sync](/settings/#hosted-settings-sync) is **optional and off by default for each tenant**. Once an eligible admin turns it on, eligible admins who sign in to the same tenant receive the shared settings automatically, including the same admin on a new device, unless their profile opts out. Each admin still needs their own Azure access.
+[Hosted settings sync](/settings/#hosted-settings-sync) is **optional and off by default for each tenant**. Once an eligible admin turns it on, admins with an active **Global Administrator** or **Intune Administrator** role who sign in to the same tenant receive the shared settings automatically, including on a new device, unless their profile opts out. The app registration must [include directory roles in the ID token](/getting-started/app-registration/#enable-directory-roles-for-hosted-settings). Each admin still needs their own Azure access.
 
 To share settings yourself, open **Settings** > **Import and export**, select **Export settings**, tick the tenant and **Include connection details**, and send the file. The file holds the tenant ID, the client ID, the storage account and settings such as the services that are on and what is backed up. It holds no secret or sign-in. See [Import and export](/settings/#import-and-export).
 

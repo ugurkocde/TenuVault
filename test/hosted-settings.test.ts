@@ -33,6 +33,7 @@ const shared = (days = 90): HostedSettingsDocument => ({
 })
 const read = (settings: HostedSettingsDocument, revision = 2) => Response.json({ enabled: true, revision, updatedAt: DATE, settings })
 const disabled = () => Response.json({ enabled: false, revision: 0, updatedAt: null, settings: null })
+const adminRequired = () => Response.json({ error: "admin_required" }, { status: 403 })
 const written = (revision: number) => Response.json({ revision, updatedAt: DATE })
 const conflict = (settings: HostedSettingsDocument | null, revision: number) => Response.json({
   error: "revision_conflict", revision, updatedAt: settings ? DATE : null, settings,
@@ -154,6 +155,16 @@ describe("the hosted settings client", () => {
     })
     await expect(client.request(PROOF, { action: "read" }, new AbortController().signal)).rejects.toMatchObject({ kind })
   })
+
+  it.each(["read", "write", "delete"] as const)("classifies a role denial on %s without returning response settings", async (action) => {
+    const client = new HostedSettingsClient(BASE, async () => Response.json({
+      error: "admin_required", enabled: true, settings: shared(), revision: 1, updatedAt: DATE,
+    }, { status: 403 }))
+    const request = action === "write" ? { action, expectedRevision: 1, settings: shared() } : { action }
+    await expect(client.request(PROOF, request, new AbortController().signal)).rejects.toMatchObject({
+      kind: "admin-required", message: expect.stringContaining("Global Administrator or Intune Administrator"),
+    })
+  })
 })
 
 describe("hosted sync", () => {
@@ -246,6 +257,60 @@ describe("hosted sync", () => {
     expect(local.sync.state(TENANT_A)).toMatchObject({ phase: "error", updatedAt: DATE, error: { kind: "unavailable" } })
     await local.sync.retry(TENANT_A)
     expect(JSON.parse(String(fetch.mock.calls[2]?.[1]?.body))).toMatchObject({ action: "write", expectedRevision: 8, settings: { app: { preferences: { retentionDays: 75 } } } })
+  })
+
+  it("reports a role denial during discovery without applying anything or preventing profile opt-out", async () => {
+    const fetch = vi.fn(async () => adminRequired())
+    const local = signedInProfile(fetch)
+    local.accounts.set(TENANT_A, "proof")
+    local.preferences.set({ retentionDays: 70 })
+    await local.sync.signedIn(TENANT_A)
+    expect(local.sync.state(TENANT_A)).toMatchObject({ enabled: false, sharing: false, phase: "error", error: { kind: "admin-required" } })
+    expect(local.applied).not.toHaveBeenCalled()
+    expect(local.preferences.get().retentionDays).toBe(70)
+    await local.sync.setEnabled(TENANT_A, false)
+    await local.sync.signedIn(TENANT_A)
+    expect(fetch).toHaveBeenCalledTimes(1)
+  })
+
+  it.each(["retry", "signedIn"] as const)("keeps a denied push local until %s can read the same revision", async (resume) => {
+    vi.useFakeTimers()
+    const fetch = vi.fn<typeof globalThis.fetch>()
+      .mockImplementationOnce(async () => read(shared(), 8))
+      .mockImplementationOnce(async () => adminRequired())
+      .mockImplementationOnce(async () => read(shared(), 8))
+      .mockImplementationOnce(async () => written(9))
+    const local = signedInProfile(fetch)
+    local.accounts.set(TENANT_A, "proof")
+    await local.sync.signedIn(TENANT_A)
+    local.preferences.set({ retentionDays: 75 })
+    local.sync.localChanged()
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(local.sync.state(TENANT_A)).toMatchObject({ enabled: true, sharing: true, phase: "error", error: { kind: "admin-required" } })
+    local.preferences.set({ retentionDays: 76 })
+    local.sync.localChanged()
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(local.preferences.get().retentionDays).toBe(76)
+    await local.sync[resume](TENANT_A)
+    const actions = fetch.mock.calls.map(([, init]) => JSON.parse(String(init?.body)))
+    expect(actions.map(({ action }) => action)).toEqual(["read", "write", "read", "write"])
+    expect(actions[3]).toMatchObject({ expectedRevision: 8, settings: { app: { preferences: { retentionDays: 76 } } } })
+    expect(local.preferences.get().retentionDays).toBe(76)
+    expect(local.sync.state(TENANT_A)).toMatchObject({ phase: "synced", error: undefined })
+  })
+
+  it("preserves profile opt-out and local settings after a denied delete", async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>().mockImplementationOnce(async () => read(shared())).mockImplementationOnce(async () => adminRequired())
+    const local = signedInProfile(fetch)
+    local.accounts.set(TENANT_A, "proof")
+    await local.sync.signedIn(TENANT_A)
+    await local.sync.setEnabled(TENANT_A, false)
+    await local.sync.stopSharing(TENANT_A)
+    await local.sync.signedIn(TENANT_A)
+    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(local.sync.state(TENANT_A)).toMatchObject({ enabled: false, sharing: true, phase: "error", error: { kind: "admin-required" } })
+    expect(local.preferences.get().retentionDays).toBe(90)
   })
 
   it("keeps explicit profile opt-out separate from deleting the shared document", async () => {

@@ -90,7 +90,7 @@ import { pdfBrandingFor, PdfBrandingPolicy, PdfBrandingStore, setPdfBrandingPoli
 import { APPEARANCE_STORAGE_KEY, needsSharedAccess, RUNBOOK_ROLES, STORAGE_ROLES } from "../shared/hosted-settings"
 import type { AppearanceSetting } from "../shared/settings-transfer"
 import { StorageResponseError } from "./backup/request"
-import { HostedSettingsClient, invalidSettings, record as hostedRecord } from "./hosted-settings/client"
+import { HostedSettingsClient, HostedSettingsError, invalidSettings, record as hostedRecord } from "./hosted-settings/client"
 import { HostedSettingsSync } from "./hosted-settings/service"
 import { InvalidHostedDocument, SettingsTransfer } from "./settings-transfer/service"
 import { readSettingsFile, writeSettingsFile } from "./settings-transfer/file"
@@ -2043,7 +2043,10 @@ async function bootstrap(): Promise<void> {
       if (!current()) return {}
       if (needsSharedAccess(needsAccess)) onboardingWaiting.add(tenant)
       return { storage, needsAccess }
-    } catch { return {} }
+    } catch (error) {
+      if (current() && error instanceof HostedSettingsError && error.kind === "admin-required") return { notice: error.message }
+      return {}
+    }
   })
   handleTrusted("hostedSettings:claimSchedule", (_event, tenant, confirm) => {
     if (confirm !== true) throw new Error("Confirm the schedule should move to this profile.")

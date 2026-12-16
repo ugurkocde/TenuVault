@@ -30,6 +30,7 @@ interface TenantSync {
   local?: HostedSettingsDocument
   document?: HostedSettingsDocument
   pending: boolean
+  adminDenied?: boolean
   retry?: Operation
   controller?: AbortController
   queued?: { operation: Operation; done: () => void }
@@ -188,7 +189,7 @@ export class HostedSettingsSync {
         if (equal(previous, updated)) continue
         entry.document = updated
         entry.pending = true
-        if (!entry.controller) this.debounce(entry)
+        if (!entry.controller && !entry.adminDenied) this.debounce(entry)
       } catch {
         this.fail(entry, new HostedSettingsError("local", "TenuVault could not read the local settings."), "write")
       }
@@ -263,6 +264,7 @@ export class HostedSettingsSync {
     const account = this.deps.account(tenantId)
     const current = () => !controller.signal.aborted && this.deps.account(tenantId) === account
     const assertCurrent = () => { if (!account || !current()) throw signInError() }
+    const recoveringAdmin = entry.adminDenied
     this.change(entry, { phase: "syncing", error: undefined, notice: undefined })
     let succeeded = false
     try {
@@ -273,6 +275,7 @@ export class HostedSettingsSync {
         assertCurrent()
         const response = await this.deps.client.request(identity, request, controller.signal)
         assertCurrent()
+        entry.adminDenied = false
         return response
       }
       const adopt = async (settings: HostedSettingsDocument, revision: number, updatedAt: string, reason: HostedSettingsApplied["reason"]) => {
@@ -340,7 +343,7 @@ export class HostedSettingsSync {
           await write(entry.document, response.revision)
         } else if (response.kind === "disabled") {
           this.disabled(entry, response.revision, entry.state.sharing)
-        } else if (operation === "manual" && entry.pending && entry.revision === response.revision && entry.document) {
+        } else if ((operation === "manual" || (operation === "sign-in" && recoveringAdmin)) && entry.pending && entry.revision === response.revision && entry.document) {
           await write(entry.document, response.revision)
         } else {
           const reason = entry.pending ? "conflict" : operation === "sign-in" ? "sign-in" : "manual"
@@ -353,6 +356,9 @@ export class HostedSettingsSync {
       if (entry.controller === controller) {
         if (error instanceof HostedSettingsError && error.kind === "not-licensed") {
           this.change(entry, { phase: "not-available", notice: error.message })
+        } else if (error instanceof HostedSettingsError && error.kind === "admin-required") {
+          entry.adminDenied = true
+          this.fail(entry, error, operation === "write" ? "manual" : operation)
         } else if (operation === "sign-in" && !entry.state.enabled) {
           this.change(entry, { phase: "idle" })
         } else {

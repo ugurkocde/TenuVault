@@ -7,7 +7,7 @@ export interface HostedSettingsDocument {
   tenant: Record<string, unknown>
 }
 
-export type HostedSettingsErrorKind = "sign-in" | "offline" | "unavailable" | "too-large" | "invalid" | "local" | "not-licensed"
+export type HostedSettingsErrorKind = "sign-in" | "offline" | "unavailable" | "too-large" | "invalid" | "local" | "not-licensed" | "admin-required"
 
 export interface ScheduleOwner { installId: string; since: string }
 
@@ -58,7 +58,7 @@ export interface HostedSettingsBridge {
   retry: (tenantId: string) => Promise<void>
   useDifferentSetup: (tenantId: string, confirm: boolean, onboarding?: boolean) => Promise<void>
   useSharedSetup: (tenantId: string) => Promise<void>
-  onboarding: (tenantId: string, wizardId?: string) => Promise<SharedSetupState & { storage?: SharedStorage }>
+  onboarding: (tenantId: string, wizardId?: string) => Promise<SharedSetupState & { storage?: SharedStorage; notice?: string }>
   claimSchedule: (tenantId: string) => Promise<void>
   stopSharing: (tenantId: string) => Promise<void>
   onChanged: (listener: (state: HostedSettingsState) => void) => () => void

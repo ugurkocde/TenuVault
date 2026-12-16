@@ -90,6 +90,7 @@ Delete **TenuVault Desktop** under **Entra admin center** > **App registrations*
 | Supported account types | Accounts in this organizational directory only (single tenant) |
 | Client type | Public client: no client secret and no certificate |
 | Redirect URIs | `http://localhost` (browser sign-in) |
+| Directory role claims | `groupMembershipClaims` is set to `DirectoryRole` for [hosted settings sync](/settings/#hosted-settings-sync) |
 | Permissions | Delegated permissions only, listed below |
 | Admin consent | Granted tenant-wide for all of the permissions below |
 | Enterprise application | Hidden from users' My Apps portal |
@@ -125,6 +126,16 @@ The table above is the default permission set. For an older registration, follow
 The `-IncludeConditionalAccessRestore` switch adds `Policy.ReadWrite.ConditionalAccess` for [Conditional Access restores](/backups/conditional-access/). Conditional Access backups use the default `Policy.Read.All`.
 
 With `-Services` the script requests the permissions of the services you name in place of the default set, for example Entra ID. [App registration and delegated permissions](/security/permissions/#entra-id-permission-packs) lists them per service and area. With `-RestoreAccess Entra`, Roles and PIM review uses delegated `Application.Read.All` and `User.Read.All` to identify protected apps and resolve principals. Roles and PIM writes are unavailable.
+
+## Enable directory roles for hosted settings
+
+The in-app setup and PowerShell script enable the directory role claim on new registrations. For an existing or manually created registration, make this change only if the tenant will use [hosted settings sync](/settings/#hosted-settings-sync).
+
+1. In the **Microsoft Entra admin center**, open **App registrations** and select the app by the **Application (client) ID** you use in TenuVault.
+2. Open **Manifest** and find `groupMembershipClaims`. If it is unset or `None`, set it to `"DirectoryRole"` and select **Save**. Keep an existing `All` value or a configuration that already includes `DirectoryRole`. If the app already uses other group claims, have the registration owner preserve those claims when enabling directory roles.
+3. If you use Privileged Identity Management, activate **Global Administrator** or **Intune Administrator** first. Use **Settings** > **Sign-in** > **Sign in again** in TenuVault so Microsoft issues a fresh ID token with the `wids` claim. Sign in again after any role assignment or activation change as well.
+
+This setting needs no additional API permissions or admin consent. TenuVault setup leaves existing app registrations unchanged.
 
 ## Use the setup script instead
 
