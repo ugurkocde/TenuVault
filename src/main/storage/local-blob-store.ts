@@ -1231,7 +1231,18 @@ export class LocalBlobStore {
       // read. Direct deletes must also authenticate every body in the candidate before removing one.
       const folder = backupFolderOf(name)
       const candidate = !options.ifMatch && folder ? [...entries.values()].filter(blob => backupFolderOf(blob.name) === folder) : [entry]
-      for (const blob of candidate) await this.readBody(account, container, blob, entries)
+      for (const blob of candidate) {
+        try {
+          await this.readBody(account, container, blob, entries)
+        } catch (error) {
+          if (!isMissing(error)) throw error
+          this.index.delete(dir)
+          if (blob === entry) {
+            throw options.ifMatch !== undefined ? new BlobConditionNotMetError(name) : new BlobNotFoundError(name)
+          }
+          throw error
+        }
+      }
     }
     let renamed = false
     try {
@@ -1247,7 +1258,12 @@ export class LocalBlobStore {
           }
         }
         const path = join(dir, entry.file)
-        const info = await lstat(path, { bigint: true })
+        const info = await lstat(path, { bigint: true }).catch(error => {
+          if (!isMissing(error)) throw error
+          this.index.delete(dir)
+          if (options.ifMatch !== undefined) throw new BlobConditionNotMetError(name)
+          throw new BlobNotFoundError(name)
+        })
         if (!info.isFile() || info.ino === 0n || `"${fileStamp(info)}"` !== (options.ifMatch ?? `"${entry.stamp}"`)) throw new BlobConditionNotMetError(name)
         const quarantine = await mkdtemp(join(dir, RETIRED_PREFIX))
         const held = join(quarantine, entry.file)
