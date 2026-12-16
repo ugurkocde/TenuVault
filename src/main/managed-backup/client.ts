@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process"
-import type { ManagedAction, ManagedStatus } from "../../shared/managed-backup"
+import type { KeyValueStore } from "../storage/secure-store"
+import { compatibleService, type ManagedAction, type ManagedStatus } from "../../shared/managed-backup"
 import { isGuid } from "../../shared/security"
 
 export async function managedRequest(executable: string, tenant: string, request: ManagedAction, token: string | null) {
@@ -9,7 +10,7 @@ export async function managedRequest(executable: string, tenant: string, request
   if (Buffer.byteLength(body) > 65536) throw new Error("Shared settings are too large")
   const line = await new Promise<string>((resolve, reject) => {
     const child = execFile(executable, ["client", tenant.toLowerCase()], { windowsHide: true, timeout: 65000, maxBuffer: 262144 }, (error, output) => {
-      if (error || !output.trim()) reject(new Error("Cannot reach the Windows service. Check installation, service status and operator group membership."))
+      if (error || !output.trim()) reject(serviceFailure(error?.code))
       else resolve(output)
     })
     child.stdin?.on("error", () => undefined)
@@ -19,4 +20,57 @@ export async function managedRequest(executable: string, tenant: string, request
   if (result.error) throw new Error(result.error)
   if (!result.status || typeof result.status.revision !== "number") throw new Error("Invalid service response")
   return result
+}
+
+export class ServiceDisconnected extends Error {}
+
+export function serviceFailure(code: unknown) {
+  if (code === 3) return new ServiceDisconnected("This tenant's Windows service is not installed.")
+  if (code === 4) return new ServiceDisconnected("Access denied. Check Windows operator group membership.")
+  return new Error("Cannot reach the Windows service. Check the service status and try again.")
+}
+
+export const managedKey = (tenant: string) => "managed.connected." + tenant.toLowerCase()
+
+export class ManagedConnections {
+  constructor(private store: KeyValueStore, private executable: string, private desktopVersion: string,
+    private send = managedRequest) {}
+
+  private setup?: { tenant: string; clientId: string; importId: string }
+
+  preview(tenant: string, clientId: string, importId: string) {
+    this.setup = { tenant: tenant.toLowerCase(), clientId: clientId.toLowerCase(), importId }
+  }
+
+  // Include the flag in the same store transaction as the completed sign-in.
+  enrollment(tenant: string, clientId: string, importId: unknown): Record<string, string> {
+    if (!this.setup || this.setup.importId !== importId || this.setup.tenant !== tenant.toLowerCase()
+      || this.setup.clientId !== clientId.toLowerCase()) return {}
+    return { [managedKey(tenant)]: "yes" }
+  }
+
+  disconnect(tenant: string) {
+    if (this.setup?.tenant === tenant.toLowerCase()) this.setup = undefined
+    this.store.delete(managedKey(tenant))
+  }
+
+  async request(tenant: string, action: ManagedAction, token: string | null) {
+    try {
+      if (action.action !== "read") await this.request(tenant, { action: "read" }, null)
+      const result = await this.send(this.executable, tenant, action, token)
+      const status = result.status
+      if (!compatibleService(status)) throw new Error("Incompatible Windows service. Run Install-TenuVaultService.ps1 with -Update.")
+      status.desktopVersion = this.desktopVersion
+      return result
+    } catch (error) {
+      if (error instanceof ServiceDisconnected) this.disconnect(tenant)
+      throw error
+    }
+  }
+
+  async connectedStatus(tenant: string, token: string | null) {
+    if (this.store.get(managedKey(tenant)) !== "yes") return
+    try { return (await this.request(tenant, { action: "read" }, token)).status }
+    catch (error) { if (!(error instanceof ServiceDisconnected)) throw error }
+  }
 }

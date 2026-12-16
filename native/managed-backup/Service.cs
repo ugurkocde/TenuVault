@@ -64,13 +64,20 @@ sealed class ManagedBackup : ServiceBase {
     protected override void OnStart(string[] args) {
         var bin = Path.GetDirectoryName(typeof(ManagedBackup).Assembly.Location);
         var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), ServiceName);
-        var node = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "nodejs", "node.exe");
-        var info = new ProcessStartInfo(node, "\"" + Path.Combine(bin, "worker.cjs") + "\" " + tenant) {
+        var app = Path.Combine(bin, "app", "TenuVault.exe");
+        var info = new ProcessStartInfo(app, "--managed-worker " + tenant) {
             WorkingDirectory = folder, UseShellExecute = false, CreateNoWindow = true,
             RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true
         };
-        info.EnvironmentVariables.Remove("NODE_OPTIONS");
-        info.EnvironmentVariables.Remove("NODE_PATH");
+        // Allow only Windows profile and OS paths. Exclude NODE_OPTIONS, NODE_PATH,
+        // ELECTRON_* and provider overrides. Configuration comes from deployment.json.
+        info.EnvironmentVariables.Clear();
+        foreach (var name in new[] { "SystemRoot", "SystemDrive", "windir", "ProgramFiles", "ProgramFiles(x86)",
+            "ProgramData", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "COMPUTERNAME", "USERNAME", "USERDOMAIN" }) {
+            var value = Environment.GetEnvironmentVariable(name);
+            if (!String.IsNullOrEmpty(value)) info.EnvironmentVariables[name] = value;
+        }
+        info.EnvironmentVariables["PATH"] = Environment.SystemDirectory;
         var key = Key(folder);
         worker = new Process { StartInfo = info, EnableRaisingEvents = true };
         worker.Exited += delegate { if (!stopping) Environment.Exit(1); };
@@ -78,11 +85,24 @@ sealed class ManagedBackup : ServiceBase {
         worker.Start();
         worker.BeginErrorReadLine();
         Write(worker.StandardInput.BaseStream, "TVS1 " + key);
-        using (var deadline = new Timer(delegate { Environment.Exit(1); }, null, 20000, Timeout.Infinite)) {
+        using (var deadline = new Timer(delegate { Environment.Exit(1); }, null, 25000, Timeout.Infinite)) {
             if (Read(worker.StandardOutput.BaseStream, 64) != "TVS1 READY") throw new InvalidDataException();
+            var acl = new PipeSecurity();
+            var user = WindowsIdentity.GetCurrent().User;
+            acl.SetAccessRuleProtection(true, false);
+            acl.AddAccessRule(new PipeAccessRule(user, PipeAccessRights.FullControl, AccessControlType.Allow));
+            acl.AddAccessRule(new PipeAccessRule(group, PipeAccessRights.ReadWrite, AccessControlType.Allow));
+            listener = LocalPipe(acl);
+            // SCM must not report Running until a round trip through the real listener succeeds.
+            // Use the service account itself. The installing administrator need not be an operator.
+            var thread = new Thread(Serve) { IsBackground = true };
+            thread.Start();
+            using (var probe = OpenClient(ServiceName)) {
+                probe.Connect(5000);
+                Write(probe, BuildInfo.Handshake);
+                if (Read(probe, 256) != BuildInfo.Handshake) throw new InvalidDataException();
+            }
         }
-        var thread = new Thread(Serve) { IsBackground = true };
-        thread.Start();
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -103,13 +123,10 @@ sealed class ManagedBackup : ServiceBase {
     }
 
     void Serve() {
-        var acl = new PipeSecurity();
-        acl.SetAccessRuleProtection(true, false);
-        acl.AddAccessRule(new PipeAccessRule(WindowsIdentity.GetCurrent().User, PipeAccessRights.FullControl, AccessControlType.Allow));
-        acl.AddAccessRule(new PipeAccessRule(group, PipeAccessRights.ReadWrite, AccessControlType.Allow));
-        using (var pipe = LocalPipe(acl)) {
+        var self = WindowsIdentity.GetCurrent().User.Value;
+        using (var pipe = listener) {
             long sequence = 0;
-            listener = pipe;
+            bool ready = false;
             while (!stopping) {
                 try {
                     pipe.WaitForConnection();
@@ -118,6 +135,16 @@ sealed class ManagedBackup : ServiceBase {
                         string actor = null;
                         pipe.RunAsClient(delegate { actor = WindowsIdentity.GetCurrent(true).User.Value; });
                         if (String.IsNullOrEmpty(actor)) throw new UnauthorizedAccessException();
+                        if (!ready) {
+                            if (actor != self || request != BuildInfo.Handshake) throw new UnauthorizedAccessException();
+                            Write(worker.StandardInput.BaseStream, request);
+                            var reply = Read(worker.StandardOutput.BaseStream, 256);
+                            if (reply != request) throw new InvalidDataException();
+                            ready = true;
+                            Write(pipe, reply);
+                            pipe.WaitForPipeDrain();
+                            continue;
+                        }
                         string prefix = (++sequence).ToString(System.Globalization.CultureInfo.InvariantCulture) + " ";
                         string response;
                         try {
@@ -155,9 +182,22 @@ sealed class ManagedBackup : ServiceBase {
     [DllImport("kernel32.dll", SetLastError=true)]
     static extern bool GetNamedPipeServerProcessId(SafePipeHandle handle, out uint pid);
 
+    static NamedPipeClientStream OpenClient(string name) {
+        return new NamedPipeClientStream(".", name, PipeAccessRights.ReadWrite, PipeOptions.None, TokenImpersonationLevel.Identification, HandleInheritability.None);
+    }
+
     static int Client(string name) {
-        using (var pipe = new NamedPipeClientStream(".", name, PipeAccessRights.ReadWrite, PipeOptions.None, TokenImpersonationLevel.Identification, HandleInheritability.None)) {
-            pipe.Connect(5000);
+        using (var service = new ManagementObject("Win32_Service.Name='" + name + "'")) {
+            try { service.Get(); }
+            catch (ManagementException e) {
+                if (e.ErrorCode == ManagementStatus.NotFound) return 3;
+                throw;
+            }
+            if ((uint)service["ProcessId"] == 0) return 1;
+        }
+        using (var pipe = OpenClient(name)) {
+            try { pipe.Connect(5000); }
+            catch (UnauthorizedAccessException) { return 4; }
             uint pid;
             if (!GetNamedPipeServerProcessId(pipe.SafePipeHandle, out pid) || pid == 0) return 2;
             using (var service = new ManagementObject("Win32_Service.Name='" + name + "'")) {
@@ -172,6 +212,12 @@ sealed class ManagedBackup : ServiceBase {
     static int Main(string[] args) {
         try {
             var tenant = Guid.ParseExact(args[1], "D").ToString("D");
+            if (args[0] == "identity" && args.Length == 2) {
+                var expected = new NTAccount("NT SERVICE", Prefix + tenant).Translate(typeof(SecurityIdentifier));
+                if (!expected.Equals(WindowsIdentity.GetCurrent().User)) return 4;
+                Write(Console.OpenStandardOutput(), Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), Prefix + tenant));
+                return 0;
+            }
             if (args[0] == "client") return Client(Prefix + tenant);
             if (args[0] != "service" || args.Length != 3) return 2;
             ServiceBase.Run(new ManagedBackup(tenant, args[2]));

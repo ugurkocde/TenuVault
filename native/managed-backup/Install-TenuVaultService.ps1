@@ -19,24 +19,39 @@ $ErrorActionPreference = 'Stop'
 $name = "TenuVaultBackup-$TenantId"
 $root = Join-Path $env:ProgramData $name
 $source = Join-Path $PSScriptRoot 'TenuVault.Service.exe'
-$bin = Join-Path $env:ProgramFiles $name
-$exe = Join-Path $bin 'TenuVault.Service.exe'
 $existing = Get-CimInstance Win32_Service -Filter "Name='$name'"
+# Keep the path outside the desktop installer's process path prefix.
+$bin = Join-Path $env:ProgramFiles "Managed $name"
+$legacy = Join-Path $env:ProgramFiles $name
+if (($existing -and $existing.PathName.StartsWith(('"'+$legacy+'\'),[StringComparison]::OrdinalIgnoreCase)) -or
+    (!$existing -and $Remove -and !(Test-Path -LiteralPath $bin) -and (Test-Path -LiteralPath $legacy))) { $bin = $legacy }
+$exe = Join-Path $bin 'TenuVault.Service.exe'
 if ($existing -and !$existing.PathName.StartsWith(('"{0}" service {1} ' -f $exe,$TenantId),[StringComparison]::OrdinalIgnoreCase)) {throw 'Unexpected service image. Check the installed version.'}
-if ($Remove) {
-    if (!$existing) { throw "This service is not installed." }
-    Stop-Service -Name $name
-    & sc.exe delete $name
-    if ($LASTEXITCODE) { throw 'Service removal failed.' }
-    foreach ($file in @('worker.cjs','TenuVault.Service.exe')) {
-        Remove-Item -LiteralPath (Join-Path $bin $file) -Force
+if ((Test-Path -LiteralPath $bin) -and ((Get-Item -LiteralPath $bin -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    throw 'Unexpected service directory.'
+}
+function Remove-ServiceFiles {
+    if (!(Test-Path -LiteralPath $bin)) { return }
+    foreach ($file in @('worker.cjs','TenuVault.Service.exe','app')) {
+        $path = Join-Path $bin $file
+        if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force }
     }
     if (!(Get-ChildItem -LiteralPath $bin -Force)) { Remove-Item -LiteralPath $bin }
+}
+function Remove-Registration {
+    Stop-Service -Name $name
+    & sc.exe delete $name | Out-Null
+    if ($LASTEXITCODE) { throw 'Service removal failed.' }
+}
+if ($Update -and ($PSBoundParameters.Keys | Where-Object { $_ -notin (@('TenantId','Update') +
+        [System.Management.Automation.Cmdlet]::CommonParameters + [System.Management.Automation.Cmdlet]::OptionalCommonParameters) })) {
+    throw 'Update only replaces binaries. Remove and reinstall to change deployment options.'
+}
+if ($Remove) {
+    if ($existing) { Remove-Registration }
+    Remove-ServiceFiles
     Write-Output "Kept encrypted data in $root."
     return
-}
-if ($Update -and ($PSBoundParameters.Keys | Where-Object { $_ -notin @('TenantId','Update','Verbose','Debug','ErrorAction') })) {
-    throw 'Update only replaces binaries. Remove and reinstall to change deployment options.'
 }
 if ($AwsConfigFile) { $AwsConfigFile = [IO.Path]::GetFullPath($AwsConfigFile) }
 if (!$Update -and !$OperatorGroup) { throw 'Specify a trusted Windows operator group.' }
@@ -46,23 +61,43 @@ if ($AzureStorageAccount -and $AzureStorageAccount -notmatch '^[a-z0-9]{3,24}$')
 if ($SecondaryFolder -and $S3Bucket) { throw 'Choose only one secondary destination.' }
 if ($SecondaryFolder -and $SecondaryFolder -notmatch '^(?:[A-Za-z]:\\|\\\\)') { throw 'Choose an absolute secondary folder.' }
 if ($S3Bucket -and (!$S3Region -or !$S3Prefix -or !$S3AccountId)) { throw 'Specify the region, prefix and AWS account.' }
-$node = Join-Path $env:ProgramFiles 'nodejs\node.exe'
-if (!(Test-Path $node) -or [int](& $node -p 'parseInt(process.versions.node)') -lt 24) { throw 'Install Node.js 24 or newer under Program Files.' }
-if (!$source.StartsWith($env:ProgramFiles + '\', [StringComparison]::OrdinalIgnoreCase) -or !(Test-Path $source) -or !(Test-Path (Join-Path $PSScriptRoot worker.cjs))) { throw 'Run this script from the machine-wide TenuVault installation in Program Files.' }
-# The service has an independent lifecycle. Desktop upgrades never overwrite running service files.
+$install = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
+if (!$install.StartsWith($env:ProgramFiles + '\', [StringComparison]::OrdinalIgnoreCase) -or
+    $PSScriptRoot -ne (Join-Path $install 'resources\managed') -or !(Test-Path -LiteralPath $source) -or
+    !(Test-Path -LiteralPath (Join-Path $install 'TenuVault.exe')) -or !(Test-Path -LiteralPath (Join-Path $install 'resources\app.asar'))) {
+    throw 'Run this script from the machine-wide TenuVault installation in Program Files.'
+}
+function Copy-ServiceFiles([string]$Destination) {
+    Copy-Item -LiteralPath $source -Destination $Destination
+    $app = Join-Path $Destination 'app'
+    [void](New-Item $app -ItemType Directory)
+    # Copy the installed, fused executable and its matching runtime, resources and integrity-bound archive.
+    Get-ChildItem -LiteralPath $install -File | Where-Object {
+        $_.Name -eq 'TenuVault.exe' -or $_.Extension -in @('.dll','.pak','.dat','.bin','.json')
+    } | Copy-Item -Destination $app
+    foreach ($directory in @('locales','resources')) {
+        Copy-Item -LiteralPath (Join-Path $install $directory) -Destination $app -Recurse
+    }
+}
+function Start-CheckedService {
+    # OnStart returns only after the listener and Electron worker have passed the pipe handshake.
+    Start-Service -Name $name
+    (Get-Service -Name $name).WaitForStatus('Running', [TimeSpan]::FromSeconds(30))
+}
 if ($Update) {
     if (!$existing) {throw 'The service has not been installed.'}
     $stage = $bin + '.new-' + [Guid]::NewGuid()
     $backup = $bin + '.old-' + [Guid]::NewGuid()
     [void](New-Item $stage -ItemType Directory)
     try {
-        Copy-Item -LiteralPath $source,(Join-Path $PSScriptRoot worker.cjs) -Destination $stage
+        Copy-ServiceFiles $stage
         Stop-Service -Name $name
         try {
             [IO.Directory]::Move($bin,$backup)
             [IO.Directory]::Move($stage,$bin)
-            Start-Service -Name $name
+            Start-CheckedService
         } catch {
+            Stop-Service -Name $name
             if (Test-Path $backup) {
                 if (Test-Path $bin) { [IO.Directory]::Move($bin,$stage) }
                 [IO.Directory]::Move($backup,$bin)
@@ -92,18 +127,19 @@ if (Test-Path $root) {
         [IO.FileSystemAclExtensions]::Create([IO.DirectoryInfo]::new($root),$acl)
     } else { [void][IO.Directory]::CreateDirectory($root,$acl) }
 }
-if (Test-Path $bin) { throw 'The target service installation directory already exists.' }
+if (Test-Path -LiteralPath $bin) { throw 'The target service installation directory already exists.' }
 [void](New-Item $bin -ItemType Directory)
-Copy-Item -LiteralPath $source -Destination $exe
-Copy-Item -LiteralPath (Join-Path $PSScriptRoot worker.cjs) -Destination $bin
-$line = '"{0}" service {1} {2}' -f $exe,$TenantId,$sid
-# Omit the password for the virtual service account.
-$created = Invoke-CimMethod -ClassName Win32_Service -MethodName Create -Arguments @{
-    Name=$name; DisplayName=$name; PathName=$line; ServiceType=[byte]16; ErrorControl=[byte]1
-    StartMode='Automatic'; DesktopInteract=$false; StartName="NT SERVICE\$name"
-}
-if ($created.ReturnValue -ne 0) { throw "Windows refused service creation ($($created.ReturnValue))." }
+$registered = $false
 try {
+    Copy-ServiceFiles $bin
+    $line = '"{0}" service {1} {2}' -f $exe,$TenantId,$sid
+    # Omit the password for the virtual service account.
+    $created = Invoke-CimMethod -ClassName Win32_Service -MethodName Create -Arguments @{
+        Name=$name; DisplayName=$name; PathName=$line; ServiceType=[byte]16; ErrorControl=[byte]1
+        StartMode='Automatic'; DesktopInteract=$false; StartName="NT SERVICE\$name"
+    }
+    if ($created.ReturnValue -ne 0) { throw "Windows refused service creation ($($created.ReturnValue))." }
+    $registered = $true
     & sc.exe sidtype $name unrestricted | Out-Null
     if ($LASTEXITCODE) { throw 'Could not set service SID.' }
     & icacls.exe $root /grant:r "NT SERVICE\${name}:(OI)(CI)M" | Out-Null
@@ -126,11 +162,10 @@ try {
     $config = @{ account=$AzureStorageAccount; secondary=$target; awsProfile=$AwsProfile; awsConfigFile=$AwsConfigFile } | ConvertTo-Json -Compress
     [IO.File]::WriteAllText((Join-Path $root 'deployment.json'),$config)
     & sc.exe failure $name reset= 86400 actions= restart/60000/restart/60000/restart/60000 | Out-Null
-    Start-Service -Name $name
+    Start-CheckedService
 } catch {
-    & sc.exe delete $name | Out-Null
-    Remove-Item -LiteralPath $exe,(Join-Path $bin worker.cjs) -Force
-    Remove-Item -LiteralPath $bin
+    if ($registered) { Remove-Registration }
+    Remove-ServiceFiles
     throw
 }
 Write-Output "Started $name. Open Storage and recovery in TenuVault to finish enrollment."
