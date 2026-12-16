@@ -1,6 +1,8 @@
+import { failWorker } from "./managed-backup/entry"
+import { launchWorker } from "./managed-backup/launch"
 import { folderTarget } from "./managed-backup/targets"
 import { reviewStoredCopy } from "./managed-backup/copies"
-import { managedRequest } from "./managed-backup/client"
+import { managedKey, ManagedConnections } from "./managed-backup/client"
 import { BlobWriter } from "./backup/blob-writer"
 import { DesktopCopies, checkedS3 } from "./managed-backup/desktop"
 import type { CopyAction, CopyLocation, ManagedAction } from "../shared/managed-backup"
@@ -204,7 +206,13 @@ import { ConnectionHealth, selectedTenant } from "./connection-health/service"
 const RENDERER_STORAGE_PREFIX = "renderer."
 const LOCAL_FOLDER_KEY = "backup.localFolder"
 
-const useToastActivator = process.platform === "win32" && app.isPackaged && !__TV_LAB_BUILD__
+const workerMode = process.argv.includes("--managed-worker")
+if (workerMode) {
+  if (__TV_LAB_BUILD__) app.exit(1)
+  else void launchWorker(app, LICENSE_PUBLIC_KEYS).then(() => app.exit(0), failWorker)
+}
+
+const useToastActivator = !workerMode && process.platform === "win32" && app.isPackaged && !__TV_LAB_BUILD__
 const logToastActivation = useToastActivator ? scheduledRunLog(app.getPath("logs"), "backup-toast.log") : undefined
 let backupToastProtocolRegistered = false
 let resolveEmbeddingActivation: ((argument: string) => void) | undefined
@@ -255,9 +263,9 @@ const protocolLaunchData = launchedFromBackupToast
   : undefined
 if (launchedFromBackupToast) logToastActivation?.("protocol-launch")
 // A second instance would share the encrypted stores and overwrite the first one's changes.
-const shouldStart = !!embeddingActivation || app.requestSingleInstanceLock(protocolLaunchData)
+const shouldStart = !workerMode && (!!embeddingActivation || app.requestSingleInstanceLock(protocolLaunchData))
 if (shouldStart && launchedFromBackupToast) routeToastActivation(launchedFromBackupToast)
-if (!shouldStart) app.exit(0)
+if (!workerMode && !shouldStart) app.exit(0)
 
 // Route code that calls its own API (audit logging) builds URLs from this origin.
 process.env.NEXT_PUBLIC_APP_URL = INTERNAL_API_ORIGIN
@@ -267,7 +275,7 @@ let mainWindow: BrowserWindow | null = null
 /** Set when the app should really exit instead of hiding in the tray. */
 let quitting = false
 /** Started by the operating system at login: stay in the tray until opened. */
-let headless = instanceAction(process.argv) === "tick"
+let headless = workerMode || instanceAction(process.argv) === "tick"
 const startedHidden = headless || process.argv.includes("--hidden") || app.getLoginItemSettings().wasOpenedAtLogin
 let openRequested = false
 let tickRequested = false
@@ -571,7 +579,11 @@ async function bootstrap(): Promise<void> {
     retentionDays: (tenantId) => effectiveRetentionDays(preferences.get().retentionDays, license.plan(tenantId)),
   })
   const { authorizeTenant } = backupAccess
-  const refreshLicenses = () => license.refreshAll().catch((error: unknown) => console.warn("[license]", error))
+  const managedExecutable = app.isPackaged ? join(process.resourcesPath, "managed", "TenuVault.Service.exe")
+    : join(app.getAppPath(), "out", "helper", "managed", "TenuVault.Service.exe")
+  const managed = new ManagedConnections(appStore, managedExecutable, app.getVersion())
+  const refreshAndRenew = () => license.refreshAll().finally(() => { void renewManaged() })
+  const refreshLicenses = () => refreshAndRenew().catch((error: unknown) => console.warn("[license]", error))
 
   // Backups kept on this device: encrypted blob storage in a folder the admin chooses.
   const backupKeys = new BackupKeys(appStore)
@@ -819,10 +831,12 @@ async function bootstrap(): Promise<void> {
     holdRetention: (tenant, job) => copies.waiting(tenant, job),
     sharedRetention: async (tenant, account, days) => {
       const id = tenant.toLowerCase()
-      if (process.platform !== "win32" || __TV_LAB_BUILD__ || appStore.get("managed.connected." + id) !== "yes") return days
-      const { status } = await managedRequest(managedExecutable, id, { action: "read" }, license.entitlementToken(id))
-      if (status.account !== account || !status.policy) return days
-      if (status.stagingPending !== false || status.running || !status.policy.retentionDays) return 0
+      if (process.platform !== "win32" || __TV_LAB_BUILD__) return days
+      const status = await managed.connectedStatus(id, license.entitlementToken(id))
+      if (!status || status.account !== account) return days
+      if (status.stagingPending !== false || status.running) return 0
+      if (!status.policy) return days
+      if (!status.policy.retentionDays) return 0
       return Math.max(days, status.policy.retentionDays)
     },
     fetch: bridgedFetch,
@@ -1644,9 +1658,9 @@ async function bootstrap(): Promise<void> {
   handleTrusted("schedules:list", () => scheduler.list())
   handleTrusted("schedules:set", (_event, schedule: ScheduleInput) => withPlanError(async () => {
     const id = schedule.tenantId.toLowerCase()
-    if (schedule.enabled && process.platform === "win32" && !__TV_LAB_BUILD__ && appStore.get("managed.connected." + id) === "yes") {
-      const current = await managedRequest(managedExecutable, id, { action: "read" }, license.entitlementToken(id))
-      if (current.status.policy?.schedule.enabled) throw new Error("Pause the shared schedule before enabling a personal schedule.")
+    if (schedule.enabled && process.platform === "win32" && !__TV_LAB_BUILD__) {
+      const current = await managed.connectedStatus(id, license.entitlementToken(id))
+      if (current?.policy?.schedule.enabled) throw new Error("Pause the shared schedule before enabling a personal schedule.")
     }
     const current = scheduler.list().find((saved) => saved.tenantId === schedule.tenantId.toLowerCase())
     const shared = hostedSettings.state(schedule.tenantId)
@@ -2318,13 +2332,15 @@ async function bootstrap(): Promise<void> {
     return refreshed ? { status: "verified", wizard: refreshed }
       : { status: "error", issue: { code: "wrong_account", message: "The sign-in changed. Check backup access again." } }
   })
-  handleTrusted("setup:enrollOwnApp", (_event, tenant, clientId, profile, value) => {
+  handleTrusted("setup:enrollOwnApp", (_event, tenant, clientId, profile, value, importId) => {
     try {
       const signedIn = isGuid(tenant) && isGuid(clientId) ? accounts.get(tenant.toLowerCase()) : null
       if (!signedIn || signedIn.clientId.toLowerCase() !== clientId.toLowerCase()) throw new ConnectionSwitchError("sign_in_required", "Sign in to this tenant first.")
       if (typeof profile !== "string" || profile.length > 64_000) throw new ConnectionSwitchError("invalid_request", "Choose valid backup storage.")
       const choice = wizardChoice(value)
-      connections.enroll(signedIn.tenantId, { method: "ownApp", clientId }, profile, { account: signedIn, accessToken: "" }, moduleSettings.choiceEntries(signedIn.tenantId, choice))
+      connections.enroll(signedIn.tenantId, { method: "ownApp", clientId }, profile, { account: signedIn, accessToken: "" }, {
+        ...moduleSettings.choiceEntries(signedIn.tenantId, choice), ...managed.enrollment(signedIn.tenantId, clientId, importId),
+      })
       void hostedSettings.signedIn(signedIn.tenantId)
       try { notifyAccountChange(signedIn.tenantId); mainWindow?.webContents.send("health:changed", signedIn.tenantId) } catch { console.warn("[auth] Could not notify the window of the sign-in change") }
       return { result: true }
@@ -2558,7 +2574,7 @@ async function bootstrap(): Promise<void> {
     return period ? trialUsage(tenant.toLowerCase(), period.since, period.until, license.trialUsageTally(tenant.toLowerCase())) : null
   })
   handleTrusted("license:status", licenseStatusHandler(license, currentLicenseStatus))
-  handleTrusted("license:refresh", () => withStatus(() => license.refreshAll()))
+  handleTrusted("license:refresh", () => withStatus(refreshAndRenew))
   handleTrusted("license:setKey", (_event, key: unknown) => {
     if (typeof key !== "string" || key.length > 256) throw new Error("Enter a valid license key.")
     return withStatus(() => license.setKey(key, signedInTenants()))
@@ -2721,24 +2737,27 @@ async function bootstrap(): Promise<void> {
     if (typeof tenantId !== "string" || !tenantProfile(tenantId)) throw new Error("Connect this tenant first.")
     return tenantId
   }
-  const managedExecutable = app.isPackaged ? join(process.resourcesPath, "managed", "TenuVault.Service.exe")
-    : join(app.getAppPath(), "out", "helper", "managed", "TenuVault.Service.exe")
   handleTrusted("settings:joinManaged", async (_event, tenant: unknown, appearance: unknown) => {
     if (!isGuid(tenant) || process.platform !== "win32" || __TV_LAB_BUILD__) throw new Error("Enter the shared Windows tenant ID.")
     const id = tenant.toLowerCase()
-    const { status } = await managedRequest(managedExecutable, id, { action: "read" }, null)
+    const { status } = await managed.request(id, { action: "read" }, null)
     if (!status.connection || !isGuid(status.connection.clientId)) throw new Error("Ask the first operator to save this tenant's shared settings.")
-    return settingsTransfer.open(writeSettingsFile({
+    const preview = settingsTransfer.open(writeSettingsFile({
       exportedAt: new Date().toISOString(), appVersion: app.getVersion(),
       tenants: [{ tenantId: id, name: status.connection.name, connection: status.connection, backupScope: status.policy?.scope }],
     }), appearance)
+    managed.preview(id, status.connection.clientId, preview.importId)
+    return preview
+  })
+  handleTrusted("backups:disconnectManaged", (_event, tenant: unknown) => {
+    managed.disconnect(connectedTenant(tenant))
   })
   handleTrusted("backups:managed", async (_event, tenant: unknown, action: ManagedAction) => {
     if (process.platform !== "win32" || __TV_LAB_BUILD__) throw new Error("Shared scheduling requires a Windows installation.")
     const id = connectedTenant(tenant).toLowerCase()
     const token = license.entitlementToken(id)
     if (!token && action.action !== "read" && action.action !== "discard") throw new Error("Activate Pro or MSP for this tenant first.")
-    const send = (request: ManagedAction) => managedRequest(managedExecutable, id, request, token)
+    const send = (request: ManagedAction) => managed.request(id, request, token)
     if (action.action === "save") {
       const profile = tenantProfile(id)!
       const storage = profile.storageAccountName === localStorageAccountName(id) ? { kind: "local" as const }
@@ -2793,21 +2812,16 @@ async function bootstrap(): Promise<void> {
     }
     if (!["read", "verify", "save", "acknowledge", "cancelRenewal", "retryCopies"].includes(action.action)) throw new Error("Unknown shared action")
     const response = await send(action)
-    appStore.set("managed.connected." + id, "yes")
+    appStore.set(managedKey(id), "yes")
     return response.status
   })
   const renewManaged = async () => {
     if (process.platform !== "win32" || __TV_LAB_BUILD__) return
     for (const id of connectedTenantIds()) {
-      if (!isGuid(id) || appStore.get("managed.connected." + id.toLowerCase()) !== "yes") continue
-      const token = license.entitlementToken(id)
-      if (token) await managedRequest(managedExecutable, id, { action: "read" }, token).catch(() => undefined)
+      if (!isGuid(id)) continue
+      await managed.connectedStatus(id, license.entitlementToken(id)).catch(() => undefined)
     }
   }
-  void renewManaged()
-  const renewalTimer = setInterval(() => void renewManaged(), 6 * 3600_000)
-  renewalTimer.unref()
-  app.on("before-quit", () => clearInterval(renewalTimer))
   handleTrusted("backups:copies", async (_event, tenant: unknown, action: CopyAction) => {
     const id = connectedTenant(tenant).toLowerCase()
     if (!isGuid(id)) throw new Error("Connect a tenant first.")
@@ -2930,7 +2944,10 @@ async function bootstrap(): Promise<void> {
   // Every local storage request resolves the folder when it is made, so a change while a backup,
   // restore, download or import uses it would split that work across two folders.
   const assertLocalFolderIdle = (changingFolder = true) => {
-    if (importingArchive || engine.hasLocalWork() || localRoutesRunning() || copies.readingPrimary() || (changingFolder && connectedTenantIds().some(id => isGuid(id) && isLocalAccount(tenantProfile(id)?.storageAccountName ?? "") && copies.waiting(id)))) {
+    if (copies.readingPrimary() || (changingFolder && connectedTenantIds().some(id => isGuid(id) && isLocalAccount(tenantProfile(id)?.storageAccountName ?? "") && copies.waiting(id)))) {
+      throw new Error("Secondary copies still need the backup folder. Wait for staging to finish or open Storage and recovery and choose Retry now or Discard pending and stop.")
+    }
+    if (importingArchive || engine.hasLocalWork() || localRoutesRunning()) {
       throw new Error("A backup, restore, download or archive import is using the backup folder. Wait for it to finish, then change the folder.")
     }
   }
@@ -3719,7 +3736,7 @@ app.on("window-all-closed", () => {
   if (!headless && process.platform !== "darwin") app.quit()
 })
 
-app.on("activate", () => showWindow())
+if (!workerMode) app.on("activate", () => showWindow())
 
 // Window and utility process requests that meet a proxy asking for a sign-in. Server
 // challenges (401) are not answered: without preventDefault Electron cancels them.

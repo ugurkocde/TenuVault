@@ -296,6 +296,13 @@ jobs:
       - name: Build the MCP bridge
         run: node scripts/build-mcp-bridge.mjs --all-arches
 
+      - name: Exercise the packaged managed worker in Windows Session 0
+        if: runner.os == 'Windows'
+        timeout-minutes: 10
+        run: |
+          ./scripts/test-service-update.ps1
+          node scripts/test-managed-service.mjs
+
       # Manually requested installers can sign in to real licensed tenants. Pull requests
       # (including forks without secrets) keep the inert placeholder key.
       - name: Select licensing configuration

@@ -151,7 +151,7 @@ Use the admin center named in the confirmation to check the target tenant before
 
 ### Secondary copies
 
-Starting with 0.7.0, Pro and MSP can send encrypted copies to a separate folder, a network share or Amazon S3. Select a tenant and save its recovery key separately. Choose a destination and confirm it. Folder destinations must support atomic hard links. Use NTFS or a compatible network share. TenuVault creates a small `.check` file and reads it back. The file stays there so delete permission is unnecessary.
+Starting with 0.7.0, Pro and MSP can send encrypted copies to a separate folder, a network share or Amazon S3. Select a tenant and save its recovery key separately. Choose a destination and confirm it. Folder destinations must support atomic hard links. Use NTFS or a compatible network share. TenuVault creates a small `.check` file and reads it back. The file stays there. Grant permission to remove temporary files on folders and shares. S3 does not require object deletion rights.
 
 Desktop copies cover new, successful, complete backups made in that profile. Partial backups, item retries, old backups and Azure Automation runs are excluded. [Shared Windows schedules](/getting-started/multiple-admins/#share-a-schedule-on-one-windows-computer) have their own destination and recovery key.
 

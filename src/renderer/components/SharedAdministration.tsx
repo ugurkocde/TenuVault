@@ -1,4 +1,5 @@
 import { DEFAULT_SELECTION, disabledFolders, MODULES } from "../../shared/services/modules"
+import { useConfirm } from "~/components/ConfirmDialog"
 import { useState } from "react"
 import { Users } from "lucide-react"
 import { useTenants } from "~/contexts/TenantContext"
@@ -15,6 +16,8 @@ const field = "block w-full rounded-lg border bg-background px-3 py-2 text-sm"
 function ServiceSettings({ tenant }: { tenant: string }) {
   const [status, setStatus] = useState<ManagedStatus>()
   const [revision, setRevision] = useState(0)
+  const { confirm, confirmDialog } = useConfirm()
+  const [problem, setProblem] = useState("")
   const [busy, setBusy] = useState(false)
   const [reader, setReader] = useState("")
   const [draft, setDraft] = useState<SharedDraft>({
@@ -23,6 +26,7 @@ function ServiceSettings({ tenant }: { tenant: string }) {
   })
   const run = async (action: ManagedAction) => {
     setBusy(true)
+    setProblem("")
     try {
       const result = await bridge.backups.managed(tenant, action)
       setStatus(result)
@@ -32,7 +36,7 @@ function ServiceSettings({ tenant }: { tenant: string }) {
         setReader(result.reader?.clientId ?? "")
       }
       if (action.action === "save") toast("Shared settings saved.", "success")
-    } catch (e) { toast(e instanceof Error ? e.message : String(e), "error") }
+    } catch (e) { setProblem(e instanceof Error ? e.message : String(e)) }
     finally { setBusy(false) }
   }
   const schedule = draft.schedule
@@ -40,10 +44,31 @@ function ServiceSettings({ tenant }: { tenant: string }) {
   const off = new Set(disabledFolders(selection))
   return <fieldset disabled={busy} className="space-y-4 text-sm">
     <Button size="sm" variant="outline" onClick={() => void run({ action: "read" })}>{status ? "Reload shared settings" : "Connect to this computer’s service"}</Button>
+    <Button size="sm" variant="outline" onClick={async () => {
+      if (!await confirm({ title: "Disconnect this profile?", confirmLabel: "Disconnect",
+        description: "The service will keep running. This profile will stop checking shared retention and schedule conflicts." })) return
+      setBusy(true)
+      try {
+        await bridge.backups.disconnectManaged(tenant)
+        setStatus(undefined)
+        setProblem("")
+        toast("Disconnected this profile.", "success")
+      } catch (e) { setProblem(e instanceof Error ? e.message : String(e)) }
+      finally { setBusy(false) }
+    }}>Disconnect</Button>
+    {confirmDialog}
+    {problem && <p role="alert">{problem}</p>}
     {status && <>
       <div className="space-y-1 rounded-xl bg-muted p-4" role="status">
         <p className="font-medium">{status.running ? "Running" : status.policy?.schedule.enabled ? "Scheduled" : "Paused"} · Revision {status.revision}</p>
         <p>{status.account.startsWith("tvlocal-") ? "Encrypted service storage on this computer" : "Azure storage · " + status.account}</p>
+        <p>Service {status.serviceVersion} · Protocol {status.protocolVersion} · Schema {status.schemaVersion}</p>
+        {status.desktopVersion !== status.serviceVersion && <p role="alert">Service and desktop versions differ. Windows checks for a newer machine-wide installation at startup and every four hours.</p>}
+        {status.lastUpdate && <p role={status.lastUpdate.result === "failed" ? "alert" : undefined}>
+          Last service update{status.lastUpdate.version && " to " + status.lastUpdate.version} · {new Date(status.lastUpdate.time).toLocaleString()} · {status.lastUpdate.result === "updated"
+            ? "Installed" : "Failed. Check the installed publisher, disk space and Windows service logs before retrying."}
+        </p>}
+        {status.last?.staging === "failed" && <p role="alert">The secondary copy could not be queued. Check disk space and run another backup.</p>}
         {status.actor && <p className="break-all">Last changed by Windows SID {status.actor}</p>}
         {status.last && <p>{status.last.status} · {new Date(status.last.time).toLocaleString()} · {status.last.backup}</p>}
         {status.destination && <p className="break-all">{status.destination} · {status.pending} copies pending</p>}

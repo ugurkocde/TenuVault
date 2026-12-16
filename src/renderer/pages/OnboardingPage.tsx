@@ -644,7 +644,7 @@ export default function OnboardingPage() {
       const profile = serializeTenants([tenant])
       const outcome = sharedSignIn
         ? await bridge.auth.wizardFinish(sharedSignIn.id, profile, services)
-        : await bridge.setup.enrollOwnApp(account.tenantId, account.clientId, profile, services)
+        : await bridge.setup.enrollOwnApp(account.tenantId, account.clientId, profile, services, setup?.importId)
       if ("error" in outcome) {
         if (outcome.error.code === "sign_in_required") {
           discardShared()

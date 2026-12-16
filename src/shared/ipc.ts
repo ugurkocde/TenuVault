@@ -699,7 +699,7 @@ export interface TenuVaultBridge {
      */
     /** `choice` names the services, areas and access levels to ask permissions for; without it, what a setup always asked for. */
     checkPermissions: (tenantId: string, clientId: string, choice: PermissionChoice) => Promise<{ missing: string[]; error?: string; coverage?: BackupScopeCoverage[] }>
-    enrollOwnApp: (tenantId: string, clientId: string, profile: string, choice: PermissionChoice) => Promise<WizardFinishResponse>
+    enrollOwnApp: (tenantId: string, clientId: string, profile: string, choice: PermissionChoice, importId?: string) => Promise<WizardFinishResponse>
     saveServices: (tenantId: string, clientId: string, choice: PermissionChoice) => Promise<void>
     createRegistration: (options?: { tenant?: string; choice?: PermissionChoice }) => Promise<RegistrationResult>
     /** Stops waiting for the setup sign-in in the browser. */
@@ -719,6 +719,7 @@ export interface TenuVaultBridge {
   backups: {
     cancel: (jobId: string) => Promise<void>
     importArchive: () => Promise<{ imported: boolean; tenantId?: string; backupId?: string }>
+    disconnectManaged: (tenant: string) => Promise<void>
     managed: (tenant: string, action: import("./managed-backup").ManagedAction) => Promise<import("./managed-backup").ManagedStatus>
     copies: (tenant: string, action: import("./managed-backup").CopyAction) => Promise<import("./managed-backup").CopyStatus>
     settings: () => Promise<BackupSettings>

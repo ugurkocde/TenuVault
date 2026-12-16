@@ -85,7 +85,7 @@ const bridge: TenuVaultPreloadBridge = {
   },
   setup: {
     checkPermissions: (tenantId, clientId, choice) => invoke("setup:checkPermissions", tenantId, clientId, choice),
-    enrollOwnApp: (tenantId, clientId, profile, choice) => invoke("setup:enrollOwnApp", tenantId, clientId, profile, choice),
+    enrollOwnApp: (tenantId, clientId, profile, choice, importId) => invoke("setup:enrollOwnApp", tenantId, clientId, profile, choice, importId),
     saveServices: (tenantId, clientId, choice) => invoke("setup:saveServices", tenantId, clientId, choice),
     createRegistration: (options) => invoke("setup:createRegistration", options),
     cancelCreateRegistration: () => invoke("setup:cancelCreateRegistration"),
@@ -97,6 +97,7 @@ const bridge: TenuVaultPreloadBridge = {
   backups: {
     cancel: (jobId) => invoke("backups:cancel", jobId),
     importArchive: () => invoke("backups:importArchive"),
+    disconnectManaged: tenant => invoke("backups:disconnectManaged", tenant),
     managed: (tenant, action) => invoke("backups:managed", tenant, action),
     copies: (tenant, action) => invoke("backups:copies", tenant, action),
     settings: () => invoke("backups:settings"),

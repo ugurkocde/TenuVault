@@ -56,9 +56,11 @@ export class DesktopCopies {
   config(tenant: string): Config | null {
     const raw = this.options.store.get(this.key(tenant))
     if (!raw) return null
-    const config: Config = JSON.parse(raw)
-    if (!isGuid(config.id)) throw new Error("Review your secondary destination")
-    return config
+    try {
+      const config: Config = JSON.parse(raw)
+      if (isGuid(config.id) && (config.location.kind === "folder" || config.location.kind === "s3")) return config
+    } catch { /* Report damaged settings without exposing their contents. */ }
+    throw new Error("Review the secondary destination in Storage and recovery. Its settings could not be read.")
   }
 
   private target({ id, location }: Config) {
@@ -114,8 +116,7 @@ export class DesktopCopies {
   }
 
   waiting(tenant: string, except?: string) {
-    const config = this.config(tenant)
-    return !!config && this.queue.waiting(tenant.toLowerCase(), except, config.id)
+    return this.queue.waiting(tenant.toLowerCase(), except)
   }
 
   readingPrimary() { return this.reading.size > 0 }
