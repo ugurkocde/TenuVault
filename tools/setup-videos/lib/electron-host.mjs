@@ -304,6 +304,10 @@ function installMain(install, createDispatcher, hash, blankPath) {
   const { ipcMain, app, session, BrowserWindow } = process.getBuiltinModule("module").createRequire(process.cwd() + "/package.json")("electron")
   const globals = /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (globalThis))
   const { ipcHandlers, apiRoutes, storage } = install()
+  // Fixtures start in a local profile with hosted settings sync off.
+  ipcHandlers["hostedSettings:ready"] ??= () => undefined
+  ipcHandlers["hostedSettings:state"] ??= tenantId => ({ tenantId, enabled: false, sharing: false, phase: "idle" })
+  ipcHandlers["hostedSettings:onboarding"] ??= () => ({})
   const dispatcher = createDispatcher(ipcHandlers, apiRoutes)
   globals.__tvUnexpectedCalls = dispatcher.unexpectedCalls
   const handle = ipcMain.handle.bind(ipcMain)
