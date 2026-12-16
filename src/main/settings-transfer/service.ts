@@ -1,4 +1,4 @@
-import type { HostedSettingsDocument, HostedSettingsState } from "../../shared/hosted-settings"
+import { needsSharedAccess, RUNBOOK_ROLES, STORAGE_ROLES, type HostedSettingsDocument, type SharedAccess, type SharedAccessCheck } from "../../shared/hosted-settings"
 import { parseConditions, parseDelivery } from "../../shared/notifications/alerts"
 import { parseCardLayout } from "../../shared/notifications/layout"
 import { createHash, randomUUID } from "node:crypto"
@@ -112,8 +112,8 @@ export interface SettingsTransferDeps {
 type AzureStorage = Extract<SetupStorage, { kind: "azure" }>
 
 export interface HostedResourceAccess {
-  storage(tenantId: string, storage: AzureStorage): Promise<void>
-  runbook(tenantId: string, config: CloudBackupConfig): Promise<void>
+  storage(tenantId: string, storage: AzureStorage, wizardId?: string): Promise<SharedAccessCheck | void>
+  runbook(tenantId: string, config: CloudBackupConfig, wizardId?: string): Promise<SharedAccessCheck | void>
   saveProfiles(value: string): void
 }
 
@@ -357,8 +357,29 @@ export class SettingsTransfer {
     }
   }
 
+  async hostedResources(tenantId: string, tenant: HostedSettingsDocument["tenant"], wizardId?: string, skip = false) {
+    const storage = fileConnection({ clientId: tenantId, storage: tenant.storage ?? undefined }, { tenantId, unknown: [] })?.storage
+    const cloud = hostedCloud(tenant.cloudBackup, tenantId)
+    if ((tenant.storage != null && storage?.kind !== "azure") || (tenant.cloudBackup != null && !cloud)) throw new InvalidHostedDocument(NOT_VALID)
+    const azure = storage?.kind === "azure" ? storage : undefined
+    const access = this.deps.hostedAccess
+    const check = async (probe: Promise<SharedAccessCheck | void> | undefined, roles: readonly string[]): Promise<SharedAccessCheck> =>
+      probe ? await probe.then(result => result ?? { missing: [] }, () => ({ missing: [], unconfirmed: roles })) : { missing: [], unconfirmed: roles }
+    const [storageCheck, runbookCheck] = await Promise.all([
+      azure && !skip && check(access?.storage(tenantId, azure, wizardId), STORAGE_ROLES),
+      cloud && !skip && check(access?.runbook(tenantId, cloud, wizardId), RUNBOOK_ROLES),
+    ])
+    const needsAccess: SharedAccess = {
+      ...(azure && storageCheck && { storage: { ...azure, ...storageCheck } }),
+      ...(cloud && runbookCheck && { runbook: {
+        automationAccount: cloud.automationAccount, resourceGroup: cloud.resourceGroup, subscriptionId: cloud.subscriptionId, ...runbookCheck,
+      } }),
+    }
+    return { storage: azure, cloud, needsAccess: needsSharedAccess(needsAccess) ? needsAccess : undefined }
+  }
+
   /** Prepare the whole document, including access checks, before changing any local setting. */
-  async prepareHosted(tenantId: string, document: HostedSettingsDocument, appearance: AppearanceSetting, installId: string, claim = false) {
+  async prepareHosted(tenantId: string, document: HostedSettingsDocument, appearance: AppearanceSetting, installId: string, claim = false, alternate = false) {
     const input = document.app
     const tenantInput = document.tenant
     const pref = input.preferences
@@ -392,19 +413,16 @@ export class SettingsTransfer {
       notifications: tenantInput.notifications,
     }
     const here = this.localTenants().find((entry) => entry.tenantId === tenantId)
-    const storage = tenantInput.storage == null ? null : fileConnection(
-      { clientId: tenantId, storage: tenantInput.storage }, tenant,
-    )?.storage
-    const cloud = tenantInput.cloudBackup == null ? null : hostedCloud(tenantInput.cloudBackup, tenantId)
+    const { storage, cloud, needsAccess } = await this.hostedResources(tenantId, tenantInput, undefined, alternate)
+    const holdSetup = alternate || !!needsAccess
     const schedule = tenantInput.schedule == null ? null : fileSchedule(tenantInput.schedule, tenantId)
     const owner = scheduleOwner(tenantInput.scheduleOwner)
-    if ((tenantInput.storage != null && storage?.kind !== "azure") ||
-      (tenantInput.cloudBackup != null && !cloud) ||
-      (tenantInput.schedule != null && (!schedule || !owner)) ||
+    if ((tenantInput.schedule != null && (!schedule || !owner)) ||
       (tenantInput.scheduleOwner != null && (!owner || !schedule))) throw new InvalidHostedDocument(NOT_VALID)
     const remoteOwner = owner && owner.installId !== installId
     const currentCloud = this.cloud(tenantId, true)
-    const scheduleItems = schedule ? this.tenantItems({
+    if (claim && holdSetup) throw new HostedSettingsError("local", "Check access to the shared setup before moving the schedule here.")
+    const scheduleItems = schedule && !holdSetup ? this.tenantItems({
       tenantId, unknown: [], schedule: { ...schedule, enabled: schedule.enabled && !remoteOwner },
     }, here ?? { tenantId, name: "", clientId: "", storage: null }, null, true) : []
     const candidates = [
@@ -442,7 +460,7 @@ export class SettingsTransfer {
     const settings: HostedSettingsDocument = {
       app,
       tenant: {
-        ...(tenantInput.storage !== undefined && { storage }),
+        ...(tenantInput.storage !== undefined && { storage: storage ?? null }),
         ...(tenantInput.cloudBackup !== undefined && { cloudBackup: sharedCloud(cloud) }),
         ...(tenantInput.schedule !== undefined && { schedule: schedule && pick(schedule as unknown as Record<string, unknown>, Object.keys(schedule).filter((key) => key !== "tenantId")) }),
         ...(owner && { scheduleOwner: owner }),
@@ -453,15 +471,7 @@ export class SettingsTransfer {
       },
     }
     const access = this.deps.hostedAccess
-    const needsAccess: NonNullable<HostedSettingsState["needsAccess"]> = {}
-    if (storage?.kind === "azure" && !(sameStorage(here?.storage ?? null, storage) && here?.storage?.kind === "azure" && here.storage.location === storage.location)) {
-      if (!here || !access || !allows(this.deps.plan(tenantId) ?? "community", "azureStorage") ||
-        !await access.storage(tenantId, storage).then(() => true, () => false)) needsAccess.storage = storage.storageAccountName
-    }
     const changeCloud = tenantInput.cloudBackup !== undefined && !sameCloud(cloud, currentCloud)
-    if (cloud && changeCloud && (!access || !await access.runbook(tenantId, cloud).then(() => true, () => false))) {
-      needsAccess.runbook = cloud.automationAccount
-    }
     return () => {
       const result: TransferApplyResult = { items: [], servicesEnabled: {} }
       const applied = (id: string, group: string, label: string) => result.items.push({ id, group, label, outcome: "applied" })
@@ -472,18 +482,18 @@ export class SettingsTransfer {
         if (effect?.services) (result.servicesEnabled[tenantId] ??= []).push(effect.services.moduleId)
         applied(item.id, group, item.label)
       }
-      if (storage?.kind === "azure" && !needsAccess.storage && access && this.saveHostedStorage(tenantId, storage, access)) {
+      if (!holdSetup && storage && access && this.saveHostedStorage(tenantId, storage, access)) {
         applied(`${tenantId}:storage`, tenantId, "Backup storage")
       }
-      if (changeCloud && !needsAccess.runbook) {
+      if (!holdSetup && changeCloud) {
         if (cloud) this.deps.store.set(cloudKey(tenantId), JSON.stringify(cloud))
         else this.deps.store.delete(cloudKey(tenantId))
         applied(`${tenantId}:cloudBackup`, tenantId, "Cloud backup setup")
       }
-      if (tenantInput.schedule === null && this.deps.schedules.list().some((entry) => entry.tenantId === tenantId)) {
+      if (!holdSetup && tenantInput.schedule === null && this.deps.schedules.list().some((entry) => entry.tenantId === tenantId)) {
         this.deps.schedules.remove?.(tenantId)
         applied(`${tenantId}:schedule`, tenantId, "Backup schedule")
-      } else if (remoteOwner) {
+      } else if (!holdSetup && remoteOwner) {
         const previous = scheduleConfig(this.deps.schedules.list().find((entry) => entry.tenantId === tenantId))
         if (previous?.enabled) this.deps.schedules.pause?.({ ...previous, enabled: false })
       }

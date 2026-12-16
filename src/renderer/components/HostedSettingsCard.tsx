@@ -1,3 +1,4 @@
+import { useNavigate } from "react-router-dom"
 import { useEffect, useId, useState } from "react"
 import { Loader2 } from "lucide-react"
 import { useTenants } from "~/contexts/TenantContext"
@@ -7,6 +8,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import type { HostedSettingsState } from "../../shared/hosted-settings"
 import { relativeTime } from "../features/sync/model"
 import { bridge } from "../lib/bridge"
+import { SharedSetupNotice, waitingForSharedAccess } from "./SharedSetupNotice"
 import { Switch } from "./Switch"
 
 const SYNC_LABEL = "Sync settings with other admins in this tenant"
@@ -19,6 +21,7 @@ export function HostedSettingsStatus({ state, onRetry }: { state: HostedSettings
     const timer = setInterval(() => setNow(Date.now()), 30_000)
     return () => clearInterval(timer)
   }, [state?.phase])
+  if (state?.phase === "synced" && waitingForSharedAccess(state)) return null
   return (
     <div role="status" aria-live="polite" className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground">
       {!state && "Checking sync status…"}
@@ -34,12 +37,14 @@ export function HostedSettingsStatus({ state, onRetry }: { state: HostedSettings
   )
 }
 
-export function HostedSettingsCard({ active }: { active: boolean }) {
+export function HostedSettingsCard({ active, requestedTenant }: { active: boolean; requestedTenant?: string | null }) {
+  const navigate = useNavigate()
   const tenants = useTenants().flatMap(tenant => tenant.credentials?.tenantId
     ? [{ id: tenant.credentials.tenantId.toLowerCase(), name: tenant.name }]
     : [])
   const [selection, setSelection] = useState("")
-  const tenant = tenants.find(({ id }) => id === selection) ?? tenants[0]
+  useEffect(() => { if (requestedTenant) setSelection(requestedTenant) }, [requestedTenant])
+  const tenant = tenants.find(({ id }) => id === (selection || requestedTenant)) ?? tenants[0]
   const tenantId = tenant?.id
   const tenantSelectId = useId()
   const [statuses, setStatuses] = useState<Record<string, HostedSettingsState>>({})
@@ -83,7 +88,7 @@ export function HostedSettingsCard({ active }: { active: boolean }) {
   const inFlight = busy === tenantId || state?.phase === "syncing"
 
   return (
-    <Card>
+    <Card id="hosted-settings" className="scroll-mt-4">
       <CardHeader>
         <CardTitle>Share settings with your tenant&apos;s admins</CardTitle>
       </CardHeader>
@@ -107,15 +112,13 @@ export function HostedSettingsCard({ active }: { active: boolean }) {
                 <HostedSettingsStatus state={state} onRetry={() => void run(tenantId, () => api.retry(tenantId))} />
                 {state?.otherScheduleOwnerSince && <div className="space-y-1 text-sm text-muted-foreground">
                   <p>Runs on another admin&apos;s TenuVault since <time dateTime={state.otherScheduleOwnerSince}>{new Date(state.otherScheduleOwnerSince).toLocaleDateString()}</time></p>
-                  <Button type="button" size="sm" variant="outline" disabled={!state.enabled || inFlight} onClick={() => setConfirmation({ tenantId, action: "claim" })}>Run the schedule here instead</Button>
+                  <Button type="button" size="sm" variant="outline" disabled={!state.enabled || inFlight || waitingForSharedAccess(state) || state.alternate} onClick={() => setConfirmation({ tenantId, action: "claim" })}>Run the schedule here instead</Button>
                 </div>}
-                {(["storage", "runbook"] as const).map((part) => {
-                  const name = state?.needsAccess?.[part]
-                  return name && <div key={part} className="space-y-1 text-sm text-muted-foreground">
-                    <p>Shared {part === "storage" ? "storage account" : "runbook"} {name} needs access in this profile</p>
-                    <Button type="button" size="sm" variant="outline" disabled={!state.enabled || inFlight} onClick={() => void run(tenantId, () => api.sync(tenantId))}>Check again</Button>
-                  </div>
-                })}
+                <SharedSetupNotice key={tenantId} state={state} tenantId={tenantId} onDifferent={async () => {
+                  await api.useDifferentSetup(tenantId, true)
+                  void navigate(state?.needsAccess?.storage ? `/portal/settings?section=signin&storage=${tenantId}`
+                    : `/portal/backup?tenant=${tenantId}&tab=schedule&runner=azure`)
+                }} />
                 {state?.enabled || state?.sharing ? <div className="flex flex-wrap items-center gap-2">
                   <Button type="button" size="sm" variant="outline" disabled={!state.enabled || inFlight} onClick={() => void run(tenantId, () => api.sync(tenantId))}>Sync now</Button>
                   {state.sharing && <Button type="button" size="sm" variant="ghost" className="h-auto min-h-8 max-w-full whitespace-normal text-left text-destructive" disabled={inFlight} aria-label="Stop sharing for everyone in this tenant" onClick={() => setConfirmation({ tenantId, action: "stop" })}>Stop sharing for everyone…</Button>}

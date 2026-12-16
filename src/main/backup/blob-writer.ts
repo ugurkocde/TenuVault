@@ -90,6 +90,18 @@ export class BlobWriter {
     })
   }
 
+  async checkWriteAccess(): Promise<void> {
+    // Azure authorizes the PUT before evaluating If-Match. A new random path cannot match it.
+    const path = backupStoragePath(`.tenuvault-write-test-${randomUUID()}`)
+    await this.request(path, {
+      method: "PUT", headers: { "x-ms-blob-type": "BlockBlob", "if-match": "*" }, body: "",
+    }, async response => {
+      const code = response.headers.get("x-ms-error-code")
+      if ((response.status === 412 && code === "ConditionNotMet") || (response.status === 404 && code === "BlobNotFound")) return
+      throw await storageError(response, this.account)
+    })
+  }
+
   /**
    * `onDispatch` runs right before each PUT is sent, after its token and cancellation checks.
    * A create-only body must be unique to its writer (the engine includes the run id), so a retry

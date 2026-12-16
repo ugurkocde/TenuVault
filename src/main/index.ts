@@ -87,9 +87,10 @@ import { isGuid, isMicrosoftLoginUrl, sameRendererDocument } from "../shared/sec
 import { rendererStorageKey, rendererStorageValue } from "./renderer-storage"
 import { prepareGeneratedFile, prepareSaveFile, type PreparedFile } from "./save-file"
 import { pdfBrandingFor, PdfBrandingPolicy, PdfBrandingStore, setPdfBrandingPolicy, validateBranding } from "./pdf-branding"
-import { APPEARANCE_STORAGE_KEY } from "../shared/hosted-settings"
+import { APPEARANCE_STORAGE_KEY, needsSharedAccess, RUNBOOK_ROLES, STORAGE_ROLES } from "../shared/hosted-settings"
 import type { AppearanceSetting } from "../shared/settings-transfer"
-import { HostedSettingsClient, invalidSettings } from "./hosted-settings/client"
+import { StorageResponseError } from "./backup/request"
+import { HostedSettingsClient, invalidSettings, record as hostedRecord } from "./hosted-settings/client"
 import { HostedSettingsSync } from "./hosted-settings/service"
 import { InvalidHostedDocument, SettingsTransfer } from "./settings-transfer/service"
 import { readSettingsFile, writeSettingsFile } from "./settings-transfer/file"
@@ -1110,7 +1111,7 @@ async function bootstrap(): Promise<void> {
         if (engine.isRunActive(tenant, account, runId)) return "running"
         if (runHistory.owns(tenant, account, runId)) return "incomplete"
       }) },
-      ...backupRoutes(engine, (tenantId) => scopes.get(tenantId).scope),
+      ...backupRoutes(engine, (tenantId) => scopes.get(tenantId).scope, (tenant, account) => azureBackupBlocker(tenant, account)),
       ...featureRoutes(featureDeps),
       ...driftScanRoutes(driftJobs),
       ...driftAttributionRoutes(driftJobs, featureDeps),
@@ -1506,6 +1507,8 @@ async function bootstrap(): Promise<void> {
       failedAttempts.record({ tenantId, trigger, slot, message: refused })
       return { status: "Failed" as const, message: refused }
     }
+    const accessBlocker = azureBackupBlocker(tenantId, profile.storageAccountName)
+    if (accessBlocker) return { status: "Failed" as const, message: accessBlocker }
     // A slot caught up well after its time (TenuVault was not running) says so first. Only the
     // first attempt of the slot reports it; retries of the same slot do not.
     if (trigger === "scheduled" && slot && !afterFailure && Date.now() - Date.parse(slot) > LATE_SLOT_MS) {
@@ -1646,7 +1649,11 @@ async function bootstrap(): Promise<void> {
       if (current.status.policy?.schedule.enabled) throw new Error("Pause the shared schedule before enabling a personal schedule.")
     }
     const current = scheduler.list().find((saved) => saved.tenantId === schedule.tenantId.toLowerCase())
-    if (schedule.enabled && hostedSettings.state(schedule.tenantId).otherScheduleOwnerSince) {
+    const shared = hostedSettings.state(schedule.tenantId)
+    if (schedule.enabled && (shared.needsAccess || shared.alternate)) {
+      throw new Error("Check access to the shared setup before enabling the schedule in this profile.")
+    }
+    if (schedule.enabled && shared.otherScheduleOwnerSince) {
       throw new Error("Take ownership of the shared schedule in Settings before turning it on here.")
     }
     scheduler.set(prepareScheduleInput(schedule, license.plan(schedule.tenantId), current))
@@ -1889,37 +1896,60 @@ async function bootstrap(): Promise<void> {
       },
     },
     hostedAccess: {
-      storage: async (tenant, storage) => {
-        const profile = tenantProfile(tenant)
-        if (!profile?.clientId) throw new Error("Sign in to this tenant first.")
-        await verifyAzureStorage(tenant, profile.clientId, storage.storageAccountName, undefined, true)
+      storage: async (tenant, storage, wizardId) => {
+        const clientId = hostedClient(tenant, wizardId)
+        const results = await Promise.all([
+          verifyAzureStorage(tenant, clientId, storage.storageAccountName, wizardId, true).then(() => "granted", (error: unknown) =>
+            error instanceof StorageResponseError && error.code === "AuthorizationPermissionMismatch" ? "missing" : "unknown"),
+          hostedArmRead(tenant, clientId, wizardId, storage.subscriptionId, storage.resourceGroupName,
+            "Microsoft.Storage/storageAccounts", storage.storageAccountName, "2023-05-01"),
+        ])
+        return { missing: STORAGE_ROLES.filter((_, index) => results[index] === "missing"), unconfirmed: STORAGE_ROLES.filter((_, index) => results[index] === "unknown") }
       },
-      runbook: async (tenant, config) => {
-        const profile = tenantProfile(tenant)
-        if (!profile?.clientId || !config.subscriptionId) throw new Error("Automation account access is unavailable.")
-        const [subscription, group, account] = [config.subscriptionId, config.resourceGroup, config.automationAccount].map(encodeURIComponent)
-        const caller = createArmCaller({
-          getToken: async () => profile.clientId === TENUVAULT_CLIENT_ID
-            ? azureStorageToken(tenant, undefined, "management")
-            : (await auth.getAccessToken(tenant, profile.clientId, RESOURCE_SCOPES.management)).accessToken,
-          fetch: fetchPendingAzure,
-        })
-        const response = await caller({ method: "GET", path: `/subscriptions/${subscription}/resourceGroups/${group}/providers/Microsoft.Automation/automationAccounts/${account}?api-version=2023-11-01`, signal: AbortSignal.timeout(15_000) })
-        if (response.status !== 200) throw new Error("Automation account access is unavailable.")
+      runbook: async (tenant, config, wizardId) => {
+        if (!config.subscriptionId) throw new Error("Automation account access is unavailable.")
+        const result = await hostedArmRead(tenant, hostedClient(tenant, wizardId), wizardId, config.subscriptionId,
+          config.resourceGroup, "Microsoft.Automation/automationAccounts", config.automationAccount, "2023-11-01")
+        return { missing: result === "missing" ? RUNBOOK_ROLES : [], ...(result === "unknown" && { unconfirmed: RUNBOOK_ROLES }) }
       },
       saveProfiles: (value) => connections.saveProfiles(value),
     },
     plan: (tenantId) => license.plan(tenantId),
     appVersion: app.getVersion(),
   })
+  function hostedClient(tenant: string, wizardId?: string): string {
+    const clientId = wizardId === undefined ? accounts.get(tenant)?.clientId : azureStorageSession(tenant, wizardId)?.account.clientId
+    if (!clientId) throw new Error("Sign in to this tenant first.")
+    return clientId
+  }
+  async function hostedArmRead(tenant: string, clientId: string, wizardId: string | undefined, subscriptionId: string,
+    resourceGroup: string, provider: string, resource: string, apiVersion: string) {
+    try {
+      const [subscription, group, name] = [subscriptionId, resourceGroup, resource].map(encodeURIComponent)
+      const caller = createArmCaller({
+        getToken: async () => clientId === TENUVAULT_CLIENT_ID
+          ? azureStorageToken(tenant, wizardId, "management")
+          : (await auth.getAccessToken(tenant, clientId, RESOURCE_SCOPES.management)).accessToken,
+        fetch: fetchPendingAzure,
+      })
+      const response = await caller({ method: "GET", path: `/subscriptions/${subscription}/resourceGroups/${group}/providers/${provider}/${name}?api-version=${apiVersion}`, signal: AbortSignal.timeout(15_000) })
+      if (response.status === 200) return "granted"
+      if (response.status === 403 && hostedRecord(hostedRecord(response.body)?.error)?.code === "AuthorizationFailed") return "missing"
+    } catch { /* Without an Azure authorization response the role is unconfirmed. */ }
+    return "unknown"
+  }
+  function azureBackupBlocker(tenant: string, account: string) {
+    if (isGuid(tenant) && !isLocalAccount(account)) return hostedSettings.azureBackupBlocker(tenant)
+  }
   const appearanceKey = RENDERER_STORAGE_PREFIX + APPEARANCE_STORAGE_KEY
   const getAppearance = (): AppearanceSetting => {
     const saved = appStore.get(appearanceKey)
     return saved === "light" || saved === "dark" ? saved : "system"
   }
+  const hostedClientApi = new HostedSettingsClient(LICENSE_API_BASE, chromiumFetch)
   const hostedSettings = new HostedSettingsSync({
     store: appStore,
-    client: new HostedSettingsClient(LICENSE_API_BASE, chromiumFetch),
+    client: hostedClientApi,
     account: (tenant) => {
       const account = accounts.get(tenant)
       return account ? JSON.stringify([account.clientId, account.homeAccountId]) : null
@@ -1927,9 +1957,9 @@ async function bootstrap(): Promise<void> {
     identity: (tenant, current) => license.hostedSettingsIdentity(tenant, current),
     capture: (tenant) => settingsTransfer.exportHosted(tenant, getAppearance()),
     linkedCloud: (tenant) => settingsTransfer.linkedCloud(tenant),
-    prepare: async (tenant, settings, installId, claim) => {
+    prepare: async (tenant, settings, installId, claim, alternate) => {
       try {
-        const apply = await settingsTransfer.prepareHosted(tenant, settings, getAppearance(), installId, claim)
+        const apply = await settingsTransfer.prepareHosted(tenant, settings, getAppearance(), installId, claim, alternate)
         return () => {
           const applied = apply()
           if (applied.result.appearance) appStore.set(appearanceKey, applied.result.appearance)
@@ -1986,6 +2016,35 @@ async function bootstrap(): Promise<void> {
   handleTrusted("hostedSettings:setEnabled", (_event, tenant, enabled) => hostedSettings.setEnabled(tenant, enabled))
   handleTrusted("hostedSettings:sync", (_event, tenant) => hostedSettings.sync(tenant))
   handleTrusted("hostedSettings:retry", (_event, tenant) => hostedSettings.retry(tenant))
+  const onboardingWaiting = new Set<string>()
+  handleTrusted("hostedSettings:useDifferentSetup", (_event, tenant, confirm, onboarding) =>
+    hostedSettings.useDifferentSetup(tenant, confirm, onboarding === true && onboardingWaiting.has(tenant)))
+  handleTrusted("hostedSettings:useSharedSetup", (_event, tenant) => hostedSettings.useSharedSetup(tenant))
+  handleTrusted("hostedSettings:onboarding", async (_event, tenantId, wizardId) => {
+    if (!isGuid(tenantId) || (wizardId !== undefined && typeof wizardId !== "string")) return {}
+    const tenant = tenantId.toLowerCase()
+    onboardingWaiting.delete(tenant)
+    const { alternate } = hostedSettings.state(tenant)
+    if (alternate) return { alternate }
+    const staged = typeof wizardId === "string" ? wizard.azureStorageSignIn(wizardId, tenant) : undefined
+    const account = staged?.account ?? accounts.get(tenant)
+    if (!account || (wizardId !== undefined && !staged)) return {}
+    const current = () => staged ? wizard.azureStorageSignIn(wizardId, tenant) === staged : accounts.get(tenant)?.homeAccountId === account.homeAccountId
+    const proof = staged?.idToken ? { clientId: account.clientId, idToken: staged.idToken } : undefined
+    try {
+      const identity = await license.hostedSettingsIdentity(tenant, current, proof)
+      if (!identity || !current()) return {}
+      const response = await hostedClientApi.request(identity, { action: "read" }, AbortSignal.timeout(15_000))
+      if (response.kind !== "read" || !current()) return {}
+      if (staged && (response.settings.tenant.storage || response.settings.tenant.cloudBackup)) {
+        await pendingAzurePlan(tenant, wizardId).catch(() => undefined)
+      }
+      const { storage, needsAccess } = await settingsTransfer.hostedResources(tenant, response.settings.tenant, wizardId)
+      if (!current()) return {}
+      if (needsSharedAccess(needsAccess)) onboardingWaiting.add(tenant)
+      return { storage, needsAccess }
+    } catch { return {} }
+  })
   handleTrusted("hostedSettings:claimSchedule", (_event, tenant, confirm) => {
     if (confirm !== true) throw new Error("Confirm the schedule should move to this profile.")
     return hostedSettings.claimSchedule(tenant)
@@ -2985,12 +3044,12 @@ async function bootstrap(): Promise<void> {
     if (typeof clientId === "string" && clientId.toLowerCase() === TENUVAULT_CLIENT_ID) {
       if (isLocalAccount(account)) throw new Error("Choose an Azure storage account.")
       const token = await azureStorageToken(tenantId, wizardId, "storage")
-      return verifyStorageAccess(fetchForCheck, account, async () => token, !hosted)
+      return verifyStorageAccess(fetchForCheck, account, async () => token, hosted ? "check" : "setup")
     }
     capabilities.requireResource(tenantId, RESOURCE_SCOPES.storage)
     if (hosted) {
       const token = (await auth.getAccessToken(tenantId, clientId, RESOURCE_SCOPES.storage)).accessToken
-      return verifyStorageAccess(fetchForCheck, account, async () => token, false)
+      return verifyStorageAccess(fetchForCheck, account, async () => token, "check")
     }
     await license.requireEntitlement(tenantId, { retry: true })
     await verifyStorageAccess(bridgedFetch, account, async () =>

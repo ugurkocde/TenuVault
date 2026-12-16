@@ -431,7 +431,7 @@ export function ProxySignInSettings() {
 
 export function TenantSettings({ active }: { active: boolean }) {
   const { hash } = useLocation()
-  const [params] = useSearchParams()
+  const [params, setParams] = useSearchParams()
   const { confirm, confirmDialog } = useConfirm()
   const tenants = useTenants()
   const { updateTenant } = useTenantOperations()
@@ -441,6 +441,18 @@ export function TenantSettings({ active }: { active: boolean }) {
   // The Change storage dialog closes while its section is hidden; its chooser draft lives here so the reopened dialog picks up where the admin left off.
   const [storageDraft, setStorageDraft] = useState<StorageChooserDraft | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
+
+  useEffect(() => {
+    const target = params.get("storage")
+    const tenant = active && target && tenants.find(item => item.credentials?.tenantId.toLowerCase() === target)
+    if (!tenant) return
+    setChoice(null)
+    setStorageDraft(null)
+    setEditing(tenant)
+    const next = new URLSearchParams(params)
+    next.delete("storage")
+    setParams(next, { replace: true })
+  }, [active, params, setParams, tenants])
 
   const refresh = () => void bridge.auth.accounts().then(setAccounts)
   useEffect(refresh, [])
@@ -1012,7 +1024,7 @@ export default function SettingsPage() {
           {panel("notifications", <NotificationSettings />)}
           {panel("branding", <PdfBrandingSettings />)}
           {panel("transfer", <div className="space-y-6">
-            <HostedSettingsCard active={section === "transfer"} />
+            <HostedSettingsCard active={section === "transfer"} requestedTenant={searchParams.get("tenant")} />
             <div id={SETTINGS_FILE_SECTION_ID} tabIndex={-1}><SettingsTransfer active={section === "transfer"} onApplied={reloadApplied} /></div>
           </div>)}
           {panel("updates", <Updates />)}

@@ -1,5 +1,8 @@
 import { generateKeyPairSync } from "node:crypto"
 import { afterEach, describe, expect, it, vi } from "vitest"
+import { NextRequest } from "../src/main/api/next-server-shim"
+import { backupRoutes } from "../src/main/api/desktop-routes"
+import { verifyStorageAccess, type BackupEngine } from "../src/main/backup/engine"
 import { BackupScheduler } from "../src/main/backup/scheduler"
 import { cloudTenantKey } from "../src/shared/cloud-backup"
 import { BackupScopes } from "../src/main/backup/scopes"
@@ -71,9 +74,9 @@ function profile(managed = false) {
     gate: (check: typeof mayRun) => { mayRun = check },
     advance: () => { now = new Date("2026-12-07T04:00:00Z") },
     capture: (id: string) => transfer.exportHosted(id, appearance),
-    prepare: async (id: string, input: HostedSettingsDocument, installId: string, claim?: boolean) => {
+    prepare: async (id: string, input: HostedSettingsDocument, installId: string, claim?: boolean, alternate?: boolean) => {
       try {
-        const apply = await transfer.prepareHosted(id, input, appearance, installId, claim)
+        const apply = await transfer.prepareHosted(id, input, appearance, installId, claim, alternate)
         return () => {
           const applied = apply()
           appearance = applied.result.appearance ?? appearance
@@ -368,7 +371,7 @@ describe("hosted sync", () => {
   })
 
   it("keeps inaccessible storage and runbook unchanged, then applies them after a successful check", async () => {
-    const settings = { ...shared(), tenant: { storage, cloudBackup: runbook } }
+    const settings = { ...owned(INSTALL), tenant: { ...owned(INSTALL).tenant, storage, cloudBackup: runbook } }
     const local = signedInProfile(async () => read(settings))
     local.accounts.set(TENANT_A, "proof")
     const profiles = JSON.stringify([{ credentials: { tenantId: TENANT_A, appId: TENANT_B }, resources: { storageAccountName: "local-old" } }])
@@ -377,12 +380,62 @@ describe("hosted sync", () => {
     local.access.storage.mockRejectedValueOnce(new Error("No access"))
     local.access.runbook.mockRejectedValueOnce(new Error("No access"))
     await local.sync.signedIn(TENANT_A)
-    expect(local.sync.state(TENANT_A).needsAccess).toEqual({ storage: storage.storageAccountName, runbook: runbook.automationAccount })
+    expect(local.sync.state(TENANT_A).needsAccess).toMatchObject({
+      storage: { storageAccountName: storage.storageAccountName, unconfirmed: ["Storage Blob Data Contributor", "Reader"] },
+      runbook: { automationAccount: runbook.automationAccount, unconfirmed: ["Reader"] },
+    })
+    expect(await local.sync.canRunSchedule(TENANT_A)).toBe(false)
+    expect(local.schedules.set).not.toHaveBeenCalled()
+    const engine = { start: vi.fn() } as unknown as BackupEngine
+    const routes = backupRoutes(engine, undefined, (tenant) => local.sync.azureBackupBlocker(tenant))
+    const start = routes["/api/backup/start"]!.POST!
+    const request = new NextRequest("https://example.test/api/backup/start", {
+      method: "POST", body: JSON.stringify({ tenantId: TENANT_A, appId: TENANT_B, storageAccountName: storage.storageAccountName }),
+    })
+    expect(await start(request)).toMatchObject({ status: 409 })
+    expect(engine.start).not.toHaveBeenCalled()
     expect(local.store.get("renderer.tenuvault_tenants")).toBe(profiles)
     expect(local.store.get(cloudKey)).toBeNull()
     await local.sync.sync(TENANT_A)
-    expect(local.sync.state(TENANT_A).needsAccess).toEqual({})
+    expect(local.sync.state(TENANT_A).needsAccess).toBeUndefined()
     expect(JSON.parse(local.store.get(cloudKey)!)).toMatchObject({ ...runbook, tenantKey: cloudTenantKey(TENANT_A) })
+    expect(local.capture(TENANT_A).tenant.storage).toEqual(storage)
+  })
+
+  it("checks blob write access with a precondition that prevents creating a blob", async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>(async () =>
+      new Response(null, { status: 412, headers: { "x-ms-error-code": "ConditionNotMet" } }))
+    await verifyStorageAccess(fetch, storage.storageAccountName, async () => "fake-token", "check")
+    expect(fetch).toHaveBeenCalledTimes(1)
+    const [url, init] = fetch.mock.calls[0]!
+    expect(String(url)).toMatch(/intune-backups\/\.tenuvault-write-test-/)
+    expect(init?.method).toBe("PUT")
+    expect(new Headers(init?.headers).get("If-Match")).toBe("*")
+  })
+
+  it("keeps the alternate setup local after confirmation while other changes sync", async () => {
+    const settings = { ...shared(), tenant: { ...shared().tenant, storage, cloudBackup: runbook } }
+    const fetch = vi.fn<typeof globalThis.fetch>().mockImplementationOnce(async () => read(settings))
+      .mockImplementationOnce(async () => written(3)).mockImplementationOnce(async () => read(settings, 3))
+    vi.useFakeTimers()
+    const local = signedInProfile(fetch)
+    local.accounts.set(TENANT_A, "proof")
+    const connection = { credentials: { tenantId: TENANT_A, appId: TENANT_B }, resources: { ...storage, storageAccountName: "oldbackupstorage" } }
+    local.store.set("renderer.tenuvault_tenants", JSON.stringify([connection]))
+    local.access.storage.mockRejectedValueOnce(new Error("No access"))
+    await local.sync.signedIn(TENANT_A)
+    expect(() => local.sync.useDifferentSetup(TENANT_A, false)).toThrow("Confirm")
+    expect(local.sync.azureBackupBlocker(TENANT_A)).toBeTruthy()
+    local.sync.useDifferentSetup(TENANT_A, true)
+    expect(local.sync.azureBackupBlocker(TENANT_A)).toBeUndefined()
+    local.store.set("renderer.tenuvault_tenants", JSON.stringify([{ ...connection, resources: { ...storage, storageAccountName: "differentstorage" } }]))
+    local.preferences.set({ retentionDays: 180 })
+    local.sync.localChanged()
+    await vi.advanceTimersByTimeAsync(2_000)
+    const outgoing = JSON.parse(String(fetch.mock.calls[1]?.[1]?.body))
+    expect(outgoing).toMatchObject({ action: "write", settings: { app: { preferences: { retentionDays: 180 } }, tenant: { storage, cloudBackup: runbook } } })
+    await local.sync.useSharedSetup(TENANT_A)
+    expect(local.sync.state(TENANT_A)).toMatchObject({ alternate: false, phase: "synced" })
     expect(local.capture(TENANT_A).tenant.storage).toEqual(storage)
   })
 

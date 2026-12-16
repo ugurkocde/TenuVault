@@ -1,3 +1,4 @@
+import { SharedSetupNotice, waitingForSharedAccess } from "../components/SharedSetupNotice"
 import { NoticeCard } from "../components/NoticeCard"
 import { OnboardingHeading, onboardingCard, onboardingLink, onboardingPrimary } from "../components/OnboardingCard"
 import { OnboardingSignIn, type MethodAvailability } from "../components/OnboardingSignIn"
@@ -124,7 +125,21 @@ export default function OnboardingPage() {
   const [firstBackupLabel, setFirstBackupLabel] = useState("")
   const [resumed, setResumed] = useState(Boolean(initial && (initial.step !== -2)))
   const [checkingResume, setCheckingResume] = useState(Boolean(initial?.account))
-  const [choice, setChoice] = useState<StorageChoice | null>(null)
+  const [localChoice, setChoice] = useState<StorageChoice | null>(null)
+  const storageTenant = step === 2 ? account?.tenantId : undefined
+  const wizardId = sharedSignIn?.id
+  const [preview, setPreview] = useState<{ tenant: string; wizardId?: string; setup: Awaited<ReturnType<typeof bridge.hostedSettings.onboarding>> }>()
+  const readSetup = useCallback(async () => {
+    if (storageTenant && bridge.hostedSettings?.onboarding) {
+      const setup = await bridge.hostedSettings.onboarding(storageTenant, wizardId)
+      setPreview({ tenant: storageTenant, wizardId, setup })
+    }
+  }, [storageTenant, wizardId])
+  useEffect(() => { void readSetup().catch(() => undefined) }, [readSetup])
+  const setupAccess = preview?.tenant === storageTenant && preview?.wizardId === wizardId ? preview?.setup : undefined
+  const checkingSharedSetup = !!storageTenant && !!bridge.hostedSettings?.onboarding && !setupAccess
+  const waitingForAccess = waitingForSharedAccess(setupAccess)
+  const choice = checkingSharedSetup || waitingForAccess ? null : setupAccess?.storage ?? localChoice
   const [storageBlocker, setStorageBlocker] = useState<string | null>(null)
   const plan = useTenantPlan(account?.tenantId)
   const [credentials, setCredentials] = useState<TenantCredentials | null>(null)
@@ -1131,7 +1146,18 @@ export default function OnboardingPage() {
               {setup?.connection.storage && setup.connection.tenantId === account.tenantId.toLowerCase() && (
                 <p className="text-sm text-gray-600">The setup file chose {setup.connection.storage.kind === "local" ? "This device" : `the storage account ${setup.connection.storage.storageAccountName}`}. {setup.connection.storage.kind === "azure" ? "TenuVault checks access automatically." : ""}</p>
               )}
-              <StorageChooser
+              {checkingSharedSetup && <p role="status" aria-live="polite" className="text-sm text-muted-foreground">Checking for a shared backup setup…</p>}
+              <SharedSetupNotice key={account.tenantId} state={setupAccess} tenantId={account.tenantId} onCheck={readSetup}
+                onDifferent={async () => {
+                  await bridge.hostedSettings.useDifferentSetup(account.tenantId.toLowerCase(), true, true)
+                  await readSetup()
+                }}
+                onShared={async () => {
+                  await bridge.hostedSettings.useSharedSetup(account.tenantId)
+                  await readSetup()
+                }} />
+              {setupAccess?.storage && !waitingForAccess && <p role="status" aria-live="polite" className="text-sm">Backups will go to the shared storage account {setupAccess.storage.storageAccountName}.</p>}
+              {!checkingSharedSetup && !waitingForAccess && !setupAccess?.storage && <StorageChooser
                 // A setup file opened while this step shows starts the chooser again with the file's storage.
                 key={setup ? `setup:${setup.importId}` : "manual"}
                 tenantId={account.tenantId}
@@ -1141,7 +1167,7 @@ export default function OnboardingPage() {
                 initial={setup && setup.connection.tenantId === account.tenantId.toLowerCase() ? setup.connection.storage : undefined}
                 onChange={setChoice}
                 onBlockerChange={setStorageBlocker}
-              />
+              />}
               <div className="flex flex-col items-center gap-3 text-center">
                 {!choice && storageBlocker && <p role="status" className="text-sm text-gray-600">{storageBlocker}</p>}
                 <Button className={onboardingPrimary} disabled={!choice || creating || checkingResume || checkingPermissions || nothingReadable} onClick={() => void createTenant()}>

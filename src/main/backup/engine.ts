@@ -3419,10 +3419,11 @@ export async function verifyStorageAccess(
   fetchImpl: typeof fetch,
   storageAccountName: string,
   token: () => Promise<string>,
-  provisionContainer = true,
+  mode: "setup" | "check" = "setup",
 ): Promise<void> {
   const writer = new BlobWriter(fetchImpl, storageAccountName, token)
-  if (provisionContainer) await writer.ensureContainer()
+  if (mode === "check") return writer.checkWriteAccess()
+  await writer.ensureContainer()
   const probe = `.tenuvault-write-test-${randomUUID()}`
   await writer.put(probe, "{}")
   // An immutable container accepts new blobs but keeps them; write access is still proven.

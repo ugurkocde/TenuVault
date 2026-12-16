@@ -1268,14 +1268,15 @@ export class LicenseService {
   }
 
   /** Uses the same tenant proof and installation fields as organization licensing. */
-  async hostedSettingsIdentity(tenantId: string, current: () => boolean): Promise<HostedSettingsIdentity | null> {
+  async hostedSettingsIdentity(tenantId: string, current: () => boolean, staged?: { clientId: string; idToken: string }): Promise<HostedSettingsIdentity | null> {
     this.load()
-    const clientId = this.clientId(tenantId)
+    const activeClient = () => staged?.clientId ?? this.clientId(tenantId)
+    const clientId = activeClient()
     if (!clientId || !current()) return null
-    const token = await this.idToken(tenantId)
-    if (!token || tokenIdentity(token).tenantId !== tenantId.toLowerCase() || !current() || this.clientId(tenantId) !== clientId) return null
+    const token = staged?.idToken ?? await this.idToken(tenantId)
+    if (!token || tokenIdentity(token).tenantId !== tenantId.toLowerCase() || !current() || activeClient() !== clientId) return null
     await this.refreshOrganizationHealth(TENANT_HASH_HEALTH_WAIT_MS)
-    if (!current() || this.clientId(tenantId) !== clientId) return null
+    if (!current() || activeClient() !== clientId) return null
     return this.tenantProofFields(tenantId, token, isPublicClient(clientId))
   }
 

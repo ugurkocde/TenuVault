@@ -1,3 +1,4 @@
+import { MemoryRouter } from "react-router-dom"
 import { act, createElement } from "react"
 import { createRoot } from "react-dom/client"
 import { afterEach, expect, it, vi } from "vitest"
@@ -32,7 +33,7 @@ it("shows off, syncing, synced and retryable error states for the tenant", async
   const root = createRoot(container)
   roots.push(root)
   document.body.append(container)
-  await act(async () => root.render(createElement(HostedSettingsCard, { active: true })))
+  await act(async () => root.render(createElement(MemoryRouter, null, createElement(HostedSettingsCard, { active: true }))))
   const status = container.querySelector('[aria-live="polite"]')!
   const toggle = container.querySelector<HTMLInputElement>('[role="switch"]')!
   expect(toggle.checked).toBe(false)
@@ -49,4 +50,47 @@ it("shows off, syncing, synced and retryable error states for the tenant", async
   expect(status.textContent).toContain("Could not reach TenuVault.")
   await act(async () => status.querySelector("button")!.click())
   expect(bridge.hostedSettings.retry).toHaveBeenCalledWith(TENANT)
+})
+
+const storage = { kind: "azure" as const, storageAccountName: "stdemobackups", resourceGroupName: "rg-demo-backup",
+  subscriptionId: TENANT, location: "westeurope", missing: ["Storage Blob Data Contributor"], token: "secret-fixture" }
+const runbook = { automationAccount: "aa-demo-backup", resourceGroup: "rg-demo-runner", subscriptionId: TENANT, missing: [], unconfirmed: ["Reader"] }
+
+it.each([
+  { name: "storage only", access: { storage }, expected: ["stdemobackups", "Missing Storage Blob Data Contributor"], absent: "aa-demo-backup" },
+  { name: "runbook only", access: { runbook }, expected: ["aa-demo-backup", "TenuVault could not confirm your access. Required Reader."], absent: "stdemobackups" },
+  { name: "both resources", access: { storage, runbook }, expected: ["stdemobackups", "aa-demo-backup"], absent: "Settings in sync" },
+])("shows the waiting state for $name and checks again", async ({ access, expected, absent }) => {
+  const writeText = vi.fn(async (_text: string) => {})
+  const clipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard")
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } })
+  try {
+    let publish: (state: HostedSettingsState) => void = () => {}
+    const synced: HostedSettingsState = { tenantId: TENANT, enabled: true, sharing: true, phase: "synced" }
+    bridge.hostedSettings.state.mockResolvedValue({ ...synced, needsAccess: access })
+    bridge.hostedSettings.onChanged.mockImplementation(listener => { publish = listener; return vi.fn() })
+    bridge.hostedSettings.sync.mockImplementation(async () => publish(synced))
+    const root = createRoot(container)
+    roots.push(root)
+    document.body.append(container)
+    await act(async () => root.render(createElement(MemoryRouter, null, createElement(HostedSettingsCard, { active: true }))))
+    expect(container.textContent).toContain("Shared setup, waiting for your access")
+    for (const phrase of expected) expect(container.textContent).toContain(phrase)
+    expect(container.textContent).not.toContain(absent)
+    const button = (label: string) => [...container.querySelectorAll("button")].find(node => node.textContent === label)!
+    await act(async () => button("Copy access request").click())
+    expect(container.textContent).toContain("Copied")
+    const request = writeText.mock.calls[0]?.[0] ?? ""
+    expect(request).toContain("my account")
+    expect(request).not.toMatch(/secret-fixture|token/)
+    if (access.storage) expect(request).toContain("New-AzRoleAssignment -ObjectId $AdminGroupId")
+    if (access.runbook) expect(request).toContain("/providers/Microsoft.Automation/automationAccounts/aa-demo-backup")
+    await act(async () => button("Check again").click())
+    expect(bridge.hostedSettings.sync).toHaveBeenCalledWith(TENANT)
+    expect(container.textContent).toContain("Settings in sync")
+    expect(container.textContent).not.toContain("waiting for your access")
+  } finally {
+    Reflect.deleteProperty(navigator, "clipboard")
+    if (clipboard) Object.defineProperty(navigator, "clipboard", clipboard)
+  }
 })
