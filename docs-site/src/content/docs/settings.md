@@ -249,7 +249,7 @@ Sync shares retention, keep-running and automatic update preferences, appearance
 
 TenuVault stores the shared settings in its Supabase database in Ireland (EU, AWS eu-west-1). The TenuVault service can read them. [See the exact data sent and stored](/security/data-flows/#hosted-settings-sync).
 
-Turn the switch off to opt out in this profile. Other participating profiles can keep syncing. To delete the live shared settings for the tenant, select **Stop sharing for everyone…** and confirm **Stop sharing**. Both actions leave settings already applied to computers in place.
+Turn the switch off to opt out in this profile. Other participating profiles can keep syncing. To delete the live shared settings for the tenant, select **Stop sharing for everyone…** and confirm **Stop sharing**. Local settings stay on each computer when you opt out, stop sharing, or lose hosted access.
 
 ## Import and export
 

@@ -263,6 +263,7 @@ If you cannot run PowerShell, or your tenant blocks Microsoft Graph Command Line
 4. Leave **Redirect URI** empty and select **Register**.
 5. On the **Overview** page, copy the **Application (client) ID** and the **Directory (tenant) ID**.
 6. Optional: under **Branding & properties**, set **Internal notes** to `Used by the TenuVault desktop app. Delegated permissions only, no credentials.` The script adds this note; it has no effect on sign-in.
+7. For hosted settings sync, [enable directory roles in the manifest](#enable-directory-roles-for-hosted-settings).
 
 ### 2. Add the redirect URIs
 
