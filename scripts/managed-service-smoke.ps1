@@ -23,11 +23,12 @@ if ((Test-Path $otherData) -or (Test-Path $data) -or (Test-Path $install) -or (T
 function Test-WorkerStdio {
     # Match the host's anonymous pipes and environment, but run as the interactive administrator.
     # No key or other input is sent. The identity check must reject this account.
-    $info = [Diagnostics.ProcessStartInfo]::new((Join-Path $install 'TenuVault.exe'), "--managed-worker $id")
+    $nonce = [Guid]::NewGuid().ToString('N')
+    $info = [Diagnostics.ProcessStartInfo]::new((Join-Path $install 'TenuVault.exe'), "--managed-worker $id $nonce")
     $info.WorkingDirectory = $install
     $info.UseShellExecute = $false
     $info.CreateNoWindow = $true
-    $info.RedirectStandardInput = $info.RedirectStandardOutput = $info.RedirectStandardError = $true
+    $info.RedirectStandardOutput = $info.RedirectStandardError = $true
     $info.EnvironmentVariables.Clear()
     foreach ($key in @('SystemRoot','SystemDrive','windir','ProgramFiles','ProgramFiles(x86)','ProgramData',
                        'COMPUTERNAME','USERNAME','USERDOMAIN','USERPROFILE','APPDATA','LOCALAPPDATA','TEMP','TMP')) {
@@ -149,10 +150,11 @@ try {
         $workerLog -notmatch '(?s)worker pipe connected.*key received.*handshake.* ready') { throw 'Missing private worker handshake' }
     if (($hostLog + $workerLog) -match 'TenuVaultWorker-') { throw 'Worker pipe name appeared in startup logs' }
     $process = Get-CimInstance Win32_Process -Filter "Name='TenuVault.exe'" | Where-Object {
-        $_.ExecutablePath -eq "$serviceBin\app\TenuVault.exe" -and $_.CommandLine -like "*--managed-worker $id*"
+        $_.ExecutablePath -eq "$serviceBin\app\TenuVault.exe" -and $_.CommandLine -cmatch " --managed-worker $id [0-9a-f]{32}$"
     }
     if (!$process -or $process.SessionId -ne 0 -or !(Test-Path "$data\Profile")) { throw 'Missing Session 0 worker' }
-    $interactive = Start-Process "$install\TenuVault.exe" -ArgumentList '--managed-worker',$id -PassThru
+    $nonce = [Guid]::NewGuid().ToString('N')
+    $interactive = Start-Process "$install\TenuVault.exe" -ArgumentList '--managed-worker',$id,$nonce -PassThru
     if (!$interactive.WaitForExit(15000) -or $interactive.ExitCode -ne 1) { throw 'Interactive worker was not refused' }
     function Invoke-WorkerCheck([string]$Request, [string]$Tenant=$id) {
         $raw=$Request | & "$bin\TenuVault.Service.exe" client $Tenant

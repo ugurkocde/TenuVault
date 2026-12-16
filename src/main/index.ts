@@ -1,4 +1,4 @@
-import "./managed-backup/startup"
+import { failWorker } from "./managed-backup/entry"
 import { launchWorker } from "./managed-backup/launch"
 import { folderTarget } from "./managed-backup/targets"
 import { reviewStoredCopy } from "./managed-backup/copies"
@@ -204,7 +204,7 @@ const LOCAL_FOLDER_KEY = "backup.localFolder"
 const workerMode = process.argv.includes("--managed-worker")
 if (workerMode) {
   if (__TV_LAB_BUILD__) app.exit(1)
-  else void launchWorker(app, LICENSE_PUBLIC_KEYS).then(() => app.exit(0), () => app.exit(1))
+  else void launchWorker(app, LICENSE_PUBLIC_KEYS).then(() => app.exit(0), failWorker)
 }
 
 const useToastActivator = !workerMode && process.platform === "win32" && app.isPackaged && !__TV_LAB_BUILD__

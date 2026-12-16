@@ -1,5 +1,5 @@
 import { generateKeyPairSync, randomBytes, randomUUID, sign } from "node:crypto"
-import { Duplex, Readable } from "node:stream"
+import { Duplex } from "node:stream"
 import { once } from "node:events"
 import { connect, createServer, type Socket } from "node:net"
 import { createInterface } from "node:readline"
@@ -8,30 +8,47 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
-import { expect, it } from "vitest"
+import { expect, it, vi } from "vitest"
 import { managedResult, readServiceUpdate, serveWorker, startWorker } from "../src/main/managed-backup/worker"
 import { startupError, workerStartupLog } from "../src/main/managed-backup/startup"
-import { workerPipePath, workerTenant } from "../src/main/managed-backup/launch"
+import { workerArguments } from "../src/main/managed-backup/launch"
 import { CopyQueue } from "../src/main/managed-backup/copies"
 import { localStorageAccountName } from "../src/shared/constants"
 
 const tenant = randomUUID()
-it("accepts only a canonical tenant and no worker configuration switches", () => {
-  const argv = ["TenuVault.exe", "--managed-worker", tenant]
-  expect(workerTenant(argv)).toBe(tenant)
-  for (const extra of ["--hidden", "--user-data-dir=test", "--scheduled-run"]) expect(() => workerTenant([...argv, extra])).toThrow()
-  expect(() => workerTenant([...argv.slice(0, 2), "../other"])).toThrow()
+it("constructs a local worker pipe from a canonical tenant and a 32-digit lowercase hex nonce", () => {
+  const nonce = "0123456789abcdef".repeat(2)
+  const argv = ["TenuVault.exe", "--managed-worker", tenant, nonce]
+  expect(workerArguments(argv)).toEqual({ tenant, path: "\\\\.\\pipe\\TenuVaultWorker-" + tenant + "-" + nonce })
+  for (const extra of ["--hidden", "--user-data-dir=test", "--scheduled-run"]) expect(() => workerArguments([...argv, extra])).toThrow()
+  expect(() => workerArguments(argv.slice(0, 3))).toThrow()
+  expect(() => workerArguments([argv[0]!, "--other", tenant, nonce])).toThrow()
+  for (const invalid of ["../other", "A" + tenant.slice(1), tenant + "\n"]) {
+    expect(() => workerArguments([...argv.slice(0, 2), invalid, nonce])).toThrow()
+  }
+  for (const invalid of ["", nonce.slice(1), nonce + "0", nonce.toUpperCase(), "g" + nonce.slice(1),
+    nonce + "\n", "\\\\remote\\pipe\\" + nonce, "../" + nonce, "--hidden"]) {
+    expect(() => workerArguments([...argv.slice(0, 3), invalid])).toThrow()
+  }
 })
 
-it("accepts only a bounded local worker pipe name for this tenant on stdin", async () => {
-  const name = "TenuVaultWorker-" + tenant + "-" + randomBytes(16).toString("hex")
-  const read = (...chunks: string[]) => workerPipePath(tenant, Readable.from(chunks))
-  expect(await read(name + "\n")).toBe("\\\\.\\pipe\\" + name)
-  expect(await read("\uFEFF" + name.slice(0, 7), name.slice(7), "\r\n")).toBe("\\\\.\\pipe\\" + name)
-  for (const invalid of ["", name, name + "\nextra", name.replace(tenant, randomUUID()) + "\n",
-    name.slice(0, -1) + "\n", name.slice(0, -1) + "z\n", "\\\\remote\\pipe\\" + name + "\n",
-    name + "/other\n", "x".repeat(129), "TVS1 " + randomBytes(32).toString("base64") + "\n"]) {
-    await expect(read(invalid)).rejects.toThrow("Invalid worker pipe name")
+it("logs the startup failure before scheduling a single Electron exit", async () => {
+  const exit = vi.fn()
+  vi.doMock("electron", () => ({ app: { exit } }))
+  const { startup } = await import("../src/main/managed-backup/startup")
+  const failed = vi.spyOn(startup, "failed").mockImplementation(() => {})
+  try {
+    const { failWorker } = await import("../src/main/managed-backup/entry")
+    const error = new Error("test failure")
+    failWorker(error)
+    failWorker(error)
+    expect(failed).toHaveBeenCalledExactlyOnceWith(error)
+    expect(exit).not.toHaveBeenCalled()
+    await new Promise(resolve => setImmediate(resolve))
+    expect(exit).toHaveBeenCalledExactlyOnceWith(1)
+  } finally {
+    failed.mockRestore()
+    vi.doUnmock("electron")
   }
 })
 
@@ -141,8 +158,8 @@ it("checks host versions before opening state and rejects incomplete worker conn
 
 it("exchanges the key, handshake and ordered requests on one private duplex connection", async () => {
   const root = mkdtempSync(join(tmpdir(), "tv-pipe-"))
-  const name = "TenuVaultWorker-" + tenant + "-" + randomBytes(16).toString("hex")
-  const path = process.platform === "win32" ? await workerPipePath(tenant, Readable.from([name + "\n"])) : join(root, "worker.sock")
+  const args = workerArguments(["TenuVault.exe", "--managed-worker", tenant, randomBytes(16).toString("hex")])
+  const path = process.platform === "win32" ? args.path : join(root, "worker.sock")
   const server = createServer()
   let worker: Socket | undefined, host: Socket | undefined
   try {

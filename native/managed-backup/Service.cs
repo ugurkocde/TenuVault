@@ -145,9 +145,12 @@ sealed class ManagedBackup : ServiceBase {
         Phase("prepare worker profile");
         var bin = Path.GetDirectoryName(typeof(ManagedBackup).Assembly.Location);
         var app = Path.Combine(bin, "app", "TenuVault.exe");
-        var info = new ProcessStartInfo(app, "--managed-worker " + tenant) {
+        var bytes = new byte[16];
+        using (var random = RandomNumberGenerator.Create()) random.GetBytes(bytes);
+        var nonce = BitConverter.ToString(bytes).Replace("-", "").ToLowerInvariant();
+        var info = new ProcessStartInfo(app, "--managed-worker " + tenant + " " + nonce) {
             WorkingDirectory = folder, UseShellExecute = false, CreateNoWindow = true,
-            RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true
+            RedirectStandardOutput = true, RedirectStandardError = true
         };
         // Inherit only Windows profile and OS paths. Configuration comes from deployment.json.
         info.EnvironmentVariables.Clear();
@@ -170,10 +173,11 @@ sealed class ManagedBackup : ServiceBase {
         info.EnvironmentVariables["PATH"] = Environment.SystemDirectory;
         Phase("create worker pipe");
         var user = WindowsIdentity.GetCurrent().User;
-        var nonce = new byte[16];
-        using (var random = RandomNumberGenerator.Create()) random.GetBytes(nonce);
-        var nameForWorker = "TenuVaultWorker-" + tenant + "-" + BitConverter.ToString(nonce).Replace("-", "").ToLowerInvariant();
-        workerPipe = LocalPipe(nameForWorker, user);
+        // The command-line nonce is public. Before starting the worker we own the first
+        // pipe instance, reject remote clients and grant only the service SID access.
+        // Verify the connecting PID against this launch before sending the key.
+        workerPipe = LocalPipe("TenuVaultWorker-" + tenant + "-" + nonce, user);
+        var pending = workerPipe.BeginWaitForConnection(null, null);
         Phase("worker pipe created");
         Phase("start worker process");
         worker = new Process { StartInfo = info, EnableRaisingEvents = true };
@@ -205,9 +209,6 @@ sealed class ManagedBackup : ServiceBase {
             catch (IOException) { }
         }) { IsBackground = true };
         drain.Start();
-        Phase("send worker pipe name");
-        var pending = workerPipe.BeginWaitForConnection(null, null);
-        Write(worker.StandardInput.BaseStream, nameForWorker);
         Phase("wait for worker connection");
         // A broken runtime may exit before connecting. Let rollback proceed without waiting for the deadline.
         while (!pending.AsyncWaitHandle.WaitOne(250)) {
@@ -220,7 +221,6 @@ sealed class ManagedBackup : ServiceBase {
             throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
         if (clientPid != (uint)worker.Id || worker.HasExited) throw new UnauthorizedAccessException();
         Phase("worker PID verified");
-        worker.StandardInput.Close();
         workerResponses = new BufferedStream(workerPipe);
         Phase("open protected key");
         var key = Key(folder);

@@ -8,35 +8,22 @@ import type { App } from "electron"
 import { isGuid } from "../../shared/security"
 import { serveWorker } from "./worker"
 
-export function workerTenant(argv: readonly string[]) {
-  const tenant = argv[2]
-  if (argv.length !== 3 || argv[1] !== "--managed-worker" || !isGuid(tenant) || tenant !== tenant.toLowerCase()) {
+export function workerArguments(argv: readonly string[]) {
+  const [, mode, tenant, nonce] = argv
+  if (argv.length !== 4 || mode !== "--managed-worker" || !isGuid(tenant) || tenant !== tenant.toLowerCase() ||
+      !nonce || !/^[0-9a-f]{32}$/.test(nonce)) {
     throw new Error("Invalid service arguments")
   }
-  return tenant
-}
-
-// Stdin carries only the host's single-use pipe name. Construct the local path here
-// so a remote server, another tenant or an arbitrary path can never be selected.
-export async function workerPipePath(tenant: string, input: NodeJS.ReadableStream) {
-  const prefix = "TenuVaultWorker-" + tenant + "-"
-  let frame = Buffer.alloc(0)
-  for await (const chunk of input) {
-    if (frame.length + chunk.length > 128) break
-    frame = Buffer.concat([frame, Buffer.from(chunk)])
-    if (!frame.includes(10)) continue
-    const name = frame.toString("utf8").replace(/^\uFEFF/, "").replace(/\r?\n$/, "")
-    if (name.startsWith(prefix) && /^[0-9a-f]{32}$/.test(name.slice(prefix.length))) return "\\\\.\\pipe\\" + name
-    break
-  }
-  throw new Error("Invalid worker pipe name")
+  // Accept only the nonce. The worker always constructs a local pipe for its own tenant.
+  return { tenant, path: "\\\\.\\pipe\\TenuVaultWorker-" + tenant + "-" + nonce }
 }
 
 export async function launchWorker(app: App, publicKeys: readonly string[]) {
   if (process.platform !== "win32" || !app.isPackaged) throw new Error("Windows installation required")
-  let tenant: string
-  try { tenant = workerTenant(process.argv) }
+  let args: ReturnType<typeof workerArguments>
+  try { args = workerArguments(process.argv) }
   catch (error) { startup.early("invalid arguments"); throw error }
+  const { tenant, path } = args
   startup.early("identity check")
   let root: string
   try {
@@ -49,33 +36,26 @@ export async function launchWorker(app: App, publicKeys: readonly string[]) {
     startup.early(failure.status === 4 ? "identity refused" : failure.code === "ETIMEDOUT" ? "identity timeout" : "identity failed")
     throw error
   }
+  const logs = join(root, "Logs")
+  startup.verified(logs)
+  app.disableHardwareAcceleration()
+  for (const flag of ["disable-gpu", "disable-gpu-compositing", "noerrdialogs"]) app.commandLine.appendSwitch(flag)
+  const profile = join(root, "Profile")
+  const dumps = join(profile, "CrashDumps")
+  mkdirSync(dumps, { recursive: true })
+  app.setPath("userData", profile)
+  app.setPath("sessionData", profile)
+  app.setPath("crashDumps", dumps)
+  app.setAppLogsPath(logs)
+  startup.mark("paths set")
+  startup.mark("waiting for whenReady")
+  await app.whenReady()
+  startup.mark("whenReady")
+  startup.mark("connecting to worker pipe")
+  const pipe = connect({ path })
   try {
-    const logs = join(root, "Logs")
-    startup.verified(logs)
-    app.disableHardwareAcceleration()
-    for (const flag of ["disable-gpu", "disable-gpu-compositing", "noerrdialogs"]) app.commandLine.appendSwitch(flag)
-    const profile = join(root, "Profile")
-    const dumps = join(profile, "CrashDumps")
-    mkdirSync(dumps, { recursive: true })
-    app.setPath("userData", profile)
-    app.setPath("sessionData", profile)
-    app.setPath("crashDumps", dumps)
-    app.setAppLogsPath(logs)
-    startup.mark("paths set")
-    startup.mark("waiting for whenReady")
-    await app.whenReady()
-    startup.mark("whenReady")
-    startup.mark("waiting for worker pipe name")
-    const path = await workerPipePath(tenant, process.stdin)
-    startup.mark("connecting to worker pipe")
-    const pipe = connect({ path })
-    try {
-      await once(pipe, "connect")
-      startup.mark("worker pipe connected")
-      await serveWorker(tenant, root, app.getVersion(), publicKeys, pipe, startup.mark)
-    } finally { pipe.destroy() }
-  } catch (error) {
-    startup.failed(error)
-    throw error
-  }
+    await once(pipe, "connect")
+    startup.mark("worker pipe connected")
+    await serveWorker(tenant, root, app.getVersion(), publicKeys, pipe, startup.mark)
+  } finally { pipe.destroy() }
 }

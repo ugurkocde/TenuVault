@@ -249,8 +249,8 @@ describe("Windows backup toast activation", () => {
   it("starts a managed worker without desktop registration, lock or bootstrap", () => {
     const launchWorker = vi.fn(() => new Promise(() => {}))
     const app = { requestSingleInstanceLock: vi.fn(), exit: vi.fn() }
-    const dependencies = { app, process: { platform: "win32", argv: ["TenuVault.exe", "--managed-worker", tenant.tenantId] },
-      __TV_LAB_BUILD__: false, launchWorker, LICENSE_PUBLIC_KEYS: [] }
+    const dependencies = { app, process: { platform: "win32", argv: ["TenuVault.exe", "--managed-worker", tenant.tenantId, "a".repeat(32)] },
+      __TV_LAB_BUILD__: false, launchWorker, failWorker: vi.fn(), LICENSE_PUBLIC_KEYS: [] }
     new Function(...Object.keys(dependencies), transformSync(registrationSource + startupSource, { loader: "ts" }).code)(...Object.values(dependencies))
     expect(launchWorker).toHaveBeenCalledOnce()
     expect(app.requestSingleInstanceLock).not.toHaveBeenCalled()
