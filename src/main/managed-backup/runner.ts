@@ -49,7 +49,7 @@ export async function runManagedTick(host: Runner, tenant: string, now: Date): P
         getToken: async () => { throw new Error("No delegated session on the managed runner") },
         unattendedTokens: () => reader,
         retentionDays: () => policy.retentionDays,
-        holdRetention: (tenant, job) => !!id && queue.waiting(tenant, job, id),
+        holdRetention: (tenant, job) => queue.waiting(tenant, job),
         prepareCopy: id ? run => {
           staging = "failed"
           queue.prepare(id, run, host.key?.() ?? host.destination(tenant, id).key)

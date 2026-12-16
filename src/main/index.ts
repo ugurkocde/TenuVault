@@ -2746,7 +2746,10 @@ async function bootstrap(): Promise<void> {
   // Every local storage request resolves the folder when it is made, so a change while a backup,
   // restore, download or import uses it would split that work across two folders.
   const assertLocalFolderIdle = (changingFolder = true) => {
-    if (importingArchive || engine.hasLocalWork() || localRoutesRunning() || copies.readingPrimary() || (changingFolder && connectedTenantIds().some(id => isGuid(id) && isLocalAccount(tenantProfile(id)?.storageAccountName ?? "") && copies.waiting(id)))) {
+    if (copies.readingPrimary() || (changingFolder && connectedTenantIds().some(id => isGuid(id) && isLocalAccount(tenantProfile(id)?.storageAccountName ?? "") && copies.waiting(id)))) {
+      throw new Error("Secondary copies still need the backup folder. Wait for staging to finish or open Storage and recovery and choose Retry now or Discard pending and stop.")
+    }
+    if (importingArchive || engine.hasLocalWork() || localRoutesRunning()) {
       throw new Error("A backup, restore, download or archive import is using the backup folder. Wait for it to finish, then change the folder.")
     }
   }

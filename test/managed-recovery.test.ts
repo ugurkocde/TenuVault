@@ -70,7 +70,11 @@ it("pins the selected destination, checks recovery export, and refuses a partial
     copies.prepare(run, randomUUID())
     expect(copies.status(tenant).pending).toBe(0)
     copies.prepare(run, id)
+    const saved = store.get("copies." + tenant)!
+    store.set("copies." + tenant, "{")
+    expect(() => copies.config(tenant)).toThrow("Storage and recovery")
     expect(copies.waiting(tenant)).toBe(true)
+    store.set("copies." + tenant, saved)
     await expect(copies.deliver(tenant)).rejects.toThrow("Commit")
     expect(copies.waiting(tenant)).toBe(true)
     committed = Buffer.from(run.manifest)
@@ -90,7 +94,7 @@ it("pins the selected destination, checks recovery export, and refuses a partial
   } finally { await rm(root, { recursive: true, force: true }) }
 })
 
-it("resumes a segmented delivery without republishing verified parts or publishing a partial catalog", async () => {
+it.each(["intact", "missing", "damaged"])("checks previously verified segments before publishing a catalog (%s)", async state => {
   const db = new DatabaseSync(":memory:")
   try {
     const queue = new CopyQueue(db), id = randomUUID()
@@ -110,9 +114,19 @@ it("resumes a segmented delivery without republishing verified parts or publishi
     await expect(queue.deliverNext(target, tenant)).rejects.toThrow("Disconnected")
     expect(objects.size).toBe(1)
     expect(objects.has(catalog)).toBe(false)
+    const part = [...objects.keys()][0]!
+    if (state === "missing") objects.clear()
+    if (state === "damaged") objects.set(part, Buffer.from("changed"))
     const restarted = new CopyQueue(db)
     restarted.retry(id, tenant)
+    if (state === "damaged") {
+      await expect(restarted.deliverNext(target, tenant)).rejects.toThrow("verification")
+      expect(objects.has(catalog)).toBe(false)
+      expect(restarted.status(id, tenant).pending).toBe(1)
+      return
+    }
     expect(await restarted.deliverNext(target, tenant)).toBe(catalog)
+    expect(objects.has(part)).toBe(true)
     expect([...objects.keys()].at(-1)).toBe(catalog)
     expect(objects.size).toBe(3)
     expect(db.prepare("SELECT count(*) AS n FROM segments").get()?.n).toBe(0)

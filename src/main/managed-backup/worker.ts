@@ -219,7 +219,7 @@ function start(master: Buffer) {
       reader: identity ? { state: identity.state, clientId: identity.clientId, notAfter: identity.notAfter, renewal: identity.renewalPending } : undefined,
       savedKey: !!state.get("savedKey"), secondaryId: destinationId,
       destination: location?.kind === "folder" ? location.root : location ? "s3://" + location.bucket + "/" + location.prefix : undefined,
-      stagingPending: !!destinationId && queue.waiting(tenant, undefined, destinationId),
+      stagingPending: queue.waiting(tenant),
       transferring: !!transfer, copies, pending: copies.pending,
       last: JSON.parse(state.get("last") ?? "null") ?? undefined, interrupted, running,
       expires: license ? new Date(license.exp * 1000).toISOString() : undefined,
