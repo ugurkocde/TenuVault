@@ -1,3 +1,4 @@
+import { SharedSetupNotice, useHostedSetup, waitingForSharedAccess } from "./SharedSetupNotice"
 import { NoticeCard, noticeActionClass } from "./NoticeCard"
 import { useEffect, useMemo, useState } from "react"
 import { AlertCircle, CalendarClock, Check, CheckCircle2, Cloud, Copy, ExternalLink, RefreshCw, Trash2 } from "lucide-react"
@@ -83,6 +84,7 @@ function RunsCalendar({ runs, timeZone, hourly }: { runs: Date[]; timeZone: stri
  */
 export function CloudBackupSettings({ tenant, community, cloud, scopeVersion = 0 }: { tenant: Tenant | null | undefined; community: boolean; cloud: CloudBackupState; scopeVersion?: number }) {
   const tenantId = tenant?.credentials?.tenantId ?? ""
+  const sharedSetup = useHostedSetup(tenantId)
   const tenantName = tenant?.name ?? "this tenant"
   const storageAccount = tenant?.resources?.storageAccountName ?? ""
   const localStorage = !storageAccount || storageAccount.startsWith(LOCAL_STORAGE_PREFIX)
@@ -184,8 +186,13 @@ export function CloudBackupSettings({ tenant, community, cloud, scopeVersion = 0
   const auditNeedsReview = audit && (!audit.auditCapability || audit.auditStatusUnavailable || auditEventCount > 0 || audit.auditScanIncomplete || audit.auditOlderUnchecked || audit.auditReceiptFailed)
   const select = "h-10 rounded-full border border-gray-300 bg-white px-4 text-sm"
 
+  if (waitingForSharedAccess(sharedSetup)) return <SharedSetupNotice state={sharedSetup} tenantId={tenantId} />
+  if (tenantId && bridge.hostedSettings && !sharedSetup?.alternate && (!sharedSetup || sharedSetup.phase === "syncing")) {
+    return <p role="status" aria-live="polite" className="text-sm text-muted-foreground">Checking for a shared backup setup…</p>
+  }
   return (
     <div className="space-y-5">
+      <SharedSetupNotice state={sharedSetup} tenantId={tenantId} />
       <NoticeCard summary={`Run scheduled backups for ${tenantName} in Azure.`}
         details="The runbook runs in your Azure Automation account with a managed identity. Backups appear in Backup History and Azure encrypts them at rest." />
 

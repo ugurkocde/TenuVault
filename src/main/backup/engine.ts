@@ -3419,8 +3419,10 @@ export async function verifyStorageAccess(
   fetchImpl: typeof fetch,
   storageAccountName: string,
   token: () => Promise<string>,
+  mode: "setup" | "check" = "setup",
 ): Promise<void> {
   const writer = new BlobWriter(fetchImpl, storageAccountName, token)
+  if (mode === "check") return writer.checkWriteAccess()
   await writer.ensureContainer()
   const probe = `.tenuvault-write-test-${randomUUID()}`
   await writer.put(probe, "{}")

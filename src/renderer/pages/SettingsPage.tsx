@@ -6,7 +6,7 @@ import { isTenuVaultApp } from "../../shared/tenant-connection"
 import { IdentityRestoreSafety } from "../components/IdentityRestoreSafety"
 import type { WriteRecord } from "../../main/storage/restore-journal"
 import { getAppearance, setAppearance, type Appearance } from "../lib/appearance"
-import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from "react"
+import { Fragment, useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react"
 import { Link, useLocation, useSearchParams } from "react-router-dom"
 import { ArrowLeftRight, Bell, Download, FolderOpen, HardDrive, Info, KeyRound, Loader2, Lock, MonitorCog, Network, Palette, RefreshCw, Save, ShieldCheck, Siren, SunMoon, Upload, type LucideIcon } from "lucide-react"
 import { cn } from "~/lib/utils"
@@ -36,6 +36,7 @@ import { PlanBadge } from "../components/UpgradeNote"
 import { PdfBrandingSettings } from "../components/PdfBrandingSettings"
 import { BackupReaderSettings } from "../components/BackupReaderSettings"
 import { ServicesSettings } from "../components/ServicesSettings"
+import { HostedSettingsCard, SETTINGS_FILE_SECTION_ID } from "../components/HostedSettingsCard"
 import { SettingsTransfer } from "../components/SettingsTransfer"
 import type { TransferApplyResult } from "../../shared/settings-transfer"
 import { WhatsNewDialog, WhatsNewEntryNotes } from "../components/WhatsNewDialog"
@@ -430,7 +431,7 @@ export function ProxySignInSettings() {
 
 export function TenantSettings({ active }: { active: boolean }) {
   const { hash } = useLocation()
-  const [params] = useSearchParams()
+  const [params, setParams] = useSearchParams()
   const { confirm, confirmDialog } = useConfirm()
   const tenants = useTenants()
   const { updateTenant } = useTenantOperations()
@@ -440,6 +441,18 @@ export function TenantSettings({ active }: { active: boolean }) {
   // The Change storage dialog closes while its section is hidden; its chooser draft lives here so the reopened dialog picks up where the admin left off.
   const [storageDraft, setStorageDraft] = useState<StorageChooserDraft | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
+
+  useEffect(() => {
+    const target = params.get("storage")
+    const tenant = active && target && tenants.find(item => item.credentials?.tenantId.toLowerCase() === target)
+    if (!tenant) return
+    setChoice(null)
+    setStorageDraft(null)
+    setEditing(tenant)
+    const next = new URLSearchParams(params)
+    next.delete("storage")
+    setParams(next, { replace: true })
+  }, [active, params, setParams, tenants])
 
   const refresh = () => void bridge.auth.accounts().then(setAccounts)
   useEffect(refresh, [])
@@ -926,10 +939,11 @@ export default function SettingsPage() {
   const [searchParams] = useSearchParams()
   // After an import, only the sections whose settings were applied load again; others keep unsaved edits.
   const [reloads, setReloads] = useState<Partial<Record<SettingsSectionId, number>>>({})
-  const reloadApplied = (result: TransferApplyResult) => {
+  const reloadApplied = useCallback((result: TransferApplyResult) => {
     const sections = new Set(result.items.filter((entry) => entry.outcome === "applied").map((entry) => sectionOfImportItem(entry.id)).filter((id) => id !== null))
     if (sections.size) setReloads((current) => Object.fromEntries([...Object.entries(current), ...[...sections].map((id) => [id, (current[id] ?? 0) + 1])]))
-  }
+  }, [])
+  useEffect(() => bridge.hostedSettings?.onApplied(({ result }) => reloadApplied(result)), [reloadApplied])
   const { hash } = useLocation()
   const section = resolveSettingsSection(searchParams.get("section"), hash)
 
@@ -1009,7 +1023,10 @@ export default function SettingsPage() {
           {panel("background", <div className="space-y-6"><BackgroundAndRetention key={reloads.background ?? 0} /><BackupReaderSettings /></div>)}
           {panel("notifications", <NotificationSettings />)}
           {panel("branding", <PdfBrandingSettings />)}
-          {panel("transfer", <SettingsTransfer active={section === "transfer"} onApplied={reloadApplied} />)}
+          {panel("transfer", <div className="space-y-6">
+            <HostedSettingsCard active={section === "transfer"} requestedTenant={searchParams.get("tenant")} />
+            <div id={SETTINGS_FILE_SECTION_ID} tabIndex={-1}><SettingsTransfer active={section === "transfer"} onApplied={reloadApplied} /></div>
+          </div>)}
           {panel("updates", <Updates />)}
           {panel("appearance", <AppearanceSettings />)}
           {panel("about", <About active={section === "about"} />)}

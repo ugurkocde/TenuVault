@@ -1,14 +1,19 @@
+import { APPEARANCE_STORAGE_KEY } from "../../shared/hosted-settings"
+
 export type Appearance = 'system' | 'light' | 'dark'
 export function getAppearance(): Appearance {
-  const value = localStorage.getItem('tenuvault-appearance')
+  const value = localStorage.getItem(APPEARANCE_STORAGE_KEY)
   return value === 'light' || value === 'dark' ? value : 'system'
 }
 export function applyAppearance(value = getAppearance()) {
   document.documentElement.classList.toggle('dark', value === 'dark' || (value === 'system' && matchMedia('(prefers-color-scheme: dark)').matches))
 }
-export function setAppearance(value: Appearance) {
-  localStorage.setItem('tenuvault-appearance', value)
+export function setAppearance(value: Appearance, save = true) {
+  localStorage.setItem(APPEARANCE_STORAGE_KEY, value)
   applyAppearance(value)
+  if (save) void window.tenuvault?.storage?.setItem?.(APPEARANCE_STORAGE_KEY, value).catch((error: unknown) => console.warn("[appearance]", error))
 }
-applyAppearance()
+const storedAppearance = window.tenuvault?.storage?.getItemSync?.(APPEARANCE_STORAGE_KEY)
+if (storedAppearance === "system" || storedAppearance === "light" || storedAppearance === "dark") setAppearance(storedAppearance, false)
+else applyAppearance()
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => applyAppearance())

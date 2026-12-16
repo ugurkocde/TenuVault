@@ -58,7 +58,9 @@ Before uninstalling the desktop, run `.\Install-TenuVaultService.ps1 -TenantId $
 
 ## Set up a second admin
 
-The quickest way is a setup file. An admin who already uses TenuVault for the tenant opens **Settings** > **Import and export**, selects **Export settings**, ticks the tenant and **Include connection details**, and sends the file. The file holds the tenant ID, the client ID, the storage account and settings such as the services that are on and what is backed up. It holds no secret or sign-in. See [Import and export](/settings/#import-and-export).
+[Hosted settings sync](/settings/#hosted-settings-sync) is **optional and off by default for each tenant**. Once an eligible admin turns it on, admins with an active **Global Administrator** or **Intune Administrator** role who sign in to the same tenant receive the shared settings automatically, including on a new device, unless their profile opts out. The app registration must [include directory roles in the ID token](/getting-started/app-registration/#enable-directory-roles-for-hosted-settings). Each admin still needs their own Azure access.
+
+To share settings yourself, open **Settings** > **Import and export**, select **Export settings**, tick the tenant and **Include connection details**, and send the file. The file holds the tenant ID, the client ID, the storage account and settings such as the services that are on and what is backed up. It holds no secret or sign-in. See [Import and export](/settings/#import-and-export).
 
 1. Make sure the admin is in the admin group with the roles above, and, if sign-in is restricted, in the group that may sign in. See [Restrict who can sign in](/deploy/#restrict-who-can-sign-in).
 2. The admin installs TenuVault, selects **Connect your tenant**. On **How do you want to connect?**, the admin selects **Another admin sent you a setup file?**. See [Set up from a file](/getting-started/connect-tenant/#set-up-from-a-file).
@@ -85,9 +87,9 @@ Treat write access to backup containers as privileged. An admin may restore conf
 
 | | What it means |
 | --- | --- |
-| Settings | Appearance, notifications, PDF branding, updates and the other entries in [Settings](/settings/) apply to that computer only. To give another admin the same settings, send them a file from [Import and export](/settings/#import-and-export): they review each setting before it applies. |
-| Schedules | Each computer runs its own [schedule](/backups/schedules/) while TenuVault runs there. Two admins with a daily schedule make two backups a day. Usually one computer, or [cloud backups](/backups/cloud/), runs the schedule and the others back up by hand. |
-| Retention | Every computer applies its own **Keep backups for** setting to all of the tenant's backups in the storage account, so the shortest setting among the admins wins. Agree on one value. See [Retention](/backups/storage/#retention). |
+| Settings | Profiles can use their own settings, receive [hosted settings](/settings/#hosted-settings-sync), or review and apply a file from [Import and export](/settings/#import-and-export). |
+| Schedules | One participating installation runs the synced desktop schedule. Independent [schedules](/backups/schedules/) can still run when admins configure them separately. |
+| Retention | **Keep backups for** is shared by hosted sync. Independently configured profiles may apply different retention to the same Azure backups. See [Retention](/backups/storage/#retention). |
 | Backup Reader | A Backup Reader certificate belongs to one computer. See [Backup Reader for scheduled backups](/backups/backup-reader/). |
 | Sign-in | Each admin's sign-in and token cache stay on their computer. |
 | Recovery key | Only for backups kept on that computer, and for older Azure backups that an earlier TenuVault version encrypted. Azure backups made by this version do not need it. See [Encryption and recovery key](/security/encryption/). |

@@ -1,0 +1,66 @@
+import type { AppearanceSetting, SetupStorage, TransferApplyResult } from "./settings-transfer"
+
+export const APPEARANCE_STORAGE_KEY = "tenuvault-appearance"
+
+export interface HostedSettingsDocument {
+  app: Record<string, unknown>
+  tenant: Record<string, unknown>
+}
+
+export type HostedSettingsErrorKind = "sign-in" | "offline" | "unavailable" | "too-large" | "invalid" | "local" | "not-licensed" | "admin-required"
+
+export interface ScheduleOwner { installId: string; since: string }
+
+export const STORAGE_ROLES = ["Storage Blob Data Contributor", "Reader"] as const
+export const RUNBOOK_ROLES = ["Reader"] as const
+export const SHARED_ACCESS_TITLE = "Shared setup, waiting for your access"
+export const SHARED_ACCESS_PAUSE = "Azure backups and the shared schedule are paused in this profile until you have access."
+
+export type SharedStorage = Extract<SetupStorage, { kind: "azure" }>
+export interface SharedAccessCheck {
+  missing: readonly string[]
+  unconfirmed?: readonly string[]
+}
+export interface SharedAccess {
+  storage?: SharedStorage & SharedAccessCheck
+  runbook?: SharedAccessCheck & { automationAccount: string; resourceGroup: string; subscriptionId?: string }
+}
+export const needsSharedAccess = (access?: SharedAccess) =>
+  Object.values(access ?? {}).some(check => !!(check?.missing.length || check?.unconfirmed?.length))
+
+export interface SharedSetupState {
+  needsAccess?: SharedAccess
+  alternate?: boolean
+}
+
+export interface HostedSettingsState extends SharedSetupState {
+  tenantId: string
+  enabled: boolean
+  sharing: boolean
+  phase: "idle" | "syncing" | "synced" | "error" | "not-available"
+  updatedAt?: string
+  notice?: string
+  otherScheduleOwnerSince?: string
+  error?: { kind: HostedSettingsErrorKind; message: string }
+}
+
+export interface HostedSettingsApplied {
+  tenantId: string
+  reason: "sign-in" | "manual" | "conflict"
+  result: TransferApplyResult
+}
+
+export interface HostedSettingsBridge {
+  ready: (appearance: AppearanceSetting) => Promise<void>
+  state: (tenantId: string) => Promise<HostedSettingsState>
+  setEnabled: (tenantId: string, enabled: boolean) => Promise<void>
+  sync: (tenantId: string) => Promise<void>
+  retry: (tenantId: string) => Promise<void>
+  useDifferentSetup: (tenantId: string, confirm: boolean, onboarding?: boolean) => Promise<void>
+  useSharedSetup: (tenantId: string) => Promise<void>
+  onboarding: (tenantId: string, wizardId?: string) => Promise<SharedSetupState & { storage?: SharedStorage; notice?: string }>
+  claimSchedule: (tenantId: string) => Promise<void>
+  stopSharing: (tenantId: string) => Promise<void>
+  onChanged: (listener: (state: HostedSettingsState) => void) => () => void
+  onApplied: (listener: (event: HostedSettingsApplied) => void) => () => void
+}

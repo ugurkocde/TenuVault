@@ -1,3 +1,5 @@
+import { SHARED_ACCESS_PAUSE } from "../../shared/hosted-settings"
+import { useHostedSetup, waitingForSharedAccess } from "./SharedSetupNotice"
 import { useEffect, useMemo, useState } from "react"
 import { Link } from "react-router-dom"
 import { AlertCircle, CalendarClock, CheckCircle2, Cloud, Database, HardDrive, Info, Layers, Loader2, Monitor, ShieldAlert } from "lucide-react"
@@ -36,6 +38,7 @@ import { connectionNeedsMethod, type TenantConnection } from "../../shared/tenan
 const REFUSALS_SHOWN = 5
 
 interface BackupSchedulePanelProps {
+  openCloudSetup?: boolean
   tenantId: string
   tenantName: string
   /** The tenant profile, for its storage choice and cloud status reads. */
@@ -67,13 +70,16 @@ function ScheduleCaption({ text }: { text: string }) {
   </span>
 }
 
-function TenantSchedule({ tenantId, tenantName, tenant: tenantProp, onStorageChange }: BackupSchedulePanelProps) {
+function TenantSchedule({ tenantId, tenantName, tenant: tenantProp, onStorageChange, openCloudSetup }: BackupSchedulePanelProps) {
   const { confirm, confirmDialog } = useConfirm()
   const tenant = tenantProp ?? null
   const cloud = useCloudBackup(tenant, tenantId)
+  const sharedSetup = useHostedSetup(tenantId)
+  const waiting = waitingForSharedAccess(sharedSetup)
+  const schedulePaused = waiting || !!sharedSetup?.alternate
   const [scopeVersion, setScopeVersion] = useState(0)
   const [runnerChoice, setRunnerChoice] = useState<"computer" | "azure" | null>(null)
-  const runnerKind = runnerChoice ?? (cloud.config?.linked ? "azure" : "computer")
+  const runnerKind = runnerChoice ?? (openCloudSetup || cloud.config?.linked ? "azure" : "computer")
   const { schedules, error: schedulesError, loading: schedulesLoading, reload: reloadSchedules } = useSchedules()
   const { status } = useLicense()
   const license = tenantLicense(status, tenantId)
@@ -174,7 +180,7 @@ function TenantSchedule({ tenantId, tenantName, tenant: tenantProp, onStorageCha
   const azurePaused = !!(current?.enabled && community && tenant?.resources?.storageAccountName && !tenant.resources.storageAccountName.startsWith(LOCAL_STORAGE_PREFIX))
   const needsMethod = connectionNeedsMethod(connection) || Boolean(current?.pausedReason?.includes("Choose a sign-in method"))
   const otherPaused = !azurePaused && Boolean(current?.enabled && current.pausedReason)
-  const effective = useMemo(() => current?.enabled && !azurePaused && !otherPaused ? effectiveSchedule(current) : null, [current, azurePaused, otherPaused])
+  const effective = useMemo(() => current?.enabled && !azurePaused && !otherPaused && !schedulePaused ? effectiveSchedule(current) : null, [current, azurePaused, otherPaused, schedulePaused])
   const fallbackWeekday = community && effective ? current?.fallbackWeekday : undefined
   const nextComputerRuns = useMemo(() => effective ? upcomingSlots(effective, new Date(), 3) : [], [effective])
   const draftRuns = useMemo(() => enabled && checked.schedule ? upcomingSlots(checked.schedule, new Date(), 3) : [], [enabled, checked.schedule])
@@ -239,7 +245,9 @@ function TenantSchedule({ tenantId, tenantName, tenant: tenantProp, onStorageCha
 
         {runnerKind === "azure" ? (
           <CloudBackupSettings tenant={tenant} community={community} cloud={cloud} scopeVersion={scopeVersion} />
-        ) : (
+        ) : schedulePaused ? <p role="status" aria-live="polite" className="text-sm text-muted-foreground">
+          {waiting ? SHARED_ACCESS_PAUSE : "The shared schedule is paused in this profile while you use a different setup."}
+        </p> : (
         <>
 
         {fallbackWeekday !== undefined && current && <NoticeCard summary={`Runs weekly on ${WEEKDAYS[fallbackWeekday]} at ${current.time} on Community. Your saved schedule returns with Pro.`} />}
@@ -588,6 +596,7 @@ function BackupScopeSettings({ tenantId, tenantName, hasCloud, onSaved }: Backup
 
 /** The tenant's storage choice, edited here and in Settings through the same chooser. */
 function TenantStorageSettings({ tenant, tenantName, prefs, community, onStorageChange, cloudOnly }: { tenant: Tenant | null; tenantName: string; prefs: AppPreferences | null; community: boolean; onStorageChange?: (tenant: Tenant, choice: StorageChoice) => void; cloudOnly?: boolean }) {
+  const waiting = waitingForSharedAccess(useHostedSetup(tenant?.credentials?.tenantId))
   const { confirm, confirmDialog } = useConfirm()
   const [editing, setEditing] = useState(false)
   const [choice, setChoice] = useState<StorageChoice | null>(null)
@@ -645,7 +654,7 @@ function TenantStorageSettings({ tenant, tenantName, prefs, community, onStorage
           </p>
         </div>
         <div className="flex w-full shrink-0 flex-wrap items-center justify-end gap-2">
-          {local && tenant && savedAzureStorage(tenant) && <Button variant="outline" size="sm" disabled={!onStorageChange} onClick={() => onStorageChange?.(tenant, savedAzureStorage(tenant)!)}>Switch back to saved Azure storage</Button>}
+          {!waiting && local && tenant && savedAzureStorage(tenant) && <Button variant="outline" size="sm" disabled={!onStorageChange} onClick={() => onStorageChange?.(tenant, savedAzureStorage(tenant)!)}>Switch back to saved Azure storage</Button>}
           <Button variant="outline" size="sm" disabled={!tenant?.credentials || !onStorageChange} onClick={() => { setChoice(null); setEditing(true) }}>
             Change storage
           </Button>

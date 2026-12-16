@@ -1,0 +1,123 @@
+import { useEffect, useState } from "react"
+import { KeyRound } from "lucide-react"
+import { Link } from "react-router-dom"
+import { Button } from "~/components/ui/button"
+import { Card, CardContent } from "~/components/ui/card"
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "~/components/ui/dialog"
+import { needsSharedAccess, SHARED_ACCESS_PAUSE, SHARED_ACCESS_TITLE, type HostedSettingsState, type SharedAccess, type SharedSetupState } from "../../shared/hosted-settings"
+import { bridge } from "../lib/bridge"
+
+export const waitingForSharedAccess = (state?: SharedSetupState) => !state?.alternate && needsSharedAccess(state?.needsAccess)
+
+export function useHostedSetup(tenantId?: string) {
+  const id = tenantId?.toLowerCase()
+  const [state, setState] = useState<HostedSettingsState>()
+  useEffect(() => {
+    const api = bridge.hostedSettings
+    if (!id || !api) return
+    let current = true
+    let received = false
+    const unsubscribe = api.onChanged(next => {
+      if (next.tenantId !== id) return
+      received = true
+      setState(next)
+    })
+    void api.state(id).then(next => { if (current && !received) setState(next) }).catch(() => undefined)
+    return () => { current = false; unsubscribe() }
+  }, [id])
+  return state?.tenantId === id ? state : undefined
+}
+
+function resources(access: SharedAccess) {
+  const { storage, runbook } = access
+  return [
+    ...(storage ? [{ ...storage, label: "Storage account", name: storage.storageAccountName, group: storage.resourceGroupName, provider: "Microsoft.Storage/storageAccounts" }] : []),
+    ...(runbook ? [{ ...runbook, label: "Runbook", name: runbook.automationAccount, group: runbook.resourceGroup, provider: "Microsoft.Automation/automationAccounts" }] : []),
+  ]
+}
+
+export function sharedAccessRequest(access: SharedAccess) {
+  const lines = ["Please grant Azure access for my account to the shared TenuVault backup setup."]
+  for (const resource of resources(access)) {
+    const scope = resource.subscriptionId ? `/subscriptions/${resource.subscriptionId}/resourceGroups/${resource.group}/providers/${resource.provider}/${resource.name}`
+      : `${resource.name} in resource group ${resource.group}`
+    if (resource.missing.length) lines.push(`Grant ${resource.missing.join(" and ")} on ${scope}.`)
+    if (resource.unconfirmed?.length) lines.push(`Please verify that my account has ${resource.unconfirmed.join(" and ")} on ${scope}.`)
+  }
+  if (needsSharedAccess({ storage: access.storage })) {
+    lines.push('To grant the storage role through the existing admin group, use the matching role and storage account scope from New-TenuVaultStorage.ps1:',
+      'New-AzRoleAssignment -ObjectId $AdminGroupId -RoleDefinitionName $role -Scope $scope | Out-Null')
+  }
+  return lines.join("\n\n")
+}
+
+export function SharedSetupNotice({ state, tenantId, compact = false, onCheck, onDifferent, onShared }: {
+  state?: SharedSetupState
+  tenantId: string
+  compact?: boolean
+  onCheck?: () => Promise<void>
+  onDifferent?: () => Promise<void>
+  onShared?: () => Promise<void>
+}) {
+  const [confirm, setConfirm] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [feedback, setFeedback] = useState("")
+  const api = bridge.hostedSettings
+  const run = async (action: () => Promise<unknown>) => {
+    setFeedback("")
+    setBusy(true)
+    try { await action() }
+    catch (error) { setFeedback(error instanceof Error ? error.message : "The action failed. Try again.") }
+    finally { setBusy(false) }
+  }
+  if (!api) return null
+  if (state?.alternate) return <Button type="button" variant="link" className="h-auto p-0 text-sm" disabled={busy}
+    onClick={() => void run(onShared ?? (() => api.useSharedSetup(tenantId)))}>Go back to the shared setup</Button>
+  const access = state?.needsAccess
+  if (!access || !needsSharedAccess(access)) return null
+  return <Card className="rounded-xl border-border bg-muted/40 py-3 shadow-none">
+    <CardContent className="space-y-3 px-3 pb-0 sm:px-4">
+      <div role="status" aria-live="polite" className="space-y-1">
+        <h4 className="flex items-start gap-2 text-sm font-semibold text-foreground"><KeyRound className="mt-0.5 size-4 shrink-0" aria-hidden="true" />{SHARED_ACCESS_TITLE}</h4>
+        <p className="text-xs text-muted-foreground">{SHARED_ACCESS_PAUSE}</p>
+      </div>
+      {compact ? <Link className="text-sm font-medium underline underline-offset-2" to={`/portal/settings?section=transfer&tenant=${encodeURIComponent(tenantId)}#hosted-settings`}>Open shared settings</Link> : <>
+        <dl className="grid gap-2 text-xs">
+          {resources(access).map(({ label, name, group, subscriptionId, missing, unconfirmed }) => <div key={label} className="min-w-0 rounded-lg border bg-card px-3 py-2">
+            <dt className="break-words font-semibold text-foreground">{label} · {name}</dt>
+            <dd className="mt-1 break-words text-muted-foreground">Resource group {group}{label === "Storage account" && <> · Subscription {subscriptionId}</>}</dd>
+            {missing.length > 0 && <dd className="mt-1 break-words text-foreground">Missing {missing.join(" and ")}</dd>}
+            {!!unconfirmed?.length && <dd className="mt-1 break-words text-muted-foreground">TenuVault could not confirm your access. Required {unconfirmed.join(" and ")}.</dd>}
+          </div>)}
+        </dl>
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void run(async () => {
+            await navigator.clipboard.writeText(sharedAccessRequest(access))
+            setFeedback("Copied")
+          })}>Copy access request</Button>
+          <Button type="button" size="sm" variant="outline" disabled={busy}
+            onClick={() => void run(onCheck ?? (() => api.sync(tenantId)))}>Check again</Button>
+        </div>
+        <button type="button" className="text-left text-xs font-medium text-foreground underline underline-offset-2" disabled={busy}
+          onClick={() => setConfirm(true)}>Use a different storage account anyway</button>
+        <span className="block text-xs text-muted-foreground empty:hidden" role="status" aria-live="polite">{feedback}</span>
+        <Dialog open={confirm} onOpenChange={setConfirm}>
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>Use a different storage account anyway?</DialogTitle>
+              <DialogDescription>Other admins will keep using the shared account. Backups will be split across two places when you use a different account. Your other settings will still sync.</DialogDescription>
+            </DialogHeader>
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setConfirm(false)}>Cancel</Button>
+              <Button type="button" disabled={busy} onClick={() => void run(async () => {
+                await (onDifferent?.() ?? api.useDifferentSetup(tenantId, true))
+                setConfirm(false)
+              })}>Use a different setup</Button>
+            </DialogFooter>
+            {confirm && <p role="status" aria-live="polite" className="text-xs text-muted-foreground empty:hidden">{feedback}</p>}
+          </DialogContent>
+        </Dialog>
+      </>}
+    </CardContent>
+  </Card>
+}

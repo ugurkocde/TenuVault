@@ -23,6 +23,7 @@ import { PendingDirectoryRestores } from "~/components/backup/directory-restore"
 import { RestoreWizard } from "~/components/backup/restore-wizard"
 import { RecoveryDrill } from "~/components/backup/recovery-drill"
 import { formatDate, formatDuration, formatSize, statusKind, statusLabel, TRIGGER_LABEL, unresolvedNotice, type BackupSummary, type BackupTenant, type StatusKind } from "~/components/backup/types"
+import { SharedSetupNotice, useHostedSetup, waitingForSharedAccess } from "@desktop/components/SharedSetupNotice"
 import { BackupSchedulePanel } from "@desktop/components/BackupSchedulePanel"
 import { RunBackupDialog } from "@desktop/components/RunBackupDialog"
 import { useLicense, useTenantPlan } from "@desktop/lib/license"
@@ -137,7 +138,9 @@ export default function BackupRestorePage() {
     next.delete("review")
     setSearchParams(next, { replace: true })
   }, [requestedTenant, tenants, selectedTenantId, setSelectedTenantId, searchParams, setSearchParams])
-  const plan = useTenantPlan(selectedTenant?.credentials?.tenantId)
+  const sharedTenant = selectedTenant?.credentials?.tenantId
+  const sharedSetup = useHostedSetup(sharedTenant)
+  const plan = useTenantPlan(sharedTenant)
   const community = plan === "community"
   // Copying to other tenants is an MSP action; the main process also checks every target.
   const canCopyToTenants = plan !== null && allows(plan, "bulkActions")
@@ -374,12 +377,14 @@ export default function BackupRestorePage() {
               </SelectContent>
             </Select>
           )}
-          <Button size="lg" className="cursor-pointer bg-coral-600 text-white hover:bg-coral-700" disabled={!tenant} onClick={() => setRunOpen(true)}>
+          <Button size="lg" className="cursor-pointer bg-coral-600 text-white hover:bg-coral-700" disabled={!tenant || (waitingForSharedAccess(sharedSetup) && !tenant.storageAccountName.startsWith(LOCAL_STORAGE_PREFIX))} onClick={() => setRunOpen(true)}>
             <Play className="h-4 w-4" />
             Run Backup
           </Button>
         </div>
       </div>
+
+      {sharedTenant && waitingForSharedAccess(sharedSetup) && <SharedSetupNotice compact state={sharedSetup} tenantId={sharedTenant} />}
 
       <nav className="inline-flex flex-wrap gap-1 rounded-full bg-white p-1.5 shadow-[0_1px_2px_rgba(22,21,20,0.04)]">
         {[
@@ -597,7 +602,7 @@ export default function BackupRestorePage() {
         <RecoveryDrill key={tenant.credentials.tenantId} tenant={tenant} backups={backups} plan={plan} active={activeTab === "drill"} copyTargets={copyCandidates.map(({ tenantId, appId, name }) => ({ tenantId, appId, name }))} />
       )}
 
-      {activeTab === "schedule" && selectedTenant?.credentials && <BackupSchedulePanel tenantId={selectedTenant.credentials.tenantId} tenantName={selectedTenant.name} tenant={selectedTenant} onStorageChange={changeStorage} />}
+      {activeTab === "schedule" && selectedTenant?.credentials && <BackupSchedulePanel tenantId={selectedTenant.credentials.tenantId} tenantName={selectedTenant.name} tenant={selectedTenant} onStorageChange={changeStorage} openCloudSetup={searchParams.get("runner") === "azure"} />}
 
       <CoverageDialog open={coverageOpen} onOpenChange={setCoverageOpen} />
       <RunBackupDialog open={runOpen} onOpenChange={setRunOpen} tenant={tenant} counts={latest?.counts} uncounted={latest ? [...(latest.scope?.excluded ?? []), ...(latest.skippedTypes ?? [])] : undefined} onStarted={backupStarted} />

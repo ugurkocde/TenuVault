@@ -68,6 +68,7 @@ function unattendedFixture(getToken: () => Promise<string>) {
     mainWindow: null,
     tenantProfile: tenantProfileFixture({ name: tenant.name }),
     isLocalAccount,
+    azureBackupBlocker: () => undefined,
     scheduler: { stored: () => [] },
     PlanRequired,
     allows,

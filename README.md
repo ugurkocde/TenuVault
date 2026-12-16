@@ -60,10 +60,11 @@ Rather set it up together? Book a [free setup call](https://www.tenuvault.com/se
 ## How it keeps your data yours
 
 - **Runs on your machine.** The app talks to Microsoft (sign-in, Microsoft Graph, Azure) and, for
-  license checks and feedback you choose to send, to tenuvault.com. It also downloads public updates and optional framework
-  content from GitHub (see [Outbound network access](#outbound-network-access)). No tenant data or Microsoft access token ever reaches a
-  TenuVault server, apart from feedback you choose to send: the text you write and, only if you tick it, a screenshot that may show tenant, policy or user names. License checks can send a Microsoft ID token as proof of the tenant; it is
-  verified and never stored.
+  app services, to tenuvault.com. Microsoft access tokens go only to Microsoft. Feedback you choose to send may
+  contain tenant details. [Hosted settings sync](https://docs.tenuvault.com/settings/#hosted-settings-sync) is
+  **optional and off by default for each tenant**. The app checks at sign-in for shared settings and uploads
+  settings only after an eligible admin enables sharing. Backup contents and credentials are excluded.
+  See [Outbound network access](#outbound-network-access).
 - **Local MCP is off by default.** The server connects to your client on this computer. TenuVault keeps Microsoft credentials and decryption keys out of tool results. When you use a cloud model, the client sends results outside your Microsoft tenant to its AI provider, even in read-only mode. Local MCP cannot control the desktop. Disable separate computer use, file and shell permissions in your client for an MCP-only session. Review the [data flow and managed policy](https://docs.tenuvault.com/security/data-flows/#local-mcp-access) before enabling it.
 - **Signs in as you.** Delegated sign-in with your own admin account through an app registration in
   your own tenant: a public client with no secret. MFA and Conditional Access apply as they do in
