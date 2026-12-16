@@ -1,3 +1,5 @@
+import { tokenIdentity } from "../auth/token-identity"
+import type { HostedSettingsIdentity } from "../hosted-settings/client"
 import { ORGANIZATION_RENEWAL_NOTICE, TENUVAULT_CLIENT_ID } from "../../shared/tenant-connection"
 import { organizationClientIds } from "./client-ids"
 import { readTenantTrials, TENANT_TRIAL_STATE_KEY, type StoredTenantTrial, type TrialTally } from "./tenant-trial-state"
@@ -1265,6 +1267,28 @@ export class LicenseService {
     this.accept(tenantId, data, "key")
   }
 
+  /** Uses the same tenant proof and installation fields as organization licensing. */
+  async hostedSettingsIdentity(tenantId: string, current: () => boolean): Promise<HostedSettingsIdentity | null> {
+    this.load()
+    const clientId = this.clientId(tenantId)
+    if (!clientId || !current()) return null
+    const token = await this.idToken(tenantId)
+    if (!token || tokenIdentity(token).tenantId !== tenantId.toLowerCase() || !current() || this.clientId(tenantId) !== clientId) return null
+    await this.refreshOrganizationHealth(TENANT_HASH_HEALTH_WAIT_MS)
+    if (!current() || this.clientId(tenantId) !== clientId) return null
+    return this.tenantProofFields(tenantId, token, isPublicClient(clientId))
+  }
+
+  private tenantProofFields(tenantId: string, token: string, publicProof: boolean): HostedSettingsIdentity {
+    return {
+      ...(publicProof ? { publicClientProof: token } : { idToken: token }),
+      ...this.tenantHashFields(tenantId, token),
+      installId: this.installId,
+      os: this.platform,
+      appVersion: this.options.appVersion,
+    }
+  }
+
   // A request to the organization license route. Throws when no ID token for the tenant
   // can be had silently.
   private async tenantCall(
@@ -1282,11 +1306,7 @@ export class LicenseService {
     await this.refreshOrganizationHealth(TENANT_HASH_HEALTH_WAIT_MS)
     this.assertCurrent(current)
     return this.call("tenant", {
-      ...(publicProof ? { publicClientProof: idToken } : { idToken }),
-      ...this.tenantHashFields(tenantId, idToken),
-      installId: this.installId,
-      os: this.platform,
-      appVersion: this.options.appVersion,
+      ...this.tenantProofFields(tenantId, idToken, publicProof),
       action,
       ...extra,
       ...(entry ? { activationId: entry.activationId } : {}),

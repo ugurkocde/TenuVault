@@ -214,6 +214,16 @@ const bridge: TenuVaultPreloadBridge = {
     send: (openingId, input) => invoke("feedback:send", openingId, input),
     discardCapture: (openingId) => invoke("feedback:discardCapture", openingId),
   },
+  hostedSettings: {
+    ready: (appearance) => invoke("hostedSettings:ready", appearance),
+    state: (tenant) => invoke("hostedSettings:state", tenant),
+    setEnabled: (tenant, enabled) => invoke("hostedSettings:setEnabled", tenant, enabled),
+    sync: (tenant) => invoke("hostedSettings:sync", tenant),
+    retry: (tenant) => invoke("hostedSettings:retry", tenant),
+    stopSharing: (tenant) => invoke("hostedSettings:stopSharing", tenant, true),
+    onChanged: (listener) => subscribe("hostedSettings:changed", listener),
+    onApplied: (listener) => subscribe("hostedSettings:applied", listener),
+  },
   settingsTransfer: {
     joinManaged: (tenant, appearance) => invoke("settings:joinManaged", tenant, appearance),
     export: (options) => invoke("settings:export", options),

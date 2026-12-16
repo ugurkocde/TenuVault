@@ -104,6 +104,30 @@ function file(content: Record<string, unknown>) {
 }
 
 describe("settings file export", () => {
+  it("keeps the existing file format and machine-only choices when hosted settings are available", () => {
+    const local = machine([])
+    local.store.set("renderer.tenuvault_tenants", JSON.stringify([{
+      credentials: { tenantId: TENANT, appId: CLIENT },
+      resources: { storageAccountName: `tvlocal-${TENANT}` },
+    }]))
+    local.preferences.set({ startAtLogin: true, nightlyUpdates: true })
+    const options = { app: true, tenantIds: [TENANT], connection: true, appearance: "light" }
+    local.transfer.exportHosted(TENANT, "light")
+    expect(local.transfer.exportFile(options)).toEqual(`${JSON.stringify({
+      kind: "tenuvault-settings",
+      schemaVersion: 1,
+      exportedAt: "2026-11-21T10:00:00.000Z",
+      appVersion: "0.6.0",
+      app: { preferences: { startAtLogin: true, nightlyUpdates: true }, appearance: "light" },
+      tenants: [{
+        tenantId: TENANT, name: TENANT,
+        services: { intune: { enabled: true }, conditionalAccess: { enabled: false }, entra: { enabled: false } },
+        backupScope: { excluded: ["Apps"] },
+        connection: { clientId: CLIENT, storage: { kind: "local" } },
+      }],
+    }, null, 2)}\n`)
+  })
+
   it("writes a readable, versioned file with only the chosen parts and the preferences the admin set", () => {
     const a = configured()
     const exported = JSON.parse(a.transfer.exportFile({ app: true, tenantIds: [TENANT], connection: false, appearance: "dark" }))

@@ -1,3 +1,4 @@
+import type { HostedSettingsBridge } from "./hosted-settings"
 import type { AzureStorageAccount } from "./azure-discovery"
 import type { PackConsentAction, PackConsentPlan, PackConsentResult } from "./pack-consent"
 import type { ConnectionSwitchResponse, ConnectionTarget, TenantConnection, BackupScopeCoverage, WizardSignInMethod, WizardSignInResponse, WizardFinishResponse } from "./tenant-connection"
@@ -862,6 +863,7 @@ export interface TenuVaultBridge {
     clear: () => Promise<PdfBrandingState>
   }
   /** Settings files: a copy of the app's settings to keep, or to set up another admin's TenuVault. */
+  hostedSettings: HostedSettingsBridge
   settingsTransfer: {
     joinManaged: (tenant: string, appearance: AppearanceSetting) => Promise<TransferPreview>
     /** Builds the file in the main process and asks where to save it. */

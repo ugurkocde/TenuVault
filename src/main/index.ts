@@ -87,7 +87,11 @@ import { isGuid, isMicrosoftLoginUrl, sameRendererDocument } from "../shared/sec
 import { rendererStorageKey, rendererStorageValue } from "./renderer-storage"
 import { prepareGeneratedFile, prepareSaveFile, type PreparedFile } from "./save-file"
 import { pdfBrandingFor, PdfBrandingPolicy, PdfBrandingStore, setPdfBrandingPolicy, validateBranding } from "./pdf-branding"
-import { SettingsTransfer } from "./settings-transfer/service"
+import { APPEARANCE_STORAGE_KEY } from "../shared/hosted-settings"
+import type { AppearanceSetting } from "../shared/settings-transfer"
+import { HostedSettingsClient, invalidSettings } from "./hosted-settings/client"
+import { HostedSettingsSync } from "./hosted-settings/service"
+import { InvalidHostedDocument, SettingsTransfer } from "./settings-transfer/service"
 import { readSettingsFile, writeSettingsFile } from "./settings-transfer/file"
 import { settingsFileName } from "../shared/settings-transfer"
 import { prepareOibReportFile, printHtmlToPdf } from "./report-export"
@@ -421,6 +425,7 @@ async function bootstrap(): Promise<void> {
     return savedProxyAuth.list()
   })
 
+  let onHostedSignOut: ((tenantId: string) => void) | undefined
   let onMcpSignOut: ((tenantId: string) => void) | undefined
   const notifyAccountChange = (tenantId: string) => {
     // Sign-out removes the account before MSAL finishes clearing its cache. Invalidate all pending
@@ -428,6 +433,7 @@ async function bootstrap(): Promise<void> {
     if (!accounts.get(tenantId)) {
       health.signedOut(tenantId)
       onMcpSignOut?.(tenantId)
+      onHostedSignOut?.(tenantId)
     } else health.connectionsChanged(tenantId)
     mainWindow?.webContents.send("auth:accountsChanged", tenantId)
   }
@@ -1863,7 +1869,7 @@ async function bootstrap(): Promise<void> {
     preferences,
     notifications: featureDeps,
     autoUpdateManaged: () => autoUpdateManaged,
-    branding: { get: () => pdfBranding.get(), set: (value) => pdfBranding.set(value), available: () => pdfBranding.available(), validate: validateBranding },
+    branding: { get: () => pdfBranding.get(), set: (value) => pdfBranding.set(value), clear: () => pdfBranding.clear(), available: () => pdfBranding.available(), validate: validateBranding },
     modules: moduleSettings,
     scopes,
     schedules: {
@@ -1878,6 +1884,81 @@ async function bootstrap(): Promise<void> {
     },
     plan: (tenantId) => license.plan(tenantId),
     appVersion: app.getVersion(),
+  })
+  const appearanceKey = RENDERER_STORAGE_PREFIX + APPEARANCE_STORAGE_KEY
+  const getAppearance = (): AppearanceSetting => {
+    const saved = appStore.get(appearanceKey)
+    return saved === "light" || saved === "dark" ? saved : "system"
+  }
+  const hostedSettings = new HostedSettingsSync({
+    store: appStore,
+    client: new HostedSettingsClient(LICENSE_API_BASE, chromiumFetch),
+    account: (tenant) => {
+      const account = accounts.get(tenant)
+      return account ? JSON.stringify([account.clientId, account.homeAccountId]) : null
+    },
+    identity: (tenant, current) => license.hostedSettingsIdentity(tenant, current),
+    capture: (tenant) => settingsTransfer.exportHosted(tenant, getAppearance()),
+    apply: (tenant, settings) => {
+      let applied: ReturnType<SettingsTransfer["applyHosted"]>
+      try {
+        applied = settingsTransfer.applyHosted(tenant, settings, getAppearance())
+      } catch (error) {
+        if (error instanceof InvalidHostedDocument) throw invalidSettings()
+        throw error
+      }
+      if (applied.result.appearance) appStore.set(appearanceKey, applied.result.appearance)
+      if (applied.result.items.some(({ id }) => id === "app:autoUpdate" || id === "app:keepRunningInTray")) {
+        try {
+          applyPreferences(preferences.get())
+        } catch (error) {
+          console.warn("[hosted-settings] Could not apply preferences to this computer:", error)
+        }
+      }
+      return applied
+    },
+    changed: (state) => mainWindow?.webContents.send("hostedSettings:changed", state),
+    applied: (event) => {
+      mainWindow?.webContents.send("hostedSettings:applied", event)
+      if (event.result.items.some(({ id }) => id.startsWith(`${event.tenantId}:service:`))) {
+        health.connectionsChanged(event.tenantId)
+        mainWindow?.webContents.send("health:changed", event.tenantId)
+      }
+    },
+  })
+  onHostedSignOut = (tenantId) => hostedSettings.signedOut(tenantId)
+  let queuedHostedCheck = false
+  const queueHostedCheck = () => {
+    if (queuedHostedCheck) return
+    queuedHostedCheck = true
+    queueMicrotask(() => {
+      queuedHostedCheck = false
+      hostedSettings.localChanged()
+    })
+  }
+  appStore.onChanged(queueHostedCheck)
+  workspaceStore.onChanged((keys) => {
+    if (keys.some((key) => /^records\.v1\.notification-(rules|channels|audit-watch|card-layout)\./.test(key))) queueHostedCheck()
+  })
+  let hostedSettingsReady = false
+  let startupLicenseRefresh: Promise<unknown> | undefined
+  handleTrusted("hostedSettings:ready", (_event, appearance: unknown) => {
+    if (hostedSettingsReady) return
+    if (appStore.get(appearanceKey) === null && (appearance === "light" || appearance === "dark" || appearance === "system")) {
+      appStore.set(appearanceKey, appearance)
+    }
+    hostedSettingsReady = true
+    const tenants = signedInTenants()
+    void Promise.resolve(startupLicenseRefresh).then(() => Promise.all(tenants.filter(tenant => accounts.get(tenant)).map(tenant => hostedSettings.signedIn(tenant))))
+      .catch(() => console.warn("[hosted-settings] Could not check shared settings at startup"))
+  })
+  handleTrusted("hostedSettings:state", (_event, tenant) => hostedSettings.state(tenant))
+  handleTrusted("hostedSettings:setEnabled", (_event, tenant, enabled) => hostedSettings.setEnabled(tenant, enabled))
+  handleTrusted("hostedSettings:sync", (_event, tenant) => hostedSettings.sync(tenant))
+  handleTrusted("hostedSettings:retry", (_event, tenant) => hostedSettings.retry(tenant))
+  handleTrusted("hostedSettings:stopSharing", (_event, tenant, confirm) => {
+    if (confirm !== true) throw new Error("Confirm that sharing should stop for everyone.")
+    return hostedSettings.stopSharing(tenant)
   })
   handleTrusted("settings:export", (_event, options: unknown) =>
     saveFileWithDialog(prepareGeneratedFile(settingsTransfer.exportFile(options), settingsFileName(new Date()), "utf8"), "Export settings"))
@@ -2026,7 +2107,10 @@ async function bootstrap(): Promise<void> {
     diagnostics?.record({ name: "signin", props: { result: "ok" } })
     phase("license")
     if (stage) await license.startOnboardingTrial(account.tenantId).catch(() => undefined).finally(pushLicense)
-    else await requireForNewTenant(account.tenantId)
+    else {
+      await requireForNewTenant(account.tenantId)
+      void hostedSettings.signedIn(account.tenantId)
+    }
     // A tenant that is signed in to for the first time is not connected yet; its first check comes with its first backup.
     void health.check(account.tenantId, "signIn").catch(() => undefined)
     return account
@@ -2046,7 +2130,9 @@ async function bootstrap(): Promise<void> {
   })
   const reauthenticate = async (tenantId: string, clientId: string, scope: string = RESOURCE_SCOPES.graph) => {
     requireOwnReauthenticationClient(clientId)
-    return auth.reauthenticate(tenantId, clientId, scope).finally(returnToApp)
+    const account = await auth.reauthenticate(tenantId, clientId, scope).finally(returnToApp)
+    void hostedSettings.signedIn(account.tenantId)
+    return account
   }
   handleTrusted("auth:signOut", async (_event, tenantId: string) => {
     await auth.signOut(tenantId)
@@ -2107,6 +2193,7 @@ async function bootstrap(): Promise<void> {
     enroll: ({ method, staged }, profile, choice) => {
       const tenant = staged.account.tenantId
       connections.enroll(tenant, { method }, profile, staged, moduleSettings.choiceEntries(tenant, choice))
+      void hostedSettings.signedIn(tenant)
       try { appStore.delete(WIZARD_LICENSE_KEY); notifyAccountChange(tenant); mainWindow?.webContents.send("health:changed", tenant); pushLicense() } catch { console.warn("[auth] Could not notify the window of the sign-in change") }
       void health.check(tenant, "signIn").catch(() => undefined)
     },
@@ -2143,6 +2230,7 @@ async function bootstrap(): Promise<void> {
       if (typeof profile !== "string" || profile.length > 64_000) throw new ConnectionSwitchError("invalid_request", "Choose valid backup storage.")
       const choice = wizardChoice(value)
       connections.enroll(signedIn.tenantId, { method: "ownApp", clientId }, profile, { account: signedIn, accessToken: "" }, moduleSettings.choiceEntries(signedIn.tenantId, choice))
+      void hostedSettings.signedIn(signedIn.tenantId)
       try { notifyAccountChange(signedIn.tenantId); mainWindow?.webContents.send("health:changed", signedIn.tenantId) } catch { console.warn("[auth] Could not notify the window of the sign-in change") }
       return { result: true }
     } catch (error) { return wizardFailure(error) }
@@ -2294,6 +2382,7 @@ async function bootstrap(): Promise<void> {
     const outcome = await connections.switchForIpc(tenantId, target, returnToApp)
     if ("error" in outcome) return outcome
     const { account, ...result } = outcome.result
+    void hostedSettings.signedIn(account.tenantId)
     try { notifyAccountChange(account.tenantId) } catch { console.warn("[auth] Could not notify the window of the sign-in change") }
     try { pushLicense() } catch { console.warn("[auth] Could not notify the window of the license status") }
     try { mainWindow?.webContents.send("schedules:changed", scheduler.list()); tray.refresh() } catch { /* Schedule list refreshes on open. */ }
@@ -2880,6 +2969,7 @@ async function bootstrap(): Promise<void> {
     signInWithDeviceCode: async (tenant, onCode, signal) => {
       const client = appBackupClientId(tenant, connections.activeProfiles())
       await auth.signInWithDeviceCode(tenant, client, onCode, signal)
+      void hostedSettings.signedIn(tenant)
       pushLicense()
     },
     loadRestoreSettings: async (tenant, appId) => readRestoreSnapshot(tenant, appId, (await auth.getAccessToken(tenant, signedInClient(tenant), RESOURCE_SCOPES.graph)).accessToken, bridgedFetch, "current-settings"),
@@ -3287,7 +3377,8 @@ async function bootstrap(): Promise<void> {
     setInterval(() => void refreshLicenses(), LICENSE_REFRESH_MS)
     void retryAudit()
     setInterval(retryAudit, 60_000)
-    void refreshLicenses().then(checkUncheckedTenants)
+    startupLicenseRefresh = refreshLicenses()
+    void startupLicenseRefresh.then(checkUncheckedTenants)
     return true
   }
   startInteractive = () => {
@@ -3430,7 +3521,7 @@ function createWindow(schedule?: string): void {
   mainWindow = new BrowserWindow({
     width: 1440,
     height: 920,
-    minWidth: 1024,
+    minWidth: 420,
     minHeight: 700,
     title: "TenuVault",
     show: false,
