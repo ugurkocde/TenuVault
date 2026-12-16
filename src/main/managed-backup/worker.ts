@@ -17,6 +17,7 @@ import { LocalBlobStore } from "../storage/local-blob-store"
 import { SecureStore } from "../storage/secure-store"
 import { CopyQueue } from "./copies"
 import { SharedPolicies } from "./policy"
+import type { WorkerPhase } from "./startup"
 import { runManagedTick } from "./runner"
 import { checkDestination, folderTarget, s3Target } from "./targets"
 
@@ -261,23 +262,28 @@ export function managedResult(job: Pick<import("../backup/engine").BackupJob, "s
 }
 
 export async function serveWorker(tenant: string, root: string, version: string, publicKeys: readonly string[],
-  input: NodeJS.ReadableStream, output: NodeJS.WritableStream) {
+  input: NodeJS.ReadableStream, output: NodeJS.WritableStream, mark?: (phase: WorkerPhase) => void) {
   let dispatch: ReturnType<typeof startWorker> | undefined
   let master: Buffer | undefined
+  mark?.("waiting for key")
   for await (const line of createInterface({ input, crlfDelay: Infinity })) {
     if (!master) {
       if (!line.startsWith("TVS1 ")) throw new Error("Unsupported service protocol")
       master = Buffer.from(line.slice(5), "base64")
       if (master.length !== 32) throw new Error("Invalid service key")
+      mark?.("key received")
       output.write("TVS1 READY\n")
+      mark?.("waiting for handshake")
       continue
     }
     if (!dispatch) {
+      mark?.("handshake")
       const expected = managedHandshake(version)
       if (line !== expected) throw new Error("Incompatible service host")
       dispatch = startWorker(tenant, root, version, publicKeys, master)
       output.write(expected + "\n")
       dispatch.activate()
+      mark?.("ready")
       continue
     }
     const [sequence, actor, body] = line.split(" ")
@@ -291,5 +297,6 @@ export async function serveWorker(tenant: string, root: string, version: string,
       output.write(sequence + " " + JSON.stringify({ error: detail }) + "\n")
     }
   }
-  await dispatch?.stop()
+  if (!dispatch) throw new Error("Host closed input during startup")
+  await dispatch.stop()
 }

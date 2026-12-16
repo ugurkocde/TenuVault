@@ -22,6 +22,49 @@ sealed class ManagedBackup : ServiceBase {
     Process worker;
     volatile bool stopping;
     NamedPipeServerStream listener;
+    readonly object logLock = new object();
+    string logFile;
+    volatile string phase = "service start";
+    int startupFinished;
+
+    // Fixed phase names and numeric codes only. Do not copy exception text or process output.
+    void Log(string message) {
+        lock (logLock) {
+            try {
+                var file = new FileInfo(logFile);
+                if (file.Exists && file.Length >= 32768) File.Delete(logFile);
+                File.AppendAllText(logFile, DateTime.UtcNow.ToString("o") + " " + message + "\n", Utf8);
+            } catch { } // Diagnostics must not prevent service operation.
+        }
+    }
+
+    void Phase(string name) {
+        phase = name;
+        Log(name);
+    }
+
+    void LogFailure(string where, Exception error) {
+        var native = error as System.ComponentModel.Win32Exception;
+        Log(where + " " + phase + " " + error.GetType().Name + " HRESULT=0x" + error.HResult.ToString("X8") +
+            (native == null ? "" : " Win32=" + native.NativeErrorCode));
+    }
+
+    void AbortStartup() {
+        stopping = true;
+        try {
+            if (worker == null) return;
+            // Preserve a natural failure code when stdout closes just before process termination.
+            if (!worker.WaitForExit(300)) worker.Kill();
+            if (worker.WaitForExit(2000)) Log("worker exit code=" + worker.ExitCode);
+        } catch (Exception e) { LogFailure("cleanup", e); }
+    }
+
+    void StartupTimeout(object state) {
+        if (Interlocked.Exchange(ref startupFinished, 1) != 0) return;
+        Log("startup timeout during " + phase);
+        AbortStartup();
+        Environment.Exit(1);
+    }
 
     ManagedBackup(string id, string sid) {
         tenant = id;
@@ -62,8 +105,29 @@ sealed class ManagedBackup : ServiceBase {
     }
 
     protected override void OnStart(string[] args) {
-        var bin = Path.GetDirectoryName(typeof(ManagedBackup).Assembly.Location);
         var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), ServiceName);
+        var logs = Directory.CreateDirectory(Path.Combine(folder, "Logs"));
+        logFile = Path.Combine(logs.FullName, "host-startup.log");
+        Phase("service start");
+        // Give SCM a wait hint covering cold starts, including profile setup and scanning the new copy.
+        RequestAdditionalTime(100000);
+        using (var deadline = new Timer(StartupTimeout, null, 90000, Timeout.Infinite)) {
+            try {
+                StartWorker(folder);
+                if (Interlocked.Exchange(ref startupFinished, 1) != 0) throw new System.TimeoutException();
+                Phase("ready");
+                if (worker.HasExited) throw new EndOfStreamException();
+            } catch (Exception e) {
+                LogFailure("startup failed during", e);
+                if (Interlocked.Exchange(ref startupFinished, 1) == 0) AbortStartup();
+                throw;
+            }
+        }
+    }
+
+    void StartWorker(string folder) {
+        Phase("prepare worker profile");
+        var bin = Path.GetDirectoryName(typeof(ManagedBackup).Assembly.Location);
         var app = Path.Combine(bin, "app", "TenuVault.exe");
         var info = new ProcessStartInfo(app, "--managed-worker " + tenant) {
             WorkingDirectory = folder, UseShellExecute = false, CreateNoWindow = true,
@@ -73,35 +137,69 @@ sealed class ManagedBackup : ServiceBase {
         // ELECTRON_* and provider overrides. Configuration comes from deployment.json.
         info.EnvironmentVariables.Clear();
         foreach (var name in new[] { "SystemRoot", "SystemDrive", "windir", "ProgramFiles", "ProgramFiles(x86)",
-            "ProgramData", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "COMPUTERNAME", "USERNAME", "USERDOMAIN" }) {
+            "ProgramData", "COMPUTERNAME", "USERNAME", "USERDOMAIN" }) {
             var value = Environment.GetEnvironmentVariable(name);
             if (!String.IsNullOrEmpty(value)) info.EnvironmentVariables[name] = value;
         }
+        // Chromium can need these before the JavaScript entry point sets userData.
+        foreach (var name in new[] { "USERPROFILE", "APPDATA", "LOCALAPPDATA" }) {
+            var value = Environment.GetEnvironmentVariable(name);
+            if (!Directory.Exists(value)) {
+                Log("using private fallback for " + name);
+                value = Directory.CreateDirectory(Path.Combine(folder, "Profile", name)).FullName;
+            }
+            info.EnvironmentVariables[name] = value;
+        }
+        info.EnvironmentVariables["TEMP"] = info.EnvironmentVariables["TMP"] =
+            Directory.CreateDirectory(Path.Combine(folder, "Profile", "Temp")).FullName;
         info.EnvironmentVariables["PATH"] = Environment.SystemDirectory;
+        Phase("open protected key");
         var key = Key(folder);
+        Phase("start worker process");
         worker = new Process { StartInfo = info, EnableRaisingEvents = true };
-        worker.Exited += delegate { if (!stopping) Environment.Exit(1); };
-        worker.ErrorDataReceived += delegate { }; // Never forward worker diagnostics or tenant data.
+        worker.Exited += delegate {
+            if (stopping) return;
+            Log("worker exit code=" + worker.ExitCode + " during " + phase);
+            if (phase == "ready") Environment.Exit(1);
+        };
+        // Before identity verification the worker cannot trust a log directory. Accept only
+        // these fixed milestones, never arbitrary stderr (including Chromium diagnostics).
+        worker.ErrorDataReceived += delegate(object sender, DataReceivedEventArgs e) {
+            switch (e.Data) {
+                case "TVS1 process start":
+                case "TVS1 identity check":
+                case "TVS1 invalid arguments":
+                case "TVS1 identity refused":
+                case "TVS1 identity timeout":
+                case "TVS1 identity failed":
+                case "TVS1 startup exception":
+                    Log(e.Data);
+                    break;
+            }
+        };
         worker.Start();
         worker.BeginErrorReadLine();
+        Phase("send key");
         Write(worker.StandardInput.BaseStream, "TVS1 " + key);
-        using (var deadline = new Timer(delegate { Environment.Exit(1); }, null, 25000, Timeout.Infinite)) {
-            if (Read(worker.StandardOutput.BaseStream, 64) != "TVS1 READY") throw new InvalidDataException();
-            var acl = new PipeSecurity();
-            var user = WindowsIdentity.GetCurrent().User;
-            acl.SetAccessRuleProtection(true, false);
-            acl.AddAccessRule(new PipeAccessRule(user, PipeAccessRights.FullControl, AccessControlType.Allow));
-            acl.AddAccessRule(new PipeAccessRule(group, PipeAccessRights.ReadWrite, AccessControlType.Allow));
-            listener = LocalPipe(acl);
-            // SCM must not report Running until a round trip through the real listener succeeds.
-            // Use the service account itself. The installing administrator need not be an operator.
-            var thread = new Thread(Serve) { IsBackground = true };
-            thread.Start();
-            using (var probe = OpenClient(ServiceName)) {
-                probe.Connect(5000);
-                Write(probe, BuildInfo.Handshake);
-                if (Read(probe, 256) != BuildInfo.Handshake) throw new InvalidDataException();
-            }
+        Phase("wait for worker READY");
+        if (Read(worker.StandardOutput.BaseStream, 64) != "TVS1 READY") throw new InvalidDataException();
+        Phase("create listener");
+        var acl = new PipeSecurity();
+        var user = WindowsIdentity.GetCurrent().User;
+        acl.SetAccessRuleProtection(true, false);
+        acl.AddAccessRule(new PipeAccessRule(user, PipeAccessRights.FullControl, AccessControlType.Allow));
+        acl.AddAccessRule(new PipeAccessRule(group, PipeAccessRights.ReadWrite, AccessControlType.Allow));
+        listener = LocalPipe(acl);
+        // SCM must not report Running until a round trip through the real listener succeeds.
+        // Use the service account itself. The installing administrator need not be an operator.
+        var thread = new Thread(Serve) { IsBackground = true };
+        thread.Start();
+        Phase("connect listener probe");
+        using (var probe = OpenClient(ServiceName)) {
+            probe.Connect(5000);
+            Phase("send listener probe");
+            Write(probe, BuildInfo.Handshake);
+            if (Read(probe, 256) != BuildInfo.Handshake) throw new InvalidDataException();
         }
     }
 
@@ -117,7 +215,7 @@ sealed class ManagedBackup : ServiceBase {
             var sa = new SecurityAttributes { length = Marshal.SizeOf(typeof(SecurityAttributes)), descriptor = pinned.AddrOfPinnedObject() };
             // Duplex, overlapped, first instance only. Reject remote clients at the pipe itself.
             var handle = CreateNamedPipe(@"\\.\pipe\" + ServiceName, 0x40080003, 0x08, 1, 65536, 65536, 0, ref sa);
-            if (handle.IsInvalid) throw new IOException("Cannot create service pipe");
+            if (handle.IsInvalid) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
             return new NamedPipeServerStream(PipeDirection.InOut, true, false, handle);
         } finally { pinned.Free(); }
     }
@@ -130,16 +228,20 @@ sealed class ManagedBackup : ServiceBase {
             while (!stopping) {
                 try {
                     pipe.WaitForConnection();
-                    using (var timeout = new Timer(delegate { try { pipe.Disconnect(); } catch { } }, null, 60000, Timeout.Infinite)) {
+                    // The initial probe already has the service startup deadline.
+                    using (var timeout = new Timer(delegate { try { pipe.Disconnect(); } catch { } }, null, ready ? 60000 : Timeout.Infinite, Timeout.Infinite)) {
                         var request = Read(pipe, 65536);
+                        if (!ready) Phase("identify listener probe");
                         string actor = null;
                         pipe.RunAsClient(delegate { actor = WindowsIdentity.GetCurrent(true).User.Value; });
                         if (String.IsNullOrEmpty(actor)) throw new UnauthorizedAccessException();
                         if (!ready) {
                             if (actor != self || request != BuildInfo.Handshake) throw new UnauthorizedAccessException();
+                            Phase("worker version handshake");
                             Write(worker.StandardInput.BaseStream, request);
                             var reply = Read(worker.StandardOutput.BaseStream, 256);
                             if (reply != request) throw new InvalidDataException();
+                            Phase("return listener probe");
                             ready = true;
                             Write(pipe, reply);
                             pipe.WaitForPipeDrain();
@@ -159,7 +261,10 @@ sealed class ManagedBackup : ServiceBase {
                         Write(pipe, response.Substring(prefix.Length));
                         pipe.WaitForPipeDrain();
                     }
-                } catch (Exception) { if (!stopping) Thread.Sleep(150); }
+                } catch (Exception e) {
+                    if (!ready && !stopping) LogFailure("listener failed during", e);
+                    if (!stopping) Thread.Sleep(150);
+                }
                 finally { try { if (pipe.IsConnected) pipe.Disconnect(); } catch { } }
             }
         }

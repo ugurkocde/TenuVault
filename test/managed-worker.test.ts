@@ -1,12 +1,13 @@
 import { generateKeyPairSync, randomBytes, randomUUID, sign } from "node:crypto"
 import { PassThrough, Readable } from "node:stream"
 import { managedHandshake } from "../src/shared/managed-backup"
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { expect, it } from "vitest"
 import { managedResult, readServiceUpdate, serveWorker, startWorker } from "../src/main/managed-backup/worker"
+import { startupError, workerStartupLog } from "../src/main/managed-backup/startup"
 import { workerTenant } from "../src/main/managed-backup/launch"
 import { CopyQueue } from "../src/main/managed-backup/copies"
 import { localStorageAccountName } from "../src/shared/constants"
@@ -17,6 +18,29 @@ it("accepts only a canonical tenant and no worker configuration switches", () =>
   expect(workerTenant(argv)).toBe(tenant)
   for (const extra of ["--hidden", "--user-data-dir=test", "--scheduled-run"]) expect(() => workerTenant([...argv, extra])).toThrow()
   expect(() => workerTenant([...argv.slice(0, 2), "../other"])).toThrow()
+})
+
+it("records only safe startup messages and stops logging once requests can arrive", () => {
+  const root = mkdtempSync(join(tmpdir(), "tv-service-test-"))
+  try {
+    const log = workerStartupLog()
+    const file = join(root, "worker-startup.log")
+    writeFileSync(file, "x".repeat(32768))
+    log.verified(root)
+    log.mark("whenReady")
+    const error = Object.assign(new SyntaxError("Invalid deployment: " + tenant), { code: "EACCES", name: tenant })
+    log.failed(error)
+    log.mark("ready")
+    const lines = readFileSync(file, "utf8")
+    expect(lines).toContain("SyntaxError EACCES Invalid startup data")
+    expect(lines).toContain("whenReady")
+    expect(lines).not.toContain(tenant)
+    expect(lines.length).toBeLessThan(512)
+    log.failed(new Error("Service key unavailable"))
+    expect(readFileSync(file, "utf8")).toBe(lines)
+    expect(startupError(new Error("Incompatible service host"))).toBe("Error Incompatible service host")
+    expect(startupError({ code: tenant, message: tenant })).toBe("Error Worker initialization failed")
+  } finally { rmSync(root, { force: true, recursive: true }) }
 })
 
 it("reads the latest update beside the host even when a failed update leaves the worker running", () => {
@@ -86,13 +110,18 @@ it("checks host versions before opening state and frames worker responses on std
   try {
     writeFileSync(join(root, "deployment.json"), "{}")
     const key = "TVS1 " + randomBytes(32).toString("base64") + "\n"
+    const phases: string[] = []
     const call = (version: string, output: PassThrough) => serveWorker(tenant, root, "1.0", [],
       Readable.from([key, managedHandshake(version) + "\n", "1 S-1-5-21 " +
-        Buffer.from(JSON.stringify({ request: { action: "read" } })).toString("base64") + "\n"]), output)
+        Buffer.from(JSON.stringify({ request: { action: "read" } })).toString("base64") + "\n"]), output, phase => phases.push(phase))
     await expect(call("2.0", new PassThrough())).rejects.toThrow("Incompatible")
+    expect(phases).toEqual(["waiting for key", "key received", "waiting for handshake", "handshake"])
+    phases.length = 0
+    await expect(serveWorker(tenant, root, "1.0", [], Readable.from([]), new PassThrough())).rejects.toThrow("Host closed input")
     expect(existsSync(join(root, "managed.sqlite"))).toBe(false)
     const output = new PassThrough()
     await call("1.0", output)
+    expect(phases).toEqual(["waiting for key", "key received", "waiting for handshake", "handshake", "ready"])
     const frames = output.read().toString().trim().split("\n")
     expect(frames.slice(0, 2)).toEqual(["TVS1 READY", managedHandshake("1.0")])
     expect(frames[2]).toMatch(/^1 /)
