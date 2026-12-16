@@ -3,7 +3,7 @@ title: "Network connections and data flows"
 description: Every outbound connection TenuVault makes, what it sends, and what happens if you block it.
 ---
 
-TenuVault connects to three groups of services: Microsoft (for your tenant and storage), tenuvault.com (for license checks, the capture check of App Backup, feedback you choose to send, setup diagnostics a new install chooses to share and, on Pro and MSP, CIS Benchmarks content) and GitHub (for updates and baseline content), plus any notification webhook you configure yourself. This page lists every destination and exactly what is sent to it, so you can review the data flows and configure your firewall or proxy.
+TenuVault connects to Microsoft for your tenant and storage, tenuvault.com for app services, GitHub for updates and baseline content, and notification destinations you configure. [Hosted settings sync](#hosted-settings-sync) is **optional and off by default for each tenant**. Use the destinations below to review the data flows and configure your firewall or proxy.
 
 Remote services use HTTPS on TCP port 443. The optional [Local MCP server](#local-mcp-access) listens on the loopback interface of this computer only. During browser sign-in, Microsoft redirects your browser to `http://localhost` on your own machine, where TenuVault receives the sign-in result.
 
@@ -19,6 +19,7 @@ Remote services use HTTPS on TCP port 443. The optional [Local MCP server](#loca
 | Hosts under `manage.microsoft.com`: one that the Intune agent on the PC discovered, one that Intune returns | [App Backup](#app-backup), only when you capture an installer on an enrolled Windows PC: Intune's device content service and the installer download | Yes, between your PC and Microsoft. The selected app's ID, version and name and this PC's Intune device identity go out, the encrypted installer comes back |
 | A storage account under `blob.core.windows.net` that Intune returns, not your own storage account | [App Backup](#app-backup), only for **Restore to tenant**: upload of the installer to the address Intune created for it | Yes, the installer, encrypted on your machine before the upload |
 | `www.tenuvault.com` | License checks and, on Pro and MSP, CIS Benchmarks content | No configuration or backups. Tenant ID, installation ID and license details only |
+| `www.tenuvault.com/api/desktop-settings` | [Hosted settings sync](#hosted-settings-sync) | Sign-in proof and installation details on lookup. Selected app and tenant settings are uploaded only once an eligible admin enables sharing. |
 | `www.tenuvault.com/api/desktop-feedback` | Feedback, only when you click **Send feedback** | Your answers, an optional reply-to email, app version, operating system, plan and, when known, the page name. A screenshot of the window only if you tick it, which may show tenant, policy or user names |
 | `www.tenuvault.com/api/desktop-events` | [Setup diagnostics](#setup-diagnostics), only on a new install that chose to share them, for 30 days after you agree | No. Setup steps, Microsoft error codes, app version, operating system and a random ID that links the steps. The ID is deleted from your computer after 30 days, and the events are deleted from tenuvault.com after 180 days |
 | `www.tenuvault.com/api/app-backup/capture-policy` | [Capture check](#capture-check) of App Backup, on Windows, each time you start an installer capture | No. One random value made for that request. No Microsoft token, tenant ID, license key or installation ID |
@@ -159,7 +160,17 @@ As with any web request, the service also sees your public IP address. It uses i
 
 ### What is never sent
 
-Tenant configuration, backups, policy names, device or user records from your tenant, access tokens, refresh tokens and your backup recovery key are never sent to tenuvault.com, with one opt-in exception: feedback you choose to send, that is the text you write and, only if you tick it, a screenshot that may show tenant, policy or user names (see [Feedback](#feedback) below). This is separate from your own sign-in: license requests can carry a Microsoft ID token with your own name and user principal name, as described above, which the licensing service verifies and does not store.
+License requests exclude policy and backup contents, directory records, Microsoft access and refresh tokens, and backup recovery keys. A Microsoft ID token can include your own name and user principal name. Feedback you choose to send can include whatever you write or show in an attached screenshot. [Hosted settings sync](#hosted-settings-sync) has its own data flow.
+
+### Hosted settings sync
+
+**Optional and off by default for each tenant.** TenuVault calls `https://www.tenuvault.com/api/desktop-settings` when it checks at sign-in for an existing shared setup. The lookup can happen before anyone enables sharing. Upload starts only when an eligible admin enables sharing. After that, eligible admins who sign in to the same tenant automatically receive the settings, including the same admin on a new device, unless the profile has opted out.
+
+* **Requests.** Lookup, write and delete send Microsoft sign-in proof (a short-lived ID token, also used as public-client proof where applicable), a random installation ID, operating system and app version. A request can include the tenant ID hash. The ID token contains the tenant ID and app registration's client ID and can include identity claims. The service verifies the tenant and registered app against the tenant's shared license or trial. Writes also send the expected revision and the settings.
+* **Settings.** Retention, keep-running and automatic update preferences, appearance, PDF branding (including logo, colors and text), enabled services, backup scope and schedule, alert rules, change-watcher options and Teams card layout. Alert rules can include names and filters entered by admins, such as policy, setting or actor names and destination labels and types. Destination addresses, webhooks and credentials are excluded.
+* **Azure details.** Storage account name, subscription ID, resource group and location. Runbook configuration can include the tenant and subscription IDs, resource group, Automation, storage and Key Vault names, and schedule details. These settings carry resource identifiers. Backup contents, local paths, Microsoft access and refresh tokens, keys and credentials are excluded.
+* **Stored.** TenuVault's Supabase database in Ireland (EU, AWS eu-west-1) holds the current settings document, keyed by tenant ID hash, with its revision, update time and last writer's installation ID. A shared desktop schedule can carry the owning installation ID and when it took ownership. The TenuVault service can read the stored settings.
+* **Stop.** Turning off the switch opts out the current profile. Confirming **Stop sharing for everyone…** deletes the live shared settings for the tenant. Both actions keep local copies.
 
 ### Feedback
 

@@ -89,10 +89,10 @@ export function HostedSettingsCard({ active, requestedTenant }: { active: boolea
 
   return (
     <Card id="hosted-settings" className="scroll-mt-4">
-      <CardHeader>
+      <CardHeader className="py-4">
         <CardTitle>Share settings with your tenant&apos;s admins</CardTitle>
       </CardHeader>
-      <CardContent className="space-y-4">
+      <CardContent className="space-y-3 pb-4">
         {tenant && tenants.length > 1 && <div className="flex flex-wrap items-center gap-2 text-sm">
           <label htmlFor={tenantSelectId} className="font-medium">Tenant</label>
           <select id={tenantSelectId} className="min-w-0 max-w-full rounded-lg border bg-background px-2 py-1 text-foreground" value={tenant.id} onChange={(event) => setSelection(event.target.value)}>
@@ -100,10 +100,11 @@ export function HostedSettingsCard({ active, requestedTenant }: { active: boolea
           </select>
         </div>}
         <div className="@container">
-          <div className="grid gap-3 @min-[680px]:grid-cols-2">
-            <section className="space-y-3 rounded-xl border p-4">
+          <div className="grid gap-2 @min-[680px]:grid-cols-2">
+            <section className="space-y-2 rounded-xl border px-4 py-3">
               <h3 className="text-sm font-semibold">Hosted by TenuVault</h3>
-              <p className="text-sm text-muted-foreground">TenuVault stores your shared settings and applies them when other admins sign in to this tenant.</p>
+              <p className="text-sm text-muted-foreground"><strong>Optional and off by default for each tenant.</strong> TenuVault checks for shared settings at sign-in. The first upload happens after an admin turns on sharing.</p>
+              <p className="text-sm text-muted-foreground">Settings apply automatically when admins sign in to the same tenant, including when you sign in on a new device. Turn off the switch to stop syncing in this profile.</p>
               {tenantId && api ? <>
                 <div className="flex items-center justify-between gap-3">
                   <span className="text-sm font-medium">{SYNC_LABEL}</span>
@@ -125,7 +126,7 @@ export function HostedSettingsCard({ active, requestedTenant }: { active: boolea
                 </div> : null}
               </> : <p className="text-sm text-muted-foreground">Sign in to a tenant to share settings.</p>}
             </section>
-            <section className="space-y-3 rounded-xl border p-4">
+            <section className="space-y-2 rounded-xl border px-4 py-3">
               <h3 className="text-sm font-semibold">Customer-controlled: Import and export</h3>
               <p className="text-sm text-muted-foreground">You keep the settings file and send it to other admins yourself.</p>
               <Button asChild size="sm" variant="outline">
@@ -140,8 +141,9 @@ export function HostedSettingsCard({ active, requestedTenant }: { active: boolea
           </div>
         </div>
         <ul className="space-y-1 text-sm text-muted-foreground">
-          <li><span className="font-medium text-foreground">Shared.</span> App preferences, appearance, PDF branding, services, what is backed up, notification rules and display settings, Azure storage account details, runbook setup, and the backup schedule (run by one admin&apos;s TenuVault).</li>
-          <li><span className="font-medium text-foreground">Stays on each computer.</span> Sign-ins, keys, credentials, notification destinations and secrets, start at login, nightly builds, and local storage.</li>
+          <li><span className="font-medium text-foreground">Shared.</span> App preferences, PDF branding, services, backup and alert settings, and Azure storage and runbook details.</li>
+          <li><span className="font-medium text-foreground">Excluded.</span> Backup contents, keys, credentials, alert addresses and secrets, local paths, start at login, and nightly builds.</li>
+          <li>TenuVault stores these settings in Ireland (EU) and can read them.</li>
         </ul>
       </CardContent>
       <Dialog open={active && Boolean(confirmation)} onOpenChange={(open) => { if (!open) setConfirmation(undefined) }}>
@@ -150,7 +152,7 @@ export function HostedSettingsCard({ active, requestedTenant }: { active: boolea
             <DialogTitle>{confirmation?.action === "claim" ? "Run the shared schedule here?" : "Stop sharing for everyone in this tenant?"}</DialogTitle>
             <DialogDescription>{confirmation?.action === "claim"
               ? "The schedule will stop running on the other admin’s TenuVault. This profile will become the schedule owner."
-              : "TenuVault will delete the shared settings for this tenant. Settings already applied on each computer will stay there."}</DialogDescription>
+              : "TenuVault will delete the settings it stores for this tenant. Settings already applied on each computer stay there."}</DialogDescription>
           </DialogHeader>
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => setConfirmation(undefined)}>Cancel</Button>

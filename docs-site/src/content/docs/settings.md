@@ -7,7 +7,7 @@ description: Every control on the Settings page, what it does and when to use it
 
 Choose a section in the list on the left to open it: **Sign-in**, **Services and permissions**, **Storage and recovery**, **Background backups**, **Notifications**, **PDF branding**, **Import and export**, **Updates**, **Appearance** and **About**. One section shows at a time, starting with **Sign-in**. When no tenant on this computer is on Pro or MSP, **Notifications** and **PDF branding** carry a **Pro** badge in the list; both sections still open. **Notifications** links to the [Alerts](/notifications/) page in the sidebar, where alerts, channels, change watching and deliveries are set up. On a narrow window the list becomes a row above the section.
 
-Except for shared Windows schedules, settings apply to this profile. Other admins who use TenuVault have their own settings. To give another admin the same settings, or to keep a copy of yours, use [Import and export](#import-and-export).
+Settings generally apply to this profile. [Hosted settings sync](#hosted-settings-sync) is **optional and off by default for each tenant**. Use [Import and export](#import-and-export) to share a settings file yourself or keep a copy.
 
 ## Appearance
 
@@ -237,6 +237,18 @@ Branded reports are fully white label: they carry no TenuVault name or logo. Wha
   <figcaption>PDF branding previews the report cover alongside company, logo and color controls. Default preview; no customer branding. Select the image to view it full size.</figcaption>
 </figure>
 
+## Hosted settings sync
+
+**Optional and off by default for each tenant.** TenuVault looks for shared settings at sign-in on profiles that have not opted out. That lookup can happen before sharing is enabled. Settings upload starts when an eligible admin turns on **Sync settings with other admins in this tenant** under **Settings** > **Import and export**. Select the tenant first if you have more than one.
+
+Once enabled, eligible admins who sign in to the same tenant automatically receive shared settings unless they have opted out in that profile. This includes the admin who enabled sharing when they sign in on a new device. The service verifies the tenant and that the sign-in used an app registration associated with the tenant's shared TenuVault license or tenant trial. Each admin still needs their own access to the Azure resources in the shared setup. One TenuVault installation owns the shared desktop schedule.
+
+Sync shares retention, keep-running and automatic update preferences, appearance, PDF branding (including logo and text), services, backup scope and schedule, alert rules and display settings, and Azure storage and runbook configuration. The Azure details can include resource names, subscription IDs and the tenant ID in the runbook configuration. Backup contents, credentials and keys, alert destination addresses and secrets, local paths, start at login and nightly builds are excluded.
+
+TenuVault stores the shared settings in its Supabase database in Ireland (EU, AWS eu-west-1). The TenuVault service can read them. [See the exact data sent and stored](/security/data-flows/#hosted-settings-sync).
+
+Turn the switch off to opt out in this profile. Other participating profiles can keep syncing. To delete the live shared settings for the tenant, select **Stop sharing for everyone…** and confirm **Stop sharing**. Both actions leave settings already applied to computers in place.
+
 ## Import and export
 
 **Import and export** saves the settings of this computer and of your tenants in a readable JSON file, and applies such a file on another computer, or on this one again later. Use it to set up another admin's TenuVault the same way, or to keep a backup of your configuration. Import and export is available on every plan.
@@ -343,7 +355,7 @@ Stable installs follow stable by default. Enable **Get nightly builds** to recei
 | Item | Shows |
 | --- | --- |
 | Version | **TenuVault Desktop &lt;version&gt;** |
-| Network summary | Which services TenuVault talks to: Microsoft for sign-in, Graph and Azure; GitHub for the Open Intune Baseline catalog and updates; tenuvault.com for license checks, for the [capture check](/security/data-flows/#capture-check) before each App Backup installer capture, for feedback you choose to send and, on new installs that share them, for [setup diagnostics](/security/data-flows/#setup-diagnostics). No tenant configuration or backup is ever sent to TenuVault, apart from feedback you choose to send: the text you write and, only if you tick it, a screenshot that may show tenant, policy or user names. |
+| Network summary | Which services TenuVault talks to: Microsoft for sign-in, Graph and Azure, GitHub for the Open Intune Baseline catalog and updates, and tenuvault.com for license checks, [hosted settings sync](/security/data-flows/#hosted-settings-sync), the [capture check](/security/data-flows/#capture-check), feedback you choose to send and [setup diagnostics](/security/data-flows/#setup-diagnostics) on new installs that share them. Backup contents are excluded from hosted settings sync. |
 | **License** | Opens the License page. See [Activate and manage your license](/licensing/manage/). |
 | **Website and support** | Opens [tenuvault.com/desktop](https://tenuvault.com/desktop) in your browser. |
 

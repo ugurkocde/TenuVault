@@ -37,6 +37,13 @@ it("shows off, syncing, synced and retryable error states for the tenant", async
   const status = container.querySelector('[aria-live="polite"]')!
   const toggle = container.querySelector<HTMLInputElement>('[role="switch"]')!
   expect(toggle.checked).toBe(false)
+  expect(container.querySelector("strong")?.textContent).toBe("Optional and off by default for each tenant.")
+  expect(container.textContent).toContain("TenuVault checks for shared settings at sign-in.")
+  expect(container.textContent).toContain("The first upload happens after an admin turns on sharing.")
+  expect(container.textContent).toContain("Settings apply automatically when admins sign in to the same tenant, including when you sign in on a new device.")
+  expect(container.textContent).toContain("Turn off the switch to stop syncing in this profile.")
+  expect(container.textContent).toContain("TenuVault stores these settings in Ireland (EU) and can read them.")
+  expect(container.textContent).toContain("Excluded. Backup contents, keys, credentials")
   expect(status.textContent).toContain("Sync is off in this profile")
   await act(async () => toggle.click())
   expect(bridge.hostedSettings.setEnabled).toHaveBeenCalledWith(TENANT, true)
@@ -50,6 +57,18 @@ it("shows off, syncing, synced and retryable error states for the tenant", async
   expect(status.textContent).toContain("Could not reach TenuVault.")
   await act(async () => status.querySelector("button")!.click())
   expect(bridge.hostedSettings.retry).toHaveBeenCalledWith(TENANT)
+  await act(async () => toggle.click())
+  expect(bridge.hostedSettings.setEnabled).toHaveBeenCalledWith(TENANT, false)
+  expect(bridge.hostedSettings.stopSharing).not.toHaveBeenCalled()
+  act(() => publish({ ...off, sharing: true }))
+  const stop = container.querySelector<HTMLButtonElement>('[aria-label="Stop sharing for everyone in this tenant"]')!
+  await act(async () => stop.click())
+  const dialog = document.querySelector('[role="dialog"]')!
+  expect(dialog.textContent).toContain("TenuVault will delete the settings it stores for this tenant.")
+  expect(dialog.textContent).toContain("Settings already applied on each computer stay there.")
+  const confirm = [...dialog.querySelectorAll("button")].find(node => node.textContent === "Stop sharing")!
+  await act(async () => confirm.click())
+  expect(bridge.hostedSettings.stopSharing).toHaveBeenCalledWith(TENANT)
 })
 
 const storage = { kind: "azure" as const, storageAccountName: "stdemobackups", resourceGroupName: "rg-demo-backup",
