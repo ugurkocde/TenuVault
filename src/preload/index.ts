@@ -220,6 +220,7 @@ const bridge: TenuVaultPreloadBridge = {
     setEnabled: (tenant, enabled) => invoke("hostedSettings:setEnabled", tenant, enabled),
     sync: (tenant) => invoke("hostedSettings:sync", tenant),
     retry: (tenant) => invoke("hostedSettings:retry", tenant),
+    claimSchedule: (tenant) => invoke("hostedSettings:claimSchedule", tenant, true),
     stopSharing: (tenant) => invoke("hostedSettings:stopSharing", tenant, true),
     onChanged: (listener) => subscribe("hostedSettings:changed", listener),
     onApplied: (listener) => subscribe("hostedSettings:applied", listener),

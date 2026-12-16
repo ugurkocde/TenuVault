@@ -1,15 +1,17 @@
 import { generateKeyPairSync } from "node:crypto"
 import { afterEach, describe, expect, it, vi } from "vitest"
+import { BackupScheduler } from "../src/main/backup/scheduler"
+import { cloudTenantKey } from "../src/shared/cloud-backup"
 import { BackupScopes } from "../src/main/backup/scopes"
 import { DOMAINS } from "../src/main/features/domains"
 import { rulesOf } from "../src/main/features/notifications/service"
-import { HostedSettingsClient } from "../src/main/hosted-settings/client"
+import { HostedSettingsClient, invalidSettings } from "../src/main/hosted-settings/client"
 import { HostedSettingsSync } from "../src/main/hosted-settings/service"
 import { LicenseService } from "../src/main/license/service"
 import { PdfBrandingStore, validateBranding } from "../src/main/pdf-branding"
 import { Preferences } from "../src/main/preferences"
 import { ModuleSettings } from "../src/main/services/settings"
-import { SettingsTransfer } from "../src/main/settings-transfer/service"
+import { InvalidHostedDocument, SettingsTransfer } from "../src/main/settings-transfer/service"
 import { TENUVAULT_CLIENT_ID } from "../src/shared/tenant-connection"
 import type { HostedSettingsDocument } from "../src/shared/hosted-settings"
 import type { AppearanceSetting } from "../src/shared/settings-transfer"
@@ -18,7 +20,9 @@ import { memoryStore } from "./helpers"
 
 const BASE = "https://settings.example.test"
 const DATE = "2026-12-01T10:00:00Z"
-const PROOF = { installId: "install", os: "win32", appVersion: "1.0", publicClientProof: "proof", tenantIdHash: "hash" }
+const INSTALL = "00000000-1111-4222-8333-000000000001"
+const OTHER_INSTALL = "00000000-1111-4222-8333-000000000002"
+const PROOF = { installId: INSTALL, os: "win32", appVersion: "1.0", publicClientProof: "proof", tenantIdHash: "hash" }
 const rule = { title: "Backup alerts", enabled: true, eventTypes: ["backup.failed"], minSeverity: "warning", mode: "immediate", channels: [{ kind: "webhook", title: "Local destination" }] }
 const shared = (days = 90): HostedSettingsDocument => ({
   app: { appearance: "dark", preferences: { retentionDays: days, keepRunningInTray: false, autoUpdate: false }, pdfBranding: { companyName: "Example branding" } },
@@ -27,6 +31,15 @@ const shared = (days = 90): HostedSettingsDocument => ({
 const read = (settings: HostedSettingsDocument, revision = 2) => Response.json({ enabled: true, revision, updatedAt: DATE, settings })
 const disabled = () => Response.json({ enabled: false, revision: 0, updatedAt: null, settings: null })
 const written = (revision: number) => Response.json({ revision, updatedAt: DATE })
+const conflict = (settings: HostedSettingsDocument | null, revision: number) => Response.json({
+  error: "revision_conflict", revision, updatedAt: settings ? DATE : null, settings,
+}, { status: 409 })
+const schedule = { enabled: true, frequency: "weekly" as const, time: "03:00", weekday: 1, timeZone: "UTC" }
+const owned = (installId = OTHER_INSTALL) => ({
+  ...shared(), tenant: { ...shared().tenant, schedule, scheduleOwner: { installId, since: DATE } },
+})
+const storage = { kind: "azure" as const, storageAccountName: "backupstorage01", subscriptionId: TENANT_B, resourceGroupName: "backup-rg", location: "westeurope" }
+const runbook = { tenantId: TENANT_A, subscriptionId: TENANT_B, resourceGroup: "backup-rg", automationAccount: "backup-automation", storageAccount: storage.storageAccountName, linked: true, profile: "endpoint" }
 
 function profile(managed = false) {
   const store = memoryStore()
@@ -35,21 +48,41 @@ function profile(managed = false) {
   const scopes = new BackupScopes(store)
   const branding = new PdfBrandingStore(store, () => { throw new Error("No image expected") })
   const notifications = fakeDeps({ plans: { [TENANT_A]: "pro", [TENANT_B]: "pro" } })
-  const schedules = { list: vi.fn(() => []), set: vi.fn() }
+  let now = new Date("2026-12-07T01:00:00Z")
+  const run = vi.fn(async () => ({ status: "Completed" as const, message: "" }))
+  let mayRun = async (_tenant: string) => true
+  const scheduler = new BackupScheduler(store, run, undefined, () => now, undefined, undefined, undefined, undefined, undefined, (tenant) => mayRun(tenant))
+  const schedules = { list: () => scheduler.stored(), set: vi.fn((input: Parameters<typeof scheduler.set>[0]) => scheduler.set(input)),
+    pause: (input: Parameters<typeof scheduler.set>[0]) => { scheduler.set(input) }, remove: (id: string) => scheduler.remove(id) }
+  const access = {
+    storage: vi.fn(async () => {}),
+    runbook: vi.fn(async () => {}),
+    saveProfiles: (raw: string) => store.set("renderer.tenuvault_tenants", raw),
+  }
   const transfer = new SettingsTransfer({
-    store, preferences, modules, scopes, notifications, schedules,
+    store, preferences, modules, scopes, notifications, schedules, hostedAccess: access,
     autoUpdateManaged: () => managed,
-    branding: { get: () => branding.get(), set: (value) => branding.set(value), clear: () => branding.clear(), available: () => true, validate: validateBranding },
+    branding: { get: () => branding.get(), set: (value) => branding.set(value), clear: () => branding.clear(), available: () => true, validate: validateBranding, prepare: (value) => branding.prepare(value), savePrepared: (value) => branding.savePrepared(value) },
     plan: () => "pro", appVersion: "1.0",
   })
   let appearance: AppearanceSetting = "system"
   return {
-    store, preferences, modules, scopes, schedules, branding, notifications, transfer,
+    store, preferences, modules, scopes, schedules, branding, notifications, transfer, access, scheduler, run,
+    gate: (check: typeof mayRun) => { mayRun = check },
+    advance: () => { now = new Date("2026-12-07T04:00:00Z") },
     capture: (id: string) => transfer.exportHosted(id, appearance),
-    apply: (id: string, input: HostedSettingsDocument) => {
-      const applied = transfer.applyHosted(id, input, appearance)
-      appearance = applied.result.appearance ?? appearance
-      return applied
+    prepare: async (id: string, input: HostedSettingsDocument, installId: string, claim?: boolean) => {
+      try {
+        const apply = await transfer.prepareHosted(id, input, appearance, installId, claim)
+        return () => {
+          const applied = apply()
+          appearance = applied.result.appearance ?? appearance
+          return applied
+        }
+      } catch (error) {
+        if (error instanceof InvalidHostedDocument) throw invalidSettings()
+        throw error
+      }
     },
   }
 }
@@ -64,8 +97,9 @@ function signedInProfile(fetch: typeof globalThis.fetch, managed = false) {
     client: new HostedSettingsClient(BASE, fetch),
     account: (id) => accounts.get(id) ?? null,
     identity: async (id) => ({ ...PROOF, publicClientProof: accounts.get(id) ?? "" }),
-    capture: local.capture, apply: local.apply, changed, applied,
+    capture: local.capture, prepare: local.prepare, linkedCloud: (tenant) => local.transfer.linkedCloud(tenant), changed, applied,
   })
+  local.gate((tenant) => sync.canRunSchedule(tenant))
   return { ...local, sync, accounts, changed, applied }
 }
 
@@ -110,7 +144,7 @@ describe("the hosted settings client", () => {
     expect(await license.hostedSettingsIdentity(TENANT_A, () => true)).toBeNull()
   })
 
-  it.each([[400, "invalid"], [401, "sign-in"], [413, "too-large"], [503, "unavailable"], [0, "offline"]])("classifies HTTP %s or offline", async (status, kind) => {
+  it.each([[400, "invalid"], [401, "sign-in"], [403, "not-licensed"], [413, "too-large"], [503, "unavailable"], [0, "offline"]])("classifies HTTP %s or offline", async (status, kind) => {
     const client = new HostedSettingsClient(BASE, async () => {
       if (!status) throw new TypeError("fetch failed")
       return Response.json({}, { status })
@@ -126,8 +160,6 @@ describe("hosted sync", () => {
     Object.assign(settings.tenant, {
       tenantId: TENANT_B,
       connection: { clientId: TENANT_B, clientSecret: "private" },
-      schedule: { frequency: "daily", enabled: true },
-      cloudBackup: { automationAccount: "private" },
       notifications: { channels: [{ url: "https://secret.example.test" }], rules: [{ ...rule, token: "secret", channels: [{ ...rule.channels[0], url: "https://secret.example.test", password: "secret" }] }] },
     })
     const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async () => read(settings))
@@ -170,8 +202,8 @@ describe("hosted sync", () => {
     expect(payload).toMatchObject({ action: "write", expectedRevision: 0, publicClientProof: "a-proof", settings: {
       app: { preferences: { retentionDays: 60 } }, tenant: { notifications: { rules: [{ channels: rule.channels }] } },
     } })
-    expect(JSON.stringify(payload)).not.toMatch(/tenantId"|private|secret|startAtLogin|nightlyUpdates|closedAppBackups|connection|schedule|cloudBackup|clientId/)
-    expect(local.schedules.list).not.toHaveBeenCalled()
+    expect(JSON.stringify(payload)).not.toMatch(/tenantId"|private|secret|startAtLogin|nightlyUpdates|closedAppBackups|connection|clientId/)
+    expect(payload.settings.tenant).toMatchObject({ storage: null, cloudBackup: null, schedule: null })
   })
 
   it("applies the 409 winner, replaces stale alert rules and sends no second write", async () => {
@@ -228,6 +260,175 @@ describe("hosted sync", () => {
     await local.sync.stopSharing(TENANT_A)
     expect(JSON.parse(String(fetch.mock.calls[1]?.[1]?.body))).toMatchObject({ action: "delete", publicClientProof: "a-proof" })
     expect(local.sync.state(TENANT_A)).toMatchObject({ enabled: false, sharing: false, phase: "idle" })
+  })
+
+  it("enables by adopting an existing shared document without publishing local settings", async () => {
+    const fetch = vi.fn(async () => read(shared(105)))
+    const local = signedInProfile(fetch)
+    local.accounts.set(TENANT_A, "proof")
+    local.preferences.set({ retentionDays: 70 })
+    await local.sync.setEnabled(TENANT_A, true)
+    expect(local.preferences.get().retentionDays).toBe(105)
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(local.sync.state(TENANT_A)).toMatchObject({ enabled: true, phase: "synced" })
+  })
+
+  it("turns sync off without retrying when a pending write conflicts with a deleted row", async () => {
+    vi.useFakeTimers()
+    const fetch = vi.fn<typeof globalThis.fetch>()
+      .mockImplementationOnce(async () => read(shared()))
+      .mockImplementationOnce(async () => conflict(null, 0))
+    const local = signedInProfile(fetch)
+    local.accounts.set(TENANT_A, "proof")
+    await local.sync.signedIn(TENANT_A)
+    local.preferences.set({ retentionDays: 80 })
+    local.sync.localChanged()
+    await vi.advanceTimersByTimeAsync(8000)
+    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(local.preferences.get().retentionDays).toBe(80)
+    expect(local.sync.state(TENANT_A)).toMatchObject({ enabled: false, sharing: false, phase: "idle", notice: "Sharing was stopped for this tenant" })
+  })
+
+  it.each([[403, "not-available"], [401, "idle"], [503, "idle"]])("discovers HTTP %s quietly in a fresh profile", async (status, phase) => {
+    const local = signedInProfile(async () => Response.json({}, { status }))
+    local.accounts.set(TENANT_A, "proof")
+    await local.sync.signedIn(TENANT_A)
+    expect(local.sync.state(TENANT_A)).toMatchObject({ enabled: false, sharing: false, phase, error: undefined })
+    expect(local.changed.mock.calls.map(([state]) => state.phase)).not.toContain("error")
+  })
+
+  it.each(["delete", "read"])("queues %s while a write is in flight", async (action) => {
+    let finishWrite!: (response: Response) => void
+    const write = new Promise<Response>((resolve) => { finishWrite = resolve })
+    const fetch = vi.fn<typeof globalThis.fetch>()
+      .mockImplementationOnce(async () => read(shared()))
+      .mockImplementationOnce(async () => write)
+      .mockImplementationOnce(async () => action === "delete" ? disabled() : read(shared(120), 4))
+    const local = signedInProfile(fetch)
+    local.accounts.set(TENANT_A, "proof")
+    await local.sync.signedIn(TENANT_A)
+    local.preferences.set({ retentionDays: 80 })
+    local.sync.localChanged()
+    // Start the pending write through a manual sync at the known revision.
+    fetch.mockReset()
+    fetch.mockImplementationOnce(async () => read(shared()))
+      .mockImplementationOnce(async () => write)
+      .mockImplementationOnce(async () => action === "delete" ? disabled() : read(shared(120), 4))
+    const running = local.sync.sync(TENANT_A)
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
+    if (action === "read") local.accounts.set(TENANT_A, "next-proof")
+    const queued = action === "delete" ? local.sync.stopSharing(TENANT_A) : local.sync.signedIn(TENANT_A)
+    finishWrite(written(3))
+    await Promise.all([running, queued])
+    expect(JSON.parse(String(fetch.mock.calls[2]?.[1]?.body))).toMatchObject({
+      action, publicClientProof: action === "read" ? "next-proof" : "proof",
+    })
+    expect(local.preferences.get().retentionDays).toBe(action === "read" ? 120 : 80)
+  })
+
+  it.each(["delete", "read"])("cancels the debounce when %s supersedes a pending edit", async (action) => {
+    vi.useFakeTimers()
+    const fetch = vi.fn<typeof globalThis.fetch>()
+      .mockImplementationOnce(async () => read(shared()))
+      .mockImplementationOnce(async () => action === "delete" ? disabled() : read(shared(120), 4))
+    const local = signedInProfile(fetch)
+    local.accounts.set(TENANT_A, "proof")
+    await local.sync.signedIn(TENANT_A)
+    local.preferences.set({ retentionDays: 80 })
+    local.sync.localChanged()
+    await (action === "delete" ? local.sync.stopSharing(TENANT_A) : local.sync.signedIn(TENANT_A))
+    await vi.advanceTimersByTimeAsync(8000)
+    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(JSON.parse(String(fetch.mock.calls[1]?.[1]?.body))).toMatchObject({ action })
+  })
+
+  it("rejects a structurally valid but undecodable logo before applying preferences", async () => {
+    // Structurally valid JPEG with a frame header. The injected logo decoder rejects its bytes.
+    const jpeg = Buffer.from("ffd8ffc0000b080001000101011100", "hex")
+    const settings = shared()
+    settings.app.pdfBranding = { companyName: "Example branding", logo: { dataUrl: `data:image/jpeg;base64,${jpeg.toString("base64")}` } }
+    const local = profile()
+    const before = local.preferences.get()
+    await expect(local.prepare(TENANT_A, settings, INSTALL)).rejects.toMatchObject({ kind: "invalid" })
+    expect(local.preferences.get()).toEqual(before)
+    expect(local.branding.get()).toBeNull()
+  })
+
+  it("publishes an owned schedule and strips the runbook tenant key and storage credentials", async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>().mockImplementationOnce(async () => disabled()).mockImplementationOnce(async () => written(1))
+    const local = signedInProfile(fetch)
+    local.accounts.set(TENANT_A, "proof")
+    local.scheduler.set({ tenantId: TENANT_A, ...schedule })
+    local.store.set("renderer.tenuvault_tenants", JSON.stringify([{ credentials: { tenantId: TENANT_A, appId: TENANT_B }, resources: { ...storage, resourceGroupLocation: storage.location, sas: "private", connectionString: "private" } }]))
+    local.store.set(`renderer.tenuvault_cloud_backup_${TENANT_A}`, JSON.stringify({ ...runbook, tenantKey: "private" }))
+    await local.sync.setEnabled(TENANT_A, true)
+    const { settings } = JSON.parse(String(fetch.mock.calls[1]?.[1]?.body))
+    expect(settings.tenant).toMatchObject({ storage, cloudBackup: runbook, schedule, scheduleOwner: { installId: INSTALL } })
+    expect(JSON.stringify(settings)).not.toMatch(/tenantKey|private|connectionString|sas/)
+  })
+
+  it("keeps inaccessible storage and runbook unchanged, then applies them after a successful check", async () => {
+    const settings = { ...shared(), tenant: { storage, cloudBackup: runbook } }
+    const local = signedInProfile(async () => read(settings))
+    local.accounts.set(TENANT_A, "proof")
+    const profiles = JSON.stringify([{ credentials: { tenantId: TENANT_A, appId: TENANT_B }, resources: { storageAccountName: "local-old" } }])
+    const cloudKey = `renderer.tenuvault_cloud_backup_${TENANT_A}`
+    local.store.set("renderer.tenuvault_tenants", profiles)
+    local.access.storage.mockRejectedValueOnce(new Error("No access"))
+    local.access.runbook.mockRejectedValueOnce(new Error("No access"))
+    await local.sync.signedIn(TENANT_A)
+    expect(local.sync.state(TENANT_A).needsAccess).toEqual({ storage: storage.storageAccountName, runbook: runbook.automationAccount })
+    expect(local.store.get("renderer.tenuvault_tenants")).toBe(profiles)
+    expect(local.store.get(cloudKey)).toBeNull()
+    await local.sync.sync(TENANT_A)
+    expect(local.sync.state(TENANT_A).needsAccess).toEqual({})
+    expect(JSON.parse(local.store.get(cloudKey)!)).toMatchObject({ ...runbook, tenantKey: cloudTenantKey(TENANT_A) })
+    expect(local.capture(TENANT_A).tenant.storage).toEqual(storage)
+  })
+
+  it("saves the other admin’s schedule disabled and takes ownership only after compare-and-set succeeds", async () => {
+    let finishClaim!: (response: Response) => void
+    const claimResponse = new Promise<Response>((resolve) => { finishClaim = resolve })
+    const fetch = vi.fn<typeof globalThis.fetch>().mockImplementationOnce(async () => read(owned())).mockImplementationOnce(async () => claimResponse)
+    const local = signedInProfile(fetch)
+    local.accounts.set(TENANT_A, "proof")
+    await local.sync.signedIn(TENANT_A)
+    expect(local.scheduler.stored()[0]).toMatchObject({ ...schedule, enabled: false })
+    expect(local.sync.state(TENANT_A).otherScheduleOwnerSince).toBe(DATE)
+    const claim = local.sync.claimSchedule(TENANT_A)
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
+    expect(local.scheduler.stored()[0]?.enabled).toBe(false)
+    expect(JSON.parse(String(fetch.mock.calls[1]?.[1]?.body))).toMatchObject({
+      action: "write", expectedRevision: 2, settings: { tenant: { scheduleOwner: { installId: INSTALL } } },
+    })
+    finishClaim(written(3))
+    await claim
+    expect(local.scheduler.stored()[0]?.enabled).toBe(true)
+    expect(local.sync.state(TENANT_A).otherScheduleOwnerSince).toBeUndefined()
+  })
+
+  it("applies the winning schedule after a takeover conflict", async () => {
+    const local = signedInProfile(vi.fn<typeof globalThis.fetch>()
+      .mockImplementationOnce(async () => read(owned()))
+      .mockImplementationOnce(async () => conflict(owned(), 3)))
+    local.accounts.set(TENANT_A, "proof")
+    await local.sync.signedIn(TENANT_A)
+    await local.sync.claimSchedule(TENANT_A)
+    expect(local.scheduler.stored()[0]?.enabled).toBe(false)
+    expect(local.applied).toHaveBeenLastCalledWith(expect.objectContaining({ reason: "conflict" }))
+  })
+
+  it.each(["moved", "linked", "owned"])("checks authority at runtime for a %s schedule", async (state) => {
+    let document = owned(INSTALL)
+    const local = signedInProfile(async () => read(document))
+    local.accounts.set(TENANT_A, "proof")
+    await local.sync.signedIn(TENANT_A)
+    if (state === "moved") document = owned()
+    if (state === "linked") Object.assign(document.tenant, { cloudBackup: runbook })
+    local.advance()
+    const checked = local.scheduler.tick()
+    await checked
+    expect(local.run).toHaveBeenCalledTimes(state === "owned" ? 1 : 0)
   })
 
   it("keeps tenant documents separate when another tenant's app preferences are pulled", async () => {

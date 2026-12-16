@@ -7,14 +7,19 @@ export interface HostedSettingsDocument {
   tenant: Record<string, unknown>
 }
 
-export type HostedSettingsErrorKind = "sign-in" | "offline" | "unavailable" | "too-large" | "invalid" | "local"
+export type HostedSettingsErrorKind = "sign-in" | "offline" | "unavailable" | "too-large" | "invalid" | "local" | "not-licensed"
+
+export interface ScheduleOwner { installId: string; since: string }
 
 export interface HostedSettingsState {
   tenantId: string
   enabled: boolean
   sharing: boolean
-  phase: "idle" | "syncing" | "synced" | "error"
+  phase: "idle" | "syncing" | "synced" | "error" | "not-available"
   updatedAt?: string
+  notice?: string
+  otherScheduleOwnerSince?: string
+  needsAccess?: { storage?: string; runbook?: string }
   error?: { kind: HostedSettingsErrorKind; message: string }
 }
 
@@ -30,6 +35,7 @@ export interface HostedSettingsBridge {
   setEnabled: (tenantId: string, enabled: boolean) => Promise<void>
   sync: (tenantId: string) => Promise<void>
   retry: (tenantId: string) => Promise<void>
+  claimSchedule: (tenantId: string) => Promise<void>
   stopSharing: (tenantId: string) => Promise<void>
   onChanged: (listener: (state: HostedSettingsState) => void) => () => void
   onApplied: (listener: (event: HostedSettingsApplied) => void) => () => void

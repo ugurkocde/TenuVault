@@ -22,7 +22,8 @@ export function HostedSettingsStatus({ state, onRetry }: { state: HostedSettings
   return (
     <div role="status" aria-live="polite" className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground">
       {!state && "Checking sync status…"}
-      {state?.phase === "idle" && <><span className="size-2 shrink-0 rounded-full bg-muted-foreground" aria-hidden="true" />{state.enabled ? "Waiting to sync" : "Sync is off in this profile"}</>}
+      {state?.phase === "idle" && <><span className="size-2 shrink-0 rounded-full bg-muted-foreground" aria-hidden="true" />{state.notice ?? (state.enabled ? "Waiting to sync" : "Sync is off in this profile")}</>}
+      {state?.phase === "not-available" && <span>Hosted sync is not available for this tenant. {state.notice}</span>}
       {state?.phase === "syncing" && <><Loader2 className="size-4 shrink-0 motion-safe:animate-spin" aria-hidden="true" />Synchronizing settings</>}
       {state?.phase === "synced" && <><span className="size-2 shrink-0 rounded-full bg-emerald-500" aria-hidden="true" /><span>Settings in sync{state.updatedAt && <> · updated <time dateTime={state.updatedAt}>{relativeTime(state.updatedAt, Math.max(now, Date.parse(state.updatedAt)))}</time></>}</span></>}
       {state?.phase === "error" && <>
@@ -42,7 +43,7 @@ export function HostedSettingsCard({ active }: { active: boolean }) {
   const tenantId = tenant?.id
   const tenantSelectId = useId()
   const [statuses, setStatuses] = useState<Record<string, HostedSettingsState>>({})
-  const [confirmation, setConfirmation] = useState<string>()
+  const [confirmation, setConfirmation] = useState<{ tenantId: string; action: "stop" | "claim" }>()
   const [busy, setBusy] = useState<string>()
   const state = tenantId ? statuses[tenantId] : undefined
   const api = bridge.hostedSettings
@@ -93,46 +94,70 @@ export function HostedSettingsCard({ active }: { active: boolean }) {
             {tenants.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
           </select>
         </div>}
-        {tenantId && api ? <div className="space-y-2 rounded-xl border p-3 sm:p-4">
-          <div className="flex items-center justify-between gap-3">
-            <span className="text-sm font-medium">{SYNC_LABEL}</span>
-            <Switch label={SYNC_LABEL} checked={state?.enabled ?? false} disabled={!state || inFlight} onChange={(enabled) => void run(tenantId, () => api.setEnabled(tenantId, enabled))} />
+        <div className="@container">
+          <div className="grid gap-3 @min-[680px]:grid-cols-2">
+            <section className="space-y-3 rounded-xl border p-4">
+              <h3 className="text-sm font-semibold">Hosted by TenuVault</h3>
+              <p className="text-sm text-muted-foreground">TenuVault stores your shared settings and applies them when other admins sign in to this tenant.</p>
+              {tenantId && api ? <>
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-sm font-medium">{SYNC_LABEL}</span>
+                  <Switch label={SYNC_LABEL} checked={state?.enabled ?? false} disabled={!state || inFlight} onChange={(enabled) => void run(tenantId, () => api.setEnabled(tenantId, enabled))} />
+                </div>
+                <HostedSettingsStatus state={state} onRetry={() => void run(tenantId, () => api.retry(tenantId))} />
+                {state?.otherScheduleOwnerSince && <div className="space-y-1 text-sm text-muted-foreground">
+                  <p>Runs on another admin&apos;s TenuVault since <time dateTime={state.otherScheduleOwnerSince}>{new Date(state.otherScheduleOwnerSince).toLocaleDateString()}</time></p>
+                  <Button type="button" size="sm" variant="outline" disabled={!state.enabled || inFlight} onClick={() => setConfirmation({ tenantId, action: "claim" })}>Run the schedule here instead</Button>
+                </div>}
+                {(["storage", "runbook"] as const).map((part) => {
+                  const name = state?.needsAccess?.[part]
+                  return name && <div key={part} className="space-y-1 text-sm text-muted-foreground">
+                    <p>Shared {part === "storage" ? "storage account" : "runbook"} {name} needs access in this profile</p>
+                    <Button type="button" size="sm" variant="outline" disabled={!state.enabled || inFlight} onClick={() => void run(tenantId, () => api.sync(tenantId))}>Check again</Button>
+                  </div>
+                })}
+                {state?.enabled || state?.sharing ? <div className="flex flex-wrap items-center gap-2">
+                  <Button type="button" size="sm" variant="outline" disabled={!state.enabled || inFlight} onClick={() => void run(tenantId, () => api.sync(tenantId))}>Sync now</Button>
+                  {state.sharing && <Button type="button" size="sm" variant="ghost" className="h-auto min-h-8 max-w-full whitespace-normal text-left text-destructive" disabled={inFlight} aria-label="Stop sharing for everyone in this tenant" onClick={() => setConfirmation({ tenantId, action: "stop" })}>Stop sharing for everyone…</Button>}
+                </div> : null}
+              </> : <p className="text-sm text-muted-foreground">Sign in to a tenant to share settings.</p>}
+            </section>
+            <section className="space-y-3 rounded-xl border p-4">
+              <h3 className="text-sm font-semibold">Customer-controlled: Import and export</h3>
+              <p className="text-sm text-muted-foreground">You keep the settings file and send it to other admins yourself.</p>
+              <Button asChild size="sm" variant="outline">
+                <a href={`#${SETTINGS_FILE_SECTION_ID}`} onClick={(event) => {
+                  event.preventDefault()
+                  const section = document.getElementById(SETTINGS_FILE_SECTION_ID)
+                  section?.focus({ preventScroll: true })
+                  section?.scrollIntoView?.({ block: "start" })
+                }}>Go to Import and export</a>
+              </Button>
+            </section>
           </div>
-          <HostedSettingsStatus state={state} onRetry={() => void run(tenantId, () => api.retry(tenantId))} />
-        </div> : <p className="text-sm text-muted-foreground">Sign in to a tenant to share settings.</p>}
-        <p className="text-sm text-muted-foreground">TenuVault stores these settings for you and shares them with the other admins who sign in to this tenant. When they sign in, TenuVault applies them on their computer or Windows profile.</p>
+        </div>
         <ul className="space-y-1 text-sm text-muted-foreground">
-          <li><span className="font-medium text-foreground">Shared.</span> App preferences, appearance, PDF branding, services, what is backed up, and notification rules and display settings.</li>
-          <li><span className="font-medium text-foreground">Stays on each computer.</span> Connections, schedules, cloud backup, sign-ins, keys, notification destinations and credentials, start at login, and the nightly build setting.</li>
+          <li><span className="font-medium text-foreground">Shared.</span> App preferences, appearance, PDF branding, services, what is backed up, notification rules and display settings, Azure storage account details, runbook setup, and the backup schedule (run by one admin&apos;s TenuVault).</li>
+          <li><span className="font-medium text-foreground">Stays on each computer.</span> Sign-ins, keys, credentials, notification destinations and secrets, start at login, nightly builds, and local storage.</li>
         </ul>
-        <p className="text-sm text-muted-foreground">
-          Prefer to keep everything in your own hands? Use{" "}
-          <a href={`#${SETTINGS_FILE_SECTION_ID}`} className="font-medium text-foreground underline underline-offset-2" onClick={(event) => {
-            event.preventDefault()
-            const section = document.getElementById(SETTINGS_FILE_SECTION_ID)
-            section?.focus({ preventScroll: true })
-            section?.scrollIntoView?.({ block: "start" })
-          }}>Import and export</a>{" "}to send a settings file yourself.
-        </p>
-        {tenantId && api && <div className="flex flex-wrap items-center gap-2">
-          <Button type="button" size="sm" variant="outline" disabled={!state?.enabled || inFlight} onClick={() => void run(tenantId, () => api.sync(tenantId))}>Sync now</Button>
-          {state?.sharing && <Button type="button" size="sm" variant="ghost" className="h-auto min-h-8 max-w-full whitespace-normal text-left text-destructive" disabled={inFlight} onClick={() => setConfirmation(tenantId)}>Stop sharing for everyone in this tenant…</Button>}
-        </div>}
       </CardContent>
       <Dialog open={active && Boolean(confirmation)} onOpenChange={(open) => { if (!open) setConfirmation(undefined) }}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Stop sharing for everyone in this tenant?</DialogTitle>
-            <DialogDescription>TenuVault will delete the shared settings for {tenants.find(({ id }) => id === confirmation)?.name ?? "this tenant"}. Settings already applied on each computer will stay there.</DialogDescription>
+            <DialogTitle>{confirmation?.action === "claim" ? "Run the shared schedule here?" : "Stop sharing for everyone in this tenant?"}</DialogTitle>
+            <DialogDescription>{confirmation?.action === "claim"
+              ? "The schedule will stop running on the other admin’s TenuVault. This profile will become the schedule owner."
+              : "TenuVault will delete the shared settings for this tenant. Settings already applied on each computer will stay there."}</DialogDescription>
           </DialogHeader>
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => setConfirmation(undefined)}>Cancel</Button>
-            <Button type="button" variant="destructive" onClick={() => {
+            <Button type="button" variant={confirmation?.action === "claim" ? "default" : "destructive"} disabled={inFlight} onClick={() => {
               if (confirmation && api) {
-                void run(confirmation, () => api.stopSharing(confirmation))
+                const { tenantId, action } = confirmation
+                void run(tenantId, () => action === "claim" ? api.claimSchedule(tenantId) : api.stopSharing(tenantId))
                 setConfirmation(undefined)
               }
-            }}>Stop sharing</Button>
+            }}>{confirmation?.action === "claim" ? "Run the schedule here" : "Stop sharing"}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

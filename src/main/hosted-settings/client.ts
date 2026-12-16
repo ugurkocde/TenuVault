@@ -1,4 +1,5 @@
-import type { HostedSettingsDocument, HostedSettingsErrorKind } from "../../shared/hosted-settings"
+import type { HostedSettingsDocument, HostedSettingsErrorKind, ScheduleOwner } from "../../shared/hosted-settings"
+import { isGuid } from "../../shared/security"
 import { networkFailure } from "../api/network-error"
 
 export type HostedSettingsIdentity = ({ idToken: string } | { publicClientProof: string }) & {
@@ -31,6 +32,13 @@ export function record(value: unknown): Record<string, unknown> | null {
   return typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : null
 }
 
+export function scheduleOwner(value: unknown): ScheduleOwner | undefined {
+  const owner = record(value)
+  if (owner && isGuid(owner.installId) && typeof owner.since === "string" && Number.isFinite(Date.parse(owner.since))) {
+    return { installId: owner.installId.toLowerCase(), since: owner.since }
+  }
+}
+
 const isRevision = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0
 
 export class HostedSettingsClient {
@@ -58,6 +66,7 @@ export class HostedSettingsClient {
     const conflict = request.action === "write" && response.status === 409
     if (!response.ok && !conflict) {
       void response.body?.cancel().catch(() => undefined)
+      if (response.status === 403) throw new HostedSettingsError("not-licensed", "Hosted sync needs a TenuVault license shared with this tenant or the tenant trial.")
       if (response.status === 401) throw signInError()
       if (response.status === 413) throw tooLarge()
       if (response.status === 400) throw new HostedSettingsError("invalid", "TenuVault could not accept the shared settings.")
@@ -68,6 +77,9 @@ export class HostedSettingsClient {
       // A tenant without a document starts at revision zero.
       if (data.revision != null && !isRevision(data.revision)) throw invalidSettings()
       return { kind: "disabled", revision: data.revision ?? 0 }
+    }
+    if (conflict && data?.error === "revision_conflict" && data.revision === 0 && data.updatedAt === null && data.settings === null) {
+      return { kind: "disabled", revision: 0 }
     }
     if (!data || !isRevision(data.revision) || typeof data.updatedAt !== "string" || !Number.isFinite(Date.parse(data.updatedAt))) throw invalidSettings()
     const { revision, updatedAt } = data

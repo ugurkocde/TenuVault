@@ -3,7 +3,7 @@ import { canonicalJson } from "../../shared/notifications/envelope"
 import { isGuid } from "../../shared/security"
 import type { TransferApplyResult } from "../../shared/settings-transfer"
 import type { KeyValueStore } from "../storage/secure-store"
-import { HostedSettingsError, invalidSettings, record, signInError, type HostedSettingsClient, type HostedSettingsIdentity, type HostedSettingsRequest } from "./client"
+import { HostedSettingsError, invalidSettings, record, scheduleOwner, signInError, type HostedSettingsClient, type HostedSettingsIdentity, type HostedSettingsRequest } from "./client"
 
 interface Deps {
   store: KeyValueStore
@@ -11,13 +11,18 @@ interface Deps {
   account: (tenantId: string) => string | null
   identity: (tenantId: string, current: () => boolean) => Promise<HostedSettingsIdentity | null>
   capture: (tenantId: string) => HostedSettingsDocument
-  apply: (tenantId: string, settings: HostedSettingsDocument) => { result: TransferApplyResult; settings: HostedSettingsDocument }
+  linkedCloud?: (tenantId: string) => boolean
+  prepare: (tenantId: string, settings: HostedSettingsDocument, installId: string, claim?: boolean) => Promise<() => {
+    result: TransferApplyResult
+    settings: HostedSettingsDocument
+    needsAccess?: HostedSettingsState["needsAccess"]
+  }>
   changed: (state: HostedSettingsState) => void
   applied: (event: HostedSettingsApplied) => void
   debounceMs?: number
 }
 
-type Operation = "sign-in" | "manual" | "enable" | "write" | "delete"
+type Operation = "sign-in" | "manual" | "enable" | "write" | "delete" | "claim"
 
 interface TenantSync {
   state: HostedSettingsState
@@ -27,11 +32,12 @@ interface TenantSync {
   pending: boolean
   retry?: Operation
   controller?: AbortController
-  requestAccount?: string | null
+  queued?: { operation: Operation; done: () => void }
   timer?: ReturnType<typeof setTimeout>
 }
 
 const modeKey = (tenantId: string) => `hostedSettings.mode.${tenantId}`
+const otherScheduleKey = (tenantId: string) => `hostedSettings.otherScheduleOwnerSince.${tenantId}`
 const equal = (before: unknown, after: unknown) => canonicalJson(before) === canonicalJson(after)
 
 /** Copy local edits onto the tenant's document, keeping app settings previously pulled from another tenant out of it. */
@@ -64,7 +70,6 @@ export class HostedSettingsSync {
 
   signedIn(tenantId: string): Promise<void> {
     const entry = this.tenant(tenantId)
-    if (entry.controller && entry.requestAccount !== this.deps.account(tenantId)) this.cancel(entry)
     return this.run(entry, "sign-in")
   }
 
@@ -85,7 +90,7 @@ export class HostedSettingsSync {
     this.cancel(entry)
     entry.pending = false
     entry.local = entry.document = undefined
-    this.change(entry, { enabled: false, phase: "idle", error: undefined })
+    this.change(entry, { enabled: false, phase: "idle", error: undefined, notice: undefined, needsAccess: undefined })
     return Promise.resolve()
   }
 
@@ -102,6 +107,35 @@ export class HostedSettingsSync {
     return this.run(this.tenant(tenantId), "delete")
   }
 
+  claimSchedule(tenantId: unknown): Promise<void> {
+    return this.run(this.tenant(tenantId), "claim")
+  }
+
+  /** Recheck a due slot against the server so a previous owner cannot run from a stale revision. */
+  async canRunSchedule(tenantId: string): Promise<boolean> {
+    const mode = this.deps.store.get(modeKey(tenantId))
+    if (mode !== "enabled" && mode !== "paused") return true
+    if (this.deps.linkedCloud?.(tenantId)) return false
+    const account = this.deps.account(tenantId)
+    if (!account) return false
+    const current = () => this.deps.account(tenantId) === account
+    try {
+      const identity = await this.deps.identity(tenantId, current)
+      if (!identity || !current()) return false
+      const response = await this.deps.client.request(identity, { action: "read" }, AbortSignal.timeout(15_000))
+      if (!current()) return false
+      if (response.kind === "disabled") return true
+      if (response.kind !== "read") return false
+      const { tenant } = response.settings
+      const allowed = scheduleOwner(tenant.scheduleOwner)?.installId === identity.installId &&
+        record(tenant.schedule)?.enabled === true && record(tenant.cloudBackup)?.linked !== true
+      if (!allowed && mode === "enabled") void this.signedIn(tenantId)
+      return allowed
+    } catch {
+      return false
+    }
+  }
+
   /** Called after settings stores commit. Compare only the hosted document, so other local changes are ignored. */
   localChanged(): void {
     for (const entry of this.tenants.values()) {
@@ -109,8 +143,12 @@ export class HostedSettingsSync {
       try {
         const captured = this.deps.capture(entry.state.tenantId)
         if (equal(entry.local, captured)) continue
-        entry.document = withEdits(entry.document, entry.local, captured)
+        const previous = entry.document
+        const updated = withEdits(previous, entry.local, captured)
+        if (entry.state.otherScheduleOwnerSince) updated.tenant.schedule = previous.tenant.schedule
         entry.local = captured
+        if (equal(previous, updated)) continue
+        entry.document = updated
         entry.pending = true
         if (!entry.controller) this.debounce(entry)
       } catch {
@@ -125,7 +163,10 @@ export class HostedSettingsSync {
     const previous = this.tenants.get(tenantId)
     if (previous) return previous
     const mode = this.deps.store.get(modeKey(tenantId))
-    const entry: TenantSync = { state: { tenantId, enabled: mode === "enabled", sharing: mode === "enabled" || mode === "paused", phase: "idle" }, pending: false }
+    const entry: TenantSync = { state: {
+      tenantId, enabled: mode === "enabled", sharing: mode === "enabled" || mode === "paused", phase: "idle",
+      otherScheduleOwnerSince: this.deps.store.get(otherScheduleKey(tenantId)) ?? undefined,
+    }, pending: false }
     this.tenants.set(tenantId, entry)
     return entry
   }
@@ -143,6 +184,8 @@ export class HostedSettingsSync {
   private cancel(entry: TenantSync): void {
     entry.controller?.abort()
     entry.controller = undefined
+    entry.queued?.done()
+    entry.queued = undefined
     clearTimeout(entry.timer)
     entry.timer = undefined
     entry.retry = undefined
@@ -162,16 +205,24 @@ export class HostedSettingsSync {
     const mode = this.deps.store.get(modeKey(tenantId))
     const paused = mode === "paused" || mode === "off"
     if (paused && operation !== "enable" && operation !== "delete") return
-    if (entry.controller || (operation === "write" && (!entry.pending || !entry.state.enabled))) return
+    if (entry.controller) {
+      if (operation !== "sign-in" && operation !== "delete") return
+      if (operation === "sign-in" && entry.queued?.operation === "delete") return
+      return new Promise<void>((done) => {
+        entry.queued?.done()
+        entry.queued = { operation, done }
+      })
+    }
+    if (operation === "write" && (!entry.pending || !entry.state.enabled)) return
+    if (operation === "claim" && (!entry.state.enabled || !entry.state.otherScheduleOwnerSince || !entry.document?.tenant.schedule || entry.revision === undefined)) return
     clearTimeout(entry.timer)
     entry.timer = undefined
     const controller = new AbortController()
     entry.controller = controller
     const account = this.deps.account(tenantId)
-    entry.requestAccount = account
     const current = () => !controller.signal.aborted && this.deps.account(tenantId) === account
     const assertCurrent = () => { if (!account || !current()) throw signInError() }
-    this.change(entry, { phase: "syncing", error: undefined })
+    this.change(entry, { phase: "syncing", error: undefined, notice: undefined })
     let succeeded = false
     try {
       assertCurrent()
@@ -183,14 +234,49 @@ export class HostedSettingsSync {
         assertCurrent()
         return response
       }
-      const write = async (settings: HostedSettingsDocument, revision: number) => {
-        const response = await send({ action: "write", expectedRevision: revision, settings })
+      const adopt = async (settings: HostedSettingsDocument, revision: number, updatedAt: string, reason: HostedSettingsApplied["reason"]) => {
+        const apply = await this.deps.prepare(tenantId, settings, identity.installId)
+        assertCurrent()
+        this.adopt(entry, apply, identity.installId, revision, updatedAt, reason)
+      }
+      const ownership = (document: HostedSettingsDocument, claim: boolean): HostedSettingsDocument => {
+        const tenant = { ...document.tenant }
+        if (!tenant.schedule) delete tenant.scheduleOwner
+        else if (claim || !scheduleOwner(tenant.scheduleOwner)) {
+          tenant.scheduleOwner = { installId: identity.installId, since: new Date().toISOString() }
+        }
+        return { ...document, tenant }
+      }
+      const write = async (settings: HostedSettingsDocument, revision: number, claim = false) => {
+        const outgoing = ownership(settings, claim)
+        // Validate that the claimed schedule is usable here before taking it from its owner.
+        const applyClaim = claim ? await this.deps.prepare(tenantId, outgoing, identity.installId, true) : undefined
+
+        const response = await send({ action: "write", expectedRevision: revision, settings: outgoing })
         if (response.kind === "conflict") {
-          this.adopt(entry, response.settings, response.revision, response.updatedAt, "conflict")
+          await adopt(response.settings, response.revision, response.updatedAt, "conflict")
+        } else if (response.kind === "disabled") {
+          this.disabled(entry, response.revision, true)
         } else if (response.kind === "written") {
+          if (applyClaim) {
+            this.adopt(entry, applyClaim, identity.installId, response.revision, response.updatedAt, "manual")
+            return
+          }
+          if (operation === "enable") {
+            this.deps.store.delete(otherScheduleKey(tenantId))
+            this.change(entry, { otherScheduleOwnerSince: undefined, needsAccess: undefined })
+          }
           this.deps.store.set(modeKey(tenantId), "enabled")
           entry.revision = response.revision
           entry.pending = entry.document !== settings
+          if (!entry.pending && operation === "manual" && (entry.state.needsAccess?.storage || entry.state.needsAccess?.runbook)) {
+            await adopt(outgoing, response.revision, response.updatedAt, "manual")
+            return
+          }
+          if (!entry.pending) entry.document = outgoing
+          else if (entry.document?.tenant.schedule && outgoing.tenant.scheduleOwner) {
+            entry.document.tenant.scheduleOwner = outgoing.tenant.scheduleOwner
+          }
           this.change(entry, { enabled: true, sharing: true, phase: "synced", updatedAt: response.updatedAt })
           this.localChanged()
         } else throw invalidSettings()
@@ -199,53 +285,63 @@ export class HostedSettingsSync {
         const response = await send({ action: "delete" })
         if (response.kind !== "disabled") throw invalidSettings()
         this.disabled(entry, response.revision)
-      } else if (operation === "write" && entry.document && entry.revision !== undefined) {
-        await write(entry.document, entry.revision)
+      } else if ((operation === "write" || operation === "claim") && entry.document && entry.revision !== undefined) {
+        await write(entry.document, entry.revision, operation === "claim")
       } else {
         const response = await send({ action: "read" })
         if (response.kind !== "read" && response.kind !== "disabled") throw invalidSettings()
         this.localChanged()
-        if (operation === "enable") {
+        if (operation === "enable" && response.kind === "disabled" && response.revision === 0) {
           entry.local = entry.document = this.deps.capture(tenantId)
           await write(entry.document, response.revision)
         } else if (response.kind === "disabled") {
-          this.disabled(entry, response.revision)
+          this.disabled(entry, response.revision, entry.state.sharing)
         } else if (operation === "manual" && entry.pending && entry.revision === response.revision && entry.document) {
           await write(entry.document, response.revision)
         } else {
           const reason = entry.pending ? "conflict" : operation === "sign-in" ? "sign-in" : "manual"
-          this.adopt(entry, response.settings, response.revision, response.updatedAt, reason)
+          await adopt(response.settings, response.revision, response.updatedAt, reason)
         }
       }
       entry.retry = undefined
       succeeded = true
     } catch (error) {
       if (entry.controller === controller) {
-        this.fail(entry, error instanceof HostedSettingsError ? error :
-          new HostedSettingsError("local", "TenuVault could not apply the shared settings on this computer."), operation)
+        if (error instanceof HostedSettingsError && error.kind === "not-licensed") {
+          this.change(entry, { phase: "not-available", notice: error.message })
+        } else if (operation === "sign-in" && !entry.state.enabled) {
+          this.change(entry, { phase: "idle" })
+        } else {
+          this.fail(entry, error instanceof HostedSettingsError ? error :
+            new HostedSettingsError("local", "TenuVault could not apply the shared settings on this computer."), operation)
+        }
       }
     } finally {
       if (entry.controller === controller) {
         entry.controller = undefined
-        if (succeeded && entry.pending) this.debounce(entry)
+        const queued = entry.queued
+        entry.queued = undefined
+        if (queued) await this.run(entry, queued.operation).finally(queued.done)
+        else if (succeeded && entry.pending) this.debounce(entry)
       }
     }
   }
 
-  private disabled(entry: TenantSync, revision: number): void {
+  private disabled(entry: TenantSync, revision: number, stopped = false): void {
     const key = modeKey(entry.state.tenantId)
     if (this.deps.store.get(key) === "paused") this.deps.store.set(key, "off")
     else this.deps.store.delete(key)
+    this.deps.store.delete(otherScheduleKey(entry.state.tenantId))
     entry.revision = revision
     entry.pending = false
     entry.local = entry.document = undefined
-    this.change(entry, { enabled: false, sharing: false, phase: "idle", updatedAt: undefined })
+    this.change(entry, { enabled: false, sharing: false, phase: "idle", updatedAt: undefined, otherScheduleOwnerSince: undefined, needsAccess: undefined, notice: stopped ? "Sharing was stopped for this tenant" : undefined })
   }
 
-  private adopt(entry: TenantSync, incoming: HostedSettingsDocument, revision: number, updatedAt: string, reason: HostedSettingsApplied["reason"]): void {
+  private adopt(entry: TenantSync, apply: Awaited<ReturnType<Deps["prepare"]>>, installId: string, revision: number, updatedAt: string, reason: HostedSettingsApplied["reason"]): void {
     const tenantId = entry.state.tenantId
     this.localChanged()
-    const { result, settings } = this.deps.apply(tenantId, incoming)
+    const { result, settings, needsAccess } = apply()
     // An app-wide change from a pull must never schedule a push to any tenant.
     for (const other of this.tenants.values()) {
       if (other.local) other.local = this.deps.capture(other.state.tenantId)
@@ -255,7 +351,14 @@ export class HostedSettingsSync {
     entry.document = settings
     entry.revision = revision
     entry.pending = false
-    this.change(entry, { enabled: true, sharing: true, phase: "synced", updatedAt })
+    const owner = scheduleOwner(settings.tenant.scheduleOwner)
+    const otherScheduleOwnerSince = owner?.installId !== installId ? owner?.since : undefined
+    if (otherScheduleOwnerSince) this.deps.store.set(otherScheduleKey(tenantId), otherScheduleOwnerSince)
+    else this.deps.store.delete(otherScheduleKey(tenantId))
+    this.change(entry, {
+      enabled: true, sharing: true, phase: "synced", updatedAt, needsAccess,
+      otherScheduleOwnerSince,
+    })
     if (result.items.length || reason === "conflict") this.deps.applied({ tenantId, result, reason })
   }
 }

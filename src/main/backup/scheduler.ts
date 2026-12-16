@@ -81,6 +81,10 @@ export function reportsResult(afterFailure: boolean, result: ScheduledRunResult)
  * later without counting toward the three attempts: a sleeping Mac wakes for a few seconds at a
  * time for network upkeep, runs timers then, and its requests time out.
  */
+function sameDueSchedule(before: BackupSchedule, after: BackupSchedule | undefined): boolean {
+  return !!after?.enabled && !after.pausedReason && before.since === after.since && sameRecurrence(before, after)
+}
+
 export class BackupScheduler {
   private timer: NodeJS.Timeout | null = null
   private startupTimer: NodeJS.Timeout | null = null
@@ -103,6 +107,7 @@ export class BackupScheduler {
     private readonly onPaused: (tenantId: string, reason: "azure" | "choice" | "signInMethod") => void = () => undefined,
     /** Streaming tenants release the scheduler tick while their engine job yields between pages. */
     private readonly largeTenant: (tenantId: string) => boolean = () => false,
+    private readonly mayRun?: (tenantId: string) => Promise<boolean>,
   ) {}
 
   /** The saved schedules as stored, without reconciling plan fallbacks, so reading has no side effect. */
@@ -193,6 +198,7 @@ export class BackupScheduler {
         if (!schedule || this.largeRuns.has(tenantId)) continue
         const slot = this.dueSlot(schedule, this.now())
         if (!slot) continue
+        if (this.mayRun && (!await this.mayRun(tenantId) || !sameDueSchedule(schedule, this.read()[tenantId]))) continue
         const attempts = this.slotAttempts(schedule, slot) + 1
         const afterFailure = this.attempted(schedule, slot) && schedule.lastStatus === "Failed"
         // A cancellation belongs to its finished slot, and so does any result of an earlier slot: neither

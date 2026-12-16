@@ -57,6 +57,14 @@ export function useCloudBackup(tenant: Tenant | null | undefined, explicitTenant
     setStatusError(null)
   }, [tenantId])
 
+  useEffect(() => bridge.hostedSettings?.onApplied((event) => {
+    if (event.tenantId === tenantId.toLowerCase() && event.result.items.some(({ id }) => id === `${event.tenantId}:cloudBackup`)) {
+      setConfig(readCloudConfig(tenantId))
+      setStatus(null)
+      setStatusError(null)
+    }
+  }), [tenantId])
+
   useEffect(() => {
     if (!tenant?.credentials || !tenant.resources?.storageAccountName || !config) return
     let cancelled = false

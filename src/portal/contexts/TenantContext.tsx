@@ -1,5 +1,6 @@
 "use client"
 
+import { bridge } from "@desktop/lib/bridge"
 import { tenantLicense, tenantPlan, useLicense } from "@desktop/lib/license"
 import { allows } from "../../shared/plans"
 import { LOCAL_STORAGE_PREFIX } from "../../shared/constants"
@@ -117,6 +118,14 @@ export function TenantProvider({ children }: { children: React.ReactNode }) {
       setIsLoaded(true)
     }
   }, [])
+
+  useEffect(() => bridge.hostedSettings?.onApplied(({ tenantId, result }) => {
+    if (!result.items.some(({ id }) => id === `${tenantId}:storage`)) return
+    const saved = bridge.storage.getItemSync(STORAGE_KEY)
+    const resources = saved && deserializeTenants(saved).find((tenant) => tenant.credentials?.tenantId.toLowerCase() === tenantId)?.resources
+    if (resources) setTenants((previous) => previous.map((tenant) =>
+      tenant.credentials?.tenantId.toLowerCase() === tenantId ? { ...tenant, resources } : tenant))
+  }), [])
 
   // Save tenants to sessionStorage whenever they change
   useEffect(() => {
