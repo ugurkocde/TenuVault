@@ -10,7 +10,7 @@ import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { expect, it, vi } from "vitest"
 import { managedResult, readServiceUpdate, serveWorker, startWorker } from "../src/main/managed-backup/worker"
-import { startupError, workerStartupLog } from "../src/main/managed-backup/startup"
+import { recordRequestError, startupError, workerStartupLog } from "../src/main/managed-backup/startup"
 import { workerArguments } from "../src/main/managed-backup/launch"
 import { CopyQueue } from "../src/main/managed-backup/copies"
 import { localStorageAccountName } from "../src/shared/constants"
@@ -72,6 +72,22 @@ it("records only safe startup messages and stops logging once requests can arriv
     expect(readFileSync(file, "utf8")).toBe(lines)
     expect(startupError(new Error("Incompatible service host"))).toBe("Error Incompatible service host")
     expect(startupError({ code: tenant, message: tenant })).toBe("Error Worker initialization failed")
+  } finally { rmSync(root, { force: true, recursive: true }) }
+})
+
+it("caps request diagnostics and omits untrusted actions, messages, names and codes", () => {
+  const root = mkdtempSync(join(tmpdir(), "tv-service-test-"))
+  try {
+    const file = join(root, "Logs", "request-errors.log")
+    const error = Object.assign(new TypeError(root), { code: "EACCES", name: tenant })
+    recordRequestError(root, "read", "copies", error)
+    recordRequestError(root, tenant, "execute", { code: tenant, message: root, name: tenant })
+    const lines = readFileSync(file, "utf8").trim().split("\n")
+    expect(lines).toEqual([expect.stringMatching(/^[\dT:.Z-]+ action=read step=copies TypeError EACCES$/),
+      expect.stringMatching(/^[\dT:.Z-]+ action=unknown step=execute Error$/)])
+    writeFileSync(file, "x".repeat(32767))
+    recordRequestError(root, "read", "caller", new Error("Invalid service key"))
+    expect(readFileSync(file, "utf8")).toMatch(/^[\dT:.Z-]+ action=read step=caller Error\n$/)
   } finally { rmSync(root, { force: true, recursive: true }) }
 })
 
@@ -156,14 +172,16 @@ it("checks host versions before opening state and rejects incomplete worker conn
   } finally { rmSync(root, { force: true, recursive: true }) }
 })
 
-it("exchanges the key, handshake and ordered requests on one private duplex connection", async () => {
+it("reads the initial service status with a secondary folder over the private duplex connection", async () => {
   const root = mkdtempSync(join(tmpdir(), "tv-pipe-"))
   const args = workerArguments(["TenuVault.exe", "--managed-worker", tenant, randomBytes(16).toString("hex")])
   const path = process.platform === "win32" ? args.path : join(root, "worker.sock")
   const server = createServer()
   let worker: Socket | undefined, host: Socket | undefined
   try {
-    writeFileSync(join(root, "deployment.json"), "{}")
+    const secondary = { kind: "folder", root: join(root, "TestCopies") }
+    writeFileSync(join(root, "deployment.json"), JSON.stringify({ account: "", secondary, awsProfile: "", awsConfigFile: "" }))
+    const { publicKey } = generateKeyPairSync("ed25519")
     server.listen(path)
     await once(server, "listening")
     const connection = once(server, "connection")
@@ -171,17 +189,40 @@ it("exchanges the key, handshake and ordered requests on one private duplex conn
     host = (await connection)[0] as Socket
     const frames = createInterface({ input: host })[Symbol.asyncIterator]()
     const phases: string[] = []
-    const done = serveWorker(tenant, root, "1.0", [], worker, phase => phases.push(phase))
+    const done = serveWorker(tenant, root, "1.0", [publicKey.export({ type: "spki", format: "pem" }).toString()], worker, phase => phases.push(phase))
     host.write("TVS1 " + randomBytes(32).toString("base64") + "\n")
     expect((await frames.next()).value).toBe("TVS1 READY")
     host.write(managedHandshake("1.0") + "\n")
     expect((await frames.next()).value).toBe(managedHandshake("1.0"))
-    for (const id of [1, 2]) {
-      host.write(id + " S-1-5-21 " + Buffer.from(JSON.stringify({ request: { action: "read" } })).toString("base64") + "\n")
+    const send = async (id: number, body: string) => {
+      host!.write(id + " S-1-5-21-123456789-1234567890-2345678901-1001 " + Buffer.from(body).toString("base64") + "\n")
       const frame = (await frames.next()).value as string
       expect(frame.startsWith(id + " ")).toBe(true)
-      expect(JSON.parse(frame.slice(2)).status).toMatchObject({ serviceVersion: "1.0", revision: 0 })
+      return JSON.parse(frame.slice(frame.indexOf(" ") + 1))
     }
+    const read = '{"request":{"action":"read"}}'
+    const status = { serviceVersion: "1.0", revision: 0, destination: secondary.root, stagingPending: false,
+      savedKey: false, copies: { pending: 0, failed: 0 } }
+    expect(await send(1, read)).toMatchObject({ status })
+    expect(await send(2, "\uFEFF" + read)).toMatchObject({ status })
+    expect(existsSync(secondary.root)).toBe(false)
+    const log = join(root, "Logs", "request-errors.log")
+    expect(existsSync(log)).toBe(false)
+    expect(await send(3, "")).toHaveProperty("error")
+    expect(await send(4, "{" + tenant)).toHaveProperty("error")
+    expect(await send(5, JSON.stringify({ request: { action: tenant }, token: tenant }))).toHaveProperty("error")
+    expect(await send(6, '{"request":{"action":"certificate"}}')).toMatchObject({ error: expect.stringMatching(/^Activate Pro/) })
+    const db = new DatabaseSync(join(root, "managed.sqlite"))
+    try {
+      db.exec("DROP TABLE copies")
+      expect(await send(7, read)).toHaveProperty("error")
+      new CopyQueue(db)
+    } finally { db.close() }
+    expect(await send(8, read)).toMatchObject({ status })
+    expect(readFileSync(log, "utf8").trim().split("\n").map(line => line.slice(25))).toEqual([
+      "action=unknown step=frame Error", "action=unknown step=parse SyntaxError", "action=unknown step=authorize Error",
+      "action=certificate step=authorize Error", "action=read step=copies Error ERR_SQLITE_ERROR",
+    ])
     host.end()
     await done
     expect(phases).toEqual(["waiting for key", "key received", "waiting for handshake", "handshake", "ready"])

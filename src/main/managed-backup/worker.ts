@@ -17,7 +17,7 @@ import { LocalBlobStore } from "../storage/local-blob-store"
 import { SecureStore } from "../storage/secure-store"
 import { CopyQueue } from "./copies"
 import { SharedPolicies } from "./policy"
-import type { WorkerPhase } from "./startup"
+import { recordRequestError, type RequestStep, type WorkerPhase } from "./startup"
 import { runManagedTick } from "./runner"
 import { checkDestination, folderTarget, s3Target } from "./targets"
 
@@ -168,18 +168,23 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
     await transfer
     db.close()
   }
-  const dispatch = async (actor: string, input: { token?: string; request: ManagedAction }) => {
+  const dispatch = async (actor: string, input: { token?: string; request: ManagedAction }, mark?: (step: RequestStep) => void) => {
+    mark?.("caller")
     if (!/^S-1-[0-9-]+$/.test(actor)) throw new Error("Missing caller")
     const { request, token } = input
+    mark?.("entitlement")
     if (token && token !== state.get("entitlement")) {
       const incoming = proof(token), current = decodeToken(state.get("entitlement") ?? "", trusted)
       if (incoming && Number.isFinite(incoming.iat) && (!current || !Number.isFinite(current.iat)
         || incoming.iat > current.iat || (incoming.iat === current.iat && incoming.exp > current.exp))) state.set("entitlement", token)
     }
+    mark?.("access")
     const operator = access(actor)
+    mark?.("authorize")
     const action = request.action
     if (action !== "read" && action !== "discard" && !proof(token)) throw new Error("Activate Pro or MSP on this tenant first.")
     if (action !== "read") db.prepare("INSERT INTO operations(actor,action) VALUES(?,?)").run(actor, action)
+    mark?.("execute")
     let file: string | undefined
     if (action === "certificate") {
       file = reader.prepare(tenant, hostname()).certificatePem
@@ -238,15 +243,26 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
           storage: account === local ? { kind: "local" } : azure }))
       }
     } else if (action !== "read") throw new Error("Unknown request")
-    const current = operator.read(tenant), identity = reader.status(tenant), license = proof()
+    mark?.("policy")
+    const current = operator.read(tenant)
+    mark?.("reader")
+    const identity = reader.status(tenant)
+    mark?.("license")
+    const license = proof()
+    mark?.("copies")
     const copies = copyStatus()
+    mark?.("staging")
+    const stagingPending = queue.waiting(tenant)
+    mark?.("key")
+    const savedKey = keySaved()
+    mark?.("status")
     const status: ManagedStatus = {
       account, connection: JSON.parse(state.get("connection") ?? "null") ?? undefined, revision: current?.revision ?? 0, policy: current?.policy, actor: current?.actor,
       reader: identity ? { state: identity.state, clientId: identity.clientId, notAfter: identity.notAfter, renewal: identity.renewalPending } : undefined,
       serviceVersion, protocolVersion: MANAGED_PROTOCOL, schemaVersion: MANAGED_SCHEMA, lastTick, lastUpdate: readServiceUpdate(process.execPath),
-      savedKey: keySaved(), secondaryId: destinationId,
+      savedKey, secondaryId: destinationId,
       destination: location?.kind === "folder" ? location.root : location ? "s3://" + location.bucket + "/" + location.prefix : undefined,
-      stagingPending: queue.waiting(tenant),
+      stagingPending,
       transferring: !!transfer, copies, pending: copies.pending,
       last: JSON.parse(state.get("last") ?? "null") ?? undefined, interrupted, running,
       expires: license ? new Date(license.exp * 1000).toISOString() : undefined,
@@ -265,6 +281,8 @@ export async function serveWorker(tenant: string, root: string, version: string,
   pipe: NodeJS.ReadWriteStream, mark?: (phase: WorkerPhase) => void) {
   let dispatch: ReturnType<typeof startWorker> | undefined
   let master: Buffer | undefined
+  // The host preserves the client's UTF-8 bytes, including any leading byte order mark.
+  const decoder = new TextDecoder("utf-8", { fatal: true })
   try {
     mark?.("waiting for key")
     for await (const line of createInterface({ input: pipe, crlfDelay: Infinity })) {
@@ -287,12 +305,26 @@ export async function serveWorker(tenant: string, root: string, version: string,
         mark?.("ready")
         continue
       }
-      const [sequence, actor, body] = line.split(" ")
-      if (!sequence || !/^\d+$/.test(sequence)) throw new Error("Missing request ID")
+      const [sequence, actor, body, extra] = line.split(" ")
+      const validSequence = sequence && /^\d+$/.test(sequence)
+      let step: RequestStep = "frame"
+      let action: unknown
       try {
-        const data = await dispatch.dispatch(actor!, JSON.parse(Buffer.from(body!, "base64").toString("utf8")))
-        pipe.write(sequence + " " + JSON.stringify(data) + "\n")
+        if (!validSequence) throw new Error("Missing request ID")
+        if (!actor || !body || extra !== undefined) throw new Error("Invalid request frame")
+        step = "decode"
+        const text = decoder.decode(Buffer.from(body, "base64"))
+        step = "parse"
+        const input = JSON.parse(text)
+        action = input?.request?.action
+        const data = await dispatch.dispatch(actor, input, phase => { step = phase })
+        step = "serialize"
+        const response = JSON.stringify(data)
+        step = "reply"
+        pipe.write(sequence + " " + response + "\n")
       } catch (error) {
+        recordRequestError(root, action, step, error)
+        if (!validSequence) throw error
         const detail = error instanceof BackupReaderError ? error.message.slice(0, 2048) : error instanceof Error && /^(Activate Pro|Policy changed|Verify the service|Save the service|Check tenant|Invalid retention|Destination unavailable|Wait for the current transfer|No interrupted slot)/.test(error.message)
           ? error.message : "The service could not complete this operation. Check the tenant, certificate and permissions."
         pipe.write(sequence + " " + JSON.stringify({ error: detail }) + "\n")

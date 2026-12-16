@@ -98,12 +98,12 @@ function Show-StartupDiagnostics {
     foreach ($root in @($data,$otherData)) {
         if (!(Test-Path -LiteralPath $root)) { continue }
         $label = if ($root -eq $data) { 'first service' } else { 'second service' }
-        foreach ($log in @('host-startup.log','worker-startup.log')) {
+        foreach ($log in @('host-startup.log','worker-startup.log','request-errors.log')) {
             Write-Host "[$label] $log"
             $file = Join-Path $root "Logs\$log"
             if (Test-Path -LiteralPath $file -PathType Leaf) {
                 Get-Content -LiteralPath $file -Tail 160 | ForEach-Object { Write-Host $_ }
-            } else { Write-Host 'No startup log' }
+            } else { Write-Host 'Log not present' }
         }
         $profile = Join-Path $root 'Profile'
         if (Test-Path -LiteralPath $profile) {
@@ -157,6 +157,8 @@ try {
     $interactive = Start-Process "$install\TenuVault.exe" -ArgumentList '--managed-worker',$id,$nonce -PassThru
     if (!$interactive.WaitForExit(15000) -or $interactive.ExitCode -ne 1) { throw 'Interactive worker was not refused' }
     function Invoke-WorkerCheck([string]$Request, [string]$Tenant=$id) {
+        # Match the desktop client's UTF-8 input regardless of the PowerShell host's default encoding.
+        $OutputEncoding = [Text.UTF8Encoding]::new($false)
         $raw=$Request | & "$bin\TenuVault.Service.exe" client $Tenant
         if ($LASTEXITCODE -ne 0 -or !$raw) {throw "Client failed ($LASTEXITCODE)"}
         $raw | ConvertFrom-Json
@@ -168,6 +170,9 @@ try {
     Write-Output "Check denial"
     $refusal=Invoke-WorkerCheck '{"request":{"action":"certificate"}}'
     if ($refusal.error -notlike 'Activate Pro*') {throw 'Unlicensed certificate was not refused'}
+    if ((Get-Content -LiteralPath "$data\Logs\request-errors.log" -Tail 1) -notmatch ' action=certificate step=authorize Error$') {
+        throw 'Missing request failure diagnostic'
+    }
     $licensed=Get-Content "$PSScriptRoot\example.json" -Raw
     Write-Output "Enroll"
     $certificate=Invoke-WorkerCheck ($licensed.Replace('ACTION','certificate'))
