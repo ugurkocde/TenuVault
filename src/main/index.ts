@@ -163,7 +163,7 @@ import { setOibCacheDir } from "./oib/source"
 import { setSettingsCatalogSource } from "./settings-catalog/catalog"
 import { setFrameworkStore } from "./frameworks/workspaces"
 import { internalCisBenchmarksEnabled, isAdmittedAssessStatus, setCisBenchmarksPlanProvider, setCisEntitlementProvider, setFrameworkExportSaver, setInternalCisBenchmarksProvider } from "./frameworks/service"
-import { setCisContentEnvOverrideAllowed, setCisContentFallbackBaseUrl } from "./frameworks/cis-content"
+import { setCisContentEnvOverrideAllowed, setCisContentFallbackBaseUrl, setCisContentFetch } from "./frameworks/cis-content"
 import { setNativeFrameworkStore, setNativeFrameworkAuthorization, setNativeFrameworkNotifier } from "./frameworks/native"
 import { allows, effectiveRetentionDays, PlanRequired } from "../shared/plans"
 import { APP_STATE_START_OVER_BUTTON, APP_STATE_START_OVER_DETAIL, SecureStore, UnreadableStoreError, type Cipher } from "./storage/secure-store"
@@ -1026,6 +1026,8 @@ async function bootstrap(): Promise<void> {
   setCisContentFallbackBaseUrl(LICENSE_API_BASE)
   // A packaged build sends the CIS entitlement token only to the built-in origin above.
   setCisContentEnvOverrideAllowed(!app.isPackaged)
+  // Same network stack as licensing: system proxy, PAC, proxy sign-in and the OS certificate store.
+  setCisContentFetch(chromiumFetch)
   const checkCis = cisGuard((tenantId) => license.entitlementToken(tenantId))
   // The pre-change backup of a rollback in progress is recovery and needs no plan (features/recovery.ts).
   // Pro restores a backup into the other tenant of its license; the rule reads the same license
