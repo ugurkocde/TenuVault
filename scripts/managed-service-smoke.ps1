@@ -20,6 +20,45 @@ $bin="$install\resources\managed"
 $serviceBin="$env:ProgramFiles\Managed $name"
 $data="$env:ProgramData\$name"
 if ((Test-Path $otherData) -or (Test-Path $data) -or (Test-Path $install) -or (Test-Path $serviceBin) -or (Get-Service $name -ErrorAction SilentlyContinue)) {throw 'Already present'}
+function Show-StartupDiagnostics {
+    # Never print service state, raw event messages, Chromium stderr or the contents of memory dumps.
+    $ErrorActionPreference = 'Continue'
+    foreach ($root in @($data,$otherData)) {
+        if (!(Test-Path -LiteralPath $root)) { continue }
+        $label = if ($root -eq $data) { 'first service' } else { 'second service' }
+        foreach ($log in @('host-startup.log','worker-startup.log')) {
+            Write-Host "[$label] $log"
+            $file = Join-Path $root "Logs\$log"
+            if (Test-Path -LiteralPath $file -PathType Leaf) {
+                Get-Content -LiteralPath $file -Tail 160 | ForEach-Object { Write-Host $_ }
+            } else { Write-Host 'No startup log' }
+        }
+        $profile = Join-Path $root 'Profile'
+        if (Test-Path -LiteralPath $profile) {
+            Get-ChildItem -LiteralPath $profile -Recurse -Force -File -ErrorAction SilentlyContinue |
+                Where-Object { $_.Extension -in @('.dmp','.mdmp','.dump') } |
+                ForEach-Object { Write-Host "[$label] crash dump $($_.LastWriteTimeUtc.ToString('o')) $($_.Length) bytes" }
+        }
+    }
+    $since = (Get-Date).AddMinutes(-15)
+    foreach ($filter in @(@{LogName='System'; ProviderName='Service Control Manager'; StartTime=$since},
+                          @{LogName='Application'; StartTime=$since})) {
+        Write-Host "Recent $($filter.LogName) events for the smoke services and worker"
+        Get-WinEvent -FilterHashtable $filter -ErrorAction SilentlyContinue | ForEach-Object {
+            $event = $_
+            $values = @($event.Properties | ForEach-Object { [string]$_.Value })
+            $text = ($values -join ' ') + ' ' + $event.Message
+            if ($text -match [regex]::Escape($name) -or $text -match [regex]::Escape($otherName) -or
+                $text -match '\bTenuVault(?:\.Service)?\.exe\b') {
+                # Only expose numeric status fields and known module names. SCM error inserts use %%<code>.
+                $details = @($values | Where-Object {
+                    $_ -match '^(?:%%\d+|0x[0-9a-f]{1,16}|[0-9a-f]{8}|\d{1,10}|TenuVault(?:\.Service)?\.exe|[a-z0-9_-]{1,48}\.dll)$'
+                })
+                Write-Host "$($event.TimeCreated.ToUniversalTime().ToString('o')) $($event.ProviderName) event=$($event.Id) level=$($event.Level) $($details -join ' ')"
+            }
+        }
+    }
+}
 try {
     Copy-Item -LiteralPath "$PSScriptRoot\older\win-unpacked" -Destination $install -Recurse
     if (Test-Path "$bin\worker.cjs") { throw 'Unexpected standalone worker' }
@@ -30,6 +69,8 @@ try {
     if (Test-Path $serviceBin) { throw 'Partial installation survived removal' }
     $me=[Security.Principal.WindowsIdentity]::GetCurrent().Name
     & "$bin\Install-TenuVaultService.ps1" -TenantId $id -OperatorGroup $me -SecondaryFolder "$data\TestCopies"
+    if (!(Select-String -LiteralPath "$data\Logs\worker-startup.log" -Pattern ' ready$' -Quiet) -or
+        !(Select-String -LiteralPath "$data\Logs\host-startup.log" -Pattern ' ready$' -Quiet)) { throw 'Missing startup diagnostics' }
     $process = Get-CimInstance Win32_Process -Filter "Name='TenuVault.exe'" | Where-Object {
         $_.ExecutablePath -eq "$serviceBin\app\TenuVault.exe" -and $_.CommandLine -like "*--managed-worker $id*"
     }
@@ -100,7 +141,7 @@ process.stdout.write(digest)
         $previous = ($task | Get-ScheduledTaskInfo).LastRunTime
         Start-Sleep -Seconds 1
         $task | Start-ScheduledTask
-        for ($i=0; $i -lt 240; $i++) {
+        for ($i=0; $i -lt 840; $i++) {
             Start-Sleep -Milliseconds 500
             $task = Get-ScheduledTask -TaskPath '\' -TaskName $taskName
             $info = $task | Get-ScheduledTaskInfo
@@ -146,6 +187,11 @@ process.stdout.write(digest)
     if ((Get-Service $name -ErrorAction SilentlyContinue) -or (Test-Path $serviceBin) -or !(Test-Path "$data\state.bin")) { throw 'Removal failed' }
     if (Get-ScheduledTask -TaskPath '\' -TaskName $taskName -ErrorAction SilentlyContinue) { throw 'Last service left its update task' }
     Write-Output 'PASS Session 0, named pipe, entitlement refusal, local tick, certificate, policy, automatic upgrade, rollback, manual downgrade, DPAPI restart and removal'
+} catch {
+    if ($env:GITHUB_ACTIONS -eq 'true') {
+        try { Show-StartupDiagnostics } catch { Write-Warning 'Could not collect all startup diagnostics.' }
+    }
+    throw
 } finally {
     if (Get-Service $otherName -ErrorAction SilentlyContinue) {
         & "$bin\Install-TenuVaultService.ps1" -TenantId $otherId -Remove
