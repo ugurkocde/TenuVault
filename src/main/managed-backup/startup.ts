@@ -4,10 +4,11 @@ import { join } from "node:path"
 type EarlyPhase = "process start" | "identity check" | "invalid arguments" | "identity refused" |
   "identity timeout" | "identity failed" | "startup exception"
 export type WorkerPhase = "identity verified" | "paths set" | "waiting for whenReady" | "whenReady" |
+  "waiting for worker pipe name" | "connecting to worker pipe" | "worker pipe connected" |
   "waiting for key" | "key received" | "waiting for handshake" | "handshake" | "ready"
 
 const messages = new Set([
-  "Unsupported service protocol", "Invalid service key", "Incompatible service host", "Unsupported service database",
+  "Invalid worker pipe name", "Unsupported service protocol", "Invalid service key", "Incompatible service host", "Unsupported service database",
   "Service key unavailable", "Unexpected local account", "Host closed input during startup",
   "unable to open database file", "database is locked", "database disk image is malformed",
 ])
@@ -18,7 +19,7 @@ export function startupError(error: unknown) {
   const name = error instanceof SyntaxError ? "SyntaxError" : error instanceof TypeError ? "TypeError" :
     error instanceof RangeError ? "RangeError" : "Error"
   const code = (error as NodeJS.ErrnoException | undefined)?.code
-  const reason = typeof code === "string" && /^(EACCES|EPERM|ENOENT|ENOSPC|EIO|EPIPE|EBADF|EINVAL|ETIMEDOUT|ERR_SQLITE_ERROR|ERR_STREAM_DESTROYED)$/.test(code)
+  const reason = typeof code === "string" && /^(EACCES|EPERM|ENOENT|ENOSPC|EIO|EPIPE|EBADF|EINVAL|ETIMEDOUT|ECONNRESET|ECONNREFUSED|ERR_SQLITE_ERROR|ERR_STREAM_DESTROYED)$/.test(code)
     ? code : undefined
   const message = error instanceof Error && messages.has(error.message) ? error.message :
     error instanceof SyntaxError ? "Invalid startup data" : "Worker initialization failed"

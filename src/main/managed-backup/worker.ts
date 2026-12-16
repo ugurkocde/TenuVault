@@ -262,41 +262,42 @@ export function managedResult(job: Pick<import("../backup/engine").BackupJob, "s
 }
 
 export async function serveWorker(tenant: string, root: string, version: string, publicKeys: readonly string[],
-  input: NodeJS.ReadableStream, output: NodeJS.WritableStream, mark?: (phase: WorkerPhase) => void) {
+  pipe: NodeJS.ReadWriteStream, mark?: (phase: WorkerPhase) => void) {
   let dispatch: ReturnType<typeof startWorker> | undefined
   let master: Buffer | undefined
-  mark?.("waiting for key")
-  for await (const line of createInterface({ input, crlfDelay: Infinity })) {
-    if (!master) {
-      if (!line.startsWith("TVS1 ")) throw new Error("Unsupported service protocol")
-      master = Buffer.from(line.slice(5), "base64")
-      if (master.length !== 32) throw new Error("Invalid service key")
-      mark?.("key received")
-      output.write("TVS1 READY\n")
-      mark?.("waiting for handshake")
-      continue
+  try {
+    mark?.("waiting for key")
+    for await (const line of createInterface({ input: pipe, crlfDelay: Infinity })) {
+      if (!master) {
+        if (!line.startsWith("TVS1 ")) throw new Error("Unsupported service protocol")
+        master = Buffer.from(line.slice(5), "base64")
+        if (master.length !== 32) throw new Error("Invalid service key")
+        mark?.("key received")
+        pipe.write("TVS1 READY\n")
+        mark?.("waiting for handshake")
+        continue
+      }
+      if (!dispatch) {
+        mark?.("handshake")
+        const expected = managedHandshake(version)
+        if (line !== expected) throw new Error("Incompatible service host")
+        dispatch = startWorker(tenant, root, version, publicKeys, master)
+        pipe.write(expected + "\n")
+        dispatch.activate()
+        mark?.("ready")
+        continue
+      }
+      const [sequence, actor, body] = line.split(" ")
+      if (!sequence || !/^\d+$/.test(sequence)) throw new Error("Missing request ID")
+      try {
+        const data = await dispatch.dispatch(actor!, JSON.parse(Buffer.from(body!, "base64").toString("utf8")))
+        pipe.write(sequence + " " + JSON.stringify(data) + "\n")
+      } catch (error) {
+        const detail = error instanceof BackupReaderError ? error.message.slice(0, 2048) : error instanceof Error && /^(Activate Pro|Policy changed|Verify the service|Save the service|Check tenant|Invalid retention|Destination unavailable|Wait for the current transfer|No interrupted slot)/.test(error.message)
+          ? error.message : "The service could not complete this operation. Check the tenant, certificate and permissions."
+        pipe.write(sequence + " " + JSON.stringify({ error: detail }) + "\n")
+      }
     }
-    if (!dispatch) {
-      mark?.("handshake")
-      const expected = managedHandshake(version)
-      if (line !== expected) throw new Error("Incompatible service host")
-      dispatch = startWorker(tenant, root, version, publicKeys, master)
-      output.write(expected + "\n")
-      dispatch.activate()
-      mark?.("ready")
-      continue
-    }
-    const [sequence, actor, body] = line.split(" ")
-    if (!sequence || !/^\d+$/.test(sequence)) throw new Error("Missing request ID")
-    try {
-      const data = await dispatch.dispatch(actor!, JSON.parse(Buffer.from(body!, "base64").toString("utf8")))
-      output.write(sequence + " " + JSON.stringify(data) + "\n")
-    } catch (error) {
-      const detail = error instanceof BackupReaderError ? error.message.slice(0, 2048) : error instanceof Error && /^(Activate Pro|Policy changed|Verify the service|Save the service|Check tenant|Invalid retention|Destination unavailable|Wait for the current transfer|No interrupted slot)/.test(error.message)
-        ? error.message : "The service could not complete this operation. Check the tenant, certificate and permissions."
-      output.write(sequence + " " + JSON.stringify({ error: detail }) + "\n")
-    }
-  }
-  if (!dispatch) throw new Error("Host closed input during startup")
-  await dispatch.stop()
+    if (!dispatch) throw new Error("Host closed input during startup")
+  } finally { await dispatch?.stop() }
 }

@@ -1,5 +1,8 @@
 import { generateKeyPairSync, randomBytes, randomUUID, sign } from "node:crypto"
-import { PassThrough, Readable } from "node:stream"
+import { Duplex, Readable } from "node:stream"
+import { once } from "node:events"
+import { connect, createServer, type Socket } from "node:net"
+import { createInterface } from "node:readline"
 import { managedHandshake } from "../src/shared/managed-backup"
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -8,7 +11,7 @@ import { DatabaseSync } from "node:sqlite"
 import { expect, it } from "vitest"
 import { managedResult, readServiceUpdate, serveWorker, startWorker } from "../src/main/managed-backup/worker"
 import { startupError, workerStartupLog } from "../src/main/managed-backup/startup"
-import { workerTenant } from "../src/main/managed-backup/launch"
+import { workerPipePath, workerTenant } from "../src/main/managed-backup/launch"
 import { CopyQueue } from "../src/main/managed-backup/copies"
 import { localStorageAccountName } from "../src/shared/constants"
 
@@ -18,6 +21,18 @@ it("accepts only a canonical tenant and no worker configuration switches", () =>
   expect(workerTenant(argv)).toBe(tenant)
   for (const extra of ["--hidden", "--user-data-dir=test", "--scheduled-run"]) expect(() => workerTenant([...argv, extra])).toThrow()
   expect(() => workerTenant([...argv.slice(0, 2), "../other"])).toThrow()
+})
+
+it("accepts only a bounded local worker pipe name for this tenant on stdin", async () => {
+  const name = "TenuVaultWorker-" + tenant + "-" + randomBytes(16).toString("hex")
+  const read = (...chunks: string[]) => workerPipePath(tenant, Readable.from(chunks))
+  expect(await read(name + "\n")).toBe("\\\\.\\pipe\\" + name)
+  expect(await read("\uFEFF" + name.slice(0, 7), name.slice(7), "\r\n")).toBe("\\\\.\\pipe\\" + name)
+  for (const invalid of ["", name, name + "\nextra", name.replace(tenant, randomUUID()) + "\n",
+    name.slice(0, -1) + "\n", name.slice(0, -1) + "z\n", "\\\\remote\\pipe\\" + name + "\n",
+    name + "/other\n", "x".repeat(129), "TVS1 " + randomBytes(32).toString("base64") + "\n"]) {
+    await expect(read(invalid)).rejects.toThrow("Invalid worker pipe name")
+  }
 })
 
 it("records only safe startup messages and stops logging once requests can arrive", () => {
@@ -105,26 +120,58 @@ it("keeps the newest entitlement, holds old intents and pauses after primary rep
   } finally { await worker.stop(); rmSync(root, { force: true, recursive: true }) }
 })
 
-it("checks host versions before opening state and frames worker responses on stdout", async () => {
+it("checks host versions before opening state and rejects incomplete worker connections", async () => {
   const root = mkdtempSync(join(tmpdir(), "tv-service-test-"))
   try {
     writeFileSync(join(root, "deployment.json"), "{}")
     const key = "TVS1 " + randomBytes(32).toString("base64") + "\n"
     const phases: string[] = []
-    const call = (version: string, output: PassThrough) => serveWorker(tenant, root, "1.0", [],
-      Readable.from([key, managedHandshake(version) + "\n", "1 S-1-5-21 " +
-        Buffer.from(JSON.stringify({ request: { action: "read" } })).toString("base64") + "\n"]), output, phase => phases.push(phase))
-    await expect(call("2.0", new PassThrough())).rejects.toThrow("Incompatible")
+    const call = (lines: string[]) => serveWorker(tenant, root, "1.0", [],
+      new Duplex({
+        read() { for (const line of lines) this.push(line); this.push(null) },
+        write(_chunk, _encoding, done) { done() },
+      }), phase => phases.push(phase))
+    await expect(call([key, managedHandshake("2.0") + "\n"])).rejects.toThrow("Incompatible")
     expect(phases).toEqual(["waiting for key", "key received", "waiting for handshake", "handshake"])
-    phases.length = 0
-    await expect(serveWorker(tenant, root, "1.0", [], Readable.from([]), new PassThrough())).rejects.toThrow("Host closed input")
+    await expect(call([])).rejects.toThrow("Host closed input")
+    await expect(call([key])).rejects.toThrow("Host closed input")
     expect(existsSync(join(root, "managed.sqlite"))).toBe(false)
-    const output = new PassThrough()
-    await call("1.0", output)
-    expect(phases).toEqual(["waiting for key", "key received", "waiting for handshake", "handshake", "ready"])
-    const frames = output.read().toString().trim().split("\n")
-    expect(frames.slice(0, 2)).toEqual(["TVS1 READY", managedHandshake("1.0")])
-    expect(frames[2]).toMatch(/^1 /)
-    expect(JSON.parse(frames[2].slice(2)).status).toMatchObject({ serviceVersion: "1.0", revision: 0 })
   } finally { rmSync(root, { force: true, recursive: true }) }
+})
+
+it("exchanges the key, handshake and ordered requests on one private duplex connection", async () => {
+  const root = mkdtempSync(join(tmpdir(), "tv-pipe-"))
+  const name = "TenuVaultWorker-" + tenant + "-" + randomBytes(16).toString("hex")
+  const path = process.platform === "win32" ? await workerPipePath(tenant, Readable.from([name + "\n"])) : join(root, "worker.sock")
+  const server = createServer()
+  let worker: Socket | undefined, host: Socket | undefined
+  try {
+    writeFileSync(join(root, "deployment.json"), "{}")
+    server.listen(path)
+    await once(server, "listening")
+    const connection = once(server, "connection")
+    worker = connect({ path })
+    host = (await connection)[0] as Socket
+    const frames = createInterface({ input: host })[Symbol.asyncIterator]()
+    const phases: string[] = []
+    const done = serveWorker(tenant, root, "1.0", [], worker, phase => phases.push(phase))
+    host.write("TVS1 " + randomBytes(32).toString("base64") + "\n")
+    expect((await frames.next()).value).toBe("TVS1 READY")
+    host.write(managedHandshake("1.0") + "\n")
+    expect((await frames.next()).value).toBe(managedHandshake("1.0"))
+    for (const id of [1, 2]) {
+      host.write(id + " S-1-5-21 " + Buffer.from(JSON.stringify({ request: { action: "read" } })).toString("base64") + "\n")
+      const frame = (await frames.next()).value as string
+      expect(frame.startsWith(id + " ")).toBe(true)
+      expect(JSON.parse(frame.slice(2)).status).toMatchObject({ serviceVersion: "1.0", revision: 0 })
+    }
+    host.end()
+    await done
+    expect(phases).toEqual(["waiting for key", "key received", "waiting for handshake", "handshake", "ready"])
+  } finally {
+    host?.destroy()
+    worker?.destroy()
+    server.close()
+    rmSync(root, { force: true, recursive: true })
+  }
 })

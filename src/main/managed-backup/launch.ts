@@ -1,6 +1,8 @@
 import { startup } from "./startup"
 import { execFileSync } from "node:child_process"
+import { once } from "node:events"
 import { mkdirSync } from "node:fs"
+import { connect } from "node:net"
 import { isAbsolute, join } from "node:path"
 import type { App } from "electron"
 import { isGuid } from "../../shared/security"
@@ -12,6 +14,22 @@ export function workerTenant(argv: readonly string[]) {
     throw new Error("Invalid service arguments")
   }
   return tenant
+}
+
+// Stdin carries only the host's single-use pipe name. Construct the local path here
+// so a remote server, another tenant or an arbitrary path can never be selected.
+export async function workerPipePath(tenant: string, input: NodeJS.ReadableStream) {
+  const prefix = "TenuVaultWorker-" + tenant + "-"
+  let frame = Buffer.alloc(0)
+  for await (const chunk of input) {
+    if (frame.length + chunk.length > 128) break
+    frame = Buffer.concat([frame, Buffer.from(chunk)])
+    if (!frame.includes(10)) continue
+    const name = frame.toString("utf8").replace(/^\uFEFF/, "").replace(/\r?\n$/, "")
+    if (name.startsWith(prefix) && /^[0-9a-f]{32}$/.test(name.slice(prefix.length))) return "\\\\.\\pipe\\" + name
+    break
+  }
+  throw new Error("Invalid worker pipe name")
 }
 
 export async function launchWorker(app: App, publicKeys: readonly string[]) {
@@ -47,7 +65,15 @@ export async function launchWorker(app: App, publicKeys: readonly string[]) {
     startup.mark("waiting for whenReady")
     await app.whenReady()
     startup.mark("whenReady")
-    await serveWorker(tenant, root, app.getVersion(), publicKeys, process.stdin, process.stdout, startup.mark)
+    startup.mark("waiting for worker pipe name")
+    const path = await workerPipePath(tenant, process.stdin)
+    startup.mark("connecting to worker pipe")
+    const pipe = connect({ path })
+    try {
+      await once(pipe, "connect")
+      startup.mark("worker pipe connected")
+      await serveWorker(tenant, root, app.getVersion(), publicKeys, pipe, startup.mark)
+    } finally { pipe.destroy() }
   } catch (error) {
     startup.failed(error)
     throw error

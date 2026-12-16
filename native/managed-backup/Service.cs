@@ -22,6 +22,8 @@ sealed class ManagedBackup : ServiceBase {
     Process worker;
     volatile bool stopping;
     NamedPipeServerStream listener;
+    NamedPipeServerStream workerPipe;
+    BufferedStream workerResponses;
     readonly object logLock = new object();
     string logFile;
     volatile string phase = "service start";
@@ -52,8 +54,10 @@ sealed class ManagedBackup : ServiceBase {
     void AbortStartup() {
         stopping = true;
         try {
+            if (listener != null) listener.Dispose();
+            if (workerPipe != null) workerPipe.Dispose();
             if (worker == null) return;
-            // Preserve a natural failure code when stdout closes just before process termination.
+            // Preserve a natural failure code when the worker is already exiting.
             if (!worker.WaitForExit(300)) worker.Kill();
             if (worker.WaitForExit(2000)) Log("worker exit code=" + worker.ExitCode);
         } catch (Exception e) { LogFailure("cleanup", e); }
@@ -88,11 +92,11 @@ sealed class ManagedBackup : ServiceBase {
     static string ReadStartupFrame(Stream input, int limit, string expected, Action<string> log) {
         string line;
         try { line = Read(input, limit, true); }
-        catch (EndOfStreamException) { log("worker stdout EOF"); throw; }
-        catch (InvalidDataException) { log("worker stdout overflow"); throw; }
+        catch (EndOfStreamException) { log("worker pipe EOF"); throw; }
+        catch (InvalidDataException) { log("worker pipe overflow"); throw; }
         catch (DecoderFallbackException) { line = null; }
         if (line == expected) return line;
-        log("worker stdout unexpected data");
+        log("worker pipe unexpected data");
         throw new InvalidDataException();
     }
 
@@ -147,9 +151,6 @@ sealed class ManagedBackup : ServiceBase {
         };
         // Inherit only Windows profile and OS paths. Configuration comes from deployment.json.
         info.EnvironmentVariables.Clear();
-        // Keep Electron's Windows entry point from routing the protocol pipes to a console.
-        // Set this here, never inherit ELECTRON_*, NODE_OPTIONS or NODE_PATH from the host.
-        info.EnvironmentVariables["ELECTRON_NO_ATTACH_CONSOLE"] = "1";
         foreach (var name in new[] { "SystemRoot", "SystemDrive", "windir", "ProgramFiles", "ProgramFiles(x86)",
             "ProgramData", "COMPUTERNAME", "USERNAME", "USERDOMAIN" }) {
             var value = Environment.GetEnvironmentVariable(name);
@@ -167,8 +168,13 @@ sealed class ManagedBackup : ServiceBase {
         info.EnvironmentVariables["TEMP"] = info.EnvironmentVariables["TMP"] =
             Directory.CreateDirectory(Path.Combine(folder, "Profile", "Temp")).FullName;
         info.EnvironmentVariables["PATH"] = Environment.SystemDirectory;
-        Phase("open protected key");
-        var key = Key(folder);
+        Phase("create worker pipe");
+        var user = WindowsIdentity.GetCurrent().User;
+        var nonce = new byte[16];
+        using (var random = RandomNumberGenerator.Create()) random.GetBytes(nonce);
+        var nameForWorker = "TenuVaultWorker-" + tenant + "-" + BitConverter.ToString(nonce).Replace("-", "").ToLowerInvariant();
+        workerPipe = LocalPipe(nameForWorker, user);
+        Phase("worker pipe created");
         Phase("start worker process");
         worker = new Process { StartInfo = info, EnableRaisingEvents = true };
         worker.Exited += delegate {
@@ -193,17 +199,37 @@ sealed class ManagedBackup : ServiceBase {
         };
         worker.Start();
         worker.BeginErrorReadLine();
+        // Native startup can write to stdout before the main bundle loads. Drain it as opaque bytes.
+        var drain = new Thread(delegate() {
+            try { worker.StandardOutput.BaseStream.CopyTo(Stream.Null); }
+            catch (IOException) { }
+        }) { IsBackground = true };
+        drain.Start();
+        Phase("send worker pipe name");
+        var pending = workerPipe.BeginWaitForConnection(null, null);
+        Write(worker.StandardInput.BaseStream, nameForWorker);
+        Phase("wait for worker connection");
+        // A broken runtime may exit before connecting. Let rollback proceed without waiting for the deadline.
+        while (!pending.AsyncWaitHandle.WaitOne(250)) {
+            if (worker.HasExited) throw new EndOfStreamException();
+        }
+        workerPipe.EndWaitForConnection(pending);
+        Phase("worker connected");
+        uint clientPid;
+        if (!GetNamedPipeClientProcessId(workerPipe.SafePipeHandle, out clientPid))
+            throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+        if (clientPid != (uint)worker.Id || worker.HasExited) throw new UnauthorizedAccessException();
+        Phase("worker PID verified");
+        worker.StandardInput.Close();
+        workerResponses = new BufferedStream(workerPipe);
+        Phase("open protected key");
+        var key = Key(folder);
         Phase("send key");
-        Write(worker.StandardInput.BaseStream, "TVS1 " + key);
+        Write(workerPipe, "TVS1 " + key);
         Phase("wait for worker READY");
-        ReadStartupFrame(worker.StandardOutput.BaseStream, 64, "TVS1 READY", Log);
+        ReadStartupFrame(workerResponses, 64, "TVS1 READY", Log);
         Phase("create listener");
-        var acl = new PipeSecurity();
-        var user = WindowsIdentity.GetCurrent().User;
-        acl.SetAccessRuleProtection(true, false);
-        acl.AddAccessRule(new PipeAccessRule(user, PipeAccessRights.FullControl, AccessControlType.Allow));
-        acl.AddAccessRule(new PipeAccessRule(group, PipeAccessRights.ReadWrite, AccessControlType.Allow));
-        listener = LocalPipe(acl);
+        listener = LocalPipe(ServiceName, user, group);
         // SCM must not report Running until a round trip through the real listener succeeds.
         // Use the service account itself. The installing administrator need not be an operator.
         var thread = new Thread(Serve) { IsBackground = true };
@@ -223,12 +249,19 @@ sealed class ManagedBackup : ServiceBase {
     [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
     static extern SafePipeHandle CreateNamedPipe(string path, uint mode, uint flags, uint instances, uint output, uint input, uint timeout, ref SecurityAttributes security);
 
-    NamedPipeServerStream LocalPipe(PipeSecurity acl) {
+    [DllImport("kernel32.dll", SetLastError=true)]
+    static extern bool GetNamedPipeClientProcessId(SafePipeHandle handle, out uint pid);
+
+    static NamedPipeServerStream LocalPipe(string name, SecurityIdentifier user, SecurityIdentifier operators = null) {
+        var acl = new PipeSecurity();
+        acl.SetAccessRuleProtection(true, false);
+        acl.AddAccessRule(new PipeAccessRule(user, PipeAccessRights.FullControl, AccessControlType.Allow));
+        if (operators != null) acl.AddAccessRule(new PipeAccessRule(operators, PipeAccessRights.ReadWrite, AccessControlType.Allow));
         var pinned = GCHandle.Alloc(acl.GetSecurityDescriptorBinaryForm(), GCHandleType.Pinned);
         try {
             var sa = new SecurityAttributes { length = Marshal.SizeOf(typeof(SecurityAttributes)), descriptor = pinned.AddrOfPinnedObject() };
             // Duplex, overlapped, first instance only. Reject remote clients at the pipe itself.
-            var handle = CreateNamedPipe(@"\\.\pipe\" + ServiceName, 0x40080003, 0x08, 1, 65536, 65536, 0, ref sa);
+            var handle = CreateNamedPipe(@"\\.\pipe\" + name, 0x40080003, 0x08, 1, 65536, 65536, 0, ref sa);
             if (handle.IsInvalid) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
             return new NamedPipeServerStream(PipeDirection.InOut, true, false, handle);
         } finally { pinned.Free(); }
@@ -252,8 +285,8 @@ sealed class ManagedBackup : ServiceBase {
                         if (!ready) {
                             if (actor != self || request != BuildInfo.Handshake) throw new UnauthorizedAccessException();
                             Phase("worker version handshake");
-                            Write(worker.StandardInput.BaseStream, request);
-                            var reply = ReadStartupFrame(worker.StandardOutput.BaseStream, 256, request, Log);
+                            Write(workerPipe, request);
+                            var reply = ReadStartupFrame(workerResponses, 256, request, Log);
                             Phase("return listener probe");
                             ready = true;
                             Write(pipe, reply);
@@ -263,8 +296,8 @@ sealed class ManagedBackup : ServiceBase {
                         string prefix = (++sequence).ToString(System.Globalization.CultureInfo.InvariantCulture) + " ";
                         string response;
                         try {
-                            Write(worker.StandardInput.BaseStream, prefix + actor + " " + Convert.ToBase64String(Utf8.GetBytes(request)));
-                            response = Read(worker.StandardOutput.BaseStream, 262144);
+                            Write(workerPipe, prefix + actor + " " + Convert.ToBase64String(Utf8.GetBytes(request)));
+                            response = Read(workerResponses, 262144, true);
                             if (!response.StartsWith(prefix, StringComparison.Ordinal)) throw new InvalidDataException();
                         } catch {
                             // A partial frame must never be handed to the next caller.
@@ -286,8 +319,8 @@ sealed class ManagedBackup : ServiceBase {
     protected override void OnStop() {
         stopping = true;
         if (listener != null) listener.Dispose();
+        if (workerPipe != null) workerPipe.Dispose();
         if (worker != null && !worker.HasExited) {
-            worker.StandardInput.Close();
             for (int attempt = 0; attempt < 15; attempt++) {
                 if (stopping) { try { RequestAdditionalTime(15000); } catch (InvalidOperationException) { } }
                 if (worker.WaitForExit(10000)) return;
