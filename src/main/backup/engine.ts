@@ -1,6 +1,6 @@
 import { oauthSignInCode, signInLogCode } from "../../shared/sign-in-errors"
 import { FAILED_ITEM_BACKUP_PREFIX, isBackupName, isFailedItemBackup, parseBackupName } from "../../shared/intune/backup-names"
-import { ownedRemnant, REMNANT_RECOVERY_DAYS, completeHalf, matchingCompanions } from "../../shared/backup-companion"
+import { ownedRemnant, REMNANT_RECOVERY_DAYS, completeHalf, copyableHalf, matchingCompanions } from "../../shared/backup-companion"
 import { backupContainer, isLargeBackup, LARGE_BACKUP_CONTAINER, untrustedTimeFolder, untrustedTimeMarker } from "../../shared/backup-storage"
 import { captureLarge } from "./large"
 import { expandedEntraScope } from "../../shared/intune/entra-scope"
@@ -109,6 +109,8 @@ export interface BackupJob {
   results?: BackupResults
   /** Whether every selected type was read. Set with the outcomes; the job's status does not follow it. */
   coverage?: Coverage
+  /** The only gaps in this successful run were pre-declared Backup Reader permission exclusions. */
+  readerExclusionsOnly?: true
   /** How every selected type ended, once the run has ended after choosing what to read. */
   outcomes?: RunOutcomes
   /** Apple credentials this run saved, with their expiry dates, for expiry alerts. Names and dates only. */
@@ -1540,7 +1542,9 @@ export class BackupEngine {
     }
 
     const prepareCopy = (primary: Record<string, unknown>, companion?: Record<string, unknown>) => {
-      if (!this.deps.prepareCopy || retry || !completeHalf(primary) || (mixed && (!companion || !completeHalf(companion)))) return
+      if (retry || !copyableHalf(primary) || (mixed && !copyableHalf(companion))) return
+      if (primary.Coverage === "Incomplete" || companion?.Coverage === "Incomplete") job.readerExclusionsOnly = true
+      if (!this.deps.prepareCopy) return
       try {
         this.deps.prepareCopy({ jobId: job.id, tenantId: request.tenantId.toLowerCase(), auth: tokens.mode,
           storageAccountName: request.storageAccountName, backupId: backupFolder, manifest: serializeManifest(primary),

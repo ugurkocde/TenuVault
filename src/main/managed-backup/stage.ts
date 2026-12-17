@@ -15,8 +15,8 @@ export function stageCopy(queue: CopyQueue, tenant: string, account: string, des
     if (companion || metadata.LargeItems) {
       const json = async (path: string) => JSON.parse((await read(path)).toString("utf8"))
       const stream = companion
-        ? exportMixedArchive(tenant, backupId, metadata, metadata.CompanionBackup, JSON.parse(companion), json, read)
-        : exportLargeArchive(tenant, backupId, metadata, path => json(backupId + "/" + path))
+        ? exportMixedArchive(tenant, backupId, metadata, metadata.CompanionBackup, JSON.parse(companion), json, read, "secondary")
+        : exportLargeArchive(tenant, backupId, metadata, path => json(backupId + "/" + path), "secondary")
       await queue.enqueueLarge(destination, tenant, backupId, stream, key)
       return
     }

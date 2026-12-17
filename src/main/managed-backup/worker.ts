@@ -272,9 +272,9 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
   return { dispatch, stop, activate }
 }
 
-export function managedResult(job: Pick<import("../backup/engine").BackupJob, "status" | "failures" | "coverage" | "commitUnconfirmed">) {
+export function managedResult(job: Pick<import("../backup/engine").BackupJob, "status" | "failures" | "coverage" | "readerExclusionsOnly" | "commitUnconfirmed">) {
   if (job.commitUnconfirmed) return "Commit unconfirmed"
-  return job.status === "Completed" && (job.failures || job.coverage === "incomplete") ? "Partial" : job.status
+  return job.status === "Completed" && (job.failures || (job.coverage === "incomplete" && !job.readerExclusionsOnly)) ? "Partial" : job.status
 }
 
 export async function serveWorker(tenant: string, root: string, version: string, publicKeys: readonly string[],
