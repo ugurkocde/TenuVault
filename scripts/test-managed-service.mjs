@@ -18,9 +18,10 @@ try {
     status: "granted", installId: "isolated-test", act: "fixture" })).toString("base64url")
   const token = payload + "." + sign(null, Buffer.from(payload), privateKey).toString("base64url")
   const { version } = JSON.parse(readFileSync(join(root, "package.json"), "utf8"))
+  const olderVersion = version.split(/[+-]/)[0] + "-nightly.1"
   const policy = { scope: { excluded: [] }, schedule: { tenantId, enabled: false, time: "01:00", timeZone: "UTC", frequency: "daily" },
     secondaryId: null, retentionDays: 30 }
-  writeFileSync(join(dir, "example.json"), JSON.stringify({ version, token, request: { action: "ACTION", expected: 0, policy } }))
+  writeFileSync(join(dir, "example.json"), JSON.stringify({ version, olderVersion, token, request: { action: "ACTION", expected: 0, policy } }))
   // Exercise the same main bundle and fuses with an ephemeral verification key. No runtime override.
   const env = { ...process.env, CSC_IDENTITY_AUTO_DISCOVERY: "false",
     TENUVAULT_LICENSE_PUBLIC_KEY: publicKey.export({ type: "spki", format: "pem" }).toString() }
@@ -30,9 +31,9 @@ try {
     "--dir", "--publish", "never", "-c.directories.output=" + output, ...options)
   pack(dir)
   run("scripts/check-fuses.cjs", join(dir, "win-unpacked", "TenuVault.exe"))
-  // Package a matching older host and archive to exercise a real version transition.
-  run("scripts/build-managed-service.mjs", join(out, "helper/managed"), "0.0.1")
-  pack(join(dir, "older"), "-c.extraMetadata.version=0.0.1")
+  // Use the same numeric Windows version for both packages to exercise prerelease ordering.
+  run("scripts/build-managed-service.mjs", join(out, "helper/managed"), olderVersion)
+  pack(join(dir, "older"), "-c.extraMetadata.version=" + olderVersion)
   run("scripts/check-fuses.cjs", join(dir, "older", "win-unpacked", "TenuVault.exe"))
   const script = join(dir, "managed-service-smoke.ps1")
   copyFileSync(join(import.meta.dirname, "managed-service-smoke.ps1"), script)

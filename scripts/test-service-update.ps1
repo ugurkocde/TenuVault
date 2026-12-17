@@ -20,9 +20,24 @@ foreach ($pair in @(@($signed,$unsigned),@($unsigned,$signed),@($signed,$other),
     if (!$rejected) { throw 'Accepted an invalid signature transition.' }
 }
 
+$ordered = @('0.7.0-A','0.7.0-a','0.7.0-a.1','0.7.0-a.2','0.7.0-a.10','0.7.0-a.999999999999999999999999',
+    '0.7.0-a.1000000000000000000000000','0.7.0-a.beta','0.7.0','0.7.1-nightly.1','0.9.9','0.10.0')
+for ($i=1; $i -lt $ordered.Length; $i++) {
+    if ((Compare-AppVersion $ordered[$i-1] $ordered[$i]) -ge 0) { throw "Bad precedence for $($ordered[$i])" }
+}
+foreach ($bad in @('0.7','0.07.0','0.7.0-01','0.7.0-nightly..1','0.7.0+')) {
+    $rejected = $false
+    try { Get-VersionParts $bad } catch { $rejected = $true }
+    if (!$rejected) { throw "Accepted malformed version $bad" }
+}
+
 $root = Join-Path ([IO.Path]::GetTempPath()) ([Guid]::NewGuid().ToString())
 $install = Join-Path $root 'desktop'
 $service = Join-Path $root 'service'
+$source = Join-Path $install 'TenuVault.Service.exe'
+$installedHost = Join-Path $service 'TenuVault.Service.exe'
+$app = Join-Path $service 'app/TenuVault.exe'
+$recordPath = Join-Path $service 'update.json'
 $updateAll = $true
 $id = [Guid]::NewGuid()
 $running = $true
@@ -31,44 +46,78 @@ function Get-ServiceDirectory { return $service }
 function Assert-ProtectedPath {}
 function Get-AuthenticodeSignature([string]$LiteralPath) {
     if ($LiteralPath.StartsWith($service + [IO.Path]::DirectorySeparatorChar)) { return $signed }
+    if ($LiteralPath -eq $source -and $badHost) { return $other }
     return $signature
 }
-function Get-AppVersion([string]$Path) { return [version][IO.File]::ReadAllText($Path) }
+# Use real managed assemblies with the same literal as the packaged host. The mock desktop
+# version resource deliberately exposes only the core, including for different nightly builds.
+function Set-TestPackage([string]$Desktop, [string]$Image, [string]$Value) {
+    $assembly = Join-Path $root "$Value.dll"
+    if (!(Test-Path -LiteralPath $assembly)) {
+        Add-Type -TypeDefinition ('static class BuildInfo { public const string Handshake = "TVS1 ' + $Value + ' 1 2"; }') -OutputAssembly $assembly
+    }
+    Copy-Item -LiteralPath $assembly -Destination $Image -Force
+    [IO.File]::WriteAllText($Desktop,($Value -split '[-+]')[0])
+}
+function Get-AppCore([string]$Path) { return [version][IO.File]::ReadAllText($Path) }
 function Copy-ServiceFiles([string]$Destination) {
-    [void][IO.Directory]::CreateDirectory((Join-Path $Destination 'app'))
+    $managed = Join-Path $Destination 'app/resources/managed'
+    [void][IO.Directory]::CreateDirectory($managed)
     Copy-Item (Join-Path $install 'TenuVault.exe') (Join-Path $Destination 'app')
+    Copy-Item $source $Destination
+    Copy-Item $source $managed
+    if ($changeStage) { Copy-Item $installedHost $managed -Force }
 }
 function Stop-Service { $script:running = $false }
 function Start-CheckedService {
-    if ($breakStart -and (Get-AppVersion $app) -gt [version]'0.9.9') { throw 'Simulated handshake failure' }
+    if ($breakStart -and (Get-AppCore $app) -gt [version]'0.9.9') { throw 'Simulated handshake failure' }
     $script:running = $true
 }
-function Test-Update([string]$Candidate, [string]$Expected, [string]$Result) {
-    [IO.File]::WriteAllText((Join-Path $install 'TenuVault.exe'),$Candidate)
+function Test-Update([string]$Candidate, [string]$Expected, [string]$Result, [string]$Recorded=$Candidate) {
+    Set-TestPackage (Join-Path $install 'TenuVault.exe') $source $Candidate
+    $before = if (Test-Path $recordPath) { [IO.File]::ReadAllText($recordPath) }
     $failed = $false
     try { Invoke-TenantUpdate $id } catch { $failed = $true; if ($Result -ne 'failed') { throw } }
-    if (!$running -or (Get-AppVersion $app) -ne [version]$Expected -or ($failed -ne ($Result -eq 'failed'))) { throw 'Unexpected service state' }
+    $actual = Get-AppVersion $app $installedHost $signed
+    if (!$running -or $actual -cne $Expected -or ($failed -ne ($Result -eq 'failed'))) { throw "Unexpected service state after $Candidate ($actual)" }
+    $after = if (Test-Path $recordPath) { [IO.File]::ReadAllText($recordPath) }
     if ($Result) {
-        $record = Get-Content (Join-Path $service 'update.json') -Raw | ConvertFrom-Json
-        if ($record.version -ne $Candidate -or $record.result -ne $Result -or !$record.time) { throw 'Missing update result' }
-    } elseif (Test-Path (Join-Path $service 'update.json')) { throw 'Unexpected update' }
+        $record = $after | ConvertFrom-Json
+        if ($record.version -cne $Recorded -or $record.result -ne $Result -or !$record.time) { throw "Unexpected update result: $after" }
+    } elseif ($before -cne $after) { throw 'Unexpected update' }
     if (Get-ChildItem $root | Where-Object { $_.Name -like 'service.*' }) { throw 'Left a staged installation behind' }
 }
 try {
     [void][IO.Directory]::CreateDirectory($install)
     [void][IO.Directory]::CreateDirectory((Join-Path $service 'app'))
-    $app = Join-Path $service 'app/TenuVault.exe'
-    [IO.File]::WriteAllText($app,'0.9.9')
-    $signature = $other
+    $first = '0.7.0-nightly.20261216233340'
+    $second = '0.7.0-nightly.20261217125250'
+    Set-TestPackage $app $installedHost $first
+    $signature = $renewed
+    $badHost = $true
+    Test-Update $second $first 'failed' ''
+    $badHost = $false
+    $changeStage = $true
+    Test-Update $second $first 'failed'
+    $changeStage = $false
+    Test-Update $second $second 'updated'
+    Test-Update $first $second ''
+    Test-Update $second $second ''
+    Test-Update "$second+rebuild" $second ''
+    Test-Update '0.7.0' '0.7.0' 'updated'
+    Test-Update $second '0.7.0' ''
+    Test-Update '0.7.0' '0.7.0' ''
+    Test-Update '0.7.1-nightly.1' '0.7.1-nightly.1' 'updated'
+    Test-Update '0.9.9' '0.9.9' 'updated'
     Test-Update '0.9.8' '0.9.9' ''
-    Test-Update '0.9.9' '0.9.9' ''
-    Test-Update '0.10.0' '0.9.9' 'failed'
+    $signature = $other
+    Test-Update '0.10.0' '0.9.9' 'failed' ''
     $signature = $renewed
     $breakStart = $true
     Test-Update '0.10.0' '0.9.9' 'failed'
     $breakStart = $false
     Test-Update '0.10.0' '0.10.0' 'updated'
     $updateAll = $false
-    Test-Update '0.9.9' '0.9.9' 'updated'
-    Write-Output 'PASS publisher continuity, version ordering, rollback, update status and manual downgrade'
+    Test-Update $first $first 'updated'
+    Write-Output 'PASS publisher continuity, SemVer ordering, staged version checks, rollback, update status and manual downgrade'
 } finally { Remove-Item -LiteralPath $root -Recurse -Force }

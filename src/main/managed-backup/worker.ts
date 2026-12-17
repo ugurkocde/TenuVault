@@ -21,13 +21,15 @@ import { recordRequestError, type RequestStep, type WorkerPhase } from "./startu
 import { runManagedTick } from "./runner"
 import { checkDestination, folderTarget, s3Target } from "./targets"
 
+const serviceVersionPattern = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/
+
 // The updater writes beside the service host, outside the writable worker profile.
 // Read on demand so staging and signature failures are visible without a restart.
 export function readServiceUpdate(executable: string): ManagedStatus["lastUpdate"] {
   try {
     const { time, version, result } = JSON.parse(readFileSync(join(dirname(executable), "..", "update.json"), "utf8"))
     if (typeof time === "string" && Number.isFinite(Date.parse(time)) && typeof version === "string" &&
-        (version === "" || /^\d+\.\d+\.\d+$/.test(version)) && (result === "updated" || result === "failed")) {
+        (version === "" || serviceVersionPattern.test(version)) && (result === "updated" || result === "failed")) {
       return { time, version, result }
     }
   } catch { /* No update yet, or a concurrent replacement. */ }

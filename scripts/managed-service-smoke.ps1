@@ -4,6 +4,7 @@ $ErrorActionPreference = 'Stop'
 $fixtureConfig=Get-Content "$PSScriptRoot\example.json" -Raw | ConvertFrom-Json
 $id=$fixtureConfig.request.policy.schedule.tenantId
 $version=$fixtureConfig.version
+$olderVersion=$fixtureConfig.olderVersion
 $taskName='TenuVault Backup Service Updates'
 if ((Get-Service 'TenuVaultBackup-*') -or (Get-ScheduledTask -TaskPath '\' -TaskName $taskName -ErrorAction SilentlyContinue)) {
     throw 'Run this test on a disposable machine without managed backup services or an existing update task.'
@@ -166,7 +167,7 @@ try {
     Write-Output "Read status"
     $initial=Invoke-WorkerCheck '{"request":{"action":"read"}}'
     if ($initial.status.revision -ne 0) {throw ('Initial state failed: error=' + $initial.error + ' revision=' + $initial.status.revision + ' keys=' + (($initial.PSObject.Properties.Name) -join ','))}
-    if ($initial.status.serviceVersion -ne '0.0.1' -or $initial.status.protocolVersion -ne 1 -or $initial.status.schemaVersion -ne 2) { throw 'Missing version handshake' }
+    if ($initial.status.serviceVersion -ne $olderVersion -or $initial.status.protocolVersion -ne 1 -or $initial.status.schemaVersion -ne 2) { throw 'Missing version handshake' }
     Write-Output "Check denial"
     $refusal=Invoke-WorkerCheck '{"request":{"action":"certificate"}}'
     if ($refusal.error -notlike 'Activate Pro*') {throw 'Unlicensed certificate was not refused'}
@@ -247,7 +248,7 @@ process.stdout.write(digest)
     Rename-Item "$install\icudtl.dat" 'icudtl.disabled'
     Invoke-UpdateTask $true
     $rollback=(Invoke-WorkerCheck '{"request":{"action":"read"}}').status
-    if ($rollback.serviceVersion -ne '0.0.1' -or $rollback.revision -ne 1 -or $rollback.lastUpdate.result -ne 'failed' -or
+    if ($rollback.serviceVersion -ne $olderVersion -or $rollback.revision -ne 1 -or $rollback.lastUpdate.result -ne 'failed' -or
         $rollback.lastUpdate.version -ne $version -or !$rollback.lastUpdate.time) { throw 'Automatic update rollback failed' }
     Rename-Item "$install\icudtl.disabled" 'icudtl.dat'
     Invoke-UpdateTask $false
@@ -266,7 +267,8 @@ process.stdout.write(digest)
     if ($unchanged.serviceVersion -ne $version -or $unchanged.lastUpdate.time -ne $updated.lastUpdate.time) { throw 'Unexpected automatic reinstall or downgrade' }
     & "$bin\Install-TenuVaultService.ps1" -TenantId $id -Update -InformationAction Continue
     $restored=Invoke-WorkerCheck '{"request":{"action":"read"}}'
-    if ($restored.status.serviceVersion -ne '0.0.1' -or $restored.status.revision -ne 1 -or $restored.status.reader.state -ne 'pending') {throw 'Service did not restore state'}
+    if ($restored.status.serviceVersion -ne $olderVersion -or $restored.status.lastUpdate.version -ne $olderVersion -or
+        $restored.status.revision -ne 1 -or $restored.status.reader.state -ne 'pending') {throw 'Service did not restore state'}
     & "$bin\Install-TenuVaultService.ps1" -TenantId $id -Remove
     if ((Get-Service $name -ErrorAction SilentlyContinue) -or (Test-Path $serviceBin) -or !(Test-Path "$data\state.bin")) { throw 'Removal failed' }
     if (Get-ScheduledTask -TaskPath '\' -TaskName $taskName -ErrorAction SilentlyContinue) { throw 'Last service left its update task' }

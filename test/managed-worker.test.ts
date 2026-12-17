@@ -98,10 +98,14 @@ it("reads the latest update beside the host even when a failed update leaves the
     const record = join(root, "update.json")
     expect(readServiceUpdate(exe)).toBeUndefined()
     for (const result of ["updated", "failed"]) {
-      const update = { time: "2026-12-15T00:00:00.0000000Z", version: "0.8.0", result }
-      writeFileSync(record, JSON.stringify(update))
-      expect(readServiceUpdate(exe)).toEqual(update)
+      for (const version of ["0.8.0", "0.7.0-nightly.20261217125250", "0.7.0-rc.2+build.7"]) {
+        const update = { time: "2026-12-15T00:00:00.0000000Z", version, result }
+        writeFileSync(record, JSON.stringify(update))
+        expect(readServiceUpdate(exe)).toEqual(update)
+      }
     }
+    writeFileSync(record, JSON.stringify({ time: "2026-12-15T00:00:00Z", version: "0.7.0-nightly..1", result: "updated" }))
+    expect(readServiceUpdate(exe)).toBeUndefined()
     writeFileSync(record, "{")
     expect(readServiceUpdate(exe)).toBeUndefined()
   } finally { rmSync(root, { force: true, recursive: true }) }
