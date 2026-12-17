@@ -163,7 +163,8 @@
   -webkit-app-region: drag;
 }
 [data-chrome="mac"]:not([data-fullscreen]) .tv-focus-header {
-  padding-inline-start: 96px;
+  padding-inline-start: 112px;
+  padding-top: 14px;
 }
 [data-chrome="windows"] .tv-focus-header {
   padding-inline-end: calc(var(--tv-caption-width) + 16px);
