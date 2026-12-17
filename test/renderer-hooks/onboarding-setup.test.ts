@@ -369,6 +369,43 @@ describe("OnboardingPage", () => {
     expect(container.textContent).toContain("Storage chooser")
   })
 
+  it("allows choosing storage when the shared setup lookup rejects", async () => {
+    const account = { tenantId: TENANT, clientId: CLIENT, username: "admin@example.test" }
+    state.store.set(DRAFT_KEY, JSON.stringify({ method: "ownApp", savedAt: Date.now(), step: 2, tenant: TENANT, clientId: CLIENT, displayName: "", account, signedInAt: Date.now() }))
+    state.accounts.mockResolvedValueOnce([account])
+    let rejectSetup!: (error: Error) => void
+    state.hostedOnboarding.mockReturnValueOnce(new Promise((_resolve, reject) => { rejectSetup = reject }))
+
+    const container = await render(createElement(OnboardingPage))
+    expect(container.textContent).toContain("Checking for a shared backup setup…")
+    expect(button(container, "Start first backup")!.disabled).toBe(true)
+
+    state.storageChoice = { kind: "local" }
+    await act(async () => rejectSetup(new Error("Shared setup unavailable.")))
+    expect(container.textContent).not.toContain("Checking for a shared backup setup…")
+    expect(container.textContent).toContain("Storage chooser")
+    expect(button(container, "Start first backup")!.disabled).toBe(false)
+  })
+
+  it("keeps the shared setup notice visible when checking again fails", async () => {
+    const account = { tenantId: TENANT, clientId: CLIENT, username: "admin@example.test" }
+    state.store.set(DRAFT_KEY, JSON.stringify({ method: "ownApp", savedAt: Date.now(), step: 2, tenant: TENANT, clientId: CLIENT, displayName: "", account, signedInAt: Date.now() }))
+    state.accounts.mockResolvedValueOnce([account])
+    state.hostedOnboarding
+      .mockResolvedValueOnce({ needsAccess: { runbook: { automationAccount: "shared-backup", resourceGroup: "backups", missing: ["Reader"] } } })
+      .mockRejectedValueOnce(new Error("Shared setup unavailable."))
+
+    const container = await render(createElement(OnboardingPage))
+    expect(container.textContent).toContain("Shared setup, waiting for your access")
+    expect(container.textContent).not.toContain("Storage chooser")
+
+    await act(async () => button(container, "Check again")!.click())
+
+    expect(container.textContent).toContain("Shared setup, waiting for your access")
+    expect(container.textContent).toContain("Shared setup unavailable.")
+    expect(container.textContent).not.toContain("Storage chooser")
+  })
+
   it("frees the sign-in of an unsaved tenant before signing in to another one", async () => {
     const account = { tenantId: TENANT, clientId: CLIENT, username: "admin@contoso.com" }
     state.store.set(DRAFT_KEY, JSON.stringify({ method: "ownApp", savedAt: Date.now(), step: 1, tenant: TENANT, clientId: CLIENT, displayName: "", account, signedInAt: Date.now() }))
