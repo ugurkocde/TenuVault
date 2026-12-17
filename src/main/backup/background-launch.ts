@@ -129,7 +129,10 @@ const csvField = '"((?:[^"]|"")*)"'
 
 interface Options { platform: NodeJS.Platform; packaged: boolean; executable: string; home: string; data: string; uid?: number; systemRoot?: string; exec?: (file: string, args: string[]) => Promise<{ stdout: string | Buffer }> }
 export class BackgroundLaunch {
-  constructor(private readonly options: Options) {}
+  private readonly options: Options
+  constructor(options: Options) {
+    this.options = options
+  }
   private async execute(file: string, args: string[]) {
     const { stdout } = await (this.options.exec ?? ((command, params) => run(command, params, { timeout: 30_000, windowsHide: true })))(file, args)
     return { stdout: stdout.toString() }
