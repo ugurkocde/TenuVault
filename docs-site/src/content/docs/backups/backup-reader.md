@@ -28,6 +28,8 @@ Before you add it, check whether a policy change is simpler: see [Conditional Ac
 
 The **Backup Reader** card shows the services configured for the selected tenant.
 
+After granting a new permission, verify the reader again. For a shared Windows schedule, open **Shared administration** and select **Verify with Microsoft** again. The service uses the new permission only after verification.
+
 ### Permissions
 
 Microsoft Graph application permissions, read-only:

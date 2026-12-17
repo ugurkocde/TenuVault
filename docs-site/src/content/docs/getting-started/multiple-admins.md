@@ -40,7 +40,9 @@ The service needs a valid signed entitlement. Open a licensed, connected desktop
 
 Windows keeps the service host, app and license verification keys up to date from the machine-wide TenuVault installation. One **TenuVault Backup Service Updates** task runs as SYSTEM at startup and every four hours. The all-users setup installer also requests an immediate check. MSI and background updates can take until the next check. Keep the desktop installed in the same location.
 
-The task installs only newer versions from the same verified publisher. Each tenant service restarts separately. Windows keeps the previous copy until the new worker answers a health check and restores it if startup fails. Open **Shared administration** and reload settings to see the running version and the time, target version and result of the last update attempt.
+The task installs only newer versions from the same verified publisher. It compares the full version, including the nightly build number. For example, a newer 0.7.0 nightly replaces an older one, and stable 0.7.0 replaces any 0.7.0 nightly. The task skips equal versions and downgrades.
+
+Each tenant service restarts separately. Windows keeps the previous copy until the new worker answers a health check and restores it if startup fails. Open **Shared administration** and reload settings to see the running version and the time, target version and result of the last update attempt.
 
 To retry immediately, run the task in Task Scheduler. For a manual repair, a deliberate downgrade or a move to a new installation directory, open the trusted installation's `resources\managed` directory in elevated Windows PowerShell and run `.\Install-TenuVaultService.ps1 -TenantId $tenant -Update`. This replaces the tenant's service even when the version is the same or older and registers the task at that location. A later check can upgrade the service again.
 
