@@ -155,8 +155,12 @@ try {
     }
     if (!$process -or $process.SessionId -ne 0 -or !(Test-Path "$data\Profile")) { throw 'Missing Session 0 worker' }
     $nonce = [Guid]::NewGuid().ToString('N')
-    $interactive = Start-Process "$install\TenuVault.exe" -ArgumentList '--managed-worker',$id,$nonce -PassThru
-    if (!$interactive.WaitForExit(15000) -or $interactive.ExitCode -ne 1) { throw 'Interactive worker was not refused' }
+    # Process.Start keeps the handle from creation. Start-Process can report no exit code for a process that exits quickly.
+    $info = [Diagnostics.ProcessStartInfo]::new("$install\TenuVault.exe", "--managed-worker $id $nonce")
+    $info.UseShellExecute = $false
+    $interactive = [Diagnostics.Process]::Start($info)
+    if (!$interactive.WaitForExit(15000)) { throw 'Interactive worker did not exit' }
+    if ($interactive.ExitCode -ne 1) { throw "Interactive worker was not refused (exit code $($interactive.ExitCode))" }
     function Invoke-WorkerCheck([string]$Request, [string]$Tenant=$id) {
         # Match the desktop client's UTF-8 input regardless of the PowerShell host's default encoding.
         $OutputEncoding = [Text.UTF8Encoding]::new($false)
