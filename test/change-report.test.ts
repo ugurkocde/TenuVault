@@ -113,6 +113,24 @@ describe("change report model", () => {
     expect(summaryLine(report)).toBe("1 changed, 1 added, 1 deleted; 2 of 3 with matching audit events.")
   })
 
+  it.each([1, 3])("keeps the newest 50 audit events per item and counts %i older events", overflow => {
+    const changes = Array.from({ length: 50 + overflow }, (_, index) =>
+      auditEvent(`a-${index}`, new Date(Date.UTC(2026, 10, 5, 10, index)).toISOString(), "p-1", "Defender"),
+    )
+    const report = buildChangeReport(result(drifts), { changes: [...changes.slice().reverse(), audit.changes[1]!] }, options)
+    const defender = report.items.find(item => item.id === "p-1")!
+    const old = report.items.find(item => item.id === "p-2")!
+    expect(defender.activity).toHaveLength(50)
+    expect(defender.activity.map(event => event.at)).toEqual(changes.slice(overflow).map(event => event.at))
+    expect(defender.moreActivity).toBe(overflow)
+    expect(old.activity).toHaveLength(1)
+    expect(old).not.toHaveProperty("moreActivity")
+    expect(report.otherActivity).toEqual([])
+    const events = overflow === 1 ? "event is" : "events are"
+    expect(changeReportMarkdown(report)).toContain(`- ${overflow} older audit ${events} not listed`)
+    expect(buildChangeReportDocument(report).html).toContain(`<p class="more">${overflow} older ${events} not listed.</p>`)
+  })
+
   for (const resourceId of [null, "shared-id"]) it(`attributes matching IDs and names only within the type's audit service (${resourceId ?? "name"})`, () => {
     const intune = auditEvent("intune", "2026-11-05T10:00:00Z", resourceId, "Finance")
     const conditionalAccess = { ...intune, auditId: "ca", source: "Conditional Access", actorUpn: "ca-admin@contoso.test" }

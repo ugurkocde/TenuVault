@@ -92,6 +92,20 @@ export function redactSecrets<T>(value: T): T {
   return visit(value) as T
 }
 
+/**
+ * Walks arrays and objects, replacing a non-null "value" with REDACTED when isEncrypted is true.
+ * Run before redactSecrets because encrypted OMA-URI values have no secret-like property name.
+ */
+export function redactEncryptedValues<T>(value: T): T {
+  const visit = (item: unknown): unknown => {
+    if (Array.isArray(item)) return item.map(visit)
+    if (!item || typeof item !== "object") return item
+    const source = item as Record<string, unknown>
+    return Object.fromEntries(Object.entries(source).map(([key, child]) => [key, source.isEncrypted === true && key === "value" && child !== null ? REDACTED : visit(child)]))
+  }
+  return visit(value) as T
+}
+
 /** Where a report is exported and for whom; the tenant name is a label only. */
 export interface ExportContext {
   exportedAt: string

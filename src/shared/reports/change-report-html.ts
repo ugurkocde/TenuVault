@@ -184,6 +184,7 @@ function itemHtml(item: ReportItem, report: ChangeReport): string {
   const activity = item.activity.length
     ? `<ul class="activity">${item.activity.map((event) => `<li>${text(activityLine(event))}</li>`).join("")}</ul>`
     : report.audit.status === "included" ? `<p class="activity unknown">${NO_MATCHING_EVENT[report.audit.incomplete ? "partial" : "complete"]}.</p>` : ""
+  const moreActivity = item.moreActivity ? `<p class="more">${plural(item.moreActivity, "older event is", "older events are")} not listed.</p>` : ""
   const cell = (value: string | null, kind: string) => (value === null || value === "Not set" ? `<td class="empty">Not set</td>` : `<td class="${kind}">${text(value)}</td>`)
   let table = ""
   if (item.settings.length) {
@@ -196,5 +197,5 @@ function itemHtml(item: ReportItem, report: ChangeReport): string {
     }
   }
   const more = item.moreSettings ? `<p class="more">${plural(item.moreSettings, "more setting is", "more settings are")} not listed.</p>` : ""
-  return `<div class="item"><div class="item-head"><h3>${text(item.name)}</h3><div class="chips">${chips}</div>${meta ? `<p class="meta">${text(meta)}</p>` : ""}${activity}</div>${table}${more}</div>`
+  return `<div class="item"><div class="item-head"><h3>${text(item.name)}</h3><div class="chips">${chips}</div>${meta ? `<p class="meta">${text(meta)}</p>` : ""}${activity}${moreActivity}</div>${table}${more}</div>`
 }

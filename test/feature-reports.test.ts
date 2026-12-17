@@ -513,7 +513,7 @@ describe("inventory change reports after scheduled backups", () => {
       { baseline: drift.inventoryBackups.baseline, backupId: drift.inventoryBackups.comparison, folder: "Users", cursor: [2, 2] },
     ])
   })
-  it.each(["not-performed", "incomplete", "complete"])("skips empty scheduled reports only after a complete inventory comparison: %s", async state => {
+  async function runEmpty(state: "not-performed" | "incomplete" | "complete") {
     const drift = { ...driftResult(), drifts: [], largeFolders: ["Groups"] }
     const w = world({ drift, inventoryPages: state === "not-performed" ? [new Error("No coverage")] : [
       { changes: [], examined: 1, unchanged: 1, next: state === "complete" ? null : [1, 1] }, new Error("Shard unreadable"),
@@ -521,9 +521,18 @@ describe("inventory change reports after scheduled backups", () => {
     await call(w.routes, PATH, { tenantId: TENANT_A, action: "save-settings", afterScheduledBackup: true, recipients })
     await afterScheduledBackup(w.deps, TENANT_A, drift.comparison.id)
     const status = await call(w.routes, PATH, { tenantId: TENANT_A, action: "get-status" })
-    expect(status.body.settings.lastAutomatic.outcome).toBe(state === "complete" ? "skipped" : "sent")
-    // A complete empty report is skipped and not stored; anything less is stored and sent.
-    if (state === "complete") return expect(status.body.reports).toHaveLength(0)
+    return { w, status }
+  }
+
+  it("skips and does not store an empty scheduled report after a complete inventory comparison", async () => {
+    const { status } = await runEmpty("complete")
+    expect(status.body.settings.lastAutomatic.outcome).toBe("skipped")
+    expect(status.body.reports).toHaveLength(0)
+  })
+
+  it.each(["not-performed", "incomplete"] as const)("stores and sends an empty scheduled report after a %s inventory comparison", async state => {
+    const { w, status } = await runEmpty(state)
+    expect(status.body.settings.lastAutomatic.outcome).toBe("sent")
     const full = await call(w.routes, PATH, { tenantId: TENANT_A, action: "get-report", reportId: status.body.reports[0].id })
     expect(full.body.report.comparison.inventory[0].status).toBe(state)
     expect(status.body.reports[0].unchanged).toBe(false)
