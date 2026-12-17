@@ -2032,7 +2032,7 @@ async function bootstrap(): Promise<void> {
   handleTrusted("hostedSettings:retry", (_event, tenant) => hostedSettings.retry(tenant))
   const onboardingWaiting = new Set<string>()
   handleTrusted("hostedSettings:useDifferentSetup", (_event, tenant, confirm, onboarding) =>
-    hostedSettings.useDifferentSetup(tenant, confirm, onboarding === true && onboardingWaiting.has(tenant)))
+    hostedSettings.useDifferentSetup(tenant, confirm, onboarding === true && typeof tenant === "string" && onboardingWaiting.has(tenant.toLowerCase())))
   handleTrusted("hostedSettings:useSharedSetup", (_event, tenant) => hostedSettings.useSharedSetup(tenant))
   handleTrusted("hostedSettings:onboarding", async (_event, tenantId, wizardId) => {
     if (!isGuid(tenantId) || (wizardId !== undefined && typeof wizardId !== "string")) return {}
