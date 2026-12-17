@@ -21,7 +21,8 @@ const POINTS = [
  */
 export function ActivationScreen({ onSignIn }: { onSignIn: () => void }) {
   return (
-    <div className="flex min-h-screen items-center justify-center bg-background px-6 py-3">
+    <div className="tv-activation flex min-h-screen items-center justify-center bg-background px-6 py-3">
+      <header className="tv-activation-header" aria-hidden="true" />
       <div className={`${onboardingCard} max-w-[640px] space-y-6 text-center`}>
         <div className="flex flex-col items-center gap-4">
           <BrandMark className="size-12" />

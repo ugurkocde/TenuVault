@@ -20,6 +20,11 @@ function subscribe<T>(channel: string, listener: (payload: T) => void): () => vo
 }
 
 const bridge: TenuVaultPreloadBridge = {
+  windowChrome: {
+    kind: process.platform === "darwin" ? "mac" : process.platform === "win32" ? "windows" : "native",
+    setTheme: theme => invoke("windowChrome:setTheme", theme),
+    onFullscreenChanged: listener => subscribe("windowChrome:fullscreenChanged", listener),
+  },
   appSources: {
     deviceSignIn: tenant => invoke("appSources:deviceSignIn", tenant),
     deviceSignInStatus: tenant => invoke("appSources:deviceSignInStatus", tenant),

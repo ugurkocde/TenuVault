@@ -118,6 +118,87 @@
   --ring: #f1a792;
 }
 
+/* Reserve the canvas gap on macOS and the caption button height on Windows. */
+:root[data-chrome="mac"]:not([data-fullscreen]) {
+  --tv-window-band-height: 12px;
+}
+:root[data-chrome="windows"] {
+  /* Electron supplies the overlay bounds. Keep clearance before those bounds are available. */
+  --tv-window-band-height: max(32px, env(titlebar-area-height, 0px));
+  --tv-caption-width: max(140px, calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw)));
+}
+:root:is([data-chrome="mac"]:not([data-fullscreen]), [data-chrome="windows"]) {
+  scroll-padding-top: var(--tv-window-band-height);
+}
+
+.tv-traffic-light-row,
+.tv-window-drag-band,
+.tv-activation-header { display: none; }
+
+[data-chrome="mac"]:not([data-fullscreen]) .tv-traffic-light-row {
+  display: block;
+  flex: 0 0 40px;
+  -webkit-app-region: drag;
+}
+:is([data-chrome="mac"]:not([data-fullscreen]), [data-chrome="windows"]) .tv-window-drag-band {
+  display: block;
+  position: sticky;
+  top: 0;
+  z-index: 35;
+  height: var(--tv-window-band-height);
+  background: var(--background);
+}
+.tv-window-drag-band::before {
+  content: "";
+  position: absolute;
+  inset: 0 var(--tv-caption-width, 0px) 0 0;
+  -webkit-app-region: drag;
+}
+
+:is([data-chrome="mac"]:not([data-fullscreen]), [data-chrome="windows"]) .tv-focus-header {
+  position: sticky;
+  top: 0;
+  z-index: 35;
+  background: var(--background);
+  -webkit-app-region: drag;
+}
+[data-chrome="mac"]:not([data-fullscreen]) .tv-focus-header {
+  padding-inline-start: 96px;
+}
+[data-chrome="windows"] .tv-focus-header {
+  padding-inline-end: calc(var(--tv-caption-width) + 16px);
+}
+
+[data-chrome="mac"]:not([data-fullscreen]) .tv-activation {
+  --tv-activation-header-height: 52px;
+  --tv-activation-header-left: 96px;
+}
+[data-chrome="windows"] .tv-activation {
+  --tv-activation-header-height: var(--tv-window-band-height);
+}
+:is([data-chrome="mac"]:not([data-fullscreen]), [data-chrome="windows"]) .tv-activation {
+  padding-top: calc(var(--tv-activation-header-height) + 12px);
+}
+:is([data-chrome="mac"]:not([data-fullscreen]), [data-chrome="windows"]) .tv-activation-header {
+  display: block;
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 35;
+  height: var(--tv-activation-header-height);
+  background: var(--background);
+}
+.tv-activation-header::before {
+  content: "";
+  position: absolute;
+  inset: 0 var(--tv-caption-width, 0px) 0 var(--tv-activation-header-left, 0px);
+  -webkit-app-region: drag;
+}
+
+[data-chrome] :is(.tv-focus-header, .tv-activation-header, .tv-traffic-light-row, .tv-window-drag-band)
+  :is(button, a, input, select, textarea, [role="button"], [role="menu"], [role="menuitem"]) {
+  -webkit-app-region: no-drag;
+}
+
 /* Dark mode: warm surfaces, and the coral utilities switch to lighter tints that stay readable. */
 .dark .bg-white { background-color: #1c1b19; }
 .dark [class~="bg-white/95"] { background-color: rgb(28 27 25 / 0.95); }
@@ -216,7 +297,7 @@ html:has([data-flow-shell]) {
   from { transform: translateX(-110%); }
   to { transform: translateX(320%); }
 }
-.run-overlay { animation: run-fade 0.18s ease-out; }
+.run-overlay { top: var(--tv-window-band-height, 0px); animation: run-fade 0.18s ease-out; }
 .run-panel { animation: run-rise 0.3s ease-out; }
 .run-indeterminate { animation: run-indeterminate 1.3s ease-in-out infinite; }
 /* backwards, not both: a transform left after the animation would make each revealed card its own

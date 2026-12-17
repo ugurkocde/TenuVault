@@ -98,7 +98,7 @@ import { InvalidHostedDocument, SettingsTransfer } from "./settings-transfer/ser
 import { readSettingsFile, writeSettingsFile } from "./settings-transfer/file"
 import { settingsFileName } from "../shared/settings-transfer"
 import { prepareOibReportFile, printHtmlToPdf } from "./report-export"
-import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, net, Notification, powerMonitor, safeStorage, session, shell } from "electron"
+import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, nativeTheme, net, Notification, powerMonitor, safeStorage, session, shell } from "electron"
 import { createChromiumFetch } from "./chromium-fetch"
 import { ProxyAuth, ProxyPrompts, type ProxyAuthAttempt, type ProxyChallenge } from "./proxy-auth"
 import { basename, dirname, join } from "node:path"
@@ -176,6 +176,7 @@ import { allows, effectiveRetentionDays, PlanRequired } from "../shared/plans"
 import { APP_STATE_START_OVER_BUTTON, APP_STATE_START_OVER_DETAIL, SecureStore, UnreadableStoreError, type Cipher } from "./storage/secure-store"
 import { Preferences } from "./preferences"
 import { AppTray } from "./tray"
+import { windowChromeOptions, windowsTitleBarOverlay } from "./window-chrome"
 import { checkAppAssignments } from "./app-backup/assignments"
 import { readAssignmentDevice } from "./app-backup/assignment-device"
 import { installedBySetup, isNightly, policyEnabled, setupDiagnosticsDisabledByPolicy, Updates, updatesDisabledByPolicy } from "./updates"
@@ -272,6 +273,7 @@ process.env.NEXT_PUBLIC_APP_URL = INTERNAL_API_ORIGIN
 
 let saveLabDownload: SaveDownload | undefined
 let mainWindow: BrowserWindow | null = null
+let getWindowAppearance = (): AppearanceSetting => "system"
 /** Set when the app should really exit instead of hiding in the tray. */
 let quitting = false
 /** Started by the operating system at login: stay in the tray until opened. */
@@ -1960,6 +1962,11 @@ async function bootstrap(): Promise<void> {
     const saved = appStore.get(appearanceKey)
     return saved === "light" || saved === "dark" ? saved : "system"
   }
+  getWindowAppearance = getAppearance
+  handleTrusted("windowChrome:setTheme", (_event, theme: unknown) => {
+    if (theme !== "light" && theme !== "dark") throw new Error("Invalid window theme")
+    if (process.platform === "win32") mainWindow?.setTitleBarOverlay(windowsTitleBarOverlay(theme))
+  })
   const hostedClientApi = new HostedSettingsClient(LICENSE_API_BASE, chromiumFetch)
   const hostedSettings = new HostedSettingsSync({
     store: appStore,
@@ -3639,7 +3646,10 @@ async function writeSelectedFile(path: string, content: string | Uint8Array, opt
 }
 
 function createWindow(schedule?: string): void {
-  mainWindow = new BrowserWindow({
+  const appearance = getWindowAppearance()
+  const theme = appearance === "system" ? (nativeTheme.shouldUseDarkColors ? "dark" : "light") : appearance
+  const window = new BrowserWindow({
+    ...windowChromeOptions(process.platform, theme),
     width: 1440,
     height: 920,
     minWidth: 1024,
@@ -3656,6 +3666,13 @@ function createWindow(schedule?: string): void {
       spellcheck: false,
     },
   })
+  mainWindow = window
+  if (process.platform === "darwin") {
+    const sendFullscreen = (fullscreen: boolean) => window.webContents.send("windowChrome:fullscreenChanged", fullscreen)
+    window.on("enter-full-screen", () => sendFullscreen(true))
+    window.on("leave-full-screen", () => sendFullscreen(false))
+    window.webContents.on("did-finish-load", () => sendFullscreen(window.isFullScreen()))
+  }
   if (embeddingActivation || schedule) logToastActivation?.(`window-created schedule-hash=${!!schedule}`)
 
   mainWindow.once("ready-to-show", () => {

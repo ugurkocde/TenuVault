@@ -596,7 +596,7 @@ export function DesktopLayout() {
       {/* Floating white panel on the warm canvas, 12px from the window edge; the content column starts at 17.5rem.
           The panel is wide enough for "OpenIntuneBaseline" with its fold marker, "Pro" badges and the nav's scrollbar. */}
       {focus ? (
-        <header className="flex items-center justify-between gap-4 px-6 pt-5 lg:px-8">
+        <header className="tv-focus-header flex items-center justify-between gap-4 px-6 pt-5 lg:px-8">
           <div className="flex items-center gap-3">
             <BrandMark className="size-9" />
             <div className="text-base font-semibold tracking-tight text-foreground">TenuVault</div>
@@ -619,6 +619,7 @@ export function DesktopLayout() {
         </header>
       ) : (
       <aside className="tv-sidebar fixed bottom-3 left-3 top-3 z-40 flex w-[16.75rem] flex-col rounded-3xl bg-card shadow-[0_1px_2px_rgba(22,21,20,0.04)]">
+        <div className="tv-traffic-light-row" aria-hidden="true" />
         <div className="flex items-center gap-3 px-5 pb-3 pt-4">
           <BrandMark className="size-9" />
           <div className="text-lg font-semibold tracking-tight text-foreground">TenuVault</div>
@@ -669,6 +670,7 @@ export function DesktopLayout() {
       )}
 
       <div className={focus ? undefined : "pl-70"}>
+        {!focus && <div className="tv-window-drag-band" aria-hidden="true" />}
         {!appBackupPage && <TenantTrialNotices showWelcome={pathname !== "/portal/onboarding" && pathname !== "/portal/dashboard" && pathname !== "/license"} />}
         {!appBackupPage && !trialEndVisible(licenseStatus) && <CommunityChoiceBanner />}
         {!appBackupPage && !focus && <LicenseBanner />}

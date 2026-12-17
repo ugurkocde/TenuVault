@@ -12,7 +12,7 @@ import { errorText, oibRequest, useOibTenant, type OibTenant } from "../componen
 import { OibMark } from "../components/oib/OibMark"
 
 const panel = "rounded-3xl bg-card p-5 shadow-[0_1px_2px_rgba(22,21,20,0.04)]"
-const detailPanel = `${panel} lg:sticky lg:top-6 lg:max-h-[calc(100vh-3rem)] lg:overflow-y-auto`
+const detailPanel = `${panel} lg:sticky lg:top-[max(1.5rem,var(--tv-window-band-height,0px))] lg:max-h-[calc(100vh-max(1.5rem,var(--tv-window-band-height,0px))-1.5rem)] lg:overflow-y-auto`
 const assignmentText = { assigned: "Assigned", unassigned: "Unassigned", unknown: "Assignment unknown" }
 
 type ScanResult = Pick<TenantConflictScanResult, "scannedAt"> & (
