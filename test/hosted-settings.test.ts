@@ -1,4 +1,6 @@
 import { generateKeyPairSync } from "node:crypto"
+import { readFileSync } from "node:fs"
+import { transformSync } from "esbuild"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { NextRequest } from "../src/main/api/next-server-shim"
 import { backupRoutes } from "../src/main/api/desktop-routes"
@@ -8,7 +10,7 @@ import { cloudTenantKey } from "../src/shared/cloud-backup"
 import { BackupScopes } from "../src/main/backup/scopes"
 import { DOMAINS } from "../src/main/features/domains"
 import { rulesOf } from "../src/main/features/notifications/service"
-import { HostedSettingsClient, invalidSettings } from "../src/main/hosted-settings/client"
+import { HostedSettingsClient, HostedSettingsError, invalidSettings } from "../src/main/hosted-settings/client"
 import { HostedSettingsSync } from "../src/main/hosted-settings/service"
 import { LicenseService } from "../src/main/license/service"
 import { PdfBrandingStore, validateBranding } from "../src/main/pdf-branding"
@@ -16,7 +18,9 @@ import { Preferences } from "../src/main/preferences"
 import { ModuleSettings } from "../src/main/services/settings"
 import { InvalidHostedDocument, SettingsTransfer } from "../src/main/settings-transfer/service"
 import { TENUVAULT_CLIENT_ID } from "../src/shared/tenant-connection"
+import { needsSharedAccess } from "../src/shared/hosted-settings"
 import type { HostedSettingsDocument } from "../src/shared/hosted-settings"
+import { isGuid } from "../src/shared/security"
 import type { AppearanceSetting } from "../src/shared/settings-transfer"
 import { fakeDeps, seedRecords, TENANT_A, TENANT_B } from "./feature-helpers"
 import { memoryStore } from "./helpers"
@@ -108,6 +112,37 @@ function signedInProfile(fetch: typeof globalThis.fetch, managed = false) {
 }
 
 afterEach(() => vi.useRealTimers())
+
+it("recognizes waiting onboarding tenants regardless of GUID case and guards non-string tenant IDs", async () => {
+  const main = readFileSync(new URL("../src/main/index.ts", import.meta.url), "utf8")
+  const source = main.slice(main.indexOf("  const onboardingWaiting ="), main.indexOf('  handleTrusted("hostedSettings:claimSchedule"'))
+  const tenant = "abcd1234-1111-4222-8333-00000000abcd"
+  const needsAccess = { storage: { ...storage, missing: ["Reader"] } }
+  const handlers = new Map<string, (...args: unknown[]) => unknown>()
+  const useDifferentSetup = vi.fn()
+  const dependencies = {
+    handleTrusted: (channel: string, handler: (...args: unknown[]) => unknown) => handlers.set(channel, handler),
+    hostedSettings: { state: () => ({}), useDifferentSetup },
+    isGuid,
+    accounts: new Map([[tenant, { homeAccountId: "account" }]]),
+    license: { hostedSettingsIdentity: async () => PROOF },
+    hostedClientApi: { request: async () => ({ kind: "read", settings: shared() }) },
+    settingsTransfer: { hostedResources: async () => ({ storage, needsAccess }) },
+    needsSharedAccess,
+    HostedSettingsError,
+  }
+  new Function(...Object.keys(dependencies), transformSync(source, { loader: "ts" }).code)(...Object.values(dependencies))
+  const onboarding = handlers.get("hostedSettings:onboarding")!
+  const differentSetup = handlers.get("hostedSettings:useDifferentSetup")!
+  const confirm = true
+  await expect(onboarding({}, tenant.toUpperCase())).resolves.toEqual({ storage, needsAccess })
+  differentSetup({}, tenant.toUpperCase(), confirm, true)
+  differentSetup({}, 123, confirm, true)
+  expect(useDifferentSetup.mock.calls).toEqual([
+    [tenant.toUpperCase(), confirm, true],
+    [123, confirm, false],
+  ])
+})
 
 describe("the hosted settings client", () => {
   it("only sends the allowed proof and installation fields with the action", async () => {
