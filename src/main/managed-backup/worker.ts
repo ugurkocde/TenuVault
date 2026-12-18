@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs"
 import { createInterface } from "node:readline"
 import { hostname } from "node:os"
 import { dirname, join } from "node:path"
+import { parseBackupName } from "../../shared/intune/backup-names"
 import { isGuid } from "../../shared/security"
 import { assertStorageAccountName } from "../../shared/storage-account"
 import { localStorageAccountName } from "../../shared/constants"
@@ -107,6 +108,11 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
     policies.pauseForStorageChange(tenant)
     state.setMany({ primary: account }, ["connection", "savedKey", "lastSuccess", "last"])
   }
+  // Keep the most recent known success across an upgrade, even if the next check fails.
+  if (!state.get("lastSuccess")) {
+    const last = JSON.parse(state.get("last") ?? "null")
+    if (last?.status === "Completed" && last.backup) state.set("lastSuccess", JSON.stringify(last))
+  }
   const keySaved = () => state.get("savedKey") === keys.fingerprint()
   const reader = new BackupReaderService(state, { services: () => policies.read(tenant)?.policy.selection ?? DEFAULT_SELECTION })
   // Never replay an ambiguous commit. Retire only that slot and allow later occurrences.
@@ -156,7 +162,7 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
       }, tenant, new Date(now))
       lastTick = new Date().toISOString()
       const last = result.reconciled
-        ? { time: lastTick, status: result.reconciled.status, backup: result.reconciled.folder }
+        ? { time: parseBackupName(result.reconciled.folder)!.timestamp, status: result.reconciled.status, backup: result.reconciled.folder }
         : result.job && { time: lastTick, status: managedResult(result.job), backup: result.job.backupFolder, staging: result.staging }
       if (last) {
         const record = JSON.stringify(last)

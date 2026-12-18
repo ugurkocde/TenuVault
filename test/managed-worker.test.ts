@@ -169,7 +169,7 @@ it("keeps the newest entitlement, holds old intents and pauses after primary rep
       }
       const after = await worker.dispatch(actor, { request: { action: "read" } })
       expect(after.status.last?.status).toBe("Partial")
-      expect(after.status.lastSuccess?.backup).toBe("backup-2026-12-15-010000")
+      expect(after.status.lastSuccess).toMatchObject({ backup: "backup-2026-12-15-010000", time: "2026-12-15T01:00:00.000Z" })
     } finally { run.mockRestore() }
     await worker.stop()
     const db = new DatabaseSync(join(root, "managed.sqlite"))

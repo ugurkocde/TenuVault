@@ -1,6 +1,6 @@
 import { DEFAULT_SELECTION, disabledFolders, MODULES } from "../../shared/services/modules"
 import { useConfirm } from "~/components/ConfirmDialog"
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { Users } from "lucide-react"
 import { useTenants } from "~/contexts/TenantContext"
 import { Button } from "~/components/ui/button"
@@ -9,9 +9,18 @@ import type { ManagedAction, ManagedStatus, SharedDraft } from "../../shared/man
 import { INTUNE_TYPES } from "../../shared/intune/registry"
 import { DEFAULT_SCOPE } from "../../shared/intune/scope"
 import { bridge } from "../lib/bridge"
+import { scheduleTimeZones } from "../lib/schedule-draft"
 import { toast } from "../lib/toast"
 
 const field = "block w-full rounded-lg border bg-background px-3 py-2 text-sm"
+
+const setupGuide = "https://docs.tenuvault.com/getting-started/multiple-admins/#share-a-schedule-on-one-windows-computer"
+const operations: Record<string, string> = {
+  recovery: "Export recovery key", saved: "Confirm key saved", save: "Save shared settings",
+  discard: "Discard copies", certificate: "Export certificate", verify: "Verify Backup Reader",
+  cancelRenewal: "Cancel renewal", retryCopies: "Retry copies", acknowledge: "Acknowledge interruption",
+  index: "Export recovery index",
+}
 
 function ServiceSettings({ tenant }: { tenant: string }) {
   const [status, setStatus] = useState<ManagedStatus>()
@@ -39,28 +48,53 @@ function ServiceSettings({ tenant }: { tenant: string }) {
     } catch (e) { setProblem(e instanceof Error ? e.message : String(e)) }
     finally { setBusy(false) }
   }
+  const [, refreshClock] = useState(0)
+  const expires = Date.parse(status?.expires ?? "")
+  useEffect(() => {
+    if (!(expires > Date.now())) return
+    let timer: ReturnType<typeof setTimeout>
+    const update = () => {
+      const remaining = expires - Date.now()
+      if (remaining > 0) timer = setTimeout(update, Math.min(remaining, 86400_000))
+      else refreshClock(value => value + 1)
+    }
+    update()
+    return () => clearTimeout(timer)
+  }, [expires])
+  const licensed = expires > Date.now()
+  const licencePaused = status?.policy?.schedule.enabled && !licensed
+  const lastSuccess = status?.lastSuccess ?? (status?.last?.status === "Completed" && status.last.backup ? status.last : undefined)
   const schedule = draft.schedule
   const selection = draft.selection ?? DEFAULT_SELECTION
   const off = new Set(disabledFolders(selection))
   return <fieldset disabled={busy} className="space-y-4 text-sm">
-    <Button size="sm" variant="outline" onClick={() => void run({ action: "read" })}>{status ? "Reload shared settings" : "Connect to this computer’s service"}</Button>
-    <Button size="sm" variant="outline" onClick={async () => {
-      if (!await confirm({ title: "Disconnect this profile?", confirmLabel: "Disconnect",
-        description: "The service will keep running. This profile will stop checking shared retention and schedule conflicts." })) return
-      setBusy(true)
-      try {
-        await bridge.backups.disconnectManaged(tenant)
-        setStatus(undefined)
-        setProblem("")
-        toast("Disconnected this profile.", "success")
-      } catch (e) { setProblem(e instanceof Error ? e.message : String(e)) }
-      finally { setBusy(false) }
-    }}>Disconnect</Button>
+    <p><button type="button" className="underline underline-offset-4" onClick={() => void bridge.app.openExternal(setupGuide)}>Open the Windows service setup guide</button></p>
+    <div className="flex flex-wrap gap-2">
+      <Button size="sm" variant="outline" onClick={() => void run({ action: "read" })}>{status ? "Reload shared settings" : "Connect to this computer’s service"}</Button>
+      <Button size="sm" variant="outline" onClick={async () => {
+        if (!await confirm({ title: "Disconnect this profile?", confirmLabel: "Disconnect",
+          description: "The service will keep running. This profile will stop checking shared retention and schedule conflicts." })) return
+        setBusy(true)
+        try {
+          await bridge.backups.disconnectManaged(tenant)
+          setStatus(undefined)
+          setProblem("")
+          toast("Disconnected this profile.", "success")
+        } catch (e) { setProblem(e instanceof Error ? e.message : String(e)) }
+        finally { setBusy(false) }
+      }}>Disconnect</Button>
+    </div>
     {confirmDialog}
     {problem && <p role="alert">{problem}</p>}
     {status && <>
       <div className="space-y-1 rounded-xl bg-muted p-4" role="status">
-        <p className="font-medium">{status.running ? "Running" : status.policy?.schedule.enabled ? "Scheduled" : "Paused"} · Revision {status.revision}</p>
+        <p className="font-medium">{licencePaused ? "Paused, refresh the service licence" : status.running ? "Running" : status.policy?.schedule.enabled ? "Scheduled" : "Paused"} · Revision {status.revision}</p>
+        {licencePaused && <p role="alert">The service has no valid licence for this tenant. Open a licensed Pro or MSP connection, then reload shared settings.</p>}
+        {licensed && <p>Licence verified through {new Date(expires).toLocaleString()}</p>}
+        {!licensed && !licencePaused && <p>Open a licensed Pro or MSP connection to refresh the service licence.</p>}
+        <p>Last service check · {status.lastTick ? new Date(status.lastTick).toLocaleString() : "No check recorded"}</p>
+        <p>Last successful backup · {lastSuccess ? new Date(lastSuccess.time).toLocaleString() + " · " + lastSuccess.backup : "No success recorded"}</p>
+        {status.last && <p>Last result · {status.last.status} · {new Date(status.last.time).toLocaleString()} {status.last.backup}</p>}
         <p>{status.account.startsWith("tvlocal-") ? "Encrypted service storage on this computer" : "Azure storage · " + status.account}</p>
         <p>Service {status.serviceVersion} · Protocol {status.protocolVersion} · Schema {status.schemaVersion}</p>
         {status.desktopVersion !== status.serviceVersion && <p role="alert">Service and desktop versions differ. Windows checks for a newer machine-wide installation at startup and every four hours.</p>}
@@ -70,16 +104,25 @@ function ServiceSettings({ tenant }: { tenant: string }) {
         </p>}
         {status.last?.staging === "failed" && <p role="alert">The secondary copy could not be queued. Check disk space and run another backup.</p>}
         {status.actor && <p className="break-all">Last changed by Windows SID {status.actor}</p>}
-        {status.last && <p>{status.last.status} · {new Date(status.last.time).toLocaleString()} · {status.last.backup}</p>}
-        {status.destination && <p className="break-all">{status.destination} · {status.copies?.pending ?? status.pending} copies pending</p>}
+        {!!status.operations?.length && <details className="py-2">
+          <summary className="cursor-pointer font-medium">Recent service operations</summary>
+          <ol className="mt-2 space-y-2">
+            {status.operations.map((entry, i) => <li className="break-words" key={i}>
+              {operations[entry.action]} · {entry.completed ? "Completed" : "Requested, completion unconfirmed"} · {new Date(entry.time).toLocaleString()}
+              <span className="block break-all text-muted-foreground">Windows SID {entry.actor}</span>
+            </li>)}
+          </ol>
+        </details>}
+        {status.destination && <p className="break-all">{status.destination} · Pending copies · {status.copies?.pending ?? status.pending}</p>}
         {status.policy?.secondaryId && status.policy.secondaryId !== status.secondaryId && <p role="alert">The approved destination changed. Review shared copies before saving.</p>}
         {!!status.copies?.needsAttention && <p role="alert"><strong>Copies are failing, retention is paused.</strong> Copies needing attention after 24 attempts · {status.copies.needsAttention}. Check primary storage access, then retry or discard the unfinished copies.</p>}
-        {!!status.copies?.failed && <p role="alert">Check primary and destination access. {status.copies.failed} copies need attention.</p>}
+        {!!status.copies?.failed && <p role="alert">Check primary and destination access for delayed transfers.</p>}
         {status.copies?.lastObject && <p className="break-all">Newest verified backup · {status.copies.lastBackup} · {status.copies.lastObject}</p>}
-        {status.copies?.capturedAt && <Button variant="outline" onClick={() => void run({ action: "index" })}>Save service recovery index…</Button>}
-        {!!status.pending && status.secondaryId && <Button variant="outline" disabled={status.running || status.transferring} onClick={() => void run({ action: "retryCopies" })}>Retry shared copies</Button>}
-        {!!status.pending && <Button variant="outline" disabled={status.running} onClick={() => void run({ action: "discard", expected: status.revision, pending: status.pending })}>Discard pending and stop shared copies…</Button>}
-        <p>{status.expires ? "License verified through " + new Date(status.expires).toLocaleString() : "Open a licensed Pro or MSP connection to refresh the service license."}</p>
+        {(status.copies?.capturedAt || !!status.pending) && <div className="flex flex-wrap gap-2 pt-2">
+          {status.copies?.capturedAt && <Button size="sm" variant="outline" onClick={() => void run({ action: "index" })}>Save service recovery index…</Button>}
+          {!!status.pending && status.secondaryId && <Button size="sm" variant="outline" disabled={status.running || status.transferring} onClick={() => void run({ action: "retryCopies" })}>Retry shared copies</Button>}
+          {!!status.pending && <Button size="sm" variant="outline" disabled={status.running} onClick={() => void run({ action: "discard", expected: status.revision, pending: status.pending })}>Discard pending and stop shared copies…</Button>}
+        </div>}
       </div>
       {status.account.startsWith("tvlocal-") && status.savedKey && <div className="space-y-2">
         <p>To browse shared backups, import the service recovery key and copy the history into this profile’s local storage.</p>
@@ -110,7 +153,9 @@ function ServiceSettings({ tenant }: { tenant: string }) {
           {["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"].map((day, i) => <option key={day} value={i}>{day}</option>)}
         </select></label>}
         <label>Time<input className={field} type="time" value={schedule.time} onChange={e => setDraft({ ...draft, schedule: { ...schedule, time: e.target.value } })} /></label>
-        <label>Time zone<input className={field} value={schedule.timeZone} onChange={e => setDraft({ ...draft, schedule: { ...schedule, timeZone: e.target.value } })} /></label>
+        <label>Time zone<select className={field} value={schedule.timeZone} onChange={e => setDraft({ ...draft, schedule: { ...schedule, timeZone: e.target.value } })}>
+          {scheduleTimeZones(schedule.timeZone).map(zone => <option key={zone}>{zone}</option>)}
+        </select></label>
         <label>Retention in days (0 keeps all)<input className={field} type="number" min="0" max="3650" value={draft.retentionDays} onChange={e => setDraft({ ...draft, retentionDays: Number(e.target.value) })} /></label>
       </div>
       {status.secondaryId && <label className="flex gap-2"><input type="checkbox" checked={!!draft.secondaryId} onChange={e => setDraft({ ...draft, secondaryId: e.target.checked ? status.secondaryId : null })} /> Send copies to the administrator-approved destination. Enabling this creates a small .check file.</label>}
