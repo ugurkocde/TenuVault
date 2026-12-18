@@ -123,6 +123,8 @@ it.each([
     policy.finish(tenant, claim.token, { status: "Failed", message: "lost response" }, pending)
     const manifest = { TenantId: tenant, RunId: pending.job, BackupFolder: backup, AuthMode: "app-only", Status: "Success" }
     expect(await committedRun({ readJson: async () => null }, tenant, pending)).toBe(false)
+    // An outcome this version does not know is retried, it never holds the slot.
+    expect(await committedRun({ readJson: async () => ({ ...manifest, Status: "SomethingNew" }) }, tenant, pending)).toEqual({ folder: backup, status: "Failed" })
     expect(await committedRun({ readJson: async file => file.endsWith("metadata.json")
       ? { ...manifest, CompanionBackup: "large" } : { ...manifest, RunStatus: stored } }, tenant, pending)).toEqual({ folder: backup, status })
     expect(await committedRun({ readJson: async () => ({ ...manifest, CompanionBackup: "large", RunStatus: stored }) },

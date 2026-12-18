@@ -2775,8 +2775,7 @@ async function bootstrap(): Promise<void> {
     })
     if (result.canceled || !result.filePath) return
     const content = await recoveryIndex(id, read)
-    if (saveLabDownload) await saveLabDownload(result.filePath, content)
-    else writeOwnerOnly(result.filePath, Buffer.from(content))
+    await writePrivateExport(result.filePath, content)
   }
   handleTrusted("backups:managed", async (_event, tenant: unknown, action: ManagedAction) => {
     if (process.platform !== "win32" || __TV_LAB_BUILD__) throw new Error("Shared scheduling requires a Windows installation.")
@@ -2828,7 +2827,7 @@ async function bootstrap(): Promise<void> {
       const response = await send(action)
       if (!response.file) throw new Error("The service returned no file.")
       if (recovery) {
-        writeOwnerOnly(result.filePath, Buffer.from(response.file))
+        await writePrivateExport(result.filePath, response.file)
         return (await send({ action: "saved" })).status
       }
       await writeSelectedFile(result.filePath, response.file, { mode: 0o600 })
@@ -3669,6 +3668,18 @@ async function saveFileWithDialog(file: PreparedFile, title = `Save ${file.label
   if (result.canceled || !result.filePath) return { saved: false }
   await writeSelectedFile(result.filePath, file.content)
   return { saved: true, path: result.filePath }
+}
+
+// Recovery exports are readable by their owner only. A removable drive or a share may have no Windows
+// permissions to restrict, and the key must still be savable there.
+async function writePrivateExport(path: string, content: string): Promise<void> {
+  if (saveLabDownload) return saveLabDownload(path, content)
+  try {
+    writeOwnerOnly(path, Buffer.from(content))
+  } catch (error) {
+    if (process.platform !== "win32") throw error
+    await writeFile(path, content, { mode: 0o600 })
+  }
 }
 
 async function writeSelectedFile(path: string, content: string | Uint8Array, options?: { mode: number }): Promise<void> {

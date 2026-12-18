@@ -54,7 +54,8 @@ export async function committedRun(writer: Pick<BlobWriter, "readJson">, tenant:
     case "CompletedWithWarnings": return { folder, status: "Partial" } as const
     case "Cancelled": return { folder, status: "Cancelled" } as const
     case "Failed": return { folder, status: "Failed" } as const
-    default: throw new Error("Unrecognized backup outcome")
+    // A record this version cannot read must not hold the slot forever. Retry with a new run.
+    default: return { folder, status: "Failed" } as const
   }
 }
 
