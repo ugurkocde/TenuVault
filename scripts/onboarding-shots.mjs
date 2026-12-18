@@ -445,6 +445,13 @@ try {
       if (await evaluate(`document.documentElement.scrollWidth > ${width}`)) throw new Error(`Horizontal overflow: ${state}`)
       if (sidebar && !baseline) {
         await evaluate("document.fonts.ready.then(() => true)")
+        if (height >= 800) {
+          const fits = await evaluate(`(() => {
+            const nav = document.querySelector('nav[aria-label="Main navigation"]')
+            return nav && nav.scrollHeight <= nav.clientHeight
+          })()`)
+          if (!fits) throw new Error(`Sidebar destinations need scrolling at ${width} by ${height}`)
+        }
         const truncatedRows = await evaluate(`(() => {
           const rows = [...document.querySelectorAll('section[aria-label="Services"] [data-nav-row]')]
           if (!rows.length) throw new Error("No sidebar service rows found")

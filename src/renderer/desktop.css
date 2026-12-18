@@ -325,6 +325,18 @@ html:has([data-flow-shell]) {
    the open page drop their own hover background and sit above it; the open page keeps its fill. */
 .tv-pill { position: absolute; left: 0; top: 0; z-index: 0; width: 0; height: 0; border-radius: 9999px; pointer-events: none; opacity: 0; background: var(--secondary); transition: transform .18s cubic-bezier(0, 0, .2, 1), width .18s cubic-bezier(0, 0, .2, 1), height .18s cubic-bezier(0, 0, .2, 1), opacity .14s ease-out; }
 .tv-pill[data-shown="true"] { opacity: 1; }
+/* Keep the main destinations in view. Expanded submenus can still scroll. */
+@media (max-height: 1090px) {
+  .tv-sidebar :is(a, button).min-h-8 { min-height: 24px; padding-block: 2px; }
+  .tv-nav [id^="nav-group-"] { padding-block: 4px; }
+  .tv-nav section { padding-block: 2px; }
+}
+@media (max-height: 870px) {
+  .tv-sidebar .tv-brand { display: none; }
+  .tv-sidebar .tv-brand + div { padding-block: 6px 0; }
+  .tv-nav [id^="nav-group-"] { padding-block: 2px; }
+}
+
 .tv-nav[data-pills="on"] [data-nav-row] { position: relative; z-index: 1; }
 .tv-nav[data-pills="on"] [data-nav-row]:not(.bg-primary) { background-color: transparent; }
 /* A row the pill is leaving has its muted label back while the pill still slides out from under it, and
