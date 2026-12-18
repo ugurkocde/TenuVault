@@ -855,6 +855,63 @@ describe("shared schedule checks", () => {
     }
   })
 
+  it("retries the access check after an earlier settings upload failed", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    let document: HostedSettingsDocument = { ...owned(INSTALL), tenant: { ...owned(INSTALL).tenant, storage } }
+    let revision = 2, offline = false
+    const writes: HostedSettingsDocument[] = []
+    const local = signedInProfile(async (_url, init) => {
+      const body = JSON.parse(String(init?.body))
+      if (body.action !== "write") return read(document, revision)
+      if (offline) throw new TypeError("offline")
+      writes.push(document = body.settings)
+      return written(++revision)
+    })
+    local.store.set("license.installId", INSTALL)
+    local.store.set("renderer.tenuvault_tenants", JSON.stringify([{ credentials: { tenantId: TENANT_A, appId: TENANT_B },
+      resources: { ...storage, resourceGroupLocation: storage.location } }]))
+    local.accounts.set(TENANT_A, "proof")
+    await local.sync.signedIn(TENANT_A)
+    expect(local.scheduler.stored()[0]?.enabled).toBe(true)
+    // The shared storage changes, and the access check for the new destination times out.
+    document = { ...document, tenant: { ...document.tenant, storage: { ...storage, resourceGroupName: "another-group" } } }
+    revision++
+    local.access.storage.mockRejectedValue(new Error("Timed out"))
+    await local.sync.signedIn(TENANT_A)
+    expect(local.sync.state(TENANT_A).needsAccess?.storage?.unconfirmed?.length).toBeTruthy()
+    // An unrelated edit cannot be uploaded during a short outage.
+    offline = true
+    local.preferences.set({ keepRunningInTray: true })
+    local.sync.localChanged()
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(local.sync.state(TENANT_A).phase).toBe("error")
+    // Service and storage are reachable again when the next slot is due.
+    offline = false
+    local.access.storage.mockReset()
+    local.advance()
+    await local.scheduler.tick()
+    expect(writes.at(-1)?.app.preferences).toMatchObject({ keepRunningInTray: true })
+    expect(local.access.storage).toHaveBeenCalled()
+    expect(local.sync.state(TENANT_A).needsAccess).toBeUndefined()
+  })
+
+  it("reports a schedule kept by another computer once, not for every later slot", async () => {
+    let document: HostedSettingsDocument = owned(INSTALL)
+    const local = signedInProfile(async () => read(document))
+    local.accounts.set(TENANT_A, "proof")
+    await local.sync.signedIn(TENANT_A)
+    await local.sync.setEnabled(TENANT_A, false)
+    document = owned()
+    local.advance()
+    await local.scheduler.tick()
+    expect(local.skipped).toHaveBeenCalledExactlyOnceWith(TENANT_A, slot, otherOwner)
+    local.advance("2026-12-14T04:00:00Z")
+    await local.scheduler.tick()
+    expect(local.scheduler.list()[0]?.lastSkipped).toMatchObject({ slot: "2026-12-14T03:00:00.000Z", reason: otherOwner })
+    expect(local.skipped).toHaveBeenCalledOnce()
+    expect(local.run).not.toHaveBeenCalled()
+  })
+
   it("runs a confirmed alternate schedule locally even with shared access pending", async () => {
     const local = signedInProfile(async () => read({ ...owned(), tenant: { ...owned().tenant, storage } }))
     local.accounts.set(TENANT_A, "proof")

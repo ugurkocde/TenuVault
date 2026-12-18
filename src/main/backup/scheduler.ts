@@ -227,7 +227,9 @@ export class BackupScheduler {
               (skipped.retryAt || current.lastSkipped?.slot !== skipped.slot || current.lastSkipped.reason !== reason)) {
               this.write({ ...all, [tenantId]: { ...current, lastSkipped: skipped } })
             }
-            if (schedule.lastSkipped?.slot !== skipped.slot) this.onSkipped?.(tenantId, skipped.slot, reason)
+            // While another computer keeps the schedule, report the first slot only, not every later one.
+            const sameOwnerBlock = reason === OTHER_SCHEDULE_OWNER && schedule.lastSkipped?.reason === reason
+            if (schedule.lastSkipped?.slot !== skipped.slot && !sameOwnerBlock) this.onSkipped?.(tenantId, skipped.slot, reason)
             continue
           }
           schedule = current

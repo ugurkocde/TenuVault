@@ -309,9 +309,14 @@ export class HostedSettingsSync {
     tenantId = entry.state.tenantId
     if (!entry.state.sharing || entry.state.alternate) return true
     // A closed-app tick has no renderer startup to validate and adopt the shared document.
-    const waiting = entry.state.needsAccess
-    const retryAccess = waiting?.storage?.unconfirmed?.length || waiting?.runbook?.unconfirmed?.length
-    if (entry.state.enabled && (!entry.document || (retryAccess && !entry.pending))) await this.signedIn(tenantId)
+    const retryAccess = () => {
+      const waiting = entry.state.needsAccess
+      return !!(waiting?.storage?.unconfirmed?.length || waiting?.runbook?.unconfirmed?.length)
+    }
+    // An upload that failed earlier keeps its edits pending with nothing left to send them. Send them
+    // first, or the access check below would never run again.
+    if (entry.state.enabled && retryAccess() && entry.pending && !entry.controller && !entry.timer) await this.run(entry, "write")
+    if (entry.state.enabled && (!entry.document || (retryAccess() && !entry.pending))) await this.signedIn(tenantId)
     if (!entry.state.sharing || entry.state.alternate) return true
     let reason = entry.state.enabled && !entry.document ? this.offlineBlocker(entry) : await this.checkOwner(entry)
     if (!reason && entry.state.enabled && this.deps.linkedCloud?.(tenantId)) reason = "Paused: this tenant uses cloud backups."
