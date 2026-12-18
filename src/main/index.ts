@@ -1,8 +1,8 @@
-import { writeOwnerOnly } from "./mcp/client-safe-write"
 import { failWorker } from "./managed-backup/entry"
+import { saveRecoveryIndex, saveServiceKey } from "./managed-backup/export"
 import { launchWorker } from "./managed-backup/launch"
 import { folderTarget } from "./managed-backup/targets"
-import { recoveryIndex, reviewStoredCopy } from "./managed-backup/copies"
+import { reviewStoredCopy } from "./managed-backup/copies"
 import { managedKey, ManagedConnections } from "./managed-backup/client"
 import { parseBackupName } from "../shared/intune/backup-names"
 import { BlobWriter } from "./backup/blob-writer"
@@ -2767,16 +2767,6 @@ async function bootstrap(): Promise<void> {
   handleTrusted("backups:disconnectManaged", (_event, tenant: unknown) => {
     managed.disconnect(connectedTenant(tenant))
   })
-  const saveRecoveryIndex = async (id: string, shared: boolean, read: Parameters<typeof recoveryIndex>[1]) => {
-    const result = await dialog.showSaveDialog(mainWindow!, {
-      title: "Save the recovery index separately from the key",
-      defaultPath: "TenuVault-" + (shared ? "service-" : "") + "recovery-index-" + id + ".json",
-      filters: [{ name: "Recovery index", extensions: ["json"] }],
-    })
-    if (result.canceled || !result.filePath) return
-    const content = await recoveryIndex(id, read)
-    await writePrivateExport(result.filePath, content)
-  }
   handleTrusted("backups:managed", async (_event, tenant: unknown, action: ManagedAction) => {
     if (process.platform !== "win32" || __TV_LAB_BUILD__) throw new Error("Shared scheduling requires a Windows installation.")
     const id = connectedTenant(tenant).toLowerCase()
@@ -2793,7 +2783,7 @@ async function bootstrap(): Promise<void> {
       if (current?.enabled && action.policy.schedule.enabled) throw new Error("Pause the personal schedule for this tenant before enabling its shared schedule.")
     }
     if (action.action === "index") {
-      await saveRecoveryIndex(id, true, async before => (await send({ action: "index", before })).index)
+      await saveRecoveryIndex(mainWindow!, id, true, async before => (await send({ action: "index", before })).index, saveLabDownload)
       return (await send({ action: "read" })).status
     }
     if (action.action === "history") {
@@ -2817,19 +2807,15 @@ async function bootstrap(): Promise<void> {
       } finally { importingArchive = false }
       return current
     }
-    if (action.action === "certificate" || action.action === "recovery") {
-      const recovery = action.action === "recovery"
+    if (action.action === "recovery") return saveServiceKey(mainWindow!, id, send)
+    if (action.action === "certificate") {
       const result = await dialog.showSaveDialog(mainWindow!, {
-        title: recovery ? "Save the service recovery key in a protected location" : "Save the public Backup Reader certificate",
-        defaultPath: recovery ? "TenuVault-service-recovery-" + id + ".txt" : "TenuVault-service-" + id + ".cer",
+        title: "Save the public Backup Reader certificate",
+        defaultPath: "TenuVault-service-" + id + ".cer",
       })
       if (result.canceled || !result.filePath) return (await send({ action: "read" })).status
       const response = await send(action)
       if (!response.file) throw new Error("The service returned no file.")
-      if (recovery) {
-        await writePrivateExport(result.filePath, response.file)
-        return (await send({ action: "saved" })).status
-      }
       await writeSelectedFile(result.filePath, response.file, { mode: 0o600 })
       return response.status
     }
@@ -2860,7 +2846,7 @@ async function bootstrap(): Promise<void> {
     if (!isGuid(id)) throw new Error("Connect a tenant first.")
     if (action.action === "status") return copies.status(id)
     if (action.action === "index") {
-      await saveRecoveryIndex(id, false, async before => copies.recoveryPage(id, before))
+      await saveRecoveryIndex(mainWindow!, id, false, async before => copies.recoveryPage(id, before), saveLabDownload)
       return copies.status(id)
     }
     if (action.action === "abandon") {
@@ -3668,18 +3654,6 @@ async function saveFileWithDialog(file: PreparedFile, title = `Save ${file.label
   if (result.canceled || !result.filePath) return { saved: false }
   await writeSelectedFile(result.filePath, file.content)
   return { saved: true, path: result.filePath }
-}
-
-// Recovery exports are readable by their owner only. A removable drive or a share may have no Windows
-// permissions to restrict, and the key must still be savable there.
-async function writePrivateExport(path: string, content: string): Promise<void> {
-  if (saveLabDownload) return saveLabDownload(path, content)
-  try {
-    writeOwnerOnly(path, Buffer.from(content))
-  } catch (error) {
-    if (process.platform !== "win32") throw error
-    await writeFile(path, content, { mode: 0o600 })
-  }
 }
 
 async function writeSelectedFile(path: string, content: string | Uint8Array, options?: { mode: number }): Promise<void> {
