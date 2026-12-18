@@ -349,13 +349,10 @@ sealed class ManagedBackup : ServiceBase {
         using (var pipe = OpenClient(name)) {
             try { pipe.Connect(5000); }
             catch (UnauthorizedAccessException) { return 4; }
-            catch (System.TimeoutException) {
-                // Another request can hold the single pipe longer than this connection wait.
-                using (var service = new ManagementObject("Win32_Service.Name='" + name + "'")) {
-                    service.Get();
-                    return (uint)service["ProcessId"] != 0 && (string)service["State"] == "Running" ? 5 : 1;
-                }
-            }
+            // Another request can hold the single pipe longer than this wait. The wait then ends with
+            // ERROR_SEM_TIMEOUT (121). A timeout without that error means there is no pipe to wait for.
+            catch (IOException e) { if ((e.HResult & 0xFFFF) == 121) return 5; throw; }
+            catch (System.TimeoutException) { return 1; }
             uint pid;
             if (!GetNamedPipeServerProcessId(pipe.SafePipeHandle, out pid) || pid == 0) return 2;
             using (var service = new ManagementObject("Win32_Service.Name='" + name + "'")) {

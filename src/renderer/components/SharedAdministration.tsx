@@ -40,8 +40,10 @@ function ServiceSettings({ tenant }: { tenant: string }) {
       const result = await bridge.backups.managed(tenant, action)
       setStatus(result)
       if (action.action === "read" || action.action === "save" || action.action === "discard") {
+        // Reconnecting after a busy service must not throw away edits made to an unchanged policy.
+        const keepEdits = action.action === "read" && problem === SERVICE_BUSY && !!status && result.revision === revision
         setRevision(result.revision)
-        if (result.policy) setDraft({ ...result.policy, secondaryId: result.policy.secondaryId === result.secondaryId ? result.secondaryId : null })
+        if (result.policy && !keepEdits) setDraft({ ...result.policy, secondaryId: result.policy.secondaryId === result.secondaryId ? result.secondaryId : null })
         setReader(result.reader?.clientId ?? "")
       }
       if (action.action === "save") toast("Shared settings saved.", "success")

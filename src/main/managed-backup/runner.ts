@@ -27,7 +27,7 @@ interface Runner {
 
 interface TickResult {
   // `retry` follows failures, as a live run does. A coverage gap alone shows Partial and keeps the slot.
-  reconciled?: { folder: string; status: "Completed" | "Partial" | "Failed" | "Cancelled"; retry: boolean }
+  reconciled?: { folder: string; status: "Completed" | "Partial" | "Failed" | "Cancelled"; retry: boolean; missing?: true }
   job?: BackupJob
   staging: "disabled" | "unavailable" | "skipped" | "failed" | "queued"
   delivery: "disabled" | "idle" | "verified" | "failed"
@@ -106,6 +106,8 @@ export async function runManagedTick(host: Runner, tenant: string, now: Date): P
         const writer = new BlobWriter(host.fetch, account, async () => account === localStorageAccountName(tenant) ? "" : reader.storage())
         reconciled = await committedRun(writer, tenant, pending) || undefined
         if (reconciled?.status !== "Completed") queue.cancelIntent(pending.job)
+        // The record is definitely absent and no attempt is left: say so, or the last result stays unconfirmed.
+        if (!reconciled && !claim.canRun) reconciled = { folder: pending.folder, status: "Failed", retry: true, missing: true }
         pending = undefined
       }
       if (!reconciled && claim.canRun) {

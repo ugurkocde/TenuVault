@@ -3,6 +3,7 @@ import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { SharedAdministration } from "../../src/renderer/components/SharedAdministration"
 import { SecondaryCopies } from "../../src/renderer/components/SecondaryCopies"
+import { SERVICE_BUSY } from "../../src/shared/managed-backup"
 
 const mocks = vi.hoisted(() => ({ managed: vi.fn(), copies: vi.fn(), openExternal: vi.fn() }))
 vi.mock("../../src/renderer/lib/bridge", () => ({ bridge: { backups: mocks, app: mocks } }))
@@ -74,4 +75,27 @@ it("shows capture time and keeps retry and discard available for exhausted sourc
   await click("Retry now")
   await click("Discard pending and stop…")
   for (const action of ["index", "retry", "abandon"]) expect(mocks.copies).toHaveBeenCalledWith("tenant", { action })
+})
+
+it("keeps unsaved shared settings when reconnecting after a busy service", async () => {
+  await act(async () => root.render(createElement(SharedAdministration)))
+  await click("Connect to this computer’s service")
+  const retention = () => [...container.querySelectorAll("label")].find(l => l.textContent?.startsWith("Retention in days"))!.querySelector("input")!
+  expect(retention().value).toBe("30")
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(retention(), "45")
+    retention().dispatchEvent(new Event("input", { bubbles: true }))
+  })
+  mocks.managed.mockRejectedValueOnce(new Error(SERVICE_BUSY))
+  await click("Save shared settings")
+  expect(container.textContent).toContain(SERVICE_BUSY)
+  await click("Retry connection")
+  expect(container.textContent).not.toContain(SERVICE_BUSY)
+  expect(retention().value).toBe("45")
+  // A policy another operator changed in the meantime replaces the edits.
+  mocks.managed.mockRejectedValueOnce(new Error(SERVICE_BUSY))
+  await click("Save shared settings")
+  mocks.managed.mockResolvedValueOnce({ ...service, revision: 4 })
+  await click("Retry connection")
+  expect(retention().value).toBe("30")
 })

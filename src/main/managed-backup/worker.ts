@@ -164,7 +164,7 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
       }, tenant, new Date(now))
       lastTick = new Date().toISOString()
       const last = result.reconciled
-        ? { time: parseBackupName(result.reconciled.folder)!.timestamp, status: result.reconciled.status, backup: result.reconciled.folder }
+        ? { time: parseBackupName(result.reconciled.folder)!.timestamp, status: result.reconciled.status, backup: result.reconciled.missing ? undefined : result.reconciled.folder }
         : result.job && { time: lastTick, status: managedResult(result.job), backup: result.job.backupFolder, staging: result.staging }
       if (last) {
         const record = JSON.stringify(last)

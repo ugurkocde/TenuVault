@@ -193,7 +193,9 @@ it.each(["Success", "CompletedWithWarnings", "missing"])("resolves the last resp
     expect((await tick("01:15")).job?.id).toBe("2")
     expect((await tick("01:30")).reconciled?.status).toBe("Partial")
     expect((await tick("01:45")).job?.id).toBe("3")
-    expect((await tick("02:00")).reconciled?.status).toBe(final === "missing" ? undefined : final === "Success" ? "Completed" : "Partial")
+    const last = (await tick("02:00")).reconciled
+    expect(last?.status).toBe(final === "missing" ? "Failed" : final === "Success" ? "Completed" : "Partial")
+    expect(last?.missing).toBe(final === "missing" ? true : undefined)
     expect(policies.claim(tenant, date("02:15"))).toBeNull()
     expect(db.prepare("SELECT attempts,pending_commit FROM schedule_claims").get()).toMatchObject({ attempts: 3, pending_commit: null })
     expect(attempts).toBe(3)
