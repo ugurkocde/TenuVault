@@ -147,6 +147,12 @@ export class BackupScheduler {
     return this.list().find((s) => s.tenantId === id)!
   }
 
+  clearSkipped(tenantId: string): void {
+    const all = this.read()
+    const current = all[tenantId]
+    if (current?.lastSkipped) this.write({ ...all, [tenantId]: { ...current, lastSkipped: undefined } })
+  }
+
   remove(tenantId: string): void {
     const all = this.read()
     delete all[tenantId.toLowerCase()]
@@ -353,6 +359,11 @@ export class BackupScheduler {
     const notices: (() => void)[] = []
     let choiceNotified = Object.values(all).some((schedule) => schedule.choicePauseNotified)
     for (const schedule of Object.values(all)) {
+      // Earlier versions could leave a pause on a schedule disabled during adoption.
+      if (!schedule.enabled && schedule.lastSkipped) {
+        delete schedule.lastSkipped
+        changed = true
+      }
       const coverage = this.coverage?.(schedule.tenantId)
       if (!coverage) continue
       const before = JSON.stringify(schedule)

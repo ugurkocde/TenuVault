@@ -247,9 +247,11 @@ Once enabled, eligible admins who sign in to the same tenant automatically recei
 
 A shorter shared retention period waits for your approval, including a change from keeping everything to a fixed number of days. Review the periods and affected tenants under **Settings** > **Import and export**. **Apply shorter period** affects every tenant on this computer, including those with sync off. Each tenant loses older backups after its next complete backup. **Keep my period** leaves the shared value unchanged. Longer periods apply automatically.
 
-Before a scheduled backup, TenuVault checks which computer owns the schedule, even when the window is closed. If the check fails, only the last confirmed owner runs the backup. A skipped backup appears on the dashboard and in **Schedule** with its reason. It does not use a retry. Missed backup alerts include the reason.
+Before a scheduled backup, TenuVault checks which computer owns the schedule, even when the window is closed. If the check fails, only the last confirmed owner runs the backup. If Azure access cannot be confirmed, TenuVault checks again when a backup is due. The confirmed owner can continue using the same previously verified storage. A denied role or an unverified storage change blocks the backup.
 
-Turning sync off leaves local scheduling available unless another computer owns the shared schedule. To take over, turn sync back on and select **Run the schedule here instead**. If you confirmed **Use a different storage account anyway**, the local schedule runs separately.
+When another computer takes over, the shared schedule turns off, or cloud backups take over, sync stops the desktop schedule here. A missed backup alert explains the change. **Backups that did not run** keeps the history. A skipped backup does not use a retry.
+
+Turning sync off leaves local scheduling available unless another computer owns the shared schedule. If another admin has removed the schedule, select **Check schedule owner** under **Settings** > **Import and export** to refresh ownership while sync stays off. To take over, turn sync back on and select **Run the schedule here instead**. If you confirmed **Use a different storage account anyway**, the local schedule runs separately.
 
 Sync shares retention, keep-running and automatic update preferences, appearance, PDF branding (including logo and text), services, backup scope and schedule, alert rules and display settings, and Azure storage and runbook configuration. The Azure details can include resource names, subscription IDs and the tenant ID in the runbook configuration. Backup contents, credentials and keys, alert destination addresses and secrets, local paths, start at login and nightly builds are excluded.
 

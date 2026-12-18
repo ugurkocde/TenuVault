@@ -1969,6 +1969,7 @@ async function bootstrap(): Promise<void> {
   const hostedSettings = new HostedSettingsSync({
     store: appStore,
     client: hostedClientApi,
+    clearSkipped: tenant => scheduler.clearSkipped(tenant),
     setRetention: (retentionDays) => preferences.set({ retentionDays }),
     account: (tenant) => {
       const account = accounts.get(tenant)
@@ -2034,6 +2035,7 @@ async function bootstrap(): Promise<void> {
   })
   handleTrusted("hostedSettings:state", (_event, tenant) => hostedSettings.state(tenant))
   handleTrusted("hostedSettings:setEnabled", (_event, tenant, enabled) => hostedSettings.setEnabled(tenant, enabled))
+  handleTrusted("hostedSettings:refreshOwner", (_event, tenant) => hostedSettings.refreshOwner(tenant))
   handleTrusted("hostedSettings:sync", (_event, tenant) => hostedSettings.sync(tenant))
   handleTrusted("hostedSettings:retry", (_event, tenant) => hostedSettings.retry(tenant))
   const onboardingWaiting = new Set<string>()

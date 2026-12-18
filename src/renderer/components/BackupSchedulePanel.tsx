@@ -1,4 +1,4 @@
-import { OTHER_SCHEDULE_OWNER, SHARED_ACCESS_PAUSE } from "../../shared/hosted-settings"
+import { OTHER_SCHEDULE_OWNER, scheduleOwnerHelp, SHARED_ACCESS_PAUSE } from "../../shared/hosted-settings"
 import { useHostedSetup, waitingForSharedAccess } from "./SharedSetupNotice"
 import { useEffect, useMemo, useState } from "react"
 import { Link } from "react-router-dom"
@@ -251,7 +251,7 @@ function TenantSchedule({ tenantId, tenantName, tenant: tenantProp, onStorageCha
         <>
 
         {sharedPause && <NoticeCard tone="warning" summary={sharedPause}
-          details={sharedPause === OTHER_SCHEDULE_OWNER ? "Turn sync on to take over the schedule, or stop sharing for everyone." : undefined}
+          details={sharedPause === OTHER_SCHEDULE_OWNER ? scheduleOwnerHelp(!!sharedSetup?.enabled) : undefined}
           action={<Link to={`/portal/settings?section=transfer&tenant=${tenantId}`} className={noticeActionClass}>Review shared settings</Link>} />}
         {fallbackWeekday !== undefined && current && <NoticeCard summary={`Runs weekly on ${WEEKDAYS[fallbackWeekday]} at ${current.time} on Community. Your saved schedule returns with Pro.`} />}
         {otherPaused && current?.pausedReason && (

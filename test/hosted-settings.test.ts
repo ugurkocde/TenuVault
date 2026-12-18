@@ -103,6 +103,7 @@ function signedInProfile(fetch: typeof globalThis.fetch, managed = false) {
   const applied = vi.fn()
   const sync = new HostedSettingsSync({
     store: local.store,
+    clearSkipped: tenant => local.scheduler.clearSkipped(tenant),
     setRetention: (retentionDays) => local.preferences.set({ retentionDays }),
     client: new HostedSettingsClient(BASE, fetch),
     account: (id) => accounts.get(id) ?? null,
@@ -674,6 +675,7 @@ function coldStart(local: ReturnType<typeof signedInProfile>, fetch: typeof glob
   // A new process: the same persisted store, a fresh sync object, and no renderer "ready" event or sign-in.
   const cold = new HostedSettingsSync({
     store: local.store,
+    clearSkipped: tenant => local.scheduler.clearSkipped(tenant),
     setRetention: (retentionDays) => local.preferences.set({ retentionDays }),
     client: new HostedSettingsClient(BASE, fetch),
     account: (id) => local.accounts.get(id) ?? null,
@@ -879,6 +881,37 @@ describe("shared schedule checks", () => {
     await local.scheduler.tick()
     expect(local.run).not.toHaveBeenCalled()
     expect(local.skipped).toHaveBeenCalledExactlyOnceWith(TENANT_A, slot, expect.stringContaining("could not confirm"))
+  })
+
+  it("keeps the save guard after a failed owner refresh and clears the pause on retry", async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>().mockImplementationOnce(async () => read(owned(INSTALL)))
+      .mockImplementationOnce(async () => read(owned(), 3))
+      .mockRejectedValueOnce(new Error("Offline"))
+      .mockImplementation(async () => read(shared(365), 4))
+    const local = signedInProfile(fetch)
+    local.accounts.set(TENANT_A, "proof")
+    await local.sync.signedIn(TENANT_A)
+    await local.sync.setEnabled(TENANT_A, false)
+    local.advance()
+    await local.scheduler.tick()
+    await local.sync.refreshOwner(TENANT_A)
+    expect(local.sync.state(TENANT_A).phase).toBe("error")
+    expect(() => local.sync.assertLocalSchedule(TENANT_A)).toThrow(otherOwner)
+    expect(local.scheduler.stored()[0]?.lastSkipped?.reason).toBe(otherOwner)
+    await local.sync.retry(TENANT_A)
+    expect(local.sync.state(TENANT_A)).toMatchObject({ enabled: false, sharing: true, phase: "idle" })
+    expect(local.preferences.get().retentionDays).toBe(90)
+    expect(local.scheduler.stored()[0]?.lastSkipped).toBeUndefined()
+    await local.scheduler.tick()
+    expect(local.run).toHaveBeenCalledOnce()
+  })
+
+  it("cleans up a skip left on a disabled schedule by an older version", () => {
+    const local = profile()
+    local.store.set("backup.schedules", JSON.stringify({ [TENANT_A]: { tenantId: TENANT_A, ...schedule, enabled: false,
+      since: DATE, attempts: 0, lastSkipped: { slot, reason: otherOwner } } }))
+    expect(local.scheduler.list()[0]?.lastSkipped).toBeUndefined()
+    expect(JSON.parse(local.store.get("backup.schedules")!)[TENANT_A].lastSkipped).toBeUndefined()
   })
 
   it("remembers a transfer confirmed at a due slot when sign-in then expires", async () => {

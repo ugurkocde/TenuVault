@@ -1,5 +1,5 @@
 import { normalizeSchedule } from "../../shared/schedule-slots"
-import { OTHER_SCHEDULE_OWNER, SHARED_ACCESS_PAUSE, type HostedSettingsApplied, type HostedSettingsDocument, type HostedSettingsState } from "../../shared/hosted-settings"
+import { OTHER_SCHEDULE_OWNER, scheduleOwnerHelp, SHARED_ACCESS_PAUSE, type HostedSettingsApplied, type HostedSettingsDocument, type HostedSettingsState } from "../../shared/hosted-settings"
 import { canonicalJson } from "../../shared/notifications/envelope"
 import { isGuid } from "../../shared/security"
 import { shorterRetention, type TransferApplyResult } from "../../shared/settings-transfer"
@@ -11,6 +11,7 @@ interface Deps {
   client: Pick<HostedSettingsClient, "request">
   account: (tenantId: string) => string | null
   identity: (tenantId: string, current: () => boolean) => Promise<HostedSettingsIdentity | null>
+  clearSkipped: (tenantId: string) => void
   setRetention: (days: number) => void
   capture: (tenantId: string) => HostedSettingsDocument
   linkedCloud?: (tenantId: string) => boolean
@@ -24,7 +25,7 @@ interface Deps {
   debounceMs?: number
 }
 
-type Operation = "sign-in" | "manual" | "enable" | "write" | "delete" | "claim"
+type Operation = "sign-in" | "manual" | "enable" | "write" | "delete" | "claim" | "owner"
 
 interface TenantSync {
   state: HostedSettingsState
@@ -160,6 +161,10 @@ export class HostedSettingsSync {
     }
   }
 
+  refreshOwner(tenantId: unknown): Promise<void> {
+    return this.run(this.tenant(tenantId), "owner")
+  }
+
   claimSchedule(tenantId: unknown): Promise<void> {
     return this.run(this.tenant(tenantId), "claim")
   }
@@ -208,11 +213,15 @@ export class HostedSettingsSync {
       if (!owner) throw invalidSettings()
       normalizeSchedule({ ...record(tenant.schedule), tenantId })
     } else if (tenant.scheduleOwner != null) throw invalidSettings()
+    const previous = this.confirmedOwnership(tenantId)
     this.deps.store.set(ownershipKey(tenantId), JSON.stringify({
       ownerInstallId: owner?.installId ?? null, revision, checkedAt: new Date().toISOString(),
       enabled: record(tenant.schedule)?.enabled === true, linked: record(tenant.cloudBackup)?.linked === true,
     }))
     const otherScheduleOwnerSince = owner && owner.installId !== installId.toLowerCase() ? owner.since : undefined
+    if (previous?.ownerInstallId !== (owner?.installId ?? null) || otherScheduleOwnerSince !== entry.state.otherScheduleOwnerSince) {
+      this.deps.clearSkipped(tenantId)
+    }
     if (otherScheduleOwnerSince !== entry.state.otherScheduleOwnerSince) {
       if (otherScheduleOwnerSince) this.deps.store.set(otherScheduleKey(tenantId), otherScheduleOwnerSince)
       else this.deps.store.delete(otherScheduleKey(tenantId))
@@ -220,11 +229,17 @@ export class HostedSettingsSync {
     }
   }
 
+  private confirmedOwnership(tenantId: string) {
+    try {
+      return record(JSON.parse(this.deps.store.get(ownershipKey(tenantId)) ?? "null"))
+    } catch { return null }
+  }
+
   private offlineBlocker(entry: TenantSync): string | undefined {
     const { tenantId, otherScheduleOwnerSince, enabled } = entry.state
     if (otherScheduleOwnerSince) return OTHER_SCHEDULE_OWNER
     try {
-      const confirmed = record(JSON.parse(this.deps.store.get(ownershipKey(tenantId)) ?? "null"))
+      const confirmed = this.confirmedOwnership(tenantId)
       const installId = this.deps.store.get("license.installId")
       if (confirmed && isGuid(installId) && confirmed.ownerInstallId === installId.toLowerCase() &&
         (!enabled || (confirmed.enabled === true && confirmed.linked === false))) return
@@ -280,7 +295,7 @@ export class HostedSettingsSync {
     const entry = this.tenant(tenantId)
     if (entry.state.alternate) return
     if (entry.state.otherScheduleOwnerSince) {
-      throw new Error(`${OTHER_SCHEDULE_OWNER}. In Settings > Import and export, turn sync on to take over the schedule or stop sharing for everyone.`)
+      throw new Error(`${OTHER_SCHEDULE_OWNER}. ${scheduleOwnerHelp(entry.state.enabled)}`)
     }
     if (entry.state.needsAccess) throw new Error("Check access to the shared setup before enabling the schedule in this profile.")
   }
@@ -380,7 +395,8 @@ export class HostedSettingsSync {
     const tenantId = entry.state.tenantId
     const mode = this.deps.store.get(modeKey(tenantId))
     const paused = mode === "paused" || mode === "off"
-    if (paused && operation !== "enable" && operation !== "delete") return
+    if (operation === "owner" && mode !== "paused") return
+    if (paused && operation !== "enable" && operation !== "delete" && operation !== "owner") return
     if (entry.controller) {
       if (operation !== "sign-in" && operation !== "delete" && operation !== "manual") return
       if (operation === "sign-in" && entry.queued?.operation === "delete") return
@@ -464,7 +480,15 @@ export class HostedSettingsSync {
           this.localChanged()
         } else throw invalidSettings()
       }
-      if (operation === "delete") {
+      if (operation === "owner") {
+        const response = await send({ action: "read" })
+        if (response.kind === "disabled") this.disabled(entry, response.revision, true)
+        else if (response.kind === "read") {
+          this.confirmOwner(entry, response.settings.tenant, identity.installId, response.revision)
+          this.change(entry, { phase: "idle", notice: entry.state.otherScheduleOwnerSince
+            ? "Another computer still owns the schedule." : "You can schedule backups on this computer." })
+        } else throw invalidSettings()
+      } else if (operation === "delete") {
         const response = await send({ action: "delete" })
         if (response.kind !== "disabled") throw invalidSettings()
         this.disabled(entry, response.revision)
@@ -517,6 +541,7 @@ export class HostedSettingsSync {
     const key = modeKey(entry.state.tenantId)
     if (this.deps.store.get(key) === "paused") this.deps.store.set(key, "off")
     else this.deps.store.delete(key)
+    this.deps.clearSkipped(entry.state.tenantId)
     this.deps.store.delete(ownershipKey(entry.state.tenantId))
     this.deps.store.delete(validatedStorageKey(entry.state.tenantId))
     this.deps.store.delete(otherScheduleKey(entry.state.tenantId))

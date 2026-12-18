@@ -14,6 +14,9 @@ export interface ScheduleOwner { installId: string; since: string }
 export const STORAGE_ROLES = ["Storage Blob Data Contributor", "Reader"] as const
 export const RUNBOOK_ROLES = ["Reader"] as const
 export const OTHER_SCHEDULE_OWNER = "Paused: another computer runs this tenant's schedule"
+export const scheduleOwnerHelp = (enabled: boolean) => enabled
+  ? "In Settings > Import and export, select “Run the schedule here instead” to take over."
+  : "In Settings > Import and export, check the schedule owner, turn sync on to take over, or stop sharing for everyone."
 export const SHARED_ACCESS_TITLE = "Shared setup, waiting for your access"
 export const SHARED_ACCESS_PAUSE = "Azure backups and the shared schedule are paused in this profile until you have access."
 
@@ -64,6 +67,7 @@ export interface HostedSettingsBridge {
   useSharedSetup: (tenantId: string) => Promise<void>
   onboarding: (tenantId: string, wizardId?: string) => Promise<SharedSetupState & { storage?: SharedStorage; notice?: string }>
   resolveRetention: (tenantId: string, review: RetentionReview, decision: "apply" | "keep") => Promise<void>
+  refreshOwner: (tenantId: string) => Promise<void>
   claimSchedule: (tenantId: string) => Promise<void>
   stopSharing: (tenantId: string) => Promise<void>
   onChanged: (listener: (state: HostedSettingsState) => void) => () => void

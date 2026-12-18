@@ -136,7 +136,9 @@ export function HostedSettingsCard({ active, requestedTenant }: { active: boolea
                     : `/portal/backup?tenant=${tenantId}&tab=schedule&runner=azure`)
                 }} />
                 {state?.enabled || state?.sharing ? <div className="flex flex-wrap items-center gap-2">
-                  <Button type="button" size="sm" variant="outline" disabled={!state.enabled || inFlight} onClick={() => void run(tenantId, () => api.sync(tenantId))}>Sync now</Button>
+                  {state.enabled
+                    ? <Button type="button" size="sm" variant="outline" disabled={inFlight} onClick={() => void run(tenantId, () => api.sync(tenantId))}>Sync now</Button>
+                    : <Button type="button" size="sm" variant="outline" disabled={inFlight} onClick={() => void run(tenantId, () => api.refreshOwner(tenantId))}>Check schedule owner</Button>}
                   {state.sharing && <Button type="button" size="sm" variant="ghost" className="h-auto min-h-8 max-w-full whitespace-normal text-left text-destructive" disabled={inFlight} aria-label="Stop sharing for everyone in this tenant" onClick={() => setConfirmation({ tenantId, action: "stop" })}>Stop sharing for everyone…</Button>}
                 </div> : null}
               </> : <p className="text-sm text-muted-foreground">Sign in to a tenant to share settings.</p>}
