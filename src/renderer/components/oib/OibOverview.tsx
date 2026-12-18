@@ -197,11 +197,14 @@ export function OibOverview({ tenant, versions, checkingVersions, onRefreshVersi
                   const review = validation ? validation.results.length - compliant - drifted - accepted : 0
                   const snapshot = data.assignments?.find(entry => entry.platform === platform)
                   const platformConflicts = (comparison?.conflicts ?? []).filter(conflict => conflict.deployed).length
-                  const next = data.comparisons === null ? null
+                  const unavailable = data.comparisons === null ? "Comparison unavailable"
+                    : data.validations === null ? "Validation unavailable"
+                      : data.assignments === null ? "Assignments unavailable" : null
+                  const next = unavailable ? null
                     : !comparison ? { to: OIB_ROUTES.existing, label: "Compare" }
-                    : counts!.outdated || counts!.missing ? { to: OIB_ROUTES.existing, label: "Review in Manage" }
-                      : !validation || drifted ? { to: OIB_ROUTES.validate, label: "Validate" }
-                        : !snapshot || snapshot.unassigned ? { to: OIB_ROUTES.assign, label: "Check assignments" }
+                    : counts!.outdated || counts!.missing || counts!.duplicate || platformConflicts ? { to: OIB_ROUTES.existing, label: "Review in Manage" }
+                      : !validation || drifted || review ? { to: OIB_ROUTES.validate, label: "Validate" }
+                        : !snapshot || snapshot.unassigned || snapshot.unreadable ? { to: OIB_ROUTES.assign, label: "Check assignments" }
                           : null
                   const label = OIB_PLATFORMS[platform].label
                   return <tr key={platform}>
@@ -217,8 +220,9 @@ export function OibOverview({ tenant, versions, checkingVersions, onRefreshVersi
                       ? <>{snapshot.assigned} of {snapshot.deployed} assigned{snapshot.unreadable ? ` · ${snapshot.unreadable} unreadable` : ""}<Age prefix="Read" at={snapshot.readAt} /></>
                       : <span className="text-gray-500">{data.assignments === null ? "Unknown" : "Not read yet"}</span>}</td>
                     <td className={`py-3 pr-4 ${platformConflicts ? "text-amber-800" : "text-gray-600"}`}>{comparison ? platformConflicts || "None" : <span className="text-gray-500">Unknown</span>}</td>
-                    <td className="py-3 text-right whitespace-nowrap">{next
-                      ? <Link to={next.to} className="text-xs font-medium text-blue-700 hover:underline" aria-label={`${next.label}: ${label}`}>{next.label} <ArrowRight className="inline h-4 w-4" aria-hidden="true" /></Link>
+                    <td className="py-3 text-right">{unavailable
+                      ? <span className="text-xs text-amber-800">{unavailable} <button type="button" disabled={refreshing} className="font-medium underline" onClick={() => void refresh()}>Retry</button></span>
+                      : next ? <Link to={next.to} className="text-xs font-medium text-blue-700 hover:underline" aria-label={`${next.label}: ${label}`}>{next.label} <ArrowRight className="inline h-4 w-4" aria-hidden="true" /></Link>
                       : <span className="text-xs text-gray-500">Up to date</span>}</td>
                   </tr>
                 })}
