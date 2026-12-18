@@ -7,7 +7,7 @@ import type { CopyIntent } from "../backup/engine"
 import { BACKUP_RUN_RECORD_FILE, MAX_BACKUP_ARCHIVE_TOTAL_BYTES } from "../../shared/constants"
 import { isGuid, isSafeArchivePath } from "../../shared/security"
 import { stageCopy } from "./stage"
-import { completeHalf } from "../../shared/backup-companion"
+import { copyableHalf } from "../../shared/backup-companion"
 import { reviewArchive } from "../backup/archive"
 
 const magic = Buffer.from("TVC1")
@@ -36,7 +36,7 @@ function seal(raw: Buffer, master: Buffer) {
 async function ordinary(raw: Buffer, tenant: string) {
   const archive = await reviewArchive(raw)
   const metadata = JSON.parse(archive.files.get("metadata.json")!.toString())
-  if (!isGuid(tenant) || archive.tenantId !== tenant.toLowerCase() || !completeHalf(metadata)
+  if (!isGuid(tenant) || archive.tenantId !== tenant.toLowerCase() || !copyableHalf(metadata)
     || metadata.CompanionBackup !== undefined || metadata.LargeItems !== undefined || metadata.RunStatus !== undefined) {
     throw new Error("Expected a complete ordinary backup for this tenant")
   }
@@ -182,9 +182,9 @@ export class CopyQueue {
         for (const entry of [saved, result]) {
           if (entry.TenantId !== tenant || entry.RunId !== job || entry.BackupFolder !== id || entry.AuthMode !== intent.auth) throw new Error("Run record mismatch")
         }
-        if (result.RunStatus !== "Success" || saved.CompanionBackup !== large.BackupFolder || !completeHalf(saved)) throw new Error("Incomplete immutable run")
+        if (result.RunStatus !== "Success" || saved.CompanionBackup !== large.BackupFolder || !copyableHalf(saved)) throw new Error("Incomplete immutable run")
       }
-      if (!completeHalf(primary) || primary.RunId !== job || primary.TenantId !== tenant || primary.BackupFolder !== intent.backupId) throw new Error("Invalid source manifest")
+      if (!copyableHalf(primary) || primary.RunId !== job || primary.TenantId !== tenant || primary.BackupFolder !== intent.backupId) throw new Error("Invalid source manifest")
       await verify(intent.backupId, intent.manifest, !!large)
       if (large) await verify(large.BackupFolder, intent.companion!, false)
       await stageCopy(this, tenant, intent.storageAccountName, destination, key)({ ...intent, read })

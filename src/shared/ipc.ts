@@ -628,8 +628,16 @@ export interface McpSidebarStatus {
   mode: "read-only" | "guarded-actions"
 }
 
+export type WindowChromeKind = "mac" | "windows" | "native"
+export type WindowChromeTheme = "light" | "dark"
+
 /** API exposed to the renderer on `window.tenuvault` by the preload script. */
 export interface TenuVaultBridge {
+  windowChrome: {
+    kind: WindowChromeKind
+    setTheme: (theme: WindowChromeTheme) => Promise<void>
+    onFullscreenChanged: (listener: (fullscreen: boolean) => void) => () => void
+  }
   appSources: AppSourcesBridge
   api: (request: ApiRequest) => Promise<ApiResponse>
   auth: {

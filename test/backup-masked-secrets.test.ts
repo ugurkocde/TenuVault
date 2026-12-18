@@ -1,12 +1,13 @@
 import { backupAudit } from "../src/main/backup/audit"
-import { completeHalf } from "../src/shared/backup-companion"
+import { managedResult } from "../src/main/managed-backup/worker"
+import { completeHalf, copyableHalf } from "../src/shared/backup-companion"
 import { manifestCoverage } from "../src/shared/backup-outcomes"
 import { moduleForFolder, OMA_SECRET_RESTORE_SCOPE } from "../src/shared/services/modules"
 import { mkdtempSync } from "node:fs"
 import { randomBytes } from "node:crypto"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import { BackupEngine, type RunTokens } from "../src/main/backup/engine"
 import { backupGaps } from "../src/main/backup/completeness"
 import { handleLocalBlobRequest, localAccountFromUrl } from "../src/main/storage/blob-emulator"
@@ -35,7 +36,7 @@ const profile = () => ({
 })
 
 /** An engine on local storage whose Graph decrypts OMA-URI values only when `decrypt` is on. */
-function setup(options: { decrypt?: boolean; missingScope?: boolean; scopeGranted?: boolean; nested?: "details" | "innerError"; retentionDays?: number; excludedTypes?: string[] } = {}) {
+function setup(options: { decrypt?: boolean; missingScope?: boolean; scopeGranted?: boolean; nested?: "details" | "innerError"; retentionDays?: number; excludedTypes?: string[]; refused?: number } = {}) {
   const store = new LocalBlobStore(mkdtempSync(join(tmpdir(), "tv-masked-")), [randomBytes(32)])
   const graphPaths: string[] = []
   const scopeMessage = `This operation requires ${OMA_SECRET_RESTORE_SCOPE}.`
@@ -45,13 +46,16 @@ function setup(options: { decrypt?: boolean; missingScope?: boolean; scopeGrante
   }
   let decrypt = options.decrypt ?? false
   let clock = Date.parse("2026-10-26T02:00:00Z")
+  const prepareCopy = vi.fn()
   const engine = new BackupEngine({
+    prepareCopy,
     fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
       const request = new Request(input, init)
       const url = new URL(request.url)
       if (localAccountFromUrl(url)) return handleLocalBlobRequest(store, request)
       const path = decodeURIComponent(url.pathname)
       graphPaths.push(path)
+      if (options.refused && path.endsWith("/deviceCategories")) return withServerDate(Response.json({ error: forbidden }, { status: options.refused }), new Date(clock))
       if (path === "/beta/deviceManagement/deviceConfigurations") return withServerDate(Response.json({ value: [{ id: "cfg1", displayName: "Wi-Fi" }] }), new Date(clock))
       if (path === "/beta/deviceManagement/deviceConfigurations/cfg1") return withServerDate(Response.json(profile()), new Date(clock))
       if (path.includes("getOmaSettingPlainTextValue")) {
@@ -75,7 +79,7 @@ function setup(options: { decrypt?: boolean; missingScope?: boolean; scopeGrante
     const read = async (name: string) => JSON.parse((await store.get(ACCOUNT, CONTAINER, `${job.backupFolder}/${name}`)).data.toString())
     return { job, metadata: await read("metadata.json"), read }
   }
-  return { store, run, graphPaths, setDecrypt: (value: boolean) => { decrypt = value }, setClock: (iso: string) => { clock = Date.parse(iso) } }
+  return { store, run, graphPaths, prepareCopy, setDecrypt: (value: boolean) => { decrypt = value }, setClock: (iso: string) => { clock = Date.parse(iso) } }
 }
 
 describe("masked OMA-URI values", () => {
@@ -102,11 +106,12 @@ describe("masked OMA-URI values", () => {
   })
 
   it("keeps a delegated profile when the encrypted value needs restore access", async () => {
-    const { run } = setup({ missingScope: true })
+    const { run, prepareCopy } = setup({ missingScope: true })
     const { job, metadata, read } = await run("manual")
 
     expect(job).toMatchObject({ status: "Completed", coverage: "incomplete", failures: 0, results: { warnings: 0 } })
     expect(metadata).toMatchObject({ Status: "Success", Coverage: "Incomplete" })
+    expect(prepareCopy).not.toHaveBeenCalled()
     expect(completeHalf(metadata)).toBe(false)
     const legacy = { ...metadata, Coverage: "Complete" }
     expect(completeHalf(legacy)).toBe(false)
@@ -170,15 +175,31 @@ describe("masked OMA-URI values", () => {
   })
 
   it("leaves out types the Backup Reader has no permission for, without asking Graph, and records why", async () => {
-    const { run, graphPaths } = setup({ excludedTypes: ["DeviceCategories"] })
+    const { run, graphPaths, prepareCopy } = setup({ excludedTypes: ["DeviceCategories"] })
     const { job, metadata } = await run("scheduled", only("DeviceConfigurations", "DeviceCategories"))
 
     expect(graphPaths.some((path) => path.includes("deviceCategories"))).toBe(false)
+    expect(prepareCopy).toHaveBeenCalledOnce()
+    expect(managedResult(job)).toBe("Completed")
+    expect(metadata.Coverage).toBe("Incomplete")
+    expect(completeHalf(metadata)).toBe(false)
+    expect(copyableHalf({ ...metadata, MaskedSecretItems: [{ ...metadata.MaskedSecretItems[0], NeedsRestoreAccess: true }] })).toBe(false)
+    expect(copyableHalf({ ...metadata, RetryOf: "earlier" })).toBe(false)
+    expect(copyableHalf({ ...metadata, LargeItems: { partial: { complete: false } } })).toBe(false)
     expect(metadata.AppOnlyExcludedTypes).toEqual(["DeviceCategories"])
     expect(metadata.Scope.Included).not.toContain("DeviceCategories")
     expect(coveredFolders(metadata).has("DeviceCategories")).toBe(false)
     expect(backupGaps(metadata, ["DeviceCategories"])!.missing).toEqual([{ reason: "reader", folders: ["DeviceCategories"] }])
     expect(job.log.join("\n")).toContain("Manual backups include them.")
+  })
+
+  it.each([403, 400])("keeps an actual read refusal or failure (%i) partial alongside Reader exclusions", async refused => {
+    const { run, prepareCopy } = setup({ excludedTypes: ["DeviceCleanupRules"], refused })
+    const { job, metadata } = await run("scheduled", only("DeviceConfigurations", "DeviceCategories", "DeviceCleanupRules"))
+    expect(metadata.AppOnlyExcludedTypes).toEqual(["DeviceCleanupRules"])
+    expect(metadata.Outcomes).toContainEqual(expect.objectContaining({ Folder: "DeviceCategories", Outcome: refused === 403 ? "skipped" : "failed" }))
+    expect(prepareCopy).not.toHaveBeenCalled()
+    expect(managedResult(job)).toBe("Partial")
   })
 
   it("keeps the newest backup with plain values when later backups hold them masked", async () => {

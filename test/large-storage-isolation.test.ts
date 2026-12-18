@@ -27,7 +27,7 @@ import { POST as drift } from "../src/portal/app/api/detect-drifts/route"
 import { POST as changes } from "../src/portal/app/api/backup-changes/route"
 import { POST as contents } from "../src/portal/app/api/list-backup-contents/route"
 import { POST as validate } from "../src/portal/app/api/restore-validate/route"
-import { exportLargeArchive, importLargeArchive, reviewLargeArchive, saveLargeDownload } from "../src/main/backup/large-archive"
+import { exportLargeArchive, exportMixedArchive, importLargeArchive, reviewLargeArchive, saveLargeDownload } from "../src/main/backup/large-archive"
 import { CLIENT, jwt, registerTestTypes, TENANT, testType } from "./helpers/backup-fixture"
 import { memoryStore, withServerDate } from "./helpers"
 
@@ -74,7 +74,7 @@ for (const azure of [false, true]) describe(azure ? "Azure emulator isolation" :
     }
     return { root, store, account, fetcher, requests, write, read, request, seed, refuse: (status: number, at = "all", code?: string) => { refused = status; failAt = at; refusalCode = code } }
   }
-  it.each(["mixed", "large", "partial"])("reopens committed primary storage for a %s secondary copy", async kind => {
+  it.each(["mixed", "large", "partial", "reader"])("reopens committed primary storage for a %s secondary copy", async kind => {
     undo = registerTestTypes([largeType])
     const f = await setup()
     if (kind === "partial") f.refuse(403)
@@ -84,12 +84,26 @@ for (const azure of [false, true]) describe(azure ? "Azure emulator isolation" :
       const engine = new BackupEngine({
         fetch: f.fetcher, getToken: async () => jwt({ scp: "Policy.Read.All" }),
         services: () => ({ services: ["intune", "entra"] }),
+        unattendedTokens: () => ({ mode: "app-only", graph: async () => jwt({ roles: ["Policy.Read.All"] }),
+          storage: async () => "storage", excludedTypes: async () => ["DeviceCleanupRules"] }),
         prepareCopy: intent => queue.prepare(id, intent, key),
       })
       const folders = kind === "large" ? ["AuthorizationPolicy"] : ["DeviceCategories", "AuthorizationPolicy"]
+      if (kind === "reader") {
+        folders.push("DeviceCleanupRules")
+        await f.store.createContainer(local, BACKUP_CONTAINER)
+        await f.store.createContainer(local, LARGE_BACKUP_CONTAINER)
+      }
       const scope = { excluded: INTUNE_TYPES.filter(type => !folders.includes(type.folder)).map(type => type.folder) }
-      const job = await engine.waitForJob(engine.start({ tenantId: TENANT, clientId: CLIENT, storageAccountName: f.account, scope }))
+      const job = await engine.waitForJob(engine.start({ tenantId: TENANT, clientId: CLIENT, storageAccountName: f.account, scope, trigger: kind === "reader" ? "scheduled" : "manual" }))
       expect(job.status, job.exception).toBe("Completed")
+      if (kind === "reader") {
+        expect(job).toMatchObject({ coverage: "incomplete", readerExclusionsOnly: true })
+        const ordinary = await f.read(job.backupFolder!)
+        const large = await f.read(ordinary.CompanionBackup)
+        const archive = exportMixedArchive(TENANT, job.backupFolder!, ordinary, ordinary.CompanionBackup, large, vi.fn())
+        await expect(archive.next()).rejects.toThrow("complete mixed run")
+      }
       expect(queue.waiting(TENANT)).toBe(kind !== "partial")
       if (kind === "partial") return
       const token = vi.fn(async () => "storage")

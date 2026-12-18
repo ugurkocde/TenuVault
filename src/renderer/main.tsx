@@ -10,6 +10,13 @@ window.addEventListener("unhandledrejection", (event) => {
   console.error("Unhandled promise rejection:", event.reason)
 })
 
+const chrome = bridge.windowChrome
+const root = document.documentElement
+root.dataset.chrome = chrome?.kind ?? "native"
+if (chrome?.kind === "mac") {
+  chrome.onFullscreenChanged(fullscreen => root.toggleAttribute("data-fullscreen", fullscreen))
+}
+
 installFetchBridge(bridge)
 replaceAlerts()
 

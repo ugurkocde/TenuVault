@@ -4,6 +4,7 @@ $ErrorActionPreference = 'Stop'
 $fixtureConfig=Get-Content "$PSScriptRoot\example.json" -Raw | ConvertFrom-Json
 $id=$fixtureConfig.request.policy.schedule.tenantId
 $version=$fixtureConfig.version
+$olderVersion=$fixtureConfig.olderVersion
 $taskName='TenuVault Backup Service Updates'
 if ((Get-Service 'TenuVaultBackup-*') -or (Get-ScheduledTask -TaskPath '\' -TaskName $taskName -ErrorAction SilentlyContinue)) {
     throw 'Run this test on a disposable machine without managed backup services or an existing update task.'
@@ -154,8 +155,12 @@ try {
     }
     if (!$process -or $process.SessionId -ne 0 -or !(Test-Path "$data\Profile")) { throw 'Missing Session 0 worker' }
     $nonce = [Guid]::NewGuid().ToString('N')
-    $interactive = Start-Process "$install\TenuVault.exe" -ArgumentList '--managed-worker',$id,$nonce -PassThru
-    if (!$interactive.WaitForExit(15000) -or $interactive.ExitCode -ne 1) { throw 'Interactive worker was not refused' }
+    # Process.Start keeps the handle from creation. Start-Process can report no exit code for a process that exits quickly.
+    $info = [Diagnostics.ProcessStartInfo]::new("$install\TenuVault.exe", "--managed-worker $id $nonce")
+    $info.UseShellExecute = $false
+    $interactive = [Diagnostics.Process]::Start($info)
+    if (!$interactive.WaitForExit(15000)) { throw 'Interactive worker did not exit' }
+    if ($interactive.ExitCode -ne 1) { throw "Interactive worker was not refused (exit code $($interactive.ExitCode))" }
     function Invoke-WorkerCheck([string]$Request, [string]$Tenant=$id) {
         # Match the desktop client's UTF-8 input regardless of the PowerShell host's default encoding.
         $OutputEncoding = [Text.UTF8Encoding]::new($false)
@@ -166,7 +171,7 @@ try {
     Write-Output "Read status"
     $initial=Invoke-WorkerCheck '{"request":{"action":"read"}}'
     if ($initial.status.revision -ne 0) {throw ('Initial state failed: error=' + $initial.error + ' revision=' + $initial.status.revision + ' keys=' + (($initial.PSObject.Properties.Name) -join ','))}
-    if ($initial.status.serviceVersion -ne '0.0.1' -or $initial.status.protocolVersion -ne 1 -or $initial.status.schemaVersion -ne 2) { throw 'Missing version handshake' }
+    if ($initial.status.serviceVersion -ne $olderVersion -or $initial.status.protocolVersion -ne 1 -or $initial.status.schemaVersion -ne 2) { throw 'Missing version handshake' }
     Write-Output "Check denial"
     $refusal=Invoke-WorkerCheck '{"request":{"action":"certificate"}}'
     if ($refusal.error -notlike 'Activate Pro*') {throw 'Unlicensed certificate was not refused'}
@@ -247,7 +252,7 @@ process.stdout.write(digest)
     Rename-Item "$install\icudtl.dat" 'icudtl.disabled'
     Invoke-UpdateTask $true
     $rollback=(Invoke-WorkerCheck '{"request":{"action":"read"}}').status
-    if ($rollback.serviceVersion -ne '0.0.1' -or $rollback.revision -ne 1 -or $rollback.lastUpdate.result -ne 'failed' -or
+    if ($rollback.serviceVersion -ne $olderVersion -or $rollback.revision -ne 1 -or $rollback.lastUpdate.result -ne 'failed' -or
         $rollback.lastUpdate.version -ne $version -or !$rollback.lastUpdate.time) { throw 'Automatic update rollback failed' }
     Rename-Item "$install\icudtl.disabled" 'icudtl.dat'
     Invoke-UpdateTask $false
@@ -266,7 +271,8 @@ process.stdout.write(digest)
     if ($unchanged.serviceVersion -ne $version -or $unchanged.lastUpdate.time -ne $updated.lastUpdate.time) { throw 'Unexpected automatic reinstall or downgrade' }
     & "$bin\Install-TenuVaultService.ps1" -TenantId $id -Update -InformationAction Continue
     $restored=Invoke-WorkerCheck '{"request":{"action":"read"}}'
-    if ($restored.status.serviceVersion -ne '0.0.1' -or $restored.status.revision -ne 1 -or $restored.status.reader.state -ne 'pending') {throw 'Service did not restore state'}
+    if ($restored.status.serviceVersion -ne $olderVersion -or $restored.status.lastUpdate.version -ne $olderVersion -or
+        $restored.status.revision -ne 1 -or $restored.status.reader.state -ne 'pending') {throw 'Service did not restore state'}
     & "$bin\Install-TenuVaultService.ps1" -TenantId $id -Remove
     if ((Get-Service $name -ErrorAction SilentlyContinue) -or (Test-Path $serviceBin) -or !(Test-Path "$data\state.bin")) { throw 'Removal failed' }
     if (Get-ScheduledTask -TaskPath '\' -TaskName $taskName -ErrorAction SilentlyContinue) { throw 'Last service left its update task' }

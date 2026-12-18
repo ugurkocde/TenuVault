@@ -67,7 +67,7 @@ export function azureStorageBlocker(state: {
 export function StorageChooser(props: StorageChooserProps) {
   const state = useHostedSetup(props.onboarding ? undefined : props.tenantId)
   const waiting = waitingForSharedAccess(state)
-  const checking = !props.onboarding && !!bridge.hostedSettings && !waiting && !state?.alternate && (!state || state.phase === "syncing")
+  const checking = !props.onboarding && !!props.tenantId && !!bridge.hostedSettings && !waiting && !state?.alternate && (!state || state.phase === "syncing")
   const { onChange } = props
   useEffect(() => { if (waiting || checking) onChange(null) }, [waiting, checking, onChange])
   return <>

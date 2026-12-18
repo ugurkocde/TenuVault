@@ -22,7 +22,9 @@ export function useHostedSetup(tenantId?: string) {
       received = true
       setState(next)
     })
-    void api.state(id).then(next => { if (current && !received) setState(next) }).catch(() => undefined)
+    void api.state(id).then(next => { if (current && !received) setState(next) }).catch(() => {
+      if (current && !received) setState({ tenantId: id, enabled: false, sharing: false, phase: "error" })
+    })
     return () => { current = false; unsubscribe() }
   }, [id])
   return state?.tenantId === id ? state : undefined

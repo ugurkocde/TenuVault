@@ -128,16 +128,31 @@ export default function OnboardingPage() {
   const [localChoice, setChoice] = useState<StorageChoice | null>(null)
   const storageTenant = step === 2 ? account?.tenantId : undefined
   const wizardId = sharedSignIn?.id
-  const [preview, setPreview] = useState<{ tenant: string; wizardId?: string; setup: Awaited<ReturnType<typeof bridge.hostedSettings.onboarding>> }>()
+  const [preview, setPreview] = useState<{ tenant: string; wizardId?: string; setup?: Awaited<ReturnType<typeof bridge.hostedSettings.onboarding>> }>()
+  const mounted = useRef(true)
+  const setupGeneration = useRef(0)
   const readSetup = useCallback(async () => {
     if (storageTenant && bridge.hostedSettings?.onboarding) {
+      const sent = ++setupGeneration.current
       const setup = await bridge.hostedSettings.onboarding(storageTenant, wizardId)
+      if (!mounted.current || sent !== setupGeneration.current) return
       setPreview({ tenant: storageTenant, wizardId, setup })
     }
   }, [storageTenant, wizardId])
-  useEffect(() => { void readSetup().catch(() => undefined) }, [readSetup])
-  const setupAccess = preview?.tenant === storageTenant && preview?.wizardId === wizardId ? preview?.setup : undefined
-  const checkingSharedSetup = !!storageTenant && !!bridge.hostedSettings?.onboarding && !setupAccess
+  useEffect(() => {
+    const request = readSetup()
+    const sent = setupGeneration.current
+    void request.catch(() => {
+      if (!mounted.current || sent !== setupGeneration.current || !storageTenant) return
+      setPreview(current => current?.tenant === storageTenant && current.wizardId === wizardId
+        ? current
+        : { tenant: storageTenant, wizardId, setup: undefined })
+    })
+    return () => { setupGeneration.current++ }
+  }, [readSetup, storageTenant, wizardId])
+  const setupSettled = preview !== undefined && preview.tenant === storageTenant && preview.wizardId === wizardId
+  const setupAccess = setupSettled ? preview.setup : undefined
+  const checkingSharedSetup = !!storageTenant && !!bridge.hostedSettings?.onboarding && !setupSettled
   const waitingForAccess = waitingForSharedAccess(setupAccess)
   const choice = checkingSharedSetup || waitingForAccess ? null : setupAccess?.storage ?? localChoice
   const [storageBlocker, setStorageBlocker] = useState<string | null>(null)
@@ -183,7 +198,6 @@ export default function OnboardingPage() {
   // The floating panel takes over when the admin leaves an unfinished backup.
   const leavingBackup = useRef({ runningJobId, displayJob, updateJob })
   leavingBackup.current = { runningJobId, displayJob, updateJob }
-  const mounted = useRef(true)
   useEffect(() => {
     mounted.current = true
     return () => {

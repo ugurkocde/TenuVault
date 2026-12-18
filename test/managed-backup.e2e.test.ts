@@ -39,7 +39,7 @@ it("hands off a policy, stages a committed backup, restarts and recovers on an e
     const first = admin("first"), second = admin("second")
     first.save(tenantId, 0, {
       schedule: { tenantId, timeZone: "UTC", enabled: true, frequency: "daily", time: "01:00" },
-      scope: { excluded: INTUNE_TYPES.map(t => t.folder).filter(f => f !== "DeviceConfigurations") },
+      scope: { excluded: INTUNE_TYPES.map(t => t.folder).filter(f => !["DeviceConfigurations", "DeviceCategories", "DeviceCleanupRules"].includes(f)) },
       retentionDays: 30, secondaryId: destination,
     })
     const current = second.read(tenantId)!
@@ -60,7 +60,7 @@ it("hands off a policy, stages a committed backup, restarts and recovers on an e
       destination: () => ({ target: folder, key }),
       reader: () => {
         starts++
-        return { mode: "app-only", registrationId: randomUUID(), graph: async () => "replay", storage: async () => "local" }
+        return { mode: "app-only", registrationId: randomUUID(), graph: async () => "replay", excludedTypes: async () => ["DeviceCategories", "DeviceCleanupRules"], storage: async () => "local" }
       },
       fetch: async (input, init) => {
         const request = new Request(input, init)
@@ -91,6 +91,9 @@ it("hands off a policy, stages a committed backup, restarts and recovers on an e
     expect(bytes.includes(Buffer.from(items[0]!.displayName))).toBe(false)
     const archive = await recoverCopy(bytes, key, tenantId, job.backupFolder!)
     expect(archive.count).toBe(items.length)
+    expect(JSON.parse(archive.files.get("metadata.json")!.toString())).toMatchObject({
+      Coverage: "Incomplete", AppOnlyExcludedTypes: expect.arrayContaining(["DeviceCategories", "DeviceCleanupRules"]),
+    })
     const restored = new LocalBlobStore(join(root, "recovered"), [randomBytes(32)])
     await importArchive(restored, archive)
     for (const [file, body] of archive.files) {

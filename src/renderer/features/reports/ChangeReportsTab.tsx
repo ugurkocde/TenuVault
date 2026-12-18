@@ -285,7 +285,7 @@ function ReportRow({ tenant, report, open, onToggle, recipients, readOnly, onCha
       )}
       {open && (
         <div className="mt-4 space-y-4 pl-6">
-          <div role="group" aria-label="Report actions" className="sticky top-3 z-20 flex flex-wrap items-center gap-2 rounded-3xl border border-gray-100 bg-white/95 p-2 shadow-sm backdrop-blur">
+          <div role="group" aria-label="Report actions" className="sticky top-[max(0.75rem,var(--tv-window-band-height,0px))] z-20 flex flex-wrap items-center gap-2 rounded-3xl border border-gray-100 bg-white/95 p-2 shadow-sm backdrop-blur">
             <ReportExportMenu reportTitle={report.title} saving={notice.saving} onExport={save} />
             {!readOnly && recipients > 0 && (
               <Button type="button" variant="outline" size="sm" disabled={send.isPending} onClick={() => send.mutate()}>

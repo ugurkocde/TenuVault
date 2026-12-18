@@ -72,10 +72,56 @@ function Register-UpdateTask {
     Register-ScheduledTask -TaskPath '\' -TaskName $taskName -User 'SYSTEM' -RunLevel Highest -Trigger @($boot,$repeat) `
         -Action $action -Settings $settings -Force | Out-Null
 }
-function Get-AppVersion([string]$Path) {
+function Get-AppCore([string]$Path) {
     $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($Path)
     if (!$info.ProductVersion) { throw 'Missing app version.' }
     return [version]::new($info.ProductMajorPart,$info.ProductMinorPart,$info.ProductBuildPart)
+}
+function Get-VersionParts([string]$Value) {
+    # Build metadata has no precedence. Numeric prerelease identifiers cannot have leading zeros.
+    if ($Value -cnotmatch '\A(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?\z') {
+        throw 'Invalid service version.'
+    }
+    $core = @($Matches[1],$Matches[2],$Matches[3])
+    $pre = @()
+    if ($Matches[4]) {
+        $pre = $Matches[4].Split('.')
+        if ($pre -match '^0[0-9]+$') { throw 'Invalid numeric prerelease identifier.' }
+    }
+    return @{ Core=$core; Pre=$pre }
+}
+function Compare-AppVersion([string]$Left, [string]$Right) {
+    $a = Get-VersionParts $Left
+    $b = Get-VersionParts $Right
+    $leftParts = $a.Core + $a.Pre
+    $rightParts = $b.Core + $b.Pre
+    for ($i = 0; $i -lt [Math]::Min($leftParts.Length,$rightParts.Length); $i++) {
+        $x = $leftParts[$i]
+        $y = $rightParts[$i]
+        $numericX = $x -match '^[0-9]+$'
+        $numericY = $y -match '^[0-9]+$'
+        if ($numericX -ne $numericY) { if ($numericX) { return -1 } else { return 1 } }
+        # Compare digit counts before ordinal text so even long nightly timestamps stay exact.
+        if ($numericX -and $x.Length -ne $y.Length) { return $x.Length - $y.Length }
+        $order = [string]::CompareOrdinal($x,$y)
+        if ($order) { return $order }
+    }
+    # Stable outranks every prerelease of its core. Otherwise a longer equal prefix wins.
+    if (!$a.Pre.Length -or !$b.Pre.Length) { return $b.Pre.Length - $a.Pre.Length }
+    return $a.Pre.Length - $b.Pre.Length
+}
+function Get-AppVersion([string]$AppPath, [string]$ServicePath, $Publisher) {
+    Assert-ProtectedPath $ServicePath
+    Assert-SamePublisher $Publisher (Get-AuthenticodeSignature -LiteralPath $ServicePath)
+    # Even the first nightlies embed the full version in the host's handshake constant.
+    # Loading bytes avoids locking the image during the swap or reusing an older assembly by name.
+    $assembly = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes($ServicePath))
+    $handshake = $assembly.GetType('BuildInfo',$true).GetField('Handshake').GetRawConstantValue()
+    if ($handshake -cnotmatch '\ATVS1 ([^ ]+) [0-9]+ [0-9]+\z') { throw 'Invalid service handshake.' }
+    $full = $Matches[1]
+    $parts = Get-VersionParts $full
+    if (($parts.Core -join '.') -cne [string](Get-AppCore $AppPath)) { throw 'Service and desktop versions disagree.' }
+    return $full
 }
 function Assert-SamePublisher($Current, $Candidate) {
     if ($Current.Status -eq 'NotSigned' -and $Candidate.Status -eq 'NotSigned' -and
@@ -158,12 +204,10 @@ function Update-ServiceFiles {
     [void](New-Item $stage -ItemType Directory)
     try {
         Copy-ServiceFiles $stage
-        if ($UpdateAll) {
-            $staged = Join-Path $stage 'app\TenuVault.exe'
-            if ((Get-AppVersion $staged) -ne $version) { throw 'The desktop changed while staging.' }
-            foreach ($file in @($staged,(Join-Path $stage 'TenuVault.Service.exe'),(Join-Path $stage 'app\resources\managed\TenuVault.Service.exe'))) {
-                Assert-SamePublisher $publisher (Get-AuthenticodeSignature -LiteralPath $file)
-            }
+        $staged = Join-Path $stage 'app\TenuVault.exe'
+        Assert-SamePublisher $publisher (Get-AuthenticodeSignature -LiteralPath $staged)
+        foreach ($file in @((Join-Path $stage 'TenuVault.Service.exe'),(Join-Path $stage 'app\resources\managed\TenuVault.Service.exe'))) {
+            if ((Get-AppVersion $staged $file $publisher) -cne $version) { throw 'The desktop changed while staging.' }
         }
         Stop-Service -Name $name
         try {
@@ -194,15 +238,17 @@ function Invoke-TenantUpdate([Guid]$TenantId) {
     try {
         $candidate = Join-Path $install 'TenuVault.exe'
         Assert-ProtectedPath $candidate
-        $version = Get-AppVersion $candidate
+        $publisher = Get-AuthenticodeSignature -LiteralPath $candidate
         if ($UpdateAll) {
             $current = Join-Path $bin 'app\TenuVault.exe'
             Assert-ProtectedPath (Join-Path $bin 'app')
             Assert-ProtectedPath $current
-            if ($version -le (Get-AppVersion $current)) { return }
-            $publisher = Get-AuthenticodeSignature -LiteralPath $current
-            Assert-SamePublisher $publisher (Get-AuthenticodeSignature -LiteralPath $candidate)
+            $installedPublisher = Get-AuthenticodeSignature -LiteralPath $current
+            Assert-SamePublisher $installedPublisher $publisher
+            $installed = Get-AppVersion $current (Join-Path $bin 'TenuVault.Service.exe') $installedPublisher
         }
+        $version = Get-AppVersion $candidate $source $publisher
+        if ($UpdateAll -and (Compare-AppVersion $version $installed) -le 0) { return }
         Update-ServiceFiles
     } catch {
         Write-UpdateResult 'failed'
