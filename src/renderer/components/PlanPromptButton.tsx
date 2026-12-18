@@ -1,9 +1,8 @@
 import { useRef } from "react"
 import { organizationLicenseRefusal } from "../../shared/trial-notices"
 import { useSelectedTenant } from "~/contexts/TenantContext"
-import { TenantTrialOptions } from "./TenantTrial"
-import { ExternalLink, Sparkles } from "lucide-react"
-import { Link, useInRouterContext } from "react-router-dom"
+import { TenantTrialOptions, TrialHealthNotice } from "./TenantTrial"
+import { ExternalLink } from "lucide-react"
 import { Button } from "~/components/ui/button"
 import { bridge } from "../lib/bridge"
 import { useLicense } from "../lib/license"
@@ -24,13 +23,7 @@ function useTenantIfProvided() {
   try { return useSelectedTenant().selectedTenant?.credentials?.tenantId?.toLowerCase() } catch { return undefined }
 }
 
-/**
- * The main action of a plan prompt (planPromptAction): a free trial without a
- * license, Buy Pro or Buy MSP once the trial was used, otherwise See plans. A trial this
- * installation ended early is offered again next to Buy Pro while it can be resumed. onLeave closes a
- * dialog before the trial opens the License page. Outside a router or license provider (a
- * screen rendered alone) it falls back to See plans.
- */
+/** Show tenant trials and resumptions beside the purchase action when eligible. */
 export function PlanPromptButton({
   plan,
   source,
@@ -47,7 +40,6 @@ export function PlanPromptButton({
   size?: "default" | "sm"
 }) {
   const status = useStatusIfProvided()
-  const inRouter = useInRouterContext()
   const selectedTenantId = useTenantIfProvided()
   const tenantId = contextTenantId === undefined ? selectedTenantId : contextTenantId?.toLowerCase()
   const prompted = status && !status.hasKey && plan === "pro" ? status : null
@@ -62,20 +54,7 @@ export function PlanPromptButton({
   const resumeOffered = useRef<string | undefined>(undefined)
   if (eligible?.trialCanResume) resumeOffered.current = eligible.tenantId
   const shown = eligible ?? (resumeOffered.current ? prompted?.tenants.find(t => t.tenantId === resumeOffered.current && here(t)) : undefined)
-  const requested = planPromptAction(status, plan)
-  // With tenant trials, or next to a resume offer, the purchase is the other choice, not the emailed trial.
-  const action = (status?.tenantTrialsEnabled || shown) && requested === "trial" ? "checkout" : requested
-  if (action === "trial" && inRouter) {
-    // A link: the trial form is on the License page.
-    return (
-      <Button asChild variant={variant} size={size}>
-        <Link to="/license" state={{ startTrial: true }} onClick={() => onLeave?.()}>
-          <Sparkles className="h-4 w-4" aria-hidden="true" />
-          {status?.tenantTrialsEnabled ? "Try Pro free" : "Start 30 day free trial"}
-        </Link>
-      </Button>
-    )
-  }
+  const action = planPromptAction(status, plan)
   const purchase = action === "checkout" ? (
     <Button type="button" variant={variant} size={size} onClick={() => void openCheckout(source, { plan })}>
       <ExternalLink className="h-4 w-4" aria-hidden="true" />
@@ -87,6 +66,7 @@ export function PlanPromptButton({
       See plans
     </Button>
   )
+  if (!shown && prompted?.trialHealthUnavailable && !prompted.tenants.some(t => t.activated)) return <span className="inline-flex flex-wrap items-center gap-3">{purchase}<TrialHealthNotice /></span>
   return shown ? <span className="inline-flex flex-wrap items-center gap-3">
     {purchase}
     <TenantTrialOptions tenantId={shown.tenantId} compact variant={variant} size={size} onStarted={onLeave} />

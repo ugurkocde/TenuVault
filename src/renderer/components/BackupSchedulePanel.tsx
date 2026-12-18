@@ -90,8 +90,11 @@ function TenantSchedule({ tenantId, tenantName, tenant: tenantProp, onStorageCha
   const current = schedules.find((s) => s.tenantId === tenantId.toLowerCase())
   const { refusals, error: refusalsError } = useRefusals(tenantId)
   const [edited, setEdited] = useState(() => drafts.get(tenantId))
-  const draft = useMemo(() => edited ?? current ?? scheduleDraft(tenantId, planKnown && !community ? "daily" : "weekly"),
-    [edited, current, tenantId, planKnown, community])
+  // Show the weekly fallback without rewriting the saved Pro recurrence on pause or resume.
+  const displayed = useMemo(() => community && current?.fallbackWeekday !== undefined
+    ? { tenantId, enabled: current.enabled, ...effectiveSchedule(current) } : current, [community, current, tenantId])
+  const draft = useMemo(() => edited ?? displayed ?? scheduleDraft(tenantId, planKnown && !community ? "daily" : "weekly"),
+    [edited, displayed, tenantId, planKnown, community])
   const { enabled } = draft
   const checked = useMemo(() => validateScheduleDraft(draft), [draft])
   const [saving, setSaving] = useState(false)
@@ -140,10 +143,11 @@ function TenantSchedule({ tenantId, tenantName, tenant: tenantProp, onStorageCha
     return () => { active = false; unsubscribe?.() }
   }, [tenantId])
   const dirty = enabled !== (current?.enabled ?? false) ||
-    (enabled && (!checked.schedule || !current || !sameRecurrence(checked.schedule, current)))
+    (enabled && (!checked.schedule || !displayed || !sameRecurrence(checked.schedule, displayed)))
 
   const save = async () => {
-    const input = enabled || !current ? checked.schedule : { ...normalizeSchedule(current), enabled: false }
+    const keepSaved = current && (!enabled || (checked.schedule && displayed && sameRecurrence(checked.schedule, displayed)))
+    const input = keepSaved ? { ...normalizeSchedule(current), enabled } : checked.schedule
     if (!input) {
       setAttempted(true)
       return
@@ -201,10 +205,7 @@ function TenantSchedule({ tenantId, tenantName, tenant: tenantProp, onStorageCha
           <span className="flex size-8 flex-shrink-0 items-center justify-center rounded-full bg-coral-500 text-white" aria-hidden="true">
             <CalendarClock className="h-[18px] w-[18px]" />
           </span>
-          <div>
-            <p className="text-xs font-medium tracking-wide text-gray-400 uppercase">Step 3 · Where backups run</p>
-            <h2 className="text-2xl font-medium tracking-tight text-gray-900">Automatic backups</h2>
-          </div>
+          <h2 className="text-base font-medium text-gray-900">3 · Automatic backups</h2>
         </div>
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2" role="radiogroup" aria-label="Where automatic backups run">
@@ -609,6 +610,21 @@ function TenantStorageSettings({ tenant, tenantName, prefs, community, onStorage
   const [choice, setChoice] = useState<StorageChoice | null>(null)
   const [draft, setDraft] = useState<StorageChooserDraft | null>(null)
   const [settings, setSettings] = useState<BackupSettings | null>(null)
+  const [exporting, setExporting] = useState(false)
+  const saveRecoveryKey = async () => {
+    setExporting(true)
+    try {
+      const result = await bridge.backups.exportRecoveryKey()
+      if (result.saved) {
+        setSettings(await bridge.backups.settings())
+        toast("Recovery key saved. Move it to a safe place.", "success")
+      }
+    } catch (error) {
+      toast(error instanceof Error ? error.message : String(error), "error")
+    } finally {
+      setExporting(false)
+    }
+  }
 
   useEffect(() => {
     void bridge.backups.settings().then(setSettings).catch(() => undefined)
@@ -652,9 +668,9 @@ function TenantStorageSettings({ tenant, tenantName, prefs, community, onStorage
               {storageLabel(account || undefined)}
             </span>
           </h2>
-          <p className="text-xs break-all text-gray-500">
+          <p className="text-xs break-words text-gray-500">
             {local
-              ? `Backups for ${tenantName} go to ${settings?.localFolder ?? "the backup folder on this device"}${settings ? `, recovery key ${settings.keyFingerprint}${settings.recoveryExported ? " saved" : " not saved yet"}` : ""}.`
+              ? `Backups for ${tenantName} go to ${settings?.localFolder ?? "the backup folder on this device"}${settings?.recoveryExported ? `, recovery key ${settings.keyFingerprint} saved` : ""}.`
               : `Backups for ${tenantName} go to container intune-backups${tenant?.resources?.resourceGroupName ? `, ${tenant.resources.resourceGroupName}` : ""}.`}
             {prefs ? ` Kept for ${community ? `${prefs.retentionDays === 0 ? COMMUNITY_RETENTION_DAYS : Math.min(prefs.retentionDays, COMMUNITY_RETENTION_DAYS)} days (Community)` : prefs.retentionDays === 0 ? "forever" : `${prefs.retentionDays} days`}${cloudOnly && !local ? ", applied on the next desktop backup with an admin's sign-in (the cloud runbook cannot delete, so cloud backups stay longer until then)" : ""}.` : ""}
             {" "}Backups never go to a TenuVault server.
@@ -670,6 +686,9 @@ function TenantStorageSettings({ tenant, tenantName, prefs, community, onStorage
           </Link>
         </div>
       </div>
+      {local && settings && !settings.recoveryExported && <NoticeCard className="mt-3" tone="warning"
+        summary={`Recovery key ${settings.keyFingerprint} has not been saved yet.`}
+        action={<Button variant="outline" size="sm" disabled={exporting} onClick={() => void saveRecoveryKey()}>Save recovery key</Button>} />}
       {community && local && <div className="mt-3"><UpgradeNote feature="azureStorage" /></div>}
 
       <Dialog open={editing} onOpenChange={(open) => { if (!open) { setDraft(null); setEditing(false) } }}>

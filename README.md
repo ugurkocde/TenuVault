@@ -164,8 +164,9 @@ these optional features need outbound HTTPS (TCP 443) to GitHub:
 |---|---|---|
 | `github.com` | The updater reads the public `ugurkocde/TenuVault` release feed and channel metadata, then requests installer assets. Packaged apps with updates enabled check after 15 seconds and every 6 hours; Settings offers a manual check when updates are enabled and platform policy permits them. | Update checks or downloads fail; the installed version remains available. |
 | `release-assets.githubusercontent.com`, `objects.githubusercontent.com` | GitHub release-asset redirects used to download installers and update files. Permit the redirect destinations as well as `github.com`. | Release metadata may load but downloads fail. |
-| `api.github.com` | The OpenIntuneBaseline section resolves the latest commit of the OpenIntuneBaseline `main` branch and reads its repository tree when a pack is loaded. | The OpenIntuneBaseline workflows cannot start; uncached packs cannot load. |
-| `raw.githubusercontent.com` | Downloads public OpenIntuneBaseline policy JSON and `PolicyManifest.json` from the resolved commit when a pack is loaded. | Uncached OpenIntuneBaseline packs cannot load. |
+| `github.com`, `raw.githubusercontent.com` | The OpenIntuneBaseline section reads the public list of branches and release tags of the OpenIntuneBaseline repository and its release list when it needs them. | The OpenIntuneBaseline workflows cannot start; uncached packs cannot load. |
+| `codeload.github.com` | Downloads the public archive of the selected OpenIntuneBaseline version when a pack is loaded. | Uncached OpenIntuneBaseline packs cannot load. |
+| `api.github.com` | Reads the public release notes of `ugurkocde/TenuVault` for What's new. | What's new falls back to the release feed on `github.com`. |
 
 GitHub receives requests for public repository paths and normal connection metadata, such
 as the source IP. These download paths do not upload tenant snapshots, policy contents,

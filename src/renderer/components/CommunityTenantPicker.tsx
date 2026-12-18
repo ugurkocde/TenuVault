@@ -32,11 +32,14 @@ export function CommunityTenantPicker() {
   const tenants = useTenants()
   const navigate = useNavigate()
   const [dismissed, setDismissed] = useState(false)
+  const [selected, setSelected] = useState("")
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState("")
   const choices = status?.communityChoiceTenantIds ?? []
   const pending = status?.communityChoicePendingTenantIds ?? choices
-  useEffect(() => subscribeCommunityTenantPicker(() => { setError(""); setDismissed(false) }), [])
+  const eligible = choices.includes(selected) && pending.includes(selected) && pending.length > 1
+  useEffect(() => { if (!eligible) setSelected("") }, [eligible])
+  useEffect(() => subscribeCommunityTenantPicker(() => { setSelected(""); setError(""); setDismissed(false) }), [])
   const run = async (id: string, choose: boolean) => {
     setBusy(id)
     setError("")
@@ -54,10 +57,14 @@ export function CommunityTenantPicker() {
       {pending.map((id) => !choices.includes(id) ? <div key={id} className="flex items-center gap-3 rounded-2xl bg-gray-50 p-4 text-sm">
         <div className="min-w-0 flex-1"><strong>{tenants.find((tenant) => tenant.credentials?.tenantId?.toLowerCase() === id)?.name ?? id}</strong><span className="block text-gray-600">Coverage could not be checked. Retry to check this tenant before choosing.</span></div>
         <Button type="button" variant="outline" disabled={busy !== null} onClick={() => void run(id, false)}>{busy === id ? "Retrying..." : "Retry"}</Button>
-      </div> : <Button key={id} disabled={busy !== null} variant="outline" onClick={() => void run(id, true)}>{tenants.find((tenant) => tenant.credentials?.tenantId?.toLowerCase() === id)?.name ?? id}</Button>)}
+      </div> : <label key={id} className="flex cursor-pointer items-center gap-3 rounded-xl border p-3 text-sm has-checked:border-primary">
+        <input type="radio" name="community-tenant" value={id} disabled={busy !== null} checked={selected === id} onChange={() => { setSelected(id); setError("") }} />
+        {tenants.find((tenant) => tenant.credentials?.tenantId?.toLowerCase() === id)?.name ?? id}
+      </label>)}
+      <Button type="button" disabled={!eligible || busy !== null} onClick={() => void run(selected, true)}>Confirm Community tenant</Button>
       <DialogFooter>
-        <Button type="button" variant="outline" onClick={() => setDismissed(true)}>Decide later</Button>
-        <Button type="button" onClick={() => { setDismissed(true); closePlanDialog(); navigate("/license") }}>Add a license instead</Button>
+        <Button type="button" variant="outline" disabled={busy !== null} onClick={() => setDismissed(true)}>Decide later</Button>
+        <Button type="button" variant="outline" disabled={busy !== null} onClick={() => { setDismissed(true); closePlanDialog(); navigate("/license") }}>Add a license instead</Button>
       </DialogFooter>
     </DialogContent>
   </Dialog>

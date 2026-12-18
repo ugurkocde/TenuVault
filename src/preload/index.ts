@@ -146,6 +146,7 @@ const bridge: TenuVaultPreloadBridge = {
     tenantTrialAction: (tenantId, action, email) => invoke("license:tenantTrialAction", tenantId, action, email),
     chooseCommunity: (tenantId) => invoke("license:chooseCommunity", tenantId),
     status: () => invoke("license:status"),
+    retryTrialHealth: () => invoke("license:retryTrialHealth"),
     refresh: () => invoke("license:refresh"),
     setKey: (key) => invoke("license:setKey", key),
     replaceKey: (key) => invoke("license:replaceKey", key),

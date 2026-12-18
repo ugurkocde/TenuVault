@@ -207,6 +207,7 @@ const PLAN_TEXT: Record<Plan, string> = {
   unchecked: "Restore: the current version could not be checked",
 }
 /** Short labels for the summary counts. */
+const PLAN_SINGLE: Partial<Record<Plan, string>> = { create: "new copy", copy: "copy", skip: "already matches" }
 const PLAN_COUNT: Record<Plan, string> = {
   create: "new copies",
   copy: "copies",
@@ -1311,7 +1312,7 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
                   const count = plans.filter((entry) => entry.plan === plan).length
                   return count ? (
                     <span key={plan} className={cn("rounded-full bg-gray-100 px-3 py-1 text-xs font-medium", PLAN_TONE[plan])}>
-                      {count} {PLAN_COUNT[plan]}
+                      {count} {count === 1 ? PLAN_SINGLE[plan] ?? PLAN_COUNT[plan] : PLAN_COUNT[plan]}
                     </span>
                   ) : null
                 })}

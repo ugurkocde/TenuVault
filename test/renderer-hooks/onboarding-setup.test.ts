@@ -433,7 +433,8 @@ describe("OnboardingPage", () => {
   })
 
   it.each([
-    ["a new trial shown on the Storage step", { source: "trial", trial: true, trialAcknowledged: false }, { source: "trial", trial: true, trialAcknowledged: false }, true],
+    ["a trial without an end date", { source: "trial", trial: true }, { source: "trial", trial: true }, false],
+    ["a new trial shown on the Storage step", { source: "trial", trial: true, trialEndsAt: "2027-01-01", trialAcknowledged: false }, { source: "trial", trial: true, trialAcknowledged: false }, true],
     ["a trial already seen", { source: "trial", trial: true, trialAcknowledged: true }, { source: "trial", trial: true, trialAcknowledged: true }, false],
     ["a license key", { source: "key", trial: false }, { source: "key", trial: false }, false],
     // The automatic trial can start only during the check at Continue: it was never shown.
@@ -448,6 +449,7 @@ describe("OnboardingPage", () => {
     state.license = { tenants: [{ tenantId: TENANT, plan: "pro", ...shown }] }
     state.checkNewTenant.mockResolvedValueOnce({ tenants: [{ tenantId: TENANT, plan: "pro", ...checked }] })
     const container = await render(createElement(OnboardingPage))
+    if (acknowledged) expect(button(container, "Start first backup")!.previousElementSibling?.textContent).toBe("Pro trial ends on 2027-01-01")
     await act(async () => { button(container, "Start first backup")!.click() })
     await flush()
     expect(state.addTenant).toHaveBeenCalled()
@@ -462,7 +464,7 @@ describe("OnboardingPage", () => {
     state.storageChoice = { kind: "local" }
     state.trialAction.mockClear()
     state.trialAction.mockRejectedValueOnce(new Error("offline"))
-    state.license = { tenants: [{ tenantId: TENANT, plan: "pro", source: "trial", trial: true, trialAcknowledged: false }] }
+    state.license = { tenants: [{ tenantId: TENANT, plan: "pro", source: "trial", trial: true, trialEndsAt: "2027-01-01", trialAcknowledged: false }] }
     state.checkNewTenant.mockResolvedValueOnce(state.license)
     const container = await render(createElement(OnboardingPage))
     await act(async () => { button(container, "Start first backup")!.click() })
@@ -477,7 +479,7 @@ describe("OnboardingPage", () => {
     state.accounts.mockResolvedValueOnce([account])
     state.storageChoice = { kind: "local" }
     state.trialAction.mockClear()
-    state.license = { tenants: [{ tenantId: TENANT, plan: "pro", source: "trial", trial: true, trialAcknowledged: false }] }
+    state.license = { tenants: [{ tenantId: TENANT, plan: "pro", source: "trial", trial: true, trialEndsAt: "2027-01-01", trialAcknowledged: false }] }
     state.checkNewTenant.mockRejectedValueOnce(new Error("The licensing service could not be reached."))
     const container = await render(createElement(OnboardingPage))
     await act(async () => { button(container, "Start first backup")!.click() })

@@ -267,6 +267,7 @@ function DashboardContent() {
   )
   const earlyRate = !!historySummary && historySummary.finished < 3 && relativeNow - historySummary.firstFinishedAt < 7 * 86400_000
   // Null when no backup finished in the period, or the backups could not be read, which the tile shows as "No data".
+  const successTarget = 95
   const successRateValue = stats?.backupsError ? null : backupStats?.successRate ?? null
   const recentActivities = stats?.recentActivity ?? []
   const computedLastUpdated = dataUpdatedAt
@@ -470,10 +471,10 @@ function DashboardContent() {
             <BigValue className="mt-1">Not enough data yet</BigValue>
           </Tile>
         ) : (
-          <Tile focal aria-label="Completed without warnings" className="items-center text-center">
+          <Tile focal data-below-target={successRateValue !== null && successRateValue < successTarget} aria-label="Completed without warnings" className="items-center text-center">
             <p className="self-start text-sm text-white/70">Completed without warnings</p>
             <div className="my-3 text-white">
-              <Ring value={successRateValue} marker={95}>
+              <Ring value={successRateValue} marker={successTarget}>
                 <span className="text-3xl font-light tabular-nums">
                   {successRateValue !== null ? `${successRateValue.toFixed(successRateValue === 100 ? 0 : 1)}%` : "No data"}
                 </span>
@@ -482,7 +483,7 @@ function DashboardContent() {
             </div>
             <p className="mt-auto text-xs text-white/70">
               {successRateValue !== null
-                ? <>Target 95%, {backupStats?.successful ?? 0} of {backupStats?.finished ?? 0} backups completed without warnings</>
+                ? <>Target {successTarget}%, {backupStats?.successful ?? 0} of {backupStats?.finished ?? 0} backups completed without warnings</>
                 : backupsError ? "Backups could not be read" : "No finished backups in this period"}
             </p>
           </Tile>

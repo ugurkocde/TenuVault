@@ -2,8 +2,8 @@ import { settingsHref } from "../lib/settings-section"
 import { organizationLicenseRefusal, trialKeyRefusalText } from "../../shared/trial-notices"
 import { TenantTrialCard, TenantTrialOptions, TrialActions, TrialKeyRefusalActions, trialEndVisible } from "../components/TenantTrial"
 import { CommunityTenantChoiceButton } from "../components/CommunityTenantPicker"
-import { useEffect, useRef, useState, type MouseEvent, type Ref } from "react"
-import { Link, useLocation } from "react-router-dom"
+import { useEffect, useRef, useState, type MouseEvent } from "react"
+import { Link } from "react-router-dom"
 import {
   AlertCircle,
   AlertTriangle,
@@ -28,8 +28,6 @@ import { Label } from "~/components/ui/label"
 import type { LicenseStatus, TenantLicenseStatus } from "../../shared/ipc"
 import { INVOICE_REQUEST_EMAIL, INVOICE_REQUEST_URL, ORGANIZATION_LICENSE_GUIDANCE, TRIAL_USED_MESSAGE } from "../../shared/constants"
 import { LicenseAgreementLink } from "../components/LicenseAgreementDialog"
-import { TrialSignupForm } from "../components/TrialSignupForm"
-import { useClipboardLicenseKey } from "../lib/clipboard-key"
 import { openCheckout } from "../lib/purchase"
 import { bridge } from "../lib/bridge"
 import { useConfirm } from "~/components/ConfirmDialog"
@@ -85,15 +83,15 @@ function InvoiceNote() {
 
 const linkClass = "text-blue-600 underline underline-offset-4 hover:text-blue-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600"
 
-function TrialCallToAction({ emailRef, onSent }: { emailRef: Ref<HTMLInputElement>; onSent: () => void }) {
+function CommunityPlans() {
   return (
-    <div className="flex flex-wrap items-center justify-between gap-4 rounded-3xl bg-blue-50/60 p-5" id="trial">
+    <div className="flex flex-wrap items-center justify-between gap-4 rounded-3xl bg-blue-50/60 p-5">
       <div className="min-w-0 flex-1">
         <p className="flex items-center gap-3 text-base font-medium text-gray-900">
           <span className="flex size-9 flex-shrink-0 items-center justify-center rounded-full bg-coral-500 text-white" aria-hidden="true">
             <Sparkles className="h-4 w-4" />
           </span>
-          You are on Community, the free plan. Try Pro free for 30 days, no card needed.
+          You are on Community, the free plan.
         </p>
         <p className="mt-2 text-sm text-gray-600">
           Community covers one tenant with manual and weekly backups. Pro covers two tenants and adds daily backups, full
@@ -102,7 +100,6 @@ function TrialCallToAction({ emailRef, onSent }: { emailRef: Ref<HTMLInputElemen
         </p>
       </div>
       <div className="w-full space-y-3">
-        <TrialSignupForm ref={emailRef} source="license-page" onSent={onSent} />
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-gray-600">
           <span>Ready to buy?</span>
           <Button type="button" variant="outline" size="sm" onClick={() => void openCheckout("license-page")}>
@@ -318,9 +315,7 @@ export default function LicensePage() {
   const { selectedTenant } = useSelectedTenant()
   const [key, setKey] = useState("")
   const keyInput = useRef<HTMLInputElement>(null)
-  const [trialKeyHint, setTrialKeyHint] = useState(false)
   const [replacingActive, setReplacingActive] = useState(false)
-  const trialEmail = useRef<HTMLInputElement>(null)
   const { busy, error, notice, run } = useAction()
   const checkedOnOpen = useRef(false)
   const activateKey = (value: string) =>
@@ -338,20 +333,6 @@ export default function LicensePage() {
             ? "License key saved. Your signed-in tenants are already licensed through your organization."
             : "License key saved. It activates for a tenant when you sign in to it.",
     )
-  // The trial key arrives by email: once it is copied there, it activates when TenuVault gets focus.
-  useClipboardLicenseKey(trialKeyHint && status?.hasKey === false && busy === null, (found) => {
-    setKey(found)
-    activateKey(found)
-  })
-  // Other screens send the admin here to start the trial.
-  const startTrial = (useLocation().state as { startTrial?: boolean } | null)?.startTrial === true
-  const unlicensed = status ? isUnlicensed(status) : false
-  useEffect(() => {
-    if (!startTrial || !unlicensed) return
-    trialEmail.current?.scrollIntoView({ block: "center" })
-    trialEmail.current?.focus({ preventScroll: true })
-  }, [startTrial, unlicensed])
-
   useEffect(() => {
     // A failed read is shown below through the provider's error.
     void refresh().catch(() => undefined)
@@ -497,7 +478,7 @@ export default function LicensePage() {
                     ? "Paste a license key, or connect the tenant through the app registration its organization license was shared from."
                     : trialUsed
                       ? "Paste your license key, or buy Pro for daily backups, full restore and drift revert."
-                      : "Paste the license key from your email, or start a free trial."
+                      : status.tenantTrialsEnabled ? "Paste the license key from your email, or start a free trial." : "Paste the license key from your email."
                   : summary.plan
                     ? `Your license covers ${summary.tenantLimit ?? 1} tenant${summary.tenantLimit === 1 ? "" : "s"}. ${activeKeyTenants} ${activeKeyTenants === 1 ? "is" : "are"} active on this machine.`
                     : savedKeyNotNeededHere(status)
@@ -535,7 +516,7 @@ export default function LicensePage() {
             </Alert>
           )}
 
-          {isUnlicensed(status) && !status.tenantTrialsEnabled && <TrialCallToAction emailRef={trialEmail} onSent={() => setTrialKeyHint(true)} />}
+          {isUnlicensed(status) && !status.tenantTrialsEnabled && <CommunityPlans />}
           <TenantTrialOptions guidanceInRows />
           {buyAfterTrial && <TrialActions source="license-page-trial-used" />}
           {status.tenants.filter(t => t.source === "trial" || t.trialCanExtend && t.trialAcknowledged).map(t => <TenantTrialCard key={t.tenantId} tenant={t} allowUnknownContactRemoval />)}
@@ -577,7 +558,6 @@ export default function LicensePage() {
                   ref={keyInput}
                   name="license-key"
                   autoComplete="off"
-                  aria-describedby={trialKeyHint ? "trial-key-hint" : undefined}
                   className="font-mono"
                   placeholder="Paste the key from your email"
                   value={key}
@@ -590,7 +570,7 @@ export default function LicensePage() {
                   Activate
                 </Button>
               </div>
-              {trialKeyHint && <p id="trial-key-hint" className="text-sm text-gray-600">Copy the key from your email and return to TenuVault: it activates by itself. Or paste it here.</p>}
+
               <p className="text-xs text-gray-500">
                 Licensed through your organization? <Link to="/portal/onboarding" className="text-blue-600 hover:underline">Sign in to your tenant</Link>{" "}
                 and TenuVault uses the license a tenant admin shared with it.
