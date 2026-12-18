@@ -197,8 +197,10 @@ try {
       if (${unchecked}) { M.license.communityChoiceTenantIds = [${JSON.stringify(TENANTS[0].guid)}]; M.license.tenants[1].coverageEnded = false }
       M.schedules.forEach(s => { s.fallbackWeekday = ${pending ? "undefined" : "1"}; s.pausedReason = ${pending} ? "Paused: choose a Community tenant or add a license" : s.tenantId === ${JSON.stringify(TENANTS[1].guid)} ? "Paused: Azure storage needs Pro" : undefined; s.nextRunAt = s.pausedReason ? null : (() => { const next = new Date(); next.setDate(next.getDate() + ((1 - next.getDay() + 6) % 7) + 1); next.setHours(2, 0, 0, 0); return next.toISOString() })() })
     })()`)
-    await evaluate(`location.reload()`)
-    await sleep(1500)
+    await evaluate(`window.__beforeCommunityReload = true; location.reload()`)
+    if (!await waitFor(`!window.__beforeCommunityReload && document.readyState === "complete" && document.body?.innerText.includes("License")`)) {
+      throw new Error("Community state did not reload")
+    }
     await disableAnimations()
   }
   await community(TENANTS[0].guid, true)
