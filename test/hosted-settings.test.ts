@@ -666,3 +666,54 @@ describe("shared retention", () => {
     expect(local.preferences.get().retentionDays).toBe(0)
   })
 })
+function coldStart(local: ReturnType<typeof signedInProfile>, fetch: typeof globalThis.fetch) {
+  // A new process: the same persisted store, a fresh sync object, and no renderer "ready" event or sign-in.
+  const cold = new HostedSettingsSync({
+    store: local.store,
+    setRetention: (retentionDays) => local.preferences.set({ retentionDays }),
+    client: new HostedSettingsClient(BASE, fetch),
+    account: (id) => local.accounts.get(id) ?? null,
+    identity: async (id) => ({ ...PROOF, publicClientProof: local.accounts.get(id) ?? "" }),
+    capture: local.capture, prepare: local.prepare, linkedCloud: (tenant) => local.transfer.linkedCloud(tenant), changed: vi.fn(), applied: vi.fn(),
+  })
+  local.gate((tenant) => cold.canRunSchedule(tenant))
+  return cold
+}
+
+describe("closed-app tick after a cold start", () => {
+  it.each([
+    ["same process, shared Azure storage", false, true],
+    ["cold start, no shared storage", true, false],
+    ["cold start, shared Azure storage", true, true],
+  ])("%s: the owner's due slot runs once", async (_name, cold, withStorage) => {
+    const settings = withStorage ? { ...owned(INSTALL), tenant: { ...owned(INSTALL).tenant, storage } } : owned(INSTALL)
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => read(settings))
+    const local = signedInProfile(fetch)
+    local.store.set("renderer.tenuvault_tenants", JSON.stringify([{ credentials: { tenantId: TENANT_A, appId: TENANT_B }, resources: { ...storage, resourceGroupLocation: storage.location } }]))
+    local.accounts.set(TENANT_A, "proof")
+    await local.sync.signedIn(TENANT_A)
+    expect(local.sync.state(TENANT_A)).toMatchObject({ enabled: true, phase: "synced" })
+    expect(local.sync.state(TENANT_A).needsAccess).toBeUndefined()
+    expect(local.scheduler.stored()[0]?.enabled).toBe(true)
+    if (cold) coldStart(local, fetch)
+    local.advance()
+    await local.scheduler.tick()
+    expect(local.run).toHaveBeenCalledTimes(1)
+  })
+})
+
+it("does not run a shared Azure schedule transferred before a cold start", async () => {
+  const withStorage = (id: string) => ({ ...owned(id), tenant: { ...owned(id).tenant, storage } })
+  const fetch = vi.fn<typeof globalThis.fetch>().mockImplementationOnce(async () => read(withStorage(INSTALL)))
+    .mockImplementation(async () => read(withStorage(OTHER_INSTALL), 3))
+  const local = signedInProfile(fetch)
+  local.store.set("renderer.tenuvault_tenants", JSON.stringify([{ credentials: { tenantId: TENANT_A, appId: TENANT_B }, resources: { ...storage, resourceGroupLocation: storage.location } }]))
+  local.accounts.set(TENANT_A, "proof")
+  await local.sync.signedIn(TENANT_A)
+  const cold = coldStart(local, fetch)
+  local.advance()
+  await local.scheduler.tick()
+  expect(local.run).not.toHaveBeenCalled()
+  expect(cold.state(TENANT_A).otherScheduleOwnerSince).toBe(DATE)
+  expect(local.scheduler.stored()[0]?.enabled).toBe(false)
+})

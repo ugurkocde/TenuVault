@@ -185,6 +185,12 @@ export class HostedSettingsSync {
   /** Recheck a due slot against the server so a previous owner cannot run from a stale revision. */
   async canRunSchedule(tenantId: string): Promise<boolean> {
     const entry = this.tenant(tenantId)
+    tenantId = entry.state.tenantId
+    // A closed-app tick has no renderer startup to validate and adopt the shared document.
+    if (entry.state.enabled && !entry.state.alternate && !entry.document) {
+      await this.signedIn(tenantId)
+      if (entry.state.enabled && !entry.document) return false
+    }
     const mode = this.deps.store.get(modeKey(tenantId))
     if (mode !== "enabled" && mode !== "paused") return true
     if (entry.state.alternate || this.azureBackupBlocker(tenantId)) return false
