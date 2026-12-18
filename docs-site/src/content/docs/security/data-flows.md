@@ -24,7 +24,8 @@ Remote services use HTTPS on TCP port 443. The optional [Local MCP server](#loca
 | `www.tenuvault.com/api/desktop-events` | [Setup diagnostics](#setup-diagnostics), only on a new install that chose to share them, for 30 days after you agree | No. Setup steps, Microsoft error codes, app version, operating system and a random ID that links the steps. The ID is deleted from your computer after 30 days, and the events are deleted from tenuvault.com after 180 days |
 | `www.tenuvault.com/api/app-backup/capture-policy` | [Capture check](#capture-check) of App Backup, on Windows, each time you start an installer capture | No. One random value made for that request. No Microsoft token, tenant ID, license key or installation ID |
 | `github.com`, `release-assets.githubusercontent.com`, `objects.githubusercontent.com` | App updates | No |
-| `api.github.com`, `raw.githubusercontent.com` | OpenIntuneBaseline content for the OpenIntuneBaseline section and My baselines | No |
+| `github.com`, `codeload.github.com`, `raw.githubusercontent.com` | OpenIntuneBaseline content for the OpenIntuneBaseline section and My baselines | No |
+| `api.github.com` | Release notes for What's new | No |
 | A webhook URL you configure (optional) | Health review notifications | Counts, severities, finding keys and timestamps only |
 | Webhook and Teams Workflows URLs you configure (optional) | [Alerts](#alerts-optional) from the desktop app or Azure watcher | Alert event JSON to your webhook, Adaptive Cards to your Teams workflow |
 | `graph.microsoft.com` (optional) | Alerts audit reads, email recipient lookup and mail delivery | Audit events, recipient addresses and alert content |
@@ -328,8 +329,9 @@ If these hosts are blocked, update checks and downloads fail. The installed vers
 
 | Destination | What it is used for |
 | --- | --- |
-| `api.github.com` | Resolves the latest commit of the OpenIntuneBaseline `main` branch once per session and lists its repository files when the OpenIntuneBaseline section or My baselines loads a pack. |
-| `raw.githubusercontent.com` | Downloads the public policy files and `PolicyManifest.json` from that commit. |
+| `github.com` | Reads the public list of branches and release tags of the OpenIntuneBaseline repository, at most once every 10 minutes, when the OpenIntuneBaseline section or My baselines needs it. |
+| `raw.githubusercontent.com` | Downloads the public release list (`releases.json`) of that repository. |
+| `codeload.github.com` | Downloads the public archive of the selected version when a pack is loaded. TenuVault reads the policy files and `PolicyManifest.json` from it in memory. |
 
 These requests download public files from the OpenIntuneBaseline repository. They send no tenant data and no tokens. TenuVault only loads commits it resolved itself, never a URL supplied by the app's interface. Loading a pack and deploying it to your tenant are separate steps; the deployment itself goes to Microsoft Graph.
 
@@ -391,6 +393,7 @@ release-assets.githubusercontent.com
 objects.githubusercontent.com
 api.github.com
 raw.githubusercontent.com
+codeload.github.com
 ```
 
 `management.azure.com` and your storage account are needed only for backups in Azure. The GitHub hosts are needed only for updates and baseline packs. If you configure a health review or Alerts webhook or a Teams Workflows URL, also allow its host. The Azure watcher needs these connections from the Automation environment or its Hybrid Runbook Worker.
