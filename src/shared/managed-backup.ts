@@ -46,6 +46,7 @@ export type ManagedAction =
   | { action: "verify"; clientId: string }
   | { action: "save"; expected: number; policy: SharedDraft; connection?: SharedConnection }
 
+export const SERVICE_BUSY = "The Windows service is busy with another request. Try again in a moment."
 export const MANAGED_PROTOCOL = 1
 export const MANAGED_SCHEMA = 2
 

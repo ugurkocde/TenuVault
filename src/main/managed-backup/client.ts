@@ -1,7 +1,7 @@
 import type { RecoveryPage } from "./copies"
 import { execFile } from "node:child_process"
 import type { KeyValueStore } from "../storage/secure-store"
-import { compatibleService, type ManagedAction, type ManagedStatus } from "../../shared/managed-backup"
+import { compatibleService, SERVICE_BUSY, type ManagedAction, type ManagedStatus } from "../../shared/managed-backup"
 import { isGuid } from "../../shared/security"
 
 export async function managedRequest(executable: string, tenant: string, request: ManagedAction, token: string | null) {
@@ -29,6 +29,7 @@ class ServiceUnavailable extends Error {}
 export function serviceFailure(code: unknown) {
   if (code === 3) return new ServiceDisconnected("This tenant's Windows service is not installed.")
   if (code === 4) return new ServiceDisconnected("Access denied. Check Windows operator group membership.")
+  if (code === 5) return new ServiceUnavailable(SERVICE_BUSY)
   const message = "Cannot reach the Windows service. Check the service status and try again."
   return code === 1 ? new ServiceUnavailable(message) : new Error(message)
 }

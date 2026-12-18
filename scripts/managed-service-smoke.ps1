@@ -188,6 +188,16 @@ try {
         if ($LASTEXITCODE -ne 0 -or !$raw) {throw "Client failed ($LASTEXITCODE)"}
         $raw | ConvertFrom-Json
     }
+    # Hold the only instance through both desktop connection waits.
+    $held = [IO.Pipes.NamedPipeClientStream]::new('.', $name, [IO.Pipes.PipeAccessRights]::ReadWrite,
+        [IO.Pipes.PipeOptions]::None, [Security.Principal.TokenImpersonationLevel]::Identification, [IO.HandleInheritability]::None)
+    try {
+        $held.Connect(5000)
+        foreach ($attempt in 1..2) {
+            '{"request":{"action":"read"}}' | & "$bin\TenuVault.Service.exe" client $id | Out-Null
+            if ($LASTEXITCODE -ne 5) { throw "Expected a busy service ($LASTEXITCODE)" }
+        }
+    } finally { $held.Dispose() }
     Write-Output "Read status"
     $initial=Invoke-WorkerCheck '{"request":{"action":"read"}}'
     if ($initial.status.revision -ne 0) {throw ('Initial state failed: error=' + $initial.error + ' revision=' + $initial.status.revision + ' keys=' + (($initial.PSObject.Properties.Name) -join ','))}

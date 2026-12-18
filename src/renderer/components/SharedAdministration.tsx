@@ -5,7 +5,7 @@ import { Users } from "lucide-react"
 import { useTenants } from "~/contexts/TenantContext"
 import { Button } from "~/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card"
-import type { ManagedAction, ManagedStatus, SharedDraft } from "../../shared/managed-backup"
+import { SERVICE_BUSY, type ManagedAction, type ManagedStatus, type SharedDraft } from "../../shared/managed-backup"
 import { INTUNE_TYPES } from "../../shared/intune/registry"
 import { DEFAULT_SCOPE } from "../../shared/intune/scope"
 import { bridge } from "../lib/bridge"
@@ -70,7 +70,9 @@ function ServiceSettings({ tenant }: { tenant: string }) {
   return <fieldset disabled={busy} className="space-y-4 text-sm">
     <p><button type="button" className="underline underline-offset-4" onClick={() => void bridge.app.openExternal(setupGuide)}>Open the Windows service setup guide</button></p>
     <div className="flex flex-wrap gap-2">
-      <Button size="sm" variant="outline" onClick={() => void run({ action: "read" })}>{status ? "Reload shared settings" : "Connect to this computer’s service"}</Button>
+      <Button size="sm" variant="outline" onClick={() => void run({ action: "read" })}>
+        {problem === SERVICE_BUSY ? "Retry connection" : status ? "Reload shared settings" : "Connect to this computer’s service"}
+      </Button>
       <Button size="sm" variant="outline" onClick={async () => {
         if (!await confirm({ title: "Disconnect this profile?", confirmLabel: "Disconnect",
           description: "The service will keep running. This profile will stop checking shared retention and schedule conflicts." })) return
