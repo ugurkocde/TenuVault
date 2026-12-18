@@ -13,7 +13,7 @@ Check the [Requirements](/getting-started/requirements/) first. In short, you ne
 
 * A Windows or macOS computer.
 * An admin account with [roles for the services you choose](/getting-started/requirements/#admins-who-use-tenuvault).
-* Someone who can create an app registration and grant admin consent in Microsoft Entra ID, once per tenant.
+* An admin who can approve access in Microsoft Entra ID. If you want to create your own app registration, you also need permission to register an app.
 * Outbound HTTPS access to Microsoft and to `www.tenuvault.com`.
 
 <figure class="docs-screenshot">
@@ -25,18 +25,16 @@ Check the [Requirements](/getting-started/requirements/) first. In short, you ne
 
 ## Setup checklist
 
-| Step | What you do | Where |
-| --- | --- | --- |
-| 1 | Download and install TenuVault. | [Install and update TenuVault](/getting-started/install/) |
-| 2 | Start TenuVault and select **Connect your tenant**. A new tenant starts a 14 day Pro trial by itself, no card or email; you can also enter a license key. | [Start TenuVault for the first time](/getting-started/first-launch/) |
-| 3 | On the **Connect** step, select **Set up with Microsoft sign-in** and sign in once with your own admin account. TenuVault creates the app registration in your tenant and signs you in. | [Create the app registration](/getting-started/app-registration/) |
-| 4 | Only when another administrator created the app registration: paste the two lines they sent and sign in to your tenant with your own admin account. | [Sign in to your tenant](/getting-started/connect-tenant/) |
-| 5 | Choose whether backups stay on this device or go to your Azure storage account. | [Choose where backups are stored](/getting-started/choose-storage/) |
-| 6 | Run the first backup, then turn on automatic backups. | [Run your first backup](/getting-started/first-backup/) |
+[Install TenuVault](/getting-started/install/), then select **Connect your tenant** on the [welcome screen](/getting-started/first-launch/). Guided setup saves your progress if you need to close the app and continue later.
 
-:::note
-Steps 3 to 6 happen in the app's guided setup, **Set up TenuVault**, which walks you through **Connect**, **Sign in**, **Storage** and **First backup**. The setup saves your progress, so you can close TenuVault, for example while another administrator creates the app registration, and continue later. The pages in this section explain each screen in detail.
-:::
+| Step | What you do |
+| --- | --- |
+| 1. **Connect** | On **How do you want to connect?**, choose **TenuVault app** when available and select **Sign in with Microsoft**. Or choose **Your own app registration** and [create one](/getting-started/app-registration/) with **Set up with Microsoft sign-in** or [use an existing one](/getting-started/connect-tenant/). |
+| 2. **Check** | Confirm the tenant and review what TenuVault can read. Choose any additional Entra ID areas you want to back up, then select **Continue**. |
+| 3. **Storage** | [Choose this device or your Azure storage account](/getting-started/choose-storage/) and select **Start first backup**. |
+| 4. **First backup** | [Review the result](/getting-started/first-backup/), save your recovery key for local backups and decide whether to turn on automatic backups. Select **Go to dashboard** to finish. |
+
+Connecting a new tenant starts its [14 day Pro trial](/licensing/) automatically, with no card and no email needed.
 
 ## Free setup call
 
