@@ -329,7 +329,7 @@ If these hosts are blocked, update checks and downloads fail. The installed vers
 
 | Destination | What it is used for |
 | --- | --- |
-| `github.com` | Reads the public list of branches and release tags of the OpenIntuneBaseline repository, at most once every 10 minutes, when the OpenIntuneBaseline section or My baselines needs it. |
+| `github.com` | Reads the public list of branches and release tags of the OpenIntuneBaseline repository, when the OpenIntuneBaseline section or My baselines needs it. A successful answer is reused for 10 minutes; after a failed request, Retry asks again at once. |
 | `raw.githubusercontent.com` | Downloads the public release list (`releases.json`) of that repository. |
 | `codeload.github.com` | Downloads the public archive of the selected version when a pack is loaded. TenuVault reads the policy files and `PolicyManifest.json` from it in memory. |
 
