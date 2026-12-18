@@ -186,6 +186,8 @@ export interface TenantLicenseStatus {
 export interface LicenseStatus {
   tenantTrialPolicy?: { days?: number; extensionDays?: number; extensionWindowDays?: number; extensionGraceDays?: number }
   tenantTrialsEnabled?: boolean
+  /** The last health check failed. A disabled trial programme is a successful check. */
+  trialHealthUnavailable?: boolean
   /** The trial service refused a tenant trial on this installation because it has started all trials it may. */
   tenantTrialInstallLimit?: boolean
   hasKey: boolean
@@ -804,6 +806,7 @@ export interface TenuVaultBridge {
     tenantTrialAction: (tenantId: string, action: "extend_trial" | "end_trial" | "resume_trial" | "trial_contact" | "acknowledge", email?: string) => Promise<LicenseStatus>
     chooseCommunity: (tenantId: string) => Promise<LicenseStatus>
     status: () => Promise<LicenseStatus>
+    retryTrialHealth: () => Promise<void>
     /** Refreshes every cached activation with the licensing service, so a plan or tenant quantity change shows without waiting for the next periodic check. */
     refresh: () => Promise<LicenseStatus>
     /** Saves the key and activates it for every signed-in tenant that is not licensed yet. */

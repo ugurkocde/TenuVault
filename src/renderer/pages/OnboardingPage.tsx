@@ -1199,7 +1199,7 @@ export default function OnboardingPage() {
                 {connectedTenant}
                 <details className="text-center text-xs open:w-full">
                   <summary className={cn("cursor-pointer", onboardingLink)}>Plan details</summary>
-                  <div className="mt-2 text-left"><PlanContext tenantId={account.tenantId} username={account.username} /></div>
+                  <div className="mt-2 text-left"><PlanContext tenantId={account.tenantId} /></div>
                 </details>
               </div>
             </div>

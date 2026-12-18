@@ -408,11 +408,11 @@ export class LicenseService {
     else this.options.store.delete(TENANT_TRIAL_STATE_KEY)
   }
 
-  async checkTrialHealth(): Promise<void> {
+  async checkTrialHealth(retry = false): Promise<void> {
     this.load()
     if (this.state?.key || Object.values(this.state?.activations ?? {}).some(entry => entry.source !== "trial")) return
     if (this.healthCheck) return this.healthCheck
-    if (Date.now() < this.healthRetryAt || (this.healthCheckedAt && Date.now() - this.healthCheckedAt < COMMUNITY_RECHECK_MS)) return
+    if ((Date.now() < this.healthRetryAt && !(retry && this.healthFailures)) || (this.healthCheckedAt && Date.now() - this.healthCheckedAt < COMMUNITY_RECHECK_MS)) return
     this.healthCheck = (async () => {
       try {
         const data = await this.fetchHealth()
@@ -2272,6 +2272,7 @@ export class LicenseService {
     return {
       tenantTrialPolicy: this.trialPolicy,
       tenantTrialsEnabled: this.trialsEnabled,
+      trialHealthUnavailable: this.healthFailures > 0,
       tenantTrialInstallLimit: this.trialInstallLimit || this.options.store.get(TRIAL_INSTALL_LIMIT_KEY) === this.installId,
       hasKey: Boolean(key),
       keyState,

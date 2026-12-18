@@ -54,6 +54,12 @@ async function click(text: string) {
 const title = "Try Pro free for up to 14 days on this tenant"
 
 describe("dashboard trial card", () => {
+  it.each([undefined, 12])("only shows a duration supplied by the service (%s)", async days => {
+    state.status!.tenantTrialPolicy = { days }
+    await render()
+    expect(container.querySelector("h2")?.textContent).toBe(days ? "Try Pro free for up to 12 days on this tenant" : "Try Pro free on this tenant")
+  })
+
   it("offers the trial to an eligible Community tenant with neutral copy", async () => {
     await render()
     expect(container.textContent).toContain(title)

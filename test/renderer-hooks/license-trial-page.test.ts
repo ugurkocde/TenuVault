@@ -9,6 +9,7 @@ import type { LicenseStatus } from "../../src/shared/ipc"
 
 const state = vi.hoisted(() => ({
   open: vi.fn(async () => undefined),
+  retryTrialHealth: vi.fn(async () => undefined),
   startTrial: vi.fn(async () => undefined),
   deactivate: vi.fn(async () => undefined),
   setKey: vi.fn(async (): Promise<LicenseStatus | undefined> => undefined),
@@ -25,6 +26,7 @@ vi.mock("../../src/renderer/lib/bridge", () => ({
       refresh: async () => undefined,
       open: state.open,
       startTrial: state.startTrial,
+      retryTrialHealth: state.retryTrialHealth,
       deactivate: state.deactivate,
       setKey: state.setKey,
       replaceKey: state.replaceKey,
@@ -80,35 +82,16 @@ function type(input: HTMLInputElement, value: string) {
 }
 
 describe("License page trial", () => {
-  it("starts the no-card trial in the app and keeps Buy now secondary", async () => {
-    const container = await render(community)
-    expect(container.textContent).toContain("Try Pro free for 30 days, no card needed.")
-    expect(container.textContent).not.toContain("on request")
-    const email = container.querySelector<HTMLInputElement>('input[type="email"]')!
-    type(email, "admin@contoso.com")
-    await act(async () => { button(container, "Start free trial")!.click() })
-    expect(state.startTrial).toHaveBeenCalledWith("admin@contoso.com", { source: "license-page" })
-    expect(container.textContent).toContain("Check your inbox at admin@contoso.com")
-    expect(container.textContent).toContain("Copy the key from your email and return to TenuVault: it activates by itself.")
-
-    await act(async () => { button(container, "Buy now")!.click() })
-    expect(state.open).toHaveBeenCalledWith("checkout", { source: "license-page" })
-  })
-
-  it("activates a trial key copied from the email when TenuVault gets focus", async () => {
-    const container = await render(community)
-    // Before a trial was requested the clipboard is never read.
-    await act(async () => { window.dispatchEvent(new Event("focus")) })
+  it("retries a failed trial check without collecting an email or reading the clipboard", async () => {
+    const container = await render({ ...community, trialHealthUnavailable: true })
+    expect(container.textContent).toContain("Could not check trial availability.")
+    expect(container.querySelector('input[type="email"]')).toBeNull()
+    await act(async () => button(container, "Retry")!.click())
+    expect(state.retryTrialHealth).toHaveBeenCalledOnce()
+    expect(state.startTrial).not.toHaveBeenCalled()
     expect(state.clipboardKey).not.toHaveBeenCalled()
-
-    type(container.querySelector<HTMLInputElement>('input[type="email"]')!, "admin@contoso.com")
-    await act(async () => { button(container, "Start free trial")!.click() })
-    state.clipboardKey.mockResolvedValueOnce("TENU-TRIAL-KEY-0001")
-    await act(async () => {
-      window.dispatchEvent(new Event("focus"))
-      await new Promise((resolve) => setTimeout(resolve, 0))
-    })
-    expect(state.setKey).toHaveBeenCalledWith("TENU-TRIAL-KEY-0001")
+    await act(async () => button(container, "Buy now")!.click())
+    expect(state.open).toHaveBeenCalledWith("checkout", { source: "license-page" })
   })
 
   it("offers an invoice for buyers who cannot pay by card", async () => {
@@ -317,10 +300,10 @@ describe("License page after a used tenant trial", () => {
     expect(container.textContent).toContain("The licensing service could not be reached.")
   })
 
-  it("keeps the emailed trial available: it belongs to the installation, not to the refused tenant", async () => {
+  it("keeps organization guidance without an emailed trial", async () => {
     const container = await render({ ...community, tenantTrialsEnabled: false, tenants: [elsewhere(), used({ tenantId: "22222222-2222-4222-8222-222222222222", trialEndsAt: null, trialRefusal: undefined, trialRefusalPermanent: false, trialAcknowledged: false })] })
     expect(occurrences(container, ORGANIZATION_LICENSE_GUIDANCE)).toBe(1)
-    expect(container.textContent).toContain("Try Pro free for 30 days, no card needed.")
+    expect(container.textContent).not.toContain("Try Pro free for 30 days")
     expect(button(container, "Retry")).toBeTruthy()
   })
 
@@ -412,11 +395,10 @@ describe("License page after a used tenant trial", () => {
     expect(buyButtons(container)).toHaveLength(0)
   })
 
-  it("is unchanged when tenant trials are switched off", async () => {
+  it("offers plans without trial signup when tenant trials are switched off", async () => {
     const container = await render({ ...community, tenantTrialsEnabled: false, tenants: [used()] })
-    expect(container.textContent).toContain("Paste the license key from your email, or start a free trial.")
-    expect(container.textContent).not.toContain("Paste your license key, or buy Pro")
-    expect(button(container, "Start free trial")).toBeTruthy()
+    expect(container.textContent).not.toContain("start a free trial")
+    expect(button(container, "Start free trial")).toBeUndefined()
     expect(buyButtons(container)).toHaveLength(0)
     await act(async () => { button(container, "Buy now")!.click() })
     expect(state.open).toHaveBeenCalledWith("checkout", { source: "license-page" })

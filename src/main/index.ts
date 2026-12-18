@@ -2580,6 +2580,7 @@ async function bootstrap(): Promise<void> {
     const period = license.trialUsagePeriod(tenant.toLowerCase())
     return period ? trialUsage(tenant.toLowerCase(), period.since, period.until, license.trialUsageTally(tenant.toLowerCase())) : null
   })
+  handleTrusted("license:retryTrialHealth", () => license.checkTrialHealth(true))
   handleTrusted("license:status", licenseStatusHandler(license, currentLicenseStatus))
   handleTrusted("license:refresh", () => withStatus(refreshAndRenew))
   handleTrusted("license:setKey", (_event, key: unknown) => {
