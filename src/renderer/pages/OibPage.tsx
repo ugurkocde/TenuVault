@@ -104,7 +104,7 @@ export default function OibPage() {
           {workflow ? "Change them in the first step of the workflow." : !picking && <button type="button" className="underline" onClick={() => setPicking(true)}>Change versions</button>}
         </p> : error ? !workflow && <p role="alert" className="text-red-800 text-pretty">{error} {retryButton()}</p> : <p role="status">Checking the OpenIntuneBaseline releases…</p>}
         {/* Retrying inside a workflow could change the versions and restart it, so only the overview and Customise offer it. */}
-        {versions?.warning && <NoticeCard className="mt-2" summary="Showing previously loaded OpenIntuneBaseline versions." tone="warning" details={versions.warning} action={!workflow && retryButton()} />}
+        {versions?.warning && <NoticeCard className="mt-2" summary={versions.warning} tone="warning" action={!workflow && retryButton()} />}
         {/* Workflows show these notes for their platforms next to Change versions. */}
         {!workflow && notes?.info && <p className="mt-2 text-pretty">{notes.info}</p>}
         {!workflow && notes?.warning && <NoticeCard className="mt-2" tone="warning" summary="Test the selected baseline versions in a pilot tenant." details={notes.warning} />}
