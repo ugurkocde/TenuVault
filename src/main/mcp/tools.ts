@@ -437,12 +437,12 @@ export function registerMcpTools(server: McpServer, { adapter, activity, diagnos
   }, async (input, ctx) => withCursor(await read(ctx, { ...input, operation: "diff", backupId: input.targetBackupId, offset: Number(input.cursor ?? 0) })))
 
   register("what_changed_since_previous", {
-    tenantId: tenantIdInput, backupId: backupId.optional(), folder: folder.optional(), includeActors, limit: limit(50, 200),
+    tenantId: tenantIdInput, backupId: backupId.optional(), folder: folder.optional(), includeActors, limit: limit(50, 200), cursor,
   }, async (input, ctx) => {
     const id = await latest(ctx, input.backupId, input.folder)
     const baseline = await dispatch<{ comparedWith: string | null; baselineByFolder?: Record<string, string>; warnings?: string[]; unknownTypes?: string[]; legacyReadFailure?: boolean }>(
       ctx, "/api/backup-changes", { backupId: id })
-    const result = await read(ctx, { ...input, backupId: id, operation: "previous", offset: 0, baselineByFolder: baseline.baselineByFolder ?? {} })
+    const result = await read(ctx, { ...input, backupId: id, operation: "previous", offset: Number(input.cursor ?? 0), baselineByFolder: baseline.baselineByFolder ?? {} })
     return { ...baseline, ...withCursor(result), backupId: id, warnings: [...(baseline.warnings ?? []), ...(Array.isArray(result.warnings) ? result.warnings : [])] }
   })
 

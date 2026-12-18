@@ -348,7 +348,11 @@ describe("MCP read tool integration", () => {
     expect(diff.structuredContent).toMatchObject({ summary: { modified: 1, added: 0, removed: 0, unchanged: 0 },
       changes: [{ itemId: ITEM_ID, fields: [{ field: "settingMode", oldValue: "before", newValue: "after" }] }] })
     const previous = await call("what_changed_since_previous", { tenantId: TENANT_A, folder: FOLDER })
-    expect(previous.structuredContent).toMatchObject({ comparedWith: OLD, baselineByFolder: { [FOLDER]: OLD }, summary: { modified: 1 } })
+    expect(previous.structuredContent).toMatchObject({
+      comparedWith: OLD, baselineByFolder: { [FOLDER]: OLD }, summary: { modified: 1 }, changes: [{ itemId: ITEM_ID }],
+    })
+    const nextPage = await call("what_changed_since_previous", { tenantId: TENANT_A, folder: FOLDER, cursor: "1" })
+    expect(nextPage.structuredContent).toMatchObject({ changes: [], nextCursor: null })
     expect(fetchCalls.some(url => url.includes("auditEvents"))).toBe(false)
 
     const unavailable = await call("diff_backups", { ...diffArgs, includeActors: true })
