@@ -14,6 +14,7 @@ export interface CopyStatus {
   needsAttention?: number
   problem?: string
   lastVerified?: number
+  capturedAt?: string
   lastBackup?: string
   lastObject?: string
 }
@@ -21,7 +22,7 @@ export function unfinishedCopies(status: CopyStatus) {
   return status.pending + (status.needsAttention ?? 0)
 }
 
-export type CopyAction = { action: "status" | "file" | "abandon" | "disable" | "retry" | "folder" } |
+export type CopyAction = { action: "status" | "index" | "file" | "abandon" | "disable" | "retry" | "folder" } |
   { action: "s3"; location: S3Location } |
   { action: "recover"; name: string; backup: string; source?: S3Location }
 
@@ -40,6 +41,7 @@ export interface SharedConnection {
 
 export type ManagedAction =
   | { action: "read" | "cancelRenewal" | "retryCopies" | "history" | "certificate" | "recovery" | "saved" | "acknowledge" }
+  | { action: "index"; before?: number }
   | { action: "discard"; expected: number; pending: number }
   | { action: "verify"; clientId: string }
   | { action: "save"; expected: number; policy: SharedDraft; connection?: SharedConnection }

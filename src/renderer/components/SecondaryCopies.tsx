@@ -45,11 +45,12 @@ function TenantCopies({ id, active }: { id: string; active: boolean }) {
   return <div className="space-y-4 text-sm">
     {location && <div className="space-y-2 rounded-xl bg-muted p-4">
       <p className="break-all font-medium">{location.kind === "folder" ? location.root : "s3://" + location.bucket + "/" + location.prefix}</p>
-      <p role="status">{state.lastVerified ? "Last verified " + new Date(state.lastVerified).toLocaleString() + " · " + state.lastBackup : "No verified copies yet"} · {state.pending} pending</p>
-      {!!state.needsAttention && <p role="alert"><strong>Copies are failing, retention is paused.</strong> {state.needsAttention} need attention after 24 attempts. Check primary storage access, then retry or discard the unfinished copies.</p>}
+      <p role="status">{state.lastVerified ? "Newest backup · " + state.lastBackup + " · Verified " + new Date(state.lastVerified).toLocaleString() : "No verified copies yet"} · {state.pending} pending</p>
+      {!!state.needsAttention && <p role="alert"><strong>Copies are failing, retention is paused.</strong> Copies needing attention after 24 attempts · {state.needsAttention}. Check primary storage access, then retry or discard the unfinished copies.</p>}
       {!!state.failed && <p role="alert">Check primary and destination access. Transfers will retry automatically.</p>}
       {state.problem && <p role="alert">{state.problem}</p>}
       <div className="flex flex-wrap gap-2">
+        {state.lastObject && <Button size="sm" variant="outline" disabled={busy} onClick={() => void run({ action: "index" })}>Save recovery index…</Button>}
         <Button size="sm" variant="outline" disabled={busy || !unfinished} onClick={() => void run({ action: "retry" })}>Retry now</Button>
         <Button size="sm" variant="outline" disabled={busy || !!unfinished} onClick={() => setEdit(!edit)}>{edit ? "Cancel" : "Change destination"}</Button>
         <Button size="sm" variant="ghost" disabled={busy} onClick={() => void run({ action: unfinished ? "abandon" : "disable" })}>{unfinished ? "Discard pending and stop…" : "Stop copies"}</Button>
@@ -64,7 +65,7 @@ function TenantCopies({ id, active }: { id: string; active: boolean }) {
     </>}
     <Button size="sm" variant="outline" disabled={busy} onClick={() => { setShowS3(true); setReadOnly(true) }}>Recover from Amazon S3…</Button>
       {showS3 && (readOnly || !location || edit) && <form className="grid gap-3 md:grid-cols-2" onSubmit={event => { event.preventDefault(); void run(readOnly ? { action: "recover", name: object, backup: "", source: s3 } : { action: "s3", location: s3 }) }}>
-        <p className="md:col-span-2">Uses the AWS SDK credentials of this OS account. {readOnly ? "Read-only recovery does not enable copies or write a check file." : "Grant read and write access to this prefix."} Never enter access keys here.</p>
+        <p className="md:col-span-2">Uses the AWS SDK credentials of this OS account. {readOnly ? "Use the destination and .tvc catalog name from your saved recovery index. Read-only recovery does not write a check file." : "Grant read and write access to this prefix."} Never enter access keys here.</p>
         {(Object.keys(labels) as Array<keyof typeof labels>).filter(key => !readOnly || key !== "kmsKey").map(key => <label key={key} className="space-y-1">
           <span>{labels[key]}</span>
           <input className={field} required={key !== "kmsKey"} value={s3[key]} onChange={event => setS3({ ...s3, [key]: event.target.value.trim() })} />
@@ -79,6 +80,7 @@ function TenantCopies({ id, active }: { id: string; active: boolean }) {
       <summary className="cursor-pointer font-medium">Recover a copy</summary>
       <div className="mt-3 space-y-3">
         <p>Import the original recovery key on this device. Choose the latest copy or enter another .tvc file name from this destination. Keep any .part files alongside it.</p>
+        {!object && state.capturedAt && <p className="font-medium">Selected backup captured {new Date(state.capturedAt).toLocaleString()}</p>}
         <label>Recovery file<input className={field} value={object} placeholder={state.lastObject || "File name ending in .tvc"} onChange={e => setObject(e.target.value.trim())} /></label>
         <Button variant="outline" disabled={busy || !(object || state.lastObject)} onClick={() => void run({ action: "recover", name: object || state.lastObject!, backup: object ? "" : state.lastBackup! })}>Review and import locally</Button>
       </div>

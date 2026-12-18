@@ -195,10 +195,14 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
     mark?.("authorize")
     const action = request.action
     if (action !== "read" && action !== "discard" && !proof(token)) throw new Error("Activate Pro or MSP on this tenant first.")
-    const operation = action !== "read" && db.prepare("INSERT INTO operations(actor,action) VALUES(?,?)").run(actor, action)
+    const operation = action !== "read" && !(action === "index" && request.before) && db.prepare("INSERT INTO operations(actor,action) VALUES(?,?)").run(actor, action)
     mark?.("execute")
     let file: string | undefined
-    if (action === "certificate") {
+    let index
+    if (action === "index") {
+      if (!location || !destinationId) throw new Error("Destination unavailable.")
+      index = queue.recoveryPage(destinationId, tenant, location, request.before)
+    } else if (action === "certificate") {
       file = reader.prepare(tenant, hostname()).certificatePem
     } else if (action === "cancelRenewal") {
       reader.cancelRenewal(tenant)
@@ -275,7 +279,7 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
       serviceVersion, protocolVersion: MANAGED_PROTOCOL, schemaVersion: MANAGED_SCHEMA, lastTick, lastUpdate: readServiceUpdate(process.execPath),
       lastSuccess: JSON.parse(state.get("lastSuccess") ?? "null") ?? undefined,
       operations: db.prepare(`SELECT actor,action,time,completed FROM operations
-        WHERE action IN ('recovery','saved','save','discard','certificate','verify','cancelRenewal','retryCopies','acknowledge')
+        WHERE action IN ('index','recovery','saved','save','discard','certificate','verify','cancelRenewal','retryCopies','acknowledge')
         ORDER BY rowid DESC LIMIT 10`).all().map(row => ({
         actor: String(row.actor), action: String(row.action), time: String(row.time).replace(" ", "T") + "Z", completed: !!row.completed,
       })),
@@ -286,7 +290,7 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
       last: JSON.parse(state.get("last") ?? "null") ?? undefined, interrupted, running,
       expires: license ? new Date(license.exp * 1000).toISOString() : undefined,
     }
-    return { status, file }
+    return { status, file, index }
   }
   return { dispatch, stop, activate }
 }

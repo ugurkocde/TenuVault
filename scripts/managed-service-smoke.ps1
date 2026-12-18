@@ -242,6 +242,10 @@ process.stdout.write(digest)
     }
     if (!$tick.status.lastTick -or $tick.status.copies.lastObject -ne "$digest.tvc" -or
         (Get-FileHash "$data\TestCopies\$digest.tvc").Hash -ne $digest) { throw 'Local service tick did not deliver the fixture' }
+    $index = (Invoke-WorkerCheck ($licensed.Replace('ACTION','index'))).index
+    if ($index.entries.Count -ne 1 -or $index.entries[0].catalog -ne "$digest.tvc" -or $index.destination.root -ne "$data\TestCopies") {
+        throw 'Missing verified service recovery entry'
+    }
     function Invoke-UpdateTask([bool]$ExpectFailure) {
         $task = Get-ScheduledTask -TaskPath '\' -TaskName $taskName
         if ($task.Principal.UserId -notin @('SYSTEM','S-1-5-18','NT AUTHORITY\SYSTEM') -or $task.Triggers.Count -ne 2) {

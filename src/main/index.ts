@@ -2,8 +2,9 @@ import { writeOwnerOnly } from "./mcp/client-safe-write"
 import { failWorker } from "./managed-backup/entry"
 import { launchWorker } from "./managed-backup/launch"
 import { folderTarget } from "./managed-backup/targets"
-import { reviewStoredCopy } from "./managed-backup/copies"
+import { recoveryIndex, reviewStoredCopy } from "./managed-backup/copies"
 import { managedKey, ManagedConnections } from "./managed-backup/client"
+import { parseBackupName } from "../shared/intune/backup-names"
 import { BlobWriter } from "./backup/blob-writer"
 import { DesktopCopies, checkedS3, copyHoldAlerts } from "./managed-backup/desktop"
 import { unfinishedCopies, type CopyAction, type CopyLocation, type ManagedAction } from "../shared/managed-backup"
@@ -2766,6 +2767,17 @@ async function bootstrap(): Promise<void> {
   handleTrusted("backups:disconnectManaged", (_event, tenant: unknown) => {
     managed.disconnect(connectedTenant(tenant))
   })
+  const saveRecoveryIndex = async (id: string, shared: boolean, read: Parameters<typeof recoveryIndex>[1]) => {
+    const result = await dialog.showSaveDialog(mainWindow!, {
+      title: "Save the recovery index separately from the key",
+      defaultPath: "TenuVault-" + (shared ? "service-" : "") + "recovery-index-" + id + ".json",
+      filters: [{ name: "Recovery index", extensions: ["json"] }],
+    })
+    if (result.canceled || !result.filePath) return
+    const content = await recoveryIndex(id, read)
+    if (saveLabDownload) await saveLabDownload(result.filePath, content)
+    else writeOwnerOnly(result.filePath, Buffer.from(content))
+  }
   handleTrusted("backups:managed", async (_event, tenant: unknown, action: ManagedAction) => {
     if (process.platform !== "win32" || __TV_LAB_BUILD__) throw new Error("Shared scheduling requires a Windows installation.")
     const id = connectedTenant(tenant).toLowerCase()
@@ -2780,6 +2792,10 @@ async function bootstrap(): Promise<void> {
       action = { ...action, connection: { clientId: profile.clientId, name: profile.name, storage } }
       const current = scheduler.stored().find(item => item.tenantId.toLowerCase() === id)
       if (current?.enabled && action.policy.schedule.enabled) throw new Error("Pause the personal schedule for this tenant before enabling its shared schedule.")
+    }
+    if (action.action === "index") {
+      await saveRecoveryIndex(id, true, async before => (await send({ action: "index", before })).index)
+      return (await send({ action: "read" })).status
     }
     if (action.action === "history") {
       const current = (await send({ action: "read" })).status
@@ -2844,6 +2860,10 @@ async function bootstrap(): Promise<void> {
     const id = connectedTenant(tenant).toLowerCase()
     if (!isGuid(id)) throw new Error("Connect a tenant first.")
     if (action.action === "status") return copies.status(id)
+    if (action.action === "index") {
+      await saveRecoveryIndex(id, false, async before => copies.recoveryPage(id, before))
+      return copies.status(id)
+    }
     if (action.action === "abandon") {
       const current = copies.config(id)
       if (!current) return copies.status(id)
@@ -2872,7 +2892,7 @@ async function bootstrap(): Promise<void> {
         if ("close" in archive && typeof archive.close === "function") close = archive.close as () => void
         const confirm = async () => (await dialog.showMessageBox(mainWindow!, { type: "warning", title: "Recover secondary copy",
           message: "Import " + archive.backupId + " to encrypted local storage?",
-          detail: "Tenant " + id + "\n" + archive.count + " snapshots. This does not change Microsoft Intune." + ("path" in archive ? " Import reads the archive a second time and may incur storage transfer costs." : ""),
+          detail: "Captured " + new Date(parseBackupName(archive.backupId)!.timestamp).toLocaleString() + "\nTenant " + id + "\n" + archive.count + " snapshots. This does not change Microsoft Intune." + ("path" in archive ? " Import reads the archive a second time and may incur storage transfer costs." : ""),
           buttons: ["Cancel", "Import locally"], defaultId: 0, cancelId: 0 })).response === 1
         if ("path" in archive) {
           if (await confirm()) {

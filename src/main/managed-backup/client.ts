@@ -1,3 +1,4 @@
+import type { RecoveryPage } from "./copies"
 import { execFile } from "node:child_process"
 import type { KeyValueStore } from "../storage/secure-store"
 import { compatibleService, type ManagedAction, type ManagedStatus } from "../../shared/managed-backup"
@@ -16,7 +17,7 @@ export async function managedRequest(executable: string, tenant: string, request
     child.stdin?.on("error", () => undefined)
     child.stdin?.end(body + "\n")
   })
-  const result = JSON.parse(line) as { status: ManagedStatus; file?: string; error?: string }
+  const result = JSON.parse(line) as { status: ManagedStatus; file?: string; index?: RecoveryPage; error?: string }
   if (result.error) throw new Error(result.error)
   if (!result.status || typeof result.status.revision !== "number") throw new Error("Invalid service response")
   return result

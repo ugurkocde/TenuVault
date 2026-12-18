@@ -73,9 +73,10 @@ function ServiceSettings({ tenant }: { tenant: string }) {
         {status.last && <p>{status.last.status} · {new Date(status.last.time).toLocaleString()} · {status.last.backup}</p>}
         {status.destination && <p className="break-all">{status.destination} · {status.copies?.pending ?? status.pending} copies pending</p>}
         {status.policy?.secondaryId && status.policy.secondaryId !== status.secondaryId && <p role="alert">The approved destination changed. Review shared copies before saving.</p>}
-        {!!status.copies?.needsAttention && <p role="alert"><strong>Copies are failing, retention is paused.</strong> {status.copies.needsAttention} need attention after 24 attempts. Check primary storage access, then retry or discard the unfinished copies.</p>}
+        {!!status.copies?.needsAttention && <p role="alert"><strong>Copies are failing, retention is paused.</strong> Copies needing attention after 24 attempts · {status.copies.needsAttention}. Check primary storage access, then retry or discard the unfinished copies.</p>}
         {!!status.copies?.failed && <p role="alert">Check primary and destination access. {status.copies.failed} copies need attention.</p>}
-        {status.copies?.lastObject && <p className="break-all">Last verified copy · {status.copies.lastBackup} · {status.copies.lastObject}</p>}
+        {status.copies?.lastObject && <p className="break-all">Newest verified backup · {status.copies.lastBackup} · {status.copies.lastObject}</p>}
+        {status.copies?.capturedAt && <Button variant="outline" onClick={() => void run({ action: "index" })}>Save service recovery index…</Button>}
         {!!status.pending && status.secondaryId && <Button variant="outline" disabled={status.running || status.transferring} onClick={() => void run({ action: "retryCopies" })}>Retry shared copies</Button>}
         {!!status.pending && <Button variant="outline" disabled={status.running} onClick={() => void run({ action: "discard", expected: status.revision, pending: status.pending })}>Discard pending and stop shared copies…</Button>}
         <p>{status.expires ? "License verified through " + new Date(status.expires).toLocaleString() : "Open a licensed Pro or MSP connection to refresh the service license."}</p>

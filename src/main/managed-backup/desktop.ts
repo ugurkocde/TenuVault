@@ -108,6 +108,11 @@ export class DesktopCopies {
     this.options.store.delete(this.key(tenant) + ".problem")
   }
 
+  recoveryPage(tenant: string, before?: number) {
+    const config = this.config(tenant)
+    if (config) return this.queue.recoveryPage(config.id, tenant, config.location, before)
+  }
+
   status(tenant: string): CopyStatus {
     const config = this.config(tenant)
     if (!config) return { pending: 0, failed: 0 }

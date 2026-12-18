@@ -6,7 +6,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { BackupKeys } from "../src/main/backup/keys"
 import { LocalBlobStore } from "../src/main/storage/local-blob-store"
-import { CopyQueue, reviewStoredCopy } from "../src/main/managed-backup/copies"
+import { CopyQueue, recoveryIndex, reviewStoredCopy } from "../src/main/managed-backup/copies"
 import { copyHoldAlerts, DesktopCopies } from "../src/main/managed-backup/desktop"
 import { folderTarget } from "../src/main/managed-backup/targets"
 import { stageCopy } from "../src/main/managed-backup/stage"
@@ -186,4 +186,30 @@ it("returns disk space after a stopped transfer is discarded in a service transa
     db.exec("COMMIT")
     expect(pages()).toBeLessThanOrEqual(before + 1)
   } finally { db.close(); await rm(root, { recursive: true, force: true }) }
+})
+
+it("orders verified catalogs by capture time and exports only this tenant and destination across pages", async () => {
+  const db = new DatabaseSync(":memory:")
+  try {
+    const queue = new CopyQueue(db), id = randomUUID()
+    const location = { kind: "s3" as const, bucket: "example-archive", owner: "123456789012", region: "eu-west-1", prefix: "daily", kmsKey: "omit" }
+    const add = db.prepare("INSERT INTO copies(destination,tenant,backup,digest,name,verified_at) VALUES(?,?,?,'digest',?,?)")
+    const catalog = (i: number) => i.toString(16).padStart(64, "0") + ".tvc"
+    const latest = "backup-2026-12-17-012345"
+    add.run(id, tenant, latest, catalog(0), 1)
+    for (let i = 1; i <= 500; i++) {
+      add.run(id, tenant, "backup-large-2026-12-15-" + String(Math.floor(i / 60) * 100 + i % 60).padStart(6, "0"), catalog(i), i + 1)
+    }
+    const newer = "backup-2026-12-18-012345"
+    add.run(id, tenant, newer, catalog(501), null)
+    add.run(randomUUID(), tenant, newer, catalog(502), 1000)
+    add.run(id, randomUUID(), newer, catalog(503), 1000)
+    expect(queue.status(id, tenant)).toMatchObject({ lastBackup: latest, lastObject: catalog(0), capturedAt: "2026-12-17T01:23:45.000Z" })
+    const page = async (before?: number) => queue.recoveryPage(id, tenant, location, before)
+    const index = JSON.parse(await recoveryIndex(tenant, page))
+    expect(index.entries).toHaveLength(501)
+    expect(index.entries[0]).toEqual({ backupId: latest, capturedAt: "2026-12-17T01:23:45.000Z", catalog: catalog(0) })
+    expect(index.destination).toEqual({ kind: "s3", bucket: location.bucket, region: location.region, owner: location.owner, prefix: location.prefix })
+    await expect(recoveryIndex(tenant, async before => before ? undefined : page())).rejects.toThrow("destination changed")
+  } finally { db.close() }
 })
