@@ -1,3 +1,4 @@
+import { writeOwnerOnly } from "./mcp/client-safe-write"
 import { failWorker } from "./managed-backup/entry"
 import { launchWorker } from "./managed-backup/launch"
 import { folderTarget } from "./managed-backup/targets"
@@ -2804,8 +2805,11 @@ async function bootstrap(): Promise<void> {
       if (result.canceled || !result.filePath) return (await send({ action: "read" })).status
       const response = await send(action)
       if (!response.file) throw new Error("The service returned no file.")
+      if (recovery) {
+        writeOwnerOnly(result.filePath, Buffer.from(response.file))
+        return (await send({ action: "saved" })).status
+      }
       await writeSelectedFile(result.filePath, response.file, { mode: 0o600 })
-      if (recovery) return (await send({ action: "saved" })).status
       return response.status
     }
     if (action.action === "discard") {
