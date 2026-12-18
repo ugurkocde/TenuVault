@@ -1,5 +1,6 @@
 import { BackupEngine, type BackupEngineDeps, type BackupJob, type RunTokens } from "../backup/engine"
 import { scheduledResult } from "../backup/scheduler"
+import { copyableHalf, matchingCompanions } from "../../shared/backup-companion"
 import { localStorageAccountName } from "../../shared/constants"
 import type { LocalBlobStore } from "../storage/local-blob-store"
 import type { CopyQueue, CopyTarget } from "./copies"
@@ -32,6 +33,15 @@ interface TickResult {
   name?: string | null
 }
 
+function completion(job: Pick<BackupJob, "failures" | "coverage" | "readerExclusionsOnly">) {
+  return job.failures || (job.coverage === "incomplete" && !job.readerExclusionsOnly) ? "Partial" : "Completed"
+}
+
+export function managedResult(job: Pick<BackupJob, "status" | "failures" | "coverage" | "readerExclusionsOnly" | "commitUnconfirmed">) {
+  if (job.commitUnconfirmed) return "Commit unconfirmed"
+  return job.status === "Completed" ? completion(job) : job.status
+}
+
 // A missing response does not imply a missing backup. Only a definitive absence permits replay.
 export async function committedRun(writer: Pick<BlobWriter, "readJson">, tenant: string, pending: PendingCommit) {
   const { folder, job } = pending
@@ -50,7 +60,22 @@ export async function committedRun(writer: Pick<BlobWriter, "readJson">, tenant:
   if (!final) return false
   const outcome = metadata.CompanionBackup ? final.RunStatus : metadata.Status
   switch (outcome) {
-    case "Success": return { folder, status: "Completed" } as const
+    case "Success": {
+      // Use the same evidence as the live engine when it sets readerExclusionsOnly.
+      let covered = copyableHalf(metadata)
+      if (metadata.CompanionBackup) {
+        const other = metadata.CompanionBackup
+        const companion = isBackupName(other) ? await writer.readJson(other + "/metadata.json") : null
+        covered = covered && matchingCompanions(folder, metadata, other, companion) &&
+          companion?.AuthMode === "app-only" && copyableHalf(companion)
+        const outcomes = final.LargeBackupOutcomes
+        if (Array.isArray(outcomes) && outcomes.some(entry => !["saved", "notConfigured"].includes(entry?.Outcome))) {
+          covered = covered && copyableHalf({ ...companion, Coverage: "Incomplete", Outcomes: outcomes })
+        }
+      }
+      const failures = (final.RunCounts as { failures?: number } | undefined)?.failures
+      return { folder, status: completion({ failures, coverage: covered ? "complete" : "incomplete" }) } as const
+    }
     case "CompletedWithWarnings": return { folder, status: "Partial" } as const
     case "Cancelled": return { folder, status: "Cancelled" } as const
     case "Failed": return { folder, status: "Failed" } as const
@@ -104,13 +129,15 @@ export async function runManagedTick(host: Runner, tenant: string, now: Date): P
         try { job = await engine.waitForJob(started) }
         finally { host.signal?.removeEventListener("abort", cancel) }
         if (job.commitUnconfirmed && job.backupFolder) pending = { job: job.id, account, folder: job.backupFolder }
-        else if (job.status !== "Completed") queue.cancelIntent(job.id)
+        else if (managedResult(job) !== "Completed") queue.cancelIntent(job.id)
       }
     } finally {
+      const live = job && scheduledResult(job)
+      if (job && live && managedResult(job) === "Partial") live.status = "Failed"
       policies.finish(tenant, token, reconciled ? {
         status: reconciled.status === "Partial" ? "Failed" : reconciled.status, message: "Stored run: " + reconciled.status,
       }
-        : job ? scheduledResult(job) : { status: "Failed", message: "Managed backup could not start", unreachable: !!pending }, pending)
+        : live ?? { status: "Failed", message: "Managed backup could not start", unreachable: !!pending }, pending)
     }
   }
 

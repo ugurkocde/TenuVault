@@ -160,9 +160,13 @@ it("keeps the newest entitlement, holds old intents and pauses after primary rep
     const run = vi.spyOn(runner, "runManagedTick")
     try {
       for (const outcome of ["Completed", "Partial"] as const) {
-        run.mockResolvedValueOnce({ staging: "disabled", delivery: "idle", reconciled: {
-          folder: outcome === "Completed" ? "backup-2026-12-15-010000" : "backup-2026-12-16-010000", status: outcome,
-        } })
+        const folder = outcome === "Completed" ? "backup-2026-12-15-010000" : "backup-2026-12-16-010000"
+        const record = { TenantId: tenant, RunId: "job", BackupFolder: folder, AuthMode: "app-only", Status: "Success",
+          Failures: 0, Coverage: outcome === "Completed" ? "Complete" : "Incomplete",
+          SkippedTypes: outcome === "Completed" ? [] : ["Unexpected"] }
+        const reconciled = await runner.committedRun({ readJson: async () => record }, tenant, { folder, job: "job", account: status.account })
+        if (!reconciled) throw new Error("Missing record")
+        run.mockResolvedValueOnce({ staging: "disabled", delivery: "idle", reconciled })
         worker.activate()
         await worker.stop()
         worker = start()

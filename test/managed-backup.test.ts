@@ -10,7 +10,7 @@ import { SharedPolicies } from "../src/main/managed-backup/policy"
 import { CopyQueue, recoverCopy } from "../src/main/managed-backup/copies"
 
 const tenant = randomUUID(), destination = randomUUID()
-const backup = "backup-2026-12-15-010000"
+const backup = "backup-2026-12-15-010000", large = "backup-large-2026-12-15-010000"
 const date = (time: string) => new Date("2026-12-15T" + time + ":00Z")
 it("defers blackout slots, ignores pre-enrollment slots and keeps the primary running after secondary removal", () => {
   const db = new DatabaseSync(":memory:")
@@ -121,14 +121,16 @@ it.each([
     const claim = policy.claim(tenant, now)!
     const pending = { job: randomUUID(), folder: backup, account: localStorageAccountName(tenant) }
     policy.finish(tenant, claim.token, { status: "Failed", message: "lost response" }, pending)
-    const manifest = { TenantId: tenant, RunId: pending.job, BackupFolder: backup, AuthMode: "app-only", Status: "Success" }
+    const manifest = { TenantId: tenant, RunId: pending.job, BackupFolder: backup, AuthMode: "app-only", Status: "Success", Coverage: "Complete", Failures: 0 }
     expect(await committedRun({ readJson: async () => null }, tenant, pending)).toBe(false)
     // An outcome this version does not know is retried, it never holds the slot.
     expect(await committedRun({ readJson: async () => ({ ...manifest, Status: "SomethingNew" }) }, tenant, pending)).toEqual({ folder: backup, status: "Failed" })
-    expect(await committedRun({ readJson: async file => file.endsWith("metadata.json")
-      ? { ...manifest, CompanionBackup: "large" } : { ...manifest, RunStatus: stored } }, tenant, pending)).toEqual({ folder: backup, status })
-    expect(await committedRun({ readJson: async () => ({ ...manifest, CompanionBackup: "large", RunStatus: stored }) },
-      tenant, pending)).toEqual({ folder: backup, status })
+    const companion = { ...manifest, BackupFolder: large, CompanionBackup: backup }
+    for (const immutable of [true, false]) {
+      const primary = { ...manifest, CompanionBackup: large, RunStatus: immutable ? undefined : stored }
+      expect(await committedRun({ readJson: async file => file.startsWith(large + "/") ? companion :
+        file.endsWith("metadata.json") ? primary : { ...manifest, RunStatus: stored } }, tenant, pending)).toEqual({ folder: backup, status })
+    }
     const tick = (record: object) => runManagedTick({
       policies: open(), queue: new CopyQueue(db), store: new LocalBlobStore("unused", [randomBytes(32)]),
       fetch: async (_input, init) => { expect(init?.method).toBe("GET"); return Response.json(record) },
@@ -144,4 +146,21 @@ it.each([
     if (stored === "Success") expect(retry).toBeNull()
     else expect(retry).toMatchObject({ slot: claim.slot, pending: undefined })
   } finally { db.close() }
+})
+
+it.each([false, true])("only accepts declared Reader exclusions in a split run (immutable=%s)", async immutable => {
+  const pending = { job: randomUUID(), folder: backup, account: localStorageAccountName(tenant) }
+  const base = { TenantId: tenant, RunId: pending.job, AuthMode: "app-only", Status: "Success", Failures: 0, AppOnlyExcludedTypes: ["Excluded"] }
+  const read = { Folder: "Read", Outcome: "saved" }
+  const skip = { Folder: "Excluded", Outcome: "skipped", Cause: "permission", Reader: true }
+  const half = { ...base, BackupFolder: large, CompanionBackup: backup, Coverage: "Incomplete", Outcomes: [read, skip] }
+  const primary = { ...base, BackupFolder: backup, CompanionBackup: large, Coverage: "Complete" }
+  const check = (other: Record<string, unknown>, recorded = skip) => {
+    const final = { ...primary, RunStatus: "Success", LargeBackupOutcomes: [read, recorded] }
+    return committedRun({ readJson: async file => file.startsWith(large + "/") ? other :
+      immutable && file.endsWith("metadata.json") ? primary : final }, tenant, pending)
+  }
+  expect(await check(half)).toMatchObject({ status: "Completed" })
+  expect(await check({ ...half, SkippedTypes: ["Unexpected"] })).toMatchObject({ status: "Partial" })
+  expect(await check(half, { ...skip, Folder: "Unexpected" })).toMatchObject({ status: "Partial" })
 })

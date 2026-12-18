@@ -19,8 +19,10 @@ import { SecureStore } from "../storage/secure-store"
 import { CopyQueue } from "./copies"
 import { SharedPolicies } from "./policy"
 import { recordRequestError, type RequestStep, type WorkerPhase } from "./startup"
-import { runManagedTick } from "./runner"
+import { managedResult, runManagedTick } from "./runner"
 import { checkDestination, folderTarget, s3Target } from "./targets"
+
+export { managedResult }
 
 const serviceVersionPattern = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/
 
@@ -299,11 +301,6 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
     return { status, file, index }
   }
   return { dispatch, stop, activate }
-}
-
-export function managedResult(job: Pick<import("../backup/engine").BackupJob, "status" | "failures" | "coverage" | "readerExclusionsOnly" | "commitUnconfirmed">) {
-  if (job.commitUnconfirmed) return "Commit unconfirmed"
-  return job.status === "Completed" && (job.failures || (job.coverage === "incomplete" && !job.readerExclusionsOnly)) ? "Partial" : job.status
 }
 
 export async function serveWorker(tenant: string, root: string, version: string, publicKeys: readonly string[],
