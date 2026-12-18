@@ -23,11 +23,13 @@ export async function managedRequest(executable: string, tenant: string, request
 }
 
 export class ServiceDisconnected extends Error {}
+class ServiceUnavailable extends Error {}
 
 export function serviceFailure(code: unknown) {
   if (code === 3) return new ServiceDisconnected("This tenant's Windows service is not installed.")
   if (code === 4) return new ServiceDisconnected("Access denied. Check Windows operator group membership.")
-  return new Error("Cannot reach the Windows service. Check the service status and try again.")
+  const message = "Cannot reach the Windows service. Check the service status and try again."
+  return code === 1 ? new ServiceUnavailable(message) : new Error(message)
 }
 
 export const managedKey = (tenant: string) => "managed.connected." + tenant.toLowerCase()
@@ -57,7 +59,13 @@ export class ManagedConnections {
   async request(tenant: string, action: ManagedAction, token: string | null) {
     try {
       if (action.action !== "read") await this.request(tenant, { action: "read" }, null)
-      const result = await this.send(this.executable, tenant, action, token)
+      const send = () => this.send(this.executable, tenant, action, token)
+      const result = await send().catch(async error => {
+        // The helper may have timed out waiting for another operator to release the pipe.
+        if (action.action !== "read" || !(error instanceof ServiceUnavailable)) throw error
+        await new Promise(resolve => setTimeout(resolve, 350))
+        return send()
+      })
       const status = result.status
       if (!compatibleService(status)) throw new Error("Incompatible Windows service. Run Install-TenuVaultService.ps1 with -Update.")
       status.desktopVersion = this.desktopVersion

@@ -56,6 +56,8 @@ export interface ManagedStatus {
   schemaVersion: number
   desktopVersion?: string
   lastTick?: string
+  lastSuccess?: { time: string; backup: string }
+  operations?: { time: string; actor: string; action: string; completed: boolean }[]
   lastUpdate?: { time: string; version: string; result: "updated" | "failed" }
   account: string
   connection?: SharedConnection

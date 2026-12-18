@@ -64,6 +64,9 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
   const db = new DatabaseSync(join(root, "managed.sqlite"))
   if (Number(db.prepare("PRAGMA user_version").get()?.user_version) > MANAGED_SCHEMA) throw new Error("Unsupported service database")
   db.exec("PRAGMA auto_vacuum=FULL; PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS operations (actor TEXT, action TEXT, time TEXT DEFAULT CURRENT_TIMESTAMP)")
+  if (!db.prepare("PRAGMA table_info(operations)").all().some(column => column.name === "completed")) {
+    db.exec("ALTER TABLE operations ADD COLUMN completed INTEGER")
+  }
   const previous = JSON.parse(state.get("connection") ?? "null")
   const previousAccount = state.get("primary") ?? (previous?.storage?.kind === "local" ? local : previous?.storage?.storageAccountName)
   const keys = new BackupKeys(state)
@@ -101,7 +104,7 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
   if (previousAccount !== account) {
     // Pause before publishing the new binding so a crash cannot enable an unattended run.
     policies.pauseForStorageChange(tenant)
-    state.setMany({ primary: account }, ["connection", "savedKey"])
+    state.setMany({ primary: account }, ["connection", "savedKey", "lastSuccess", "last"])
   }
   const keySaved = () => state.get("savedKey") === keys.fingerprint()
   const reader = new BackupReaderService(state, { services: () => policies.read(tenant)?.policy.selection ?? DEFAULT_SELECTION })
@@ -116,7 +119,9 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
   const shutdown = new AbortController()
   let controller = new AbortController()
   const tick = async () => {
-    if (running || !proof()) return
+    if (running) return
+    lastTick = new Date().toISOString()
+    if (!proof()) return
     running = true
     try {
       const now = Date.now()
@@ -149,9 +154,13 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
         },
       }, tenant, new Date(now))
       lastTick = new Date().toISOString()
-      if (result.reconciled) state.set("last", JSON.stringify({ time: lastTick, status: result.reconciled.status, backup: result.reconciled.folder }))
-      if (result.job) state.set("last", JSON.stringify({ time: lastTick, status: managedResult(result.job),
-        backup: result.job.backupFolder, staging: result.staging }))
+      const last = result.reconciled
+        ? { time: lastTick, status: result.reconciled.status, backup: result.reconciled.folder }
+        : result.job && { time: lastTick, status: managedResult(result.job), backup: result.job.backupFolder, staging: result.staging }
+      if (last) {
+        const record = JSON.stringify(last)
+        state.setMany({ last: record, ...(last.status === "Completed" && last.backup ? { lastSuccess: record } : {}) })
+      }
     } catch {
       state.set("last", JSON.stringify({ time: new Date().toISOString(), status: "Check service identity, storage and license" }))
     } finally { running = false }
@@ -185,7 +194,7 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
     mark?.("authorize")
     const action = request.action
     if (action !== "read" && action !== "discard" && !proof(token)) throw new Error("Activate Pro or MSP on this tenant first.")
-    if (action !== "read") db.prepare("INSERT INTO operations(actor,action) VALUES(?,?)").run(actor, action)
+    const operation = action !== "read" && db.prepare("INSERT INTO operations(actor,action) VALUES(?,?)").run(actor, action)
     mark?.("execute")
     let file: string | undefined
     if (action === "certificate") {
@@ -236,7 +245,7 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
       operator.save(tenant, request.expected, request.policy)
       // Publish only the configured desktop registration. The service reader is a separate identity.
       const connection = request.connection
-      if (connection && isGuid(connection.clientId) && !state.get("connection")) {
+      if (connection && isGuid(connection.clientId)) {
         const storage = connection.storage
         const azure = storage?.kind === "azure" && storage.storageAccountName === account && isGuid(storage.subscriptionId) && typeof storage.resourceGroupName === "string"
           ? { kind: "azure", storageAccountName: account, subscriptionId: storage.subscriptionId, resourceGroupName: storage.resourceGroupName, location: String(storage.location ?? "").slice(0, 64) }
@@ -245,6 +254,7 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
           storage: account === local ? { kind: "local" } : azure }))
       }
     } else if (action !== "read") throw new Error("Unknown request")
+    if (operation) db.prepare("UPDATE operations SET completed=1 WHERE rowid=?").run(operation.lastInsertRowid)
     mark?.("policy")
     const current = operator.read(tenant)
     mark?.("reader")
@@ -262,6 +272,12 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
       account, connection: JSON.parse(state.get("connection") ?? "null") ?? undefined, revision: current?.revision ?? 0, policy: current?.policy, actor: current?.actor,
       reader: identity ? { state: identity.state, clientId: identity.clientId, notAfter: identity.notAfter, renewal: identity.renewalPending } : undefined,
       serviceVersion, protocolVersion: MANAGED_PROTOCOL, schemaVersion: MANAGED_SCHEMA, lastTick, lastUpdate: readServiceUpdate(process.execPath),
+      lastSuccess: JSON.parse(state.get("lastSuccess") ?? "null") ?? undefined,
+      operations: db.prepare(`SELECT actor,action,time,completed FROM operations
+        WHERE action IN ('recovery','saved','save','discard','certificate','verify','cancelRenewal','retryCopies','acknowledge')
+        ORDER BY rowid DESC LIMIT 10`).all().map(row => ({
+        actor: String(row.actor), action: String(row.action), time: String(row.time).replace(" ", "T") + "Z", completed: !!row.completed,
+      })),
       savedKey, secondaryId: destinationId,
       destination: location?.kind === "folder" ? location.root : location ? "s3://" + location.bucket + "/" + location.prefix : undefined,
       stagingPending,

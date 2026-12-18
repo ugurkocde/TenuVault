@@ -42,3 +42,16 @@ it("attaches the shared flag only to the matching onboarding transaction", () =>
   client.disconnect(tenant)
   expect(client.enrollment(tenant, registration, "shared")).toEqual({})
 })
+
+it("retries a busy read once without replaying a write or retrying access refusals", async () => {
+  const calls: string[] = []
+  const client = new ManagedConnections(memoryStore(), "", "1", async (_, _tenant, request) => {
+    calls.push(request.action)
+    if (calls.length === 1 || request.action === "saved") throw serviceFailure(1)
+    if (calls.length > 3) throw serviceFailure(4)
+    return { status: { revision: 1, serviceVersion: "1", protocolVersion: MANAGED_PROTOCOL, schemaVersion: MANAGED_SCHEMA } as ManagedStatus }
+  })
+  await expect(client.request(tenant, { action: "saved" }, null)).rejects.toThrow("Cannot reach")
+  await expect(client.request(tenant, { action: "read" }, null)).rejects.toThrow("Access denied")
+  expect(calls).toEqual(["read", "read", "saved", "read"])
+})
