@@ -234,18 +234,18 @@ export class HostedSettingsSync {
       if (response.kind !== "read") throw invalidSettings()
       const { tenant } = response.settings
       this.confirmOwner(entry, tenant, identity.installId, response.revision)
-      if (entry.state.otherScheduleOwnerSince) return OTHER_SCHEDULE_OWNER
-      if (!entry.state.enabled) return
-      if (record(tenant.cloudBackup)?.linked === true) return "Paused: this tenant uses cloud backups."
-      if (record(tenant.schedule)?.enabled !== true) return "Paused: the shared schedule is off."
-      if (!equal(tenant.storage, entry.document?.tenant.storage) || !equal(tenant.cloudBackup, entry.document?.tenant.cloudBackup) ||
-        !equal(tenant.schedule, entry.document?.tenant.schedule)) {
+      if (!entry.state.enabled) return entry.state.otherScheduleOwnerSince ? OTHER_SCHEDULE_OWNER : undefined
+      const previous = entry.document?.tenant
+      if (!equal(tenant.storage, previous?.storage) || !equal(tenant.cloudBackup, previous?.cloudBackup) ||
+        !equal(tenant.schedule, previous?.schedule) || !equal(tenant.scheduleOwner, previous?.scheduleOwner)) {
         if (entry.pending && response.revision === entry.revision) return "Paused: waiting to sync changes to this schedule or its storage."
         await this.signedIn(tenantId)
-        if (entry.state.otherScheduleOwnerSince) return OTHER_SCHEDULE_OWNER
+        if (!entry.state.sharing || entry.state.alternate) return
         if (entry.state.phase !== "synced") return this.offlineBlocker(entry)
-        if (record(entry.document?.tenant.schedule)?.enabled !== true) return "Paused: the shared schedule is off."
       }
+      if (entry.state.otherScheduleOwnerSince) return OTHER_SCHEDULE_OWNER
+      if (record(entry.document?.tenant.cloudBackup)?.linked === true) return "Paused: this tenant uses cloud backups."
+      if (record(entry.document?.tenant.schedule)?.enabled !== true) return "Paused: the shared schedule is off."
       return this.azureBackupBlocker(tenantId)
     } catch {
       return this.offlineBlocker(entry)

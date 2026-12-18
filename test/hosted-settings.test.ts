@@ -78,7 +78,7 @@ function profile(managed = false) {
   return {
     store, preferences, modules, scopes, schedules, branding, notifications, transfer, access, scheduler, run, skipped,
     gate: (check: typeof mayRun) => { mayRun = check },
-    advance: () => { now = new Date("2026-12-07T04:00:00Z") },
+    advance: (at = "2026-12-07T04:00:00Z") => { now = new Date(at) },
     capture: (id: string) => transfer.exportHosted(id, appearance),
     prepare: async (id: string, input: HostedSettingsDocument, installId: string, claim?: boolean, alternate?: boolean) => {
       try {
@@ -724,6 +724,49 @@ describe("shared schedule checks", () => {
   const otherOwner = "Paused: another computer runs this tenant's schedule"
   const slot = "2026-12-07T03:00:00.000Z"
 
+  it.each(["transfer", "off", "removed", "cloud"])("adopts a %s change once while the app stays open", async change => {
+    const next: HostedSettingsDocument = change === "transfer" ? owned() : owned(INSTALL)
+    if (change === "off") next.tenant.schedule = { ...schedule, enabled: false }
+    if (change === "removed") next.tenant = { schedule: null }
+    if (change === "cloud") next.tenant.cloudBackup = runbook
+    const fetch = vi.fn<typeof globalThis.fetch>().mockImplementationOnce(async () => read(owned(INSTALL)))
+      .mockImplementation(async () => read(next, 3))
+    const local = signedInProfile(fetch)
+    local.accounts.set(TENANT_A, "proof")
+    await local.sync.signedIn(TENANT_A)
+    local.advance()
+    await local.scheduler.tick()
+    const reads = fetch.mock.calls.length
+    if (change === "removed") expect(local.scheduler.stored()).toHaveLength(0)
+    else expect(local.scheduler.stored()[0]?.enabled).toBe(false)
+    if (change === "cloud") expect(local.transfer.linkedCloud(TENANT_A)).toBe(true)
+    expect(local.scheduler.stored()[0]?.lastSkipped).toBeUndefined()
+    local.advance("2026-12-07T04:01:00Z")
+    await local.scheduler.tick()
+    local.advance("2026-12-14T04:00:00Z")
+    await local.scheduler.tick()
+    expect(fetch).toHaveBeenCalledTimes(reads)
+    expect(local.run).not.toHaveBeenCalled()
+    expect(local.skipped).toHaveBeenCalledExactlyOnceWith(TENANT_A, slot, change === "transfer" ? otherOwner :
+      expect.stringContaining(change === "cloud" ? "cloud backups" : "schedule is off"))
+  })
+
+  it("does not report a replacement schedule that still owes the same slot", async () => {
+    const local = profile()
+    local.scheduler.set({ tenantId: TENANT_A, ...schedule })
+    local.gate(async () => {
+      const current = local.scheduler.stored()[0]!
+      local.store.set("backup.schedules", JSON.stringify({ [TENANT_A]: { ...current, since: "2026-12-07T02:00:00Z" } }))
+      return true
+    })
+    local.advance()
+    await local.scheduler.tick()
+    expect(local.run).not.toHaveBeenCalled()
+    await local.scheduler.tick()
+    expect(local.run).toHaveBeenCalledOnce()
+    expect(local.skipped).not.toHaveBeenCalled()
+  })
+
   it("runs a confirmed alternate schedule locally even with shared access pending", async () => {
     const local = signedInProfile(async () => read({ ...owned(), tenant: { ...owned().tenant, storage } }))
     local.accounts.set(TENANT_A, "proof")
@@ -758,6 +801,10 @@ describe("shared schedule checks", () => {
     expect(local.scheduler.list()[0]).toMatchObject({ attempts: 0, lastSkipped: { slot, reason: otherOwner }, nextRunAt: null })
     expect(local.scheduler.stored()[0]?.lastAttemptAt).toBeUndefined()
     document = shared()
+    local.advance("2026-12-07T04:01:00Z")
+    await local.scheduler.tick()
+    expect(local.run).not.toHaveBeenCalled()
+    local.advance("2026-12-07T04:15:00Z")
     await local.scheduler.tick()
     expect(local.run).toHaveBeenCalledOnce()
     expect(local.scheduler.list()[0]?.lastSkipped).toBeUndefined()

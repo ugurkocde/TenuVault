@@ -1,3 +1,4 @@
+import { OTHER_SCHEDULE_OWNER } from "../../shared/hosted-settings"
 import { CommunityChoicePendingError } from "../../shared/plan-errors"
 import type { Plan } from "../../shared/plans"
 import type { BackupSchedule, ScheduleInput } from "../../shared/ipc"
@@ -207,10 +208,17 @@ export class BackupScheduler {
           // Adoption can change or remove the schedule while the ownership check is in flight.
           const all = this.read()
           const current = all[tenantId]
-          if (!allowed || !current || !sameDueSchedule(schedule, current) || this.dueSlot(current, this.now())?.getTime() !== slot.getTime()) {
+          const stillDue = current && this.dueSlot(current, this.now())?.getTime() === slot.getTime()
+          if (!allowed || !stillDue || !sameDueSchedule(schedule, current)) {
+            // A replacement schedule may still owe this very slot. Let its own check decide.
+            if (allowed && stillDue) continue
             if (allowed) reason = "The schedule changed while this slot was being checked."
-            const skipped = { slot: slot.toISOString(), reason }
-            if (!allowed && current && (current.lastSkipped?.slot !== skipped.slot || current.lastSkipped.reason !== reason)) {
+            const skipped = {
+              slot: slot.toISOString(), reason,
+              ...(reason === OTHER_SCHEDULE_OWNER && { retryAt: new Date(this.now().getTime() + RETRY_MS).toISOString() }),
+            }
+            if (!allowed && stillDue && current && sameDueSchedule(schedule, current) &&
+              (skipped.retryAt || current.lastSkipped?.slot !== skipped.slot || current.lastSkipped.reason !== reason)) {
               this.write({ ...all, [tenantId]: { ...current, lastSkipped: skipped } })
             }
             if (schedule.lastSkipped?.slot !== skipped.slot) this.onSkipped?.(tenantId, skipped.slot, reason)
@@ -287,6 +295,8 @@ export class BackupScheduler {
     const recurrence = effectiveSchedule(schedule)
     if (inBlackout(recurrence, now)) return null
     const slot = previousSlot(recurrence, now)
+    const skipped = schedule.lastSkipped
+    if (skipped?.retryAt && skipped.slot === slot?.toISOString() && Date.parse(skipped.retryAt) > now.getTime()) return null
     const ready = slot && this.readyAt(schedule, slot, now)
     return ready && ready <= now ? slot : null
   }
@@ -436,6 +446,7 @@ function parseSchedule(id: string, value: unknown): BackupSchedule | null {
     || (entry.signInMethodPauseNotified !== undefined && typeof entry.signInMethodPauseNotified !== "boolean")
     || (entry.lastSkipped !== undefined && (!entry.lastSkipped || typeof entry.lastSkipped !== "object"
       || !("slot" in entry.lastSkipped) || !validDate(entry.lastSkipped.slot)
+      || ("retryAt" in entry.lastSkipped && !validDate(entry.lastSkipped.retryAt))
       || !("reason" in entry.lastSkipped) || typeof entry.lastSkipped.reason !== "string"))
     || (entry.pausedReason !== undefined && typeof entry.pausedReason !== "string")
     || (entry.weekday !== undefined && !validWeekday(entry.weekday))

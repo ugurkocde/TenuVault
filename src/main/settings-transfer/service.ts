@@ -423,7 +423,7 @@ export class SettingsTransfer {
     const currentCloud = this.cloud(tenantId, true)
     if (claim && holdSetup) throw new HostedSettingsError("local", "Check access to the shared setup before moving the schedule here.")
     const scheduleItems = schedule && !holdSetup ? this.tenantItems({
-      tenantId, unknown: [], schedule: { ...schedule, enabled: schedule.enabled && !remoteOwner },
+      tenantId, unknown: [], schedule: { ...schedule, enabled: schedule.enabled && !remoteOwner && !cloud?.linked },
     }, here ?? { tenantId, name: "", clientId: "", storage: null }, null, true) : []
     const candidates = [
       ...this.appItems(candidateApp, appearance, [], tenantId).map((candidate) => ({ ...candidate, group: "app" })),
@@ -496,7 +496,7 @@ export class SettingsTransfer {
       if (!holdSetup && tenantInput.schedule === null && this.deps.schedules.list().some((entry) => entry.tenantId === tenantId)) {
         this.deps.schedules.remove?.(tenantId)
         applied(`${tenantId}:schedule`, tenantId, "Backup schedule")
-      } else if (!holdSetup && remoteOwner) {
+      } else if (!alternate && (remoteOwner || cloud?.linked || !schedule?.enabled)) {
         const previous = scheduleConfig(this.deps.schedules.list().find((entry) => entry.tenantId === tenantId))
         if (previous?.enabled) this.deps.schedules.pause?.({ ...previous, enabled: false })
       }
