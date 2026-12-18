@@ -311,7 +311,9 @@ sealed class ManagedBackup : ServiceBase {
                     if (!ready && !stopping) LogFailure("listener failed during", e);
                     if (!stopping) Thread.Sleep(150);
                 }
-                finally { try { if (pipe.IsConnected) pipe.Disconnect(); } catch { } }
+                // A caller that went away leaves the pipe broken, not connected. It still has to be
+                // disconnected, or the listener can never accept the next caller.
+                finally { try { pipe.Disconnect(); } catch { } }
             }
         }
     }
