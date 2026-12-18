@@ -31,7 +31,7 @@ import { TrialKeyRefusalActions } from "../components/TenantTrial"
 import { StorageChooser } from "../components/StorageChooser"
 import { FirstBackupNextSteps } from "../components/FirstBackupNextSteps"
 import { PlanContext, TrialOrKey } from "../components/PlanChoice"
-import { tenantLicense, tenantPlan, useLicense, useTenantPlan } from "../lib/license"
+import { formatDate, tenantLicense, tenantPlan, useLicense, useTenantPlan } from "../lib/license"
 import { ConnectTenantSetup } from "../components/ConnectTenantSetup"
 import { SetupCallHintShown, SetupCallLink } from "../components/SetupCallLink"
 import { recordSetup, SetupDiagnosticsCard } from "../components/SetupDiagnostics"
@@ -157,6 +157,9 @@ export default function OnboardingPage() {
   const choice = checkingSharedSetup || waitingForAccess ? null : setupAccess?.storage ?? localChoice
   const [storageBlocker, setStorageBlocker] = useState<string | null>(null)
   const plan = useTenantPlan(account?.tenantId)
+  const shown = tenantLicense(status, account?.tenantId)
+  const shownPlan = tenantPlan(shown)
+  const trialEnd = shownPlan && shown?.trial ? shown.trialEndsAt ?? shown.validUntil : null
   const [credentials, setCredentials] = useState<TenantCredentials | null>(null)
   const [tenantProfileId, setTenantProfileId] = useState<number | null>(null)
   const [tenantName, setTenantName] = useState("")
@@ -622,9 +625,6 @@ export default function OnboardingPage() {
     creatingRef.current = true
     setCreating(true)
     setAddError(null)
-    // The trial as the Storage step showed it. A trial that only starts during the check below
-    // was never shown here, so it keeps its welcome card in the app.
-    const shown = tenantLicense(status, account.tenantId)
     let community = false
     try {
       if (method === "ownApp") {
@@ -682,7 +682,7 @@ export default function OnboardingPage() {
       setStep(3)
       // The Storage step showed the trial, so it does not follow the admin into the app as a
       // welcome card to dismiss. Showing it again costs nothing, so a failure is ignored.
-      if (shown?.source === "trial" && shown.trial && !shown.trialAcknowledged) void bridge.license.tenantTrialAction(account.tenantId, "acknowledge").catch(() => undefined)
+      if (trialEnd && shown?.source === "trial" && !shown.trialAcknowledged) void bridge.license.tenantTrialAction(account.tenantId, "acknowledge").catch(() => undefined)
     } catch (error) {
       if (!showCommunityLimitError(error)) setAddError({ message: error instanceof Error ? error.message : String(error), license: false })
     } finally {
@@ -1185,11 +1185,14 @@ export default function OnboardingPage() {
               />}
               <div className="flex flex-col items-center gap-3 text-center">
                 {!choice && storageBlocker && <p role="status" className="text-sm text-gray-600">{storageBlocker}</p>}
+                {shownPlan ? <p className="text-sm font-medium">
+                  {shownPlan === "community" ? "Community Free" : shownPlan === "msp" ? "MSP" : "Pro"}
+                  {shown?.trial && (trialEnd ? ` trial ends on ${formatDate(trialEnd)}` : " trial")}
+                </p> : status?.tenantTrialsEnabled && <p className="text-xs text-muted-foreground">Eligible tenants start with a Pro trial.</p>}
                 <Button className={onboardingPrimary} disabled={!choice || creating || checkingResume || checkingPermissions || nothingReadable} onClick={() => void createTenant()}>
                   {creating && <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden="true" />}
                   {creating ? "Checking the license..." : "Start first backup"}
                 </Button>
-                {status?.tenantTrialsEnabled && <p className="text-xs text-muted-foreground">Eligible tenants start with a Pro trial.</p>}
                 {(choice || !storageBlocker) && resumeMessage}
               </div>
               <div className="flex flex-wrap items-start justify-center gap-x-5 gap-y-2">
