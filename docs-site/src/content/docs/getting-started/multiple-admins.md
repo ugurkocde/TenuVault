@@ -3,7 +3,7 @@ title: "Work with other admins in one tenant"
 description: Let several Microsoft tenant admins share one TenuVault setup for a tenant, with one app registration, one Azure storage account and the same backups, policies and restores for everyone.
 ---
 
-Available in TenuVault 0.7.0. Until 0.7.0 is released as stable, it is in nightly builds only.
+<!-- nightly-0.7 -->
 
 Several admins can use TenuVault for the same tenant, each on their own computer and with their own sign-in. When the tenant's backups are in an Azure storage account, every admin sees, compares and restores the same backups, with no key to hand over. This page lists what the admins share and what stays on each computer.
 
@@ -12,7 +12,7 @@ Several admins can use TenuVault for the same tenant, each on their own computer
 Pro and MSP operators can manage one tenant schedule from separate Windows profiles. The optional service runs while everyone is signed out. Each operator signs in personally for manual actions and restores.
 
 :::caution[Choose a dedicated operator group]
-Operators can export the service recovery key and change the schedule. Add only trusted administrators to a dedicated Windows group. Never use a broad built-in group, Domain Users or Domain Computers.
+Operators can export the service recovery key and change the schedule. Create a dedicated local or domain group and add only trusted administrators. The installer accepts groups with a relative ID of 1000 or higher and the built-in Administrators group.
 :::
 
 ### 1. Check prerequisites
@@ -66,13 +66,13 @@ Replace the example account with the same account used in each desktop profile t
 
 ### 4. Enroll the first operator
 
-1. Open **Settings** > **Storage and recovery** > **Shared administration** and connect. Save a paused policy with the intended workloads and scope. This publishes the desktop app registration for other operators. Save again after changing the registration or tenant name.
+1. Open **Settings** > **Storage and recovery** > **Shared administration** and connect. Save a paused policy with the intended workloads and scope. This publishes the desktop app registration for other operators. For Azure, use a profile configured for the service’s storage account the first time. Later saves from other profiles keep those storage details. Save again after changing the registration or tenant name.
 2. Save the service recovery key separately from the backups. Save the public certificate, upload it to the read-only Backup Reader registration and verify its client ID with Microsoft. The service keeps its own private key.
 3. Pause personal schedules in each profile and check Azure Automation for duplicate runs. Set the time, time zone and retention. Enable the approved destination if desired. Saving with copies enabled writes and reads back a small `.check` file. Enable the shared schedule and save.
 
 ### 5. Verify the schedule and hand off
 
-Reload shared settings. Check the service licence expiry and, after the first scheduled run, **Last successful backup**. A recent service check alone does not confirm a backup. Open a licensed, connected desktop periodically to renew the licence. Review **Recent service operations** for changes by Windows SID. After an interrupted run, check storage before starting a replacement. Later scheduled slots continue automatically.
+Reload shared settings. If another request is keeping the service busy, wait a moment and select **Retry connection**. Check the service licence expiry and, after the first scheduled run, **Last successful backup**. A recent service check alone does not confirm a backup. Open a licensed, connected desktop periodically to renew the licence. Review **Recent service operations** for changes by Windows SID. After an interrupted run, check storage before starting a replacement. Later scheduled slots continue automatically.
 
 The next operator selects **Join this computer’s shared setup**, enters the tenant ID and signs in. Reload shared settings before editing. A stale revision cannot overwrite a colleague's changes.
 
@@ -83,6 +83,8 @@ The next operator selects **Join this computer’s shared setup**, enters the te
 ### Keep a recovery index
 
 After a verified copy, choose **Save service recovery index** in **Shared administration** or **Save recovery index** in **Secondary copies** for desktop backups. Save a fresh index after new copies and before changing or disabling a destination. Each JSON file lists the current destination and its verified backup IDs, UTC capture dates and exact `.tvc` catalog names. It contains no recovery key.
+
+If Windows cannot restrict the key or index to your account, select **Choose another location**. Use **Save here anyway** only if you control access to the destination. Anyone with access can read the file.
 
 Include both files in your recovery plan. Store the index off the computer in a protected location separate from the key and backups. On a replacement computer, import the matching recovery key. For S3, choose **Recover from Amazon S3**, enter the destination details from the index and paste the catalog name for the capture you want. Check the capture date before importing. No bucket listing permission is needed.
 
