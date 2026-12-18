@@ -64,7 +64,7 @@ Next to the schedule, **Status** shows:
 | **Backups are stored** | The tenant's storage location from step 1. |
 | **Cloud backups (Azure)** | When [cloud backups](/backups/cloud/) are set up: their Azure schedule and how the last cloud run ended, reported by the runbook into the backup container. |
 | **Kept for** | How long backups are kept. See [Retention](/backups/storage/#retention). |
-| **Not backed up because of the license** | Recent automatic backups TenuVault refused to run, with the time, whether they were scheduled or started from the menu bar or tray icon, and the reason |
+| **Backups that did not run** | Recent automatic backups TenuVault refused to run or skipped, with the time, whether they were scheduled or started from the menu bar or tray icon, and the reason |
 
 <figure class="docs-screenshot">
   <a href="/images/screenshots/backup-schedule.webp" aria-label="Open full-size screenshot: backup schedule">
@@ -90,7 +90,7 @@ Before every automatic backup, TenuVault checks that:
 * the plan covers the saved recurrence, or TenuVault uses the weekly Community schedule
 * the plan includes Azure storage, when the tenant's backups go to an Azure storage account
 
-If a check fails, the backup does not run. TenuVault shows a notification, records the refusal under **Not backed up because of the license** and shows "Not backed up:" with the reason as the schedule's last result. When the tenant is not licensed, the Schedule tab also says "Your license does not cover" the tenant "right now, so its automatic backups do not run."
+If a check fails, the backup does not run. TenuVault shows a notification, records the refusal under **Backups that did not run** and shows "Not backed up:" with the reason as the schedule's last result. When the tenant is not licensed, the Schedule tab also says "Your license does not cover" the tenant "right now, so its automatic backups do not run."
 
 Refusals are kept on this device, not in the tenant's audit log, because the tenant's storage is not opened without a license. TenuVault keeps the 200 most recent refusals across all tenants.
 

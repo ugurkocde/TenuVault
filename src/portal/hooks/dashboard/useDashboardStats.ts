@@ -222,7 +222,7 @@ async function fetchSchedules(tenant: any): Promise<ScheduleInfo[]> {
       frequency: schedule.frequency,
       nextRun: schedule.nextRunAt ? new Date(schedule.nextRunAt) : new Date(),
       lastRun: schedule.lastRunAt ? new Date(schedule.lastRunAt) : null,
-      isEnabled: schedule.enabled,
+      isEnabled: schedule.enabled && !schedule.pausedReason && !schedule.lastSkipped,
       time: schedule.time,
       timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     }))

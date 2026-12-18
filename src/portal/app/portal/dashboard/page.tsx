@@ -44,7 +44,7 @@ import { TenantTrialLine } from "@desktop/components/TenantTrial"
 import { TrialOfferCard } from "@desktop/components/TrialOfferCard"
 import type { Tenant } from "~/contexts/TenantContext"
 import { allows, type Plan } from "../../../../shared/plans"
-import { describeSchedule, formatWhen, useSchedules } from "@desktop/lib/schedules"
+import { describeSchedule, formatWhen, useRefusals, useSchedules } from "@desktop/lib/schedules"
 import { settingsHref } from "@desktop/lib/settings-section"
 import type { SignedInAccount } from "../../../../shared/ipc"
 import { connectionNeedsMethod, type TenantConnection } from "../../../../shared/tenant-connection"
@@ -256,6 +256,8 @@ function DashboardContent() {
   const nowDate = new Date(relativeNow)
   const historySummary = useMemo(() => stats && backupSummary(stats.backupHistory, stats.failedAttempts, { since: new Date(0), live: stats.scopedLiveRuns }), [stats])
   const schedule = schedules.find((s) => s.tenantId === tenantGuid)
+  const { refusals } = useRefusals(tenantGuid)
+  const skipped = refusals.find(entry => entry.tenantId === tenantGuid && entry.slot)
   const schedulesReady = !schedulesLoading && !schedulesError
   const scheduleEnabled = Boolean(schedule?.enabled)
   const hero = useFirstBackupHero(
@@ -281,10 +283,10 @@ function DashboardContent() {
   const trial = license?.entitled && license.source === "trial" && !license.trialAcknowledged ? license : null
   const needsMethod = connectionNeedsMethod(connection)
   const methodPaused = needsMethod || Boolean(schedule?.pausedReason?.includes("Choose a sign-in method"))
-  const schedulePaused = Boolean(schedule?.enabled && (methodPaused || schedule.pausedReason))
+  const schedulePaused = Boolean(schedule?.lastSkipped || (schedule?.enabled && (methodPaused || schedule.pausedReason)))
   const latest = stats?.latestBackup ?? null
   const protectedBackup = stats?.latestCompleteBackup ?? null
-  const scheduleAction = schedulesReady && !scheduleEnabled
+  const scheduleAction = schedulesReady && !scheduleEnabled && !schedulePaused
     ? plan === "community" ? "Set up automatic backups" : "Turn on daily backups"
     : null
   const showHero = hero.visible && !!protectedBackup && !!scheduleAction
@@ -501,7 +503,7 @@ function DashboardContent() {
             </>
           ) : schedulePaused ? (
             <p className="mt-1 text-sm text-gray-500">
-              {methodPaused ? "Paused until you choose a sign-in method" : schedule?.pausedReason}
+              {methodPaused ? "Paused until you choose a sign-in method" : schedule?.pausedReason ?? schedule?.lastSkipped?.reason}
             </p>
           ) : schedule?.enabled ? (
             <>
@@ -512,6 +514,10 @@ function DashboardContent() {
           ) : (
             <BigValue className="mt-1">No schedule yet</BigValue>
           )}
+          {schedule?.lastSkipped ? <p className="mt-2 text-xs text-gray-500">Skipped {formatWhen(schedule.lastSkipped.slot)}</p>
+            : skipped && (!schedule?.lastAttemptAt || skipped.at > schedule.lastAttemptAt) && (
+              <p className="mt-2 text-xs text-gray-500">Skipped {formatWhen(skipped.slot)}. {skipped.reason}</p>
+            )}
           {schedule?.lastAttemptAt && (
             <p className={cn("mt-2 text-xs", schedule.lastStatus === "Failed" ? "text-red-700" : "text-gray-500")}>
               {schedule.lastStatus === "Failed" ? "Last automatic backup attempt failed" : schedule.lastStatus === "Cancelled" ? "Last automatic backup cancelled" : "Last automatic backup"} {formatWhen(schedule.lastAttemptAt)}

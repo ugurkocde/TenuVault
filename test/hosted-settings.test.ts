@@ -19,7 +19,7 @@ import { ModuleSettings } from "../src/main/services/settings"
 import { InvalidHostedDocument, SettingsTransfer } from "../src/main/settings-transfer/service"
 import { TENUVAULT_CLIENT_ID } from "../src/shared/tenant-connection"
 import { needsSharedAccess } from "../src/shared/hosted-settings"
-import type { HostedSettingsDocument } from "../src/shared/hosted-settings"
+import type { HostedSettingsDocument, SharedAccessCheck } from "../src/shared/hosted-settings"
 import { isGuid } from "../src/shared/security"
 import type { AppearanceSetting } from "../src/shared/settings-transfer"
 import { fakeDeps, seedRecords, TENANT_A, TENANT_B } from "./feature-helpers"
@@ -58,12 +58,13 @@ function profile(managed = false) {
   const notifications = fakeDeps({ plans: { [TENANT_A]: "pro", [TENANT_B]: "pro" } })
   let now = new Date("2026-12-07T01:00:00Z")
   const run = vi.fn(async () => ({ status: "Completed" as const, message: "" }))
-  let mayRun = async (_tenant: string) => true
-  const scheduler = new BackupScheduler(store, run, undefined, () => now, undefined, undefined, undefined, undefined, undefined, (tenant) => mayRun(tenant))
+  const skipped = vi.fn()
+  let mayRun = async (_tenant: string, _blocked: (reason: string) => void) => true
+  const scheduler = new BackupScheduler(store, run, undefined, () => now, undefined, undefined, undefined, undefined, undefined, (tenant, blocked) => mayRun(tenant, blocked), skipped)
   const schedules = { list: () => scheduler.stored(), set: vi.fn((input: Parameters<typeof scheduler.set>[0]) => scheduler.set(input)),
     pause: (input: Parameters<typeof scheduler.set>[0]) => { scheduler.set(input) }, remove: (id: string) => scheduler.remove(id) }
   const access = {
-    storage: vi.fn(async () => {}),
+    storage: vi.fn(async (): Promise<SharedAccessCheck | void> => {}),
     runbook: vi.fn(async () => {}),
     saveProfiles: (raw: string) => store.set("renderer.tenuvault_tenants", raw),
   }
@@ -75,9 +76,9 @@ function profile(managed = false) {
   })
   let appearance: AppearanceSetting = "system"
   return {
-    store, preferences, modules, scopes, schedules, branding, notifications, transfer, access, scheduler, run,
+    store, preferences, modules, scopes, schedules, branding, notifications, transfer, access, scheduler, run, skipped,
     gate: (check: typeof mayRun) => { mayRun = check },
-    advance: () => { now = new Date("2026-12-07T04:00:00Z") },
+    advance: (at = "2026-12-07T04:00:00Z") => { now = new Date(at) },
     capture: (id: string) => transfer.exportHosted(id, appearance),
     prepare: async (id: string, input: HostedSettingsDocument, installId: string, claim?: boolean, alternate?: boolean) => {
       try {
@@ -102,12 +103,14 @@ function signedInProfile(fetch: typeof globalThis.fetch, managed = false) {
   const applied = vi.fn()
   const sync = new HostedSettingsSync({
     store: local.store,
+    clearSkipped: tenant => local.scheduler.clearSkipped(tenant),
+    setRetention: (retentionDays) => local.preferences.set({ retentionDays }),
     client: new HostedSettingsClient(BASE, fetch),
     account: (id) => accounts.get(id) ?? null,
     identity: async (id) => ({ ...PROOF, publicClientProof: accounts.get(id) ?? "" }),
     capture: local.capture, prepare: local.prepare, linkedCloud: (tenant) => local.transfer.linkedCloud(tenant), changed, applied,
   })
-  local.gate((tenant) => sync.canRunSchedule(tenant))
+  local.gate((tenant, blocked) => sync.canRunSchedule(tenant, blocked))
   return { ...local, sync, accounts, changed, applied }
 }
 
@@ -477,8 +480,8 @@ describe("hosted sync", () => {
     const profiles = JSON.stringify([{ credentials: { tenantId: TENANT_A, appId: TENANT_B }, resources: { storageAccountName: "local-old" } }])
     const cloudKey = `renderer.tenuvault_cloud_backup_${TENANT_A}`
     local.store.set("renderer.tenuvault_tenants", profiles)
-    local.access.storage.mockRejectedValueOnce(new Error("No access"))
-    local.access.runbook.mockRejectedValueOnce(new Error("No access"))
+    local.access.storage.mockRejectedValue(new Error("No access"))
+    local.access.runbook.mockRejectedValue(new Error("No access"))
     await local.sync.signedIn(TENANT_A)
     expect(local.sync.state(TENANT_A).needsAccess).toMatchObject({
       storage: { storageAccountName: storage.storageAccountName, unconfirmed: ["Storage Blob Data Contributor", "Reader"] },
@@ -496,6 +499,8 @@ describe("hosted sync", () => {
     expect(engine.start).not.toHaveBeenCalled()
     expect(local.store.get("renderer.tenuvault_tenants")).toBe(profiles)
     expect(local.store.get(cloudKey)).toBeNull()
+    local.access.storage.mockReset()
+    local.access.runbook.mockReset()
     await local.sync.sync(TENANT_A)
     expect(local.sync.state(TENANT_A).needsAccess).toBeUndefined()
     expect(JSON.parse(local.store.get(cloudKey)!)).toMatchObject({ ...runbook, tenantKey: cloudTenantKey(TENANT_A) })
@@ -607,5 +612,470 @@ describe("hosted sync", () => {
       tenant: { services: { conditionalAccess: { enabled: true } } } } })
     expect(payload.settings.tenant.backupScope).toBeUndefined()
     expect(payload.settings.tenant.notifications).toBeUndefined()
+  })
+})
+
+describe("shared retention", () => {
+  it.each([365, 0])("holds a shorter period when the local period is %i", async (localDays) => {
+    const local = signedInProfile(vi.fn<typeof globalThis.fetch>(async () => read(shared(30))))
+    local.preferences.set({ retentionDays: localDays })
+    local.accounts.set(TENANT_A, "proof")
+    await local.sync.signedIn(TENANT_A)
+    expect(local.sync.state(TENANT_A)).toMatchObject({ enabled: true, phase: "synced", retentionReview: { localDays, sharedDays: 30 } })
+    expect(local.preferences.get().retentionDays).toBe(localDays)
+    expect(local.applied.mock.calls[0]?.[0].result.items).not.toContainEqual(expect.objectContaining({ id: "app:retentionDays" }))
+  })
+
+  it.each([30, 365, 0])("accepts equal or longer retention of %i days", async (days) => {
+    const local = signedInProfile(async () => read(shared(days)))
+    local.accounts.set(TENANT_A, "proof")
+    await local.sync.signedIn(TENANT_A)
+    expect(local.preferences.saved().retentionDays).toBe(days)
+    expect(local.sync.state(TENANT_A).retentionReview).toBeUndefined()
+  })
+
+  it.each(["apply", "keep"])("%s affects only this profile and never echoes a pull", async (decision) => {
+    vi.useFakeTimers()
+    const fetch = vi.fn<typeof globalThis.fetch>(async (_url, init) => {
+      const body = JSON.parse(String(init?.body))
+      return body.action === "write" ? written(3) : read(shared(body.publicClientProof === "a" ? 30 : 365))
+    })
+    const local = signedInProfile(fetch)
+    local.accounts.set(TENANT_A, "a")
+    local.accounts.set(TENANT_B, "b")
+    await local.sync.signedIn(TENANT_B)
+    await local.sync.signedIn(TENANT_A)
+    local.sync.resolveRetention(TENANT_A, { localDays: 365, sharedDays: 30 }, decision)
+    local.sync.localChanged()
+    await local.sync.sync(TENANT_A)
+    expect(local.sync.state(TENANT_A).retentionReview).toBeUndefined()
+    expect(local.preferences.get().retentionDays).toBe(decision === "apply" ? 30 : 365)
+    local.preferences.set({ keepRunningInTray: true })
+    local.sync.localChanged()
+    await vi.advanceTimersByTimeAsync(3000)
+    const writes = fetch.mock.calls.map(([, init]) => JSON.parse(String(init?.body))).filter(({ action }) => action === "write")
+    expect(writes.map(({ settings }) => settings.app.preferences.retentionDays).sort()).toEqual([30, 365])
+  })
+
+  it("remembers Keep my period across two tenants and restarts until either period changes", async () => {
+    const days = { a: 30, b: 365 }
+    const fetch = vi.fn<typeof globalThis.fetch>(async (_url, init) => {
+      const { publicClientProof } = JSON.parse(String(init?.body))
+      return read(shared(publicClientProof === "a" ? days.a : days.b))
+    })
+    const local = signedInProfile(fetch)
+    local.accounts.set(TENANT_A, "a")
+    local.accounts.set(TENANT_B, "b")
+    await local.sync.signedIn(TENANT_A)
+    await local.sync.signedIn(TENANT_B)
+    local.sync.resolveRetention(TENANT_A, { localDays: 365, sharedDays: 30 }, "keep")
+    await local.sync.sync(TENANT_B)
+    await local.sync.sync(TENANT_A)
+    expect(local.sync.state(TENANT_A).retentionReview).toBeUndefined()
+    const cold = coldStart(local, fetch)
+    await cold.signedIn(TENANT_B)
+    await cold.signedIn(TENANT_A)
+    expect(cold.state(TENANT_A).retentionReview).toBeUndefined()
+    days.b = 30
+    await cold.sync(TENANT_B)
+    expect(cold.state(TENANT_B).retentionReview).toEqual({ localDays: 365, sharedDays: 30 })
+    expect(cold.state(TENANT_A).retentionReview).toBeUndefined()
+    days.a = 60
+    await cold.sync(TENANT_A)
+    expect(cold.state(TENANT_A).retentionReview).toEqual({ localDays: 365, sharedDays: 60 })
+    cold.resolveRetention(TENANT_A, { localDays: 365, sharedDays: 60 }, "keep")
+    days.b = 730
+    await cold.sync(TENANT_B)
+    expect(cold.state(TENANT_A).retentionReview).toEqual({ localDays: 730, sharedDays: 60 })
+    expect(fetch.mock.calls.every(([, init]) => JSON.parse(String(init?.body)).action === "read")).toBe(true)
+  })
+
+  it("checks retention at apply time and refuses an outdated approval", async () => {
+    const local = signedInProfile(async () => read(shared(60)))
+    const apply = await local.prepare(TENANT_A, shared(60), INSTALL)
+    local.preferences.set({ retentionDays: 365 })
+    apply()
+    expect(local.preferences.get().retentionDays).toBe(365)
+    local.accounts.set(TENANT_A, "proof")
+    await local.sync.signedIn(TENANT_A)
+    local.preferences.set({ retentionDays: 0 })
+    expect(() => local.sync.resolveRetention(TENANT_A, { localDays: 365, sharedDays: 60 }, "apply")).toThrow("changed")
+    expect(local.preferences.get().retentionDays).toBe(0)
+  })
+})
+
+function coldStart(local: ReturnType<typeof signedInProfile>, fetch: typeof globalThis.fetch) {
+  // A new process: the same persisted store, a fresh sync object, and no renderer "ready" event or sign-in.
+  const cold = new HostedSettingsSync({
+    store: local.store,
+    clearSkipped: tenant => local.scheduler.clearSkipped(tenant),
+    setRetention: (retentionDays) => local.preferences.set({ retentionDays }),
+    client: new HostedSettingsClient(BASE, fetch),
+    account: (id) => local.accounts.get(id) ?? null,
+    identity: async (id) => ({ ...PROOF, publicClientProof: local.accounts.get(id) ?? "" }),
+    capture: local.capture, prepare: local.prepare, linkedCloud: (tenant) => local.transfer.linkedCloud(tenant), changed: vi.fn(), applied: vi.fn(),
+  })
+  local.gate((tenant, blocked) => cold.canRunSchedule(tenant, blocked))
+  return cold
+}
+
+describe("closed-app tick after a cold start", () => {
+  it.each([
+    ["same process, shared Azure storage", false, true],
+    ["cold start, no shared storage", true, false],
+    ["cold start, shared Azure storage", true, true],
+  ])("%s: the owner's due slot runs once", async (_name, cold, withStorage) => {
+    const settings = withStorage ? { ...owned(INSTALL), tenant: { ...owned(INSTALL).tenant, storage } } : owned(INSTALL)
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => read(settings))
+    const local = signedInProfile(fetch)
+    local.store.set("renderer.tenuvault_tenants", JSON.stringify([{ credentials: { tenantId: TENANT_A, appId: TENANT_B }, resources: { ...storage, resourceGroupLocation: storage.location } }]))
+    local.accounts.set(TENANT_A, "proof")
+    await local.sync.signedIn(TENANT_A)
+    expect(local.sync.state(TENANT_A)).toMatchObject({ enabled: true, phase: "synced" })
+    expect(local.sync.state(TENANT_A).needsAccess).toBeUndefined()
+    expect(local.scheduler.stored()[0]?.enabled).toBe(true)
+    if (cold) coldStart(local, fetch)
+    local.advance()
+    await local.scheduler.tick()
+    expect(local.run).toHaveBeenCalledTimes(1)
+  })
+})
+
+it("does not run a shared Azure schedule transferred before a cold start", async () => {
+  const withStorage = (id: string) => ({ ...owned(id), tenant: { ...owned(id).tenant, storage } })
+  const fetch = vi.fn<typeof globalThis.fetch>().mockImplementationOnce(async () => read(withStorage(INSTALL)))
+    .mockImplementation(async () => read(withStorage(OTHER_INSTALL), 3))
+  const local = signedInProfile(fetch)
+  local.store.set("renderer.tenuvault_tenants", JSON.stringify([{ credentials: { tenantId: TENANT_A, appId: TENANT_B }, resources: { ...storage, resourceGroupLocation: storage.location } }]))
+  local.accounts.set(TENANT_A, "proof")
+  await local.sync.signedIn(TENANT_A)
+  const cold = coldStart(local, fetch)
+  local.advance()
+  await local.scheduler.tick()
+  expect(local.run).not.toHaveBeenCalled()
+  expect(cold.state(TENANT_A).otherScheduleOwnerSince).toBe(DATE)
+  expect(local.scheduler.stored()[0]?.enabled).toBe(false)
+})
+
+describe("shared schedule checks", () => {
+  const otherOwner = "Paused: another computer runs this tenant's schedule"
+  const slot = "2026-12-07T03:00:00.000Z"
+
+  it.each(["transfer", "off", "removed", "cloud"])("adopts a %s change once while the app stays open", async change => {
+    const next: HostedSettingsDocument = change === "transfer" ? owned() : owned(INSTALL)
+    if (change === "off") next.tenant.schedule = { ...schedule, enabled: false }
+    if (change === "removed") next.tenant = { schedule: null }
+    if (change === "cloud") next.tenant.cloudBackup = runbook
+    const fetch = vi.fn<typeof globalThis.fetch>().mockImplementationOnce(async () => read(owned(INSTALL)))
+      .mockImplementation(async () => read(next, 3))
+    const local = signedInProfile(fetch)
+    local.accounts.set(TENANT_A, "proof")
+    await local.sync.signedIn(TENANT_A)
+    local.advance()
+    await local.scheduler.tick()
+    const reads = fetch.mock.calls.length
+    if (change === "removed") expect(local.scheduler.stored()).toHaveLength(0)
+    else expect(local.scheduler.stored()[0]?.enabled).toBe(false)
+    if (change === "cloud") expect(local.transfer.linkedCloud(TENANT_A)).toBe(true)
+    expect(local.scheduler.stored()[0]?.lastSkipped).toBeUndefined()
+    local.advance("2026-12-07T04:01:00Z")
+    await local.scheduler.tick()
+    local.advance("2026-12-14T04:00:00Z")
+    await local.scheduler.tick()
+    expect(fetch).toHaveBeenCalledTimes(reads)
+    expect(local.run).not.toHaveBeenCalled()
+    expect(local.skipped).toHaveBeenCalledExactlyOnceWith(TENANT_A, slot, change === "transfer" ? otherOwner :
+      expect.stringContaining(change === "cloud" ? "cloud backups" : "schedule is off"))
+  })
+
+  it("pauses a local schedule enabled while the same shared cloud setup is still linked", async () => {
+    const document = { ...owned(INSTALL), tenant: { ...owned(INSTALL).tenant, cloudBackup: runbook } }
+    const local = signedInProfile(async () => read(document))
+    local.accounts.set(TENANT_A, "proof")
+    await local.sync.signedIn(TENANT_A)
+    Object.assign(document.tenant, { cloudBackup: local.capture(TENANT_A).tenant.cloudBackup })
+    local.scheduler.set({ tenantId: TENANT_A, ...schedule })
+    local.sync.localChanged()
+    local.advance()
+    await local.scheduler.tick()
+    expect(local.scheduler.stored()[0]?.enabled).toBe(false)
+    expect(local.skipped).toHaveBeenCalledExactlyOnceWith(TENANT_A, slot, expect.stringContaining("cloud backups"))
+  })
+
+  it("does not report a replacement schedule that still owes the same slot", async () => {
+    const local = profile()
+    local.scheduler.set({ tenantId: TENANT_A, ...schedule })
+    local.gate(async () => {
+      const current = local.scheduler.stored()[0]!
+      local.store.set("backup.schedules", JSON.stringify({ [TENANT_A]: { ...current, since: "2026-12-07T02:00:00Z" } }))
+      return true
+    })
+    local.advance()
+    await local.scheduler.tick()
+    expect(local.run).not.toHaveBeenCalled()
+    await local.scheduler.tick()
+    expect(local.run).toHaveBeenCalledOnce()
+    expect(local.skipped).not.toHaveBeenCalled()
+  })
+
+  it.each(["warm", "cold", "recovered", "denied", "changed", "unvalidated", "local edit"])("rechecks shared storage for a %s owner slot", async state => {
+    const document = { ...owned(INSTALL), tenant: { ...owned(INSTALL).tenant, storage } }
+    const fetch = async () => read(document)
+    const local = signedInProfile(fetch)
+    local.store.set("license.installId", INSTALL)
+    const setStorage = (resourceGroupName: string) => local.store.set("renderer.tenuvault_tenants",
+      JSON.stringify([{ credentials: { tenantId: TENANT_A, appId: TENANT_B }, resources: { ...storage, resourceGroupName, resourceGroupLocation: storage.location } }]))
+    setStorage(storage.resourceGroupName)
+    local.accounts.set(TENANT_A, "proof")
+    if (state === "unvalidated") local.scheduler.set({ tenantId: TENANT_A, ...schedule })
+    else await local.sync.signedIn(TENANT_A)
+    if (state === "changed") document.tenant.storage = { ...storage, resourceGroupName: "another-group" }
+    if (state === "local edit") setStorage("another-group")
+    if (state === "denied") local.access.storage.mockResolvedValue({ missing: ["Reader"] })
+    else local.access.storage.mockRejectedValue(new Error("Timed out"))
+    const sync = state === "cold" ? coldStart(local, fetch) : local.sync
+    if (state !== "cold") await sync.signedIn(TENANT_A)
+    if (state === "recovered") local.access.storage.mockReset()
+    local.access.storage.mockClear()
+    local.advance()
+    await local.scheduler.tick()
+    const allowed = ["warm", "cold", "recovered"].includes(state)
+    expect(local.access.storage).toHaveBeenCalledTimes(state === "denied" ? 0 : 1)
+    expect(local.run).toHaveBeenCalledTimes(allowed ? 1 : 0)
+    expect(sync.azureBackupBlocker(TENANT_A, storage.storageAccountName) === undefined).toBe(allowed)
+    if (state === "recovered") expect(sync.state(TENANT_A).needsAccess).toBeUndefined()
+    else {
+      expect(sync.azureBackupBlocker(TENANT_A)).toBeTruthy()
+      expect(sync.azureBackupBlocker(TENANT_A, "anotheraccount")).toBeTruthy()
+    }
+    if (state === "denied") {
+      local.access.storage.mockRejectedValue(new Error("Timed out"))
+      await sync.sync(TENANT_A)
+      expect(await sync.canRunSchedule(TENANT_A)).toBe(false)
+    }
+  })
+
+  it("retries the access check after an earlier settings upload failed", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    let document: HostedSettingsDocument = { ...owned(INSTALL), tenant: { ...owned(INSTALL).tenant, storage } }
+    let revision = 2, offline = false
+    const writes: HostedSettingsDocument[] = []
+    const local = signedInProfile(async (_url, init) => {
+      const body = JSON.parse(String(init?.body))
+      if (body.action !== "write") return read(document, revision)
+      if (offline) throw new TypeError("offline")
+      writes.push(document = body.settings)
+      return written(++revision)
+    })
+    local.store.set("license.installId", INSTALL)
+    local.store.set("renderer.tenuvault_tenants", JSON.stringify([{ credentials: { tenantId: TENANT_A, appId: TENANT_B },
+      resources: { ...storage, resourceGroupLocation: storage.location } }]))
+    local.accounts.set(TENANT_A, "proof")
+    await local.sync.signedIn(TENANT_A)
+    expect(local.scheduler.stored()[0]?.enabled).toBe(true)
+    // The shared storage changes, and the access check for the new destination times out.
+    document = { ...document, tenant: { ...document.tenant, storage: { ...storage, resourceGroupName: "another-group" } } }
+    revision++
+    local.access.storage.mockRejectedValue(new Error("Timed out"))
+    await local.sync.signedIn(TENANT_A)
+    expect(local.sync.state(TENANT_A).needsAccess?.storage?.unconfirmed?.length).toBeTruthy()
+    // An unrelated edit cannot be uploaded during a short outage.
+    offline = true
+    local.preferences.set({ keepRunningInTray: true })
+    local.sync.localChanged()
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(local.sync.state(TENANT_A).phase).toBe("error")
+    // Service and storage are reachable again when the next slot is due.
+    offline = false
+    local.access.storage.mockReset()
+    local.advance()
+    await local.scheduler.tick()
+    expect(writes.at(-1)?.app.preferences).toMatchObject({ keepRunningInTray: true })
+    expect(local.access.storage).toHaveBeenCalled()
+    expect(local.sync.state(TENANT_A).needsAccess).toBeUndefined()
+  })
+
+  it("reports a schedule kept by another computer once, not for every later slot", async () => {
+    let document: HostedSettingsDocument = owned(INSTALL)
+    const local = signedInProfile(async () => read(document))
+    local.accounts.set(TENANT_A, "proof")
+    await local.sync.signedIn(TENANT_A)
+    await local.sync.setEnabled(TENANT_A, false)
+    document = owned()
+    local.advance()
+    await local.scheduler.tick()
+    expect(local.skipped).toHaveBeenCalledExactlyOnceWith(TENANT_A, slot, otherOwner)
+    local.advance("2026-12-14T04:00:00Z")
+    await local.scheduler.tick()
+    expect(local.scheduler.list()[0]?.lastSkipped).toMatchObject({ slot: "2026-12-14T03:00:00.000Z", reason: otherOwner })
+    expect(local.skipped).toHaveBeenCalledOnce()
+    expect(local.run).not.toHaveBeenCalled()
+  })
+
+  it("runs a confirmed alternate schedule locally even with shared access pending", async () => {
+    const local = signedInProfile(async () => read({ ...owned(), tenant: { ...owned().tenant, storage } }))
+    local.accounts.set(TENANT_A, "proof")
+    local.access.storage.mockRejectedValueOnce(new Error("No access"))
+    await local.sync.signedIn(TENANT_A)
+    await expect(local.sync.assertScheduleSave(TENANT_A)).rejects.toThrow()
+    local.sync.useDifferentSetup(TENANT_A, true)
+    await local.sync.assertScheduleSave(TENANT_A)
+    local.scheduler.set({ tenantId: TENANT_A, ...schedule })
+    local.advance()
+    await local.scheduler.tick()
+    expect(local.run).toHaveBeenCalledOnce()
+  })
+
+  it.each(["local", "none", "other"])("checks the %s owner without adopting settings while sync is paused", async owner => {
+    let document: HostedSettingsDocument = owned(INSTALL)
+    const local = signedInProfile(async () => read(document))
+    local.accounts.set(TENANT_A, "proof")
+    await local.sync.signedIn(TENANT_A)
+    await local.sync.setEnabled(TENANT_A, false)
+    document = owner === "other" ? owned() : owner === "none" ? shared(120) : owned(INSTALL)
+    local.advance()
+    if (owner === "other") await expect(local.sync.assertScheduleSave(TENANT_A)).rejects.toThrow(otherOwner)
+    else await local.sync.assertScheduleSave(TENANT_A)
+    await local.scheduler.tick()
+    await local.scheduler.tick()
+    expect(local.preferences.get().retentionDays).toBe(90)
+    expect(local.sync.state(TENANT_A).enabled).toBe(false)
+    expect(local.run).toHaveBeenCalledTimes(owner === "other" ? 0 : 1)
+    if (owner !== "other") return
+    expect(local.skipped).toHaveBeenCalledExactlyOnceWith(TENANT_A, slot, otherOwner)
+    expect(local.scheduler.list()[0]).toMatchObject({ attempts: 0, lastSkipped: { slot, reason: otherOwner }, nextRunAt: null })
+    expect(local.scheduler.stored()[0]?.lastAttemptAt).toBeUndefined()
+    document = shared()
+    local.advance("2026-12-07T04:01:00Z")
+    await local.scheduler.tick()
+    expect(local.run).not.toHaveBeenCalled()
+    local.advance("2026-12-07T04:15:00Z")
+    await local.scheduler.tick()
+    expect(local.run).toHaveBeenCalledOnce()
+    expect(local.scheduler.list()[0]?.lastSkipped).toBeUndefined()
+    expect(local.sync.state(TENANT_A).otherScheduleOwnerSince).toBeUndefined()
+  })
+
+  it.each(["expired", "offline", "invalid"])("keeps a confirmed owner's Backup Reader slot after restart when the check is %s", async state => {
+    const local = signedInProfile(async () => read(owned(INSTALL), 7))
+    local.store.set("license.installId", INSTALL)
+    local.accounts.set(TENANT_A, "proof")
+    await local.sync.signedIn(TENANT_A)
+    expect(JSON.parse(local.store.get(`hostedSettings.ownership.${TENANT_A}`)!)).toMatchObject({
+      ownerInstallId: INSTALL, revision: 7, checkedAt: expect.any(String),
+    })
+    if (state === "expired") local.accounts.clear()
+    coldStart(local, async () => {
+      if (state === "invalid") return Response.json({})
+      throw new Error("Offline")
+    })
+    local.advance()
+    await local.scheduler.tick()
+    expect(local.run).toHaveBeenCalledOnce()
+    expect(local.skipped).not.toHaveBeenCalled()
+  })
+
+  it("does not reuse ownership from a different installation", async () => {
+    const local = signedInProfile(async () => read(owned(INSTALL)))
+    local.accounts.set(TENANT_A, "proof")
+    await local.sync.signedIn(TENANT_A)
+    local.store.set("license.installId", OTHER_INSTALL)
+    local.accounts.clear()
+    local.advance()
+    await local.scheduler.tick()
+    expect(local.run).not.toHaveBeenCalled()
+    expect(local.skipped).toHaveBeenCalledExactlyOnceWith(TENANT_A, slot, expect.stringContaining("could not confirm"))
+  })
+
+  it("keeps the save guard after a failed owner refresh and clears the pause on retry", async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>().mockImplementationOnce(async () => read(owned(INSTALL)))
+      .mockImplementationOnce(async () => read(owned(), 3))
+      .mockRejectedValueOnce(new Error("Offline"))
+      .mockImplementation(async () => read(shared(365), 4))
+    const local = signedInProfile(fetch)
+    local.accounts.set(TENANT_A, "proof")
+    await local.sync.signedIn(TENANT_A)
+    await local.sync.setEnabled(TENANT_A, false)
+    local.advance()
+    await local.scheduler.tick()
+    await local.sync.refreshOwner(TENANT_A)
+    expect(local.sync.state(TENANT_A).phase).toBe("error")
+    expect(() => local.sync.assertLocalSchedule(TENANT_A)).toThrow(otherOwner)
+    expect(local.scheduler.stored()[0]?.lastSkipped?.reason).toBe(otherOwner)
+    await local.sync.retry(TENANT_A)
+    expect(local.sync.state(TENANT_A)).toMatchObject({ enabled: false, sharing: true, phase: "idle" })
+    expect(local.preferences.get().retentionDays).toBe(90)
+    expect(local.scheduler.stored()[0]?.lastSkipped).toBeUndefined()
+    await local.scheduler.tick()
+    expect(local.run).toHaveBeenCalledOnce()
+  })
+
+  it("cleans up a skip left on a disabled schedule by an older version", () => {
+    const local = profile()
+    local.store.set("backup.schedules", JSON.stringify({ [TENANT_A]: { tenantId: TENANT_A, ...schedule, enabled: false,
+      since: DATE, attempts: 0, lastSkipped: { slot, reason: otherOwner } } }))
+    expect(local.scheduler.list()[0]?.lastSkipped).toBeUndefined()
+    expect(JSON.parse(local.store.get("backup.schedules")!)[TENANT_A].lastSkipped).toBeUndefined()
+  })
+
+  it("remembers a transfer confirmed at a due slot when sign-in then expires", async () => {
+    let document = owned(INSTALL)
+    const local = signedInProfile(async () => read(document, document.tenant.scheduleOwner.installId === INSTALL ? 1 : 2))
+    local.accounts.set(TENANT_A, "proof")
+    await local.sync.signedIn(TENANT_A)
+    await local.sync.setEnabled(TENANT_A, false)
+    document = owned()
+    local.advance()
+    await local.scheduler.tick()
+    expect(JSON.parse(local.store.get(`hostedSettings.ownership.${TENANT_A}`)!)).toMatchObject({ ownerInstallId: OTHER_INSTALL, revision: 2 })
+    local.accounts.clear()
+    coldStart(local, async () => { throw new Error("Offline") })
+    await local.scheduler.tick()
+    expect(local.run).not.toHaveBeenCalled()
+    expect(local.skipped).toHaveBeenCalledExactlyOnceWith(TENANT_A, slot, otherOwner)
+  })
+
+  it("records an unconfirmed slot once and catches it up after ownership is known", async () => {
+    const local = signedInProfile(async () => read(owned(INSTALL)))
+    local.store.set(`hostedSettings.mode.${TENANT_A}`, "enabled")
+    local.scheduler.set({ tenantId: TENANT_A, ...schedule })
+    local.advance()
+    await local.scheduler.tick()
+    await local.scheduler.tick()
+    expect(local.skipped).toHaveBeenCalledExactlyOnceWith(TENANT_A, slot, expect.stringContaining("could not confirm"))
+    expect(local.run).not.toHaveBeenCalled()
+    expect(local.scheduler.stored()[0]?.attempts).toBe(0)
+    local.accounts.set(TENANT_A, "proof")
+    await local.scheduler.tick()
+    expect(local.run).toHaveBeenCalledOnce()
+    expect(local.scheduler.stored()[0]?.lastSkipped).toBeUndefined()
+  })
+
+  it("preserves an unsent local schedule change during the check", async () => {
+    vi.useFakeTimers()
+    const fetch = vi.fn<typeof globalThis.fetch>(async (_url, init) => JSON.parse(String(init?.body)).action === "write" ? written(3) : read(owned(INSTALL)))
+    const local = signedInProfile(fetch)
+    local.accounts.set(TENANT_A, "proof")
+    await local.sync.signedIn(TENANT_A)
+    local.scheduler.set({ tenantId: TENANT_A, ...schedule, time: "03:30" })
+    local.sync.localChanged()
+    local.advance()
+    await local.scheduler.tick()
+    expect(local.run).not.toHaveBeenCalled()
+    expect(local.scheduler.stored()[0]).toMatchObject({ time: "03:30", attempts: 0 })
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(JSON.parse(String(fetch.mock.calls.at(-1)?.[1]?.body))).toMatchObject({ action: "write", settings: { tenant: { schedule: { time: "03:30" } } } })
+  })
+
+  it("does not reserve a slot from an old recurrence after adoption", async () => {
+    const local = signedInProfile(async () => read(owned(INSTALL)))
+    local.accounts.set(TENANT_A, "proof")
+    await local.sync.signedIn(TENANT_A)
+    coldStart(local, async () => read({ ...owned(INSTALL), tenant: { ...owned(INSTALL).tenant, schedule: { ...schedule, time: "16:00" } } }, 4))
+    local.advance()
+    await local.scheduler.tick()
+    expect(local.run).not.toHaveBeenCalled()
+    expect(local.skipped).toHaveBeenCalledExactlyOnceWith(TENANT_A, slot, expect.stringContaining("changed"))
+    expect(local.scheduler.stored()[0]).toMatchObject({ time: "16:00", attempts: 0 })
   })
 })

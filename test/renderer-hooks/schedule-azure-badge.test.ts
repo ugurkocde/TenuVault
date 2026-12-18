@@ -1,3 +1,7 @@
+import { BackupScheduler } from "../../src/main/backup/scheduler"
+import { HostedSettingsSync } from "../../src/main/hosted-settings/service"
+import { OTHER_SCHEDULE_OWNER, type HostedSettingsState } from "../../src/shared/hosted-settings"
+import { memoryStore } from "../helpers"
 import { act, createElement } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { MemoryRouter } from "react-router-dom"
@@ -8,10 +12,12 @@ vi.mock("../../src/renderer/components/ServiceBackupNotice", () => ({ ServiceBac
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 const scheduleState = vi.hoisted(() => ({ current: [] as unknown[], set: vi.fn(async () => []) }))
+const hosted = vi.hoisted(() => ({ api: undefined as object | undefined, tenantId: "aaaaaaaa-1111-4111-8111-111111111111" }))
 const licenseStatus = vi.hoisted(() => ({ current: null as unknown }))
 
 vi.mock("../../src/renderer/lib/bridge", () => ({
   bridge: {
+    get hostedSettings() { return hosted.api },
     schedules: { set: scheduleState.set },
     app: { info: async () => ({ version: "1.0.0", platform: "darwin", trayIconLoaded: true }) },
     preferences: { get: async () => ({ startAtLogin: false, keepRunningInTray: true, retentionDays: 30, autoUpdate: true, nightlyUpdates: false, autoUpdateManaged: false }), set: async () => ({}) },
@@ -31,8 +37,9 @@ vi.mock("../../src/renderer/lib/schedules", async (original) => ({
   useSchedules: () => ({ schedules: scheduleState.current, error: null, loading: false, reload: () => undefined }),
   useRefusals: () => ({ refusals: [], error: null, loading: false, reload: () => undefined }),
 }))
-vi.mock("~/contexts/TenantContext", () => ({ useTenants: () => [], useTenantOperations: () => ({}) }))
+vi.mock("~/contexts/TenantContext", () => ({ useTenants: () => hosted.api ? [{ name: "Example", credentials: { tenantId: hosted.tenantId } }] : [], useTenantOperations: () => ({}) }))
 
+import { HostedSettingsCard } from "../../src/renderer/components/HostedSettingsCard"
 import { BackupSchedulePanel } from "../../src/renderer/components/BackupSchedulePanel"
 
 const roots: Root[] = []
@@ -41,7 +48,8 @@ afterEach(() => {
   document.body.replaceChildren()
   licenseStatus.current = null
   scheduleState.current = []
-  scheduleState.set.mockClear()
+  hosted.api = undefined
+  scheduleState.set.mockReset()
   vi.useRealTimers()
 })
 
@@ -106,4 +114,79 @@ it.each(["daily", "weekly"] as const)("confirms a paused %s Azure switch without
   await act(async () => confirm.click())
   expect(scheduleState.set).not.toHaveBeenCalled()
   expect(onStorageChange).toHaveBeenCalledWith(tenant, { kind: "local" })
+})
+
+it("shows a skipped slot and a way to manage ownership without promising upcoming runs", async () => {
+  licenseStatus.current = statusFor("pro")
+  const reason = "Paused: another computer runs this tenant's schedule"
+  scheduleState.current = [{ tenantId: "tenant", frequency: "daily", enabled: true, time: "02:00", since: "2026-11-01T00:00:00Z",
+    attempts: 0, nextRunAt: null, lastSkipped: { slot: "2026-12-01T02:00:00Z", reason } }]
+  await azureRadio()
+  expect(document.body.textContent).toContain(reason)
+  expect(document.body.textContent).toContain("Last skipped backup")
+  expect(document.body.textContent).not.toContain("Upcoming backups on this computer")
+  expect(document.querySelector('a[href*="section=transfer&tenant=tenant"]')).toBeTruthy()
+})
+
+it.each(["refresh", "stop sharing"])("unlocks the saved schedule through the %s controls while sync stays off", async action => {
+  const { tenantId } = hosted
+  const store = memoryStore()
+  const since = "2026-12-01T01:00:00Z"
+  store.set(`hostedSettings.mode.${tenantId}`, "enabled")
+  store.set(`hostedSettings.otherScheduleOwnerSince.${tenantId}`, since)
+  // A previous version stamped the skip after disabling this schedule.
+  store.set("backup.schedules", JSON.stringify({ [tenantId]: { tenantId, frequency: "weekly", weekday: 1, enabled: false,
+    time: "02:00", since, attempts: 0, lastSkipped: { slot: since, reason: OTHER_SCHEDULE_OWNER } } }))
+  const scheduler = new BackupScheduler(store, vi.fn(), () => { scheduleState.current = scheduler.stored() })
+  scheduleState.current = scheduler.stored()
+  const listeners = new Set<(state: HostedSettingsState) => void>()
+  const prepare = vi.fn()
+  const request = vi.fn(async (_identity: unknown, { action }: { action: string }) => action === "delete"
+    ? { kind: "disabled" as const, revision: 3 }
+    : { kind: "read" as const, revision: 3, updatedAt: since, settings: { app: {}, tenant: { schedule: null } } })
+  const sync = new HostedSettingsSync({
+    store, client: { request }, account: () => "profile",
+    identity: async () => ({ installId: tenantId, publicClientProof: "proof", appVersion: "1", os: "win32" }),
+    clearSkipped: id => scheduler.clearSkipped(id), setRetention: vi.fn(), capture: vi.fn(), prepare, applied: vi.fn(),
+    changed: state => listeners.forEach(listener => listener(state)),
+  })
+  hosted.api = {
+    state: async () => sync.state(tenantId),
+    onApplied: () => vi.fn(),
+    onChanged: (listener: (state: HostedSettingsState) => void) => {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
+    setEnabled: sync.setEnabled.bind(sync), refreshOwner: sync.refreshOwner.bind(sync), stopSharing: sync.stopSharing.bind(sync),
+  }
+  const root = createRoot(document.body.appendChild(document.createElement("div")))
+  roots.push(root)
+  await act(async () => root.render(createElement(MemoryRouter, null,
+    createElement(HostedSettingsCard, { active: true }), createElement(BackupSchedulePanel, { tenantId, tenantName: "Example" }))))
+  const button = (label: string) => [...document.querySelectorAll("button")].find(node => node.textContent === label)!
+  const checkbox = [...document.querySelectorAll("label")].find(node => node.textContent?.includes("Back up Example automatically"))!.querySelector("input")!
+  expect(checkbox.disabled).toBe(true)
+  expect(document.body.textContent).toContain("select “Run the schedule here instead”")
+  expect(document.body.textContent).not.toContain("turn sync on to take over")
+  expect(() => sync.assertLocalSchedule(tenantId)).toThrow("Run the schedule here instead")
+  await act(async () => document.querySelector<HTMLElement>('#hosted-settings [role="switch"]')!.click())
+  expect(checkbox.disabled).toBe(true)
+  expect(button("Save").disabled).toBe(true)
+  expect(() => sync.assertLocalSchedule(tenantId)).toThrow("turn sync on to take over")
+  if (action === "refresh") await act(async () => button("Check schedule owner").click())
+  else {
+    await act(async () => button("Stop sharing for everyone…").click())
+    await act(async () => button("Stop sharing").click())
+  }
+  expect(request.mock.calls.map(([, body]) => body.action)).toEqual([action === "refresh" ? "read" : "delete"])
+  expect(prepare).not.toHaveBeenCalled()
+  expect(sync.state(tenantId)).toMatchObject({ enabled: false, sharing: action === "refresh" })
+  expect(scheduler.stored()[0]?.lastSkipped).toBeUndefined()
+  expect(document.body.textContent).not.toContain(OTHER_SCHEDULE_OWNER)
+  expect(checkbox.disabled).toBe(false)
+  await act(async () => checkbox.click())
+  expect(button("Save").disabled).toBe(false)
+  await act(async () => button("Save").click())
+  expect(scheduleState.set).toHaveBeenCalledWith(expect.objectContaining({ tenantId, enabled: true }))
+  await sync.assertScheduleSave(tenantId)
 })
