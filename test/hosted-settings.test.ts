@@ -657,6 +657,39 @@ describe("shared retention", () => {
     expect(writes.map(({ settings }) => settings.app.preferences.retentionDays).sort()).toEqual([30, 365])
   })
 
+  it("remembers Keep my period across two tenants and restarts until either period changes", async () => {
+    const days = { a: 30, b: 365 }
+    const fetch = vi.fn<typeof globalThis.fetch>(async (_url, init) => {
+      const { publicClientProof } = JSON.parse(String(init?.body))
+      return read(shared(publicClientProof === "a" ? days.a : days.b))
+    })
+    const local = signedInProfile(fetch)
+    local.accounts.set(TENANT_A, "a")
+    local.accounts.set(TENANT_B, "b")
+    await local.sync.signedIn(TENANT_A)
+    await local.sync.signedIn(TENANT_B)
+    local.sync.resolveRetention(TENANT_A, { localDays: 365, sharedDays: 30 }, "keep")
+    await local.sync.sync(TENANT_B)
+    await local.sync.sync(TENANT_A)
+    expect(local.sync.state(TENANT_A).retentionReview).toBeUndefined()
+    const cold = coldStart(local, fetch)
+    await cold.signedIn(TENANT_B)
+    await cold.signedIn(TENANT_A)
+    expect(cold.state(TENANT_A).retentionReview).toBeUndefined()
+    days.b = 30
+    await cold.sync(TENANT_B)
+    expect(cold.state(TENANT_B).retentionReview).toEqual({ localDays: 365, sharedDays: 30 })
+    expect(cold.state(TENANT_A).retentionReview).toBeUndefined()
+    days.a = 60
+    await cold.sync(TENANT_A)
+    expect(cold.state(TENANT_A).retentionReview).toEqual({ localDays: 365, sharedDays: 60 })
+    cold.resolveRetention(TENANT_A, { localDays: 365, sharedDays: 60 }, "keep")
+    days.b = 730
+    await cold.sync(TENANT_B)
+    expect(cold.state(TENANT_A).retentionReview).toEqual({ localDays: 730, sharedDays: 60 })
+    expect(fetch.mock.calls.every(([, init]) => JSON.parse(String(init?.body)).action === "read")).toBe(true)
+  })
+
   it("checks retention at apply time and refuses an outdated approval", async () => {
     const local = signedInProfile(async () => read(shared(60)))
     const apply = await local.prepare(TENANT_A, shared(60), INSTALL)
