@@ -3,38 +3,88 @@ title: "Work with other admins in one tenant"
 description: Let several Microsoft tenant admins share one TenuVault setup for a tenant, with one app registration, one Azure storage account and the same backups, policies and restores for everyone.
 ---
 
+Available in TenuVault 0.7.0. Until 0.7.0 is released as stable, it is in nightly builds only.
+
 Several admins can use TenuVault for the same tenant, each on their own computer and with their own sign-in. When the tenant's backups are in an Azure storage account, every admin sees, compares and restores the same backups, with no key to hand over. This page lists what the admins share and what stays on each computer.
 
 ## Share a schedule on one Windows computer
 
-In 0.7.0, Pro and MSP operators can manage one tenant schedule from separate Windows profiles. The optional service runs while everyone is signed out. Each operator still signs in personally for manual actions and restores. Limit the operator group to people trusted to change the schedule and export the service recovery key.
+Pro and MSP operators can manage one tenant schedule from separate Windows profiles. The optional service runs while everyone is signed out. Each operator signs in personally for manual actions and restores.
 
-### Install the tenant service
+:::caution[Choose a dedicated operator group]
+Operators can export the service recovery key and change the schedule. Add only trusted administrators to a dedicated Windows group. Never use a broad built-in group, Domain Users or Domain Computers.
+:::
+
+### 1. Check prerequisites
 
 Install TenuVault for all users under `Program Files`. Reserve **512 MiB per tenant** for the private app copy and **512 MiB extra per machine** to stage one update at a time. Allow additional space for backups, queued copies and logs.
 
 The release installer script is signed. If your organization enforces AllSigned, trust the publisher for both the installing administrator and SYSTEM. Application control must allow the signed script to run in Full Language mode. Constrained Language Mode blocks the Windows access control and file operations it uses.
 
-In elevated Windows PowerShell, open the installation's `resources\managed` directory. Supply the actual tenant ID and trusted Windows group. The following example uses local encrypted primary storage and an existing secondary folder.
+### 2. Install the tenant service
+
+In elevated Windows PowerShell, open the installation's `resources\managed` directory. Enter the tenant ID and the name of your dedicated Windows group. Choose one installation command below.
 
 ```powershell
 $tenant = Read-Host 'Tenant ID'
-.\Install-TenuVaultService.ps1 -TenantId $tenant -OperatorGroup 'CONTOSO\Backup Operators' -SecondaryFolder 'E:\Offsite'
+$group = Read-Host 'Windows operator group'
 ```
 
-* Omit `-SecondaryFolder` to run without secondary copies. For S3, replace that argument with `-S3Bucket`, `-S3Region`, `-S3AccountId` and `-S3Prefix`. Optionally supply `-S3KmsKey`, `-AwsProfile` and `-AwsConfigFile`. Use an administrator-controlled config under Program Files and credentials available to the service, such as a workload role. An interactive user's AWS profile is separate. See [Secondary copies](/settings/#secondary-copies).
-* Grant the virtual account `NT SERVICE\TenuVaultBackup-<tenant-guid>` read and modify rights to the secondary folder. For a UNC share, grant share and file permissions to the domain computer account. Mapped user drives are unavailable when signed out.
-* To share live history, use `-AzureStorageAccount` with the same storage account in each profile. Provision the containers and grant the application's Backup Reader access to read and create blobs. The service cannot prune Azure backups. Connected desktops keep the longer of the personal and shared retention periods. Either setting can keep all backups. Cleanup waits during a temporary service outage, a run or a pending read from any copy destination. Removing the service or losing operator access disconnects this profile on the next check. Use **Disconnect** to stop checking shared retention and schedule conflicts in this profile. The shared schedule keeps running. Align retention separately on desktops that have never connected to the service.
-* Without Azure, service backups live in the protected `Backups` directory under `%ProgramData%\TenuVaultBackup-<tenant-guid>`. Operators can read the encrypted files. For a local copy, import the service recovery key and use **Copy service history**. This verifies the copied files. Repeat to pick up later runs. Keep the desktop's own recovery key before importing another key.
+**Local storage with an optional secondary folder**
 
-### Enroll and hand off
+```powershell
+.\Install-TenuVaultService.ps1 -TenantId $tenant `
+  -OperatorGroup $group -SecondaryFolder 'E:\Offsite'
+```
 
-1. Open **Settings** > **Storage and recovery** > **Shared administration**. Connect to the service. Save a paused policy with the intended workloads and scope. This publishes the desktop app registration for other operators.
+Use an existing folder. Omit `-SecondaryFolder` to skip secondary copies.
+
+**Amazon S3 secondary copies**
+
+```powershell
+.\Install-TenuVaultService.ps1 -TenantId $tenant `
+  -OperatorGroup $group -S3Bucket 'example-archive' `
+  -S3Region 'eu-west-1' -S3AccountId '123456789012' -S3Prefix "daily/$tenant"
+```
+
+Replace the example bucket, region, account ID and prefix. Optional parameters are `-S3KmsKey`, `-AwsProfile` and `-AwsConfigFile`. Use an existing config file under Program Files. Administrators or Windows must control the file and its parent folders.
+
+**Azure primary storage**
+
+```powershell
+.\Install-TenuVaultService.ps1 -TenantId $tenant `
+  -OperatorGroup $group -AzureStorageAccount 'examplestorage'
+```
+
+Replace the example account with the same account used in each desktop profile to share live history. You can add the folder or S3 options above.
+
+### 3. Grant storage access
+
+* **Folder**. Grant `NT SERVICE\TenuVaultBackup-<tenant-guid>` read and modify rights to the secondary folder. For a UNC share, grant share and file permissions to the domain computer account. Mapped user drives are unavailable when signed out.
+* **S3**. Give the service credentials, such as a workload role, with read and write access to the prefix. An interactive user's AWS profile is separate. See [Secondary copies](/settings/#secondary-copies).
+* **Azure**. Provision the containers and grant the application's Backup Reader access to read and create blobs. The service cannot prune Azure backups.
+
+### 4. Enroll the first operator
+
+1. Open **Settings** > **Storage and recovery** > **Shared administration** and connect. Save a paused policy with the intended workloads and scope. This publishes the desktop app registration for other operators. Save again after changing the registration or tenant name.
 2. Save the service recovery key separately from the backups. Save the public certificate, upload it to the read-only Backup Reader registration and verify its client ID with Microsoft. The service keeps its own private key.
 3. Pause personal schedules in each profile and check Azure Automation for duplicate runs. Set the time, time zone and retention. Enable the approved destination if desired. Saving with copies enabled writes and reads back a small `.check` file. Enable the shared schedule and save.
-4. The next operator selects **Join this computer’s shared setup**, enters the tenant ID and signs in. Reload shared settings before editing. A stale revision cannot overwrite a colleague's changes.
 
-The service needs a valid signed entitlement. Open a licensed, connected desktop periodically to renew it. Review the displayed expiry and last result. After an interrupted run, check storage before starting a replacement. Later scheduled slots continue automatically.
+### 5. Verify the schedule and hand off
+
+Reload shared settings. Check the service licence expiry and, after the first scheduled run, **Last successful backup**. A recent service check alone does not confirm a backup. Open a licensed, connected desktop periodically to renew the licence. Review **Recent service operations** for changes by Windows SID. After an interrupted run, check storage before starting a replacement. Later scheduled slots continue automatically.
+
+The next operator selects **Join this computer’s shared setup**, enters the tenant ID and signs in. Reload shared settings before editing. A stale revision cannot overwrite a colleague's changes.
+
+**Local history**. Without Azure, service backups live under `%ProgramData%\TenuVaultBackup-<tenant-guid>\Backups`. Operators can read the encrypted files. Save the desktop's own recovery key before importing the service recovery key. Choose **Copy service history** to verify and copy the backups into this profile. Repeat to pick up later runs.
+
+**Retention**. Connected desktops keep the longer of the personal and shared Azure retention periods. Either setting can keep all backups. Cleanup waits during a temporary service outage, a run or a pending read from any copy destination. After 24 unsuccessful source reads, automatic retries stop and retention stays paused. Check access, then retry or explicitly discard unfinished copies. Removing the service or losing operator access disconnects this profile on the next check. Use **Disconnect** to stop checking shared retention and schedule conflicts in this profile. The shared schedule keeps running. Align retention separately on desktops that have never connected to the service.
+
+### Keep a recovery index
+
+After a verified copy, choose **Save service recovery index** in **Shared administration** or **Save recovery index** in **Secondary copies** for desktop backups. Save a fresh index after new copies and before changing or disabling a destination. Each JSON file lists the current destination and its verified backup IDs, UTC capture dates and exact `.tvc` catalog names. It contains no recovery key.
+
+Include both files in your recovery plan. Store the index off the computer in a protected location separate from the key and backups. On a replacement computer, import the matching recovery key. For S3, choose **Recover from Amazon S3**, enter the destination details from the index and paste the catalog name for the capture you want. Check the capture date before importing. No bucket listing permission is needed.
 
 ### Upgrade or remove
 
