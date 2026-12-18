@@ -275,7 +275,7 @@ function LicenseBanner() {
       <BannerLink tone="neutral" icon={<Sparkles className="h-4 w-4" />} onDismiss={() => void dismiss()} dismissing={dismissing}>
         {status.tenantTrialsEnabled && status.tenants.some(t => t.signedIn && !t.entitled && organizationLicenseRefusal(t))
           ? "You are on Community, the free plan. This tenant has an organization license that this sign-in cannot use. Open License to see how to use it."
-          : <>You are on Community, the free plan. {status.tenantTrialsEnabled ? "Try Pro free with no card or email" : "Try Pro free for 30 days with no card"}, or add your license key.</>}
+          : <>You are on Community, the free plan. {status.tenantTrialsEnabled ? "Try Pro free with no card or email, or add your license key." : status.trialHealthUnavailable ? "Could not check trial availability. Open License to retry." : "Open License to compare plans or add your license key."}</>}
       </BannerLink>
     )
   }
@@ -543,7 +543,7 @@ export function DesktopLayout() {
 
   const linkClass = (active: boolean, nested = false) =>
     cn(
-      // 32px rows, sized for a pointer, so the grouped list fits the default 920px tall window. No colour
+      // Shorter windows use compact rows in desktop.css. No colour
       // transition: a row that becomes the open page takes its fill and white label at once, so the label
       // never passes through a shade that matches its background. Hover motion is the sliding pill's job.
       "flex min-h-8 items-center gap-3 rounded-full px-4 py-1.5 text-sm font-medium",
@@ -620,7 +620,7 @@ export function DesktopLayout() {
       ) : (
       <aside className="tv-sidebar fixed bottom-3 left-3 top-3 z-40 flex w-[16.75rem] flex-col rounded-3xl bg-card shadow-[0_1px_2px_rgba(22,21,20,0.04)]">
         <div className="tv-traffic-light-row" aria-hidden="true" />
-        <div className="flex items-center gap-3 px-5 pb-3 pt-4">
+        <div className="tv-brand flex items-center gap-3 px-5 pb-3 pt-4">
           <BrandMark className="size-9" />
           <div className="text-lg font-semibold tracking-tight text-foreground">TenuVault</div>
         </div>

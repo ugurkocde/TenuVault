@@ -1,11 +1,13 @@
 import { failWorker } from "./managed-backup/entry"
+import { saveRecoveryIndex, saveServiceKey } from "./managed-backup/export"
 import { launchWorker } from "./managed-backup/launch"
 import { folderTarget } from "./managed-backup/targets"
 import { reviewStoredCopy } from "./managed-backup/copies"
 import { managedKey, ManagedConnections } from "./managed-backup/client"
+import { parseBackupName } from "../shared/intune/backup-names"
 import { BlobWriter } from "./backup/blob-writer"
-import { DesktopCopies, checkedS3 } from "./managed-backup/desktop"
-import type { CopyAction, CopyLocation, ManagedAction } from "../shared/managed-backup"
+import { DesktopCopies, checkedS3, copyHoldAlerts } from "./managed-backup/desktop"
+import { unfinishedCopies, type CopyAction, type CopyLocation, type ManagedAction } from "../shared/managed-backup"
 import { resolveBundledMcpBridgePath, type McpBridgeChannelName } from "./mcp/bridge-path"
 import { mcpIsAllowedInstallDeeplink } from "./mcp/client-detect"
 import { mcpDefaultExecFileRunner, mcpIsSupportedClientId } from "./mcp/client-install"
@@ -822,7 +824,13 @@ async function bootstrap(): Promise<void> {
     },
   })
   const destinations = new Map<string, string>()
-  const deliverCopies = (tenant: string) => copies.deliver(tenant.toLowerCase()).catch(() => {
+  const checkCopyHold = copyHoldAlerts((tenant, shared) => {
+    notifyAndOpen("Copies are failing, retention is paused",
+      (tenantProfile(tenant)?.name ?? "This tenant") + " · Open Storage and recovery and review " + (shared ? "Shared administration." : "Secondary copies."))
+  })
+  const deliverCopies = (tenant: string) => copies.deliver(tenant.toLowerCase()).finally(() => {
+    checkCopyHold(tenant, false, copies.status(tenant.toLowerCase()))
+  }).catch(() => {
     console.warn("[secondary] Delivery pending. Check Storage and recovery.")
   })
   const engine = new BackupEngine({
@@ -1523,7 +1531,7 @@ async function bootstrap(): Promise<void> {
       failedAttempts.record({ tenantId, trigger, slot, message: refused })
       return { status: "Failed" as const, message: refused }
     }
-    const accessBlocker = azureBackupBlocker(tenantId, profile.storageAccountName)
+    const accessBlocker = azureBackupBlocker(tenantId, profile.storageAccountName, trigger === "scheduled")
     if (accessBlocker) return { status: "Failed" as const, message: accessBlocker }
     // A slot caught up well after its time (TenuVault was not running) says so first. Only the
     // first attempt of the slot reports it; retries of the same slot do not.
@@ -1587,7 +1595,10 @@ async function bootstrap(): Promise<void> {
       return
     }
     notifyAndOpen("Paused: Azure storage needs Pro", `${tenantProfile(tenantId)?.name ?? "This tenant"}: Open TenuVault to switch to local backups. Existing Azure backups are kept.`)
-  }, tenantId => engine.hasLargeTypes(tenantId, scopes.get(tenantId).scope), tenantId => hostedSettings.canRunSchedule(tenantId))
+  }, tenantId => engine.hasLargeTypes(tenantId, scopes.get(tenantId).scope), (tenantId, blocked) => hostedSettings.canRunSchedule(tenantId, blocked), (tenantId, slot, reason) => {
+    refusals.record({ tenantId, tenantName: tenantProfile(tenantId)?.name ?? "This tenant", trigger: "scheduled", slot, reason })
+    finishRunWork(emitLateBackup(featureDeps, tenantId, slot, { skipReason: reason }).catch(() => undefined))
+  })
 
   const tray = new AppTray({
     open: showWindow,
@@ -1664,14 +1675,8 @@ async function bootstrap(): Promise<void> {
       const current = await managed.connectedStatus(id, license.entitlementToken(id))
       if (current?.policy?.schedule.enabled) throw new Error("Pause the shared schedule before enabling a personal schedule.")
     }
-    const current = scheduler.list().find((saved) => saved.tenantId === schedule.tenantId.toLowerCase())
-    const shared = hostedSettings.state(schedule.tenantId)
-    if (schedule.enabled && (shared.needsAccess || shared.alternate)) {
-      throw new Error("Check access to the shared setup before enabling the schedule in this profile.")
-    }
-    if (schedule.enabled && shared.otherScheduleOwnerSince) {
-      throw new Error("Take ownership of the shared schedule in Settings before turning it on here.")
-    }
+    if (schedule.enabled) await hostedSettings.assertScheduleSave(id)
+    const current = scheduler.list().find((saved) => saved.tenantId === id)
     scheduler.set(prepareScheduleInput(schedule, license.plan(schedule.tenantId), current))
     return scheduler.list()
   }))
@@ -1905,7 +1910,8 @@ async function bootstrap(): Promise<void> {
       pause: (input) => { scheduler.set(input) },
       // The plan rule of the schedule settings, checked as an enabled schedule so a paused one gets it too;
       // the reviewed values are then saved as they are.
-      set: (input) => {
+      set: (input, hosted) => {
+        if (!hosted && input.enabled) hostedSettings.assertLocalSchedule(input.tenantId)
         const current = scheduler.stored().find((schedule) => schedule.tenantId === input.tenantId.toLowerCase())
         prepareScheduleInput({ ...input, enabled: true }, license.plan(input.tenantId), current)
         return scheduler.set(input)
@@ -1954,8 +1960,8 @@ async function bootstrap(): Promise<void> {
     } catch { /* Without an Azure authorization response the role is unconfirmed. */ }
     return "unknown"
   }
-  function azureBackupBlocker(tenant: string, account: string) {
-    if (isGuid(tenant) && !isLocalAccount(account)) return hostedSettings.azureBackupBlocker(tenant)
+  function azureBackupBlocker(tenant: string, account: string, scheduled = false) {
+    if (isGuid(tenant) && !isLocalAccount(account)) return hostedSettings.azureBackupBlocker(tenant, scheduled ? account : undefined)
   }
   const appearanceKey = RENDERER_STORAGE_PREFIX + APPEARANCE_STORAGE_KEY
   const getAppearance = (): AppearanceSetting => {
@@ -1971,6 +1977,8 @@ async function bootstrap(): Promise<void> {
   const hostedSettings = new HostedSettingsSync({
     store: appStore,
     client: hostedClientApi,
+    clearSkipped: tenant => scheduler.clearSkipped(tenant),
+    setRetention: (retentionDays) => preferences.set({ retentionDays }),
     account: (tenant) => {
       const account = accounts.get(tenant)
       return account ? JSON.stringify([account.clientId, account.homeAccountId]) : null
@@ -2035,6 +2043,7 @@ async function bootstrap(): Promise<void> {
   })
   handleTrusted("hostedSettings:state", (_event, tenant) => hostedSettings.state(tenant))
   handleTrusted("hostedSettings:setEnabled", (_event, tenant, enabled) => hostedSettings.setEnabled(tenant, enabled))
+  handleTrusted("hostedSettings:refreshOwner", (_event, tenant) => hostedSettings.refreshOwner(tenant))
   handleTrusted("hostedSettings:sync", (_event, tenant) => hostedSettings.sync(tenant))
   handleTrusted("hostedSettings:retry", (_event, tenant) => hostedSettings.retry(tenant))
   const onboardingWaiting = new Set<string>()
@@ -2069,6 +2078,7 @@ async function bootstrap(): Promise<void> {
       return {}
     }
   })
+  handleTrusted("hostedSettings:resolveRetention", (_event, tenant, review, decision) => hostedSettings.resolveRetention(tenant, review, decision))
   handleTrusted("hostedSettings:claimSchedule", (_event, tenant, confirm) => {
     if (confirm !== true) throw new Error("Confirm the schedule should move to this profile.")
     return hostedSettings.claimSchedule(tenant)
@@ -2580,6 +2590,7 @@ async function bootstrap(): Promise<void> {
     const period = license.trialUsagePeriod(tenant.toLowerCase())
     return period ? trialUsage(tenant.toLowerCase(), period.since, period.until, license.trialUsageTally(tenant.toLowerCase())) : null
   })
+  handleTrusted("license:retryTrialHealth", () => license.checkTrialHealth(true))
   handleTrusted("license:status", licenseStatusHandler(license, currentLicenseStatus))
   handleTrusted("license:refresh", () => withStatus(refreshAndRenew))
   handleTrusted("license:setKey", (_event, key: unknown) => {
@@ -2774,6 +2785,10 @@ async function bootstrap(): Promise<void> {
       const current = scheduler.stored().find(item => item.tenantId.toLowerCase() === id)
       if (current?.enabled && action.policy.schedule.enabled) throw new Error("Pause the personal schedule for this tenant before enabling its shared schedule.")
     }
+    if (action.action === "index") {
+      await saveRecoveryIndex(mainWindow!, id, true, async before => (await send({ action: "index", before })).index, saveLabDownload)
+      return (await send({ action: "read" })).status
+    }
     if (action.action === "history") {
       const current = (await send({ action: "read" })).status
       if (current.account !== localStorageAccountName(id) || current.running || !process.env.ProgramData) throw new Error("Check service storage and wait for the backup to finish.")
@@ -2795,17 +2810,16 @@ async function bootstrap(): Promise<void> {
       } finally { importingArchive = false }
       return current
     }
-    if (action.action === "certificate" || action.action === "recovery") {
-      const recovery = action.action === "recovery"
+    if (action.action === "recovery") return saveServiceKey(mainWindow!, id, send)
+    if (action.action === "certificate") {
       const result = await dialog.showSaveDialog(mainWindow!, {
-        title: recovery ? "Save the service recovery key in a protected location" : "Save the public Backup Reader certificate",
-        defaultPath: recovery ? "TenuVault-service-recovery-" + id + ".txt" : "TenuVault-service-" + id + ".cer",
+        title: "Save the public Backup Reader certificate",
+        defaultPath: "TenuVault-service-" + id + ".cer",
       })
       if (result.canceled || !result.filePath) return (await send({ action: "read" })).status
       const response = await send(action)
       if (!response.file) throw new Error("The service returned no file.")
       await writeSelectedFile(result.filePath, response.file, { mode: 0o600 })
-      if (recovery) return (await send({ action: "saved" })).status
       return response.status
     }
     if (action.action === "discard") {
@@ -2826,23 +2840,28 @@ async function bootstrap(): Promise<void> {
     if (process.platform !== "win32" || __TV_LAB_BUILD__) return
     for (const id of connectedTenantIds()) {
       if (!isGuid(id)) continue
-      await managed.connectedStatus(id, license.entitlementToken(id)).catch(() => undefined)
+      await managed.connectedStatus(id, license.entitlementToken(id))
+        .then(status => checkCopyHold(id, true, status?.copies)).catch(() => undefined)
     }
   }
   handleTrusted("backups:copies", async (_event, tenant: unknown, action: CopyAction) => {
     const id = connectedTenant(tenant).toLowerCase()
     if (!isGuid(id)) throw new Error("Connect a tenant first.")
     if (action.action === "status") return copies.status(id)
+    if (action.action === "index") {
+      await saveRecoveryIndex(mainWindow!, id, false, async before => copies.recoveryPage(id, before), saveLabDownload)
+      return copies.status(id)
+    }
     if (action.action === "abandon") {
       const current = copies.config(id)
       if (!current) return copies.status(id)
-      const pending = copies.status(id).pending
+      const pending = unfinishedCopies(copies.status(id))
       const choice = await dialog.showMessageBox(mainWindow!, { type: "warning", title: "Stop secondary copies",
         message: "Discard " + pending + " pending copies for " + id + "?",
         detail: "This removes the encrypted queue from this computer and stops future transfers. Already delivered objects and your primary backups are kept.",
         buttons: ["Cancel", "Discard and stop"], cancelId: 0, defaultId: 0 })
       if (choice.response === 1) {
-        if (engine.liveRuns(id).length || copies.status(id).pending !== pending) throw new Error("The queue changed. Review it again.")
+        if (engine.liveRuns(id).length || unfinishedCopies(copies.status(id)) !== pending) throw new Error("The queue changed. Review it again.")
         copies.abandon(id, current.id)
       }
       return copies.status(id)
@@ -2861,7 +2880,7 @@ async function bootstrap(): Promise<void> {
         if ("close" in archive && typeof archive.close === "function") close = archive.close as () => void
         const confirm = async () => (await dialog.showMessageBox(mainWindow!, { type: "warning", title: "Recover secondary copy",
           message: "Import " + archive.backupId + " to encrypted local storage?",
-          detail: "Tenant " + id + "\n" + archive.count + " snapshots. This does not change Microsoft Intune." + ("path" in archive ? " Import reads the archive a second time and may incur storage transfer costs." : ""),
+          detail: "Captured " + new Date(parseBackupName(archive.backupId)!.timestamp).toLocaleString() + "\nTenant " + id + "\n" + archive.count + " snapshots. This does not change Microsoft Intune." + ("path" in archive ? " Import reads the archive a second time and may incur storage transfer costs." : ""),
           buttons: ["Cancel", "Import locally"], defaultId: 0, cancelId: 0 })).response === 1
         if ("path" in archive) {
           if (await confirm()) {

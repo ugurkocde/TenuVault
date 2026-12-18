@@ -410,7 +410,7 @@ export default function BackupRestorePage() {
         ))}
       </nav>
 
-      <div className="flex flex-wrap items-center gap-3">
+      {activeTab !== "schedule" && <div className="flex flex-wrap items-center gap-3">
         <label htmlFor="backup-service" className="text-sm font-medium text-gray-700">Service</label>
         <select id="backup-service" value={service} disabled={restoreRunning} aria-describedby={restoreRunning ? "backup-service-locked" : undefined} onChange={event => setService(event.target.value)} className="h-10 rounded-full border border-border bg-card px-4 text-sm text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring">
           <option value="all">All</option>
@@ -418,7 +418,7 @@ export default function BackupRestorePage() {
         </select>
         {restoreRunning && <p id="backup-service-locked" className="text-sm text-gray-500">Service cannot be changed while a restore is running.</p>}
         <p className="text-sm text-gray-500">Filters contents and type lists. Backup runs, totals and downloads cover the whole backup.</p>
-      </div>
+      </div>}
 
       {activeTab !== "schedule" && selectedTenant?.credentials && <ServiceBackupNotice tenantId={selectedTenant.credentials.tenantId} />}
 

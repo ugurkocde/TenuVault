@@ -66,7 +66,7 @@ export function TrialOfferCard({ tenantId }: { tenantId: string }) {
     if (feedback?.tenantId === id && feedback.kind === "error" && !hidden?.includes(id)) return notice(`${feedback.text} You can try again later on the License page.`, "alert")
     return null
   }
-  const days = status?.tenantTrialPolicy?.days ?? 14
+  const days = status?.tenantTrialPolicy?.days
   const error = feedback?.tenantId === id && feedback.kind === "error" ? feedback.text : ""
   return <section aria-labelledby="trial-offer-title" className="overflow-hidden rounded-3xl border border-gray-200 bg-white">
     <div className="tv-trial-header flex flex-col gap-4 px-6 py-5 lg:flex-row lg:items-center lg:justify-between">
@@ -74,7 +74,7 @@ export function TrialOfferCard({ tenantId }: { tenantId: string }) {
         <span className="flex size-11 shrink-0 items-center justify-center rounded-2xl border border-blue-100 bg-white text-blue-700" aria-hidden="true"><Sparkles className="size-5" /></span>
         <div className="min-w-0">
           {/* A tenant whose trial already runs on another installation joins it at its end date, so the length is a maximum. */}
-          <h2 id="trial-offer-title" className="text-xl font-medium text-gray-900">Try Pro free for up to {days} days on this tenant</h2>
+          <h2 id="trial-offer-title" className="text-xl font-medium text-gray-900">Try Pro free{days ? ` for up to ${days} ${days === 1 ? "day" : "days"}` : ""} on this tenant</h2>
           <p className="mt-1 text-sm text-gray-600">
             Pro adds daily backups, full restore, replace in place, drift revert, Azure storage, the audit log and white-label PDF reports.
             Nothing in Community changes. {TRIAL_OFFER_END}

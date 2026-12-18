@@ -21,7 +21,7 @@ import { toast } from "../lib/toast"
 /** All connected tenants at a glance: sign-in, license, storage, schedule and last backup. */
 export default function OverviewPage() {
   const tenants = useTenants()
-  const { schedules, error: schedulesError } = useSchedules()
+  const { schedules, error: schedulesError, loading: schedulesLoading } = useSchedules()
   const { status } = useLicense()
   const { setSelectedTenantId } = useSelectedTenant()
   const { addJob } = useBackupProgress()
@@ -57,7 +57,10 @@ export default function OverviewPage() {
   // A failed read leaves its count unknown, never zero.
   const signedInCount = accountsError ? null : tenantIds.filter((id) => accounts.some((a) => a.tenantId === id)).length
   const licensedCount = tenantIds.filter((id) => tenantPlan(tenantLicense(status, id))).length
-  const scheduledCount = schedulesError ? null : tenantIds.filter((id) => schedules.some((s) => s.tenantId === id && s.enabled)).length
+  const runningCount = tenantIds.filter(id => schedules.some(s => s.tenantId === id && s.enabled && !s.pausedReason && !s.lastSkipped)).length
+  const paused = tenants.filter(tenant => schedules.some(s => s.tenantId === tenant.credentials?.tenantId?.toLowerCase() &&
+    (s.lastSkipped || (s.enabled && s.pausedReason))))
+  const openSchedule = (tenant: Tenant) => open(tenant, "/portal/backup?tab=schedule")
 
   return (
     <div className="mx-auto max-w-[1600px] space-y-6 p-6 lg:p-8">
@@ -96,7 +99,6 @@ export default function OverviewPage() {
         {([
           ["Signed in", signedInCount],
           ["Licensed", licensedCount],
-          ["Automatic backups on", scheduledCount],
         ] as Array<[string, number | null]>).map(([label, count]) => (
           <Tile key={label} className="justify-between">
             <TileLabel>{label}</TileLabel>
@@ -105,6 +107,22 @@ export default function OverviewPage() {
             </p>
           </Tile>
         ))}
+        <Tile className="justify-between">
+          <TileLabel>Automatic backups</TileLabel>
+          {schedulesError || schedulesLoading ? <p className="mt-3 text-lg">{schedulesError ? "Unknown" : "Loading…"}</p> : (
+            <div className="mt-3 text-base text-gray-900">
+              <p><span className="text-4xl font-light tabular-nums">{runningCount}</span> running schedule{runningCount === 1 ? "" : "s"}</p>
+              {paused.length === 0 ? <p className="text-gray-500">0 paused</p> : paused.length === 1 ? (
+                <button type="button" className="text-amber-700 underline underline-offset-2" onClick={() => openSchedule(paused[0]!)}>1 paused · {paused[0]!.name}</button>
+              ) : (
+                <details>
+                  <summary className="cursor-pointer text-amber-700 underline underline-offset-2">{paused.length} paused</summary>
+                  {paused.map(tenant => <button key={tenant.id} type="button" className="block text-left underline" onClick={() => openSchedule(tenant)}>{tenant.name}</button>)}
+                </details>
+              )}
+            </div>
+          )}
+        </Tile>
       </div>
 
       <div className="grid gap-4 md:grid-cols-2 2xl:grid-cols-3">
@@ -112,6 +130,7 @@ export default function OverviewPage() {
           const tenantId = tenant.credentials?.tenantId?.toLowerCase() ?? ""
           const account = accounts.find((a) => a.tenantId === tenantId)
           const schedule = schedules.find((s) => s.tenantId === tenantId)
+          const pauseReason = schedule?.lastSkipped?.reason ?? (schedule?.enabled && schedule.pausedReason)
           const failed = schedule?.lastStatus === "Failed"
           const license = tenantLicense(status, tenantId)
           return (
@@ -179,7 +198,9 @@ export default function OverviewPage() {
                   <span className="flex items-start gap-2">
                     <CalendarClock className="h-4 w-4 shrink-0 text-gray-400" />
                     <span className="min-w-0">
-                      {schedulesError ? "Could not be loaded" : schedule?.enabled ? (
+                      {schedulesError ? "Could not be loaded" : pauseReason ? (
+                        <button type="button" className="break-words text-left text-amber-700 hover:underline" onClick={() => openSchedule(tenant)}>{pauseReason}</button>
+                      ) : schedule?.enabled ? (
                         <>
                           <span className="block break-words">{describeSchedule(schedule)}</span>
                           <span className="mt-1 block break-words text-gray-500">Next {formatWhen(schedule.nextRunAt, schedule.fallbackWeekday === undefined ? schedule.timeZone : undefined)}</span>

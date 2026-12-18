@@ -143,8 +143,30 @@ try {
     if ($env:GITHUB_ACTIONS -eq 'true') {
         Test-WorkerStdio
     }
-    $me=[Security.Principal.WindowsIdentity]::GetCurrent().Name
-    & "$bin\Install-TenuVaultService.ps1" -TenantId $id -OperatorGroup $me -SecondaryFolder "$data\TestCopies"
+    $admins = ([Security.Principal.SecurityIdentifier]'S-1-5-32-544').Translate([Security.Principal.NTAccount]).Value
+    $users = ([Security.Principal.SecurityIdentifier]'S-1-5-32-545').Translate([Security.Principal.NTAccount]).Value
+    foreach ($invalid in @($users,[Security.Principal.WindowsIdentity]::GetCurrent().Name)) {
+        try {
+            & "$bin\Install-TenuVaultService.ps1" -TenantId $id -OperatorGroup $invalid
+            throw 'Accepted an invalid operator group'
+        } catch { if ($_.Exception.Message -notlike 'Choose a dedicated*') { throw } }
+    }
+    $folder = Join-Path $install 'TestConfig'
+    [void](New-Item $folder -ItemType Directory)
+    $config = Join-Path $folder 'config'
+    [IO.File]::WriteAllText($config,'[default]')
+    foreach ($path in @($config,$folder)) {
+        & icacls.exe $path /grant '*S-1-5-32-545:(M)' | Out-Null
+        if ($LASTEXITCODE) { throw 'Cannot prepare config fixture' }
+        try {
+            & "$bin\Install-TenuVaultService.ps1" -TenantId $id -OperatorGroup $admins -AwsConfigFile $config
+            throw 'Accepted writable config path'
+        } catch { if ($_.Exception.Message -notlike 'The installation must be administrator-controlled*') { throw } }
+        & icacls.exe $path /reset | Out-Null
+        if ($LASTEXITCODE) { throw 'Cannot reset config fixture' }
+    }
+    Remove-Item -LiteralPath $folder -Recurse -Force
+    & "$bin\Install-TenuVaultService.ps1" -TenantId $id -OperatorGroup $admins -SecondaryFolder "$data\TestCopies"
     $hostLog = Get-Content -LiteralPath "$data\Logs\host-startup.log" -Raw
     $workerLog = Get-Content -LiteralPath "$data\Logs\worker-startup.log" -Raw
     if ($hostLog -notmatch '(?s)worker pipe created.*worker connected.*worker PID verified.*send key.* ready' -or
@@ -158,9 +180,13 @@ try {
     # Process.Start keeps the handle from creation. Start-Process can report no exit code for a process that exits quickly.
     $info = [Diagnostics.ProcessStartInfo]::new("$install\TenuVault.exe", "--managed-worker $id $nonce")
     $info.UseShellExecute = $false
-    $interactive = [Diagnostics.Process]::Start($info)
-    if (!$interactive.WaitForExit(15000)) { throw 'Interactive worker did not exit' }
-    if ($interactive.ExitCode -ne 1) { throw "Interactive worker was not refused (exit code $($interactive.ExitCode))" }
+    foreach ($attempt in 1..3) {
+        $interactive = [Diagnostics.Process]::Start($info)
+        try {
+            if (!$interactive.WaitForExit(15000)) { $interactive.Kill(); throw 'Interactive worker did not exit' }
+            if ($interactive.ExitCode -ne 1) { throw "Interactive worker was not refused (exit code $($interactive.ExitCode))" }
+        } finally { $interactive.Dispose() }
+    }
     function Invoke-WorkerCheck([string]$Request, [string]$Tenant=$id) {
         # Match the desktop client's UTF-8 input regardless of the PowerShell host's default encoding.
         $OutputEncoding = [Text.UTF8Encoding]::new($false)
@@ -168,6 +194,16 @@ try {
         if ($LASTEXITCODE -ne 0 -or !$raw) {throw "Client failed ($LASTEXITCODE)"}
         $raw | ConvertFrom-Json
     }
+    # Hold the only instance through both desktop connection waits.
+    $held = [IO.Pipes.NamedPipeClientStream]::new('.', $name, [IO.Pipes.PipeAccessRights]::ReadWrite,
+        [IO.Pipes.PipeOptions]::None, [Security.Principal.TokenImpersonationLevel]::Identification, [IO.HandleInheritability]::None)
+    try {
+        $held.Connect(5000)
+        foreach ($attempt in 1..2) {
+            '{"request":{"action":"read"}}' | & "$bin\TenuVault.Service.exe" client $id | Out-Null
+            if ($LASTEXITCODE -ne 5) { throw "Expected a busy service ($LASTEXITCODE)" }
+        }
+    } finally { $held.Dispose() }
     Write-Output "Read status"
     $initial=Invoke-WorkerCheck '{"request":{"action":"read"}}'
     if ($initial.status.revision -ne 0) {throw ('Initial state failed: error=' + $initial.error + ' revision=' + $initial.status.revision + ' keys=' + (($initial.PSObject.Properties.Name) -join ','))}
@@ -222,6 +258,10 @@ process.stdout.write(digest)
     }
     if (!$tick.status.lastTick -or $tick.status.copies.lastObject -ne "$digest.tvc" -or
         (Get-FileHash "$data\TestCopies\$digest.tvc").Hash -ne $digest) { throw 'Local service tick did not deliver the fixture' }
+    $index = (Invoke-WorkerCheck ($licensed.Replace('ACTION','index'))).index
+    if ($index.entries.Count -ne 1 -or $index.entries[0].catalog -ne "$digest.tvc" -or $index.destination.root -ne "$data\TestCopies") {
+        throw 'Missing verified service recovery entry'
+    }
     function Invoke-UpdateTask([bool]$ExpectFailure) {
         $task = Get-ScheduledTask -TaskPath '\' -TaskName $taskName
         if ($task.Principal.UserId -notin @('SYSTEM','S-1-5-18','NT AUTHORITY\SYSTEM') -or $task.Triggers.Count -ne 2) {
@@ -246,7 +286,32 @@ process.stdout.write(digest)
         Copy-Item -LiteralPath $Path -Destination $install -Recurse
     }
     # Installing a second tenant must reuse the machine task and update both copies.
-    & "$bin\Install-TenuVaultService.ps1" -TenantId $otherId -OperatorGroup $me
+    [void](New-Item $otherData -ItemType Directory)
+    & icacls.exe $otherData /setowner '*S-1-5-32-544' | Out-Null
+    if ($LASTEXITCODE) { throw 'Cannot set test owner' }
+    & icacls.exe $otherData /grant '*S-1-5-32-545:(OI)(CI)M' | Out-Null
+    if ($LASTEXITCODE) { throw 'Cannot prepare reused folder' }
+    $nested = New-Item (Join-Path $otherData 'Existing') -ItemType Directory
+    $existingFile = Join-Path $nested.FullName 'previous.txt'
+    [IO.File]::WriteAllText($existingFile,'preserved')
+    & icacls.exe $existingFile /inheritance:r /grant '*S-1-5-32-544:F' '*S-1-5-32-545:M' | Out-Null
+    if ($LASTEXITCODE) { throw 'Cannot prepare reused file' }
+    & icacls.exe $existingFile /setowner ([Security.Principal.WindowsIdentity]::GetCurrent().Name) | Out-Null
+    if ($LASTEXITCODE) { throw 'Cannot set test file owner' }
+    & "$bin\Install-TenuVaultService.ps1" -TenantId $otherId -OperatorGroup $admins
+    foreach ($path in @($nested.FullName,$existingFile)) {
+        $child = Get-Acl -LiteralPath $path
+        if ($child.AreAccessRulesProtected -or $child.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne 'S-1-5-32-544' -or
+            $child.GetAccessRules($true,$false,[Security.Principal.SecurityIdentifier]).Count -or
+            $child.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier]).IdentityReference.Value -contains 'S-1-5-32-545') {
+            throw 'Reused service contents were not reset'
+        }
+    }
+    if ([IO.File]::ReadAllText($existingFile) -ne 'preserved') { throw 'Reused file content changed' }
+    $acl = Get-Acl -LiteralPath $otherData
+    if (!$acl.AreAccessRulesProtected -or $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier]).IdentityReference.Value -contains 'S-1-5-32-545') {
+        throw 'Reused service directory permissions were not reset'
+    }
     Set-DesktopPackage "$PSScriptRoot\win-unpacked"
     # Break only the newer runtime. The rollback must restore a responsive worker.
     Rename-Item "$install\icudtl.dat" 'icudtl.disabled'

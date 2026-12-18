@@ -409,12 +409,12 @@ describe("tenant trial UI", () => {
     expect(container.textContent).toContain(tenant.trialRefusal)
     expect(container.querySelector("button")).toBeNull()
   })
-  it.each([true, false])("keeps the email form only when trials are off (%s)", async enabled => {
+  it.each([true, false])("never treats the tenant switch as an email offer (%s)", async enabled => {
     state.status!.tenantTrialsEnabled = enabled
     await render(createElement(TrialOrKey, { source: "test" }))
-    expect(container.textContent?.includes("Try Pro free for 30 days")).toBe(!enabled)
+    expect(container.textContent).not.toContain("Try Pro free for 30 days")
     expect(container.textContent).toContain("I have a license key")
-    if (!enabled) { await click("Try Pro free for 30 days, no card"); expect(container.querySelector('input[type="email"]')).toBeTruthy() }
+    expect(container.querySelector('input[type="email"]')).toBeNull()
   })
   it("acknowledges an ended tenant independently of another tenant's welcome", async () => {
     const ended = { ...tenant, tenantId: "ended", entitled: false, activated: false, source: null, trial: false, trialEndsAt: new Date(Date.now() - day).toISOString() }
@@ -540,8 +540,8 @@ describe("shared trial actions", () => {
     expect(container.textContent).toContain("Questions,")
     expect(container.textContent).toContain("You can extend once, from")
   })
-  it("leaves setup contact empty even when the sign-in name looks like an email", async () => {
-    await render(createElement(PlanContext, { tenantId: "tenant", username: "signin@contoso.onmicrosoft.com" }))
+  it("leaves the setup contact empty", async () => {
+    await render(createElement(PlanContext, { tenantId: "tenant" }))
     expect(container.textContent).toContain(`Pro trial started: 5 days, until ${formatDate(tenant.trialEndsAt!)}`)
     expect(container.textContent).toContain("Nothing is charged and no card is on file. When the trial ends, this tenant continues on Community Free by itself.")
     expect((container.querySelector('input[type="email"]') as HTMLInputElement).value).toBe("")

@@ -134,7 +134,7 @@ export function Ring({
             r={radius}
             fill="none"
             className="tv-ring-value"
-            stroke="var(--color-coral-500)"
+            stroke={marker !== undefined && value >= marker ? "#6ee7b7" : "var(--color-coral-500)"}
             strokeWidth={stroke}
             strokeLinecap="round"
             strokeDasharray={`${(clamped / 100) * circumference} ${circumference}`}

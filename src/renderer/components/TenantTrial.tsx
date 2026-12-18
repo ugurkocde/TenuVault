@@ -18,6 +18,16 @@ import { changeTenantStorage, LOCAL_SWITCH_CONFIRMATION } from "../lib/storage"
 import { useConfirm } from "~/components/ConfirmDialog"
 import { CommunityTenantChoiceButton } from "./CommunityTenantPicker"
 
+export function TrialHealthNotice() {
+  const { busy, error, run } = useTrialAction()
+  return <span role="status" className="inline-flex flex-wrap items-center justify-center gap-2 text-sm text-amber-800">
+    {error || "Could not check trial availability."}
+    <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void run(() => bridge.license.retryTrialHealth())}>
+      {busy ? "Checking..." : "Retry"}
+    </Button>
+  </span>
+}
+
 type LicenseStatusValue = ReturnType<typeof useLicense>["status"]
 
 /** What happens when a running trial ends, for the card and the setup row. */
@@ -113,6 +123,7 @@ export function TenantTrialOptions({ onStarted, tenantId, setupTenantId, guidanc
   const Container = compact ? "span" : "div"
   const Text = compact ? "span" : "p"
   return <Container className={compact ? "inline-flex flex-wrap items-center gap-3" : "space-y-3"}>
+    {status.trialHealthUnavailable && !compact && !status.tenants.some(t => t.activated) && <TrialHealthNotice />}
     {status.tenants.filter(t => t.signedIn && !t.entitled && t.message !== TRIAL_USED_MESSAGE
       // A caller that asks for one tenant, a plan prompt, gets that tenant only.
       && (!tenantId || t.tenantId === tenantId)

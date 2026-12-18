@@ -13,6 +13,10 @@ export interface ScheduleOwner { installId: string; since: string }
 
 export const STORAGE_ROLES = ["Storage Blob Data Contributor", "Reader"] as const
 export const RUNBOOK_ROLES = ["Reader"] as const
+export const OTHER_SCHEDULE_OWNER = "Paused: another computer runs this tenant's schedule"
+export const scheduleOwnerHelp = (enabled: boolean) => enabled
+  ? "In Settings > Import and export, select “Run the schedule here instead” to take over. If it is unavailable, check your access to the shared setup first."
+  : "In Settings > Import and export, check the schedule owner, turn sync on to take over, or stop sharing for everyone."
 export const SHARED_ACCESS_TITLE = "Shared setup, waiting for your access"
 export const SHARED_ACCESS_PAUSE = "Azure backups and the shared schedule are paused in this profile until you have access."
 
@@ -33,12 +37,15 @@ export interface SharedSetupState {
   alternate?: boolean
 }
 
+export interface RetentionReview { localDays: number; sharedDays: number }
+
 export interface HostedSettingsState extends SharedSetupState {
   tenantId: string
   enabled: boolean
   sharing: boolean
   phase: "idle" | "syncing" | "synced" | "error" | "not-available"
   updatedAt?: string
+  retentionReview?: RetentionReview
   notice?: string
   otherScheduleOwnerSince?: string
   error?: { kind: HostedSettingsErrorKind; message: string }
@@ -59,6 +66,8 @@ export interface HostedSettingsBridge {
   useDifferentSetup: (tenantId: string, confirm: boolean, onboarding?: boolean) => Promise<void>
   useSharedSetup: (tenantId: string) => Promise<void>
   onboarding: (tenantId: string, wizardId?: string) => Promise<SharedSetupState & { storage?: SharedStorage; notice?: string }>
+  resolveRetention: (tenantId: string, review: RetentionReview, decision: "apply" | "keep") => Promise<void>
+  refreshOwner: (tenantId: string) => Promise<void>
   claimSchedule: (tenantId: string) => Promise<void>
   stopSharing: (tenantId: string) => Promise<void>
   onChanged: (listener: (state: HostedSettingsState) => void) => () => void

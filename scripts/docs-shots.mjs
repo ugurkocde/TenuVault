@@ -76,6 +76,7 @@ export async function captureDocs({ main, send, evaluate, go, click, assertText,
     await sleep(1000)
     await scrollAll(0)
     await evaluate('document.fonts.ready.then(() => true)')
+    if (name === 'license' && await evaluate("document.body.innerText.includes('Your saved key is not active')")) throw new Error("Active license fixture shows an inactive key")
     await screenshot(name)
   }
   const captureCloud = async () => {
@@ -211,7 +212,7 @@ export async function captureDocs({ main, send, evaluate, go, click, assertText,
     await assertText(weeklyWarning)
     await radio('daily')
     await evaluate(`[...document.querySelectorAll('button')].find(button => button.textContent.trim() === 'Save'
-      && button.closest('div.rounded-3xl')?.querySelector('h2')?.textContent === 'Automatic backups').click()`)
+      && button.closest('div.rounded-3xl')?.querySelector('h2')?.textContent === '3 · Automatic backups').click()`)
     await assertText('Daily and flexible backup schedules')
     if (await evaluate(`document.body.innerText.includes(${JSON.stringify(weeklyWarning)})`))
       throw new Error('Community weekly warning is visible alongside the upgrade note')

@@ -44,7 +44,7 @@ import { TenantTrialLine } from "@desktop/components/TenantTrial"
 import { TrialOfferCard } from "@desktop/components/TrialOfferCard"
 import type { Tenant } from "~/contexts/TenantContext"
 import { allows, type Plan } from "../../../../shared/plans"
-import { describeSchedule, formatWhen, useSchedules } from "@desktop/lib/schedules"
+import { describeSchedule, formatWhen, useRefusals, useSchedules } from "@desktop/lib/schedules"
 import { settingsHref } from "@desktop/lib/settings-section"
 import type { SignedInAccount } from "../../../../shared/ipc"
 import { connectionNeedsMethod, type TenantConnection } from "../../../../shared/tenant-connection"
@@ -256,6 +256,8 @@ function DashboardContent() {
   const nowDate = new Date(relativeNow)
   const historySummary = useMemo(() => stats && backupSummary(stats.backupHistory, stats.failedAttempts, { since: new Date(0), live: stats.scopedLiveRuns }), [stats])
   const schedule = schedules.find((s) => s.tenantId === tenantGuid)
+  const { refusals } = useRefusals(tenantGuid)
+  const skipped = refusals.find(entry => entry.tenantId === tenantGuid && entry.slot)
   const schedulesReady = !schedulesLoading && !schedulesError
   const scheduleEnabled = Boolean(schedule?.enabled)
   const hero = useFirstBackupHero(
@@ -265,6 +267,7 @@ function DashboardContent() {
   )
   const earlyRate = !!historySummary && historySummary.finished < 3 && relativeNow - historySummary.firstFinishedAt < 7 * 86400_000
   // Null when no backup finished in the period, or the backups could not be read, which the tile shows as "No data".
+  const successTarget = 95
   const successRateValue = stats?.backupsError ? null : backupStats?.successRate ?? null
   const recentActivities = stats?.recentActivity ?? []
   const computedLastUpdated = dataUpdatedAt
@@ -281,10 +284,10 @@ function DashboardContent() {
   const trial = license?.entitled && license.source === "trial" && !license.trialAcknowledged ? license : null
   const needsMethod = connectionNeedsMethod(connection)
   const methodPaused = needsMethod || Boolean(schedule?.pausedReason?.includes("Choose a sign-in method"))
-  const schedulePaused = Boolean(schedule?.enabled && (methodPaused || schedule.pausedReason))
+  const schedulePaused = Boolean(schedule?.lastSkipped || (schedule?.enabled && (methodPaused || schedule.pausedReason)))
   const latest = stats?.latestBackup ?? null
   const protectedBackup = stats?.latestCompleteBackup ?? null
-  const scheduleAction = schedulesReady && !scheduleEnabled
+  const scheduleAction = schedulesReady && !scheduleEnabled && !schedulePaused
     ? plan === "community" ? "Set up automatic backups" : "Turn on daily backups"
     : null
   const showHero = hero.visible && !!protectedBackup && !!scheduleAction
@@ -468,10 +471,10 @@ function DashboardContent() {
             <BigValue className="mt-1">Not enough data yet</BigValue>
           </Tile>
         ) : (
-          <Tile focal aria-label="Completed without warnings" className="items-center text-center">
+          <Tile focal data-below-target={successRateValue !== null && successRateValue < successTarget} aria-label="Completed without warnings" className="items-center text-center">
             <p className="self-start text-sm text-white/70">Completed without warnings</p>
             <div className="my-3 text-white">
-              <Ring value={successRateValue} marker={95}>
+              <Ring value={successRateValue} marker={successTarget}>
                 <span className="text-3xl font-light tabular-nums">
                   {successRateValue !== null ? `${successRateValue.toFixed(successRateValue === 100 ? 0 : 1)}%` : "No data"}
                 </span>
@@ -480,7 +483,7 @@ function DashboardContent() {
             </div>
             <p className="mt-auto text-xs text-white/70">
               {successRateValue !== null
-                ? <>Target 95%, {backupStats?.successful ?? 0} of {backupStats?.finished ?? 0} backups completed without warnings</>
+                ? <>Target {successTarget}%, {backupStats?.successful ?? 0} of {backupStats?.finished ?? 0} backups completed without warnings</>
                 : backupsError ? "Backups could not be read" : "No finished backups in this period"}
             </p>
           </Tile>
@@ -501,7 +504,7 @@ function DashboardContent() {
             </>
           ) : schedulePaused ? (
             <p className="mt-1 text-sm text-gray-500">
-              {methodPaused ? "Paused until you choose a sign-in method" : schedule?.pausedReason}
+              {methodPaused ? "Paused until you choose a sign-in method" : schedule?.pausedReason ?? schedule?.lastSkipped?.reason}
             </p>
           ) : schedule?.enabled ? (
             <>
@@ -512,6 +515,10 @@ function DashboardContent() {
           ) : (
             <BigValue className="mt-1">No schedule yet</BigValue>
           )}
+          {schedule?.lastSkipped ? <p className="mt-2 text-xs text-gray-500">Skipped {formatWhen(schedule.lastSkipped.slot)}</p>
+            : skipped && (!schedule?.lastAttemptAt || skipped.at > schedule.lastAttemptAt) && (
+              <p className="mt-2 text-xs text-gray-500">Skipped {formatWhen(skipped.slot)}. {skipped.reason}</p>
+            )}
           {schedule?.lastAttemptAt && (
             <p className={cn("mt-2 text-xs", schedule.lastStatus === "Failed" ? "text-red-700" : "text-gray-500")}>
               {schedule.lastStatus === "Failed" ? "Last automatic backup attempt failed" : schedule.lastStatus === "Cancelled" ? "Last automatic backup cancelled" : "Last automatic backup"} {formatWhen(schedule.lastAttemptAt)}

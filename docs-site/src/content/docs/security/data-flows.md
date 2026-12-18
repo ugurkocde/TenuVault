@@ -7,11 +7,20 @@ TenuVault connects to Microsoft for your tenant and storage, tenuvault.com for a
 
 Remote services use HTTPS on TCP port 443. The optional [Local MCP server](#local-mcp-access) listens on the loopback interface of this computer only. During browser sign-in, Microsoft redirects your browser to `http://localhost` on your own machine, where TenuVault receives the sign-in result.
 
+## Optional destinations
+
+Each feature below is **off by default**.
+
+| Destination | What goes there |
+| --- | --- |
+| [Amazon S3 secondary copies](/settings/#secondary-copies) | The desktop app uses your profile's AWS credentials. The Windows service uses AWS credentials available to its service account. Each writes a small `.check` file to test its destination, then uploads encrypted backup parts (`.part`) and an encrypted catalog (`.tvc`) to the bucket and prefix you choose. |
+| [Shared Windows service](/getting-started/multiple-admins/#share-a-schedule-on-one-windows-computer) | On the same computer, the desktop sends the tenant connection details, backup scope, schedule and signed license entitlement over a local named pipe. The service uses its own Backup Reader certificate and saves backups locally or in your Azure storage account. You can configure a separate secondary copy for the service. |
+| [Local MCP client](#local-mcp-access) and its provider | TenuVault returns tool results to the client on this computer. If the client uses a cloud provider, it forwards those results outside your Microsoft tenant. Even read-only results can include policy settings, identifiers and assignments. |
+
 ## Summary
 
 | Destination | Purpose | Carries tenant data? |
 | --- | --- | --- |
-| Local MCP client on this device (optional) | [Read backups and request guarded actions](#local-mcp-access) | Yes. With a cloud model, the client sends results outside your Microsoft tenant to its AI provider. |
 | `login.microsoftonline.com` | Microsoft sign-in and tokens | Your sign-in only. With the optional Backup Reader, also its certificate sign-in for scheduled backups (no tenant data) |
 | `graph.microsoft.com` | Read Entra ID and Intune configuration and write supported changes | Yes, between your machine and Microsoft |
 | `management.azure.com` | List subscriptions and storage accounts for the storage picker | No |
@@ -24,13 +33,14 @@ Remote services use HTTPS on TCP port 443. The optional [Local MCP server](#loca
 | `www.tenuvault.com/api/desktop-events` | [Setup diagnostics](#setup-diagnostics), only on a new install that chose to share them, for 30 days after you agree | No. Setup steps, Microsoft error codes, app version, operating system and a random ID that links the steps. The ID is deleted from your computer after 30 days, and the events are deleted from tenuvault.com after 180 days |
 | `www.tenuvault.com/api/app-backup/capture-policy` | [Capture check](#capture-check) of App Backup, on Windows, each time you start an installer capture | No. One random value made for that request. No Microsoft token, tenant ID, license key or installation ID |
 | `github.com`, `release-assets.githubusercontent.com`, `objects.githubusercontent.com` | App updates | No |
-| `api.github.com`, `raw.githubusercontent.com` | OpenIntuneBaseline content for the OpenIntuneBaseline section and My baselines | No |
+| `github.com`, `codeload.github.com`, `raw.githubusercontent.com` | OpenIntuneBaseline content for the OpenIntuneBaseline section and My baselines | No |
+| `api.github.com` | Release notes for What's new | No |
 | A webhook URL you configure (optional) | Health review notifications | Counts, severities, finding keys and timestamps only |
 | Webhook and Teams Workflows URLs you configure (optional) | [Alerts](#alerts-optional) from the desktop app or Azure watcher | Alert event JSON to your webhook, Adaptive Cards to your Teams workflow |
 | `graph.microsoft.com` (optional) | Alerts audit reads, email recipient lookup and mail delivery | Audit events, recipient addresses and alert content |
 | `management.azure.com`, Azure Automation and your Blob storage (optional) | Azure watcher setup and operation | Watcher configuration, alert rules, state, heartbeat and backup result notes |
 
-TenuVault contains no analytics or crash reporting. Apart from the destinations above, it sends nothing. Feedback goes to tenuvault.com only when you click **Send feedback**. Setup diagnostics are sent only when a new install chooses **Share** after the first backup or enables sharing in Settings, and only for 30 days after that.
+TenuVault contains no analytics or crash reporting. Feedback goes to tenuvault.com only when you click **Send feedback**. Setup diagnostics are sent only when a new install chooses **Share** after the first backup or enables sharing in Settings, and only for 30 days after that.
 
 ## Local MCP access
 
@@ -328,8 +338,9 @@ If these hosts are blocked, update checks and downloads fail. The installed vers
 
 | Destination | What it is used for |
 | --- | --- |
-| `api.github.com` | Resolves the latest commit of the OpenIntuneBaseline `main` branch once per session and lists its repository files when the OpenIntuneBaseline section or My baselines loads a pack. |
-| `raw.githubusercontent.com` | Downloads the public policy files and `PolicyManifest.json` from that commit. |
+| `github.com` | Reads the public list of branches and release tags of the OpenIntuneBaseline repository, when the OpenIntuneBaseline section or My baselines needs it. A successful answer is reused for 10 minutes; after a failed request, Retry asks again at once. |
+| `raw.githubusercontent.com` | Downloads the public release list (`releases.json`) of that repository. |
+| `codeload.github.com` | Downloads the public archive of the selected version when a pack is loaded. TenuVault reads the policy files and `PolicyManifest.json` from it in memory. |
 
 These requests download public files from the OpenIntuneBaseline repository. They send no tenant data and no tokens. TenuVault only loads commits it resolved itself, never a URL supplied by the app's interface. Loading a pack and deploying it to your tenant are separate steps; the deployment itself goes to Microsoft Graph.
 
@@ -375,7 +386,9 @@ Some buttons open a web page in your default browser instead of making a request
 
 ## Firewall allow list
 
-To use every feature, allow outbound HTTPS (TCP 443) to:
+For [Amazon S3 secondary copies](/settings/#secondary-copies), allow outbound HTTPS to the S3 endpoint for your bucket and region from the computer that writes the copies. If you connect a [Local MCP client](#local-mcp-access), review its provider’s network requirements separately.
+
+Allow outbound HTTPS (TCP 443) to the following hosts for the features listed above.
 
 ```
 login.microsoftonline.com
@@ -391,6 +404,7 @@ release-assets.githubusercontent.com
 objects.githubusercontent.com
 api.github.com
 raw.githubusercontent.com
+codeload.github.com
 ```
 
 `management.azure.com` and your storage account are needed only for backups in Azure. The GitHub hosts are needed only for updates and baseline packs. If you configure a health review or Alerts webhook or a Teams Workflows URL, also allow its host. The Azure watcher needs these connections from the Automation environment or its Hybrid Runbook Worker.
