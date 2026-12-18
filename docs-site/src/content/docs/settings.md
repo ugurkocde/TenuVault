@@ -151,6 +151,8 @@ Use the admin center named in the confirmation to check the target tenant before
 
 ### Secondary copies
 
+<!-- nightly-0.7 -->
+
 Starting with 0.7.0, Pro and MSP can send encrypted copies to a separate folder, a network share or Amazon S3. Select a tenant and save its recovery key separately. Choose a destination and confirm it. Folder destinations must support atomic hard links. Use NTFS or a compatible network share. TenuVault creates a small `.check` file and reads it back. The file stays there. Grant permission to remove temporary files on folders and shares. S3 does not require object deletion rights.
 
 Desktop copies cover new, successful backups made in that profile. For both desktop and shared Windows schedules, types the Backup Reader skips because it lacks an optional permission stay listed as unread. Those exclusions alone do not make the service report **Partial** or prevent a copy. A failed or incomplete read or any other skipped type prevents a copy. TenuVault also excludes item retries, old backups and Azure Automation runs. [Shared Windows schedules](/getting-started/multiple-admins/#share-a-schedule-on-one-windows-computer) have their own destination and recovery key.
@@ -238,6 +240,8 @@ Branded reports are fully white label: they carry no TenuVault name or logo. Wha
 </figure>
 
 ## Hosted settings sync
+
+<!-- nightly-0.7 -->
 
 **Optional and off by default for each tenant.** TenuVault looks for shared settings at sign-in on profiles that have not opted out. That lookup can happen before sharing is enabled. Settings upload starts when an eligible admin turns on **Sync settings with other admins in this tenant** under **Settings** > **Import and export**. Select the tenant first if you have more than one.
 
