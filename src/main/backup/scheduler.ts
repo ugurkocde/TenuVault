@@ -107,7 +107,8 @@ export class BackupScheduler {
     private readonly onPaused: (tenantId: string, reason: "azure" | "choice" | "signInMethod") => void = () => undefined,
     /** Streaming tenants release the scheduler tick while their engine job yields between pages. */
     private readonly largeTenant: (tenantId: string) => boolean = () => false,
-    private readonly mayRun?: (tenantId: string) => Promise<boolean>,
+    private readonly mayRun?: (tenantId: string, blocked: (reason: string) => void) => Promise<boolean>,
+    private readonly onSkipped?: (tenantId: string, slot: string, reason: string) => void,
   ) {}
 
   /** The saved schedules as stored, without reconciling plan fallbacks, so reading has no side effect. */
@@ -125,7 +126,7 @@ export class BackupScheduler {
     const id = normalized.tenantId.toLowerCase()
     const previous = all[id]
     if (previous && previous.enabled !== normalized.enabled && sameRecurrence(previous, normalized)) {
-      this.write({ ...all, [id]: { ...previous, enabled: normalized.enabled } })
+      this.write({ ...all, [id]: { ...previous, enabled: normalized.enabled, lastSkipped: undefined } })
       return this.list().find(schedule => schedule.tenantId === id)!
     }
     const keepFallback = !isCommunitySchedule(normalized)
@@ -135,6 +136,7 @@ export class BackupScheduler {
       tenantId: id,
       fallbackWeekday: keepFallback ? previous?.fallbackWeekday : undefined,
       fallbackStartsAt: keepFallback ? previous?.fallbackStartsAt : undefined,
+      lastSkipped: undefined,
       // Changing a schedule does not trigger a catch-up run for slots before the change.
       since: this.now().toISOString(),
       attempts: 0,
@@ -194,11 +196,28 @@ export class BackupScheduler {
       const reconciled = this.reconcile()
       if (this.reconciliationFailed) return
       for (const tenantId of Object.keys(reconciled)) {
-        const schedule = this.read()[tenantId]
-        if (!schedule || this.largeRuns.has(tenantId)) continue
+        const before = this.read()[tenantId]
+        if (!before || this.largeRuns.has(tenantId)) continue
+        let schedule = before
         const slot = this.dueSlot(schedule, this.now())
         if (!slot) continue
-        if (this.mayRun && (!await this.mayRun(tenantId) || !sameDueSchedule(schedule, this.read()[tenantId]))) continue
+        if (this.mayRun) {
+          let reason = "Paused: could not check the shared schedule."
+          const allowed = await this.mayRun(tenantId, message => { reason = message }).catch(() => false)
+          // Adoption can change or remove the schedule while the ownership check is in flight.
+          const all = this.read()
+          const current = all[tenantId]
+          if (!allowed || !current || !sameDueSchedule(schedule, current) || this.dueSlot(current, this.now())?.getTime() !== slot.getTime()) {
+            if (allowed) reason = "The schedule changed while this slot was being checked."
+            const skipped = { slot: slot.toISOString(), reason }
+            if (!allowed && current && (current.lastSkipped?.slot !== skipped.slot || current.lastSkipped.reason !== reason)) {
+              this.write({ ...all, [tenantId]: { ...current, lastSkipped: skipped } })
+            }
+            if (schedule.lastSkipped?.slot !== skipped.slot) this.onSkipped?.(tenantId, skipped.slot, reason)
+            continue
+          }
+          schedule = current
+        }
         const attempts = this.slotAttempts(schedule, slot) + 1
         const afterFailure = this.attempted(schedule, slot) && schedule.lastStatus === "Failed"
         // A cancellation belongs to its finished slot, and so does any result of an earlier slot: neither
@@ -209,6 +228,7 @@ export class BackupScheduler {
           ...this.read(),
           [tenantId]: {
             ...schedule,
+            lastSkipped: undefined,
             lastAttemptAt: this.now().toISOString(),
             attemptSlot: slot.toISOString(),
             attempts,
@@ -272,7 +292,7 @@ export class BackupScheduler {
   }
 
   nextRun(schedule: BackupSchedule): Date | null {
-    if (!schedule.enabled || schedule.pausedReason) return null
+    if (!schedule.enabled || schedule.pausedReason || schedule.lastSkipped) return null
     const now = this.now()
     const recurrence = effectiveSchedule(schedule)
     const slot = previousSlot(recurrence, now)
@@ -414,6 +434,9 @@ function parseSchedule(id: string, value: unknown): BackupSchedule | null {
     || (entry.azurePauseNotified !== undefined && typeof entry.azurePauseNotified !== "boolean")
     || (entry.choicePauseNotified !== undefined && typeof entry.choicePauseNotified !== "boolean")
     || (entry.signInMethodPauseNotified !== undefined && typeof entry.signInMethodPauseNotified !== "boolean")
+    || (entry.lastSkipped !== undefined && (!entry.lastSkipped || typeof entry.lastSkipped !== "object"
+      || !("slot" in entry.lastSkipped) || !validDate(entry.lastSkipped.slot)
+      || !("reason" in entry.lastSkipped) || typeof entry.lastSkipped.reason !== "string"))
     || (entry.pausedReason !== undefined && typeof entry.pausedReason !== "string")
     || (entry.weekday !== undefined && !validWeekday(entry.weekday))
     || (entry.lastRunAt !== undefined && !validDate(entry.lastRunAt))

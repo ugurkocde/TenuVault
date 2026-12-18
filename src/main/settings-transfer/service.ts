@@ -98,7 +98,7 @@ export interface SettingsTransferDeps {
   schedules: {
     /** The saved schedules as they are, read without any side effect (no fallback write, no notice). */
     list(): BackupSchedule[]
-    set(input: ScheduleInput): unknown
+    set(input: ScheduleInput, hosted: boolean): unknown
     pause?(input: ScheduleInput): void
     remove?(tenantId: string): void
   }
@@ -901,7 +901,7 @@ export class SettingsTransfer {
           : flexible ? "On Community, this schedule runs once a week." : undefined }),
         warning: SCHEDULE_WARNING,
         state: [current, plan, here.storage?.kind],
-        apply: () => void this.deps.schedules.set(schedule!),
+        apply: () => void this.deps.schedules.set(schedule!, hosted),
       }))
     }
 

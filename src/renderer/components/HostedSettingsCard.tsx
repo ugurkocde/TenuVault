@@ -6,7 +6,7 @@ import { Button } from "~/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "~/components/ui/dialog"
 import { retentionPeriod, retentionWarning } from "../../shared/settings-transfer"
-import type { HostedSettingsState, RetentionReview } from "../../shared/hosted-settings"
+import { OTHER_SCHEDULE_OWNER, type HostedSettingsState, type RetentionReview } from "../../shared/hosted-settings"
 import { relativeTime } from "../features/sync/model"
 import { bridge } from "../lib/bridge"
 import { SharedSetupNotice, waitingForSharedAccess } from "./SharedSetupNotice"
@@ -125,7 +125,8 @@ export function HostedSettingsCard({ active, requestedTenant }: { active: boolea
                     <Button type="button" size="sm" disabled={inFlight} onClick={() => void run(tenantId, () => api.resolveRetention(tenantId, review, "keep"))}>Keep my period</Button>
                   </div>
                 </div>}
-                {state?.otherScheduleOwnerSince && <div className="space-y-1 text-sm text-muted-foreground">
+                {state?.otherScheduleOwnerSince && !state.alternate && <div className="space-y-1 text-sm text-muted-foreground">
+                  {!state.enabled && <p>{OTHER_SCHEDULE_OWNER}. Turn sync on to take over the schedule, or stop sharing for everyone.</p>}
                   <p>Runs on another admin&apos;s TenuVault since <time dateTime={state.otherScheduleOwnerSince}>{new Date(state.otherScheduleOwnerSince).toLocaleDateString()}</time></p>
                   <Button type="button" size="sm" variant="outline" disabled={!state.enabled || inFlight || waitingForSharedAccess(state) || state.alternate} onClick={() => setConfirmation({ tenantId, action: "claim" })}>Run the schedule here instead</Button>
                 </div>}

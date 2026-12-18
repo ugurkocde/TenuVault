@@ -1,4 +1,5 @@
-import { SHARED_ACCESS_PAUSE, type HostedSettingsApplied, type HostedSettingsDocument, type HostedSettingsState } from "../../shared/hosted-settings"
+import { normalizeSchedule } from "../../shared/schedule-slots"
+import { OTHER_SCHEDULE_OWNER, SHARED_ACCESS_PAUSE, type HostedSettingsApplied, type HostedSettingsDocument, type HostedSettingsState } from "../../shared/hosted-settings"
 import { canonicalJson } from "../../shared/notifications/envelope"
 import { isGuid } from "../../shared/security"
 import { shorterRetention, type TransferApplyResult } from "../../shared/settings-transfer"
@@ -41,6 +42,7 @@ interface TenantSync {
 const keptRetentionKey = (tenantId: string) => `hostedSettings.keptRetention.${tenantId}`
 const retention = (document?: HostedSettingsDocument) => record(document?.app.preferences)?.retentionDays
 const modeKey = (tenantId: string) => `hostedSettings.mode.${tenantId}`
+const ownershipKey = (tenantId: string) => `hostedSettings.ownership.${tenantId}`
 const otherScheduleKey = (tenantId: string) => `hostedSettings.otherScheduleOwnerSince.${tenantId}`
 const accessKey = (tenantId: string) => `hostedSettings.access.${tenantId}`
 const alternateKey = (tenantId: string) => `hostedSettings.alternate.${tenantId}`
@@ -182,43 +184,106 @@ export class HostedSettingsSync {
     if (!entry.state.alternate && entry.state.enabled && entry.controller && !entry.document) return "Checking access to the shared backup setup. Try again when the check finishes."
   }
 
+  private confirmOwner(entry: TenantSync, tenant: HostedSettingsDocument["tenant"], installId: string, revision: number): void {
+    const { tenantId } = entry.state
+    const owner = scheduleOwner(tenant.scheduleOwner)
+    if (tenant.schedule != null) {
+      if (!owner) throw invalidSettings()
+      normalizeSchedule({ ...record(tenant.schedule), tenantId })
+    } else if (tenant.scheduleOwner != null) throw invalidSettings()
+    this.deps.store.set(ownershipKey(tenantId), JSON.stringify({
+      ownerInstallId: owner?.installId ?? null, revision, checkedAt: new Date().toISOString(),
+      enabled: record(tenant.schedule)?.enabled === true, linked: record(tenant.cloudBackup)?.linked === true,
+    }))
+    const otherScheduleOwnerSince = owner && owner.installId !== installId.toLowerCase() ? owner.since : undefined
+    if (otherScheduleOwnerSince !== entry.state.otherScheduleOwnerSince) {
+      if (otherScheduleOwnerSince) this.deps.store.set(otherScheduleKey(tenantId), otherScheduleOwnerSince)
+      else this.deps.store.delete(otherScheduleKey(tenantId))
+      this.change(entry, { otherScheduleOwnerSince })
+    }
+  }
+
+  private offlineBlocker(entry: TenantSync): string | undefined {
+    const { tenantId, otherScheduleOwnerSince, enabled } = entry.state
+    if (otherScheduleOwnerSince) return OTHER_SCHEDULE_OWNER
+    try {
+      const confirmed = record(JSON.parse(this.deps.store.get(ownershipKey(tenantId)) ?? "null"))
+      const installId = this.deps.store.get("license.installId")
+      if (confirmed && isGuid(installId) && confirmed.ownerInstallId === installId.toLowerCase() &&
+        (!enabled || (confirmed.enabled === true && confirmed.linked === false))) return
+    } catch { /* An unreadable record cannot establish ownership. */ }
+    return "Paused: could not confirm that this computer owns the schedule. Sign in and sync settings."
+  }
+
+  /** Pausing sync keeps the ownership check, but leaves the local schedule and storage alone. */
+  private async checkOwner(entry: TenantSync): Promise<string | undefined> {
+    const { tenantId } = entry.state
+    try {
+      const account = this.deps.account(tenantId)
+      const current = () => this.deps.account(tenantId) === account
+      if (!account) throw signInError()
+      const identity = await this.deps.identity(tenantId, current)
+      if (!identity || !current()) throw signInError()
+      const response = await this.deps.client.request(identity, { action: "read" }, AbortSignal.timeout(15_000))
+      if (!current() || entry.controller) throw signInError()
+      if (entry.state.alternate || !entry.state.sharing) return
+      if (response.kind === "disabled") {
+        this.disabled(entry, response.revision, true)
+        return
+      }
+      if (response.kind !== "read") throw invalidSettings()
+      const { tenant } = response.settings
+      this.confirmOwner(entry, tenant, identity.installId, response.revision)
+      if (entry.state.otherScheduleOwnerSince) return OTHER_SCHEDULE_OWNER
+      if (!entry.state.enabled) return
+      if (record(tenant.cloudBackup)?.linked === true) return "Paused: this tenant uses cloud backups."
+      if (record(tenant.schedule)?.enabled !== true) return "Paused: the shared schedule is off."
+      if (!equal(tenant.storage, entry.document?.tenant.storage) || !equal(tenant.cloudBackup, entry.document?.tenant.cloudBackup) ||
+        !equal(tenant.schedule, entry.document?.tenant.schedule)) {
+        if (entry.pending && response.revision === entry.revision) return "Paused: waiting to sync changes to this schedule or its storage."
+        await this.signedIn(tenantId)
+        if (entry.state.otherScheduleOwnerSince) return OTHER_SCHEDULE_OWNER
+        if (entry.state.phase !== "synced") return this.offlineBlocker(entry)
+        if (record(entry.document?.tenant.schedule)?.enabled !== true) return "Paused: the shared schedule is off."
+      }
+      return this.azureBackupBlocker(tenantId)
+    } catch {
+      return this.offlineBlocker(entry)
+    }
+  }
+
+  async assertScheduleSave(tenantId: string): Promise<void> {
+    const entry = this.tenant(tenantId)
+    if (entry.state.alternate) return
+    if (entry.state.sharing && !entry.state.enabled) await this.checkOwner(entry)
+    this.assertLocalSchedule(tenantId)
+  }
+
+  /** Also guard file imports, which apply synchronously after review. */
+  assertLocalSchedule(tenantId: string): void {
+    const entry = this.tenant(tenantId)
+    if (entry.state.alternate) return
+    if (entry.state.otherScheduleOwnerSince) {
+      throw new Error(`${OTHER_SCHEDULE_OWNER}. In Settings > Import and export, turn sync on to take over the schedule or stop sharing for everyone.`)
+    }
+    if (entry.state.needsAccess) throw new Error("Check access to the shared setup before enabling the schedule in this profile.")
+  }
+
   /** Recheck a due slot against the server so a previous owner cannot run from a stale revision. */
-  async canRunSchedule(tenantId: string): Promise<boolean> {
+  async canRunSchedule(tenantId: string, onBlocked?: (reason: string) => void): Promise<boolean> {
     const entry = this.tenant(tenantId)
     tenantId = entry.state.tenantId
+    if (!entry.state.sharing || entry.state.alternate) return true
     // A closed-app tick has no renderer startup to validate and adopt the shared document.
-    if (entry.state.enabled && !entry.state.alternate && !entry.document) {
-      await this.signedIn(tenantId)
-      if (entry.state.enabled && !entry.document) return false
+    if (entry.state.enabled && !entry.document) await this.signedIn(tenantId)
+    if (!entry.state.sharing || entry.state.alternate) return true
+    let reason = this.azureBackupBlocker(tenantId)
+    if (!reason) {
+      reason = entry.state.enabled && !entry.document ? this.offlineBlocker(entry) : await this.checkOwner(entry)
+      if (!reason && entry.state.enabled && this.deps.linkedCloud?.(tenantId)) reason = "Paused: this tenant uses cloud backups."
     }
-    const mode = this.deps.store.get(modeKey(tenantId))
-    if (mode !== "enabled" && mode !== "paused") return true
-    if (entry.state.alternate || this.azureBackupBlocker(tenantId)) return false
-    if (this.deps.linkedCloud?.(tenantId)) return false
-    const account = this.deps.account(tenantId)
-    if (!account) return false
-    const current = () => this.deps.account(tenantId) === account
-    try {
-      const identity = await this.deps.identity(tenantId, current)
-      if (!identity || !current()) return false
-      const response = await this.deps.client.request(identity, { action: "read" }, AbortSignal.timeout(15_000))
-      if (!current()) return false
-      if (response.kind === "disabled") return true
-      if (response.kind !== "read") return false
-      const { tenant } = response.settings
-      if (mode === "enabled" && (tenant.storage || tenant.cloudBackup) &&
-        (!equal(tenant.storage, entry.document?.tenant.storage) || !equal(tenant.cloudBackup, entry.document?.tenant.cloudBackup))) {
-        void this.signedIn(tenantId)
-        return false
-      }
-      if (entry.state.alternate || this.azureBackupBlocker(tenantId)) return false
-      const allowed = scheduleOwner(tenant.scheduleOwner)?.installId === identity.installId &&
-        record(tenant.schedule)?.enabled === true && record(tenant.cloudBackup)?.linked !== true
-      if (!allowed && mode === "enabled") void this.signedIn(tenantId)
-      return allowed
-    } catch {
-      return false
-    }
+    if (reason) onBlocked?.(reason)
+    return !reason
   }
 
   /** Called after settings stores commit. Compare only the hosted document, so other local changes are ignored. */
@@ -363,6 +428,7 @@ export class HostedSettingsSync {
             this.adopt(entry, applyClaim, identity.installId, response.revision, response.updatedAt, "manual")
             return
           }
+          this.confirmOwner(entry, outgoing.tenant, identity.installId, response.revision)
           if (operation === "enable") {
             this.deps.store.delete(otherScheduleKey(tenantId))
             this.change(entry, { otherScheduleOwnerSince: undefined, needsAccess: undefined })
@@ -435,6 +501,7 @@ export class HostedSettingsSync {
     const key = modeKey(entry.state.tenantId)
     if (this.deps.store.get(key) === "paused") this.deps.store.set(key, "off")
     else this.deps.store.delete(key)
+    this.deps.store.delete(ownershipKey(entry.state.tenantId))
     this.deps.store.delete(otherScheduleKey(entry.state.tenantId))
     this.deps.store.delete(accessKey(entry.state.tenantId))
     this.deps.store.delete(alternateKey(entry.state.tenantId))
@@ -457,13 +524,9 @@ export class HostedSettingsSync {
     this.refreshLocalCopies(entry)
     entry.revision = revision
     entry.pending = false
-    const owner = scheduleOwner(settings.tenant.scheduleOwner)
-    const otherScheduleOwnerSince = owner?.installId !== installId ? owner?.since : undefined
-    if (otherScheduleOwnerSince) this.deps.store.set(otherScheduleKey(tenantId), otherScheduleOwnerSince)
-    else this.deps.store.delete(otherScheduleKey(tenantId))
+    this.confirmOwner(entry, settings.tenant, installId, revision)
     this.change(entry, {
       enabled: true, sharing: true, phase: "synced", updatedAt, needsAccess: waiting,
-      otherScheduleOwnerSince,
     })
     if (result.items.length || reason === "conflict") this.deps.applied({ tenantId, result, reason })
   }

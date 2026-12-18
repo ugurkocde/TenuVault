@@ -107,3 +107,15 @@ it.each(["daily", "weekly"] as const)("confirms a paused %s Azure switch without
   expect(scheduleState.set).not.toHaveBeenCalled()
   expect(onStorageChange).toHaveBeenCalledWith(tenant, { kind: "local" })
 })
+
+it("shows a skipped slot and a way to manage ownership without promising upcoming runs", async () => {
+  licenseStatus.current = statusFor("pro")
+  const reason = "Paused: another computer runs this tenant's schedule"
+  scheduleState.current = [{ tenantId: "tenant", frequency: "daily", enabled: true, time: "02:00", since: "2026-11-01T00:00:00Z",
+    attempts: 0, nextRunAt: null, lastSkipped: { slot: "2026-12-01T02:00:00Z", reason } }]
+  await azureRadio()
+  expect(document.body.textContent).toContain(reason)
+  expect(document.body.textContent).toContain("Last skipped backup")
+  expect(document.body.textContent).not.toContain("Upcoming backups on this computer")
+  expect(document.querySelector('a[href*="section=transfer&tenant=tenant"]')).toBeTruthy()
+})

@@ -1587,7 +1587,10 @@ async function bootstrap(): Promise<void> {
       return
     }
     notifyAndOpen("Paused: Azure storage needs Pro", `${tenantProfile(tenantId)?.name ?? "This tenant"}: Open TenuVault to switch to local backups. Existing Azure backups are kept.`)
-  }, tenantId => engine.hasLargeTypes(tenantId, scopes.get(tenantId).scope), tenantId => hostedSettings.canRunSchedule(tenantId))
+  }, tenantId => engine.hasLargeTypes(tenantId, scopes.get(tenantId).scope), (tenantId, blocked) => hostedSettings.canRunSchedule(tenantId, blocked), (tenantId, slot, reason) => {
+    refusals.record({ tenantId, tenantName: tenantProfile(tenantId)?.name ?? "This tenant", trigger: "scheduled", slot, reason })
+    finishRunWork(emitLateBackup(featureDeps, tenantId, slot, { skipReason: reason }).catch(() => undefined))
+  })
 
   const tray = new AppTray({
     open: showWindow,
@@ -1664,14 +1667,8 @@ async function bootstrap(): Promise<void> {
       const current = await managed.connectedStatus(id, license.entitlementToken(id))
       if (current?.policy?.schedule.enabled) throw new Error("Pause the shared schedule before enabling a personal schedule.")
     }
-    const current = scheduler.list().find((saved) => saved.tenantId === schedule.tenantId.toLowerCase())
-    const shared = hostedSettings.state(schedule.tenantId)
-    if (schedule.enabled && (shared.needsAccess || shared.alternate)) {
-      throw new Error("Check access to the shared setup before enabling the schedule in this profile.")
-    }
-    if (schedule.enabled && shared.otherScheduleOwnerSince) {
-      throw new Error("Take ownership of the shared schedule in Settings before turning it on here.")
-    }
+    if (schedule.enabled) await hostedSettings.assertScheduleSave(id)
+    const current = scheduler.list().find((saved) => saved.tenantId === id)
     scheduler.set(prepareScheduleInput(schedule, license.plan(schedule.tenantId), current))
     return scheduler.list()
   }))
@@ -1905,7 +1902,8 @@ async function bootstrap(): Promise<void> {
       pause: (input) => { scheduler.set(input) },
       // The plan rule of the schedule settings, checked as an enabled schedule so a paused one gets it too;
       // the reviewed values are then saved as they are.
-      set: (input) => {
+      set: (input, hosted) => {
+        if (!hosted && input.enabled) hostedSettings.assertLocalSchedule(input.tenantId)
         const current = scheduler.stored().find((schedule) => schedule.tenantId === input.tenantId.toLowerCase())
         prepareScheduleInput({ ...input, enabled: true }, license.plan(input.tenantId), current)
         return scheduler.set(input)

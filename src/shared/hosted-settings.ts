@@ -13,6 +13,7 @@ export interface ScheduleOwner { installId: string; since: string }
 
 export const STORAGE_ROLES = ["Storage Blob Data Contributor", "Reader"] as const
 export const RUNBOOK_ROLES = ["Reader"] as const
+export const OTHER_SCHEDULE_OWNER = "Paused: another computer runs this tenant's schedule"
 export const SHARED_ACCESS_TITLE = "Shared setup, waiting for your access"
 export const SHARED_ACCESS_PAUSE = "Azure backups and the shared schedule are paused in this profile until you have access."
 
