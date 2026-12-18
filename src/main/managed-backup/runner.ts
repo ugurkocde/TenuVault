@@ -26,7 +26,8 @@ interface Runner {
 }
 
 interface TickResult {
-  reconciled?: { folder: string; status: "Completed" | "Partial" | "Failed" | "Cancelled" }
+  // `retry` follows failures, as a live run does. A coverage gap alone shows Partial and keeps the slot.
+  reconciled?: { folder: string; status: "Completed" | "Partial" | "Failed" | "Cancelled"; retry: boolean }
   job?: BackupJob
   staging: "disabled" | "unavailable" | "skipped" | "failed" | "queued"
   delivery: "disabled" | "idle" | "verified" | "failed"
@@ -74,13 +75,13 @@ export async function committedRun(writer: Pick<BlobWriter, "readJson">, tenant:
         }
       }
       const failures = (final.RunCounts as { failures?: number } | undefined)?.failures
-      return { folder, status: completion({ failures, coverage: covered ? "complete" : "incomplete" }) } as const
+      return { folder, status: completion({ failures, coverage: covered ? "complete" : "incomplete" }), retry: !!failures } as const
     }
-    case "CompletedWithWarnings": return { folder, status: "Partial" } as const
-    case "Cancelled": return { folder, status: "Cancelled" } as const
-    case "Failed": return { folder, status: "Failed" } as const
+    case "CompletedWithWarnings": return { folder, status: "Partial", retry: true } as const
+    case "Cancelled": return { folder, status: "Cancelled", retry: false } as const
+    case "Failed": return { folder, status: "Failed", retry: true } as const
     // A record this version cannot read must not hold the slot forever. Retry with a new run.
-    default: return { folder, status: "Failed" } as const
+    default: return { folder, status: "Failed", retry: true } as const
   }
 }
 
@@ -132,10 +133,10 @@ export async function runManagedTick(host: Runner, tenant: string, now: Date): P
         else if (managedResult(job) !== "Completed") queue.cancelIntent(job.id)
       }
     } finally {
+      // The slot follows the job's status and failures, never its coverage, like every scheduled backup.
       const live = job && scheduledResult(job)
-      if (job && live && managedResult(job) === "Partial") live.status = "Failed"
       policies.finish(tenant, token, reconciled ? {
-        status: reconciled.status === "Partial" ? "Failed" : reconciled.status, message: "Stored run: " + reconciled.status, reconciliationOnly: true,
+        status: reconciled.status === "Cancelled" ? "Cancelled" : reconciled.retry ? "Failed" : "Completed", message: "Stored run: " + reconciled.status, reconciliationOnly: true,
       }
         : live ?? { status: "Failed", message: "Managed backup could not start", reconciliationOnly: !!claim.pending }, pending)
     }

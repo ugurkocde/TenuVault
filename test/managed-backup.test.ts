@@ -125,12 +125,12 @@ it.each([
     const manifest = { TenantId: tenant, RunId: pending.job, BackupFolder: backup, AuthMode: "app-only", Status: "Success", Coverage: "Complete", Failures: 0 }
     expect(await committedRun({ readJson: async () => null }, tenant, pending)).toBe(false)
     // An outcome this version does not know is retried, it never holds the slot.
-    expect(await committedRun({ readJson: async () => ({ ...manifest, Status: "SomethingNew" }) }, tenant, pending)).toEqual({ folder: backup, status: "Failed" })
+    expect(await committedRun({ readJson: async () => ({ ...manifest, Status: "SomethingNew" }) }, tenant, pending)).toMatchObject({ folder: backup, status: "Failed", retry: true })
     const companion = { ...manifest, BackupFolder: large, CompanionBackup: backup }
     for (const immutable of [true, false]) {
       const primary = { ...manifest, CompanionBackup: large, RunStatus: immutable ? undefined : stored }
       expect(await committedRun({ readJson: async file => file.startsWith(large + "/") ? companion :
-        file.endsWith("metadata.json") ? primary : { ...manifest, RunStatus: stored } }, tenant, pending)).toEqual({ folder: backup, status })
+        file.endsWith("metadata.json") ? primary : { ...manifest, RunStatus: stored } }, tenant, pending)).toMatchObject({ folder: backup, status })
     }
     const tick = (record: object) => runManagedTick({
       policies: open(), queue: new CopyQueue(db), store: new LocalBlobStore("unused", [randomBytes(32)]),
@@ -141,7 +141,7 @@ it.each([
     now = date("01:15")
     await expect(tick({ ...manifest, RunId: "other" })).rejects.toThrow("Conflicting")
     now = date("01:30")
-    expect((await tick({ ...manifest, Status: stored })).reconciled).toEqual({ folder: backup, status })
+    expect((await tick({ ...manifest, Status: stored })).reconciled).toMatchObject({ folder: backup, status })
     expect(open().claim(tenant, date("01:44"))).toBeNull()
     const retry = open().claim(tenant, date("01:45"))
     if (stored === "Success") expect(retry).toBeNull()
@@ -172,7 +172,7 @@ it.each(["Success", "CompletedWithWarnings", "missing"])("resolves the last resp
   const start = vi.spyOn(BackupEngine.prototype, "start").mockImplementation(() => {
     attempts++
     return { id: String(attempts), backupFolder: backup, status: attempts === 1 ? "Completed" : "Failed",
-      failures: 0, coverage: "incomplete", commitUnconfirmed: attempts > 1, progressMessage: "test" } as BackupJob
+      failures: attempts === 1 ? 1 : 0, coverage: "incomplete", commitUnconfirmed: attempts > 1, progressMessage: "test" } as BackupJob
   })
   const wait = vi.spyOn(BackupEngine.prototype, "waitForJob").mockImplementation(async job => job)
   try {
@@ -198,4 +198,13 @@ it.each(["Success", "CompletedWithWarnings", "missing"])("resolves the last resp
     expect(db.prepare("SELECT attempts,pending_commit FROM schedule_claims").get()).toMatchObject({ attempts: 3, pending_commit: null })
     expect(attempts).toBe(3)
   } finally { wait.mockRestore(); start.mockRestore(); db.close() }
+})
+
+it("keeps the slot when a stored run only has a coverage gap, and retries one with failures", async () => {
+  const pending = { job: randomUUID(), folder: backup, account: localStorageAccountName(tenant) }
+  const record = { TenantId: tenant, RunId: pending.job, BackupFolder: backup, AuthMode: "app-only", Status: "Success" }
+  const gap = await committedRun({ readJson: async () => ({ ...record, Coverage: "Incomplete", SkippedTypes: ["Unexpected"] }) }, tenant, pending)
+  expect(gap).toMatchObject({ status: "Partial", retry: false })
+  const warned = await committedRun({ readJson: async () => ({ ...record, Status: "CompletedWithWarnings" }) }, tenant, pending)
+  expect(warned).toMatchObject({ status: "Partial", retry: true })
 })
