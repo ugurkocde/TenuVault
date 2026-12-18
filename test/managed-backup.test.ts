@@ -2,7 +2,8 @@ import { DEFAULT_SELECTION } from "../src/shared/services/modules"
 import { committedRun, runManagedTick } from "../src/main/managed-backup/runner"
 import { LocalBlobStore } from "../src/main/storage/local-blob-store"
 import { localStorageAccountName } from "../src/shared/constants"
-import { it, expect } from "vitest"
+import { BackupEngine, type BackupJob } from "../src/main/backup/engine"
+import { it, expect, vi } from "vitest"
 import { DatabaseSync } from "node:sqlite"
 import { createHash, randomBytes, randomUUID } from "node:crypto"
 import JSZip from "jszip"
@@ -163,4 +164,38 @@ it.each([false, true])("only accepts declared Reader exclusions in a split run (
   expect(await check(half)).toMatchObject({ status: "Completed" })
   expect(await check({ ...half, SkippedTypes: ["Unexpected"] })).toMatchObject({ status: "Partial" })
   expect(await check(half, { ...skip, Folder: "Unexpected" })).toMatchObject({ status: "Partial" })
+})
+
+it.each(["Success", "CompletedWithWarnings", "missing"])("resolves the last response (%s) without a fourth execution", async final => {
+  const db = new DatabaseSync(":memory:")
+  let now = date("00:10"), attempts = 0
+  const start = vi.spyOn(BackupEngine.prototype, "start").mockImplementation(() => {
+    attempts++
+    return { id: String(attempts), backupFolder: backup, status: attempts === 1 ? "Completed" : "Failed",
+      failures: 0, coverage: "incomplete", commitUnconfirmed: attempts > 1, progressMessage: "test" } as BackupJob
+  })
+  const wait = vi.spyOn(BackupEngine.prototype, "waitForJob").mockImplementation(async job => job)
+  try {
+    const policies = new SharedPolicies(db, { authorize: () => "service", plan: () => "pro", enrolled: () => true }, () => now.getTime())
+    policies.save(tenant, 0, { schedule: { tenantId: tenant, enabled: true, frequency: "daily", time: "01:00", timeZone: "UTC" },
+      secondaryId: null, scope: { excluded: [] }, retentionDays: 0 })
+    const queue = new CopyQueue(db)
+    const tick = (time: string) => runManagedTick({
+      policies, queue, store: new LocalBlobStore("unused", [randomBytes(32)]),
+      fetch: async () => attempts === 3 && final === "missing" ? new Response(null, { status: 404 }) : Response.json({
+        TenantId: tenant, RunId: String(attempts), BackupFolder: backup, AuthMode: "app-only", Coverage: "Complete",
+        Status: attempts === 2 ? "CompletedWithWarnings" : final, Failures: attempts === 2 ? 1 : 0,
+      }),
+      reader: () => ({ mode: "app-only", registrationId: tenant, graph: async () => "", storage: async () => "" }),
+      destination: () => { throw new Error("No copies") },
+    }, tenant, now = date(time))
+    expect((await tick("01:00")).job?.id).toBe("1")
+    expect((await tick("01:15")).job?.id).toBe("2")
+    expect((await tick("01:30")).reconciled?.status).toBe("Partial")
+    expect((await tick("01:45")).job?.id).toBe("3")
+    expect((await tick("02:00")).reconciled?.status).toBe(final === "missing" ? undefined : final === "Success" ? "Completed" : "Partial")
+    expect(policies.claim(tenant, date("02:15"))).toBeNull()
+    expect(db.prepare("SELECT attempts,pending_commit FROM schedule_claims").get()).toMatchObject({ attempts: 3, pending_commit: null })
+    expect(attempts).toBe(3)
+  } finally { wait.mockRestore(); start.mockRestore(); db.close() }
 })

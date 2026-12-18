@@ -107,7 +107,7 @@ export async function runManagedTick(host: Runner, tenant: string, now: Date): P
         if (reconciled?.status !== "Completed") queue.cancelIntent(pending.job)
         pending = undefined
       }
-      if (!reconciled) {
+      if (!reconciled && claim.canRun) {
         const engine = new BackupEngine({
           fetch: host.fetch,
           services: policy.selection ? () => policy.selection! : host.services,
@@ -135,9 +135,9 @@ export async function runManagedTick(host: Runner, tenant: string, now: Date): P
       const live = job && scheduledResult(job)
       if (job && live && managedResult(job) === "Partial") live.status = "Failed"
       policies.finish(tenant, token, reconciled ? {
-        status: reconciled.status === "Partial" ? "Failed" : reconciled.status, message: "Stored run: " + reconciled.status,
+        status: reconciled.status === "Partial" ? "Failed" : reconciled.status, message: "Stored run: " + reconciled.status, reconciliationOnly: true,
       }
-        : live ?? { status: "Failed", message: "Managed backup could not start", unreachable: !!pending }, pending)
+        : live ?? { status: "Failed", message: "Managed backup could not start", reconciliationOnly: !!claim.pending }, pending)
     }
   }
 
