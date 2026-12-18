@@ -5,10 +5,11 @@ import { readFileSync } from "node:fs"
 import { createInterface } from "node:readline"
 import { hostname } from "node:os"
 import { dirname, join } from "node:path"
+import { parseBackupName } from "../../shared/intune/backup-names"
 import { isGuid } from "../../shared/security"
 import { assertStorageAccountName } from "../../shared/storage-account"
 import { localStorageAccountName } from "../../shared/constants"
-import { managedHandshake, MANAGED_PROTOCOL, MANAGED_SCHEMA, type CopyLocation, type ManagedAction, type ManagedStatus } from "../../shared/managed-backup"
+import { unfinishedCopies, managedHandshake, MANAGED_PROTOCOL, MANAGED_SCHEMA, type CopyLocation, type ManagedAction, type ManagedStatus } from "../../shared/managed-backup"
 import { BackupReaderError, BackupReaderService } from "../auth/backup-reader"
 import { BackupKeys } from "../backup/keys"
 import { decodeToken, entitlementCurrent } from "../license/service"
@@ -18,8 +19,10 @@ import { SecureStore } from "../storage/secure-store"
 import { CopyQueue } from "./copies"
 import { SharedPolicies } from "./policy"
 import { recordRequestError, type RequestStep, type WorkerPhase } from "./startup"
-import { runManagedTick } from "./runner"
+import { managedResult, runManagedTick } from "./runner"
 import { checkDestination, folderTarget, s3Target } from "./targets"
+
+export { managedResult }
 
 const serviceVersionPattern = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/
 
@@ -64,6 +67,9 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
   const db = new DatabaseSync(join(root, "managed.sqlite"))
   if (Number(db.prepare("PRAGMA user_version").get()?.user_version) > MANAGED_SCHEMA) throw new Error("Unsupported service database")
   db.exec("PRAGMA auto_vacuum=FULL; PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS operations (actor TEXT, action TEXT, time TEXT DEFAULT CURRENT_TIMESTAMP)")
+  if (!db.prepare("PRAGMA table_info(operations)").all().some(column => column.name === "completed")) {
+    db.exec("ALTER TABLE operations ADD COLUMN completed INTEGER")
+  }
   const previous = JSON.parse(state.get("connection") ?? "null")
   const previousAccount = state.get("primary") ?? (previous?.storage?.kind === "local" ? local : previous?.storage?.storageAccountName)
   const keys = new BackupKeys(state)
@@ -72,10 +78,11 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
   db.exec("DELETE FROM segments WHERE NOT EXISTS (SELECT 1 FROM copies WHERE name=batch AND payload IS NOT NULL)")
   // Reinstallation may replace the configured location. Old work stays bound to its destination.
   const copyStatus = () => {
-    const current = destinationId ? queue.status(destinationId, tenant) : { pending: 0, failed: 0 }
+    const current = destinationId ? queue.status(destinationId, tenant) : { pending: 0, failed: 0, needsAttention: 0 }
     for (const id of queue.pendingDestinations(tenant)) {
       if (id === destinationId) continue
       const old = queue.status(id, tenant)
+      current.needsAttention += old.needsAttention
       current.failed += old.pending
       current.pending += old.pending
     }
@@ -101,7 +108,12 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
   if (previousAccount !== account) {
     // Pause before publishing the new binding so a crash cannot enable an unattended run.
     policies.pauseForStorageChange(tenant)
-    state.setMany({ primary: account }, ["connection", "savedKey"])
+    state.setMany({ primary: account }, ["connection", "savedKey", "lastSuccess", "last"])
+  }
+  // Keep the most recent known success across an upgrade, even if the next check fails.
+  if (!state.get("lastSuccess")) {
+    const last = JSON.parse(state.get("last") ?? "null")
+    if (last?.status === "Completed" && last.backup) state.set("lastSuccess", JSON.stringify(last))
   }
   const keySaved = () => state.get("savedKey") === keys.fingerprint()
   const reader = new BackupReaderService(state, { services: () => policies.read(tenant)?.policy.selection ?? DEFAULT_SELECTION })
@@ -116,7 +128,9 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
   const shutdown = new AbortController()
   let controller = new AbortController()
   const tick = async () => {
-    if (running || !proof()) return
+    if (running) return
+    lastTick = new Date().toISOString()
+    if (!proof()) return
     running = true
     try {
       const now = Date.now()
@@ -149,9 +163,13 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
         },
       }, tenant, new Date(now))
       lastTick = new Date().toISOString()
-      if (result.reconciled) state.set("last", JSON.stringify({ time: lastTick, status: "Confirmed stored run", backup: result.reconciled }))
-      if (result.job) state.set("last", JSON.stringify({ time: lastTick, status: managedResult(result.job),
-        backup: result.job.backupFolder, staging: result.staging }))
+      const last = result.reconciled
+        ? { time: parseBackupName(result.reconciled.folder)!.timestamp, status: result.reconciled.status, backup: result.reconciled.missing ? undefined : result.reconciled.folder }
+        : result.job && { time: lastTick, status: managedResult(result.job), backup: result.job.backupFolder, staging: result.staging }
+      if (last) {
+        const record = JSON.stringify(last)
+        state.setMany({ last: record, ...(last.status === "Completed" && last.backup ? { lastSuccess: record } : {}) })
+      }
     } catch {
       state.set("last", JSON.stringify({ time: new Date().toISOString(), status: "Check service identity, storage and license" }))
     } finally { running = false }
@@ -185,10 +203,14 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
     mark?.("authorize")
     const action = request.action
     if (action !== "read" && action !== "discard" && !proof(token)) throw new Error("Activate Pro or MSP on this tenant first.")
-    if (action !== "read") db.prepare("INSERT INTO operations(actor,action) VALUES(?,?)").run(actor, action)
+    const operation = action !== "read" && !(action === "index" && request.before) && db.prepare("INSERT INTO operations(actor,action) VALUES(?,?)").run(actor, action)
     mark?.("execute")
     let file: string | undefined
-    if (action === "certificate") {
+    let index
+    if (action === "index") {
+      if (!location || !destinationId) throw new Error("Destination unavailable.")
+      index = queue.recoveryPage(destinationId, tenant, location, request.before)
+    } else if (action === "certificate") {
       file = reader.prepare(tenant, hostname()).certificatePem
     } else if (action === "cancelRenewal") {
       reader.cancelRenewal(tenant)
@@ -209,12 +231,12 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
       void tick().catch(() => undefined)
     } else if (action === "discard") {
       const current = operator.read(tenant)
-      if (!running && transfer && current?.revision === request.expected && request.pending === copyStatus().pending) {
+      if (!running && transfer && current?.revision === request.expected && request.pending === unfinishedCopies(copyStatus())) {
         controller.abort()
         await transfer
       }
       if (!current || current.revision !== request.expected || running || transfer ||
-          request.pending !== copyStatus().pending) throw new Error("Policy changed. Reload before discarding.")
+          request.pending !== unfinishedCopies(copyStatus())) throw new Error("Policy changed. Reload before discarding.")
       db.exec("BEGIN IMMEDIATE")
       try {
         operator.save(tenant, current.revision, { ...current.policy, secondaryId: null })
@@ -236,15 +258,17 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
       operator.save(tenant, request.expected, request.policy)
       // Publish only the configured desktop registration. The service reader is a separate identity.
       const connection = request.connection
-      if (connection && isGuid(connection.clientId) && !state.get("connection")) {
+      if (connection && isGuid(connection.clientId)) {
+        const published = JSON.parse(state.get("connection") ?? "null")?.storage
         const storage = connection.storage
         const azure = storage?.kind === "azure" && storage.storageAccountName === account && isGuid(storage.subscriptionId) && typeof storage.resourceGroupName === "string"
           ? { kind: "azure", storageAccountName: account, subscriptionId: storage.subscriptionId, resourceGroupName: storage.resourceGroupName, location: String(storage.location ?? "").slice(0, 64) }
-          : undefined
+          : published?.kind === "azure" && published.storageAccountName === account ? published : undefined
         state.set("connection", JSON.stringify({ clientId: connection.clientId, name: String(connection.name).slice(0, 128),
           storage: account === local ? { kind: "local" } : azure }))
       }
     } else if (action !== "read") throw new Error("Unknown request")
+    if (operation) db.prepare("UPDATE operations SET completed=1 WHERE rowid=?").run(operation.lastInsertRowid)
     mark?.("policy")
     const current = operator.read(tenant)
     mark?.("reader")
@@ -262,21 +286,22 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
       account, connection: JSON.parse(state.get("connection") ?? "null") ?? undefined, revision: current?.revision ?? 0, policy: current?.policy, actor: current?.actor,
       reader: identity ? { state: identity.state, clientId: identity.clientId, notAfter: identity.notAfter, renewal: identity.renewalPending } : undefined,
       serviceVersion, protocolVersion: MANAGED_PROTOCOL, schemaVersion: MANAGED_SCHEMA, lastTick, lastUpdate: readServiceUpdate(process.execPath),
+      lastSuccess: JSON.parse(state.get("lastSuccess") ?? "null") ?? undefined,
+      operations: db.prepare(`SELECT actor,action,time,completed FROM operations
+        WHERE action IN ('index','recovery','saved','save','discard','certificate','verify','cancelRenewal','retryCopies','acknowledge')
+        ORDER BY rowid DESC LIMIT 10`).all().map(row => ({
+        actor: String(row.actor), action: String(row.action), time: String(row.time).replace(" ", "T") + "Z", completed: !!row.completed,
+      })),
       savedKey, secondaryId: destinationId,
       destination: location?.kind === "folder" ? location.root : location ? "s3://" + location.bucket + "/" + location.prefix : undefined,
       stagingPending,
-      transferring: !!transfer, copies, pending: copies.pending,
+      transferring: !!transfer, copies, pending: unfinishedCopies(copies),
       last: JSON.parse(state.get("last") ?? "null") ?? undefined, interrupted, running,
       expires: license ? new Date(license.exp * 1000).toISOString() : undefined,
     }
-    return { status, file }
+    return { status, file, index }
   }
   return { dispatch, stop, activate }
-}
-
-export function managedResult(job: Pick<import("../backup/engine").BackupJob, "status" | "failures" | "coverage" | "readerExclusionsOnly" | "commitUnconfirmed">) {
-  if (job.commitUnconfirmed) return "Commit unconfirmed"
-  return job.status === "Completed" && (job.failures || (job.coverage === "incomplete" && !job.readerExclusionsOnly)) ? "Partial" : job.status
 }
 
 export async function serveWorker(tenant: string, root: string, version: string, publicKeys: readonly string[],
