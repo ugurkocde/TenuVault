@@ -24,6 +24,14 @@ describe("RefusalLog", () => {
     ])
   })
 
+  it("keeps a skipped schedule slot and its reason across restarts", () => {
+    const store = memoryStore()
+    const slot = "2026-12-01T04:00:00Z"
+    const reason = "Paused: another computer runs this tenant's schedule"
+    new RefusalLog(store).record({ tenantId: TENANT, tenantName: "Example", slot, trigger: "scheduled", reason })
+    expect(new RefusalLog(store).list(TENANT)).toMatchObject([{ slot, reason }])
+  })
+
   it("filters by tenant", () => {
     const log = new RefusalLog(memoryStore())
     log.record({ tenantId: TENANT, tenantName: "Contoso", trigger: "scheduled", reason: "a" })

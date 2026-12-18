@@ -1523,7 +1523,7 @@ async function bootstrap(): Promise<void> {
       failedAttempts.record({ tenantId, trigger, slot, message: refused })
       return { status: "Failed" as const, message: refused }
     }
-    const accessBlocker = azureBackupBlocker(tenantId, profile.storageAccountName)
+    const accessBlocker = azureBackupBlocker(tenantId, profile.storageAccountName, trigger === "scheduled")
     if (accessBlocker) return { status: "Failed" as const, message: accessBlocker }
     // A slot caught up well after its time (TenuVault was not running) says so first. Only the
     // first attempt of the slot reports it; retries of the same slot do not.
@@ -1587,7 +1587,10 @@ async function bootstrap(): Promise<void> {
       return
     }
     notifyAndOpen("Paused: Azure storage needs Pro", `${tenantProfile(tenantId)?.name ?? "This tenant"}: Open TenuVault to switch to local backups. Existing Azure backups are kept.`)
-  }, tenantId => engine.hasLargeTypes(tenantId, scopes.get(tenantId).scope), tenantId => hostedSettings.canRunSchedule(tenantId))
+  }, tenantId => engine.hasLargeTypes(tenantId, scopes.get(tenantId).scope), (tenantId, blocked) => hostedSettings.canRunSchedule(tenantId, blocked), (tenantId, slot, reason) => {
+    refusals.record({ tenantId, tenantName: tenantProfile(tenantId)?.name ?? "This tenant", trigger: "scheduled", slot, reason })
+    finishRunWork(emitLateBackup(featureDeps, tenantId, slot, { skipReason: reason }).catch(() => undefined))
+  })
 
   const tray = new AppTray({
     open: showWindow,
@@ -1664,14 +1667,8 @@ async function bootstrap(): Promise<void> {
       const current = await managed.connectedStatus(id, license.entitlementToken(id))
       if (current?.policy?.schedule.enabled) throw new Error("Pause the shared schedule before enabling a personal schedule.")
     }
-    const current = scheduler.list().find((saved) => saved.tenantId === schedule.tenantId.toLowerCase())
-    const shared = hostedSettings.state(schedule.tenantId)
-    if (schedule.enabled && (shared.needsAccess || shared.alternate)) {
-      throw new Error("Check access to the shared setup before enabling the schedule in this profile.")
-    }
-    if (schedule.enabled && shared.otherScheduleOwnerSince) {
-      throw new Error("Take ownership of the shared schedule in Settings before turning it on here.")
-    }
+    if (schedule.enabled) await hostedSettings.assertScheduleSave(id)
+    const current = scheduler.list().find((saved) => saved.tenantId === id)
     scheduler.set(prepareScheduleInput(schedule, license.plan(schedule.tenantId), current))
     return scheduler.list()
   }))
@@ -1905,7 +1902,8 @@ async function bootstrap(): Promise<void> {
       pause: (input) => { scheduler.set(input) },
       // The plan rule of the schedule settings, checked as an enabled schedule so a paused one gets it too;
       // the reviewed values are then saved as they are.
-      set: (input) => {
+      set: (input, hosted) => {
+        if (!hosted && input.enabled) hostedSettings.assertLocalSchedule(input.tenantId)
         const current = scheduler.stored().find((schedule) => schedule.tenantId === input.tenantId.toLowerCase())
         prepareScheduleInput({ ...input, enabled: true }, license.plan(input.tenantId), current)
         return scheduler.set(input)
@@ -1954,8 +1952,8 @@ async function bootstrap(): Promise<void> {
     } catch { /* Without an Azure authorization response the role is unconfirmed. */ }
     return "unknown"
   }
-  function azureBackupBlocker(tenant: string, account: string) {
-    if (isGuid(tenant) && !isLocalAccount(account)) return hostedSettings.azureBackupBlocker(tenant)
+  function azureBackupBlocker(tenant: string, account: string, scheduled = false) {
+    if (isGuid(tenant) && !isLocalAccount(account)) return hostedSettings.azureBackupBlocker(tenant, scheduled ? account : undefined)
   }
   const appearanceKey = RENDERER_STORAGE_PREFIX + APPEARANCE_STORAGE_KEY
   const getAppearance = (): AppearanceSetting => {
@@ -1971,6 +1969,8 @@ async function bootstrap(): Promise<void> {
   const hostedSettings = new HostedSettingsSync({
     store: appStore,
     client: hostedClientApi,
+    clearSkipped: tenant => scheduler.clearSkipped(tenant),
+    setRetention: (retentionDays) => preferences.set({ retentionDays }),
     account: (tenant) => {
       const account = accounts.get(tenant)
       return account ? JSON.stringify([account.clientId, account.homeAccountId]) : null
@@ -2035,6 +2035,7 @@ async function bootstrap(): Promise<void> {
   })
   handleTrusted("hostedSettings:state", (_event, tenant) => hostedSettings.state(tenant))
   handleTrusted("hostedSettings:setEnabled", (_event, tenant, enabled) => hostedSettings.setEnabled(tenant, enabled))
+  handleTrusted("hostedSettings:refreshOwner", (_event, tenant) => hostedSettings.refreshOwner(tenant))
   handleTrusted("hostedSettings:sync", (_event, tenant) => hostedSettings.sync(tenant))
   handleTrusted("hostedSettings:retry", (_event, tenant) => hostedSettings.retry(tenant))
   const onboardingWaiting = new Set<string>()
@@ -2069,6 +2070,7 @@ async function bootstrap(): Promise<void> {
       return {}
     }
   })
+  handleTrusted("hostedSettings:resolveRetention", (_event, tenant, review, decision) => hostedSettings.resolveRetention(tenant, review, decision))
   handleTrusted("hostedSettings:claimSchedule", (_event, tenant, confirm) => {
     if (confirm !== true) throw new Error("Confirm the schedule should move to this profile.")
     return hostedSettings.claimSchedule(tenant)

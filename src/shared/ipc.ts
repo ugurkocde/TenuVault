@@ -304,6 +304,8 @@ export interface BackupSchedule extends ScheduleInput {
   choicePauseNotified?: boolean
   signInMethodPauseNotified?: boolean
   pausedReason?: string
+  /** Latest gate refusal, separate from the attempt budget so a later check can recover. */
+  lastSkipped?: { slot: string; reason: string; retryAt?: string }
   /** When the schedule was last changed; slots before it are not caught up. */
   since: string
   /** The last successful automatic backup. */
@@ -319,14 +321,15 @@ export interface BackupSchedule extends ScheduleInput {
   nextRunAt: string | null
 }
 
-/** A backup TenuVault did not run because the license did not cover the tenant. */
+/** A backup TenuVault did not run because of licensing or a schedule check. */
 export interface BackupRefusal {
   at: string
   tenantId: string
   tenantName: string
   /** Started by the tenant's schedule, or by "Back up all tenants now" in the tray. */
   trigger: "scheduled" | "tray"
-  /** Why the license check refused the tenant. */
+  /** The due slot when a schedule check refused the backup. */
+  slot?: string
   reason: string
 }
 

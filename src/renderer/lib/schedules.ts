@@ -46,7 +46,7 @@ export interface RefusalsState {
   reload: () => void
 }
 
-/** Backups refused for the tenant's license, newest first, kept on this device. */
+/** Backups refused by license or schedule checks, newest first, kept on this device. */
 export function useRefusals(tenantId: string): RefusalsState {
   const [refusals, setRefusals] = useState<BackupRefusal[]>([])
   const [error, setError] = useState<string | null>(null)
@@ -89,6 +89,7 @@ export function describeCloudSchedule(config: Parameters<typeof describeSharedCl
 }
 
 export function describeSchedule(schedule: BackupSchedule): string {
+  if (schedule.lastSkipped) return schedule.lastSkipped.reason
   if (!schedule.enabled) return "Off"
   if (schedule.pausedReason) return schedule.pausedReason
   if (schedule.fallbackWeekday !== undefined) return `Every ${WEEKDAYS[schedule.fallbackWeekday]} at ${formatScheduleTime(schedule.time)} on Community`
