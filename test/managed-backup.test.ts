@@ -107,7 +107,9 @@ it("normalizes retired workload choices, pauses empty selections and permits a r
   } finally { db.close() }
 })
 
-it("checks an unanswered commit after restart and never replays a confirmed slot", async () => {
+it.each([
+  ["Success", "Completed"], ["Failed", "Failed"], ["CompletedWithWarnings", "Partial"],
+])("reconciles an unanswered %s commit after restart and retries only unsuccessful slots", async (stored, status) => {
   const db = new DatabaseSync(":memory:")
   try {
     let now = date("00:10")
@@ -122,7 +124,9 @@ it("checks an unanswered commit after restart and never replays a confirmed slot
     const manifest = { TenantId: tenant, RunId: pending.job, BackupFolder: backup, AuthMode: "app-only", Status: "Success" }
     expect(await committedRun({ readJson: async () => null }, tenant, pending)).toBe(false)
     expect(await committedRun({ readJson: async file => file.endsWith("metadata.json")
-      ? { ...manifest, CompanionBackup: "large" } : { ...manifest, RunStatus: "Success" } }, tenant, pending)).toBe(true)
+      ? { ...manifest, CompanionBackup: "large" } : { ...manifest, RunStatus: stored } }, tenant, pending)).toEqual({ folder: backup, status })
+    expect(await committedRun({ readJson: async () => ({ ...manifest, CompanionBackup: "large", RunStatus: stored }) },
+      tenant, pending)).toEqual({ folder: backup, status })
     const tick = (record: object) => runManagedTick({
       policies: open(), queue: new CopyQueue(db), store: new LocalBlobStore("unused", [randomBytes(32)]),
       fetch: async (_input, init) => { expect(init?.method).toBe("GET"); return Response.json(record) },
@@ -132,7 +136,10 @@ it("checks an unanswered commit after restart and never replays a confirmed slot
     now = date("01:15")
     await expect(tick({ ...manifest, RunId: "other" })).rejects.toThrow("Conflicting")
     now = date("01:30")
-    expect((await tick(manifest)).reconciled).toBe(backup)
-    expect(open().claim(tenant, date("02:00"))).toBeNull()
+    expect((await tick({ ...manifest, Status: stored })).reconciled).toEqual({ folder: backup, status })
+    expect(open().claim(tenant, date("01:44"))).toBeNull()
+    const retry = open().claim(tenant, date("01:45"))
+    if (stored === "Success") expect(retry).toBeNull()
+    else expect(retry).toMatchObject({ slot: claim.slot, pending: undefined })
   } finally { db.close() }
 })

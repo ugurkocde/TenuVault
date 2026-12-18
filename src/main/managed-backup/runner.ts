@@ -25,7 +25,7 @@ interface Runner {
 }
 
 interface TickResult {
-  reconciled?: string
+  reconciled?: { folder: string; status: "Completed" | "Partial" | "Failed" | "Cancelled" }
   job?: BackupJob
   staging: "disabled" | "unavailable" | "skipped" | "failed" | "queued"
   delivery: "disabled" | "idle" | "verified" | "failed"
@@ -46,15 +46,23 @@ export async function committedRun(writer: Pick<BlobWriter, "readJson">, tenant:
   const metadata = await read("metadata.json")
   if (!metadata) return false
   // Immutable storage keeps the early manifest and creates a separate final record.
-  if (metadata.CompanionBackup && !metadata.RunStatus) return !!(await read(BACKUP_RUN_RECORD_FILE))
-  return true
+  const final = metadata.CompanionBackup && !metadata.RunStatus ? await read(BACKUP_RUN_RECORD_FILE) : metadata
+  if (!final) return false
+  const outcome = metadata.CompanionBackup ? final.RunStatus : metadata.Status
+  switch (outcome) {
+    case "Success": return { folder, status: "Completed" } as const
+    case "CompletedWithWarnings": return { folder, status: "Partial" } as const
+    case "Cancelled": return { folder, status: "Cancelled" } as const
+    case "Failed": return { folder, status: "Failed" } as const
+    default: throw new Error("Unrecognized backup outcome")
+  }
 }
 
 /** One host tick. An idle primary still drains the encrypted outbox after restart. */
 export async function runManagedTick(host: Runner, tenant: string, now: Date): Promise<TickResult> {
   const { policies, queue } = host
   const claim = policies.claim(tenant, now)
-  let reconciled: string | undefined
+  let reconciled: TickResult["reconciled"]
   let job: BackupJob | undefined
   let staging: TickResult["staging"] = "disabled"
   if (claim) {
@@ -69,8 +77,8 @@ export async function runManagedTick(host: Runner, tenant: string, now: Date): P
       if (pending) {
         if (account !== pending.account) throw new Error("Primary changed")
         const writer = new BlobWriter(host.fetch, account, async () => account === localStorageAccountName(tenant) ? "" : reader.storage())
-        if (await committedRun(writer, tenant, pending)) reconciled = pending.folder
-        else queue.cancelIntent(pending.job)
+        reconciled = await committedRun(writer, tenant, pending) || undefined
+        if (reconciled?.status !== "Completed") queue.cancelIntent(pending.job)
         pending = undefined
       }
       if (!reconciled) {
@@ -98,7 +106,9 @@ export async function runManagedTick(host: Runner, tenant: string, now: Date): P
         else if (job.status !== "Completed") queue.cancelIntent(job.id)
       }
     } finally {
-      policies.finish(tenant, token, reconciled ? { status: "Completed", message: "Confirmed stored run" }
+      policies.finish(tenant, token, reconciled ? {
+        status: reconciled.status === "Partial" ? "Failed" : reconciled.status, message: "Stored run: " + reconciled.status,
+      }
         : job ? scheduledResult(job) : { status: "Failed", message: "Managed backup could not start", unreachable: !!pending }, pending)
     }
   }

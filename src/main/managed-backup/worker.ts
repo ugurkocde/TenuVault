@@ -149,7 +149,7 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
         },
       }, tenant, new Date(now))
       lastTick = new Date().toISOString()
-      if (result.reconciled) state.set("last", JSON.stringify({ time: lastTick, status: "Confirmed stored run", backup: result.reconciled }))
+      if (result.reconciled) state.set("last", JSON.stringify({ time: lastTick, status: result.reconciled.status, backup: result.reconciled.folder }))
       if (result.job) state.set("last", JSON.stringify({ time: lastTick, status: managedResult(result.job),
         backup: result.job.backupFolder, staging: result.staging }))
     } catch {
