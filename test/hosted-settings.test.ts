@@ -19,7 +19,7 @@ import { ModuleSettings } from "../src/main/services/settings"
 import { InvalidHostedDocument, SettingsTransfer } from "../src/main/settings-transfer/service"
 import { TENUVAULT_CLIENT_ID } from "../src/shared/tenant-connection"
 import { needsSharedAccess } from "../src/shared/hosted-settings"
-import type { HostedSettingsDocument } from "../src/shared/hosted-settings"
+import type { HostedSettingsDocument, SharedAccessCheck } from "../src/shared/hosted-settings"
 import { isGuid } from "../src/shared/security"
 import type { AppearanceSetting } from "../src/shared/settings-transfer"
 import { fakeDeps, seedRecords, TENANT_A, TENANT_B } from "./feature-helpers"
@@ -64,7 +64,7 @@ function profile(managed = false) {
   const schedules = { list: () => scheduler.stored(), set: vi.fn((input: Parameters<typeof scheduler.set>[0]) => scheduler.set(input)),
     pause: (input: Parameters<typeof scheduler.set>[0]) => { scheduler.set(input) }, remove: (id: string) => scheduler.remove(id) }
   const access = {
-    storage: vi.fn(async () => {}),
+    storage: vi.fn(async (): Promise<SharedAccessCheck | void> => {}),
     runbook: vi.fn(async () => {}),
     saveProfiles: (raw: string) => store.set("renderer.tenuvault_tenants", raw),
   }
@@ -479,8 +479,8 @@ describe("hosted sync", () => {
     const profiles = JSON.stringify([{ credentials: { tenantId: TENANT_A, appId: TENANT_B }, resources: { storageAccountName: "local-old" } }])
     const cloudKey = `renderer.tenuvault_cloud_backup_${TENANT_A}`
     local.store.set("renderer.tenuvault_tenants", profiles)
-    local.access.storage.mockRejectedValueOnce(new Error("No access"))
-    local.access.runbook.mockRejectedValueOnce(new Error("No access"))
+    local.access.storage.mockRejectedValue(new Error("No access"))
+    local.access.runbook.mockRejectedValue(new Error("No access"))
     await local.sync.signedIn(TENANT_A)
     expect(local.sync.state(TENANT_A).needsAccess).toMatchObject({
       storage: { storageAccountName: storage.storageAccountName, unconfirmed: ["Storage Blob Data Contributor", "Reader"] },
@@ -498,6 +498,8 @@ describe("hosted sync", () => {
     expect(engine.start).not.toHaveBeenCalled()
     expect(local.store.get("renderer.tenuvault_tenants")).toBe(profiles)
     expect(local.store.get(cloudKey)).toBeNull()
+    local.access.storage.mockReset()
+    local.access.runbook.mockReset()
     await local.sync.sync(TENANT_A)
     expect(local.sync.state(TENANT_A).needsAccess).toBeUndefined()
     expect(JSON.parse(local.store.get(cloudKey)!)).toMatchObject({ ...runbook, tenantKey: cloudTenantKey(TENANT_A) })
@@ -765,6 +767,43 @@ describe("shared schedule checks", () => {
     await local.scheduler.tick()
     expect(local.run).toHaveBeenCalledOnce()
     expect(local.skipped).not.toHaveBeenCalled()
+  })
+
+  it.each(["warm", "cold", "recovered", "denied", "changed", "unvalidated", "local edit"])("rechecks shared storage for a %s owner slot", async state => {
+    const document = { ...owned(INSTALL), tenant: { ...owned(INSTALL).tenant, storage } }
+    const fetch = async () => read(document)
+    const local = signedInProfile(fetch)
+    local.store.set("license.installId", INSTALL)
+    const setStorage = (resourceGroupName: string) => local.store.set("renderer.tenuvault_tenants",
+      JSON.stringify([{ credentials: { tenantId: TENANT_A, appId: TENANT_B }, resources: { ...storage, resourceGroupName, resourceGroupLocation: storage.location } }]))
+    setStorage(storage.resourceGroupName)
+    local.accounts.set(TENANT_A, "proof")
+    if (state === "unvalidated") local.scheduler.set({ tenantId: TENANT_A, ...schedule })
+    else await local.sync.signedIn(TENANT_A)
+    if (state === "changed") document.tenant.storage = { ...storage, resourceGroupName: "another-group" }
+    if (state === "local edit") setStorage("another-group")
+    if (state === "denied") local.access.storage.mockResolvedValue({ missing: ["Reader"] })
+    else local.access.storage.mockRejectedValue(new Error("Timed out"))
+    const sync = state === "cold" ? coldStart(local, fetch) : local.sync
+    if (state !== "cold") await sync.signedIn(TENANT_A)
+    if (state === "recovered") local.access.storage.mockReset()
+    local.access.storage.mockClear()
+    local.advance()
+    await local.scheduler.tick()
+    const allowed = ["warm", "cold", "recovered"].includes(state)
+    expect(local.access.storage).toHaveBeenCalledTimes(state === "denied" ? 0 : 1)
+    expect(local.run).toHaveBeenCalledTimes(allowed ? 1 : 0)
+    expect(sync.azureBackupBlocker(TENANT_A, storage.storageAccountName) === undefined).toBe(allowed)
+    if (state === "recovered") expect(sync.state(TENANT_A).needsAccess).toBeUndefined()
+    else {
+      expect(sync.azureBackupBlocker(TENANT_A)).toBeTruthy()
+      expect(sync.azureBackupBlocker(TENANT_A, "anotheraccount")).toBeTruthy()
+    }
+    if (state === "denied") {
+      local.access.storage.mockRejectedValue(new Error("Timed out"))
+      await sync.sync(TENANT_A)
+      expect(await sync.canRunSchedule(TENANT_A)).toBe(false)
+    }
   })
 
   it("runs a confirmed alternate schedule locally even with shared access pending", async () => {

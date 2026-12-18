@@ -45,6 +45,7 @@ const modeKey = (tenantId: string) => `hostedSettings.mode.${tenantId}`
 const ownershipKey = (tenantId: string) => `hostedSettings.ownership.${tenantId}`
 const otherScheduleKey = (tenantId: string) => `hostedSettings.otherScheduleOwnerSince.${tenantId}`
 const accessKey = (tenantId: string) => `hostedSettings.access.${tenantId}`
+const validatedStorageKey = (tenantId: string) => `hostedSettings.validatedStorage.${tenantId}`
 const alternateKey = (tenantId: string) => `hostedSettings.alternate.${tenantId}`
 const equal = (before: unknown, after: unknown) => canonicalJson(before) === canonicalJson(after)
 
@@ -178,9 +179,25 @@ export class HostedSettingsSync {
     return this.run(entry, "manual")
   }
 
-  azureBackupBlocker(tenantId: string): string | undefined {
+  // Only a scheduled run can fall back to a previously checked destination.
+  private canUseValidatedStorage(entry: TenantSync, account: string): boolean {
+    const { tenantId, needsAccess } = entry.state
+    const storage = needsAccess?.storage
+    if (!storage?.unconfirmed?.length || storage.missing.length || needsAccess?.runbook?.missing.length ||
+      needsAccess?.runbook?.unconfirmed?.length || this.offlineBlocker(entry)) return false
+    const local = this.deps.capture(tenantId).tenant
+    const { missing: _missing, unconfirmed: _unconfirmed, ...destination } = storage
+    return account === destination.storageAccountName && equal(local.storage, destination) &&
+      this.deps.store.get(validatedStorageKey(tenantId)) === canonicalJson(destination) &&
+      (!entry.document || equal(local.schedule, entry.document.tenant.schedule))
+  }
+
+  azureBackupBlocker(tenantId: string, scheduledAccount?: string): string | undefined {
     const entry = this.tenant(tenantId)
-    if (!entry.state.alternate && entry.state.needsAccess) return SHARED_ACCESS_PAUSE
+    if (!entry.state.alternate && entry.state.needsAccess) {
+      if (scheduledAccount && this.canUseValidatedStorage(entry, scheduledAccount)) return
+      return SHARED_ACCESS_PAUSE
+    }
     if (!entry.state.alternate && entry.state.enabled && entry.controller && !entry.document) return "Checking access to the shared backup setup. Try again when the check finishes."
   }
 
@@ -246,7 +263,6 @@ export class HostedSettingsSync {
       if (entry.state.otherScheduleOwnerSince) return OTHER_SCHEDULE_OWNER
       if (record(entry.document?.tenant.cloudBackup)?.linked === true) return "Paused: this tenant uses cloud backups."
       if (record(entry.document?.tenant.schedule)?.enabled !== true) return "Paused: the shared schedule is off."
-      return this.azureBackupBlocker(tenantId)
     } catch {
       return this.offlineBlocker(entry)
     }
@@ -275,13 +291,13 @@ export class HostedSettingsSync {
     tenantId = entry.state.tenantId
     if (!entry.state.sharing || entry.state.alternate) return true
     // A closed-app tick has no renderer startup to validate and adopt the shared document.
-    if (entry.state.enabled && !entry.document) await this.signedIn(tenantId)
+    const waiting = entry.state.needsAccess
+    const retryAccess = waiting?.storage?.unconfirmed?.length || waiting?.runbook?.unconfirmed?.length
+    if (entry.state.enabled && (!entry.document || (retryAccess && !entry.pending))) await this.signedIn(tenantId)
     if (!entry.state.sharing || entry.state.alternate) return true
-    let reason = this.azureBackupBlocker(tenantId)
-    if (!reason) {
-      reason = entry.state.enabled && !entry.document ? this.offlineBlocker(entry) : await this.checkOwner(entry)
-      if (!reason && entry.state.enabled && this.deps.linkedCloud?.(tenantId)) reason = "Paused: this tenant uses cloud backups."
-    }
+    let reason = entry.state.enabled && !entry.document ? this.offlineBlocker(entry) : await this.checkOwner(entry)
+    if (!reason && entry.state.enabled && this.deps.linkedCloud?.(tenantId)) reason = "Paused: this tenant uses cloud backups."
+    if (!reason) reason = this.azureBackupBlocker(tenantId, entry.state.needsAccess?.storage?.storageAccountName)
     if (reason) onBlocked?.(reason)
     return !reason
   }
@@ -502,6 +518,7 @@ export class HostedSettingsSync {
     if (this.deps.store.get(key) === "paused") this.deps.store.set(key, "off")
     else this.deps.store.delete(key)
     this.deps.store.delete(ownershipKey(entry.state.tenantId))
+    this.deps.store.delete(validatedStorageKey(entry.state.tenantId))
     this.deps.store.delete(otherScheduleKey(entry.state.tenantId))
     this.deps.store.delete(accessKey(entry.state.tenantId))
     this.deps.store.delete(alternateKey(entry.state.tenantId))
@@ -517,6 +534,12 @@ export class HostedSettingsSync {
     this.localChanged()
     const { result, settings, needsAccess } = apply()
     const waiting = entry.state.alternate ? entry.state.needsAccess : needsAccess
+    const key = validatedStorageKey(tenantId)
+    const storage = settings.tenant.storage
+    if (!entry.state.alternate && storage && !waiting) this.deps.store.set(key, canonicalJson(storage))
+    else if (waiting?.storage?.missing.length || waiting?.runbook?.missing.length || this.deps.store.get(key) !== canonicalJson(storage)) {
+      this.deps.store.delete(key)
+    }
     if (waiting) this.deps.store.set(accessKey(tenantId), JSON.stringify(waiting))
     else this.deps.store.delete(accessKey(tenantId))
     this.deps.store.set(modeKey(tenantId), "enabled")

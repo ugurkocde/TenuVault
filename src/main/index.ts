@@ -1523,7 +1523,7 @@ async function bootstrap(): Promise<void> {
       failedAttempts.record({ tenantId, trigger, slot, message: refused })
       return { status: "Failed" as const, message: refused }
     }
-    const accessBlocker = azureBackupBlocker(tenantId, profile.storageAccountName)
+    const accessBlocker = azureBackupBlocker(tenantId, profile.storageAccountName, trigger === "scheduled")
     if (accessBlocker) return { status: "Failed" as const, message: accessBlocker }
     // A slot caught up well after its time (TenuVault was not running) says so first. Only the
     // first attempt of the slot reports it; retries of the same slot do not.
@@ -1952,8 +1952,8 @@ async function bootstrap(): Promise<void> {
     } catch { /* Without an Azure authorization response the role is unconfirmed. */ }
     return "unknown"
   }
-  function azureBackupBlocker(tenant: string, account: string) {
-    if (isGuid(tenant) && !isLocalAccount(account)) return hostedSettings.azureBackupBlocker(tenant)
+  function azureBackupBlocker(tenant: string, account: string, scheduled = false) {
+    if (isGuid(tenant) && !isLocalAccount(account)) return hostedSettings.azureBackupBlocker(tenant, scheduled ? account : undefined)
   }
   const appearanceKey = RENDERER_STORAGE_PREFIX + APPEARANCE_STORAGE_KEY
   const getAppearance = (): AppearanceSetting => {
