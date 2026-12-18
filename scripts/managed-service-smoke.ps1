@@ -144,6 +144,26 @@ try {
         Test-WorkerStdio
     }
     $me=[Security.Principal.WindowsIdentity]::GetCurrent().Name
+    $users = ([Security.Principal.SecurityIdentifier]'S-1-5-32-545').Translate([Security.Principal.NTAccount]).Value
+    try {
+        & "$bin\Install-TenuVaultService.ps1" -TenantId $id -OperatorGroup $users
+        throw 'Accepted a broad operator group'
+    } catch { if ($_.Exception.Message -notlike 'Choose a dedicated*') { throw } }
+    $folder = Join-Path $install 'TestConfig'
+    [void](New-Item $folder -ItemType Directory)
+    $config = Join-Path $folder 'config'
+    [IO.File]::WriteAllText($config,'[default]')
+    foreach ($path in @($config,$folder)) {
+        & icacls.exe $path /grant '*S-1-5-32-545:(M)' | Out-Null
+        if ($LASTEXITCODE) { throw 'Cannot prepare config fixture' }
+        try {
+            & "$bin\Install-TenuVaultService.ps1" -TenantId $id -OperatorGroup $me -AwsConfigFile $config
+            throw 'Accepted writable config path'
+        } catch { if ($_.Exception.Message -notlike 'The installation must be administrator-controlled*') { throw } }
+        & icacls.exe $path /reset | Out-Null
+        if ($LASTEXITCODE) { throw 'Cannot reset config fixture' }
+    }
+    Remove-Item -LiteralPath $folder -Recurse -Force
     & "$bin\Install-TenuVaultService.ps1" -TenantId $id -OperatorGroup $me -SecondaryFolder "$data\TestCopies"
     $hostLog = Get-Content -LiteralPath "$data\Logs\host-startup.log" -Raw
     $workerLog = Get-Content -LiteralPath "$data\Logs\worker-startup.log" -Raw
@@ -246,7 +266,16 @@ process.stdout.write(digest)
         Copy-Item -LiteralPath $Path -Destination $install -Recurse
     }
     # Installing a second tenant must reuse the machine task and update both copies.
+    [void](New-Item $otherData -ItemType Directory)
+    & icacls.exe $otherData /setowner '*S-1-5-32-544' | Out-Null
+    if ($LASTEXITCODE) { throw 'Cannot set test owner' }
+    & icacls.exe $otherData /grant '*S-1-5-32-545:(OI)(CI)M' | Out-Null
+    if ($LASTEXITCODE) { throw 'Cannot prepare reused folder' }
     & "$bin\Install-TenuVaultService.ps1" -TenantId $otherId -OperatorGroup $me
+    $acl = Get-Acl -LiteralPath $otherData
+    if (!$acl.AreAccessRulesProtected -or $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier]).IdentityReference.Value -contains 'S-1-5-32-545') {
+        throw 'Reused service directory permissions were not reset'
+    }
     Set-DesktopPackage "$PSScriptRoot\win-unpacked"
     # Break only the newer runtime. The rollback must restore a responsive worker.
     Rename-Item "$install\icudtl.dat" 'icudtl.disabled'
