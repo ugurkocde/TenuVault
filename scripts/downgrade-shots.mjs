@@ -31,7 +31,8 @@ const MAIN_OVERRIDES = `(() => {
   const M = globalThis.__marketingMock = ${JSON.stringify(MOCK)}
   const handle = (channel, fn) => { ipcMain.removeHandler(channel); ipcMain.handle(channel, (_event, ...args) => fn(...args)) }
   const json = value => ({ status: 200, statusText: "OK", headers: { "content-type": "application/json" }, body: new TextEncoder().encode(JSON.stringify(value)) })
-  handle("api", request => request.path === "/api/notifications" ? json({ licensed: false, runtimeNote: "Runs while TenuVault is running.", channels: [{ id: "local", kind: "local", title: "This computer", enabled: true, recipients: [], lastDelivery: null }], rules: [], auditWatch: { enabled: true, intervalMinutes: 15, categories: [], ignoreOwnChanges: true, includeActor: false, externalWatcher: false, lastPollAt: null, lastError: null, watermark: null, conditionalAccess: { enabled: false, watermark: null, lastPollAt: null, lastError: null } }, deliveries: [] }) : request.path === "/api/reports" ? json({ licensed: false, runtimeNote: "Runs while TenuVault is running.", reports: [], settings: { afterScheduledBackup: true, recipients: [], includeValues: true } }) : json({ backups: [], data: [], entries: [], records: [], tenants: [], jobs: [], exists: true }))
+  handle("api", request => request.path === "/api/restore-safety" ? json({ accountIds: [], runs: [] }) : request.path === "/api/notifications" ? json({ licensed: false, runtimeNote: "Runs while TenuVault is running.", channels: [{ id: "local", kind: "local", title: "This computer", enabled: true, recipients: [], lastDelivery: null }], rules: [], auditWatch: { enabled: true, intervalMinutes: 15, categories: [], ignoreOwnChanges: true, includeActor: false, externalWatcher: false, lastPollAt: null, lastError: null, watermark: null, conditionalAccess: { enabled: false, watermark: null, lastPollAt: null, lastError: null } }, deliveries: [] }) : request.path === "/api/reports" ? json({ licensed: false, runtimeNote: "Runs while TenuVault is running.", reports: [], settings: { afterScheduledBackup: true, recipients: [], includeValues: true } }) : json({ backups: [], data: [], entries: [], records: [], tenants: [], jobs: [], exists: true }))
+  handle("auth:tenuvaultAppAvailable", () => true)
   handle("auth:accounts", () => M.accounts)
   handle("license:status", () => M.license)
   handle("schedules:list", () => M.schedules)
@@ -283,7 +284,11 @@ try {
     ipcMain.removeHandler('auth:signIn')
     ipcMain.handle('auth:signIn', () => ({ planError: { code: 'community_tenant_limit', tenantId: ${JSON.stringify(TENANTS[1].guid)}, message: 'The tenant was not added.', existingTenant: false } }))
   })()`)
-  await go("#/portal/onboarding", "Set up TenuVault")
+  await go("#/portal/onboarding", "How do you want to connect?")
+  await evaluate(`document.querySelector('[data-sign-in-method="ownApp"]').click()`)
+  await assertText("Set up with Microsoft sign-in")
+  await evaluate(`[...document.querySelectorAll('summary, button[aria-expanded]')].find(item => item.textContent.includes('sign in as an admin here?'))?.click()`)
+  await assertText("I already have an app registration")
   await evaluate(`[...document.querySelectorAll('button')].find(button => button.textContent.trim() === 'I already have an app registration')?.click()`)
   await assertText("Sign in with Microsoft")
   await evaluate(`(() => {
