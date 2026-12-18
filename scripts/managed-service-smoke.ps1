@@ -143,12 +143,14 @@ try {
     if ($env:GITHUB_ACTIONS -eq 'true') {
         Test-WorkerStdio
     }
-    $me=[Security.Principal.WindowsIdentity]::GetCurrent().Name
+    $admins = ([Security.Principal.SecurityIdentifier]'S-1-5-32-544').Translate([Security.Principal.NTAccount]).Value
     $users = ([Security.Principal.SecurityIdentifier]'S-1-5-32-545').Translate([Security.Principal.NTAccount]).Value
-    try {
-        & "$bin\Install-TenuVaultService.ps1" -TenantId $id -OperatorGroup $users
-        throw 'Accepted a broad operator group'
-    } catch { if ($_.Exception.Message -notlike 'Choose a dedicated*') { throw } }
+    foreach ($invalid in @($users,[Security.Principal.WindowsIdentity]::GetCurrent().Name)) {
+        try {
+            & "$bin\Install-TenuVaultService.ps1" -TenantId $id -OperatorGroup $invalid
+            throw 'Accepted an invalid operator group'
+        } catch { if ($_.Exception.Message -notlike 'Choose a dedicated*') { throw } }
+    }
     $folder = Join-Path $install 'TestConfig'
     [void](New-Item $folder -ItemType Directory)
     $config = Join-Path $folder 'config'
@@ -157,14 +159,14 @@ try {
         & icacls.exe $path /grant '*S-1-5-32-545:(M)' | Out-Null
         if ($LASTEXITCODE) { throw 'Cannot prepare config fixture' }
         try {
-            & "$bin\Install-TenuVaultService.ps1" -TenantId $id -OperatorGroup $me -AwsConfigFile $config
+            & "$bin\Install-TenuVaultService.ps1" -TenantId $id -OperatorGroup $admins -AwsConfigFile $config
             throw 'Accepted writable config path'
         } catch { if ($_.Exception.Message -notlike 'The installation must be administrator-controlled*') { throw } }
         & icacls.exe $path /reset | Out-Null
         if ($LASTEXITCODE) { throw 'Cannot reset config fixture' }
     }
     Remove-Item -LiteralPath $folder -Recurse -Force
-    & "$bin\Install-TenuVaultService.ps1" -TenantId $id -OperatorGroup $me -SecondaryFolder "$data\TestCopies"
+    & "$bin\Install-TenuVaultService.ps1" -TenantId $id -OperatorGroup $admins -SecondaryFolder "$data\TestCopies"
     $hostLog = Get-Content -LiteralPath "$data\Logs\host-startup.log" -Raw
     $workerLog = Get-Content -LiteralPath "$data\Logs\worker-startup.log" -Raw
     if ($hostLog -notmatch '(?s)worker pipe created.*worker connected.*worker PID verified.*send key.* ready' -or
@@ -296,7 +298,7 @@ process.stdout.write(digest)
     if ($LASTEXITCODE) { throw 'Cannot prepare reused file' }
     & icacls.exe $existingFile /setowner ([Security.Principal.WindowsIdentity]::GetCurrent().Name) | Out-Null
     if ($LASTEXITCODE) { throw 'Cannot set test file owner' }
-    & "$bin\Install-TenuVaultService.ps1" -TenantId $otherId -OperatorGroup $me
+    & "$bin\Install-TenuVaultService.ps1" -TenantId $otherId -OperatorGroup $admins
     foreach ($path in @($nested.FullName,$existingFile)) {
         $child = Get-Acl -LiteralPath $path
         if ($child.AreAccessRulesProtected -or $child.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne 'S-1-5-32-544' -or

@@ -65,9 +65,10 @@ function Reset-ServiceContents([string]$Path, [Security.Principal.SecurityIdenti
     }
 }
 function Assert-OperatorGroup([string]$Sid) {
-    # Everyone, Authenticated Users, Interactive, Users, Guests, Domain Users and Domain Computers.
-    if ($Sid -in @('S-1-1-0','S-1-5-11','S-1-5-4','S-1-5-32-545','S-1-5-32-546') -or
-        $Sid -match '^S-1-5-21-\d+-\d+-\d+-(513|515)$') {
+    if ($Sid -eq 'S-1-5-32-544') { return }
+    # Custom account SIDs also identify individual users. Require a group for the resolved SID.
+    if ($Sid -notmatch '^S-1-5-21-\d+-\d+-\d+-(\d+)$' -or [long]$Matches[1] -lt 1000 -or
+        !(Get-CimInstance Win32_Group -Filter "SID='$Sid'")) {
         throw 'Choose a dedicated Windows operator group. Members can export the service recovery key.'
     }
 }

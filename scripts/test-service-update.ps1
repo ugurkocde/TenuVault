@@ -7,8 +7,15 @@ if ($errors) { throw $errors[0] }
 foreach ($definition in $ast.FindAll({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst]},$false)) {
     . ([scriptblock]::Create($definition.Extent.Text))
 }
+function Get-CimInstance([string]$ClassName, [string]$Filter) {
+    if ($ClassName -ne 'Win32_Group') { throw 'Expected a group check' }
+    if ($Filter -ne "SID='S-1-5-21-10-20-30-1001'") { return @{ Name='Operators' } }
+}
+Assert-OperatorGroup 'S-1-5-32-544'
+Assert-OperatorGroup 'S-1-5-21-10-20-30-1000'
 Assert-OperatorGroup 'S-1-5-21-10-20-30-1027'
-foreach ($sid in @('S-1-1-0','S-1-5-11','S-1-5-4','S-1-5-32-545','S-1-5-32-546','S-1-5-21-10-20-30-513','S-1-5-21-10-20-30-515')) {
+foreach ($sid in @('S-1-1-0','S-1-5-11','S-1-5-4','S-1-5-32-545','S-1-5-32-546','S-1-5-21-10-20-30-513','S-1-5-21-10-20-30-515',
+    'S-1-2-0','S-1-2-1','S-1-5-14','S-1-5-15','S-1-5-32-555','S-1-5-21-10-20-30-999','S-1-5-21-10-20-30-1001')) {
     $rejected = $false
     try { Assert-OperatorGroup $sid } catch { $rejected = $_.Exception.Message -like 'Choose a dedicated*' }
     if (!$rejected) { throw "Accepted broad operator group $sid" }
