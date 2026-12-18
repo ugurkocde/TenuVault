@@ -268,7 +268,10 @@ export class HostedSettingsSync {
       this.confirmOwner(entry, tenant, identity.installId, response.revision)
       if (!entry.state.enabled) return entry.state.otherScheduleOwnerSince ? OTHER_SCHEDULE_OWNER : undefined
       const previous = entry.document?.tenant
-      if (!equal(tenant.storage, previous?.storage) || !equal(tenant.cloudBackup, previous?.cloudBackup) ||
+      // A local edit can re-enable a runner even when the shared revision has not changed.
+      const blocked = entry.state.otherScheduleOwnerSince || record(tenant.cloudBackup)?.linked === true || record(tenant.schedule)?.enabled !== true
+      if ((blocked && record(entry.local?.tenant.schedule)?.enabled === true) ||
+        !equal(tenant.storage, previous?.storage) || !equal(tenant.cloudBackup, previous?.cloudBackup) ||
         !equal(tenant.schedule, previous?.schedule) || !equal(tenant.scheduleOwner, previous?.scheduleOwner)) {
         if (entry.pending && response.revision === entry.revision) return "Paused: waiting to sync changes to this schedule or its storage."
         await this.signedIn(tenantId)

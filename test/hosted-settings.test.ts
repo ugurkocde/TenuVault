@@ -788,6 +788,20 @@ describe("shared schedule checks", () => {
       expect.stringContaining(change === "cloud" ? "cloud backups" : "schedule is off"))
   })
 
+  it("pauses a local schedule enabled while the same shared cloud setup is still linked", async () => {
+    const document = { ...owned(INSTALL), tenant: { ...owned(INSTALL).tenant, cloudBackup: runbook } }
+    const local = signedInProfile(async () => read(document))
+    local.accounts.set(TENANT_A, "proof")
+    await local.sync.signedIn(TENANT_A)
+    Object.assign(document.tenant, { cloudBackup: local.capture(TENANT_A).tenant.cloudBackup })
+    local.scheduler.set({ tenantId: TENANT_A, ...schedule })
+    local.sync.localChanged()
+    local.advance()
+    await local.scheduler.tick()
+    expect(local.scheduler.stored()[0]?.enabled).toBe(false)
+    expect(local.skipped).toHaveBeenCalledExactlyOnceWith(TENANT_A, slot, expect.stringContaining("cloud backups"))
+  })
+
   it("does not report a replacement schedule that still owes the same slot", async () => {
     const local = profile()
     local.scheduler.set({ tenantId: TENANT_A, ...schedule })
