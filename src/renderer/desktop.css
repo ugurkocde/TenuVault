@@ -334,6 +334,7 @@ html:has([data-flow-shell]) {
   .tv-sidebar .tv-brand { display: none; }
   .tv-sidebar .tv-brand + div { padding-block: 6px 0; }
   .tv-nav [id^="nav-group-"] { padding-block: 2px; }
+  [data-chrome="mac"] .tv-nav, [data-chrome="mac"] .tv-nav section { padding-block: 0; }
 }
 
 .tv-nav[data-pills="on"] [data-nav-row] { position: relative; z-index: 1; }

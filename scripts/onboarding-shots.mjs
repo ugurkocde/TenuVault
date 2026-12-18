@@ -448,7 +448,15 @@ try {
         if (height >= 800) {
           const fits = await evaluate(`(() => {
             const nav = document.querySelector('nav[aria-label="Main navigation"]')
-            return nav && nav.scrollHeight <= nav.clientHeight
+            if (!nav || nav.scrollHeight > nav.clientHeight) return false
+            // Also reserve the space used by the macOS window controls.
+            const root = document.documentElement
+            const chrome = root.getAttribute("data-chrome")
+            root.setAttribute("data-chrome", "mac")
+            const fits = nav.scrollHeight <= nav.clientHeight
+            if (chrome === null) root.removeAttribute("data-chrome")
+            else root.setAttribute("data-chrome", chrome)
+            return fits
           })()`)
           if (!fits) throw new Error(`Sidebar destinations need scrolling at ${width} by ${height}`)
         }
