@@ -176,6 +176,18 @@ it("keeps the newest entitlement, holds old intents and pauses after primary rep
       expect(after.status.lastSuccess).toMatchObject({ backup: "backup-2026-12-15-010000", time: "2026-12-15T01:00:00.000Z" })
     } finally { run.mockRestore() }
     await worker.stop()
+    worker = start("examplestorage")
+    const azure = { kind: "azure" as const, storageAccountName: "examplestorage", subscriptionId: randomUUID(),
+      resourceGroupName: "example", location: "westeurope" }
+    await worker.dispatch(actor, { token, request: { action: "save", expected: 2, policy, connection: { ...connection, storage: azure } } })
+    let expected = 3
+    for (const storage of [connection.storage, { ...azure, storageAccountName: "different" }, undefined]) {
+      const updated = { clientId: randomUUID(), name: "Updated " + expected, storage }
+      await worker.dispatch(second, { token, request: { action: "save", expected: expected++, policy, connection: updated } })
+      const joined = await worker.dispatch(actor, { request: { action: "read" } })
+      expect(joined.status.connection).toEqual({ ...updated, storage: azure })
+    }
+    await worker.stop()
     const db = new DatabaseSync(join(root, "managed.sqlite"))
     policy.schedule.enabled = true
     db.prepare("UPDATE policy_history SET policy=?").run(JSON.stringify(policy))

@@ -259,10 +259,11 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
       // Publish only the configured desktop registration. The service reader is a separate identity.
       const connection = request.connection
       if (connection && isGuid(connection.clientId)) {
+        const published = JSON.parse(state.get("connection") ?? "null")?.storage
         const storage = connection.storage
         const azure = storage?.kind === "azure" && storage.storageAccountName === account && isGuid(storage.subscriptionId) && typeof storage.resourceGroupName === "string"
           ? { kind: "azure", storageAccountName: account, subscriptionId: storage.subscriptionId, resourceGroupName: storage.resourceGroupName, location: String(storage.location ?? "").slice(0, 64) }
-          : undefined
+          : published?.kind === "azure" && published.storageAccountName === account ? published : undefined
         state.set("connection", JSON.stringify({ clientId: connection.clientId, name: String(connection.name).slice(0, 128),
           storage: account === local ? { kind: "local" } : azure }))
       }
