@@ -35,7 +35,9 @@ it("constructs a local worker pipe from a canonical tenant and a 32-digit lowerc
 
 it("logs the startup failure before scheduling a single Electron exit", async () => {
   const exit = vi.fn()
-  vi.doMock("electron", () => ({ app: { exit } }))
+  let ready!: () => void
+  const startupComplete = new Promise<void>(resolve => { ready = resolve })
+  vi.doMock("electron", () => ({ app: { exit, whenReady: () => startupComplete } }))
   const { startup } = await import("../src/main/managed-backup/startup")
   const failed = vi.spyOn(startup, "failed").mockImplementation(() => {})
   try {
@@ -44,6 +46,10 @@ it("logs the startup failure before scheduling a single Electron exit", async ()
     failWorker(error)
     failWorker(error)
     expect(failed).toHaveBeenCalledExactlyOnceWith(error)
+    await new Promise(resolve => setImmediate(resolve))
+    expect(exit).not.toHaveBeenCalled()
+    ready()
+    await startupComplete
     expect(exit).not.toHaveBeenCalled()
     await new Promise(resolve => setImmediate(resolve))
     expect(exit).toHaveBeenCalledExactlyOnceWith(1)

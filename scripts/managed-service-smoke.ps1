@@ -178,9 +178,13 @@ try {
     # Process.Start keeps the handle from creation. Start-Process can report no exit code for a process that exits quickly.
     $info = [Diagnostics.ProcessStartInfo]::new("$install\TenuVault.exe", "--managed-worker $id $nonce")
     $info.UseShellExecute = $false
-    $interactive = [Diagnostics.Process]::Start($info)
-    if (!$interactive.WaitForExit(15000)) { throw 'Interactive worker did not exit' }
-    if ($interactive.ExitCode -ne 1) { throw "Interactive worker was not refused (exit code $($interactive.ExitCode))" }
+    foreach ($attempt in 1..3) {
+        $interactive = [Diagnostics.Process]::Start($info)
+        try {
+            if (!$interactive.WaitForExit(15000)) { $interactive.Kill(); throw 'Interactive worker did not exit' }
+            if ($interactive.ExitCode -ne 1) { throw "Interactive worker was not refused (exit code $($interactive.ExitCode))" }
+        } finally { $interactive.Dispose() }
+    }
     function Invoke-WorkerCheck([string]$Request, [string]$Tenant=$id) {
         # Match the desktop client's UTF-8 input regardless of the PowerShell host's default encoding.
         $OutputEncoding = [Text.UTF8Encoding]::new($false)
