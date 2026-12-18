@@ -139,3 +139,12 @@ it("returns a new service selection to the first bounded inventory page", async 
   expect(JSON.parse(String(reads.at(-1)![1]?.body)).largePage).toBe(0)
   expect(container.textContent).toContain("0 of 1 item on this page selected")
 })
+
+it("hides the contents filter on Schedule and preserves it when returning to Restore", async () => {
+  mockReads(async () => Response.json({}))
+  const router = await render()
+  await act(async () => { await router.navigate("/portal/backup?service=intune&tab=schedule") })
+  expect(filter()).toBeNull()
+  await click("Restore")
+  expect(filter().value).toBe("intune")
+})
