@@ -34,7 +34,7 @@ Check the [Requirements](/getting-started/requirements/) first. In short, you ne
 | 3. **Storage** | [Choose this device or your Azure storage account](/getting-started/choose-storage/) and select **Start first backup**. |
 | 4. **First backup** | [Review the result](/getting-started/first-backup/), save your recovery key for local backups and decide whether to turn on automatic backups. Select **Go to dashboard** to finish. |
 
-Connecting a new tenant starts its [14 day Pro trial](/licensing/) automatically, with no card and no email needed.
+An eligible new tenant starts a [Pro trial of up to 14 days](/licensing/) automatically, with no card and no email needed. The licensing page explains the limit per installation.
 
 ## Free setup call
 
