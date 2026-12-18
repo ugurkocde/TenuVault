@@ -8,7 +8,7 @@ import { dirname, join } from "node:path"
 import { isGuid } from "../../shared/security"
 import { assertStorageAccountName } from "../../shared/storage-account"
 import { localStorageAccountName } from "../../shared/constants"
-import { managedHandshake, MANAGED_PROTOCOL, MANAGED_SCHEMA, type CopyLocation, type ManagedAction, type ManagedStatus } from "../../shared/managed-backup"
+import { unfinishedCopies, managedHandshake, MANAGED_PROTOCOL, MANAGED_SCHEMA, type CopyLocation, type ManagedAction, type ManagedStatus } from "../../shared/managed-backup"
 import { BackupReaderError, BackupReaderService } from "../auth/backup-reader"
 import { BackupKeys } from "../backup/keys"
 import { decodeToken, entitlementCurrent } from "../license/service"
@@ -75,10 +75,11 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
   db.exec("DELETE FROM segments WHERE NOT EXISTS (SELECT 1 FROM copies WHERE name=batch AND payload IS NOT NULL)")
   // Reinstallation may replace the configured location. Old work stays bound to its destination.
   const copyStatus = () => {
-    const current = destinationId ? queue.status(destinationId, tenant) : { pending: 0, failed: 0 }
+    const current = destinationId ? queue.status(destinationId, tenant) : { pending: 0, failed: 0, needsAttention: 0 }
     for (const id of queue.pendingDestinations(tenant)) {
       if (id === destinationId) continue
       const old = queue.status(id, tenant)
+      current.needsAttention += old.needsAttention
       current.failed += old.pending
       current.pending += old.pending
     }
@@ -218,12 +219,12 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
       void tick().catch(() => undefined)
     } else if (action === "discard") {
       const current = operator.read(tenant)
-      if (!running && transfer && current?.revision === request.expected && request.pending === copyStatus().pending) {
+      if (!running && transfer && current?.revision === request.expected && request.pending === unfinishedCopies(copyStatus())) {
         controller.abort()
         await transfer
       }
       if (!current || current.revision !== request.expected || running || transfer ||
-          request.pending !== copyStatus().pending) throw new Error("Policy changed. Reload before discarding.")
+          request.pending !== unfinishedCopies(copyStatus())) throw new Error("Policy changed. Reload before discarding.")
       db.exec("BEGIN IMMEDIATE")
       try {
         operator.save(tenant, current.revision, { ...current.policy, secondaryId: null })
@@ -281,7 +282,7 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
       savedKey, secondaryId: destinationId,
       destination: location?.kind === "folder" ? location.root : location ? "s3://" + location.bucket + "/" + location.prefix : undefined,
       stagingPending,
-      transferring: !!transfer, copies, pending: copies.pending,
+      transferring: !!transfer, copies, pending: unfinishedCopies(copies),
       last: JSON.parse(state.get("last") ?? "null") ?? undefined, interrupted, running,
       expires: license ? new Date(license.exp * 1000).toISOString() : undefined,
     }

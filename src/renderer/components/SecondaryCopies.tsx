@@ -3,7 +3,7 @@ import { CloudUpload } from "lucide-react"
 import { useTenants } from "~/contexts/TenantContext"
 import { Button } from "~/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card"
-import type { CopyAction, CopyStatus, S3Location } from "../../shared/managed-backup"
+import { unfinishedCopies, type CopyAction, type CopyStatus, type S3Location } from "../../shared/managed-backup"
 import { bridge } from "../lib/bridge"
 import { toast } from "../lib/toast"
 
@@ -41,16 +41,18 @@ function TenantCopies({ id, active }: { id: string; active: boolean }) {
   }
   if (error || !state) return <p role="status">{error || "Checking destination…"}</p>
   const location = state.location
+  const unfinished = unfinishedCopies(state)
   return <div className="space-y-4 text-sm">
     {location && <div className="space-y-2 rounded-xl bg-muted p-4">
       <p className="break-all font-medium">{location.kind === "folder" ? location.root : "s3://" + location.bucket + "/" + location.prefix}</p>
       <p role="status">{state.lastVerified ? "Last verified " + new Date(state.lastVerified).toLocaleString() + " · " + state.lastBackup : "No verified copies yet"} · {state.pending} pending</p>
-      {!!state.failed && <p role="alert">{state.failed} transfers need attention. Check access to this destination. Source reads pause after 24 failures. Use Retry now to resume.</p>}
+      {!!state.needsAttention && <p role="alert"><strong>Copies are failing, retention is paused.</strong> {state.needsAttention} need attention after 24 attempts. Check primary storage access, then retry or discard the unfinished copies.</p>}
+      {!!state.failed && <p role="alert">Check primary and destination access. Transfers will retry automatically.</p>}
       {state.problem && <p role="alert">{state.problem}</p>}
       <div className="flex flex-wrap gap-2">
-        <Button size="sm" variant="outline" disabled={busy || !state.pending} onClick={() => void run({ action: "retry" })}>Retry now</Button>
-        <Button size="sm" variant="outline" disabled={busy || !!state.pending} onClick={() => setEdit(!edit)}>{edit ? "Cancel" : "Change destination"}</Button>
-        <Button size="sm" variant="ghost" disabled={busy} onClick={() => void run({ action: state.pending ? "abandon" : "disable" })}>{state.pending ? "Discard pending and stop…" : "Stop copies"}</Button>
+        <Button size="sm" variant="outline" disabled={busy || !unfinished} onClick={() => void run({ action: "retry" })}>Retry now</Button>
+        <Button size="sm" variant="outline" disabled={busy || !!unfinished} onClick={() => setEdit(!edit)}>{edit ? "Cancel" : "Change destination"}</Button>
+        <Button size="sm" variant="ghost" disabled={busy} onClick={() => void run({ action: unfinished ? "abandon" : "disable" })}>{unfinished ? "Discard pending and stop…" : "Stop copies"}</Button>
       </div>
     </div>}
     {(!location || edit) && <>

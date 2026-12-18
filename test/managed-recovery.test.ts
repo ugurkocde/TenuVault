@@ -7,7 +7,7 @@ import { join } from "node:path"
 import { BackupKeys } from "../src/main/backup/keys"
 import { LocalBlobStore } from "../src/main/storage/local-blob-store"
 import { CopyQueue, reviewStoredCopy } from "../src/main/managed-backup/copies"
-import { DesktopCopies } from "../src/main/managed-backup/desktop"
+import { copyHoldAlerts, DesktopCopies } from "../src/main/managed-backup/desktop"
 import { folderTarget } from "../src/main/managed-backup/targets"
 import { stageCopy } from "../src/main/managed-backup/stage"
 import { importLargeArchive } from "../src/main/backup/large-archive"
@@ -133,7 +133,7 @@ it.each(["intact", "missing", "damaged"])("checks previously verified segments b
   } finally { db.close() }
 })
 
-it("retires missing primary reads after bounded retries and lets the operator retry or discard them", async () => {
+it("holds retention after bounded retries until the operator finishes or discards the copy", async () => {
   const db = new DatabaseSync(":memory:")
   try {
     const queue = new CopyQueue(db), id = randomUUID(), key = randomBytes(32)
@@ -146,12 +146,24 @@ it("retires missing primary reads after bounded retries and lets the operator re
     for (let attempt = 0; attempt < 24; attempt++) {
       await expect(queue.materialize(id, tenant, [key], source, attempt * 4_000_000)).rejects.toThrow("Missing")
     }
-    expect(queue.waiting(tenant)).toBe(false)
-    expect(queue.status(id, tenant)).toMatchObject({ pending: 1, failed: 1 })
+    expect(new CopyQueue(db).waiting(tenant)).toBe(true)
+    expect(queue.status(id, tenant)).toMatchObject({ pending: 0, failed: 0, needsAttention: 1 })
+    const notices: boolean[] = []
+    const check = copyHoldAlerts((_, shared) => notices.push(shared))
+    check(tenant, false, queue.status(id, tenant))
+    check(tenant, false, queue.status(id, tenant))
+    check(tenant, true, queue.status(id, tenant))
+    expect(notices).toEqual([false, true])
     expect(await queue.materialize(id, tenant, [key], source)).toBe(false)
     queue.retry(id, tenant)
     expect(queue.waiting(tenant)).toBe(true)
-    queue.cancelIntent("run")
+    expect(queue.status(id, tenant)).toMatchObject({ pending: 1, failed: 0, needsAttention: 0 })
+    check(tenant, false, queue.status(id, tenant))
+    db.prepare("UPDATE intents SET attempts=24").run()
+    check(tenant, false, queue.status(id, tenant))
+    expect(notices).toEqual([false, true, false])
+    queue.abandon(id, tenant)
+    expect(queue.waiting(tenant)).toBe(false)
     expect(queue.pendingDestinations(tenant)).toEqual([])
   } finally { db.close() }
 })

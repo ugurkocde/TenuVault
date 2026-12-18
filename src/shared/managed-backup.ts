@@ -11,11 +11,16 @@ export interface CopyStatus {
   location?: CopyLocation
   pending: number
   failed: number
+  needsAttention?: number
   problem?: string
   lastVerified?: number
   lastBackup?: string
   lastObject?: string
 }
+export function unfinishedCopies(status: CopyStatus) {
+  return status.pending + (status.needsAttention ?? 0)
+}
+
 export type CopyAction = { action: "status" | "file" | "abandon" | "disable" | "retry" | "folder" } |
   { action: "s3"; location: S3Location } |
   { action: "recover"; name: string; backup: string; source?: S3Location }

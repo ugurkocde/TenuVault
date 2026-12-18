@@ -5,7 +5,7 @@ import { isStableBackupFolder } from "../backup/lab-folder"
 import type { BackupKeys } from "../backup/keys"
 import type { CopyIntent } from "../backup/engine"
 import type { KeyValueStore } from "../storage/secure-store"
-import type { CopyLocation, CopyStatus, S3Location } from "../../shared/managed-backup"
+import { unfinishedCopies, type CopyLocation, type CopyStatus, type S3Location } from "../../shared/managed-backup"
 import { isGuid } from "../../shared/security"
 import { CopyQueue, reviewStoredCopy } from "./copies"
 import { checkDestination, folderTarget, s3Target } from "./targets"
@@ -83,7 +83,7 @@ export class DesktopCopies {
   async enroll(tenant: string, location: CopyLocation) {
     if (!this.options.allowed(tenant) || !this.options.keys.recoveryExportRecorded()) throw new Error("Activate Pro or MSP and save the current recovery key.")
     const current = this.config(tenant)
-    if (current && this.queue.status(current.id, tenant).pending) throw new Error("Finish pending transfers first.")
+    if (current && unfinishedCopies(this.queue.status(current.id, tenant))) throw new Error("Finish pending transfers first.")
     const target = this.target({ id: randomUUID(), location })
     try { await checkDestination(target) }
     catch { throw new Error("Could not write and read back a check file. Verify destination, credentials and permissions.") }
@@ -94,7 +94,7 @@ export class DesktopCopies {
 
   configure(tenant: string, location: CopyLocation | null) {
     const previous = this.config(tenant)
-    if (this.delivering.has(tenant) || (previous && this.queue.status(previous.id, tenant).pending)) {
+    if (this.delivering.has(tenant) || (previous && unfinishedCopies(this.queue.status(previous.id, tenant)))) {
       throw new Error("Finish pending transfers before changing the destination. Copies cannot be redirected.")
     }
     if (!location) this.options.store.delete(this.key(tenant))
@@ -184,5 +184,18 @@ export class DesktopCopies {
       // The second pass of a streamed import also uses this target.
       return { ...archive, close: () => target.close?.() }
     } catch (error) { target.close?.(); throw error }
+  }
+}
+
+// A background poll should raise one local notice per hold, even if delivery keeps failing.
+export function copyHoldAlerts(notify: (tenant: string, shared: boolean) => void) {
+  const warned = new Set<string>()
+  return (tenant: string, shared: boolean, status?: CopyStatus) => {
+    const key = tenant.toLowerCase() + ":" + shared
+    if (!status?.needsAttention) warned.delete(key)
+    else if (!warned.has(key)) {
+      warned.add(key)
+      notify(tenant, shared)
+    }
   }
 }

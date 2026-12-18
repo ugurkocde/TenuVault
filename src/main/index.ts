@@ -5,8 +5,8 @@ import { folderTarget } from "./managed-backup/targets"
 import { reviewStoredCopy } from "./managed-backup/copies"
 import { managedKey, ManagedConnections } from "./managed-backup/client"
 import { BlobWriter } from "./backup/blob-writer"
-import { DesktopCopies, checkedS3 } from "./managed-backup/desktop"
-import type { CopyAction, CopyLocation, ManagedAction } from "../shared/managed-backup"
+import { DesktopCopies, checkedS3, copyHoldAlerts } from "./managed-backup/desktop"
+import { unfinishedCopies, type CopyAction, type CopyLocation, type ManagedAction } from "../shared/managed-backup"
 import { resolveBundledMcpBridgePath, type McpBridgeChannelName } from "./mcp/bridge-path"
 import { mcpIsAllowedInstallDeeplink } from "./mcp/client-detect"
 import { mcpDefaultExecFileRunner, mcpIsSupportedClientId } from "./mcp/client-install"
@@ -823,7 +823,13 @@ async function bootstrap(): Promise<void> {
     },
   })
   const destinations = new Map<string, string>()
-  const deliverCopies = (tenant: string) => copies.deliver(tenant.toLowerCase()).catch(() => {
+  const checkCopyHold = copyHoldAlerts((tenant, shared) => {
+    notifyAndOpen("Copies are failing, retention is paused",
+      (tenantProfile(tenant)?.name ?? "This tenant") + " · Open Storage and recovery and review " + (shared ? "Shared administration." : "Secondary copies."))
+  })
+  const deliverCopies = (tenant: string) => copies.deliver(tenant.toLowerCase()).finally(() => {
+    checkCopyHold(tenant, false, copies.status(tenant.toLowerCase()))
+  }).catch(() => {
     console.warn("[secondary] Delivery pending. Check Storage and recovery.")
   })
   const engine = new BackupEngine({
@@ -2830,7 +2836,8 @@ async function bootstrap(): Promise<void> {
     if (process.platform !== "win32" || __TV_LAB_BUILD__) return
     for (const id of connectedTenantIds()) {
       if (!isGuid(id)) continue
-      await managed.connectedStatus(id, license.entitlementToken(id)).catch(() => undefined)
+      await managed.connectedStatus(id, license.entitlementToken(id))
+        .then(status => checkCopyHold(id, true, status?.copies)).catch(() => undefined)
     }
   }
   handleTrusted("backups:copies", async (_event, tenant: unknown, action: CopyAction) => {
@@ -2840,13 +2847,13 @@ async function bootstrap(): Promise<void> {
     if (action.action === "abandon") {
       const current = copies.config(id)
       if (!current) return copies.status(id)
-      const pending = copies.status(id).pending
+      const pending = unfinishedCopies(copies.status(id))
       const choice = await dialog.showMessageBox(mainWindow!, { type: "warning", title: "Stop secondary copies",
         message: "Discard " + pending + " pending copies for " + id + "?",
         detail: "This removes the encrypted queue from this computer and stops future transfers. Already delivered objects and your primary backups are kept.",
         buttons: ["Cancel", "Discard and stop"], cancelId: 0, defaultId: 0 })
       if (choice.response === 1) {
-        if (engine.liveRuns(id).length || copies.status(id).pending !== pending) throw new Error("The queue changed. Review it again.")
+        if (engine.liveRuns(id).length || unfinishedCopies(copies.status(id)) !== pending) throw new Error("The queue changed. Review it again.")
         copies.abandon(id, current.id)
       }
       return copies.status(id)

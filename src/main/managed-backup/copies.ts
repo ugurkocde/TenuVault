@@ -149,7 +149,7 @@ export class CopyQueue {
   }
 
   waiting(tenant: string, except?: string, destination?: string) {
-    return !!this.db.prepare("SELECT 1 FROM intents WHERE tenant=? AND job<>? AND attempts<24 AND (? IS NULL OR destination=?) LIMIT 1").get(tenant, except ?? "", destination ?? null, destination ?? null)
+    return !!this.db.prepare("SELECT 1 FROM intents WHERE tenant=? AND job<>? AND (? IS NULL OR destination=?) LIMIT 1").get(tenant, except ?? "", destination ?? null, destination ?? null)
   }
 
   // The intent is durable before dispatch. On restart only a matching, complete commit may be staged.
@@ -205,8 +205,9 @@ export class CopyQueue {
   status(destination: string, tenant: string) {
     const counts = this.db.prepare("SELECT COUNT(*) AS pending, SUM(attempts>0) AS failed FROM copies WHERE tenant=? AND destination=? AND payload IS NOT NULL").get(tenant, destination)!
     const last = this.db.prepare("SELECT backup,name,verified_at FROM copies WHERE tenant=? AND destination=? AND verified_at IS NOT NULL ORDER BY verified_at DESC LIMIT 1").get(tenant, destination)
-    const sources = this.db.prepare("SELECT COUNT(*) AS pending, SUM(attempts>0) AS failed FROM intents WHERE tenant=? AND destination=?").get(tenant, destination)!
+    const sources = this.db.prepare("SELECT SUM(attempts<24) AS pending, SUM(attempts>0 AND attempts<24) AS failed, SUM(attempts>=24) AS attention FROM intents WHERE tenant=? AND destination=?").get(tenant, destination)!
     return { pending: Number(counts.pending) + Number(sources.pending), failed: Number(counts.failed) + Number(sources.failed),
+      needsAttention: Number(sources.attention),
       ...(last ? { lastVerified: Number(last.verified_at), lastBackup: String(last.backup), lastObject: String(last.name) } : {}) }
   }
 
