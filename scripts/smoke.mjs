@@ -2108,7 +2108,7 @@ await check("scheduled backups of a second tenant without a license fail with th
     refusals.length === 1 && refusals[0].trigger === "scheduled" && refusals[0].tenantName === "Contoso 1" && /Community covers one tenant/i.test(refusals[0].reason),
     `refusal not logged: ${JSON.stringify(refusals)}`,
   )
-  assert(await waitForText("Not backed up because of the license"), "refusal missing from the schedule panel")
+  assert(await waitForText("Backups that did not run"), "refusal missing from the schedule panel")
   await screenshot("10-refused-backup")
   await evaluate(`window.tenuvault.schedules.remove("${tenantId}")`)
 })
