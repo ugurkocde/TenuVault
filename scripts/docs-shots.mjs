@@ -76,6 +76,7 @@ export async function captureDocs({ main, send, evaluate, go, click, assertText,
     await sleep(1000)
     await scrollAll(0)
     await evaluate('document.fonts.ready.then(() => true)')
+    if (name === 'license' && await evaluate("document.body.innerText.includes('Your saved key is not active')")) throw new Error("Active license fixture shows an inactive key")
     await screenshot(name)
   }
   const captureCloud = async () => {

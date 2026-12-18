@@ -236,8 +236,6 @@
 input[type="checkbox"], input[type="radio"], progress { accent-color: var(--color-coral-600); }
 .dark input[type="checkbox"], .dark input[type="radio"], .dark progress { accent-color: var(--color-coral-400); }
 
-/* Dashboard bento tiles (src/portal/components/dashboard/tiles.tsx). The focal tile is charcoal in
-   light mode; on dark surfaces a deep coral keeps it the brightest accent of the grid. */
 /* Tenant trial card header: a soft coral wash that fades into the card surface. */
 .tv-trial-header { background: linear-gradient(120deg, var(--color-coral-50) 0%, #fff 75%); }
 .dark .tv-trial-header { background: linear-gradient(120deg, #3a2019 0%, #1c1b19 75%); }
@@ -264,8 +262,9 @@ input[type="checkbox"], input[type="radio"], progress { accent-color: var(--colo
 @media (prefers-reduced-motion: reduce) {
   .tv-first-backup-enter { animation: none; }
 }
-.dark .tv-focal-tile { background: linear-gradient(150deg, #8c3320 0%, #5c2216 100%); color: #fff; }
-.dark .tv-focal-tile .tv-ring-value { stroke: #f7cbbe; }
+.dark .tv-focal-tile { background: #253630; color: #fff; }
+.dark .tv-focal-tile[data-below-target="true"] { background: linear-gradient(150deg, #8c3320 0%, #5c2216 100%); color: #fff; }
+.dark .tv-focal-tile[data-below-target="true"] .tv-ring-value { stroke: #f7cbbe; }
 .dark .tv-bar-track { background-color: #2a2826; }
 .dark .bg-yellow-100 { background-color: #423318; }
 
