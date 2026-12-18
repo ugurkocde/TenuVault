@@ -289,7 +289,23 @@ process.stdout.write(digest)
     if ($LASTEXITCODE) { throw 'Cannot set test owner' }
     & icacls.exe $otherData /grant '*S-1-5-32-545:(OI)(CI)M' | Out-Null
     if ($LASTEXITCODE) { throw 'Cannot prepare reused folder' }
+    $nested = New-Item (Join-Path $otherData 'Existing') -ItemType Directory
+    $existingFile = Join-Path $nested.FullName 'previous.txt'
+    [IO.File]::WriteAllText($existingFile,'preserved')
+    & icacls.exe $existingFile /inheritance:r /grant '*S-1-5-32-544:F' '*S-1-5-32-545:M' | Out-Null
+    if ($LASTEXITCODE) { throw 'Cannot prepare reused file' }
+    & icacls.exe $existingFile /setowner ([Security.Principal.WindowsIdentity]::GetCurrent().Name) | Out-Null
+    if ($LASTEXITCODE) { throw 'Cannot set test file owner' }
     & "$bin\Install-TenuVaultService.ps1" -TenantId $otherId -OperatorGroup $me
+    foreach ($path in @($nested.FullName,$existingFile)) {
+        $child = Get-Acl -LiteralPath $path
+        if ($child.AreAccessRulesProtected -or $child.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne 'S-1-5-32-544' -or
+            $child.GetAccessRules($true,$false,[Security.Principal.SecurityIdentifier]).Count -or
+            $child.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier]).IdentityReference.Value -contains 'S-1-5-32-545') {
+            throw 'Reused service contents were not reset'
+        }
+    }
+    if ([IO.File]::ReadAllText($existingFile) -ne 'preserved') { throw 'Reused file content changed' }
     $acl = Get-Acl -LiteralPath $otherData
     if (!$acl.AreAccessRulesProtected -or $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier]).IdentityReference.Value -contains 'S-1-5-32-545') {
         throw 'Reused service directory permissions were not reset'

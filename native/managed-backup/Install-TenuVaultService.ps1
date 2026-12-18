@@ -50,6 +50,20 @@ function Assert-ProtectedPath([string]$Path) {
             $rule.IdentityReference.Value -notin $trusted) { throw 'The installation must be administrator-controlled.' }
     }
 }
+function Reset-ServiceContents([string]$Path, [Security.Principal.SecurityIdentifier]$Owner) {
+    # Reset each child before descending. Existing files can have their own owner and explicit rules.
+    foreach ($item in Get-ChildItem -LiteralPath $Path -Force) {
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Unexpected link in the service data directory.' }
+        $access = Get-Acl -LiteralPath $item.FullName
+        $access.SetOwner($Owner)
+        $access.SetAccessRuleProtection($false, $false)
+        foreach ($rule in $access.GetAccessRules($true,$false,[Security.Principal.SecurityIdentifier])) {
+            $access.RemoveAccessRuleSpecific($rule)
+        }
+        Set-Acl -LiteralPath $item.FullName -AclObject $access
+        if ($item.PSIsContainer) { Reset-ServiceContents $item.FullName $Owner }
+    }
+}
 function Assert-OperatorGroup([string]$Sid) {
     # Everyone, Authenticated Users, Interactive, Users, Guests, Domain Users and Domain Computers.
     if ($Sid -in @('S-1-1-0','S-1-5-11','S-1-5-4','S-1-5-32-545','S-1-5-32-546') -or
@@ -307,6 +321,7 @@ function Install-OrRemoveService {
         if (!$directory.PSIsContainer -or ($directory.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
             (Get-Acl -LiteralPath $root).GetOwner([Security.Principal.SecurityIdentifier]).Value -notin @('S-1-5-32-544','S-1-5-18')) { throw 'Refusing to reuse an untrusted service data directory.' }
         Set-Acl -LiteralPath $root -AclObject $acl
+        Reset-ServiceContents $root $admin
     } else {
         if ($PSVersionTable.PSVersion.Major -ge 7) {
             [IO.FileSystemAclExtensions]::Create([IO.DirectoryInfo]::new($root),$acl)
