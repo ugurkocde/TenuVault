@@ -39,6 +39,11 @@ For Intel Macs, use the [Intel download](https://www.tenuvault.com/download/mac-
 A Windows x64 `.msi` is also available on the [release page](https://github.com/ugurkocde/TenuVault/releases/latest) for managed deployment.
 See the [installation guide](https://docs.tenuvault.com/getting-started/install/) for help choosing.
 
+You can also install from the command line.
+
+- Windows (WinGet) `winget install --id UgurLabs.TenuVault -e`
+- macOS (Homebrew) `brew install ugurkocde/UgurLabs/tenuvault`
+
 Rather set it up together? Book a [free setup call](https://www.tenuvault.com/setup-call?src=github): 30 minutes, free on every plan. You share your screen and we guide you through connecting your tenant and the first backup.
 
 ## What it does
@@ -46,6 +51,8 @@ Rather set it up together? Book a [free setup call](https://www.tenuvault.com/se
 - **Entra ID.** Back up device registration and enrollment, authentication methods and contexts, terms of use, and Conditional Access. Turn on groups and device inventory separately. See [Entra ID coverage](https://docs.tenuvault.com/backups/entra/).
 - **Intune.** Back up policies, scripts and enrollment settings, including Defender settings you manage in Intune, with their assignments where supported. Restore eligible policies and review dependencies before copying them to another tenant. See [Intune coverage](https://docs.tenuvault.com/backups/intune/).
 - **Backup storage and schedules.** Back up on demand or on a desktop schedule, to encrypted local storage or your Azure storage account. [Azure Automation](https://docs.tenuvault.com/backups/cloud/) supports Intune and separately configured Conditional Access on Pro and MSP.
+- **[Shared Windows service](https://docs.tenuvault.com/getting-started/multiple-admins/#share-a-schedule-on-one-windows-computer).** On Pro and MSP, admins on one Windows computer can manage a shared schedule that runs even when everyone is signed out.
+- **[Secondary copies](https://docs.tenuvault.com/settings/#secondary-copies).** On Pro and MSP, keep an encrypted recovery copy of new backups in a separate folder, on a network share or in Amazon S3.
 - **[Drift detection](https://www.tenuvault.com/intune-drift-detection).** See what changed between backups, down to the setting, and export the result
   as JSON or CSV.
 - **[Local MCP](https://docs.tenuvault.com/mcp/)** lets Pro, Pro trial and MSP admins choose tenants and connect [GitHub Copilot, Codex, Claude or another local client](https://docs.tenuvault.com/mcp/clients/). Check backup health, coverage, storage, schedules and cached connection status. Search or compare policies and preview a restore. Start read-only and verify each restore on your device.
@@ -101,8 +108,8 @@ Azure role assignments. Backups never reach a TenuVault server. See
 ### Is TenuVault free?
 
 Community is free for one tenant and needs no license key. Pro covers two tenants and MSP the
-subscribed number of tenants (new subscriptions include five). Pro can be tried free for 30 days
-with just an email address, no card. See
+subscribed number of tenants (new subscriptions include five). An eligible new tenant
+starts a Pro trial of up to 14 days automatically, with no card and no email needed. See
 [Plans and features](https://docs.tenuvault.com/licensing/) and [pricing](https://tenuvault.com/pricing).
 
 ## Restore, recovery and assessment scope
@@ -262,10 +269,11 @@ a real tenant. It needs `TENUVAULT_E2E_TENANT_ID`, `TENUVAULT_E2E_CLIENT_ID` and
 Community is free for one tenant and needs no license key. Pro covers two tenants and MSP the
 subscribed quantity (new subscriptions include five tenants; existing subscriptions keep their quantity, minimum three); the features each plan includes are defined in
 `src/shared/plans.ts`. Pro and MSP are bought on [tenuvault.com/pricing](https://tenuvault.com/pricing)
-(Polar checkout). Pro can also be tried for 30 days without a card: the License page asks
-`www.tenuvault.com/api/desktop-trial` to email a trial key, and trial tokens carry `trial` and
-`keyExp` so the app reminds on day 20 and day 27. The key holder receives a `TENU` license key by email and pastes
-it on the License page; other admins can use a shared organization license without receiving the key.
+(Polar checkout). An eligible new tenant starts a Pro trial of up to 14 days automatically, with
+no card and no email needed, within the limit of tenant trials per installation. Another installation
+joins the same trial with its existing end date.
+The key holder for a paid plan receives a `TENU` license key by email and pastes it on the License
+page. Other admins can use a shared organization license without receiving the key.
 
 - **Online activation, offline verification** (`src/main/license/service.ts`). The app never talks to
   Polar. It calls `www.tenuvault.com/api/desktop-license/{activate,refresh,deactivate,tenant}`, which

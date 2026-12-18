@@ -9,10 +9,10 @@ TenuVault Desktop connects directly to Microsoft and the storage you choose. It 
 
 | Question | Answer |
 | --- | --- |
-| Whose app registration does TenuVault use? | Your own, created in your own tenant with a setup script. |
-| What kind of permissions? | Delegated permissions. Only if you set up the optional [Backup Reader](/backups/backup-reader/) for scheduled backups, a separate app registration adds read-only application permissions. |
+| Whose app registration does TenuVault use? | On **Connect**, choose **TenuVault app** or **Your own app registration**. The first option is available only when the TenuVault service confirms it is enabled. You can always choose your own registration. [Compare permissions](/security/permissions/). |
+| What kind of permissions? | Both sign-in methods use delegated permissions. For [scheduled backups](/backups/schedules/), a Backup Reader can use read-only application permissions, and an Azure runbook uses a managed identity. |
 | Is there a client secret or certificate? | Never a secret. The app registration you sign in with is a public client with no credentials. The optional Backup Reader uses a certificate whose private key never leaves your computer. |
-| Who does TenuVault act as? | You, the signed-in admin. It can never do more than your own roles allow. Only scheduled backups of a tenant with a Backup Reader read as that read-only app. |
+| Who does TenuVault act as? | For interactive work, TenuVault acts as you, the signed-in admin. Your roles limit what you can do with either sign-in method. |
 | Do MFA and Conditional Access apply? | Yes. The signed-in admin’s policies apply. The Backup Reader is an application, so Conditional Access for workload identities applies to it instead. See [Conditional Access and TenuVault](/security/conditional-access/). |
 | Where do backups go? | Encrypted on your device, or into your own Azure storage account, where Azure encrypts them at rest and your role assignments decide who reads them. |
 | Does tenant data reach TenuVault servers? | [Hosted settings sync](#hosted-settings-sync) is **optional and off by default for each tenant**. The app can check for shared settings before anyone enables sharing. Upload begins when an eligible admin enables it. Feedback you choose to send can also contain tenant details. |
@@ -24,9 +24,9 @@ TenuVault Desktop connects directly to Microsoft and the storage you choose. It 
 
 TenuVault runs on your computer. It connects directly to Microsoft for tenant operations and uses TenuVault services for features such as licensing and optional settings sharing.
 
-1. **Your app registration.** You create the app registration with the TenuVault setup script. It lives in your tenant, is single-tenant, and is a public client: it has no client secret and no certificate. See [App registration and delegated permissions](/security/permissions/).
+1. **Choose how to connect.** With **TenuVault app**, an admin approves access for your tenant. With **Your own app registration**, you can [create a registration](/getting-started/app-registration/) or [sign in with an existing one](/getting-started/connect-tenant/).
 2. **You sign in as yourself.** When you add a tenant, you sign in with your own admin account. The sign-in opens in your system browser on Windows and macOS, so you can use a separate admin account rather than the one signed in to the computer.
-3. **Delegated access by default.** Every call to Microsoft Graph and Azure uses a token issued to you through that app registration; the only exception is the optional Backup Reader in step 6. TenuVault holds no permission of its own. The effective access is the overlap of the delegated permissions and your own roles, such as Intune Administrator.
+3. **Delegated access by default.** For interactive work, your access is limited to the [delegated permissions](/security/permissions/) approved for the app and the actions your own roles allow.
 4. **Your policies apply.** Because you sign in interactively, MFA, Conditional Access, sign-in frequency and device compliance requirements apply as they do in the Intune admin center. When Microsoft asks for a new sign-in, TenuVault stops and asks you to sign in again. Background work never opens a sign-in window on its own.
 5. **Changes are attributed to you.** Restores and other writes are made with your token, so they appear under your name in the Intune and Entra audit logs, just like changes you make in the portal.
 6. **Optional: a read-only Backup Reader.** When session controls such as sign-in frequency stop scheduled backups at night, you can add the [Backup Reader](/backups/backup-reader/) on Pro and MSP. It is a second app registration with read-only Intune permissions and a certificate. Only scheduled backups use it; every change still uses your own token. It cannot change Intune or delete backups.
@@ -94,10 +94,10 @@ Turning the switch off opts out this profile. Confirming **Stop sharing for ever
 
 To disconnect AI clients, turn off **Local MCP** in TenuVault. This revokes the direct HTTP token and stops new requests. A client or provider may retain results it already received. Review your provider’s controls to manage that history.
 
-You stay in control of the app registration at all times, because it lives in your tenant.
+You control access to your tenant with either sign-in method.
 
-* **Limit who can sign in.** Run the setup script with `-AllowedGroupId` to require user assignment. Only members of that group can then sign in to TenuVault. See [App registration and delegated permissions](/security/permissions/#restrict-sign-in-to-a-group).
-* **Revoke access.** Delete the app registration, or remove the admin consent for it in the Microsoft Entra admin center. TenuVault then cannot obtain new tokens for your tenant.
+* **Limit who can sign in with your own registration.** Run the setup script with `-AllowedGroupId` to require user assignment. Only members of that group can then sign in to TenuVault. See [App registration and delegated permissions](/security/permissions/#restrict-sign-in-to-a-group).
+* **Revoke access.** Remove admin consent for the app in the Microsoft Entra admin center. If your organization owns the registration, you can also delete it.
 * **Sign out on one machine.** Remove the tenant from TenuVault on the **Tenants** page. This signs you out of the tenant on that machine, stops its scheduled backups and frees its license slot. Existing backups are kept and nothing in the tenant changes.
 * **Apply your own policies.** Conditional Access, sign-in frequency and device compliance policies that target the app registration or your admins apply to TenuVault too.
 * **Revoke the Backup Reader.** Remove a computer's certificate from the Backup Reader app registration, or delete the app registration; Microsoft then refuses it. To switch that computer's scheduled backups back to your sign-in, select **Remove** on its **Backup Reader** card, which also deletes the private key.
