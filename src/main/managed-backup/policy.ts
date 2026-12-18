@@ -19,6 +19,8 @@ export interface SharedPolicy {
 
 export interface PendingCommit { account: string; folder: string; job: string }
 
+const MAX_ATTEMPTS = 3
+
 type Operation = "read" | "edit" | "claim"
 export interface PolicyAuthority {
   // Bound by the host to the authenticated caller, never supplied by an IPC request.
@@ -139,13 +141,13 @@ export class SharedPolicies {
       SELECT ?,?,?,? WHERE (SELECT MAX(revision) FROM policy_history WHERE tenant=?)=?
       AND NOT EXISTS (SELECT 1 FROM schedule_claims WHERE tenant=? AND token IS NOT NULL)
       ON CONFLICT(tenant,slot) DO UPDATE SET token=excluded.token, revision=excluded.revision, next_try=NULL
-      WHERE token IS NULL AND attempts<3 AND next_try<=? RETURNING pending_commit`)
-      .get(tenant, slot, current.revision, token, tenant, current.revision, tenant, now.getTime())
+      WHERE token IS NULL AND (attempts<? OR pending_commit IS NOT NULL) AND next_try<=? RETURNING pending_commit, attempts`)
+      .get(tenant, slot, current.revision, token, tenant, current.revision, tenant, MAX_ATTEMPTS, now.getTime())
     if (!result) return null
     const pending: PendingCommit | undefined = result.pending_commit ? JSON.parse(String(result.pending_commit)) : undefined
     const policy = { ...current.policy, retentionDays: effectiveRetentionDays(current.policy.retentionDays, plan),
       secondaryId: current.secondaryUnavailable ? null : current.policy.secondaryId }
-    return { ...current, policy, slot, token, pending }
+    return { ...current, policy, slot, token, pending, canRun: Number(result.attempts) < MAX_ATTEMPTS }
   }
 
   deliveryDestination(id: string) {
@@ -157,11 +159,12 @@ export class SharedPolicies {
     return current && !current.secondaryUnavailable ? current.policy.secondaryId : null
   }
 
-  finish(id: string, token: string, outcome: ScheduledRunResult, pending?: PendingCommit) {
+  finish(id: string, token: string, outcome: ScheduledRunResult & { reconciliationOnly?: boolean }, pending?: PendingCommit) {
     const tenant = canonical(id)
     this.authority.authorize(tenant, "claim")
-    const retry = outcome.status !== "Completed" && !outcome.credential
-    const count = outcome.status === "Cancelled" || outcome.unreachable ? 0 : 1
+    const retry = !!pending || (outcome.status !== "Completed" && !outcome.credential)
+    // An ambiguous write counts when dispatched. Later reads never spend another attempt.
+    const count = outcome.reconciliationOnly || (!pending && (outcome.status === "Cancelled" || outcome.unreachable)) ? 0 : 1
     const result = this.db.prepare(`UPDATE schedule_claims SET token=NULL, attempts=attempts+?, pending_commit=?, next_try=?
       WHERE tenant=? AND token=?`).run(count, pending ? JSON.stringify(pending) : null, retry ? this.clock() + 15 * 60_000 : null, tenant, token)
     if (!result.changes) throw new Error("Schedule claim is no longer active")

@@ -8,13 +8,26 @@ import rehypeTableWrap from './src/plugins/rehype-table-wrap.mjs';
 import rehypeWalkthroughs from './src/plugins/rehype-walkthroughs.mjs';
 import remarkFaq from './src/plugins/remark-faq.mjs';
 
+// Remove remarkNightly from remarkPlugins when 0.7.0 is stable. The markers then render as comments.
+function remarkNightly() {
+	return (tree) => {
+		for (const [index, node] of tree.children.entries()) {
+			if (node.type !== 'html' || node.value.trim() !== '<!-- nightly-0.7 -->') continue;
+			tree.children[index] = {
+				type: 'paragraph',
+				children: [{ type: 'text', value: 'Available in TenuVault 0.7.0. Until 0.7.0 is released as stable, it is in nightly builds only.' }],
+			};
+		}
+	};
+}
+
 export default defineConfig({
 	site: 'https://docs.tenuvault.com',
 	trailingSlash: 'always',
 	// Vercel redirects / in vercel.json; this keeps local preview and other hosts in sync.
 	redirects: { '/': '/getting-started/', '/sync': '/copy-to-tenants/' },
 	markdown: {
-		remarkPlugins: [remarkFaq],
+		remarkPlugins: [remarkFaq, remarkNightly],
 		// Heading ids first, so section walkthroughs can find their heading.
 		rehypePlugins: [rehypeHeadingIds, rehypeTableWrap, rehypeWalkthroughs],
 	},

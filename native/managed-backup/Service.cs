@@ -311,7 +311,9 @@ sealed class ManagedBackup : ServiceBase {
                     if (!ready && !stopping) LogFailure("listener failed during", e);
                     if (!stopping) Thread.Sleep(150);
                 }
-                finally { try { if (pipe.IsConnected) pipe.Disconnect(); } catch { } }
+                // A caller that went away leaves the pipe broken, not connected. It still has to be
+                // disconnected, or the listener can never accept the next caller.
+                finally { try { pipe.Disconnect(); } catch { } }
             }
         }
     }
@@ -349,6 +351,10 @@ sealed class ManagedBackup : ServiceBase {
         using (var pipe = OpenClient(name)) {
             try { pipe.Connect(5000); }
             catch (UnauthorizedAccessException) { return 4; }
+            // Another request can hold the single pipe longer than this wait. The wait then ends with
+            // ERROR_SEM_TIMEOUT (121). A timeout without that error means there is no pipe to wait for.
+            catch (IOException e) { if ((e.HResult & 0xFFFF) == 121) return 5; throw; }
+            catch (System.TimeoutException) { return 1; }
             uint pid;
             if (!GetNamedPipeServerProcessId(pipe.SafePipeHandle, out pid) || pid == 0) return 2;
             using (var service = new ManagementObject("Win32_Service.Name='" + name + "'")) {

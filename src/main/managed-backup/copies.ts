@@ -2,7 +2,8 @@ import { statfsSync } from "node:fs"
 import { createCipheriv, createDecipheriv, createHash, hkdfSync, randomBytes, randomUUID } from "node:crypto"
 import type { DatabaseSync } from "node:sqlite"
 import { LARGE_ARCHIVE_MAX, reviewEncryptedArchive } from "../backup/large-archive"
-import { isBackupName } from "../../shared/intune/backup-names"
+import type { CopyLocation } from "../../shared/managed-backup"
+import { isBackupName, parseBackupName } from "../../shared/intune/backup-names"
 import type { CopyIntent } from "../backup/engine"
 import { BACKUP_RUN_RECORD_FILE, MAX_BACKUP_ARCHIVE_TOTAL_BYTES } from "../../shared/constants"
 import { isGuid, isSafeArchivePath } from "../../shared/security"
@@ -108,9 +109,34 @@ export async function reviewStoredCopy(target: CopyTarget, name: string, keys: B
   return archive
 }
 
+export interface RecoveryPage {
+  destinationId: string
+  destination: CopyLocation
+  entries: { backupId: string; capturedAt: string; catalog: string }[]
+  before?: number
+}
+
+export async function recoveryIndex(tenant: string, fetchPage: (before?: number) => Promise<RecoveryPage | undefined>) {
+  const first = await fetchPage()
+  if (!first?.entries.length) throw new Error("No verified copies available for this destination.")
+  const entries = [...first.entries]
+  let before = first.before
+  while (before !== undefined) {
+    const next = await fetchPage(before)
+    if (!next || next.destinationId !== first.destinationId || (next.before !== undefined && next.before >= before)) {
+      throw new Error("The destination changed. Save the recovery index again.")
+    }
+    entries.push(...next.entries)
+    before = next.before
+  }
+  entries.sort((a, b) => b.capturedAt.localeCompare(a.capturedAt))
+  return JSON.stringify({ version: 1, tenant, destination: first.destination, entries }, null, 2)
+}
+
 // Stage ciphertext before attempting delivery. A restart retries exactly the persisted bytes.
 export class CopyQueue {
   constructor(private db: DatabaseSync) {
+    db.function("capture_time", { deterministic: true }, backup => parseBackupName(String(backup))?.timestamp ?? null)
     db.exec(`PRAGMA auto_vacuum=FULL;
     CREATE TABLE IF NOT EXISTS copies (
       destination TEXT NOT NULL, tenant TEXT NOT NULL, backup TEXT NOT NULL, digest TEXT NOT NULL,
@@ -149,7 +175,7 @@ export class CopyQueue {
   }
 
   waiting(tenant: string, except?: string, destination?: string) {
-    return !!this.db.prepare("SELECT 1 FROM intents WHERE tenant=? AND job<>? AND attempts<24 AND (? IS NULL OR destination=?) LIMIT 1").get(tenant, except ?? "", destination ?? null, destination ?? null)
+    return !!this.db.prepare("SELECT 1 FROM intents WHERE tenant=? AND job<>? AND (? IS NULL OR destination=?) LIMIT 1").get(tenant, except ?? "", destination ?? null, destination ?? null)
   }
 
   // The intent is durable before dispatch. On restart only a matching, complete commit may be staged.
@@ -202,12 +228,30 @@ export class CopyQueue {
       UNION SELECT destination FROM copies WHERE tenant=? AND payload IS NOT NULL`).all(tenant, tenant).map(row => String(row.destination))
   }
 
+  // Only verified catalogs are recoverable. Bound each page to fit the service pipe.
+  recoveryPage(destinationId: string, tenant: string, location: CopyLocation, before = Number.MAX_SAFE_INTEGER): RecoveryPage {
+    if (!Number.isSafeInteger(before) || before <= 0) throw new Error("Invalid recovery index position")
+    const rows = this.db.prepare(`SELECT rowid,backup,name FROM copies WHERE tenant=? AND destination=?
+      AND verified_at IS NOT NULL AND rowid<? ORDER BY rowid DESC LIMIT 501`).all(tenant, destinationId, before)
+    const destination: CopyLocation = location.kind === "folder" ? { kind: "folder", root: location.root }
+      : { kind: "s3", bucket: location.bucket, region: location.region, owner: location.owner, prefix: location.prefix }
+    return { destinationId, destination, before: rows.length > 500 ? Number(rows[499]!.rowid) : undefined,
+      entries: rows.slice(0, 500).map(row => {
+        const backupId = String(row.backup), catalog = String(row.name)
+        const capturedAt = parseBackupName(backupId)?.timestamp
+        if (!capturedAt || !/^[a-f0-9]{64}\.tvc$/.test(catalog)) throw new Error("Invalid recovery entry")
+        return { backupId, capturedAt, catalog }
+      }) }
+  }
+
   status(destination: string, tenant: string) {
     const counts = this.db.prepare("SELECT COUNT(*) AS pending, SUM(attempts>0) AS failed FROM copies WHERE tenant=? AND destination=? AND payload IS NOT NULL").get(tenant, destination)!
-    const last = this.db.prepare("SELECT backup,name,verified_at FROM copies WHERE tenant=? AND destination=? AND verified_at IS NOT NULL ORDER BY verified_at DESC LIMIT 1").get(tenant, destination)
-    const sources = this.db.prepare("SELECT COUNT(*) AS pending, SUM(attempts>0) AS failed FROM intents WHERE tenant=? AND destination=?").get(tenant, destination)!
+    const last = this.db.prepare(`SELECT backup,name,verified_at,capture_time(backup) AS captured FROM copies
+      WHERE tenant=? AND destination=? AND verified_at IS NOT NULL ORDER BY captured DESC,verified_at DESC LIMIT 1`).get(tenant, destination)
+    const sources = this.db.prepare("SELECT SUM(attempts<24) AS pending, SUM(attempts>0 AND attempts<24) AS failed, SUM(attempts>=24) AS attention FROM intents WHERE tenant=? AND destination=?").get(tenant, destination)!
     return { pending: Number(counts.pending) + Number(sources.pending), failed: Number(counts.failed) + Number(sources.failed),
-      ...(last ? { lastVerified: Number(last.verified_at), lastBackup: String(last.backup), lastObject: String(last.name) } : {}) }
+      needsAttention: Number(sources.attention),
+      ...(last ? { capturedAt: String(last.captured), lastVerified: Number(last.verified_at), lastBackup: String(last.backup), lastObject: String(last.name) } : {}) }
   }
 
   abandon(destination: string, tenant: string, standalone = true) {
