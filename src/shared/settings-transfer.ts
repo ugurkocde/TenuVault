@@ -15,6 +15,11 @@ export const SETTINGS_SCHEMA_VERSION = 1
 /** Largest settings file accepted, in bytes. A logo is at most 1 MB, about 1.4 MB as base64. */
 export const SETTINGS_FILE_LIMIT = 5 * 1024 * 1024
 
+export const retentionPeriod = (value: number) => value === 0 ? "Keep everything" : value === 1 ? "1 day" : `${value} days`
+export const shorterRetention = (local: number, next: number) => next > 0 && (local === 0 || next < local)
+export const retentionWarning = (days: number) =>
+  `Keeps backups for a shorter time, for every tenant on this computer. After the next complete backup of a tenant, its backups older than ${retentionPeriod(days)} are deleted.`
+
 /** The renderer's theme setting, kept in its own storage; passed in for export, preview and apply. */
 export type AppearanceSetting = "system" | "light" | "dark"
 

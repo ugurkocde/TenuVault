@@ -1,7 +1,7 @@
 import { SHARED_ACCESS_PAUSE, type HostedSettingsApplied, type HostedSettingsDocument, type HostedSettingsState } from "../../shared/hosted-settings"
 import { canonicalJson } from "../../shared/notifications/envelope"
 import { isGuid } from "../../shared/security"
-import type { TransferApplyResult } from "../../shared/settings-transfer"
+import { shorterRetention, type TransferApplyResult } from "../../shared/settings-transfer"
 import type { KeyValueStore } from "../storage/secure-store"
 import { HostedSettingsError, invalidSettings, record, scheduleOwner, signInError, type HostedSettingsClient, type HostedSettingsIdentity, type HostedSettingsRequest } from "./client"
 
@@ -10,6 +10,7 @@ interface Deps {
   client: Pick<HostedSettingsClient, "request">
   account: (tenantId: string) => string | null
   identity: (tenantId: string, current: () => boolean) => Promise<HostedSettingsIdentity | null>
+  setRetention: (days: number) => void
   capture: (tenantId: string) => HostedSettingsDocument
   linkedCloud?: (tenantId: string) => boolean
   prepare: (tenantId: string, settings: HostedSettingsDocument, installId: string, claim?: boolean, alternate?: boolean) => Promise<() => {
@@ -37,6 +38,8 @@ interface TenantSync {
   timer?: ReturnType<typeof setTimeout>
 }
 
+const keptRetentionKey = (tenantId: string) => `hostedSettings.keptRetention.${tenantId}`
+const retention = (document?: HostedSettingsDocument) => record(document?.app.preferences)?.retentionDays
 const modeKey = (tenantId: string) => `hostedSettings.mode.${tenantId}`
 const otherScheduleKey = (tenantId: string) => `hostedSettings.otherScheduleOwnerSince.${tenantId}`
 const accessKey = (tenantId: string) => `hostedSettings.access.${tenantId}`
@@ -82,6 +85,7 @@ export class HostedSettingsSync {
     this.cancel(entry)
     entry.pending = false
     entry.local = entry.document = undefined
+    entry.state.retentionReview = undefined
     if (entry.state.enabled) this.fail(entry, signInError(), "sign-in")
   }
 
@@ -94,7 +98,7 @@ export class HostedSettingsSync {
     this.cancel(entry)
     entry.pending = false
     entry.local = entry.document = undefined
-    this.change(entry, { enabled: false, phase: "idle", error: undefined, notice: undefined, needsAccess: undefined })
+    this.change(entry, { enabled: false, phase: "idle", retentionReview: undefined, error: undefined, notice: undefined, needsAccess: undefined })
     return Promise.resolve()
   }
 
@@ -109,6 +113,48 @@ export class HostedSettingsSync {
 
   stopSharing(tenantId: unknown): Promise<void> {
     return this.run(this.tenant(tenantId), "delete")
+  }
+
+  resolveRetention(tenant: unknown, review: unknown, decision: unknown): void {
+    const entry = this.tenant(tenant)
+    const { tenantId, retentionReview } = entry.state
+    if (!retentionReview || !equal(review, retentionReview) || entry.controller ||
+      retention(this.deps.capture(tenantId)) !== retentionReview.localDays ||
+      retention(entry.document) !== retentionReview.sharedDays || (decision !== "keep" && decision !== "apply")) {
+      throw new Error("The retention settings changed. Sync again to review the current periods.")
+    }
+    if (decision === "keep") {
+      this.deps.store.set(keptRetentionKey(tenantId), JSON.stringify(retentionReview))
+      this.change(entry, { retentionReview: undefined })
+      return
+    }
+    this.localChanged()
+    this.deps.setRetention(retentionReview.sharedDays)
+    this.refreshLocalCopies()
+    this.deps.applied({ tenantId, reason: "manual", result: {
+      items: [{ id: "app:retentionDays", group: "app", label: "Keep backups for", outcome: "applied" }], servicesEnabled: {},
+    } })
+  }
+
+  private reviewRetention(entry: TenantSync): void {
+    const localDays = retention(entry.local)
+    const sharedDays = retention(entry.document)
+    const review = typeof localDays === "number" && typeof sharedDays === "number" && shorterRetention(localDays, sharedDays)
+      ? { localDays, sharedDays } : undefined
+    const key = keptRetentionKey(entry.state.tenantId)
+    const kept = this.deps.store.get(key)
+    if (kept && kept !== JSON.stringify(review)) this.deps.store.delete(key)
+    const retentionReview = kept === JSON.stringify(review) ? undefined : review
+    if (!equal(entry.state.retentionReview, retentionReview)) this.change(entry, { retentionReview })
+  }
+
+  // Pulls and approvals change the profile baseline without publishing it as an edit to any tenant.
+  private refreshLocalCopies(adopted?: TenantSync): void {
+    for (const other of this.tenants.values()) {
+      if (other !== adopted && !other.local) continue
+      other.local = this.deps.capture(other.state.tenantId)
+      this.reviewRetention(other)
+    }
   }
 
   claimSchedule(tenantId: unknown): Promise<void> {
@@ -186,8 +232,10 @@ export class HostedSettingsSync {
           }
         }
         entry.local = captured
-        if (equal(previous, updated)) continue
-        entry.document = updated
+        const unchanged = equal(previous, updated)
+        if (!unchanged) entry.document = updated
+        this.reviewRetention(entry)
+        if (unchanged) continue
         entry.pending = true
         if (!entry.controller && !entry.adminDenied) this.debounce(entry)
       } catch {
@@ -384,10 +432,11 @@ export class HostedSettingsSync {
     this.deps.store.delete(otherScheduleKey(entry.state.tenantId))
     this.deps.store.delete(accessKey(entry.state.tenantId))
     this.deps.store.delete(alternateKey(entry.state.tenantId))
+    this.deps.store.delete(keptRetentionKey(entry.state.tenantId))
     entry.revision = revision
     entry.pending = false
     entry.local = entry.document = undefined
-    this.change(entry, { enabled: false, sharing: false, phase: "idle", updatedAt: undefined, otherScheduleOwnerSince: undefined, needsAccess: undefined, alternate: false, notice: stopped ? "Sharing was stopped for this tenant" : undefined })
+    this.change(entry, { enabled: false, sharing: false, phase: "idle", retentionReview: undefined, updatedAt: undefined, otherScheduleOwnerSince: undefined, needsAccess: undefined, alternate: false, notice: stopped ? "Sharing was stopped for this tenant" : undefined })
   }
 
   private adopt(entry: TenantSync, apply: Awaited<ReturnType<Deps["prepare"]>>, installId: string, revision: number, updatedAt: string, reason: HostedSettingsApplied["reason"]): void {
@@ -397,13 +446,9 @@ export class HostedSettingsSync {
     const waiting = entry.state.alternate ? entry.state.needsAccess : needsAccess
     if (waiting) this.deps.store.set(accessKey(tenantId), JSON.stringify(waiting))
     else this.deps.store.delete(accessKey(tenantId))
-    // An app-wide change from a pull must never schedule a push to any tenant.
-    for (const other of this.tenants.values()) {
-      if (other.local) other.local = this.deps.capture(other.state.tenantId)
-    }
     this.deps.store.set(modeKey(tenantId), "enabled")
-    entry.local = this.deps.capture(tenantId)
     entry.document = settings
+    this.refreshLocalCopies(entry)
     entry.revision = revision
     entry.pending = false
     const owner = scheduleOwner(settings.tenant.scheduleOwner)

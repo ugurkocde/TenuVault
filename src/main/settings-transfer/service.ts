@@ -12,6 +12,7 @@ import { allows, COMMUNITY_RETENTION_DAYS, type Plan } from "../../shared/plans"
 import { isGuid } from "../../shared/security"
 import { MODULE_BY_ID, MODULES, type ServiceSelection } from "../../shared/services/modules"
 import { DISPLAY_MODULE_ORDER } from "../../shared/services/presentation"
+import { retentionPeriod as days, retentionWarning, shorterRetention } from "../../shared/settings-transfer"
 import type { AppearanceSetting, SettingsExportOptions, SetupConnection, SetupStorage, TransferApplyResult, TransferGroup, TransferItem, TransferPreview } from "../../shared/settings-transfer"
 import { describeSchedule as describeRecurrence, isCommunitySchedule, normalizeSchedule, sameRecurrence } from "../../shared/schedule-slots"
 import { HostedSettingsError, record, scheduleOwner } from "../hosted-settings/client"
@@ -157,7 +158,6 @@ function pick(value: Record<string, unknown>, fields: readonly string[]): Record
 }
 
 const onOff = (value: boolean) => (value ? "On" : "Off")
-const days = (value: number) => (value === 0 ? "Keep everything" : value === 1 ? "1 day" : `${value} days`)
 const isAppearance = (value: unknown): value is AppearanceSetting => value === "system" || value === "light" || value === "dark"
 /** How a value from the file shows in the preview: plain values as text, anything else as not valid. */
 const shown = (value: unknown) => (typeof value === "string" ? value.slice(0, 64) : typeof value === "number" || typeof value === "boolean" ? String(value) : "Not valid")
@@ -470,6 +470,7 @@ export class SettingsTransfer {
         ...(cleaned && { notifications: cleaned }),
       },
     }
+    const sharedDays = record(pref)?.retentionDays
     const access = this.deps.hostedAccess
     const changeCloud = tenantInput.cloudBackup !== undefined && !sameCloud(cloud, currentCloud)
     return () => {
@@ -477,6 +478,8 @@ export class SettingsTransfer {
       const applied = (id: string, group: string, label: string) => result.items.push({ id, group, label, outcome: "applied" })
       for (const { group, item, apply } of candidates) {
         if (item.status !== "change" || !apply) continue
+        // A different tenant may have changed the profile while access checks were in flight.
+        if (item.id === "app:retentionDays" && typeof sharedDays === "number" && shorterRetention(this.deps.preferences.get().retentionDays, sharedDays)) continue
         const effect = apply()
         if (effect?.appearance) result.appearance = effect.appearance
         if (effect?.services) (result.servicesEnabled[tenantId] ??= []).push(effect.services.moduleId)
@@ -750,7 +753,7 @@ export class SettingsTransfer {
         const limited = valid && !customRetention && (value === 0 || value > COMMUNITY_RETENTION_DAYS)
         const capped = valid && communityHere && (value === 0 || value > COMMUNITY_RETENTION_DAYS)
         // A shorter period deletes backups, of every tenant on this computer, so it starts unticked.
-        const shorter = valid && value > 0 && (current.retentionDays === 0 || value < current.retentionDays)
+        const shorter = valid && shorterRetention(current.retentionDays, value)
         const asDefault = valid && value === current.retentionDays && saved.retentionDays === undefined
         const note = [
           "Applies to every tenant on this computer.",
@@ -761,7 +764,7 @@ export class SettingsTransfer {
           ...(limited && { feature: "customRetention" as const }),
           note,
           state: [current.retentionDays, saved.retentionDays],
-          ...(shorter && { warning: `Keeps backups for a shorter time, for every tenant on this computer, also those not in the file. After the next complete backup of a tenant, its backups older than ${days(value as number)} are deleted.` }),
+          ...(shorter && { warning: retentionWarning(value) }),
           apply: () => void this.deps.preferences.set({ retentionDays: value as number }),
         }))
         continue

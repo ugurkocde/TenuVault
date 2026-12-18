@@ -229,6 +229,7 @@ const bridge: TenuVaultPreloadBridge = {
     useDifferentSetup: (tenant, confirm, onboarding) => invoke("hostedSettings:useDifferentSetup", tenant, confirm, onboarding),
     useSharedSetup: (tenant) => invoke("hostedSettings:useSharedSetup", tenant),
     onboarding: (tenant, wizardId) => invoke("hostedSettings:onboarding", tenant, wizardId),
+    resolveRetention: (tenant, review, decision) => invoke("hostedSettings:resolveRetention", tenant, review, decision),
     claimSchedule: (tenant) => invoke("hostedSettings:claimSchedule", tenant, true),
     stopSharing: (tenant) => invoke("hostedSettings:stopSharing", tenant, true),
     onChanged: (listener) => subscribe("hostedSettings:changed", listener),

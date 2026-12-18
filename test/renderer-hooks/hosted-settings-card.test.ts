@@ -8,7 +8,7 @@ import type { HostedSettingsState } from "../../src/shared/hosted-settings"
 
 const TENANT = "aaaaaaaa-1111-4111-8111-111111111111"
 const bridge = vi.hoisted(() => ({ hostedSettings: {
-  state: vi.fn(), onChanged: vi.fn(), setEnabled: vi.fn(), sync: vi.fn(), retry: vi.fn(), stopSharing: vi.fn(),
+  resolveRetention: vi.fn(), state: vi.fn(), onChanged: vi.fn(), setEnabled: vi.fn(), sync: vi.fn(), retry: vi.fn(), stopSharing: vi.fn(),
 } }))
 vi.mock("../../src/renderer/lib/bridge", () => ({ bridge }))
 vi.mock("../../src/portal/contexts/TenantContext", () => ({
@@ -115,4 +115,25 @@ it.each([
     Reflect.deleteProperty(navigator, "clipboard")
     if (clipboard) Object.defineProperty(navigator, "clipboard", clipboard)
   }
+})
+
+it("names affected tenants and requires confirmation only for the shorter period", async () => {
+  bridge.hostedSettings.onChanged.mockReturnValue(vi.fn())
+  const retentionReview = { localDays: 0, sharedDays: 30 }
+  bridge.hostedSettings.state.mockResolvedValue({ tenantId: TENANT, enabled: true, sharing: true, phase: "synced", retentionReview })
+  const root = createRoot(container)
+  roots.push(root)
+  document.body.append(container)
+  await act(async () => root.render(createElement(MemoryRouter, null, createElement(HostedSettingsCard, { active: true }))))
+  expect(container.textContent).toContain("Shared: 30 days. This computer: Keep everything.")
+  expect(container.textContent).toContain("Affected tenants: Example tenant")
+  const button = (label: string, parent: Element = container) => [...parent.querySelectorAll("button")].find(node => node.textContent === label)!
+  await act(async () => button("Apply shorter period").click())
+  expect(bridge.hostedSettings.resolveRetention).not.toHaveBeenCalled()
+  const dialog = document.querySelector('[role="dialog"]')!
+  expect(dialog.textContent).toContain("backups older than 30 days are deleted")
+  await act(async () => button("Apply shorter period", dialog).click())
+  expect(bridge.hostedSettings.resolveRetention).toHaveBeenCalledWith(TENANT, retentionReview, "apply")
+  await act(async () => button("Keep my period").click())
+  expect(bridge.hostedSettings.resolveRetention).toHaveBeenCalledWith(TENANT, retentionReview, "keep")
 })

@@ -245,6 +245,8 @@ Reading, publishing and deleting hosted settings requires an active Microsoft En
 
 Once enabled, eligible admins who sign in to the same tenant automatically receive shared settings unless they have opted out in that profile. This includes the admin who enabled sharing when they sign in on a new device. Each admin still needs their own access to the Azure resources in the shared setup. One TenuVault installation owns the shared desktop schedule.
 
+A shorter shared retention period waits for your approval, including a change from keeping everything to a fixed number of days. Review the periods and affected tenants under **Settings** > **Import and export**. **Apply shorter period** affects every tenant on this computer, including those with sync off. Each tenant loses older backups after its next complete backup. **Keep my period** leaves the shared value unchanged. Longer periods apply automatically.
+
 Sync shares retention, keep-running and automatic update preferences, appearance, PDF branding (including logo and text), services, backup scope and schedule, alert rules and display settings, and Azure storage and runbook configuration. The Azure details can include resource names, subscription IDs and the tenant ID in the runbook configuration. Backup contents, credentials and keys, alert destination addresses and secrets, local paths, start at login and nightly builds are excluded.
 
 TenuVault stores the shared settings in its Supabase database in Ireland (EU, AWS eu-west-1). The TenuVault service can read them. [See the exact data sent and stored](/security/data-flows/#hosted-settings-sync).

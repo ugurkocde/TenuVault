@@ -1971,6 +1971,7 @@ async function bootstrap(): Promise<void> {
   const hostedSettings = new HostedSettingsSync({
     store: appStore,
     client: hostedClientApi,
+    setRetention: (retentionDays) => preferences.set({ retentionDays }),
     account: (tenant) => {
       const account = accounts.get(tenant)
       return account ? JSON.stringify([account.clientId, account.homeAccountId]) : null
@@ -2069,6 +2070,7 @@ async function bootstrap(): Promise<void> {
       return {}
     }
   })
+  handleTrusted("hostedSettings:resolveRetention", (_event, tenant, review, decision) => hostedSettings.resolveRetention(tenant, review, decision))
   handleTrusted("hostedSettings:claimSchedule", (_event, tenant, confirm) => {
     if (confirm !== true) throw new Error("Confirm the schedule should move to this profile.")
     return hostedSettings.claimSchedule(tenant)

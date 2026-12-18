@@ -102,6 +102,7 @@ function signedInProfile(fetch: typeof globalThis.fetch, managed = false) {
   const applied = vi.fn()
   const sync = new HostedSettingsSync({
     store: local.store,
+    setRetention: (retentionDays) => local.preferences.set({ retentionDays }),
     client: new HostedSettingsClient(BASE, fetch),
     account: (id) => accounts.get(id) ?? null,
     identity: async (id) => ({ ...PROOF, publicClientProof: accounts.get(id) ?? "" }),
@@ -607,5 +608,61 @@ describe("hosted sync", () => {
       tenant: { services: { conditionalAccess: { enabled: true } } } } })
     expect(payload.settings.tenant.backupScope).toBeUndefined()
     expect(payload.settings.tenant.notifications).toBeUndefined()
+  })
+})
+
+describe("shared retention", () => {
+  it.each([365, 0])("holds a shorter period when the local period is %i", async (localDays) => {
+    const local = signedInProfile(vi.fn<typeof globalThis.fetch>(async () => read(shared(30))))
+    local.preferences.set({ retentionDays: localDays })
+    local.accounts.set(TENANT_A, "proof")
+    await local.sync.signedIn(TENANT_A)
+    expect(local.sync.state(TENANT_A)).toMatchObject({ enabled: true, phase: "synced", retentionReview: { localDays, sharedDays: 30 } })
+    expect(local.preferences.get().retentionDays).toBe(localDays)
+    expect(local.applied.mock.calls[0]?.[0].result.items).not.toContainEqual(expect.objectContaining({ id: "app:retentionDays" }))
+  })
+
+  it.each([30, 365, 0])("accepts equal or longer retention of %i days", async (days) => {
+    const local = signedInProfile(async () => read(shared(days)))
+    local.accounts.set(TENANT_A, "proof")
+    await local.sync.signedIn(TENANT_A)
+    expect(local.preferences.saved().retentionDays).toBe(days)
+    expect(local.sync.state(TENANT_A).retentionReview).toBeUndefined()
+  })
+
+  it.each(["apply", "keep"])("%s affects only this profile and never echoes a pull", async (decision) => {
+    vi.useFakeTimers()
+    const fetch = vi.fn<typeof globalThis.fetch>(async (_url, init) => {
+      const body = JSON.parse(String(init?.body))
+      return body.action === "write" ? written(3) : read(shared(body.publicClientProof === "a" ? 30 : 365))
+    })
+    const local = signedInProfile(fetch)
+    local.accounts.set(TENANT_A, "a")
+    local.accounts.set(TENANT_B, "b")
+    await local.sync.signedIn(TENANT_B)
+    await local.sync.signedIn(TENANT_A)
+    local.sync.resolveRetention(TENANT_A, { localDays: 365, sharedDays: 30 }, decision)
+    local.sync.localChanged()
+    await local.sync.sync(TENANT_A)
+    expect(local.sync.state(TENANT_A).retentionReview).toBeUndefined()
+    expect(local.preferences.get().retentionDays).toBe(decision === "apply" ? 30 : 365)
+    local.preferences.set({ keepRunningInTray: true })
+    local.sync.localChanged()
+    await vi.advanceTimersByTimeAsync(3000)
+    const writes = fetch.mock.calls.map(([, init]) => JSON.parse(String(init?.body))).filter(({ action }) => action === "write")
+    expect(writes.map(({ settings }) => settings.app.preferences.retentionDays).sort()).toEqual([30, 365])
+  })
+
+  it("checks retention at apply time and refuses an outdated approval", async () => {
+    const local = signedInProfile(async () => read(shared(60)))
+    const apply = await local.prepare(TENANT_A, shared(60), INSTALL)
+    local.preferences.set({ retentionDays: 365 })
+    apply()
+    expect(local.preferences.get().retentionDays).toBe(365)
+    local.accounts.set(TENANT_A, "proof")
+    await local.sync.signedIn(TENANT_A)
+    local.preferences.set({ retentionDays: 0 })
+    expect(() => local.sync.resolveRetention(TENANT_A, { localDays: 365, sharedDays: 60 }, "apply")).toThrow("changed")
+    expect(local.preferences.get().retentionDays).toBe(0)
   })
 })

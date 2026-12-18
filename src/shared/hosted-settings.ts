@@ -33,12 +33,15 @@ export interface SharedSetupState {
   alternate?: boolean
 }
 
+export interface RetentionReview { localDays: number; sharedDays: number }
+
 export interface HostedSettingsState extends SharedSetupState {
   tenantId: string
   enabled: boolean
   sharing: boolean
   phase: "idle" | "syncing" | "synced" | "error" | "not-available"
   updatedAt?: string
+  retentionReview?: RetentionReview
   notice?: string
   otherScheduleOwnerSince?: string
   error?: { kind: HostedSettingsErrorKind; message: string }
@@ -59,6 +62,7 @@ export interface HostedSettingsBridge {
   useDifferentSetup: (tenantId: string, confirm: boolean, onboarding?: boolean) => Promise<void>
   useSharedSetup: (tenantId: string) => Promise<void>
   onboarding: (tenantId: string, wizardId?: string) => Promise<SharedSetupState & { storage?: SharedStorage; notice?: string }>
+  resolveRetention: (tenantId: string, review: RetentionReview, decision: "apply" | "keep") => Promise<void>
   claimSchedule: (tenantId: string) => Promise<void>
   stopSharing: (tenantId: string) => Promise<void>
   onChanged: (listener: (state: HostedSettingsState) => void) => () => void

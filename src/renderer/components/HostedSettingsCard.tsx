@@ -5,7 +5,8 @@ import { useTenants } from "~/contexts/TenantContext"
 import { Button } from "~/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "~/components/ui/dialog"
-import type { HostedSettingsState } from "../../shared/hosted-settings"
+import { retentionPeriod, retentionWarning } from "../../shared/settings-transfer"
+import type { HostedSettingsState, RetentionReview } from "../../shared/hosted-settings"
 import { relativeTime } from "../features/sync/model"
 import { bridge } from "../lib/bridge"
 import { SharedSetupNotice, waitingForSharedAccess } from "./SharedSetupNotice"
@@ -28,7 +29,7 @@ export function HostedSettingsStatus({ state, onRetry }: { state: HostedSettings
       {state?.phase === "idle" && <><span className="size-2 shrink-0 rounded-full bg-muted-foreground" aria-hidden="true" />{state.notice ?? (state.enabled ? "Waiting to sync" : "Sync is off in this profile")}</>}
       {state?.phase === "not-available" && <span>Hosted sync is not available for this tenant. {state.notice}</span>}
       {state?.phase === "syncing" && <><Loader2 className="size-4 shrink-0 motion-safe:animate-spin" aria-hidden="true" />Synchronizing settings</>}
-      {state?.phase === "synced" && <><span className="size-2 shrink-0 rounded-full bg-emerald-500" aria-hidden="true" /><span>Settings in sync{state.updatedAt && <> · updated <time dateTime={state.updatedAt}>{relativeTime(state.updatedAt, Math.max(now, Date.parse(state.updatedAt)))}</time></>}</span></>}
+      {state?.phase === "synced" && <><span className="size-2 shrink-0 rounded-full bg-emerald-500" aria-hidden="true" /><span>{state.retentionReview ? "Review retention" : "Settings in sync"}{state.updatedAt && <> · updated <time dateTime={state.updatedAt}>{relativeTime(state.updatedAt, Math.max(now, Date.parse(state.updatedAt)))}</time></>}</span></>}
       {state?.phase === "error" && <>
         <span className="text-destructive">{state.error?.message}</span>
         <Button type="button" size="sm" variant="outline" onClick={onRetry}>Try again</Button>
@@ -49,8 +50,11 @@ export function HostedSettingsCard({ active, requestedTenant }: { active: boolea
   const tenantSelectId = useId()
   const [statuses, setStatuses] = useState<Record<string, HostedSettingsState>>({})
   const [confirmation, setConfirmation] = useState<{ tenantId: string; action: "stop" | "claim" }>()
+  const [approval, setApproval] = useState<{ tenantId: string; review: RetentionReview }>()
   const [busy, setBusy] = useState<string>()
   const state = tenantId ? statuses[tenantId] : undefined
+  const review = state?.retentionReview
+  const affected = tenants.map(({ name, id }) => name || id).join(", ")
   const api = bridge.hostedSettings
   const setStatus = (next: HostedSettingsState) => setStatuses((current) => ({ ...current, [next.tenantId]: next }))
   const failed = (id: string, error: unknown) => setStatuses((current) => ({
@@ -62,7 +66,8 @@ export function HostedSettingsCard({ active, requestedTenant }: { active: boolea
   }))
   useEffect(() => {
     if (!active) setConfirmation(undefined)
-  }, [active])
+    setApproval(undefined)
+  }, [active, tenantId, review?.localDays, review?.sharedDays])
   useEffect(() => {
     if (!active || !tenantId || !api) return
     let cancelled = false
@@ -104,13 +109,22 @@ export function HostedSettingsCard({ active, requestedTenant }: { active: boolea
             <section className="space-y-2 rounded-xl border px-4 py-3">
               <h3 className="text-sm font-semibold">Hosted by TenuVault</h3>
               <p className="text-sm text-muted-foreground"><strong>Optional and off by default for each tenant.</strong> TenuVault checks for shared settings at sign-in. The first upload happens after an admin turns on sharing.</p>
-              <p className="text-sm text-muted-foreground">Settings apply automatically when a Global Administrator or Intune Administrator signs in to the same tenant, including on a new device. Turn off the switch to stop syncing in this profile.</p>
+              <p className="text-sm text-muted-foreground">Settings apply automatically when a Global Administrator or Intune Administrator signs in to the same tenant, including on a new device. Shorter retention periods require your approval. Turn off the switch to stop syncing in this profile.</p>
               {tenantId && api ? <>
                 <div className="flex items-center justify-between gap-3">
                   <span className="text-sm font-medium">{SYNC_LABEL}</span>
                   <Switch label={SYNC_LABEL} checked={state?.enabled ?? false} disabled={!state || inFlight} onChange={(enabled) => void run(tenantId, () => api.setEnabled(tenantId, enabled))} />
                 </div>
                 <HostedSettingsStatus state={state} onRetry={() => void run(tenantId, () => api.retry(tenantId))} />
+                {review && <div role="status" className="space-y-2 rounded-lg border border-amber-500/50 bg-amber-500/10 p-3 text-sm">
+                  <p className="font-medium">The shared period is shorter</p>
+                  <p>Shared: {retentionPeriod(review.sharedDays)}. This computer: {retentionPeriod(review.localDays)}.</p>
+                  <p className="break-words">Applying it deletes older backups after each tenant’s next complete backup. Affected tenants: {affected}.</p>
+                  <div className="flex flex-wrap gap-2">
+                    <Button type="button" size="sm" variant="outline" disabled={inFlight} onClick={() => setApproval({ tenantId, review })}>Apply shorter period</Button>
+                    <Button type="button" size="sm" disabled={inFlight} onClick={() => void run(tenantId, () => api.resolveRetention(tenantId, review, "keep"))}>Keep my period</Button>
+                  </div>
+                </div>}
                 {state?.otherScheduleOwnerSince && <div className="space-y-1 text-sm text-muted-foreground">
                   <p>Runs on another admin&apos;s TenuVault since <time dateTime={state.otherScheduleOwnerSince}>{new Date(state.otherScheduleOwnerSince).toLocaleDateString()}</time></p>
                   <Button type="button" size="sm" variant="outline" disabled={!state.enabled || inFlight || waitingForSharedAccess(state) || state.alternate} onClick={() => setConfirmation({ tenantId, action: "claim" })}>Run the schedule here instead</Button>
@@ -146,6 +160,21 @@ export function HostedSettingsCard({ active, requestedTenant }: { active: boolea
           <li>TenuVault stores these settings in Ireland (EU) and can read them.</li>
         </ul>
       </CardContent>
+      {approval && <Dialog open={active} onOpenChange={open => { if (!open) setApproval(undefined) }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Apply shorter period?</DialogTitle>
+            <DialogDescription>{retentionWarning(approval.review.sharedDays)} Affected tenants: {affected}.</DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setApproval(undefined)}>Cancel</Button>
+            <Button type="button" variant="destructive" disabled={inFlight} onClick={() => {
+              void run(approval.tenantId, () => api.resolveRetention(approval.tenantId, approval.review, "apply"))
+              setApproval(undefined)
+            }}>Apply shorter period</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>}
       <Dialog open={active && Boolean(confirmation)} onOpenChange={(open) => { if (!open) setConfirmation(undefined) }}>
         <DialogContent>
           <DialogHeader>
