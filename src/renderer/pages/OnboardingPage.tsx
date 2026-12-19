@@ -14,7 +14,7 @@ import { choiceLabel, DEFAULT_ONBOARDING_CHOICE, ONBOARDING_ENTRA_CHOICE, hasOnb
 import { graphPermissions, missingForChoice, type PermissionChoice } from "../../shared/services/manifest"
 import { backupAreaCoverage, chosenBackupCoverage, needsBackupAccess } from "../../shared/services/backup-coverage"
 import { listNames, needsAccessText } from "../components/BackupAccessHelp"
-import { trialKeyRefusalText } from "../../shared/trial-notices"
+import { trialName, trialKeyRefusalText } from "../../shared/trial-notices"
 import { showCommunityLimitError } from "../lib/plan-dialog"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Link, useNavigate, useSearchParams } from "react-router-dom"
@@ -1186,9 +1186,9 @@ export default function OnboardingPage() {
               <div className="flex flex-col items-center gap-3 text-center">
                 {!choice && storageBlocker && <p role="status" className="text-sm text-gray-600">{storageBlocker}</p>}
                 {shownPlan ? <p className="text-sm font-medium">
-                  {shownPlan === "community" ? "Community Free" : shownPlan === "msp" ? "MSP" : "Pro"}
-                  {shown?.trial && (trialEnd ? ` trial ends on ${formatDate(trialEnd)}` : " trial")}
-                </p> : status?.tenantTrialsEnabled && <p className="text-xs text-muted-foreground">Eligible tenants start with a Pro trial.</p>}
+                  {shown?.trial ? trialName(shownPlan, true) : shownPlan === "community" ? "Community Free" : shownPlan === "msp" ? "MSP" : "Pro"}
+                  {trialEnd && ` ends on ${formatDate(trialEnd)}`}
+                </p> : status?.tenantTrialsEnabled && <p className="text-xs text-muted-foreground">Eligible tenants start with a free trial.</p>}
                 <Button className={onboardingPrimary} disabled={!choice || creating || checkingResume || checkingPermissions || nothingReadable} onClick={() => void createTenant()}>
                   {creating && <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden="true" />}
                   {creating ? "Checking the license..." : "Start first backup"}

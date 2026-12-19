@@ -1,5 +1,5 @@
 import { Package } from "lucide-react"
-import { trialEndWhen, organizationLicenseRefusal } from "../../shared/trial-notices"
+import { trialName, trialEndWhen, organizationLicenseRefusal } from "../../shared/trial-notices"
 import { Button } from "~/components/ui/button"
 import { openCheckout } from "../lib/purchase"
 import { TenantTrialNotices, TrialActions, TrialUsage, TrialChanges, trialEndVisible } from "./TenantTrial"
@@ -191,7 +191,7 @@ export function TrialReminderBanner({ reminder, onDismiss, dismissing }: {
   const when = reminder.daysLeft === 1 ? trialEndWhen(Date.parse(reminder.endsAt)) : `in ${reminder.daysLeft} days`
   return (
     <TrialBanner tenantId={reminder.tenantId} endsAt={reminder.endsAt} urgent={final} source={`trial-${reminder.stage}`} onDismiss={onDismiss} dismissing={dismissing}>
-      <p>Your Pro trial ends {when}{when.startsWith("on ") ? "" : `, on ${formatDate(reminder.endsAt)}`}.</p>
+      <p>Your {trialName(tenant?.plan)} ends {when}{when.startsWith("on ") ? "" : `, on ${formatDate(reminder.endsAt)}`}.</p>
       {tenant && status?.tenantTrialsEnabled && <TrialUsage tenant={tenant} />}
       {reminder.tenantTrial ? <TrialChanges tenantId={tenant?.tenantId} /> : final
         ? "Buy Pro now to keep daily backups, full restore and drift revert for both tenants."
@@ -206,9 +206,10 @@ function TrialEndedBanner({ endedAt, onDismiss, dismissing }: {
   onDismiss: () => void
   dismissing: boolean
 }) {
+  const { status } = useLicense()
   return (
     <TrialBanner urgent source="trial-ended" onDismiss={onDismiss} dismissing={dismissing}>
-      Your Pro trial ended on {formatDate(endedAt)}. TenuVault continues on Community for one tenant. Buy Pro to get daily
+      Your {trialName(status?.trialEndedPlan)} ended on {formatDate(endedAt)}. TenuVault continues on Community for one tenant. Buy Pro to get daily
       backups, full restore and drift revert back for both tenants.
     </TrialBanner>
   )

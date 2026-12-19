@@ -1,3 +1,4 @@
+import { trialName } from "../../shared/trial-notices"
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react"
 import type { LicenseStatus, TenantLicenseStatus } from "../../shared/ipc"
 import { planLabel, type Plan } from "../../shared/plans"
@@ -102,7 +103,7 @@ export function planName(plan: Plan | null): string {
 }
 
 export function tenantPlanName(tenant: TenantLicenseStatus): string {
-  return tenant.entitled && tenant.trial ? "Pro trial" : planName(tenant.plan)
+  return tenant.entitled && tenant.trial ? trialName(tenant.plan, true) : planName(tenant.plan)
 }
 
 /** The plan a tenant works under right now: its license, Community, or null when it cannot be used. */
@@ -172,7 +173,7 @@ export function licenseChipState(status: LicenseStatus): { label: string; tone: 
   const trial = status.tenants.filter(t => t.entitled && (t.source === "trial" || t.trial === true)).sort((a, b) => Date.parse(a.trialEndsAt ?? a.validUntil ?? "") - Date.parse(b.trialEndsAt ?? b.validUntil ?? ""))[0]
   if (trial) {
     const days = trialDaysLeft({ trial: true, trialEndsAt: trial.trialEndsAt ?? trial.validUntil ?? status.trialEndsAt }) ?? 0
-    return { label: "Pro trial", tone: "trial", daysLeft: days }
+    return { label: trialName(trial.plan, true), tone: "trial", daysLeft: days }
   }
   if (status.plan) return { label: planName(status.plan), tone: "neutral" }
   if (status.tenants.some((tenant) => tenant.entitled && tenant.plan !== "community")) {
@@ -187,7 +188,7 @@ export function licenseChipState(status: LicenseStatus): { label: string; tone: 
 
 /** Active paid coverage takes precedence over the saved key's separate outcome. */
 export function licensePageTitle(status: LicenseStatus): string {
-  if (status.plan && status.trial) return "Pro trial active"
+  if (status.plan && status.trial) return `${trialName(status.plan, true)} active`
   if (status.plan) return `${planName(status.plan)} plan active`
   if (status.tenants.some((tenant) => tenant.entitled && tenant.plan !== "community")) {
     return "Licensed through your organization"

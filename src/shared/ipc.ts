@@ -137,6 +137,8 @@ export interface SignedInAccount {
 /** License state of one tenant on this machine. */
 export interface TenantLicenseStatus {
   organizationRenewalPending?: true
+  /** The signed trial plan for notices, even after coverage ends. */
+  trialPlan?: "pro" | "msp"
   trialEndsAt?: string | null
   canEnd?: boolean
   trialRefusalPermanent?: boolean
@@ -213,6 +215,7 @@ export interface LicenseStatus {
   trialEndsAt?: string | null
   /** When this machine's saved trial key ended, while no other key of this machine is active. */
   trialEndedAt?: string | null
+  trialEndedPlan?: "pro" | "msp"
   /** The one tenant the free Community plan covers, once a tenant has used it. */
   communityChoiceTenantIds?: string[]
   communityChoicePendingTenantIds?: string[]

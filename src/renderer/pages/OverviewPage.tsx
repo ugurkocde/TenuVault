@@ -1,3 +1,4 @@
+import { trialName } from "../../shared/trial-notices"
 import { ServiceBackupNotice } from "../components/ServiceBackupNotice"
 import { useEffect, useState } from "react"
 import { Link, useNavigate } from "react-router-dom"
@@ -92,7 +93,7 @@ export default function OverviewPage() {
           <div>
             <p className="mt-3 text-4xl font-light tabular-nums">{tenants.length}</p>
             {status?.plan && status.tenantLimit !== null && (
-              <p className="mt-1 text-sm text-white/70">{`${status.trial ? "Pro trial" : planName(status.plan)} covers ${status.tenantLimit} tenant${status.tenantLimit === 1 ? "" : "s"}`}</p>
+              <p className="mt-1 text-sm text-white/70">{`${status.trial ? trialName(status.plan, true) : planName(status.plan)} covers ${status.tenantLimit} tenant${status.tenantLimit === 1 ? "" : "s"}`}</p>
             )}
           </div>
         </Tile>

@@ -1,6 +1,10 @@
 import { ORGANIZATION_LICENSE_MESSAGE } from "./constants"
 import { TRIAL_USED_MESSAGE } from "./constants"
 
+export function trialName(plan: string | null | undefined, sentenceStart = false): string {
+  return plan === "msp" ? (sentenceStart ? "Trial" : "trial") : "Pro trial"
+}
+
 export function trialKeyRefusalText(message: string): string {
   return message.replace(TRIAL_USED_MESSAGE, "This tenant already had a Pro trial.")
 }
