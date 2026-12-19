@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { NextRequest } from "../src/main/api/next-server-shim"
 import { backupRoutes } from "../src/main/api/desktop-routes"
 import { verifyStorageAccess, type BackupEngine } from "../src/main/backup/engine"
+import { TenantConnections } from "../src/main/auth/tenant-connections"
 import { BackupScheduler } from "../src/main/backup/scheduler"
 import { cloudTenantKey } from "../src/shared/cloud-backup"
 import { BackupScopes } from "../src/main/backup/scopes"
@@ -63,13 +64,14 @@ function profile(managed = false) {
   const scheduler = new BackupScheduler(store, run, undefined, () => now, undefined, undefined, undefined, undefined, undefined, (tenant, blocked) => mayRun(tenant, blocked), skipped)
   const schedules = { list: () => scheduler.stored(), set: vi.fn((input: Parameters<typeof scheduler.set>[0]) => scheduler.set(input)),
     pause: (input: Parameters<typeof scheduler.set>[0]) => { scheduler.set(input) }, remove: (id: string) => scheduler.remove(id) }
+  const connections = new TenantConnections({ store, signIn: {}, coverage: () => [] })
   const access = {
     storage: vi.fn(async (): Promise<SharedAccessCheck | void> => {}),
     runbook: vi.fn(async () => {}),
-    saveProfiles: (raw: string) => store.set("renderer.tenuvault_tenants", raw),
+    saveProfiles: (raw: string) => connections.saveProfiles(raw),
   }
   const transfer = new SettingsTransfer({
-    store, preferences, modules, scopes, notifications, schedules, hostedAccess: access,
+    store, preferences, modules, scopes, notifications, schedules, hostedAccess: access, activeProfiles: () => connections.activeProfiles(),
     autoUpdateManaged: () => managed,
     branding: { get: () => branding.get(), set: (value) => branding.set(value), clear: () => branding.clear(), available: () => true, validate: validateBranding, prepare: (value) => branding.prepare(value), savePrepared: (value) => branding.savePrepared(value) },
     plan: () => "pro", appVersion: "1.0",
@@ -246,6 +248,28 @@ describe("hosted sync", () => {
     expect(rulesOf(local.notifications, TENANT_A)[0]).toMatchObject({ title: rule.title, enabled: false, channelIds: [] })
     expect(JSON.stringify(rulesOf(local.notifications, TENANT_A))).not.toMatch(/secret|password|token|url/)
     expect(local.applied).toHaveBeenCalledWith(expect.objectContaining({ reason: "sign-in", tenantId: TENANT_A }))
+  })
+
+  it("shares and adopts Azure storage with the active TenuVault app registration", async () => {
+    const source = profile()
+    const target = profile()
+    for (const local of [source, target]) {
+      local.store.set(`auth.connection.${TENANT_A}`, JSON.stringify({
+        version: 1, method: "tenuvaultApp", origin: "wizard", clientId: TENUVAULT_CLIENT_ID, createdAt: DATE, updatedAt: DATE,
+      }))
+      local.store.set("renderer.tenuvault_tenants", JSON.stringify([{
+        name: "Example", credentials: { tenantId: TENANT_A, appId: "" },
+        resources: local === source ? { ...storage, resourceGroupLocation: storage.location } : {},
+      }]))
+    }
+    const document = source.capture(TENANT_A)
+    expect(document.tenant.storage).toEqual(storage)
+    expect(JSON.parse(source.transfer.exportFile({ app: false, tenantIds: [TENANT_A], connection: true, appearance: "system" })).tenants[0].connection)
+      .toEqual({ clientId: TENUVAULT_CLIENT_ID, storage })
+    const apply = await target.prepare(TENANT_A, document, OTHER_INSTALL)
+    apply()
+    expect(target.capture(TENANT_A).tenant.storage).toEqual(storage)
+    expect(JSON.parse(target.store.get("renderer.tenuvault_tenants")!)[0].credentials.appId).toBe("")
   })
 
   it("publishes only allowed settings and matches references without sending notification destinations", async () => {

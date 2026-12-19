@@ -1896,6 +1896,7 @@ async function bootstrap(): Promise<void> {
   })
   // Settings files are built, read and applied here; the renderer only chooses which items to apply.
   const settingsTransfer = new SettingsTransfer({
+    activeProfiles: () => connections.activeProfiles(),
     store: appStore,
     preferences,
     notifications: featureDeps,

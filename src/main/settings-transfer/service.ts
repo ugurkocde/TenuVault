@@ -66,6 +66,7 @@ const MAX_ITEMS = 5000
 const MAX_SKIPPED = 50
 
 export interface SettingsTransferDeps {
+  activeProfiles?: () => string | null
   store: KeyValueStore
   preferences: {
     get(): Omit<AppPreferences, "autoUpdateManaged">
@@ -520,7 +521,7 @@ export class SettingsTransfer {
 
   private saveHostedStorage(tenantId: string, storage: AzureStorage, access: HostedResourceAccess): boolean {
     const { storageAccountName, subscriptionId, resourceGroupName, location } = storage
-    const raw: unknown = JSON.parse(this.deps.store.get(TENANTS_KEY) ?? "[]")
+    const raw: unknown = JSON.parse(this.profiles())
     if (!Array.isArray(raw)) return false
     const tenant = raw.find((entry) => isObject(entry) && isObject(entry.credentials) &&
       typeof entry.credentials.tenantId === "string" && entry.credentials.tenantId.toLowerCase() === tenantId)
@@ -656,10 +657,14 @@ export class SettingsTransfer {
     for (const [id, session] of this.sessions) if (now - session.createdAt > SESSION_MS) this.sessions.delete(id)
   }
 
-  /** The tenants connected on this computer, from the tenant list the renderer keeps. Client secrets are never read. */
+  private profiles(): string {
+    return (this.deps.activeProfiles ? this.deps.activeProfiles() : this.deps.store.get(TENANTS_KEY)) ?? "[]"
+  }
+
+  /** Use the active registration, since the compatibility copy can have a blank client ID. */
   private localTenants(): LocalTenant[] {
     try {
-      const parsed: unknown = JSON.parse(this.deps.store.get(TENANTS_KEY) ?? "[]")
+      const parsed: unknown = JSON.parse(this.profiles())
       if (!Array.isArray(parsed)) return []
       return parsed.flatMap((entry): LocalTenant[] => {
         if (!isObject(entry) || !isObject(entry.credentials) || !isGuid(entry.credentials.tenantId) || typeof entry.credentials.appId !== "string") return []
