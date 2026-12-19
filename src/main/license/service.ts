@@ -1445,7 +1445,8 @@ export class LicenseService {
         this.saveTrials()
         this.save()
       }
-      this.messages.set(tenantId, errorText(error))
+      this.messages.set(tenantId, entry.source === "trial" && error instanceof LicenseDenied && error.reason === "expired"
+        ? "The trial for this tenant has ended." : errorText(error))
       throw error
     }
   }
