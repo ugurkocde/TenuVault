@@ -75,7 +75,7 @@ jobs:
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 22
+          node-version: 26
           cache: npm
           cache-dependency-path: |
             package-lock.json
@@ -275,7 +275,7 @@ jobs:
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 22
+          node-version: 26
           cache: npm
           cache-dependency-path: package-lock.json
 
@@ -344,7 +344,7 @@ jobs:
         shell: pwsh
         timeout-minutes: 5
         run: |
-          node --experimental-transform-types scripts/windows-task-smoke.mjs
+          node scripts/windows-task-smoke.mjs
           if ($LASTEXITCODE -ne 0) { throw 'Scheduled task smoke failed for the runner account.' }
 
           $id = [guid]::NewGuid().ToString('N')
@@ -368,7 +368,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'Could not grant the standard user access to the smoke directory.' }
             $credential = [pscredential]::new(".\$name", $password)
             try {
-              $child = Start-Process -FilePath "$stage/node.exe" -ArgumentList '--experimental-transform-types', 'scripts/windows-task-smoke.mjs', $user.SID.Value -WorkingDirectory $stage -Credential $credential -LoadUserProfile -Wait -PassThru
+              $child = Start-Process -FilePath "$stage/node.exe" -ArgumentList 'scripts/windows-task-smoke.mjs', $user.SID.Value -WorkingDirectory $stage -Credential $credential -LoadUserProfile -Wait -PassThru
             } catch {
               $code = $_.Exception.GetBaseException().NativeErrorCode
               if ($code -notin @(1058, 1314, 1385)) { throw }

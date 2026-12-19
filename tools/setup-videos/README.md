@@ -4,7 +4,7 @@ This Linux tool records the real Azure Portal workflow for creating and securing
 
 ## Prerequisites
 
-- Node.js 22.12 or later, the root dependencies, and a current production build of TenuVault.
+- Node.js 26 or later, the root dependencies, and a current production build of TenuVault.
 - Azure CLI, Xvfb, xauth, xset, and ffmpeg with X11 capture and libx264 support. ffprobe must also be available. The tool checks their usual locations, including `~/.local/bin`.
 - Azure CLI signed in to a dedicated development tenant and active development subscription. The CLI account needs permission to read the tenant, inspect and create the demo security group, and verify and remove the demo resources. The automatic recorder identity also requires permission to create users, add group members and grant subscription Owner. Allow the portal user to enroll or use a third-party authenticator app under the tenant’s existing policies.
 - Use the Azure Portal in English and a development subscription with no real customer data. Portal resource lists and content outside the known identity fields may still appear in the recording.

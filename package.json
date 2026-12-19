@@ -8,6 +8,9 @@
   "homepage": "https://github.com/ugurkocde/TenuVault",
   "type": "module",
   "main": "./out/main/index.js",
+  "engines": {
+    "node": ">=26"
+  },
   "scripts": {
     "predev": "node scripts/install-electron.mjs",
     "dev": "electron-vite dev",
