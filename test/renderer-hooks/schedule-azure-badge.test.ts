@@ -1,6 +1,6 @@
 import { BackupScheduler } from "../../src/main/backup/scheduler"
 import { HostedSettingsSync } from "../../src/main/hosted-settings/service"
-import { OTHER_SCHEDULE_OWNER, type HostedSettingsState } from "../../src/shared/hosted-settings"
+import { OTHER_SCHEDULE_OWNER, SHARED_ACCESS_PAUSE, type HostedSettingsState } from "../../src/shared/hosted-settings"
 import { memoryStore } from "../helpers"
 import { act, createElement } from "react"
 import { createRoot, type Root } from "react-dom/client"
@@ -133,16 +133,19 @@ it("offers to save the unsaved local key and refreshes the notice after export",
   expect(document.body.contains(notice)).toBe(false)
 })
 
-it("shows a skipped slot and a way to manage ownership without promising upcoming runs", async () => {
+it.each([
+  [OTHER_SCHEDULE_OWNER, true],
+  [SHARED_ACCESS_PAUSE, true],
+  ["Paused: this tenant uses cloud backups.", false],
+])("shows a skipped slot with reason %s and a shared settings link only when relevant", async (reason, linksToSharedSettings) => {
   licenseStatus.current = statusFor("pro")
-  const reason = "Paused: another computer runs this tenant's schedule"
   scheduleState.current = [{ tenantId: "tenant", frequency: "daily", enabled: true, time: "02:00", since: "2026-11-01T00:00:00Z",
     attempts: 0, nextRunAt: null, lastSkipped: { slot: "2026-12-01T02:00:00Z", reason } }]
   await azureRadio()
   expect(document.body.textContent).toContain(reason)
   expect(document.body.textContent).toContain("Last skipped backup")
   expect(document.body.textContent).not.toContain("Upcoming backups on this computer")
-  expect(document.querySelector('a[href*="section=transfer&tenant=tenant"]')).toBeTruthy()
+  expect(Boolean(document.querySelector('a[href*="section=transfer&tenant=tenant"]'))).toBe(linksToSharedSettings)
 })
 
 it.each(["refresh", "stop sharing"])("unlocks the saved schedule through the %s controls while sync stays off", async action => {
