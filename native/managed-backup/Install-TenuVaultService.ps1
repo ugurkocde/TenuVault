@@ -438,4 +438,9 @@ try {
     } else {
         Install-OrRemoveService
     }
-} finally { $lock.Dispose() }
+} finally {
+    $lock.Dispose()
+    # Delete-on-close can leave the file behind when another process briefly opened it. Another
+    # installer that holds the lock refuses the delete, so this never removes a lock in use.
+    try { [IO.File]::Delete($lockPath) } catch { }
+}

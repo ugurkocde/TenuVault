@@ -93,6 +93,11 @@ function Test-WorkerStdio {
         $probe.Dispose()
     }
 }
+function Wait-LockRemoved([string]$Path, [string]$Message) {
+    # A scanner can hold the file for a moment after the installer closed and deleted it.
+    for ($i = 0; $i -lt 50 -and (Test-Path -LiteralPath $Path); $i++) { Start-Sleep -Milliseconds 100 }
+    if (Test-Path -LiteralPath $Path) { throw $Message }
+}
 function Show-StartupDiagnostics {
     # Never print service state, raw event messages, Chromium stderr or the contents of memory dumps.
     $ErrorActionPreference = 'Continue'
@@ -141,7 +146,7 @@ try {
     [void](New-Item $serviceBin -ItemType Directory)
     Copy-Item "$bin\TenuVault.Service.exe" $serviceBin
     & "$bin\Install-TenuVaultService.ps1" -TenantId $id -Remove
-    if (Test-Path $lockPath) { throw 'Stale installer lock survived removal' }
+    Wait-LockRemoved $lockPath 'Stale installer lock survived removal'
     if (Test-Path $serviceBin) { throw 'Partial installation survived removal' }
     if ($env:GITHUB_ACTIONS -eq 'true') {
         Test-WorkerStdio
@@ -175,7 +180,7 @@ try {
     Remove-Item -LiteralPath $folder -Recurse -Force
     [IO.File]::Open($lockPath, 'OpenOrCreate', 'ReadWrite', 'None').Dispose()
     & "$bin\Install-TenuVaultService.ps1" -TenantId $id -OperatorGroup $admins -SecondaryFolder "$data\TestCopies"
-    if (Test-Path $lockPath) { throw 'Stale installer lock survived installation' }
+    Wait-LockRemoved $lockPath 'Stale installer lock survived installation'
     $hostLog = Get-Content -LiteralPath "$data\Logs\host-startup.log" -Raw
     $workerLog = Get-Content -LiteralPath "$data\Logs\worker-startup.log" -Raw
     if ($hostLog -notmatch '(?s)worker pipe created.*worker connected.*worker PID verified.*send key.* ready' -or
