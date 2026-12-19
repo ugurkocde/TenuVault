@@ -164,29 +164,32 @@ export async function checkAppAssignments(tenant: string, app: string, tokenForT
     const [context] = await Promise.all([
       (async () => {
         const detectedId = id(detected?.id)
-        const interactiveUser = detected && detectedId ? { ...detected, id: detectedId } : null
+        let interactiveUser = detected && detectedId ? { ...detected, id: detectedId } : null
         const lookup = device ? { field: "azureADDeviceId", value: device } as const
           : serial && /^[a-z0-9]{6,32}$/i.test(serial) ? { field: "serialNumber", value: serial } as const : null
         let selected = await assignmentUserContext(graph, tenantId, appId, interactiveUser, lookup, options.selection, facts.warnings)
-        if (selected) {
+        while (selected) {
           let memberships: Map<string, string> | null = null
           if (groupIds.length || (interactiveUser && !device)) {
             try { memberships = await assignmentGroupMemberships(graph, `/beta/users/${selected.id}/transitiveMemberOf`) }
             catch (error) {
               if (error instanceof AssignmentReadError && error.status === 404) {
+                if (interactiveUser && lookup) {
+                  interactiveUser = null
+                  selected = await assignmentUserContext(graph, tenantId, appId, interactiveUser, lookup, options.selection, facts.warnings)
+                  continue
+                }
                 facts.warnings.push("The selected user could not be found in this tenant. User targeting was not checked.")
-                return selected.context
+                break
               }
               facts.warnings.push(error instanceof AssignmentReadError && error.status === 403
                 ? "Microsoft denied user-group membership reads. Check delegated GroupMember.Read.All or User.Read.All on the existing app registration and the administrator's role."
                 : "User-group membership could not be read completely. Missing results are not treated as non-membership.")
-              if (interactiveUser && !device) selected = null
+              if (interactiveUser && !device) break
             }
           }
-          if (selected) {
-            facts.user = { label: selected.context.label, memberships }
-            return selected.context
-          }
+          facts.user = { label: selected.context.label, memberships }
+          return selected.context
         }
         if (groupIds.length || rows.some(row => row.type === "allLicensedUsersAssignmentTarget")) facts.warnings.push("User targeting was not checked. An Intune user could not be confirmed for this device.")
         return null
