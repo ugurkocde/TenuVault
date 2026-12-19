@@ -19,7 +19,9 @@ export function HostedSettingsEvents() {
         void queryClient.invalidateQueries({ queryKey: ["notifications-card-layout", tenantId] })
       }
       if (reason === "conflict") toast("Another admin changed the shared settings. Their version is now applied.", "info")
-      if (reason === "sign-in") toast("Applied shared settings from your tenant", "success")
+      const skipped = result.items.find(item => item.outcome === "skipped" && item.id.endsWith(":schedule"))
+      if (skipped?.message) toast(`Personal schedule skipped. ${skipped.message}`, "info")
+      else if (reason === "sign-in") toast("Applied shared settings from your tenant", "success")
     })
     void api.ready(getAppearance()).catch((error: unknown) => console.warn("[hosted-settings]", error))
     return unsubscribe

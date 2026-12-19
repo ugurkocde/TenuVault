@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto"
+import { createHash, randomUUID } from "node:crypto"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js"
 import { z } from "zod"
@@ -437,13 +437,23 @@ export function registerMcpTools(server: McpServer, { adapter, activity, diagnos
   }, async (input, ctx) => withCursor(await read(ctx, { ...input, operation: "diff", backupId: input.targetBackupId, offset: Number(input.cursor ?? 0) })))
 
   register("what_changed_since_previous", {
-    tenantId: tenantIdInput, backupId: backupId.optional(), folder: folder.optional(), includeActors, limit: limit(50, 200), cursor,
+    tenantId: tenantIdInput, backupId: backupId.optional(), folder: folder.optional(), includeActors, limit: limit(50, 200), cursor: z.string().max(64).optional(),
   }, async (input, ctx) => {
     const id = await latest(ctx, input.backupId, input.folder)
     const baseline = await dispatch<{ comparedWith: string | null; baselineByFolder?: Record<string, string>; warnings?: string[]; unknownTypes?: string[]; legacyReadFailure?: boolean }>(
       ctx, "/api/backup-changes", { backupId: id })
-    const result = await read(ctx, { ...input, backupId: id, operation: "previous", offset: Number(input.cursor ?? 0), baselineByFolder: baseline.baselineByFolder ?? {} })
-    return { ...baseline, ...withCursor(result), backupId: id, warnings: [...(baseline.warnings ?? []), ...(Array.isArray(result.warnings) ? result.warnings : [])] }
+    const baselineByFolder = baseline.baselineByFolder ?? {}
+    const comparison = createHash("sha256").update(JSON.stringify([
+      ctx.tenantId, input.folder, id, baseline.comparedWith, Object.entries(baselineByFolder).sort(),
+    ])).digest("base64url")
+    const [offset, key] = input.cursor?.split(".") ?? ["0"]
+    if (input.cursor !== undefined && (!/^[1-9]\d{0,7}$/.test(offset!) || key !== comparison || input.cursor !== `${offset}.${key}`)) {
+      throw new McpRequestError(409, "The cursor does not match the current backup comparison. Restart without a cursor.")
+    }
+    const result = await read(ctx, { ...input, backupId: id, operation: "previous", offset: Number(offset), baselineByFolder })
+    const page = withCursor(result)
+    if (page.nextCursor) page.nextCursor += "." + comparison
+    return { ...baseline, ...page, backupId: id, warnings: [...(baseline.warnings ?? []), ...(Array.isArray(result.warnings) ? result.warnings : [])] }
   })
 
   register("compare_backup_with_live", {

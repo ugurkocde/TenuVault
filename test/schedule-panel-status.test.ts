@@ -40,3 +40,10 @@ describe("schedule panel last attempt", () => {
     for (const other of ["text-gray-500", "text-red-600", "text-green-600"].filter((tone) => tone !== icon)) expect(markup).not.toContain(other)
   })
 })
+
+it("hides next run dates while Azure storage is paused", () => {
+  state.schedules = [{ ...schedule, pausedReason: "Paused: Azure storage needs Pro", nextRunAt: null }]
+  const markup = renderToStaticMarkup(createElement(MemoryRouter, null, createElement(BackupSchedulePanel, { tenantId: "tenant", tenantName: "Contoso" })))
+  expect(markup).toContain("Paused: Azure storage needs Pro")
+  expect(markup).not.toContain("Next runs")
+})

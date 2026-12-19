@@ -55,7 +55,7 @@ afterEach(async () => {
   vi.unstubAllGlobals()
 })
 
-async function fixture(history?: (request: Request) => Promise<Response>) {
+async function fixture(history?: (request: Request) => Promise<Response>, extraItem = false) {
   let tenants = [TENANT_A, TENANT_B]
   const plans = new Map<string, Plan>([[TENANT_A, "pro"], [TENANT_B, "community"]])
   const activity = new McpActivity()
@@ -147,7 +147,14 @@ async function fixture(history?: (request: Request) => Promise<Response>) {
     ])
     if (path.endsWith(`/${LARGE_FOLDER}/${LARGE_ITEM}.json`)) return Response.json({ id: LARGE_ITEM, displayName: "Indexed group" })
     for (const [id, value] of [[CURRENT, "after"], [OLD, "before"]] as const) {
-      if (path.endsWith(`/${id}/metadata.json`)) return Response.json(metadata(TENANT_A, value))
+      if (path.endsWith(`/${id}/metadata.json`)) {
+        const data = metadata(TENANT_A, value)
+        if (extraItem && id === CURRENT) {
+          Object.assign(data.Items, { [`${FOLDER}/policy-2`]: { file: "Second.json", hash: "second" } })
+          data.ItemCounts[FOLDER] = 2
+        }
+        return Response.json(data)
+      }
       if (path.endsWith(`/${id}/${FOLDER}/Example policy.json`)) return Response.json(snapshot(value))
     }
     return new Response(null, { status: 404 })
@@ -337,6 +344,20 @@ describe("MCP read tool integration", () => {
     expect(untrusted.status).toBe(403)
   })
 
+  it("rejects a previous comparison cursor when a different backup becomes current", async () => {
+    let latest = CURRENT
+    const { call } = await fixture(async () => Response.json({ backups: [{ id: latest, status: "Success" }] }), true)
+    const args = { tenantId: TENANT_A, folder: FOLDER, limit: 1 }
+    const first = await call("what_changed_since_previous", args)
+    const cursor = first.structuredContent?.nextCursor
+    expect(cursor).toEqual(expect.any(String))
+    const next = await call("what_changed_since_previous", { ...args, cursor })
+    expect(next.structuredContent).toMatchObject({ nextCursor: null, changes: [expect.anything()] })
+    latest = OLD
+    const stale = await call("what_changed_since_previous", { ...args, cursor })
+    expect(stale.structuredContent).toMatchObject({ status: 409, error: expect.stringContaining("Restart without a cursor") })
+  })
+
   it("searches the latest complete backup and compares past snapshots with optional attribution", async () => {
     const { call, fetchCalls, setScopes } = await fixture()
     const search = await call("search_policies", { tenantId: TENANT_A, query: "after", searchSettingValues: true })
@@ -352,7 +373,7 @@ describe("MCP read tool integration", () => {
       comparedWith: OLD, baselineByFolder: { [FOLDER]: OLD }, summary: { modified: 1 }, changes: [{ itemId: ITEM_ID }],
     })
     const nextPage = await call("what_changed_since_previous", { tenantId: TENANT_A, folder: FOLDER, cursor: "1" })
-    expect(nextPage.structuredContent).toMatchObject({ changes: [], nextCursor: null })
+    expect(nextPage.structuredContent).toMatchObject({ status: 409 })
     expect(fetchCalls.some(url => url.includes("auditEvents"))).toBe(false)
 
     const unavailable = await call("diff_backups", { ...diffArgs, includeActors: true })

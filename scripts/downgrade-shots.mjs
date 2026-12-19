@@ -256,6 +256,7 @@ try {
   await community(TENANTS[1].guid)
   await go("#/portal/backup?tab=schedule", "Paused: Azure storage needs Pro")
   await scrollAll(160)
+  if (await evaluate(`document.body.innerText.includes("Next runs")`)) throw new Error("Paused Azure schedule shows upcoming runs")
   await screenshot("azure-paused")
   await evaluate(`[...document.querySelectorAll('button')].find(button => button.textContent === 'Switch to weekly local backups').click()`)
   await assertText("Save new backups on this computer?")

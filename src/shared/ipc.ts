@@ -308,7 +308,7 @@ export interface BackupSchedule extends ScheduleInput {
   signInMethodPauseNotified?: boolean
   pausedReason?: string
   /** Latest gate refusal, separate from the attempt budget so a later check can recover. */
-  lastSkipped?: { slot: string; reason: string; retryAt?: string }
+  lastSkipped?: { slot: string; reason: string; retryAt?: string; retryDelayMs?: number }
   /** When the schedule was last changed; slots before it are not caught up. */
   since: string
   /** The last successful automatic backup. */
