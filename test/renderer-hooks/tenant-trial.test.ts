@@ -418,6 +418,18 @@ describe("tenant trial UI", () => {
     await click("Continue on Community")
     expect(state.action).toHaveBeenCalledWith("tenant", "acknowledge")
   })
+  it("shows a refused trial once when the refreshed status repeats the error", async () => {
+    const refusal = "This tenant already had a Pro trial."
+    Object.assign(tenant, { entitled: false, activated: false, source: null, trial: false })
+    state.start.mockRejectedValueOnce(new Error(refusal))
+    state.refresh.mockImplementationOnce(async () => {
+      Object.assign(tenant, { trialRefusal: refusal, trialRefusalPermanent: true })
+    })
+    await render(createElement(TenantTrialOptions))
+    await click("Try Pro free")
+    expect(container.textContent!.split(refusal)).toHaveLength(2)
+    expect(container.textContent).not.toContain("Try Pro free")
+  })
   it("offers opt-in and shows a refusal", async () => {
     tenant.entitled = false
     tenant.activated = false

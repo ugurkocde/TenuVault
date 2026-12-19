@@ -329,6 +329,14 @@ describe("License page after a used tenant trial", () => {
     expect(button(container, "Retry")).toBeTruthy()
   })
 
+  it.each([null, "The trial for this tenant has ended."])("keeps confirmed expiry visible once with activation message %s", async message => {
+    const refusal = "The trial for this tenant has ended."
+    const tenant = used({ message, trialRefusal: refusal, trialEndsAt: new Date(Date.now() + DAY).toISOString(), trialCanExtend: true, trialExtensionUnavailable: false })
+    const container = await render({ ...community, tenantTrialsEnabled: true, tenants: [tenant] })
+    expect(occurrences(container, refusal)).toBe(1)
+    expect(container.textContent).not.toMatch(/Try Pro free|start a free trial|days? left|Ends on/)
+  })
+
   const buyButtons = (container: HTMLElement) => [...container.querySelectorAll("button")].filter(item => item.textContent?.trim() === "Buy Pro")
 
   it.each([

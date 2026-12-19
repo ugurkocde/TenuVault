@@ -168,6 +168,7 @@ export const LICENSE_REQUIRED =
   "A TenuVault license is required for this tenant. Add your license key on the License page, or start a free trial."
 
 const TRIAL_RESUME_OVER = "This trial can no longer be resumed."
+const TRIAL_EXPIRED = "The trial for this tenant has ended."
 const TRIAL_ALREADY_USED = "This tenant already had a trial."
 const TRIAL_REASONS: Record<string, string> = {
   used: TRIAL_ALREADY_USED,
@@ -580,6 +581,11 @@ export class LicenseService {
 
   private rememberTrial(tenant: string, data: Record<string, unknown>): void {
     this.trialRecords[tenant] = { ...this.trialRecords[tenant], stopped: true, trialFirstSeenAt: this.trialRecords[tenant]?.trialFirstSeenAt ?? Date.now(), trialEndsAt: Number(data.keyExp) * 1000, activationId: String(data.activationId), token: String(data.token), canEnd: data.canEnd === true }
+    const record = this.trialRecords[tenant]
+    if (record.refusal === TRIAL_EXPIRED) {
+      delete record.refusal
+      delete record.refusalReason
+    }
     this.saveTrials()
     this.community.delete(tenant)
   }
@@ -1441,11 +1447,16 @@ export class LicenseService {
         if (!entry.source) this.state.keyFailure = error.reason
         delete this.state.activations[tenantId]
         this.clearTrialRefusal(tenantId)
+        // The service can confirm expiry before the saved token's end. Community
+        // clears activation errors, so keep that confirmation with the trial.
+        if (entry.source === "trial" && error.reason === "expired") {
+          this.trialRecords[tenantId] = { ...this.trialRecords[tenantId], stopped: true, refusalReason: "used", refusal: TRIAL_EXPIRED }
+        }
         this.saveTrials()
         this.save()
       }
       this.messages.set(tenantId, entry.source === "trial" && error instanceof LicenseDenied && error.reason === "expired"
-        ? "The trial for this tenant has ended." : errorText(error))
+        ? TRIAL_EXPIRED : errorText(error))
       throw error
     }
   }

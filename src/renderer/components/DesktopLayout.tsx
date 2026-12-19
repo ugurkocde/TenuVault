@@ -273,11 +273,13 @@ function LicenseBanner() {
       if (!trialOfferHidden || trialOfferEligible(status, shown, trialOfferHidden)) return null
     }
     const community = status.tenants.find(t => t.signedIn && !t.entitled && t.plan === "community")
+    const offerTrial = community && trialOfferEligible(status, community.tenantId, [])
+    const trialNotice = community?.trialRefusalPermanent && !community.trialCanResume ? community.trialRefusal : null
     return (
       <BannerLink tone="neutral" icon={<Sparkles className="h-4 w-4" />} onDismiss={() => void dismiss()} dismissing={dismissing}>
         {installationLimit(community) ? community?.message : organizationLicenseRefusal(community)
           ? "You are on Community, the free plan. This tenant has an organization license that this sign-in cannot use. Open License to see how to use it."
-          : <>You are on Community, the free plan. {status.tenantTrialsEnabled ? "Try Pro free with no card or email, or add your license key." : status.trialHealthUnavailable ? "Could not check trial availability. Open License to retry." : "Open License to compare plans or add your license key."}</>}
+          : <>You are on Community, the free plan. {trialNotice ?? (offerTrial ? "Try Pro free with no card or email, or add your license key." : status.trialHealthUnavailable ? "Could not check trial availability. Open License to retry." : "Open License to compare plans or add your license key.")}</>}
       </BannerLink>
     )
   }

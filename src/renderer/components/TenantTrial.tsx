@@ -137,7 +137,7 @@ export function TenantTrialOptions({ onStarted, tenantId, setupTenantId, guidanc
         : tenant.trialRefusal
       return <Container key={tenant.tenantId} className={compact ? "inline-flex flex-wrap items-center gap-3" : "flex flex-wrap items-center gap-3"}>
         {tenant.trialCanResume ? <TrialResume tenant={tenant} compact={compact} variant={variant} size={size} onResumed={onStarted} action={resume} /> : <>
-          {(!compact || organization) && notice && !(guidanceInRows && organization) && <Text role="status" className={organization ? "text-sm text-gray-700" : undefined}>{notice}</Text>}
+          {(!compact || organization) && notice && notice !== error && !(guidanceInRows && (organization || notice === tenant.message)) && <Text role="status" className={organization ? "text-sm text-gray-700" : undefined}>{notice}</Text>}
           {tenant.activated ? <Text className="text-sm text-gray-600">Check the saved activation before starting a trial.</Text> : status.tenantTrialsEnabled && !organization && !(tenant.trialRefusalPermanent ?? Boolean(tenant.trialRefusal)) && <><Button variant={variant} size={size} disabled={busy} onClick={() => void run(async () => {
             await bridge.license.startTenantTrial(tenant.tenantId)
             await onStarted?.()
@@ -231,7 +231,7 @@ export function TenantTrialCard({ tenant, allowUnknownContactRemoval = false, ch
       setEndError(error instanceof Error ? error.message : String(error))
     }
   })
-  const days = Math.max(0, Math.ceil((Date.parse(tenant.trialEndsAt ?? "") - Date.now()) / 86400_000))
+  const days = tenant.trial ? Math.max(0, Math.ceil((Date.parse(tenant.trialEndsAt ?? "") - Date.now()) / 86400_000)) : 0
   const canEnd = tenant.trial && tenant.canEnd
   const footer = canEnd || (!status?.tenantTrialsEnabled && tenant.trialCanExtend)
   return <section className="overflow-hidden rounded-3xl border border-gray-200 bg-white">
@@ -240,7 +240,7 @@ export function TenantTrialCard({ tenant, allowUnknownContactRemoval = false, ch
         <span className="flex size-11 shrink-0 items-center justify-center rounded-2xl border border-blue-100 bg-white text-blue-700">{days > 0 ? <Sparkles className="size-5" /> : <Hourglass className="size-5" />}</span>
         <div className="min-w-0">
           <h2 className="text-xl font-medium">{trialName(tenant.trialPlan ?? tenant.plan, true)}{!tenant.trial && " ended"}{name && <span className="ml-2 text-sm font-normal text-gray-600">{name}</span>}</h2>
-          <p className="text-sm text-gray-600">{days > 0 ? `Ends on ${formatDate(tenant.trialEndsAt!)}.` : `Ended on ${formatDate(tenant.trialEndsAt!)}.`}</p>
+          {tenant.trialEndsAt && (tenant.trial || Date.parse(tenant.trialEndsAt) <= Date.now()) && <p className="text-sm text-gray-600">{days > 0 ? "Ends" : "Ended"} on {formatDate(tenant.trialEndsAt)}.</p>}
         </div>
       </div>
       <div className="flex shrink-0 items-center gap-2">
