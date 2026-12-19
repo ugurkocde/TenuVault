@@ -516,6 +516,8 @@ Put these in the next stable release's notes, then remove them here.
 
 ## Cutting a stable release
 
+- [ ] When 0.7.0 becomes stable, remove `remarkNightly` from `docs-site/astro.config.mjs` and verify the nightly notices are gone.
+
 Either promote the newest nightly (recommended, it ships exactly what nightly users ran):
 
 ```bash
