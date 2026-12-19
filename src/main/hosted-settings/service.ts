@@ -52,6 +52,32 @@ const validatedStorageKey = (tenantId: string) => `hostedSettings.validatedStora
 const alternateKey = (tenantId: string) => `hostedSettings.alternate.${tenantId}`
 const equal = (before: unknown, after: unknown) => canonicalJson(before) === canonicalJson(after)
 
+// A missing destination can leave a local rule disabled with only a subset of its channels.
+// Match each unchanged local rule once, independent of the order of the local records.
+function sharedRules(shared: unknown, before: unknown, after: unknown[]) {
+  if (!Array.isArray(shared) || !Array.isArray(before)) return after
+  const remaining = [...shared]
+  const local = [...before]
+  return after.map(rule => {
+    const index = local.findIndex(previous => equal(previous, rule))
+    if (index < 0) return rule
+    local.splice(index, 1)
+    const exact = remaining.findIndex(candidate => equal(candidate, rule))
+    if (exact >= 0) return remaining.splice(exact, 1)[0]
+    const projected = record(rule)
+    if (!projected || !Array.isArray(projected.channels)) return rule
+    const channels = projected.channels
+    const match = remaining.findIndex(candidate => {
+      const original = record(candidate)
+      const destinations = original?.channels
+      return original && Array.isArray(destinations) &&
+        channels.every(channel => destinations.some(destination => equal(destination, channel))) &&
+        equal({ ...original, channels, enabled: channels.length > 0 && original.enabled }, projected)
+    })
+    return match < 0 ? rule : remaining.splice(match, 1)[0]
+  })
+}
+
 /** Copy local edits onto the tenant's document, keeping app settings previously pulled from another tenant out of it. */
 function withEdits(document: HostedSettingsDocument, before: HostedSettingsDocument, after: HostedSettingsDocument, conflicts?: Set<string>): HostedSettingsDocument {
   const update = (base: Record<string, unknown>, previous: Record<string, unknown>, next: Record<string, unknown>, merge: readonly string[] = []) => {
@@ -59,7 +85,9 @@ function withEdits(document: HostedSettingsDocument, before: HostedSettingsDocum
     for (const [field, value] of Object.entries(next)) {
       if (equal(previous[field], value)) continue
       const nextPart = record(value)
-      if (merge.includes(field) && nextPart) {
+      if (!conflicts && field === "rules" && Array.isArray(value)) {
+        updated[field] = sharedRules(base[field], previous[field], value)
+      } else if (merge.includes(field) && nextPart) {
         const part = update(record(base[field]) ?? {}, record(previous[field]) ?? {}, nextPart)
         if (Object.keys(part).length) updated[field] = part
       } else if (conflicts && !equal(base[field], value) && (!equal(base[field], previous[field]) ||

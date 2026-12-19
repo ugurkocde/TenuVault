@@ -1328,3 +1328,35 @@ it.each([false, true])("skips the slot before the claim, response lost=%s", asyn
   await local.scheduler.tick()
   expect(local.run).not.toHaveBeenCalled()
 })
+it.each([false, true])("preserves the first alert when adding another from a second profile, conflict=%s", async retry => {
+  vi.useFakeTimers()
+  let server = shared()
+  let revision = 2
+  const fetch: typeof globalThis.fetch = async (_,init) => {
+    const req = JSON.parse(String(init?.body))
+    if (req.action === "read") return read(server,revision)
+    if (req.expectedRevision !== revision) return conflict(server,revision)
+    server = req.settings
+    return written(++revision)
+  }
+  const a = signedInProfile(fetch)
+  const b = signedInProfile(fetch)
+  seedRecords(a.notifications, DOMAINS.notificationChannels, TENANT_A, rule.channels)
+  for(const p of [a,b]) {
+    p.accounts.set(TENANT_A,"proof")
+    await p.sync.signedIn(TENANT_A)
+  }
+  const first = (p: typeof a) => rulesOf(p.notifications,TENANT_A).find(r=>r.title===rule.title)
+  expect(first(a)?.enabled).toBe(true)
+  expect(first(b)?.enabled).toBe(false)
+  if (retry) {server=shared(180);revision++}
+  const [ch] = seedRecords(b.notifications, DOMAINS.notificationChannels,TENANT_A,[{kind:"webhook",title:"Other channel",url:"https://private.example.test"}])
+  b.notifications.records.create(DOMAINS.notificationRules,TENANT_A,{...rule,title:"Other rule",channelIds:[ch!.id]}, {actor:null,reason:"Add another rule"})
+  b.sync.localChanged()
+  await vi.advanceTimersByTimeAsync(2500)
+  expect(revision).toBe(retry?4:3)
+  expect(JSON.stringify(server)).not.toContain("private.example.test")
+  expect(server.tenant.notifications).toMatchObject({ rules: expect.arrayContaining([expect.objectContaining({ title: rule.title, enabled: true, channels: rule.channels }), expect.objectContaining({ title: "Other rule" })]) })
+  await a.sync.sync(TENANT_A)
+  expect(first(a)?.enabled).toBe(true)
+})
