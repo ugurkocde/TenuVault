@@ -1866,6 +1866,11 @@ export class LicenseService {
     } catch (error) {
       this.assertCurrent(current)
       if (error instanceof LicenseDenied && error.reason === "trial_used" && this.options.store.get(COMMUNITY_KEY) === tenant) return "community"
+      // A full organization license cannot grant paid access on this computer.
+      // Keep the normal one-tenant Community choice and show how to free a slot.
+      if (error instanceof LicenseDenied && error.reason === "install_limit" && !this.state?.key && !this.state?.activations[tenant]) {
+        return this.useCommunity(tenant, error.message)
+      }
       if (error instanceof StaleLicenseRequest || !this.lapsedOrUnlicensed(tenant, error)) throw error
       this.confirmCommunity(tenant)
       return this.useCommunity(tenant)
@@ -1968,7 +1973,7 @@ export class LicenseService {
     this.options.onChange?.()
   }
 
-  private useCommunity(tenant: string): Plan {
+  private useCommunity(tenant: string, notice?: string): Plan {
     this.assertCurrent(() => this.tenantPresent(tenant))
     const owner = this.options.store.get(COMMUNITY_KEY)
     if (!owner && this.communityPendingTenants().length) throw new CommunityChoicePendingError()
@@ -1979,7 +1984,8 @@ export class LicenseService {
     if (owner !== tenant) this.options.store.set(COMMUNITY_KEY, tenant)
     const first = !this.community.has(tenant)
     this.community.set(tenant, Date.now() + COMMUNITY_RECHECK_MS)
-    this.messages.delete(tenant)
+    if (notice) this.messages.set(tenant, notice)
+    else this.messages.delete(tenant)
     this.failures.delete(tenant)
     if (first) this.options.onChange?.()
     return "community"
