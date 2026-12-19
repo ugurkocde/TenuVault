@@ -1,6 +1,6 @@
 import { isCommunitySchedule } from "../../shared/schedule-slots"
 import { ORGANIZATION_LICENSE_GUIDANCE, ORGANIZATION_LICENSE_SETUP_GUIDANCE } from "../../shared/constants"
-import { trialName, organizationLicenseRefusal } from "../../shared/trial-notices"
+import { trialName, installationLimit, organizationLicenseRefusal } from "../../shared/trial-notices"
 import { useEffect, useId, useState, type ReactNode } from "react"
 import { Link } from "react-router-dom"
 import { CalendarClock, GitCompareArrows, History, Hourglass, Info, Mail, ShieldCheck, Sparkles, X } from "lucide-react"
@@ -130,15 +130,21 @@ export function TenantTrialOptions({ onStarted, tenantId, setupTenantId, guidanc
       // A caller that asks for one tenant, a plan prompt, gets that tenant only.
       && (!tenantId || t.tenantId === tenantId)
       // A resume is offered whether or not the trial switch is known.
-      && (t.trialCanResume || status.tenantTrialsEnabled || t.trialRefusal)).map(tenant => <Container key={tenant.tenantId} className={compact ? "inline-flex flex-wrap items-center gap-3" : "flex flex-wrap items-center gap-3"}>
-      {tenant.trialCanResume ? <TrialResume tenant={tenant} compact={compact} variant={variant} size={size} onResumed={onStarted} action={resume} /> : <>
-        {(!compact || organizationLicenseRefusal(tenant)) && tenant.trialRefusal && !(guidanceInRows && organizationLicenseRefusal(tenant)) && <Text role="status" className={organizationLicenseRefusal(tenant) ? "text-sm text-gray-700" : undefined}>{organizationLicenseRefusal(tenant) ? (tenant.tenantId === setupTenantId ? ORGANIZATION_LICENSE_SETUP_GUIDANCE : ORGANIZATION_LICENSE_GUIDANCE) : tenant.trialRefusal}</Text>}
-        {tenant.activated ? <Text className="text-sm text-gray-600">Check the saved activation before starting a trial.</Text> : status.tenantTrialsEnabled && !organizationLicenseRefusal(tenant) && !(tenant.trialRefusalPermanent ?? Boolean(tenant.trialRefusal)) && <><Button variant={variant} size={size} disabled={busy} onClick={() => void run(async () => {
-          await bridge.license.startTenantTrial(tenant.tenantId)
-          await onStarted?.()
-        })}>Try Pro free</Button><Text className="text-sm text-gray-600">No card, no email. Starts right away, for this tenant.</Text></>}
-      </>}
-    </Container>)}
+      && (t.trialCanResume || status.tenantTrialsEnabled || t.trialRefusal || installationLimit(t))).map(tenant => {
+      const organization = organizationLicenseRefusal(tenant)
+      const notice = installationLimit(tenant) ? tenant.message : organization
+        ? (tenant.tenantId === setupTenantId ? ORGANIZATION_LICENSE_SETUP_GUIDANCE : ORGANIZATION_LICENSE_GUIDANCE)
+        : tenant.trialRefusal
+      return <Container key={tenant.tenantId} className={compact ? "inline-flex flex-wrap items-center gap-3" : "flex flex-wrap items-center gap-3"}>
+        {tenant.trialCanResume ? <TrialResume tenant={tenant} compact={compact} variant={variant} size={size} onResumed={onStarted} action={resume} /> : <>
+          {(!compact || organization) && notice && notice !== error && !(guidanceInRows && (organization || notice === tenant.message)) && <Text role="status" className={organization ? "text-sm text-gray-700" : undefined}>{notice}</Text>}
+          {tenant.activated ? <Text className="text-sm text-gray-600">Check the saved activation before starting a trial.</Text> : status.tenantTrialsEnabled && !organization && !(tenant.trialRefusalPermanent ?? Boolean(tenant.trialRefusal)) && <><Button variant={variant} size={size} disabled={busy} onClick={() => void run(async () => {
+            await bridge.license.startTenantTrial(tenant.tenantId)
+            await onStarted?.()
+          })}>Try Pro free</Button><Text className="text-sm text-gray-600">No card, no email. Starts right away, for this tenant.</Text></>}
+        </>}
+      </Container>
+    })}
     {error && <Text role="alert">{error}</Text>}
     {resume.error && <Text role="alert">{resume.error}</Text>}
   </Container>
@@ -225,7 +231,7 @@ export function TenantTrialCard({ tenant, allowUnknownContactRemoval = false, ch
       setEndError(error instanceof Error ? error.message : String(error))
     }
   })
-  const days = Math.max(0, Math.ceil((Date.parse(tenant.trialEndsAt ?? "") - Date.now()) / 86400_000))
+  const days = tenant.trial ? Math.max(0, Math.ceil((Date.parse(tenant.trialEndsAt ?? "") - Date.now()) / 86400_000)) : 0
   const canEnd = tenant.trial && tenant.canEnd
   const footer = canEnd || (!status?.tenantTrialsEnabled && tenant.trialCanExtend)
   return <section className="overflow-hidden rounded-3xl border border-gray-200 bg-white">
@@ -234,7 +240,7 @@ export function TenantTrialCard({ tenant, allowUnknownContactRemoval = false, ch
         <span className="flex size-11 shrink-0 items-center justify-center rounded-2xl border border-blue-100 bg-white text-blue-700">{days > 0 ? <Sparkles className="size-5" /> : <Hourglass className="size-5" />}</span>
         <div className="min-w-0">
           <h2 className="text-xl font-medium">{trialName(tenant.trialPlan ?? tenant.plan, true)}{!tenant.trial && " ended"}{name && <span className="ml-2 text-sm font-normal text-gray-600">{name}</span>}</h2>
-          <p className="text-sm text-gray-600">{days > 0 ? `Ends on ${formatDate(tenant.trialEndsAt!)}.` : `Ended on ${formatDate(tenant.trialEndsAt!)}.`}</p>
+          {tenant.trialEndsAt && (tenant.trial || Date.parse(tenant.trialEndsAt) <= Date.now()) && <p className="text-sm text-gray-600">{days > 0 ? "Ends" : "Ended"} on {formatDate(tenant.trialEndsAt)}.</p>}
         </div>
       </div>
       <div className="flex shrink-0 items-center gap-2">

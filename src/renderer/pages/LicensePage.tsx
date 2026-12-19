@@ -1,6 +1,6 @@
 import { firstTenantPlan } from "../components/PlanChoice"
 import { settingsHref } from "../lib/settings-section"
-import { trialName, organizationLicenseRefusal, trialKeyRefusalText } from "../../shared/trial-notices"
+import { trialName, installationLimit, organizationLicenseRefusal, trialKeyRefusalText } from "../../shared/trial-notices"
 import { TenantTrialCard, TenantTrialOptions, TrialActions, TrialKeyRefusalActions, trialEndVisible } from "../components/TenantTrial"
 import { CommunityTenantChoiceButton } from "../components/CommunityTenantPicker"
 import { useEffect, useRef, useState, type MouseEvent } from "react"
@@ -283,7 +283,7 @@ function TenantRow({
         <TrialKeyRefusalActions message={tenant.message} tenant={tenant} source="license-page-trial-key-refused" />
       </>}
       {/* In the row, so that with several tenants it is clear which one to connect again. */}
-      {!tenant.entitled && tenant.signedIn && organizationLicenseRefusal(tenant) && <p role="status" className="text-xs text-gray-700">{ORGANIZATION_LICENSE_GUIDANCE}</p>}
+      {!tenant.entitled && tenant.signedIn && organizationLicenseRefusal(tenant) && !installationLimit(tenant) && <p role="status" className="text-xs text-gray-700">{ORGANIZATION_LICENSE_GUIDANCE}</p>}
       {!tenant.entitled && tenant.plan !== "community" && tenant.signedIn && tenant.coverageEnded && !choicePending && <p className="text-xs text-gray-600">Backups of this tenant are kept. Add a license to use it again.</p>}
       {keyHolder && (
         <div className="rounded-2xl bg-gray-50 p-4">
@@ -435,10 +435,8 @@ export default function LicensePage() {
   // After a used trial the page offers Buy Pro once: not when the ended notice above the page,
   // a trial card below or a refused trial key's message already carries it.
   const trialUsed = trialUsedUp(status)
-  // Every tenant without a license here has one through its organization, tied to another app
-  // registration: neither a trial nor a purchase is the next step, connecting through that one is.
   const open = status.tenants.filter(t => t.signedIn && !t.entitled)
-  const licenseElsewhere = open.length > 0 && open.every(organizationLicenseRefusal)
+  const organizationOnly = open.length > 0 && open.every(organizationLicenseRefusal)
   const endedMspTrial = open.find(t => t.trialPlan === "msp")
   const buyAfterTrial = trialUsed && !trialEndVisible(status)
     && !status.tenants.some(t => t.source === "trial" || t.trialCanExtend && t.trialAcknowledged)
@@ -480,13 +478,15 @@ export default function LicensePage() {
               )}
               <CardDescription className="mt-2">
                 {beforeConnection ? "If you already bought a license, paste the key from your purchase email." : isUnlicensed(status)
-                  ? licenseElsewhere
-                    ? "Paste a license key, or connect the tenant through the app registration its organization license was shared from."
-                    : trialUsed
-                      ? endedMspTrial
-                        ? "Paste your license key, or buy MSP to keep cross-tenant features."
-                        : "Paste your license key, or buy Pro for daily backups, full restore and drift revert."
-                      : status.tenantTrialsEnabled ? "Paste the license key from your email, or start a free trial." : "Paste the license key from your email."
+                  ? organizationOnly && open.some(installationLimit)
+                    ? "Deactivate an installation you no longer use, then select Retry below."
+                    : organizationOnly
+                      ? "Paste a license key, or connect the tenant through the app registration its organization license was shared from."
+                      : trialUsed
+                        ? endedMspTrial
+                          ? "Paste your license key, or buy MSP to keep cross-tenant features."
+                          : "Paste your license key, or buy Pro for daily backups, full restore and drift revert."
+                        : status.tenantTrialsEnabled ? "Paste the license key from your email, or start a free trial." : "Paste the license key from your email."
                   : summary.plan
                     ? `Your license covers ${summary.tenantLimit ?? 1} tenant${summary.tenantLimit === 1 ? "" : "s"}. ${activeKeyTenants} ${activeKeyTenants === 1 ? "is" : "are"} active on this machine.`
                     : savedKeyNotNeededHere(status)

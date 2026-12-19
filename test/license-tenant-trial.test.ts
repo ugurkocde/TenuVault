@@ -228,6 +228,18 @@ describe("tenant trials", () => {
     await license.refreshAll()
     expect(license.status([tenant]).tenants[0]).toMatchObject({ activated: false, coverageEnded: true, entitled: false, message: "The trial for this tenant has ended." })
   })
+  it("keeps confirmed expiry across Community fallback and restart before the cached end", async () => {
+    const license = service()
+    await connect(license)
+    response = body => Response.json({ reason: body.action === "activate" ? "tenant_not_licensed" : "expired" }, { status: 403 })
+    await license.refreshAll()
+    expect(await license.requireEntitlement(tenant)).toBe("community")
+    for (const current of [license, service()]) {
+      expect(current.status([tenant]).tenants[0]).toMatchObject({
+        plan: "community", trialCanResume: false, trialRefusalPermanent: true, trialRefusal: "The trial for this tenant has ended.",
+      })
+    }
+  })
   it.each([10, 16])("extends during or after the trial (%s days)", async days => {
     const license = service()
     await connect(license)
@@ -236,6 +248,7 @@ describe("tenant trials", () => {
     end = Math.max(end, Date.now()) + 14 * day
     await license.tenantTrialAction(tenant, "extend_trial")
     expect(license.status([tenant]).trialEndsAt).toBe(new Date(end).toISOString())
+    expect(license.status([tenant]).tenants[0]?.trialRefusal).toBeUndefined()
     expect(license.status([tenant]).tenants[0]?.trialCanExtend).toBe(false)
     await expect(license.tenantTrialAction(tenant, "extend_trial")).rejects.toThrow("cannot be extended")
   })
