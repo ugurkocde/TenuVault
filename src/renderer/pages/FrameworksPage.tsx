@@ -205,7 +205,7 @@ export default function FrameworksPage() {
       <div className="mt-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">{items.map(f => <FrameworkCatalogItem key={f.id} framework={f} />)}</div>
     </section>)}
     {!matches.length && <p role="status" className="rounded-3xl bg-white p-8 text-center text-gray-500">No frameworks match “{query}”.</p>}
-    <p className="mt-5 text-sm text-gray-500">Coverage is shown per framework. A configuration match is evidence for review; assignments, device enforcement and organizational controls require separate assessment. OpenIntuneBaseline has its own section in the sidebar: <Link to="/portal/oib" className="text-blue-700 hover:underline">OpenIntuneBaseline</Link>.</p>
+    <p className="mt-5 text-sm text-gray-500">Coverage is shown per framework. A configuration match is evidence for review; assignments, device enforcement and organizational controls require separate assessment. OpenIntuneBaseline has its own section in the sidebar: <Link to="/portal/oib" className="text-blue-700 underline">OpenIntuneBaseline</Link>.</p>
   </div>
 }
 
