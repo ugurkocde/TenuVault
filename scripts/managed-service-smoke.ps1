@@ -145,12 +145,16 @@ try {
     }
     $admins = ([Security.Principal.SecurityIdentifier]'S-1-5-32-544').Translate([Security.Principal.NTAccount]).Value
     $users = ([Security.Principal.SecurityIdentifier]'S-1-5-32-545').Translate([Security.Principal.NTAccount]).Value
-    foreach ($invalid in @($users,[Security.Principal.WindowsIdentity]::GetCurrent().Name)) {
+    foreach ($invalid in @($users,'Users','BUILTIN\Users','Everyone','NT AUTHORITY\Authenticated Users',[Security.Principal.WindowsIdentity]::GetCurrent().Name)) {
         try {
             & "$bin\Install-TenuVaultService.ps1" -TenantId $id -OperatorGroup $invalid
             throw 'Accepted an invalid operator group'
         } catch { if ($_.Exception.Message -notlike 'Choose a dedicated*') { throw } }
     }
+    try {
+        & "$bin\Install-TenuVaultService.ps1" -TenantId $id -OperatorGroup "Missing-$id"
+        throw 'Accepted an unknown operator group'
+    } catch { if ($_.Exception.Message -notlike 'Windows could not resolve*') { throw } }
     $folder = Join-Path $install 'TestConfig'
     [void](New-Item $folder -ItemType Directory)
     $config = Join-Path $folder 'config'
@@ -298,7 +302,7 @@ process.stdout.write(digest)
     if ($LASTEXITCODE) { throw 'Cannot prepare reused file' }
     & icacls.exe $existingFile /setowner ([Security.Principal.WindowsIdentity]::GetCurrent().Name) | Out-Null
     if ($LASTEXITCODE) { throw 'Cannot set test file owner' }
-    & "$bin\Install-TenuVaultService.ps1" -TenantId $otherId -OperatorGroup $admins
+    & "$bin\Install-TenuVaultService.ps1" -TenantId $otherId -OperatorGroup 'BUILTIN\Administrators'
     foreach ($path in @($nested.FullName,$existingFile)) {
         $child = Get-Acl -LiteralPath $path
         if ($child.AreAccessRulesProtected -or $child.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne 'S-1-5-32-544' -or
