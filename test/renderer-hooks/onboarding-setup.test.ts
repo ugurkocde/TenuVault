@@ -425,6 +425,8 @@ describe("OnboardingPage", () => {
     state.hostedOnboarding.mockResolvedValue({ storage: { kind: "azure", storageAccountName: "sharedstorage" } })
     state.storageChoice = { kind: "local" }
     const community = { tenants: [{ tenantId: TENANT, plan: "community" }] }
+    const request = vi.fn(async (url: string, _init?: RequestInit) => Response.json(url === "/api/backup/start" ? { jobId: "first" } : {}))
+    vi.stubGlobal("fetch", request)
     if (known) state.license = community
     else state.checkNewTenant.mockResolvedValueOnce(community)
     state.checkNewTenant.mockResolvedValueOnce(community)
@@ -438,6 +440,9 @@ describe("OnboardingPage", () => {
     await act(async () => button(container, "Start first backup")!.click())
     await flush()
     expect(state.useDifferentSetup).toHaveBeenCalledWith(TENANT.toLowerCase(), true, true)
+    const start = request.mock.calls.find(([url]) => url === "/api/backup/start")
+    expect(JSON.parse(String(start?.[1]?.body))).toMatchObject({ storageAccountName: expect.stringMatching(/^tvlocal-/) })
+    expect(state.addJob).toHaveBeenCalledWith(expect.objectContaining({ jobId: "first" }))
     expect(state.addTenant).toHaveBeenCalledWith(expect.objectContaining({ resources: expect.objectContaining({ storageAccountName: expect.stringMatching(/^tvlocal-/) }) }))
     expect(container.textContent).toContain("Your first backup")
   })

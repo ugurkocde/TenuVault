@@ -860,7 +860,7 @@ function coldStart(local: ReturnType<typeof signedInProfile>, fetch: typeof glob
   return cold
 }
 
-it.each(["quit", "offline", "offline start", "before startup", "conflict"])("preserves a pending pause across restart after %s", async scenario => {
+it.each(["quit", "offline", "offline start", "before startup", "signed out", "conflict"])("preserves a pending pause across restart after %s", async scenario => {
   vi.useFakeTimers()
   let revision = 7
   const fetch = vi.fn<typeof globalThis.fetch>(async (_url, init) => {
@@ -875,18 +875,24 @@ it.each(["quit", "offline", "offline start", "before startup", "conflict"])("pre
   await local.sync.signedIn(TENANT_A)
   const editor = scenario === "before startup" ? coldStart(local, fetch) : scenario === "offline start" ? coldStart(local, async () => { throw new Error("Offline") }) : local.sync
   if (scenario === "offline start") await editor.signedIn(TENANT_A)
+  if (scenario === "signed out") {
+    local.accounts.delete(TENANT_A)
+    editor.signedOut(TENANT_A)
+  }
   local.scheduler.set({ tenantId: TENANT_A, ...schedule, enabled: false })
   editor.localChanged()
   if (offline) await vi.advanceTimersByTimeAsync(2000)
   vi.clearAllTimers()
   offline = false
   fetch.mockClear()
-  if (scenario === "conflict") revision++
+  if (scenario === "conflict" || scenario === "signed out") revision++
+  const expectedRevision = revision
+  local.accounts.set(TENANT_A, "proof")
   await coldStart(local, fetch).signedIn(TENANT_A)
   expect(local.scheduler.stored()[0]?.enabled).toBe(false)
-  if (scenario === "conflict") expect(local.preferences.get().retentionDays).toBe(180)
+  if (expectedRevision === 8) expect(local.preferences.get().retentionDays).toBe(180)
   expect(JSON.parse(String(fetch.mock.calls[1]?.[1]?.body))).toMatchObject({
-    action: "write", expectedRevision: scenario === "conflict" ? 8 : 7, settings: { tenant: { schedule: { enabled: false } } },
+    action: "write", expectedRevision, settings: { tenant: { schedule: { enabled: false } } },
   })
   expect(JSON.parse(local.store.get(`hostedSettings.snapshot.${TENANT_A}`)!)).toMatchObject({ pending: false, revision })
 })
@@ -1271,7 +1277,8 @@ describe("shared schedule checks", () => {
     expect(local.scheduler.stored()[0]).toMatchObject({ time: "16:00", attempts: 0 })
   })
 })
-it.each([false, true])("retain the pause through restart, save during storage check=%s", async during => {
+
+it.each([false, true])("retains the pause through restart, save during storage check=%s", async during => {
   vi.useFakeTimers()
   let server: HostedSettingsDocument = { ...owned(INSTALL), tenant: { ...owned(INSTALL).tenant, storage } }
   let revision = 2
@@ -1296,13 +1303,15 @@ it.each([false, true])("retain the pause through restart, save during storage ch
   local.scheduler.set({ tenantId: TENANT_A, ...schedule, enabled: false })
   local.sync.localChanged()
   const snapshot = () => JSON.parse(local.store.get(`hostedSettings.snapshot.${TENANT_A}`)!)
-  expect(snapshot()).toMatchObject({pending:true, document:{tenant:{schedule:{enabled:false}}}})
+  expect(snapshot()).toMatchObject({ pending: true, document: { tenant: { schedule: { enabled: false } } } })
   release()
   await (pull ?? local.sync.sync(TENANT_A))
   await vi.advanceTimersByTimeAsync(2500)
   await coldStart(local, fetch).signedIn(TENANT_A)
-  expect({local:local.scheduler.stored()[0]?.enabled, remote:(server.tenant.schedule as typeof schedule).enabled}).toEqual({local:false,remote:false})
+  expect(local.scheduler.stored()[0]?.enabled).toBe(false)
+  expect(server.tenant.schedule).toMatchObject({ enabled: false })
 })
+
 it.each([false, true])("skips the slot before the claim, response lost=%s", async lost => {
   vi.useFakeTimers()
   vi.setSystemTime(new Date("2026-12-07T01:00:00Z"))
@@ -1329,33 +1338,34 @@ it.each([false, true])("skips the slot before the claim, response lost=%s", asyn
   await local.scheduler.tick()
   expect(local.run).not.toHaveBeenCalled()
 })
+
 it.each([false, true])("preserves the first alert when adding another from a second profile, conflict=%s", async retry => {
   vi.useFakeTimers()
   let server = shared()
   let revision = 2
-  const fetch: typeof globalThis.fetch = async (_,init) => {
+  const fetch: typeof globalThis.fetch = async (_, init) => {
     const req = JSON.parse(String(init?.body))
-    if (req.action === "read") return read(server,revision)
-    if (req.expectedRevision !== revision) return conflict(server,revision)
+    if (req.action === "read") return read(server, revision)
+    if (req.expectedRevision !== revision) return conflict(server, revision)
     server = req.settings
     return written(++revision)
   }
   const a = signedInProfile(fetch)
   const b = signedInProfile(fetch)
   seedRecords(a.notifications, DOMAINS.notificationChannels, TENANT_A, rule.channels)
-  for(const p of [a,b]) {
-    p.accounts.set(TENANT_A,"proof")
+  for (const p of [a, b]) {
+    p.accounts.set(TENANT_A, "proof")
     await p.sync.signedIn(TENANT_A)
   }
-  const first = (p: typeof a) => rulesOf(p.notifications,TENANT_A).find(r=>r.title===rule.title)
+  const first = (p: typeof a) => rulesOf(p.notifications, TENANT_A).find(r => r.title === rule.title)
   expect(first(a)?.enabled).toBe(true)
   expect(first(b)?.enabled).toBe(false)
-  if (retry) {server=shared(180);revision++}
-  const [ch] = seedRecords(b.notifications, DOMAINS.notificationChannels,TENANT_A,[{kind:"webhook",title:"Other channel",url:"https://private.example.test"}])
-  b.notifications.records.create(DOMAINS.notificationRules,TENANT_A,{...rule,title:"Other rule",channelIds:[ch!.id]}, {actor:null,reason:"Add another rule"})
+  if (retry) { server = shared(180); revision++ }
+  const [ch] = seedRecords(b.notifications, DOMAINS.notificationChannels, TENANT_A, [{ kind: "webhook", title: "Other channel", url: "https://private.example.test" }])
+  b.notifications.records.create(DOMAINS.notificationRules, TENANT_A, { ...rule, title: "Other rule", channelIds: [ch!.id] }, { actor: null, reason: "Add another rule" })
   b.sync.localChanged()
   await vi.advanceTimersByTimeAsync(2500)
-  expect(revision).toBe(retry?4:3)
+  expect(revision).toBe(retry ? 4 : 3)
   expect(JSON.stringify(server)).not.toContain("private.example.test")
   expect(server.tenant.notifications).toMatchObject({ rules: expect.arrayContaining([expect.objectContaining({ title: rule.title, enabled: true, channels: rule.channels }), expect.objectContaining({ title: "Other rule" })]) })
   await a.sync.sync(TENANT_A)
