@@ -35,6 +35,7 @@ export function RecoveryKeyImport({ onImported, onError, onBusyChange }: Recover
 
   return (
     <div className="space-y-2">
+      <p className="text-sm">Paste only the key value after “Recovery key”. Leave out the rest of the exported file.</p>
       <textarea aria-label="Recovery key"
         className="min-h-16 w-full rounded-2xl border border-gray-300 bg-white px-4 py-3 font-mono text-xs"
         placeholder="TVK2.... (or a legacy TVK1 key)"

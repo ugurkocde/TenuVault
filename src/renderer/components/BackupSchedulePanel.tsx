@@ -181,7 +181,8 @@ function TenantSchedule({ tenantId, tenantName, tenant: tenantProp, onStorageCha
   }
 
   const weeklyMessage = weeklyScheduleNote(plan, !!(current?.enabled && isCommunitySchedule(current)) || (enabled && isCommunitySchedule(draft)))
-  const azurePaused = !!(current?.enabled && community && tenant?.resources?.storageAccountName && !tenant.resources.storageAccountName.startsWith(LOCAL_STORAGE_PREFIX))
+  const azureBlocked = !!(community && tenant?.resources?.storageAccountName && !tenant.resources.storageAccountName.startsWith(LOCAL_STORAGE_PREFIX))
+  const azurePaused = current?.enabled && azureBlocked
   const needsMethod = connectionNeedsMethod(connection) || Boolean(current?.pausedReason?.includes("Choose a sign-in method"))
   const sharedPause = waiting ? SHARED_ACCESS_PAUSE : ownedElsewhere ? OTHER_SCHEDULE_OWNER : current?.lastSkipped?.reason
   const schedulePaused = !!sharedPause
@@ -189,7 +190,10 @@ function TenantSchedule({ tenantId, tenantName, tenant: tenantProp, onStorageCha
   const effective = useMemo(() => current?.enabled && !azurePaused && !otherPaused && !schedulePaused ? effectiveSchedule(current) : null, [current, azurePaused, otherPaused, schedulePaused])
   const fallbackWeekday = community && effective ? current?.fallbackWeekday : undefined
   const nextComputerRuns = useMemo(() => effective ? upcomingSlots(effective, new Date(), 3) : [], [effective])
-  const draftRuns = useMemo(() => enabled && checked.schedule ? upcomingSlots(checked.schedule, new Date(), 3) : [], [enabled, checked.schedule])
+  const preview = dirty && enabled && planKnown && !azureBlocked && !otherPaused && !schedulePaused && !needsMethod &&
+    checked.schedule && !requiresScheduleUpgrade(plan, checked.schedule) ? checked.schedule : null
+  const draftRuns = useMemo(() => preview ? upcomingSlots(preview, new Date(), 3) : [], [preview])
+  const runs = dirty ? draftRuns : effective && !needsMethod ? nextComputerRuns : []
   const caption = enabled ? checked.schedule && describeRecurrence(checked.schedule) : current && describeRecurrence(current)
   const bothRunners = !!(effective && cloud.config?.linked)
 
@@ -305,9 +309,9 @@ function TenantSchedule({ tenantId, tenantName, tenant: tenantProp, onStorageCha
             {attempted && enabled && checked.error && <p id="schedule-validation" role="alert" className="text-sm text-red-600">{checked.error}</p>}
           </div>
           {showUpgradeNote && <UpgradeNote feature="dailySchedule" tenantId={tenantId} />}
-          {!schedulePaused && draftRuns.length > 0 && <div className="rounded-2xl bg-gray-50 px-4 py-3 text-xs text-gray-700">
-            <p className="font-medium text-gray-900">Next runs</p>
-            <RunTimes runs={draftRuns} timeZone={checked.schedule?.timeZone} />
+          {runs.length > 0 && <div className="rounded-2xl bg-gray-50 px-4 py-3 text-xs text-gray-700">
+            <p className="font-medium text-gray-900">{dirty ? "Next runs (preview)" : "Next runs"}</p>
+            <RunTimes runs={runs} timeZone={(preview ?? effective)?.timeZone} />
           </div>}
           {effective && runner && <p className="text-xs text-gray-500">{runner.active
             ? "Runs on this computer, also when TenuVault is closed."

@@ -1,4 +1,5 @@
 import { trialName } from "../../shared/trial-notices"
+import { useHostedSetup } from "../components/SharedSetupNotice"
 import { ServiceBackupNotice } from "../components/ServiceBackupNotice"
 import { useEffect, useState } from "react"
 import { Link, useNavigate } from "react-router-dom"
@@ -18,6 +19,15 @@ import { formatDate, planName, tenantPlanName, tenantLicense, tenantPlan, useLic
 import { localTenantIds, useBackupSettings, useLocalInventoryProblems } from "../lib/local-inventory"
 import { describeSchedule, formatWhen, useSchedules } from "../lib/schedules"
 import { toast } from "../lib/toast"
+
+function RetentionNotice({ tenantId }: { tenantId: string }) {
+  const review = useHostedSetup(tenantId)?.retentionReview
+  if (!review) return null
+  return <p role="status" className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">
+    A shorter retention period is waiting for approval.{" "}
+    <Link className="font-medium underline underline-offset-2" to={`/portal/settings?section=transfer&tenant=${tenantId}#hosted-settings`}>Review retention</Link>
+  </p>
+}
 
 /** All connected tenants at a glance: sign-in, license, storage, schedule and last backup. */
 export default function OverviewPage() {
@@ -146,6 +156,7 @@ export default function OverviewPage() {
                   <RoundIconButton icon={ArrowUpRight} label={`Open the dashboard of ${tenant.name}`} onClick={() => open(tenant)} />
                 </div>
               </div>
+              <RetentionNotice tenantId={tenantId} />
               <ServiceBackupNotice tenantId={tenantId} />
               <dl className="mt-6 grid flex-1 grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-2">
                 <Fact label="Account">
