@@ -376,7 +376,7 @@ export class HostedSettingsSync {
   }
 
   private fail(entry: TenantSync, error: HostedSettingsError, operation: Operation): void {
-    entry.retry = operation
+    entry.retry = operation === "claim" && !entry.state.otherScheduleOwnerSince ? "manual" : operation
     this.change(entry, { phase: "error", error: { kind: error.kind, message: error.message } })
   }
 
@@ -453,14 +453,21 @@ export class HostedSettingsSync {
         }
         return { ...document, tenant }
       }
-      const write = async (settings: HostedSettingsDocument, revision: number, claim = false) => {
+      const write = async (settings: HostedSettingsDocument, revision: number, claim = false, retryClaim = true): Promise<void> => {
         const outgoing = ownership(settings, claim)
         // Validate that the claimed schedule is usable here before taking it from its owner.
         const applyClaim = claim ? await this.deps.prepare(tenantId, outgoing, identity.installId, true) : undefined
 
         const response = await send({ action: "write", expectedRevision: revision, settings: outgoing })
         if (response.kind === "conflict") {
+          const latest = response.settings.tenant
+          const retry = claim && retryClaim && equal(settings.tenant.schedule, latest.schedule) &&
+            equal(settings.tenant.scheduleOwner, latest.scheduleOwner)
           await adopt(response.settings, response.revision, response.updatedAt, "conflict")
+          if (claim && scheduleOwner(latest.scheduleOwner)?.installId !== identity.installId) {
+            if (retry) return write(response.settings, response.revision, true, false)
+            throw new HostedSettingsError("local", "Shared settings changed. The schedule did not move to this computer. Review the latest schedule before trying again.")
+          }
         } else if (response.kind === "disabled") {
           this.disabled(entry, response.revision, true)
         } else if (response.kind === "written") {
