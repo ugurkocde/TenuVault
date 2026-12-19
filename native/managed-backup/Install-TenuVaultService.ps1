@@ -179,7 +179,7 @@ function Get-UpdateSignature([string]$LiteralPath, [int]$TimeoutMs = 60000) {
 }
 function Get-AppVersion([string]$AppPath, [string]$ServicePath, $Publisher) {
     Assert-ProtectedPath $ServicePath
-    Assert-SamePublisher $Publisher (Get-AuthenticodeSignature -LiteralPath $ServicePath)
+    Assert-SamePublisher $Publisher (Get-UpdateSignature -LiteralPath $ServicePath)
     # Even the first nightlies embed the full version in the host's handshake constant.
     # Loading bytes avoids locking the image during the swap or reusing an older assembly by name.
     $assembly = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes($ServicePath))
@@ -272,7 +272,7 @@ function Update-ServiceFiles {
     try {
         Copy-ServiceFiles $stage
         $staged = Join-Path $stage 'app\TenuVault.exe'
-        Assert-SamePublisher $publisher (Get-AuthenticodeSignature -LiteralPath $staged)
+        Assert-SamePublisher $publisher (Get-UpdateSignature -LiteralPath $staged)
         foreach ($file in @((Join-Path $stage 'TenuVault.Service.exe'),(Join-Path $stage 'app\resources\managed\TenuVault.Service.exe'))) {
             if ((Get-AppVersion $staged $file $publisher) -cne $version) { throw 'The desktop changed while staging.' }
         }
@@ -305,7 +305,7 @@ function Invoke-TenantUpdate([Guid]$TenantId) {
     try {
         $candidate = Join-Path $install 'TenuVault.exe'
         Assert-ProtectedPath $candidate
-        $publisher = Get-AuthenticodeSignature -LiteralPath $candidate
+        $publisher = Get-UpdateSignature -LiteralPath $candidate
         if ($UpdateAll) {
             $current = Join-Path $bin 'app\TenuVault.exe'
             Assert-ProtectedPath (Join-Path $bin 'app')

@@ -73,8 +73,11 @@ export function SharedSetupNotice({ state, tenantId, compact = false, onCheck, o
     finally { setBusy(false) }
   }
   if (!api) return null
-  if (state?.alternate) return <Button type="button" variant="link" className="h-auto p-0 text-sm" disabled={busy}
+  if (state?.alternate) return <>
+    <Button type="button" variant="link" className="h-auto p-0 text-sm" disabled={busy}
     onClick={() => void run(onShared ?? (() => api.useSharedSetup(tenantId)))}>Go back to the shared setup</Button>
+    {feedback && <p role="status" className="text-sm">{feedback}</p>}
+  </>
   const access = state?.needsAccess
   if (!access || !needsSharedAccess(access)) return null
   return <Card className="rounded-xl border-border bg-muted/40 py-3 shadow-none">

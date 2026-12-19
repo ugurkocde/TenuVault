@@ -28,7 +28,8 @@ $timedOut = $false
 try { Get-UpdateSignature $installer 1 } catch { $timedOut = $_.Exception.Message -like '*signature check timed out*' }
 if (!$timedOut) { throw 'The signature check did not enforce its deadline.' }
 function Get-UpdateSignature([string]$LiteralPath) {
-    if ($stallCheck) { throw 'Service update signature check timed out. Retry the update.' }
+    $script:signatureReads++
+    if ($signatureReads -eq $stallCheck) { throw 'Service update signature check timed out. Retry the update.' }
     Get-AuthenticodeSignature -LiteralPath $LiteralPath
 }
 $unsigned = @{ Status='NotSigned' }
@@ -100,6 +101,7 @@ function Start-CheckedService {
 function Test-Update([string]$Candidate, [string]$Expected, [string]$Result, [string]$Recorded=$Candidate) {
     Set-TestPackage (Join-Path $install 'TenuVault.exe') $source $Candidate
     $before = if (Test-Path $recordPath) { [IO.File]::ReadAllText($recordPath) }
+    $script:signatureReads = 0
     $failed = $false
     try { Invoke-TenantUpdate $id } catch { $failed = $true; if ($Result -ne 'failed') { throw } }
     $actual = Get-AppVersion $app $installedHost $signed
@@ -118,9 +120,12 @@ try {
     $second = '0.7.0-nightly.20261217125250'
     Set-TestPackage $app $installedHost $first
     $signature = $renewed
-    $stallCheck = $true
-    Test-Update $second $first 'failed' ''
-    $stallCheck = $false
+    # Candidate, installed desktop and host, source host, staged desktop and both staged hosts.
+    foreach ($stallCheck in 1..7) {
+        $recorded = if ($stallCheck -le 4) { '' } else { $second }
+        Test-Update $second $first 'failed' $recorded
+    }
+    $stallCheck = 0
     $badHost = $true
     Test-Update $second $first 'failed' ''
     $badHost = $false

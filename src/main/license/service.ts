@@ -448,6 +448,13 @@ export class LicenseService {
     }
   }
 
+  private clearOrganizationLimit(tenant: string): void {
+    const record = this.trialRecords[tenant]
+    if (record?.organizationLimitAt === undefined) return
+    delete record.organizationLimitAt
+    this.saveTrials()
+  }
+
   private clearTrialRefusal(tenant: string): void {
     const record = this.trialRecords[tenant]
     if (!record || ["used", "install_limit"].includes(record.refusalReason ?? "")) return
@@ -1231,6 +1238,7 @@ export class LicenseService {
     }
     this.message = null
     this.clearTrialRefusal(tenantId)
+    this.clearOrganizationLimit(tenantId)
     const previousTrial = this.trialRecords[tenantId]
     if (source !== "trial" && previousTrial?.activationId) {
       previousTrial.trialEndsAt ??= previousTrial.token ? (decodeToken(previousTrial.token, this.publicKeys)?.keyExp ?? 0) * 1000 : undefined
@@ -1879,6 +1887,9 @@ export class LicenseService {
       // A full organization license cannot grant paid access on this computer.
       // Keep the normal one-tenant Community choice and show how to free a slot.
       if (error instanceof LicenseDenied && error.reason === "install_limit" && !this.state?.key && !this.state?.activations[tenant]) {
+        // This is a paid installation limit, independent of automatic trial limits.
+        ;(this.trialRecords[tenant] ??= {}).organizationLimitAt = Date.now()
+        this.saveTrials()
         return this.useCommunity(tenant, error.message)
       }
       if (error instanceof StaleLicenseRequest || !this.lapsedOrUnlicensed(tenant, error)) throw error
@@ -2045,6 +2056,7 @@ export class LicenseService {
       // key, which the License page already asks for.
       const error =
         caught instanceof LicenseDenied && caught.reason === "tenant_not_licensed" ? new Error(LICENSE_REQUIRED) : caught
+      if (caught instanceof LicenseDenied && caught.reason === "tenant_not_licensed") this.clearOrganizationLimit(tenant)
       if (error === caught) this.messages.set(tenant, errorText(error))
       else this.messages.delete(tenant)
       this.failures.set(tenant, { error, until: Date.now() + FAILURE_COOLDOWN_MS, ...(error instanceof LicenseDenied && error.reason === "trial_used" ? { key } : {}) })
@@ -2241,6 +2253,8 @@ export class LicenseService {
       // Keep pending deactivations visible without counting them as paid coverage.
       const payload = this.tenantPresent(tenantId) ? this.valid(tenantId) : null
       const resumeUntil = this.trialResumeUntil(tenantId)
+      const limitAt = this.trialRecords[tenantId]?.organizationLimitAt
+      const installationFull = !this.state?.key && limitAt !== undefined && Date.now() - limitAt < COMMUNITY_RECHECK_MS
       const source = payload && entry ? (entry.source ?? "key") : null
       if (payload && source === "key" && (!keyToken || payload.iat > keyToken.iat)) keyToken = payload
       const tenantValidUntil = payload?.v === 2 && typeof payload.keyExp === "number"
@@ -2283,7 +2297,7 @@ export class LicenseService {
         displayKey: source === "tenant" ? (entry?.displayKey ?? null) : null,
         ...(payload && source !== "trial" && payload.trial !== true && licenseGroupOf(payload.sub) ? { licenseGroup: licenseGroupOf(payload.sub) } : {}),
         ...(this.organizationRenewalPending(tenantId) ? { organizationRenewalPending: true } : {}),
-        message: payload ? null : (this.messages.get(tenantId) ?? null),
+        message: payload ? null : (this.messages.get(tenantId) ?? (installationFull ? LICENSE_INSTALL_LIMIT : null)),
       }
     })
     this.keepSeen()

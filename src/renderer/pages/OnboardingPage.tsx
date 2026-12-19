@@ -153,8 +153,10 @@ export default function OnboardingPage() {
   const setupSettled = preview !== undefined && preview.tenant === storageTenant && preview.wizardId === wizardId
   const setupAccess = setupSettled ? preview.setup : undefined
   const checkingSharedSetup = !!storageTenant && !!bridge.hostedSettings?.onboarding && !setupSettled
-  const waitingForAccess = waitingForSharedAccess(setupAccess)
-  const choice = checkingSharedSetup || waitingForAccess ? null : setupAccess?.storage ?? localChoice
+  const [communityAccount, setCommunityAccount] = useState<SignedInAccount>()
+  const localFallback = !!setupAccess?.storage && (tenantPlan(tenantLicense(status, storageTenant)) === "community" || communityAccount === account)
+  const waitingForAccess = !localFallback && waitingForSharedAccess(setupAccess)
+  const choice = checkingSharedSetup || waitingForAccess ? null : localFallback ? localChoice : setupAccess?.storage ?? localChoice
   const [storageBlocker, setStorageBlocker] = useState<string | null>(null)
   const plan = useTenantPlan(account?.tenantId)
   const shown = tenantLicense(status, account?.tenantId)
@@ -645,6 +647,7 @@ export default function OnboardingPage() {
     }
     // The plan can change between the storage choice and this check, such as a trial that ended.
     if (community && choice.kind === "azure") {
+      setCommunityAccount(account)
       setAddError({ message: "This tenant is on Community now, which keeps backups on this device. Choose This device to continue.", license: false })
       setChoice(null)
       creatingRef.current = false
@@ -652,6 +655,9 @@ export default function OnboardingPage() {
       return
     }
     try {
+      if (localFallback && choice.kind === "local") {
+        await bridge.hostedSettings.useDifferentSetup(account.tenantId.toLowerCase(), true, true)
+      }
       const creds = desktopTenantCredentials(account, fields.displayName || organizationName || "", choice)
       const tenant = { ...(await buildTenantProfile(creds, method === "ownApp", tenantDetails.current?.account === account ? tenantDetails.current.result : undefined)), createdAt: new Date().toISOString() }
       if (!mounted.current) return
@@ -1162,6 +1168,7 @@ export default function OnboardingPage() {
               )}
               {checkingSharedSetup && <p role="status" aria-live="polite" className="text-sm text-muted-foreground">Checking for a shared backup setup…</p>}
               {setupAccess?.notice && <p role="status" className="text-sm text-muted-foreground">{setupAccess.notice} You can still choose where to store your backups below.</p>}
+              {localFallback ? <p role="status" className="text-sm">Community keeps backups on this device. Starting a backup here leaves other admins’ backups in {setupAccess?.storage?.storageAccountName}. After activation, you can return to shared storage in Settings.</p> :
               <SharedSetupNotice key={account.tenantId} state={setupAccess} tenantId={account.tenantId} onCheck={readSetup}
                 onDifferent={async () => {
                   await bridge.hostedSettings.useDifferentSetup(account.tenantId.toLowerCase(), true, true)
@@ -1170,16 +1177,16 @@ export default function OnboardingPage() {
                 onShared={async () => {
                   await bridge.hostedSettings.useSharedSetup(account.tenantId)
                   await readSetup()
-                }} />
-              {setupAccess?.storage && !waitingForAccess && <p role="status" aria-live="polite" className="text-sm">Backups will go to the shared storage account {setupAccess.storage.storageAccountName}.</p>}
-              {!checkingSharedSetup && !waitingForAccess && !setupAccess?.storage && <StorageChooser
+                }} />}
+              {!localFallback && setupAccess?.storage && !waitingForAccess && <p role="status" aria-live="polite" className="text-sm">Backups will go to the shared storage account {setupAccess.storage.storageAccountName}.</p>}
+              {!checkingSharedSetup && !waitingForAccess && (localFallback || !setupAccess?.storage) && <StorageChooser
                 // A setup file opened while this step shows starts the chooser again with the file's storage.
                 key={setup ? `setup:${setup.importId}` : "manual"}
                 tenantId={account.tenantId}
                 clientId={account.clientId}
                 wizardId={sharedSignIn?.id}
                 onboarding
-                initial={setup && setup.connection.tenantId === account.tenantId.toLowerCase() ? setup.connection.storage : undefined}
+                initial={localFallback ? { kind: "local" } : setup && setup.connection.tenantId === account.tenantId.toLowerCase() ? setup.connection.storage : undefined}
                 onChange={setChoice}
                 onBlockerChange={setStorageBlocker}
               />}

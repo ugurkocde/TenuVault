@@ -1987,11 +1987,11 @@ async function bootstrap(): Promise<void> {
       return account ? JSON.stringify([account.clientId, account.homeAccountId]) : null
     },
     identity: (tenant, current) => license.hostedSettingsIdentity(tenant, current),
-    capture: (tenant) => settingsTransfer.exportHosted(tenant, getAppearance()),
+    capture: (tenant) => settingsTransfer.exportHosted(tenant),
     linkedCloud: (tenant) => settingsTransfer.linkedCloud(tenant),
-    prepare: async (tenant, settings, installId, claim, alternate) => {
+    prepare: async (tenant, settings, installId, claim, alternate, takeover) => {
       try {
-        return await settingsTransfer.prepareHosted(tenant, settings, getAppearance(), installId, claim, alternate)
+        return await settingsTransfer.prepareHosted(tenant, settings, getAppearance(), installId, claim, alternate, takeover)
       } catch (error) {
         if (error instanceof InvalidHostedDocument) throw invalidSettings()
         throw error
@@ -2040,7 +2040,10 @@ async function bootstrap(): Promise<void> {
   const onboardingWaiting = new Set<string>()
   handleTrusted("hostedSettings:useDifferentSetup", (_event, tenant, confirm, onboarding) =>
     hostedSettings.useDifferentSetup(tenant, confirm, onboarding === true && typeof tenant === "string" && onboardingWaiting.has(tenant.toLowerCase())))
-  handleTrusted("hostedSettings:useSharedSetup", (_event, tenant) => hostedSettings.useSharedSetup(tenant))
+  handleTrusted("hostedSettings:useSharedSetup", (_event, tenant) => {
+    if (isGuid(tenant) && license.plan(tenant) === "community") throw new Error("Activate a license before returning to shared Azure storage.")
+    return hostedSettings.useSharedSetup(tenant)
+  })
   handleTrusted("hostedSettings:onboarding", async (_event, tenantId, wizardId) => {
     if (!isGuid(tenantId) || (wizardId !== undefined && typeof wizardId !== "string")) return {}
     const tenant = tenantId.toLowerCase()
@@ -2062,7 +2065,7 @@ async function bootstrap(): Promise<void> {
       }
       const { storage, needsAccess } = await settingsTransfer.hostedResources(tenant, response.settings.tenant, wizardId)
       if (!current()) return {}
-      if (needsSharedAccess(needsAccess)) onboardingWaiting.add(tenant)
+      if (storage || needsSharedAccess(needsAccess)) onboardingWaiting.add(tenant)
       return { storage, needsAccess }
     } catch (error) {
       if (current() && error instanceof HostedSettingsError && error.kind === "admin-required") return { notice: error.message }

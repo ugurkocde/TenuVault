@@ -40,7 +40,7 @@ it("shows off, syncing, synced and retryable error states for the tenant", async
   expect(container.querySelector("strong")?.textContent).toBe("Optional and off by default for each tenant.")
   expect(container.textContent).toContain("TenuVault checks for shared settings at sign-in.")
   expect(container.textContent).toContain("The first upload happens after an admin turns on sharing.")
-  expect(container.textContent).toContain("Settings apply automatically when a Global Administrator or Intune Administrator signs in to the same tenant, including on a new device.")
+  expect(container.textContent).toContain("Tenant settings and backup retention sync automatically when a Global Administrator or Intune Administrator signs in to the same tenant, including on a new device.")
   expect(container.textContent).toContain("Turn off the switch to stop syncing in this profile.")
   expect(container.textContent).toContain("TenuVault stores these settings in Ireland (EU) and can read them.")
   expect(container.textContent).toContain("Excluded. Backup contents, keys, credentials")
