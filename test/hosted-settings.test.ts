@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { NextRequest } from "../src/main/api/next-server-shim"
 import { backupRoutes } from "../src/main/api/desktop-routes"
 import { verifyStorageAccess, type BackupEngine } from "../src/main/backup/engine"
+import { TenantConnections } from "../src/main/auth/tenant-connections"
 import { BackupScheduler } from "../src/main/backup/scheduler"
 import { cloudTenantKey } from "../src/shared/cloud-backup"
 import { BackupScopes } from "../src/main/backup/scopes"
@@ -61,15 +62,16 @@ function profile(managed = false) {
   const skipped = vi.fn()
   let mayRun = async (_tenant: string, _blocked: (reason: string) => void) => true
   const scheduler = new BackupScheduler(store, run, undefined, () => now, undefined, undefined, undefined, undefined, undefined, (tenant, blocked) => mayRun(tenant, blocked), skipped)
-  const schedules = { list: () => scheduler.stored(), set: vi.fn((input: Parameters<typeof scheduler.set>[0]) => scheduler.set(input)),
+  const schedules = { list: () => scheduler.stored(), set: vi.fn((input: Parameters<typeof scheduler.set>[0], _hosted: boolean, takeover?: boolean) => scheduler.set(input, takeover)),
     pause: (input: Parameters<typeof scheduler.set>[0]) => { scheduler.set(input) }, remove: (id: string) => scheduler.remove(id) }
+  const connections = new TenantConnections({ store, signIn: {}, coverage: () => [] })
   const access = {
     storage: vi.fn(async (): Promise<SharedAccessCheck | void> => {}),
     runbook: vi.fn(async () => {}),
-    saveProfiles: (raw: string) => store.set("renderer.tenuvault_tenants", raw),
+    saveProfiles: (raw: string) => connections.saveProfiles(raw),
   }
   const transfer = new SettingsTransfer({
-    store, preferences, modules, scopes, notifications, schedules, hostedAccess: access,
+    store, preferences, modules, scopes, notifications, schedules, hostedAccess: access, activeProfiles: () => connections.activeProfiles(),
     autoUpdateManaged: () => managed,
     branding: { get: () => branding.get(), set: (value) => branding.set(value), clear: () => branding.clear(), available: () => true, validate: validateBranding, prepare: (value) => branding.prepare(value), savePrepared: (value) => branding.savePrepared(value) },
     plan: () => "pro", appVersion: "1.0",
@@ -83,11 +85,11 @@ function profile(managed = false) {
     prepare: async (id: string, input: HostedSettingsDocument, installId: string, claim?: boolean, alternate?: boolean) => {
       try {
         const apply = await transfer.prepareHosted(id, input, appearance, installId, claim, alternate)
-        return () => {
+        return Object.assign(() => {
           const applied = apply()
           appearance = applied.result.appearance ?? appearance
           return applied
-        }
+        }, { settings: apply.settings })
       } catch (error) {
         if (error instanceof InvalidHostedDocument) throw invalidSettings()
         throw error
@@ -248,6 +250,28 @@ describe("hosted sync", () => {
     expect(local.applied).toHaveBeenCalledWith(expect.objectContaining({ reason: "sign-in", tenantId: TENANT_A }))
   })
 
+  it("shares and adopts Azure storage with the active TenuVault app registration", async () => {
+    const source = profile()
+    const target = profile()
+    for (const local of [source, target]) {
+      local.store.set(`auth.connection.${TENANT_A}`, JSON.stringify({
+        version: 1, method: "tenuvaultApp", origin: "wizard", clientId: TENUVAULT_CLIENT_ID, createdAt: DATE, updatedAt: DATE,
+      }))
+      local.store.set("renderer.tenuvault_tenants", JSON.stringify([{
+        name: "Example", credentials: { tenantId: TENANT_A, appId: "" },
+        resources: local === source ? { ...storage, resourceGroupLocation: storage.location } : {},
+      }]))
+    }
+    const document = source.capture(TENANT_A)
+    expect(document.tenant.storage).toEqual(storage)
+    expect(JSON.parse(source.transfer.exportFile({ app: false, tenantIds: [TENANT_A], connection: true, appearance: "system" })).tenants[0].connection)
+      .toEqual({ clientId: TENUVAULT_CLIENT_ID, storage })
+    const apply = await target.prepare(TENANT_A, document, OTHER_INSTALL)
+    apply()
+    expect(target.capture(TENANT_A).tenant.storage).toEqual(storage)
+    expect(JSON.parse(target.store.get("renderer.tenuvault_tenants")!)[0].credentials.appId).toBe("")
+  })
+
   it("publishes only allowed settings and matches references without sending notification destinations", async () => {
     const fetch = vi.fn<typeof globalThis.fetch>().mockImplementationOnce(async () => disabled()).mockImplementationOnce(async () => written(1))
     const local = signedInProfile(fetch)
@@ -287,8 +311,39 @@ describe("hosted sync", () => {
     expect(fetch).toHaveBeenCalledTimes(2)
     expect(JSON.parse(String(fetch.mock.calls[1]?.[1]?.body))).toMatchObject({ action: "write", expectedRevision: 2 })
     expect(local.preferences.get().retentionDays).toBe(120)
+    expect(local.sync.state(TENANT_A).notice).toContain("backup retention")
     expect(rulesOf(local.notifications, TENANT_A)).toEqual([])
     expect(local.applied).toHaveBeenLastCalledWith(expect.objectContaining({ reason: "conflict" }))
+  })
+
+  it.each(["alerts", "schedule", "mixed", "second conflict"])("rebases %s on a newer retention revision only once", async scenario => {
+    vi.useFakeTimers()
+    const base: HostedSettingsDocument = owned(INSTALL)
+    base.tenant.notifications = { rules: [] }
+    const latest = { ...base, app: shared(180).app }
+    const fetch = vi.fn<typeof globalThis.fetch>()
+      .mockImplementationOnce(async () => read(base))
+      .mockImplementationOnce(async () => conflict(latest, 3))
+      .mockImplementationOnce(async () => scenario === "second conflict" ? conflict(latest, 4) : written(4))
+    const local = signedInProfile(fetch)
+    local.accounts.set(TENANT_A, "proof")
+    await local.sync.signedIn(TENANT_A)
+    if (scenario === "mixed") local.preferences.set({ retentionDays: 150 })
+    if (scenario === "alerts") {
+      const [channel] = seedRecords(local.notifications, DOMAINS.notificationChannels, TENANT_A, rule.channels)
+      seedRecords(local.notifications, DOMAINS.notificationRules, TENANT_A, [{ ...rule, channelIds: [channel!.id] }])
+    } else local.scheduler.set({ tenantId: TENANT_A, ...schedule, time: "17:33" })
+    local.sync.localChanged()
+    await vi.advanceTimersByTimeAsync(8000)
+    expect(fetch).toHaveBeenCalledTimes(3)
+    const tenant = scenario === "alerts" ? { notifications: { rules: [{ title: rule.title }] } } : { schedule: { time: "17:33" } }
+    expect(JSON.parse(String(fetch.mock.calls[2]?.[1]?.body))).toMatchObject({
+      expectedRevision: 3, settings: { app: { preferences: { retentionDays: 180 } }, tenant },
+    })
+    expect(local.capture(TENANT_A).tenant).toMatchObject(tenant)
+    expect(local.sync.state(TENANT_A).phase).toBe(scenario === "second conflict" ? "error" : "synced")
+    if (scenario === "mixed") expect(local.sync.state(TENANT_A).notice).toContain("backup retention")
+    if (scenario !== "second conflict") expect(local.preferences.get().retentionDays).toBe(180)
   })
 
   it("keeps local edits and the last good revision during a failed push and retries it", async () => {
@@ -577,6 +632,23 @@ describe("hosted sync", () => {
     expect(local.sync.state(TENANT_A).otherScheduleOwnerSince).toBeUndefined()
   })
 
+  it.each([false, true])("starts at the next future slot after takeover (conflict: %s)", async retry => {
+    const fetch = vi.fn<typeof globalThis.fetch>().mockImplementationOnce(async () => read(owned()))
+    if (retry) fetch.mockImplementationOnce(async () => conflict({ ...owned(), app: shared(120).app }, 3))
+    fetch.mockImplementationOnce(async () => written(4)).mockImplementation(async () => read(owned(INSTALL), 4))
+    const local = signedInProfile(fetch)
+    local.accounts.set(TENANT_A, "proof")
+    await local.sync.signedIn(TENANT_A)
+    local.advance()
+    await local.sync.claimSchedule(TENANT_A)
+    await local.scheduler.tick()
+    expect(local.run).not.toHaveBeenCalled()
+    expect(local.scheduler.list()[0]?.nextRunAt).toBe("2026-12-14T03:00:00.000Z")
+    local.advance("2026-12-14T03:01:00Z")
+    await local.scheduler.tick()
+    expect(local.run).toHaveBeenCalledTimes(1)
+  })
+
   it("retries a takeover once against the latest settings without overwriting other edits", async () => {
     const latest = { ...owned(), app: shared(180).app }
     const fetch = vi.fn<typeof globalThis.fetch>()
@@ -770,7 +842,7 @@ it.each(["quit", "offline", "offline start", "conflict"])("preserves a pending p
   let revision = 7
   const fetch = vi.fn<typeof globalThis.fetch>(async (_url, init) => {
     const request = JSON.parse(String(init?.body))
-    if (request.action === "read") return read(owned(INSTALL), revision)
+    if (request.action === "read") return read({ ...owned(INSTALL), app: shared(revision === 7 ? 90 : 180).app }, revision)
     if (offline) throw new Error("Offline")
     return written(++revision)
   })
@@ -788,16 +860,12 @@ it.each(["quit", "offline", "offline start", "conflict"])("preserves a pending p
   fetch.mockClear()
   if (scenario === "conflict") revision++
   await coldStart(local, fetch).signedIn(TENANT_A)
-  if (scenario === "conflict") {
-    expect(fetch).toHaveBeenCalledTimes(1)
-    expect(local.applied).toHaveBeenLastCalledWith(expect.objectContaining({ reason: "conflict" }))
-  } else {
-    expect(local.scheduler.stored()[0]?.enabled).toBe(false)
-    expect(JSON.parse(String(fetch.mock.calls[1]?.[1]?.body))).toMatchObject({
-      action: "write", expectedRevision: 7, settings: { tenant: { schedule: { enabled: false } } },
-    })
-  }
-  expect(JSON.parse(local.store.get(`hostedSettings.snapshot.${TENANT_A}`)!)).toMatchObject({ pending: false, revision: 8 })
+  expect(local.scheduler.stored()[0]?.enabled).toBe(false)
+  if (scenario === "conflict") expect(local.preferences.get().retentionDays).toBe(180)
+  expect(JSON.parse(String(fetch.mock.calls[1]?.[1]?.body))).toMatchObject({
+    action: "write", expectedRevision: scenario === "conflict" ? 8 : 7, settings: { tenant: { schedule: { enabled: false } } },
+  })
+  expect(JSON.parse(local.store.get(`hostedSettings.snapshot.${TENANT_A}`)!)).toMatchObject({ pending: false, revision })
 })
 
 describe("closed-app tick after a cold start", () => {

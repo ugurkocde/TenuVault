@@ -226,7 +226,7 @@ describe("tenant trials", () => {
     await connect(license)
     response = body => Response.json({ reason: body.action === "activate" ? "tenant_not_licensed" : "expired" }, { status: 403 })
     await license.refreshAll()
-    expect(license.status([tenant]).tenants[0]).toMatchObject({ activated: false, coverageEnded: true, entitled: false })
+    expect(license.status([tenant]).tenants[0]).toMatchObject({ activated: false, coverageEnded: true, entitled: false, message: "The trial for this tenant has ended." })
   })
   it.each([10, 16])("extends during or after the trial (%s days)", async days => {
     const license = service()

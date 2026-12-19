@@ -93,6 +93,11 @@ function Test-WorkerStdio {
         $probe.Dispose()
     }
 }
+function Wait-LockRemoved([string]$Path, [string]$Message) {
+    # A scanner can hold the file for a moment after the installer closed and deleted it.
+    for ($i = 0; $i -lt 50 -and (Test-Path -LiteralPath $Path); $i++) { Start-Sleep -Milliseconds 100 }
+    if (Test-Path -LiteralPath $Path) { throw $Message }
+}
 function Show-StartupDiagnostics {
     # Never print service state, raw event messages, Chromium stderr or the contents of memory dumps.
     $ErrorActionPreference = 'Continue'
@@ -135,10 +140,13 @@ function Show-StartupDiagnostics {
 try {
     Copy-Item -LiteralPath "$PSScriptRoot\older\win-unpacked" -Destination $install -Recurse
     if (Test-Path "$bin\worker.cjs") { throw 'Unexpected standalone worker' }
+    $lockPath = Join-Path $env:ProgramFiles 'TenuVaultBackup.lock'
+    [IO.File]::Open($lockPath, 'OpenOrCreate', 'ReadWrite', 'None').Dispose()
     # Removing a partial installation must work without an SCM registration.
     [void](New-Item $serviceBin -ItemType Directory)
     Copy-Item "$bin\TenuVault.Service.exe" $serviceBin
     & "$bin\Install-TenuVaultService.ps1" -TenantId $id -Remove
+    Wait-LockRemoved $lockPath 'Stale installer lock survived removal'
     if (Test-Path $serviceBin) { throw 'Partial installation survived removal' }
     if ($env:GITHUB_ACTIONS -eq 'true') {
         Test-WorkerStdio
@@ -170,7 +178,9 @@ try {
         if ($LASTEXITCODE) { throw 'Cannot reset config fixture' }
     }
     Remove-Item -LiteralPath $folder -Recurse -Force
+    [IO.File]::Open($lockPath, 'OpenOrCreate', 'ReadWrite', 'None').Dispose()
     & "$bin\Install-TenuVaultService.ps1" -TenantId $id -OperatorGroup $admins -SecondaryFolder "$data\TestCopies"
+    Wait-LockRemoved $lockPath 'Stale installer lock survived installation'
     $hostLog = Get-Content -LiteralPath "$data\Logs\host-startup.log" -Raw
     $workerLog = Get-Content -LiteralPath "$data\Logs\worker-startup.log" -Raw
     if ($hostLog -notmatch '(?s)worker pipe created.*worker connected.*worker PID verified.*send key.* ready' -or

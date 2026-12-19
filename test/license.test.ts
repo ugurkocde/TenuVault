@@ -1163,6 +1163,19 @@ describe("LicenseService organization licenses", () => {
     expect(status.tenants[0]).toMatchObject({ entitled: true, source: "tenant", displayKey: "****ABCDEF", shared: null })
   })
 
+  it("adds a sixth organization installation on Community and retries when a slot is free", async () => {
+    answer = () => denied("install_limit")
+    const license = service()
+    await expect(license.checkNewTenant(TENANT)).resolves.toBe("community")
+    expect(license.status([TENANT]).tenants[0]).toMatchObject({
+      entitled: false, activated: false, plan: "community", message: expect.stringContaining("5 active installations"),
+    })
+    await expect(license.checkNewTenant(TENANT_B)).rejects.toThrow(/Community/)
+    answer = () => granted("act-org", { source: "tenant" })
+    await expect(license.requireEntitlement(TENANT, { retry: true })).resolves.toBe("pro")
+    expect(license.status([TENANT]).tenants[0]).toMatchObject({ entitled: true, source: "tenant", message: null })
+  })
+
   it("uses Community, without a tenant message, when the tenant has no organization license", async () => {
     answer = () => denied("tenant_not_licensed")
     const license = service()

@@ -55,7 +55,7 @@ afterEach(async () => {
   vi.unstubAllGlobals()
 })
 
-async function fixture(history?: (request: Request) => Promise<Response>, extraItem = false) {
+async function fixture(history?: (request: Request) => Promise<Response>, extraItem = false, backupSnapshot: (value: string) => object = snapshot) {
   let tenants = [TENANT_A, TENANT_B]
   const plans = new Map<string, Plan>([[TENANT_A, "pro"], [TENANT_B, "community"]])
   const activity = new McpActivity()
@@ -155,7 +155,7 @@ async function fixture(history?: (request: Request) => Promise<Response>, extraI
         }
         return Response.json(data)
       }
-      if (path.endsWith(`/${id}/${FOLDER}/Example policy.json`)) return Response.json(snapshot(value))
+      if (path.endsWith(`/${id}/${FOLDER}/Example policy.json`)) return Response.json(backupSnapshot(value))
     }
     return new Response(null, { status: 404 })
   }
@@ -356,6 +356,22 @@ describe("MCP read tool integration", () => {
     latest = OLD
     const stale = await call("what_changed_since_previous", { ...args, cursor })
     expect(stale.structuredContent).toMatchObject({ status: 409, error: expect.stringContaining("Restart without a cursor") })
+  })
+
+  it.each(["description", "settings[0].description", "Redacted settings"])("reports %s in both backup comparisons", async field => {
+    const { call } = await fixture(undefined, false, value => ({
+      id: ITEM_ID, displayName: "Example policy",
+      ...(field === "description" ? { description: value } : field === "Redacted settings"
+        ? { scriptContent: value } : { settings: [{ description: value }] }),
+    }))
+    const args = { tenantId: TENANT_A, folder: FOLDER }
+    for (const result of [
+      await call("diff_backups", { ...args, baseBackupId: OLD, targetBackupId: CURRENT }),
+      await call("what_changed_since_previous", args),
+    ]) {
+      expect(result.structuredContent).toMatchObject({ changes: [{ change: "modified", fields: [{ field }], fieldsTruncated: false }] })
+      if (field === "Redacted settings") expect(JSON.stringify(result.structuredContent?.changes)).not.toMatch(/before|after/)
+    }
   })
 
   it("searches the latest complete backup and compares past snapshots with optional attribution", async () => {

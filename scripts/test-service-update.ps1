@@ -20,6 +20,17 @@ foreach ($sid in @('S-1-1-0','S-1-5-11','S-1-5-4','S-1-5-32-545','S-1-5-32-546',
     try { Assert-OperatorGroup $sid } catch { $rejected = $_.Exception.Message -like 'Choose a dedicated*' }
     if (!$rejected) { throw "Accepted broad operator group $sid" }
 }
+if ($env:OS -eq 'Windows_NT') {
+    $expected = Get-AuthenticodeSignature -LiteralPath $installer
+    Assert-SamePublisher $expected (Get-UpdateSignature $installer)
+}
+$timedOut = $false
+try { Get-UpdateSignature $installer 1 } catch { $timedOut = $_.Exception.Message -like '*signature check timed out*' }
+if (!$timedOut) { throw 'The signature check did not enforce its deadline.' }
+function Get-UpdateSignature([string]$LiteralPath) {
+    if ($stallCheck) { throw 'Service update signature check timed out. Retry the update.' }
+    Get-AuthenticodeSignature -LiteralPath $LiteralPath
+}
 $unsigned = @{ Status='NotSigned' }
 $signed = @{ Status='Valid'; SignerCertificate=@{ Subject='CN=Publisher'; Thumbprint='old' } }
 $renewed = @{ Status='Valid'; SignerCertificate=@{ Subject='CN=Publisher'; Thumbprint='new' } }
@@ -107,6 +118,9 @@ try {
     $second = '0.7.0-nightly.20261217125250'
     Set-TestPackage $app $installedHost $first
     $signature = $renewed
+    $stallCheck = $true
+    Test-Update $second $first 'failed' ''
+    $stallCheck = $false
     $badHost = $true
     Test-Update $second $first 'failed' ''
     $badHost = $false

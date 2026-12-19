@@ -1896,6 +1896,7 @@ async function bootstrap(): Promise<void> {
   })
   // Settings files are built, read and applied here; the renderer only chooses which items to apply.
   const settingsTransfer = new SettingsTransfer({
+    activeProfiles: () => connections.activeProfiles(),
     store: appStore,
     preferences,
     notifications: featureDeps,
@@ -1912,11 +1913,11 @@ async function bootstrap(): Promise<void> {
       pause: (input) => { scheduler.set(input) },
       // The plan rule of the schedule settings, checked as an enabled schedule so a paused one gets it too;
       // the reviewed values are then saved as they are.
-      set: (input, hosted) => {
+      set: (input, hosted, takeover) => {
         if (!hosted && input.enabled) hostedSettings.assertLocalSchedule(input.tenantId)
         const current = scheduler.stored().find((schedule) => schedule.tenantId === input.tenantId.toLowerCase())
         prepareScheduleInput({ ...input, enabled: true }, license.plan(input.tenantId), current)
-        return scheduler.set(input)
+        return scheduler.set(input, takeover)
       },
     },
     hostedAccess: {
