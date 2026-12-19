@@ -16,7 +16,6 @@ import { retentionPeriod as days, retentionWarning, shorterRetention } from "../
 import type { AppearanceSetting, SettingsExportOptions, SetupConnection, SetupStorage, TransferApplyResult, TransferGroup, TransferItem, TransferPreview } from "../../shared/settings-transfer"
 import { describeSchedule as describeRecurrence, isCommunitySchedule, normalizeSchedule, sameRecurrence } from "../../shared/schedule-slots"
 import { HostedSettingsError, record, scheduleOwner } from "../hosted-settings/client"
-import { BrandingError } from "../pdf-branding"
 import type { FeatureDeps } from "../features/deps"
 import { exportHostedNotifications, exportNotifications, notificationImportItems } from "./notifications"
 import type { KeyValueStore } from "../storage/secure-store"
@@ -31,7 +30,6 @@ import { parseSettingsFile, writeSettingsFile, type SettingsFile, type SettingsF
 
 /** Preferences a settings file carries. Dismissed notices and one-time notes stay on each computer. */
 const EXPORTED_PREFERENCES = ["retentionDays", "keepRunningInTray", "startAtLogin", "autoUpdate", "nightlyUpdates"] as const
-const HOSTED_PREFERENCES = ["retentionDays", "keepRunningInTray", "autoUpdate"] as const
 type ExportedPreference = (typeof EXPORTED_PREFERENCES)[number]
 
 /** Where the tray icon lives, as the Settings labels name it. */
@@ -343,12 +341,12 @@ export class SettingsTransfer {
     return writeSettingsFile({ exportedAt: this.now().toISOString(), appVersion: this.deps.appVersion, ...(app && { app }), tenants: exported })
   }
 
-  exportHosted(tenantId: string, appearance: AppearanceSetting): HostedSettingsDocument {
+  exportHosted(tenantId: string): HostedSettingsDocument {
     const here = this.localTenants().find((entry) => entry.tenantId === tenantId)
     const storage = fileConnection(here, { tenantId, unknown: [] })?.storage
     const { tenantId: _tenantId, ...schedule } = scheduleConfig(this.deps.schedules.list().find((entry) => entry.tenantId === tenantId)) ?? {}
     return {
-      app: this.exportApp(appearance, true),
+      app: { preferences: { retentionDays: this.deps.preferences.get().retentionDays } },
       tenant: {
         ...this.exportTenantSettings(tenantId),
         storage: storage?.kind === "azure" ? storage : null,
@@ -395,29 +393,8 @@ export class SettingsTransfer {
     const input = document.app
     const tenantInput = document.tenant
     const pref = input.preferences
-    let branding = input.pdfBranding
-    try {
-      if (branding !== undefined && branding !== null) {
-        const known = isObject(branding) ? pick(branding, BRANDING_FIELDS) : branding
-        branding = this.deps.branding.prepare ? this.deps.branding.prepare(known) : this.deps.branding.validate(known)
-      }
-    } catch (error) {
-      if (error instanceof BrandingError) throw new InvalidHostedDocument(NOT_VALID)
-      throw error
-    }
-    const app = {
-      preferences: isObject(pref) ? {
-        ...pick(pref, ["retentionDays", "keepRunningInTray"]),
-        ...((!this.deps.autoUpdateManaged() || typeof pref.autoUpdate === "boolean") && pick(pref, ["autoUpdate"])),
-      } : pref,
-      appearance: input.appearance,
-      pdfBranding: branding,
-    }
-    const candidateApp = {
-      ...app,
-      ...(isObject(app.preferences) && this.deps.autoUpdateManaged() && { preferences: pick(app.preferences, ["retentionDays", "keepRunningInTray"]) }),
-      ...(app.pdfBranding === null && { pdfBranding: undefined }),
-    }
+    // Older shared documents can include local preferences and branding.
+    const app = { preferences: isObject(pref) ? pick(pref, ["retentionDays"]) : pref }
     const tenant: SettingsFileTenant = {
       tenantId, unknown: [],
       services: tenantInput.services,
@@ -441,7 +418,7 @@ export class SettingsTransfer {
       tenantId, unknown: [], schedule: { ...schedule, enabled: schedule.enabled && !remoteOwner && !cloud?.linked },
     }, here ?? { tenantId, name: "", clientId: "", storage: null }, null, true, claim || takeover) : []
     const candidates = [
-      ...this.appItems(candidateApp, appearance, [], tenantId).map((candidate) => ({ ...candidate, group: "app" })),
+      ...this.appItems(app, appearance, [], tenantId).map((candidate) => ({ ...candidate, group: "app" })),
       ...[...this.tenantItems(tenant, null, null, true), ...scheduleItems].map((candidate) => ({ ...candidate, group: tenantId })),
     ]
     if (candidates.some(({ item }) => item.status === "blocked" && !item.feature)) throw new InvalidHostedDocument(NOT_VALID)
@@ -491,7 +468,6 @@ export class SettingsTransfer {
           result.items.push({ id: item.id, group, label: item.label, outcome: "skipped", message: scheduleBlock })
           continue
         }
-        // Hosted documents retain profile settings for round trips. Only retention can change here.
         if (group === "app" && item.id !== "app:retentionDays") continue
         // A different tenant may have changed the profile while access checks were in flight.
         if (item.id === "app:retentionDays" && typeof sharedDays === "number" && shorterRetention(this.deps.preferences.get().retentionDays, sharedDays)) continue
@@ -617,11 +593,11 @@ export class SettingsTransfer {
     return { app, tenantIds: [...new Set(tenantIds.map((id) => id.toLowerCase()))], connection, appearance: isAppearance(appearance) ? appearance : "system" }
   }
 
-  private exportApp(appearance: AppearanceSetting, hosted = false): Record<string, unknown> {
-    const values = hosted ? this.deps.preferences.get() : this.deps.preferences.saved()
-    const preferences = pick(values as Record<string, unknown>, hosted ? HOSTED_PREFERENCES : EXPORTED_PREFERENCES)
+  private exportApp(appearance: AppearanceSetting): Record<string, unknown> {
+    const values = this.deps.preferences.saved()
+    const preferences = pick(values as Record<string, unknown>, EXPORTED_PREFERENCES)
     const branding = this.deps.branding.get()
-    return { preferences, appearance, ...((hosted || branding) && { pdfBranding: branding }) }
+    return { preferences, appearance, ...(branding && { pdfBranding: branding }) }
   }
 
   private exportTenantSettings(tenantId: string) {

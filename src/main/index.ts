@@ -1987,7 +1987,7 @@ async function bootstrap(): Promise<void> {
       return account ? JSON.stringify([account.clientId, account.homeAccountId]) : null
     },
     identity: (tenant, current) => license.hostedSettingsIdentity(tenant, current),
-    capture: (tenant) => settingsTransfer.exportHosted(tenant, getAppearance()),
+    capture: (tenant) => settingsTransfer.exportHosted(tenant),
     linkedCloud: (tenant) => settingsTransfer.linkedCloud(tenant),
     prepare: async (tenant, settings, installId, claim, alternate, takeover) => {
       try {

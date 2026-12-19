@@ -110,7 +110,7 @@ export function HostedSettingsCard({ active, requestedTenant }: { active: boolea
             <section className="space-y-2 rounded-xl border px-4 py-3">
               <h3 className="text-sm font-semibold">Hosted by TenuVault</h3>
               <p className="text-sm text-muted-foreground"><strong>Optional and off by default for each tenant.</strong> TenuVault checks for shared settings at sign-in. The first upload happens after an admin turns on sharing.</p>
-              <p className="text-sm text-muted-foreground">Settings apply automatically when a Global Administrator or Intune Administrator signs in to the same tenant, including on a new device. Shorter retention periods require your approval. Turn off the switch to stop syncing in this profile.</p>
+              <p className="text-sm text-muted-foreground">Tenant settings and backup retention sync automatically when a Global Administrator or Intune Administrator signs in to the same tenant, including on a new device. Shorter retention periods require your approval. Turn off the switch to stop syncing in this profile.</p>
               {tenantId && api ? <>
                 <div className="flex items-center justify-between gap-3">
                   <span className="text-sm font-medium">{SYNC_LABEL}</span>
@@ -159,7 +159,8 @@ export function HostedSettingsCard({ active, requestedTenant }: { active: boolea
           </div>
         </div>
         <ul className="space-y-1 text-sm text-muted-foreground">
-          <li><span className="font-medium text-foreground">Shared.</span> App preferences, PDF branding, services, backup and alert settings, and Azure storage and runbook details.</li>
+          <li><span className="font-medium text-foreground">Shared.</span> Backup retention, services, backup and alert settings, and Azure storage and runbook details.</li>
+          <li><span className="font-medium text-foreground">On this computer.</span> Appearance, PDF branding, automatic updates and whether TenuVault keeps running in the background.</li>
           <li><span className="font-medium text-foreground">Excluded.</span> Backup contents, keys, credentials, alert addresses and secrets, local paths, start at login, and nightly builds.</li>
           <li>TenuVault stores these settings in Ireland (EU) and can read them.</li>
         </ul>

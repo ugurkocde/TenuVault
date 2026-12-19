@@ -546,7 +546,9 @@ export class HostedSettingsSync {
         else if (claim || !scheduleOwner(tenant.scheduleOwner)) {
           tenant.scheduleOwner = { installId: identity.installId, since: new Date().toISOString() }
         }
-        return { ...document, tenant }
+        // Old snapshots and raw claim retries can still carry profile-wide settings.
+        const days = retention(document)
+        return { app: days === undefined ? {} : { preferences: { retentionDays: days } }, tenant }
       }
       const mergePending = async (server: HostedSettingsDocument, revision: number, updatedAt: string, claim = false) => {
         if (!entry.base) throw new HostedSettingsError("local", "Shared settings changed. Save a copy of your edits, then turn sync off and on to review the shared settings.")

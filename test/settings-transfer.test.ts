@@ -113,7 +113,7 @@ describe("settings file export", () => {
     }]))
     local.preferences.set({ startAtLogin: true, nightlyUpdates: true })
     const options = { app: true, tenantIds: [TENANT], connection: true, appearance: "light" }
-    local.transfer.exportHosted(TENANT, "light")
+    local.transfer.exportHosted(TENANT)
     expect(local.transfer.exportFile(options)).toEqual(`${JSON.stringify({
       kind: "tenuvault-settings",
       schemaVersion: 1,

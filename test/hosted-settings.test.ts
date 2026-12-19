@@ -82,7 +82,7 @@ function profile(managed = false) {
     plan, store, preferences, modules, scopes, schedules, branding, notifications, transfer, access, scheduler, run, skipped,
     gate: (check: typeof mayRun) => { mayRun = check },
     advance: (at = "2026-12-07T04:00:00Z") => { now = new Date(at) },
-    capture: (id: string) => transfer.exportHosted(id, appearance),
+    capture: (id: string) => transfer.exportHosted(id),
     prepare: async (id: string, input: HostedSettingsDocument, installId: string, claim?: boolean, alternate?: boolean, takeover?: boolean) => {
       try {
         const apply = await transfer.prepareHosted(id, input, appearance, installId, claim, alternate, takeover)
@@ -217,7 +217,7 @@ describe("hosted sync", () => {
     local.branding.set({ companyName: "Local" })
     await local.sync.signedIn(TENANT_A)
     expect(local.branding.get()).toEqual({ companyName: "Local" })
-    expect(local.capture(TENANT_A).app.appearance).toBe("system")
+    expect(local.capture(TENANT_A).app).toEqual({ preferences: { retentionDays: local.preferences.get().retentionDays } })
     expect(local.preferences.get()).toMatchObject({ retentionDays: 365, keepRunningInTray: true, autoUpdate: true })
   })
 
@@ -241,7 +241,7 @@ describe("hosted sync", () => {
     expect(local.modules.selection(TENANT_A).services).toContain("conditionalAccess")
     expect(local.modules.selection(TENANT_B).services).not.toContain("conditionalAccess")
     expect(local.scopes.get(TENANT_A).scope.excluded).toEqual(["DeviceConfigurations"])
-    expect(local.capture(TENANT_A).app.appearance).toBe("system")
+    expect(local.capture(TENANT_A).app).toEqual({ preferences: { retentionDays: local.preferences.get().retentionDays } })
     expect(local.branding.get()).toBeNull()
     expect(local.schedules.set).not.toHaveBeenCalled()
     expect(local.store.get("renderer.tenuvault_tenants")).toBeNull()
@@ -516,15 +516,15 @@ describe("hosted sync", () => {
     expect(JSON.parse(String(fetch.mock.calls[1]?.[1]?.body))).toMatchObject({ action })
   })
 
-  it("rejects a structurally valid but undecodable logo before applying preferences", async () => {
+  it("ignores a legacy undecodable logo and applies retention", async () => {
     // Structurally valid JPEG with a frame header. The injected logo decoder rejects its bytes.
     const jpeg = Buffer.from("ffd8ffc0000b080001000101011100", "hex")
     const settings = shared()
     settings.app.pdfBranding = { companyName: "Example branding", logo: { dataUrl: `data:image/jpeg;base64,${jpeg.toString("base64")}` } }
     const local = profile()
-    const before = local.preferences.get()
-    await expect(local.prepare(TENANT_A, settings, INSTALL)).rejects.toMatchObject({ kind: "invalid" })
-    expect(local.preferences.get()).toEqual(before)
+    const apply = await local.prepare(TENANT_A, settings, INSTALL)
+    expect(apply().settings.app).toEqual({ preferences: { retentionDays: 90 } })
+    expect(local.preferences.get().retentionDays).toBe(90)
     expect(local.branding.get()).toBeNull()
   })
 
@@ -682,7 +682,7 @@ describe("hosted sync", () => {
     await local.sync.signedIn(TENANT_A)
     await local.sync.claimSchedule(TENANT_A)
     expect(JSON.parse(String(fetch.mock.calls[2]?.[1]?.body))).toMatchObject({
-      expectedRevision: 3, settings: { app: latest.app, tenant: { scheduleOwner: { installId: INSTALL } } },
+      expectedRevision: 3, settings: { app: { preferences: { retentionDays: 180 } }, tenant: { scheduleOwner: { installId: INSTALL } } },
     })
     expect(local.scheduler.stored()[0]?.enabled).toBe(true)
   })
@@ -749,6 +749,7 @@ describe("hosted sync", () => {
     const payload = JSON.parse(String(fetch.mock.calls[2]?.[1]?.body))
     expect(payload).toMatchObject({ publicClientProof: "b-proof", expectedRevision: 5, settings: { app: { preferences: { retentionDays: 110 } },
       tenant: { services: { conditionalAccess: { enabled: true } } } } })
+    expect(payload.settings.app).toEqual({ preferences: { retentionDays: 110 } })
     expect(payload.settings.tenant.backupScope).toBeUndefined()
     expect(payload.settings.tenant.notifications).toBeUndefined()
   })
@@ -794,7 +795,7 @@ describe("shared retention", () => {
     local.sync.localChanged()
     await vi.advanceTimersByTimeAsync(3000)
     const writes = fetch.mock.calls.map(([, init]) => JSON.parse(String(init?.body))).filter(({ action }) => action === "write")
-    expect(writes.map(({ settings }) => settings.app.preferences.retentionDays).sort()).toEqual([30, 365])
+    expect(writes).toEqual([])
   })
 
   it("remembers Keep my period across two tenants and restarts until either period changes", async () => {
@@ -1071,7 +1072,7 @@ describe("shared schedule checks", () => {
     expect(local.sync.state(TENANT_A).needsAccess?.storage?.unconfirmed?.length).toBeTruthy()
     // An unrelated edit cannot be uploaded during a short outage.
     offline = true
-    local.preferences.set({ keepRunningInTray: true })
+    local.preferences.set({ retentionDays: 180 })
     local.sync.localChanged()
     await vi.advanceTimersByTimeAsync(2_000)
     expect(local.sync.state(TENANT_A).phase).toBe("error")
@@ -1080,7 +1081,7 @@ describe("shared schedule checks", () => {
     local.access.storage.mockReset()
     local.advance()
     await local.scheduler.tick()
-    expect(writes.at(-1)?.app.preferences).toMatchObject({ keepRunningInTray: true })
+    expect(writes.at(-1)?.app).toEqual({ preferences: { retentionDays: 180 } })
     expect(local.access.storage).toHaveBeenCalled()
     expect(local.sync.state(TENANT_A).needsAccess).toBeUndefined()
   })

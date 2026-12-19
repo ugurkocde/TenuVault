@@ -251,7 +251,7 @@ Reading, publishing and deleting hosted settings requires an active Microsoft En
 
 Once enabled, eligible admins who sign in to the same tenant automatically receive shared settings unless they have opted out in that profile. This includes the admin who enabled sharing when they sign in on a new device. Each admin still needs their own access to the Azure resources in the shared setup. One TenuVault installation owns the shared desktop schedule. If the connected Windows service schedule is active, sync and file import skip enabling a personal schedule. Pause the service schedule first to switch to personal backups.
 
-Sync applies tenant settings automatically. Appearance, PDF branding, automatic updates and the keep-running preference can be uploaded, but each profile keeps its own values. To change these preferences from a file, review and apply them under **Import and export**.
+Sync shares tenant settings and backup retention. Appearance, PDF branding, automatic updates and the keep-running preference stay on each computer. To change these preferences from a file, review and apply them under **Import and export**.
 
 If you quit before an edit uploads, TenuVault tries again at the next sign-in. TenuVault combines changes to different settings and retries once. If another admin changed the same setting, their value stays in place. The sync card names the change that was not shared.
 
@@ -263,7 +263,7 @@ When another computer takes over, the shared schedule turns off, or cloud backup
 
 Turning sync off leaves local scheduling available unless another computer owns the shared schedule. If another admin has removed the schedule, select **Check schedule owner** under **Settings** > **Import and export** to refresh ownership while sync stays off. To take over, turn sync back on and select **Run the schedule here instead**. This computer starts with the next future slot and skips slots from before the takeover. If you confirmed **Use a different storage account anyway**, the local schedule runs separately.
 
-Sync shares retention, keep-running and automatic update preferences, appearance, PDF branding (including logo and text), services, backup scope and schedule, alert rules and display settings, and Azure storage and runbook configuration. The Azure details can include resource names, subscription IDs and the tenant ID in the runbook configuration. Backup contents, credentials and keys, alert destination addresses and secrets, local paths, start at login and nightly builds are excluded.
+Sync shares retention, services, backup scope and schedule, alert rules and display settings, and Azure storage and runbook configuration. The Azure details can include resource names, subscription IDs and the tenant ID in the runbook configuration. Backup contents, credentials and keys, alert destination addresses and secrets, local paths, start at login and nightly builds are excluded.
 
 TenuVault stores the shared settings in its Supabase database in Ireland (EU, AWS eu-west-1). The TenuVault service can read them. [See the exact data sent and stored](/security/data-flows/#hosted-settings-sync).
 
