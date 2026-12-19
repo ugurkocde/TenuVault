@@ -150,6 +150,33 @@ function Compare-AppVersion([string]$Left, [string]$Right) {
     if (!$a.Pre.Length -or !$b.Pre.Length) { return $b.Pre.Length - $a.Pre.Length }
     return $a.Pre.Length - $b.Pre.Length
 }
+# Run the signature provider out of process so a stalled trust check can be stopped.
+function Get-UpdateSignature([string]$LiteralPath, [int]$TimeoutMs = 60000) {
+    $command = {
+        $ErrorActionPreference = 'Stop'
+        $signature = Get-AuthenticodeSignature -LiteralPath $env:TV_SIGNATURE_PATH
+        $result = @{ Status=[string]$signature.Status; SignerCertificate=@{ Subject=$signature.SignerCertificate.Subject } }
+        if (!$signature.SignerCertificate) { $result.SignerCertificate = $null }
+        [Console]::Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes(($result | ConvertTo-Json -Compress))))
+    }
+    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command.ToString()))
+    $shell = if ($PSVersionTable.PSEdition -eq 'Desktop') { 'powershell.exe' } elseif ($IsWindows) { 'pwsh.exe' } else { 'pwsh' }
+    $info = [Diagnostics.ProcessStartInfo]::new((Join-Path $PSHOME $shell), "-NoProfile -NonInteractive -EncodedCommand $encoded")
+    $info.UseShellExecute = $false
+    $info.CreateNoWindow = $true
+    $info.RedirectStandardOutput = $true
+    $info.EnvironmentVariables['TV_SIGNATURE_PATH'] = $LiteralPath
+    $check = [Diagnostics.Process]::Start($info)
+    try {
+        $output = $check.StandardOutput.ReadToEndAsync()
+        if (!$check.WaitForExit($TimeoutMs)) {
+            if (!$check.HasExited) { $check.Kill() }
+            throw 'Service update signature check timed out. Retry the update.'
+        }
+        if ($check.ExitCode -ne 0) { throw 'Service update signature check failed.' }
+        return [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($output.Result)) | ConvertFrom-Json
+    } finally { $check.Dispose() }
+}
 function Get-AppVersion([string]$AppPath, [string]$ServicePath, $Publisher) {
     Assert-ProtectedPath $ServicePath
     Assert-SamePublisher $Publisher (Get-AuthenticodeSignature -LiteralPath $ServicePath)
@@ -283,7 +310,7 @@ function Invoke-TenantUpdate([Guid]$TenantId) {
             $current = Join-Path $bin 'app\TenuVault.exe'
             Assert-ProtectedPath (Join-Path $bin 'app')
             Assert-ProtectedPath $current
-            $installedPublisher = Get-AuthenticodeSignature -LiteralPath $current
+            $installedPublisher = Get-UpdateSignature -LiteralPath $current
             Assert-SamePublisher $installedPublisher $publisher
             $installed = Get-AppVersion $current (Join-Path $bin 'TenuVault.Service.exe') $installedPublisher
         }
@@ -393,7 +420,10 @@ function Install-OrRemoveService {
 
 if (!$Remove) { Assert-InstallPath }
 # Serialize task, manual changes and last-service removal across Windows sessions.
-$lock = [IO.FileStream]::new((Join-Path $programFiles 'TenuVaultBackup.lock'), 'OpenOrCreate', 'ReadWrite', 'None', 1, 'DeleteOnClose')
+$lockPath = Join-Path $programFiles 'TenuVaultBackup.lock'
+# Windows refuses deletion while another installer holds the exclusive file handle.
+if (!$UpdateAll -and !$Update) { [IO.File]::Delete($lockPath) }
+$lock = [IO.FileStream]::new($lockPath, 'OpenOrCreate', 'ReadWrite', 'None', 1, 'DeleteOnClose')
 try {
     if ($UpdateAll) {
         $failed = $false

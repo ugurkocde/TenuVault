@@ -135,10 +135,13 @@ function Show-StartupDiagnostics {
 try {
     Copy-Item -LiteralPath "$PSScriptRoot\older\win-unpacked" -Destination $install -Recurse
     if (Test-Path "$bin\worker.cjs") { throw 'Unexpected standalone worker' }
+    $lockPath = Join-Path $env:ProgramFiles 'TenuVaultBackup.lock'
+    [IO.File]::Open($lockPath, 'OpenOrCreate', 'ReadWrite', 'None').Dispose()
     # Removing a partial installation must work without an SCM registration.
     [void](New-Item $serviceBin -ItemType Directory)
     Copy-Item "$bin\TenuVault.Service.exe" $serviceBin
     & "$bin\Install-TenuVaultService.ps1" -TenantId $id -Remove
+    if (Test-Path $lockPath) { throw 'Stale installer lock survived removal' }
     if (Test-Path $serviceBin) { throw 'Partial installation survived removal' }
     if ($env:GITHUB_ACTIONS -eq 'true') {
         Test-WorkerStdio
@@ -170,7 +173,9 @@ try {
         if ($LASTEXITCODE) { throw 'Cannot reset config fixture' }
     }
     Remove-Item -LiteralPath $folder -Recurse -Force
+    [IO.File]::Open($lockPath, 'OpenOrCreate', 'ReadWrite', 'None').Dispose()
     & "$bin\Install-TenuVaultService.ps1" -TenantId $id -OperatorGroup $admins -SecondaryFolder "$data\TestCopies"
+    if (Test-Path $lockPath) { throw 'Stale installer lock survived installation' }
     $hostLog = Get-Content -LiteralPath "$data\Logs\host-startup.log" -Raw
     $workerLog = Get-Content -LiteralPath "$data\Logs\worker-startup.log" -Raw
     if ($hostLog -notmatch '(?s)worker pipe created.*worker connected.*worker PID verified.*send key.* ready' -or
