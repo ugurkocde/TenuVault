@@ -81,7 +81,9 @@ export function SharedSetupNotice({ state, tenantId, compact = false, onCheck, o
     <CardContent className="space-y-3 px-3 pb-0 sm:px-4">
       <div role="status" aria-live="polite" className="space-y-1">
         <h4 className="flex items-start gap-2 text-sm font-semibold text-foreground"><KeyRound className="mt-0.5 size-4 shrink-0" aria-hidden="true" />{SHARED_ACCESS_TITLE}</h4>
-        <p className="text-xs text-muted-foreground">{SHARED_ACCESS_PAUSE}</p>
+        <p className="text-xs text-muted-foreground">{state.scheduleUsesValidatedStorage
+          ? "Scheduled backups can use the previously verified storage account. Manual Azure actions still require confirmed access."
+          : SHARED_ACCESS_PAUSE}</p>
       </div>
       {compact ? <Link className="text-sm font-medium underline underline-offset-2" to={`/portal/settings?section=transfer&tenant=${encodeURIComponent(tenantId)}#hosted-settings`}>Open shared settings</Link> : <>
         <dl className="grid gap-2 text-xs">

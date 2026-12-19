@@ -184,7 +184,9 @@ function TenantSchedule({ tenantId, tenantName, tenant: tenantProp, onStorageCha
   const azureBlocked = !!(community && tenant?.resources?.storageAccountName && !tenant.resources.storageAccountName.startsWith(LOCAL_STORAGE_PREFIX))
   const azurePaused = current?.enabled && azureBlocked
   const needsMethod = connectionNeedsMethod(connection) || Boolean(current?.pausedReason?.includes("Choose a sign-in method"))
-  const sharedPause = waiting ? SHARED_ACCESS_PAUSE : ownedElsewhere ? OTHER_SCHEDULE_OWNER : current?.lastSkipped?.reason
+  const sharedPause = waiting
+    ? sharedSetup?.scheduleUsesValidatedStorage ? undefined : SHARED_ACCESS_PAUSE
+    : ownedElsewhere ? OTHER_SCHEDULE_OWNER : current?.lastSkipped?.reason
   const schedulePaused = !!sharedPause
   const otherPaused = !azurePaused && Boolean(current?.enabled && current.pausedReason)
   const effective = useMemo(() => current?.enabled && !azurePaused && !otherPaused && !schedulePaused ? effectiveSchedule(current) : null, [current, azurePaused, otherPaused, schedulePaused])
@@ -252,7 +254,9 @@ function TenantSchedule({ tenantId, tenantName, tenant: tenantProp, onStorageCha
 
         {runnerKind === "azure" ? (
           <CloudBackupSettings tenant={tenant} community={community} cloud={cloud} scopeVersion={scopeVersion} />
-        ) : waiting ? <p role="status" aria-live="polite" className="text-sm text-muted-foreground">{SHARED_ACCESS_PAUSE}</p> : (
+        ) : waiting ? <p role="status" aria-live="polite" className="text-sm text-muted-foreground">
+          {sharedSetup?.scheduleUsesValidatedStorage ? "Confirm Azure access before editing this schedule." : SHARED_ACCESS_PAUSE}
+        </p> : (
         <>
 
         {sharedPause && <NoticeCard tone="warning" summary={sharedPause}

@@ -33,6 +33,7 @@ export const needsSharedAccess = (access?: SharedAccess) =>
   Object.values(access ?? {}).some(check => !!(check?.missing.length || check?.unconfirmed?.length))
 
 export interface SharedSetupState {
+  scheduleUsesValidatedStorage?: boolean
   needsAccess?: SharedAccess
   alternate?: boolean
 }
