@@ -105,13 +105,12 @@ function TenantSchedule({ tenantId, tenantName, tenant: tenantProp, onStorageCha
   const [readerState, setReaderState] = useState<BackupReaderState | null>(null)
   const [connection, setConnection] = useState<TenantConnection | null>(null)
   const [attempted, setAttempted] = useState(false)
-  const [upgradeAttempted, setUpgradeAttempted] = useState(false)
-  const showUpgradeNote = upgradeAttempted && community
+  const keepSaved = current && (!enabled || (checked.schedule && displayed && sameRecurrence(checked.schedule, displayed)))
+  const showUpgradeNote = !keepSaved && requiresScheduleUpgrade(plan, draft)
   const updateDraft = (changes: Partial<ScheduleInput>) => {
     const next = { ...draft, ...changes }
     drafts.set(tenantId, next)
     setEdited(next)
-    setUpgradeAttempted(false)
   }
 
   const loadPrefs = () => {
@@ -146,17 +145,13 @@ function TenantSchedule({ tenantId, tenantName, tenant: tenantProp, onStorageCha
     (enabled && (!checked.schedule || !displayed || !sameRecurrence(checked.schedule, displayed)))
 
   const save = async () => {
-    const keepSaved = current && (!enabled || (checked.schedule && displayed && sameRecurrence(checked.schedule, displayed)))
+    if (showUpgradeNote) return
     const input = keepSaved ? { ...normalizeSchedule(current), enabled } : checked.schedule
     if (!input) {
       setAttempted(true)
       return
     }
     setAttempted(false)
-    if (requiresScheduleUpgrade(plan, input) && !(current && sameRecurrence(current, input))) {
-      setUpgradeAttempted(true)
-      return
-    }
     setSaving(true)
     try {
       await bridge.schedules.set(input)
@@ -305,7 +300,7 @@ function TenantSchedule({ tenantId, tenantName, tenant: tenantProp, onStorageCha
 
         <div className="space-y-2 border-t border-gray-100 pt-4">
           <div className="flex flex-wrap items-center gap-3">
-            <Button disabled={!dirty || saving || (enabled && ownedElsewhere) || schedulesLoading || !!schedulesError || (enabled && !planKnown && !!checked.schedule && !isCommunitySchedule(checked.schedule))} onClick={() => void save()}>
+            <Button disabled={!dirty || showUpgradeNote || saving || (enabled && ownedElsewhere) || schedulesLoading || !!schedulesError || (enabled && !planKnown && !!checked.schedule && !isCommunitySchedule(checked.schedule))} onClick={() => void save()}>
               {saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               Save
             </Button>
@@ -313,7 +308,7 @@ function TenantSchedule({ tenantId, tenantName, tenant: tenantProp, onStorageCha
             {attempted && enabled && checked.error && <p id="schedule-validation" role="alert" className="text-sm text-red-600">{checked.error}</p>}
           </div>
           {showUpgradeNote && <UpgradeNote feature="dailySchedule" tenantId={tenantId} />}
-          {runs.length > 0 && <div className="rounded-2xl bg-gray-50 px-4 py-3 text-xs text-gray-700">
+          {!showUpgradeNote && runs.length > 0 && <div className="rounded-2xl bg-gray-50 px-4 py-3 text-xs text-gray-700">
             <p className="font-medium text-gray-900">{dirty ? "Next runs (preview)" : "Next runs"}</p>
             <RunTimes runs={runs} timeZone={(preview ?? effective)?.timeZone} />
           </div>}
