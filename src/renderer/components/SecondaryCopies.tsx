@@ -48,6 +48,7 @@ function TenantCopies({ id, active }: { id: string; active: boolean }) {
       <p role="status">{state.lastVerified ? "Newest backup · " + state.lastBackup + " · Verified " + new Date(state.lastVerified).toLocaleString() : "No verified copies yet"} · {state.pending} pending</p>
       {!!state.needsAttention && <p role="alert"><strong>Copies are failing, retention is paused.</strong> Copies needing attention after 24 attempts · {state.needsAttention}. Check primary storage access, then retry or discard the unfinished copies.</p>}
       {!!state.failed && <p role="alert">Check primary and destination access. Transfers will retry automatically.</p>}
+      {state.lastObject && <p>Save the recovery index before changing destinations or stopping copies. You can only export it for the current destination.</p>}
       {state.problem && <p role="alert">{state.problem}</p>}
       <div className="flex flex-wrap gap-2">
         {state.lastObject && <Button size="sm" variant="outline" disabled={busy} onClick={() => void run({ action: "index" })}>Save recovery index…</Button>}

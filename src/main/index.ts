@@ -6,7 +6,7 @@ import { reviewStoredCopy } from "./managed-backup/copies"
 import { managedKey, ManagedConnections } from "./managed-backup/client"
 import { parseBackupName } from "../shared/intune/backup-names"
 import { BlobWriter } from "./backup/blob-writer"
-import { DesktopCopies, checkedS3, copyHoldAlerts } from "./managed-backup/desktop"
+import { DesktopCopies, checkedS3, copyHoldAlerts, sameCopyLocation } from "./managed-backup/desktop"
 import { unfinishedCopies, type CopyAction, type CopyLocation, type ManagedAction } from "../shared/managed-backup"
 import { resolveBundledMcpBridgePath, type McpBridgeChannelName } from "./mcp/bridge-path"
 import { mcpIsAllowedInstallDeeplink } from "./mcp/client-detect"
@@ -2838,18 +2838,21 @@ async function bootstrap(): Promise<void> {
     const id = connectedTenant(tenant).toLowerCase()
     if (!isGuid(id)) throw new Error("Connect a tenant first.")
     if (action.action === "status") return copies.status(id)
+    const saveIndex = () => saveRecoveryIndex(mainWindow!, id, false, async before => copies.recoveryPage(id, before), saveLabDownload)
     if (action.action === "index") {
-      await saveRecoveryIndex(mainWindow!, id, false, async before => copies.recoveryPage(id, before), saveLabDownload)
+      await saveIndex()
       return copies.status(id)
     }
     if (action.action === "abandon") {
       const current = copies.config(id)
       if (!current) return copies.status(id)
       const pending = unfinishedCopies(copies.status(id))
+      const offer = !!copies.status(id).lastObject
       const choice = await dialog.showMessageBox(mainWindow!, { type: "warning", title: "Stop secondary copies",
         message: "Discard " + pending + " pending copies for " + id + "?",
         detail: "This removes the encrypted queue from this computer and stops future transfers. Already delivered objects and your primary backups are kept.",
-        buttons: ["Cancel", "Discard and stop"], cancelId: 0, defaultId: 0 })
+        buttons: ["Cancel", "Discard and stop", ...(offer ? ["Save recovery index first…"] : [])], cancelId: 0, defaultId: 0 })
+      if (choice.response === 2) await saveIndex()
       if (choice.response === 1) {
         if (engine.liveRuns(id).length || unfinishedCopies(copies.status(id)) !== pending) throw new Error("The queue changed. Review it again.")
         copies.abandon(id, current.id)
@@ -2894,9 +2897,12 @@ async function bootstrap(): Promise<void> {
     else if (action.action !== "disable") throw new Error("Invalid destination")
     const label = !location ? "Existing copies will be kept." : location.kind === "folder" ? location.root :
       "s3://" + location.bucket + "/" + location.prefix + "\nRegion " + location.region + " · AWS account " + location.owner + (location.kmsKey ? "\n" + location.kmsKey : "")
+    const current = copies.status(id)
+    const offer = current.lastObject && current.location && (!location || !sameCopyLocation(current.location, location))
     const consent = await dialog.showMessageBox(mainWindow!, { type: "warning", title: "Secondary backup destination",
       message: location ? "Send encrypted copies of future complete backups here?" : "Stop sending secondary copies?",
-      detail: "Tenant " + id + "\n" + label + (location ? "\nCreates a small .check file to verify write and read access." : ""), buttons: ["Cancel", location ? "Enable copies" : "Stop copies"], defaultId: 0, cancelId: 0 })
+      detail: "Tenant " + id + "\n" + label + (location ? "\nCreates a small .check file to verify write and read access." : ""), buttons: ["Cancel", location ? "Enable copies" : "Stop copies", ...(offer ? ["Save recovery index first…"] : [])], defaultId: 0, cancelId: 0 })
+    if (consent.response === 2) await saveIndex()
     if (consent.response === 1) {
       if (engine.liveRuns(id).length) throw new Error("Wait for this backup to finish.")
       if (location) await copies.enroll(id, location)
