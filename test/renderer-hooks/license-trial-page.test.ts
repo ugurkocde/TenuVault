@@ -1,4 +1,4 @@
-import { ORGANIZATION_LICENSE_MESSAGE, ORGANIZATION_LICENSE_GUIDANCE } from "../../src/shared/constants"
+import { LICENSE_INSTALL_LIMIT, ORGANIZATION_LICENSE_MESSAGE, ORGANIZATION_LICENSE_GUIDANCE } from "../../src/shared/constants"
 import { act, createElement } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { MemoryRouter } from "react-router-dom"
@@ -286,6 +286,13 @@ describe("License page after a used tenant trial", () => {
   })
   const elsewhere = (overrides: Record<string, unknown> = {}) => used({ trialEndsAt: null, trialRefusal: ORGANIZATION_LICENSE_MESSAGE, trialRefusalPermanent: false, ...overrides })
   const occurrences = (container: HTMLElement, text: string) => container.textContent!.split(text).length - 1
+
+  it("shows a full organization license once without suggesting a different registration", async () => {
+    const container = await render({ ...community, tenantTrialsEnabled: true, tenants: [elsewhere({ message: LICENSE_INSTALL_LIMIT })] })
+    expect(occurrences(container, LICENSE_INSTALL_LIMIT)).toBe(1)
+    expect(container.textContent).not.toMatch(/another app registration|connect the tenant through|start a free trial|Try Pro free/)
+    expect(button(container, "Retry")).toBeTruthy()
+  })
 
   it("explains once that the tenant's license was shared through another app registration, with no trial and no purchase", async () => {
     const container = await render({ ...community, tenantTrialsEnabled: true, tenants: [elsewhere()] })

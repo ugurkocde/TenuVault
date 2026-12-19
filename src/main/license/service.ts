@@ -6,7 +6,7 @@ import { readTenantTrials, TENANT_TRIAL_STATE_KEY, type StoredTenantTrial, type 
 import { CommunityChoicePendingError, CommunityLimitError } from "../../shared/plan-errors"
 import { createHash, createPublicKey, randomUUID, verify, type KeyObject } from "node:crypto"
 import type { LicenseStatus, TenantLicenseStatus } from "../../shared/ipc"
-import { TRIAL_USED_MESSAGE } from "../../shared/constants"
+import { LICENSE_INSTALL_LIMIT, TRIAL_USED_MESSAGE } from "../../shared/constants"
 import { FEATURE_PLAN, type Feature, type Plan } from "../../shared/plans"
 import { networkFailure } from "../api/network-error"
 import type { KeyValueStore } from "../storage/secure-store"
@@ -188,8 +188,7 @@ const REASONS: Record<string, string> = {
   expired: "This license key has expired.",
   tenant_limit:
     "This license already covers its maximum number of tenants. Upgrade, or remove a tenant from TenuVault on the machine that uses it.",
-  install_limit:
-    "This tenant already has 5 active installations. Deactivate one in the app or the customer portal.",
+  install_limit: LICENSE_INSTALL_LIMIT,
   activation_limit:
     "This license has no activations left. Deactivate an installation in the customer portal.",
   activation_mismatch:

@@ -1,5 +1,5 @@
 import { Package } from "lucide-react"
-import { trialName, trialEndWhen, organizationLicenseRefusal } from "../../shared/trial-notices"
+import { trialName, trialEndWhen, installationLimit, organizationLicenseRefusal } from "../../shared/trial-notices"
 import { Button } from "~/components/ui/button"
 import { openCheckout } from "../lib/purchase"
 import { TenantTrialNotices, TrialActions, TrialUsage, TrialChanges, trialEndVisible } from "./TenantTrial"
@@ -272,9 +272,10 @@ function LicenseBanner() {
       const shown = (selectedTenant ?? tenants[0])?.credentials?.tenantId ?? ""
       if (!trialOfferHidden || trialOfferEligible(status, shown, trialOfferHidden)) return null
     }
+    const community = status.tenants.find(t => t.signedIn && !t.entitled && t.plan === "community")
     return (
       <BannerLink tone="neutral" icon={<Sparkles className="h-4 w-4" />} onDismiss={() => void dismiss()} dismissing={dismissing}>
-        {status.tenantTrialsEnabled && status.tenants.some(t => t.signedIn && !t.entitled && organizationLicenseRefusal(t))
+        {installationLimit(community) ? community?.message : organizationLicenseRefusal(community)
           ? "You are on Community, the free plan. This tenant has an organization license that this sign-in cannot use. Open License to see how to use it."
           : <>You are on Community, the free plan. {status.tenantTrialsEnabled ? "Try Pro free with no card or email, or add your license key." : status.trialHealthUnavailable ? "Could not check trial availability. Open License to retry." : "Open License to compare plans or add your license key."}</>}
       </BannerLink>
