@@ -79,7 +79,7 @@ function ChangesText({ backup, first }: { backup: BackupSummary; first: boolean 
   const qualification = unknown ? typesNotCompared(unknown) : "Comparison coverage uncertain"
   if (backup.largeInventory) return (
     <span className="block text-sm leading-5 text-gray-600" title="Compare large inventory on the Drift Detection page.">
-      {backup.changes ? (gap && !hasChanges ? NO_CHANGES_IN_COMPARED_TYPES : `Policies: +${added}, ~${modified}, -${removed}`) : "Policies not compared"}
+      {backup.changes ? (gap && !hasChanges ? NO_CHANGES_IN_COMPARED_TYPES : `Policies: ${added} added, ${modified} modified, ${removed} removed`) : "Policies not compared"}
       {gap && <span className="block">{qualification}</span>}
       <br />Inventory: on demand
     </span>
@@ -90,9 +90,9 @@ function ChangesText({ backup, first }: { backup: BackupSummary; first: boolean 
     <>
       {hasChanges ? (
         <span className="flex flex-wrap gap-x-2">
-          {added > 0 && <span className="text-green-700">+{added}</span>}
-          {modified > 0 && <span className="text-amber-800">~{modified}</span>}
-          {removed > 0 && <span className="text-red-700">-{removed}</span>}
+          {added > 0 && <span className="text-green-700">{added} added</span>}
+          {modified > 0 && <span className="text-amber-800">{modified} modified</span>}
+          {removed > 0 && <span className="text-red-700">{removed} removed</span>}
         </span>
       ) : <span>{NO_CHANGES_IN_COMPARED_TYPES}</span>}
       {gap && <span className="block text-xs font-normal text-gray-600">{qualification}</span>}
@@ -522,12 +522,13 @@ export default function BackupRestorePage() {
                           <div className="flex flex-wrap justify-end gap-2">
                             {backup.profile && <span className="rounded-full bg-muted px-2.5 py-1 text-xs font-medium text-gray-700">{backup.profile}</span>}
                             {backup.type && <span className={cn("rounded-full px-2.5 py-1 text-xs font-medium", backup.type === "scheduled" ? "bg-blue-50 text-blue-700" : "bg-muted text-gray-700")}>{TRIGGER_LABEL[backup.type]}</span>}
-                            {(kind !== "success" || backup.coverage === "incomplete") && <span className={cn("rounded-full px-2.5 py-1 text-xs font-medium", style.badge)}>{statusLabel(backup.status, backup.coverage)}</span>}
+                            <span className={cn("rounded-full px-2.5 py-1 text-xs font-medium", style.badge)}>{statusLabel(backup.status, backup.coverage)}</span>
+                            {kind === "success" && !backup.coverage && <span className="rounded-full bg-muted px-2.5 py-1 text-xs font-medium text-gray-700">Coverage unknown</span>}
                             {backup.untrustedDate && <span className={cn("rounded-full px-2.5 py-1 text-xs font-medium", STATUS_STYLE.warning.badge)} title="This backup has a future date and is kept outside automatic retention.">Untrusted date</span>}
                             {backup.coverage === "incomplete" && <span className="rounded-full bg-muted px-2.5 py-1 text-xs font-medium text-gray-700">Coverage incomplete</span>}
                           </div>
                         </div>
-                        <div className="mt-3 grid grid-cols-2 gap-4 text-sm xl:grid-cols-4">
+                        <div className="mt-3 grid grid-cols-2 gap-4 text-sm xl:grid-cols-[1fr_1fr_1fr_2fr]">
                           <div>
                             <span className="text-xs text-gray-500">Items</span>
                             <p className="mt-0.5 font-medium text-gray-900">{backup.totalPolicies}</p>
@@ -547,6 +548,9 @@ export default function BackupRestorePage() {
                             </div>
                           </div>
                         </div>
+                        <span className="mt-3 inline-block text-sm font-medium text-blue-800 underline underline-offset-4">
+                          {kind === "running" || backup.status === "unavailable" || !backup.totalPolicies ? "View details" : "View details and restore"}
+                        </span>
                       </button>
                     </div>
                   )
