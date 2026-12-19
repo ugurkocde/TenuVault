@@ -842,7 +842,7 @@ it.each(["quit", "offline", "offline start", "conflict"])("preserves a pending p
   let revision = 7
   const fetch = vi.fn<typeof globalThis.fetch>(async (_url, init) => {
     const request = JSON.parse(String(init?.body))
-    if (request.action === "read") return read(owned(INSTALL), revision)
+    if (request.action === "read") return read({ ...owned(INSTALL), app: shared(revision === 7 ? 90 : 180).app }, revision)
     if (offline) throw new Error("Offline")
     return written(++revision)
   })
@@ -861,6 +861,7 @@ it.each(["quit", "offline", "offline start", "conflict"])("preserves a pending p
   if (scenario === "conflict") revision++
   await coldStart(local, fetch).signedIn(TENANT_A)
   expect(local.scheduler.stored()[0]?.enabled).toBe(false)
+  if (scenario === "conflict") expect(local.preferences.get().retentionDays).toBe(180)
   expect(JSON.parse(String(fetch.mock.calls[1]?.[1]?.body))).toMatchObject({
     action: "write", expectedRevision: scenario === "conflict" ? 8 : 7, settings: { tenant: { schedule: { enabled: false } } },
   })

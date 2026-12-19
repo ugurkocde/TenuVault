@@ -72,6 +72,10 @@ it("shows off, syncing, synced and retryable error states for the tenant", async
   const confirm = [...dialog.querySelectorAll("button")].find(node => node.textContent === "Stop sharing")!
   await act(async () => confirm.click())
   expect(bridge.hostedSettings.stopSharing).toHaveBeenCalledWith(TENANT)
+  const notice = "Another admin changed alert rules at the same time. Your change was not shared."
+  act(() => publish({ ...off, enabled: true, sharing: true, phase: "synced", notice }))
+  expect(container.textContent).toContain(notice)
+  expect(container.textContent).not.toContain("Settings in sync")
 })
 
 const storage = { kind: "azure" as const, storageAccountName: "stdemobackups", resourceGroupName: "rg-demo-backup",
