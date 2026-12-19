@@ -570,7 +570,7 @@ async function bootstrap(): Promise<void> {
     })(),
     connectedTenantIds: () => connectedTenantIds(),
   })
-  const checkTrialNotifications = () => runTrialNotificationCheck(() => license.notifyTrials((tenantId, ended, end, canExtend) => notifyTenantTrial(tenantProfile(tenantId)?.name ?? "this tenant", ended, () => { showWindow(); return mainWindow }, end, canExtend)))
+  const checkTrialNotifications = () => runTrialNotificationCheck(() => license.notifyTrials((tenantId, ended, end, canExtend, plan) => notifyTenantTrial(tenantProfile(tenantId)?.name ?? "this tenant", ended, () => { showWindow(); return mainWindow }, end, canExtend, plan)))
   const tallyBackup = trialBackupObserver((tenant, feature) => license.recordTrialUsage(tenant, feature))
   const prepareCoverage = prepareScheduledCoverage(license)
   // License check of the fetch bridge and the backup engine; a rollback in progress may use a

@@ -168,8 +168,9 @@ export const LICENSE_REQUIRED =
   "A TenuVault license is required for this tenant. Add your license key on the License page, or start a free trial."
 
 const TRIAL_RESUME_OVER = "This trial can no longer be resumed."
+const TRIAL_ALREADY_USED = "This tenant already had a trial."
 const TRIAL_REASONS: Record<string, string> = {
-  used: "This tenant already had a Pro trial.",
+  used: TRIAL_ALREADY_USED,
   licensed: "This tenant already has an organization license.",
   install_limit: "This installation has already started its available tenant trials.",
   disabled: "Tenant trials are currently unavailable.",
@@ -292,6 +293,7 @@ export function decodeToken(token: string, publicKeys: readonly KeyObject[]): En
     )) return null
     if (payload.v === 2 && payload.trial !== undefined && payload.trial !== true) return null
     if (payload.v === 1) delete payload.trial
+    if (payload.trial && payload.plan !== "pro" && payload.plan !== "msp") return null
     if (payload.cis !== undefined && payload.cis !== "internal") return null
     return payload
   } catch {
@@ -476,6 +478,15 @@ export class LicenseService {
     if (changed) this.saveTrials()
   }
 
+  private trialPlan(tenant: string): Entitlement["plan"] | undefined {
+    const token = this.trialRecords[tenant]?.token
+    return token ? decodeToken(token, this.publicKeys)?.plan : undefined
+  }
+
+  private usedTrialMessage(tenant: string): string {
+    return this.trialPlan(tenant) === "pro" ? "This tenant already had a Pro trial." : TRIAL_ALREADY_USED
+  }
+
   private trialEnd(tenant: string): string | null {
     const record = this.trialRecords[tenant]
     const payload = record?.token ? decodeToken(record.token, this.publicKeys) : null
@@ -547,7 +558,7 @@ export class LicenseService {
     } catch { /* A tally never changes a completed action. */ }
   }
 
-  notifyTrials(notify: (tenantId: string, ended: boolean, end: number, canExtend: boolean) => boolean): void {
+  notifyTrials(notify: (tenantId: string, ended: boolean, end: number, canExtend: boolean, plan: Entitlement["plan"]) => boolean): void {
     this.load()
     if (!this.trialsEnabled || this.state?.key) return
     for (const [tenant, record] of Object.entries(this.trialRecords)) {
@@ -560,7 +571,8 @@ export class LicenseService {
       if (ended && Date.now() - end > TRIAL_END_NOTICE_DAYS * 86400_000) continue
       const field = ended ? "endedNoticeEnd" : "dayNoticeEnd"
       if (record[field] === end) continue
-      if (notify(tenant, ended, end, this.canExtendTrial(tenant))) {
+      const plan = this.trialPlan(tenant)
+      if (plan && notify(tenant, ended, end, this.canExtendTrial(tenant), plan)) {
         record[field] = end
         this.saveTrials()
       }
@@ -641,13 +653,14 @@ export class LicenseService {
     try {
       const data = await this.tenantCall(tenant, "start_trial", current, undefined, undefined, { source })
       const payload = typeof data.token === "string" ? decodeToken(data.token, this.publicKeys) : null
-      if (!this.usableActivation(tenant, data) || data.source !== "trial" || data.trial !== true || typeof data.canEnd !== "boolean" || payload?.trial !== true || payload.plan !== "pro" || !payload.sub.startsWith("trial:") || payload.keyExp !== data.keyExp) {
-        throw new LicenseDenied("A Pro trial is unavailable for this tenant.", "unknown_action")
+      if (!this.usableActivation(tenant, data) || data.source !== "trial" || data.trial !== true || typeof data.canEnd !== "boolean" || payload?.trial !== true || !payload.sub.startsWith("trial:") || payload.keyExp !== data.keyExp) {
+        throw new LicenseDenied("A trial is unavailable for this tenant.", "unknown_action")
       }
       this.accept(tenant, data, "trial")
       this.rememberTrial(tenant, data)
     } catch (error) {
       if (error instanceof LicenseDenied) {
+        if (error.reason === "used") error.message = this.usedTrialMessage(tenant)
         this.trialRecords[tenant] = { ...this.trialRecords[tenant], stopped: ["used", "licensed", "install_limit"].includes(error.reason), refusal: error.message, refusalReason: error.reason, refusalAt: Date.now(), refusalVersion: this.options.appVersion }
         if (error.reason === "install_limit") {
           this.trialInstallLimit = true
@@ -1116,14 +1129,14 @@ export class LicenseService {
     }
     if (trialAction && response.status === 403 && result.error === "trial_unavailable") {
       const reason = typeof result.reason === "string" ? result.reason : "unavailable"
-      throw new LicenseDenied(TRIAL_REASONS[reason] ?? "A Pro trial is unavailable for this tenant.", reason, true)
+      throw new LicenseDenied(TRIAL_REASONS[reason] ?? "A trial is unavailable for this tenant.", reason, true)
     }
     const deactivating = action === "deactivate" || (action === "tenant" && ["deactivate", "end_trial", "trial_contact"].includes(String((body as Record<string, unknown>).action)))
     const validSuccess = deactivating
       ? result.success === true
       : typeof result.token === "string" && typeof result.activationId === "string"
     if (response.ok && !validSuccess) {
-      if (trialAction) throw new LicenseDenied("A Pro trial is unavailable for this tenant.", "unknown_action")
+      if (trialAction) throw new LicenseDenied("A trial is unavailable for this tenant.", "unknown_action")
       this.offline = true
       throw new Error("The licensing service returned an invalid response. Check for a firewall block or network sign-in page and retry.")
     }
@@ -1162,7 +1175,7 @@ export class LicenseService {
     }
     if (source === "trial") {
       const payload = decodeToken(data.token, this.publicKeys)
-      if (data.source !== "trial" || data.trial !== true || typeof data.canEnd !== "boolean" || payload?.v !== 2 || payload.trial !== true || payload.plan !== "pro" || !payload.sub.startsWith("trial:") || payload.keyExp !== data.keyExp || !/^trial-[a-f0-9]{32}$/.test(data.activationId)) throw new Error("The licensing service returned an invalid trial response.")
+      if (data.source !== "trial" || data.trial !== true || typeof data.canEnd !== "boolean" || payload?.v !== 2 || payload.trial !== true || !payload.sub.startsWith("trial:") || payload.keyExp !== data.keyExp || !/^trial-[a-f0-9]{32}$/.test(data.activationId)) throw new Error("The licensing service returned an invalid trial response.")
     }
     const hadState = this.state !== null
     this.state ??= { activations: {} }
@@ -1216,9 +1229,9 @@ export class LicenseService {
     const previousTrial = this.trialRecords[tenantId]
     if (source !== "trial" && previousTrial?.activationId) {
       previousTrial.trialEndsAt ??= previousTrial.token ? (decodeToken(previousTrial.token, this.publicKeys)?.keyExp ?? 0) * 1000 : undefined
+      previousTrial.refusal = this.usedTrialMessage(tenantId)
       delete previousTrial.token
       delete previousTrial.activationId
-      previousTrial.refusal = TRIAL_REASONS.used
       previousTrial.refusalReason = "used"
       previousTrial.stopped = true
       this.saveTrials()
@@ -2164,10 +2177,10 @@ export class LicenseService {
     return this.newestTrialToken()?.token ?? null
   }
 
-  private newestTrialToken(): { token: string; keyExp: number } | null {
+  private newestTrialToken(): { token: string; keyExp: number; plan: Entitlement["plan"] } | null {
     this.load()
     if (!this.state) return null
-    let best: { token: string; iat: number; keyExp: number } | null = null
+    let best: { token: string; iat: number; keyExp: number; plan: Entitlement["plan"] } | null = null
     const candidates = [
       this.state.trialToken,
       ...Object.values(this.trialRecords).map(record => record.token),
@@ -2177,17 +2190,17 @@ export class LicenseService {
       if (!token) continue
       const payload = decodeToken(token, this.publicKeys)
       if (payload?.v !== 2 || payload.trial !== true || typeof payload.keyExp !== "number") continue
-      if (!best || payload.iat > best.iat) best = { token, iat: payload.iat, keyExp: payload.keyExp }
+      if (!best || payload.iat > best.iat) best = { token, iat: payload.iat, keyExp: payload.keyExp, plan: payload.plan }
     }
     return best
   }
 
   // When the saved trial key ended, while no license of any kind covers a tenant here.
-  private trialEndedAt(covered: boolean): string | null {
+  private endedTrial(covered: boolean) {
     if (covered) return null
-    const keyExp = this.newestTrialToken()?.keyExp
-    if (keyExp === undefined || keyExp * 1000 > Date.now()) return null
-    return new Date(keyExp * 1000).toISOString()
+    const trial = this.newestTrialToken()
+    if (!trial || trial.keyExp * 1000 > Date.now()) return null
+    return { end: new Date(trial.keyExp * 1000).toISOString(), plan: trial.plan }
   }
 
   /** Whether this is the saved license key, so a copied key is not offered again. */
@@ -2234,10 +2247,11 @@ export class LicenseService {
         expiresAt: payload ? new Date(payload.exp * 1000).toISOString() : null,
         validUntil: tenantValidUntil,
         trial: tenantTrial,
+        trialPlan: tenantTrial ? payload.plan : !payload ? this.trialPlan(tenantId) : undefined,
         trialEndsAt: tenantTrial ? tenantValidUntil : !payload ? this.trialEnd(tenantId) : null,
         canEnd: entry?.source === "trial" && entry.canEnd === true,
         trialRefusalPermanent: ["used", "install_limit"].includes(this.trialRecords[tenantId]?.refusalReason ?? "") || Boolean(!payload && this.trialRecords[tenantId]?.activationId && Date.parse(this.trialEnd(tenantId) ?? "") <= Date.now()),
-        trialRefusal: this.trialRefusal(tenantId) ?? (!payload && this.trialRecords[tenantId]?.activationId && Date.parse(this.trialEnd(tenantId) ?? "") <= Date.now() ? TRIAL_REASONS.used : undefined),
+        trialRefusal: this.trialRefusal(tenantId) ?? (!payload && this.trialRecords[tenantId]?.activationId && Date.parse(this.trialEnd(tenantId) ?? "") <= Date.now() ? this.usedTrialMessage(tenantId) : undefined),
         trialAcknowledged: tenantTrial ? this.trialRecords[tenantId]?.acknowledged : this.trialRecords[tenantId]?.endedAcknowledged,
         trialEmail: this.trialRecords[tenantId]?.email,
         trialUsageRevision: Object.values(this.trialRecords[tenantId]?.tally ?? {}).reduce((sum, value) => sum + value, 0),
@@ -2258,6 +2272,7 @@ export class LicenseService {
     this.keepSeen()
     const key = this.state?.key
     const latest = (keyToken ?? tenants.filter(t => t.source === "trial").map(t => this.valid(t.tenantId)).sort((a, b) => (a?.keyExp ?? 0) - (b?.keyExp ?? 0))[0] ?? null) as Entitlement | null
+    const ended = this.endedTrial(latest !== null || tenants.some((tenant) => tenant.entitled))
     const latestTrial = latest?.v === 2 && latest.trial === true && typeof latest.keyExp === "number"
     // A saved key activation whose token was not signed by the trusted key says so (an app
     // update or a rewriting proxy is the fix, not a retry); otherwise it asks for a retry.
@@ -2285,7 +2300,8 @@ export class LicenseService {
       tenantLimit: latest?.tenants ?? null,
       trial: latestTrial,
       trialEndsAt: latestTrial ? new Date(latest!.keyExp! * 1000).toISOString() : null,
-      trialEndedAt: this.trialEndedAt(latest !== null || tenants.some((tenant) => tenant.entitled)),
+      trialEndedAt: ended?.end ?? null,
+      trialEndedPlan: ended?.plan,
       validUntil,
       communityTenantId: communityTenant ?? null,
       communityChoiceTenantIds: this.communityChoices(),
