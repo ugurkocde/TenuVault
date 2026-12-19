@@ -1988,19 +1988,7 @@ async function bootstrap(): Promise<void> {
     linkedCloud: (tenant) => settingsTransfer.linkedCloud(tenant),
     prepare: async (tenant, settings, installId, claim, alternate) => {
       try {
-        const apply = await settingsTransfer.prepareHosted(tenant, settings, getAppearance(), installId, claim, alternate)
-        return () => {
-          const applied = apply()
-          if (applied.result.appearance) appStore.set(appearanceKey, applied.result.appearance)
-          if (applied.result.items.some(({ id }) => id === "app:autoUpdate" || id === "app:keepRunningInTray")) {
-            try {
-              applyPreferences(preferences.get())
-            } catch (error) {
-              console.warn("[hosted-settings] Could not apply preferences to this computer:", error)
-            }
-          }
-          return applied
-        }
+        return await settingsTransfer.prepareHosted(tenant, settings, getAppearance(), installId, claim, alternate)
       } catch (error) {
         if (error instanceof InvalidHostedDocument) throw invalidSettings()
         throw error

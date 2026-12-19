@@ -429,12 +429,6 @@ export class SettingsTransfer {
       ...this.appItems(candidateApp, appearance, [], tenantId).map((candidate) => ({ ...candidate, group: "app" })),
       ...[...this.tenantItems(tenant, null, null, true), ...scheduleItems].map((candidate) => ({ ...candidate, group: tenantId })),
     ]
-    if (app.pdfBranding === null && this.deps.branding.get() && this.deps.branding.clear) {
-      candidates.push({
-        ...this.item("app:pdfBranding", "PDF branding", "Custom branding", "TenuVault design", false, null, { apply: () => this.deps.branding.clear?.() }),
-        group: "app",
-      })
-    }
     if (candidates.some(({ item }) => item.status === "blocked" && !item.feature)) throw new InvalidHostedDocument(NOT_VALID)
     if (claim && scheduleItems.some(({ item }) => item.status === "blocked")) {
       throw new HostedSettingsError("local", "This profile’s plan does not support the shared backup schedule.")
@@ -478,10 +472,11 @@ export class SettingsTransfer {
       const applied = (id: string, group: string, label: string) => result.items.push({ id, group, label, outcome: "applied" })
       for (const { group, item, apply } of candidates) {
         if (item.status !== "change" || !apply) continue
+        // Hosted documents retain profile settings for round trips. Only retention can change here.
+        if (group === "app" && item.id !== "app:retentionDays") continue
         // A different tenant may have changed the profile while access checks were in flight.
         if (item.id === "app:retentionDays" && typeof sharedDays === "number" && shorterRetention(this.deps.preferences.get().retentionDays, sharedDays)) continue
         const effect = apply()
-        if (effect?.appearance) result.appearance = effect.appearance
         if (effect?.services) (result.servicesEnabled[tenantId] ??= []).push(effect.services.moduleId)
         applied(item.id, group, item.label)
       }

@@ -206,6 +206,18 @@ describe("the hosted settings client", () => {
 })
 
 describe("hosted sync", () => {
+  it.each([null, undefined, { companyName: "Shared" }])("keeps local profile choices with shared branding %j", async pdfBranding => {
+    const settings = shared(365)
+    settings.app.pdfBranding = pdfBranding
+    const local = signedInProfile(async () => read(settings))
+    local.accounts.set(TENANT_A, "proof")
+    local.branding.set({ companyName: "Local" })
+    await local.sync.signedIn(TENANT_A)
+    expect(local.branding.get()).toEqual({ companyName: "Local" })
+    expect(local.capture(TENANT_A).app.appearance).toBe("system")
+    expect(local.preferences.get()).toMatchObject({ retentionDays: 365, keepRunningInTray: true, autoUpdate: true })
+  })
+
   it("discovers and applies shared settings once after sign-in to a fresh OS profile", async () => {
     const settings = shared()
     Object.assign(settings.app.preferences!, { startAtLogin: true, nightlyUpdates: true, closedAppBackups: false })
@@ -222,12 +234,12 @@ describe("hosted sync", () => {
     await local.sync.signedIn(TENANT_A)
     expect(fetch).toHaveBeenCalledTimes(1)
     expect(local.sync.state(TENANT_A)).toMatchObject({ enabled: true, sharing: true, phase: "synced", updatedAt: DATE })
-    expect(local.preferences.get()).toMatchObject({ retentionDays: 90, keepRunningInTray: false, autoUpdate: true, startAtLogin: false, nightlyUpdates: false, closedAppBackups: true })
+    expect(local.preferences.get()).toMatchObject({ retentionDays: 90, keepRunningInTray: true, autoUpdate: true, startAtLogin: false, nightlyUpdates: false, closedAppBackups: true })
     expect(local.modules.selection(TENANT_A).services).toContain("conditionalAccess")
     expect(local.modules.selection(TENANT_B).services).not.toContain("conditionalAccess")
     expect(local.scopes.get(TENANT_A).scope.excluded).toEqual(["DeviceConfigurations"])
-    expect(local.capture(TENANT_A).app.appearance).toBe("dark")
-    expect(local.branding.get()).toEqual({ companyName: "Example branding" })
+    expect(local.capture(TENANT_A).app.appearance).toBe("system")
+    expect(local.branding.get()).toBeNull()
     expect(local.schedules.set).not.toHaveBeenCalled()
     expect(local.store.get("renderer.tenuvault_tenants")).toBeNull()
     expect(local.store.get(`renderer.tenuvault_cloud_backup_${TENANT_A}`)).toBeNull()
@@ -676,6 +688,7 @@ describe("shared retention", () => {
     const local = signedInProfile(fetch)
     local.accounts.set(TENANT_A, "a")
     local.accounts.set(TENANT_B, "b")
+    local.preferences.set({ keepRunningInTray: false })
     await local.sync.signedIn(TENANT_B)
     await local.sync.signedIn(TENANT_A)
     local.sync.resolveRetention(TENANT_A, { localDays: 365, sharedDays: 30 }, decision)
@@ -904,6 +917,7 @@ describe("shared schedule checks", () => {
     local.store.set("renderer.tenuvault_tenants", JSON.stringify([{ credentials: { tenantId: TENANT_A, appId: TENANT_B },
       resources: { ...storage, resourceGroupLocation: storage.location } }]))
     local.accounts.set(TENANT_A, "proof")
+    local.preferences.set({ keepRunningInTray: false })
     await local.sync.signedIn(TENANT_A)
     expect(local.scheduler.stored()[0]?.enabled).toBe(true)
     // The shared storage changes, and the access check for the new destination times out.
