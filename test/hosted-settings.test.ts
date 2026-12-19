@@ -62,7 +62,7 @@ function profile(managed = false) {
   const skipped = vi.fn()
   let mayRun = async (_tenant: string, _blocked: (reason: string) => void) => true
   const scheduler = new BackupScheduler(store, run, undefined, () => now, undefined, undefined, undefined, undefined, undefined, (tenant, blocked) => mayRun(tenant, blocked), skipped)
-  const schedules = { list: () => scheduler.stored(), set: vi.fn((input: Parameters<typeof scheduler.set>[0]) => scheduler.set(input)),
+  const schedules = { list: () => scheduler.stored(), set: vi.fn((input: Parameters<typeof scheduler.set>[0], _hosted: boolean, takeover?: boolean) => scheduler.set(input, takeover)),
     pause: (input: Parameters<typeof scheduler.set>[0]) => { scheduler.set(input) }, remove: (id: string) => scheduler.remove(id) }
   const connections = new TenantConnections({ store, signIn: {}, coverage: () => [] })
   const access = {
@@ -630,6 +630,23 @@ describe("hosted sync", () => {
     await claim
     expect(local.scheduler.stored()[0]?.enabled).toBe(true)
     expect(local.sync.state(TENANT_A).otherScheduleOwnerSince).toBeUndefined()
+  })
+
+  it.each([false, true])("starts at the next future slot after takeover (conflict: %s)", async retry => {
+    const fetch = vi.fn<typeof globalThis.fetch>().mockImplementationOnce(async () => read(owned()))
+    if (retry) fetch.mockImplementationOnce(async () => conflict({ ...owned(), app: shared(120).app }, 3))
+    fetch.mockImplementationOnce(async () => written(4)).mockImplementation(async () => read(owned(INSTALL), 4))
+    const local = signedInProfile(fetch)
+    local.accounts.set(TENANT_A, "proof")
+    await local.sync.signedIn(TENANT_A)
+    local.advance()
+    await local.sync.claimSchedule(TENANT_A)
+    await local.scheduler.tick()
+    expect(local.run).not.toHaveBeenCalled()
+    expect(local.scheduler.list()[0]?.nextRunAt).toBe("2026-12-14T03:00:00.000Z")
+    local.advance("2026-12-14T03:01:00Z")
+    await local.scheduler.tick()
+    expect(local.run).toHaveBeenCalledTimes(1)
   })
 
   it("retries a takeover once against the latest settings without overwriting other edits", async () => {

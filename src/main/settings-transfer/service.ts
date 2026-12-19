@@ -100,7 +100,7 @@ export interface SettingsTransferDeps {
     /** The saved schedules as they are, read without any side effect (no fallback write, no notice). */
     list(): BackupSchedule[]
     sharedEnabled?(tenantId: string): Promise<boolean>
-    set(input: ScheduleInput, hosted: boolean): unknown
+    set(input: ScheduleInput, hosted: boolean, takeover?: boolean): unknown
     pause?(input: ScheduleInput): void
     remove?(tenantId: string): void
   }
@@ -439,7 +439,7 @@ export class SettingsTransfer {
     if (claim && scheduleBlock) throw new HostedSettingsError("local", scheduleBlock)
     const scheduleItems = schedule && !holdSetup ? this.tenantItems({
       tenantId, unknown: [], schedule: { ...schedule, enabled: schedule.enabled && !remoteOwner && !cloud?.linked },
-    }, here ?? { tenantId, name: "", clientId: "", storage: null }, null, true) : []
+    }, here ?? { tenantId, name: "", clientId: "", storage: null }, null, true, claim) : []
     const candidates = [
       ...this.appItems(candidateApp, appearance, [], tenantId).map((candidate) => ({ ...candidate, group: "app" })),
       ...[...this.tenantItems(tenant, null, null, true), ...scheduleItems].map((candidate) => ({ ...candidate, group: tenantId })),
@@ -853,7 +853,7 @@ export class SettingsTransfer {
     return items
   }
 
-  private tenantItems(tenant: SettingsFileTenant, here: LocalTenant | null, connection: SetupConnection | null, hosted = false): Array<Omit<Candidate, "group">> {
+  private tenantItems(tenant: SettingsFileTenant, here: LocalTenant | null, connection: SetupConnection | null, hosted = false, takeover = false): Array<Omit<Candidate, "group">> {
     const items: Array<Omit<Candidate, "group">> = []
     const tenantId = tenant.tenantId
     const prefix = `${tenantId}:`
@@ -926,7 +926,7 @@ export class SettingsTransfer {
       const flexible = !!schedule && !isCommunitySchedule(schedule)
       const planBlocked = flexible && plan === "community" && !(current && sameRecurrence(current, schedule))
       const planUnknown = flexible && (schedule.enabled || hosted) && plan === null && !sameSchedule(current, schedule)
-      items.push(this.item(`${prefix}schedule`, "Backup schedule", describeSchedule(current), schedule ? describeSchedule(schedule) : "Not valid", !!schedule && sameSchedule(current, schedule), !schedule ? NOT_VALID
+      items.push(this.item(`${prefix}schedule`, "Backup schedule", describeSchedule(current), schedule ? describeSchedule(schedule) : "Not valid", !takeover && !!schedule && sameSchedule(current, schedule), !schedule ? NOT_VALID
         : planBlocked ? "Daily and flexible schedules are included in Pro and MSP. Community includes one weekly time."
         : planUnknown ? "The plan of this tenant is not known yet, so a flexible schedule cannot be turned on. Import the file again once TenuVault has checked the license." : null, {
         ...((planBlocked || (hosted && planUnknown)) && { feature: "dailySchedule" as const }),
@@ -936,7 +936,7 @@ export class SettingsTransfer {
           : flexible ? "On Community, this schedule runs once a week." : undefined }),
         warning: SCHEDULE_WARNING,
         state: [current, plan, here.storage?.kind],
-        apply: () => void this.deps.schedules.set(schedule!, hosted),
+        apply: () => void this.deps.schedules.set(schedule!, hosted, takeover),
       }))
     }
 

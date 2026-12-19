@@ -121,12 +121,13 @@ export class BackupScheduler {
     return Object.values(this.reconcile()).map((schedule) => ({ ...schedule, nextRunAt: this.nextRun(schedule)?.toISOString() ?? null }))
   }
 
-  set(input: ScheduleInput): BackupSchedule {
+  set(input: ScheduleInput, takeover = false): BackupSchedule {
     const normalized = normalizeSchedule(input)
     const all = this.read()
     const id = normalized.tenantId.toLowerCase()
     const previous = all[id]
-    if (previous && previous.enabled !== normalized.enabled && sameRecurrence(previous, normalized)) {
+    // A takeover starts a new ownership period even when only the enabled flag changes.
+    if (!takeover && previous && previous.enabled !== normalized.enabled && sameRecurrence(previous, normalized)) {
       this.write({ ...all, [id]: { ...previous, enabled: normalized.enabled, lastSkipped: undefined } })
       return this.list().find(schedule => schedule.tenantId === id)!
     }
