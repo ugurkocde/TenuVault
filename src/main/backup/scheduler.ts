@@ -219,12 +219,14 @@ export class BackupScheduler {
             // A replacement schedule may still owe this very slot. Let its own check decide.
             if (allowed && stillDue) continue
             if (allowed) reason = "The schedule changed while this slot was being checked."
+            const previous = schedule.lastSkipped
+            const sameBlock = previous?.slot === slot.toISOString() && previous.reason === reason
+            const delay = sameBlock ? Math.min(60 * 60_000, (previous.retryDelayMs ?? RETRY_MS) * 2) : RETRY_MS
             const skipped = {
-              slot: slot.toISOString(), reason,
-              ...(reason === OTHER_SCHEDULE_OWNER && { retryAt: new Date(this.now().getTime() + RETRY_MS).toISOString() }),
+              slot: slot.toISOString(), reason, retryDelayMs: delay,
+              retryAt: new Date(this.now().getTime() + delay).toISOString(),
             }
-            if (!allowed && stillDue && current && sameDueSchedule(schedule, current) &&
-              (skipped.retryAt || current.lastSkipped?.slot !== skipped.slot || current.lastSkipped.reason !== reason)) {
+            if (!allowed && stillDue && current && sameDueSchedule(schedule, current)) {
               this.write({ ...all, [tenantId]: { ...current, lastSkipped: skipped } })
             }
             // While another computer keeps the schedule, report the first slot only, not every later one.
@@ -460,6 +462,8 @@ function parseSchedule(id: string, value: unknown): BackupSchedule | null {
     || (entry.lastSkipped !== undefined && (!entry.lastSkipped || typeof entry.lastSkipped !== "object"
       || !("slot" in entry.lastSkipped) || !validDate(entry.lastSkipped.slot)
       || ("retryAt" in entry.lastSkipped && !validDate(entry.lastSkipped.retryAt))
+      || ("retryDelayMs" in entry.lastSkipped && (typeof entry.lastSkipped.retryDelayMs !== "number" ||
+        !Number.isFinite(entry.lastSkipped.retryDelayMs) || entry.lastSkipped.retryDelayMs < RETRY_MS))
       || !("reason" in entry.lastSkipped) || typeof entry.lastSkipped.reason !== "string"))
     || (entry.pausedReason !== undefined && typeof entry.pausedReason !== "string")
     || (entry.weekday !== undefined && !validWeekday(entry.weekday))

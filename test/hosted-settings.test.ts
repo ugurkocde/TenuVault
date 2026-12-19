@@ -840,6 +840,23 @@ describe("shared schedule checks", () => {
   const otherOwner = "Paused: another computer runs this tenant's schedule"
   const slot = "2026-12-07T03:00:00.000Z"
 
+  it("backs off repeated access checks without spending backup attempts", async () => {
+    const local = signedInProfile(async () => read(owned(INSTALL)))
+    const check = vi.fn(async (_id: string, blocked: (message: string) => void) => {
+      blocked("Waiting for storage access")
+      return false
+    })
+    local.gate(check)
+    local.scheduler.set({ tenantId: TENANT_A, ...schedule })
+    for (const [time, calls] of [["04:00", 1], ["04:01", 1], ["04:15", 2], ["04:44", 2], ["04:45", 3], ["05:44", 3], ["05:45", 4], ["06:45", 5]] as const) {
+      local.advance(`2026-12-07T${time}:00Z`)
+      await local.scheduler.tick()
+      expect(check).toHaveBeenCalledTimes(calls)
+    }
+    expect(local.scheduler.stored()[0]?.attempts).toBe(0)
+    expect(local.skipped).toHaveBeenCalledOnce()
+  })
+
   it.each(["transfer", "off", "removed", "cloud"])("adopts a %s change once while the app stays open", async change => {
     const next: HostedSettingsDocument = change === "transfer" ? owned() : owned(INSTALL)
     if (change === "off") next.tenant.schedule = { ...schedule, enabled: false }
@@ -1126,6 +1143,7 @@ describe("shared schedule checks", () => {
     expect(local.run).not.toHaveBeenCalled()
     expect(local.scheduler.stored()[0]?.attempts).toBe(0)
     local.accounts.set(TENANT_A, "proof")
+    await local.sync.signedIn(TENANT_A)
     await local.scheduler.tick()
     expect(local.run).toHaveBeenCalledOnce()
     expect(local.scheduler.stored()[0]?.lastSkipped).toBeUndefined()
