@@ -64,6 +64,24 @@ function Reset-ServiceContents([string]$Path, [Security.Principal.SecurityIdenti
         if ($item.PSIsContainer) { Reset-ServiceContents $item.FullName $Owner }
     }
 }
+function Resolve-OperatorGroupSid([string]$Group) {
+    # English built-in names from setup instructions are localized on Windows.
+    $known = @{
+        'Administrators' = 'S-1-5-32-544'
+        'BUILTIN\Administrators' = 'S-1-5-32-544'
+        'Users' = 'S-1-5-32-545'
+        'BUILTIN\Users' = 'S-1-5-32-545'
+        'Everyone' = 'S-1-1-0'
+        'Authenticated Users' = 'S-1-5-11'
+        'NT AUTHORITY\Authenticated Users' = 'S-1-5-11'
+    }
+    if ($known.ContainsKey($Group)) { return $known[$Group] }
+    try {
+        return ([Security.Principal.NTAccount]$Group).Translate([Security.Principal.SecurityIdentifier]).Value
+    } catch {
+        throw "Windows could not resolve '$Group'. Enter the group name as Windows shows it, including the domain if needed."
+    }
+}
 function Assert-OperatorGroup([string]$Sid) {
     if ($Sid -eq 'S-1-5-32-544') { return }
     # Custom account SIDs also identify individual users. Require a group for the resolved SID.
@@ -307,7 +325,7 @@ function Install-OrRemoveService {
     if ($SecondaryFolder -and $S3Bucket) { throw 'Choose only one secondary destination.' }
     if ($SecondaryFolder -and $SecondaryFolder -notmatch '^(?:[A-Za-z]:\\|\\\\)') { throw 'Choose an absolute secondary folder.' }
     if ($S3Bucket -and (!$S3Region -or !$S3Prefix -or !$S3AccountId)) { throw 'Specify the region, prefix and AWS account.' }
-    $sid = ([Security.Principal.NTAccount]$OperatorGroup).Translate([Security.Principal.SecurityIdentifier]).Value
+    $sid = Resolve-OperatorGroupSid $OperatorGroup
     Assert-OperatorGroup $sid
     if (Get-Service -Name $name -ErrorAction SilentlyContinue) { throw 'Remove the existing service before changing its deployment settings.' }
     $acl = New-Object Security.AccessControl.DirectorySecurity

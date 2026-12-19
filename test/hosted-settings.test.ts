@@ -565,15 +565,48 @@ describe("hosted sync", () => {
     expect(local.sync.state(TENANT_A).otherScheduleOwnerSince).toBeUndefined()
   })
 
-  it("applies the winning schedule after a takeover conflict", async () => {
+  it("retries a takeover once against the latest settings without overwriting other edits", async () => {
+    const latest = { ...owned(), app: shared(180).app }
+    const fetch = vi.fn<typeof globalThis.fetch>()
+      .mockImplementationOnce(async () => read(owned()))
+      .mockImplementationOnce(async () => conflict(latest, 3))
+      .mockImplementationOnce(async () => written(4))
+    const local = signedInProfile(fetch)
+    local.accounts.set(TENANT_A, "proof")
+    await local.sync.signedIn(TENANT_A)
+    await local.sync.claimSchedule(TENANT_A)
+    expect(JSON.parse(String(fetch.mock.calls[2]?.[1]?.body))).toMatchObject({
+      expectedRevision: 3, settings: { app: latest.app, tenant: { scheduleOwner: { installId: INSTALL } } },
+    })
+    expect(local.scheduler.stored()[0]?.enabled).toBe(true)
+  })
+
+  it("does not claim a different schedule without confirmation", async () => {
+    const latest = owned()
+    latest.tenant.schedule = { ...schedule, time: "07:00" }
+    const fetch = vi.fn<typeof globalThis.fetch>()
+      .mockImplementationOnce(async () => read(owned()))
+      .mockImplementationOnce(async () => conflict(latest, 3))
+    const local = signedInProfile(fetch)
+    local.accounts.set(TENANT_A, "proof")
+    await local.sync.signedIn(TENANT_A)
+    await local.sync.claimSchedule(TENANT_A)
+    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(local.scheduler.stored()[0]).toMatchObject({ enabled: false, time: "07:00" })
+    expect(local.sync.state(TENANT_A).phase).toBe("error")
+  })
+
+  it("reports a second takeover conflict and keeps the winning schedule", async () => {
     const local = signedInProfile(vi.fn<typeof globalThis.fetch>()
       .mockImplementationOnce(async () => read(owned()))
-      .mockImplementationOnce(async () => conflict(owned(), 3)))
+      .mockImplementationOnce(async () => conflict(owned(), 3))
+      .mockImplementationOnce(async () => conflict(owned(), 4)))
     local.accounts.set(TENANT_A, "proof")
     await local.sync.signedIn(TENANT_A)
     await local.sync.claimSchedule(TENANT_A)
     expect(local.scheduler.stored()[0]?.enabled).toBe(false)
     expect(local.applied).toHaveBeenLastCalledWith(expect.objectContaining({ reason: "conflict" }))
+    expect(local.sync.state(TENANT_A)).toMatchObject({ phase: "error", error: { message: expect.stringContaining("did not move") } })
   })
 
   it.each(["moved", "linked", "owned"])("checks authority at runtime for a %s schedule", async (state) => {

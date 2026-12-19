@@ -184,9 +184,9 @@ export function BarList({ items }: { items: { label: string; value: number }[] }
 }
 
 /** Label and value pair for fact lists. */
-export function Fact({ label, children, wrap = false }: { label: string; children: ReactNode; wrap?: boolean }) {
+export function Fact({ label, children, wrap = false, className }: { label: string; children: ReactNode; wrap?: boolean; className?: string }) {
   return (
-    <div className="min-w-0">
+    <div className={cn("min-w-0", className)}>
       <dt className="text-xs text-gray-500">{label}</dt>
       <dd className={cn("mt-0.5 text-sm font-medium text-gray-900", !wrap && "truncate")}>{children}</dd>
     </div>
