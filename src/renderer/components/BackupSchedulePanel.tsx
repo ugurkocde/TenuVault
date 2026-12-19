@@ -184,6 +184,7 @@ function TenantSchedule({ tenantId, tenantName, tenant: tenantProp, onStorageCha
   const azurePaused = !!(current?.enabled && community && tenant?.resources?.storageAccountName && !tenant.resources.storageAccountName.startsWith(LOCAL_STORAGE_PREFIX))
   const needsMethod = connectionNeedsMethod(connection) || Boolean(current?.pausedReason?.includes("Choose a sign-in method"))
   const sharedPause = waiting ? SHARED_ACCESS_PAUSE : ownedElsewhere ? OTHER_SCHEDULE_OWNER : current?.lastSkipped?.reason
+  const reviewSharedSettings = sharedPause === SHARED_ACCESS_PAUSE || sharedPause === OTHER_SCHEDULE_OWNER
   const schedulePaused = !!sharedPause
   const otherPaused = !azurePaused && Boolean(current?.enabled && current.pausedReason)
   const effective = useMemo(() => current?.enabled && !azurePaused && !otherPaused && !schedulePaused ? effectiveSchedule(current) : null, [current, azurePaused, otherPaused, schedulePaused])
@@ -253,7 +254,7 @@ function TenantSchedule({ tenantId, tenantName, tenant: tenantProp, onStorageCha
 
         {sharedPause && <NoticeCard tone="warning" summary={sharedPause}
           details={sharedPause === OTHER_SCHEDULE_OWNER ? scheduleOwnerHelp(!!sharedSetup?.enabled) : undefined}
-          action={<Link to={`/portal/settings?section=transfer&tenant=${tenantId}`} className={noticeActionClass}>Review shared settings</Link>} />}
+          action={reviewSharedSettings && <Link to={`/portal/settings?section=transfer&tenant=${tenantId}`} className={noticeActionClass}>Review shared settings</Link>} />}
         {fallbackWeekday !== undefined && current && <NoticeCard summary={`Runs weekly on ${WEEKDAYS[fallbackWeekday]} at ${current.time} on Community. Your saved schedule returns with Pro.`} />}
         {otherPaused && current?.pausedReason && (
           <NoticeCard
