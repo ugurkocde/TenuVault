@@ -109,8 +109,8 @@ it("normalizes retired workload choices, pauses empty selections and permits a r
 })
 
 it.each([
-  ["Success", "Completed"], ["Failed", "Failed"], ["CompletedWithWarnings", "Partial"],
-])("reconciles an unanswered %s commit after restart and retries only unsuccessful slots", async (stored, status) => {
+  ["Success", "Completed", false], ["Failed", "Failed", true], ["CompletedWithWarnings", "Partial", true], ["Cancelled", "Cancelled", false],
+])("reconciles an unanswered %s commit after restart", async (stored, status, shouldRetry) => {
   const db = new DatabaseSync(":memory:")
   try {
     let now = date("00:10")
@@ -141,11 +141,11 @@ it.each([
     now = date("01:15")
     await expect(tick({ ...manifest, RunId: "other" })).rejects.toThrow("Conflicting")
     now = date("01:30")
-    expect((await tick({ ...manifest, Status: stored })).reconciled).toMatchObject({ folder: backup, status })
+    expect((await tick({ ...manifest, Status: stored })).reconciled).toMatchObject({ folder: backup, status, retry: shouldRetry })
     expect(open().claim(tenant, date("01:44"))).toBeNull()
     const retry = open().claim(tenant, date("01:45"))
-    if (stored === "Success") expect(retry).toBeNull()
-    else expect(retry).toMatchObject({ slot: claim.slot, pending: undefined })
+    if (shouldRetry) expect(retry).toMatchObject({ slot: claim.slot, pending: undefined })
+    else expect(retry).toBeNull()
   } finally { db.close() }
 })
 
