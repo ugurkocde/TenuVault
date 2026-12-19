@@ -70,15 +70,16 @@ function profile(managed = false) {
     runbook: vi.fn(async () => {}),
     saveProfiles: (raw: string) => connections.saveProfiles(raw),
   }
+  const plan = vi.fn((): "pro" | "community" => "pro")
   const transfer = new SettingsTransfer({
     store, preferences, modules, scopes, notifications, schedules, hostedAccess: access, activeProfiles: () => connections.activeProfiles(),
     autoUpdateManaged: () => managed,
     branding: { get: () => branding.get(), set: (value) => branding.set(value), clear: () => branding.clear(), available: () => true, validate: validateBranding, prepare: (value) => branding.prepare(value), savePrepared: (value) => branding.savePrepared(value) },
-    plan: () => "pro", appVersion: "1.0",
+    plan, appVersion: "1.0",
   })
   let appearance: AppearanceSetting = "system"
   return {
-    store, preferences, modules, scopes, schedules, branding, notifications, transfer, access, scheduler, run, skipped,
+    plan, store, preferences, modules, scopes, schedules, branding, notifications, transfer, access, scheduler, run, skipped,
     gate: (check: typeof mayRun) => { mayRun = check },
     advance: (at = "2026-12-07T04:00:00Z") => { now = new Date(at) },
     capture: (id: string) => transfer.exportHosted(id, appearance),
@@ -583,6 +584,27 @@ describe("hosted sync", () => {
     expect(String(url)).toMatch(/intune-backups\/\.tenuvault-write-test-/)
     expect(init?.method).toBe("PUT")
     expect(new Headers(init?.headers).get("If-Match")).toBe("*")
+  })
+
+  it("keeps Community backups local through restart and waits for a deliberate switch after activation", async () => {
+    const fetch = async () => read({ ...shared(), tenant: { storage, cloudBackup: runbook } })
+    const local = signedInProfile(fetch)
+    local.accounts.set(TENANT_A, "proof")
+    local.plan.mockReturnValue("community")
+    local.store.set("renderer.tenuvault_tenants", JSON.stringify([{ credentials: { tenantId: TENANT_A, appId: TENANT_B }, resources: { storageAccountName: "tvlocal-" + TENANT_A } }]))
+    await local.sync.signedIn(TENANT_A)
+    expect(local.capture(TENANT_A).tenant.storage).toBeNull()
+    expect(local.transfer.linkedCloud(TENANT_A)).toBe(false)
+    local.sync.useDifferentSetup(TENANT_A, true, true)
+    const cold = coldStart(local, fetch)
+    await cold.signedIn(TENANT_A)
+    expect(cold.state(TENANT_A).alternate).toBe(true)
+    local.plan.mockReturnValue("pro")
+    await cold.sync(TENANT_A)
+    expect(local.capture(TENANT_A).tenant.storage).toBeNull()
+    await cold.useSharedSetup(TENANT_A)
+    expect(local.capture(TENANT_A).tenant.storage).toEqual(storage)
+    expect(local.transfer.linkedCloud(TENANT_A)).toBe(true)
   })
 
   it("keeps the alternate setup local after confirmation while other changes sync", async () => {

@@ -426,7 +426,7 @@ export class SettingsTransfer {
     }
     const here = this.localTenants().find((entry) => entry.tenantId === tenantId)
     const { storage, cloud, needsAccess } = await this.hostedResources(tenantId, tenantInput, undefined, alternate)
-    const holdSetup = alternate || !!needsAccess
+    const holdSetup = alternate || !!needsAccess || (!!(storage || cloud) && this.deps.plan(tenantId) === "community")
     const schedule = tenantInput.schedule == null ? null : fileSchedule(tenantInput.schedule, tenantId)
     const owner = scheduleOwner(tenantInput.scheduleOwner)
     if ((tenantInput.schedule != null && (!schedule || !owner)) ||
@@ -499,6 +499,7 @@ export class SettingsTransfer {
         if (effect?.services) (result.servicesEnabled[tenantId] ??= []).push(effect.services.moduleId)
         applied(item.id, group, item.label)
       }
+      if ((storage || cloud) && this.deps.plan(tenantId) === "community") return { result, settings, needsAccess }
       if (!holdSetup && storage && access && this.saveHostedStorage(tenantId, storage, access)) {
         applied(`${tenantId}:storage`, tenantId, "Backup storage")
       }
