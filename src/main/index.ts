@@ -1989,9 +1989,9 @@ async function bootstrap(): Promise<void> {
     identity: (tenant, current) => license.hostedSettingsIdentity(tenant, current),
     capture: (tenant) => settingsTransfer.exportHosted(tenant, getAppearance()),
     linkedCloud: (tenant) => settingsTransfer.linkedCloud(tenant),
-    prepare: async (tenant, settings, installId, claim, alternate) => {
+    prepare: async (tenant, settings, installId, claim, alternate, takeover) => {
       try {
-        return await settingsTransfer.prepareHosted(tenant, settings, getAppearance(), installId, claim, alternate)
+        return await settingsTransfer.prepareHosted(tenant, settings, getAppearance(), installId, claim, alternate, takeover)
       } catch (error) {
         if (error instanceof InvalidHostedDocument) throw invalidSettings()
         throw error

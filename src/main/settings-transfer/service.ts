@@ -391,7 +391,7 @@ export class SettingsTransfer {
   }
 
   /** Prepare the whole document, including access checks, before changing any local setting. */
-  async prepareHosted(tenantId: string, document: HostedSettingsDocument, appearance: AppearanceSetting, installId: string, claim = false, alternate = false) {
+  async prepareHosted(tenantId: string, document: HostedSettingsDocument, appearance: AppearanceSetting, installId: string, claim = false, alternate = false, takeover = false) {
     const input = document.app
     const tenantInput = document.tenant
     const pref = input.preferences
@@ -439,7 +439,7 @@ export class SettingsTransfer {
     if (claim && scheduleBlock) throw new HostedSettingsError("local", scheduleBlock)
     const scheduleItems = schedule && !holdSetup ? this.tenantItems({
       tenantId, unknown: [], schedule: { ...schedule, enabled: schedule.enabled && !remoteOwner && !cloud?.linked },
-    }, here ?? { tenantId, name: "", clientId: "", storage: null }, null, true, claim) : []
+    }, here ?? { tenantId, name: "", clientId: "", storage: null }, null, true, claim || takeover) : []
     const candidates = [
       ...this.appItems(candidateApp, appearance, [], tenantId).map((candidate) => ({ ...candidate, group: "app" })),
       ...[...this.tenantItems(tenant, null, null, true), ...scheduleItems].map((candidate) => ({ ...candidate, group: tenantId })),

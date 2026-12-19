@@ -83,9 +83,9 @@ function profile(managed = false) {
     gate: (check: typeof mayRun) => { mayRun = check },
     advance: (at = "2026-12-07T04:00:00Z") => { now = new Date(at) },
     capture: (id: string) => transfer.exportHosted(id, appearance),
-    prepare: async (id: string, input: HostedSettingsDocument, installId: string, claim?: boolean, alternate?: boolean) => {
+    prepare: async (id: string, input: HostedSettingsDocument, installId: string, claim?: boolean, alternate?: boolean, takeover?: boolean) => {
       try {
-        const apply = await transfer.prepareHosted(id, input, appearance, installId, claim, alternate)
+        const apply = await transfer.prepareHosted(id, input, appearance, installId, claim, alternate, takeover)
         return Object.assign(() => {
           const applied = apply()
           appearance = applied.result.appearance ?? appearance
@@ -1301,4 +1301,30 @@ it.each([false, true])("retain the pause through restart, save during storage ch
   await vi.advanceTimersByTimeAsync(2500)
   await coldStart(local, fetch).signedIn(TENANT_A)
   expect({local:local.scheduler.stored()[0]?.enabled, remote:(server.tenant.schedule as typeof schedule).enabled}).toEqual({local:false,remote:false})
+})
+it.each([false, true])("skips the slot before the claim, response lost=%s", async lost => {
+  vi.useFakeTimers()
+  vi.setSystemTime(new Date("2026-12-07T01:00:00Z"))
+  let server: HostedSettingsDocument = owned()
+  let revision = 2
+  const fetch: typeof globalThis.fetch = async (_, init) => {
+    const req = JSON.parse(String(init?.body))
+    if (req.action === "read") return read(server, revision)
+    server = req.settings
+    revision++
+    if (lost) throw new Error("Committed, response lost")
+    return written(revision)
+  }
+  const local = signedInProfile(fetch)
+  local.accounts.set(TENANT_A, "proof")
+  await local.sync.signedIn(TENANT_A)
+  expect(local.scheduler.stored()[0]?.enabled).toBe(false)
+  local.advance()
+  vi.setSystemTime(new Date("2026-12-07T04:00:00Z"))
+  await local.sync.claimSchedule(TENANT_A)
+  expect(server.tenant.scheduleOwner).toMatchObject({ installId: INSTALL, since: "2026-12-07T04:00:00.000Z" })
+  await coldStart(local, fetch).signedIn(TENANT_A)
+  expect(local.scheduler.stored()[0]?.enabled).toBe(true)
+  await local.scheduler.tick()
+  expect(local.run).not.toHaveBeenCalled()
 })

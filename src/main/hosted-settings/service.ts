@@ -15,7 +15,7 @@ interface Deps {
   setRetention: (days: number) => void
   capture: (tenantId: string) => HostedSettingsDocument
   linkedCloud?: (tenantId: string) => boolean
-  prepare: (tenantId: string, settings: HostedSettingsDocument, installId: string, claim?: boolean, alternate?: boolean) => Promise<(() => {
+  prepare: (tenantId: string, settings: HostedSettingsDocument, installId: string, claim?: boolean, alternate?: boolean, takeover?: boolean) => Promise<(() => {
     result: TransferApplyResult
     settings: HostedSettingsDocument
     needsAccess?: HostedSettingsState["needsAccess"]
@@ -494,11 +494,18 @@ export class HostedSettingsSync {
         entry.adminDenied = false
         return response
       }
+      const prepareRead = (settings: HostedSettingsDocument) => {
+        // Use the last adopted copy. An ownership check can already have seen the new owner.
+        const previous = scheduleOwner((entry.document ?? this.snapshot(tenantId)?.document)?.tenant.scheduleOwner)
+        const owner = scheduleOwner(settings.tenant.scheduleOwner)
+        const takeover = !!previous && previous.installId !== identity.installId && owner?.installId === identity.installId
+        return this.deps.prepare(tenantId, settings, identity.installId, false, entry.state.alternate, takeover)
+      }
       const adopt = async (settings: HostedSettingsDocument, revision: number, updatedAt: string, reason: HostedSettingsApplied["reason"]) => {
         const alternate = entry.state.alternate
-        let apply = await this.deps.prepare(tenantId, settings, identity.installId, false, alternate)
+        let apply = await prepareRead(settings)
         assertCurrent()
-        if (alternate !== entry.state.alternate) apply = await this.deps.prepare(tenantId, settings, identity.installId, false, entry.state.alternate)
+        if (alternate !== entry.state.alternate) apply = await prepareRead(settings)
         assertCurrent()
         // An edit can arrive while Azure access is being checked.
         this.localChanged()
@@ -516,7 +523,7 @@ export class HostedSettingsSync {
       const mergePending = async (server: HostedSettingsDocument, revision: number, updatedAt: string, claim = false) => {
         if (!entry.base) throw new HostedSettingsError("local", "Shared settings changed. Save a copy of your edits, then turn sync off and on to review the shared settings.")
         // Compare the same filtered representation on both sides, including alert defaults.
-        const prepared = await this.deps.prepare(tenantId, server, identity.installId, false, entry.state.alternate)
+        const prepared = await prepareRead(server)
         assertCurrent()
         this.localChanged()
         const conflicts = new Set<string>()
@@ -553,7 +560,7 @@ export class HostedSettingsSync {
           this.disabled(entry, response.revision, true)
         } else if (response.kind === "written") {
           if (applyClaim || !retry) {
-            const apply = applyClaim ?? await this.deps.prepare(tenantId, outgoing, identity.installId, false, entry.state.alternate)
+            const apply = applyClaim ?? await prepareRead(outgoing)
             assertCurrent()
             this.localChanged()
             if (pending !== entry.document) throw new HostedSettingsError("local", "Local settings changed during sync. Sync again to include the latest edits.")
