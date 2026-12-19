@@ -765,7 +765,7 @@ function coldStart(local: ReturnType<typeof signedInProfile>, fetch: typeof glob
   return cold
 }
 
-it.each(["quit", "offline", "conflict"])("preserves a pending pause across restart after %s", async scenario => {
+it.each(["quit", "offline", "offline start", "conflict"])("preserves a pending pause across restart after %s", async scenario => {
   vi.useFakeTimers()
   let revision = 7
   const fetch = vi.fn<typeof globalThis.fetch>(async (_url, init) => {
@@ -778,8 +778,10 @@ it.each(["quit", "offline", "conflict"])("preserves a pending pause across resta
   const local = signedInProfile(fetch)
   local.accounts.set(TENANT_A, "proof")
   await local.sync.signedIn(TENANT_A)
+  const editor = scenario === "offline start" ? coldStart(local, async () => { throw new Error("Offline") }) : local.sync
+  if (editor !== local.sync) await editor.signedIn(TENANT_A)
   local.scheduler.set({ tenantId: TENANT_A, ...schedule, enabled: false })
-  local.sync.localChanged()
+  editor.localChanged()
   if (offline) await vi.advanceTimersByTimeAsync(2000)
   vi.clearAllTimers()
   offline = false
@@ -795,7 +797,7 @@ it.each(["quit", "offline", "conflict"])("preserves a pending pause across resta
       action: "write", expectedRevision: 7, settings: { tenant: { schedule: { enabled: false } } },
     })
   }
-  expect(local.store.get(`hostedSettings.pending.${TENANT_A}`)).toBeNull()
+  expect(JSON.parse(local.store.get(`hostedSettings.snapshot.${TENANT_A}`)!)).toMatchObject({ pending: false, revision: 8 })
 })
 
 describe("closed-app tick after a cold start", () => {
