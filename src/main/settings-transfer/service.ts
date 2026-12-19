@@ -481,7 +481,7 @@ export class SettingsTransfer {
     const sharedDays = record(pref)?.retentionDays
     const access = this.deps.hostedAccess
     const changeCloud = tenantInput.cloudBackup !== undefined && !sameCloud(cloud, currentCloud)
-    return () => {
+    const applyPrepared = () => {
       const result: TransferApplyResult = { items: [], servicesEnabled: {} }
       const applied = (id: string, group: string, label: string) => result.items.push({ id, group, label, outcome: "applied" })
       for (const { group, item, apply } of candidates) {
@@ -515,6 +515,7 @@ export class SettingsTransfer {
       }
       return { result, settings, needsAccess }
     }
+    return Object.assign(applyPrepared, { settings })
   }
 
   private saveHostedStorage(tenantId: string, storage: AzureStorage, access: HostedResourceAccess): boolean {

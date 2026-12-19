@@ -83,11 +83,11 @@ function profile(managed = false) {
     prepare: async (id: string, input: HostedSettingsDocument, installId: string, claim?: boolean, alternate?: boolean) => {
       try {
         const apply = await transfer.prepareHosted(id, input, appearance, installId, claim, alternate)
-        return () => {
+        return Object.assign(() => {
           const applied = apply()
           appearance = applied.result.appearance ?? appearance
           return applied
-        }
+        }, { settings: apply.settings })
       } catch (error) {
         if (error instanceof InvalidHostedDocument) throw invalidSettings()
         throw error
@@ -287,8 +287,39 @@ describe("hosted sync", () => {
     expect(fetch).toHaveBeenCalledTimes(2)
     expect(JSON.parse(String(fetch.mock.calls[1]?.[1]?.body))).toMatchObject({ action: "write", expectedRevision: 2 })
     expect(local.preferences.get().retentionDays).toBe(120)
+    expect(local.sync.state(TENANT_A).notice).toContain("backup retention")
     expect(rulesOf(local.notifications, TENANT_A)).toEqual([])
     expect(local.applied).toHaveBeenLastCalledWith(expect.objectContaining({ reason: "conflict" }))
+  })
+
+  it.each(["alerts", "schedule", "mixed", "second conflict"])("rebases %s on a newer retention revision only once", async scenario => {
+    vi.useFakeTimers()
+    const base: HostedSettingsDocument = owned(INSTALL)
+    base.tenant.notifications = { rules: [] }
+    const latest = { ...base, app: shared(180).app }
+    const fetch = vi.fn<typeof globalThis.fetch>()
+      .mockImplementationOnce(async () => read(base))
+      .mockImplementationOnce(async () => conflict(latest, 3))
+      .mockImplementationOnce(async () => scenario === "second conflict" ? conflict(latest, 4) : written(4))
+    const local = signedInProfile(fetch)
+    local.accounts.set(TENANT_A, "proof")
+    await local.sync.signedIn(TENANT_A)
+    if (scenario === "mixed") local.preferences.set({ retentionDays: 150 })
+    if (scenario === "alerts") {
+      const [channel] = seedRecords(local.notifications, DOMAINS.notificationChannels, TENANT_A, rule.channels)
+      seedRecords(local.notifications, DOMAINS.notificationRules, TENANT_A, [{ ...rule, channelIds: [channel!.id] }])
+    } else local.scheduler.set({ tenantId: TENANT_A, ...schedule, time: "17:33" })
+    local.sync.localChanged()
+    await vi.advanceTimersByTimeAsync(8000)
+    expect(fetch).toHaveBeenCalledTimes(3)
+    const tenant = scenario === "alerts" ? { notifications: { rules: [{ title: rule.title }] } } : { schedule: { time: "17:33" } }
+    expect(JSON.parse(String(fetch.mock.calls[2]?.[1]?.body))).toMatchObject({
+      expectedRevision: 3, settings: { app: { preferences: { retentionDays: 180 } }, tenant },
+    })
+    expect(local.capture(TENANT_A).tenant).toMatchObject(tenant)
+    expect(local.sync.state(TENANT_A).phase).toBe(scenario === "second conflict" ? "error" : "synced")
+    if (scenario === "mixed") expect(local.sync.state(TENANT_A).notice).toContain("backup retention")
+    if (scenario !== "second conflict") expect(local.preferences.get().retentionDays).toBe(180)
   })
 
   it("keeps local edits and the last good revision during a failed push and retries it", async () => {
@@ -788,16 +819,11 @@ it.each(["quit", "offline", "offline start", "conflict"])("preserves a pending p
   fetch.mockClear()
   if (scenario === "conflict") revision++
   await coldStart(local, fetch).signedIn(TENANT_A)
-  if (scenario === "conflict") {
-    expect(fetch).toHaveBeenCalledTimes(1)
-    expect(local.applied).toHaveBeenLastCalledWith(expect.objectContaining({ reason: "conflict" }))
-  } else {
-    expect(local.scheduler.stored()[0]?.enabled).toBe(false)
-    expect(JSON.parse(String(fetch.mock.calls[1]?.[1]?.body))).toMatchObject({
-      action: "write", expectedRevision: 7, settings: { tenant: { schedule: { enabled: false } } },
-    })
-  }
-  expect(JSON.parse(local.store.get(`hostedSettings.snapshot.${TENANT_A}`)!)).toMatchObject({ pending: false, revision: 8 })
+  expect(local.scheduler.stored()[0]?.enabled).toBe(false)
+  expect(JSON.parse(String(fetch.mock.calls[1]?.[1]?.body))).toMatchObject({
+    action: "write", expectedRevision: scenario === "conflict" ? 8 : 7, settings: { tenant: { schedule: { enabled: false } } },
+  })
+  expect(JSON.parse(local.store.get(`hostedSettings.snapshot.${TENANT_A}`)!)).toMatchObject({ pending: false, revision })
 })
 
 describe("closed-app tick after a cold start", () => {

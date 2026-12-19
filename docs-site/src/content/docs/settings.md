@@ -253,7 +253,7 @@ Once enabled, eligible admins who sign in to the same tenant automatically recei
 
 Sync applies tenant settings automatically. Appearance, PDF branding, automatic updates and the keep-running preference can be uploaded, but each profile keeps its own values. To change these preferences from a file, review and apply them under **Import and export**.
 
-If you quit before an edit uploads, TenuVault tries again at the next sign-in. If another admin has already changed the shared settings, TenuVault applies their version and reports the conflict.
+If you quit before an edit uploads, TenuVault tries again at the next sign-in. TenuVault combines changes to different settings and retries once. If another admin changed the same setting, their value stays in place. The sync card names the change that was not shared.
 
 A shorter shared retention period waits for your approval, including a change from keeping everything to a fixed number of days. Select **Review retention** on the tenant card in **All tenants**, or review the periods and affected tenants under **Settings** > **Import and export**. **Apply shorter period** affects every tenant on this computer, including those with sync off. Each tenant loses older backups after its next complete backup. **Keep my period** leaves the shared value unchanged. TenuVault remembers that choice for this tenant until the shared period or the period on this computer changes. Longer periods apply automatically.
 

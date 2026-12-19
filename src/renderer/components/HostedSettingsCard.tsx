@@ -22,6 +22,7 @@ export function HostedSettingsStatus({ state, onRetry }: { state: HostedSettings
     const timer = setInterval(() => setNow(Date.now()), 30_000)
     return () => clearInterval(timer)
   }, [state?.phase])
+  if (state?.phase === "synced" && state.notice) return <p role="status" className="text-sm text-orange-700 dark:text-orange-300">{state.notice}</p>
   if (state?.phase === "synced" && waitingForSharedAccess(state)) return null
   return (
     <div role="status" aria-live="polite" className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground">
