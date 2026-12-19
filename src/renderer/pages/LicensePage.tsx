@@ -1,3 +1,4 @@
+import { firstTenantPlan } from "../components/PlanChoice"
 import { settingsHref } from "../lib/settings-section"
 import { trialName, organizationLicenseRefusal, trialKeyRefusalText } from "../../shared/trial-notices"
 import { TenantTrialCard, TenantTrialOptions, TrialActions, TrialKeyRefusalActions, trialEndVisible } from "../components/TenantTrial"
@@ -83,7 +84,7 @@ function InvoiceNote() {
 
 const linkClass = "text-blue-600 underline underline-offset-4 hover:text-blue-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600"
 
-function CommunityPlans() {
+function CommunityPlans({ beforeConnection }: { beforeConnection: boolean }) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-4 rounded-3xl bg-blue-50/60 p-5">
       <div className="min-w-0 flex-1">
@@ -91,7 +92,7 @@ function CommunityPlans() {
           <span className="flex size-9 flex-shrink-0 items-center justify-center rounded-full bg-coral-500 text-white" aria-hidden="true">
             <Sparkles className="h-4 w-4" />
           </span>
-          You are on Community, the free plan.
+          {beforeConnection ? "Compare plans" : "You are on Community, the free plan."}
         </p>
         <p className="mt-2 text-sm text-gray-600">
           Community covers one tenant with manual and weekly backups. Pro covers two tenants and adds daily backups, full
@@ -112,7 +113,7 @@ function CommunityPlans() {
         </div>
         <InvoiceNote />
         <p className="text-sm text-gray-600">
-          <a href="https://docs.tenuvault.com/licensing/" className={linkClass} onClick={(event) => openExternalLink(event, "https://docs.tenuvault.com/licensing/")}>
+          <a href="https://www.tenuvault.com/nonprofits" className={linkClass} onClick={(event) => openExternalLink(event, "https://www.tenuvault.com/nonprofits")}>
             Eligible nonprofits can use Pro at no cost.
           </a>
         </p>
@@ -427,7 +428,8 @@ export default function LicensePage() {
     : status.tenants.filter((t) => t.entitled && (scopedSource
       ? t.source === scopedSource
       : t.source === "key" || !status.hasKey && t.source === "trial")).length
-  const title = licensePageTitle(summary)
+  const beforeConnection = !tenants.length && !status.tenants.length && isUnlicensed(status)
+  const title = beforeConnection ? "Already bought a license?" : licensePageTitle(summary)
   // A tenant row below already shows the refused trial key's message with Buy Pro.
   const trialKeyRefusedInRow = status.tenants.some(t => !t.entitled && t.message?.includes(TRIAL_USED_MESSAGE))
   // After a used trial the page offers Buy Pro once: not when the ended notice above the page,
@@ -449,8 +451,11 @@ export default function LicensePage() {
       <div>
         <h1 className="text-4xl font-medium tracking-tight text-gray-900">License</h1>
         <p className="mt-2 max-w-3xl text-base text-gray-500">
-          Each tenant you connect needs a license. TenuVault checks it with tenuvault.com when a tenant is first used and
-          every few hours, and keeps working offline for up to 14 days after the last check.
+          {beforeConnection ? firstTenantPlan(status.tenantTrialsEnabled)
+            : "TenuVault checks each tenant’s plan with tenuvault.com at first use and every few hours. Paid licenses work offline for up to 14 days after the last check."}
+        </p>
+        <p className="mt-2 text-sm text-gray-600">
+          Community and Pro cover tenants your organization owns. MSP covers customer tenants.
         </p>
       </div>
 
@@ -474,7 +479,7 @@ export default function LicensePage() {
                 </p>
               )}
               <CardDescription className="mt-2">
-                {isUnlicensed(status)
+                {beforeConnection ? "If you already bought a license, paste the key from your purchase email." : isUnlicensed(status)
                   ? licenseElsewhere
                     ? "Paste a license key, or connect the tenant through the app registration its organization license was shared from."
                     : trialUsed
@@ -519,7 +524,7 @@ export default function LicensePage() {
             </Alert>
           )}
 
-          {isUnlicensed(status) && !status.tenantTrialsEnabled && <CommunityPlans />}
+          {isUnlicensed(status) && !status.tenantTrialsEnabled && <CommunityPlans beforeConnection={beforeConnection} />}
           <TenantTrialOptions guidanceInRows />
           {buyAfterTrial && <TrialActions tenant={endedMspTrial} source="license-page-trial-used" />}
           {status.tenants.filter(t => t.source === "trial" || t.trialCanExtend && t.trialAcknowledged).map(t => <TenantTrialCard key={t.tenantId} tenant={t} allowUnknownContactRemoval />)}

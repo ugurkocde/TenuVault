@@ -265,7 +265,7 @@ function LicenseBanner() {
   if (isUnlicensed(status) && unlicensedTenants(status).length === 0) {
     // The start pages only: the all-tenants overview, or the dashboard for a single tenant.
     const startPage = pathname === "/portal/overview" || pathname === "/portal/dashboard"
-    if (!startPage || !preferencesLoaded || !communityBannerVisible(dismissedAt)) return null
+    if ((!selectedTenant && !tenants.length) || !startPage || !preferencesLoaded || !communityBannerVisible(dismissedAt)) return null
     // The dashboard's trial card makes the same offer for the tenant shown there, so the banner
     // waits for the dismissed tenants and stays away while the card is offered.
     if (pathname === "/portal/dashboard") {

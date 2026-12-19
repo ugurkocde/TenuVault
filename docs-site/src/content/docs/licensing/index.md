@@ -42,9 +42,9 @@ Click **Buy now** on [tenuvault.com/pricing](https://tenuvault.com/pricing) or o
 
 Use an email address at checkout that should own billing and keep the key, such as a shared IT or finance mailbox. The key, the invoices and the customer portal belong to that address, and the customer portal is where you see the full key again if it is lost (the app shows only its last four characters). Who enters the key does not matter: it is tied to the Microsoft tenant signed in to TenuVault, so a different admin can activate it.
 
-If your organization buys through procurement, yearly Pro and MSP plans are also available by quote, purchase order and invoice. Email [support@tenuvault.com](mailto:support@tenuvault.com) for a PDF quote; after your order you receive an invoice from Ugurlabs UG, payable by bank transfer.
+If your organization buys through procurement, yearly Pro and MSP plans are also available by quote, purchase order and invoice. [Get a PDF quote](https://www.tenuvault.com/quote) or email [support@tenuvault.com](mailto:support@tenuvault.com). After your order, you receive an invoice from Ugurlabs UG, payable by bank transfer.
 
-Eligible nonprofits can use Pro at no cost. Email [support@tenuvault.com](mailto:support@tenuvault.com) to request it.
+Eligible nonprofits can use Pro at no cost. [Apply for nonprofit Pro](https://www.tenuvault.com/nonprofits) or email [support@tenuvault.com](mailto:support@tenuvault.com).
 
 ## Features by plan
 
@@ -96,7 +96,7 @@ Eligible nonprofits can use Pro at no cost. Email [support@tenuvault.com](mailto
 | **Check all** for drift across tenants (the [All tenants overview](/tenants/#the-all-tenants-overview) itself appears on any plan once two tenants are connected) | | | Yes |
 | Actions across several tenants: **Backup Selected**, **Copy to other tenants instead** when restoring, **Also deploy to** in OpenIntuneBaseline | | | Yes |
 
-:::note[Included in 0.2.0]
+:::note
 Community includes New Deployment, Existing Deployment comparison, Policy Validation and deployment of new policies for every OpenIntuneBaseline platform, and framework PDF, CSV and JSON reports for every framework except CIS Benchmarks. Audit-log access requires Pro or MSP. After a plan ends, saved CIS Benchmarks assessments stay readable and applied CIS deployments can still be rolled back; new CIS assessments, deployments and exports need Pro or MSP. CIS Controls is not available yet on any plan.
 :::
 
@@ -158,7 +158,7 @@ Use **Extend trial** in a notice or on the License page. The button shows the ex
 reported by the licensing service. Before the extension window, the notice shows when it opens
 when the service supplies that date. You can extend once; after extending, the new end date appears.
 
-Need a quote or an invoice for your purchasing team? Write to [support@tenuvault.com](mailto:support@tenuvault.com?subject=TenuVault%20Pro%3A%20quote%20or%20invoice).
+[Get a quote](https://www.tenuvault.com/quote) for your purchasing team. For help or an invoice, write to [support@tenuvault.com](mailto:support@tenuvault.com?subject=TenuVault%20Pro%3A%20quote%20or%20invoice).
 You can ask questions there too. The link does not send tenant or account details.
 
 While TenuVault runs in the tray, a system notification reminds you when a tenant trial has

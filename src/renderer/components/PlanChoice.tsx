@@ -11,6 +11,12 @@ import { bridge } from "../lib/bridge"
 import { tenantLicense, tenantPlan, useLicense } from "../lib/license"
 import { TenantTrialOptions, TrialKeyRefusalActions, TrialStartedRow } from "./TenantTrial"
 
+export function firstTenantPlan(trialsEnabled?: boolean) {
+  return trialsEnabled
+    ? "Connect an eligible tenant to start up to 14 days of Pro. One tenant continues free on Community. No license key is needed."
+    : "Connect one tenant for free on Community. No license key is needed."
+}
+
 export function LicenseKeyEntry({ onSaved }: {
   onSaved?: (status: LicenseStatus) => void
 }) {

@@ -2,7 +2,8 @@ import { ArrowRight, DatabaseBackup, GitCompare, RotateCcw } from "lucide-react"
 import { Button } from "~/components/ui/button"
 import { onboardingCard, onboardingPrimary } from "./OnboardingCard"
 import { BrandMark } from "./BrandMark"
-import { TrialOrKey } from "./PlanChoice"
+import { useLicense } from "../lib/license"
+import { firstTenantPlan, TrialOrKey } from "./PlanChoice"
 import { recordSetup, WhatTenuVaultSends } from "./SetupDiagnostics"
 
 const POINTS = [
@@ -16,10 +17,10 @@ const POINTS = [
  * tenant licensed through its organization, no connected tenant and no setup in progress.
  *
  * Licensing is per tenant and enforced in the main process, so this screen is a guide, not a
- * lock: the plan is shown after the sign-in, when the tenant is known. Without a key the first
- * tenant runs on Community, and a license shared by the tenant's organization is picked up then.
+ * lock: the plan is shown after the sign-in, when the tenant is known.
  */
 export function ActivationScreen({ onSignIn }: { onSignIn: () => void }) {
+  const { status } = useLicense()
   return (
     <div className="tv-activation flex min-h-screen items-center justify-center bg-background px-6 py-3">
       <header className="tv-activation-header" aria-hidden="true" />
@@ -41,6 +42,7 @@ export function ActivationScreen({ onSignIn }: { onSignIn: () => void }) {
         </ul>
 
         <div className="space-y-3">
+          <p className="mx-auto max-w-md text-sm text-gray-600">{firstTenantPlan(status?.tenantTrialsEnabled)}</p>
           <Button className={onboardingPrimary} onClick={() => { recordSetup({ name: "welcome_continue" }); onSignIn() }}>
             Connect your tenant <ArrowRight className="ml-2 h-4 w-4" aria-hidden="true" />
           </Button>

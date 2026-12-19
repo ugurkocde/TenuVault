@@ -79,6 +79,12 @@ function community(trialsEnabled: boolean) {
 }
 
 describe("Community banner next to the dashboard trial card", () => {
+  it("stays hidden before a tenant is connected", async () => {
+    community(false)
+    selectedTenantState.current = null
+    expect((await render("/portal/dashboard")).textContent).not.toContain(BANNER)
+  })
+
   it("stays away from the dashboard while the card is offered for the selected tenant", async () => {
     community(true)
     expect((await render("/portal/dashboard")).textContent).not.toContain(BANNER)
