@@ -147,11 +147,12 @@ it("keeps the newest entitlement, holds old intents and pauses after primary rep
     expect(status.savedKey).toBe(true)
     const policy = { schedule: { tenantId: tenant, enabled: false, frequency: "daily" as const, time: "01:00", timeZone: "UTC" },
       scope: { excluded: [] }, secondaryId: null, retentionDays: 30 }
-    await worker.dispatch(actor, { token, request: { action: "save", expected: 0, policy,
-      connection: { clientId: tenant, name: "Example", storage: { kind: "local" } } } })
-    const connection = { clientId: randomUUID(), name: "Updated", storage: { kind: "local" as const } }
+    const connection = { clientId: randomUUID(), name: "Example", storage: { kind: "local" as const } }
+    await worker.dispatch(actor, { token, request: { action: "save", expected: 0, policy, connection } })
     const second = "S-1-5-22"
-    await worker.dispatch(second, { token, request: { action: "save", expected: 1, policy, connection } })
+    const replacement = { ...connection, clientId: randomUUID(), name: "Updated" }
+    const saved = await worker.dispatch(second, { token, request: { action: "save", expected: 1, policy, connection: replacement } })
+    expect(saved.status).toMatchObject({ revision: 2, connection })
     await expect(worker.dispatch(actor, { token, request: { action: "save", expected: 0, policy } })).rejects.toThrow("Policy changed")
     await worker.dispatch(actor, { token, request: { action: "recovery" } })
     await worker.stop()
@@ -186,12 +187,15 @@ it("keeps the newest entitlement, holds old intents and pauses after primary rep
     const azure = { kind: "azure" as const, storageAccountName: "examplestorage", subscriptionId: randomUUID(),
       resourceGroupName: "example", location: "westeurope" }
     await worker.dispatch(actor, { token, request: { action: "save", expected: 2, policy, connection: { ...connection, storage: azure } } })
-    let expected = 3
+    const refreshedStorage = { ...azure, resourceGroupName: "updated" }
+    await worker.dispatch(second, { token, request: { action: "save", expected: 3, policy,
+      connection: { clientId: connection.clientId.toUpperCase(), name: "Updated", storage: refreshedStorage } } })
+    let expected = 4
     for (const storage of [connection.storage, { ...azure, storageAccountName: "different" }, undefined]) {
-      const updated = { clientId: randomUUID(), name: "Updated " + expected, storage }
+      const updated = { clientId: connection.clientId.toUpperCase(), name: "Updated", storage }
       await worker.dispatch(second, { token, request: { action: "save", expected: expected++, policy, connection: updated } })
       const joined = await worker.dispatch(actor, { request: { action: "read" } })
-      expect(joined.status.connection).toEqual({ ...updated, storage: azure })
+      expect(joined.status.connection).toEqual({ ...connection, storage: refreshedStorage })
     }
     await worker.stop()
     const db = new DatabaseSync(join(root, "managed.sqlite"))

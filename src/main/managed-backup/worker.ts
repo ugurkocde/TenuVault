@@ -258,13 +258,15 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
       operator.save(tenant, request.expected, request.policy)
       // Publish only the configured desktop registration. The service reader is a separate identity.
       const connection = request.connection
-      if (connection && isGuid(connection.clientId)) {
-        const published = JSON.parse(state.get("connection") ?? "null")?.storage
+      const published: ManagedStatus["connection"] = JSON.parse(state.get("connection") ?? "null") ?? undefined
+      if (connection && isGuid(connection.clientId) &&
+          (!published || published.clientId.toLowerCase() === connection.clientId.toLowerCase())) {
         const storage = connection.storage
+        const publishedStorage = published?.storage
         const azure = storage?.kind === "azure" && storage.storageAccountName === account && isGuid(storage.subscriptionId) && typeof storage.resourceGroupName === "string"
           ? { kind: "azure", storageAccountName: account, subscriptionId: storage.subscriptionId, resourceGroupName: storage.resourceGroupName, location: String(storage.location ?? "").slice(0, 64) }
-          : published?.kind === "azure" && published.storageAccountName === account ? published : undefined
-        state.set("connection", JSON.stringify({ clientId: connection.clientId, name: String(connection.name).slice(0, 128),
+          : publishedStorage?.kind === "azure" && publishedStorage.storageAccountName === account ? publishedStorage : undefined
+        state.set("connection", JSON.stringify({ clientId: published?.clientId ?? connection.clientId, name: published?.name ?? String(connection.name).slice(0, 128),
           storage: account === local ? { kind: "local" } : azure }))
       }
     } else if (action !== "read") throw new Error("Unknown request")
