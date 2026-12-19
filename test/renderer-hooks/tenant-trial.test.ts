@@ -79,6 +79,27 @@ describe("tenant trial UI", () => {
       expect(button).toBeTruthy()
       await act(async () => button!.click())
     }
+    it("labels an MSP trial and offers both plans after it ends", async () => {
+      tenant.plan = "msp"
+      expect(licenseChipState(state.status!).label).toBe("Trial")
+      await render(createElement(TenantTrialLine, { tenant }))
+      expect(container.textContent).toContain("Trial · 5 days left")
+      await click("What's included")
+      expect(container.textContent).toContain("golden standards")
+      await render(createElement(TenantTrialCard, { tenant }))
+      expect(container.textContent).not.toContain("Pro trial")
+      await click("Use Community instead")
+      expect(document.body.textContent).toContain("End the trial now?")
+      await inDialog("Keep the trial")
+      Object.assign(tenant, { trialPlan: "msp", plan: "community", entitled: false, trial: false, source: null, trialEndsAt: new Date(Date.now() - day).toISOString() })
+      await render(createElement(TenantTrialNotices))
+      expect(container.textContent).toContain("Trial ended")
+      expect(container.textContent).toContain("Buy Pro")
+      await click("Buy MSP")
+      expect(state.open).toHaveBeenCalledWith("checkout", { source: "trial-end", plan: "msp" })
+    })
+
+
     it("asks first and keeps the trial when the admin backs out", async () => {
       await render(createElement(TenantTrialCard, { tenant }))
       expect(dialog()).toBeNull()

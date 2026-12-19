@@ -97,7 +97,7 @@ export function TenantSwitcher() {
         <div className="min-h-0 flex-1 space-y-px overflow-y-auto px-1.5 pb-1.5">
           {tenants.map((tenant) => {
             const notLicensed = unlicensed(tenant.credentials?.tenantId)
-            const trial = tenantLicense(status, tenant.credentials?.tenantId)?.trial
+            const license = tenantLicense(status, tenant.credentials?.tenantId)
             return (
               <DropdownMenuItem key={tenant.id} textValue={tenant.name} onSelect={() => setSelectedTenantId(tenant.id)} className="gap-3 rounded-2xl px-2 py-1.5">
                 <TenantBadge name={tenant.name} unlicensed={notLicensed} small />
@@ -105,7 +105,7 @@ export function TenantSwitcher() {
                   <span className="block truncate font-medium">{tenant.name}</span>
                   {notLicensed
                     ? <span className="block truncate text-xs text-amber-800">Not licensed</span>
-                    : tenant.domain && <span className="block truncate text-xs text-muted-foreground">{trial ? "Pro trial" : tenant.domain}</span>}
+                    : tenant.domain && <span className="block truncate text-xs text-muted-foreground">{license?.trial ? tenantPlanName(license) : tenant.domain}</span>}
                 </span>
                 {tenant.id === selectedTenant?.id && <Check className="h-4 w-4 text-blue-600" aria-label="Selected" />}
               </DropdownMenuItem>

@@ -1,5 +1,5 @@
 import { settingsHref } from "../lib/settings-section"
-import { organizationLicenseRefusal, trialKeyRefusalText } from "../../shared/trial-notices"
+import { trialName, organizationLicenseRefusal, trialKeyRefusalText } from "../../shared/trial-notices"
 import { TenantTrialCard, TenantTrialOptions, TrialActions, TrialKeyRefusalActions, trialEndVisible } from "../components/TenantTrial"
 import { CommunityTenantChoiceButton } from "../components/CommunityTenantPicker"
 import { useEffect, useRef, useState, type MouseEvent } from "react"
@@ -169,7 +169,7 @@ function InactiveKeyReplacement({ status, busy, onReplace }: { status: LicenseSt
     <div className="space-y-3 rounded-3xl bg-gray-50 p-5">
       <p className="text-sm text-gray-700">
         {status.trialEndedAt
-          ? `Your Pro trial ended on ${formatDate(status.trialEndedAt)}. One tenant continues on Community. Buy Pro, then copy the key from your purchase email and return to TenuVault: it replaces the trial key by itself. Or enter it here.`
+          ? `Your ${trialName(status.trialEndedPlan)} ended on ${formatDate(status.trialEndedAt)}. One tenant continues on Community. Buy ${status.trialEndedPlan === "msp" ? "Pro or MSP" : "Pro"}, then copy the key from your purchase email and return to TenuVault: it replaces the trial key by itself. Or enter it here.`
           : "Your saved key is not active, for example because your trial ended. Bought a new license? Enter its key here."}
       </p>
       {status.trialEndedAt && status.tenantTrialsEnabled && <TrialActions source="license-page-trial-ended" />}
@@ -202,7 +202,7 @@ function TrialStatus({ status, busy, onReplace }: { status: LicenseStatus; busy:
         <span className="flex size-9 flex-shrink-0 items-center justify-center rounded-full bg-coral-500 text-white" aria-hidden="true">
           <Clock className="h-4 w-4" />
         </span>
-        Your Pro trial ends on {formatDate(status.trialEndsAt)}, {daysLeft === 1 ? "in 1 day" : `in ${daysLeft} days`}.
+        Your {trialName(status.plan)} ends on {formatDate(status.trialEndsAt)}, {daysLeft === 1 ? "in 1 day" : `in ${daysLeft} days`}.
       </p>
       <p className="text-sm text-gray-600">
         Nothing is charged when it ends. One tenant continues on Community, any other tenant is no longer covered, and
@@ -437,6 +437,7 @@ export default function LicensePage() {
   // registration: neither a trial nor a purchase is the next step, connecting through that one is.
   const open = status.tenants.filter(t => t.signedIn && !t.entitled)
   const licenseElsewhere = open.length > 0 && open.every(organizationLicenseRefusal)
+  const endedMspTrial = open.find(t => t.trialPlan === "msp")
   const buyAfterTrial = trialUsed && !trialEndVisible(status)
     && !status.tenants.some(t => t.source === "trial" || t.trialCanExtend && t.trialAcknowledged)
     && ![error, status.keyMessage, signedIn > 0 ? status.message : null].some(message => message?.includes(TRIAL_USED_MESSAGE))
@@ -477,7 +478,9 @@ export default function LicensePage() {
                   ? licenseElsewhere
                     ? "Paste a license key, or connect the tenant through the app registration its organization license was shared from."
                     : trialUsed
-                      ? "Paste your license key, or buy Pro for daily backups, full restore and drift revert."
+                      ? endedMspTrial
+                        ? "Paste your license key, or buy MSP to keep cross-tenant features."
+                        : "Paste your license key, or buy Pro for daily backups, full restore and drift revert."
                       : status.tenantTrialsEnabled ? "Paste the license key from your email, or start a free trial." : "Paste the license key from your email."
                   : summary.plan
                     ? `Your license covers ${summary.tenantLimit ?? 1} tenant${summary.tenantLimit === 1 ? "" : "s"}. ${activeKeyTenants} ${activeKeyTenants === 1 ? "is" : "are"} active on this machine.`
@@ -494,7 +497,7 @@ export default function LicensePage() {
                             : "Your organization license is not currently active. Sign in again and retry the license check below."}
               </CardDescription>
             </div>
-            {summary.plan && <Badge variant="secondary">{summary.trial ? "Pro trial" : planName(summary.plan)}</Badge>}
+            {summary.plan && <Badge variant="secondary">{summary.trial ? trialName(summary.plan, true) : planName(summary.plan)}</Badge>}
           </div>
         </CardHeader>
         <CardContent className="space-y-5 px-7 pb-7">
@@ -518,7 +521,7 @@ export default function LicensePage() {
 
           {isUnlicensed(status) && !status.tenantTrialsEnabled && <CommunityPlans />}
           <TenantTrialOptions guidanceInRows />
-          {buyAfterTrial && <TrialActions source="license-page-trial-used" />}
+          {buyAfterTrial && <TrialActions tenant={endedMspTrial} source="license-page-trial-used" />}
           {status.tenants.filter(t => t.source === "trial" || t.trialCanExtend && t.trialAcknowledged).map(t => <TenantTrialCard key={t.tenantId} tenant={t} allowUnknownContactRemoval />)}
           {status.trial && !status.tenants.some(t => t.source === "trial") && <TrialStatus status={status} busy={busy} onReplace={replaceKey} />}
           {savedKeyNotNeededHere(status) ? (

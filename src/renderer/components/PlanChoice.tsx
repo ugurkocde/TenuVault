@@ -1,5 +1,5 @@
 import { onboardingLink } from "./OnboardingCard"
-import { trialKeyRefusalText } from "../../shared/trial-notices"
+import { trialName, trialKeyRefusalText } from "../../shared/trial-notices"
 import { useId, useState } from "react"
 import { AlertCircle, Building2, CheckCircle2, KeyRound, Loader2, Sparkles } from "lucide-react"
 import { Alert, AlertDescription } from "~/components/ui/alert"
@@ -130,7 +130,7 @@ export function PlanContext({ tenantId }: { tenantId: string }) {
       {tenant?.trial ? <Sparkles className="h-4 w-4 flex-shrink-0" aria-hidden="true" /> : <CheckCircle2 className="h-4 w-4 flex-shrink-0" aria-hidden="true" />}
       {tenant?.source === "tenant"
         ? `This tenant uses ${name}, through the license your organization shares with it.`
-        : tenant?.trial ? `This tenant uses your ${name} trial.` : `This tenant uses ${name}.`}
+        : tenant?.trial ? `This tenant uses your ${trialName(plan)}.` : `This tenant uses ${name}.`}
     </p>
   )
 }

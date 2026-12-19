@@ -1,6 +1,6 @@
 import { isCommunitySchedule } from "../../shared/schedule-slots"
 import { ORGANIZATION_LICENSE_GUIDANCE, ORGANIZATION_LICENSE_SETUP_GUIDANCE } from "../../shared/constants"
-import { organizationLicenseRefusal } from "../../shared/trial-notices"
+import { trialName, organizationLicenseRefusal } from "../../shared/trial-notices"
 import { useEffect, useId, useState, type ReactNode } from "react"
 import { Link } from "react-router-dom"
 import { CalendarClock, GitCompareArrows, History, Hourglass, Info, Mail, ShieldCheck, Sparkles, X } from "lucide-react"
@@ -63,10 +63,12 @@ export function TrialActions({ tenant, source }: { tenant?: TenantLicenseStatus;
   const [action, setAction] = useState<"buy" | "extend" | null>(null)
   const [extended, setExtended] = useState(false)
   const days = status?.tenantTrialPolicy?.extensionDays
-  const mailto = `mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent("TenuVault Pro: quote or invoice")}`
+  const msp = (tenant?.trialPlan ?? tenant?.plan ?? status?.trialEndedPlan) === "msp"
+  const mailto = `mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent(msp ? "TenuVault MSP: quote or invoice" : "TenuVault Pro: quote or invoice")}`
   return <div className="min-w-0 space-y-2 text-sm font-normal">
     <div className="flex flex-wrap items-center gap-2">
       <Button type="button" size="sm" disabled={busy} onClick={() => { setAction("buy"); void run(() => openCheckout(source)).finally(() => setAction(null)) }}>Buy Pro</Button>
+      {msp && <Button type="button" size="sm" disabled={busy} onClick={() => void run(() => openCheckout(source, { plan: "msp" }))}>Buy MSP</Button>}
       {tenant?.trialCanExtend && !extended && <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => { setAction("extend"); void run(async () => {
         const updated = await bridge.license.tenantTrialAction(tenant.tenantId, "extend_trial")
         const end = updated?.tenants.find(t => t.tenantId === tenant.tenantId)?.trialEndsAt
@@ -100,10 +102,10 @@ export function TrialResume({ tenant, compact = false, variant, size, onResumed,
     <Button type="button" variant={variant} size={size} disabled={busy} onClick={() => void run(async () => {
       await bridge.license.tenantTrialAction(tenant.tenantId, "resume_trial")
       await onResumed?.()
-    })}>{busy ? "Resuming trial..." : "Resume Pro trial"}</Button>
+    })}>{busy ? "Resuming trial..." : `Resume ${trialName(tenant.trialPlan ?? tenant.plan)}`}</Button>
     <Text className="text-sm text-gray-600">{compact
       ? `${left}, until ${formatDate(tenant.trialResumeUntil)}.`
-      : `You ended the Pro trial for this tenant early. You can switch back until ${formatDate(tenant.trialResumeUntil)} (${left}). No card, no email.`}</Text>
+      : `You ended the ${trialName(tenant.trialPlan ?? tenant.plan)} for this tenant early. You can switch back until ${formatDate(tenant.trialResumeUntil)} (${left}). No card, no email.`}</Text>
     {error && <Text role="alert">{error}</Text>}
   </Container>
 }
@@ -159,10 +161,10 @@ export function TrialContact({ tenant, allowUnknownRemoval = false, stacked = fa
       <label className="flex w-full min-w-0 flex-1 flex-col gap-1.5 text-sm font-medium">Optional email
         <Input type="email" className="font-normal" value={email} maxLength={254} onChange={event => setEmail(event.target.value)} />
       </label>
-      <Button variant="outline" className="h-auto min-h-10 max-w-full whitespace-normal text-left" disabled={busy || !email.trim()} onClick={() => void save(email.trim())}><Mail />Email me setup tips, trial reminders and how to keep Pro</Button>
+      <Button variant="outline" className="h-auto min-h-10 max-w-full whitespace-normal text-left" disabled={busy || !email.trim()} onClick={() => void save(email.trim())}><Mail />Email me setup tips, trial reminders and how to keep {tenant.plan === "msp" ? "MSP" : "Pro"}</Button>
     </div>
     {(saved || allowUnknownRemoval) && <Button variant="ghost" size="sm" className="h-auto px-0 text-gray-600 underline-offset-4 hover:bg-transparent hover:underline dark:hover:bg-transparent" disabled={busy} onClick={() => void save()}>Remove the saved email address for this trial</Button>}
-    <p className="text-xs text-gray-500">Up to 5 emails, from now until a week after the trial ends, each with a link to buy Pro. You can unsubscribe in any email. Your address is sent only when you press the button. <a className="underline underline-offset-2" href="https://www.tenuvault.com/privacy" target="_blank" rel="noreferrer">Privacy policy</a></p>
+    <p className="text-xs text-gray-500">Up to 5 emails, from now until a week after the trial ends, each with a link to buy {tenant.plan === "msp" ? "a plan" : "Pro"}. You can unsubscribe in any email. Your address is sent only when you press the button. <a className="underline underline-offset-2" href="https://www.tenuvault.com/privacy" target="_blank" rel="noreferrer">Privacy policy</a></p>
     {(message || tenant.trialEmail) && <p role="status">{message || "Email address saved."}</p>}
     {error && <p role="alert">{error}</p>}
   </div>
@@ -176,12 +178,12 @@ export function TenantTrialLine({ tenant }: { tenant: TenantLicenseStatus }) {
   const days = Math.max(0, Math.ceil((Date.parse(tenant.trialEndsAt ?? "") - Date.now()) / 86400_000))
   const toggle = (next: "features" | "email") => setPanel(current => current === next ? null : next)
   const quiet = "text-gray-700 underline decoration-gray-400 underline-offset-4 hover:text-gray-900"
-  return <section aria-label="Pro trial" className="rounded-2xl border border-gray-200 bg-white">
+  return <section aria-label={trialName(tenant.plan, true)} className="rounded-2xl border border-gray-200 bg-white">
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-1 text-sm">
-      <p className="font-medium text-gray-900" title={`Ends on ${formatDate(tenant.trialEndsAt!)}`}>Pro trial · {days} {days === 1 ? "day" : "days"} left</p>
+      <p className="font-medium text-gray-900" title={`Ends on ${formatDate(tenant.trialEndsAt!)}`}>{trialName(tenant.plan, true)} · {days} {days === 1 ? "day" : "days"} left</p>
       <button type="button" className={quiet} aria-expanded={panel === "features"} aria-controls={panelId} onClick={() => toggle("features")}>What's included</button>
       <button type="button" className={quiet} aria-expanded={panel === "email"} aria-controls={panelId} onClick={() => toggle("email")}>Get trial reminders</button>
-      <Button type="button" variant="ghost" size="icon" className="ml-auto size-8 rounded-full" disabled={busy} onClick={() => void run(() => bridge.license.tenantTrialAction(tenant.tenantId, "acknowledge"))}><X aria-hidden="true" /><span className="sr-only">Dismiss Pro trial message</span></Button>
+      <Button type="button" variant="ghost" size="icon" className="ml-auto size-8 rounded-full" disabled={busy} onClick={() => void run(() => bridge.license.tenantTrialAction(tenant.tenantId, "acknowledge"))}><X aria-hidden="true" /><span className="sr-only">Dismiss {trialName(tenant.plan)} message</span></Button>
     </div>
     <div id={panelId} hidden={!panel} className="border-t border-gray-100 px-4 py-3">
       {panel === "features" && <>
@@ -190,6 +192,7 @@ export function TenantTrialLine({ tenant }: { tenant: TenantLicenseStatus }) {
           <li><Link className={quiet} to="/portal/backup?tab=restore">Full restore</Link></li>
           <li><Link className={quiet} to="/portal/drift">Drift revert</Link></li>
           <li><Link className={quiet} to="/portal/frameworks/cis-benchmarks">CIS Benchmarks</Link></li>
+          {tenant.plan === "msp" && <li>MSP features including bulk actions and golden standards</li>}
         </ul>
         <p className="mt-3 text-sm text-gray-600">Nothing is charged and no card is on file. {trialEndText(status, tenant)}</p>
       </>}
@@ -230,7 +233,7 @@ export function TenantTrialCard({ tenant, allowUnknownContactRemoval = false, ch
       <div className="flex min-w-0 items-center gap-4">
         <span className="flex size-11 shrink-0 items-center justify-center rounded-2xl border border-blue-100 bg-white text-blue-700">{days > 0 ? <Sparkles className="size-5" /> : <Hourglass className="size-5" />}</span>
         <div className="min-w-0">
-          <h2 className="text-xl font-medium">{tenant.trial ? "Pro trial" : "Pro trial ended"}{name && <span className="ml-2 text-sm font-normal text-gray-600">{name}</span>}</h2>
+          <h2 className="text-xl font-medium">{trialName(tenant.trialPlan ?? tenant.plan, true)}{!tenant.trial && " ended"}{name && <span className="ml-2 text-sm font-normal text-gray-600">{name}</span>}</h2>
           <p className="text-sm text-gray-600">{days > 0 ? `Ends on ${formatDate(tenant.trialEndsAt!)}.` : `Ended on ${formatDate(tenant.trialEndsAt!)}.`}</p>
         </div>
       </div>
@@ -242,6 +245,7 @@ export function TenantTrialCard({ tenant, allowUnknownContactRemoval = false, ch
       {status?.tenantTrialsEnabled && <TrialUsage tenant={tenant} />}
       {!tenant.trial && <p className="text-sm text-gray-600">{(status?.tenants.filter(t => !t.entitled && t.trialEndsAt).length ?? 0) > 1 ? "One tenant continues on Community Free. You choose which." : "This tenant continues on Community Free."} Backups and settings are kept. Community keeps 30 days of backup history.</p>}
       {tenant.trial && <p className="flex gap-2 text-sm text-gray-600"><Info className="mt-0.5 size-4 shrink-0 text-gray-500" /><span>Nothing is charged and no card is on file. {trialEndText(status, tenant)}</span></p>}
+      {tenant.trial && tenant.plan === "msp" && <p className="text-sm">Your trial includes all Pro features plus the MSP dashboard, bulk actions, portfolio views and golden standards.</p>}
       {tenant.trial && <TrialContact tenant={tenant} allowUnknownRemoval={allowUnknownContactRemoval} />}
       {status?.tenantTrialsEnabled && <TrialActions tenant={tenant} source={tenant.trial ? "license-page-trial" : "trial-end"} />}
       {children}
@@ -255,8 +259,8 @@ export function TenantTrialCard({ tenant, allowUnknownContactRemoval = false, ch
     <Dialog open={confirmEnd} onOpenChange={open => { if (!open && !busy) setConfirmEnd(false) }}>
       <DialogContent hideClose={busy}>
         <DialogHeader>
-          <DialogTitle>End the Pro trial now?</DialogTitle>
-          <DialogDescription>This tenant moves to Community Free right away. {tenant.trialEndsAt ? `You can switch back to the Pro trial on the License page until ${formatDate(tenant.trialEndsAt)}. After that it cannot be started again.` : "The trial cannot be started again for this tenant."} Backups and settings are kept. Community keeps 30 days of backup history.</DialogDescription>
+          <DialogTitle>End the {trialName(tenant.plan)} now?</DialogTitle>
+          <DialogDescription>This tenant moves to Community Free right away. {tenant.trialEndsAt ? `You can switch back to the ${trialName(tenant.plan)} on the License page until ${formatDate(tenant.trialEndsAt)}. After that it cannot be started again.` : "The trial cannot be started again for this tenant."} Backups and settings are kept. Community keeps 30 days of backup history.</DialogDescription>
         </DialogHeader>
         {(endError || error) && <p role="alert" className="text-sm text-red-700">{endError ? `${endError} The trial is still running.` : error}</p>}
         <div className="flex flex-wrap justify-end gap-2">
@@ -274,11 +278,11 @@ export function TenantTrialCard({ tenant, allowUnknownContactRemoval = false, ch
 export function TrialStartedRow({ tenant }: { tenant: TenantLicenseStatus }) {
   const { status } = useLicense()
   const days = Math.max(1, Math.ceil((Date.parse(tenant.trialEndsAt ?? "") - Date.now()) / 86400_000))
-  return <section aria-label="Pro trial" className="space-y-3 rounded-3xl border border-gray-200 p-5">
+  return <section aria-label={trialName(tenant.plan, true)} className="space-y-3 rounded-3xl border border-gray-200 p-5">
     <p className="flex items-start gap-3 text-sm text-gray-700">
       <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-blue-50 text-blue-700" aria-hidden="true"><Sparkles className="size-4" /></span>
       <span>
-        <span className="block font-medium text-gray-900">Pro trial started: {days} {days === 1 ? "day" : "days"}, until {formatDate(tenant.trialEndsAt!)}</span>
+        <span className="block font-medium text-gray-900">{trialName(tenant.plan, true)} started: {days} {days === 1 ? "day" : "days"}, until {formatDate(tenant.trialEndsAt!)}</span>
         Nothing is charged and no card is on file. {trialEndText(status, tenant)}
       </span>
     </p>
@@ -286,14 +290,14 @@ export function TrialStartedRow({ tenant }: { tenant: TenantLicenseStatus }) {
   </section>
 }
 
-/** What the Pro trial adds, offered once the first backup is done. */
+/** What the trial adds, offered once the first backup is done. */
 export function TrialShortcuts({ tenantId }: { tenantId: string }) {
   const { status } = useLicense()
   const tenant = status?.tenants.find(t => t.tenantId === tenantId.toLowerCase())
   if (!tenant?.trial || tenant.source !== "trial") return null
   const shortcut = "inline-flex items-center gap-1.5 rounded-full border border-gray-200 bg-white px-3 py-1.5 text-sm font-medium text-gray-700 transition-colors hover:bg-gray-50 [&_svg]:size-4 [&_svg]:text-blue-700"
   return <div className="space-y-2">
-    <p className="text-sm font-medium text-gray-900">Also in your Pro trial</p>
+    <p className="text-sm font-medium text-gray-900">Also in your {trialName(tenant.plan)}</p>
     <div className="flex flex-wrap gap-2">
       <Link className={shortcut} to="/portal/backup?tab=restore"><History />Full restore</Link>
       <Link className={shortcut} to="/portal/drift"><GitCompareArrows />Drift revert</Link>
