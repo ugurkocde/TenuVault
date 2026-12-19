@@ -759,11 +759,44 @@ function coldStart(local: ReturnType<typeof signedInProfile>, fetch: typeof glob
     client: new HostedSettingsClient(BASE, fetch),
     account: (id) => local.accounts.get(id) ?? null,
     identity: async (id) => ({ ...PROOF, publicClientProof: local.accounts.get(id) ?? "" }),
-    capture: local.capture, prepare: local.prepare, linkedCloud: (tenant) => local.transfer.linkedCloud(tenant), changed: vi.fn(), applied: vi.fn(),
+    capture: local.capture, prepare: local.prepare, linkedCloud: (tenant) => local.transfer.linkedCloud(tenant), changed: vi.fn(), applied: local.applied,
   })
   local.gate((tenant, blocked) => cold.canRunSchedule(tenant, blocked))
   return cold
 }
+
+it.each(["quit", "offline", "conflict"])("preserves a pending pause across restart after %s", async scenario => {
+  vi.useFakeTimers()
+  let revision = 7
+  const fetch = vi.fn<typeof globalThis.fetch>(async (_url, init) => {
+    const request = JSON.parse(String(init?.body))
+    if (request.action === "read") return read(owned(INSTALL), revision)
+    if (offline) throw new Error("Offline")
+    return written(++revision)
+  })
+  let offline = scenario === "offline"
+  const local = signedInProfile(fetch)
+  local.accounts.set(TENANT_A, "proof")
+  await local.sync.signedIn(TENANT_A)
+  local.scheduler.set({ tenantId: TENANT_A, ...schedule, enabled: false })
+  local.sync.localChanged()
+  if (offline) await vi.advanceTimersByTimeAsync(2000)
+  vi.clearAllTimers()
+  offline = false
+  fetch.mockClear()
+  if (scenario === "conflict") revision++
+  await coldStart(local, fetch).signedIn(TENANT_A)
+  if (scenario === "conflict") {
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(local.applied).toHaveBeenLastCalledWith(expect.objectContaining({ reason: "conflict" }))
+  } else {
+    expect(local.scheduler.stored()[0]?.enabled).toBe(false)
+    expect(JSON.parse(String(fetch.mock.calls[1]?.[1]?.body))).toMatchObject({
+      action: "write", expectedRevision: 7, settings: { tenant: { schedule: { enabled: false } } },
+    })
+  }
+  expect(local.store.get(`hostedSettings.pending.${TENANT_A}`)).toBeNull()
+})
 
 describe("closed-app tick after a cold start", () => {
   it.each([

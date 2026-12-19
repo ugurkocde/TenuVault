@@ -40,6 +40,7 @@ interface TenantSync {
   timer?: ReturnType<typeof setTimeout>
 }
 
+const pendingKey = (tenantId: string) => `hostedSettings.pending.${tenantId}`
 const keptRetentionKey = (tenantId: string) => `hostedSettings.keptRetention.${tenantId}`
 const retention = (document?: HostedSettingsDocument) => record(document?.app.preferences)?.retentionDays
 const modeKey = (tenantId: string) => `hostedSettings.mode.${tenantId}`
@@ -99,6 +100,7 @@ export class HostedSettingsSync {
     if (enabled !== false) throw new Error("Choose whether to sync settings.")
     this.deps.store.set(modeKey(entry.state.tenantId), entry.state.sharing ? "paused" : "off")
     this.deps.store.delete(accessKey(entry.state.tenantId))
+    this.deps.store.delete(pendingKey(entry.state.tenantId))
     this.cancel(entry)
     entry.pending = false
     entry.local = entry.document = undefined
@@ -347,11 +349,20 @@ export class HostedSettingsSync {
         this.reviewRetention(entry)
         if (unchanged) continue
         entry.pending = true
+        this.savePending(entry)
         if (!entry.controller && !entry.adminDenied) this.debounce(entry)
       } catch {
         this.fail(entry, new HostedSettingsError("local", "TenuVault could not read the local settings."), "write")
       }
     }
+  }
+
+  // Keep the filtered outgoing document, including the remote owner's schedule and any
+  // settings that this profile cannot apply. A fresh export would lose those distinctions.
+  private savePending(entry: TenantSync): void {
+    const key = pendingKey(entry.state.tenantId)
+    if (!entry.pending) this.deps.store.delete(key)
+    else this.deps.store.set(key, JSON.stringify({ revision: entry.revision, document: entry.document }))
   }
 
   private tenant(value: unknown): TenantSync {
@@ -423,11 +434,21 @@ export class HostedSettingsSync {
     const account = this.deps.account(tenantId)
     const current = () => !controller.signal.aborted && this.deps.account(tenantId) === account
     const assertCurrent = () => { if (!account || !current()) throw signInError() }
-    const recoveringAdmin = entry.adminDenied
     this.change(entry, { phase: "syncing", error: undefined, notice: undefined })
     let succeeded = false
     try {
       assertCurrent()
+      if (entry.state.enabled && !entry.document) {
+        const saved = this.deps.store.get(pendingKey(tenantId))
+        if (saved) {
+          const pending = JSON.parse(saved)
+          entry.local = this.deps.capture(tenantId)
+          entry.document = pending.document
+          entry.revision = pending.revision
+          entry.pending = true
+          this.reviewRetention(entry)
+        }
+      }
       const identity = await this.deps.identity(tenantId, current)
       if (!identity) throw signInError()
       const send = async (request: HostedSettingsRequest) => {
@@ -491,6 +512,7 @@ export class HostedSettingsSync {
           else if (entry.document?.tenant.schedule && outgoing.tenant.scheduleOwner) {
             entry.document.tenant.scheduleOwner = outgoing.tenant.scheduleOwner
           }
+          this.savePending(entry)
           this.change(entry, { enabled: true, sharing: true, phase: "synced", updatedAt: response.updatedAt })
           this.localChanged()
         } else throw invalidSettings()
@@ -518,7 +540,7 @@ export class HostedSettingsSync {
           await write(entry.document, response.revision)
         } else if (response.kind === "disabled") {
           this.disabled(entry, response.revision, entry.state.sharing)
-        } else if ((operation === "manual" || (operation === "sign-in" && recoveringAdmin)) && entry.pending && entry.revision === response.revision && entry.document) {
+        } else if ((operation === "manual" || operation === "sign-in") && entry.pending && entry.revision === response.revision && entry.document) {
           await write(entry.document, response.revision)
         } else {
           const reason = entry.pending ? "conflict" : operation === "sign-in" ? "sign-in" : "manual"
@@ -561,8 +583,10 @@ export class HostedSettingsSync {
     this.deps.store.delete(validatedStorageKey(entry.state.tenantId))
     this.deps.store.delete(otherScheduleKey(entry.state.tenantId))
     this.deps.store.delete(accessKey(entry.state.tenantId))
+    this.deps.store.delete(pendingKey(entry.state.tenantId))
     this.deps.store.delete(alternateKey(entry.state.tenantId))
     this.deps.store.delete(keptRetentionKey(entry.state.tenantId))
+    this.deps.store.delete(pendingKey(entry.state.tenantId))
     entry.revision = revision
     entry.pending = false
     entry.local = entry.document = undefined
@@ -587,6 +611,7 @@ export class HostedSettingsSync {
     this.refreshLocalCopies(entry)
     entry.revision = revision
     entry.pending = false
+    this.savePending(entry)
     this.confirmOwner(entry, settings.tenant, installId, revision)
     this.change(entry, {
       enabled: true, sharing: true, phase: "synced", updatedAt, needsAccess: waiting,
