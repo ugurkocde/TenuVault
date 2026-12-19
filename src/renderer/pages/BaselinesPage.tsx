@@ -1,3 +1,4 @@
+import { TenantPrompt } from "../components/TenantPrompt"
 import { Suspense, lazy, useState } from "react"
 import { Link, useNavigate, useParams } from "react-router-dom"
 import { useQuery } from "@tanstack/react-query"
@@ -42,7 +43,7 @@ export default function BaselinesPage() {
   const baselines = (list.data?.baselines ?? []).filter((baseline) => baseline.status !== "archived")
   const archived = (list.data?.baselines ?? []).filter((baseline) => baseline.status === "archived")
 
-  if (!selectedTenant) return <div className="mx-auto max-w-6xl p-6 lg:p-8"><p className="rounded-3xl bg-card p-6 text-sm text-gray-600 text-pretty">Connect or select a tenant to see its baselines.</p></div>
+  if (!selectedTenant) return <div className="mx-auto max-w-6xl p-6 lg:p-8"><h1 className="mb-6 text-4xl font-medium tracking-tight">My baselines</h1><TenantPrompt description="Create and compare baselines for a tenant before deploying policy changes." /></div>
 
   return (
     <div className="mx-auto max-w-6xl space-y-6 p-6 lg:p-8">

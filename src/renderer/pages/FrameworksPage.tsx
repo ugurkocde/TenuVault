@@ -1,3 +1,4 @@
+import { TenantPrompt } from "../components/TenantPrompt"
 import { packCoverage, UNSUPPORTED } from "../../shared/frameworks/coverage"
 import type { FrameworkWorkspace, WorkspaceView } from "../../main/frameworks/workspaces"
 import { isHistoryFullError, isWorkspaceUnreadableError, KEEP_NEWEST_ASSESSMENTS } from "../../shared/frameworks/workspace-history"
@@ -1102,7 +1103,7 @@ function FrameworkDetail({ framework, standalone = false, kitImport = false }: {
       {policies.length > 0 && reference && <p className="mt-2 text-sm text-gray-800">Loaded: {referenceDisplayName(reference, packBenchmarkName(policies))}, {policies.length} {policies.length === 1 ? "policy" : "policies"}. Compare it with the tenant in step 2.</p>}
       {cisLocked && <p className="mt-3 text-sm text-gray-600">Benchmark packs are delivered to tenants on TenuVault Pro and MSP, as described at the top of this page.</p>}
       {cisPlanPending && <p role="status" className="mt-3 text-sm text-gray-500">Checking the plan of the selected tenant…</p>}
-      {cisNeedsSignIn && <p className="mt-3 text-sm text-amber-800">{selectedTenant ? `Sign in to ${selectedTenant.name} from the sidebar to load benchmarks and run an assessment.` : "Select a tenant in the sidebar and sign in to load benchmarks and run an assessment."}</p>}
+      {cisNeedsSignIn && selectedTenant && <p className="mt-3 text-sm text-amber-800">Sign in to {selectedTenant.name} from the sidebar to load benchmarks and run an assessment.</p>}
       {cisAllowed && <>
       <div className="mt-4 flex flex-wrap items-center gap-3"><button type="button" className={button} disabled={!!busy || cisCatalogLoading || !cisAllowed || !credentials} onClick={() => void loadCisCatalog()}>{cisCatalogLoading ? "Loading available benchmarks…" : "Refresh available benchmarks"}</button>
         {cisCatalogLoading && <span role="status" className="text-sm text-gray-600">{cisCatalog ? "Checking for updated benchmarks…" : "Loading available benchmarks…"}</span>}</div>
@@ -1246,7 +1247,7 @@ function FrameworkDetail({ framework, standalone = false, kitImport = false }: {
       </>}
     </section>}
     {(!isCis || contentStage === "setup" || contentStage === "results") && <section {...(isCis && contentStage === "results" ? { "aria-label": "Assessment results" } : { "aria-labelledby": "compare-title" })} className={cn("mt-5 rounded-3xl bg-white p-7 shadow-[0_1px_2px_rgba(22,21,20,0.04)]", isCis && contentStage === "results" && assessment?.runId === revealedRunId && "run-results-reveal")}>
-      {(!isCis || contentStage !== "results") && <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 id="compare-title" className="text-xl font-medium tracking-tight">2. Compare with your tenant</h2><p className="mt-1 text-sm text-gray-600">{selectedTenant ? `Selected tenant: ${selectedTenant.name}` : "Choose a connected tenant using the sidebar."}</p>{isCis && selectedTenant && !credentials && <p className="mt-1 text-sm text-amber-800">The assessment needs a signed-in tenant. Sign in to {selectedTenant.name} from the sidebar.</p>}</div>
+      {(!isCis || contentStage !== "results") && <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 id="compare-title" className="text-xl font-medium tracking-tight">2. Compare with your tenant</h2>{selectedTenant ? <p className="mt-1 text-sm text-gray-600">Selected tenant: {selectedTenant.name}</p> : <TenantPrompt description="Compare the selected policies with your tenant’s settings." />}{isCis && selectedTenant && !credentials && <p className="mt-1 text-sm text-amber-800">The assessment needs a signed-in tenant. Sign in to {selectedTenant.name} from the sidebar.</p>}</div>
         {isCis ? <button className={primary} disabled={!!busy || !!cisRun || !cisAllowed || !credentials || !policies.length || !reference.trim() || historyFull} {...historyBlocked} onClick={startCisAssessment}>{cisRun ? "Assessment running" : assessment ? "Run again" : "Start assessment"}</button> : <button className={primary} disabled={!!busy || comparing || !credentials || !policies.length || !reference.trim() || historyFull} {...historyBlocked} onClick={() => {
           if (!compareKey) return
           reset(); setError(""); setErrorAt("compare")

@@ -1,5 +1,6 @@
 "use client"
 
+import { TenantPrompt } from "@desktop/components/TenantPrompt"
 import { LEGACY_COMPARISON_NOTICE } from "../../../../shared/intune/backup-read-coverage"
 
 import { BackupCoverage, BackupTypeDetails } from "@desktop/components/BackupCoverage"
@@ -422,7 +423,7 @@ export default function BackupRestorePage() {
 
       {activeTab !== "schedule" && selectedTenant?.credentials && <ServiceBackupNotice tenantId={selectedTenant.credentials.tenantId} />}
 
-      {tenants.length === 0 && <NoticeCard summary="Connect a tenant to view backup history." />}
+      {tenants.length === 0 && <TenantPrompt />}
 
       {activeTab !== "schedule" && selectedTenant && isLoading && (
         <div className="flex items-center justify-center py-12">

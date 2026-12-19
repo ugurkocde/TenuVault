@@ -1,3 +1,4 @@
+import { TenantPrompt } from "../components/TenantPrompt"
 import { NoticeCard } from "../components/NoticeCard"
 import { useEffect, useState } from "react"
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-router-dom"
@@ -112,7 +113,7 @@ export default function OibPage() {
       </div>
       {picking && !workflow && versions && selections && <VersionsPanel className="mt-4 rounded-3xl border-0 p-7 shadow-[0_1px_2px_rgba(22,21,20,0.04)]" versions={versions} selections={selections} allowPrerelease={allowPrerelease} onAllowPrereleaseChange={setAllowPrerelease} onCancel={() => setPicking(false)} onDone={value => { choose(value); setPicking(false) }} />}
     </div>
-    {!tenant && <p role="status" className="rounded-3xl bg-amber-50 px-6 py-5 text-sm text-amber-950 text-pretty">Choose a connected tenant using the sidebar.</p>}
+    {!tenant && <TenantPrompt />}
     {tenant && !page && <>
       <div className="mb-6 empty:hidden"><OibApprovals tenantId={tenant.tenantId} /></div>
       <OibOverview key={tenant.tenantId} tenant={tenant} versions={versions} checkingVersions={checking} onRefreshVersions={() => loadVersions(true)} />

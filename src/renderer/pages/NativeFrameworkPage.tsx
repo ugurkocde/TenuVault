@@ -1,3 +1,4 @@
+import { TenantPrompt } from "../components/TenantPrompt"
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -255,7 +256,7 @@ export default function NativeFrameworkPage({ framework }: { framework: Framewor
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <h2 id="native-scope" className="text-xl font-medium tracking-tight">Compare your tenant</h2>
-          <p className="mt-1 text-sm text-gray-600">{selectedTenant ? <>Read-only comparison of <strong className="font-medium text-gray-800">{selectedTenant.name}</strong>. Results are saved on this device.</> : 'Choose a connected tenant in the sidebar.'}</p>
+          {selectedTenant ? <p className="mt-1 text-sm text-gray-600">Read-only comparison of <strong className="font-medium text-gray-800">{selectedTenant.name}</strong>. Results are saved on this device.</p> : <TenantPrompt description="Compare tenant settings against the framework without making changes." />}
         </div>
         {running
           ? <button type="button" className={button} disabled={!!busy} onClick={cancel}>Cancel comparison</button>

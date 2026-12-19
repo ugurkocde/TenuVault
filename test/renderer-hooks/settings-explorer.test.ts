@@ -8,6 +8,7 @@ import { getSettingsCatalogEntry, resetSettingsCatalog, searchSettingsCatalog, s
 import { SettingsExplorer } from "../../src/renderer/pages/SettingsExplorerPage"
 import { tempDir, writeCatalog } from "../settings-catalog-fixture"
 
+vi.mock("~/contexts/TenantContext", () => ({ useTenants: () => [], useSelectedTenant: () => ({}) }))
 vi.mock("@desktop/lib/bridge", () => ({ bridge: {} }))
 
 const id = "device_vendor_msft_policy_config_defender_cloudblocklevel"
@@ -255,7 +256,7 @@ it("shows setting details and cached tenant policies, with a copy button and an 
   expect(detail.textContent).toContain("Set the cloud protection level.")
   expect(detail.textContent).toContain("Default State")
   expect(detail.textContent).toContain("High Plus")
-  expect(detail.textContent).toContain("Connect or select a tenant")
+  expect(detail.querySelector('a[href="/portal/onboarding"]')?.textContent).toBe("Connect a tenant")
   expect(detail.querySelector("code")?.textContent).toBe(id)
   await click("Copy")
   expect(writeText).toHaveBeenCalledWith(id)

@@ -1,3 +1,4 @@
+import { TenantPrompt } from "../components/TenantPrompt"
 import { IntunePageGuard } from "../components/IntunePageGuard"
 import { RequestedTenant } from "../components/RequestedTenant"
 import { Suspense, useEffect } from "react"
@@ -78,7 +79,7 @@ function HubContent({ hubId }: { hubId: string }) {
       )}
 
       {!selectedTenant ? (
-        <p className="rounded-3xl bg-card p-6 text-sm text-gray-600">Connect or select a tenant to use {hub.title.toLowerCase()}.</p>
+        <TenantPrompt />
       ) : (
         intune ? <IntunePageGuard>{content}</IntunePageGuard> : content
       )}
