@@ -941,6 +941,7 @@ describe("shared schedule checks", () => {
     expect(local.access.storage).toHaveBeenCalledTimes(state === "denied" ? 0 : 1)
     expect(local.run).toHaveBeenCalledTimes(allowed ? 1 : 0)
     expect(sync.azureBackupBlocker(TENANT_A, storage.storageAccountName) === undefined).toBe(allowed)
+    expect(!!sync.state(TENANT_A).scheduleUsesValidatedStorage).toBe(state === "warm" || state === "cold")
     if (state === "recovered") expect(sync.state(TENANT_A).needsAccess).toBeUndefined()
     else {
       expect(sync.azureBackupBlocker(TENANT_A)).toBeTruthy()

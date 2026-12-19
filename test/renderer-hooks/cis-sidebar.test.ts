@@ -534,9 +534,8 @@ describe("CIS Benchmarks route", () => {
   })
 
   const SIGN_IN_LINE = "Sign in to Not signed in from the sidebar to load benchmarks and run an assessment."
-  const SELECT_LINE = "Select a tenant in the sidebar and sign in to load benchmarks and run an assessment."
 
-  it("asks a machine with a Pro key and no tenant selected to choose a tenant, never the upsell or the picker", async () => {
+  it("offers tenant setup on a machine with a Pro key and no tenants, without the upsell or benchmark picker", async () => {
     appInfo.mockResolvedValue({ internalCisBenchmarks: false })
     licenseStatus.current = entitledStatus("pro")
     selectedTenantState.current = null
@@ -547,7 +546,7 @@ describe("CIS Benchmarks route", () => {
     expect(container.querySelector(PREVIEW)).toBeNull()
     expect(container.textContent).not.toContain("See plans")
     expect(container.textContent).not.toContain("Add a license key")
-    expect(container.textContent).toContain(SELECT_LINE)
+    expect(container.querySelector('a[href="/portal/onboarding"]')?.textContent).toBe("Connect a tenant")
     expect(container.querySelectorAll('[aria-label="CIS certification"]')).toHaveLength(1)
     expectNoCisContent(container, fetch)
     vi.unstubAllGlobals()

@@ -1,3 +1,4 @@
+import { TenantPrompt } from "../components/TenantPrompt"
 import { RestoreTargetAccess } from "../components/RestoreAccess"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { AlertTriangle, ArrowRight, CheckCircle2, Clock, Loader2, Undo2, XCircle } from "lucide-react"
@@ -53,7 +54,7 @@ export default function SyncPage() {
         <p className="mt-2 max-w-2xl text-sm text-gray-600">{LEAD}</p>
       </div>
       {!selectedTenant?.credentials?.tenantId ? (
-        <p className="rounded-3xl bg-card p-6 text-sm text-gray-600">Connect or select a tenant to use Copy to Tenants.</p>
+        <TenantPrompt />
       ) : !status ? (
         <div className="h-24 rounded-3xl bg-card motion-safe:animate-pulse" />
       ) : !canUse(plan, "sync") ? (

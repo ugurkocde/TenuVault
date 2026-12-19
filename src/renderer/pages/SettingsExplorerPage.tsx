@@ -1,3 +1,4 @@
+import { TenantPrompt } from "../components/TenantPrompt"
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react"
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query"
 import { BookOpen, Copy, ExternalLink } from "lucide-react"
@@ -335,7 +336,7 @@ function SettingExplorerDetail({ setting, tenant, scanState, scan }: { setting: 
     </div>
     {tenant
       ? <TenantSettingUsage tenant={tenant} settingId={setting.id} scanState={scanState} scan={scan} />
-      : <section className="border-t pt-4"><h3 className="text-sm font-medium text-balance">Where this is configured in your tenant</h3><p className="mt-2 text-[13px] text-muted-foreground text-pretty">Connect or select a tenant to see its policies.</p></section>}
+      : <section className="border-t pt-4"><h3 className="text-sm font-medium text-balance">Where this is configured in your tenant</h3><TenantPrompt description="See which policies configure this setting." /></section>}
   </section>
 }
 

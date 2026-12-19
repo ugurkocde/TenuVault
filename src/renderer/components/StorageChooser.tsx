@@ -79,7 +79,8 @@ export function StorageChooser(props: StorageChooserProps) {
 
 function StorageOptions({ tenantId, clientId, wizardId, onboarding = false, initial, savedAzure, initialDraft, onChange, onDraftChange, onBlockerChange }: StorageChooserProps) {
   const [kind, setKind] = useState<StorageChoice["kind"]>(initialDraft?.kind ?? initial?.kind ?? "local")
-  const [settings, setSettings] = useBackupSettings()
+  const [settingsFailed, setSettingsFailed] = useState(false)
+  const [settings, setSettings] = useBackupSettings(() => setSettingsFailed(true))
   const [accounts, setAccounts] = useState<AzureStorageAccount[] | null>(null)
   const [loadError, setLoadError] = useState("")
   const [selected, setSelected] = useState(initialDraft?.selectedAccount ?? (initial?.kind === "azure" ? initial.storageAccountName : ""))
@@ -102,9 +103,14 @@ function StorageOptions({ tenantId, clientId, wizardId, onboarding = false, init
   // Community keeps backups on this device; Azure storage is a paid feature.
   const community = useTenantPlan(tenantId) === "community"
 
-  // A warning only: the local choice is never held back, and the first backup reports what is wrong.
   const inventory = useLocalInventoryProblems(settings, [tenantId])
   const affected = inventory.affected.length > 0
+  const localBlocked = onboarding && (!settings || inventory.checking || !!inventory.failed || affected)
+  const retryFolder = () => {
+    if (settings) return setSettings({ ...settings })
+    setSettingsFailed(false)
+    void bridge.backups.settings().then(setSettings, () => setSettingsFailed(true))
+  }
 
   useEffect(() => {
     if (kind !== "azure" || accounts || community || savedSelected || needsAzureConsent) return
@@ -133,7 +139,7 @@ function StorageOptions({ tenantId, clientId, wizardId, onboarding = false, init
   }, [kind, selected, verifiedFor])
 
   useEffect(() => {
-    if (kind === "local") return onChange({ kind: "local" })
+    if (kind === "local") return onChange(localBlocked ? null : { kind: "local" })
     if (savedSelected && savedAzure) return onChange(savedAzure)
     if (community) return onChange(null)
     const account = accounts?.find((a) => a.name === selected)
@@ -144,7 +150,7 @@ function StorageOptions({ tenantId, clientId, wizardId, onboarding = false, init
     )
     // onChange is a callback prop; re-running on its identity would loop.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [kind, selected, verified, accounts, community, savedSelected, savedAzure?.storageAccountName, savedAzure?.subscriptionId, savedAzure?.resourceGroupName, savedAzure?.location])
+  }, [kind, localBlocked, selected, verified, accounts, community, savedSelected, savedAzure?.storageAccountName, savedAzure?.subscriptionId, savedAzure?.resourceGroupName, savedAzure?.location])
 
   const blocker = kind === "local" || savedSelected ? null : !community && needsAzureConsent ? "Review the Azure permission packs to continue." : azureStorageBlocker({
     community,
@@ -260,9 +266,14 @@ function StorageOptions({ tenantId, clientId, wizardId, onboarding = false, init
             )}
           </div>
         )}
+        {kind === "local" && onboarding && ((!settings && settingsFailed) || inventory.failed) && (
+          <p role="alert" className="px-4 pb-4 text-sm">
+            Could not check the backup folder. <button type="button" className="underline" onClick={retryFolder}>Retry</button>
+          </p>
+        )}
         {kind === "local" && affected && (
           <div className={onboarding ? "px-4 pb-4" : "ml-14"}>
-            <UnreadableBackupsNotice settings={settings} affected={affected} checking={inventory.checking} onChange={setSettings} />
+            <UnreadableBackupsNotice settings={settings} affected={affected} checking={inventory.checking} onChange={setSettings} onRetry={onboarding ? retryFolder : undefined} />
           </div>
         )}
       </div>

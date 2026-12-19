@@ -14,6 +14,7 @@ interface UnreadableBackupsNoticeProps {
   affected: boolean
   /** The folder is being checked again, for example after one of the notice's actions. */
   checking: boolean
+  onRetry?: () => void
   onChange: (settings: BackupSettings) => void
 }
 
@@ -23,7 +24,7 @@ interface UnreadableBackupsNoticeProps {
  * and new backups are saved, but nothing in the folder is deleted until the admin imports that
  * recovery key or keeps this device's backups in another folder; the notice offers both.
  */
-export function UnreadableBackupsNotice({ settings, affected, checking, onChange }: UnreadableBackupsNoticeProps) {
+export function UnreadableBackupsNotice({ settings, affected, checking, onChange, onRetry }: UnreadableBackupsNoticeProps) {
   const [importing, setImporting] = useState(false)
   // One folder change or key import at a time: a slower answer must not replace a newer one.
   const [pending, setPending] = useState(false)
@@ -62,6 +63,7 @@ export function UnreadableBackupsNotice({ settings, affected, checking, onChange
   return (
     <NoticeCard
       summary="This folder has backups this device cannot read"
+      revealDetails={!!onRetry}
       details={
         <p>
           Some backups in <span className="break-all font-mono text-xs">{settings.localFolder}</span> were made with a
@@ -69,6 +71,7 @@ export function UnreadableBackupsNotice({ settings, affected, checking, onChange
           backups still work and new backups are saved, but older backups are not deleted until you import that recovery
           key or choose another folder.
           <button type="button" className="ml-2 underline" disabled={checking || pending} onClick={() => void chooseFolder()}>Choose another folder</button>
+          {onRetry && <button type="button" className="ml-2 underline" disabled={checking || pending} onClick={onRetry}>Retry</button>}
           <a href={DAMAGED_BACKUP_FILES_URL} className={`ml-2 ${noticeActionClass}`}
             onClick={(event) => { event.preventDefault(); void bridge.app.openExternal(DAMAGED_BACKUP_FILES_URL) }}>Learn more</a>
         </p>

@@ -76,7 +76,17 @@ export class HostedSettingsSync {
   constructor(private readonly deps: Deps) {}
 
   state(tenantId: unknown): HostedSettingsState {
-    return { ...this.tenant(tenantId).state }
+    const entry = this.tenant(tenantId)
+    const { state } = entry
+    const account = state.needsAccess?.storage?.storageAccountName
+    if (account && state.enabled && state.sharing && !state.alternate) {
+      try {
+        if (!this.deps.linkedCloud?.(state.tenantId) && this.canUseValidatedStorage(entry, account)) {
+          return { ...state, scheduleUsesValidatedStorage: true }
+        }
+      } catch { /* Leave the schedule blocked when local settings cannot be read. */ }
+    }
+    return { ...state }
   }
 
   signedIn(tenantId: string): Promise<void> {
@@ -346,7 +356,10 @@ export class HostedSettingsSync {
             else delete updated.tenant[field]
           }
         }
+        const destinationChanged = !equal(entry.local.tenant.storage, captured.tenant.storage) ||
+          !equal(entry.local.tenant.schedule, captured.tenant.schedule) || !equal(entry.local.tenant.cloudBackup, captured.tenant.cloudBackup)
         entry.local = captured
+        if (entry.state.needsAccess && destinationChanged) this.deps.changed(this.state(entry.state.tenantId))
         const unchanged = equal(previous, updated)
         if (!unchanged) entry.document = updated
         this.reviewRetention(entry)
@@ -391,7 +404,7 @@ export class HostedSettingsSync {
 
   private change(entry: TenantSync, patch: Partial<HostedSettingsState>): void {
     Object.assign(entry.state, patch)
-    this.deps.changed({ ...entry.state })
+    this.deps.changed(this.state(entry.state.tenantId))
   }
 
   private fail(entry: TenantSync, error: HostedSettingsError, operation: Operation): void {

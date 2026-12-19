@@ -82,6 +82,21 @@ function type(input: HTMLInputElement, value: string) {
 }
 
 describe("License page trial", () => {
+  it("explains the first tenant trial and ownership before asking for a purchased key", async () => {
+    const container = await render({ ...community, tenantTrialsEnabled: true })
+    expect(container.textContent).toContain("up to 14 days of Pro")
+    expect(container.textContent).toContain("One tenant continues free on Community")
+    expect(container.textContent).toContain("Already bought a license?")
+    expect(container.textContent).toContain("MSP covers customer tenants")
+    expect(container.textContent).not.toContain("You are on Community")
+  })
+
+  it("opens the nonprofit application through the external bridge", async () => {
+    const container = await render(community)
+    await act(async () => container.querySelector<HTMLAnchorElement>('a[href$="/nonprofits"]')!.click())
+    expect(state.openExternal).toHaveBeenCalledWith("https://www.tenuvault.com/nonprofits")
+  })
+
   it("retries a failed trial check without collecting an email or reading the clipboard", async () => {
     const container = await render({ ...community, trialHealthUnavailable: true })
     expect(container.textContent).toContain("Could not check trial availability.")

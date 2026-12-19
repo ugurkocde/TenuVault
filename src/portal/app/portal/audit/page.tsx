@@ -1,5 +1,6 @@
 "use client"
 
+import { TenantPrompt } from "@desktop/components/TenantPrompt"
 import { useState, useEffect, useRef, Suspense } from "react"
 import { Link, useSearchParams } from "react-router-dom"
 import { useSelectedTenant } from "~/contexts/TenantContext"
@@ -442,8 +443,9 @@ function AuditPageContent() {
             <div className="mb-5 flex h-16 w-16 items-center justify-center rounded-full bg-gray-100">
               <Shield className="w-7 h-7 text-gray-500" />
             </div>
-            <h3 className="text-xl font-medium tracking-tight text-gray-900 mb-2">No Tenant Selected</h3>
-            <p className="text-gray-500">Please select a tenant to view audit logs</p>
+            <h3 className="text-xl font-medium tracking-tight text-gray-900 mb-2">Audit Log</h3>
+            <p className="text-gray-500">Review who ran backups, restored items or changed settings in a tenant.</p>
+            <TenantPrompt />
           </div>
         </div>
       </div>
@@ -520,7 +522,7 @@ function AuditPageContent() {
               </Button>
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
-                  <Button size="lg">
+                  <Button size="lg" disabled={loading || !!error || logs.length === 0}>
                     <Download className="w-4 h-4 mr-2" />
                     Export
                     <ChevronDown className="w-3 h-3 ml-1" />

@@ -1,5 +1,6 @@
 "use client"
 
+import { TenantPrompt } from "@desktop/components/TenantPrompt"
 import { NoticeCard } from "@desktop/components/NoticeCard"
 
 import { RestoreAccess, useRestoreAccess } from "@desktop/components/RestoreAccess"
@@ -672,7 +673,7 @@ export default function DriftDetectionPage() {
         </div>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button variant="outline" size="lg" disabled={!result || (shownDrifts.length === 0 && !hasCoverageNotice)}>
+            <Button variant="outline" size="lg" disabled={!selectedTenant || !result || (shownDrifts.length === 0 && !hasCoverageNotice)}>
               <Download className="h-4 w-4 mr-2" />
               Export
               <ChevronDown className="h-4 w-4 ml-1" />
@@ -692,15 +693,7 @@ export default function DriftDetectionPage() {
         </DropdownMenu>
       </div>
 
-      {/* No Tenant Alert */}
-      {!selectedTenant && (
-        <Alert className="rounded-3xl border-transparent bg-white p-5 [&>svg]:left-5 [&>svg]:top-5">
-          <AlertTriangle className="h-4 w-4" />
-          <AlertDescription>
-            Please select a tenant to view drift detection data.
-          </AlertDescription>
-        </Alert>
-      )}
+      {!selectedTenant && <TenantPrompt />}
 
       {selectedTenant && !storageAccountName && (
         <Alert variant="destructive">
