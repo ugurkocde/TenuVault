@@ -175,7 +175,10 @@ export class HostedSettingsSync {
     for (const other of this.tenants.values()) {
       if (other !== adopted && !other.local) continue
       other.local = this.deps.capture(other.state.tenantId)
-      if (other.document) this.reviewRetention(other)
+      if (other.document) {
+        this.reviewRetention(other)
+        if (other !== adopted) this.saveSnapshot(other)
+      }
     }
   }
 
@@ -386,11 +389,11 @@ export class HostedSettingsSync {
   // settings that this profile cannot apply. A fresh export would lose those distinctions.
   private saveSnapshot(entry: TenantSync): void {
     const key = snapshotKey(entry.state.tenantId)
-    const value = JSON.stringify({ revision: entry.revision, document: entry.document, base: entry.pending ? entry.base : undefined, pending: entry.pending })
+    const value = JSON.stringify({ revision: entry.revision, document: entry.document, local: entry.local, base: entry.pending ? entry.base : undefined, pending: entry.pending })
     if (this.deps.store.get(key) !== value) this.deps.store.set(key, value)
   }
 
-  private snapshot(tenantId: string): { revision: number; document: HostedSettingsDocument; base?: HostedSettingsDocument; pending: boolean } | undefined {
+  private snapshot(tenantId: string): { revision: number; document: HostedSettingsDocument; local?: HostedSettingsDocument; base?: HostedSettingsDocument; pending: boolean } | undefined {
     const saved = this.deps.store.get(snapshotKey(tenantId))
     return saved ? JSON.parse(saved) : undefined
   }
@@ -471,7 +474,7 @@ export class HostedSettingsSync {
       if (entry.state.enabled && !entry.document && !entry.local) {
         const saved = this.snapshot(tenantId)
         if (saved) {
-          entry.local = this.deps.capture(tenantId)
+          entry.local = saved.local ?? this.deps.capture(tenantId)
           entry.revision = saved.revision
           if (saved.pending) {
             entry.base = saved.base
@@ -479,6 +482,7 @@ export class HostedSettingsSync {
             entry.pending = true
             this.reviewRetention(entry)
           }
+          this.localChanged()
         }
       }
       const identity = await this.deps.identity(tenantId, current)
@@ -496,6 +500,9 @@ export class HostedSettingsSync {
         assertCurrent()
         if (alternate !== entry.state.alternate) apply = await this.deps.prepare(tenantId, settings, identity.installId, false, entry.state.alternate)
         assertCurrent()
+        // An edit can arrive while Azure access is being checked.
+        this.localChanged()
+        if (entry.pending) return mergePending(settings, revision, updatedAt)
         this.adopt(entry, apply, identity.installId, revision, updatedAt, reason)
       }
       const ownership = (document: HostedSettingsDocument, claim: boolean): HostedSettingsDocument => {
@@ -653,7 +660,6 @@ export class HostedSettingsSync {
 
   private adopt(entry: TenantSync, apply: Awaited<ReturnType<Deps["prepare"]>>, installId: string, revision: number, updatedAt: string, reason: HostedSettingsApplied["reason"], notice?: string): void {
     const tenantId = entry.state.tenantId
-    this.localChanged()
     const { result, settings, needsAccess } = apply()
     const waiting = entry.state.alternate ? entry.state.needsAccess : needsAccess
     const key = validatedStorageKey(tenantId)

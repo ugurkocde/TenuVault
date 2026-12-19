@@ -837,7 +837,7 @@ function coldStart(local: ReturnType<typeof signedInProfile>, fetch: typeof glob
   return cold
 }
 
-it.each(["quit", "offline", "offline start", "conflict"])("preserves a pending pause across restart after %s", async scenario => {
+it.each(["quit", "offline", "offline start", "before startup", "conflict"])("preserves a pending pause across restart after %s", async scenario => {
   vi.useFakeTimers()
   let revision = 7
   const fetch = vi.fn<typeof globalThis.fetch>(async (_url, init) => {
@@ -850,8 +850,8 @@ it.each(["quit", "offline", "offline start", "conflict"])("preserves a pending p
   const local = signedInProfile(fetch)
   local.accounts.set(TENANT_A, "proof")
   await local.sync.signedIn(TENANT_A)
-  const editor = scenario === "offline start" ? coldStart(local, async () => { throw new Error("Offline") }) : local.sync
-  if (editor !== local.sync) await editor.signedIn(TENANT_A)
+  const editor = scenario === "before startup" ? coldStart(local, fetch) : scenario === "offline start" ? coldStart(local, async () => { throw new Error("Offline") }) : local.sync
+  if (scenario === "offline start") await editor.signedIn(TENANT_A)
   local.scheduler.set({ tenantId: TENANT_A, ...schedule, enabled: false })
   editor.localChanged()
   if (offline) await vi.advanceTimersByTimeAsync(2000)
@@ -1247,4 +1247,36 @@ describe("shared schedule checks", () => {
     expect(local.skipped).toHaveBeenCalledExactlyOnceWith(TENANT_A, slot, expect.stringContaining("changed"))
     expect(local.scheduler.stored()[0]).toMatchObject({ time: "16:00", attempts: 0 })
   })
+})
+it.each([false, true])("retain the pause through restart, save during storage check=%s", async during => {
+  vi.useFakeTimers()
+  let server: HostedSettingsDocument = { ...owned(INSTALL), tenant: { ...owned(INSTALL).tenant, storage } }
+  let revision = 2
+  const fetch: typeof globalThis.fetch = async (_, init) => {
+    const req = JSON.parse(String(init?.body))
+    if (req.action === "read") return read(server, revision)
+    server = req.settings
+    return written(++revision)
+  }
+  const local = signedInProfile(fetch)
+  local.accounts.set(TENANT_A, "proof")
+  local.store.set("renderer.tenuvault_tenants", JSON.stringify([{ credentials: { tenantId: TENANT_A, appId: TENANT_B }, resources: { storageAccountName: "local-old" } }]))
+  await local.sync.signedIn(TENANT_A)
+  expect(local.scheduler.stored()[0]?.enabled).toBe(true)
+  let signal!: () => void
+  let release!: () => void
+  const started = new Promise<void>(r => { signal = r })
+  const held = new Promise<void>(r => { release = r })
+  local.access.storage.mockImplementationOnce(async () => { signal(); await held; return { missing: [] } })
+  const pull = during ? local.sync.sync(TENANT_A) : undefined
+  if (during) await started
+  local.scheduler.set({ tenantId: TENANT_A, ...schedule, enabled: false })
+  local.sync.localChanged()
+  const snapshot = () => JSON.parse(local.store.get(`hostedSettings.snapshot.${TENANT_A}`)!)
+  expect(snapshot()).toMatchObject({pending:true, document:{tenant:{schedule:{enabled:false}}}})
+  release()
+  await (pull ?? local.sync.sync(TENANT_A))
+  await vi.advanceTimersByTimeAsync(2500)
+  await coldStart(local, fetch).signedIn(TENANT_A)
+  expect({local:local.scheduler.stored()[0]?.enabled, remote:(server.tenant.schedule as typeof schedule).enabled}).toEqual({local:false,remote:false})
 })
