@@ -50,7 +50,7 @@ function tenantList(tenants: TenantSetup[]) {
 }
 
 /** One computer: the same store classes the main process uses, over an in-memory store. */
-function machine(tenants: TenantSetup[], plans: Record<string, Plan | null> = {}, options: { autoUpdateManaged?: boolean; now?: () => Date } = {}) {
+function machine(tenants: TenantSetup[], plans: Record<string, Plan | null> = {}, options: { sharedEnabled?: boolean; autoUpdateManaged?: boolean; now?: () => Date } = {}) {
   const store = memoryStore()
   store.set("renderer.tenuvault_tenants", tenantList(tenants))
   const plan = (tenantId: string) => (tenantId in plans ? plans[tenantId]! : "pro")
@@ -71,6 +71,7 @@ function machine(tenants: TenantSetup[], plans: Record<string, Plan | null> = {}
     // As the main process wires it: a read without side effects, and the setter's plan rule before saving.
     schedules: {
       list: () => scheduler.stored(),
+      sharedEnabled: async () => !!options.sharedEnabled,
       set: (input) => {
         prepareScheduleInput({ ...input, enabled: true }, plan(input.tenantId), scheduler.stored().find((schedule) => schedule.tenantId === input.tenantId))
         return scheduler.set(input)
@@ -578,6 +579,21 @@ describe("review integrity", () => {
     const preview = b.transfer.open(file({ app: { preferences: [90], appearance: "dark" }, tenants: [] }), "system")
     expect(find(preview, "app:preferences")).toMatchObject({ status: "blocked", reason: "The value in the file is not valid." })
     expect(find(preview, "app:appearance")?.status).toBe("change")
+  })
+
+  it.each([true, false])("checks service schedule enabled=%s for file and hosted imports", async sharedEnabled => {
+    const schedule = { enabled: true, frequency: "weekly", time: "02:00", weekday: 1 }
+    for (const hosted of [false, true]) {
+      const b = machine([{ tenantId: TENANT }], {}, { sharedEnabled })
+      const app = { preferences: { retentionDays: 365 } }
+      const result = hosted
+        ? (await b.transfer.prepareHosted(TENANT, { app, tenant: { schedule, scheduleOwner: { installId: CLIENT, since: "2026-11-21T10:00:00Z" } } }, "system", CLIENT))().result
+        : await b.transfer.applyReviewed(b.transfer.open(file({ app, tenants: [{ tenantId: TENANT, schedule }] }), "system").importId,
+          [`${TENANT}:schedule`, "app:retentionDays"], "system")
+      expect(b.preferences.get().retentionDays).toBe(365)
+      expect(b.scheduler.stored().some(entry => entry.enabled)).toBe(!sharedEnabled)
+      if (sharedEnabled) expect(result.items).toContainEqual(expect.objectContaining({ outcome: "skipped", message: expect.stringContaining("shared Windows") }))
+    }
   })
 
   it("does not turn on a daily schedule while the tenant's plan is not known", () => {

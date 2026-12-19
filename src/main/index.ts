@@ -1906,6 +1906,8 @@ async function bootstrap(): Promise<void> {
     scopes,
     schedules: {
       list: () => scheduler.stored(),
+      sharedEnabled: async id => process.platform === "win32" && !__TV_LAB_BUILD__ &&
+        !!(await managed.connectedStatus(id, license.entitlementToken(id)))?.policy?.schedule.enabled,
       remove: (tenant) => scheduler.remove(tenant),
       pause: (input) => { scheduler.set(input) },
       // The plan rule of the schedule settings, checked as an enabled schedule so a paused one gets it too;
@@ -2091,7 +2093,7 @@ async function bootstrap(): Promise<void> {
   })
   handleTrusted("settings:preview", (_event, importId: unknown, appearance: unknown) => settingsTransfer.preview(importId, appearance))
   handleTrusted("settings:apply", async (_event, importId: unknown, itemIds: unknown, appearance: unknown) => {
-    const result = settingsTransfer.apply(importId, itemIds, appearance)
+    const result = await settingsTransfer.applyReviewed(importId, itemIds, appearance)
     const alertItems = result.items.filter((item) => item.outcome === "applied" && item.id.startsWith(`${item.group}:notification-`))
     for (const tenantId of new Set(alertItems.map((item) => item.group))) {
       const sync = await syncWatcherAlerts(featureDeps, tenantId, featureDeps.actor(tenantId)?.name ?? null, allows(license.plan(tenantId) ?? "community", "notifications"))

@@ -98,6 +98,7 @@ export interface SettingsTransferDeps {
   schedules: {
     /** The saved schedules as they are, read without any side effect (no fallback write, no notice). */
     list(): BackupSchedule[]
+    sharedEnabled?(tenantId: string): Promise<boolean>
     set(input: ScheduleInput, hosted: boolean): unknown
     pause?(input: ScheduleInput): void
     remove?(tenantId: string): void
@@ -378,6 +379,16 @@ export class SettingsTransfer {
     return { storage: azure, cloud, needsAccess: needsSharedAccess(needsAccess) ? needsAccess : undefined }
   }
 
+  private async scheduleBlock(tenantId: string): Promise<string | undefined> {
+    try {
+      if (await this.deps.schedules.sharedEnabled?.(tenantId)) {
+        return "Pause the shared Windows service schedule before enabling a personal schedule."
+      }
+    } catch {
+      return "Could not check the shared Windows service schedule. Check the service and try again."
+    }
+  }
+
   /** Prepare the whole document, including access checks, before changing any local setting. */
   async prepareHosted(tenantId: string, document: HostedSettingsDocument, appearance: AppearanceSetting, installId: string, claim = false, alternate = false) {
     const input = document.app
@@ -422,6 +433,9 @@ export class SettingsTransfer {
     const remoteOwner = owner && owner.installId !== installId
     const currentCloud = this.cloud(tenantId, true)
     if (claim && holdSetup) throw new HostedSettingsError("local", "Check access to the shared setup before moving the schedule here.")
+    const scheduleBlock = schedule?.enabled && !holdSetup && !remoteOwner && !cloud?.linked
+      ? await this.scheduleBlock(tenantId) : undefined
+    if (claim && scheduleBlock) throw new HostedSettingsError("local", scheduleBlock)
     const scheduleItems = schedule && !holdSetup ? this.tenantItems({
       tenantId, unknown: [], schedule: { ...schedule, enabled: schedule.enabled && !remoteOwner && !cloud?.linked },
     }, here ?? { tenantId, name: "", clientId: "", storage: null }, null, true) : []
@@ -472,6 +486,10 @@ export class SettingsTransfer {
       const applied = (id: string, group: string, label: string) => result.items.push({ id, group, label, outcome: "applied" })
       for (const { group, item, apply } of candidates) {
         if (item.status !== "change" || !apply) continue
+        if (scheduleBlock && item.id === `${tenantId}:schedule`) {
+          result.items.push({ id: item.id, group, label: item.label, outcome: "skipped", message: scheduleBlock })
+          continue
+        }
         // Hosted documents retain profile settings for round trips. Only retention can change here.
         if (group === "app" && item.id !== "app:retentionDays") continue
         // A different tenant may have changed the profile while access checks were in flight.
@@ -537,13 +555,28 @@ export class SettingsTransfer {
     return { importId: importId as string, exportedAt: session.file.exportedAt, appVersion: session.file.appVersion, groups, skipped: listed }
   }
 
+  async applyReviewed(importId: unknown, itemIds: unknown, appearance: unknown): Promise<TransferApplyResult> {
+    const session = this.session(importId)
+    const blocks = new Map<string, string>()
+    if (Array.isArray(itemIds) && itemIds.length <= MAX_ITEMS) {
+      const selected = new Set(itemIds)
+      for (const tenant of session.file.tenants) {
+        const id = `${tenant.tenantId}:schedule`
+        if (!selected.has(id) || !session.reviewed.has(id) || !fileSchedule(tenant.schedule, tenant.tenantId)?.enabled) continue
+        const reason = await this.scheduleBlock(tenant.tenantId)
+        if (reason) blocks.set(id, reason)
+      }
+    }
+    return this.apply(importId, itemIds, appearance, blocks)
+  }
+
   /**
    * Applies the chosen items of an open file and closes it. Every item is checked again against the
    * current settings, so one that became the same or blocked since the preview is reported, not
    * applied. IDs that were not part of the last preview are refused before anything is applied, also
    * when the file would offer them now, for example for a tenant connected after the preview.
    */
-  apply(importId: unknown, itemIds: unknown, appearance: unknown): TransferApplyResult {
+  apply(importId: unknown, itemIds: unknown, appearance: unknown, blocks = new Map<string, string>()): TransferApplyResult {
     const session = this.session(importId)
     if (!Array.isArray(itemIds) || itemIds.length > MAX_ITEMS || !itemIds.every((id) => typeof id === "string")) throw new Error("Choose the settings to apply.")
     const { candidates } = this.candidates(session.file, appearance)
@@ -556,6 +589,7 @@ export class SettingsTransfer {
       const candidate = candidates.get(id)!
       const { group, item, apply } = candidate
       const entry = { id, group, label: item.label }
+      if (blocks.has(id)) { result.items.push({ ...entry, outcome: "skipped", message: blocks.get(id) }); continue }
       if (item.status === "same") { result.items.push({ ...entry, outcome: "skipped", message: id.includes(":notification-rule:") && item.note ? item.note : "Already the same." }); continue }
       if (item.status === "blocked" || !apply) { result.items.push({ ...entry, outcome: "failed", message: item.reason ?? NOT_VALID }); continue }
       // The setting changed on this computer since the review, so the file's value would now do something else.
