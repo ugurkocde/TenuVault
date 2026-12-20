@@ -350,7 +350,7 @@ it("reads versions stored before the manifest when offline", async () => {
   const cache = useCache()
   // The pre-manifest shape: publishedAt only, and no version, branch, channel or platform list.
   writeFileSync(join(cache, "versions.json"), JSON.stringify({ format: 1, savedAt: "2026-10-01T00:00:00Z", versions: {
-    main: { commit: MAIN },
+    main: { commit: MAIN, committedAt: "2026-10-01T00:00:00Z" },
     releases: [
       { platform: "windows", tag: "windows-v4.0", commit: V40, publishedAt: "2026-09-30T00:00:00Z" },
       // Not a release tag of its platform: skipped instead of discarding the whole cache.
@@ -365,6 +365,11 @@ it("reads versions stored before the manifest when offline", async () => {
   expect(versions.releases).toEqual([{ platform: "windows", version: "4.0", channel: "stable", prerelease: false, releaseDate: "2026-09-30T00:00:00Z", branch: "main", tag: "windows-v4.0", commit: V40 }])
   expect(versions.platforms).toEqual([{ platform: "windows", status: "available" }])
   expect(platformStatus(versions, "byod")).toBe("available")
+  const { releases } = await oibReleases()
+  expect(releases.find(r => r.platform === "windows")).toHaveProperty("publishedAt", "2026-09-30T00:00:00Z")
+  const byod = releases.find(r => r.platform === "byod")
+  expect(byod).toMatchObject({ commit: MAIN })
+  expect(byod).not.toHaveProperty("publishedAt")
 })
 
 it.each([403, 429])("explains a GitHub refusal (%s) and retries immediately on request", async status => {
