@@ -2062,7 +2062,13 @@ async function bootstrap(): Promise<void> {
       const response = await hostedClientApi.request(identity, { action: "read" }, AbortSignal.timeout(15_000))
       if (response.kind !== "read" || !current()) return {}
       if (staged && (response.settings.tenant.storage || response.settings.tenant.cloudBackup)) {
-        await pendingAzurePlan(tenant, wizardId).catch(() => undefined)
+        try {
+          await pendingAzurePlan(tenant, wizardId)
+        } catch (error) {
+          if (current() && error instanceof CommunityLimitError) return { notice: error.message }
+        }
+        if (!current()) return {}
+        if (!license.plan(tenant)) return { notice: new PlanRequired("azureStorage").message }
       }
       // Community cannot request Azure tokens. A plan refusal says nothing about Azure roles.
       const community = !!response.settings.tenant.storage && license.plan(tenant) === "community"

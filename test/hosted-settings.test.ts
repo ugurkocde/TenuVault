@@ -21,6 +21,8 @@ import { InvalidHostedDocument, SettingsTransfer } from "../src/main/settings-tr
 import { TENUVAULT_CLIENT_ID } from "../src/shared/tenant-connection"
 import { needsSharedAccess } from "../src/shared/hosted-settings"
 import type { HostedSettingsDocument, SharedAccessCheck } from "../src/shared/hosted-settings"
+import { CommunityLimitError } from "../src/shared/plan-errors"
+import { PlanRequired } from "../src/shared/plans"
 import { isGuid } from "../src/shared/security"
 import type { AppearanceSetting } from "../src/shared/settings-transfer"
 import { fakeDeps, seedRecords, TENANT_A, TENANT_B } from "./feature-helpers"
@@ -128,7 +130,8 @@ it("recognizes waiting onboarding tenants regardless of GUID case and guards non
   const handlers = new Map<string, (...args: unknown[]) => unknown>()
   const useDifferentSetup = vi.fn()
   const staged = { account: { homeAccountId: "staged" } }
-  const plan = vi.fn(() => "pro")
+  const plan = vi.fn((): string | null => "pro")
+  const pendingAzurePlan = vi.fn(async () => plan())
   const hostedResources = vi.fn(async (_tenant, _settings, _wizard, skip) => skip ? { storage } : { storage, needsAccess })
   const dependencies = {
     handleTrusted: (channel: string, handler: (...args: unknown[]) => unknown) => handlers.set(channel, handler),
@@ -137,7 +140,7 @@ it("recognizes waiting onboarding tenants regardless of GUID case and guards non
     accounts: new Map([[tenant, { homeAccountId: "account" }]]),
     license: { hostedSettingsIdentity: async () => PROOF, plan },
     wizard: { azureStorageSignIn: () => staged },
-    pendingAzurePlan: async () => plan(),
+    pendingAzurePlan, CommunityLimitError, PlanRequired,
     hostedClientApi: { request: async () => ({ kind: "read", settings: { tenant: { storage } } }) },
     settingsTransfer: { hostedResources },
     needsSharedAccess,
@@ -160,6 +163,13 @@ it("recognizes waiting onboarding tenants regardless of GUID case and guards non
     [tenant.toUpperCase(), confirm, true],
     [123, confirm, false],
   ])
+  plan.mockReturnValue(null)
+  hostedResources.mockClear()
+  const limit = new CommunityLimitError(TENANT_B, "Community already covers another tenant.")
+  pendingAzurePlan.mockRejectedValueOnce(limit)
+  await expect(onboarding({}, tenant, "staged")).resolves.toEqual({ notice: limit.message })
+  await expect(onboarding({}, tenant, "staged")).resolves.toEqual({ notice: new PlanRequired("azureStorage").message })
+  expect(hostedResources).not.toHaveBeenCalled()
 })
 
 describe("the hosted settings client", () => {
