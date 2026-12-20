@@ -21,15 +21,14 @@ foreach ($sid in @('S-1-1-0','S-1-5-11','S-1-5-4','S-1-5-32-545','S-1-5-32-546',
     if (!$rejected) { throw "Accepted broad operator group $sid" }
 }
 if ($env:OS -eq 'Windows_NT') {
-    $expected = Get-AuthenticodeSignature -LiteralPath $installer
-    Assert-SamePublisher $expected (Get-UpdateSignature $installer)
+    if ((Get-UpdateSignature $installer).Status -ne 'Invalid') { throw 'Accepted an unsigned fixture.' }
 }
 $timedOut = $false
 try { Get-UpdateSignature $installer 1 } catch { $timedOut = $_.Exception.Message -like '*signature check timed out*' }
 if (!$timedOut) { throw 'The signature check did not enforce its deadline.' }
 function Get-UpdateSignature([string]$LiteralPath) {
     $script:signatureReads++
-    if ($signatureReads -eq $stallCheck) { throw 'Service update signature check timed out. Retry the update.' }
+    if ($signatureReads -eq $stallCheck) { throw [TimeoutException]::new('Service update signature check timed out. Retry the update.') }
     Get-AuthenticodeSignature -LiteralPath $LiteralPath
 }
 $unsigned = @{ Status='NotSigned' }
@@ -38,8 +37,7 @@ $renewed = @{ Status='Valid'; SignerCertificate=@{ Subject='CN=Publisher'; Thumb
 $other = @{ Status='Valid'; SignerCertificate=@{ Subject='CN=Other' } }
 $invalid = @{ Status='HashMismatch'; SignerCertificate=$signed.SignerCertificate }
 Assert-SamePublisher $signed $renewed
-Assert-SamePublisher $unsigned $unsigned
-foreach ($pair in @(@($signed,$unsigned),@($unsigned,$signed),@($signed,$other),@($signed,$invalid),@($invalid,$signed),@($invalid,$invalid))) {
+foreach ($pair in @(@($unsigned,$unsigned),@($signed,$unsigned),@($unsigned,$signed),@($signed,$other),@($signed,$invalid),@($invalid,$signed),@($invalid,$invalid))) {
     $rejected = $false
     try { Assert-SamePublisher $pair[0] $pair[1] } catch { $rejected = $true }
     if (!$rejected) { throw 'Accepted an invalid signature transition.' }
@@ -109,6 +107,7 @@ function Test-Update([string]$Candidate, [string]$Expected, [string]$Result, [st
     $after = if (Test-Path $recordPath) { [IO.File]::ReadAllText($recordPath) }
     if ($Result) {
         $record = $after | ConvertFrom-Json
+        if ($stallCheck -and $record.reason -notlike '*signature check timed out*') { throw "Missing timeout reason: $after" }
         if ($record.version -cne $Recorded -or $record.result -ne $Result -or !$record.time) { throw "Unexpected update result: $after" }
     } elseif ($before -cne $after) { throw 'Unexpected update' }
     if (Get-ChildItem $root | Where-Object { $_.Name -like 'service.*' }) { throw 'Left a staged installation behind' }

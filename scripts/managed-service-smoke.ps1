@@ -138,6 +138,19 @@ function Show-StartupDiagnostics {
     }
 }
 try {
+    # Give both disposable packages the same test publisher for the SYSTEM task.
+    $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject "CN=ServiceSmoke-$id" -CertStoreLocation Cert:\CurrentUser\My -NotAfter (Get-Date).AddHours(2)
+    try {
+        $public = Export-Certificate -Cert $cert -FilePath "$PSScriptRoot\smoke.cer"
+        Import-Certificate -FilePath $public.FullName -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
+        foreach ($package in @("$PSScriptRoot\older\win-unpacked","$PSScriptRoot\win-unpacked")) {
+            foreach ($image in @("$package\TenuVault.exe","$package\resources\managed\TenuVault.Service.exe")) {
+                if ((Set-AuthenticodeSignature -LiteralPath $image -Certificate $cert -HashAlgorithm SHA256).Status -ne 'Valid') {
+                    throw 'Could not sign service test fixture.'
+                }
+            }
+        }
+    } finally { Remove-Item "Cert:\CurrentUser\My\$($cert.Thumbprint)" -DeleteKey }
     Copy-Item -LiteralPath "$PSScriptRoot\older\win-unpacked" -Destination $install -Recurse
     if (Test-Path "$bin\worker.cjs") { throw 'Unexpected standalone worker' }
     $lockPath = Join-Path $env:ProgramFiles 'TenuVaultBackup.lock'
@@ -362,6 +375,7 @@ process.stdout.write(digest)
     }
     throw
 } finally {
+    if ($cert) { Remove-Item "Cert:\LocalMachine\Root\$($cert.Thumbprint)" -ErrorAction SilentlyContinue }
     if (Get-Service $otherName -ErrorAction SilentlyContinue) {
         & "$bin\Install-TenuVaultService.ps1" -TenantId $otherId -Remove
     }
