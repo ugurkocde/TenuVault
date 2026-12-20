@@ -154,13 +154,16 @@ export default function OnboardingPage() {
   const setupAccess = setupSettled ? preview.setup : undefined
   const checkingSharedSetup = !!storageTenant && !!bridge.hostedSettings?.onboarding && !setupSettled
   const [communityAccount, setCommunityAccount] = useState<SignedInAccount>()
-  const localFallback = !!setupAccess?.storage && (tenantPlan(tenantLicense(status, storageTenant)) === "community" || communityAccount === account)
+  const shown = tenantLicense(status, account?.tenantId)
+  // Staged sign-ins can have a Community assignment before a tenant profile exists.
+  const assigned = !shown && storageTenant && status?.communityTenantId?.toLowerCase() === storageTenant.toLowerCase()
+    && !status.communityChoicePendingTenantIds?.includes(storageTenant.toLowerCase())
+  const shownPlan = tenantPlan(shown) ?? (assigned || setupAccess?.community || (account && communityAccount === account) ? "community" : null)
+  const localFallback = !!setupAccess?.storage && shownPlan === "community"
   const waitingForAccess = !localFallback && waitingForSharedAccess(setupAccess)
   const choice = checkingSharedSetup || waitingForAccess ? null : localFallback ? localChoice : setupAccess?.storage ?? localChoice
   const [storageBlocker, setStorageBlocker] = useState<string | null>(null)
   const plan = useTenantPlan(account?.tenantId)
-  const shown = tenantLicense(status, account?.tenantId)
-  const shownPlan = tenantPlan(shown)
   const trialEnd = shownPlan && shown?.trial ? shown.trialEndsAt ?? shown.validUntil : null
   const [credentials, setCredentials] = useState<TenantCredentials | null>(null)
   const [tenantProfileId, setTenantProfileId] = useState<number | null>(null)
@@ -1186,6 +1189,7 @@ export default function OnboardingPage() {
                 clientId={account.clientId}
                 wizardId={sharedSignIn?.id}
                 onboarding
+                communityOnly={shownPlan === "community"}
                 initial={localFallback ? { kind: "local" } : setup && setup.connection.tenantId === account.tenantId.toLowerCase() ? setup.connection.storage : undefined}
                 onChange={setChoice}
                 onBlockerChange={setStorageBlocker}

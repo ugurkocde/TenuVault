@@ -2064,10 +2064,12 @@ async function bootstrap(): Promise<void> {
       if (staged && (response.settings.tenant.storage || response.settings.tenant.cloudBackup)) {
         await pendingAzurePlan(tenant, wizardId).catch(() => undefined)
       }
-      const { storage, needsAccess } = await settingsTransfer.hostedResources(tenant, response.settings.tenant, wizardId)
+      // Community cannot request Azure tokens. A plan refusal says nothing about Azure roles.
+      const community = !!response.settings.tenant.storage && license.plan(tenant) === "community"
+      const { storage, needsAccess } = await settingsTransfer.hostedResources(tenant, response.settings.tenant, wizardId, community)
       if (!current()) return {}
       if (storage || needsSharedAccess(needsAccess)) onboardingWaiting.add(tenant)
-      return { storage, needsAccess }
+      return { storage, needsAccess, ...(community && { community }) }
     } catch (error) {
       if (current() && error instanceof HostedSettingsError && error.kind === "admin-required") return { notice: error.message }
       return {}
