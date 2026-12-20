@@ -36,6 +36,7 @@ interface TenantSync {
   base?: HostedSettingsDocument
   document?: HostedSettingsDocument
   pending: boolean
+  needsApply?: boolean
   adminDenied?: boolean
   retry?: Operation
   controller?: AbortController
@@ -46,6 +47,10 @@ interface TenantSync {
 const snapshotKey = (tenantId: string) => `hostedSettings.snapshot.${tenantId}`
 const keptRetentionKey = (tenantId: string) => `hostedSettings.keptRetention.${tenantId}`
 const retention = (document?: HostedSettingsDocument) => record(document?.app.preferences)?.retentionDays
+function retentionOnly(document: HostedSettingsDocument): HostedSettingsDocument {
+  const days = retention(document)
+  return { app: days === undefined ? {} : { preferences: { retentionDays: days } }, tenant: document.tenant }
+}
 const modeKey = (tenantId: string) => `hostedSettings.mode.${tenantId}`
 const ownershipKey = (tenantId: string) => `hostedSettings.ownership.${tenantId}`
 const otherScheduleKey = (tenantId: string) => `hostedSettings.otherScheduleOwnerSince.${tenantId}`
@@ -149,6 +154,7 @@ export class HostedSettingsSync {
     if (!entry) return
     this.cancel(entry)
     entry.pending = false
+    entry.needsApply = undefined
     entry.base = entry.local = entry.document = undefined
     entry.state.retentionReview = undefined
     if (entry.state.enabled) this.fail(entry, signInError(), "sign-in")
@@ -163,6 +169,7 @@ export class HostedSettingsSync {
     this.deps.store.delete(snapshotKey(entry.state.tenantId))
     this.cancel(entry)
     entry.pending = false
+    entry.needsApply = undefined
     entry.base = entry.local = entry.document = undefined
     this.change(entry, { enabled: false, phase: "idle", retentionReview: undefined, error: undefined, notice: undefined, needsAccess: undefined })
     return Promise.resolve()
@@ -450,11 +457,11 @@ export class HostedSettingsSync {
   // settings that this profile cannot apply. A fresh export would lose those distinctions.
   private saveSnapshot(entry: TenantSync): void {
     const key = snapshotKey(entry.state.tenantId)
-    const value = JSON.stringify({ revision: entry.revision, document: entry.document, local: entry.local, ruleIds: entry.ruleIds, base: entry.pending ? entry.base : undefined, pending: entry.pending })
+    const value = JSON.stringify({ revision: entry.revision, document: entry.document, local: entry.local, ruleIds: entry.ruleIds, base: entry.pending ? entry.base : undefined, pending: entry.pending, needsApply: entry.needsApply })
     if (this.deps.store.get(key) !== value) this.deps.store.set(key, value)
   }
 
-  private snapshot(tenantId: string): { revision: number; document: HostedSettingsDocument; local?: HostedSettingsDocument; ruleIds?: string[]; base?: HostedSettingsDocument; pending: boolean } | undefined {
+  private snapshot(tenantId: string): { revision: number; document: HostedSettingsDocument; local?: HostedSettingsDocument; ruleIds?: string[]; base?: HostedSettingsDocument; pending: boolean; needsApply?: boolean } | undefined {
     const saved = this.deps.store.get(snapshotKey(tenantId))
     return saved ? JSON.parse(saved) : undefined
   }
@@ -535,12 +542,13 @@ export class HostedSettingsSync {
       if (entry.state.enabled && !entry.document && !entry.local) {
         const saved = this.snapshot(tenantId)
         if (saved) {
+          entry.needsApply = saved.needsApply
           entry.ruleIds = saved.ruleIds
           entry.local = saved.local ?? this.deps.capture(tenantId)
           entry.revision = saved.revision
           if (saved.pending) {
-            entry.base = saved.base
-            entry.document = saved.document
+            entry.base = saved.base && retentionOnly(saved.base)
+            entry.document = retentionOnly(saved.document)
             entry.pending = true
             this.reviewRetention(entry)
           }
@@ -581,8 +589,7 @@ export class HostedSettingsSync {
           tenant.scheduleOwner = { installId: identity.installId, since: new Date().toISOString() }
         }
         // Old snapshots and raw claim retries can still carry profile-wide settings.
-        const days = retention(document)
-        return { app: days === undefined ? {} : { preferences: { retentionDays: days } }, tenant }
+        return retentionOnly({ ...document, tenant })
       }
       const mergePending = async (server: HostedSettingsDocument, revision: number, updatedAt: string, claim = false) => {
         if (!entry.base) throw new HostedSettingsError("local", "Shared settings changed. Save a copy of your edits, then turn sync off and on to review the shared settings.")
@@ -623,11 +630,21 @@ export class HostedSettingsSync {
         } else if (response.kind === "disabled") {
           this.disabled(entry, response.revision, true)
         } else if (response.kind === "written") {
-          if (applyClaim || !retry) {
+          if (applyClaim || !retry || entry.needsApply) {
+            // Persist the acknowledgement before another access check can yield.
+            // Rebase only edits made since sending, retaining unrelated server fields.
+            this.localChanged()
+            entry.pending = pending !== entry.document
+            entry.document = entry.pending && pending && entry.document ? withEdits(outgoing, pending, entry.document) : outgoing
+            entry.base = entry.pending ? outgoing : undefined
+            entry.revision = response.revision
+            entry.needsApply = true
+            this.saveSnapshot(entry)
+            if (applyClaim) this.confirmOwner(entry, outgoing.tenant, identity.installId, response.revision)
             const apply = applyClaim ?? await prepareRead(outgoing)
             assertCurrent()
             this.localChanged()
-            if (pending !== entry.document) throw new HostedSettingsError("local", "Local settings changed during sync. Sync again to include the latest edits.")
+            if (entry.pending) throw new HostedSettingsError("local", "Local settings changed during sync. Sync again to include the latest edits.")
             this.adopt(entry, apply, identity.installId, response.revision, response.updatedAt, "manual", notice)
             return
           }
@@ -726,6 +743,7 @@ export class HostedSettingsSync {
     this.deps.store.delete(keptRetentionKey(entry.state.tenantId))
     entry.revision = revision
     entry.pending = false
+    entry.needsApply = undefined
     entry.base = entry.local = entry.document = undefined
     this.change(entry, { enabled: false, sharing: false, phase: "idle", retentionReview: undefined, updatedAt: undefined, otherScheduleOwnerSince: undefined, needsAccess: undefined, alternate: false, notice: stopped ? "Sharing was stopped for this tenant" : undefined })
   }
@@ -749,6 +767,7 @@ export class HostedSettingsSync {
     this.refreshLocalCopies(entry, adoptedRetention ? retention(settings) : undefined)
     entry.revision = revision
     entry.pending = false
+    entry.needsApply = undefined
     this.saveSnapshot(entry)
     this.confirmOwner(entry, settings.tenant, installId, revision)
     this.change(entry, {
