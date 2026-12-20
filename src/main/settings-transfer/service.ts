@@ -98,7 +98,7 @@ export interface SettingsTransferDeps {
     /** The saved schedules as they are, read without any side effect (no fallback write, no notice). */
     list(): BackupSchedule[]
     sharedEnabled?(tenantId: string): Promise<boolean>
-    set(input: ScheduleInput, hosted: boolean, takeover?: boolean): unknown
+    set(input: ScheduleInput, hosted: boolean, takeover?: { recoveredSince?: string }): unknown
     pause?(input: ScheduleInput): void
     remove?(tenantId: string): void
   }
@@ -416,7 +416,7 @@ export class SettingsTransfer {
     if (claim && scheduleBlock) throw new HostedSettingsError("local", scheduleBlock)
     const scheduleItems = schedule && !holdSetup ? this.tenantItems({
       tenantId, unknown: [], schedule: { ...schedule, enabled: schedule.enabled && !remoteOwner && !cloud?.linked },
-    }, here ?? { tenantId, name: "", clientId: "", storage: null }, null, true, claim || takeover) : []
+    }, here ?? { tenantId, name: "", clientId: "", storage: null }, null, true, claim ? {} : takeover && owner ? { recoveredSince: owner.since } : undefined) : []
     const candidates = [
       ...this.appItems(app, appearance, [], tenantId).map((candidate) => ({ ...candidate, group: "app" })),
       ...[...this.tenantItems(tenant, null, null, true), ...scheduleItems].map((candidate) => ({ ...candidate, group: tenantId })),
@@ -475,7 +475,9 @@ export class SettingsTransfer {
         if (effect?.services) (result.servicesEnabled[tenantId] ??= []).push(effect.services.moduleId)
         applied(item.id, group, item.label)
       }
-      if ((storage || cloud) && this.deps.plan(tenantId) === "community") return { result, settings, needsAccess }
+      const deferredTakeover = takeover && !result.items.some(item => item.id === `${tenantId}:schedule` && item.outcome === "applied")
+        ? owner?.since : undefined
+      if ((storage || cloud) && this.deps.plan(tenantId) === "community") return { result, settings, needsAccess, deferredTakeover }
       if (!holdSetup && storage && access && this.saveHostedStorage(tenantId, storage, access)) {
         applied(`${tenantId}:storage`, tenantId, "Backup storage")
       }
@@ -491,7 +493,7 @@ export class SettingsTransfer {
         const previous = scheduleConfig(this.deps.schedules.list().find((entry) => entry.tenantId === tenantId))
         if (previous?.enabled) this.deps.schedules.pause?.({ ...previous, enabled: false })
       }
-      return { result, settings, needsAccess }
+      return { result, settings, needsAccess, deferredTakeover }
     }
     return Object.assign(applyPrepared, { settings })
   }
@@ -830,7 +832,7 @@ export class SettingsTransfer {
     return items
   }
 
-  private tenantItems(tenant: SettingsFileTenant, here: LocalTenant | null, connection: SetupConnection | null, hosted = false, takeover = false): Array<Omit<Candidate, "group">> {
+  private tenantItems(tenant: SettingsFileTenant, here: LocalTenant | null, connection: SetupConnection | null, hosted = false, takeover?: { recoveredSince?: string }): Array<Omit<Candidate, "group">> {
     const items: Array<Omit<Candidate, "group">> = []
     const tenantId = tenant.tenantId
     const prefix = `${tenantId}:`

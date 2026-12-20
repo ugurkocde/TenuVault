@@ -19,6 +19,7 @@ interface Deps {
   prepare: (tenantId: string, settings: HostedSettingsDocument, installId: string, claim?: boolean, alternate?: boolean, takeover?: boolean) => Promise<(() => {
     result: TransferApplyResult
     settings: HostedSettingsDocument
+    deferredTakeover?: string
     needsAccess?: HostedSettingsState["needsAccess"]
   }) & { settings: HostedSettingsDocument }>
   changed: (state: HostedSettingsState) => void
@@ -37,6 +38,7 @@ interface TenantSync {
   document?: HostedSettingsDocument
   pending: boolean
   needsApply?: boolean
+  deferredTakeover?: string
   adminDenied?: boolean
   retry?: Operation
   controller?: AbortController
@@ -155,6 +157,7 @@ export class HostedSettingsSync {
     this.cancel(entry)
     entry.pending = false
     entry.needsApply = undefined
+    entry.deferredTakeover = undefined
     entry.base = entry.local = entry.document = undefined
     entry.state.retentionReview = undefined
     if (entry.state.enabled) this.fail(entry, signInError(), "sign-in")
@@ -170,6 +173,7 @@ export class HostedSettingsSync {
     this.cancel(entry)
     entry.pending = false
     entry.needsApply = undefined
+    entry.deferredTakeover = undefined
     entry.base = entry.local = entry.document = undefined
     this.change(entry, { enabled: false, phase: "idle", retentionReview: undefined, error: undefined, notice: undefined, needsAccess: undefined })
     return Promise.resolve()
@@ -457,11 +461,15 @@ export class HostedSettingsSync {
   // settings that this profile cannot apply. A fresh export would lose those distinctions.
   private saveSnapshot(entry: TenantSync): void {
     const key = snapshotKey(entry.state.tenantId)
-    const value = JSON.stringify({ revision: entry.revision, document: entry.document, local: entry.local, ruleIds: entry.ruleIds, base: entry.pending ? entry.base : undefined, pending: entry.pending, needsApply: entry.needsApply })
+    const { revision, document, local, ruleIds, pending, needsApply, deferredTakeover } = entry
+    const value = JSON.stringify({ revision, document, local, ruleIds, base: pending ? entry.base : undefined, pending, needsApply, deferredTakeover })
     if (this.deps.store.get(key) !== value) this.deps.store.set(key, value)
   }
 
-  private snapshot(tenantId: string): { revision: number; document: HostedSettingsDocument; local?: HostedSettingsDocument; ruleIds?: string[]; base?: HostedSettingsDocument; pending: boolean; needsApply?: boolean } | undefined {
+  private snapshot(tenantId: string): (Pick<TenantSync, "local" | "ruleIds" | "base" | "pending" | "needsApply" | "deferredTakeover"> & {
+    revision: number
+    document: HostedSettingsDocument
+  }) | undefined {
     const saved = this.deps.store.get(snapshotKey(tenantId))
     return saved ? JSON.parse(saved) : undefined
   }
@@ -542,6 +550,7 @@ export class HostedSettingsSync {
       if (entry.state.enabled && !entry.document && !entry.local) {
         const saved = this.snapshot(tenantId)
         if (saved) {
+          entry.deferredTakeover = saved.deferredTakeover
           entry.needsApply = saved.needsApply
           entry.ruleIds = saved.ruleIds
           entry.local = saved.local ?? this.deps.capture(tenantId)
@@ -564,13 +573,15 @@ export class HostedSettingsSync {
         entry.adminDenied = false
         return response
       }
-      const prepareRead = (settings: HostedSettingsDocument) => {
+      const recoveredSince = (settings: HostedSettingsDocument) => {
         // Use the last adopted copy. An ownership check can already have seen the new owner.
         const previous = scheduleOwner((entry.document ?? this.snapshot(tenantId)?.document)?.tenant.scheduleOwner)
         const owner = scheduleOwner(settings.tenant.scheduleOwner)
-        const takeover = !!previous && previous.installId !== identity.installId && owner?.installId === identity.installId
-        return this.deps.prepare(tenantId, settings, identity.installId, false, entry.state.alternate, takeover)
+        if (owner?.installId !== identity.installId) return
+        if (entry.deferredTakeover === owner.since || (previous && previous.installId !== identity.installId)) return owner.since
       }
+      const prepareRead = (settings: HostedSettingsDocument) =>
+        this.deps.prepare(tenantId, settings, identity.installId, false, entry.state.alternate, !!recoveredSince(settings))
       const adopt = async (settings: HostedSettingsDocument, revision: number, updatedAt: string, reason: HostedSettingsApplied["reason"]) => {
         const alternate = entry.state.alternate
         let apply = await prepareRead(settings)
@@ -634,6 +645,7 @@ export class HostedSettingsSync {
             // Persist the acknowledgement before another access check can yield.
             // Rebase only edits made since sending, retaining unrelated server fields.
             this.localChanged()
+            entry.deferredTakeover = recoveredSince(outgoing)
             entry.pending = pending !== entry.document
             entry.document = entry.pending && pending && entry.document ? withEdits(outgoing, pending, entry.document) : outgoing
             entry.base = entry.pending ? outgoing : undefined
@@ -744,13 +756,15 @@ export class HostedSettingsSync {
     entry.revision = revision
     entry.pending = false
     entry.needsApply = undefined
+    entry.deferredTakeover = undefined
     entry.base = entry.local = entry.document = undefined
     this.change(entry, { enabled: false, sharing: false, phase: "idle", retentionReview: undefined, updatedAt: undefined, otherScheduleOwnerSince: undefined, needsAccess: undefined, alternate: false, notice: stopped ? "Sharing was stopped for this tenant" : undefined })
   }
 
   private adopt(entry: TenantSync, apply: Awaited<ReturnType<Deps["prepare"]>>, installId: string, revision: number, updatedAt: string, reason: HostedSettingsApplied["reason"], notice?: string): void {
     const tenantId = entry.state.tenantId
-    const { result, settings, needsAccess } = apply()
+    const { result, settings, needsAccess, deferredTakeover } = apply()
+    entry.deferredTakeover = deferredTakeover
     const waiting = entry.state.alternate ? entry.state.needsAccess : needsAccess
     const key = validatedStorageKey(tenantId)
     const storage = settings.tenant.storage

@@ -62,7 +62,7 @@ function profile(managed = false) {
   const skipped = vi.fn()
   let mayRun = async (_tenant: string, _blocked: (reason: string) => void) => true
   const scheduler = new BackupScheduler(store, run, undefined, () => now, undefined, undefined, undefined, undefined, undefined, (tenant, blocked) => mayRun(tenant, blocked), skipped)
-  const schedules = { list: () => scheduler.stored(), set: vi.fn((input: Parameters<typeof scheduler.set>[0], _hosted: boolean, takeover?: boolean) => scheduler.set(input, takeover)),
+  const schedules = { list: () => scheduler.stored(), set: vi.fn((input: Parameters<typeof scheduler.set>[0], _hosted: boolean, takeover?: Parameters<typeof scheduler.set>[1]) => scheduler.set(input, takeover)),
     pause: (input: Parameters<typeof scheduler.set>[0]) => { scheduler.set(input) }, remove: (id: string) => scheduler.remove(id) }
   const connections = new TenantConnections({ store, signIn: {}, coverage: () => [] })
   const access = {
@@ -1724,4 +1724,72 @@ it.each(["unloaded", "reading", "signed out"])("keeps the second tenant at 365 d
   }
   await vi.advanceTimersByTimeAsync(3000)
   expect(writes).toEqual([])
+})
+
+it.each([false, true])("a slot after takeover is still owed at recovery, response lost=%s", async (lost) => {
+  vi.useFakeTimers()
+  vi.setSystemTime(new Date("2026-12-07T01:00:00Z"))
+  let server: HostedSettingsDocument = owned()
+  let revision = 2
+  const fetch: typeof globalThis.fetch = async (_, init) => {
+    const req = JSON.parse(String(init?.body))
+    if (req.action === "read") return read(server, revision)
+    server = req.settings
+    revision++
+    if (lost) throw new Error("Committed, response lost")
+    return written(revision)
+  }
+  const p = signedInProfile(fetch)
+  p.accounts.set(TENANT_A, "a")
+  await p.sync.signedIn(TENANT_A)
+  p.advance("2026-12-07T02:00:00Z")
+  vi.setSystemTime(new Date("2026-12-07T02:00:00Z"))
+  await p.sync.claimSchedule(TENANT_A)
+  expect(server.tenant.scheduleOwner).toMatchObject({ installId: INSTALL, since: "2026-12-07T02:00:00.000Z" })
+  p.advance()
+  vi.setSystemTime(new Date("2026-12-07T04:00:00Z"))
+  const cold = coldStart(p, fetch)
+  await cold.signedIn(TENANT_A)
+  expect(p.scheduler.stored()[0]?.enabled).toBe(true)
+  await p.scheduler.tick()
+  expect(p.run).toHaveBeenCalledTimes(1)
+})
+
+it.each(["immediate", "timeout", "restart"])("recovers the ownership cutoff after an access check (%s)", async scenario => {
+  vi.useFakeTimers()
+  vi.setSystemTime(new Date("2026-12-07T01:00:00Z"))
+  let server: HostedSettingsDocument = { ...owned(), tenant: { ...owned().tenant, storage } }
+  let revision = 2
+  const fetch: typeof globalThis.fetch = async (_, init) => {
+    const req = JSON.parse(String(init?.body))
+    if (req.action === "read") return read(server, revision)
+    server = req.settings
+    ++revision
+    throw new Error("Committed, response lost")
+  }
+  const p = signedInProfile(fetch)
+  p.accounts.set(TENANT_A, "a")
+  p.store.set(
+    "renderer.tenuvault_tenants",
+    JSON.stringify([{ credentials: { tenantId: TENANT_A, appId: TENANT_B }, resources: { storageAccountName: "local-old" } }]),
+  )
+  await p.sync.signedIn(TENANT_A)
+  expect(p.scheduler.stored()[0]?.enabled).toBe(false)
+  p.advance()
+  vi.setSystemTime(new Date("2026-12-07T04:00:00Z"))
+  await p.sync.claimSchedule(TENANT_A)
+  expect(server.tenant.scheduleOwner).toMatchObject({ installId: INSTALL, since: "2026-12-07T04:00:00.000Z" })
+  let cold = coldStart(p, fetch)
+  if (scenario !== "immediate") {
+    p.access.storage.mockRejectedValueOnce(new Error("Timed out"))
+    await cold.signedIn(TENANT_A)
+    expect(cold.state(TENANT_A).needsAccess?.storage?.unconfirmed?.length).toBeTruthy()
+    expect(p.scheduler.stored()[0]?.enabled).toBe(false)
+  }
+  if (scenario === "restart") cold = coldStart(p, fetch)
+  await cold.sync(TENANT_A)
+  expect(cold.state(TENANT_A).needsAccess).toBeUndefined()
+  expect(p.scheduler.stored()[0]?.enabled).toBe(true)
+  await p.scheduler.tick()
+  expect(p.run).not.toHaveBeenCalled()
 })
