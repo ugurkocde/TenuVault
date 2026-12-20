@@ -32,7 +32,7 @@ import { WizardSignIn, wizardChoice, wizardFailure } from "./auth/wizard-sign-in
 import { PackConsentFlow } from "./auth/pack-consent"
 import { ConnectionSwitchError } from "./auth/switch-failure"
 import { admittedPermissionPacks, APPLICATION_METADATA_RESTORE_PACK, AZURE_STORAGE_PACKS, tenantPermissionPacks, resourcePackScopes, resourceScopes, isPackWriteScope, missingPackScopes, type PermissionPack } from "../shared/services/permission-packs"
-import { syncWatcherAlerts } from "./features/notifications/service"
+import { rulesOf, syncWatcherAlerts } from "./features/notifications/service"
 import type { AuditWatchRecord } from "./features/notifications/model"
 import { DOMAINS } from "./features/domains"
 import { backupStoragePath } from "../shared/backup-storage"
@@ -1988,6 +1988,7 @@ async function bootstrap(): Promise<void> {
     },
     identity: (tenant, current) => license.hostedSettingsIdentity(tenant, current),
     capture: (tenant) => settingsTransfer.exportHosted(tenant),
+    ruleIds: tenant => rulesOf(featureDeps, tenant).map(rule => rule.id),
     linkedCloud: (tenant) => settingsTransfer.linkedCloud(tenant),
     prepare: async (tenant, settings, installId, claim, alternate, takeover) => {
       try {

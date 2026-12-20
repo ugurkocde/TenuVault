@@ -14,6 +14,7 @@ interface Deps {
   clearSkipped: (tenantId: string) => void
   setRetention: (days: number) => void
   capture: (tenantId: string) => HostedSettingsDocument
+  ruleIds?: (tenantId: string) => string[]
   linkedCloud?: (tenantId: string) => boolean
   prepare: (tenantId: string, settings: HostedSettingsDocument, installId: string, claim?: boolean, alternate?: boolean, takeover?: boolean) => Promise<(() => {
     result: TransferApplyResult
@@ -31,6 +32,7 @@ interface TenantSync {
   state: HostedSettingsState
   revision?: number
   local?: HostedSettingsDocument
+  ruleIds?: string[]
   base?: HostedSettingsDocument
   document?: HostedSettingsDocument
   pending: boolean
@@ -53,40 +55,54 @@ const alternateKey = (tenantId: string) => `hostedSettings.alternate.${tenantId}
 const equal = (before: unknown, after: unknown) => canonicalJson(before) === canonicalJson(after)
 
 // A missing destination can leave a local rule disabled with only a subset of its channels.
-// Match each unchanged local rule once, independent of the order of the local records.
-function sharedRules(shared: unknown, before: unknown, after: unknown[]) {
+// Record IDs stay in the local snapshot so a rename can be distinguished from a new rule.
+type RuleIds = { before: string[]; after: string[] }
+
+function sharedRules(shared: unknown, before: unknown, after: unknown[], ids?: RuleIds) {
   if (!Array.isArray(shared) || !Array.isArray(before)) return after
   const remaining = [...shared]
   const local = [...before]
-  return after.map(rule => {
-    const index = local.findIndex(previous => equal(previous, rule))
+  return after.map((rule, position) => {
+    // Older snapshots have no IDs. Match unchanged records first, then unique titles.
+    let index = ids ? ids.before.indexOf(ids.after[position]!) : local.findIndex(previous => equal(previous, rule))
+    if (!ids && index < 0) {
+      const title = record(rule)?.title
+      const sameTitle = (value: unknown) => record(value)?.title === title
+      if (local.filter(sameTitle).length === 1 && after.filter(sameTitle).length === 1) index = local.findIndex(sameTitle)
+    }
     if (index < 0) return rule
-    local.splice(index, 1)
-    const exact = remaining.findIndex(candidate => equal(candidate, rule))
-    if (exact >= 0) return remaining.splice(exact, 1)[0]
-    const projected = record(rule)
-    if (!projected || !Array.isArray(projected.channels)) return rule
+    const projected = record(local[index])
+    if (!ids) local.splice(index, 1)
+    const edited = record(rule)
+    if (!projected || !edited || !Array.isArray(projected.channels)) return rule
     const channels = projected.channels
-    const match = remaining.findIndex(candidate => {
+    let match = remaining.findIndex(candidate => equal(candidate, projected))
+    if (match < 0) match = remaining.findIndex(candidate => {
       const original = record(candidate)
       const destinations = original?.channels
       return original && Array.isArray(destinations) &&
         channels.every(channel => destinations.some(destination => equal(destination, channel))) &&
         equal({ ...original, channels, enabled: channels.length > 0 && original.enabled }, projected)
     })
-    return match < 0 ? rule : remaining.splice(match, 1)[0]
+    if (match < 0) return rule
+    const original = remaining.splice(match, 1)[0]
+    return {
+      ...edited,
+      channels: equal(edited.channels, channels) ? original.channels : edited.channels,
+      enabled: edited.enabled === projected.enabled ? original.enabled : edited.enabled,
+    }
   })
 }
 
 /** Copy local edits onto the tenant's document, keeping app settings previously pulled from another tenant out of it. */
-function withEdits(document: HostedSettingsDocument, before: HostedSettingsDocument, after: HostedSettingsDocument, conflicts?: Set<string>): HostedSettingsDocument {
+function withEdits(document: HostedSettingsDocument, before: HostedSettingsDocument, after: HostedSettingsDocument, conflicts?: Set<string>, ids?: RuleIds): HostedSettingsDocument {
   const update = (base: Record<string, unknown>, previous: Record<string, unknown>, next: Record<string, unknown>, merge: readonly string[] = []) => {
     const updated = { ...base }
     for (const [field, value] of Object.entries(next)) {
       if (equal(previous[field], value)) continue
       const nextPart = record(value)
       if (!conflicts && field === "rules" && Array.isArray(value)) {
-        updated[field] = sharedRules(base[field], previous[field], value)
+        updated[field] = sharedRules(base[field], previous[field], value, ids)
       } else if (merge.includes(field) && nextPart) {
         const part = update(record(base[field]) ?? {}, record(previous[field]) ?? {}, nextPart)
         if (Object.keys(part).length) updated[field] = part
@@ -203,6 +219,7 @@ export class HostedSettingsSync {
     for (const other of this.tenants.values()) {
       if (other !== adopted && !other.local) continue
       other.local = this.deps.capture(other.state.tenantId)
+      other.ruleIds = this.deps.ruleIds?.(other.state.tenantId)
       if (other.document) {
         this.reviewRetention(other)
         if (other !== adopted) this.saveSnapshot(other)
@@ -398,7 +415,9 @@ export class HostedSettingsSync {
         // not treat that cached document as a fresh schedule or access check.
         const previous = entry.document ?? this.snapshot(entry.state.tenantId)?.document
         if (!previous) continue
-        const updated = withEdits(previous, entry.local, captured)
+        const ruleIds = this.deps.ruleIds?.(entry.state.tenantId)
+        const ids = entry.ruleIds && ruleIds ? { before: entry.ruleIds, after: ruleIds } : undefined
+        const updated = withEdits(previous, entry.local, captured, undefined, ids)
         if (entry.state.otherScheduleOwnerSince) updated.tenant.schedule = previous.tenant.schedule
         if (entry.state.needsAccess || entry.state.alternate) {
           for (const field of ["storage", "cloudBackup", "schedule"]) {
@@ -409,6 +428,7 @@ export class HostedSettingsSync {
         const destinationChanged = !equal(entry.local.tenant.storage, captured.tenant.storage) ||
           !equal(entry.local.tenant.schedule, captured.tenant.schedule) || !equal(entry.local.tenant.cloudBackup, captured.tenant.cloudBackup)
         entry.local = captured
+        entry.ruleIds = ruleIds
         if (entry.state.needsAccess && destinationChanged) this.deps.changed(this.state(entry.state.tenantId))
         const unchanged = equal(previous, updated)
         if (!unchanged) {
@@ -430,11 +450,11 @@ export class HostedSettingsSync {
   // settings that this profile cannot apply. A fresh export would lose those distinctions.
   private saveSnapshot(entry: TenantSync): void {
     const key = snapshotKey(entry.state.tenantId)
-    const value = JSON.stringify({ revision: entry.revision, document: entry.document, local: entry.local, base: entry.pending ? entry.base : undefined, pending: entry.pending })
+    const value = JSON.stringify({ revision: entry.revision, document: entry.document, local: entry.local, ruleIds: entry.ruleIds, base: entry.pending ? entry.base : undefined, pending: entry.pending })
     if (this.deps.store.get(key) !== value) this.deps.store.set(key, value)
   }
 
-  private snapshot(tenantId: string): { revision: number; document: HostedSettingsDocument; local?: HostedSettingsDocument; base?: HostedSettingsDocument; pending: boolean } | undefined {
+  private snapshot(tenantId: string): { revision: number; document: HostedSettingsDocument; local?: HostedSettingsDocument; ruleIds?: string[]; base?: HostedSettingsDocument; pending: boolean } | undefined {
     const saved = this.deps.store.get(snapshotKey(tenantId))
     return saved ? JSON.parse(saved) : undefined
   }
@@ -515,6 +535,7 @@ export class HostedSettingsSync {
       if (entry.state.enabled && !entry.document && !entry.local) {
         const saved = this.snapshot(tenantId)
         if (saved) {
+          entry.ruleIds = saved.ruleIds
           entry.local = saved.local ?? this.deps.capture(tenantId)
           entry.revision = saved.revision
           if (saved.pending) {
@@ -652,6 +673,7 @@ export class HostedSettingsSync {
         this.localChanged()
         if (operation === "enable" && response.kind === "disabled" && response.revision === 0) {
           entry.local = entry.document = this.deps.capture(tenantId)
+          entry.ruleIds = this.deps.ruleIds?.(tenantId)
           await write(entry.document, response.revision)
         } else if (response.kind === "disabled") {
           this.disabled(entry, response.revision, entry.state.sharing)

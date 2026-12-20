@@ -111,6 +111,7 @@ function signedInProfile(fetch: typeof globalThis.fetch, managed = false) {
     client: new HostedSettingsClient(BASE, fetch),
     account: (id) => accounts.get(id) ?? null,
     identity: async (id) => ({ ...PROOF, publicClientProof: accounts.get(id) ?? "" }),
+    ruleIds: tenant => rulesOf(local.notifications, tenant).map(rule => rule.id),
     capture: local.capture, prepare: local.prepare, linkedCloud: (tenant) => local.transfer.linkedCloud(tenant), changed, applied,
   })
   local.gate((tenant, blocked) => sync.canRunSchedule(tenant, blocked))
@@ -883,6 +884,7 @@ function coldStart(local: ReturnType<typeof signedInProfile>, fetch: typeof glob
     client: new HostedSettingsClient(BASE, fetch),
     account: (id) => local.accounts.get(id) ?? null,
     identity: async (id) => ({ ...PROOF, publicClientProof: local.accounts.get(id) ?? "" }),
+    ruleIds: tenant => rulesOf(local.notifications, tenant).map(rule => rule.id),
     capture: local.capture, prepare: local.prepare, linkedCloud: (tenant) => local.transfer.linkedCloud(tenant), changed: vi.fn(), applied: local.applied,
   })
   local.gate((tenant, blocked) => cold.canRunSchedule(tenant, blocked))
@@ -1399,4 +1401,47 @@ it.each([false, true])("preserves the first alert when adding another from a sec
   expect(server.tenant.notifications).toMatchObject({ rules: expect.arrayContaining([expect.objectContaining({ title: rule.title, enabled: true, channels: rule.channels }), expect.objectContaining({ title: "Other rule" })]) })
   await a.sync.sync(TENANT_A)
   expect(first(a)?.enabled).toBe(true)
+})
+
+it.each(["severity", "rename", "destinations", "severity after upgrade"])("preserves unedited shared alert fields when changing %s without the original destination", async edit => {
+  vi.useFakeTimers()
+  let server = shared()
+  let revision = 2
+  const fetch: typeof globalThis.fetch = async (_, init) => {
+    const req = JSON.parse(String(init?.body))
+    if (req.action === "read") return read(server, revision)
+    server = req.settings
+    return written(++revision)
+  }
+  const local = signedInProfile(fetch)
+  local.accounts.set(TENANT_A, "proof")
+  await local.sync.signedIn(TENANT_A)
+  const [first] = rulesOf(local.notifications, TENANT_A)
+  expect(first).toMatchObject({ enabled: false, channelIds: [] })
+  const replacement = { kind: "webhook", title: "Replacement" }
+  const [channel] = seedRecords(local.notifications, DOMAINS.notificationChannels, TENANT_A, [replacement])
+  const restart = edit === "rename" || edit === "severity after upgrade"
+  if (restart) local.sync.signedOut(TENANT_A)
+  if (edit === "severity after upgrade") {
+    const key = `hostedSettings.snapshot.${TENANT_A}`
+    const snapshot = JSON.parse(local.store.get(key)!)
+    delete snapshot.ruleIds
+    local.store.set(key, JSON.stringify(snapshot))
+  }
+  const changes = edit.startsWith("severity") ? { minSeverity: "critical" as const }
+    : edit === "rename" ? { title: "Renamed" } : { channelIds: [channel!.id], enabled: true }
+  local.notifications.records.update<NonNullable<typeof first>>(DOMAINS.notificationRules, TENANT_A, first!.id,
+    value => ({ ...value, ...changes }), { actor: null, reason: "Edit alert" })
+  if (restart) await coldStart(local, fetch).signedIn(TENANT_A)
+  else local.sync.localChanged()
+  await vi.advanceTimersByTimeAsync(2500)
+  expect(revision).toBe(3)
+  const expected = { ...rule, ...(edit === "destinations" ? { channels: [replacement] } : changes) }
+  expect(server.tenant.notifications).toMatchObject({ rules: [expected] })
+  expect(JSON.stringify(server)).not.toContain(first!.id)
+  const recipient = signedInProfile(fetch)
+  seedRecords(recipient.notifications, DOMAINS.notificationChannels, TENANT_A, expected.channels)
+  recipient.accounts.set(TENANT_A, "proof")
+  await recipient.sync.signedIn(TENANT_A)
+  expect(rulesOf(recipient.notifications, TENANT_A)[0]).toMatchObject({ enabled: true, minSeverity: expected.minSeverity, title: expected.title })
 })
