@@ -101,7 +101,7 @@ function profile(managed = false) {
   }
 }
 
-function signedInProfile(fetch: typeof globalThis.fetch, managed = false) {
+function signedInProfile(fetch: typeof globalThis.fetch, managed = false, installId = INSTALL) {
   const local = profile(managed)
   const accounts = new Map<string, string>()
   const changed = vi.fn()
@@ -112,7 +112,7 @@ function signedInProfile(fetch: typeof globalThis.fetch, managed = false) {
     setRetention: (retentionDays) => local.preferences.set({ retentionDays }),
     client: new HostedSettingsClient(BASE, fetch),
     account: (id) => accounts.get(id) ?? null,
-    identity: async (id) => ({ ...PROOF, publicClientProof: accounts.get(id) ?? "" }),
+    identity: async (id) => ({ ...PROOF, installId, publicClientProof: accounts.get(id) ?? "" }),
     ruleIds: tenant => rulesOf(local.notifications, tenant).map(rule => rule.id),
     capture: local.capture, prepare: local.prepare, linkedCloud: (tenant) => local.transfer.linkedCloud(tenant), changed, applied,
   })
@@ -1813,4 +1813,127 @@ it.each(["immediate", "timeout", "restart"])("recovers the ownership cutoff afte
   expect(p.scheduler.stored()[0]?.enabled).toBe(true)
   await p.scheduler.tick()
   expect(p.run).not.toHaveBeenCalled()
+})
+
+// The server applies compare-and-set writes and can lose the response after commit.
+function serverFixture(initial: HostedSettingsDocument, lost = false, holdAt = 4) {
+  let revision = 2
+  let document = initial
+  let staleRead = false
+  let release!: () => void
+  let notify!: () => void
+  const started = new Promise<void>(r => { notify = r })
+  const held = new Promise<void>(r => { release = r })
+  const fetch: typeof globalThis.fetch = async (_, init) => {
+    const req = JSON.parse(String(init?.body))
+    if (req.action === "read") {
+      if (staleRead) {
+        staleRead = false
+        return read(initial, 2)
+      }
+      return read(document, revision)
+    }
+    if (revision !== req.expectedRevision) return conflict(document, revision)
+    document = req.settings
+    revision++
+    if (revision === holdAt) {
+      notify()
+      await held
+      if (lost) throw new DOMException("Timed out", "TimeoutError")
+    }
+    return written(revision)
+  }
+  const p = signedInProfile(fetch)
+  p.accounts.set(TENANT_A, "a")
+  return {
+    p, fetch, started, release, current: () => document,
+    delayCommitUntilWrite: () => { staleRead = true },
+    replace: (doc: HostedSettingsDocument) => { revision++; document = doc },
+  }
+}
+
+it.each(["before", "during", "restart", "during lost", "restart lost"])("a previous owner cannot re-enable another owner's paused schedule, edit %s", async timing => {
+  vi.useFakeTimers()
+  const f = serverFixture(owned(INSTALL), timing.includes("lost"), 5)
+  const { p } = f
+  await p.sync.signedIn(TENANT_A)
+  const moved = owned(OTHER_INSTALL)
+  moved.tenant.scheduleOwner.since = "2026-12-06T10:00:00Z"
+  f.replace(moved) // B claims the schedule at revision 3 and then pauses it at revision 4.
+  f.replace({ ...moved, tenant: { ...moved.tenant, schedule: { ...schedule, enabled: false } } })
+  const newOwner = signedInProfile(f.fetch, false, OTHER_INSTALL)
+  newOwner.accounts.set(TENANT_A, "b")
+  await newOwner.sync.signedIn(TENANT_A)
+  expect(newOwner.scheduler.stored()[0]).toMatchObject({ enabled: false, time: "03:00" })
+  p.modules.set(TENANT_A, "conditionalAccess", false)
+  p.sync.localChanged()
+  const changeTime = async () => {
+    await p.sync.assertScheduleSave(TENANT_A)
+    p.scheduler.set({ tenantId: TENANT_A, ...schedule, time: "05:00" })
+    p.sync.localChanged()
+  }
+  if (timing === "before") await changeTime()
+  const saving = p.sync.sync(TENANT_A)
+  await f.started
+  expect(f.current().tenant.schedule).toMatchObject({ enabled: false, time: "03:00" })
+  if (timing !== "before") await changeTime()
+  f.release()
+  await saving
+  if (!timing.includes("lost")) await expect(p.sync.assertScheduleSave(TENANT_A)).rejects.toThrow()
+  const sync = timing.startsWith("restart") ? coldStart(p, f.fetch) : p.sync
+  if (timing.startsWith("restart")) await sync.signedIn(TENANT_A)
+  else if (timing.startsWith("during")) await sync.retry(TENANT_A)
+  await newOwner.sync.sync(TENANT_A)
+  expect(sync.state(TENANT_A).notice).toContain("Another admin changed the backup schedule")
+  await expect(sync.assertScheduleSave(TENANT_A)).rejects.toThrow()
+  expect(newOwner.scheduler.stored()[0]).toMatchObject({ enabled: false, time: "03:00" })
+  expect(f.current().tenant.scheduleOwner).toMatchObject({ installId: OTHER_INSTALL })
+  expect(f.current().tenant.schedule).toMatchObject({ enabled: false, time: "03:00" })
+})
+
+it.each([
+  "ordinary", "merged", "lost", "merged lost", "restart lost", "merged restart lost",
+  "debounce lost", "merged debounce lost", "other admin lost", "new schedule lost", "later revision lost", "delayed commit lost",
+])("same owner pauses after the server saves a new time (%s)", async mode => {
+  const lost = mode.includes("lost")
+  const merged = mode.includes("merged")
+  vi.useFakeTimers()
+  const f = serverFixture(mode.includes("new schedule") ? shared() : owned(INSTALL), lost, merged ? 4 : 3)
+  const { p } = f
+  await p.sync.signedIn(TENANT_A)
+  p.scheduler.set({ tenantId: TENANT_A, ...schedule, time: "05:00" })
+  p.sync.localChanged()
+  if (merged) f.replace({ ...owned(INSTALL), app: shared(180).app })
+  const saving = mode.includes("debounce") ? vi.advanceTimersByTimeAsync(2000) : p.sync.sync(TENANT_A)
+  await f.started
+  expect(f.current().tenant.schedule).toMatchObject({ enabled: true, time: "05:00" })
+  p.scheduler.set({ tenantId: TENANT_A, ...schedule, time: "05:00", enabled: false })
+  p.sync.localChanged()
+  f.release()
+  await saving
+  expect(p.scheduler.stored()[0]?.enabled).toBe(false)
+  if (lost) expect(p.sync.state(TENANT_A).error?.kind).toBe("offline")
+  if (mode.includes("delayed commit")) f.delayCommitUntilWrite()
+  if (mode.includes("later revision")) f.replace(f.current())
+  if (mode.includes("other admin")) {
+    f.replace({ ...f.current(), tenant: { ...f.current().tenant, schedule: { ...schedule, time: "07:00" } } })
+  }
+  const restart = mode.includes("restart")
+  const sync = restart ? coldStart(p, f.fetch) : p.sync
+  if (restart) await sync.signedIn(TENANT_A)
+  else await sync.retry(TENANT_A)
+  expect(sync.state(TENANT_A).phase).toBe("synced")
+  expect(JSON.parse(p.store.get(`hostedSettings.snapshot.${TENANT_A}`)!).inFlight).toBeUndefined()
+  if (mode.includes("other admin")) {
+    expect(sync.state(TENANT_A).notice).toContain("Another admin changed the backup schedule")
+    expect(p.scheduler.stored()[0]).toMatchObject({ enabled: true, time: "07:00" })
+    return
+  }
+  expect(sync.state(TENANT_A).notice).toBeUndefined()
+  if (merged) {
+    expect(f.current().app.preferences).toMatchObject({ retentionDays: 180 })
+    expect(p.preferences.get().retentionDays).toBe(180)
+  }
+  expect(f.current().tenant.schedule).toMatchObject({ enabled: false, time: "05:00" })
+  expect(p.scheduler.stored()[0]?.enabled).toBe(false)
 })
