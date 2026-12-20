@@ -121,7 +121,7 @@ export class BackupScheduler {
     return Object.values(this.reconcile()).map((schedule) => ({ ...schedule, nextRunAt: this.nextRun(schedule)?.toISOString() ?? null }))
   }
 
-  set(input: ScheduleInput, takeover = false): BackupSchedule {
+  set(input: ScheduleInput, takeover?: { recoveredSince?: string }): BackupSchedule {
     const normalized = normalizeSchedule(input)
     const all = this.read()
     const id = normalized.tenantId.toLowerCase()
@@ -131,6 +131,11 @@ export class BackupScheduler {
       this.write({ ...all, [id]: { ...previous, enabled: normalized.enabled, lastSkipped: undefined } })
       return this.list().find(schedule => schedule.tenantId === id)!
     }
+    // Recovery may happen several slots after ownership moved. A newer local
+    // recurrence still starts from its own change time. owed() checks lastRunAt.
+    const since = takeover?.recoveredSince && previous && sameRecurrence(previous, normalized)
+      ? new Date(Math.max(Date.parse(previous.since), Date.parse(takeover.recoveredSince))).toISOString()
+      : this.now().toISOString()
     const keepFallback = !isCommunitySchedule(normalized)
     all[id] = {
       ...previous,
@@ -140,7 +145,7 @@ export class BackupScheduler {
       fallbackStartsAt: keepFallback ? previous?.fallbackStartsAt : undefined,
       lastSkipped: undefined,
       // Changing a schedule does not trigger a catch-up run for slots before the change.
-      since: this.now().toISOString(),
+      since,
       attempts: 0,
       nextRunAt: null,
     }
