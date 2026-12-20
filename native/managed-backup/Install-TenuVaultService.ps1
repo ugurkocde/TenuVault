@@ -151,12 +151,72 @@ function Compare-AppVersion([string]$Left, [string]$Right) {
     return $a.Pre.Length - $b.Pre.Length
 }
 # Run the signature provider out of process so a stalled trust check can be stopped.
-function Get-UpdateSignature([string]$LiteralPath, [int]$TimeoutMs = 60000) {
+function Get-UpdateSignature([string]$LiteralPath, [int]$TimeoutMs = 600000) {
     $command = {
         $ErrorActionPreference = 'Stop'
-        $signature = Get-AuthenticodeSignature -LiteralPath $env:TV_SIGNATURE_PATH
-        $result = @{ Status=[string]$signature.Status; SignerCertificate=@{ Subject=$signature.SignerCertificate.Subject } }
-        if (!$signature.SignerCertificate) { $result.SignerCertificate = $null }
+        # The signed installer already verified the files at install time. SYSTEM can stall
+        # behind proxies fetching revocation data, so use only cached URLs during updates.
+        Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography.X509Certificates;
+
+public static class UpdateTrust {
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    class FileInfo {
+        public uint size = (uint)Marshal.SizeOf(typeof(FileInfo));
+        public string path;
+        public IntPtr handle, subject;
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    class TrustData {
+        public uint size = (uint)Marshal.SizeOf(typeof(TrustData));
+        public IntPtr policy, client;
+        public uint ui = 2, revoke = 0, choice = 1; // NONE, REVOKE_NONE, CHOICE_FILE
+        public IntPtr file;
+        public uint action = 1; // WTD_STATEACTION_VERIFY
+        public IntPtr state, url;
+        public uint flags = 0x1000, context; // WTD_CACHE_ONLY_URL_RETRIEVAL
+        public IntPtr settings;
+    }
+    [DllImport("wintrust.dll", ExactSpelling = true)]
+    static extern int WinVerifyTrust(IntPtr window, ref Guid policy, [In, Out] TrustData data);
+    [DllImport("wintrust.dll")]
+    static extern IntPtr WTHelperProvDataFromStateData(IntPtr state);
+    [DllImport("wintrust.dll")]
+    static extern IntPtr WTHelperGetProvSignerFromChain(IntPtr data, uint index, bool counter, uint counterIndex);
+    [DllImport("wintrust.dll")]
+    static extern IntPtr WTHelperGetProvCertFromChain(IntPtr signer, uint index);
+
+    public static string Verify(string path) {
+        Guid policy = new Guid("00AAC56B-CD44-11D0-8CC2-00C04FC295EE");
+        FileInfo file = new FileInfo { path = path };
+        TrustData data = new TrustData();
+        data.file = Marshal.AllocHGlobal(Marshal.SizeOf(file));
+        Marshal.StructureToPtr(file, data.file, false);
+        try {
+            if (WinVerifyTrust(new IntPtr(-1), ref policy, data) != 0 || data.state == IntPtr.Zero) return null;
+            // Read the leaf from the verified chain, including for multi-signed files.
+            IntPtr provider = WTHelperProvDataFromStateData(data.state);
+            if (provider == IntPtr.Zero) return null;
+            IntPtr signer = WTHelperGetProvSignerFromChain(provider, 0, false, 0);
+            if (signer == IntPtr.Zero) return null;
+            IntPtr cert = WTHelperGetProvCertFromChain(signer, 0);
+            if (cert == IntPtr.Zero) return null;
+            // CRYPT_PROVIDER_CERT starts with cbStruct followed by the aligned pCert.
+            using (var leaf = new X509Certificate2(Marshal.ReadIntPtr(cert, IntPtr.Size))) return leaf.Subject;
+        } finally {
+            data.action = 2; // WTD_STATEACTION_CLOSE
+            WinVerifyTrust(new IntPtr(-1), ref policy, data);
+            Marshal.DestroyStructure(data.file, typeof(FileInfo));
+            Marshal.FreeHGlobal(data.file);
+        }
+    }
+}
+'@
+        $subject = [UpdateTrust]::Verify($env:TV_SIGNATURE_PATH)
+        $result = if ($subject) { @{ Status='Valid'; SignerCertificate=@{ Subject=$subject } } }
+                  else { @{ Status='Invalid'; SignerCertificate=$null } }
         [Console]::Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes(($result | ConvertTo-Json -Compress))))
     }
     $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command.ToString()))
@@ -171,7 +231,7 @@ function Get-UpdateSignature([string]$LiteralPath, [int]$TimeoutMs = 60000) {
         $output = $check.StandardOutput.ReadToEndAsync()
         if (!$check.WaitForExit($TimeoutMs)) {
             if (!$check.HasExited) { $check.Kill() }
-            throw 'Service update signature check timed out. Retry the update.'
+            throw [TimeoutException]::new('Service update signature check timed out. Retry the update.')
         }
         if ($check.ExitCode -ne 0) { throw 'Service update signature check failed.' }
         return [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($output.Result)) | ConvertFrom-Json
@@ -191,17 +251,16 @@ function Get-AppVersion([string]$AppPath, [string]$ServicePath, $Publisher) {
     return $full
 }
 function Assert-SamePublisher($Current, $Candidate) {
-    if ($Current.Status -eq 'NotSigned' -and $Candidate.Status -eq 'NotSigned' -and
-        !$Current.SignerCertificate -and !$Candidate.SignerCertificate) { return }
     # Timestamped releases can have different short-lived certificates for the same publisher.
     if ($Current.Status -ne 'Valid' -or $Candidate.Status -ne 'Valid' -or !$Current.SignerCertificate.Subject -or
         ![string]::Equals($Current.SignerCertificate.Subject,$Candidate.SignerCertificate.Subject,[StringComparison]::Ordinal)) {
         throw 'The service update signature or publisher is invalid.'
     }
 }
-function Write-UpdateResult([string]$Result) {
-    $record = @{ time=$attempt; version=[string]$version; result=$Result } | ConvertTo-Json -Compress
-    [IO.File]::WriteAllText((Join-Path $bin 'update.json'),$record)
+function Write-UpdateResult([string]$Result, [string]$Reason) {
+    $record = @{ time=$attempt; version=[string]$version; result=$Result }
+    if ($Reason) { $record.reason = $Reason }
+    [IO.File]::WriteAllText((Join-Path $bin 'update.json'),($record | ConvertTo-Json -Compress))
 }
 function Get-ServiceDirectory {
     # Keep the path outside the desktop installer's process path prefix.
@@ -218,6 +277,17 @@ function Get-ServiceDirectory {
 }
 function Remove-ServiceFiles {
     if (!(Test-Path -LiteralPath $bin)) { return }
+    # Older workers can leave Chromium processes behind. Match only this tenant's image.
+    $image = Join-Path $bin 'app\TenuVault.exe'
+    foreach ($worker in Get-Process -Name TenuVault -ErrorAction SilentlyContinue) {
+        try {
+            if (![string]::Equals($worker.Path,$image,[StringComparison]::OrdinalIgnoreCase)) { continue }
+            if (!$worker.HasExited) { $worker.Kill() }
+            if (!$worker.WaitForExit(10000)) { throw 'Timed out stopping a service worker.' }
+        } catch [InvalidOperationException] {
+            if (!$worker.HasExited) { throw }
+        } finally { $worker.Dispose() }
+    }
     foreach ($file in @('worker.cjs','TenuVault.Service.exe','app','update.json')) {
         $path = Join-Path $bin $file
         if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force }
@@ -317,6 +387,9 @@ function Invoke-TenantUpdate([Guid]$TenantId) {
         $version = Get-AppVersion $candidate $source $publisher
         if ($UpdateAll -and (Compare-AppVersion $version $installed) -le 0) { return }
         Update-ServiceFiles
+    } catch [TimeoutException] {
+        Write-UpdateResult 'failed' $_.Exception.Message
+        throw
     } catch {
         Write-UpdateResult 'failed'
         throw

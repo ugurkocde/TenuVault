@@ -127,14 +127,19 @@ it("recognizes waiting onboarding tenants regardless of GUID case and guards non
   const needsAccess = { storage: { ...storage, missing: ["Reader"] } }
   const handlers = new Map<string, (...args: unknown[]) => unknown>()
   const useDifferentSetup = vi.fn()
+  const staged = { account: { homeAccountId: "staged" } }
+  const plan = vi.fn(() => "pro")
+  const hostedResources = vi.fn(async (_tenant, _settings, _wizard, skip) => skip ? { storage } : { storage, needsAccess })
   const dependencies = {
     handleTrusted: (channel: string, handler: (...args: unknown[]) => unknown) => handlers.set(channel, handler),
     hostedSettings: { state: () => ({}), useDifferentSetup },
     isGuid,
     accounts: new Map([[tenant, { homeAccountId: "account" }]]),
-    license: { hostedSettingsIdentity: async () => PROOF },
-    hostedClientApi: { request: async () => ({ kind: "read", settings: shared() }) },
-    settingsTransfer: { hostedResources: async () => ({ storage, needsAccess }) },
+    license: { hostedSettingsIdentity: async () => PROOF, plan },
+    wizard: { azureStorageSignIn: () => staged },
+    pendingAzurePlan: async () => plan(),
+    hostedClientApi: { request: async () => ({ kind: "read", settings: { tenant: { storage } } }) },
+    settingsTransfer: { hostedResources },
     needsSharedAccess,
     HostedSettingsError,
   }
@@ -143,6 +148,12 @@ it("recognizes waiting onboarding tenants regardless of GUID case and guards non
   const differentSetup = handlers.get("hostedSettings:useDifferentSetup")!
   const confirm = true
   await expect(onboarding({}, tenant.toUpperCase())).resolves.toEqual({ storage, needsAccess })
+  expect(hostedResources).toHaveBeenLastCalledWith(tenant, { storage }, undefined, false)
+  plan.mockReturnValue("community")
+  for (const wizardId of ["staged", undefined]) {
+    await expect(onboarding({}, tenant, wizardId)).resolves.toEqual({ storage, community: true })
+    expect(hostedResources).toHaveBeenLastCalledWith(tenant, { storage }, wizardId, true)
+  }
   differentSetup({}, tenant.toUpperCase(), confirm, true)
   differentSetup({}, 123, confirm, true)
   expect(useDifferentSetup.mock.calls).toEqual([

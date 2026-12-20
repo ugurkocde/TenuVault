@@ -30,6 +30,7 @@ interface StorageChooserProps {
   clientId: string
   wizardId?: string
   onboarding?: boolean
+  communityOnly?: boolean
   initial?: StorageChoice
   savedAzure?: Extract<StorageChoice, { kind: "azure" }>
   /** A draft captured from an earlier mount of this chooser; wins over initial. */
@@ -77,7 +78,7 @@ export function StorageChooser(props: StorageChooserProps) {
   </>
 }
 
-function StorageOptions({ tenantId, clientId, wizardId, onboarding = false, initial, savedAzure, initialDraft, onChange, onDraftChange, onBlockerChange }: StorageChooserProps) {
+function StorageOptions({ tenantId, clientId, wizardId, onboarding = false, communityOnly, initial, savedAzure, initialDraft, onChange, onDraftChange, onBlockerChange }: StorageChooserProps) {
   const [kind, setKind] = useState<StorageChoice["kind"]>(initialDraft?.kind ?? initial?.kind ?? "local")
   const [settingsFailed, setSettingsFailed] = useState(false)
   const [settings, setSettings] = useBackupSettings(() => setSettingsFailed(true))
@@ -101,7 +102,7 @@ function StorageOptions({ tenantId, clientId, wizardId, onboarding = false, init
   const [copied, setCopied] = useState(false)
   const [copyError, setCopyError] = useState("")
   // Community keeps backups on this device; Azure storage is a paid feature.
-  const community = useTenantPlan(tenantId) === "community"
+  const community = useTenantPlan(tenantId) === "community" || !!communityOnly
 
   const inventory = useLocalInventoryProblems(settings, [tenantId])
   const affected = inventory.affected.length > 0
