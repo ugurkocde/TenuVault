@@ -1892,12 +1892,14 @@ it.each(["before", "during", "restart", "during lost", "restart lost"])("a previ
 })
 
 it.each([
+  "retention lost", "retention restart lost", "retention delivered", "services lost", "services restart lost",
   "ordinary", "merged", "lost", "merged lost", "restart lost", "merged restart lost",
   "debounce lost", "merged debounce lost", "other admin lost", "new schedule lost", "later revision lost", "delayed commit lost",
 ])("same owner pauses after the server saves a new time (%s)", async mode => {
   const lost = mode.includes("lost")
   const merged = mode.includes("merged")
   vi.useFakeTimers()
+  vi.setSystemTime(new Date("2026-12-07T01:00:00Z"))
   const f = serverFixture(mode.includes("new schedule") ? shared() : owned(INSTALL), lost, merged ? 4 : 3)
   const { p } = f
   await p.sync.signedIn(TENANT_A)
@@ -1918,6 +1920,21 @@ it.each([
   if (mode.includes("other admin")) {
     f.replace({ ...f.current(), tenant: { ...f.current().tenant, schedule: { ...schedule, time: "07:00" } } })
   }
+  if (mode.includes("retention")) {
+    const committed = f.current()
+    const other = signedInProfile(f.fetch, false, OTHER_INSTALL)
+    other.accounts.set(TENANT_A, "b")
+    await other.sync.signedIn(TENANT_A)
+    expect(other.sync.state(TENANT_A).otherScheduleOwnerSince).toBeTruthy()
+    other.preferences.set({ retentionDays: 180 })
+    other.sync.localChanged()
+    await other.sync.sync(TENANT_A)
+    expect(f.current()).toEqual({ ...committed, app: { preferences: { retentionDays: 180 } } })
+  }
+  if (mode.includes("services")) {
+    const committed = f.current()
+    f.replace({ ...committed, tenant: { ...committed.tenant, services: { conditionalAccess: { enabled: false } } } })
+  }
   const restart = mode.includes("restart")
   const sync = restart ? coldStart(p, f.fetch) : p.sync
   if (restart) await sync.signedIn(TENANT_A)
@@ -1930,10 +1947,126 @@ it.each([
     return
   }
   expect(sync.state(TENANT_A).notice).toBeUndefined()
-  if (merged) {
+  if (mode.includes("services")) expect(f.current().tenant.services).toMatchObject({ conditionalAccess: { enabled: false } })
+  if (merged || mode.includes("retention")) {
     expect(f.current().app.preferences).toMatchObject({ retentionDays: 180 })
     expect(p.preferences.get().retentionDays).toBe(180)
   }
   expect(f.current().tenant.schedule).toMatchObject({ enabled: false, time: "05:00" })
   expect(p.scheduler.stored()[0]?.enabled).toBe(false)
+  p.advance("2026-12-07T05:30:00Z")
+  vi.setSystemTime(new Date("2026-12-07T05:30:00Z"))
+  await p.scheduler.tick()
+  expect(p.run).not.toHaveBeenCalled()
 })
+
+it.each(["retry", "restart", "delivered", "opt out"])("pause during first upload on enable, %s", async (mode) => {
+  vi.useFakeTimers()
+  vi.setSystemTime(new Date("2026-12-07T01:00:00Z"))
+  let doc: HostedSettingsDocument | undefined
+  let revision = 0
+  let release!: () => void
+  let notify!: () => void
+  const started = new Promise<void>((r) => {
+    notify = r
+  })
+  const held = new Promise<void>((r) => {
+    release = r
+  })
+  const fetch: typeof globalThis.fetch = async (_, init) => {
+    const req = JSON.parse(String(init?.body))
+    if (req.action === "read") return doc ? read(doc, revision) : disabled()
+    if (req.expectedRevision !== revision) return conflict(doc ?? null, revision)
+    doc = req.settings
+    ++revision
+    if (revision === 1) {
+      notify()
+      await held
+      if (mode !== "delivered") throw new Error("Committed but no reply")
+    }
+    return written(revision)
+  }
+  const p = signedInProfile(fetch)
+  p.accounts.set(TENANT_A, "a")
+  await p.sync.signedIn(TENANT_A)
+  p.scheduler.set({ tenantId: TENANT_A, ...schedule })
+  p.sync.localChanged()
+  const enabling = p.sync.setEnabled(TENANT_A, true)
+  await started
+  expect(doc?.tenant.schedule).toMatchObject({ enabled: true })
+  p.scheduler.set({ tenantId: TENANT_A, ...schedule, enabled: false })
+  p.sync.localChanged()
+  release()
+  await enabling
+  expect(p.scheduler.stored()[0]?.enabled).toBe(false)
+  if (mode === "opt out") {
+    await p.sync.setEnabled(TENANT_A, false)
+    const cold = coldStart(p, fetch)
+    await cold.signedIn(TENANT_A)
+    expect(cold.state(TENANT_A).enabled).toBe(false)
+    expect(revision).toBe(1)
+    expect(p.scheduler.stored()[0]?.enabled).toBe(false)
+    return
+  }
+  const sync = mode === "restart" ? coldStart(p, fetch) : p.sync
+  if (mode === "restart") await sync.signedIn(TENANT_A)
+  else if (mode === "retry") await sync.retry(TENANT_A)
+  else await vi.advanceTimersByTimeAsync(2500)
+  expect(sync.state(TENANT_A).phase).toBe("synced")
+  p.advance()
+  vi.setSystemTime(new Date("2026-12-07T04:00:00Z"))
+  await p.scheduler.tick()
+  expect.soft(p.run).not.toHaveBeenCalled()
+  expect.soft(doc?.tenant.schedule).toMatchObject({ enabled: false })
+  expect(p.scheduler.stored()[0]?.enabled).toBe(false)
+})
+
+it.each(["before commit", "after commit", "changed schedule", "changed owner", "pending retention", "committed retention"])(
+  "reconciles an outstanding request before taking over a schedule (%s)", async mode => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date("2026-12-07T01:00:00Z"))
+    let doc: HostedSettingsDocument = owned()
+    let revision = 2
+    let writes = 0
+    const fetch: typeof globalThis.fetch = async (_, init) => {
+      const req = JSON.parse(String(init?.body))
+      if (req.action === "read") return read(doc, revision)
+      if (req.expectedRevision !== revision) return conflict(doc, revision)
+      writes++
+      if (writes === 1 && mode !== "after commit" && mode !== "committed retention") throw new Error("Offline")
+      doc = req.settings
+      revision++
+      if (writes === 1) throw new Error("Reply lost")
+      return written(revision)
+    }
+    const p = signedInProfile(fetch)
+    p.accounts.set(TENANT_A, "a")
+    await p.sync.signedIn(TENANT_A)
+    expect(p.sync.state(TENANT_A).otherScheduleOwnerSince).toBe(DATE)
+    const retention = mode.includes("retention")
+    if (retention) {
+      p.preferences.set({ retentionDays: 180 })
+      p.sync.localChanged()
+      await p.sync.sync(TENANT_A)
+    } else await p.sync.claimSchedule(TENANT_A)
+    expect(p.sync.state(TENANT_A).error?.kind).toBe("offline")
+    if (mode === "changed schedule") doc.tenant.schedule = { ...schedule, time: "08:00" }
+    if (mode === "changed owner") doc.tenant.scheduleOwner = { installId: TENANT_B, since: DATE }
+    if (mode.startsWith("changed")) revision++
+    if (retention) await p.sync.claimSchedule(TENANT_A)
+    else await p.sync.retry(TENANT_A)
+    if (mode.startsWith("changed")) {
+      expect(p.sync.state(TENANT_A).error?.message).toContain("Review the latest schedule")
+      await p.sync.retry(TENANT_A)
+      expect(writes).toBe(1)
+      expect(p.scheduler.stored()[0]?.enabled).toBe(false)
+      return
+    }
+    if (retention) expect(doc.app.preferences).toMatchObject({ retentionDays: 180 })
+    if (mode === "after commit") expect(writes).toBe(1)
+    expect(p.sync.state(TENANT_A).otherScheduleOwnerSince).toBeUndefined()
+    expect(p.sync.state(TENANT_A).phase).toBe("synced")
+    expect(doc.tenant.scheduleOwner).toMatchObject({ installId: INSTALL })
+    expect(p.scheduler.stored()[0]?.enabled).toBe(true)
+  },
+)

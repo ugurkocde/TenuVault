@@ -63,6 +63,9 @@ const validatedStorageKey = (tenantId: string) => `hostedSettings.validatedStora
 const alternateKey = (tenantId: string) => `hostedSettings.alternate.${tenantId}`
 const equal = (before: unknown, after: unknown) => canonicalJson(before) === canonicalJson(after)
 
+const sameSchedule = (a: HostedSettingsDocument["tenant"], b: HostedSettingsDocument["tenant"]) =>
+  equal(a.schedule, b.schedule) && equal(a.scheduleOwner, b.scheduleOwner)
+
 // A missing destination can leave a local rule disabled with only a subset of its channels.
 // Record IDs stay in the local snapshot so a rename can be distinguished from a new rule.
 type RuleIds = { before: string[]; after: string[] }
@@ -422,7 +425,8 @@ export class HostedSettingsSync {
   /** Called after settings stores commit. Compare only the hosted document, so other local changes are ignored. */
   localChanged(): void {
     for (const entry of this.tenants.values()) {
-      if (!entry.state.enabled || !entry.local || !this.deps.account(entry.state.tenantId)) continue
+      if (!entry.local || !this.deps.account(entry.state.tenantId)) continue
+      if (!entry.state.enabled && this.deps.store.get(modeKey(entry.state.tenantId)) !== "enabling") continue
       try {
         const captured = this.deps.capture(entry.state.tenantId)
         if (equal(entry.local, captured)) continue
@@ -551,7 +555,7 @@ export class HostedSettingsSync {
     let succeeded = false
     try {
       assertCurrent()
-      if (entry.state.enabled && !entry.document && !entry.local) {
+      if ((entry.state.enabled || mode === "enabling") && !entry.document && !entry.local) {
         const saved = this.snapshot(tenantId)
         if (saved) {
           entry.conflicts = saved.conflicts
@@ -561,10 +565,10 @@ export class HostedSettingsSync {
           entry.ruleIds = saved.ruleIds
           entry.local = saved.local ?? this.deps.capture(tenantId)
           entry.revision = saved.revision
-          if (saved.pending) {
+          if (saved.pending || mode === "enabling") {
             entry.base = saved.base && retentionOnly(saved.base)
             entry.document = retentionOnly(saved.document)
-            entry.pending = true
+            entry.pending = saved.pending
             this.reviewRetention(entry)
           }
           this.localChanged()
@@ -615,7 +619,17 @@ export class HostedSettingsSync {
         assertCurrent()
         this.localChanged()
         const conflicts = new Set(entry.needsApply ? entry.conflicts : undefined)
-        const merged = withEdits(prepared.settings, entry.base, entry.document!, conflicts)
+        // A later revision may retain our committed schedule but change unrelated fields.
+        // Advance only the schedule baseline, keeping other edits in the three-way merge.
+        const sent = entry.inFlight
+        let base = entry.base
+        if (sent && revision > sent.expectedRevision && equal(sent.pending.tenant.schedule, sent.outgoing.tenant.schedule) &&
+          sameSchedule(sent.outgoing.tenant, server.tenant) &&
+          scheduleOwner(server.tenant.scheduleOwner)?.installId === identity.installId) {
+          const { schedule, scheduleOwner: owner } = sent.outgoing.tenant
+          base = { ...base, tenant: { ...base.tenant, schedule, scheduleOwner: owner } }
+        }
+        const merged = withEdits(prepared.settings, base, entry.document!, conflicts)
         if (!claim && equal(merged, prepared.settings)) {
           this.adopt(entry, prepared, identity.installId, revision, updatedAt, "conflict", [...conflicts])
           return
@@ -648,6 +662,11 @@ export class HostedSettingsSync {
         acknowledge(sent, revision)
         return true
       }
+      const reviewSchedule = () => {
+        // Try again may refresh the document, but only a new confirmation can move it.
+        operation = "manual"
+        throw new HostedSettingsError("local", "Shared settings changed. The schedule did not move to this computer. Review the latest schedule before trying again.")
+      }
       const write = async (settings: HostedSettingsDocument, revision: number, claim = false, retry = true, conflicts: string[] = entry.needsApply ? entry.conflicts ?? [] : []): Promise<void> => {
         const pending = entry.document ?? settings
         const outgoing = ownership(settings, claim)
@@ -668,8 +687,7 @@ export class HostedSettingsSync {
           entry.inFlight = undefined
           this.saveSnapshot(entry)
           const latest = response.settings.tenant
-          const retryClaim = claim && retry && equal(settings.tenant.schedule, latest.schedule) &&
-            equal(settings.tenant.scheduleOwner, latest.scheduleOwner)
+          const retryClaim = claim && retry && sameSchedule(settings.tenant, latest)
           if (entry.pending) {
             if (claim && !retryClaim) throw new HostedSettingsError("local", "The schedule did not move. Sync pending changes before trying again.")
             if (!retry) throw new HostedSettingsError("local", "Shared settings changed again. Try syncing your pending changes again.")
@@ -678,7 +696,7 @@ export class HostedSettingsSync {
           await adopt(response.settings, response.revision, response.updatedAt, "conflict")
           if (claim && scheduleOwner(latest.scheduleOwner)?.installId !== identity.installId) {
             if (retryClaim) return write(response.settings, response.revision, true, false)
-            throw new HostedSettingsError("local", "Shared settings changed. The schedule did not move to this computer. Review the latest schedule before trying again.")
+            reviewSchedule()
           }
         } else if (response.kind === "disabled") {
           this.disabled(entry, response.revision, true)
@@ -733,10 +751,13 @@ export class HostedSettingsSync {
           equal(entry.inFlight.outgoing, entry.document)))) {
         await write(entry.document, entry.revision, operation === "claim")
       } else {
+        const reviewed = operation === "claim" ? entry.document?.tenant : undefined
         const response = await send({ action: "read" })
         if (response.kind !== "read" && response.kind !== "disabled") throw invalidSettings()
         this.localChanged()
         if (operation === "enable" && response.kind === "disabled" && response.revision === 0) {
+          // Track edits during the first upload, even across a lost reply and restart.
+          this.deps.store.set(modeKey(tenantId), "enabling")
           entry.revision = response.revision
           entry.local = entry.document = this.deps.capture(tenantId)
           entry.ruleIds = this.deps.ruleIds?.(tenantId)
@@ -750,6 +771,11 @@ export class HostedSettingsSync {
           else await mergePending(response.settings, response.revision, response.updatedAt)
         } else {
           await adopt(response.settings, response.revision, response.updatedAt, operation === "sign-in" ? "sign-in" : "manual")
+        }
+        if (reviewed && entry.document && entry.revision !== undefined &&
+          scheduleOwner(entry.document.tenant.scheduleOwner)?.installId !== identity.installId) {
+          if (!sameSchedule(reviewed, entry.document.tenant)) reviewSchedule()
+          await write(entry.document, entry.revision, true)
         }
       }
       entry.retry = undefined
