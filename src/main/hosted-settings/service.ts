@@ -620,16 +620,15 @@ export class HostedSettingsSync {
         this.localChanged()
         const conflicts = new Set(entry.needsApply ? entry.conflicts : undefined)
         // A later revision may retain our committed schedule but change unrelated fields.
-        // Advance only the schedule baseline, keeping other edits in the three-way merge.
+        // Keep the verified schedule in the snapshot when the next write replaces inFlight.
         const sent = entry.inFlight
-        let base = entry.base
         if (sent && revision > sent.expectedRevision && equal(sent.pending.tenant.schedule, sent.outgoing.tenant.schedule) &&
           sameSchedule(sent.outgoing.tenant, server.tenant) &&
           scheduleOwner(server.tenant.scheduleOwner)?.installId === identity.installId) {
           const { schedule, scheduleOwner: owner } = sent.outgoing.tenant
-          base = { ...base, tenant: { ...base.tenant, schedule, scheduleOwner: owner } }
+          entry.base = { ...entry.base, tenant: { ...entry.base.tenant, schedule, scheduleOwner: owner } }
         }
-        const merged = withEdits(prepared.settings, base, entry.document!, conflicts)
+        const merged = withEdits(prepared.settings, entry.base, entry.document!, conflicts)
         if (!claim && equal(merged, prepared.settings)) {
           this.adopt(entry, prepared, identity.installId, revision, updatedAt, "conflict", [...conflicts])
           return

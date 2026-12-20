@@ -1891,6 +1891,16 @@ it.each(["before", "during", "restart", "during lost", "restart lost"])("a previ
   expect(f.current().tenant.schedule).toMatchObject({ enabled: false, time: "03:00" })
 })
 
+async function changeRetentionFromOtherProfile(fetch: typeof globalThis.fetch) {
+  const other = signedInProfile(fetch, false, OTHER_INSTALL)
+  other.accounts.set(TENANT_A, "b")
+  await other.sync.signedIn(TENANT_A)
+  expect(other.sync.state(TENANT_A).otherScheduleOwnerSince).toBeTruthy()
+  other.preferences.set({ retentionDays: 180 })
+  other.sync.localChanged()
+  await other.sync.sync(TENANT_A)
+}
+
 it.each([
   "retention lost", "retention restart lost", "retention delivered", "services lost", "services restart lost",
   "ordinary", "merged", "lost", "merged lost", "restart lost", "merged restart lost",
@@ -1922,13 +1932,7 @@ it.each([
   }
   if (mode.includes("retention")) {
     const committed = f.current()
-    const other = signedInProfile(f.fetch, false, OTHER_INSTALL)
-    other.accounts.set(TENANT_A, "b")
-    await other.sync.signedIn(TENANT_A)
-    expect(other.sync.state(TENANT_A).otherScheduleOwnerSince).toBeTruthy()
-    other.preferences.set({ retentionDays: 180 })
-    other.sync.localChanged()
-    await other.sync.sync(TENANT_A)
+    await changeRetentionFromOtherProfile(f.fetch)
     expect(f.current()).toEqual({ ...committed, app: { preferences: { retentionDays: 180 } } })
   }
   if (mode.includes("services")) {
@@ -1960,11 +1964,72 @@ it.each([
   expect(p.run).not.toHaveBeenCalled()
 })
 
-it.each(["retry", "restart", "delivered", "opt out"])("pause during first upload on enable, %s", async (mode) => {
+describe.each(["manual", "automatic"])("%s schedule upload with a lost reply", path => {
+  it.each(["normal", "offline", "offline restart", "conflict", "conflict restart"])("keeps the pause through recovery (%s)", async mode => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date("2026-12-07T01:00:00Z"))
+    const f = serverFixture(owned(INSTALL), true, 3)
+    let interrupted = false
+    const fetch: typeof globalThis.fetch = async (url, init) => {
+      const req = JSON.parse(String(init?.body))
+      if (mode !== "normal" && !interrupted && req.action === "write" && !req.settings.tenant.schedule.enabled) {
+        interrupted = true
+        if (mode.startsWith("offline")) throw new Error("Offline before uploading the pause")
+        f.replace({ ...f.current(), app: { preferences: { retentionDays: 365 } } })
+      }
+      return f.fetch(url, init)
+    }
+    const p = signedInProfile(fetch)
+    p.accounts.set(TENANT_A, "a")
+    await p.sync.signedIn(TENANT_A)
+    await p.sync.assertScheduleSave(TENANT_A)
+    const changed = { tenantId: TENANT_A, ...schedule, time: "05:00" }
+    p.scheduler.set(changed)
+    p.sync.localChanged()
+    const saving = path === "manual" ? p.sync.sync(TENANT_A) : vi.advanceTimersByTimeAsync(2500)
+    await f.started
+    const committed = f.current()
+    expect(committed.tenant.schedule).toMatchObject({ enabled: true, time: "05:00" })
+    await p.sync.assertScheduleSave(TENANT_A)
+    p.scheduler.set({ ...changed, enabled: false })
+    p.sync.localChanged()
+    f.release()
+    await saving
+    expect(p.sync.state(TENANT_A).error?.kind).toBe("offline")
+    await changeRetentionFromOtherProfile(f.fetch)
+    expect(f.current()).toEqual({ ...committed, app: { preferences: { retentionDays: 180 } } })
+
+    await p.sync.retry(TENANT_A)
+    let sync = p.sync
+    if (mode !== "normal") {
+      expect(interrupted).toBe(true)
+      expect(p.scheduler.stored()[0]?.enabled).toBe(false)
+      expect(sync.state(TENANT_A).phase).toBe("error")
+      if (mode.endsWith("restart")) {
+        sync = coldStart(p, fetch)
+        await sync.signedIn(TENANT_A)
+      } else await sync.retry(TENANT_A)
+    }
+    expect(sync.state(TENANT_A).phase).toBe("synced")
+    p.advance("2026-12-07T05:30:00Z")
+    vi.setSystemTime(new Date("2026-12-07T05:30:00Z"))
+    await p.scheduler.tick()
+    expect(p.run).not.toHaveBeenCalled()
+    expect(f.current().tenant.schedule).toMatchObject({ enabled: false, time: "05:00" })
+    expect(p.scheduler.stored()[0]?.enabled).toBe(false)
+    expect(p.preferences.get().retentionDays).toBe(mode.startsWith("conflict") ? 365 : 180)
+  })
+})
+
+it.each([
+  "retry", "restart", "delivered", "opt out",
+  "retry retention", "restart retention", "retry retention offline", "restart retention offline",
+])("pause during first upload on enable, %s", async (mode) => {
   vi.useFakeTimers()
   vi.setSystemTime(new Date("2026-12-07T01:00:00Z"))
   let doc: HostedSettingsDocument | undefined
   let revision = 0
+  let interrupted = false
   let release!: () => void
   let notify!: () => void
   const started = new Promise<void>((r) => {
@@ -1977,6 +2042,10 @@ it.each(["retry", "restart", "delivered", "opt out"])("pause during first upload
     const req = JSON.parse(String(init?.body))
     if (req.action === "read") return doc ? read(doc, revision) : disabled()
     if (req.expectedRevision !== revision) return conflict(doc ?? null, revision)
+    if (revision === 2 && mode.includes("offline") && !interrupted) {
+      interrupted = true
+      throw new Error("Offline during recovery")
+    }
     doc = req.settings
     ++revision
     if (revision === 1) {
@@ -2008,9 +2077,21 @@ it.each(["retry", "restart", "delivered", "opt out"])("pause during first upload
     expect(p.scheduler.stored()[0]?.enabled).toBe(false)
     return
   }
-  const sync = mode === "restart" ? coldStart(p, fetch) : p.sync
-  if (mode === "restart") await sync.signedIn(TENANT_A)
-  else if (mode === "retry") await sync.retry(TENANT_A)
+  if (mode.includes("retention")) {
+    const committed = doc!
+    await changeRetentionFromOtherProfile(fetch)
+    expect(doc).toEqual({ ...committed, app: { preferences: { retentionDays: 180 } } })
+  }
+  if (mode.includes("offline")) {
+    await p.sync.retry(TENANT_A)
+    expect(interrupted).toBe(true)
+    expect(p.scheduler.stored()[0]?.enabled).toBe(false)
+    expect(p.sync.state(TENANT_A).error?.kind).toBe("offline")
+  }
+  const restart = mode.startsWith("restart")
+  const sync = restart ? coldStart(p, fetch) : p.sync
+  if (restart) await sync.signedIn(TENANT_A)
+  else if (mode.startsWith("retry")) await sync.retry(TENANT_A)
   else await vi.advanceTimersByTimeAsync(2500)
   expect(sync.state(TENANT_A).phase).toBe("synced")
   p.advance()
