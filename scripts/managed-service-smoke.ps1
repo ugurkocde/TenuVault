@@ -1,6 +1,10 @@
 #Requires -RunAsAdministrator
 param([Parameter(Mandatory)][string]$FixtureRuntime)
 $ErrorActionPreference = 'Stop'
+# Runners put PowerShell 7 modules first on the path. Load this shell's own security module, which provides
+# the certificate drive used to sign the test fixtures, as the installer does.
+$env:PSModulePath = (Join-Path $PSHOME 'Modules') + ';' + [Environment]::GetEnvironmentVariable('PSModulePath', 'Machine')
+Import-Module Microsoft.PowerShell.Security
 $fixtureConfig=Get-Content "$PSScriptRoot\example.json" -Raw | ConvertFrom-Json
 $id=$fixtureConfig.request.policy.schedule.tenantId
 $version=$fixtureConfig.version
