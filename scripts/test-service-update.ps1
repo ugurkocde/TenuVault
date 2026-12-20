@@ -20,6 +20,34 @@ foreach ($sid in @('S-1-1-0','S-1-5-11','S-1-5-4','S-1-5-32-545','S-1-5-32-546',
     try { Assert-OperatorGroup $sid } catch { $rejected = $_.Exception.Message -like 'Choose a dedicated*' }
     if (!$rejected) { throw "Accepted broad operator group $sid" }
 }
+# Exercise the helper's retry decision without depending on the machine's certificate cache.
+$helper = (Get-Command Get-UpdateSignature).ScriptBlock.Ast.Find({
+    param($node) $node -is [Management.Automation.Language.AssignmentStatementAst] -and $node.Left.Extent.Text -eq '$command'
+}, $true).Right.Extent.Text
+Add-Type -TypeDefinition @'
+public static class TestUpdateTrust {
+    public static string Calls;
+    public static bool Cached;
+    public static string Verify(string path, bool cacheOnly) {
+        Calls += cacheOnly ? "cache" : "online";
+        return cacheOnly && !Cached ? null : "CN=Publisher";
+    }
+}
+'@
+& {
+    function Add-Type([string]$TypeDefinition) {}
+    $probe = [scriptblock]::Create($helper.Replace('[UpdateTrust]', '[TestUpdateTrust]').Replace('[Console]::Write', 'Write-Output '))
+    foreach ($cached in @($true, $false)) {
+        [TestUpdateTrust]::Cached = $cached
+        [TestUpdateTrust]::Calls = ''
+        $encoded = & (& $probe)
+        $result = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($encoded)) | ConvertFrom-Json
+        $expected = if ($cached) { 'cache' } else { 'cacheonline' }
+        if ([TestUpdateTrust]::Calls -ne $expected -or $result.SignerCertificate.Subject -ne 'CN=Publisher') {
+            throw 'Unexpected signature retrieval sequence.'
+        }
+    }
+}
 if ($env:OS -eq 'Windows_NT') {
     if ((Get-UpdateSignature $installer).Status -ne 'Invalid') { throw 'Accepted an unsigned fixture.' }
 }
@@ -107,6 +135,9 @@ function Test-Update([string]$Candidate, [string]$Expected, [string]$Result, [st
     $after = if (Test-Path $recordPath) { [IO.File]::ReadAllText($recordPath) }
     if ($Result) {
         $record = $after | ConvertFrom-Json
+        if ($Result -eq 'failed' -and !$record.reason) { throw "Missing failure reason: $after" }
+        if ($signature.Status -ne 'Valid' -and $record.reason -notlike '*signature is invalid*') { throw "Missing signature reason: $after" }
+        if (($badHost -or $signature -eq $other) -and $record.reason -notlike '*publisher does not match*') { throw "Missing publisher reason: $after" }
         if ($stallCheck -and $record.reason -notlike '*signature check timed out*') { throw "Missing timeout reason: $after" }
         if ($record.version -cne $Recorded -or $record.result -ne $Result -or !$record.time) { throw "Unexpected update result: $after" }
     } elseif ($before -cne $after) { throw 'Unexpected update' }
@@ -141,6 +172,8 @@ try {
     Test-Update '0.7.1-nightly.1' '0.7.1-nightly.1' 'updated'
     Test-Update '0.9.9' '0.9.9' 'updated'
     Test-Update '0.9.8' '0.9.9' ''
+    $signature = $invalid
+    Test-Update '0.10.0' '0.9.9' 'failed' ''
     $signature = $other
     Test-Update '0.10.0' '0.9.9' 'failed' ''
     $signature = $renewed

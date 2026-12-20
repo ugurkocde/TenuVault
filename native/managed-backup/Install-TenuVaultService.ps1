@@ -154,8 +154,8 @@ function Compare-AppVersion([string]$Left, [string]$Right) {
 function Get-UpdateSignature([string]$LiteralPath, [int]$TimeoutMs = 600000) {
     $command = {
         $ErrorActionPreference = 'Stop'
-        # The signed installer already verified the files at install time. SYSTEM can stall
-        # behind proxies fetching revocation data, so use only cached URLs during updates.
+        # A new SYSTEM profile may still need to retrieve signing certificates.
+        # Both attempts share the same process deadline.
         Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
@@ -188,10 +188,11 @@ public static class UpdateTrust {
     [DllImport("wintrust.dll")]
     static extern IntPtr WTHelperGetProvCertFromChain(IntPtr signer, uint index);
 
-    public static string Verify(string path) {
+    public static string Verify(string path, bool cacheOnly) {
         Guid policy = new Guid("00AAC56B-CD44-11D0-8CC2-00C04FC295EE");
         FileInfo file = new FileInfo { path = path };
         TrustData data = new TrustData();
+        if (!cacheOnly) data.flags = 0x10; // WTD_REVOCATION_CHECK_NONE
         data.file = Marshal.AllocHGlobal(Marshal.SizeOf(file));
         Marshal.StructureToPtr(file, data.file, false);
         try {
@@ -214,7 +215,8 @@ public static class UpdateTrust {
     }
 }
 '@
-        $subject = [UpdateTrust]::Verify($env:TV_SIGNATURE_PATH)
+        $subject = [UpdateTrust]::Verify($env:TV_SIGNATURE_PATH, $true)
+        if (!$subject) { $subject = [UpdateTrust]::Verify($env:TV_SIGNATURE_PATH, $false) }
         $result = if ($subject) { @{ Status='Valid'; SignerCertificate=@{ Subject=$subject } } }
                   else { @{ Status='Invalid'; SignerCertificate=$null } }
         [Console]::Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes(($result | ConvertTo-Json -Compress))))
@@ -252,9 +254,12 @@ function Get-AppVersion([string]$AppPath, [string]$ServicePath, $Publisher) {
 }
 function Assert-SamePublisher($Current, $Candidate) {
     # Timestamped releases can have different short-lived certificates for the same publisher.
-    if ($Current.Status -ne 'Valid' -or $Candidate.Status -ne 'Valid' -or !$Current.SignerCertificate.Subject -or
-        ![string]::Equals($Current.SignerCertificate.Subject,$Candidate.SignerCertificate.Subject,[StringComparison]::Ordinal)) {
-        throw 'The service update signature or publisher is invalid.'
+    if ($Current.Status -ne 'Valid' -or $Candidate.Status -ne 'Valid' -or
+        !$Current.SignerCertificate.Subject -or !$Candidate.SignerCertificate.Subject) {
+        throw 'The service update signature is invalid.'
+    }
+    if (![string]::Equals($Current.SignerCertificate.Subject,$Candidate.SignerCertificate.Subject,[StringComparison]::Ordinal)) {
+        throw 'The service update publisher does not match the installed publisher.'
     }
 }
 function Write-UpdateResult([string]$Result, [string]$Reason) {
@@ -387,11 +392,8 @@ function Invoke-TenantUpdate([Guid]$TenantId) {
         $version = Get-AppVersion $candidate $source $publisher
         if ($UpdateAll -and (Compare-AppVersion $version $installed) -le 0) { return }
         Update-ServiceFiles
-    } catch [TimeoutException] {
-        Write-UpdateResult 'failed' $_.Exception.Message
-        throw
     } catch {
-        Write-UpdateResult 'failed'
+        Write-UpdateResult 'failed' $_.Exception.Message
         throw
     }
     Write-UpdateResult 'updated'
