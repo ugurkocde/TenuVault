@@ -662,6 +662,11 @@ export class HostedSettingsSync {
         acknowledge(sent, revision)
         return true
       }
+      const reviewSchedule = () => {
+        // Try again may refresh the document, but only a new confirmation can move it.
+        operation = "manual"
+        throw new HostedSettingsError("local", "Shared settings changed. The schedule did not move to this computer. Review the latest schedule before trying again.")
+      }
       const write = async (settings: HostedSettingsDocument, revision: number, claim = false, retry = true, conflicts: string[] = entry.needsApply ? entry.conflicts ?? [] : []): Promise<void> => {
         const pending = entry.document ?? settings
         const outgoing = ownership(settings, claim)
@@ -682,8 +687,7 @@ export class HostedSettingsSync {
           entry.inFlight = undefined
           this.saveSnapshot(entry)
           const latest = response.settings.tenant
-          const retryClaim = claim && retry && equal(settings.tenant.schedule, latest.schedule) &&
-            equal(settings.tenant.scheduleOwner, latest.scheduleOwner)
+          const retryClaim = claim && retry && sameSchedule(settings.tenant, latest)
           if (entry.pending) {
             if (claim && !retryClaim) throw new HostedSettingsError("local", "The schedule did not move. Sync pending changes before trying again.")
             if (!retry) throw new HostedSettingsError("local", "Shared settings changed again. Try syncing your pending changes again.")
@@ -692,7 +696,7 @@ export class HostedSettingsSync {
           await adopt(response.settings, response.revision, response.updatedAt, "conflict")
           if (claim && scheduleOwner(latest.scheduleOwner)?.installId !== identity.installId) {
             if (retryClaim) return write(response.settings, response.revision, true, false)
-            throw new HostedSettingsError("local", "Shared settings changed. The schedule did not move to this computer. Review the latest schedule before trying again.")
+            reviewSchedule()
           }
         } else if (response.kind === "disabled") {
           this.disabled(entry, response.revision, true)
@@ -747,6 +751,7 @@ export class HostedSettingsSync {
           equal(entry.inFlight.outgoing, entry.document)))) {
         await write(entry.document, entry.revision, operation === "claim")
       } else {
+        const reviewed = operation === "claim" ? entry.document?.tenant : undefined
         const response = await send({ action: "read" })
         if (response.kind !== "read" && response.kind !== "disabled") throw invalidSettings()
         this.localChanged()
@@ -766,6 +771,11 @@ export class HostedSettingsSync {
           else await mergePending(response.settings, response.revision, response.updatedAt)
         } else {
           await adopt(response.settings, response.revision, response.updatedAt, operation === "sign-in" ? "sign-in" : "manual")
+        }
+        if (reviewed && entry.document && entry.revision !== undefined &&
+          scheduleOwner(entry.document.tenant.scheduleOwner)?.installId !== identity.installId) {
+          if (!sameSchedule(reviewed, entry.document.tenant)) reviewSchedule()
+          await write(entry.document, entry.revision, true)
         }
       }
       entry.retry = undefined

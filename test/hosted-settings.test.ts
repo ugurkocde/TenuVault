@@ -2020,3 +2020,53 @@ it.each(["retry", "restart", "delivered", "opt out"])("pause during first upload
   expect.soft(doc?.tenant.schedule).toMatchObject({ enabled: false })
   expect(p.scheduler.stored()[0]?.enabled).toBe(false)
 })
+
+it.each(["before commit", "after commit", "changed schedule", "changed owner", "pending retention", "committed retention"])(
+  "reconciles an outstanding request before taking over a schedule (%s)", async mode => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date("2026-12-07T01:00:00Z"))
+    let doc: HostedSettingsDocument = owned()
+    let revision = 2
+    let writes = 0
+    const fetch: typeof globalThis.fetch = async (_, init) => {
+      const req = JSON.parse(String(init?.body))
+      if (req.action === "read") return read(doc, revision)
+      if (req.expectedRevision !== revision) return conflict(doc, revision)
+      writes++
+      if (writes === 1 && mode !== "after commit" && mode !== "committed retention") throw new Error("Offline")
+      doc = req.settings
+      revision++
+      if (writes === 1) throw new Error("Reply lost")
+      return written(revision)
+    }
+    const p = signedInProfile(fetch)
+    p.accounts.set(TENANT_A, "a")
+    await p.sync.signedIn(TENANT_A)
+    expect(p.sync.state(TENANT_A).otherScheduleOwnerSince).toBe(DATE)
+    const retention = mode.includes("retention")
+    if (retention) {
+      p.preferences.set({ retentionDays: 180 })
+      p.sync.localChanged()
+      await p.sync.sync(TENANT_A)
+    } else await p.sync.claimSchedule(TENANT_A)
+    expect(p.sync.state(TENANT_A).error?.kind).toBe("offline")
+    if (mode === "changed schedule") doc.tenant.schedule = { ...schedule, time: "08:00" }
+    if (mode === "changed owner") doc.tenant.scheduleOwner = { installId: TENANT_B, since: DATE }
+    if (mode.startsWith("changed")) revision++
+    if (retention) await p.sync.claimSchedule(TENANT_A)
+    else await p.sync.retry(TENANT_A)
+    if (mode.startsWith("changed")) {
+      expect(p.sync.state(TENANT_A).error?.message).toContain("Review the latest schedule")
+      await p.sync.retry(TENANT_A)
+      expect(writes).toBe(1)
+      expect(p.scheduler.stored()[0]?.enabled).toBe(false)
+      return
+    }
+    if (retention) expect(doc.app.preferences).toMatchObject({ retentionDays: 180 })
+    if (mode === "after commit") expect(writes).toBe(1)
+    expect(p.sync.state(TENANT_A).otherScheduleOwnerSince).toBeUndefined()
+    expect(p.sync.state(TENANT_A).phase).toBe("synced")
+    expect(doc.tenant.scheduleOwner).toMatchObject({ installId: INSTALL })
+    expect(p.scheduler.stored()[0]?.enabled).toBe(true)
+  },
+)
