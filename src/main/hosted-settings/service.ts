@@ -7,7 +7,7 @@ import type { KeyValueStore } from "../storage/secure-store"
 import { HostedSettingsError, invalidSettings, record, scheduleOwner, signInError, type HostedSettingsClient, type HostedSettingsIdentity, type HostedSettingsRequest } from "./client"
 
 interface Deps {
-  store: KeyValueStore
+  store: KeyValueStore & { keys(): string[] }
   client: Pick<HostedSettingsClient, "request">
   account: (tenantId: string) => string | null
   identity: (tenantId: string, current: () => boolean) => Promise<HostedSettingsIdentity | null>
@@ -180,7 +180,7 @@ export class HostedSettingsSync {
     }
     this.localChanged()
     this.deps.setRetention(retentionReview.sharedDays)
-    this.refreshLocalCopies()
+    this.refreshLocalCopies(undefined, retentionReview.sharedDays)
     this.deps.applied({ tenantId, reason: "manual", result: {
       items: [{ id: "app:retentionDays", group: "app", label: "Keep backups for", outcome: "applied" }], servicesEnabled: {},
     } })
@@ -199,7 +199,7 @@ export class HostedSettingsSync {
   }
 
   // Pulls and approvals change the profile baseline without publishing it as an edit to any tenant.
-  private refreshLocalCopies(adopted?: TenantSync): void {
+  private refreshLocalCopies(adopted: TenantSync | undefined, adoptedDays: unknown): void {
     for (const other of this.tenants.values()) {
       if (other !== adopted && !other.local) continue
       other.local = this.deps.capture(other.state.tenantId)
@@ -207,6 +207,19 @@ export class HostedSettingsSync {
         this.reviewRetention(other)
         if (other !== adopted) this.saveSnapshot(other)
       }
+    }
+    if (typeof adoptedDays !== "number") return
+    // Signed-out tenants may not have been loaded since startup. Advance only
+    // retention in their saved baseline so offline edits still compare correctly.
+    const prefix = snapshotKey("")
+    for (const key of this.deps.store.keys()) {
+      if (!key.startsWith(prefix)) continue
+      const tenantId = key.slice(prefix.length)
+      if (this.tenants.get(tenantId)?.document) continue
+      const saved = this.snapshot(tenantId)
+      if (!saved?.local || retention(saved.local) === adoptedDays) continue
+      saved.local.app.preferences = { ...record(saved.local.app.preferences), retentionDays: adoptedDays }
+      this.deps.store.set(key, JSON.stringify(saved))
     }
   }
 
@@ -710,7 +723,8 @@ export class HostedSettingsSync {
     this.deps.store.set(modeKey(tenantId), "enabled")
     entry.base = undefined
     entry.document = settings
-    this.refreshLocalCopies(entry)
+    const adoptedRetention = result.items.some(item => item.id === "app:retentionDays" && item.outcome === "applied")
+    this.refreshLocalCopies(entry, adoptedRetention ? retention(settings) : undefined)
     entry.revision = revision
     entry.pending = false
     this.saveSnapshot(entry)

@@ -756,6 +756,35 @@ describe("hosted sync", () => {
 })
 
 describe("shared retention", () => {
+  it.each(["loaded", "signed out", "restart"])("reviews retention adopted from another tenant when the first is %s", async scenario => {
+    vi.useFakeTimers()
+    let days = 90
+    const fetch = vi.fn<typeof globalThis.fetch>(async (_, init) => {
+      const request = JSON.parse(String(init?.body))
+      if (request.action !== "read") return written(4)
+      return request.publicClientProof === "proofB" ? read(shared(days), days === 90 ? 2 : 3) : read(shared(90))
+    })
+    const local = signedInProfile(fetch)
+    local.preferences.set({ retentionDays: 90 })
+    local.accounts.set(TENANT_A, "proofA")
+    local.accounts.set(TENANT_B, "proofB")
+    await local.sync.signedIn(TENANT_A)
+    await local.sync.signedIn(TENANT_B)
+    if (scenario !== "loaded") {
+      local.accounts.delete(TENANT_A)
+      local.sync.signedOut(TENANT_A)
+    }
+    const sync = scenario === "restart" ? coldStart(local, fetch) : local.sync
+    days = 180
+    await sync.sync(TENANT_B)
+    expect(local.preferences.get().retentionDays).toBe(180)
+    local.accounts.set(TENANT_A, "proofA")
+    await sync.signedIn(TENANT_A)
+    await vi.advanceTimersByTimeAsync(2500)
+    expect(fetch.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).action)).toEqual(["read", "read", "read", "read"])
+    expect(sync.state(TENANT_A).retentionReview).toEqual({ localDays: 180, sharedDays: 90 })
+  })
+
   it.each([365, 0])("holds a shorter period when the local period is %i", async (localDays) => {
     const local = signedInProfile(vi.fn<typeof globalThis.fetch>(async () => read(shared(30))))
     local.preferences.set({ retentionDays: localDays })
