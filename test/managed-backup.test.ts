@@ -9,6 +9,15 @@ import { createHash, randomBytes, randomUUID } from "node:crypto"
 import JSZip from "jszip"
 import { SharedPolicies } from "../src/main/managed-backup/policy"
 import { CopyQueue, recoverCopy } from "../src/main/managed-backup/copies"
+import { sameCopyLocation } from "../src/main/managed-backup/desktop"
+
+it("treats a KMS key change as a different S3 copy location", () => {
+  const location = { kind: "s3" as const, bucket: "backups", prefix: "secondary", region: "us-east-1", owner: "123456789012" }
+  const keyed = { ...location, kmsKey: "alias/backup" }
+  expect(sameCopyLocation(keyed, { ...keyed })).toBe(true)
+  expect(sameCopyLocation(keyed, { ...keyed, kmsKey: "alias/backup-next" })).toBe(false)
+  expect(sameCopyLocation(keyed, location)).toBe(false)
+})
 
 const tenant = randomUUID(), destination = randomUUID()
 const backup = "backup-2026-12-15-010000", large = "backup-large-2026-12-15-010000"
