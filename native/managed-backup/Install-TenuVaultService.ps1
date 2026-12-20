@@ -277,6 +277,17 @@ function Get-ServiceDirectory {
 }
 function Remove-ServiceFiles {
     if (!(Test-Path -LiteralPath $bin)) { return }
+    # Older workers can leave Chromium processes behind. Match only this tenant's image.
+    $image = Join-Path $bin 'app\TenuVault.exe'
+    foreach ($worker in Get-Process -Name TenuVault -ErrorAction SilentlyContinue) {
+        try {
+            if (![string]::Equals($worker.Path,$image,[StringComparison]::OrdinalIgnoreCase)) { continue }
+            if (!$worker.HasExited) { $worker.Kill() }
+            if (!$worker.WaitForExit(10000)) { throw 'Timed out stopping a service worker.' }
+        } catch [InvalidOperationException] {
+            if (!$worker.HasExited) { throw }
+        } finally { $worker.Dispose() }
+    }
     foreach ($file in @('worker.cjs','TenuVault.Service.exe','app','update.json')) {
         $path = Join-Path $bin $file
         if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force }
