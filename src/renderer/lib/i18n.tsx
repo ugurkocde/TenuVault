@@ -28,7 +28,9 @@ export function languagePreference(): Preference {
 
 // The main process resolves the system language for both. Until it answers, the window uses its last answer.
 const systemKey = "tenuvault.systemLanguage"
+let system: Language | undefined
 function systemLanguage(): Language {
+  if (system) return system
   try {
     const saved = localStorage.getItem(systemKey)
     if (saved && Object.hasOwn(languages, saved)) return saved as Language
@@ -78,15 +80,16 @@ export function uiPercent(value: number, minimumFractionDigits = 0): string {
 }
 
 /** Applies a preference in the window. Local storage is only a copy, so that the next start opens in the right language. */
-export function setLanguage(preference: Preference, system?: Language) {
+export function setLanguage(preference: Preference, resolvedSystem?: Language) {
   current = preference
+  system = resolvedSystem ?? system
   try {
     localStorage.setItem(key, preference)
     if (system) localStorage.setItem(systemKey, system)
   } catch {
     // Still apply the choice for this session.
   }
-  const language = preference === "system" && system ? system : selectedLanguage(preference)
+  const language = selectedLanguage(preference)
   if (language !== i18n.language) void i18n.changeLanguage(language)
 }
 

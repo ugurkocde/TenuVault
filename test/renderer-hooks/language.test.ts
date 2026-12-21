@@ -4,7 +4,7 @@ import { expect, it, vi } from "vitest"
 import { LanguageSetting } from "../../src/renderer/components/LanguageSetting"
 import { i18n, languagePreference, languages, resolveLanguage, setLanguage, uiKnown, uiPercent, UiText, uiText } from "../../src/renderer/lib/i18n"
 
-const setPreferences = vi.hoisted(() => vi.fn(async (_changes: unknown) => ({})))
+const setPreferences = vi.hoisted(() => vi.fn(async (changes: Record<string, unknown>): Promise<Record<string, unknown>> => ({ ...changes })))
 vi.mock("../../src/renderer/lib/bridge", () => ({ bridge: { preferences: { set: setPreferences } } }))
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -133,5 +133,35 @@ it("returns to the previous language when the main process cannot save the choic
     host.remove()
     localStorage.clear()
     setLanguage("system")
+  }
+})
+
+it("takes the system language from the answer of the main process, and only for the latest choice", async () => {
+  const locale = vi.spyOn(navigator, "language", "get").mockReturnValue("en-US")
+  const storage = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("blocked") })
+  const answers: Array<(value: Record<string, unknown>) => void> = []
+  for (let index = 0; index < 2; index++) setPreferences.mockImplementationOnce(() => new Promise((resolve) => { answers.push(resolve) }))
+  setLanguage("en")
+  const host = document.body.appendChild(document.createElement("div"))
+  const root = createRoot(host)
+  const choose = async (index: number) => {
+    await act(async () => { host.querySelector("#language-value")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })) })
+    await act(async () => document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')[index]!.click())
+  }
+  try {
+    await act(async () => root.render(createElement(LanguageSetting)))
+    await choose(3)
+    await choose(0)
+    await act(async () => answers[1]!({ language: "system", systemLanguage: "de" }))
+    expect(i18n.language).toBe("de")
+    await act(async () => answers[0]!({ language: "fr", systemLanguage: "de" }))
+    expect(i18n.language).toBe("de")
+  } finally {
+    act(() => root.unmount())
+    host.remove()
+    storage.mockRestore()
+    localStorage.clear()
+    setLanguage("system", "en")
+    locale.mockRestore()
   }
 })

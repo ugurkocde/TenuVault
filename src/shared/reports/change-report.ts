@@ -1,4 +1,4 @@
-import { comparisonTypeName, LEGACY_COMPARISON_NOTICE } from "../intune/backup-read-coverage"
+import { comparisonTypeText, LEGACY_COMPARISON_NOTICE } from "../intune/backup-read-coverage"
 import type { AuditChange, AuditChangeType } from "../notifications/audit"
 import type { Drift, DriftBackupRef, DriftChange, DriftResult, SettingNames } from "../intune/drift"
 import { formatValue, settingLabel } from "../intune/drift-format"
@@ -429,7 +429,7 @@ export function reportHasNoChanges(report: Pick<ChangeReport, "items" | "compari
 function readCoverageLines({ comparison }: Pick<ChangeReport, "comparison">): string[] {
   return [
     ...(comparison?.legacyReadFailure ? [known(LEGACY_COMPARISON_NOTICE)] : []),
-    ...(comparison?.unknownTypes?.length ? [say("Types not compared: {{types}}.", { types: comparison.unknownTypes.map(comparisonTypeName).join(", ") })] : []),
+    ...(comparison?.unknownTypes?.length ? [say("Types not compared: {{types}}.", { types: comparison.unknownTypes.map(comparisonTypeText).join(", ") })] : []),
   ]
 }
 

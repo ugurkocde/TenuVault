@@ -48,7 +48,7 @@ import { tenantPlanName, tenantLicense, tenantPlan, useLicense } from "@desktop/
 import { GatedButton } from "@desktop/components/PlanGate"
 import { PlanBadge } from "@desktop/components/UpgradeNote"
 import { allows, type Plan } from "../../../../shared/plans"
-import { comparisonTypeName, LEGACY_COMPARISON_NOTICE, type ComparisonCoverageNotice } from "../../../../shared/intune/backup-read-coverage"
+import { comparisonTypeText, LEGACY_COMPARISON_NOTICE, type ComparisonCoverageNotice } from "../../../../shared/intune/backup-read-coverage"
 import { Badge } from "~/components/ui/badge"
 import { Checkbox } from "~/components/ui/checkbox"
 import {
@@ -1393,7 +1393,7 @@ function TenantsPageContent() {
                           <p className={drift.critical > 0 ? "text-red-700" : drift.total > 0 ? "text-amber-800" : "text-gray-700"}>
                             {ui("common.countChanges", { count: drift.total })}{drift.critical > 0 ? `, ${ui("tenants.countCritical", { count: drift.critical })}` : ""}
                           </p>
-                          {unknown > 0 && <p className="text-xs text-amber-700" title={drift.unknownTypes?.map(folder => uiKnown(comparisonTypeName(folder))).join(", ")}>
+                          {unknown > 0 && <p className="text-xs text-amber-700" title={drift.unknownTypes?.map(folder => comparisonTypeText(folder)).join(", ")}>
                             {ui("common.countTypesNotCompared", { count: unknown })}
                           </p>}
                           {drift.legacyReadFailure && <p className="max-w-40 whitespace-normal text-xs text-amber-700" title={uiKnown(LEGACY_COMPARISON_NOTICE)}>

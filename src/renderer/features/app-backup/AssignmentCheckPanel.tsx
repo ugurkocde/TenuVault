@@ -76,7 +76,7 @@ export function AssignmentCheckPanel({ tenant, appId, busy, onCapture }: { tenan
           {warnings.map(warning => <p key={warning} className="text-muted-foreground">{uiKnown(warning)}</p>)}
           {assignments.length > 0 && <details className="pt-2"><summary className="cursor-pointer rounded font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring">{ui("appBackup.viewCountAssignments", { count: assignments.length })}</summary>
             <ul className="mt-3 divide-y">{assignments.map(row => <li key={row.id} className="space-y-1 py-3 [overflow-wrap:anywhere]">
-              <p className="font-medium">{uiKnown(row.intent)} · {uiKnown(row.target)}</p><p>{ui(labels[row.match])}. {uiKnown(row.detail)}</p>
+              <p className="font-medium">{uiKnown(row.intent)} · {row.targetNamed ? row.target : uiKnown(row.target)}</p><p>{ui(labels[row.match])}. {uiKnown(row.detail)}</p>
               {row.filter && <><p>{ui("appBackup.filterFilterNameMode", { filterName: row.filter.name, mode: uiKnown(row.filter.mode) })}</p>{row.filter.rule && <pre className="whitespace-pre-wrap rounded bg-secondary p-2 text-xs">{row.filter.rule}</pre>}</>}
             </li>)}</ul>
           </details>}

@@ -101,7 +101,7 @@ import { readSettingsFile, writeSettingsFile } from "./settings-transfer/file"
 import { settingsFileName } from "../shared/settings-transfer"
 import { prepareOibReportFile, printHtmlToPdf } from "./report-export"
 import { nativeText, setMainLanguage, setupScriptFile } from "./language"
-import { resolveLanguage, say, sayLocale, type LanguagePreference } from "../shared/localize"
+import { known, resolveLanguage, say, sayLocale, type LanguagePreference } from "../shared/localize"
 import { dialog, noticeText } from "./native-dialog"
 import { app, BrowserWindow, clipboard, ipcMain, nativeImage, nativeTheme, net, Notification, powerMonitor, safeStorage, session, shell } from "electron"
 import { createChromiumFetch } from "./chromium-fetch"
@@ -195,7 +195,7 @@ import { firstLaunchProps, isNetworkFolder, rendererEvent } from "./setup-diagno
 import { firstBackupEvent, isSetupError, licenseEvent, licenseFailureEvent, signInEvent } from "./setup-diagnostics/hooks"
 import { WhatsNew } from "./whats-new"
 import { featureRoutes, startFeatures } from "./features"
-import { comparisonReadNotices } from "../shared/intune/backup-read-coverage"
+import { comparisonReadNoticesText } from "../shared/intune/backup-read-coverage"
 import { emitBackupOutcome, emitCredentialExpiring, emitDriftOutcome, emitLateBackup, emitRestoreOutcome, emitTenantCredentialsExpiring } from "./features/notifications/producers"
 import { flushNotificationOutboxes } from "./features/notifications/service"
 
@@ -396,9 +396,10 @@ async function bootstrap(): Promise<void> {
     }
     notice.show()
   }
+  /** Title and body in the language of the interface. A tenant name in them is never translated. */
   const notifyAndOpen = (title: string, body: string) => {
     if (!Notification.isSupported()) return
-    const notice = new Notification(noticeText({ title, body }))
+    const notice = new Notification({ title, body })
     notice.on("click", showWindow)
     showBackupNotice(notice)
   }
@@ -553,7 +554,7 @@ async function bootstrap(): Promise<void> {
   const currentLicenseStatus = () => {
     const status = license.status(signedInTenants())
     announceCommunityChoice(appStore, Boolean(status.communityChoicePendingTenantIds?.length), () => {
-      notifyAndOpen("Choose your Community tenant", "Open TenuVault and choose which tenant continues on Community to resume its backups.")
+      notifyAndOpen(say("Choose your Community tenant"), say("Open TenuVault and choose which tenant continues on Community to resume its backups."))
     })
     return status
   }
@@ -716,7 +717,7 @@ async function bootstrap(): Promise<void> {
     // One small read of a service the tenant backs up: Intune when it is on, as before.
     await requireServiceAccess(moduleSettings.selection(tenantId), (path) => bridgedFetch(`https://graph.microsoft.com/beta/${path}`, {
       headers: { Authorization: `Bearer ${token.accessToken}` }, signal: AbortSignal.timeout(15_000),
-    }), "this tenant's restore history")
+    }))
   })
 
   const recoveryAccounts = new RecoveryAccounts(appStore)
@@ -881,8 +882,9 @@ async function bootstrap(): Promise<void> {
   })
   const destinations = new Map<string, string>()
   const checkCopyHold = copyHoldAlerts((tenant, shared) => {
-    notifyAndOpen("Copies are failing, retention is paused",
-      `${tenantProfile(tenant)?.name ?? nativeText("This tenant")} · Open Storage and recovery and review ${shared ? "Shared administration." : "Secondary copies."}`)
+    notifyAndOpen(say("Copies are failing, retention is paused"), `${tenantProfile(tenant)?.name ?? say("This tenant")} · ${shared
+      ? say("Open Storage and recovery and review Shared administration.")
+      : say("Open Storage and recovery and review Secondary copies.")}`)
   })
   const deliverCopies = (tenant: string) => copies.deliver(tenant.toLowerCase()).finally(() => {
     checkCopyHold(tenant, false, copies.status(tenant.toLowerCase()))
@@ -1172,7 +1174,7 @@ async function bootstrap(): Promise<void> {
           : say("The backups of your tenant were compared. Click to review the drift.")
         const notification = new Notification({
           title: job.status === "completed" ? nativeText("Drift scan ready") : nativeText("Drift scan failed"),
-          body: job.status === "completed" ? [compared, ...comparisonReadNotices(coverage).map(nativeText)].join(" ") : nativeText(job.error ?? "Open TenuVault for details."),
+          body: job.status === "completed" ? [compared, ...comparisonReadNoticesText(coverage)].join(" ") : nativeText(job.error ?? "Open TenuVault for details."),
         })
         notification.on("click", () => {
           showWindow()
@@ -1575,10 +1577,12 @@ async function bootstrap(): Promise<void> {
     appStore.set(key, String(Date.now()))
     if (Notification.isSupported()) {
       notifyAndOpen(
-        daysLeft <= 0 ? `Backup Reader certificate of ${name} has expired` : `Backup Reader certificate of ${name} expires in ${daysLeft} day${daysLeft === 1 ? "" : "s"}`,
+        daysLeft <= 0 ? say("Backup Reader certificate of {{name}} has expired", { name })
+          : daysLeft === 1 ? say("Backup Reader certificate of {{name}} expires in 1 day", { name })
+            : say("Backup Reader certificate of {{name}} expires in {{days}} days", { name, days: daysLeft }),
         reader.renewalPending
-          ? "A renewal certificate is waiting: upload it with the setup script, then verify it in Settings > Background backups."
-          : "Renew it in Settings > Background backups so scheduled backups keep running without your sign-in.",
+          ? say("A renewal certificate is waiting: upload it with the setup script, then verify it in Settings > Background backups.")
+          : say("Renew it in Settings > Background backups so scheduled backups keep running without your sign-in."),
       )
     }
   }
@@ -1669,16 +1673,16 @@ async function bootstrap(): Promise<void> {
     if (!headless) tray.refresh()
     void reconcileBackgroundLaunch()
   }, () => new Date(), (tenantId) => scheduledCoverage(license, tenantId, tenantProfile(tenantId), connections.needsSignInMethod(tenantId)), async () => { await prepareCoverage(scheduler); pushLicense() }, (tenantId) => {
-    notifyAndOpen("Backup schedule now weekly", `${tenantProfile(tenantId)?.name ?? nativeText("This tenant")}: Runs weekly on Community. Daily and flexible schedules need Pro or MSP.`)
+    notifyAndOpen(say("Backup schedule now weekly"), `${tenantProfile(tenantId)?.name ?? say("This tenant")}: ${say("Runs weekly on Community. Daily and flexible schedules need Pro or MSP.")}`)
   }, (tenantId, reason) => {
     if (reason === "choice") { pushLicense(); return }
     if (reason === "signInMethod") {
-      notifyAndOpen("Scheduled backups paused", `${tenantProfile(tenantId)?.name ?? nativeText("This tenant")}: ${START_NOW_REMOVED_REASON} Open TenuVault to choose a sign-in method.`)
+      notifyAndOpen(say("Scheduled backups paused"), `${tenantProfile(tenantId)?.name ?? say("This tenant")}: ${known(START_NOW_REMOVED_REASON)} ${say("Open TenuVault to choose a sign-in method.")}`)
       return
     }
-    notifyAndOpen("Paused: Azure storage needs Pro", `${tenantProfile(tenantId)?.name ?? nativeText("This tenant")}: Open TenuVault to switch to local backups. Existing Azure backups are kept.`)
+    notifyAndOpen(say("Paused: Azure storage needs Pro"), `${tenantProfile(tenantId)?.name ?? say("This tenant")}: ${say("Open TenuVault to switch to local backups. Existing Azure backups are kept.")}`)
   }, tenantId => engine.hasLargeTypes(tenantId, scopes.get(tenantId).scope), (tenantId, blocked) => hostedSettings.canRunSchedule(tenantId, blocked), (tenantId, slot, reason) => {
-    refusals.record({ tenantId, tenantName: tenantProfile(tenantId)?.name ?? nativeText("This tenant"), trigger: "scheduled", slot, reason })
+    refusals.record({ tenantId, tenantName: tenantProfile(tenantId)?.name ?? "This tenant", trigger: "scheduled", slot, reason })
     finishRunWork(emitLateBackup(featureDeps, tenantId, slot, { skipReason: reason }).catch(() => undefined))
   })
 
@@ -2932,7 +2936,7 @@ async function bootstrap(): Promise<void> {
       if (current.account !== localStorageAccountName(id) || current.running || !process.env.ProgramData) throw new Error("Check service storage and wait for the backup to finish.")
       const source = join(process.env.ProgramData, "TenuVaultBackup-" + id, "Backups")
       const choice = await dialog.showMessageBox(mainWindow!, { type: "question", title: "Copy service history",
-        message: "Copy encrypted service backups for " + id + " to this profile?",
+        message: `Copy encrypted service backups for ${id} to this profile?`,
         detail: "Import the service recovery key first. Existing backups will be kept. No changes will be made to Microsoft Intune.",
         buttons: ["Cancel", "Copy and verify"], defaultId: 0, cancelId: 0 })
       if (choice.response !== 1) return current
@@ -2943,7 +2947,7 @@ async function bootstrap(): Promise<void> {
           if (isStableBackupFolder(path, source) || isStableBackupFolder(source, path)) throw new Error("Choose a separate local folder.")
         }, current.account)
         await dialog.showMessageBox(mainWindow!, { type: skipped ? "warning" : "info", title: "Shared backup history",
-          message: "Verified " + copied + " backup folders. Skipped " + skipped + " unreadable or conflicting folders or files.",
+          message: `Verified ${copied} backup folders. Skipped ${skipped} unreadable or conflicting folders or files.`,
           detail: "If backups are missing, check the service recovery key and try again after the backup finishes." })
       } finally { importingArchive = false }
       return current

@@ -204,8 +204,8 @@ function ItemRow({ item, checked, onChange }: { item: TransferItem; checked: boo
           {item.status === "same" && <span className="text-xs font-normal text-gray-500">{ui("settings.alreadyTheSame")}</span>}
         </label>
         <p id={`${id}-values`} className="flex flex-wrap items-center gap-1.5 text-xs text-gray-600">
-          <span>{uiKnown(item.current)}</span>
-          {item.status !== "same" && <><ArrowRight className="h-3 w-3" aria-label={ui("common.to")} /><span className="font-medium text-gray-900">{uiKnown(item.next)}</span></>}
+          <span>{valueText(item, item.current)}</span>
+          {item.status !== "same" && <><ArrowRight className="h-3 w-3" aria-label={ui("common.to")} /><span className="font-medium text-gray-900">{valueText(item, item.next)}</span></>}
         </p>
         {item.reason && <p className="flex items-start gap-1.5 text-xs text-gray-600"><MinusCircle className="mt-0.5 h-3 w-3 flex-shrink-0" aria-hidden="true" />{uiKnown(item.reason)}</p>}
         {item.warning && item.status === "change" && <p className="flex items-start gap-1.5 text-xs text-amber-800 dark:text-amber-300"><AlertTriangle className="mt-0.5 h-3 w-3 flex-shrink-0" aria-hidden="true" />{uiKnown(item.warning)}</p>}
@@ -215,15 +215,19 @@ function ItemRow({ item, checked, onChange }: { item: TransferItem; checked: boo
   )
 }
 
+/** "app" is this computer. Every other group is a tenant, whose name stays as it is. */
+const groupTitle = (group: TransferGroup) => group.id === "app" ? uiKnown(group.title) : group.title
+const valueText = (item: TransferItem, value: string) => item.named?.includes(value) ? value : uiKnown(value)
+
 function GroupSection({ group, importId, selected, showUnchanged, onToggle }: { group: TransferGroup; importId: string; selected: Set<string>; showUnchanged: boolean; onToggle: (id: string, on: boolean) => void }) {
   const ui = useUiText()
   const navigate = useNavigate()
   const items = group.items.filter((item) => showUnchanged || item.status !== "same")
   const unchanged = group.items.length - items.length
   return (
-    <section aria-label={uiKnown(group.title)} className="rounded-2xl border border-gray-200 px-4 py-3 dark:border-gray-800">
-      <h3 className="font-medium text-gray-900">{uiKnown(group.title)}</h3>
-      {group.detail && group.detail !== group.title && <p className="text-xs text-gray-500">{uiKnown(group.detail)}</p>}
+    <section aria-label={groupTitle(group)} className="rounded-2xl border border-gray-200 px-4 py-3 dark:border-gray-800">
+      <h3 className="font-medium text-gray-900">{groupTitle(group)}</h3>
+      {group.detail && group.detail !== group.title && <p className="text-xs text-gray-500">{group.detail}</p>}
       {group.notice && <p className="mt-2 rounded-xl bg-secondary/70 px-3 py-2 text-xs text-gray-700">{uiKnown(group.notice)}</p>}
       {group.setup && !group.connected && (
         <Button type="button" size="sm" variant="outline" className="mt-2" onClick={() => void navigate(`/portal/onboarding?setup=${encodeURIComponent(importId)}&tenant=${encodeURIComponent(group.id)}`)}>
@@ -308,7 +312,7 @@ export function ImportDialog({ preview, paused = false, onClose, onApplied, onEx
                   {entry.outcome === "applied" ? <CheckCircle2 className="mt-0.5 h-4 w-4 text-green-600" aria-hidden="true" /> : entry.outcome === "skipped" ? <MinusCircle className="mt-0.5 h-4 w-4 text-gray-400" aria-hidden="true" /> : <XCircle className="mt-0.5 h-4 w-4 text-red-600" aria-hidden="true" />}
                   <span>
                     <span className="font-medium text-gray-900">{uiKnown(entry.label)}</span>
-                    <span className="text-gray-500"> ({entry.group === "app" ? ui("settings.thisComputer") : uiKnown(preview.groups.find((group) => group.id === entry.group)?.title ?? entry.group)}): {entry.outcome === "applied" ? ui("common.applied") : entry.outcome === "skipped" ? ui("common.skipped") : ui("settings.notApplied")}</span>
+                    <span className="text-gray-500"> ({entry.group === "app" ? ui("settings.thisComputer") : (preview.groups.find((group) => group.id === entry.group)?.title ?? entry.group)}): {entry.outcome === "applied" ? ui("common.applied") : entry.outcome === "skipped" ? ui("common.skipped") : ui("settings.notApplied")}</span>
                     {entry.message && <span className="block text-xs text-gray-600">{uiKnown(entry.message)}</span>}
                   </span>
                 </li>

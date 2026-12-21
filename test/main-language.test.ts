@@ -5,6 +5,8 @@ const electron = vi.hoisted(() => ({ showMessageBox: vi.fn(async (..._args: unkn
 vi.mock("electron", () => ({ dialog: electron }))
 import { nativeText, setMainLanguage, setupScriptFile } from "../src/main/language"
 import { dialog, noticeText } from "../src/main/native-dialog"
+import { nothingReadReason } from "../src/shared/backup-outcomes"
+import { comparisonReadNotices, comparisonReadNoticesText } from "../src/shared/intune/backup-read-coverage"
 import { helpParts, inEnglish, say } from "../src/shared/localize"
 
 const script = readFileSync("resources/New-TenuVaultDesktopApp.ps1", "utf8")
@@ -47,7 +49,25 @@ describe("native texts", () => {
 
   it("does not rewrite unknown errors, names or long data", async () => {
     await setMainLanguage("de")
-    for (const text of ["The credentials returned by Azure are invalid", "Tenant app was not found.", "The request is uncertain", "The tenant or app was not found.", "Win11 or later", "x: y", "a".repeat(200_000)]) expect(nativeText(text)).toBe(text)
+    for (const text of ["The backup location could not be read: Authentication failed. Please sign in.", "Strange failure in the service. Nothing was changed.", "The credentials returned by Azure are invalid", "Tenant app was not found.", "The request is uncertain", "The tenant or app was not found.", "Win11 or later", "x: y", "a".repeat(200_000)]) expect(nativeText(text)).toBe(text)
+  })
+})
+
+describe("messages the app joins", () => {
+  it("translates both sentences or none", async () => {
+    await setMainLanguage("de")
+    expect(nativeText("The sign-in was cancelled in the browser. Sign in again to continue. Nothing was changed.")).not.toMatch(/cancelled|changed/)
+    const reason = nothingReadReason([{ outcome: "skipped", cause: "license" }, { outcome: "skipped", cause: "license" }] as never, { mode: "delegated", settingsPage: "Services and permissions" })
+    expect(reason).toBe("Nothing could be read. Every selected type was left out because the tenant has no license for the product or never set it up.")
+    expect(nativeText(reason)).not.toMatch(/left out|license|because/)
+  })
+
+  it("names the types that were not compared", async () => {
+    const coverage = { unknownTypes: ["AppCategories"], legacyReadFailure: false } as never
+    expect(comparisonReadNoticesText(coverage)).toEqual(comparisonReadNotices(coverage))
+    await setMainLanguage("de")
+    expect(comparisonReadNoticesText(coverage).join(" ")).toContain("App-Kategorien")
+    expect(comparisonReadNotices(coverage).join(" ")).toContain("App Categories")
   })
 })
 

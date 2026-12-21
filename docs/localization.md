@@ -35,7 +35,9 @@ Always write whole sentences. Do not glue fragments or endings such as "s".
 | The same builder used for an email or a stored record | Wrap the call in `inEnglish(() => ...)` |
 | Help header of the PowerShell setup scripts | `localizedScript(script)`. The code and the runbooks stay as they are |
 
-Values inside such a text are numbered: `{{1}}` is inserted unchanged, because it can be a name an admin chose. `{{label1}}` is a name of the product, such as a policy type, and is translated. The collector decides this by the inserted expression (`productLabel` in `scripts/known-text.mjs`). A sentence with a tenant name uses `say()` with a named value. A short pattern never matches a value that reads like a sentence, so an unknown error stays completely English.
+Values inside such a text are numbered: `{{1}}` is inserted unchanged, because it can be a name an admin chose. `{{label1}}` is a name of the product, such as a policy type, and is translated. The collector decides this by the inserted expression (`productLabel` in `scripts/known-text.mjs`). A sentence with a tenant name uses `say()` with a named value. A value that reads like a sentence only fits when it is a detail after a colon or a known text itself, so an unknown error stays completely English instead of partly translated. Write whole sentences in the code: an inserted fragment such as "the backup folder" keeps the message in English.
+
+A screen that shows a name next to built-in labels needs to know which one it has, for example `targetNamed` of an app assignment. Never pass a name to `uiKnown()`.
 
 The main process keeps the language preference and resolves the system language. The window only has a copy, for a start in the right language.
 

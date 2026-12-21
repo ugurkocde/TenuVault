@@ -823,6 +823,7 @@ export class SettingsTransfer {
       const available = this.deps.branding.available()
       const brandingNote = branding && current ? changeNote(changedFields(current, branding, BRANDING_NAMES)) : undefined
       items.push(this.item("app:pdfBranding", "PDF branding", describeBranding(current), branding ? describeBranding(branding) : "Not valid", !!branding && JSON.stringify(branding) === JSON.stringify(current), invalid ?? (available || (!!branding && JSON.stringify(branding) === JSON.stringify(current)) ? null : "PDF branding is included in Pro and MSP. No tenant on this computer has one of these plans."), {
+        named: [current, branding].filter((entry) => entry?.companyName).map((entry) => describeBranding(entry)),
         ...(!invalid && !available && { feature: "pdfBranding" as const }),
         ...(brandingNote && { note: brandingNote }),
         state: [current, available],
@@ -937,7 +938,7 @@ export class SettingsTransfer {
     return items
   }
 
-  private item(id: string, label: string, current: string, next: string, same: boolean, blocked: string | null, extra: Partial<Pick<TransferItem, "feature" | "warning" | "note">> & { apply?: Candidate["apply"]; state?: unknown } = {}): Omit<Candidate, "group"> {
+  private item(id: string, label: string, current: string, next: string, same: boolean, blocked: string | null, extra: Partial<Pick<TransferItem, "feature" | "warning" | "note" | "named">> & { apply?: Candidate["apply"]; state?: unknown } = {}): Omit<Candidate, "group"> {
     const { apply, state, ...rest } = extra
     const status = blocked ? "blocked" : same ? "same" : "change"
     return {

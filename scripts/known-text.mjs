@@ -20,7 +20,9 @@ const comparing = /^console|\.(includes|startsWith|endsWith|test|match|set|appen
 const VALUE = "\ue000"
 const LABEL = "\ue001"
 /** Values that are names of the product: types, services, areas and plan features. Every other value can be a name an admin chose. */
-const productLabel = /\b(type|area|module|pack|read|progress)\??\.label\b|\btypeForFolder\(.*\)!?\??\.label\b|\b(useT|t)ypeLabel\b|\bfolderLabel\(|\w*TypeName\(|\bFEATURE_NAMES\[|^(types|policyType)$/
+const productLabel = /\b(type|area|module|pack|read|progress)\??\.label\b|\btypeForFolder\(.*\)!?\??\.label\b|\b(useT|t)ypeLabel\b|\bfolderLabel\(|\w*TypeName\(|\bFEATURE_NAMES\[|\bsettingsPage\b|\bSERVICES_PAGE\b|^context\.service$|^(types|policyType|because|leftOut|refusedApp)$/
+/** Parts of a sentence kept in a variable of this name are collected as they are and count as product labels. */
+const sentencePart = /^(because|leftOut|refusedApp)$/
 let code = ""
 
 /** The literal alternatives of an expression, or null when it is not made of literals only. */
@@ -82,6 +84,14 @@ function typeLabels() {
   return module.exports.INTUNE_TYPES.flatMap((type) => [type.label, type.area]).filter(Boolean)
 }
 
+/** All texts an expression can give. */
+function parts(node) {
+  if (node.type === "MemberExpression") return parts(node.object)
+  if (node.type === "ObjectExpression") return node.properties.flatMap((property) => parts(property.value))
+  if (node.type === "ConditionalExpression") return [...parts(node.consequent), ...parts(node.alternate)]
+  return (alternatives(node) ?? []).filter((text) => /[a-z]{3}/.test(text) && !text.includes(VALUE))
+}
+
 const native = /(^|\.)(dialog\.show\w+|nativeText|noticeText|notifyAndOpen|savePrivateExport)$/
 const nativeOption = /^(title|message|detail|body|buttons|buttonLabel|checkboxLabel|filters|name)$/
 
@@ -96,6 +106,8 @@ function nativeTexts(node) {
   if (node.type === "ArrayExpression") return node.elements.flatMap(nativeTexts)
   if (node.type === "ObjectExpression") return node.properties.flatMap(nativeTexts)
   if (node.type === "SpreadElement") return nativeTexts(node.argument)
+  // Joined with +, the parts would be collected but never the text that is shown.
+  if (node.type === "BinaryExpression" && node.operator === "+") throw new Error(`Write this text of a dialog or notification as one template: ${code.slice(node.start, node.end).slice(0, 120)}`)
   if (node.type === "CallExpression" && /^(map|join|filter)$/.test(node.callee.property?.name ?? "")) return nativeTexts(node.callee.object)
   return []
 }
@@ -121,6 +133,7 @@ export function knownTexts() {
       else if (node.type === "ReturnStatement" || (node.type === "ArrowFunctionExpression" && node.body.type !== "BlockStatement")) next = "return"
       else if (node.type === "VariableDeclarator") {
         const value = /^TS(As|Satisfies)/.test(node.init?.type ?? "") ? node.init.expression : node.init
+        if (sentencePart.test(node.id.name ?? "") && value) for (const text of parts(value)) if (!found.has(text)) found.set(text, file)
         const type = value?.type ?? ""
         if (/Literal$|^(Array|Object)Expression$/.test(type)) next = "constant"
         else if (type === "ConditionalExpression") next = "return"

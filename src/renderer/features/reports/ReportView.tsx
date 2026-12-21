@@ -3,7 +3,7 @@ import { useState } from "react"
 import { INTUNE_TYPES } from "../../../shared/intune/registry"
 import { compareBackupServices } from "../../../shared/services/presentation"
 import { Chip } from "~/components/dashboard/tiles"
-import { comparisonTypeName, LEGACY_COMPARISON_NOTICE } from "../../../shared/intune/backup-read-coverage"
+import { comparisonTypeText, LEGACY_COMPARISON_NOTICE } from "../../../shared/intune/backup-read-coverage"
 import { auditNoteText, publicAuditNote, reportHasNoChanges, reportTime, type ChangeReport, type ReportActivity, type ReportInventory, type ReportItem } from "../../../shared/reports/change-report"
 import { formatWhen } from "./api"
 
@@ -34,7 +34,7 @@ function activityText(event: ReportActivity): string {
 function coverageTexts({ comparison }: ChangeReport): string[] {
   return [
     ...(comparison?.legacyReadFailure ? [uiKnown(LEGACY_COMPARISON_NOTICE)] : []),
-    ...(comparison?.unknownTypes?.length ? [uiText("reports.typesNotComparedTypes", { types: comparison.unknownTypes.map(comparisonTypeName).join(", ") })] : []),
+    ...(comparison?.unknownTypes?.length ? [uiText("reports.typesNotComparedTypes", { types: comparison.unknownTypes.map(comparisonTypeText).join(", ") })] : []),
   ]
 }
 

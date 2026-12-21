@@ -61,6 +61,11 @@ export function SettingName({ settingKey, names, label, category, description, t
   </div>
 }
 
+// i18n-ignore: what settingValueText writes for a value it does not show
+const OWN_TEXTS = new Set(["Empty list", "Configured", "See technical details"])
+/** Texts, lists and objects hold what an admin or Microsoft wrote. */
+const isContent = (value: unknown) => typeof value === "string" || (typeof value === "object" && value !== null)
+
 export function SettingValue({ value, serialized, settingKey, names, property }: {
   value: unknown
   serialized?: boolean
@@ -71,5 +76,5 @@ export function SettingValue({ value, serialized, settingKey, names, property }:
   useUiText()
   const id = settingKey?.replace(/#\d+$/, "")
   const text = settingValueText(serialized && typeof value === "string" ? parseSettingValue(value) : value, id, names, property)
-  return <span className="whitespace-pre-wrap break-words text-pretty">{typeof value === "string" ? text : uiKnown(text)}</span>
+  return <span className="whitespace-pre-wrap break-words text-pretty">{isContent(value) && !OWN_TEXTS.has(text) ? text : uiKnown(text)}</span>
 }

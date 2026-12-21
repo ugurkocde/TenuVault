@@ -30,27 +30,38 @@ export function fillText(text: string, values: SayValues): string {
 /** Longer text is data, such as a response body, and is never searched. */
 const LONGEST_KNOWN = 4000
 
-// A value of a short pattern that reads like a part of a sentence. "The credentials returned by Azure are
-// invalid" is not "{{1}} returned {{2}}", and half of an unknown error in another language is worse than English.
-const PROSE = /^(the|an?|this|that|these|those|your|its|no|not|to|from|of|in|on|at|for|with|and|or|if|when|it|there)\b|\b(is|are|was|were|be|been|has|have|had|can|could|cannot|did|does|do|must|should|will|would|may|not|failed|because|by)\b/i
+// An unknown error can fit a pattern by accident: "The credentials returned by Azure are invalid" is not
+// "{{1}} returned {{2}}". A value that reads like a sentence gives it away, and a message that is only
+// partly translated is worse than an English one. Short patterns are easier to hit and checked more strictly.
+const SENTENCE = /\b(is|are|was|were|has|have|had|can|could|cannot|did|does|do|must|should|will|would|may|might|failed|please)\b/i
+const ARTICLE = /^(the|an?|this|that|these|those|your|its)\b/i
+const PHRASE = /^(no|not|to|from|of|in|on|at|for|with|and|or|if|when|it|there)\b|\b(be|been|not|because|by)\b/i
 const SHORT_PATTERN = 4
 
-type Pattern = { key: string; match: RegExp; fixed: string; weight: number; values: Array<{ name: string; label: boolean; inline: boolean }> }
+type Pattern = {
+  key: string
+  match: RegExp
+  fixed: string
+  weight: number
+  short: boolean
+  /** detail: set apart by punctuation, such as the text after a colon, so it can be anything. */
+  /** message: a new sentence follows it, so a value with a full stop is a message of its own. */
+  values: Array<{ name: string; label: boolean; detail: boolean; message: boolean }>
+}
 
 function patternOf(key: string, text: string): Pattern {
   const parts = text.split(/{{(\w+)}}/)
   const fixed = parts.filter((_, index) => index % 2 === 0)
-  const short = (fixed.join(" ").match(/[A-Za-z]{2,}/g)?.length ?? 0) < SHORT_PATTERN
   return {
     key,
     match: new RegExp(`^${fixed.map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("(.*?)")}$`, "s"),
     fixed: fixed.reduce((longest, part) => part.length > longest.length ? part : longest, ""),
     weight: fixed.join("").length,
+    short: (fixed.join(" ").match(/[A-Za-z]{2,}/g)?.length ?? 0) < SHORT_PATTERN,
     values: parts.filter((_, index) => index % 2 === 1).map((name, index) => {
       const before = fixed[index]!, after = fixed[index + 1]!
-      // Set apart by punctuation on both sides, a value can be anything, such as the detail after a colon.
-      const apart = (!before || /[:("'.]\s*$/.test(before)) && (!after || /^\s*[:;,.()"']/.test(after))
-      return { name, label: name.startsWith("label"), inline: short && !apart }
+      const detail = /[:("'\u201c.]\s*$/.test(before) && (!after || /^\s*[:;,.()"'\u201d]/.test(after))
+      return { name, label: name.startsWith("label"), detail, message: /^ [A-Z]/.test(after) }
     }),
   }
 }
@@ -70,7 +81,19 @@ export function knownTranslator(english: Catalog, translate: Translate): (text: 
   patterns.sort((a, b) => b.weight - a.weight)
   const shown = new Map<string, string>()
 
-  return (text) => {
+  /** The value to insert, or null when the text only fits the pattern by accident. */
+  const valueFor = (value: string, { label, detail, message }: Pattern["values"][number], short: boolean): string | null => {
+    // Only values the code marks as product labels are translated. Any other value can be a name an admin chose.
+    const known = label ? texts.get(value) : undefined
+    if (known) return translate(known, {})
+    if (!SENTENCE.test(value) && !(message && /[.!?]$/.test(value))) return !detail && (ARTICLE.test(value) || short && PHRASE.test(value)) ? null : value
+    // Whole sentences the app joined, such as an error and what to do next.
+    const sentence = show(value)
+    if (sentence !== value) return sentence
+    return detail ? value : null
+  }
+
+  const show = (text: string): string => {
     const cached = shown.get(text)
     if (cached !== undefined) return cached
     let result = text
@@ -80,12 +103,9 @@ export function knownTranslator(english: Catalog, translate: Translate): (text: 
       for (const pattern of patterns) {
         if (!text.includes(pattern.fixed)) continue
         const found = pattern.match.exec(text)?.slice(1)
-        if (!found || pattern.values.some(({ inline }, index) => inline && PROSE.test(found[index]!))) continue
-        result = translate(pattern.key, Object.fromEntries(pattern.values.map(({ name, label }, index) => {
-          // Only values the code marks as product labels are translated. Any other value can be a name an admin chose.
-          const known = label ? texts.get(found[index]!) : undefined
-          return [name, known ? translate(known, {}) : found[index]]
-        })))
+        const values = found?.map((value, index) => valueFor(value, pattern.values[index]!, pattern.short))
+        if (!values || values.includes(null)) continue
+        result = translate(pattern.key, Object.fromEntries(pattern.values.map(({ name }, index) => [name, values[index]])))
         break
       }
     }
@@ -93,6 +113,7 @@ export function knownTranslator(english: Catalog, translate: Translate): (text: 
     shown.set(text, result)
     return result
   }
+  return show
 }
 
 /** Finds the translation of an exact English source text, with named placeholders. */

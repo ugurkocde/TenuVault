@@ -1,5 +1,5 @@
 import { ChevronDown, Globe } from "lucide-react"
-import { useState, type ReactNode } from "react"
+import { useRef, useState, type ReactNode } from "react"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "~/components/ui/dropdown-menu"
 import { bridge } from "../lib/bridge"
 import { toast } from "../lib/toast"
@@ -38,15 +38,20 @@ function Option({ value }: { value: Preference }) {
 export function LanguageSetting() {
   const ui = useUiText()
   const [preference, setPreference] = useState(languagePreference)
+  const latest = useRef(0)
   const choose = (value: string) => {
-    const apply = (next: Preference) => {
+    const request = ++latest.current
+    const apply = (next: Preference, system?: Language) => {
       setPreference(next)
-      setLanguage(next)
+      setLanguage(next, system)
     }
     apply(value as Preference)
     // The main process keeps the choice and uses it for dialogs, notifications, the tray and reports.
-    void bridge.preferences.set({ language: value as Preference }).catch((error: unknown) => {
-      apply(preference)
+    void bridge.preferences.set({ language: value as Preference }).then(({ language = "system", systemLanguage }) => {
+      // A later choice is already shown and has its own answer.
+      if (request === latest.current) apply(language, systemLanguage)
+    }).catch((error: unknown) => {
+      if (request === latest.current) apply(preference)
       toast(uiText("settings.couldNotSaveTheLanguage", { error: uiKnown(error instanceof Error ? error.message : String(error)) }), "error")
     })
   }
