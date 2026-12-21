@@ -94,7 +94,7 @@ describe('Restore results', () => {
     expect(result).toMatchObject({ success: false, status: mixed ? 'PartiallyCompleted' : 'AwaitingApproval', details: { failedCount: 0, approvalCount: mixed ? 1 : 2 } })
     expect(result.details.results.filter((item: { approval?: unknown }) => item.approval).every((item: { retryable?: boolean }) => item.retryable === false)).toBe(true)
   })
-  it('names recovery drill copies with the [Drill] prefix and accepts no other prefix', async () => {
+  it('names recovery drill copies with the [Drill] prefix', async () => {
     mock(false)
     const data = await (await POST(request({ ...body, prefix: '[Drill]', progressId: 'drill-progress-test' }))).json()
     expect(data.message).toBe('Created 2 unassigned [Drill] copies; 0 failed')
@@ -105,10 +105,17 @@ describe('Restore results', () => {
       { path: `${backupId}/DeviceConfigurations/1.json`, policyId: '[Drill] One', policyName: '[Drill] One' },
       { path: `${backupId}/DeviceConfigurations/2.json`, policyId: '[Drill] Two', policyName: '[Drill] Two' },
     ])
-    for (const refused of [{ prefix: '' }, { prefix: '[Restored]' }, { prefix: 'Prod' }, { prefix: '[Drill]', mode: 'replace' }, { prefix: '[Drill]', assignments: true }]) {
+    for (const refused of [{ prefix: '' }, { prefix: '   ' }, { prefix: ' Prod' }, { prefix: 'x'.repeat(41) }, { prefix: 'Pro\nd' }, { prefix: 42 }, { prefix: 'Prod', mode: 'replace' },
+      { prefix: 'Prod', targetTenants: [{ tenantId: '00000000-0000-0000-0000-000000000001', appId: '00000000-0000-0000-0000-000000000002' }] }, { prefix: '[Drill]', mode: 'replace' }, { prefix: '[Drill]', assignments: true }]) {
       const response = await POST(request({ ...body, ...refused }))
       expect(response.status).toBe(400)
     }
+  })
+  it('names copies with the prefix the admin chose', async () => {
+    mock(false)
+    const data = await (await POST(request({ ...body, prefix: '[Restore 2026-12]' }))).json()
+    expect(data.message).toBe('Created 2 unassigned [Restore 2026-12] copies; 0 failed')
+    expect(data.details.results.map((result: { policyId: string }) => result.policyId)).toEqual(['[Restore 2026-12] One', '[Restore 2026-12] Two'])
   })
   it('follows all storage pages and reports complete success', async () => {
     mock(false)

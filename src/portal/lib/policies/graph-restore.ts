@@ -13,7 +13,7 @@ import { createHash, randomUUID } from "node:crypto"
 import { restoreCapability, typeForFolder, type GraphVersion, type IntuneType, type Item, type Json, type Step } from "../../../shared/intune/registry"
 
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-import { buildRestorePlan, buildUpdatePlan, NotRestorableError, resolveStep, restoreBlocker, writeBlocker, type WriteOperation } from "../../../shared/intune/restore-plan"
+import { buildRestorePlan, buildUpdatePlan, NotRestorableError, RESTORED_COPY_PREFIX, resolveStep, restoreBlocker, writeBlocker, type WriteOperation } from "../../../shared/intune/restore-plan"
 import { assignmentsUnread, detailPath, graphVersion, listPath, locateObject, readObject, type GraphReader } from "../../../shared/intune/read"
 import { comparableSnapshot, sameSnapshot } from "../../../shared/intune/compare"
 import { savedPolicyId, saveWrite, removeWrite, writeKey, writeRecords } from "../../../main/storage/restore-journal"
@@ -471,7 +471,7 @@ export class Restorer {
 
   private async create(type: IntuneType, path: string, source: Item, snapshot: Item, assignments: boolean): Promise<RestoreOutcome> {
     const plan = buildRestorePlan(type, source, {
-      prefix: this.options.mode === "copy" ? (this.options.prefix ?? "[Restored]") : undefined,
+      prefix: this.options.mode === "copy" ? (this.options.prefix ?? RESTORED_COPY_PREFIX) : undefined,
       includeAssignments: assignments,
     })
     const bodies = [plan.create, ...plan.steps, ...plan.assignments]

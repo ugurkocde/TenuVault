@@ -15,7 +15,7 @@ Every restore uses one of two methods: **Create copies** or **Replace in place**
 | Existing items | Never changed | Put back to the backed-up version |
 | Deleted items | A copy is created | Recreated under the original name |
 | Items that already match | A copy is still created | Left alone |
-| Name | Prefixed with **[Restored]** | Original name |
+| Name | Prefixed with **[Restored]** or a prefix you choose | Original name |
 | Reads the tenant before restoring | No | Yes, every selected item |
 | Confirmation checkbox | No | Yes, when anything is overwritten or recreated |
 | Plan | All plans | Pro and MSP |
@@ -29,11 +29,13 @@ Every restore uses one of two methods: **Create copies** or **Replace in place**
 
 ## Create copies
 
-"Each item is created next to the current one with a [Restored] name. Nothing existing changes."
+"Each item is created next to the current one, with a prefix in front of its name. Nothing existing changes."
 
 Use copies when you want to inspect an old configuration next to the current one, or when you are not sure the backed-up version is what you want. Copies are the safest option: TenuVault only creates new objects.
 
 * The copy's name is the original name with a `[Restored]` prefix, for example `[Restored] Contoso Defender Antivirus`.
+* To use another prefix, change **Copy name prefix** under **Create copies**, for example to `[Restore 2026-12]` or a change ticket number. The prefix is required, can be up to 40 characters and cannot start or end with a space. TenuVault adds a space between the prefix and the name. When the combined name is longer than an item type allows, it is shortened at the end.
+* Copies sent to other tenants keep their original names, so the prefix field is hidden when you choose **Copy to**.
 * Without **Restore assignments**, copies are created unassigned, so they do not reach any device until you assign them in Intune.
 * With **Restore assignments** (Pro and MSP), copies get the same groups and filters as in the backup. The review step then warns: "Assigned copies reach devices at their next check-in."
 * Some objects cannot be copied, only updated in place. Examples are the tenant default enrollment configuration ("This is the tenant default. Restore updates it in place."), the default Company Portal branding ("This is the default branding. Restore updates it in place.") and the tenant-wide compliance policy settings. Use **Replace in place** for those.

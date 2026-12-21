@@ -114,6 +114,40 @@ it("uses the singular for one new copy", async () => {
   expect(container.textContent).toContain("1 new copy")
 })
 
+it("names same-tenant copies with the prefix the admin chose", async () => {
+  const container = await renderItems(false)
+  await act(async () => itemBoxes(container)[0]!.click())
+  await act(async () => buttonNamed(container, "Next")!.click())
+  const input = container.querySelector<HTMLInputElement>("#restore-copy-prefix")!
+  expect(input.value).toBe("[Restored]")
+  const type = async (value: string) => act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value)
+    input.dispatchEvent(new Event("input", { bubbles: true }))
+  })
+  await type("  ")
+  expect(buttonNamed(container, "Review")!.disabled).toBe(true)
+  expect(container.textContent).toContain("Enter a prefix")
+  await type("[Prod restore]")
+  expect(buttonNamed(container, "Review")!.disabled).toBe(false)
+  await act(async () => buttonNamed(container, "Review")!.click())
+  expect(container.textContent).toContain('Copies named "[Prod restore] ..."')
+  const restoreButton = [...container.querySelectorAll("button")].find(button => button.textContent?.trim() === "Restore 1 item")!
+  await act(async () => restoreButton.click())
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+  const restore = vi.mocked(fetch).mock.calls.map(([url, init]) => [String(url), JSON.parse(String(init?.body ?? "{}"))] as const)
+    .find(([url, body]) => url === "/api/restore-backup" && !body.approvalAction)
+  expect(restore?.[1]).toMatchObject({ mode: "copy", prefix: "[Prod restore]" })
+})
+
+it("sends no prefix when replacing in place", async () => {
+  const container = await renderItems(false)
+  await act(async () => itemBoxes(container)[0]!.click())
+  await act(async () => buttonNamed(container, "Next")!.click())
+  const replace = container.querySelector<HTMLInputElement>('input[name="restore-mode"]:not(:checked)')!
+  await act(async () => replace.click())
+  expect(container.querySelector("#restore-copy-prefix")).toBeNull()
+})
+
 it("reads access policies only at the review step", async () => {
   const container = await renderItems(false)
   const requests = () => vi.mocked(fetch).mock.calls.filter(([url, init]) => String(url) === "/api/restore-backup" && JSON.parse(String(init?.body)).approvalAction === "detect")

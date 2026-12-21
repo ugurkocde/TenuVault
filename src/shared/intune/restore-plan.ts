@@ -22,6 +22,23 @@ export interface PlanOptions {
   includeAssignments?: boolean
 }
 
+/** The name prefix of a copy restored in the same tenant, unless the admin chooses another. */
+export const RESTORED_COPY_PREFIX = "[Restored]"
+export const MAX_COPY_PREFIX_LENGTH = 40
+
+/**
+ * Why a copy name prefix the admin typed cannot be used, or null when it can. A prefix is required
+ * so a copy stays recognisable next to the object it was restored from.
+ */
+export function copyPrefixProblem(prefix: unknown): string | null {
+  if (typeof prefix !== "string" || !prefix.trim()) return "Enter a prefix so the copies can be told apart from the current items."
+  if (prefix !== prefix.trim()) return "Remove the spaces at the start or end of the prefix."
+  if (prefix.length > MAX_COPY_PREFIX_LENGTH) return `Use at most ${MAX_COPY_PREFIX_LENGTH} characters for the prefix.`
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001f\u007f]/.test(prefix)) return "The prefix cannot contain line breaks or control characters."
+  return null
+}
+
 export class NotRestorableError extends Error {}
 
 const SINGLETON = "This is a tenant-wide setting, not a policy. Restore replaces it in place in the same tenant; it cannot be created as a copy or copied to another tenant."

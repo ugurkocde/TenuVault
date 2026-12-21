@@ -22,7 +22,7 @@ import { typeForFolder, type Item, type ReviewChange } from "../../../shared/int
 import { restoreAdminCenter } from "../../../shared/services/presentation"
 import { compareBackupServices } from "../../../shared/services/presentation"
 import { inTenant, type AdminLink } from "../../../shared/intune/admin-links"
-import { passwordResetWarning } from "../../../shared/intune/restore-plan"
+import { copyPrefixProblem, MAX_COPY_PREFIX_LENGTH, passwordResetWarning, RESTORED_COPY_PREFIX } from "../../../shared/intune/restore-plan"
 import { CONNECTION_WRITE_REFUSED } from "../../../shared/tenant-connection"
 import { ACKNOWLEDGEMENT_REQUIRED } from "../../../shared/disclaimer"
 
@@ -198,7 +198,7 @@ interface Outcome {
 }
 
 const PLAN_TEXT: Record<Plan, string> = {
-  create: "Create a [Restored] copy",
+  create: "Create a copy",
   copy: "Copy to the chosen tenants",
   recreate: "Recreate: deleted from the tenant",
   overwrite: "Overwrite the current version",
@@ -322,9 +322,12 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
   const [shown, setShown] = useState<Record<string, number>>({})
 
   const [mode, setMode] = useState<"copy" | "replace">("copy")
+  // Copies in this tenant are named "<prefix> <original name>".
+  const [copyPrefix, setCopyPrefix] = useState(RESTORED_COPY_PREFIX)
   const [assignments, setAssignments] = useState(false)
   const [copyTargets, setCopyTargets] = useState<string[]>([])
   const copying = copyTargets.length > 0
+  const prefixProblem = mode === "copy" && !copying ? copyPrefixProblem(copyPrefix) : null
   const [mappingJson, setMappingJson] = useState("[]")
   const [mappingsConfirmed, setMappingsConfirmed] = useState(false)
 
@@ -792,6 +795,7 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
           confirmMappings: mappingsConfirmed,
           justification: copying ? undefined : justification.trim() || undefined,
           mode: copying ? "copy" : mode,
+          ...(!copying && mode === "copy" ? { prefix: copyPrefix } : {}),
           assignments: copying ? false : assignments,
           progressId: id,
           retryOf: batch.retryOf,
@@ -1155,7 +1159,7 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
           <div className="mt-5 space-y-3">
             {(
               [
-                ["copy", "Create copies", "Each item is created next to the current one with a [Restored] name. Nothing existing changes.", Copy],
+                ["copy", "Create copies", "Each item is created next to the current one, with a prefix in front of its name. Nothing existing changes.", Copy],
                 ["replace", "Replace in place", "Items that still exist are put back to the backed-up version. Deleted items are recreated with their original name. Items that already match are left alone.", RotateCcw],
               ] as const
             ).map(([value, title, text, Icon]) => {
@@ -1174,6 +1178,24 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
                 </label>
               )
             })}
+            {mode === "copy" && !copying && (
+              <div className="rounded-2xl border border-gray-200 p-5">
+                <label htmlFor="restore-copy-prefix" className="font-medium text-gray-900">Copy name prefix</label>
+                <input
+                  id="restore-copy-prefix"
+                  type="text"
+                  className="mt-2 block w-full rounded-lg border border-gray-300 p-2 text-sm"
+                  value={copyPrefix}
+                  maxLength={MAX_COPY_PREFIX_LENGTH}
+                  aria-invalid={Boolean(prefixProblem)}
+                  aria-describedby="restore-copy-prefix-hint"
+                  onChange={(event) => setCopyPrefix(event.target.value)}
+                />
+                <span id="restore-copy-prefix-hint" className={cn("mt-1 block text-sm", prefixProblem ? "text-red-700" : "text-gray-500")}>
+                  {prefixProblem ?? `Copies are named "${copyPrefix} <original name>". Names longer than an item type allows are shortened at the end.`}
+                </span>
+              </div>
+            )}
             {mode === "replace" && (
               <p className="text-sm text-amber-800">Restore assignments applies to every selected item. For Windows Autopilot profiles, Apple user enrollment profiles, terms and conditions, and Intune roles, turn it off and reconcile assignments in Intune. Restore assignments for supported types in a separate selection.</p>
             )}
@@ -1271,7 +1293,7 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
             <Button variant="outline" onClick={() => setStep("items")}>
               <ArrowLeft className="h-4 w-4" /> Items
             </Button>
-            <Button className="bg-coral-600 text-white hover:bg-coral-700" disabled={selected.size === 0} onClick={() => goTo("review")}>
+            <Button className="bg-coral-600 text-white hover:bg-coral-700" disabled={selected.size === 0 || Boolean(prefixProblem)} onClick={() => goTo("review")}>
               Review <ArrowRight className="h-4 w-4" />
             </Button>
           </div>
@@ -1285,7 +1307,7 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
             {copying
               ? `Copies go to ${copyTargets.length} tenant${copyTargets.length === 1 ? "" : "s"}; ${tenant.name} does not change.`
               : mode === "copy"
-                ? `Copies are created in ${tenant.name} next to the current items${assignments ? ", with their assignments. Assigned copies reach devices at their next check-in" : ", unassigned"}.`
+                ? `Copies named "${copyPrefix} ..." are created in ${tenant.name} next to the current items${assignments ? ", with their assignments. Assigned copies reach devices at their next check-in" : ", unassigned"}.`
                 : `Checked against ${tenant.name} as it is now.`}
           </p>
 
@@ -1503,7 +1525,7 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
                     : outcome.targetTenantId
                       ? "Copied"
                       : mode === "copy"
-                        ? "Created a [Restored] copy"
+                        ? `Created a ${copyPrefix} copy`
                         : "Recreated"
                 : outcome.error ?? "Failed"
               return (

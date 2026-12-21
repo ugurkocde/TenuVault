@@ -18,6 +18,7 @@ import { PROGRESS_ID, startProgress } from "~/lib/policies/restore-progress"
 import { backupOnlyRestoreMessage } from "../../../../shared/intune/restore-availability"
 import { restoreOrder, type Item } from "../../../../shared/intune/registry"
 import { DRILL_PREFIX } from "../../../../shared/intune/drill"
+import { copyPrefixProblem, RESTORED_COPY_PREFIX } from "../../../../shared/intune/restore-plan"
 import { grantedPermissions } from "../../../../shared/services/token"
 import { type NextRequest, NextResponse } from "next/server"
 import { liveStateHash, LiveDriftedError, MCP_LIVE_ABSENT } from "../../../../shared/intune/live-state-hash"
@@ -121,9 +122,9 @@ export async function POST(request: NextRequest) {
     if (!/^[a-zA-Z0-9_-]+$/.test(backupId) || !['full', 'selective'].includes(restoreType ?? 'full') || !['copy', 'replace'].includes(mode) || typeof assignments !== 'boolean') {
       return NextResponse.json({ error: 'Invalid backup or restore type' }, { status: 400 })
     }
-    // Only a recovery drill names a prefix, and only for unassigned copies.
-    if (prefix !== undefined && (prefix !== DRILL_PREFIX || mode !== 'copy' || assignments)) {
-      return NextResponse.json({ error: 'Invalid copy name prefix' }, { status: 400 })
+    // A prefix names copies in the backup's tenant. The recovery drill's prefix is kept for unassigned copies.
+    if (prefix !== undefined && (mode !== 'copy' || targetTenants !== undefined || copyPrefixProblem(prefix) || (prefix === DRILL_PREFIX && assignments))) {
+      return NextResponse.json({ error: typeof prefix === 'string' && copyPrefixProblem(prefix) || 'Invalid copy name prefix' }, { status: 400 })
     }
     if (progressId !== undefined && (typeof progressId !== 'string' || !PROGRESS_ID.test(progressId))) {
       return NextResponse.json({ error: 'Invalid progress ID' }, { status: 400 })
@@ -198,7 +199,7 @@ export async function POST(request: NextRequest) {
       const done = targetTenants
         ? `Copied ${restoredCount} item${restoredCount === 1 ? '' : 's'} to ${targetTenants.length} tenant${targetTenants.length === 1 ? '' : 's'}`
         : mode === 'copy'
-        ? `Created ${restoredCount} ${assignments ? '' : 'unassigned '}${prefix ?? '[Restored]'} cop${restoredCount === 1 ? 'y' : 'ies'}`
+        ? `Created ${restoredCount} ${assignments ? '' : 'unassigned '}${prefix ?? RESTORED_COPY_PREFIX} cop${restoredCount === 1 ? 'y' : 'ies'}`
         : `Restored ${restoredCount} item${restoredCount === 1 ? '' : 's'} in place`
       // Replace in place leaves items that already match the backup alone; they count as done.
       const handled = restoredCount + unchangedCount
