@@ -73,6 +73,8 @@ export interface HealthHost {
   /** Asks Microsoft for a new token of the Backup Reader; null when the reader may not be used now. */
   readerToken: (tenantId: string) => Promise<string | null>
   readerScheduled?: (tenantId: string) => boolean
+  /** App sign-in is on: the tenant reads with its Backup Reader, and no admin is expected to be signed in. */
+  readsAsApp?: (tenantId: string) => boolean
   /** Called when what is known about a tenant changed. */
   changed?: (tenantId: string, connection?: ConnectionKind) => void
 }
@@ -117,7 +119,10 @@ export class ConnectionHealth {
     const connected = this.host.tenant(tenant)
     if (!connected) return Promise.reject(new Error("Connect this tenant first."))
     const always = trigger === "again" || trigger === "signIn" || (trigger === "afterBackup" && options.failed === true)
-    const kinds: ConnectionKind[] = ["admin", ...(connected.storage === "azure" ? ["storage" as const] : []), ...(options.reader === true || trigger === "again" ? ["reader" as const] : [])]
+    // An admin who is not signed in on purpose is not a failed sign-in, so only the reader is asked.
+    const appOnly = this.host.readsAsApp?.(tenant) === true && !this.host.account(tenant)
+    const kinds: ConnectionKind[] = appOnly ? ["reader"]
+      : ["admin", ...(connected.storage === "azure" ? ["storage" as const] : []), ...(options.reader === true || trigger === "again" ? ["reader" as const] : [])]
     return Promise.all(kinds.map((kind) => {
       const identity = this.connection(tenant, kind)
       return identity ? this.checkConnection(identity, always) : undefined
@@ -356,6 +361,7 @@ export class ConnectionHealth {
         // Read from this device at the moment of the report, so a renewed or removed reader shows without a check.
         reader: reader ? { ...reader.facts, at: now.toISOString() } : null,
         readerScheduled: reader ? this.host.readerScheduled?.(tenant) : false,
+        ...(this.host.readsAsApp?.(tenant) && !this.host.account(tenant) ? { readsAsApp: true } : {}),
         storage: connected?.storage ?? "local",
         settings: this.host.settings(tenant),
         connections,

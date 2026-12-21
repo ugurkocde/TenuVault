@@ -152,7 +152,7 @@ export default function OverviewPage() {
                   <p className="truncate text-sm text-gray-500">{tenant.domain || tenantId}</p>
                 </button>
                 <div className="flex shrink-0 items-center gap-2">
-                  {account ? <Chip tone="success">Signed in</Chip> : accountsError ? <Chip tone="warning">Sign-in unknown</Chip> : <Chip tone="warning">Not signed in</Chip>}
+                  {account?.app ? <Chip tone="success">App sign-in</Chip> : account ? <Chip tone="success">Signed in</Chip> : accountsError ? <Chip tone="warning">Sign-in unknown</Chip> : <Chip tone="warning">Not signed in</Chip>}
                   <RoundIconButton icon={ArrowUpRight} label={`Open the dashboard of ${tenant.name}`} onClick={() => open(tenant)} />
                 </div>
               </div>
@@ -162,7 +162,7 @@ export default function OverviewPage() {
                 <Fact label="Account">
                   <span className="flex items-center gap-2">
                     <KeyRound className="h-4 w-4 shrink-0 text-gray-400" />
-                    {account ? <span className="truncate">{account.username}</span> : accountsError ? <span className="text-gray-500">Sign-in could not be checked</span> : <span className="text-gray-500">No administrator signed in</span>}
+                    {account?.app ? <span>Read-only app</span> : account ? <span className="truncate">{account.username}</span> : accountsError ? <span className="text-gray-500">Sign-in could not be checked</span> : <span className="text-gray-500">No administrator signed in</span>}
                   </span>
                 </Fact>
                 <Fact label="License">

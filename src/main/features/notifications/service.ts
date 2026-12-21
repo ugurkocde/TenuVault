@@ -7,7 +7,7 @@ import { hasConditions, isChangeEventType, parseConditions, parseDelivery, planC
 import { DEFAULT_CARD_LAYOUT, parseCardLayout, styleFor, type CardLayout } from "../../../shared/notifications/layout"
 import { ENTRA_AUDIT_FILTER, ENTRA_AUDIT_SELECT, mapEntraAuditEvent, type EntraAuditRaw } from "../../../shared/notifications/entra"
 import { allows } from "../../../shared/plans"
-import { withTenantConnection, type FeatureDeps } from "../deps"
+import { canRead, withTenantConnection, type FeatureDeps } from "../deps"
 import { DOMAINS } from "../domains"
 import { MAX_RECORDS, type Stored } from "../records"
 import { auditEvents, nextAuditPath, resumeAuditPath } from "./audit-page"
@@ -910,7 +910,7 @@ export async function tick(deps: FeatureDeps, options: NotificationOptions = {})
       }
       const services = enabledServices(watch)
       if (services.length === 0) continue
-      if (!deps.actor(tenantId)) continue
+      if (!canRead(deps, tenantId)) continue
       const interval = Math.max(5, watch.intervalMinutes) * 60_000
       const due = services.some((service) => {
         const lastPollAt = sourceStateOf(watch, service).lastPollAt

@@ -4,6 +4,7 @@ import { graphCaller } from "../../portal/lib/policies/graph-restore"
 import { INTERNAL_API_ORIGIN } from "../../shared/constants"
 import type { Plan } from "../../shared/plans"
 import type { ChangeSetRecord } from "./change-sets/model"
+import { asAdministrator } from "../api/execution-metadata"
 import { apiBody, type FeatureDeps, type RecoveryScope, type TenantProfile } from "./deps"
 import { DOMAINS } from "./domains"
 import type { TenantRecords } from "./records"
@@ -117,11 +118,14 @@ export function featureAccess(options: FeatureAccessOptions): Pick<FeatureDeps, 
         await options.license.requireEntitlement(tenantId)
       }
       const clientId = options.signedInClient(tenantId)
-      const token = await options.tokenFor(tenantId, clientId, GRAPH_SCOPE)
+      // A caller that journals its writes, or rolls back, changes the tenant, so it never gets the app's token.
+      const request = (fresh?: true) => fresh ? options.tokenFor(tenantId, clientId, GRAPH_SCOPE, fresh) : options.tokenFor(tenantId, clientId, GRAPH_SCOPE)
+      const tokenOf = (fresh?: true) => journal || recovery ? asAdministrator(tenantId, () => request(fresh)) : request(fresh)
+      const token = await tokenOf()
       return graphCaller(token.accessToken, options.fetch, {
         tenant: journal ? tenantId.toLowerCase() : undefined,
         retryForbiddenWrite: () => options.restoreAccessRecentlyVerified?.(tenantId) === true,
-        refreshToken: async () => (await options.tokenFor(tenantId, clientId, GRAPH_SCOPE, true)).accessToken,
+        refreshToken: async () => (await tokenOf(true)).accessToken,
       })
     },
     api: async (path, tenantId, body = {}, { recovery } = {}) => {
