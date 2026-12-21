@@ -51,8 +51,11 @@ export interface FeatureDeps {
    * its outcome is known, and a repeated uncertain write is refused until reconciled. With
    * `recovery`, only the change set engine's rollback path: a tenant whose license ended may
    * still be used to roll back the named applied change set (see features/recovery.ts).
+   *
+   * With app sign-in on, reading uses the tenant's app instead, and `journal` and `recovery` still
+   * use the admin. `person` is for what only a signed-in person can do, such as sending mail as them.
    */
-  graph: (tenantId: string, options?: { journal?: boolean; recovery?: RecoveryScope }) => Promise<GraphCall>
+  graph: (tenantId: string, options?: { journal?: boolean; recovery?: RecoveryScope; person?: boolean }) => Promise<GraphCall>
   /**
    * Calls one of the app's own API routes with the tenant's credentials filled in
    * (see apiBody). With `recovery`, only the pre-change backup of a rollback, under the same

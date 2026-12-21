@@ -381,7 +381,7 @@ async function attemptChannelDelivery(deps: FeatureDeps, tenantId: string, chann
 type GraphItem = Record<string, unknown>
 
 async function deliverEmail(deps: FeatureDeps, tenantId: string, channel: ChannelRecord, envelope: NotificationEnvelope, base: { at: string; test: boolean }, signal?: AbortSignal): Promise<ChannelDelivery> {
-  const graph = await deps.graph(tenantId)
+  const graph = await deps.graph(tenantId, { person: true })
   signal?.throwIfAborted()
   const recipients = await resolveRecipients(graph, channel, signal)
   signal?.throwIfAborted()
