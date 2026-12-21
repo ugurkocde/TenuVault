@@ -1,6 +1,7 @@
 import type { HostedSettingsBridge } from "./hosted-settings"
 import type { AzureStorageAccount } from "./azure-discovery"
 import type { PackConsentAction, PackConsentPlan, PackConsentResult } from "./pack-consent"
+import type { AppSignInState, ReaderCredentialChoice, ReaderCredentialKind, WindowsCertificate, WindowsCertificateStore } from "./app-sign-in"
 import type { ConnectionSwitchResponse, ConnectionTarget, TenantConnection, BackupScopeCoverage, WizardSignInMethod, WizardSignInResponse, WizardFinishResponse } from "./tenant-connection"
 import type { PermissionAdditionPreview, PermissionAdditionResult } from "./registration-additions"
 import type { AppSourcesBridge } from "./app-sources/types"
@@ -40,6 +41,16 @@ export interface BackupReaderStatus {
   /** The Backup Reader app registration's application (client) ID; empty until verified. */
   clientId: string
   state: "pending" | "verified"
+  /** How the reader proves itself. The certificate fields are empty for a managed identity. */
+  credential: ReaderCredentialKind
+  /** Where Windows keeps the certificate; only for one of the Windows certificate store. */
+  store?: WindowsCertificateStore
+  /** The certificate's key is held by the TPM. */
+  hardware?: boolean
+  /** The managed identity's object ID, which its permissions are assigned to. */
+  principalId?: string
+  /** The managed identity is a user-assigned one, not the computer's own. */
+  userAssigned?: boolean
   /** The certificate to upload (pending or renewal) or in use (verified). */
   certificatePem: string
   thumbprintSha256: string
@@ -73,6 +84,10 @@ export interface BackupReaderState {
   supported: boolean
   /** The tenant's plan includes the Backup Reader. */
   available: boolean
+  /** Whether this computer offers its certificate store and a managed identity as credentials. */
+  windowsCredentials: boolean
+  /** App sign-in is on, so every backup and read uses the reader, not only scheduled backups. */
+  appSignIn?: true
   reader: BackupReaderStatus | null
   /** The services configured for scheduled backups for the selected tenant. */
   services: ServiceSelection["services"]
@@ -132,6 +147,10 @@ export interface SignedInAccount {
   clientId: string
   username: string
   name?: string
+  /** The tenant reads with its app and no admin is signed in. Anything that changes the tenant needs a sign-in. */
+  app?: true
+  /** App sign-in is on, so this admin's sign-in ends by itself at this time unless it is used again. */
+  until?: string
 }
 
 /** License state of one tenant on this machine. */
@@ -653,6 +672,12 @@ export interface TenuVaultBridge {
     signOut: (tenantId: string) => Promise<void>
     accounts: () => Promise<SignedInAccount[]>
     connection: (tenantId: string) => Promise<TenantConnection | null>
+    /** Whether the tenant reads with its app, and the admin who signed in for a change. */
+    appSignIn: (tenantId: string) => Promise<AppSignInState>
+    /** Turns app sign-in on, which ends the admin's sign-in, or off. */
+    setAppSignIn: (tenantId: string, enabled: boolean) => Promise<AppSignInState>
+    /** Ends the admin's sign-in now instead of after its time. */
+    endAdministratorSignIn: (tenantId: string) => Promise<AppSignInState>
     tenuvaultAppAvailable: () => Promise<boolean>
     wizardStage: (tenantId: string, method: WizardSignInMethod, choice?: PermissionChoice) => Promise<WizardSignInResponse>
     wizardFinish: (id: string, profile: string, choice: PermissionChoice) => Promise<WizardFinishResponse>
@@ -897,8 +922,13 @@ export interface TenuVaultBridge {
   backupReader: {
     status: (tenantId: string) => Promise<BackupReaderState>
     deliverAudit: (tenantId: string) => Promise<BackupReaderState>
-    /** Creates the certificate to upload (setup or renewal). Rejects with a plan error without Pro or MSP. */
-    prepare: (tenantId: string) => Promise<BackupReaderState>
+    /**
+     * Creates the certificate to upload (setup or renewal), or uses the chosen Windows certificate
+     * or managed identity. Rejects with a plan error without Pro or MSP.
+     */
+    prepare: (tenantId: string, choice?: ReaderCredentialChoice) => Promise<BackupReaderState>
+    /** The certificates of this user and computer that can sign for an app registration. */
+    windowsCertificates: () => Promise<WindowsCertificate[]>
     /** Saves the public certificate for the setup script. */
     exportCertificate: (tenantId: string) => Promise<{ saved: boolean; fileName?: string }>
     /** Saves the setup script itself, so it can be sent to the Entra administrator as a file. */
@@ -1004,7 +1034,7 @@ export type TenuVaultPreloadBridge = Omit<TenuVaultBridge, "auth" | "license" | 
     restore: (...args: Parameters<TenuVaultBridge["appSources"]["restore"]>) => Promise<Awaited<ReturnType<TenuVaultBridge["appSources"]["restore"]>> | PlanIpcError>
   }
   backupReader: Omit<TenuVaultBridge["backupReader"], "prepare" | "verify" | "test"> & {
-    prepare: (tenantId: string) => Promise<BackupReaderState | PlanIpcError>
+    prepare: (tenantId: string, choice?: ReaderCredentialChoice) => Promise<BackupReaderState | PlanIpcError>
     verify: (tenantId: string, clientId: string, renewal?: boolean) => Promise<BackupReaderState | PlanIpcError>
     test: (tenantId: string) => Promise<BackupReaderState | PlanIpcError>
   }

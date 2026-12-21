@@ -39,7 +39,7 @@ type Trigger = BackupRefusal["trigger"]
 type Profile = { name: string; clientId: string; storageAccountName: string }
 
 function tenantProfileFixture(metadata: { name?: string; domain?: string }) {
-  const source = index.slice(index.indexOf("const tenantProfile ="), index.indexOf("const connectedTenantIds ="))
+  const source = index.slice(index.indexOf("const tenantProfile ="), index.indexOf("// Hoisted: licence updates ask"))
   const connections = { activeProfiles: () => JSON.stringify([{
     ...metadata,
     credentials: { tenantId: tenant.tenantId, appId: "app" },

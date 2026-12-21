@@ -264,10 +264,12 @@ function TenantServices({ tenantId, clientId, name, active }: { tenantId: string
     {error && <p role="alert" className="text-sm text-red-700">Connection health could not be checked: {error} Select Check again.</p>}
     {report && active && <>
       <div className="grid gap-2 sm:grid-cols-3">
-        <SignInState label="Microsoft Graph sign-in" state={report.graph} />
+        {report.readsAsApp
+          ? <div className="min-w-0 rounded-xl bg-muted p-3"><h3 className="text-sm font-medium text-gray-900">Microsoft Graph sign-in</h3><p className="mt-1 text-xs text-gray-600">App sign-in is on. This tenant is read with its Backup Reader, and an administrator signs in only for changes.</p></div>
+          : <SignInState label="Microsoft Graph sign-in" state={report.graph} />}
         <div className="min-w-0 rounded-xl bg-muted p-3"><h3 className="text-sm font-medium text-gray-900">Backup Reader</h3>
           <p className="mt-1 text-xs text-gray-600">{READER_HEALTH_TEXT[report.reader.state]}</p>
-          {report.reader.notAfter && <p className="mt-1 text-xs text-gray-500">Certificate expires {healthDate(report.reader.notAfter)}{report.reader.daysLeft !== undefined ? ` (${report.reader.daysLeft} days left)` : ""}.</p>}
+          {report.reader.notAfter && !report.reader.notAfter.startsWith("9999") && <p className="mt-1 text-xs text-gray-500">Certificate expires {healthDate(report.reader.notAfter)}{report.reader.daysLeft !== undefined ? ` (${report.reader.daysLeft} days left)` : ""}.</p>}
           {report.reader.code && <p className="mt-1 text-xs text-gray-600">{report.reader.code}{report.reader.link && <>: <a className="underline" href={report.reader.link} target="_blank" rel="noreferrer">Microsoft's description</a></>}</p>}
           {report.reader.roleChange && <p className="mt-1 break-words text-xs text-gray-600">Added: {report.reader.roleChange.added.join(", ") || "none"}. Removed: {report.reader.roleChange.removed.join(", ") || "none"}.</p>}
           <Link className="mt-2 inline-block text-xs font-medium text-blue-700 underline" to={settingsHref("background")}>Open Backup Reader settings</Link>

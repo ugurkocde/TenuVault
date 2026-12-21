@@ -12,7 +12,7 @@ const CARDS = [
 
 export type MethodAvailability = Record<"tenuvaultApp", boolean | null>
 
-export function OnboardingSignIn({ available, choice, onChoose }: { available: MethodAvailability; choice: PermissionChoice; onChoose: (method: SignInMethod) => void }) {
+export function OnboardingSignIn({ available, choice, onChoose, appSignIn, onAppSignIn }: { available: MethodAvailability; choice: PermissionChoice; onChoose: (method: SignInMethod) => void; appSignIn: boolean; onAppSignIn: (wanted: boolean) => void }) {
   const permissions = [
     {
       label: SIGN_IN_METHODS.tenuvaultApp,
@@ -45,6 +45,13 @@ export function OnboardingSignIn({ available, choice, onChoose }: { available: M
         </button>
       })}
     </div>
+    <label className="flex cursor-pointer items-start gap-3 rounded-2xl border border-border bg-background p-4 text-left text-sm has-[:checked]:border-blue-600">
+      <input type="checkbox" className="mt-0.5 h-4 w-4" checked={appSignIn} onChange={(event) => onAppSignIn(event.target.checked)} />
+      <span>
+        <span className="block font-medium text-foreground">Then read with app sign-in</span>
+        <span className="block text-muted-foreground">Use a certificate or managed identity for everyday work instead of an administrator&apos;s session. An administrator signs in once now, and later only for changes. Needs Pro or MSP.</span>
+      </span>
+    </label>
     <details data-exact-permissions className="group">
       <summary className={cn("cursor-pointer text-center", onboardingLink)}>Show the exact permissions</summary>
       <div className="mt-2 hidden max-h-56 gap-4 group-open:grid overflow-y-auto text-left rounded-xl border border-border p-3 text-sm text-gray-600 @2xl:grid-cols-2" tabIndex={0} role="region" aria-label="Backup permissions by connection method">

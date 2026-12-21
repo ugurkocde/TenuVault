@@ -38,7 +38,8 @@ import { recordSetup, SetupDiagnosticsCard } from "../components/SetupDiagnostic
 import { TenantSignInForm, type SignInFields } from "../components/TenantSignInForm"
 import { bridge } from "../lib/bridge"
 import { buildTenantProfile, fetchTenantDetails } from "../lib/desktop-tenant"
-import { clearOnboardingDraft, loadOnboardingDraft, saveOnboardingDraft } from "../lib/onboarding-draft"
+import { clearOnboardingDraft, loadOnboardingDraft, saveOnboardingDraft, setWantsAppSignIn, wantsAppSignIn } from "../lib/onboarding-draft"
+import { settingsHref } from "../lib/settings-section"
 import type { StorageChoice } from "../lib/storage"
 import { desktopTenantCredentials, type TenantCredentials } from "../overrides/add-tenant-modal"
 import { backupDisplayTotals, completedWithWarnings, formatBackupDuration, summarizeBackupResults, resolveBackupJobDisplay, toBackupJobDisplay, type BackupJobDisplay } from "~/lib/backup-job-display"
@@ -100,6 +101,7 @@ export default function OnboardingPage() {
   const [reviewingEntra, setReviewingEntra] = useState(false)
   const [permissionCheck, setPermissionCheck] = useState<{ account: SignedInAccount; services: PermissionChoice; result: PermissionResult } | null>(null)
   const [method, setMethod] = useState<SignInMethod>(initial?.method ?? "ownApp")
+  const [appSignIn, setAppSignIn] = useState(wantsAppSignIn)
   const [available, setAvailable] = useState(EMPTY_METHODS)
   const [publicTenant, setPublicTenant] = useState("")
   const [publicBusy, setPublicBusy] = useState(false)
@@ -955,7 +957,7 @@ export default function OnboardingPage() {
               </button>
             </div>
           )}
-          {step === -2 && <div className="space-y-4"><OnboardingSignIn available={available} choice={services} onChoose={chooseMethod} />{openSetupAction}</div>}
+          {step === -2 && <div className="space-y-4"><OnboardingSignIn available={available} choice={services} onChoose={chooseMethod} appSignIn={appSignIn} onAppSignIn={(wanted) => { setAppSignIn(wanted); setWantsAppSignIn(wanted) }} />{openSetupAction}</div>}
           {/* A file handed over from Settings can fail on any step, for example after its review expired. */}
           {step > 0 && setupError && (
             <p role="alert" className="rounded-2xl bg-red-50 px-4 py-3 text-sm text-red-700">
@@ -1273,7 +1275,12 @@ export default function OnboardingPage() {
               {backupFailed && <SetupCallLink source="first-backup-error" variant="hint" />}
               <div className="flex flex-col items-center gap-3">
                 {succeeded ? (
-                  <Button className={onboardingPrimary} onClick={() => void navigate("/portal/dashboard")}>
+                  appSignIn ? <>
+                    <Button className={onboardingPrimary} onClick={() => { setWantsAppSignIn(false); void navigate(settingsHref("background", "backup-reader")) }}>
+                      Set up app sign-in
+                    </Button>
+                    <button type="button" className={onboardingLink} onClick={() => { setWantsAppSignIn(false); void navigate("/portal/dashboard") }}>Go to dashboard</button>
+                  </> : <Button className={onboardingPrimary} onClick={() => void navigate("/portal/dashboard")}>
                     Go to dashboard
                   </Button>
                 ) : finished ? (

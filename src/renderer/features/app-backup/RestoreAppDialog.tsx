@@ -46,7 +46,7 @@ export function RestoreAppDialog({ tenant: sourceTenantId, source, onClose, onBu
   const planNote = targetPlan === "excluded"
   const refreshAccounts = async () => {
     const accounts = await bridge.auth.accounts()
-    if (alive.current) setSignedIn(accounts.map(a => a.tenantId.toLowerCase()))
+    if (alive.current) setSignedIn(accounts.filter(a => !a.app).map(a => a.tenantId.toLowerCase()))
   }
   useEffect(() => {
     alive.current = true
