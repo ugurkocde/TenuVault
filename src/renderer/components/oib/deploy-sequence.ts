@@ -1,3 +1,4 @@
+import { uiText } from "@desktop/lib/i18n"
 import { oibScope, type OibScope } from "../../../shared/oib/assignments"
 import type { DeployItem, OibBackupChoice, OibCatalog, OibPlatform, OibRun } from "../../../shared/oib/types"
 
@@ -81,7 +82,7 @@ export async function deployToTenant(
       continue
     }
     if (options.backup.mode !== "none" && !options.storage) {
-      stopped = "Skipped: no backup storage is chosen for this tenant in Settings."
+      stopped = uiText("oib.skippedNoBackupStorageIs")
       outcomes.push({ platform: batch.platform, error: stopped })
       continue
     }
@@ -93,16 +94,16 @@ export async function deployToTenant(
       outcomes.push({ platform: batch.platform, run, backup })
       if (backup.mode === "new") {
         if (run.backupFolder) made.push({ folder: run.backupFolder, covers: new Set(folders) })
-        else { stopped = "Skipped: the backup before the first deployment was not confirmed."; stoppedByBackup = true }
+        else { stopped = uiText("oib.skippedTheBackupBeforeThe"); stoppedByBackup = true }
       }
     } catch (error) {
-      const message = error instanceof Error ? error.message : "The request failed."
+      const message = error instanceof Error ? error.message : uiText("common.theRequestFailed")
       // The main process marks a failed backup with code "backup"; a refused group or filter changed nothing and stops only its own platform.
       const backupError = (error as { code?: unknown } | null)?.code === "backup"
       // No answer at all (the request itself failed): whether the backup ran is unknown, so stop as for a failed backup.
       const unanswered = typeof (error as { status?: unknown } | null)?.status !== "number"
       outcomes.push({ platform: batch.platform, error: message, backup, ...(backupError || (unanswered && backup.mode !== "none") ? { backupFailed: true } : {}) })
-      if (backup.mode !== "none" && (backupError || unanswered)) { stopped = unanswered && !backupError ? "Skipped: the earlier request got no answer, so whether its backup ran is unknown and nothing else was changed." : "Skipped: the backup of this tenant could not be used, so nothing else was changed."; stoppedByBackup = true }
+      if (backup.mode !== "none" && (backupError || unanswered)) { stopped = unanswered && !backupError ? uiText("oib.skippedTheEarlierRequestGot") : uiText("oib.skippedTheBackupOfThis"); stoppedByBackup = true }
     }
   }
   return outcomes

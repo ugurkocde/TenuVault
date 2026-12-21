@@ -1,3 +1,4 @@
+import { useUiText } from "@desktop/lib/i18n"
 import { Link, useLocation } from "react-router-dom"
 import { ListChecks } from "lucide-react"
 import { CIS_BENCHMARKS_ROUTE, isCisBenchmarksPath } from "../../shared/frameworks/cis-internal"
@@ -14,12 +15,13 @@ import { NavPlanBadge } from "./NavPlanBadge"
  * other sidebar badges use. The page and the main process check the plan.
  */
 export function CisBenchmarksNavigation({ linkClass }: { linkClass: (active: boolean) => string }) {
+  const ui = useUiText()
   const { pathname } = useLocation()
   const active = isCisBenchmarksPath(pathname)
   return (
     <Link to={CIS_BENCHMARKS_ROUTE} aria-current={active ? "page" : undefined} data-nav-row="" className={linkClass(active)}>
       <ListChecks className="h-[18px] w-[18px]" aria-hidden="true" />
-      <span className="truncate">CIS Benchmarks</span>
+      <span className="truncate">{ui("common.cisBenchmarks")}</span>
       <NavPlanBadge features={["baselineAllPlatforms"]} className="ml-auto" />
     </Link>
   )

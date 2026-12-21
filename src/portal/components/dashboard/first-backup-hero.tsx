@@ -1,3 +1,4 @@
+import { uiKnown, uiLanguage, useUiText } from "@desktop/lib/i18n"
 import { useEffect, useId, useState } from "react"
 import { Link } from "react-router-dom"
 import { CalendarClock, Check, X } from "lucide-react"
@@ -99,14 +100,16 @@ export function FirstBackupHero({ backup, scheduleAction, isCommunity = false, d
   isCommunity?: boolean
   dismiss: () => void
 }) {
+  const ui = useUiText()
   const title = useId()
-  const services = (backup.capturedServices ?? []).flatMap(id => MODULE_BY_ID.get(id)?.label ?? [])
-  const serviceList = new Intl.ListFormat("en", { style: "long", type: "conjunction" }).format(services)
+  const services = (backup.capturedServices ?? []).flatMap(id => uiKnown(MODULE_BY_ID.get(id)?.label) ?? [])
+  const language = uiLanguage()
+  const serviceList = new Intl.ListFormat(language.startsWith("en") ? "en" : language, { style: "long", type: "conjunction" }).format(services)
   const viewHref = `/portal/backup?backup=${encodeURIComponent(backup.id)}`
-  const protectedSubject = serviceList ? `Your ${serviceList} settings` : "Your tenant settings"
+  const protectedCopy = serviceList ? ui("dashboard.yourServicesSettingsAreSafely", { services: serviceList }) : ui("dashboard.yourTenantSettingsAreSafely")
   const nextStepCopy = isCommunity
-    ? "Set up automatic backups so future changes are captured without manual runs."
-    : "Turn on daily backups so future changes are captured automatically."
+    ? ui("dashboard.setUpAutomaticBackupsSo")
+    : ui("dashboard.turnOnDailyBackupsSo")
 
   return (
     <section
@@ -123,10 +126,10 @@ export function FirstBackupHero({ backup, scheduleAction, isCommunity = false, d
           </span>
           <div className="min-w-0">
             <h2 id={title} className="text-xl font-medium tracking-tight text-gray-900">
-              Your first backup is done
+              {ui("common.yourFirstBackupIsDone")}
             </h2>
             <p className="mt-1 max-w-2xl text-sm leading-relaxed text-gray-600">
-              {protectedSubject} are safely backed up. {nextStepCopy}
+              {`${protectedCopy} ${nextStepCopy}`}
             </p>
           </div>
         </div>
@@ -138,13 +141,13 @@ export function FirstBackupHero({ backup, scheduleAction, isCommunity = false, d
             </Link>
           </Button>
           <Button asChild variant="outline">
-            <Link to={viewHref}>View backup</Link>
+            <Link to={viewHref}>{ui("dashboard.viewBackup")}</Link>
           </Button>
           <Button
             type="button"
             variant="ghost"
             size="icon"
-            aria-label="Dismiss first backup message"
+            aria-label={ui("dashboard.dismissFirstBackupMessage")}
             className="absolute right-4 top-4 size-8 rounded-full text-gray-500 hover:text-gray-900 xl:static xl:ml-1"
             onClick={dismiss}
           >

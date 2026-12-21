@@ -1,3 +1,4 @@
+import { uiKnown, uiLocale, uiSource, uiText, useUiText } from "@desktop/lib/i18n"
 import { useEffect, useId, useMemo, useRef, useState } from "react"
 import { Link, useNavigate, useSearchParams } from "react-router-dom"
 import { useQueryClient } from "@tanstack/react-query"
@@ -17,7 +18,7 @@ import { toast } from "../lib/toast"
 import { PlanBadge } from "./UpgradeNote"
 
 /** What a settings file never holds, said wherever a file is made. */
-export const NEVER_EXPORTED = "Never included: sign-ins, license keys, the recovery key, Backup Reader certificates, proxy passwords, client secrets and logs."
+export const NEVER_EXPORTED = uiSource("settings.neverIncludedSignInsLicense")
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
@@ -27,19 +28,23 @@ function connectedTenants(tenants: ReturnType<typeof useTenants>) {
 
 /** Which permissions an applied services change still needs, from the sign-in TenuVault already has. */
 export function missingPermissions(status: ServicesStatus, moduleIds?: string[]): string[] {
-  if (status.error) return [`The permissions could not be checked: ${status.error}`]
+  if (status.error) return [uiText("settings.thePermissionsCouldNotBe", { error: uiKnown(status.error) })]
   return DISPLAY_MODULE_ORDER.flatMap(id => {
     const module = status.modules.find(entry => entry.id === id)
     if (!module?.enabled || !module.check || (moduleIds && !moduleIds.includes(id))) return []
-    const label = id === "conditionalAccess" ? "Entra ID: Conditional Access" : module.label
+    const label = id === "conditionalAccess" ? uiText("settings.entraIdConditionalAccess") : uiKnown(module.label)
     // A service set to backup only is not expected to have restore permissions.
-    const missing = [module.check.backup !== "ready" && "backups", module.access === "restore" && module.check.restore !== "ready" && "restores"].filter(Boolean)
-    return missing.length ? [`${label}: permissions for ${missing.join(" and ")} are missing.`] : []
+    const backups = module.check.backup !== "ready"
+    const restores = module.access === "restore" && module.check.restore !== "ready"
+    if (backups && restores) return [uiText("settings.labelPermissionsForBackupsAnd", { label })]
+    if (backups) return [uiText("settings.labelPermissionsForBackupsAre", { label })]
+    return restores ? [uiText("settings.labelPermissionsForRestoresAre", { label })] : []
   })
 }
 
 /** Settings > Import and export. */
 export function SettingsTransfer({ active, onApplied }: { active: boolean; onApplied: (result: TransferApplyResult) => void }) {
+  const ui = useUiText()
   const [exporting, setExporting] = useState(false)
   const [opening, setOpening] = useState(false)
   const [preview, setPreview] = useState<TransferPreview | null>(null)
@@ -72,30 +77,30 @@ export function SettingsTransfer({ active, onApplied }: { active: boolean; onApp
       <Card>
         <CardHeader className="p-7 pb-4">
           <CardTitle className="flex items-center gap-3 text-xl font-medium">
-            <span className="flex size-10 items-center justify-center rounded-full bg-secondary" aria-hidden="true"><FileDown className="h-[18px] w-[18px]" /></span> Export settings
+            <span className="flex size-10 items-center justify-center rounded-full bg-secondary" aria-hidden="true"><FileDown className="h-[18px] w-[18px]" /></span> {ui("settings.exportSettings")}
           </CardTitle>
           <CardDescription>
-            Save the settings of this computer and of your tenants as a readable JSON file: to keep as a backup, or to set up another admin&apos;s TenuVault the same way.
+            {ui("settings.saveTheSettingsOfThis")}
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-3 px-7 pb-7 text-sm text-gray-700">
-          <p className="text-xs text-gray-500">{NEVER_EXPORTED}</p>
-          <Button type="button" variant="outline" onClick={() => setExporting(true)}><FileDown className="mr-2 h-4 w-4" aria-hidden="true" />Export settings</Button>
+          <p className="text-xs text-gray-500">{ui(NEVER_EXPORTED)}</p>
+          <Button type="button" variant="outline" onClick={() => setExporting(true)}><FileDown className="mr-2 h-4 w-4" aria-hidden="true" />{ui("settings.exportSettings")}</Button>
         </CardContent>
       </Card>
       <Card>
         <CardHeader className="p-7 pb-4">
           <CardTitle className="flex items-center gap-3 text-xl font-medium">
-            <span className="flex size-10 items-center justify-center rounded-full bg-secondary" aria-hidden="true"><FileUp className="h-[18px] w-[18px]" /></span> Import settings
+            <span className="flex size-10 items-center justify-center rounded-full bg-secondary" aria-hidden="true"><FileUp className="h-[18px] w-[18px]" /></span> {ui("settings.importSettings")}
           </CardTitle>
           <CardDescription>
-            Open a settings file and review what would change. Nothing is applied until you choose the settings and select Apply.
+            {ui("settings.openASettingsFileAnd")}
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-3 px-7 pb-7 text-sm text-gray-700">
-          <p className="text-xs text-gray-500">Settings for a tenant apply only to the same tenant connected on this computer. A tenant that is not connected yet can be connected from a file that includes its connection details.</p>
+          <p className="text-xs text-gray-500">{ui("settings.settingsForATenantApply")}</p>
           <Button type="button" variant="outline" disabled={opening} onClick={() => void openFile()}>
-            {opening ? <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden="true" /> : <FileUp className="mr-2 h-4 w-4" aria-hidden="true" />}Import settings
+            {opening ? <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden="true" /> : <FileUp className="mr-2 h-4 w-4" aria-hidden="true" />}{ui("settings.importSettings")}
           </Button>
         </CardContent>
       </Card>
@@ -107,6 +112,7 @@ export function SettingsTransfer({ active, onApplied }: { active: boolean; onApp
 }
 
 export function ExportDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+  const ui = useUiText()
   const tenants = connectedTenants(useTenants())
   const [app, setApp] = useState(true)
   const [chosen, setChosen] = useState<Set<string>>(new Set())
@@ -129,7 +135,7 @@ export function ExportDialog({ open, onOpenChange }: { open: boolean; onOpenChan
     try {
       const result = await bridge.settingsTransfer.export({ app, tenantIds: [...chosen], connection, appearance: getAppearance() })
       if (result.saved) {
-        toast(`Saved ${result.path ?? "the settings file"}`, "success")
+        toast(result.path ? ui("settings.savedPath", { path: result.path }) : ui("settings.savedTheSettingsFile"), "success")
         onOpenChange(false)
       }
     } catch (error) {
@@ -143,17 +149,17 @@ export function ExportDialog({ open, onOpenChange }: { open: boolean; onOpenChan
     <Dialog open={open} onOpenChange={(next) => { if (!busy) onOpenChange(next) }}>
       <DialogContent className="max-w-xl">
         <DialogHeader>
-          <DialogTitle>Export settings</DialogTitle>
-          <DialogDescription>Choose what the file holds. You can still choose what to apply when you import it.</DialogDescription>
+          <DialogTitle>{ui("settings.exportSettings")}</DialogTitle>
+          <DialogDescription>{ui("settings.chooseWhatTheFileHolds")}</DialogDescription>
         </DialogHeader>
         <div className="max-h-[55vh] space-y-4 overflow-y-auto text-sm">
           <label htmlFor={appId} className="flex items-start gap-3 rounded-2xl bg-secondary/60 p-3">
             <Checkbox id={appId} className="mt-0.5" checked={app} onCheckedChange={(value) => setApp(value === true)} />
-            <span><span className="font-medium text-gray-900">This computer</span><span className="block text-xs text-gray-500">Keep backups for, tray and update settings, appearance and PDF branding.</span></span>
+            <span><span className="font-medium text-gray-900">{ui("common.thisComputer")}</span><span className="block text-xs text-gray-500">{ui("settings.keepBackupsForTrayAnd")}</span></span>
           </label>
           {tenants.length > 0 && (
             <fieldset className="space-y-2">
-              <legend className="text-xs font-medium text-gray-500">Tenants: services, what is backed up, schedule and cloud backup setup</legend>
+              <legend className="text-xs font-medium text-gray-500">{ui("settings.tenantsServicesWhatIsBacked")}</legend>
               {tenants.map((tenant) => (
                 <label key={tenant.tenantId} className="flex items-start gap-3 rounded-2xl bg-secondary/60 p-3">
                   <Checkbox className="mt-0.5" checked={chosen.has(tenant.tenantId)} onCheckedChange={(value) => toggle(tenant.tenantId, value === true)} aria-label={tenant.name} />
@@ -166,17 +172,17 @@ export function ExportDialog({ open, onOpenChange }: { open: boolean; onOpenChan
             <label htmlFor={connectionId} className="flex items-start gap-3 rounded-2xl border border-gray-200 p-3 dark:border-gray-800">
               <Checkbox id={connectionId} className="mt-0.5" checked={connection} disabled={chosen.size === 0} onCheckedChange={(value) => setConnection(value === true)} />
               <span>
-                <span className="font-medium text-gray-900">Include connection details</span>
-                <span className="block text-xs text-gray-500">The client ID of each tenant&apos;s app registration and where its backups are stored, so another admin can connect the tenant from this file. Both are identifiers, not secrets: the other admin still signs in with their own account.</span>
+                <span className="font-medium text-gray-900">{ui("settings.includeConnectionDetails")}</span>
+                <span className="block text-xs text-gray-500">{ui("settings.theClientIdOfEach")}</span>
               </span>
             </label>
           )}
-          <p className="text-xs text-gray-500">{NEVER_EXPORTED}</p>
+          <p className="text-xs text-gray-500">{ui(NEVER_EXPORTED)}</p>
         </div>
         <DialogFooter>
-          <Button type="button" variant="outline" disabled={busy} onClick={() => onOpenChange(false)}>Cancel</Button>
+          <Button type="button" variant="outline" disabled={busy} onClick={() => onOpenChange(false)}>{ui("common.cancel")}</Button>
           <Button type="button" disabled={busy || (!app && chosen.size === 0)} onClick={() => void save()}>
-            {busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden="true" />}Save file
+            {busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden="true" />}{ui("settings.saveFile")}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -185,6 +191,7 @@ export function ExportDialog({ open, onOpenChange }: { open: boolean; onOpenChan
 }
 
 function ItemRow({ item, checked, onChange }: { item: TransferItem; checked: boolean; onChange: (checked: boolean) => void }) {
+  const ui = useUiText()
   const id = useId()
   const selectable = item.status === "change"
   return (
@@ -192,34 +199,35 @@ function ItemRow({ item, checked, onChange }: { item: TransferItem; checked: boo
       <Checkbox id={id} className="mt-0.5" checked={selectable && checked} disabled={!selectable} onCheckedChange={(value) => onChange(value === true)} aria-describedby={`${id}-values`} />
       <div className="min-w-0 flex-1 space-y-1">
         <label htmlFor={id} className="flex flex-wrap items-center gap-2 font-medium text-gray-900">
-          {item.label}
+          {uiKnown(item.label)}
           {item.feature && <PlanBadge feature={item.feature} />}
-          {item.status === "same" && <span className="text-xs font-normal text-gray-500">Already the same</span>}
+          {item.status === "same" && <span className="text-xs font-normal text-gray-500">{ui("settings.alreadyTheSame")}</span>}
         </label>
         <p id={`${id}-values`} className="flex flex-wrap items-center gap-1.5 text-xs text-gray-600">
-          <span>{item.current}</span>
-          {item.status !== "same" && <><ArrowRight className="h-3 w-3" aria-label="to" /><span className="font-medium text-gray-900">{item.next}</span></>}
+          <span>{uiKnown(item.current)}</span>
+          {item.status !== "same" && <><ArrowRight className="h-3 w-3" aria-label={ui("common.to")} /><span className="font-medium text-gray-900">{uiKnown(item.next)}</span></>}
         </p>
-        {item.reason && <p className="flex items-start gap-1.5 text-xs text-gray-600"><MinusCircle className="mt-0.5 h-3 w-3 flex-shrink-0" aria-hidden="true" />{item.reason}</p>}
-        {item.warning && item.status === "change" && <p className="flex items-start gap-1.5 text-xs text-amber-800 dark:text-amber-300"><AlertTriangle className="mt-0.5 h-3 w-3 flex-shrink-0" aria-hidden="true" />{item.warning}</p>}
-        {item.note && <p className="flex items-start gap-1.5 text-xs text-gray-500"><Info className="mt-0.5 h-3 w-3 flex-shrink-0" aria-hidden="true" />{item.note}</p>}
+        {item.reason && <p className="flex items-start gap-1.5 text-xs text-gray-600"><MinusCircle className="mt-0.5 h-3 w-3 flex-shrink-0" aria-hidden="true" />{uiKnown(item.reason)}</p>}
+        {item.warning && item.status === "change" && <p className="flex items-start gap-1.5 text-xs text-amber-800 dark:text-amber-300"><AlertTriangle className="mt-0.5 h-3 w-3 flex-shrink-0" aria-hidden="true" />{uiKnown(item.warning)}</p>}
+        {item.note && <p className="flex items-start gap-1.5 text-xs text-gray-500"><Info className="mt-0.5 h-3 w-3 flex-shrink-0" aria-hidden="true" />{uiKnown(item.note)}</p>}
       </div>
     </li>
   )
 }
 
 function GroupSection({ group, importId, selected, showUnchanged, onToggle }: { group: TransferGroup; importId: string; selected: Set<string>; showUnchanged: boolean; onToggle: (id: string, on: boolean) => void }) {
+  const ui = useUiText()
   const navigate = useNavigate()
   const items = group.items.filter((item) => showUnchanged || item.status !== "same")
   const unchanged = group.items.length - items.length
   return (
-    <section aria-label={group.title} className="rounded-2xl border border-gray-200 px-4 py-3 dark:border-gray-800">
-      <h3 className="font-medium text-gray-900">{group.title}</h3>
-      {group.detail && group.detail !== group.title && <p className="text-xs text-gray-500">{group.detail}</p>}
-      {group.notice && <p className="mt-2 rounded-xl bg-secondary/70 px-3 py-2 text-xs text-gray-700">{group.notice}</p>}
+    <section aria-label={uiKnown(group.title)} className="rounded-2xl border border-gray-200 px-4 py-3 dark:border-gray-800">
+      <h3 className="font-medium text-gray-900">{uiKnown(group.title)}</h3>
+      {group.detail && group.detail !== group.title && <p className="text-xs text-gray-500">{uiKnown(group.detail)}</p>}
+      {group.notice && <p className="mt-2 rounded-xl bg-secondary/70 px-3 py-2 text-xs text-gray-700">{uiKnown(group.notice)}</p>}
       {group.setup && !group.connected && (
         <Button type="button" size="sm" variant="outline" className="mt-2" onClick={() => void navigate(`/portal/onboarding?setup=${encodeURIComponent(importId)}&tenant=${encodeURIComponent(group.id)}`)}>
-          Connect this tenant
+          {ui("settings.connectThisTenant")}
         </Button>
       )}
       {items.length > 0 && (
@@ -227,13 +235,14 @@ function GroupSection({ group, importId, selected, showUnchanged, onToggle }: { 
           {items.map((item) => <ItemRow key={item.id} item={item} checked={selected.has(item.id)} onChange={(on) => onToggle(item.id, on)} />)}
         </ul>
       )}
-      {group.connected && items.length === 0 && <p className="py-2 text-xs text-gray-500">{unchanged > 0 ? "Everything here is already the same." : "Nothing to apply."}</p>}
+      {group.connected && items.length === 0 && <p className="py-2 text-xs text-gray-500">{unchanged > 0 ? ui("settings.everythingHereIsAlreadyThe") : ui("settings.nothingToApply")}</p>}
     </section>
   )
 }
 
 /** The review of an opened settings file: choose items, apply, then the result. */
 export function ImportDialog({ preview, paused = false, onClose, onApplied, onExportFirst }: { preview: TransferPreview; paused?: boolean; onClose: () => void; onApplied: (result: TransferApplyResult) => void; onExportFirst: () => void }) {
+  const ui = useUiText()
   const items = useMemo(() => preview.groups.flatMap((group) => group.items), [preview])
   const [selected, setSelected] = useState(() => new Set(items.filter((item) => item.selected).map((item) => item.id)))
   const [showUnchanged, setShowUnchanged] = useState(false)
@@ -275,14 +284,20 @@ export function ImportDialog({ preview, paused = false, onClose, onApplied, onEx
     }
   }
 
-  const exported = preview.exportedAt ? new Date(preview.exportedAt).toLocaleString() : "an unknown date"
+  const exported = preview.exportedAt ? new Date(preview.exportedAt).toLocaleString(uiLocale()) : undefined
   return (
     <Dialog open={!paused} onOpenChange={(next) => { if (!next && !busy) onClose() }}>
       <DialogContent className="max-w-3xl">
         <DialogHeader>
-          <DialogTitle>{result ? "Settings applied" : "Review settings from the file"}</DialogTitle>
+          <DialogTitle>{result ? ui("settings.settingsApplied") : ui("common.reviewSettingsFromTheFile")}</DialogTitle>
           <DialogDescription>
-            {result ? "What was applied, and what was not." : `Exported on ${exported}${preview.appVersion ? ` by TenuVault ${preview.appVersion}` : ""}. Choose the settings to apply to this computer.`}
+            {result ? ui("settings.whatWasAppliedAndWhat") : preview.appVersion
+              ? exported
+                ? ui("settings.exportedOnExportedAtBy", { exportedAt: exported, version: preview.appVersion })
+                : ui("settings.exportedOnAnUnknownDate", { version: preview.appVersion })
+              : exported
+                ? ui("settings.exportedOnExportedAtChoose", { exportedAt: exported })
+                : ui("settings.exportedOnAnUnknownDateChoose")}
           </DialogDescription>
         </DialogHeader>
         {result ? (
@@ -292,26 +307,26 @@ export function ImportDialog({ preview, paused = false, onClose, onApplied, onEx
                 <li key={entry.id} className="flex items-start gap-2 py-2">
                   {entry.outcome === "applied" ? <CheckCircle2 className="mt-0.5 h-4 w-4 text-green-600" aria-hidden="true" /> : entry.outcome === "skipped" ? <MinusCircle className="mt-0.5 h-4 w-4 text-gray-400" aria-hidden="true" /> : <XCircle className="mt-0.5 h-4 w-4 text-red-600" aria-hidden="true" />}
                   <span>
-                    <span className="font-medium text-gray-900">{entry.label}</span>
-                    <span className="text-gray-500"> ({entry.group === "app" ? "this computer" : preview.groups.find((group) => group.id === entry.group)?.title ?? entry.group}): {entry.outcome === "applied" ? "applied" : entry.outcome === "skipped" ? "skipped" : "not applied"}</span>
-                    {entry.message && <span className="block text-xs text-gray-600">{entry.message}</span>}
+                    <span className="font-medium text-gray-900">{uiKnown(entry.label)}</span>
+                    <span className="text-gray-500"> ({entry.group === "app" ? ui("settings.thisComputer") : uiKnown(preview.groups.find((group) => group.id === entry.group)?.title ?? entry.group)}): {entry.outcome === "applied" ? ui("common.applied") : entry.outcome === "skipped" ? ui("common.skipped") : ui("settings.notApplied")}</span>
+                    {entry.message && <span className="block text-xs text-gray-600">{uiKnown(entry.message)}</span>}
                   </span>
                 </li>
               ))}
             </ul>
             {result.items.some((entry) => entry.outcome === "failed") && result.items.some((entry) => entry.outcome === "applied") && (
-              <p className="text-xs text-gray-500">The settings that were applied stay applied.</p>
+              <p className="text-xs text-gray-500">{ui("settings.theSettingsThatWereApplied")}</p>
             )}
             {permissions && (
               <div className="space-y-2 rounded-2xl bg-secondary/60 p-3">
-                <p className="font-medium text-gray-900">Permissions for the services you turned on</p>
+                <p className="font-medium text-gray-900">{ui("settings.permissionsForTheServicesYou")}</p>
                 {permissions.map((check) => (
                   <div key={check.tenant} className="text-xs text-gray-700">
                     <p className="font-medium">{check.tenant}</p>
-                    {check.lines.length ? check.lines.map((line) => <p key={line}>{line}</p>) : <p>Your sign-in has the permissions these services need.</p>}
+                    {check.lines.length ? check.lines.map((line) => <p key={line}>{line}</p>) : <p>{ui("settings.yourSignInHasThe")}</p>}
                   </div>
                 ))}
-                {permissions.some((check) => check.lines.length) && <Link to={settingsHref("services")} className="text-xs text-blue-600 underline" onClick={onClose}>Open Services and permissions</Link>}
+                {permissions.some((check) => check.lines.length) && <Link to={settingsHref("services")} className="text-xs text-blue-600 underline" onClick={onClose}>{ui("settings.openServicesAndPermissions")}</Link>}
               </div>
             )}
           </div>
@@ -321,31 +336,31 @@ export function ImportDialog({ preview, paused = false, onClose, onApplied, onEx
               <GroupSection key={group.id} group={group} importId={preview.importId} selected={selected} showUnchanged={showUnchanged}
                 onToggle={(id, on) => setSelected((current) => { const next = new Set(current); if (on) next.add(id); else next.delete(id); return next })} />
             ))}
-            {preview.groups.length === 0 && <p className="text-gray-600">The file holds no settings.</p>}
+            {preview.groups.length === 0 && <p className="text-gray-600">{ui("settings.theFileHoldsNoSettings")}</p>}
             {preview.skipped.length > 0 && (
               <div className="rounded-2xl bg-secondary/60 p-3 text-xs text-gray-700">
-                <p className="font-medium">Not known to this version, so skipped</p>
-                <ul className="mt-1 list-disc pl-5">{preview.skipped.map((entry) => <li key={entry}>{entry}</li>)}</ul>
+                <p className="font-medium">{ui("settings.notKnownToThisVersion")}</p>
+                <ul className="mt-1 list-disc pl-5">{preview.skipped.map((entry) => <li key={entry}>{uiKnown(entry)}</li>)}</ul>
               </div>
             )}
             {unchanged > 0 && (
               <label htmlFor={showId} className="flex items-center gap-2 text-xs text-gray-600">
                 <Checkbox id={showId} checked={showUnchanged} onCheckedChange={(value) => setShowUnchanged(value === true)} />
-                Show settings that are already the same ({unchanged})
+                {ui("settings.showSettingsThatAreAlready", { count: unchanged })}
               </label>
             )}
           </div>
         )}
         <DialogFooter className="flex-wrap gap-2">
           {result ? (
-            <Button type="button" onClick={onClose}>Done</Button>
+            <Button type="button" onClick={onClose}>{ui("common.done")}</Button>
           ) : (
             <>
-              <Button type="button" variant="ghost" className="mr-auto" disabled={busy} onClick={onExportFirst}>Save current settings first</Button>
-              <Button type="button" variant="outline" disabled={busy} onClick={onClose}>Cancel</Button>
+              <Button type="button" variant="ghost" className="mr-auto" disabled={busy} onClick={onExportFirst}>{ui("settings.saveCurrentSettingsFirst")}</Button>
+              <Button type="button" variant="outline" disabled={busy} onClick={onClose}>{ui("common.cancel")}</Button>
               <Button type="button" disabled={busy || chosen.length === 0} onClick={() => void apply()}>
                 {busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden="true" />}
-                {chosen.length === 1 ? "Apply 1 setting" : `Apply ${chosen.length} settings`}
+                {ui("settings.applyCountSettings", { count: chosen.length })}
               </Button>
             </>
           )}

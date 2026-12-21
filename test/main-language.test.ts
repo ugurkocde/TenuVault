@@ -1,0 +1,72 @@
+import { readFileSync } from "node:fs"
+import { afterEach, describe, expect, it, vi } from "vitest"
+
+const electron = vi.hoisted(() => ({ showMessageBox: vi.fn(async (..._args: unknown[]) => ({ response: 0 })), showSaveDialog: vi.fn(async (..._args: unknown[]) => ({ canceled: true })) }))
+vi.mock("electron", () => ({ dialog: electron }))
+import { nativeText, setMainLanguage, setupScriptFile } from "../src/main/language"
+import { dialog, noticeText } from "../src/main/native-dialog"
+import { helpParts, inEnglish, say } from "../src/shared/localize"
+
+const script = readFileSync("resources/New-TenuVaultDesktopApp.ps1", "utf8")
+afterEach(() => setMainLanguage("en"))
+
+describe("main process language", () => {
+  it("translates dialogs and notices but not names, paths or the parent window", async () => {
+    await setMainLanguage("de")
+    class Window {}
+    const parent = new Window()
+    await dialog.showMessageBox(parent as never, { message: "Contoso", detail: "/Users/megan/Backups", buttons: ["Cancel"], title: "Import settings" })
+    const [window, options] = electron.showMessageBox.mock.calls[0]!
+    expect(window).toBe(parent)
+    expect(options).toMatchObject({ message: "Contoso", detail: "/Users/megan/Backups", buttons: ["Abbrechen"] })
+    expect((options as { title: string }).title).not.toBe("Import settings")
+    expect(noticeText({ title: "Drift scan ready" }).title).not.toBe("Drift scan ready")
+  })
+
+  it("keeps English without a catalog and inside inEnglish", async () => {
+    expect(nativeText("Cancel")).toBe("Cancel")
+    await setMainLanguage("tr")
+    expect(say("Contents")).not.toBe("Contents")
+    expect(inEnglish(() => say("Contents"))).toBe("Contents")
+    expect(say("Contents")).not.toBe("Contents")
+  })
+
+  it("applies only the last of two overlapping changes", async () => {
+    await Promise.all([setMainLanguage("fr"), setMainLanguage("en")])
+    expect(nativeText("Cancel")).toBe("Cancel")
+  })
+})
+
+describe("native texts", () => {
+  it.each(["de", "fr", "es", "nl", "tr"] as const)("shows the tray and import dialogs in %s", async (language) => {
+    const texts = ["Open TenuVault", "Back up all tenants now", "Next backup: Contoso, Mon 02:00", "No scheduled backups", "Backups also run when TenuVault is closed", "Quit TenuVault", "Import locally", "Import 3 policy snapshots?", "Discard 2 pending copies for contoso?"]
+    await setMainLanguage(language)
+    for (const text of texts) expect(nativeText(text), text).not.toBe(text)
+    expect(nativeText("Next backup: Contoso, Mon 02:00")).toContain("Contoso, Mon 02:00")
+  })
+
+  it("does not rewrite unknown errors, names or long data", async () => {
+    await setMainLanguage("de")
+    for (const text of ["The tenant or app was not found.", "Win11 or later", "x: y", "a".repeat(200_000)]) expect(nativeText(text)).toBe(text)
+  })
+})
+
+describe("setup script help", () => {
+  it.each(["de", "fr", "es", "nl", "tr"] as const)("translates only the help header into %s", async (language) => {
+    expect(setupScriptFile(script)).toBe(script)
+    await setMainLanguage(language)
+    const saved = setupScriptFile(script)
+    expect(saved.startsWith("\ufeff<#\n.SYNOPSIS\n")).toBe(true)
+    const code = (text: string) => text.slice(text.indexOf("#>"))
+    const keywords = (text: string) => text.slice(0, text.indexOf("#>")).split("\n").filter((line) => /^\s*\./.test(line) && !line.includes("./"))
+    expect(code(saved)).toBe(code(script))
+    expect(keywords(saved)).toEqual(keywords(script))
+    expect(saved).not.toContain("Creates the app registration the TenuVault desktop app signs in with.")
+  })
+
+  it("keeps every line of the header in the parsed parts", () => {
+    const header = script.slice(0, script.indexOf("#>") + 2)
+    const words = (text: string) => text.split(/\s+/).filter(Boolean).join(" ")
+    expect(words(helpParts(header).map((part) => "line" in part ? part.line : part.first + part.text).join("\n"))).toBe(words(header))
+  })
+})

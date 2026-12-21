@@ -1,3 +1,4 @@
+import { UiText, uiKnown, uiText, useUiText } from "@desktop/lib/i18n"
 import { useEffect, useRef, useState } from "react"
 import { Download, FolderOpen, Loader2, Upload } from "lucide-react"
 import { Link } from "react-router-dom"
@@ -31,8 +32,6 @@ interface DamagedBackupFilesNoticeProps {
   listError?: string
 }
 
-const files = (count: number) => `${count} file${count === 1 ? "" : "s"}`
-
 /** The kinds when they describe every one of the count files; null when the reasons are not known. */
 export function knownKinds(count: number, kinds: DamagedFileKinds | null): DamagedFileKinds | null {
   if (!kinds) return null
@@ -43,54 +42,50 @@ export function knownKinds(count: number, kinds: DamagedFileKinds | null): Damag
 /** The first paragraph of the notice: what is wrong with the files and what to do. Kinds are null when the reasons are not known. */
 export function damagedFilesBody(count: number, kinds: DamagedFileKinds | null): string {
   const present = kinds ? DAMAGE_KINDS.filter((kind) => kinds.counts[kind] > 0) : []
-  const one = count === 1
-  const folder = `${files(count)} in this tenant's backup folder`
   if (present.length > 1) {
-    return `TenuVault cannot read ${folder} for different reasons${kinds!.counts.key > 0 ? ", such as another device's recovery key" : ""}. Details lists them by reason.`
+    return kinds!.counts.key > 0
+      ? uiText("damagedBackupFilesNotice.tenuvaultCannotReadCountFilesInThisTenants", { count })
+      : uiText("damagedBackupFilesNotice.tenuvaultCannotReadCountFilesInThisTenantsBackup", { count })
   }
   switch (present[0]) {
     case "key":
-      return one
-        ? `TenuVault cannot read ${folder}. It may need a recovery key from another device or an earlier installation. It could also be damaged.`
-        : `TenuVault cannot read ${folder}. They may need a recovery key from another device or an earlier installation. They could also be damaged.`
+      return uiText("damagedBackupFilesNotice.tenuvaultCannotReadCountFilesInThis", { count })
     case "os":
-      return `TenuVault cannot open ${folder}${kinds!.codes.length ? ` (${kinds!.codes.join(", ")})` : ""}. Check the folder's permissions and that a sync app has downloaded ${one ? "it" : "them"}, then select Refresh.`
+      return kinds!.codes.length
+        ? uiText("damagedBackupFilesNotice.tenuvaultCannotOpenCountFiles", { count, codes: kinds!.codes.join(", ") })
+        : uiText("damagedBackupFilesNotice.tenuvaultCannotOpenCountFilesIn", { count })
     case "duplicate":
-      return one
-        ? `${folder} holds a backup item that another file also holds. Keep both copies until you know which one to use. Move the extra copy outside the folder, then select Refresh.`
-        : `${folder} hold the same backup items twice. Keep both copies until you know which one to use. Move the extra copy outside the folder, then select Refresh.`
+      return uiText("damagedBackupFilesNotice.countFilesInThisTenants", { count })
     case "damaged":
-      return one
-        ? `TenuVault cannot read ${folder} because it is damaged or incomplete. Restore it from a copy, then select Refresh.`
-        : `TenuVault cannot read ${folder} because they are damaged or incomplete. Restore them from a copy, then select Refresh.`
+      return uiText("damagedBackupFilesNotice.tenuvaultCannotReadCountFiles", { count })
     default:
-      return one
-        ? `TenuVault cannot read ${folder}. It may have been made with another recovery key, or it may be damaged.`
-        : `TenuVault cannot read ${folder}. They may have been made with another recovery key, or they may be damaged.`
+      return uiText("damagedBackupFilesNotice.tenuvaultCannotReadCountFilesIn", { count })
   }
 }
 
 /** The second paragraph: what still works, and the backups marked Unavailable. */
 export function damagedFilesImpact(unavailable: number): string {
-  const marked = unavailable > 0 ? `${unavailable === 1 ? "1 backup in this list is" : `${unavailable} backups in this list are`} marked Unavailable. ` : ""
-  return `${marked}New backups are still saved. Older backups are not deleted until this is fixed.`
+  const saved = uiText("damagedBackupFilesNotice.newBackupsAreStillSaved")
+  if (unavailable <= 0) return saved
+  return `${uiText("damagedBackupFilesNotice.countBackupsInThisList", { count: unavailable })} ${saved}`
 }
 
 /** One line per kind in the file list when the files are damaged for different reasons. */
 function kindLabel(kind: DamageKind, count: number, codes: string[]): string {
   switch (kind) {
     case "key":
-      return `${count} made with another key or damaged`
+      return uiText("damagedBackupFilesNotice.countMadeWithAnotherKey", { count })
     case "os":
-      return `${count} could not be opened${codes.length ? ` (${codes.join(", ")})` : ""}`
+      return codes.length ? uiText("damagedBackupFilesNotice.countCouldNotBeOpenedCodes", { count, codes: codes.join(", ") }) : uiText("damagedBackupFilesNotice.countCouldNotBeOpened", { count })
     case "duplicate":
-      return `${count} ${count === 1 ? "holds" : "hold"} the same backup item as another file`
+      return uiText("damagedBackupFilesNotice.countHoldTheSameBackup", { count })
     default:
-      return `${count} damaged or incomplete`
+      return uiText("damagedBackupFilesNotice.countDamagedOrIncomplete", { count })
   }
 }
 
 function FileNames({ names, more }: { names: string[]; more: number }) {
+  const ui = useUiText()
   return (
     <>
       {names.length > 0 && (
@@ -98,7 +93,7 @@ function FileNames({ names, more }: { names: string[]; more: number }) {
           {names.map((name) => <li key={name}>{name}</li>)}
         </ul>
       )}
-      {more > 0 && <p className="text-xs">and {more} more</p>}
+      {more > 0 && <p className="text-xs">{ui("damagedBackupFilesNotice.andCountMore", { count: more })}</p>}
     </>
   )
 }
@@ -110,6 +105,7 @@ function FileNames({ names, more }: { names: string[]; more: number }) {
  * may have been made with another key, the tenant's folder, and the file names behind a disclosure.
  */
 export function DamagedBackupFilesNotice({ count, kinds, names, unavailable, tenantId, revealDetails, onImported, listLoading = false, listError = "" }: DamagedBackupFilesNoticeProps) {
+  const ui = useUiText()
   const [importing, setImporting] = useState(false)
   // An import is running, or the list is read again after one.
   const [pending, setPending] = useState(false)
@@ -173,10 +169,10 @@ export function DamagedBackupFilesNotice({ count, kinds, names, unavailable, ten
     setError("")
     try {
       const report = await bridge.backups.exportDamagedFiles(tenantId)
-      if (report.saved) setExportStatus(`Saved a list of ${files(report.count)} for review.`)
-      else if (!report.count) setExportStatus("No unreadable files were found. Select Refresh to check the backup list again.")
+      if (report.saved) setExportStatus(ui("damagedBackupFilesNotice.savedAListOfCount", { count: report.count }))
+      else if (!report.count) setExportStatus(ui("damagedBackupFilesNotice.noUnreadableFilesWereFound"))
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "The file list could not be saved.")
+      setError(caught instanceof Error ? caught.message : ui("damagedBackupFilesNotice.theFileListCouldNot"))
     } finally {
       setExporting(false)
     }
@@ -187,13 +183,13 @@ export function DamagedBackupFilesNotice({ count, kinds, names, unavailable, ten
       className="mb-4"
       revealDetails={revealDetails}
       tone={known && keyFiles === count ? "neutral" : "error"}
-      summary={`${count} backup ${count === 1 ? "file needs" : "files need"} attention.`}
+      summary={ui("damagedBackupFilesNotice.countBackupFilesNeedAttention", { count })}
       action={keyFiles > 0
         ? <Button type="button" variant="outline" size="sm" className="bg-white" disabled={pending || refreshing || exporting} onClick={() => setImporting(value => !value)}>
-            <Upload className="mr-2 h-4 w-4" /> Import recovery key
+            <Upload className="mr-2 h-4 w-4" /> {ui("common.importRecoveryKey")}
           </Button>
         : <Button type="button" variant="outline" size="sm" className="bg-white" onClick={() => void openFolder()}>
-            <FolderOpen className="mr-2 h-4 w-4" /> Open backup folder
+            <FolderOpen className="mr-2 h-4 w-4" /> {ui("damagedBackupFilesNotice.openBackupFolder")}
           </Button>}
       details={<>
         <p>{damagedFilesBody(count, known)}</p>
@@ -203,17 +199,16 @@ export function DamagedBackupFilesNotice({ count, kinds, names, unavailable, ten
             {tenantId && <button type="button" className={`inline-flex items-center gap-1 ${noticeActionClass}`}
               disabled={pending || refreshing || exporting || listLoading || Boolean(listError)} onClick={() => void exportFiles()}>
               {exporting ? <Loader2 className="size-3.5 animate-spin" /> : <Download className="size-3.5" />}
-              {exporting ? "Preparing list..." : "Save full file list (CSV)"}
+              {exporting ? ui("damagedBackupFilesNotice.preparingList") : ui("damagedBackupFilesNotice.saveFullFileListCsv")}
             </button>}
-            {keyFiles > 0 && <button type="button" className={noticeActionClass} onClick={() => void openFolder()}>Open backup folder</button>}
+            {keyFiles > 0 && <button type="button" className={noticeActionClass} onClick={() => void openFolder()}>{ui("damagedBackupFilesNotice.openBackupFolder")}</button>}
           </div>
-          <p>To start in an empty folder, open <Link className={noticeActionClass} to={settingsHref("storage")}>Storage and recovery</Link>. Changing the folder affects every tenant using local storage. Existing files stay where they are.</p>
+          <p><UiText id="damagedBackupFilesNotice.toStartInAnEmpty" components={{ a: <Link className={noticeActionClass} to={settingsHref("storage")} /> }} /></p>
           <p>
-            Keep a copy of the entire folder before changing any files. An unreadable file may still be recoverable.{" "}
-            <a href={DAMAGED_BACKUP_FILES_URL} className={noticeActionClass}
-              onClick={(event) => { event.preventDefault(); void bridge.app.openExternal(DAMAGED_BACKUP_FILES_URL) }}>Learn more</a>
+            <UiText id="damagedBackupFilesNotice.keepACopyOfThe" components={{ a: <a href={DAMAGED_BACKUP_FILES_URL} className={noticeActionClass}
+              onClick={(event) => { event.preventDefault(); void bridge.app.openExternal(DAMAGED_BACKUP_FILES_URL) }} /> }} />
           </p>
-          <p>One backup can contain many files. These are the encrypted names on disk, so you can find the files. They do not match backup or policy names.</p>
+          <p>{ui("damagedBackupFilesNotice.oneBackupCanContainMany")}</p>
           <div className="max-h-40 space-y-2 overflow-auto rounded-xl bg-white p-3">
             {known && present.length > 1
               ? present.map((kind) => (
@@ -260,18 +255,18 @@ export function DamagedBackupFilesNotice({ count, kinds, names, unavailable, ten
         />
       )}
       {refreshing && (
-        <p className="flex items-center gap-2"><Loader2 className="h-4 w-4 animate-spin" /> Checking the backups again...</p>
+        <p className="flex items-center gap-2"><Loader2 className="h-4 w-4 animate-spin" /> {ui("common.checkingTheBackupsAgain")}</p>
       )}
       {check === "checked" && !refreshing && keyFiles > 0 && (
         <p className="text-red-700">
           {keyFiles === 1
-            ? "This device still cannot read this file. It needs a different recovery key, or a copy from before it was damaged."
-            : `This device still cannot read ${keyFiles} of these files. They need a different recovery key, or a copy from before they were damaged.`}
+            ? ui("damagedBackupFilesNotice.thisDeviceStillCannotRead")
+            : ui("damagedBackupFilesNotice.thisDeviceStillCannotReadCount", { count: keyFiles })}
         </p>
       )}
-      {check === "failed" && !refreshing && <p className="text-red-700">The backups could not be checked again. Select Refresh to try again.</p>}
-      {error && <p className="text-red-700">{error}</p>}
-      {openError && <p className="text-red-700">{openError}</p>}
+      {check === "failed" && !refreshing && <p className="text-red-700">{ui("damagedBackupFilesNotice.theBackupsCouldNotBe")}</p>}
+      {error && <p className="text-red-700">{uiKnown(error)}</p>}
+      {openError && <p className="text-red-700">{uiKnown(openError)}</p>}
     </NoticeCard>
   )
 }

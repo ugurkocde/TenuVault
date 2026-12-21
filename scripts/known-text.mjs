@@ -1,0 +1,184 @@
+// Collects English text that shared code and the main process write and the interface shows with
+// uiKnown(): errors, progress, type names and labels. See docs/localization.md.
+import { parse } from "@babel/parser"
+import { helpParts } from "../src/shared/localize.ts"
+import { buildSync } from "esbuild"
+import { readFileSync, readdirSync } from "node:fs"
+import { createRequire } from "node:module"
+import { resolve } from "node:path"
+import { fileURLToPath } from "node:url"
+
+const root = fileURLToPath(new URL("../", import.meta.url))
+// CIS certification and licensed content, exported data files, messages sent in English, the MCP interface
+// and lab builds keep their English text. say() marks text of these files that is translated anyway.
+const excluded = /report-html|report-pdf|drill-pdf|compliance\/export|cis-(content|certification|kit|sample|internal)|main\/(mcp\/(?!client-detect)|cli)|restore\/(directory|entra|app-metadata)|intune\/entra-(directory|privileged)|directory-|entra-app|app-metadata|notifications\/(envelope|card|email|teams|audit)|settings-catalog|(^|\/)lab/i
+/** Explanations and results of framework comparisons. Titles of official controls are not collected. */
+const compliance = /^src\/shared\/compliance\/(?!frameworks\/)/
+const displayed = /^(title|label|name|displayName|description|message|detail|reason|summary|text|hint|note|error|warning|action|heading|body|status|progressMessage|consequence|impact|why|fix|remedy|limitation|scope|area|group|category|short|long|help|steps?|noun|subtitle|notice|statement)$/
+const reporting = /^(fail|refuse|refused|reject|update|report|progress|onProgress|notify|notice|warn|problem|block|note)\w*$|\.(update|progress|report|notice|warn)$/i
+const comparing = /^console|\.(includes|startsWith|endsWith|test|match|set|append|setHeader|replace|execFile|split)$/
+const VALUE = "\u0001"
+
+/** The literal alternatives of an expression, or null when it is not made of literals only. */
+function alternatives(node) {
+  if (node.type === "StringLiteral") return [node.value]
+  if (node.type === "TemplateLiteral") return variants(node)
+  if (node.type !== "ConditionalExpression") return null
+  const yes = alternatives(node.consequent), no = alternatives(node.alternate)
+  return yes && no ? [...yes, ...no] : null
+}
+
+/** `${n} item${n === 1 ? "" : "s"}` becomes two complete texts, so that each can be translated. */
+function variants(node) {
+  let texts = [""]
+  node.quasis.forEach((quasi, index) => {
+    texts = texts.map((text) => text + quasi.value.cooked)
+    const expression = node.expressions[index]
+    if (!expression) return
+    const options = expression.type === "ConditionalExpression" ? alternatives(expression) : null
+    texts = options && texts.length * options.length <= 12 ? texts.flatMap((text) => options.map((option) => text + option)) : texts.map((text) => text + VALUE)
+  })
+  return texts
+}
+
+function numbered(text) {
+  let index = 0
+  return text.replaceAll(VALUE, () => `{{${++index}}}`)
+}
+
+function isText(text, file, kind) {
+  const letters = text.replace(/{{\d+}}/g, "").replace(/[^A-Za-z]/g, "").length
+  if (!/^([A-Z{]|1 |macOS |iOS )/.test(text) || !/[A-Za-z]{3}/.test(text) || letters < (text.includes("{{") ? 8 : 3)) return false
+  if (/[<>\n\u2014]|\$\w|https?:|^[A-Z][\w.]+\.(All|Read|ReadWrite)|^[A-Z]\w*[A-Z.]\w*$|\bLab\b/.test(text)) return false
+  if (/^{{1}}[^A-Za-z]*{{2}}|^[A-Z]+_|\w=\w|;\s*$|^{{1}}[:.]/.test(text) && !/^{{1}}: \w+ \w+/.test(text)) return false
+  if (kind === "list" && !/[a-z)}]\.$/.test(text)) return false
+  if (/\s/.test(text)) return !text.endsWith("/")
+  return kind !== "other" && /^src\/(shared\/(intune|services|plans|oib|frameworks|compliance\/(?!frameworks))|portal\/components)/.test(file) && /^[A-Z][a-z]+$/.test(text)
+}
+
+/** Labels and areas of every backup type in a release build. Helpers build them, so the list is evaluated. */
+function typeLabels() {
+  const { outputFiles } = buildSync({
+    stdin: { contents: 'export { INTUNE_TYPES } from "./src/shared/intune/registry"', resolveDir: root, loader: "ts" },
+    bundle: true, write: false, format: "cjs", platform: "node", logLevel: "error", tsconfig: resolve(root, "tsconfig.json"),
+    define: { __TV_LAB_BUILD__: "false", __TV_LAB_EXPANDED_ENTRA__: "false", __TV_LAB_PRIVILEGED_RESTORE__: "false" },
+  })
+  const module = { exports: {} }
+  new Function("module", "exports", "require", outputFiles[0].text)(module, module.exports, createRequire(import.meta.url))
+  return module.exports.INTUNE_TYPES.flatMap((type) => [type.label, type.area]).filter(Boolean)
+}
+
+const native = /(^|\.)(dialog\.show\w+|nativeText|noticeText|notifyAndOpen|savePrivateExport)$/
+const nativeOption = /^(title|message|detail|body|buttons|buttonLabel|checkboxLabel|filters|name)$/
+
+/** Every text a dialog, notification or the tray shows. nativeText() translates line by line, so lines are collected. */
+function nativeTexts(node) {
+  if (!node || typeof node.type !== "string") return []
+  if (node.type === "StringLiteral") return node.value.split("\n")
+  if (node.type === "TemplateLiteral") return [...variants(node).flatMap((text) => text.split("\n")), ...node.expressions.filter((expression) => !alternatives(expression)).flatMap(nativeTexts)]
+  if (node.type === "ObjectProperty") return nativeOption.test(node.key.name ?? "") ? nativeTexts(node.value) : []
+  if (node.type === "ConditionalExpression") return [...nativeTexts(node.consequent), ...nativeTexts(node.alternate)]
+  if (node.type === "LogicalExpression") return [...nativeTexts(node.left), ...nativeTexts(node.right)]
+  if (node.type === "ArrayExpression") return node.elements.flatMap(nativeTexts)
+  if (node.type === "ObjectExpression") return node.properties.flatMap(nativeTexts)
+  if (node.type === "SpreadElement") return nativeTexts(node.argument)
+  return []
+}
+const isNativeText = (text) => !/^([a-z]+|Text)$/.test(text) && /[A-Za-z]{2}/.test(text.replace(/{{\d+}}/g, "")) && !/\bLab\b|^\w+:\/\/|^SHA-256/.test(text)
+
+export function knownTexts() {
+  const found = new Map()
+  const scan = (file) => {
+    const visit = (node, kind) => {
+      if (!node || typeof node.type !== "string") return
+      if (/^(TS|Import|ExportAll)/.test(node.type) && !/^TS(As|NonNull|Satisfies)/.test(node.type)) return
+      let next = kind
+      if (node.type === "NewExpression") next = /Error$/.test(node.callee.name ?? "") ? "error" : null
+      else if (node.type === "CallExpression") {
+        const name = code.slice(node.callee.start, node.callee.end)
+        if (file.startsWith("src/main/") && native.test(name)) {
+          for (const text of node.arguments.flatMap(nativeTexts).map(numbered).map((line) => line.trim())) if (isNativeText(text) && !found.has(text)) found.set(text, file)
+        }
+        if (comparing.test(name)) return
+        next = name === "super" || reporting.test(name) ? "call" : null
+      } else if (/Property$/.test(node.type) && file.startsWith("src/shared/compliance/frameworks/") && /^(title|name|label|family|theme|id|ref|requirement|statement|version|publisher)$/.test(node.key?.name ?? "")) return
+      else if (/Property$/.test(node.type)) return visit(node.value, displayed.test(node.key?.name ?? node.key?.value ?? "") ? "property" : "other")
+      else if (node.type === "ReturnStatement" || (node.type === "ArrowFunctionExpression" && node.body.type !== "BlockStatement")) next = "return"
+      else if (node.type === "VariableDeclarator") {
+        const value = /^TS(As|Satisfies)/.test(node.init?.type ?? "") ? node.init.expression : node.init
+        const type = value?.type ?? ""
+        if (/Literal$|^(Array|Object)Expression$/.test(type)) next = "constant"
+        else if (type === "ConditionalExpression") next = "return"
+      } else if (node.type === "BinaryExpression" && /^[!=]==?$/.test(node.operator)) return [node.left, node.right].forEach((side) => side.type !== "StringLiteral" && visit(side, null))
+      else if (/Function/.test(node.type)) next = null
+      if (node.type === "CallExpression" && node.callee.name === "say" && node.arguments[0]?.type === "StringLiteral") {
+        found.set(node.arguments[0].value, found.get(node.arguments[0].value) ?? file)
+        node.arguments.slice(1).forEach((argument) => visit(argument, null))
+        return
+      }
+      // Reasons and notes collected in a list are whole sentences.
+      if (node.type === "CallExpression" && /\.push$/.test(code.slice(node.callee.start, node.callee.end))) next = "list"
+      if (excluded.test(file)) next = null
+      else if (compliance.test(file) && !next) next = "content"
+      const texts = node.type === "StringLiteral" ? [node.value] : node.type === "TemplateLiteral" ? variants(node).map(numbered) : []
+      // A framework note mixes explanations with attribution lines that stay English, so its sentences are matched one by one.
+      if (next && file.startsWith("src/shared/compliance/frameworks/")) texts.push(...texts.flatMap((text) => text.split(/(?<=[.!?]) (?=\p{Lu}|\{\{)/u).filter((part) => part !== text).map((part) => { let index = 0; return part.replace(/{{\d+}}/g, () => `{{${++index}}}`) })))
+      if (next) for (const text of texts) if (!found.has(text) && isText(text, file, next)) found.set(text, file)
+      if (node.type === "StringLiteral") return
+      for (const key in node) {
+        if (/^(loc|start|end|extra|\w*Comments|key)$/.test(key)) continue
+        const value = node[key]
+        const inner = node.type === "TemplateLiteral" ? null : next
+        if (Array.isArray(value)) value.forEach((child) => visit(child, inner))
+        else if (value && typeof value === "object") visit(value, inner)
+      }
+    }
+    const code = readFileSync(resolve(root, file), "utf8")
+    visit(parse(code, { sourceType: "module", plugins: ["typescript"] }).program, null)
+  }
+  for (const dir of ["src/shared", "src/main", "src/portal/app/api", "src/portal/lib"]) {
+    for (const entry of readdirSync(resolve(root, dir), { recursive: true }).sort()) {
+      const file = `${dir}/${entry.replaceAll("\\", "/")}`
+      if (/\.ts$/.test(file) && !file.endsWith(".d.ts")) scan(file)
+    }
+  }
+  scan("src/portal/components/backup/types.ts")
+  for (const file of readdirSync(resolve(root, "resources")).filter((name) => name.endsWith(".ps1")).sort()) {
+    const header = /^<#[\s\S]*?#>/.exec(readFileSync(resolve(root, "resources", file), "utf8"))?.[0] ?? ""
+    for (const part of helpParts(header)) if ("text" in part && !found.has(part.text)) found.set(part.text, "resources/scripts")
+  }
+  for (const text of typeLabels()) if (!found.has(text)) found.set(text, "src/shared/intune/registry.ts")
+  return found
+}
+
+const words = (text) => text.replace(/{{\d+}}/g, " ").replace(/['’]/g, "").replace(/[^A-Za-z0-9]+/g, " ").trim().toLowerCase().split(" ").filter(Boolean)
+const camel = (list) => list.map((word, index) => index ? word[0].toUpperCase() + word.slice(1) : word).join("")
+
+/** Updates the "known" section and keeps the keys of texts that did not change. */
+export function updateKnown(english) {
+  const { known = {}, ...interfaceTexts } = english
+  const keys = new Map(Object.entries(known).flatMap(([group, texts]) => Object.entries(texts).map(([name, text]) => [text, [group, name]])))
+  const shown = new Set(Object.values(interfaceTexts).flatMap((section) => Object.values(section)))
+  const result = {}
+  const pending = []
+  for (const [text, file] of knownTexts()) {
+    if (shown.has(text)) continue
+    const key = keys.get(text)
+    if (key) (result[key[0]] ??= {})[key[1]] = text
+    else pending.push([text, file])
+  }
+  for (const [text, file] of pending) {
+    const path = file.split("/")
+    const area = path[0] === "resources" ? "scripts" : path[1] === "portal" ? "backupApi" : path[2] === "features" ? path[3] : path[2] === "index.ts" ? "app" : path[2]
+    const texts = result[camel(area.replace(/\.ts$/, "").split("-"))] ??= {}
+    const list = words(text)
+    let length = 5
+    while (length < list.length && camel(list.slice(0, length)) in texts) length++
+    const base = camel(list.slice(0, length)) || "text"
+    let name = base
+    for (let index = 2; name in texts; index++) name = `${base}${index}`
+    texts[name] = text
+  }
+  const sort = (node) => Object.fromEntries(Object.entries(node).sort(([a], [b]) => a < b ? -1 : 1).map(([key, value]) => [key, typeof value === "string" ? value : sort(value)]))
+  return sort({ ...interfaceTexts, known: result })
+}

@@ -1,3 +1,4 @@
+import { uiKnown, uiText } from "@desktop/lib/i18n"
 import { useSyncExternalStore } from "react"
 import { createBackgroundTaskStore, type BackgroundTask, type BackgroundTaskOptions, type BackgroundTaskReport } from "./background-task-store"
 import { toast } from "./toast"
@@ -28,9 +29,9 @@ const store = createBackgroundTaskStore({
   currentTenantId: () => selectedTenantId,
   notify: (task) => {
     const href = taskHref(task)
-    const action = href ? { label: task.status === "completed" ? "View results" : "Open", href } : undefined
-    if (task.status === "completed") toast(task.detail ?? `${task.title} finished.`, "success", action)
-    else toast(`${task.title} failed. ${task.error ?? ""}`.trim(), "error", action)
+    const action = href ? { label: task.status === "completed" ? uiText("common.viewResults") : uiText("common.open"), href } : undefined
+    if (task.status === "completed") toast(task.detail ?? uiText("backgroundTasks.taskTitleFinished", { taskTitle: task.title }), "success", action)
+    else toast(task.error ? uiText("backgroundTasks.taskTitleFailedError", { taskTitle: task.title, error: uiKnown(task.error) }).trim() : uiText("backgroundTasks.taskTitleFailed", { taskTitle: task.title }), "error", action)
   },
 })
 

@@ -1,3 +1,4 @@
+import { known, say } from "../../shared/localize"
 import { ORGANIZATIONS } from "./onboarding-tenant"
 import { randomBytes } from "node:crypto"
 import { isGuid } from "../../shared/security"
@@ -92,8 +93,11 @@ export async function openPackConsent(tenant: string, pack: PermissionPack, open
 
 export function handoffPack(tenant: string, pack: PermissionPack): PackConsentResult {
   const url = buildConsentUrl(tenant, pack, HANDOFF_REDIRECT, randomBytes(32).toString("base64url"))
-  const directory = tenant === ORGANIZATIONS ? "your organization" : `tenant ${tenant}`
-  return { status: "handoff", url, message: `Please review the ${pack.label} permissions for the TenuVault app in ${directory}. If you approve, open this Microsoft consent link, then let me know so I can check the granted permissions in TenuVault.\n\n${url}` }
+  const label = known(pack.label)
+  const message = tenant === ORGANIZATIONS
+    ? say("Please review the {{pack}} permissions for the TenuVault app in your organization. If you approve, open this Microsoft consent link, then let me know so I can check the granted permissions in TenuVault.", { pack: label })
+    : say("Please review the {{pack}} permissions for the TenuVault app in tenant {{tenant}}. If you approve, open this Microsoft consent link, then let me know so I can check the granted permissions in TenuVault.", { pack: label, tenant })
+  return { status: "handoff", url, message: `${message}\n\n${url}` }
 }
 
 type SignInForPack = (tenant: string, pack: PermissionPack, checkOnly: boolean) => Promise<void>

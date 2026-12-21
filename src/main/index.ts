@@ -100,7 +100,10 @@ import { InvalidHostedDocument, SettingsTransfer } from "./settings-transfer/ser
 import { readSettingsFile, writeSettingsFile } from "./settings-transfer/file"
 import { settingsFileName } from "../shared/settings-transfer"
 import { prepareOibReportFile, printHtmlToPdf } from "./report-export"
-import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, nativeTheme, net, Notification, powerMonitor, safeStorage, session, shell } from "electron"
+import { nativeText, setMainLanguage, setupScriptFile } from "./language"
+import { resolveLanguage, sayLocale, type LanguagePreference } from "../shared/localize"
+import { dialog, noticeText } from "./native-dialog"
+import { app, BrowserWindow, clipboard, ipcMain, nativeImage, nativeTheme, net, Notification, powerMonitor, safeStorage, session, shell } from "electron"
 import { createChromiumFetch } from "./chromium-fetch"
 import { ProxyAuth, ProxyPrompts, type ProxyAuthAttempt, type ProxyChallenge } from "./proxy-auth"
 import { basename, dirname, join } from "node:path"
@@ -390,10 +393,16 @@ async function bootstrap(): Promise<void> {
   }
   const notifyAndOpen = (title: string, body: string) => {
     if (!Notification.isSupported()) return
-    const notice = new Notification({ title, body })
+    const notice = new Notification(noticeText({ title, body }))
     notice.on("click", showWindow)
     showBackupNotice(notice)
   }
+  // The saved choice is encrypted, so a store that cannot be opened reports it in the system language.
+  const languageOf = (preference: LanguagePreference = "system") =>
+    preference === "system" ? resolveLanguage(app.getLocale()) : preference
+  const useLanguage = (preference?: LanguagePreference) =>
+    setMainLanguage(languageOf(preference)).catch((error: unknown) => console.warn("[language]", error))
+  await useLanguage()
   const cipher = osCipher()
   const userData = app.getPath("userData")
   // Starting over empties the app store, but the install is not new: it is never asked about setup diagnostics.
@@ -416,7 +425,7 @@ async function bootstrap(): Promise<void> {
   const proxyPrompts = new ProxyPrompts((prompts) => {
     mainWindow?.webContents.send("proxy:prompts", prompts)
     if (prompts.length && !mainWindow?.isVisible() && Notification.isSupported()) {
-      const notice = new Notification({ title: "Your proxy asks TenuVault to sign in", body: "Open TenuVault to enter the proxy credentials." })
+      const notice = new Notification(noticeText({ title: "Your proxy asks TenuVault to sign in", body: "Open TenuVault to enter the proxy credentials." }))
       notice.on("click", () => showWindow())
       notice.show()
     }
@@ -723,6 +732,7 @@ async function bootstrap(): Promise<void> {
 
   // Nightly builds keep following nightlies until the admin switches back to stable.
   const preferences = new Preferences(appStore, { nightlyUpdates: isNightly(app.getVersion()) })
+  await useLanguage(preferences.get().language)
   // Setup diagnostics of new installs that agree to share them, created before anything can finish a
   // backup. An unpackaged build sends only to a test endpoint.
   let diagnostics: SetupDiagnostics | undefined
@@ -826,7 +836,7 @@ async function bootstrap(): Promise<void> {
   const destinations = new Map<string, string>()
   const checkCopyHold = copyHoldAlerts((tenant, shared) => {
     notifyAndOpen("Copies are failing, retention is paused",
-      (tenantProfile(tenant)?.name ?? "This tenant") + " · Open Storage and recovery and review " + (shared ? "Shared administration." : "Secondary copies."))
+      `${tenantProfile(tenant)?.name ?? "This tenant"} · Open Storage and recovery and review ${shared ? "Shared administration." : "Secondary copies."}`)
   })
   const deliverCopies = (tenant: string) => copies.deliver(tenant.toLowerCase()).finally(() => {
     checkCopyHold(tenant, false, copies.status(tenant.toLowerCase()))
@@ -1108,10 +1118,10 @@ async function bootstrap(): Promise<void> {
         if (job.status === "cancelled" || mainWindow?.isFocused() || !Notification.isSupported()) return
         if (localNotified) return
         const tenant = tenantProfile(job.tenantId)?.name ?? "your tenant"
-        const notification = new Notification({
+        const notification = new Notification(noticeText({
           title: job.status === "completed" ? "Drift scan ready" : "Drift scan failed",
-          body: job.status === "completed" ? [`The backups of ${tenant} were compared. Click to review the drift.`, ...comparisonReadNotices(coverage)].join(" ") : job.error ?? "Open TenuVault for details.",
-        })
+          body: job.status === "completed" ? [`The backups of ${tenant} were compared. Click to review the drift.`, ...comparisonReadNotices(coverage)].map(nativeText).join(" ") : job.error ?? "Open TenuVault for details.",
+        }))
         notification.on("click", () => {
           showWindow()
           void mainWindow?.webContents.executeJavaScript(`location.hash = ${JSON.stringify(`/portal/drift?tenant=${job.tenantId}`)}`)
@@ -1410,10 +1420,10 @@ async function bootstrap(): Promise<void> {
   setNativeFrameworkNotifier((job) => {
     if (job.status === "cancelled" || mainWindow?.isFocused() || !Notification.isSupported()) return
     const tenant = tenantProfile(job.tenantId)?.name ?? "your tenant"
-    const notification = new Notification({
+    const notification = new Notification(noticeText({
       title: job.status === "completed" ? `${job.frameworkName} comparison ready` : `${job.frameworkName} comparison failed`,
       body: job.status === "completed" ? `The settings of ${tenant} were compared. Click to review the results.` : job.error ?? "Open TenuVault for details.",
-    })
+    }))
     notification.on("click", () => {
       showWindow()
       void mainWindow?.webContents.executeJavaScript(`location.hash = ${JSON.stringify(`/portal/frameworks/${job.frameworkId}?tenant=${job.tenantId}`)}`)
@@ -1609,7 +1619,7 @@ async function bootstrap(): Promise<void> {
       const next = scheduler.next()
       if (!next) return null
       const name = tenantProfile(next.tenantId)?.name ?? next.tenantId
-      return `${name}, ${next.at.toLocaleString(undefined, { timeZone: next.timeZone, weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", timeZoneName: next.timeZone ? "short" : undefined })}`
+      return `${name}, ${next.at.toLocaleString(sayLocale("") || undefined, { timeZone: next.timeZone, weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", timeZoneName: next.timeZone ? "short" : undefined })}`
     },
     quit: () => {
       quitting = true
@@ -1686,9 +1696,13 @@ async function bootstrap(): Promise<void> {
   })
   handleTrusted("schedules:refusals", (_event, tenantId: unknown) => (typeof tenantId === "string" ? refusals.list(tenantId) : []))
   handleTrusted("preferences:get", () => currentPreferences())
-  handleTrusted("preferences:set", (_event, changes: Partial<AppPreferences>) => {
+  handleTrusted("preferences:set", async (_event, changes: Partial<AppPreferences>) => {
     const { autoUpdateManaged: _managed, ...rest } = changes
     applyPreferences(preferences.set(rest))
+    if (rest.language) {
+      await useLanguage(rest.language)
+      tray.refresh()
+    }
     return currentPreferences()
   })
   // The Backup Reader is set up per tenant in Settings > Background backups. Its setup is offered in installed Windows and macOS builds.
@@ -1880,7 +1894,7 @@ async function bootstrap(): Promise<void> {
       filters: [{ name: "PowerShell script", extensions: ["ps1"] }],
     })
     if (result.canceled || !result.filePath) return { saved: false }
-    await writeSelectedFile(result.filePath, readerSetupScript)
+    await writeSelectedFile(result.filePath, setupScriptFile(readerSetupScript))
     return { saved: true }
   })
   handleTrusted("backupReader:remove", (_event, tenantId: unknown) => {
@@ -2552,7 +2566,7 @@ async function bootstrap(): Promise<void> {
       filters: [{ name: "PowerShell script", extensions: ["ps1"] }],
     })
     if (result.canceled || !result.filePath) return { saved: false }
-    await writeSelectedFile(result.filePath, desktopSetupScript)
+    await writeSelectedFile(result.filePath, setupScriptFile(desktopSetupScript))
     diagnostics?.record({ name: "script_saved" })
     return { saved: true, folder: dirname(result.filePath), fileName: basename(result.filePath) }
   })
@@ -2829,7 +2843,7 @@ async function bootstrap(): Promise<void> {
       const current = (await send({ action: "read" })).status
       if (current.revision !== action.expected || current.pending !== action.pending) throw new Error("Reload shared settings first.")
       const choice = await dialog.showMessageBox(mainWindow!, { type: "warning", title: "Discard pending service copies",
-        message: "Discard " + current.pending + " pending copies for " + id + " and stop shared copies?",
+        message: `Discard ${current.pending} pending copies for ${id} and stop shared copies?`,
         detail: "Primary backups, the shared schedule and delivered objects are kept.",
         buttons: ["Cancel", "Discard and stop"], cancelId: 0, defaultId: 0 })
       return choice.response === 1 ? (await send(action)).status : current
@@ -2862,7 +2876,7 @@ async function bootstrap(): Promise<void> {
       const pending = unfinishedCopies(copies.status(id))
       const offer = !!copies.status(id).lastObject
       const choice = await dialog.showMessageBox(mainWindow!, { type: "warning", title: "Stop secondary copies",
-        message: "Discard " + pending + " pending copies for " + id + "?",
+        message: `Discard ${pending} pending copies for ${id}?`,
         detail: "This removes the encrypted queue from this computer and stops future transfers. Already delivered objects and your primary backups are kept.",
         buttons: ["Cancel", "Discard and stop", ...(offer ? ["Save recovery index first…"] : [])], cancelId: 0, defaultId: 0 })
       if (choice.response === 2) await saveIndex()
@@ -2885,8 +2899,8 @@ async function bootstrap(): Promise<void> {
           : await reviewStoredCopy(folderTarget(randomUUID(), dirname(file!)), basename(file!), backupKeys.existingKeyring(), id, "")
         if ("close" in archive && typeof archive.close === "function") close = archive.close as () => void
         const confirm = async () => (await dialog.showMessageBox(mainWindow!, { type: "warning", title: "Recover secondary copy",
-          message: "Import " + archive.backupId + " to encrypted local storage?",
-          detail: "Captured " + new Date(parseBackupName(archive.backupId)!.timestamp).toLocaleString() + "\nTenant " + id + "\n" + archive.count + " snapshots. This does not change Microsoft Intune." + ("path" in archive ? " Import reads the archive a second time and may incur storage transfer costs." : ""),
+          message: `Import ${archive.backupId} to encrypted local storage?`,
+          detail: `Captured ${new Date(parseBackupName(archive.backupId)!.timestamp).toLocaleString(sayLocale("") || undefined)}\nTenant ${id}\n${archive.count} snapshots. This does not change Microsoft Intune.${"path" in archive ? " Import reads the archive a second time and may incur storage transfer costs." : ""}`,
           buttons: ["Cancel", "Import locally"], defaultId: 0, cancelId: 0 })).response === 1
         if ("path" in archive) {
           if (await confirm()) {
@@ -2909,12 +2923,12 @@ async function bootstrap(): Promise<void> {
     } else if (action.action === "s3") location = checkedS3(action.location)
     else if (action.action !== "disable") throw new Error("Invalid destination")
     const label = !location ? "Existing copies will be kept." : location.kind === "folder" ? location.root :
-      "s3://" + location.bucket + "/" + location.prefix + "\nRegion " + location.region + " · AWS account " + location.owner + (location.kmsKey ? "\n" + location.kmsKey : "")
+      `s3://${location.bucket}/${location.prefix}\n${nativeText(`Region ${location.region} · AWS account ${location.owner}`)}${location.kmsKey ? `\n${location.kmsKey}` : ""}`
     const current = copies.status(id)
     const offer = current.lastObject && current.location && (!location || !sameCopyLocation(current.location, location))
     const consent = await dialog.showMessageBox(mainWindow!, { type: "warning", title: "Secondary backup destination",
       message: location ? "Send encrypted copies of future complete backups here?" : "Stop sending secondary copies?",
-      detail: "Tenant " + id + "\n" + label + (location ? "\nCreates a small .check file to verify write and read access." : ""), buttons: ["Cancel", location ? "Enable copies" : "Stop copies", ...(offer ? ["Save recovery index first…"] : [])], defaultId: 0, cancelId: 0 })
+      detail: [`Tenant ${id}`, label, ...(location ? ["Creates a small .check file to verify write and read access."] : [])].map(nativeText).join("\n"), buttons: ["Cancel", location ? "Enable copies" : "Stop copies", ...(offer ? ["Save recovery index first…"] : [])], defaultId: 0, cancelId: 0 })
     if (consent.response === 2) await saveIndex()
     if (consent.response === 1) {
       if (engine.liveRuns(id).length) throw new Error("Wait for this backup to finish.")
@@ -3715,12 +3729,12 @@ function createWindow(schedule?: string): void {
     mainWindow?.hide()
     if (!toldAboutTray && Notification.isSupported()) {
       toldAboutTray = true
-      new Notification({
+      new Notification(noticeText({
         title: "TenuVault is still running",
         body: closedAppBackupsActive
           ? "Scheduled backups keep running even after you quit TenuVault."
           : "Scheduled backups keep running while TenuVault runs in the tray. Quit TenuVault from its tray icon.",
-      }).show()
+      })).show()
     }
   })
 

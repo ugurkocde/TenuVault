@@ -451,9 +451,9 @@ async function rollbackGroupBlockers(graph: GraphCall, tenant: string, assignmen
   if (groups.some((group) => group.state === "unknown")) blockers.push(permissionMessage)
   const missing = groups.filter((group) => group.state === "missing").map((group) => group.id)
   if (missing.length) {
-    const subject = missing.length === 1 ? "1 group" : `${missing.length} groups`
-    const verb = missing.length === 1 ? "exists" : "exist"
-    blockers.push(`${subject} this policy was assigned to before no longer ${verb} in ${tenant}: ${missing.join(", ")}. Restore any recoverable groups in Entra (eligible groups keep their ID for 30 days), or restore this policy and its assignments manually.`)
+    blockers.push(missing.length === 1
+      ? `1 group this policy was assigned to before no longer exists in ${tenant}: ${missing[0]}. Restore any recoverable groups in Entra (eligible groups keep their ID for 30 days), or restore this policy and its assignments manually.`
+      : `${missing.length} groups this policy was assigned to before no longer exist in ${tenant}: ${missing.join(", ")}. Restore any recoverable groups in Entra (eligible groups keep their ID for 30 days), or restore this policy and its assignments manually.`)
   }
   for (const group of groups) {
     if (group.state === "unassignable") blockers.push(`Intune cannot assign "${group.name ?? group.id}": it is a distribution list.`)

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto"
 import { Notification, type BrowserWindow } from "electron"
 import { backupToastArgument, backupToastXml } from "../../shared/backup-toast"
 import type { BackupRefusal } from "../../shared/ipc"
+import { noticeText } from "../native-dialog"
 import { isGuid } from "../../shared/security"
 
 export function backupTenantLabel(tenant: { name?: string; domain?: string }): string {
@@ -29,12 +30,12 @@ export function notifyBackupFailure(
   useProtocol = false,
 ): void {
   if (!Notification.isSupported()) return
-  const title = `${trigger === "tray" ? "Tray" : "Scheduled"} backup of ${backupTenantLabel(tenant)} failed`
+  const { title, body } = noticeText({ title: `${trigger === "tray" ? "Tray" : "Scheduled"} backup of ${backupTenantLabel(tenant)} failed`, body: message })
   const toastId = useToastActivator ? randomUUID() : undefined
   const notification = new Notification({
     title,
-    body: message,
-    ...(toastId && { toastXml: backupToastXml(title, message, backupToastArgument(tenant.tenantId, toastId), useProtocol) }),
+    body,
+    ...(toastId && { toastXml: backupToastXml(title, body, backupToastArgument(tenant.tenantId, toastId), useProtocol) }),
   })
   notification.on("click", () => openSchedule(tenant.tenantId, toastId))
   display(notification)

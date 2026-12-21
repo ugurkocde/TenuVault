@@ -5,6 +5,7 @@
  * task whose key is already running is a no-op, so a page revisited mid-task joins the running
  * task instead of starting a second one.
  */
+import { uiText } from "@desktop/lib/i18n"
 export type BackgroundTaskStatus = "running" | "completed" | "failed"
 
 export interface BackgroundTask {
@@ -142,7 +143,7 @@ export function createBackgroundTaskStore(options: {
         (error: unknown) => {
           const current = tasks.find((task) => task.id === key)
           if (!current || current.status !== "running") return
-          const message = error instanceof Error ? error.message : "The task failed."
+          const message = error instanceof Error ? error.message : uiText("backgroundTaskStore.theTaskFailed")
           finish({ ...current, status: "failed", detail: message, error: message, finishedAt: now() })
         },
       )

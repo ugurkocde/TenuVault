@@ -21,6 +21,11 @@ const state = vi.hoisted(() => ({
   selectTenant: vi.fn(),
   plan: null as string | null,
 }))
+// The click test inspects the element tree directly, outside a React render.
+vi.mock("@desktop/lib/i18n", async (original) => {
+  const module = await original<typeof import("../src/renderer/lib/i18n")>()
+  return { ...module, useUiText: () => module.uiText }
+})
 vi.mock("react", async (original) => ({
   ...await original<typeof import("react")>(),
   useEffect: () => undefined,

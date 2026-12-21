@@ -1,3 +1,4 @@
+import type { LanguagePreference } from "./localize"
 import type { HostedSettingsBridge } from "./hosted-settings"
 import type { AzureStorageAccount } from "./azure-discovery"
 import type { PackConsentAction, PackConsentPlan, PackConsentResult } from "./pack-consent"
@@ -393,6 +394,8 @@ export interface AppPreferences {
   autoUpdate: boolean
   /** Follow nightly prereleases instead of stable releases. Defaults to on for nightly builds. */
   nightlyUpdates: boolean
+  /** Language of dialogs, notifications, the tray and reports. The window keeps its own copy to start in it. */
+  language?: LanguagePreference
   /** ISO timestamp of the last dismissal of the Community notice on this machine. */
   communityBannerDismissedAt?: string
   /** ISO timestamp of the last dismissal of a trial reminder on this machine. */
