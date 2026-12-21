@@ -537,7 +537,7 @@ export async function sendReport(
   const pdfAvailable = Boolean(deps.printPdf)
   let result: SendResult
   try {
-    const graph = await deps.graph(tenantId)
+    const graph = await deps.graph(tenantId, { person: true })
     const resolved = await resolveRecipients(graph, { recipients })
     if ("error" in resolved) {
       result = { at, ok: false, recipients: 0, attachment: null, error: resolved.error, automatic: options.automatic }

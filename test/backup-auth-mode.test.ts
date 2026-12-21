@@ -104,7 +104,7 @@ describe("backup auth mode", () => {
 
     expect(manual.id).not.toBe(scheduled.id)
     expect(manual.status).toBe("Failed")
-    expect(manual.exception).toBe("A scheduled backup with the Backup Reader is running for this tenant. Wait for it to finish, then try again.")
+    expect(manual.exception).toBe("A backup with the Backup Reader is running for this tenant. Wait for it to finish, then try again.")
     release()
     await engine.waitForJob(scheduled)
   })

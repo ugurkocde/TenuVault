@@ -275,10 +275,12 @@ function TenantServices({ tenantId, clientId, name, active }: { tenantId: string
     {error && <p role="alert" className="text-sm text-red-700">{ui("settings.connectionHealthCouldNotBe", { error: uiKnown(error) })}</p>}
     {report && active && <>
       <div className="grid gap-2 sm:grid-cols-3">
-        <SignInState label={ui("settings.microsoftGraphSignIn")} state={report.graph} />
+        {report.readsAsApp
+          ? <div className="min-w-0 rounded-xl bg-muted p-3"><h3 className="text-sm font-medium text-gray-900">{ui("settings.microsoftGraphSignIn")}</h3><p className="mt-1 text-xs text-gray-600">{ui("settings.appSignInIsOnThis")}</p></div>
+          : <SignInState label={ui("settings.microsoftGraphSignIn")} state={report.graph} />}
         <div className="min-w-0 rounded-xl bg-muted p-3"><h3 className="text-sm font-medium text-gray-900">{ui("settings.backupReader")}</h3>
           <p className="mt-1 text-xs text-gray-600">{ui(READER_HEALTH_TEXT[report.reader.state])}</p>
-          {report.reader.notAfter && <p className="mt-1 text-xs text-gray-500">{report.reader.daysLeft !== undefined
+          {report.reader.notAfter && !report.reader.notAfter.startsWith("9999") && <p className="mt-1 text-xs text-gray-500">{report.reader.daysLeft !== undefined
             ? ui("settings.certificateExpiresNotAfterCount", { notAfter: healthDate(report.reader.notAfter), count: report.reader.daysLeft })
             : ui("settings.certificateExpiresNotAfter", { notAfter: healthDate(report.reader.notAfter) })}</p>}
           {report.reader.code && <p className="mt-1 text-xs text-gray-600">{report.reader.code}{report.reader.link && <>: <a className="underline" href={report.reader.link} target="_blank" rel="noreferrer">{ui("settings.microsoftsDescription")}</a></>}</p>}

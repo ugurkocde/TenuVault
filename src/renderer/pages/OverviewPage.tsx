@@ -153,7 +153,7 @@ export default function OverviewPage() {
                   <p className="truncate text-sm text-gray-500">{tenant.domain || tenantId}</p>
                 </button>
                 <div className="flex shrink-0 items-center gap-2">
-                  {account ? <Chip tone="success">{ui("overview.signedIn")}</Chip> : accountsError ? <Chip tone="warning">{ui("overview.signInUnknown")}</Chip> : <Chip tone="warning">{ui("common.notSignedIn")}</Chip>}
+                  {account?.app ? <Chip tone="success">{ui("settings.appSignIn")}</Chip> : account ? <Chip tone="success">{ui("overview.signedIn")}</Chip> : accountsError ? <Chip tone="warning">{ui("overview.signInUnknown")}</Chip> : <Chip tone="warning">{ui("common.notSignedIn")}</Chip>}
                   <RoundIconButton icon={ArrowUpRight} label={ui("overview.openTheDashboardOfTenant", { tenantName: tenant.name })} onClick={() => open(tenant)} />
                 </div>
               </div>
@@ -163,7 +163,7 @@ export default function OverviewPage() {
                 <Fact label={ui("overview.account")}>
                   <span className="flex items-center gap-2">
                     <KeyRound className="h-4 w-4 shrink-0 text-gray-400" />
-                    {account ? <span className="truncate">{account.username}</span> : accountsError ? <span className="text-gray-500">{ui("overview.signInCouldNotBe")}</span> : <span className="text-gray-500">{ui("overview.noAdministratorSignedIn")}</span>}
+                    {account?.app ? <span>{ui("overview.readOnlyApp")}</span> : account ? <span className="truncate">{account.username}</span> : accountsError ? <span className="text-gray-500">{ui("overview.signInCouldNotBe")}</span> : <span className="text-gray-500">{ui("overview.noAdministratorSignedIn")}</span>}
                   </span>
                 </Fact>
                 <Fact label={ui("common.license")}>

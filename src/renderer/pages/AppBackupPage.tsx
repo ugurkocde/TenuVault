@@ -146,7 +146,7 @@ export function SourceWorkspace({ tenant }: { tenant: string }) {
     setDeviceBusy(true); setDevice(null); setDeviceError("")
     try {
       if (platform !== "win32") return
-      if (signIn && !(await bridge.auth.accounts()).some(account => account.tenantId.toLowerCase() === tenant.toLowerCase())) await bridge.appSources.signIn(tenant)
+      if (signIn && !(await bridge.auth.accounts()).some(account => !account.app && account.tenantId.toLowerCase() === tenant.toLowerCase())) await bridge.appSources.signIn(tenant)
       if (!alive.current) return
       const value = await bridge.appSources.deviceStatus(tenant)
       if (alive.current) setDevice(value)

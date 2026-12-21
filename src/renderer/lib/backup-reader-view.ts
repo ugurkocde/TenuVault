@@ -22,11 +22,14 @@ export function readerView(state: BackupReaderState | null, now = Date.now()) {
   // A renewal or another computer's certificate goes onto the same app registration. The script sets
   // exactly the permissions it is given, so the command asks for the ones the reader has. A first
   // setup asks for the services the tenant backs up.
-  const command = verified
+  const managed = reader?.credential === "managedIdentity"
+  const command = managed
+    ? `./New-TenuVaultBackupReader.ps1 -ManagedIdentityObjectId ${reader.principalId}${verified ? readerScriptArguments(reader.verifiedRoles ?? []) : state?.setupArguments ?? ""}`
+    : verified
     ? `./New-TenuVaultBackupReader.ps1 -CertificatePath <exported .cer> -AppId ${reader.clientId}${readerScriptArguments(reader.verifiedRoles ?? [])}`
     : `./New-TenuVaultBackupReader.ps1 -CertificatePath <exported .cer>${state?.setupArguments ?? ""}`
   const excluded = (reader?.excludedTypes ?? []).map((folder) => typeForFolder(folder)?.label ?? folder)
-  return { reader, verified, waiting, daysLeft, expiry, command, excluded, roleChange: roleChangeNotice(reader), storageAccountName: state?.storageAccountName, canAct: !!state?.supported && !!state.available }
+  return { reader, verified, waiting, managed, daysLeft, expiry, command, excluded, roleChange: roleChangeNotice(reader), storageAccountName: state?.storageAccountName, canAct: !!state?.supported && !!state.available }
 }
 
 /**
@@ -69,6 +72,16 @@ export function readerEntraRequest(command: string, renewal: boolean): string {
   ].join("\n")
 }
 
+/** The request for the Entra administrator who assigns the read permissions to a computer's managed identity. */
+export function readerIdentityRequest(command: string): string {
+  return [
+    uiText("backupReaderView.pleaseAssignTheTenuvaultBackup"),
+    uiText("backupReaderView.runCommandAddIncludedevicecategoriesOr", { command }),
+    uiText("backupReaderView.theScriptAssignsReadOnly"),
+    uiText("backupReaderView.detailsAndThePermissionList", { url: READER_GUIDE_URL }),
+  ].join("\n")
+}
+
 /** A ready-to-send request for the Azure administrator who grants the write-without-delete storage role. */
 export function readerAzureRequest(storageCommand: string, storageAccountName: string | undefined): string {
   return [
@@ -85,6 +98,9 @@ export function readerAzureRequest(storageCommand: string, storageAccountName: s
 export function readerErrorGuidance(message: string): { hint: string; url: string; label: string } {
   const text = message.toLowerCase()
   const guidance = new Set((message.toUpperCase().match(/AADSTS\d+/g) ?? []).map(code => signInErrorRow(code)?.readerGuidance))
+  if (text.includes("managed identity") || text.includes("azure arc")) {
+    return { hint: uiText("backupReaderView.newPermissionsOfAManaged"), url: `${READER_GUIDE_URL}#use-a-managed-identity`, label: uiText("backupReaderView.openTheManagedIdentitySteps") }
+  }
   if (guidance.has("certificate") || text.includes("does not know this certificate")) {
     return { hint: uiText("backupReaderView.theCertificateIsNotOn"), url: `${READER_GUIDE_URL}#troubleshooting`, label: uiText("backupReaderView.openTroubleshooting") }
   }

@@ -8,6 +8,7 @@ module.exports = async function signCaptureHelper(context) {
     ["managed backup service", join(context.appOutDir, "resources", "managed", "TenuVault.Service.exe")],
     ["managed backup installer", join(context.appOutDir, "resources", "managed", "Install-TenuVaultService.ps1")],
     ["capture helper", join(context.appOutDir, "resources", "app-backup", "TenuVault.Capture.exe")],
+    ["certificate helper", join(context.appOutDir, "resources", "certificates", "TenuVault.Certificates.exe")],
     ["MCP stdio bridge", join(context.appOutDir, "resources", "mcp", "tenuvault-mcp.exe")],
     ["MCP device verifier", join(context.appOutDir, "resources", "mcp", "tenuvault-verify.exe")],
   ]

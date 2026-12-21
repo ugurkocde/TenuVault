@@ -464,6 +464,8 @@ export function TenantSettings({ active }: { active: boolean }) {
 
   const refresh = () => void bridge.auth.accounts().then(setAccounts)
   useEffect(refresh, [])
+  // With app sign-in, an administrator's sign-in ends by itself while this page is open.
+  useEffect(() => bridge.auth.onAccountsChanged(refresh), [])
 
   const signIn = async (tenant: Tenant) => {
     const { tenantId, appId } = tenant.credentials!
@@ -522,7 +524,7 @@ export function TenantSettings({ active }: { active: boolean }) {
                   <div className="min-w-0 flex-1">
                     <p className="truncate font-medium text-gray-900">{tenant.name}</p>
                     <p className="truncate text-xs text-gray-500">
-                      {!hasClientId ? ui("settings.signInMethodRequired") : account ? ui("common.signedInAsUsername", { username: account.username }) : ui("common.notSignedIn")} · {ui("settings.backupsStorage", { storage: uiKnown(storageLabel(tenant.resources?.storageAccountName)) })}
+                      {!hasClientId ? ui("settings.signInMethodRequired") : account?.app ? ui("settings.appSignInNoAdministrator") : account ? ui("common.signedInAsUsername", { username: account.username }) : ui("common.notSignedIn")} · {ui("settings.backupsStorage", { storage: uiKnown(storageLabel(tenant.resources?.storageAccountName)) })}
                     </p>
                     {tenant.credentials && <TenantConnectionSettings
                       key={tenantId}
@@ -533,11 +535,12 @@ export function TenantSettings({ active }: { active: boolean }) {
                         updateTenant(tenant.id, { credentials: { ...tenant.credentials!, appId } })
                         refresh()
                       }}
+                      onAccountsChanged={refresh}
                     />}
                   </div>
                   {hasClientId && <Button variant="outline" size="sm" onClick={() => void signIn(tenant)} disabled={busy === tenantId || !tenant.credentials}>
                     {busy === tenantId && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                    {account ? ui("settings.signInAgain") : ui("common.signIn")}
+                    {account?.app ? ui("settings.signInAsAdministrator") : account ? ui("settings.signInAgain") : ui("common.signIn")}
                   </Button>}
                   <Button variant="ghost" size="sm" onClick={() => { setChoice(null); setStorageDraft(null); setEditing(tenant) }} disabled={!tenant.credentials}>
                     {ui("settings.changeStorage")}

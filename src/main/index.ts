@@ -107,7 +107,7 @@ import { app, BrowserWindow, clipboard, ipcMain, nativeImage, nativeTheme, net, 
 import { createChromiumFetch } from "./chromium-fetch"
 import { ProxyAuth, ProxyPrompts, type ProxyAuthAttempt, type ProxyChallenge } from "./proxy-auth"
 import { basename, dirname, join } from "node:path"
-import type { ApiRequest, AppPreferences, ScheduleInput } from "../shared/ipc"
+import type { ApiRequest, AppPreferences, ScheduleInput, SignedInAccount } from "../shared/ipc"
 import { BACKUP_RUN_RECORD_FILE, INTERNAL_API_ORIGIN, LOCAL_STORAGE_PREFIX, RESOURCE_SCOPES, localStorageAccountName } from "../shared/constants"
 import { captureDownloadAudit, createAuditRecorder } from "./api/audit"
 import { setAuditOutboxStore } from "../portal/lib/audit/outbox"
@@ -116,7 +116,7 @@ import { createBridgedFetch } from "./api/fetch-bridge"
 import { rejectProxyAuthResponses, withNetworkErrors } from "./api/network-error"
 import { ApiHost } from "./api/host"
 import { routes } from "./api/routes"
-import { isFreshIdToken, AuthManager, isResourceScope, requireOwnReauthenticationClient, SignInRequiredError } from "./auth/msal"
+import { isFreshIdToken, AuthManager, isResourceScope, requireOwnReauthenticationClient } from "./auth/msal"
 import { TenantConnections } from "./auth/tenant-connections"
 import { buildPackReviewPlan, createRestoreAccessRefresh, createRestorePackVerification } from "./auth/restore-access-refresh"
 import { ConnectionCapabilities } from "./auth/connection-capabilities"
@@ -143,6 +143,11 @@ import { copyVerifiedBackups, copyLabBackups, guardLabBackupWrites, isStableBack
 import { legacyAzureReader, legacyRecoveryFingerprint, registerStorageToken } from "./storage/azure-seal"
 import { createArmCaller } from "./azure/arm"
 import { BackupReaderService, readerConfidenceRead } from "./auth/backup-reader"
+import { tokenRouting } from "./auth/token-routing"
+import { AppSignIn, SWEEP_MS } from "./auth/app-sign-in"
+import { certificateHelper, listWindowsCertificates, signWithWindowsCertificate } from "./auth/windows-certificates"
+import { managedIdentityTokens } from "./auth/managed-identity"
+import { ADMINISTRATOR_NEEDED, APP_SIGN_IN_NAME, administratorTargets, type ReaderCredentialChoice } from "../shared/app-sign-in"
 import { readerSetupArguments } from "../shared/services/manifest"
 // The same setup script the docs site downloads and the card copies, bundled so Save writes it exactly.
 import readerSetupScript from "../../resources/New-TenuVaultBackupReader.ps1?raw"
@@ -447,14 +452,21 @@ async function bootstrap(): Promise<void> {
     return savedProxyAuth.list()
   })
 
+  // App sign-in: tenants that read with their Backup Reader instead of an admin's session. Set once the reader exists.
+  let appSignIn: AppSignIn | undefined
+  const readsWithApp = (tenantId: string) => appSignIn?.active(tenantId) === true
   let onHostedSignOut: ((tenantId: string) => void) | undefined
   let onMcpSignOut: ((tenantId: string) => void) | undefined
   const notifyAccountChange = (tenantId: string) => {
     // Sign-out removes the account before MSAL finishes clearing its cache. Invalidate all pending
     // observations now, including the reader's, even when that later cache operation fails.
     if (!accounts.get(tenantId)) {
-      health.signedOut(tenantId)
-      onMcpSignOut?.(tenantId)
+      // With app sign-in on, reading goes on without the admin, for this window and for MCP clients.
+      if (readsWithApp(tenantId)) health.connectionsChanged(tenantId)
+      else {
+        health.signedOut(tenantId)
+        onMcpSignOut?.(tenantId)
+      }
       onHostedSignOut?.(tenantId)
     } else health.connectionsChanged(tenantId)
     mainWindow?.webContents.send("auth:accountsChanged", tenantId)
@@ -537,7 +549,7 @@ async function bootstrap(): Promise<void> {
 
   // Every tenant is licensed on its own: its first use activates it with the licensing
   // service (see license/service.ts), later uses verify the cached token offline.
-  const signedInTenants = () => auth.accounts().map((account) => account.tenantId)
+  const signedInTenants = () => [...new Set([...auth.accounts().map((account) => account.tenantId), ...connectedTenantIds().map((id) => id.toLowerCase()).filter(readsWithApp)])]
   const currentLicenseStatus = () => {
     const status = license.status(signedInTenants())
     announceCommunityChoice(appStore, Boolean(status.communityChoicePendingTenantIds?.length), () => {
@@ -647,21 +659,32 @@ async function bootstrap(): Promise<void> {
 
   // Background requests never open a sign-in window; the renderer shows a prompt instead.
   const lastPrompt = new Map<string, number>()
-  const tokenFor = async (tenantId: string, clientId: string, scope: string, forceRefresh = false) => {
-    try {
-      const token = await auth.getAccessToken(tenantId, clientId, scope, forceRefresh)
-      if (scope.includes("storage.azure.com")) registerStorageToken(token.accessToken, tenantId)
-      return token
-    } catch (error) {
-      if (error instanceof SignInRequiredError) {
-        const key = tenantId.toLowerCase()
-        if (Date.now() - (lastPrompt.get(key) ?? 0) > 3000) {
-          lastPrompt.set(key, Date.now())
-          mainWindow?.webContents.send("auth:signInRequired", { tenantId, clientId, message: error.prompt, scope: error.scope })
-        }
-      }
-      throw error
-    }
+  const askForSignIn = (tenantId: string, clientId: string, message: string, scope: string) => {
+    const key = tenantId.toLowerCase()
+    if (Date.now() - (lastPrompt.get(key) ?? 0) <= 3000) return
+    lastPrompt.set(key, Date.now())
+    mainWindow?.webContents.send("auth:signInRequired", { tenantId, clientId, message, scope })
+  }
+  const { administratorToken, appToken, personToken, readingAsApp, tokenFor } = tokenRouting({
+    administrator: (tenantId, clientId, scope, forceRefresh) => auth.getAccessToken(tenantId, clientId, scope, forceRefresh),
+    signedIn: (tenantId) => accounts.get(tenantId) !== null,
+    readsWithApp,
+    reader: (tenantId) => {
+      const profile = tenantProfile(tenantId)
+      return profile && backupReader.tokens({ tenantId, clientId: profile.clientId, storageAccountName: profile.storageAccountName, trigger: "manual" })
+    },
+    used: (tenantId) => appSignIn?.used(tenantId),
+    askForSignIn: (tenantId, clientId, message, scope) => askForSignIn(tenantId, clientId, message, scope),
+    registerStorageToken,
+  })
+  /** The app registration a tenant's requests name: the admin's sign-in, or with app sign-in the tenant's own. */
+  const connectedClient = (tenantId: string) => accounts.get(tenantId)?.clientId ?? (readsWithApp(tenantId) ? tenantProfile(tenantId)?.clientId : undefined)
+  /** Who acts in a tenant: the signed-in admin, or the app where nobody is signed in. */
+  const actingAccount = (tenantId: string) => {
+    const account = accounts.get(tenantId)
+    if (account || !readsWithApp(tenantId)) return account
+    const clientId = backupReader.status(tenantId)!.clientId
+    return { tenantId: tenantId.toLowerCase(), clientId, username: `app:${clientId}`, name: APP_SIGN_IN_NAME }
   }
 
   const bridgedFetch = createBridgedFetch({
@@ -681,15 +704,15 @@ async function bootstrap(): Promise<void> {
   globalThis.fetch = bridgedFetch
   bridgedFetchImpl = bridgedFetch
   setNativeFrameworkAuthorization(async tenantId => {
-    if (!accounts.get(tenantId)) throw new Error("Sign in to this tenant before opening framework history.")
+    if (!connectedClient(tenantId)) throw new Error("Sign in to this tenant before opening framework history.")
     return license.requireEntitlement(tenantId)
   })
   const moduleSettings = new ModuleSettings(appStore)
   setRestoreJournalAuthorization(async (tenantId) => {
-    const account = accounts.get(tenantId)
-    if (!account) throw new Error("Sign in to this tenant before opening restore history.")
+    const clientId = connectedClient(tenantId)
+    if (!clientId) throw new Error("Sign in to this tenant before opening restore history.")
     await license.requireEntitlement(tenantId)
-    const token = await tokenFor(tenantId, account.clientId, "https://graph.microsoft.com/.default", true)
+    const token = await tokenFor(tenantId, clientId, "https://graph.microsoft.com/.default", true)
     // One small read of a service the tenant backs up: Intune when it is on, as before.
     await requireServiceAccess(moduleSettings.selection(tenantId), (path) => bridgedFetch(`https://graph.microsoft.com/beta/${path}`, {
       headers: { Authorization: `Bearer ${token.accessToken}` }, signal: AbortSignal.timeout(15_000),
@@ -701,14 +724,14 @@ async function bootstrap(): Promise<void> {
     const account = accounts.get(tenant)
     if (!account) throw new Error("Sign in to this tenant before restoring identity policies.")
     await license.requireEntitlement(tenant)
-    const token = await tokenFor(tenant, account.clientId, "https://graph.microsoft.com/.default", true)
+    const token = await administratorToken(tenant, account.clientId, "https://graph.microsoft.com/.default", true)
     return restoreSignIn(tenant, account, token)
   }
   // Read-only reconciliation of previously saved directory pages stays available after a plan ends.
   const directoryReconcileConnection = async (tenant: string) => {
     const account = accounts.get(tenant)
     if (!account) throw new Error("Sign in to this tenant before confirming saved directory restores.")
-    const token = await tokenFor(tenant, account.clientId, "https://graph.microsoft.com/.default", true)
+    const token = await administratorToken(tenant, account.clientId, "https://graph.microsoft.com/.default", true)
     return restoreSignIn(tenant, account, token)
   }
   // An in-place update needs the plan feature at execution as well, whatever the request said.
@@ -771,7 +794,13 @@ async function bootstrap(): Promise<void> {
   const failedAttempts = new FailedAttemptLog(appStore)
   const runHistory = new BackupRunHistory(appStore)
   // Reader credentials stay in the backup engine and its audit delivery, outside delegated sign-in.
+  const certificateStore = certificateHelper(app.isPackaged ? join(process.resourcesPath, "certificates", "TenuVault.Certificates.exe")
+    : join(app.getAppPath(), "out", "helper", "TenuVault.Certificates.exe"))
   const backupReader = new BackupReaderService(tokenStore, {
+    sources: {
+      sign: (certificate, data, padding) => signWithWindowsCertificate(certificateStore, certificate, data, padding),
+      managedIdentity: managedIdentityTokens(),
+    },
     fetch: bridgedFetch, services: tenantId => moduleSettings.selection(tenantId),
     connectionChanged: (tenantId) => health.connectionsChanged(tenantId),
     bindToken: (tenant, client, scope, token, expiresOn) => capabilities.bindReaderToken(tenant, client, scope, token, expiresOn),
@@ -779,6 +808,22 @@ async function bootstrap(): Promise<void> {
   const readerScheduled = (tenantId: string) => {
     const plan = license.plan(tenantId)
     return Boolean(plan && allows(plan, "backupReader") && !connections.needsSignInMethod(tenantId))
+  }
+  appSignIn = new AppSignIn({
+    store: appStore,
+    ready: (tenantId) => {
+      const reader = readerScheduled(tenantId) ? backupReader.status(tenantId) : null
+      return reader?.state === "verified" && Date.parse(reader.notAfter) > Date.now()
+    },
+    account: (tenantId) => accounts.get(tenantId),
+    signOut: (tenantId) => auth.signOut(tenantId),
+    changed: () => pushLicense(),
+  })
+  /** Turns app sign-in off. Without an admin, the tenant is signed out from now on, for the window and for MCP clients. */
+  const leaveAppSignIn = (tenantId: string) => {
+    if (!appSignIn!.enabled(tenantId)) return
+    appSignIn!.disable(tenantId)
+    if (!accounts.get(tenantId)) notifyAccountChange(tenantId)
   }
   // Connection health: what the token checks and the backup runs of each tenant observed, and what
   // that adds up to. A check asks Microsoft for a new token without any window, so it goes straight
@@ -797,6 +842,7 @@ async function bootstrap(): Promise<void> {
       return reader && { clientId: reader.clientId, credential: backupReader.connectionIdentity(tenantId)!, facts: { state: reader.state, notAfter: reader.notAfter, verifiedAt: reader.verifiedAt, verifiedRoles: reader.verifiedRoles, roleChange: reader.roleChange } }
     },
     readerScheduled,
+    readsAsApp: readsWithApp,
     // A new token of the Backup Reader, asked for the way a scheduled backup does: only on a plan
     // that includes the reader, and after the license check. A tenant without either is not asked.
     readerToken: async (tenantId) => {
@@ -809,7 +855,7 @@ async function bootstrap(): Promise<void> {
     changed: (tenantId) => mainWindow?.webContents.send("health:changed", tenantId),
   })
   const backupAuditActor = (tenantId: string) => {
-    const account = accounts.get(tenantId)
+    const account = actingAccount(tenantId)
     return { id: account?.username ?? "unknown", email: account?.username ?? "", name: account?.name ?? account?.username ?? "Unknown user" }
   }
   const copies = new DesktopCopies({
@@ -864,6 +910,7 @@ async function bootstrap(): Promise<void> {
     graphGrant: token => capabilities.graphGrant(token),
     wizardConnection: tenant => connections.get(tenant)?.origin === "wizard",
     services: (tenantId) => moduleSettings.selection(tenantId),
+    readsAsApp: readingAsApp,
     unattendedTokens: (request) => {
       if (!readerScheduled(request.tenantId)) return null
       const reader = backupReader.tokens(request)
@@ -947,9 +994,9 @@ async function bootstrap(): Promise<void> {
 
   const scopes = new BackupScopes(appStore)
   const signedInClient = (tenantId: string) => {
-    const account = accounts.get(tenantId)
-    if (!account) throw new Error("Sign in to this tenant first.")
-    return account.clientId
+    const clientId = connectedClient(tenantId)
+    if (!clientId) throw new Error("Sign in to this tenant first.")
+    return clientId
   }
   const featureDeps: FeatureDeps = {
     records,
@@ -964,12 +1011,14 @@ async function bootstrap(): Promise<void> {
       const account = accounts.get(tenantId)
       return account ? { id: account.username, name: account.name || account.username } : null
     },
+    reads: readsWithApp,
     // Graph and the app's own routes; a rollback may use them under recovery authorization.
     ...featureAccess({
       license,
       records,
       signedInClient,
       tokenFor,
+      personToken,
       fetch: bridgedFetch,
       dispatch: (request) => host.dispatch(request),
       tenantProfile: (tenantId) => tenantProfile(tenantId),
@@ -995,7 +1044,7 @@ async function bootstrap(): Promise<void> {
       } catch {
         return { status: "error", message: "The backup storage account name is not valid, so the watcher heartbeat was not read." }
       }
-      const token = (await tokenFor(tenantId, profile.clientId, "https://storage.azure.com/.default")).accessToken
+      const token = (await personToken(tenantId, profile.clientId, "https://storage.azure.com/.default")).accessToken
       const response = await bridgedFetch(`https://${profile.storageAccountName}.blob.core.windows.net/tenuvault-notification-state/heartbeat.json`, {
         headers: { authorization: `Bearer ${token}`, "x-ms-version": "2021-12-02" },
         signal: AbortSignal.timeout(15_000),
@@ -1029,7 +1078,7 @@ async function bootstrap(): Promise<void> {
       } catch {
         return { status: "error", message: "The backup storage account name is not valid, so the watcher alerts were not written." }
       }
-      const token = (await tokenFor(tenantId, profile.clientId, "https://storage.azure.com/.default")).accessToken
+      const token = (await personToken(tenantId, profile.clientId, "https://storage.azure.com/.default")).accessToken
       const response = await bridgedFetch(`https://${profile.storageAccountName}.blob.core.windows.net/tenuvault-notification-state/alerts.json`, {
         method: "PUT",
         headers: { authorization: `Bearer ${token}`, "x-ms-version": "2021-12-02", "x-ms-blob-type": "BlockBlob", "content-type": "application/json; charset=utf-8" },
@@ -1130,8 +1179,19 @@ async function bootstrap(): Promise<void> {
       })()
     },
   })
+  // With app sign-in on, a change asks for the admin before anything of it starts.
+  const checkAdministrator = async (request: Request): Promise<Response | null> => {
+    if (request.method !== "POST") return null
+    const body: unknown = await request.clone().json().catch(() => null)
+    if (!body || typeof body !== "object" || Array.isArray(body)) return null
+    const tenant = administratorTargets(new URL(request.url).pathname.replace(/\/$/, ""), body as Record<string, unknown>).find(id => readsWithApp(id) && !accounts.get(id))
+    if (!tenant) return null
+    askForSignIn(tenant, tenantProfile(tenant)?.clientId ?? "", ADMINISTRATOR_NEEDED, RESOURCE_SCOPES.graph)
+    return Response.json({ error: ADMINISTRATOR_NEEDED }, { status: 401 })
+  }
   const host: ApiHost = new ApiHost({
     bindConnections: tenants => capabilities.bindConnections(tenants),
+    holdAdministrator: tenants => appSignIn!.hold(tenants),
     beforeRoute: (request, body, metadata) => {
       captureDownloadAudit(request, body, metadata)
       if (metadata.trigger === "mcp") metadata.mcpGraphGrant = token => capabilities.graphGrant(token)
@@ -1154,8 +1214,8 @@ async function bootstrap(): Promise<void> {
     transform: surfaceTokenErrors,
     // Disabled CIS routes refuse before any licensing work. The plan comes next, so the
     // disclaimer is never accepted for a change the plan refuses anyway.
-    guard: async (request) => (await capabilities.guard(request)) ?? (await checkCis(request)) ?? (await recordPlanRefusal(failedAttempts, request, await checkPlan(request))) ?? checkDisclaimer(request),
-    onHandled: createAuditRecorder((request, metadata) => host.dispatch(request, metadata), (tenantId) => accounts.get(tenantId), (notice) => {
+    guard: async (request) => (await capabilities.guard(request)) ?? (await checkCis(request)) ?? (await recordPlanRefusal(failedAttempts, request, await checkPlan(request))) ?? (await checkAdministrator(request)) ?? checkDisclaimer(request),
+    onHandled: createAuditRecorder((request, metadata) => host.dispatch(request, metadata), (tenantId) => actingAccount(tenantId), (notice) => {
       void emitRestoreOutcome(featureDeps, notice.tenantId, {
         status: notice.status,
         jobId: notice.jobId,
@@ -1196,9 +1256,10 @@ async function bootstrap(): Promise<void> {
     }
   }
 
-  const connectedTenantIds = () => {
+  // Hoisted: licence updates ask for the signed-in tenants while the app is still starting.
+  function connectedTenantIds(): string[] {
     try {
-      const tenants = JSON.parse(appStore.get(`${RENDERER_STORAGE_PREFIX}tenuvault_tenants`) ?? "[]") as Array<{
+      const tenants = JSON.parse(appStore!.get(`${RENDERER_STORAGE_PREFIX}tenuvault_tenants`) ?? "[]") as Array<{
         credentials?: { tenantId?: string }
       }>
       return tenants.map((t) => t.credentials?.tenantId).filter((id): id is string => Boolean(id))
@@ -1308,6 +1369,8 @@ async function bootstrap(): Promise<void> {
     if (!plan || !allows(plan, "directoryRestore")) throw new PlanRequired("directoryRestore")
   }, directoryReconcileConnection))
 
+  // An admin's sign-in that a closed TenuVault left behind ends before anything can use it.
+  void appSignIn.start()
   const missingReaderAuditContainers = new Set<string>()
   const readerAuditKey = (tenantId: string, account: string) => `${tenantId.toLowerCase()}:${account}`
   const originalReaderTokens = (tenantId: string, clientId: string, storageAccountName: string, registrationId?: string) => {
@@ -1320,6 +1383,8 @@ async function bootstrap(): Promise<void> {
     if (!tokens) throw new Error("The original Backup Reader is unavailable")
     return tokens.storage()
   }
+  // Without an admin, app sign-in delivers what admins did before too. The app may add audit events, never change them.
+  const auditByApp = (tenantId: string) => !accounts.get(tenantId) && readsWithApp(tenantId)
   const fetchLocalAudit = (tenantId: string, account: string): typeof fetch =>
     (input, init) => withRouteTenant(tenantId, () => handleLocalBlobRequest(getLocalStore(), new Request(input, init)), account)
   const auditSink = new AuditSink({
@@ -1344,6 +1409,7 @@ async function bootstrap(): Promise<void> {
         const accessToken = await readerAuditToken(tenantId, clientId, storageAccountName, entry.job.registrationId)
         return new AuditStorageService({ storageAccountName, accessToken, provisionContainer: false, fetch: bridgedFetch })
       }
+      if (auditByApp(tenantId)) return new AuditStorageService({ storageAccountName, accessToken: (await appToken(tenantId, RESOURCE_SCOPES.storage, false)).accessToken, provisionContainer: false, fetch: bridgedFetch })
       const accessToken = (await auth.getAccessToken(tenantId, clientId, RESOURCE_SCOPES.storage)).accessToken
       return new AuditStorageService({ storageAccountName, accessToken, fetch: bridgedFetch })
     },
@@ -1382,7 +1448,7 @@ async function bootstrap(): Promise<void> {
       if (!tokens) return new Response(null, { status: 403 })
       token = await tokens.storage()
     } else {
-      token = (await auth.getAccessToken(tenantId, clientId, RESOURCE_SCOPES.storage)).accessToken
+      token = (await (auditByApp(tenantId) ? appToken(tenantId, RESOURCE_SCOPES.storage, false) : auth.getAccessToken(tenantId, clientId, RESOURCE_SCOPES.storage))).accessToken
     }
     return bridgedFetch(url, { signal, headers: { Authorization: `Bearer ${token}`, "x-ms-version": "2021-12-02" } })
   }
@@ -1721,6 +1787,8 @@ async function bootstrap(): Promise<void> {
     return {
       supported: readerSupported,
       available: !!plan && allows(plan, "backupReader"),
+      windowsCredentials: process.platform === "win32",
+      ...(readsWithApp(tenantId) ? { appSignIn: true as const } : {}),
       auditPending: pendingReaderAudit(tenantId),
       auditStuck,
       auditSetupRequired: !!azureStorage && missingReaderAuditContainers.has(readerAuditKey(tenantId, azureStorage)),
@@ -1845,13 +1913,23 @@ async function bootstrap(): Promise<void> {
     })
     return readerState(id)
   })
-  handleTrusted("backupReader:prepare", (_event, tenantId: unknown) => withPlanError(async () => {
+  handleTrusted("backupReader:prepare", (_event, tenantId: unknown, choice?: unknown) => withPlanError(async () => {
     const tenant = readerTenant(tenantId)
     await requireReaderPlan(tenant)
     capabilities.requireInteractive(tenant)
-    backupReader.prepare(tenant, hostname())
+    const wanted = (choice ?? { kind: "generated" }) as ReaderCredentialChoice
+    if (wanted.kind === "generated") backupReader.prepare(tenant, hostname())
+    else if (process.platform !== "win32") throw new Error("Windows certificates and managed identities are available on Windows.")
+    else if (wanted.kind === "windowsStore") {
+      // Taken from the store itself, so the window only names the certificate and never supplies one.
+      const certificate = (await listWindowsCertificates(certificateStore)).find((entry) => entry.store === wanted.store && entry.thumbprintSha256 === wanted.thumbprintSha256)
+      if (!certificate) throw new Error("This certificate is no longer in the Windows certificate store. Choose another one.")
+      backupReader.prepareWindowsCertificate(tenant, certificate)
+    } else if (wanted.kind === "managedIdentity") await backupReader.prepareManagedIdentity(tenant, typeof wanted.clientId === "string" ? wanted.clientId.trim() : undefined)
+    else throw new Error("Choose how the Backup Reader proves itself.")
     return readerState(tenant)
   }))
+  handleTrusted("backupReader:windowsCertificates", () => process.platform === "win32" ? listWindowsCertificates(certificateStore) : [])
   handleTrusted("backupReader:verify", (_event, tenantId: unknown, clientId: unknown, renewal: unknown) => withPlanError(async () => {
     const tenant = readerTenant(tenantId)
     await requireReaderPlan(tenant)
@@ -1899,6 +1977,7 @@ async function bootstrap(): Promise<void> {
   })
   handleTrusted("backupReader:remove", (_event, tenantId: unknown) => {
     const tenant = readerTenant(tenantId)
+    leaveAppSignIn(tenant)
     backupReader.remove(tenant)
     return readerState(tenant)
   })
@@ -2214,7 +2293,7 @@ async function bootstrap(): Promise<void> {
   }
   handleTrusted("setup:checkPermissions", (_event, tenantId: unknown, clientId: unknown, choice: unknown) => {
     const account = onboardingAccount(tenantId, clientId)
-    return checkOnboardingPermissions(choice, () => tokenFor(account.tenantId, account.clientId, RESOURCE_SCOPES.graph, true))
+    return checkOnboardingPermissions(choice, () => administratorToken(account.tenantId, account.clientId, RESOURCE_SCOPES.graph, true))
   })
   handleTrusted("setup:saveServices", (_event, tenantId: unknown, clientId: unknown, choice: unknown) => {
     const account = onboardingAccount(tenantId, clientId)
@@ -2278,13 +2357,48 @@ async function bootstrap(): Promise<void> {
     return auth.reauthenticate(tenantId, clientId, scope).finally(returnToApp)
   }
   handleTrusted("auth:signOut", async (_event, tenantId: string) => {
+    // First, so the sign-out is a full one: nothing keeps reading the tenant with its app.
+    leaveAppSignIn(tenantId)
     await auth.signOut(tenantId)
     // The Backup Reader's private key goes with the tenant's sign-in on this computer.
     backupReader.remove(tenantId)
     health.signedOut(tenantId)
     pushLicense()
   })
-  handleTrusted("auth:accounts", () => auth.accounts())
+  handleTrusted("auth:accounts", (): SignedInAccount[] => {
+    const administrators = auth.accounts().map((account) => {
+      const administrator = isGuid(account.tenantId) ? appSignIn!.state(account.tenantId).administrator : null
+      return administrator ? { ...account, until: administrator.until } : account
+    })
+    const signedIn = new Set(administrators.map((account) => account.tenantId.toLowerCase()))
+    return [...administrators, ...signedInTenants().filter((tenant) => !signedIn.has(tenant.toLowerCase())).flatMap((tenant) => {
+      const account = actingAccount(tenant)
+      return account ? [{ ...account, username: APP_SIGN_IN_NAME, app: true as const }] : []
+    })]
+  })
+  const appSignInTenant = (tenantId: unknown) => {
+    if (!isGuid(tenantId) || !tenantProfile(tenantId)) throw new Error("Connect this tenant first.")
+    return tenantId.toLowerCase()
+  }
+  handleTrusted("auth:appSignIn", (_event, tenantId: unknown) => appSignIn!.state(appSignInTenant(tenantId)))
+  handleTrusted("auth:setAppSignIn", (_event, tenantId: unknown, enabled: unknown) => withPlanError(async () => {
+    const tenant = appSignInTenant(tenantId)
+    if (enabled === true) {
+      await requireReaderPlan(tenant)
+      if (engine.liveRuns(tenant).length) throw new Error("A backup of this tenant is running with your sign-in. Wait for it to finish, then try again.")
+      // Nothing may read with an identity that was never seen to read. The test also covers the backup storage.
+      const { warning } = await testReader(tenant)
+      if (warning) throw new Error(warning)
+      await appSignIn!.enable(tenant)
+    } else leaveAppSignIn(tenant)
+    mainWindow?.webContents.send("health:changed", tenant)
+    return appSignIn!.state(tenant)
+  }))
+  handleTrusted("auth:endAdministratorSignIn", async (_event, tenantId: unknown) => {
+    const tenant = appSignInTenant(tenantId)
+    if (appSignIn!.enabled(tenant)) await appSignIn!.end(tenant)
+    return appSignIn!.state(tenant)
+  })
   handleTrusted("auth:connection", (_event, tenantId: unknown) => {
     if (!isGuid(tenantId) || !tenantProfile(tenantId)) return null
     return connections.get(tenantId)
@@ -2746,7 +2860,7 @@ async function bootstrap(): Promise<void> {
   })
   const servicesFor = (tenantId: unknown, clientId: unknown, refresh: boolean) => {
     if (typeof tenantId !== "string" || typeof clientId !== "string") throw new Error("Choose a tenant.")
-    return servicesStatus(tenantId, moduleSettings, (force) => tokenFor(tenantId, clientId, RESOURCE_SCOPES.graph, force), refresh,
+    return servicesStatus(tenantId, moduleSettings, (force) => (accounts.get(tenantId) ? administratorToken : tokenFor)(tenantId, clientId, RESOURCE_SCOPES.graph, force), refresh,
       undefined,
       () => {
         if (!readerScheduled(tenantId)) return undefined
@@ -3122,7 +3236,7 @@ async function bootstrap(): Promise<void> {
     }
     await license.requireEntitlement(tenantId, { retry: true })
     await verifyStorageAccess(bridgedFetch, account, async () =>
-      (await tokenFor(tenantId, clientId, "https://storage.azure.com/.default")).accessToken,
+      (await administratorToken(tenantId, clientId, "https://storage.azure.com/.default")).accessToken,
     )
   }
   handleTrusted("backups:verifyAzureStorage", (_event, tenantId: string, clientId: string, account: string, wizardId?: unknown) =>
@@ -3144,10 +3258,12 @@ async function bootstrap(): Promise<void> {
     },
     loadRestoreSettings: async (tenant, appId) => readRestoreSnapshot(tenant, appId, (await auth.getAccessToken(tenant, signedInClient(tenant), RESOURCE_SCOPES.graph)).accessToken, bridgedFetch, "current-settings"),
     restoreAuthorization: (source, target) => capabilities.appRestoreAuthorization(source, target),
-    restore: (store, source, snapshot, target, name, signal, progress, operationId, authorizeRestore) => {
+    restore: async (store, source, snapshot, target, name, signal, progress, operationId, authorizeRestore) => {
       if (!authorizeRestore) throw new Error("App restore is unavailable in this build.")
       capabilities.requireWrite([target])
-      return disclaimer.run([target], () => restoreAppWithAudit(store, source, snapshot, target, name, {
+      // An installer upload can take longer than an admin's sign-in lasts with app sign-in on.
+      const release = appSignIn!.hold([target])
+      try { return await disclaimer.run([target], () => restoreAppWithAudit(store, source, snapshot, target, name, {
         getGraphToken: () => appRestoreToken(auth, target, signedInClient(target), authorizeRestore),
         authorizeDispatch: authorizeRestore,
         authorizeUpload: authorizeRestore,
@@ -3161,7 +3277,7 @@ async function bootstrap(): Promise<void> {
           return review.response === 1
         },
         fetch: bridgedFetch, signal, progress, operationId,
-      }))
+      })) } finally { release() }
     },
     ensureKeys: () => { backupKeys.keyring() },
     capture: async (tenant, appId, jobId, store, signal, progress) => {
@@ -3421,7 +3537,7 @@ async function bootstrap(): Promise<void> {
       tenantInfo: tenantId => ({
         defaultDomain: tenantProfile(tenantId)?.defaultDomain,
         isActive: selectedTenant(connections.activeProfiles(), appStore.get(`${RENDERER_STORAGE_PREFIX}tenuvault_selected_tenant`))?.toLowerCase() === tenantId,
-        authState: accounts.get(tenantId) ? "signed_in" : "sign_in_required",
+        authState: connectedClient(tenantId) ? "signed_in" : "sign_in_required",
         hasWriteScopes: connections.get(tenantId)?.graphScopes?.some(scope => /\.ReadWrite(?:\.All)?$/i.test(scope)) ?? null,
         disclaimerAccepted: !disclaimer.required([tenantId]),
       }),
@@ -3547,6 +3663,7 @@ async function bootstrap(): Promise<void> {
     setInterval(() => void refreshLicenses(), LICENSE_REFRESH_MS)
     void retryAudit()
     setInterval(retryAudit, 60_000)
+    setInterval(() => void appSignIn!.sweep(), SWEEP_MS)
     startupLicenseRefresh = refreshLicenses()
     void startupLicenseRefresh.then(checkUncheckedTenants)
     return true

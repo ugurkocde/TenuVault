@@ -39,7 +39,7 @@ export function IntuneAppsView({ tenant, devicePanel, busy, feedback, platform, 
       if (signIn) await bridge.appSources.signIn(tenant)
       const accounts = await bridge.auth.accounts()
       if (!alive.current || generation.current !== current) return
-      if (!accounts.some(account => account.tenantId.toLowerCase() === tenant.toLowerCase())) {
+      if (!accounts.some(account => !account.app && account.tenantId.toLowerCase() === tenant.toLowerCase())) {
         setApps([]); setFetchedAt(""); setSelected(null)
         return
       }

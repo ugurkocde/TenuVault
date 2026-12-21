@@ -14,14 +14,17 @@ import {
 import { bridge } from "../lib/bridge"
 import { useLicense } from "../lib/license"
 import { toast } from "../lib/toast"
+import { AppSignInSettings } from "./AppSignInSettings"
 import { ChooseSignInMethodCard, OwnAppSwitchDialog } from "./ChooseSignInMethodCard"
 import { TenuVaultConsent } from "./TenuVaultConsent"
 
-export function TenantConnectionSettings({ tenantId, clientId, initialPack, onChanged }: {
+export function TenantConnectionSettings({ tenantId, clientId, initialPack, onChanged, onAccountsChanged }: {
   tenantId: string
   clientId: string
   initialPack?: string
   onChanged: (clientId: string) => void
+  /** Who is signed in changed, but not the app registration. */
+  onAccountsChanged?: () => void
 }) {
   const ui = useUiText()
   const [connection, setConnection] = useState<TenantConnection | null>(null)
@@ -102,6 +105,7 @@ export function TenantConnectionSettings({ tenantId, clientId, initialPack, onCh
       {tenuvaultUnavailable && (
         <p role="status" className="basis-full text-xs text-muted-foreground">{uiKnown(TENUVAULT_APP_UNAVAILABLE)}</p>
       )}
+      <AppSignInSettings tenantId={tenantId} onChanged={() => onAccountsChanged?.()} />
       {tenantLicense?.organizationRenewalPending && <p role="status" className="basis-full text-sm text-gray-600">{uiKnown(ORGANIZATION_RENEWAL_NOTICE)}</p>}
       <OwnAppSwitchDialog
         open={open}

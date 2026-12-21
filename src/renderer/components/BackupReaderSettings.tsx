@@ -4,18 +4,22 @@ import { AlertCircle, Check, CheckCircle2, Copy, Download, ExternalLink, Loader2
 import { Button } from "~/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card"
 import { Input } from "~/components/ui/input"
-import { useTenants } from "~/contexts/TenantContext"
+import { useSelectedTenant, useTenants } from "~/contexts/TenantContext"
 import { useConfirm } from "~/components/ConfirmDialog"
 import readerScript from "../../../resources/New-TenuVaultBackupReader.ps1?raw"
 import type { BackupReaderState } from "../../shared/ipc"
 import { BACKUP_SERVICES } from "../../shared/services/presentation"
-import { excludedSummary, READER_CA_GUIDE_URL, READER_GUIDE_URL, readerAzureRequest, readerEntraRequest, readerErrorGuidance, readerStorageCommand, readerView } from "../lib/backup-reader-view"
+import { excludedSummary, READER_CA_GUIDE_URL, READER_GUIDE_URL, readerAzureRequest, readerEntraRequest, readerErrorGuidance, readerIdentityRequest, readerStorageCommand, readerView } from "../lib/backup-reader-view"
 import { isGuid } from "../../shared/security"
 import { bridge } from "../lib/bridge"
 import { showFeaturePlanError } from "../lib/plan-dialog"
 import { setupScriptWithHeader } from "../lib/script-header"
 import { toast } from "../lib/toast"
 import { PlanBadge, UpgradeNote } from "./UpgradeNote"
+import { ReaderCredentialPicker } from "./ReaderCredentialPicker"
+import type { ReaderCredentialChoice } from "../../shared/app-sign-in"
+import { settingsHref } from "../lib/settings-section"
+import { Link } from "react-router-dom"
 
 
 const day = (iso: string) => new Date(iso).toLocaleDateString(uiLocale(), { year: "numeric", month: "short", day: "numeric" })
@@ -59,12 +63,14 @@ export function BackupReaderSettings() {
   const tenants = useTenants().filter((tenant) => tenant.credentials?.tenantId)
   const { confirm, confirmDialog } = useConfirm()
   const ids = { tenant: useId(), appId: useId() }
-  const [tenantId, setTenantId] = useState(tenants[0]?.credentials?.tenantId ?? "")
+  const { selectedTenant } = useSelectedTenant()
+  const [tenantId, setTenantId] = useState(selectedTenant?.credentials?.tenantId ?? tenants[0]?.credentials?.tenantId ?? "")
   const [state, setState] = useState<BackupReaderState | null>(null)
   const [appId, setAppId] = useState("")
   const [busy, setBusy] = useState<"prepare" | "export" | "script" | "verify" | "test" | "remove" | "audit" | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [copied, setCopied] = useState<string | null>(null)
+  const [renewing, setRenewing] = useState(false)
 
   useEffect(() => {
     if (!tenantId && tenants[0]?.credentials?.tenantId) setTenantId(tenants[0].credentials.tenantId)
@@ -75,6 +81,7 @@ export function BackupReaderSettings() {
     let current = true
     setState(null)
     setError(null)
+    setRenewing(false)
     bridge.backupReader.status(tenantId).then((next) => {
       if (!current) return
       setState(next)
@@ -100,11 +107,21 @@ export function BackupReaderSettings() {
     setCopied(key)
     setTimeout(() => setCopied((current) => (current === key ? null : current)), 2000)
   }
+  const prepare = (choice: ReaderCredentialChoice) => void run("prepare", async () => {
+    const next = await bridge.backupReader.prepare(tenantId, choice)
+    setRenewing(false)
+    setAppId(next.reader?.clientId ?? "")
+    return next
+  })
   const copyScript = () => copy("script", setupScriptWithHeader([ui("settings.scriptBackupReaderSetup"), ui("common.scriptGuide", { url: READER_GUIDE_URL }), ui("common.scriptSaveBelow", { script: "New-TenuVaultBackupReader.ps1" })], readerScript))
   const remove = async () => {
     const ok = await confirm({
       title: ui("settings.removeTheBackupReader"),
-      description: ui("settings.scheduledBackupsOfThisTenantUse"),
+      description: managed
+        ? ui("settings.thisTenantUsesYourOwn")
+        : reader?.credential === "windowsStore"
+          ? ui("settings.thisTenantUsesYourOwnSign")
+          : ui("settings.thisTenantUsesYourOwnSignIn"),
       confirmLabel: ui("common.remove"),
       destructive: true,
     })
@@ -112,7 +129,7 @@ export function BackupReaderSettings() {
   }
 
   if (!tenants.length) return null
-  const { reader, verified, waiting, daysLeft, expiry, command, excluded, roleChange, storageAccountName, canAct } = readerView(state)
+  const { reader, verified, waiting, managed, daysLeft, expiry, command, excluded, roleChange, storageAccountName, canAct } = readerView(state)
   const disabled = !canAct || !!busy
   const configured = state?.services ?? []
   const names = BACKUP_SERVICES.flatMap(({ id, label }) => {
@@ -121,7 +138,7 @@ export function BackupReaderSettings() {
   })
 
   return (
-    <Card>
+    <Card id="backup-reader" className="scroll-mt-4">
       <CardHeader className="p-7 pb-4">
         <div className="flex items-start justify-between gap-3">
           <CardTitle className="flex items-center gap-3 text-xl font-medium">
@@ -133,7 +150,7 @@ export function BackupReaderSettings() {
           </Button>
         </div>
         <CardDescription>
-          {ui("settings.optionalKeepsScheduledBackupsRunning")}
+          <UiText id="settings.optionalASeparateReadOnly" components={{ a: <Link className="underline" to={settingsHref("signin")} /> }} />
           {names.length > 0 && <>{" "}{ui("settings.thisTenantBacksUpNames", { names: new Intl.ListFormat(uiLanguage(), { type: "conjunction" }).format(names) })}</>}
           {state?.services?.length === 0 && <> {ui("settings.noServicesAreConfiguredFor")}</>}
         </CardDescription>
@@ -170,34 +187,35 @@ export function BackupReaderSettings() {
               <UiText id="settings.useItWhenScheduledBackups" components={{ button: <button type="button" className="underline" onClick={() => void bridge.app.openExternal(READER_CA_GUIDE_URL)} /> }} />
             </p>
             <p>
-              {ui("settings.whatItCanDoRead")}
+              {ui("settings.whatItCanDoReadConfiguration")}
             </p>
-            <Button disabled={disabled} onClick={() => void run("prepare", () => bridge.backupReader.prepare(tenantId))}>
-              {busy === "prepare" ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <ShieldCheck className="mr-2 h-4 w-4" />}
-              {ui("settings.setUpTheBackupReader")}
-            </Button>
+            <ReaderCredentialPicker windows={state.windowsCredentials} disabled={disabled} busy={busy === "prepare"} onChoose={prepare} />
           </div>
         )}
 
         {reader && verified && (
           <div className="space-y-2 rounded-xl border border-gray-200 p-4">
-            <p className="font-medium">{ui("settings.scheduledBackupsOfThisTenant")}</p>
+            <p className="font-medium">{state?.appSignIn ? ui("settings.thisTenantIsReadWithThe") : ui("settings.scheduledBackupsOfThisTenant")}</p>
             <dl className="grid grid-cols-[max-content_1fr] items-center gap-x-4 gap-y-1.5 text-xs">
               <dt className="text-gray-500">{ui("settings.applicationId")}</dt>
               <dd className="flex items-center gap-2"><span className="font-mono">{reader.clientId}</span><CopyButton copied={copied === "appid"} onCopy={() => void copy("appid", reader.clientId)} label={ui("settings.copyApplicationId")} /></dd>
-              <dt className="text-gray-500">{ui("settings.certificateThisComputer")}</dt><dd>{reader.certificateName}</dd>
+              {managed && <><dt className="text-gray-500">{ui("settings.identity")}</dt><dd>{reader.userAssigned ? ui("settings.userAssignedManagedIdentity") : ui("settings.managedIdentityOfThisComputer")}</dd></>}
+              {!managed && <><dt className="text-gray-500">{ui("settings.certificateThisComputer")}</dt><dd>{reader.credential !== "windowsStore" ? reader.certificateName
+                : reader.hardware ? ui("settings.certificateKeyInTheTpm", { certificate: reader.certificateName }) : ui("settings.certificateKeyInWindows", { certificate: reader.certificateName })}</dd>
               <dt className="text-gray-500">{ui("settings.thumbprintAsInEntraId")}</dt>
               <dd className="flex items-center gap-2"><span className="break-all font-mono">{reader.thumbprint}</span><CopyButton copied={copied === "thumbprint"} onCopy={() => void copy("thumbprint", reader.thumbprint)} label={ui("settings.copyThumbprint")} /></dd>
-              <dt className="text-gray-500">{ui("settings.validUntil")}</dt><dd>{day(reader.notAfter)}{expiry ? ` (${expiry === "soon" ? ui("settings.countDaysLeft", { count: daysLeft }) : ui("settings.expired")})` : ""}</dd>
+              <dt className="text-gray-500">{ui("settings.validUntil")}</dt><dd>{day(reader.notAfter)}{expiry ? ` (${expiry === "soon" ? ui("settings.countDaysLeft", { count: daysLeft }) : ui("settings.expired")})` : ""}</dd></>}
               <dt className="self-start text-gray-500">{ui("settings.permissions")}</dt>
               <dd className="flex flex-wrap gap-1">{reader.verifiedRoles?.map((role) => <span key={role} className="rounded-full bg-secondary px-2 py-0.5 font-mono">{role.replace("DeviceManagement", "").replace(".Read.All", "")}</span>)}</dd>
             </dl>
-            {excluded.length > 0 && <p className="text-xs">{ui("settings.scheduledBackupsLeaveOutExcluded", { excluded: excludedSummary(excluded) })}</p>}
+            {excluded.length > 0 && <p className="text-xs">{state?.appSignIn ? ui("settings.backupsLeaveOutExcludedAdd", { excluded: excludedSummary(excluded) }) : ui("settings.scheduledBackupsLeaveOutExcluded", { excluded: excludedSummary(excluded) })}</p>}
             {roleChange && <ReaderGuidance message={roleChange} cause="permissions changed since they were verified" tone="warning" />}
             <div className="space-y-1 border-t border-gray-100 pt-2">
               <p className="text-xs font-medium text-gray-500">{ui("settings.confidenceChecks")}</p>
               <ul className="space-y-1 text-xs">
-                <CheckLine state="ok">{reader.verifiedAt ? ui("settings.certificateAndPermissionsAcceptedByMicrosoft", { verifiedAt: day(reader.verifiedAt) }) : ui("settings.certificateAndPermissionsAcceptedBy")}</CheckLine>
+                <CheckLine state="ok">{managed
+                  ? reader.verifiedAt ? ui("settings.identityAndPermissionsAcceptedBy", { verifiedAt: day(reader.verifiedAt) }) : ui("settings.identityAndPermissionsAcceptedByMicrosoft")
+                  : reader.verifiedAt ? ui("settings.certificateAndPermissionsAcceptedByMicrosoft", { verifiedAt: day(reader.verifiedAt) }) : ui("settings.certificateAndPermissionsAcceptedBy")}</CheckLine>
                 <CheckLine state={reader.lastTest ? (reader.lastTest.graph ? "ok" : "fail") : "unknown"}>
                   {reader.lastTest ? ui("settings.readTestTestedAt", { testedAt: day(reader.lastTest.at) }) : ui("settings.readTestNotRunYet")}
                 </CheckLine>
@@ -234,8 +252,8 @@ export function BackupReaderSettings() {
               <Button variant="outline" size="sm" disabled={disabled} onClick={() => void run("test", () => bridge.backupReader.test(tenantId))}>
                 {busy === "test" ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <ShieldCheck className="mr-2 h-4 w-4" />} {reader.lastTest ? ui("settings.testAgain") : ui("settings.testNow")}
               </Button>
-              {!reader.renewalPending && (
-                <Button variant="outline" size="sm" disabled={disabled} onClick={() => void run("prepare", () => bridge.backupReader.prepare(tenantId))}>
+              {!managed && !reader.renewalPending && !renewing && (
+                <Button variant="outline" size="sm" disabled={disabled} onClick={() => state?.windowsCredentials ? setRenewing(true) : prepare({ kind: "generated" })}>
                   <RefreshCw className="mr-2 h-4 w-4" /> {ui("settings.renewCertificate")}
                 </Button>
               )}
@@ -249,11 +267,49 @@ export function BackupReaderSettings() {
           </div>
         )}
 
-        {reader && waiting && (
+        {reader && renewing && !reader.renewalPending && (
+          <div className="rounded-xl border border-gray-200 p-4">
+            <ReaderCredentialPicker windows renewal disabled={disabled} busy={busy === "prepare"} onChoose={prepare} onCancel={() => setRenewing(false)} />
+          </div>
+        )}
+
+        {reader && waiting && managed && (
+          <ol className="list-decimal space-y-4 rounded-xl border border-gray-200 p-4 pl-9">
+            <li>
+              <p className="font-medium">{ui("settings.yourEntraAdministratorAssignsThe")}</p>
+              <p className="mt-1 text-xs">{reader.userAssigned ? ui("settings.tenuvaultFoundTheUserAssigned") : ui("settings.tenuvaultFoundThisComputersIdentity")}</p>
+              <code className="mt-2 block break-all rounded-lg bg-secondary px-3 py-2 font-mono text-xs">{command}</code>
+              <div className="mt-2 flex flex-wrap gap-2">
+                <Button variant="outline" size="sm" onClick={() => void copyScript()}>
+                  {copied === "script" ? <Check className="mr-2 h-4 w-4" /> : <Copy className="mr-2 h-4 w-4" />}{copied === "script" ? ui("common.copied") : ui("common.copySetupScript")}
+                </Button>
+                <Button variant="ghost" size="sm" onClick={() => void copy("identity-request", readerIdentityRequest(command))}>
+                  {copied === "identity-request" ? <Check className="mr-2 h-4 w-4" /> : <Copy className="mr-2 h-4 w-4" />}{copied === "identity-request" ? ui("common.copied") : ui("settings.copyRequestForYourEntra")}
+                </Button>
+              </div>
+              {storageAccountName && <>
+                <p className="mt-3 text-xs"><UiText id="settings.backupsGoToAzureStorageAccount" values={{ storageAccountName }} components={{ span: <span className="font-mono" /> }} /></p>
+                <code className="mt-2 block break-all rounded-lg bg-secondary px-3 py-2 font-mono text-xs">{readerStorageCommand(storageAccountName, reader.clientId)}</code>
+              </>}
+            </li>
+            <li>
+              <p className="font-medium">{ui("settings.verify")}</p>
+              <p className="mt-1 text-xs">{ui("settings.doThisAfterTheScript")}</p>
+              <div className="mt-2 flex flex-wrap gap-2">
+                <Button size="sm" disabled={disabled} onClick={() => void run("verify", () => bridge.backupReader.verify(tenantId, reader.clientId, false))}>
+                  {busy === "verify" ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Check className="mr-2 h-4 w-4" />} {ui("settings.verify")}
+                </Button>
+                <Button variant="ghost" size="sm" disabled={!!busy} onClick={() => void remove()}><Trash2 className="mr-2 h-4 w-4" /> {ui("settings.cancelSetup")}</Button>
+              </div>
+            </li>
+          </ol>
+        )}
+
+        {reader && waiting && !managed && (
           <ol className="list-decimal space-y-4 rounded-xl border border-gray-200 p-4 pl-9">
             <li>
               <p className="font-medium">{reader.renewalPending ? ui("settings.saveTheRenewalCertificate") : ui("settings.saveTheCertificate")}</p>
-              <p className="mt-1 text-xs">{ui("settings.onlyThePublicCertificateIts")}</p>
+              <p className="mt-1 text-xs">{reader.credential === "windowsStore" ? ui("settings.onlyThePublicCertificateItsPrivate") : ui("settings.onlyThePublicCertificateIts")}</p>
               <Button className="mt-2" variant="outline" size="sm" disabled={!!busy} onClick={() => void run("export", async () => {
                 const result = await bridge.backupReader.exportCertificate(tenantId)
                 if (!result.saved) return undefined
