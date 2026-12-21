@@ -1,5 +1,5 @@
 // Signs with real certificates of the Windows certificate store, through the code the app uses:
-// a key that cannot be exported, and one of an older key provider that has no PS256.
+// a key that cannot be exported, and one of an older key provider.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -11,7 +11,9 @@ import { buildCertificateHelper } from './build-certificate-helper.mjs'
 
 if (process.platform === 'win32') {
   const root = resolve(import.meta.dirname, '..'), folder = mkdtempSync(join(tmpdir(), 'tenuvault-certificates-'))
-  const powershell = (script) => execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `$ErrorActionPreference='Stop'; ${script}`], { encoding: 'utf8' }).trim()
+  // Started from PowerShell 7, Windows PowerShell would load that version's modules and have no Cert: drive.
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => name.toLowerCase() !== 'psmodulepath'))
+  const powershell = (script) => execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `$ErrorActionPreference='Stop'; Import-Module Microsoft.PowerShell.Security; ${script}`], { encoding: 'utf8', env }).trim()
   const created = []
   try {
     const helperPath = join(folder, 'TenuVault.Certificates.exe'), bundle = join(folder, 'certificates.cjs')
@@ -41,13 +43,15 @@ if (process.platform === 'win32') {
     assert.equal(find(small), undefined, 'a key Entra ID refuses is not offered')
     assert.equal(find(elliptic), undefined, 'a key that is not RSA is not offered')
 
-    const assertion = (thumbprint) => certificateAssertion({
+    const assertion = (thumbprint, padding) => certificateAssertion({ padding,
       tenantId: '11111111-1111-1111-1111-111111111111', clientId: '22222222-2222-2222-2222-222222222222', certificatePem: find(thumbprint).certificatePem,
       sign: (data, padding) => signWithWindowsCertificate(helper, find(thumbprint), data, padding),
     })
     // certificateAssertion only returns an assertion whose signature it verified with the certificate.
     assert.equal((await assertion(modern)).padding, 'pss')
-    assert.equal((await assertion(legacy)).padding, 'pkcs1')
+    assert.equal((await assertion(modern, 'pkcs1')).padding, 'pkcs1')
+    // Whether an older provider can sign PS256 depends on the Windows version. Either way the assertion is valid.
+    console.log(`Older key provider signs with ${(await assertion(legacy)).padding}`)
 
     await assert.rejects(signWithWindowsCertificate(helper, { store: 'CurrentUser', thumbprint: '0'.repeat(40) }, Buffer.from('x'), 'pss'), /no longer in the Windows certificate store/)
     await assert.rejects(helper({ action: 'export', store: 'CurrentUser', thumbprint: modern }), /Unknown certificate request/)
