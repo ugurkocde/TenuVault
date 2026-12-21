@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type { LoadedPlatform } from "../src/renderer/components/oib/common"
-import { comparisonReport } from "../src/renderer/components/oib/ExistingDeployment"
+import { comparisonCsv, comparisonReport } from "../src/renderer/components/oib/ExistingDeployment"
 import { validationReport } from "../src/renderer/components/oib/PolicyValidation"
-import { i18n } from "../src/renderer/lib/i18n"
+import { i18n, setLanguage } from "../src/renderer/lib/i18n"
 import { reportEmail } from "../src/main/features/reports"
 import { appDetailsHtml } from "../src/shared/app-sources/details-report"
 import type { IntuneAppDetails } from "../src/shared/app-sources/types"
@@ -86,6 +86,24 @@ describe("OpenIntuneBaseline report payloads", () => {
   }] as unknown as LoadedPlatform[]
   const validated = () => validationReport(validation, TENANT_ID, "Contoso Ltd", "OIB v3.8", "2026-10-14T09:02:00.000Z")
   const compared = () => comparisonReport(loaded, TENANT_ID, "Contoso Ltd")
+
+  it("writes the same comparison CSV in every language", () => {
+    const english = comparisonCsv(loaded)
+    expect(english).toBe([
+      '"Status","Platform","Type","OIB policy","Tenant policy","Versions","Match","Acceptance"',
+      '"Update available","Windows","Settings Catalog","Defender","Contoso Defender","tenant v3.6, OIB v3.8","Name",""',
+      '"New policy","Windows","Settings Catalog","Edge","","","",""',
+    ].join("\r\n"))
+    try {
+      for (const language of ["de", "fr", "es", "nl", "tr"] as const) {
+        setLanguage(language)
+        expect(comparisonReport(loaded, TENANT_ID, "Contoso Ltd").sections[1]!.heading).not.toBe("Update available")
+        expect(comparisonCsv(loaded)).toBe(english)
+      }
+    } finally {
+      setLanguage("en")
+    }
+  })
 
   it("keeps the English texts", () => {
     expect(validated()).toMatchObject({

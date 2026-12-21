@@ -1,4 +1,4 @@
-import { type UiKey, UiText, uiKnown, uiLanguage, uiSource, useUiText } from "@desktop/lib/i18n"
+import { type UiKey, UiText, uiKnown, uiLanguage, uiSource, useUiText, uiEnglish } from "@desktop/lib/i18n"
 import { resolveIncludeActor } from "../../../shared/notifications/actors"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { Link } from "react-router-dom"
@@ -676,7 +676,7 @@ export function SetupWizard({ tenant, data, onClose, onChanged }: { tenant: Tena
                   <div className="flex flex-wrap gap-2">
                     {copyButton("command", ui("common.copySetupCommand"), command)}
                     {copyScriptButton("setup", ui("common.copySetupScript"), () => import("../../../../resources/New-TenuVaultNotificationWatcher.ps1?raw").then((module) => setupScriptWithHeader([ui("common.scriptSaveNextToRunbooks", { script: "New-TenuVaultNotificationWatcher.ps1", runbook: "Invoke-TenuVaultNotificationCheck.ps1" }), ui("common.scriptGuide", { url: WATCHER_GUIDE_URL })], module.default)))}
-                    {copyScriptButton("runbook", ui("common.copyRunbook"), () => import("../../../../resources/runbooks/Invoke-TenuVaultNotificationCheck.ps1?raw").then((module) => scriptWithHeader([ui("common.scriptSaveRunbook", { runbook: "runbooks/Invoke-TenuVaultNotificationCheck.ps1", script: "New-TenuVaultNotificationWatcher.ps1" })], module.default)))}
+                    {copyScriptButton("runbook", ui("common.copyRunbook"), () => import("../../../../resources/runbooks/Invoke-TenuVaultNotificationCheck.ps1?raw").then((module) => scriptWithHeader([uiEnglish("common.scriptSaveRunbook", { runbook: "runbooks/Invoke-TenuVaultNotificationCheck.ps1", script: "New-TenuVaultNotificationWatcher.ps1" })], module.default)))}
                     <Button type="button" variant="ghost" size="sm" onClick={() => void bridge.app.openExternal(WATCHER_GUIDE_URL)}>
                       <ExternalLink className="h-4 w-4" aria-hidden="true" />{ui("notifications.watcherGuide")}
                     </Button>
@@ -697,7 +697,7 @@ export function SetupWizard({ tenant, data, onClose, onChanged }: { tenant: Tena
                 </div>
                 <div className="space-y-2">
                   <p className="text-sm text-gray-800">{ui("notifications.2PasteTheBlockThe")}</p>
-                  <textarea className="w-full rounded-lg border border-gray-300 bg-white p-3 font-mono text-xs dark:bg-input/30" rows={6} spellCheck={false} value={pasted} onChange={(event) => setPasted(event.target.value)} 
+                  <textarea className="w-full rounded-lg border border-gray-300 bg-white p-3 font-mono text-xs dark:bg-input/30" rows={6} spellCheck={false} value={pasted} onChange={(event) => setPasted(event.target.value)}
                     // i18n-ignore: the setup script prints this block in English
                     placeholder={"--- TenuVault notification watcher setup (paste into TenuVault) ---\ntenantId=...\n..."}
                     aria-label={ui("notifications.watcherSetupOutput")} aria-invalid={Boolean(pasteError)} />

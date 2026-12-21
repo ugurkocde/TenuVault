@@ -1,4 +1,4 @@
-import { UiText, uiKnown, uiLocale, useUiText } from "@desktop/lib/i18n"
+import { UiText, uiKnown, uiLocale, useUiText, uiEnglish } from "@desktop/lib/i18n"
 import { SharedSetupNotice, useHostedSetup, waitingForSharedAccess } from "./SharedSetupNotice"
 import { NoticeCard, noticeActionClass } from "./NoticeCard"
 import { useEffect, useMemo, useState } from "react"
@@ -345,7 +345,7 @@ export function CloudBackupSettings({ tenant, community, cloud, scopeVersion = 0
                 ) : <>
                   {command && copyButton("command", ui("common.copySetupCommand"), command)}
                   {copyButton("setup", ui("common.copySetupScript"), setupScriptWithHeader([ui("common.scriptSaveNextToRunbooks", { script: "New-TenuVaultCloudBackup.ps1", runbook: "Invoke-TenuVaultBackup.ps1" }), ui("common.scriptGuide", { url: CLOUD_BACKUP_GUIDE_URL })], setupScript))}
-                  {copyButton("runbook", ui("common.copyRunbook"), scriptWithHeader([ui("common.scriptSaveRunbook", { runbook: "runbooks/Invoke-TenuVaultBackup.ps1", script: "New-TenuVaultCloudBackup.ps1" })], runbookScript))}
+                  {copyButton("runbook", ui("common.copyRunbook"), scriptWithHeader([uiEnglish("common.scriptSaveRunbook", { runbook: "runbooks/Invoke-TenuVaultBackup.ps1", script: "New-TenuVaultCloudBackup.ps1" })], runbookScript))}
                 </>}
                 <Button variant="ghost" size="sm" onClick={() => void bridge.app.openExternal(CLOUD_BACKUP_GUIDE_URL)}>
                   <ExternalLink className="mr-2 h-4 w-4" /> {ui("common.setupGuide")}

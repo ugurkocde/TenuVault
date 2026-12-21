@@ -26,14 +26,27 @@ export function languagePreference(): Preference {
   return "system"
 }
 
+// The main process resolves the system language for both. Until it answers, the window uses its last answer.
+const systemKey = "tenuvault.systemLanguage"
+function systemLanguage(): Language {
+  try {
+    const saved = localStorage.getItem(systemKey)
+    if (saved && Object.hasOwn(languages, saved)) return saved as Language
+  } catch {
+    // Resolved here instead.
+  }
+  return resolveLanguage(globalThis.navigator?.language ?? "en")
+}
+
+let current = languagePreference()
 function selectedLanguage(preference: Preference) {
-  return preference === "system" ? resolveLanguage(globalThis.navigator?.language ?? "en") : preference
+  return preference === "system" ? systemLanguage() : preference
 }
 
 // en.json holds the source text. A key missing in another language falls back to English.
 export const i18n = createInstance()
 void i18n.init({
-  lng: selectedLanguage(languagePreference()),
+  lng: selectedLanguage(current),
   fallbackLng: "en",
   resources: {
     en: { translation: en },
@@ -50,9 +63,8 @@ void i18n.init({
 
 /** For dates and numbers. Undefined keeps the regional format of the system. */
 export function uiLocale(): string | undefined {
-  const preference = languagePreference()
-  if (preference === "system" || navigator.language.startsWith(preference)) return undefined
-  return preference
+  if (current === "system" || navigator.language.startsWith(current)) return undefined
+  return current
 }
 
 /** For lists, plurals and relative times, which are words and must match the interface language. */
@@ -65,13 +77,17 @@ export function uiPercent(value: number, minimumFractionDigits = 0): string {
   return new Intl.NumberFormat(uiLanguage(), { style: "percent", minimumFractionDigits, maximumFractionDigits: 1 }).format(value / 100)
 }
 
-export function setLanguage(preference: Preference) {
+/** Applies a preference in the window. Local storage is only a copy, so that the next start opens in the right language. */
+export function setLanguage(preference: Preference, system?: Language) {
+  current = preference
   try {
     localStorage.setItem(key, preference)
+    if (system) localStorage.setItem(systemKey, system)
   } catch {
     // Still apply the choice for this session.
   }
-  void i18n.changeLanguage(selectedLanguage(preference))
+  const language = preference === "system" && system ? system : selectedLanguage(preference)
+  if (language !== i18n.language) void i18n.changeLanguage(language)
 }
 
 export type UiValues = Record<string, string | number | null | undefined>
@@ -130,8 +146,8 @@ export function uiKnown(value: string | UiKey | null | undefined) {
 export const uiText: UiTranslate = translate
 
 /** The English text of a key, for scripts, exports and stored records that never follow the language. */
-export function uiEnglish(key: string | UiKey): string {
-  return i18n.getFixedT("en")(key as string)
+export function uiEnglish(key: string | UiKey, values: UiValues = {}): string {
+  return i18n.getFixedT("en")(key as string, values)
 }
 
 /** A sentence with elements inside it: <a>...</a> in the catalog text takes the element named "a". */

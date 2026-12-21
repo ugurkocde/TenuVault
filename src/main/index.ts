@@ -101,7 +101,7 @@ import { readSettingsFile, writeSettingsFile } from "./settings-transfer/file"
 import { settingsFileName } from "../shared/settings-transfer"
 import { prepareOibReportFile, printHtmlToPdf } from "./report-export"
 import { nativeText, setMainLanguage, setupScriptFile } from "./language"
-import { resolveLanguage, sayLocale, type LanguagePreference } from "../shared/localize"
+import { resolveLanguage, say, sayLocale, type LanguagePreference } from "../shared/localize"
 import { dialog, noticeText } from "./native-dialog"
 import { app, BrowserWindow, clipboard, ipcMain, nativeImage, nativeTheme, net, Notification, powerMonitor, safeStorage, session, shell } from "electron"
 import { createChromiumFetch } from "./chromium-fetch"
@@ -882,7 +882,7 @@ async function bootstrap(): Promise<void> {
   const destinations = new Map<string, string>()
   const checkCopyHold = copyHoldAlerts((tenant, shared) => {
     notifyAndOpen("Copies are failing, retention is paused",
-      `${tenantProfile(tenant)?.name ?? "This tenant"} · Open Storage and recovery and review ${shared ? "Shared administration." : "Secondary copies."}`)
+      `${tenantProfile(tenant)?.name ?? nativeText("This tenant")} · Open Storage and recovery and review ${shared ? "Shared administration." : "Secondary copies."}`)
   })
   const deliverCopies = (tenant: string) => copies.deliver(tenant.toLowerCase()).finally(() => {
     checkCopyHold(tenant, false, copies.status(tenant.toLowerCase()))
@@ -1166,11 +1166,14 @@ async function bootstrap(): Promise<void> {
         }
         if (job.status === "cancelled" || mainWindow?.isFocused() || !Notification.isSupported()) return
         if (localNotified) return
-        const tenant = tenantProfile(job.tenantId)?.name ?? "your tenant"
-        const notification = new Notification(noticeText({
-          title: job.status === "completed" ? "Drift scan ready" : "Drift scan failed",
-          body: job.status === "completed" ? [`The backups of ${tenant} were compared. Click to review the drift.`, ...comparisonReadNotices(coverage)].map(nativeText).join(" ") : job.error ?? "Open TenuVault for details.",
-        }))
+        const tenant = tenantProfile(job.tenantId)?.name
+        const compared = tenant
+          ? say("The backups of {{tenant}} were compared. Click to review the drift.", { tenant })
+          : say("The backups of your tenant were compared. Click to review the drift.")
+        const notification = new Notification({
+          title: job.status === "completed" ? nativeText("Drift scan ready") : nativeText("Drift scan failed"),
+          body: job.status === "completed" ? [compared, ...comparisonReadNotices(coverage).map(nativeText)].join(" ") : nativeText(job.error ?? "Open TenuVault for details."),
+        })
         notification.on("click", () => {
           showWindow()
           void mainWindow?.webContents.executeJavaScript(`location.hash = ${JSON.stringify(`/portal/drift?tenant=${job.tenantId}`)}`)
@@ -1485,11 +1488,14 @@ async function bootstrap(): Promise<void> {
   // notification says it finished; the app itself shows a toast. Clicking opens the result.
   setNativeFrameworkNotifier((job) => {
     if (job.status === "cancelled" || mainWindow?.isFocused() || !Notification.isSupported()) return
-    const tenant = tenantProfile(job.tenantId)?.name ?? "your tenant"
-    const notification = new Notification(noticeText({
-      title: job.status === "completed" ? `${job.frameworkName} comparison ready` : `${job.frameworkName} comparison failed`,
-      body: job.status === "completed" ? `The settings of ${tenant} were compared. Click to review the results.` : job.error ?? "Open TenuVault for details.",
-    }))
+    const tenant = tenantProfile(job.tenantId)?.name
+    const compared = tenant
+      ? say("The settings of {{tenant}} were compared. Click to review the results.", { tenant })
+      : say("The settings of your tenant were compared. Click to review the results.")
+    const notification = new Notification({
+      title: nativeText(job.status === "completed" ? `${job.frameworkName} comparison ready` : `${job.frameworkName} comparison failed`),
+      body: job.status === "completed" ? compared : nativeText(job.error ?? "Open TenuVault for details."),
+    })
     notification.on("click", () => {
       showWindow()
       void mainWindow?.webContents.executeJavaScript(`location.hash = ${JSON.stringify(`/portal/frameworks/${job.frameworkId}?tenant=${job.tenantId}`)}`)
@@ -1663,16 +1669,16 @@ async function bootstrap(): Promise<void> {
     if (!headless) tray.refresh()
     void reconcileBackgroundLaunch()
   }, () => new Date(), (tenantId) => scheduledCoverage(license, tenantId, tenantProfile(tenantId), connections.needsSignInMethod(tenantId)), async () => { await prepareCoverage(scheduler); pushLicense() }, (tenantId) => {
-    notifyAndOpen("Backup schedule now weekly", `${tenantProfile(tenantId)?.name ?? "This tenant"}: Runs weekly on Community. Daily and flexible schedules need Pro or MSP.`)
+    notifyAndOpen("Backup schedule now weekly", `${tenantProfile(tenantId)?.name ?? nativeText("This tenant")}: Runs weekly on Community. Daily and flexible schedules need Pro or MSP.`)
   }, (tenantId, reason) => {
     if (reason === "choice") { pushLicense(); return }
     if (reason === "signInMethod") {
-      notifyAndOpen("Scheduled backups paused", `${tenantProfile(tenantId)?.name ?? "This tenant"}: ${START_NOW_REMOVED_REASON} Open TenuVault to choose a sign-in method.`)
+      notifyAndOpen("Scheduled backups paused", `${tenantProfile(tenantId)?.name ?? nativeText("This tenant")}: ${START_NOW_REMOVED_REASON} Open TenuVault to choose a sign-in method.`)
       return
     }
-    notifyAndOpen("Paused: Azure storage needs Pro", `${tenantProfile(tenantId)?.name ?? "This tenant"}: Open TenuVault to switch to local backups. Existing Azure backups are kept.`)
+    notifyAndOpen("Paused: Azure storage needs Pro", `${tenantProfile(tenantId)?.name ?? nativeText("This tenant")}: Open TenuVault to switch to local backups. Existing Azure backups are kept.`)
   }, tenantId => engine.hasLargeTypes(tenantId, scopes.get(tenantId).scope), (tenantId, blocked) => hostedSettings.canRunSchedule(tenantId, blocked), (tenantId, slot, reason) => {
-    refusals.record({ tenantId, tenantName: tenantProfile(tenantId)?.name ?? "This tenant", trigger: "scheduled", slot, reason })
+    refusals.record({ tenantId, tenantName: tenantProfile(tenantId)?.name ?? nativeText("This tenant"), trigger: "scheduled", slot, reason })
     finishRunWork(emitLateBackup(featureDeps, tenantId, slot, { skipReason: reason }).catch(() => undefined))
   })
 
@@ -1710,6 +1716,7 @@ async function bootstrap(): Promise<void> {
     ...preferences.get(),
     autoUpdate: preferences.get().autoUpdate && !autoUpdateManaged,
     autoUpdateManaged,
+    systemLanguage: languageOf("system"),
   })
   keepInTray = () => preferences.get().keepRunningInTray
 
@@ -1763,7 +1770,7 @@ async function bootstrap(): Promise<void> {
   handleTrusted("schedules:refusals", (_event, tenantId: unknown) => (typeof tenantId === "string" ? refusals.list(tenantId) : []))
   handleTrusted("preferences:get", () => currentPreferences())
   handleTrusted("preferences:set", async (_event, changes: Partial<AppPreferences>) => {
-    const { autoUpdateManaged: _managed, ...rest } = changes
+    const { autoUpdateManaged: _managed, systemLanguage: _system, ...rest } = changes
     applyPreferences(preferences.set(rest))
     if (rest.language) {
       await useLanguage(rest.language)

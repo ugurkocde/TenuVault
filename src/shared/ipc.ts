@@ -1,4 +1,4 @@
-import type { LanguagePreference } from "./localize"
+import type { Language, LanguagePreference } from "./localize"
 import type { HostedSettingsBridge } from "./hosted-settings"
 import type { AzureStorageAccount } from "./azure-discovery"
 import type { PackConsentAction, PackConsentPlan, PackConsentResult } from "./pack-consent"
@@ -423,6 +423,8 @@ export interface AppPreferences {
   trialOfferHiddenTenantIds?: string[]
   /** Set when an administrator turned automatic updates off by policy. */
   autoUpdateManaged: boolean
+  /** The language "system" stands for. Resolved in the main process, so that the window and dialogs agree. */
+  systemLanguage: Language
 }
 
 export type UpdateStatus =

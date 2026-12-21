@@ -30,26 +30,42 @@ export function fillText(text: string, values: SayValues): string {
 /** Longer text is data, such as a response body, and is never searched. */
 const LONGEST_KNOWN = 4000
 
+// A value of a short pattern that reads like a part of a sentence. "The credentials returned by Azure are
+// invalid" is not "{{1}} returned {{2}}", and half of an unknown error in another language is worse than English.
+const PROSE = /^(the|an?|this|that|these|those|your|its|no|not|to|from|of|in|on|at|for|with|and|or|if|when|it|there)\b|\b(is|are|was|were|be|been|has|have|had|can|could|cannot|did|does|do|must|should|will|would|may|not|failed|because|by)\b/i
+const SHORT_PATTERN = 4
+
+type Pattern = { key: string; match: RegExp; fixed: string; weight: number; values: Array<{ name: string; label: boolean; inline: boolean }> }
+
+function patternOf(key: string, text: string): Pattern {
+  const parts = text.split(/{{(\w+)}}/)
+  const fixed = parts.filter((_, index) => index % 2 === 0)
+  const short = (fixed.join(" ").match(/[A-Za-z]{2,}/g)?.length ?? 0) < SHORT_PATTERN
+  return {
+    key,
+    match: new RegExp(`^${fixed.map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("(.*?)")}$`, "s"),
+    fixed: fixed.reduce((longest, part) => part.length > longest.length ? part : longest, ""),
+    weight: fixed.join("").length,
+    values: parts.filter((_, index) => index % 2 === 1).map((name, index) => {
+      const before = fixed[index]!, after = fixed[index + 1]!
+      // Set apart by punctuation on both sides, a value can be anything, such as the detail after a colon.
+      const apart = (!before || /[:("'.]\s*$/.test(before)) && (!after || /^\s*[:;,.()"']/.test(after))
+      return { name, label: name.startsWith("label"), inline: short && !apart }
+    }),
+  }
+}
+
 /**
  * Recognises finished English text by the catalog. Texts with values match as patterns, the most
  * specific one first. Unknown text is returned unchanged.
  */
 export function knownTranslator(english: Catalog, translate: Translate): (text: string) => string {
   const texts = new Map<string, string>()
-  const patterns: Array<{ key: string; match: RegExp; fixed: string; names: Array<{ name: string; quoted: boolean }>; weight: number }> = []
+  const patterns: Pattern[] = []
   for (const [key, text] of flattenCatalog(english)) {
     if (!text.includes("{{")) texts.set(text, texts.get(text) ?? key)
     // Numbered values come from text the collector found. Named values belong to say(), which knows its key.
-    else if (key.startsWith("known.") && text.includes("{{1}}")) {
-      const names: Array<{ name: string; quoted: boolean }> = []
-      const source = text.split(/{{(\w+)}}/).map((part, index, parts) => {
-        if (index % 2 === 0) return part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
-        names.push({ name: part, quoted: /["']$/.test(parts[index - 1]!) })
-        return "(.*?)"
-      }).join("")
-      const fixed = text.split(/{{\w+}}/).reduce((longest, part) => part.length > longest.length ? part : longest, "")
-      patterns.push({ key, names, fixed, match: new RegExp(`^${source}$`, "s"), weight: text.replace(/{{\w+}}/g, "").length })
-    }
+    else if (key.startsWith("known.") && /{{(label)?1}}/.test(text)) patterns.push(patternOf(key, text))
   }
   patterns.sort((a, b) => b.weight - a.weight)
   const shown = new Map<string, string>()
@@ -63,12 +79,12 @@ export function knownTranslator(english: Catalog, translate: Translate): (text: 
     else if (text.length <= LONGEST_KNOWN) {
       for (const pattern of patterns) {
         if (!text.includes(pattern.fixed)) continue
-        const values = pattern.match.exec(text)?.slice(1)
-        if (!values) continue
-        result = translate(pattern.key, Object.fromEntries(pattern.names.map(({ name, quoted }, index) => {
-          // Only type, service and plan feature names are translated inside a message. Anything else can be a name an admin chose.
-          const label = quoted ? undefined : texts.get(values[index]!)
-          return [name, label && /^known\.(intune|services|plans)\./.test(label) ? translate(label, {}) : values[index]]
+        const found = pattern.match.exec(text)?.slice(1)
+        if (!found || pattern.values.some(({ inline }, index) => inline && PROSE.test(found[index]!))) continue
+        result = translate(pattern.key, Object.fromEntries(pattern.values.map(({ name, label }, index) => {
+          // Only values the code marks as product labels are translated. Any other value can be a name an admin chose.
+          const known = label ? texts.get(found[index]!) : undefined
+          return [name, known ? translate(known, {}) : found[index]]
         })))
         break
       }

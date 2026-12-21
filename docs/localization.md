@@ -35,6 +35,10 @@ Always write whole sentences. Do not glue fragments or endings such as "s".
 | The same builder used for an email or a stored record | Wrap the call in `inEnglish(() => ...)` |
 | Help header of the PowerShell setup scripts | `localizedScript(script)`. The code and the runbooks stay as they are |
 
+Values inside such a text are numbered: `{{1}}` is inserted unchanged, because it can be a name an admin chose. `{{label1}}` is a name of the product, such as a policy type, and is translated. The collector decides this by the inserted expression (`productLabel` in `scripts/known-text.mjs`). A sentence with a tenant name uses `say()` with a named value. A short pattern never matches a value that reads like a sentence, so an unknown error stays completely English.
+
+The main process keeps the language preference and resolves the system language. The window only has a copy, for a start in the right language.
+
 After changing such a text run `npm run translate -- --update`, which collects it from the source, and translate what the check reports as missing.
 
 Turkish PDF reports embed a subset of Arimo (`resources/fonts`), because the built-in PDF fonts have no Turkish letters.

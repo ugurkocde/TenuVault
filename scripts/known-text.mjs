@@ -17,7 +17,11 @@ const compliance = /^src\/shared\/compliance\/(?!frameworks\/)/
 const displayed = /^(title|label|name|displayName|description|message|detail|reason|summary|text|hint|note|error|warning|action|heading|body|status|progressMessage|consequence|impact|why|fix|remedy|limitation|scope|area|group|category|short|long|help|steps?|noun|subtitle|notice|statement)$/
 const reporting = /^(fail|refuse|refused|reject|update|report|progress|onProgress|notify|notice|warn|problem|block|note)\w*$|\.(update|progress|report|notice|warn)$/i
 const comparing = /^console|\.(includes|startsWith|endsWith|test|match|set|append|setHeader|replace|execFile|split)$/
-const VALUE = "\u0001"
+const VALUE = "\ue000"
+const LABEL = "\ue001"
+/** Values that are names of the product: types, services, areas and plan features. Every other value can be a name an admin chose. */
+const productLabel = /\b(type|area|module|pack|read|progress)\??\.label\b|\btypeForFolder\(.*\)!?\??\.label\b|\b(useT|t)ypeLabel\b|\bfolderLabel\(|\w*TypeName\(|\bFEATURE_NAMES\[|^(types|policyType)$/
+let code = ""
 
 /** The literal alternatives of an expression, or null when it is not made of literals only. */
 function alternatives(node) {
@@ -36,15 +40,25 @@ function variants(node) {
     const expression = node.expressions[index]
     if (!expression) return
     const options = expression.type === "ConditionalExpression" ? alternatives(expression) : null
-    texts = options && texts.length * options.length <= 12 ? texts.flatMap((text) => options.map((option) => text + option)) : texts.map((text) => text + VALUE)
+    texts = options && texts.length * options.length <= 12 ? texts.flatMap((text) => options.map((option) => text + option)) : texts.map((text) => text + (productLabel.test(code.slice(expression.start, expression.end)) ? LABEL : VALUE))
   })
   return texts
 }
 
 function numbered(text) {
   let index = 0
-  return text.replaceAll(VALUE, () => `{{${++index}}}`)
+  const labels = new Set()
+  const result = text.replace(/[\ue000\ue001]/g, (mark) => {
+    index++
+    if (mark === LABEL) labels.add(index)
+    return `{{${index}}}`
+  })
+  // The same text from two places keeps a label only where both insert one.
+  labelled.set(result, labelled.has(result) ? labels.intersection(labelled.get(result)) : labels)
+  return result
 }
+/** By text, the positions that hold a product label. They are written as {{label1}} in the catalog. */
+const labelled = new Map()
 
 function isText(text, file, kind) {
   const letters = text.replace(/{{\d+}}/g, "").replace(/[^A-Za-z]/g, "").length
@@ -82,6 +96,7 @@ function nativeTexts(node) {
   if (node.type === "ArrayExpression") return node.elements.flatMap(nativeTexts)
   if (node.type === "ObjectExpression") return node.properties.flatMap(nativeTexts)
   if (node.type === "SpreadElement") return nativeTexts(node.argument)
+  if (node.type === "CallExpression" && /^(map|join|filter)$/.test(node.callee.property?.name ?? "")) return nativeTexts(node.callee.object)
   return []
 }
 const isNativeText = (text) => !/^([a-z]+|Text)$/.test(text) && /[A-Za-z]{2}/.test(text.replace(/{{\d+}}/g, "")) && !/\bLab\b|^\w+:\/\/|^SHA-256/.test(text)
@@ -133,7 +148,7 @@ export function knownTexts() {
         else if (value && typeof value === "object") visit(value, inner)
       }
     }
-    const code = readFileSync(resolve(root, file), "utf8")
+    code = readFileSync(resolve(root, file), "utf8")
     visit(parse(code, { sourceType: "module", plugins: ["typescript"] }).program, null)
   }
   for (const dir of ["src/shared", "src/main", "src/portal/app/api", "src/portal/lib"]) {
@@ -148,10 +163,10 @@ export function knownTexts() {
     for (const part of helpParts(header)) if ("text" in part && !found.has(part.text)) found.set(part.text, "resources/scripts")
   }
   for (const text of typeLabels()) if (!found.has(text)) found.set(text, "src/shared/intune/registry.ts")
-  return found
+  return new Map([...found].map(([text, file]) => [text.replace(/{{(\d+)}}/g, (mark, index) => labelled.get(text)?.has(Number(index)) ? `{{label${index}}}` : mark), file]))
 }
 
-const words = (text) => text.replace(/{{\d+}}/g, " ").replace(/['’]/g, "").replace(/[^A-Za-z0-9]+/g, " ").trim().toLowerCase().split(" ").filter(Boolean)
+const words = (text) => text.replace(/{{(label)?\d+}}/g, " ").replace(/['’]/g, "").replace(/[^A-Za-z0-9]+/g, " ").trim().toLowerCase().split(" ").filter(Boolean)
 const camel = (list) => list.map((word, index) => index ? word[0].toUpperCase() + word.slice(1) : word).join("")
 
 /** Updates the "known" section and keeps the keys of texts that did not change. */

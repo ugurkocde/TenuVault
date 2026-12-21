@@ -1,4 +1,4 @@
-import { type UiKey, uiKnown, uiLanguage, uiLocale, uiSource, uiText, useUiText } from "@desktop/lib/i18n"
+import { type UiKey, uiKnown, uiLanguage, uiLocale, uiSource, uiText, useUiText, uiEnglish } from "@desktop/lib/i18n"
 import { useEffect, useRef, useState } from "react"
 import { AlertTriangle, ArrowRight, FileText, RefreshCw } from "lucide-react"
 import { cn } from "~/lib/utils"
@@ -50,11 +50,27 @@ const chosenPlatforms = new Map<string, OibPlatform[]>()
 
 const REPORT_TONES: Record<MatchStatus | "accepted", StatusTone> = { accepted: "good", current: "good", outdated: "different", missing: "missing", duplicate: "conflict", newer: "neutral" }
 
+const REPORT_ORDER = ["accepted", "outdated", "missing", "duplicate", "newer", "current"] as const
+const tenantPolicyNames = ({ tenant, matches }: MatchRow["match"]) => tenant?.name ?? matches?.map(m => `${m.name} (${m.id})`).join("\n") ?? ""
+
+/** The CSV of a comparison. It is read by other tools, so its columns and values are the same in every language. */
+export function comparisonCsv(loaded: LoadedPlatform[]): string {
+  const rows = joinRows(loaded)
+  const versions = ({ tenantVersion, oibVersion }: MatchRow["match"]) => [tenantVersion && `tenant v${tenantVersion}`, oibVersion && `OIB v${oibVersion}`].filter(Boolean).join(", ") // i18n-ignore: CSV export
+  return toCsv([
+    ["Status", "Platform", "Type", "OIB policy", "Tenant policy", "Versions", "Match", "Acceptance"], // i18n-ignore: CSV export
+    ...REPORT_ORDER.flatMap(status => rows.filter(r => displayStatus(r) === status).map(({ platform, policy, match }) => [
+      uiEnglish(FILTER_LABELS[status]), OIB_PLATFORMS[platform].label, policyTypeName(policy.policyType), policy.name, tenantPolicyNames(match), versions(match),
+      match.method === "oibid" ? "OIBID" : match.method === "name" ? "Name" : "", // i18n-ignore: CSV export
+      match.accepted ? [match.accepted.reason, match.accepted.acceptedAt.slice(0, 10)].filter(Boolean).join(" · ") : "",
+    ])),
+  ])
+}
+
 /** The PDF of a comparison, in the language of the interface. */
 export function comparisonReport(loaded: LoadedPlatform[], tenantId: string, tenantName: string): ReportPayload {
   const rows = joinRows(loaded)
   const versions = ({ tenantVersion, oibVersion }: MatchRow["match"]) => [tenantVersion && uiText("oib.tenantVVersion", { version: tenantVersion }), oibVersion && uiText("oib.oibVVersion", { version: oibVersion })].filter(Boolean).join(", ")
-  const order = ["accepted", "outdated", "missing", "duplicate", "newer", "current"] as const
   const comparedAt = loaded[0]?.comparison.comparedAt ?? new Date().toISOString()
   return {
     tenantId,
@@ -67,15 +83,15 @@ export function comparisonReport(loaded: LoadedPlatform[], tenantId: string, ten
       [uiText("oib.reportTenantPoliciesRead"), String(loaded.reduce((sum, l) => sum + l.comparison.tenantPolicyCount, 0))],
       [uiText("oib.reportMatching"), uiText("oib.reportMatchingRule")],
     ],
-    summary: order.map(status => [uiText(FILTER_LABELS[status]), String(rows.filter(r => displayStatus(r) === status).length)]),
-    summaryTones: order.map(status => REPORT_TONES[status]),
+    summary: REPORT_ORDER.map(status => [uiText(FILTER_LABELS[status]), String(rows.filter(r => displayStatus(r) === status).length)]),
+    summaryTones: REPORT_ORDER.map(status => REPORT_TONES[status]),
     sections: [
-      ...order.map(status => ({
+      ...REPORT_ORDER.map(status => ({
         heading: uiText(FILTER_LABELS[status]),
         tone: REPORT_TONES[status],
         columns: [uiText("common.platform"), uiText("common.type"), uiText("oib.reportOibPolicy"), uiText("oib.reportTenantPolicy"), uiText("customBaselines.versions"), uiText("recoveryDrill.match"), uiText("oib.reportAcceptance")],
         rows: rows.filter(r => displayStatus(r) === status).map(r => [OIB_PLATFORMS[r.platform].label, uiKnown(policyTypeName(r.policy.policyType)), r.policy.name,
-          r.match.tenant?.name ?? r.match.matches?.map(m => `${m.name} (${m.id})`).join("\n") ?? "", versions(r.match), r.match.method === "oibid" ? "OIBID" : r.match.method === "name" ? uiText("common.name") : "", r.match.accepted ? [r.match.accepted.reason, localizedUtcDate(r.match.accepted.acceptedAt, false) ?? r.match.accepted.acceptedAt.slice(0, 10)].filter(Boolean).join(" · ") : ""]),
+          tenantPolicyNames(r.match), versions(r.match), r.match.method === "oibid" ? "OIBID" : r.match.method === "name" ? uiText("common.name") : "", r.match.accepted ? [r.match.accepted.reason, localizedUtcDate(r.match.accepted.acceptedAt, false) ?? r.match.accepted.acceptedAt.slice(0, 10)].filter(Boolean).join(" · ") : ""]),
       })),
       { heading: uiText("oib.reportOtherCopies"), note: uiText("oib.reportOtherCopiesNote"), columns: [uiText("oib.reportOibPolicy"), uiText("oib.reportOtherCopy")], rows: rows.flatMap(r => r.match.legacy.map(l => [r.policy.name, `${l.name} (${l.id})`])) },
       { heading: uiText("oib.reportDeprecatedPolicies"), columns: [uiText("oib.reportTenantPolicy"), uiText("oib.reportReplacement")], rows: loaded.flatMap(l => l.comparison.deprecated).map(d => [d.tenant.name, d.replacements.map(r => r.deployed ? uiText("oib.reportNameDeployed", { name: r.name }) : r.name).join("\n")]) },
@@ -250,10 +266,7 @@ export function ExistingDeployment({ selections, updatePlatform, onLeaveUpdate }
           <span className="flex-1" />
           <button type="button" className={button} onClick={compare}><RefreshCw className="h-4 w-4" aria-hidden="true" />{ui("common.compareAgain")}</button>
           <button type="button" className={button} disabled={pdf.saving || !rows.length} onClick={() => void pdf.save(() => {
-            const report = comparisonReport(loader.loaded, tenant.tenantId, tenant.name)
-            const sections = report.sections.filter(section => section.columns.length === 7)
-            const csv = toCsv([["Status", ...(sections[0]?.columns ?? [])], ...sections.flatMap(section => section.rows.map(row => [section.heading, ...row]))])
-            return saveText(csv, "OIB existing deployment comparison.csv") // i18n-ignore: file name
+            return saveText(comparisonCsv(loader.loaded), "OIB existing deployment comparison.csv") // i18n-ignore: file name
           })}>{ui("common.exportCsv")}</button>
           <button ref={exportButton} type="button" className={button} disabled={pdf.saving || !rows.length} onClick={() => void pdf.save(() => savePdf(comparisonReport(loader.loaded, tenant.tenantId, tenant.name), `OIB existing deployment comparison ${tenant.name} ${new Date().toISOString().slice(0, 10)}` /* i18n-ignore: file name */))}><FileText className="h-4 w-4" aria-hidden="true" />{ui("oib.exportPdf")}</button>
         </div>

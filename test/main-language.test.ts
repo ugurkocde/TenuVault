@@ -47,7 +47,18 @@ describe("native texts", () => {
 
   it("does not rewrite unknown errors, names or long data", async () => {
     await setMainLanguage("de")
-    for (const text of ["The tenant or app was not found.", "Win11 or later", "x: y", "a".repeat(200_000)]) expect(nativeText(text)).toBe(text)
+    for (const text of ["The credentials returned by Azure are invalid", "Tenant app was not found.", "The request is uncertain", "The tenant or app was not found.", "Win11 or later", "x: y", "a".repeat(200_000)]) expect(nativeText(text)).toBe(text)
+  })
+})
+
+describe("names in messages", () => {
+  it.each(["de", "fr", "es", "nl", "tr"] as const)("keeps a tenant named like an interface word in %s", async (language) => {
+    await setMainLanguage(language)
+    expect(nativeText("App categories")).not.toBe("App categories")
+    expect(say("Scheduled backup of {{tenant}} failed", { tenant: "App categories" })).toContain("App categories")
+    expect(nativeText("Latest complete backup App categories.")).toContain("App categories")
+    // A type name that the code inserts is translated.
+    expect(nativeText("Assignments cannot be set for App categories by a change set.")).not.toContain("App categories")
   })
 })
 

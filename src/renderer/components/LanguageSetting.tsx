@@ -2,7 +2,8 @@ import { ChevronDown, Globe } from "lucide-react"
 import { useState, type ReactNode } from "react"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "~/components/ui/dropdown-menu"
 import { bridge } from "../lib/bridge"
-import { languagePreference, languages, setLanguage, type Language, type Preference, useUiText } from "../lib/i18n"
+import { toast } from "../lib/toast"
+import { languagePreference, languages, setLanguage, type Language, type Preference, uiKnown, uiText, useUiText } from "../lib/i18n"
 
 // Drawn here because Windows shows flag emoji as two letters. Each flag is 24 by 16.
 const FLAGS: Record<Language, ReactNode> = {
@@ -38,10 +39,16 @@ export function LanguageSetting() {
   const ui = useUiText()
   const [preference, setPreference] = useState(languagePreference)
   const choose = (value: string) => {
-    setPreference(value as Preference)
-    setLanguage(value as Preference)
-    // Dialogs, notifications, the tray and reports come from the main process.
-    void bridge.preferences.set({ language: value as Preference }).catch(() => undefined)
+    const apply = (next: Preference) => {
+      setPreference(next)
+      setLanguage(next)
+    }
+    apply(value as Preference)
+    // The main process keeps the choice and uses it for dialogs, notifications, the tray and reports.
+    void bridge.preferences.set({ language: value as Preference }).catch((error: unknown) => {
+      apply(preference)
+      toast(uiText("settings.couldNotSaveTheLanguage", { error: uiKnown(error instanceof Error ? error.message : String(error)) }), "error")
+    })
   }
   return <>
     <div className="mt-4 flex flex-wrap items-center gap-3 text-sm font-medium text-gray-600">

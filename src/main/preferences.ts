@@ -4,7 +4,7 @@ import type { KeyValueStore } from "./storage/secure-store"
 
 const KEY = "app.preferences"
 
-type StoredPreferences = Omit<AppPreferences, "autoUpdateManaged">
+type StoredPreferences = Omit<AppPreferences, "autoUpdateManaged" | "systemLanguage">
 
 const DEFAULTS: StoredPreferences = {
   closedAppBackups: true,

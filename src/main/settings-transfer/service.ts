@@ -67,9 +67,9 @@ export interface SettingsTransferDeps {
   activeProfiles?: () => string | null
   store: KeyValueStore
   preferences: {
-    get(): Omit<AppPreferences, "autoUpdateManaged">
-    saved(): Partial<Omit<AppPreferences, "autoUpdateManaged">>
-    set(changes: Partial<Omit<AppPreferences, "autoUpdateManaged">>): unknown
+    get(): Omit<AppPreferences, "autoUpdateManaged" | "systemLanguage">
+    saved(): Partial<Omit<AppPreferences, "autoUpdateManaged" | "systemLanguage">>
+    set(changes: Partial<Omit<AppPreferences, "autoUpdateManaged" | "systemLanguage">>): unknown
   }
   /** Updates are managed by the organization (policy or MSI install); the preference is then not applied. */
   autoUpdateManaged: () => boolean

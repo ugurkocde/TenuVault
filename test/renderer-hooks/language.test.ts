@@ -100,3 +100,38 @@ it("translates known main process text with its values and leaves everything els
     localStorage.removeItem("tenuvault.language")
   }
 })
+
+it("follows the system language of the main process and keeps it for the next start", () => {
+  const locale = vi.spyOn(navigator, "language", "get").mockReturnValue("en-US")
+  try {
+    setLanguage("system", "de")
+    expect(i18n.language).toBe("de")
+    expect(languagePreference()).toBe("system")
+    setLanguage("fr")
+    setLanguage("system")
+    expect(i18n.language).toBe("de")
+  } finally {
+    localStorage.clear()
+    setLanguage("system")
+    locale.mockRestore()
+  }
+})
+
+it("returns to the previous language when the main process cannot save the choice", async () => {
+  setPreferences.mockRejectedValueOnce(new Error("disk full"))
+  setLanguage("en")
+  const host = document.body.appendChild(document.createElement("div"))
+  const root = createRoot(host)
+  try {
+    await act(async () => root.render(createElement(LanguageSetting)))
+    await act(async () => { host.querySelector("#language-value")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })) })
+    await act(async () => document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')[2]!.click())
+    expect(host.querySelector("#language-label")!.textContent).toBe("Language")
+    expect(languagePreference()).toBe("en")
+  } finally {
+    act(() => root.unmount())
+    host.remove()
+    localStorage.clear()
+    setLanguage("system")
+  }
+})
