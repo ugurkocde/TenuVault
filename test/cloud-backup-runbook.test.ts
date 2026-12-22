@@ -1276,6 +1276,11 @@ describe("Secondary cloud backup copies", () => {
     expect(run("move-denied").actions.filter((action) => action.startsWith("grant") && action !== "grant audit-logs")).toEqual([])
     expect(run("move").actions.indexOf("grant secondary")).toBeLessThan(run("move").actions.indexOf("grant intune-backups"))
     expect(run("move-denied")).toMatchObject({ error: expect.any(String), primary: "stcontosoold", saved: expect.stringContaining("/stcontoso/") })
+    // A declined change of the second copy is no different from a refused one.
+    for (const [name, reason] of [["move-declined", "still goes to 'stcontoso'"], ["move-unread", "could not be read back"]] as const) {
+      expect(run(name)).toMatchObject({ error: expect.stringContaining(reason), primary: "stcontosoold" })
+      expect(run(name).actions, name).not.toContain("grant intune-backups")
+    }
     expect(run("move-off")).toMatchObject({ error: null, primary: "stcontoso", saved: "off" })
     // A profile can be removed whatever became of the second copy.
     expect(run("remove-profile-public")).toMatchObject({ error: null })
