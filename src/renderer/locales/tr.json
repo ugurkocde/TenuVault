@@ -3859,6 +3859,7 @@
       "statusAnUnknownNumberOf": "durum: {{1}}, hata sayısı bilinmiyor",
       "statusFailureS": "durum: {{1}}, {{2}} hata",
       "stoppedLookingForAnEarlier": "Daha eski bir Intune denetim arşivi araması {{1}} yedeğinde durduruldu. Arşiv tüm geçmişle başlar.",
+      "stoppedLookingForIntuneAudit": "Zaten kaydedilmiş Intune denetim olaylarını arama {{1}} yedeğinde durduruldu. Bazıları yeniden kaydedilebilir.",
       "storageAccountCouldNotBe": "{{1}} depolama hesabına erişilemedi.",
       "storageAccountCouldNotFind": "{{1}} depolama hesabı yedek blobunu bulamadı ({{2}}). Yapılandırılan kapsayıcıyı veya yedekleme konumunu denetleyin.",
       "storageAccountRefusedAuthenticationSign": "{{1}} depolama hesabı kimlik doğrulamasını reddetti ({{2}}). Bu kiracıda yeniden oturum açın.",

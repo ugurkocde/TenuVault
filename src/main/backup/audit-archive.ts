@@ -59,8 +59,10 @@ export async function archiveIntuneAudit(
     if (time + 999 < start) break
     signal?.throwIfAborted()
     // Saving some events again is better than never getting past a long history without an archive.
-    if (checkpoint === undefined && Date.now() >= searchEnd) {
-      note(`Stopped looking for an earlier Intune audit archive at ${name}. The archive starts with the whole history.`)
+    if (Date.now() >= searchEnd) {
+      note(checkpoint === undefined
+        ? `Stopped looking for an earlier Intune audit archive at ${name}. The archive starts with the whole history.`
+        : `Stopped looking for Intune audit events that are already saved at ${name}. Some may be saved again.`)
       break
     }
 

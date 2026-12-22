@@ -11,6 +11,7 @@ function Get-TvBackupFolders { return @($fixture.folders | Where-Object { $_ -ma
 function Read-TvPlainJson {
     param($Context, $BlobName)
     $data = $fixture.files[$BlobName]
+    if ($fixture.readMs) { Start-Sleep -Milliseconds $fixture.readMs }
     if ($data -eq "unreadable") { throw [InvalidOperationException]::new("Unreadable") }
     return $data
 }
@@ -33,7 +34,7 @@ function Invoke-TvGraphGet {
 }
 function Set-TvBlob {
     param($Account, $BlobName, [byte[]]$BodyBytes, $Token, $BudgetMs)
-    if ($BudgetMs -lt 90000) { throw "Expected the time of a normal upload." }
+    if ($BudgetMs -ne 90000) { throw "Expected the time of a normal upload." }
     $sha = [Security.Cryptography.SHA256]::HashData($BodyBytes)
     $script:written = @{ name = $BlobName; body = ConvertFrom-TvJson ([Text.Encoding]::UTF8.GetString($BodyBytes)); sha256 = [Convert]::ToHexString($sha).ToLowerInvariant() }
 }

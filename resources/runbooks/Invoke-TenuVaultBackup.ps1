@@ -706,6 +706,8 @@ function ConvertFrom-TvBlobListing {
 $script:CopyLimitMinutes = 150
 $script:CopyDeadline = $null
 $script:ReportFirstMinutes = 120
+# The audit archive comes before the manifest, so it leaves time to write that and the result.
+$script:ArchiveLimitMinutes = 170
 # The change report has a limit of its own, which leaves time to report the backup's result.
 $script:ReportLimitMinutes = 165
 $script:LimitedStep = "copy"
@@ -782,6 +784,8 @@ function Copy-TvBackupToSecondary {
     $manifest = "$Folder/metadata.json"
     $owner = "$Folder/.tenuvault-owner.json"
     $source = Get-TvCopyFolderBlobs $Context.StorageAccount $script:Container $prefix $Context.StorageToken
+    # Left over from an upload the backup never confirmed: nothing names it, so nothing could check it.
+    if (-not $AuditArchive) { [void]$source.Remove($audit) }
     if ($source.Count -lt ($Saved + 2) -or -not $source.ContainsKey($manifest) -or -not $source.ContainsKey($owner) -or
         ($AuditArchive -and -not $source.ContainsKey($audit))) {
         throw "The primary backup listing does not match the completed backup."
@@ -3736,8 +3740,11 @@ function Save-TvIntuneAuditArchive {
     param(
         [hashtable]$Context, [string]$Folder, [DateTime]$Started, [string]$GraphToken,
         [System.Collections.Generic.List[string]]$Notes = [System.Collections.Generic.List[string]]::new(),
-        [DateTime]$Deadline = [DateTime]::UtcNow.AddMinutes(2)
+        [DateTime]$Deadline = [DateTime]::UtcNow.AddMinutes(2),
+        # When the job must be done with the archive, upload included.
+        [DateTime]$JobDeadline = [DateTime]::MaxValue
     )
+    if ($JobDeadline -lt $Deadline) { $Deadline = $JobDeadline }
     $end = ([DateTimeOffset]$Started).ToUnixTimeMilliseconds()
     $dayMs = 24L * 60 * 60000
     $historyStart = $end - 365 * $dayMs
@@ -3752,8 +3759,9 @@ function Save-TvIntuneAuditArchive {
         $time = $date.ToUnixTimeMilliseconds()
         if ($time + 999 -lt $start) { break }
         # Saving some events again is better than never getting past a long history without an archive.
-        if ($null -eq $checkpoint -and [DateTime]::UtcNow -ge $searchEnd) {
-            $Notes.Add("Stopped looking for an earlier Intune audit archive at $name. The archive starts with the whole history.")
+        if ([DateTime]::UtcNow -ge $searchEnd) {
+            $Notes.Add($(if ($null -eq $checkpoint) { "Stopped looking for an earlier Intune audit archive at $name. The archive starts with the whole history." }
+                else { "Stopped looking for Intune audit events that are already saved at $name. Some may be saved again." }))
             break
         }
         $budgetMs = Get-TvArchiveBudgetMs $Deadline
@@ -3876,7 +3884,7 @@ function Save-TvIntuneAuditArchive {
     $body[$head.Length + $length] = 93
     $body[$head.Length + $length + 1] = 125
     try {
-        Set-TvBlob $Context.StorageAccount "$Folder/$script:AuditArchiveFile" -BodyBytes $body -Token $Context.StorageToken -BudgetMs 90000
+        Set-TvBlob $Context.StorageAccount "$Folder/$script:AuditArchiveFile" -BodyBytes $body -Token $Context.StorageToken -BudgetMs ([int][Math]::Max(1.0, [Math]::Min(90000.0, ($JobDeadline - [DateTime]::UtcNow).TotalMilliseconds)))
     } catch [TvHttpError] {
         $detail = if ($_.Exception.Status) { " HTTP $($_.Exception.Status)." } else { "" }
         throw [TvAuditArchiveError]::new("Could not save the Intune audit archive to backup storage.$detail")
@@ -4361,10 +4369,12 @@ function Invoke-TvBackup {
         $archive = $null
         $archivePartial = $false
         $archiveWarning = $null
-        if ($status -ne "Failed" -and ([string](Get-TvAutomationVariable "TenuVaultArchiveIntuneAudit")).Trim() -eq "true") {
+        # A profile of Conditional Access alone reads nothing of Intune.
+        $intuneSelected = @($types | Where-Object { $script:ConditionalAccessFolders -cnotcontains $_.Folder }).Count -gt 0
+        if ($status -ne "Failed" -and $intuneSelected -and ([string](Get-TvAutomationVariable "TenuVaultArchiveIntuneAudit")).Trim() -eq "true") {
             $archiveNotes = [System.Collections.Generic.List[string]]::new()
             try {
-                $archive = Save-TvIntuneAuditArchive $context $backupFolder $started $graphToken -Notes $archiveNotes
+                $archive = Save-TvIntuneAuditArchive $context $backupFolder $started $graphToken -Notes $archiveNotes -JobDeadline $started.AddMinutes($script:ArchiveLimitMinutes)
                 $archivePartial = $archive -and $archive.to -ne (ConvertTo-TvArchiveTime ([DateTimeOffset]$started).ToUnixTimeMilliseconds())
                 if ($archivePartial) { Write-Output "Intune audit log partial: archived up to $($archive.to)." }
             }

@@ -89,7 +89,11 @@ function Invoke-TvHttp {
                 return @{ Status = 201 }
             }
             $script:backupBlobs[$Uri] = $BodyBytes.Length
-            if ($targetUri.AbsolutePath -like "*/auditEvents.json") { $script:auditBody = $BodyBytes }
+            if ($targetUri.AbsolutePath -like "*/auditEvents.json") {
+                $script:auditBody = $BodyBytes
+                # The file arrived and its answer was lost.
+                if ($script:leftover) { throw [TvHttpError]::new(500, "HTTP 500") }
+            }
         } elseif ($Method -eq "Get" -and $targetUri.AbsolutePath -like "*/auditEvents.json") {
             # Another file of the same length, which names and sizes cannot tell apart.
             $bytes = [byte[]]$script:auditBody.Clone()
@@ -206,11 +210,15 @@ if ($SecondaryCopyTests) {
         return $task.Task
     }
     [Environment]::SetEnvironmentVariable("TenuVaultProfileFolders-daily", "DeviceConfigurations")
-    foreach ($scenario in "verified", "denied", "wrong-size", "primary-warnings", "data-retry", "manifest-retry", "owner-retry", "manifest-denied", "malformed", "no-time", "slow-retry", "profile", "audit", "audit-changed", "off") {
+    foreach ($scenario in "verified", "denied", "wrong-size", "primary-warnings", "data-retry", "manifest-retry", "owner-retry", "manifest-denied", "malformed", "no-time", "slow-retry", "profile", "audit", "audit-changed", "audit-leftover", "audit-late", "audit-ca-only", "off") {
+        $script:ArchiveLimitMinutes = if ($scenario -eq "audit-late") { -1 } else { 170 }
+        $script:leftover = $scenario -eq "audit-leftover"
+        [Environment]::SetEnvironmentVariable("TenuVaultIncludeConditionalAccess", $(if ($scenario -eq "audit-ca-only") { "true" } else { $null }))
+        [Environment]::SetEnvironmentVariable("TenuVaultProfileFolders-caonly", "ConditionalAccessPolicies")
         [Environment]::SetEnvironmentVariable("TenuVaultArchiveIntuneAudit", $(if ($scenario -like "audit*") { "true" } else { $null }))
         # The answer of the slow retry asks for 60 seconds, more than the copy has left.
         $script:CopyLimitMinutes = if ($scenario -eq "no-time") { -1 } elseif ($scenario -eq "slow-retry") { 0.75 } else { 150 }
-        $BackupProfile = if ($scenario -eq "profile") { "daily" } else { "" }
+        $BackupProfile = if ($scenario -eq "profile") { "daily" } elseif ($scenario -eq "audit-ca-only") { "caonly" } else { "" }
         $target = switch ($scenario) {
             "malformed" { $secondaryId.Replace("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", ("-" * 36)) }
             "off" { "off" }

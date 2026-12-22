@@ -3859,6 +3859,7 @@
       "statusAnUnknownNumberOf": "estado {{1}}, número de errores desconocido",
       "statusFailureS": "estado {{1}}, {{2}} error(es)",
       "stoppedLookingForAnEarlier": "La búsqueda de un archivo de auditoría de Intune anterior se detuvo en {{1}}. El archivo comienza con el historial completo.",
+      "stoppedLookingForIntuneAudit": "La búsqueda de eventos de auditoría de Intune ya guardados se detuvo en {{1}}. Es posible que algunos se guarden de nuevo.",
       "storageAccountCouldNotBe": "No se pudo establecer conexión con la cuenta de almacenamiento {{1}}.",
       "storageAccountCouldNotFind": "La cuenta de almacenamiento {{1}} no pudo encontrar el blob de la copia de seguridad ({{2}}). Compruebe el contenedor o la ubicación de copia de seguridad configurados.",
       "storageAccountRefusedAuthenticationSign": "La cuenta de almacenamiento {{1}} rechazó la autenticación ({{2}}). Vuelva a iniciar sesión en este inquilino.",

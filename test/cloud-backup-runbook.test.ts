@@ -1164,14 +1164,26 @@ describe("Secondary cloud backup copies", () => {
     const script = fileURLToPath(new URL("./fixtures/cloud-backup/plain-run.ps1", import.meta.url))
     const runs = execFileSync(pwsh!, ["-NoProfile", "-File", script, "-SecondaryCopyTests"], { encoding: "utf8", timeout: 60_000 })
       .trim().split(/\r?\n/).map((line) => JSON.parse(line) as Run & { scenario: string; copyAttempts: number })
-    expect(runs.map((run) => run.scenario)).toEqual(["verified", "denied", "wrong-size", "primary-warnings", "data-retry", "manifest-retry", "owner-retry", "manifest-denied", "malformed", "no-time", "slow-retry", "profile", "audit", "audit-changed", "off"])
+    expect(runs.map((run) => run.scenario)).toEqual(["verified", "denied", "wrong-size", "primary-warnings", "data-retry", "manifest-retry", "owner-retry", "manifest-denied", "malformed", "no-time", "slow-retry", "profile", "audit", "audit-changed", "audit-leftover", "audit-late", "audit-ca-only", "off"])
     // A lost answer for the claim or the manifest does not turn a complete copy into a failed one.
     for (const name of ["manifest-retry", "owner-retry"]) {
       const run = runs.find((entry) => entry.scenario === name)!
       expect(run).toMatchObject({ error: null, copyAttempts: 2 })
       expect(run.output!.join("\n")).toContain("Secondary backup copy verified.")
     }
-    for (const run of runs.filter((entry) => !["manifest-retry", "owner-retry"].includes(entry.scenario))) {
+    // Without a confirmed archive the policies are saved and copied, and a leftover file never reaches the copy.
+    for (const [name, reads] of [["audit-leftover", true], ["audit-late", false], ["audit-ca-only", false]] as const) {
+      const run = runs.find((entry) => entry.scenario === name)!
+      expect(run.error, name).toBeNull()
+      const manifest = JSON.parse(run.calls.find((call) => call.uri.startsWith(BACKUP_CONTAINER_URL) && call.uri.endsWith("/metadata.json"))!.body!)
+      expect(manifest, name).toMatchObject({ Status: "Success" })
+      expect(manifest, name).not.toHaveProperty("AuditArchive")
+      expect("AuditArchiveWarning" in manifest, name).toBe(name !== "audit-ca-only")
+      expect(run.output!.join("\n"), name).toContain("Secondary backup copy verified.")
+      expect(run.calls.some((call) => call.uri.includes("/deviceManagement/auditEvents?")), name).toBe(reads)
+      expect(run.calls.some((call) => call.uri.includes("stcontosorecovery") && call.uri.includes("auditEvents.json")), name).toBe(false)
+    }
+    for (const run of runs.filter((entry) => !["manifest-retry", "owner-retry", "audit-leftover", "audit-late", "audit-ca-only"].includes(entry.scenario))) {
       const profile = run.scenario === "profile"
       const verified = run.scenario === "verified" || run.scenario === "data-retry" || run.scenario === "audit" || profile
       const primaryWarnings = run.scenario === "primary-warnings"

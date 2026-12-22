@@ -1475,7 +1475,7 @@ export class BackupEngine {
 
     // Optional, and before the first manifest names it. It has its own circuit and time limit, so a slow
     // or refused audit log never costs the backup.
-    if (!retry && !isLargeBackup(backupFolder) && selection.services.includes("intune") && (failures === 0 || Object.values(counts).some(count => count > 0)) && this.deps.archiveIntuneAudit?.(request.tenantId)) {
+    if (!retry && !isLargeBackup(backupFolder) && types.some(type => moduleForFolder(type.folder)?.module.id === "intune") && (failures === 0 || Object.values(counts).some(count => count > 0)) && this.deps.archiveIntuneAudit?.(request.tenantId)) {
       // Leaves time for the last write and the manifest.
       const archiveDeadline = Math.min(ordinaryDeadline - 30_000, Date.now() + 120_000)
       try {

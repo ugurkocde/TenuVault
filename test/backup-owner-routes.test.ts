@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto"
+import JSZip from "jszip"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { NextRequest } from "../src/main/api/next-server-shim"
 import { POST as restoreBackup } from "../src/portal/app/api/restore-backup/route"
@@ -258,4 +259,12 @@ it("exports an owned audit archive as JSON and spreadsheet-safe CSV", async () =
   blobs[`${backupId}/AuditEvents/auditEvents.json`] = archive
   stubStorage(blobs)
   expect((await zip()).status).toBe(200)
+  // A file no manifest names is left out, like the import does.
+  blobs[`${backupId}/metadata.json`] = { TenantId: OWN, AuditArchiveWarning: true }
+  stubStorage(blobs)
+  const leftover = await zip()
+  expect(leftover.status).toBe(200)
+  const names = Object.keys((await JSZip.loadAsync(await leftover.arrayBuffer())).files)
+  expect(names).toContain("metadata.json")
+  expect(names).not.toContain("AuditEvents/auditEvents.json")
 })

@@ -3859,6 +3859,7 @@
       "statusAnUnknownNumberOf": "Status {{1}}, unbekannte Anzahl von Fehlern",
       "statusFailureS": "Status {{1}}, {{2}} Fehler",
       "stoppedLookingForAnEarlier": "Die Suche nach einem früheren Intune-Überwachungsarchiv wurde bei {{1}} beendet. Das Archiv beginnt mit dem gesamten Verlauf.",
+      "stoppedLookingForIntuneAudit": "Die Suche nach bereits gesicherten Intune-Überwachungsereignissen wurde bei {{1}} beendet. Einige können erneut gesichert werden.",
       "storageAccountCouldNotBe": "Das Speicherkonto {{1}} war nicht erreichbar.",
       "storageAccountCouldNotFind": "Das Speicherkonto {{1}} konnte den Sicherungsblob nicht finden ({{2}}). Prüfen Sie den konfigurierten Container oder Sicherungsspeicherort.",
       "storageAccountRefusedAuthenticationSign": "Das Speicherkonto {{1}} hat die Authentifizierung verweigert ({{2}}). Melden Sie sich erneut bei diesem Mandanten an.",

@@ -3859,6 +3859,7 @@
       "statusAnUnknownNumberOf": "status {{1}}, an unknown number of failures",
       "statusFailureS": "status {{1}}, {{2}} failure(s)",
       "stoppedLookingForAnEarlier": "Stopped looking for an earlier Intune audit archive at {{1}}. The archive starts with the whole history.",
+      "stoppedLookingForIntuneAudit": "Stopped looking for Intune audit events that are already saved at {{1}}. Some may be saved again.",
       "storageAccountCouldNotBe": "Storage account {{1}} could not be reached.",
       "storageAccountCouldNotFind": "Storage account {{1}} could not find the backup blob ({{2}}). Check the configured container or backup location.",
       "storageAccountRefusedAuthenticationSign": "Storage account {{1}} refused authentication ({{2}}). Sign in again to this tenant.",

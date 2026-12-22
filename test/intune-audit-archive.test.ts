@@ -42,6 +42,8 @@ type Fixture = {
   pages: (Page | "timeout")[]
   maxBytes?: number
   searchSeconds?: number
+  /** How long each manifest takes. */
+  readMs?: number
 }
 // The desktop puts the filter back on a continuation link that left it out; the runbook follows the link as it is.
 const query = (url: string) => {
@@ -93,6 +95,7 @@ async function runDesktop(retry: boolean, source = fixture) {
   const window = await archiveIntuneAudit({
     list: async () => ({ blobs: [], prefixes: input.folders.map((folder) => `${folder}/`) }),
     readJson: async (name) => {
+      if (input.readMs) await new Promise(resolve => setTimeout(resolve, input.readMs))
       const data = input.files[name]
       if (data === "unreadable") throw new Error("Unreadable")
       return data ?? null
@@ -158,6 +161,23 @@ describe("Intune audit checkpoint recovery", () => {
     const { result } = await runDesktop(false, input)
     expect(result.window).toEqual({ from: "2025-11-23T12:00:00.000Z", to: started, count: 2 })
     expect(result.notes).toEqual([expect.stringContaining("Stopped looking for an earlier Intune audit archive")])
+    assertParity(result, input)
+  }, 25_000)
+
+  it("goes on from an archive far behind although many backups after its end hold none", async () => {
+    const window = { from: "2026-11-01T00:00:00.000Z", to: "2026-11-21T12:00:00.000Z", count: 0 }
+    const bare = ["backup-2026-11-22-120000", "backup-2026-11-21-130000"]
+    const input: Fixture = {
+      ...fixture, searchSeconds: 1, readMs: 1100, folders: [previous, ...bare, current],
+      files: {
+        [`${previous}/metadata.json`]: { TenantId: tenant, AuditArchive: window }, [`${previous}/${AUDIT_ARCHIVE_FILE}`]: { window, value: [] },
+        ...Object.fromEntries(bare.map(name => [`${name}/metadata.json`, { TenantId: tenant }])),
+      },
+      pages: [{ value: [] }, { value: [] }, { value: [late, fresh] }],
+    }
+    const { result } = await runDesktop(false, input)
+    expect(result.window).toEqual({ from: "2026-11-21T11:30:00.000Z", to: started, count: 2 })
+    expect(result.notes).toEqual([`Stopped looking for Intune audit events that are already saved at ${bare[0]}. Some may be saved again.`])
     assertParity(result, input)
   }, 25_000)
 

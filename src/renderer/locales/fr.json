@@ -3859,6 +3859,7 @@
       "statusAnUnknownNumberOf": "état {{1}}, nombre d'échecs inconnu",
       "statusFailureS": "état {{1}}, {{2}} échec(s)",
       "stoppedLookingForAnEarlier": "La recherche d'une archive d'audit Intune antérieure s'est arrêtée à {{1}}. L'archive commence par l'historique complet.",
+      "stoppedLookingForIntuneAudit": "La recherche des événements d'audit Intune déjà enregistrés s'est arrêtée à {{1}}. Certains peuvent être enregistrés de nouveau.",
       "storageAccountCouldNotBe": "Le compte de stockage {{1}} n'a pas pu être joint.",
       "storageAccountCouldNotFind": "Le compte de stockage {{1}} n'a pas trouvé le blob de sauvegarde ({{2}}). Vérifiez le conteneur ou l'emplacement de sauvegarde configuré.",
       "storageAccountRefusedAuthenticationSign": "Le compte de stockage {{1}} a refusé l'authentification ({{2}}). Reconnectez-vous à ce locataire.",

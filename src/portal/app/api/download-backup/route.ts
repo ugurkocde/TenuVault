@@ -449,7 +449,10 @@ export async function POST(request: NextRequest) {
 
     // The audit archive is evidence, so a download never carries one that is not the one the backup saved.
     const audit = (JSON.parse(zippedMetadata ?? "{}") as { AuditArchive?: unknown }).AuditArchive
-    if (audit !== undefined) {
+    if (audit === undefined) {
+      // Left over from an upload the backup never confirmed; the import leaves it out too.
+      zip.remove(AUDIT_ARCHIVE_FILE)
+    } else {
       try {
         verifiedAuditArchive(zippedAudit, audit)
       } catch {

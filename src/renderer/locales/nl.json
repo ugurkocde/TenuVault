@@ -3859,6 +3859,7 @@
       "statusAnUnknownNumberOf": "status {{1}}, onbekend aantal fouten",
       "statusFailureS": "status {{1}}, {{2}} fout(en)",
       "stoppedLookingForAnEarlier": "Het zoeken naar een eerder Intune-auditarchief is gestopt bij {{1}}. Het archief begint met de volledige geschiedenis.",
+      "stoppedLookingForIntuneAudit": "Het zoeken naar al opgeslagen Intune-auditgebeurtenissen is gestopt bij {{1}}. Sommige worden mogelijk opnieuw opgeslagen.",
       "storageAccountCouldNotBe": "Opslagaccount {{1}} is niet bereikbaar.",
       "storageAccountCouldNotFind": "Opslagaccount {{1}} kan de back-upblob niet vinden ({{2}}). Controleer de geconfigureerde container of back-uplocatie.",
       "storageAccountRefusedAuthenticationSign": "Opslagaccount {{1}} heeft de verificatie geweigerd ({{2}}). Meld u opnieuw aan bij deze tenant.",
