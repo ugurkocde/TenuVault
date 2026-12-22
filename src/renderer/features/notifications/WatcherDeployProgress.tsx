@@ -4,8 +4,8 @@ import { Check, CheckCircle2, Copy, Loader2, TriangleAlert } from "lucide-react"
 import type { Tenant } from "~/contexts/TenantContext"
 import { Button } from "~/components/ui/button"
 import { toast } from "../../lib/toast"
-import { isReservedHeader, RESERVED_HEADER_MESSAGE } from "../../../shared/notifications/webhook-presets"
-import { webhookSetupArguments, type WatcherSetupWebhook } from "../../../shared/notifications/setup"
+import { RESERVED_HEADER_MESSAGE } from "../../../shared/notifications/webhook-presets"
+import { usesReservedHeader, webhookSetupArguments, type WatcherSetupWebhook } from "../../../shared/notifications/setup"
 import { notificationsApi, type WatcherDeployView } from "./api"
 
 const VARIABLE_NAMES: Record<string, string | UiKey> = {
@@ -127,7 +127,7 @@ export function WatcherDeployProgress({ tenant, job, webhook, onJob, onChanged }
 
       {job.blockedReason === "needs-destination" && (
         <div className="space-y-2">
-          {byHand.length < job.plan.destinationKinds.length && (webhook?.hasSecret && !webhook.signRequests && isReservedHeader(webhook.headerName) ? (
+          {byHand.length < job.plan.destinationKinds.length && (usesReservedHeader(webhook) ? (
             <p className="text-sm text-red-700" role="alert">{uiKnown(RESERVED_HEADER_MESSAGE)}</p>
           ) : (
             <>

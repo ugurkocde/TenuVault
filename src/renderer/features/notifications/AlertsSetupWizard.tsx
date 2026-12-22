@@ -9,7 +9,8 @@ import { Button } from "~/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "~/components/ui/dialog"
 import { Input } from "~/components/ui/input"
 import { LOCAL_STORAGE_PREFIX } from "../../../shared/constants"
-import { buildSetupAlerts, DEFAULT_SETUP_CHOICES, deployWatcherToAzureUrl, parseWatcherSetup, setupState, setupWatchNeeds, watcherSetupCommand, webhookTemplateValues, WATCHER_GUIDE_URL, type SetupChoices } from "../../../shared/notifications/setup"
+import { buildSetupAlerts, DEFAULT_SETUP_CHOICES, deployWatcherToAzureUrl, parseWatcherSetup, setupState, setupWatchNeeds, usesReservedHeader, watcherSetupCommand, webhookTemplateValues, WATCHER_GUIDE_URL, type SetupChoices } from "../../../shared/notifications/setup"
+import { RESERVED_HEADER_MESSAGE } from "../../../shared/notifications/webhook-presets"
 import { bridge } from "../../lib/bridge"
 import { scriptWithHeader, setupScriptWithHeader } from "../../lib/script-header"
 import { settingsHref } from "../../lib/settings-section"
@@ -659,6 +660,9 @@ export function SetupWizard({ tenant, data, onClose, onChanged }: { tenant: Tena
                   <Input className="mt-1" type="email" autoComplete="email" spellCheck={false} placeholder={destination === "email" && email.trim() ? email.trim() : "name@contoso.com"} value={alertEmail} onChange={(event) => setAlertEmail(event.target.value)} />
                   <span className="mt-1 block text-xs text-gray-600">{ui("notifications.azureMonitorMailsThisAddressWhen")}</span>
                 </label>
+                {watcherDestination === "webhook" && usesReservedHeader(reusedChannel) ? (
+                  <p className="text-sm text-red-700" role="alert">{uiKnown(RESERVED_HEADER_MESSAGE)}</p>
+                ) : (<>
                 <div className="space-y-2">
                   <p className="text-sm text-gray-800">
                     <UiText id="notifications.deployItFromTheAzure" components={{ strong: <strong /> }} />{" "}
@@ -698,6 +702,7 @@ export function SetupWizard({ tenant, data, onClose, onChanged }: { tenant: Tena
                     </p>
                   )}
                 </div>
+                </>)}
                 <div className="space-y-2">
                   <p className="text-sm text-gray-800">{ui("notifications.2PasteTheBlockThe")}</p>
                   <textarea className="w-full rounded-lg border border-gray-300 bg-white p-3 font-mono text-xs dark:bg-input/30" rows={6} spellCheck={false} value={pasted} onChange={(event) => setPasted(event.target.value)}
