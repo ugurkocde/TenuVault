@@ -729,7 +729,7 @@ function DashboardContent() {
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex min-w-0 items-center gap-2">
-                          <p className="truncate text-sm font-medium text-gray-900">{activity.tenant === activity.message ? uiKnown(activity.message) : activity.tenant}</p>
+                          <p className="truncate text-sm font-medium text-gray-900">{activity.actionHeading ? uiKnown(activity.tenant) : activity.tenant}</p>
                           <span className="rounded-full bg-gray-100 px-2 py-0.5 text-xs font-medium text-gray-700">
                             {ui(activityLabels[activity.type] ?? activity.type)}
                           </span>

@@ -1583,7 +1583,7 @@ function AuditWatchTile({ tenant, auditWatch, licensed, onChanged }: { tenant: T
         {enabled && <CategoryPicker tenant={tenant} selected={categories} disabled={!licensed} onChange={setCategories} />}
         <div className="flex flex-wrap gap-2">
           <Button type="submit" size="sm" disabled={save.isPending || (!licensed && !turningOff)}>{save.isPending ? ui("common.saving") : ui("notifications.saveChangeWatching")}</Button>
-          <Button type="button" size="sm" variant="outline" onClick={() => poll.mutate()} disabled={!licensed || poll.isPending || pollBlocked !== null} aria-describedby={pollBlocked ? "notifications-poll-blocked" : undefined}>{poll.isPending ? ui("notifications.polling") : ui("notifications.pollNow")}</Button>
+          <Button type="button" size="sm" variant="outline" onClick={() => poll.mutate()} disabled={!licensed || poll.isPending || !savedOn || !!auditWatch?.externalWatcher} aria-describedby={pollBlocked ? "notifications-poll-blocked" : undefined}>{poll.isPending ? ui("notifications.polling") : ui("notifications.pollNow")}</Button>
         </div>
         {pollBlocked && <p id="notifications-poll-blocked" className="text-xs text-gray-500">{ui(pollBlocked)}</p>}
       </form>

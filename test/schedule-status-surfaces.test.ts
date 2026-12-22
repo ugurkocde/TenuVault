@@ -274,6 +274,20 @@ describe("Dashboard backup counts", () => {
     }
   })
 
+  it("marks a heading as an action only when it is not the name of a tenant", async () => {
+    state.plan = "pro"
+    const entry = (id: string, action: string, eventType: string, job?: object) => ({ id, timestamp: hoursAgo(2).toISOString(), eventType, action, resource: { type: "backup", id, name: action }, result: "SUCCESS", severity: "INFO", job })
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => String(input).includes("audit/logs")
+      ? Response.json({ data: [entry("a", "Complete backup", "BACKUP_COMPLETED", { stage: "terminal" }), entry("b", "Restore policy as an unassigned copy", "POLICY_RESTORED")] })
+      : Response.json(String(input).includes("list-backups") ? { backups: [] } : [])))
+    useDashboardStats("7d", 42)
+    const activity = (await state.queryFn!()).recentActivity as Array<{ id: string; tenant: string; actionHeading?: boolean }>
+    const heading = (id: string) => activity.find((item) => item.id === id)!
+    expect(heading("a").actionHeading).toBe(false)
+    expect(heading("a").tenant).not.toBe("Complete backup")
+    expect(heading("b")).toMatchObject({ tenant: "Restore policy as an unassigned copy", actionHeading: true })
+  })
+
   it("lists a cancelled backup and a cancel in the audit log in Recent activity in grey, and does not make the tenant critical", async () => {
     state.plan = "pro"
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => String(input).includes("list-backups")

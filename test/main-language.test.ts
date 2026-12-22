@@ -80,6 +80,7 @@ describe("messages the app joins", () => {
       uncheckedReferencesWarning("forbidden", [reference("group", "g1", true)])!,
       uncheckedReferencesWarning("unanswered", [reference("group", "g1"), reference("user", "u1"), reference("servicePrincipal", "s1", true), reference("namedLocation", "n1")])!,
       uncheckedReferencesWarning("unanswered", [reference("namedLocation", "n1"), reference("namedLocation", "n2")])!,
+      uncheckedReferencesWarning("unanswered", [reference("namedLocation", "n1"), reference("namedLocation", "n2"), reference("namedLocation", "s1")])!,
       uncheckedReferencesWarning("unanswered", [reference("namedLocation", "n1"), reference("group", "g1"), reference("user", "u1", true)])!,
     ]
     await setMainLanguage(language)

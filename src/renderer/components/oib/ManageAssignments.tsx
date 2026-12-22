@@ -327,7 +327,9 @@ export function ReviewAssign({ batches: given, onBack, onFinished, next }: { bat
     : assignment.checking ? ui("oib.checkingGroupsInTenantName", { tenantName: tenant.name })
     : unknownGroups(assignment, targets).length ? ui("oib.removeTheGroupsThatWere")
     : mode === "add" && !assignsAnything(spec) ? ui("oib.addAtLeastOneDevice") : ""
-  const ready = !blockedReason && assignmentReady(assignment, targets) && !current.loading && !!known
+  // The state decides, the reason above only explains it.
+  const blocked = accessIssues.length > 0 || !!accessMissing || assignment.checking || unknownGroups(assignment, targets).length > 0 || (mode === "add" && !assignsAnything(spec))
+  const ready = !blocked && assignmentReady(assignment, targets) && !current.loading && !!known
   const unreadable = known?.policies.filter(p => p.error) ?? []
   const title = (text: string) => <h3 ref={headingRef} tabIndex={-1} className="scroll-mt-6 text-lg font-medium text-gray-900 outline-none text-balance tracking-tight leading-tight">{text}</h3>
 
@@ -453,7 +455,7 @@ export function ReviewAssign({ batches: given, onBack, onFinished, next }: { bat
     </section>
     {credentials && accessIssues.length > 0 && <div className="mt-5"><RestoreAccess credentials={credentials} issues={accessIssues} checking={access.checking} error={access.error} onCheck={() => access.refresh(true)} /></div>}
     <div className="mt-5"><BackupChoice storage={storage} backup={backup} mode={backupMode} onChoose={setChoice} kind="assign" skip={ui("oib.undoPutsBackThePrevious")} /></div>
-    <ActionBar summary={blockedReason || [ui("common.countPolicies", { count: items.length }), known ? ui("oib.countWouldChange", { count: changing }) : "", removeAll ? ui("oib.everyDirectAssignmentRemoved") : ""].filter(Boolean).join(", ")} status={backup.loading ? ui("oib.checkingTheLatestBackup") : null} error={error}
+    <ActionBar summary={blocked ? blockedReason : [ui("common.countPolicies", { count: items.length }), known ? ui("oib.countWouldChange", { count: changing }) : "", removeAll ? ui("oib.everyDirectAssignmentRemoved") : ""].filter(Boolean).join(", ")} status={backup.loading ? ui("oib.checkingTheLatestBackup") : null} error={error}
       back={{ label: ui("oib.changeSelection"), onClick: () => { setRetry(null); onBack() } }}>
       <button type="button" className={primary} disabled={!ready || !changing || backup.loading} onClick={() => {
         setAcknowledged(false); setPhase("confirm")

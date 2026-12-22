@@ -86,9 +86,10 @@ export function GroupSearch({ directory, label, scope, disabled, unavailable, on
     return () => { live = false; clearTimeout(timer) }
   }, [key, query, searching])
 
+  const blocked = (group: TenantGroup) => group.kind === "other" || !!unavailable?.has(group.id)
   const reason = (group: TenantGroup) => group.kind === "other" ? ui("groupSearch.distributionListCannotBeAssigned") : unavailable?.get(group.id)
   const pick = (group: TenantGroup) => {
-    if (reason(group)) return
+    if (blocked(group)) return
     onPick(group)
     setText("")
     setAnswer(null)
@@ -110,7 +111,7 @@ export function GroupSearch({ directory, label, scope, disabled, unavailable, on
     </p>
     {results.length > 0 && <ul className="mt-1 max-h-56 overflow-auto rounded-2xl border border-gray-200 bg-white p-1 shadow-sm dark:border-gray-700 dark:bg-gray-900" aria-label={ui("groupSearch.groupsMatchingQuery", { query })}>
       {results.map(group => <li key={group.id}>
-        <button type="button" disabled={!!reason(group)} onClick={() => pick(group)} className="flex w-full flex-wrap items-center justify-between gap-x-3 gap-y-0.5 rounded-xl px-3 py-2 text-left text-sm hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-60 dark:hover:bg-gray-800">
+        <button type="button" disabled={blocked(group)} onClick={() => pick(group)} className="flex w-full flex-wrap items-center justify-between gap-x-3 gap-y-0.5 rounded-xl px-3 py-2 text-left text-sm hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-60 dark:hover:bg-gray-800">
           <span className="min-w-0 truncate" title={group.id}>{group.displayName}</span>
           <span className="text-xs text-gray-500">{uiKnown(reason(group)) ?? groupKindLabel(group)}</span>
           <GroupCountLabel counts={counts?.[group.id]} scope={scope} />

@@ -61,6 +61,8 @@ void i18n.init({
   initAsync: false,
   nsSeparator: false,
   interpolation: { escapeValue: false },
+  // An empty translation falls back to English, so that a reason why something is blocked is never empty.
+  returnEmptyString: false,
 })
 
 /** For dates and numbers. Undefined keeps the regional format of the system. */

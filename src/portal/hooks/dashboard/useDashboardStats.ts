@@ -318,6 +318,8 @@ export function useDashboardStats(selectedPeriod: string = "7d", tenantId?: numb
                   "info" as const,
           tenant: (log.job?.stage === "terminal" && log.eventType?.startsWith("BACKUP_") ? tenant?.name : undefined)
             || log.resource?.name || log.user?.name || uiText("dashboard.system"),
+          // The audit log keeps the action as the name of the object. Every other heading is a name.
+          actionHeading: !(log.job?.stage === "terminal" && log.eventType?.startsWith("BACKUP_") && tenant?.name) && !!log.resource?.name && log.resource.name === log.action,
           tenantId: 0, // Audit activity rows do not link to a tenant.
           time: new Date(log.timestamp),
           message: log.action || log.eventType || uiText("dashboard.activityLogged"),

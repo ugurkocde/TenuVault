@@ -185,3 +185,15 @@ it("never says one in French when there is none", () => {
     localStorage.clear()
   }
 })
+
+it("shows English instead of an empty translation", () => {
+  setLanguage("de")
+  try {
+    i18n.addResource("de", "translation", "test.empty", "")
+    i18n.addResource("en", "translation", "test.empty", "Blocked")
+    expect(uiText("test.empty")).toBe("Blocked")
+  } finally {
+    setLanguage("system")
+    localStorage.clear()
+  }
+})

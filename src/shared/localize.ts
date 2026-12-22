@@ -92,7 +92,8 @@ export function knownTranslator(english: Catalog, translate: Translate, locale: 
 
   /** "a", "a, b", "a, b and c" or "a or b", or null unless every entry can be translated. */
   const listText = (value: string, entryText: (entry: string) => string | null): string | null => {
-    for (const [separator, type] of [[/, /, "unit"], [/, | and (?=[^,]*$)/, "conjunction"], [/,? or |, (?=.* or )/, "disjunction"]] as const) {
+    // The last entry after "and" first: a template for one entry could take "b and c" for one.
+    for (const [separator, type] of [[/, (?=.* and )| and (?=[^,]*$)/, "conjunction"], [/, /, "unit"], [/,? or |, (?=.* or )/, "disjunction"]] as const) {
       const entries = value.split(separator)
       const shown = entries.length > 1 ? entries.map(entryText) : [null]
       if (!shown.includes(null)) return new Intl.ListFormat(locale, { type }).format(shown as string[])

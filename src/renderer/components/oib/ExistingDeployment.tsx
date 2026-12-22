@@ -278,7 +278,7 @@ export function ExistingDeployment({ selections, updatePlatform, onLeaveUpdate }
           // The tenant policy must be of the same type: a match through an earlier OIBID can be another type.
           const changes = canUpdateInPlace(r.match, r.policy.folder) && VALIDATED_FOLDERS.includes(r.policy.folder) ? r.match.tenant : undefined
           return <li key={k} className="flex flex-wrap items-start gap-3 p-3 text-sm">
-            <input type="checkbox" aria-label={ui("oib.selectPolicyName", { policyName: r.policy.name })} checked={!!mode} disabled={!!reason} title={reason} onChange={() => toggle(r)} className="mt-1 h-4 min-h-0 w-4 shrink-0" />
+            <input type="checkbox" aria-label={ui("oib.selectPolicyName", { policyName: r.policy.name })} checked={!!mode} disabled={!selectable(r)} title={reason} onChange={() => toggle(r)} className="mt-1 h-4 min-h-0 w-4 shrink-0" />
             <div className="min-w-0 flex-1">
               <p className="text-gray-900 text-pretty">{r.policy.name}<span className="ml-2 text-xs text-gray-500">{OIB_PLATFORMS[r.platform].label} · {uiKnown(policyTypeName(r.policy.policyType))}</span></p>
               {r.match.tenant && <p className="mt-1 text-xs text-gray-600 text-pretty">{ui("oib.tenantPolicyTenantName", { tenantName: r.match.tenant.name })}</p>}
