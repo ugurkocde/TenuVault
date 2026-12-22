@@ -1,3 +1,4 @@
+import { uiText } from "../src/renderer/lib/i18n"
 import { describe, expect, it } from "vitest"
 import { convertKit, type KitFile } from "../src/shared/frameworks/cis-kit"
 import { cisReadiness, headlineRate } from "../src/shared/frameworks/cis-readiness"
@@ -81,7 +82,7 @@ describe("CIS card in Governance", () => {
   })
 
   it("says CIS checks configuration so it does not contradict the assigned-only framework scores", () => {
-    expect(CIS_CARD_NOTE).toMatch(/CIS checks configuration/)
-    expect(CIS_CARD_NOTE).toMatch(/unassigned policies count as present/)
+    expect(uiText(CIS_CARD_NOTE)).toMatch(/CIS checks configuration/)
+    expect(uiText(CIS_CARD_NOTE)).toMatch(/unassigned policies count as present/)
   })
 })

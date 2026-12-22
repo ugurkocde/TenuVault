@@ -1,7 +1,8 @@
+import { createHash } from "node:crypto"
 import { readFileSync } from "node:fs"
 import { describe, expect, it } from "vitest"
 import { deployWatcherToAzureUrl, parseWatcherSetup } from "../src/shared/notifications/setup"
-import { MIN_WATCHER_RUNBOOK_VERSION } from "../src/shared/notifications/watcher-deploy"
+import { MIN_WATCHER_RUNBOOK_VERSION, versionAtLeast } from "../src/shared/notifications/watcher-deploy"
 
 interface ArmResource {
   type: string
@@ -45,10 +46,13 @@ describe("the watcher Deploy to Azure template", () => {
     expect(runbookResource.properties.runbookType).toBe("PowerShell")
   })
 
-  it("pins the default runbook download to a stable release tag", () => {
-    const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"))
-    expect(template.parameters.runbookUri?.defaultValue).toBe(`https://raw.githubusercontent.com/ugurkocde/TenuVault/v${pkg.version}/resources/runbooks/Invoke-TenuVaultNotificationCheck.ps1`)
-    expect(runbook.match(/^\$runbookVersion = "([^"]+)"$/m)?.[1]).toBe(MIN_WATCHER_RUNBOOK_VERSION)
+  it("pins the default download to a commit with the bundled runbook", () => {
+    // Nightlies ship before the stable tag exists. Verify the raw download and
+    // update its commit and digest together whenever the bundled script changes.
+    expect(template.parameters.runbookUri?.defaultValue).toBe("https://raw.githubusercontent.com/ugurkocde/TenuVault/b82a16c9acd34bb75247c8dd51456bf4920a7fa1/resources/runbooks/Invoke-TenuVaultNotificationCheck.ps1")
+    expect(createHash("sha256").update(runbook.replace(/\r\n/g, "\n")).digest("hex")).toBe("a7b8bc917228c9f0434790b600806e35176360d64df6fc5725fdad340121d28f")
+    const version = runbook.match(/^\$runbookVersion = "([^"]+)"$/m)?.[1]
+    expect(versionAtLeast(version ?? "", MIN_WATCHER_RUNBOOK_VERSION)).toBe(true)
   })
 
   it("writes every Automation variable the runbook reads, secrets encrypted", () => {

@@ -1,3 +1,13 @@
+!macro customInstall
+  ${if} $installMode == "all"
+    ; Optional task, registered once by the service installer.
+    nsExec::ExecToStack `"$SYSDIR\schtasks.exe" /Run /TN "\TenuVault Backup Service Updates"`
+    Pop $0
+    Pop $0
+    ClearErrors
+  ${endIf}
+!macroend
+
 !macro customUnInstall
   ${ifNot} ${isUpdated}
     ReadRegStr $0 HKCU "Software\Classes\tenuvault\shell\open\command" ""

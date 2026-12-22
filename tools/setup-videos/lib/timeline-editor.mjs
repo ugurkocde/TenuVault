@@ -566,12 +566,12 @@ export function buildEditTimeline(spec, captureManifest, options = {}) {
   if ("readOnly" in theme) throw new Error("The legacy-navy theme is read-only. Use the existing FV-01 export.")
   const fonts = resolvePinnedFonts(options.fontOverrides)
   const size = vertical ? PORTRAIT_SIZE : SOURCE_SIZE
-  const disclosure = spec.mode === "fixture" || spec.steps.some(step => step.resultProvenance === "fixture") ? spec.disclosure : undefined
+  // Walkthroughs carry no demo badge or disclosure (owner decision, Dec 13, 2026).
   const introFrames = Math.max(1, toFrames(vertical?.introSeconds ?? spec.intro.durationSeconds))
   const outroFrames = Math.max(1, toFrames(vertical?.outroSeconds ?? spec.outro.durationSeconds))
   const selectedSteps = vertical ? vertical.stepIds.map(id => spec.steps.findIndex(step => step.id === id)) : spec.steps.map((_, index) => index)
   /** @type {TimelineSegment[]} */
-  const segments = [{ kind: "intro", startFrame: 0, endFrame: introFrames, filters: cardFilters(spec.intro, size, theme, disclosure?.badgeText) }]
+  const segments = [{ kind: "intro", startFrame: 0, endFrame: introFrames, filters: cardFilters(spec.intro, size, theme, undefined) }]
   /** @type {EditTimeline["chapters"]} */
   const chapters = [{ frame: 0, title: spec.intro.title }]
   /** @type {EditTimeline["cues"]} */
@@ -582,7 +582,7 @@ export function buildEditTimeline(spec, captureManifest, options = {}) {
   let posterFrame = frame
   for (const [cutIndex, index] of selectedSteps.entries()) {
     const step = spec.steps[index]
-    const parts = buildStepSegments(step, captureManifest.stepCaptures[index], aspectRatio, size, theme, disclosure?.badgeText, frame,
+    const parts = buildStepSegments(step, captureManifest.stepCaptures[index], aspectRatio, size, theme, undefined, frame,
       stepClicks(captureManifest, step.id))
     const [segment] = parts
     const stillFrame = frame + Math.min(5, segment.sourceEndFrame - segment.sourceStartFrame - 1)
@@ -595,11 +595,11 @@ export function buildEditTimeline(spec, captureManifest, options = {}) {
     frame = end
   }
   chapters.push({ frame, title: spec.outro.title })
-  segments.push({ kind: "outro", startFrame: frame, endFrame: frame + outroFrames, filters: cardFilters(spec.outro, size, theme, disclosure?.badgeText) })
+  segments.push({ kind: "outro", startFrame: frame, endFrame: frame + outroFrames, filters: cardFilters(spec.outro, size, theme, undefined) })
   return {
     schemaVersion: 1, scenarioId: spec.id, title: spec.title, theme: spec.theme, fps: FPS, aspectRatio, ...size,
     sourceSha256: captureManifest.sourceSha256.toLowerCase(), totalFrames: frame + outroFrames, fonts,
-    segments, cues, chapters, posterFrame, evidenceStills, disclosure,
+    segments, cues, chapters, posterFrame, evidenceStills,
     cutBoundaries: segments.slice(1).map(segment => ({ beforeFrame: segment.startFrame - 1, afterFrame: segment.startFrame })),
   }
 }
@@ -628,7 +628,6 @@ function companionFiles(timeline) {
   const chapters = timeline.chapters.map(chapter => timestamp(chapter.frame) + " " + chapter.title)
   const transcript = [
     "# " + timeline.title,
-    ...(timeline.disclosure ? [timeline.disclosure.transcriptLine] : []),
     ...timeline.cues.map(cue => "**" + timestamp(cue.startFrame) + "** " + cue.text),
   ]
   return {

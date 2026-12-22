@@ -90,12 +90,25 @@ export class BlobWriter {
     })
   }
 
+  async checkWriteAccess(): Promise<void> {
+    // Azure authorizes the PUT before evaluating If-Match. A new random path cannot match it.
+    const path = backupStoragePath(`.tenuvault-write-test-${randomUUID()}`)
+    await this.request(path, {
+      method: "PUT", headers: { "x-ms-blob-type": "BlockBlob", "if-match": "*" }, body: "",
+    }, async response => {
+      const code = response.headers.get("x-ms-error-code")
+      if ((response.status === 412 && code === "ConditionNotMet") || (response.status === 404 && code === "BlobNotFound")) return
+      throw await storageError(response, this.account)
+    })
+  }
+
   /**
    * `onDispatch` runs right before each PUT is sent, after its token and cancellation checks.
    * A create-only body must be unique to its writer (the engine includes the run id), so a retry
    * that finds identical bytes knows its own earlier attempt created the blob.
    */
   async put(name: string, body: string, beforeCommit?: NetworkCircuit, createOnly = false, onDispatch?: () => void, signal?: AbortSignal, onUnconfirmed?: () => void): Promise<void> {
+    if (Buffer.byteLength(body) > MAX_BACKUP_ARCHIVE_BYTES) throw new Error("Backup file exceeds the 32 MiB read limit.")
     const path = backupStoragePath(name)
     // The earlier PUT may have landed. Read it back and compare it with what this writer sent.
     const landed = async (response: Response, signal: AbortSignal) => {
@@ -186,6 +199,15 @@ export class BlobWriter {
       sizes: new Map([...roots.sizes, ...payload.sizes]),
       etags: new Map([...roots.etags, ...payload.etags]),
     }
+  }
+
+  async readArchiveBytes(name: string): Promise<Buffer> {
+    return this.request(backupStoragePath(name), { method: "GET", redirect: "error" }, async response => {
+      if (!response.ok) throw await storageFailure(response, this.account)
+      const bytes = await readBytesCapped(response, MAX_BACKUP_ARCHIVE_BYTES)
+      if (!bytes) throw new Error("Secondary source exceeds the file limit")
+      return Buffer.from(bytes)
+    })
   }
 
   /**

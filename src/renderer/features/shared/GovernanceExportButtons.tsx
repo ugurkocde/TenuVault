@@ -1,3 +1,4 @@
+import { useUiText } from "@desktop/lib/i18n"
 import { Download } from "lucide-react"
 import { Button } from "~/components/ui/button"
 import { Notice, saveText, useSaveNotice } from "../../components/oib/notices"
@@ -15,6 +16,7 @@ export function GovernanceExportButtons({ kind, tenantName, disabled, buildCsv, 
   buildCsv: () => string
   buildJson: (exportedAt: string) => string
 }) {
+  const ui = useUiText()
   const notice = useSaveNotice()
   const exportAs = (format: "csv" | "json") => {
     const exportedAt = new Date().toISOString()
@@ -26,11 +28,11 @@ export function GovernanceExportButtons({ kind, tenantName, disabled, buildCsv, 
       <span className="inline-flex flex-wrap gap-2">
         <Button type="button" variant="outline" size="sm" disabled={disabled || notice.saving} onClick={() => exportAs("csv")}>
           <Download className="h-4 w-4" aria-hidden="true" />
-          Export CSV
+          {ui("common.exportCsv")}
         </Button>
         <Button type="button" variant="outline" size="sm" disabled={disabled || notice.saving} onClick={() => exportAs("json")}>
           <Download className="h-4 w-4" aria-hidden="true" />
-          Export JSON
+          {ui("common.exportJson")}
         </Button>
       </span>
       <Notice result={notice.result} onDismiss={notice.clear} />

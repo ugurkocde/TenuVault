@@ -2,8 +2,8 @@ import { extendReadOnlyFixture } from "./batch-read-only.mjs"
 
 /** @param {import("../electron-host.mjs").FixtureHandlers} handlers */
 function customize({ apiRoutes }) {
-  const latestId = "demo-backup-dec-09"
-  const previousId = "demo-backup-dec-08"
+  const latestId = "backup-dec-09"
+  const previousId = "backup-dec-08"
   const settings = "ConfigurationPolicies"
   const access = "ConditionalAccessPolicies"
   const profiles = "DeviceConfigurations"
@@ -15,12 +15,12 @@ function customize({ apiRoutes }) {
   const counts = { [settings]: 21, [access]: 9, [profiles]: 4 }
   const scope = { included, excluded: [], description: "Selected backup types" }
   const changes = [
-    { folder: settings, id: "demo-bitlocker", change: "added", name: "WIN - BitLocker Encryption Baseline", typeLabel: "Settings catalog" },
-    { folder: access, id: "demo-mfa", change: "modified", name: "CA - Require MFA for Admins", typeLabel: "Conditional Access policy",
+    { folder: settings, id: "bitlocker", change: "added", name: "WIN - BitLocker Encryption Baseline", typeLabel: "Settings catalog" },
+    { folder: access, id: "mfa", change: "modified", name: "CA - Require MFA for Admins", typeLabel: "Conditional Access policy",
       fields: [{ field: "state", oldValue: "Report-only", newValue: "On" }] },
-    { folder: settings, id: "demo-defender", change: "modified", name: "WIN - Defender Baseline", typeLabel: "Settings catalog",
+    { folder: settings, id: "defender", change: "modified", name: "WIN - Defender Baseline", typeLabel: "Settings catalog",
       fields: [{ field: "Cloud protection", oldValue: "Not configured", newValue: "Enabled" }] },
-    { folder: profiles, id: "demo-legacy-wifi", change: "removed", name: "Legacy Wi-Fi Profile", typeLabel: "Device configuration" },
+    { folder: profiles, id: "legacy-wifi", change: "removed", name: "Legacy Wi-Fi Profile", typeLabel: "Device configuration" },
   ]
   const backups = [{
     id: latestId, name: latestId, timestamp: "2026-12-09T09:00:00.000Z", type: "manual", status: "Completed",
@@ -60,7 +60,7 @@ function customize({ apiRoutes }) {
         metadata: { LargeItems: { [inventory]: { version: 1, complete: true, count: total, shards: 2 } } },
         groups: [{ folder: inventory, label: "Windows Autopilot devices", count: total,
           policies: Array.from({ length: count }, (_value, index) => {
-            const name = `Demo device ${String(offset + index + 1).padStart(4, "0")}`
+            const name = `Contoso laptop ${String(offset + index + 1).padStart(4, "0")}`
             return { path: `${inventory}/${name}.json`, displayName: name }
           }),
         }],

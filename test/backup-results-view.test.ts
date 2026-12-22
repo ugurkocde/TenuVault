@@ -1,5 +1,6 @@
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
+import { MemoryRouter } from "react-router-dom"
 import { describe, expect, it, vi } from "vitest"
 import { BackupResults, excludedScopeTypes } from "../src/portal/components/backup/backup-results"
 import { completedWithWarnings, formatBackupDuration, summarizeBackupResults, typeHeading } from "../src/portal/lib/backup-job-display"
@@ -69,6 +70,38 @@ describe("backup results summary", () => {
 
 describe("BackupResults", () => {
   const job = { status: "Completed", startTime: "2026-11-12T10:00:00Z", endTime: "2026-11-12T10:00:05Z", output: "[10:00:00] Found 6 compliance policies.", results, isComplete: true }
+
+  it("shows a groups-only backup and a direct link to review this tenant's cleanup warning", () => {
+    const groups: Results = {
+      types: [type("Groups", { label: "Groups", inventory: true, found: 79, saved: 79 }),
+        type("GroupLifecycle", { state: "empty" }), type("Ownerless", { state: "notConfigured" })],
+      notices: [{ level: "warning", message: retentionWarning }],
+      totalPolicies: 0, warnings: 1,
+    }
+    const render = (compact: boolean) => renderToStaticMarkup(createElement(MemoryRouter, null,
+      createElement(BackupResults, { job: { ...job, results: groups }, tenantId: "tenant-a", compact })))
+    const html = render(false)
+    expect(html).toMatch(/Groups saved<\/dt><dd[^>]*>79</)
+    expect(html).toMatch(/Types backed up<\/dt><dd[^>]*>1</)
+    expect(html).not.toContain("Policies saved")
+    expect(html).not.toContain("Also saved")
+    expect(html).toContain("2 types had nothing to back up")
+    expect(html).toContain("Automatic cleanup is paused. New backups can continue.")
+    expect(html).toContain('href="/portal/backup?tenant=tenant-a&amp;review=cleanup"')
+    expect(html).toContain("Review files")
+    expect(render(true)).toContain("79</span> items saved")
+    expect(summarizeBackupResults(groups, true).policies).toBe(0)
+  })
+
+  it("does not conceal a failed read or a separate warning when cleanup is paused", () => {
+    const notices: Results["notices"] = [...results.notices, { level: "warning", message: "Other warning" }]
+    const html = renderToStaticMarkup(createElement(BackupResults, { job: { ...job, results: { ...results, notices } } }))
+    expect(html).toContain("1 type could not be read.")
+    expect(html).toContain("1 backup warning.")
+    expect(html).toContain("Other warning")
+    expect(html).toContain("Automatic cleanup is paused.")
+    expect(html).not.toContain("Review files")
+  })
 
   it("parses scope exclusions and rejects unrelated info notices", () => {
     expect(excludedScopeTypes("Left out by the backup scope: apps, compliance policies.")).toEqual(["apps", "compliance policies"])

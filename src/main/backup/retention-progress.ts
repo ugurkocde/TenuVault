@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto"
+import { isGuid } from "../../shared/security"
 
 export interface RetentionProgressStore {
   get(key: string): string | null
@@ -8,7 +9,7 @@ export interface RetentionProgressStore {
 
 export interface VerificationProgress {
   files: Record<string, string>
-  complete?: { identity: string; counts: Array<[string, number]> }
+  complete?: { identity: string; counts: Array<[string, number]>; completeGroups?: string[] }
   attempts: number
 }
 
@@ -63,6 +64,7 @@ function isCompleteReceipt(value: unknown): value is NonNullable<VerificationPro
   if (!isPlainRecord(value)) return false
   if (typeof value.identity !== "string" || !value.identity) return false
   if (!Array.isArray(value.counts)) return false
+  if (value.completeGroups !== undefined && (!Array.isArray(value.completeGroups) || !value.completeGroups.every(isGuid))) return false
   return value.counts.every(entry =>
     Array.isArray(entry) && entry.length === 2 && typeof entry[0] === "string" && isNonNegativeInt(entry[1]),
   )

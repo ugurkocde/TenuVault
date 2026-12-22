@@ -1,5 +1,6 @@
 "use client"
 
+import { useUiText } from "@desktop/lib/i18n"
 import { useCallback, useRef, useState, type ReactNode } from "react"
 import { Button } from "~/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "~/components/ui/dialog"
@@ -17,6 +18,7 @@ export type ConfirmOptions = {
  * focus stays inside while it is open, and focus returns to the control that opened it.
  */
 export function ConfirmDialog({ request, onResolve }: { request: (ConfirmOptions & { id: number }) | null; onResolve: (confirmed: boolean) => void }) {
+  const ui = useUiText()
   if (!request) return null
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onResolve(false) }}>
@@ -26,8 +28,8 @@ export function ConfirmDialog({ request, onResolve }: { request: (ConfirmOptions
           <DialogDescription>{request.description}</DialogDescription>
         </DialogHeader>
         <div className="flex justify-end gap-2">
-          <Button type="button" variant="outline" onClick={() => onResolve(false)}>{request.cancelLabel ?? "Cancel"}</Button>
-          <Button type="button" variant={request.destructive ? "destructive" : "default"} onClick={() => onResolve(true)}>{request.confirmLabel ?? "Confirm"}</Button>
+          <Button type="button" variant="outline" onClick={() => onResolve(false)}>{request.cancelLabel ?? ui("common.cancel")}</Button>
+          <Button type="button" variant={request.destructive ? "destructive" : "default"} onClick={() => onResolve(true)}>{request.confirmLabel ?? ui("confirmDialog.confirm")}</Button>
         </div>
       </DialogContent>
     </Dialog>

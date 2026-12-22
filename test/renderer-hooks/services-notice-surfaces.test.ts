@@ -23,6 +23,7 @@ vi.mock("~/contexts/TenantContext", () => ({
 }))
 vi.mock("~/contexts/BackupProgressContext", () => ({ useBackupProgress: () => ({ addJob: vi.fn(), activeJobs: [] }) }))
 vi.mock("@desktop/lib/schedules", () => ({
+  useRefusals: () => ({ refusals: [] }),
   useSchedules: () => ({ schedules: [{ tenantId: HEALTH_TENANT, enabled: mocks.scheduled, nextRunAt: "2026-11-16T02:00:00Z" }], loading: mocks.schedulesLoading, error: mocks.schedulesError, reload: vi.fn() }),
   describeSchedule: () => "Daily at 02:00", formatWhen: () => "Tomorrow at 02:00",
 }))

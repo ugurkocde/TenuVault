@@ -165,7 +165,13 @@ export class DriftJobs {
     if (!raw) return null
     try {
       const value = JSON.parse(raw) as SavedDriftResult
-      return current(value?.schemaVersion === 1 && value.tenantId === tenant && Array.isArray(value.drifts) && value.baseline && value.comparison ? value : null)
+      if (value?.schemaVersion !== 1 || value.tenantId !== tenant || !Array.isArray(value.drifts) || !value.baseline || !value.comparison) return null
+      // Older scans allocated overlapping IDs per baseline. Give those rows stable IDs
+      // on every read so attribution and the renderer agree without rewriting the store.
+      if (new Set(value.drifts.map(drift => drift.id)).size !== value.drifts.length) {
+        value.drifts.forEach((drift, index) => { drift.id = `legacy-${index}` })
+      }
+      return current(value)
     } catch {
       return null
     }

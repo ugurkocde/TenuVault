@@ -1,3 +1,4 @@
+import { useUiText } from "@desktop/lib/i18n"
 import type { RefObject } from "react"
 import { returnFocusTo } from "../lib/return-focus"
 import { BookOpen, Github, Mail } from "lucide-react"
@@ -10,6 +11,7 @@ import { SetupCallLink } from "./SetupCallLink"
 
 /** Docs and the free setup call for everyone; email support for Pro and MSP, a GitHub issue for Community. */
 export function SupportDialog({ open, onOpenChange, returnFocus }: { open: boolean; onOpenChange: (open: boolean) => void; returnFocus?: RefObject<HTMLElement | null> }) {
+  const ui = useUiText()
   const { status } = useLicense()
   const licensed = status ? hasPaidLicense(status) : false
   const openLink = (url: string) => {
@@ -21,27 +23,27 @@ export function SupportDialog({ open, onOpenChange, returnFocus }: { open: boole
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-md" onCloseAutoFocus={returnFocusTo(returnFocus)}>
         <DialogHeader>
-          <DialogTitle>Support</DialogTitle>
+          <DialogTitle>{ui("common.support")}</DialogTitle>
           <DialogDescription>
             {licensed
-              ? "Browse the documentation, or email us and we will get back to you."
-              : "Browse the documentation, or report a problem on GitHub."}
+              ? ui("supportDialog.browseTheDocumentationOrEmail")
+              : ui("supportDialog.browseTheDocumentationOrReport")}
           </DialogDescription>
         </DialogHeader>
         <div className="grid gap-2">
           <Button variant="outline" className="justify-start" onClick={() => openLink(DOCS_HOME_URL)}>
             <BookOpen className="mr-2 h-4 w-4" />
-            Documentation
+            {ui("supportDialog.documentation")}
           </Button>
           {licensed ? (
             <Button className="justify-start" onClick={() => openLink(`mailto:${SUPPORT_EMAIL}`)}>
               <Mail className="mr-2 h-4 w-4" />
-              Email Support
+              {ui("supportDialog.emailSupport")}
             </Button>
           ) : (
             <Button className="justify-start" onClick={() => openLink(GITHUB_ISSUES_URL)}>
               <Github className="mr-2 h-4 w-4" />
-              Open GitHub issue
+              {ui("supportDialog.openGithubIssue")}
             </Button>
           )}
           <SetupCallLink source="support" variant="button" size="default" className="justify-start" onOpened={() => onOpenChange(false)} />
