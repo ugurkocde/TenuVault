@@ -122,11 +122,11 @@ describe("Sync review rows", () => {
 describe("Sync review of assignments", () => {
   const devices = { target: { "@odata.type": "#microsoft.graph.allDevicesAssignmentTarget" } }
   const group = { target: { "@odata.type": "#microsoft.graph.exclusionGroupAssignmentTarget", groupId: "G-1", deviceAndAppManagementAssignmentFilterType: "include", deviceAndAppManagementAssignmentFilterId: "F-1" } }
-  const row = (assignments: unknown, setsAssignments = true) => {
+  const row = (assignments: unknown, setsAssignments = true, names: Record<string, string> = { "g-1": "Pilot", "f-1": "Corporate" }) => {
     const planned = target("in-review")
     planned.promotion = { id: "pr", status: "in-review", items: [{ folder: "ConfigurationPolicies", sourceId: SOURCE_POLICY, sourceName: "Defender", action: "update", blocked: false, findings: [] }] } as unknown as SyncTarget["promotion"]
     planned.changeSet!.operations[0]!.setsAssignments = setsAssignments
-    return reviewRows(planned, { assignmentNames: { "g-1": "Pilot", "f-1": "Corporate" }, changeSet: { operations: [{ key: "op-1", diff: [], diffTruncated: false, blockers: [], warnings: [], ...(assignments ? { assignments } : {}) }] } } as never)[0]!
+    return reviewRows(planned, { assignmentNames: names, changeSet: { operations: [{ key: "op-1", diff: [], diffTruncated: false, blockers: [], warnings: [], ...(assignments ? { assignments } : {}) }] } } as never)[0]!
   }
 
   it("never calls a copy that changes only the assignments unchanged, and names what it writes", () => {
@@ -135,6 +135,10 @@ describe("Sync review of assignments", () => {
     })
     expect(row({ current: [devices], proposed: [], same: false })).toMatchObject({ kind: "update", assignments: { proposed: [] } })
     expect(row({ current: [devices], proposed: [devices], same: true }).kind).toBe("same")
+    // A group named like a built-in target never looks like it.
+    const named = (name: string) => ({ target: { "@odata.type": "#microsoft.graph.groupAssignmentTarget", groupId: name } })
+    expect(row({ current: [named("aaaaaaaa-1111")], proposed: [devices], same: false }, true, { "aaaaaaaa-1111": "All devices" }).assignments).toMatchObject({ current: ["All devices (aaaaaaaa)"], proposed: ["All devices"] })
+    expect(row({ current: [named("bbbbbbbb-1111")], proposed: [], same: false }, true, { "bbbbbbbb-1111": "all users" }).assignments).toMatchObject({ current: ["all users (bbbbbbbb)"] })
     // Without a comparison nothing is claimed about the assignments.
     expect(row(null).kind).toBe("update")
     expect(row(null, false)).toMatchObject({ kind: "same" })
