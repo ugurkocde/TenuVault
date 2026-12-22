@@ -196,7 +196,7 @@ function classifyIpv4([a = 0, b = 0, c = 0, d = 0]: number[]): AddressClass {
   if (a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)) return { kind: "private", label: "a private network (RFC 1918)" }
   if (a === 100 && b >= 64 && b <= 127) return { kind: "private", label: "a shared address range (100.64.0.0/10)" }
   if (a === 198 && (b === 18 || b === 19)) return { kind: "private", label: "a private test network (198.18.0.0/15)" }
-  if ((a === 192 && b === 0 && (c === 0 || c === 2)) || (a === 198 && b === 51 && c === 100) || (a === 203 && b === 0 && c === 113)) return { kind: "refused", reason: "Documentation and special purpose addresses are not collectors." }
+  if ((a === 192 && b === 0 && (c === 0 || c === 2)) || (a === 192 && b === 88 && c === 99) || (a === 198 && b === 51 && c === 100) || (a === 203 && b === 0 && c === 113)) return { kind: "refused", reason: "Documentation and special purpose addresses are not collectors." }
   return { kind: "public" }
 }
 

@@ -300,7 +300,7 @@ function DeliveryDialog({ tenant, deliveryId, onClose }: { tenant: Tenant; deliv
             {view === "syslog" && detail.data?.syslogLine && (
               <div className="space-y-1">
                 <pre className="max-h-[520px] overflow-auto whitespace-pre-wrap break-all rounded-2xl bg-gray-50 p-4 text-xs text-gray-800 dark:bg-gray-900 dark:text-gray-100" tabIndex={0}>{detail.data.syslogLine}</pre>
-                <p className="text-xs text-gray-500">{ui(detail.data.syslogRebuilt ? "notifications.notSentYetBuiltFrom" : "notifications.asSentOnTheLast", { bytes: detail.data.syslogBytes ?? 0 })}</p>
+                <p className="text-xs text-gray-500">{ui(detail.data.syslogRebuilt ? "notifications.notSentYetBuiltFrom" : detail.data.sentAt ? "notifications.asSentOnTheLast" : "notifications.messageOfTheFailedAttempt", { bytes: detail.data.syslogBytes ?? 0 })}</p>
               </div>
             )}
             {view === "json" && detail.data?.request && <WebhookRequestPanel request={detail.data.request} />}

@@ -286,7 +286,7 @@ describe("Azure notification watcher scripts", () => {
   it.runIf(Boolean(pwsh))("keeps the secret out of the error text and the status and Retry-After of an answer", () => {
     const command = `. '${runbookFile}' -LibraryOnly
       $envelope = [pscustomobject]@{ eventId = 'e1'; type = 'backup.failed'; severity = 'info'; title = 't'; summary = 's'; occurredAt = '2026-10-17T01:00:00Z'; source = 'azure-watcher'; tenant = [pscustomobject]@{ id = 't'; name = 'n' }; details = @(); items = @(); moreCount = 0 }
-      foreach ($case in @(@(401, 'top-secret', 'denied for top-secret'), @(429, '429', 'HTTP 429'), @(0, 'top-secret', 'The format of value top-secret is invalid.'), @(500, 'top-secret', 'HTTP 500'))) {
+      foreach ($case in @(@(401, 'top-secret', 'denied for top-secret'), @(429, '429', 'HTTP 429'), @(0, 'top-secret', 'The format of value top-secret is invalid.'), @(500, 'top-secret', 'HTTP 500'), @(404, '', 'Not found: /receiver/v1/http/sumo-credential'), @(0, '', 'No route to /receiver/v1/http/sumo-credential'))) {
         function Invoke-WebRequest { $e = [InvalidOperationException]::new($case[2]); if ($case[0]) { $e | Add-Member Response ([pscustomobject]@{ StatusCode = $case[0]; Headers = @{ 'Retry-After' = '7' } }) }; throw $e }
         try { Send-TvWebhook -Envelope $envelope -Url 'https://hooks.example.test/' -Secret $case[1] -Preset '' -HeaderName 'X-Key' -DeviceVersion '1' } catch { "$(Get-TvHttpStatus $_.Exception)|$(Get-TvRetryAfterSeconds $_.Exception 30)|$($_.Exception.Message)" }
       }`
@@ -294,7 +294,10 @@ describe("Azure notification watcher scripts", () => {
       "401|7|Webhook delivery failed with HTTP 401.",
       "429|7|Webhook delivery failed with HTTP 429.",
       expect.stringMatching(/^400\|\d+\|The webhook secret does not fit/),
-      expect.stringMatching(/^500\|7\|HTTP 500/),
+      "500|7|Webhook delivery failed with HTTP 500.",
+      // Sumo Logic's address is the credential, so no text of an answer or an exception is kept.
+      "404|7|Webhook delivery failed with HTTP 404.",
+      "0|30|Webhook delivery failed without a usable answer (InvalidOperationException).",
     ])
   }, 60_000)
 

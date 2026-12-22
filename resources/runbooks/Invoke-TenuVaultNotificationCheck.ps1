@@ -2861,7 +2861,7 @@ function Get-TvWebhookHeaders {
         # fails with a clear message instead of an HTTP client error.
         # The four last ones are sent by the watcher itself.
         $forbidden = @("host", "content-length", "content-type", "connection", "transfer-encoding", "cookie", "origin", "referer", "user-agent", "te", "upgrade", "expect", "x-tenuvault-event-id", "x-tenuvault-timestamp", "x-tenuvault-signature", "x-splunk-request-channel")
-        if ($HeaderName -cnotmatch '^[A-Za-z0-9-]{1,64}$' -or $forbidden -contains $HeaderName.ToLowerInvariant()) {
+        if ($HeaderName -cnotmatch '^[A-Za-z0-9-]{1,64}\z' -or $forbidden -contains $HeaderName.ToLowerInvariant()) {
             throw "TenuVaultWebhookHeaderName '$(Get-TvClean $HeaderName 64)' is not an allowed header name."
         }
         $headers[$HeaderName] = Get-TvSecretHeaderValue -Preset $Preset -Secret $Secret
@@ -2887,14 +2887,17 @@ function Send-TvWebhook {
             -Body ([Text.Encoding]::UTF8.GetBytes($built.body)) -ContentType $built.contentType `
             -UseBasicParsing -TimeoutSec 30
     } catch {
-        # The error text is saved and logged. PowerShell 7 quotes a header value it cannot parse, and a
-        # destination can repeat it in its answer. The status and Retry-After of an answer are kept.
+        # The error text is saved and logged, so nothing from the exception goes into it: PowerShell 7 quotes
+        # a header value it cannot parse, and a destination can repeat the secret or the address, which is
+        # the credential for Sumo Logic, in its answer. The status and Retry-After are kept.
+        $status = Get-TvHttpStatus $_.Exception
+        if ($status) { throw (New-TvHttpError "Webhook delivery failed with HTTP $status." $status $_.Exception.Response) }
         if ($Secret -and $_.Exception.Message.Contains($Secret)) {
-            $status = Get-TvHttpStatus $_.Exception
-            if ($status) { throw (New-TvHttpError "Webhook delivery failed with HTTP $status." $status $_.Exception.Response) }
             throw (New-TvHttpError "The webhook secret does not fit the header it is sent in. Run the setup script again with the right -WebhookSecret and header name." 400 $null)
         }
-        throw
+        # Names of .NET error codes and types only, such as NameResolutionError or TrustFailure.
+        $reason = @((Get-TvProp $_.Exception "HttpRequestError"), (Get-TvProp $_.Exception "Status"), $_.Exception.GetType().Name) | Where-Object { "$_" } | Select-Object -First 1
+        throw (New-TvHttpError "Webhook delivery failed without a usable answer ($reason)." 0 $null)
     }
     if ([int]$response.StatusCode -lt 200 -or [int]$response.StatusCode -ge 300) {
         throw (New-TvHttpError "Webhook delivery failed with HTTP $([int]$response.StatusCode)." ([int]$response.StatusCode) $response)

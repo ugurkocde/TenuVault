@@ -116,6 +116,8 @@ export function isReservedHeader(name: string | null | undefined): boolean {
   return /^(x-tenuvault-.*|x-splunk-request-channel)$/i.test(name ?? "")
 }
 
+export const RESERVED_HEADER_MESSAGE = "The webhook channel sends its secret in a header name that TenuVault keeps for itself, and the watcher refuses it. Give that header another name in the channel and in the receiving system, then continue."
+
 /** The value a secret header carries: the preset's scheme, then the stored secret. */
 export function secretHeaderValue(preset: WebhookPreset, secret: string): string {
   const { scheme } = WEBHOOK_PRESET_INFO[preset]

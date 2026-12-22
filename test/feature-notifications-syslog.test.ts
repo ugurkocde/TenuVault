@@ -243,6 +243,20 @@ describe("Azure watcher and syslog channels", () => {
     expect(outboxOf(w.deps, TENANT_A).filter((entry) => entry.channelId === syslog.id && entry.state === "sent")).toHaveLength(2)
   })
 
+  it("retries a syslog delivery without waiting for a slow webhook", async () => {
+    const w = world({ answers: [{ ok: false, retryable: false, error: "Bad certificate", code: "CERT" }] })
+    const syslog = (await addSyslog(w)).body.channel
+    const webhook = (await call(w.routes, PATH, { tenantId: TENANT_A, action: "add-channel", kind: "webhook", url: "https://hooks.example.test/x" })).body.channel
+    const event = (backupFolder: string) => backupEvent({ tenantId: TENANT_A, tenantName: "Contoso", status: "Failed", backupFolder, occurredAt: "2026-11-30T12:00:00Z", source: "desktop" })
+    await emit(w.deps, TENANT_A, event("one"), { channelIds: [syslog.id] })
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    w.deps.externalFetch = (() => new Promise(() => undefined)) as unknown as typeof fetch
+    await emit(w.deps, TENANT_A, event("two"), { channelIds: [webhook.id], deferFlush: true })
+    const failed = outboxOf(w.deps, TENANT_A).find((entry) => entry.channelId === syslog.id)!
+    expect(failed.state).toBe("failed")
+    expect((await call(w.routes, PATH, { tenantId: TENANT_A, action: "retry-delivery", deliveryId: failed.id })).body).toMatchObject({ state: "sent" })
+  })
+
   it("retries one delivery without waiting for another channel's collector", async () => {
     const w = world()
     w.deps.syslog!.send = () => new Promise(() => undefined)
@@ -299,6 +313,37 @@ describe("Azure watcher and syslog channels", () => {
     w.advance(10 * 60_000)
     await flushOutbox(w.deps, TENANT_A)
     expect(outboxOf(w.deps, TENANT_A).map((entry) => entry.state)).toEqual(["sent", "sent"])
+  })
+
+  it("keeps room for other channels when events pile up for an unreachable collector", async () => {
+    const w = world()
+    const syslog = (await addSyslog(w)).body.channel
+    const webhook = (await call(w.routes, PATH, { tenantId: TENANT_A, action: "add-channel", kind: "webhook", url: "https://hooks.example.test/x" })).body.channel
+    const event = (backupFolder: string) => backupEvent({ tenantId: TENANT_A, tenantName: "Contoso", status: "Failed", backupFolder, occurredAt: "2026-11-30T12:00:00Z", source: "desktop" })
+    await emit(w.deps, TENANT_A, event("oldest"), { channelIds: [syslog.id], deferFlush: true })
+    const { id: oldest, createdAt: _createdAt, updatedAt: _updatedAt, ...copy } = outboxOf(w.deps, TENANT_A)[0]! as any
+    w.advance(1_000)
+    w.deps.records.batch(() => { for (let index = 1; index < 1_000; index++) w.deps.records.create(DOMAINS.notificationOutbox, TENANT_A, { ...copy, eventId: `waiting-${index}` }, { actor: null, reason: "test" }) })
+    await emit(w.deps, TENANT_A, event("newest"), { channelIds: [syslog.id, webhook.id], deferFlush: true })
+    const outbox = outboxOf(w.deps, TENANT_A)
+    expect(outbox.find((entry) => entry.id === oldest)).toMatchObject({ state: "failed", lastError: expect.stringContaining("Too many events are waiting") })
+    expect(outbox.filter((entry) => entry.state === "pending" && entry.channelId === syslog.id)).toHaveLength(1_000)
+    expect(outbox.filter((entry) => entry.state === "pending" && entry.channelId === webhook.id)).toHaveLength(1)
+  })
+
+  it("does not bring back collector settings that were replaced during an address lookup", async () => {
+    const w = world()
+    const channel = (await addSyslog(w, { caPem: CA })).body.channel
+    const lookup = w.deps.syslog!.lookup!
+    let finish: () => void = () => undefined
+    w.deps.syslog!.lookup = async (host) => { await new Promise<void>((resolve) => { finish = resolve }); return lookup(host) }
+    const slow = call(w.routes, PATH, { tenantId: TENANT_A, action: "update-channel", channelId: channel.id, format: "leef-1.0" })
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    w.deps.syslog!.lookup = lookup
+    expect((await call(w.routes, PATH, { tenantId: TENANT_A, action: "update-channel", channelId: channel.id, host: "new.example", clearCa: true })).status).toBe(200)
+    finish()
+    expect(await slow).toMatchObject({ status: 412, body: { error: expect.stringContaining("changed while") } })
+    expect(w.deps.records.list<ChannelRecord>(DOMAINS.notificationChannels, TENANT_A)[0]!.syslog).toMatchObject({ host: "new.example", format: "cef", caPem: null })
   })
 
   it("does not fail an export with only syslog channels, it just has nothing for the watcher", async () => {
