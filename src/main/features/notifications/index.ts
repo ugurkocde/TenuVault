@@ -123,7 +123,8 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
 
     "add-channel": async ({ tenantId, body, deps, actor }) => {
       const channels = channelsOf(deps, tenantId)
-      if (channels.length >= MAX_CHANNELS) throw new FeatureError("Remove a channel before adding another.")
+      const requireRoom = () => { if (channelsOf(deps, tenantId).length >= MAX_CHANNELS) throw new FeatureError("Remove a channel before adding another.") }
+      requireRoom()
       if (!isChannelKind(body.kind)) throw new FeatureError("kind must be local, webhook, teams, email or syslog")
       const kind = body.kind
       if (kind === "local" && channels.some((channel) => channel.kind === "local")) throw new FeatureError("Local notifications are already set up for this tenant.", 409)
@@ -169,6 +170,8 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
         lastDelivery: null,
         deliveries: [],
       }
+      // Another channel can have been added during the address lookup.
+      requireRoom()
       const created = deps.records.create<ChannelRecord>(DOMAINS.notificationChannels, tenantId, value, { actor, reason: `Notification channel added (${kind})` })
       return { channel: publicChannel(created) }
     },
@@ -239,7 +242,8 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
         const syslog = await syslogSettings(deps, body, channel.syslog ?? null)
         // The address lookup takes time. Settings saved meanwhile are newer than the ones merged here.
         const current = channelsOf(deps, tenantId).find((entry) => entry.id === channel.id)
-        if (JSON.stringify(current?.syslog) !== JSON.stringify(channel.syslog)) throw new FeatureError("The collector settings changed while these were being checked. Open the channel again and repeat the change.", 412)
+        const settings = (value: ChannelRecord | undefined) => JSON.stringify([value?.syslog, value?.title, value?.enabled, value?.includeActor])
+        if (settings(current) !== settings(channel)) throw new FeatureError("The channel changed while these settings were being checked. Open the channel again and repeat the change.", 412)
         changes.syslog = syslog
         changes.summary = summaryFor("syslog", null, undefined, syslog)
         notes.push("collector settings changed")
