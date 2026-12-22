@@ -953,14 +953,14 @@ describe("retention of assigned groups in Azure backups", () => {
       })
 
       it.each([
-        ["the length is unknown", { days: undefined }],
-        ["the lookup of its length fails", { days: new Error("Sign in again") }],
-        ["the listing has no dates", { days: 60, dates: false }],
-      ])("keeps the backup and says why when %s", async (_name, options) => {
+        ["the length is unknown", { days: undefined }, "whose length could not be read"],
+        ["the lookup of its length fails", { days: new Error("Sign in again") }, "whose length could not be read"],
+        ["the listing has no dates", { days: 60, dates: false }, "did not report the protection of every file"],
+      ])("keeps the backup and says why when %s", async (_name, options, reason) => {
         const azure = policyAzure(-1, options)
         const job = await runBackup(azure.createEngine())
         expect(deletes(azure)).toEqual([])
-        expect(job.log.join("\n")).toContain("whose length could not be read")
+        expect(job.log.join("\n")).toContain(reason)
       })
     })
 

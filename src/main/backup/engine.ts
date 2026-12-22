@@ -3124,9 +3124,9 @@ export class BackupEngine {
           if (rules?.timePolicy) {
             // Files expire one after the other, and the manifest is the last one written.
             const newest = protection.files ? protection.newestFile : await answerOrUnknown(checker.newestFile(prefix)) ?? NaN
-            const until = newest + (rules.days ?? NaN) * 86_400_000
-            if (Number.isFinite(until)) protection.immutableUntil = Math.max(protection.immutableUntil, until)
-            else unknownPolicyLength = true
+            if (rules.days === undefined) unknownPolicyLength = true
+            else if (Number.isFinite(newest)) protection.immutableUntil = Math.max(protection.immutableUntil, newest + rules.days * 86_400_000)
+            else protection.unknownExpiry = true
           }
         }
       }

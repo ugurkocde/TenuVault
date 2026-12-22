@@ -557,11 +557,15 @@ if ($Immutable -or $BackupReaderAppId) {
             Set-AzStorageAccountManagementPolicy -ResourceGroupName $ResourceGroupName -StorageAccountName $StorageAccountName -Rule $rules | Out-Null
         }
     } else {
-        # Only the days and a missing container change. Everything else an administrator set in this rule stays.
-        if (-not $current.Enabled) { Write-Warning "The lifecycle rule '$ruleName' is disabled and was left that way. Previous versions stay until someone deletes them." }
-        $delete = $current.Definition.Actions.Version.Delete
-        if (-not $delete) {
-            Write-Warning "The lifecycle rule '$ruleName' does not delete previous versions any more and was left as it is."
+        # Azure applies every action of a rule to every prefix, so only a rule that still does nothing but delete
+        # previous versions is adjusted. Anything an administrator changed stays exactly as it is.
+        $actions = $current.Definition.Actions
+        $delete = $actions.Version.Delete
+        $otherActions = @($actions.BaseBlob, $actions.Snapshot, $actions.Version.TierToCool, $actions.Version.TierToCold, $actions.Version.TierToArchive, $actions.Version.TierToHot | Where-Object { $_ }).Count
+        if (-not $current.Enabled) {
+            Write-Warning "The lifecycle rule '$ruleName' is disabled and was left that way. Previous versions stay until someone deletes them."
+        } elseif (-not $delete -or $otherActions) {
+            Write-Warning "The lifecycle rule '$ruleName' was customized and was left as it is. Check in Azure that it covers previous versions in intune-backups and intune-backups-large."
         } else {
             # An earlier run can have asked for a longer period. Only a run without -Immutable shortens it.
             if ($Immutable) { $previousVersionDays = [Math]::Max($previousVersionDays, [int]$delete.DaysAfterCreationGreaterThan) }

@@ -142,7 +142,7 @@ import { labDownloadDestination, labDownloadStream, stageLabDownload, type SaveD
 import { copyVerifiedBackups, copyLabBackups, guardLabBackupWrites, isStableBackupFolder, LAB_FOLDER_ERROR } from "./backup/lab-folder"
 import { legacyAzureReader, legacyRecoveryFingerprint, registerStorageToken } from "./storage/azure-seal"
 import { createArmCaller } from "./azure/arm"
-import { containerPolicyDays, findStorageAccount } from "./azure/container-policy"
+import { ContainerPolicies, findStorageAccount } from "./azure/container-policy"
 import { BackupReaderService, readerConfidenceRead } from "./auth/backup-reader"
 import { tokenRouting } from "./auth/token-routing"
 import { AppSignIn, SWEEP_MS } from "./auth/app-sign-in"
@@ -898,7 +898,7 @@ async function bootstrap(): Promise<void> {
   }).catch(() => {
     console.warn("[secondary] Delivery pending. Check Storage and recovery.")
   })
-  const foundAccounts = new Map<string, { subscriptionId: string; resourceGroupName: string }>()
+  const containerPolicies = new ContainerPolicies()
   const engine = new BackupEngine({
     prepareCopy: run => {
       const expected = destinations.get(run.jobId)
@@ -919,13 +919,13 @@ async function bootstrap(): Promise<void> {
       const clientId = accounts.get(tenant)?.clientId
       if (!clientId) return undefined
       const profile = tenantProfile(tenant)
-      const saved = profile?.storageAccountName === account && profile.subscriptionId && profile.resourceGroupName
-        ? { subscriptionId: profile.subscriptionId, resourceGroupName: profile.resourceGroupName } : undefined
-      // Older profiles hold only the name of the storage account.
-      const location = saved ?? foundAccounts.get(account) ?? await findStorageAccount(
-        (url, init) => fetchPendingAzure(url, { ...init, signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]) }), await armToken(tenant, clientId), account)
-      if (location) foundAccounts.set(account, location)
-      return location && containerPolicyDays(adminArm(tenant, clientId), { ...location, storageAccountName: account }, container, signal)
+      const discoveryFetch: typeof fetch = (url, init) => fetchPendingAzure(url, { ...init, signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]) })
+      return containerPolicies.days({
+        arm: adminArm(tenant, clientId), account, container, signal,
+        saved: profile?.storageAccountName === account && profile.subscriptionId && profile.resourceGroupName
+          ? { subscriptionId: profile.subscriptionId, resourceGroupName: profile.resourceGroupName } : undefined,
+        find: async () => findStorageAccount(discoveryFetch, await armToken(tenant, clientId), account),
+      })
     },
     fetch: bridgedFetch,
     getToken: backupAccess.getToken,
