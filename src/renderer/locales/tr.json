@@ -7305,6 +7305,7 @@
       "thatWatcherReadsStorageAccount": "Bu izleyici {{1}} depolama hesabını okuyor; bu kiracının depolama hesabı ise {{2}}.",
       "thatWebhookSecretIsNeither": "Bu webhook gizli dizisi burada ne bir üst bilgi ne de bir imzalama anahtarı; bu nedenle güvenle kopyalanabilecek bir şey yok.",
       "theAddressChangedSoEnter": "Adres değişti; gizli değeri yeniden girin veya kaldırın. TenuVault saklanan bir gizli değeri asla yeni bir adrese göndermez.",
+      "theAddressOfTheChannel": "{{1}} kanalının adresi, izleyicinin kabul ettiği 2.000 karakterden uzun. Daha kısa bir adres girin, ardından devam edin.",
       "theAddressOfYourCollector": "Toplayıcınızın /services/collector/raw yolunu içeren adresi. Belgelerin SIEM sayfasında gösterildiği gibi, adreste gövde biçimini okuyan bir kaynak türü belirtin. Bu belirteç için dizinleyici onayını kapatın.",
       "theAlertsAreLargerThan": "Uyarılar 500 KB'tan büyük. Koşullarını kısaltın.",
       "theAlertsChangedSinceThis": "Uyarılar bu kurulum onaylandıktan sonra değişti. Denetimi inceleyin ve yeniden başlatın.",
