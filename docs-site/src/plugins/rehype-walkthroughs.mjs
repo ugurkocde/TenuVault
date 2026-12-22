@@ -72,7 +72,7 @@ export default function rehypeWalkthroughs() {
 		walk(tree);
 		if (pending.size) {
 			const missing = [...pending.values()].map((item) => `${item.id} (#${item.docsSection})`).join(', ');
-			throw new Error(`${docsFile} has no heading for walkthrough ${missing}. Update docsSurface in tools/setup-videos/scenarios/registry.mjs and walkthroughs.json.`);
+			throw new Error(`${docsFile} has no heading for walkthrough ${missing}. Update it in walkthroughs.json.`);
 		}
 	};
 }
