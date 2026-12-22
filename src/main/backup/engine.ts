@@ -16,14 +16,14 @@ export { ProtectedBlobError, isImmutabilityRefusal } from "./request"
 import { createHash, randomUUID } from "node:crypto"
 import { BACKUP_ASSIGNED_GROUPS_FILE, BACKUP_FORMAT_VERSION, BACKUP_CANCELLED_MESSAGE, BACKUP_CONTAINER, BACKUP_OWNER_FILE, BACKUP_RUN_RECORD_FILE, MAX_BACKUP_ARCHIVE_BYTES } from "../../shared/constants"
 import { resolveBackupOwnership, type OwnershipFile } from "../../shared/backup-ownership"
-import { BlobLeaseError, BlobWriter, ReplacementChangedError, wasDeleteConfirmedUnchanged, type ExpectedReplacement } from "./blob-writer"
+import { BlobLeaseError, BlobWriter, type BlobProtection, type ContainerProtection, ReplacementChangedError, wasDeleteConfirmedUnchanged, type ExpectedReplacement } from "./blob-writer"
 import { createRetentionLeaseManager, hardLinksUnsupportedWarning, LEASE_DURATION_MS, LEASE_DURATION_SECONDS, leaseFailureKey, PERMANENT_LEASE_FAILURE_RUNS, permanentLeaseFailureWarning } from "./retention-lease"
 import { RetentionBudget, RetentionBudgetError, RETENTION_LIMITS, type RetentionLimits } from "./retention-budget"
 import { readRetentionProgress, retentionIdentity, type DeletionJournalEntry, type FreshVerificationProgress, type RetentionProgressStore } from "./retention-progress"
 import { RetentionManifestMismatch, verifyHalf, type VerifiedHalf } from "./retention-verification"
 import { GraphSession, type GraphItem, type ReadControl } from "./graph-session"
 import { ReadBudgetError, typeReadBudget, withReadBudget } from "./read-budget"
-import { GRAPH, BlobClaimError, DeleteConditionError, ImmutableBlobError, GraphError, GraphUnansweredError, InventoryDamagedError, ProtectedBlobError, RequestTimeoutError, StorageError, LargeStorageError, TokenError, isUnreachable, providerErrorCode, providerStatus, withAbort, withRequestTimeout } from "./request"
+import { GRAPH, BlobClaimError, DeleteConditionError, ImmutableBlobError, GraphError, GraphUnansweredError, InventoryDamagedError, ProtectedBlobError, RequestTimeoutError, RetryableStorageError, StorageError, StorageResponseError, LargeStorageError, TokenError, isUnreachable, providerErrorCode, providerStatus, requestFailure, withAbort, withRequestTimeout } from "./request"
 import { RetryDelayError, sleep } from "../graph-retry"
 import { isLocalAccount } from "../storage/blob-emulator"
 import { releaseLocalRetentionGuard } from "../storage/local-blob-store"
@@ -41,6 +41,9 @@ import { hasGroupReadPermission } from "../../shared/group-access"
 import { grantedPermissions } from "../../shared/services/token"
 import { MAX_ITEM_ERRORS, type BackupNotice, type BackupResults, type BackupTypeResult } from "../../shared/backup-results"
 import { classifyAnswer, coverageOf, recordedCoverage, manifestOutcomes, nothingRead, nothingReadReason, signInRefused, skipReason, type Coverage, type RunOutcomes, type SkipCause, type TypeOutcome } from "../../shared/backup-outcomes"
+
+/** Longest wait for the length of a container policy, with sign-in and the search for a moved account. */
+const POLICY_LOOKUP_TIMEOUT_MS = 60_000
 
 class RetentionClockError extends Error {
   constructor(message: string, readonly untrustedSource = false) {
@@ -212,6 +215,8 @@ export interface BackupEngineDeps {
   prepareCopy?: (intent: CopyIntent) => void
   holdRetention?: (tenant: string, jobId: string) => boolean
   sharedRetention?: (tenant: string, account: string, days: number) => Promise<number>
+  /** The days a time policy on a whole Azure container protects a file after its creation, or undefined when unknown. */
+  containerPolicyDays?: (tenant: string, account: string, container: string, signal: AbortSignal) => Promise<number | undefined>
   /** Called once before the job reads Graph or starts writing its assigned folder. */
   onStarted?: (job: BackupJob, request: BackupRequest, tokens: RunTokens) => void
   /** Called once when a job has ended, with the request that started it. */
@@ -426,6 +431,10 @@ async function tokenOrStop<T>(get: () => Promise<T>, outcome?: RunOutcome): Prom
 
 export class BackupEngine {
   private readonly retentionProgress = new Map<string, string>()
+  /** The latest policy end of kept backups, over both halves of a mixed run. */
+  private readonly latestPolicyEnd = new WeakMap<BackupJob, number>()
+  /** Storage accounts that answered a listing with immutability options, so refusing them later means nothing. */
+  private readonly reportsProtection = new Set<string>()
   private readonly jobs = new Map<string, BackupJob>()
   private readonly failedItemRetries = new WeakMap<BackupJob, FailedItemRetry>()
   private readonly running = new Map<string, { job: BackupJob; key: string; mode: BackupAuthMode }>()
@@ -1706,6 +1715,8 @@ export class BackupEngine {
         beforeDelete()
         let deletionWarnings = 0
         for (const apply of pending) deletionWarnings += await apply(beforeDelete)
+        const policyEnd = this.latestPolicyEnd.get(job)
+        if (policyEnd) this.write(job, `The latest immutability policy of expired backups ends on ${new Date(policyEnd).toISOString().slice(0, 10)}.`, "info")
         if (unreadableOlder || unreadableLarge || deletionWarnings) retentionWarnings++
       } catch (error) {
         retentionWarnings++
@@ -2375,12 +2386,18 @@ export class BackupEngine {
     let keptForGroups = 0
     let unowned = 0
     let protectedKept = 0
+    let protectedUntil = 0
+    let unknownProtection = false
+    let unknownContainerPolicy = false
+    let keptForSnapshots = false
     let unverified = unreadable.size + newestCompanionWarnings
     let replacementChangedDuringRun: string | undefined
     const plan: Array<{
       halves: VerifiedHalf[]
       prefixes: string[]
       remnant: boolean
+      /** The other half of a mixed run whose halves are cleaned up on their own. */
+      companion?: string
       folders: string[]
       untagged: boolean
       replacements: Array<{ prefix: string; blobs: Map<string, string> }>
@@ -2497,6 +2514,7 @@ export class BackupEngine {
         return
       }
       const companionPrefix = journal.prefixes[1]
+      let remnantCompanion: string | undefined
       let companionTime: number | undefined
       if (companionPrefix !== undefined) {
         const companionId = companionPrefix.slice(0, -1)
@@ -2626,6 +2644,7 @@ export class BackupEngine {
             remnants.kept++
             return
           }
+          if (isBackupName(linked)) remnantCompanion = `${linked}/`
         }
       } else if (companionPrefix !== undefined) {
         if (journal.untagged === true) {
@@ -2884,6 +2903,7 @@ export class BackupEngine {
         halves,
         prefixes: journal.prefixes,
         remnant: journal.remnant,
+        ...(remnantCompanion ? { companion: remnantCompanion } : {}),
         folders: journal.folders,
         untagged: effectiveUntagged,
         replacements: [...replacements],
@@ -2959,6 +2979,7 @@ export class BackupEngine {
             halves: [verified],
             prefixes: [backup.prefix],
             remnant: true,
+            ...(isBackupName(linked) ? { companion: `${linked}/` } : {}),
             folders: [...verified.counts.keys()],
             untagged: false,
             replacements: [...replacements],
@@ -3061,8 +3082,120 @@ export class BackupEngine {
       }
     }
 
+    // A lookup that is refused or gets no answer says nothing about other backups, so only this one is kept. A
+    // refused sign-in or network rule, a cancelled run and storage that stopped answering end the cleanup.
+    const answerOrUnknown = async <T>(lookup: Promise<T>): Promise<T | undefined> => {
+      try {
+        return await lookup
+      } catch (error) {
+        signal.throwIfAborted()
+        const cause = error instanceof LargeStorageError ? error.cause : error
+        // Every lookup has its own budget, so an exhausted one concerns this backup only.
+        const unanswered = cause instanceof RetryableStorageError || cause instanceof RetentionBudgetError || requestFailure(cause) === "network"
+        const refused = cause instanceof StorageResponseError && cause.code !== "AuthenticationFailed" && cause.code !== "AuthorizationFailure"
+        if (!unanswered && !refused) throw error
+        return undefined
+      }
+    }
+    const protectionOf = (writer: BlobWriter, prefix: string) => answerOrUnknown(writer.folderProtection(prefix))
+    /** Read answers only, so the next backup asks again after a failed one. */
+    const containerRules = new Map<string, ContainerProtection>()
+    const policyDays = new Map<string, number>()
+    const readPolicyDays = async (container: string): Promise<number | undefined> => {
+      const lookup = this.deps.containerPolicyDays
+      // The whole lookup is bounded, sign-in and search included, so it cannot hold a finished backup open.
+      const bounded = AbortSignal.any([signal, AbortSignal.timeout(POLICY_LOOKUP_TIMEOUT_MS)])
+      const days = await withAbort(async () => lookup?.(job.tenantId, job.storageAccountName, container, bounded), bounded).catch(() => undefined)
+      signal.throwIfAborted()
+      if (days === undefined) policyDays.delete(container)
+      else policyDays.set(container, days)
+      return days
+    }
+    const readRules = async (writer: BlobWriter, container: string): Promise<ContainerProtection | undefined> => {
+      const rules = await answerOrUnknown(writer.containerProtection(container))
+      if (rules) containerRules.set(container, rules)
+      else containerRules.delete(container)
+      return rules
+    }
+    /** Whether a backup must stay because Azure protects one of its files or did not say. One protected file keeps all of it. */
+    const keepProtected = async (unit: typeof plan[number], beforeDeleting = false): Promise<boolean> => {
+      const checker = metered()
+      const protections: BlobProtection[] = []
+      let refused = false
+      let unknownPolicyLength = false
+      // Policy lengths and containers first, so that the listings are the last look before the first delete. A policy
+      // that is new since the plan was made needs its length, and then one more look at the container.
+      const rulesOf = beforeDeleting ? new Map<string, ContainerProtection | undefined>() : undefined
+      if (rulesOf) for (const container of new Set([...unit.prefixes, ...(unit.companion ? [unit.companion] : [])].map(backupContainer))) {
+        if (policyDays.has(container)) await readPolicyDays(container)
+        let rules = await readRules(checker, container)
+        if (rules?.timePolicy && !policyDays.has(container)) {
+          await readPolicyDays(container)
+          rules = await readRules(checker, container)
+        }
+        rulesOf.set(container, rules)
+      }
+      const look = async (prefix: string, optional = false) => {
+        const protection = await protectionOf(checker, prefix)
+        if (!protection) refused = true
+        // Without its container the other half is gone and has nothing left to protect.
+        else if (!optional || !protection.absent) {
+          protections.push(protection)
+          // Nothing of this half is left, so the rules of its container protect other backups only.
+          if (protection.answered && protection.files?.size === 0) return
+          const container = backupContainer(prefix)
+          const rules = rulesOf ? rulesOf.get(container) : containerRules.get(container) ?? await readRules(checker, container)
+          if (!rules) {
+            refused = true
+            return
+          }
+          if (!rules.legalHold && !rules.timePolicy) return
+          const dates = protection.files ? { count: protection.files.size, newest: protection.newestFile } : await answerOrUnknown(checker.fileDates(prefix))
+          if (dates?.count === 0) return
+          if (rules.legalHold) protection.legalHold = true
+          if (rules.timePolicy) {
+            // Files expire one after the other, and the manifest is the last one written.
+            const days = policyDays.get(container) ?? (rulesOf ? undefined : await readPolicyDays(container))
+            if (days === undefined) unknownPolicyLength = true
+            else if (dates && Number.isFinite(dates.newest)) protection.immutableUntil = Math.max(protection.immutableUntil, dates.newest + days * 86_400_000)
+            else protection.unknownExpiry = true
+          }
+        }
+      }
+      // Leftover halves are removed one by one, but one half is of little use without the other.
+      for (const prefix of unit.prefixes) await look(prefix)
+      if (unit.companion) await look(unit.companion, true)
+      if (protections.some(protection => protection.answered)) this.reportsProtection.add(job.storageAccountName)
+      // Only an account that refused the options every time has no version-level protection. Otherwise a
+      // file that no answer names is not known to be unprotected.
+      const unsupported = !refused && !this.reportsProtection.has(job.storageAccountName) && protections.every(protection => !protection.files)
+      const missing = refused || !unsupported && (protections.some(protection => !protection.files) || unit.halves.some(half => [...half.blobs.keys()].some(name => !protections.some(protection => protection.files?.has(name)))))
+      const snapshots = protections.some(protection => protection.snapshots)
+      const held = unknownPolicyLength || snapshots || protections.some(protection => protection.legalHold || protection.unknownExpiry || protection.immutableUntil > now)
+      if (!missing && !held) return false
+      if (unknownPolicyLength) unknownContainerPolicy = true
+      if (snapshots) keptForSnapshots = true
+      for (const protection of protections) {
+        if (protection.immutableUntil > now) protectedUntil = Math.max(protectedUntil, protection.immutableUntil)
+      }
+      if (missing || protections.some(protection => protection.unknownExpiry)) unknownProtection = true
+      if (unit.remnant) {
+        remnants.kept++
+        remnants.keptBytes += unit.halves.reduce((sum, half) => sum + [...half.blobs.keys()].reduce((total, name) => total + (half.listing.sizes.get(name) ?? 0), 0), 0)
+      } else if (held) protectedKept++
+      return true
+    }
+
     // Another half may still detect a manifest mismatch and veto this run's removals.
     saveProgress()
+    // Learn whether the account knows immutability options before the first delete of any pass. One answer is
+    // enough; an account that refuses them for every backup has no version-level protection.
+    if (!isLocalAccount(job.storageAccountName)) {
+      for (const prefix of plan.flatMap(unit => unit.prefixes)) {
+        if (this.reportsProtection.has(job.storageAccountName)) break
+        if ((await protectionOf(metered(), prefix))?.answered) this.reportsProtection.add(job.storageAccountName)
+      }
+    }
     pending.push(async beforeDelete => {
       let warnings = replacementChangedDuringRun ? 1 : 0
       let completedPlan = !replacementChangedDuringRun
@@ -3075,6 +3208,7 @@ export class BackupEngine {
       for (const unit of plan) {
         beforeDelete()
         const primaryPrefix = unit.prefixes[0]!
+        if (!localStorage && await keepProtected(unit)) continue
         const leaseManager = localStorage ? undefined : createRetentionLeaseManager()
         const localLocks = new Map<string, string>()
         let stopCleanup = false
@@ -3156,6 +3290,9 @@ export class BackupEngine {
             stopCleanup = true
             break
           }
+          // Leasing and checking the replacements takes time, so a hold placed meanwhile is looked for once more
+          // right before the first delete. Azure cannot tie a delete to the absence of a hold.
+          if (!localStorage && await keepProtected(unit, true)) continue
           const verified = new Map(unit.halves.flatMap(half => [...half.blobs]))
           const size = (name: string) => unit.halves.reduce((sum, half) => sum + (half.listing.sizes.get(name) ?? 0), 0)
           const manifests = new Set(unit.prefixes.map(prefix => `${prefix}metadata.json`))
@@ -3307,6 +3444,18 @@ export class BackupEngine {
       if (keptForGroups > 0) this.write(job, `Kept ${keptForGroups} older backup${keptForGroups === 1 ? "" : "s"} with the newest complete membership for one or more assigned Entra groups.`, "info")
       if (protectedKept > 0) {
         this.write(job, `Kept ${protectedKept} older backup${protectedKept === 1 ? "" : "s"} protected by the storage account's immutability policy or legal hold.`, "info")
+      }
+      // Both halves of a mixed run report here, and a leftover pair concerns both.
+      const writeOnce = (text: string) => { if (!job.log.some(line => line.endsWith(text))) this.write(job, text, "info") }
+      if (protectedUntil > 0) this.latestPolicyEnd.set(job, Math.max(this.latestPolicyEnd.get(job) ?? 0, protectedUntil))
+      if (unknownProtection) {
+        writeOnce("TenuVault kept backups because Azure did not report the protection of every file in a readable form.")
+      }
+      if (keptForSnapshots) {
+        writeOnce("TenuVault kept backups because Azure snapshots of their files exist, and TenuVault never deletes snapshots. Delete them in Azure if nobody needs them.")
+      }
+      if (unknownContainerPolicy) {
+        writeOnce("TenuVault kept backups because a backup container has a time-based retention policy whose length could not be read. Check that the admin group has the Reader role on the storage account, then run another backup.")
       }
       if (unowned > 0) this.write(job, `Kept ${unowned} older backup${unowned === 1 ? "" : "s"} not recorded as this tenant's (another tenant's, without readable metadata, or from an earlier version in a container another tenant also uses).`, "info")
       return warnings

@@ -1,6 +1,7 @@
 vi.hoisted(() => vi.stubGlobal("__TV_LAB_EXPANDED_ENTRA__", true))
 
 import { DatabaseSync } from "node:sqlite"
+import { containerProperties } from "./fixtures/container-properties"
 import { randomBytes, randomUUID } from "node:crypto"
 import { CopyQueue, reviewStoredCopy } from "../src/main/managed-backup/copies"
 import { folderTarget } from "../src/main/managed-backup/targets"
@@ -56,6 +57,8 @@ for (const azure of [false, true]) describe(azure ? "Azure emulator isolation" :
       }
       requests.push(`${init?.method ?? "GET"} ${url.pathname}${url.search}`)
       if (refused && url.pathname.startsWith(`/${LARGE_BACKUP_CONTAINER}`) && (failAt === "all" || url.pathname.includes(failAt))) return new Response(`<Error><Code>${refusalCode ?? (refused === 403 ? "AuthorizationPermissionMismatch" : "ContainerNotFound")}</Code></Error>`, { status: refused })
+      const properties = azure && containerProperties(url, init?.method)
+      if (properties) return withServerDate(properties, new Date())
       url.hostname = `${local}.blob.core.windows.net`
       return withServerDate(await handleLocalBlobRequest(store, new Request(url, init)), new Date())
     })

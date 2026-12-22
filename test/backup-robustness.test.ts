@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
+import { containerProperties } from "./fixtures/container-properties"
 import { BackupEngine, JOB_DEADLINE_MS, MANIFEST_COMMIT_GRACE_MS, type BackupJob } from "../src/main/backup/engine"
 import { BackupScheduler } from "../src/main/backup/scheduler"
 import { INTUNE_TYPES } from "../src/shared/intune/registry"
@@ -28,12 +29,14 @@ function setup(options: { count?: number; retention?: number; retentionDays?: ()
             ? Response.json({ value: Array.from({ length: options.count ?? 0 }, (_, index) => ({ id: `p${index}`, displayName: `Policy ${index}` })) })
             : Response.json({ id: url.pathname.split("/").at(-1), assignments: [] })
         }
+        const properties = containerProperties(url, init.method)
+        if (properties) return properties
         if (url.searchParams.get("comp") === "list") {
           const names = [...saved.keys()].filter(name => name.startsWith(url.searchParams.get("prefix") ?? ""))
           const entries = url.searchParams.get("delimiter")
             ? [...new Set(names.map(name => `${name.split("/")[0]}/`))].map(name => `<BlobPrefix><Name>${name}</Name></BlobPrefix>`)
             : names.map(name => `<Blob><Name>${name}</Name></Blob>`)
-          return new Response(`<Blobs>${entries.join("")}</Blobs>`)
+          return new Response(`<EnumerationResults><Blobs>${entries.join("")}</Blobs><NextMarker /></EnumerationResults>`)
         }
         const name = decodeURIComponent(url.pathname.slice(prefix.length))
         if (init.method === "PUT") {

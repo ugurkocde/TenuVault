@@ -32,7 +32,7 @@ function setup(options: { count?: number; retention?: number; getToken?: (saved:
         const entries = url.searchParams.get("delimiter")
           ? [...new Set(names.map(name => `${name.split("/")[0]}/`))].map(name => `<BlobPrefix><Name>${name}</Name></BlobPrefix>`)
           : names.map(name => `<Blob><Name>${name}</Name></Blob>`)
-        return new Response(`<Blobs>${entries.join("")}</Blobs>`)
+        return new Response(`<EnumerationResults><Blobs>${entries.join("")}</Blobs><NextMarker /></EnumerationResults>`)
       }
       const name = decodeURIComponent(url.pathname.slice(prefix.length))
       if (init.method === "PUT") {
