@@ -3103,9 +3103,7 @@ export class BackupEngine {
       else policyDays.set(container, days)
       return days
     }
-    const rulesOf = async (writer: BlobWriter, container: string, again: boolean): Promise<ContainerProtection | undefined> => {
-      const known = again ? undefined : containerRules.get(container)
-      if (known) return known
+    const readRules = async (writer: BlobWriter, container: string): Promise<ContainerProtection | undefined> => {
       const rules = await answerOrUnknown(writer.containerProtection(container))
       if (rules) containerRules.set(container, rules)
       else containerRules.delete(container)
@@ -3117,9 +3115,17 @@ export class BackupEngine {
       const protections: BlobProtection[] = []
       let refused = false
       let unknownPolicyLength = false
-      // The slow question first, so that the look at holds and files is the last thing before the first delete.
-      if (beforeDeleting) for (const container of new Set([...unit.prefixes, ...(unit.companion ? [unit.companion] : [])].map(backupContainer))) {
+      // Policy lengths and containers first, so that the listings are the last look before the first delete. A policy
+      // that is new since the plan was made needs its length, and then one more look at the container.
+      const rulesOf = beforeDeleting ? new Map<string, ContainerProtection | undefined>() : undefined
+      if (rulesOf) for (const container of new Set([...unit.prefixes, ...(unit.companion ? [unit.companion] : [])].map(backupContainer))) {
         if (policyDays.has(container)) await readPolicyDays(container)
+        let rules = await readRules(checker, container)
+        if (rules?.timePolicy && !policyDays.has(container)) {
+          await readPolicyDays(container)
+          rules = await readRules(checker, container)
+        }
+        rulesOf.set(container, rules)
       }
       const look = async (prefix: string, optional = false) => {
         const protection = await protectionOf(checker, prefix)
@@ -3130,7 +3136,7 @@ export class BackupEngine {
           // Nothing of this half is left, so the rules of its container protect other backups only.
           if (protection.answered && protection.files?.size === 0) return
           const container = backupContainer(prefix)
-          const rules = await rulesOf(checker, container, beforeDeleting)
+          const rules = rulesOf ? rulesOf.get(container) : containerRules.get(container) ?? await readRules(checker, container)
           if (!rules) {
             refused = true
             return
@@ -3141,7 +3147,7 @@ export class BackupEngine {
           if (rules.legalHold) protection.legalHold = true
           if (rules.timePolicy) {
             // Files expire one after the other, and the manifest is the last one written.
-            const days = policyDays.get(container) ?? await readPolicyDays(container)
+            const days = policyDays.get(container) ?? (rulesOf ? undefined : await readPolicyDays(container))
             if (days === undefined) unknownPolicyLength = true
             else if (dates && Number.isFinite(dates.newest)) protection.immutableUntil = Math.max(protection.immutableUntil, dates.newest + days * 86_400_000)
             else protection.unknownExpiry = true

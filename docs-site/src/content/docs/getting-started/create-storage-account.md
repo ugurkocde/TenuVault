@@ -37,14 +37,14 @@ The script prints the storage account name when it finishes. Running it again wi
 | Transport | HTTPS only, TLS 1.2 minimum | Protects the connection |
 | Public blob access | Off | Backup blobs are never anonymous |
 | Shared key authorization | Off | TenuVault signs in with Microsoft Entra tokens; account keys would bypass that |
-| Soft delete | 7 days for blobs and containers | Undo window for accidental deletion, separate from TenuVault retention |
+| Soft delete | At least 7 days for blobs and containers | Undo window for accidental deletion, separate from TenuVault retention |
 | Roles for the admin group | **Reader** and **Storage Blob Data Contributor** on the storage account | Reader makes the account appear in the TenuVault storage picker; Storage Blob Data Contributor reads and writes the backup files |
 
 The script creates `audit-logs` and also creates `intune-backups` and `intune-backups-large` when you pass `-Immutable` or `-BackupReaderAppId`. Otherwise, TenuVault creates the backup containers on first use. [What is stored in the storage account](/backups/storage/#what-is-stored-in-the-storage-account)
 
 ## Immutable storage
 
-Azure backups on Pro and MSP can use a time-based Azure policy to protect backup versions from deletion, including after a compromised account or an accidental cleanup. Enable it before the first backup. Use Az.Storage 3.12.0 or later and a StorageV2 account with hierarchical namespace, NFS and SFTP disabled.
+Azure backups on Pro and MSP can use a time-based Azure policy to protect backup versions from deletion, including after a compromised account or an accidental cleanup. Enable it before the first backup. Use Az.Storage 4.1.0 or later and a StorageV2 account with hierarchical namespace, NFS and SFTP disabled.
 
 ```powershell
 ./New-TenuVaultStorage.ps1 -AdminGroupId 00000000-0000-0000-0000-000000000000 -Location westeurope -Immutable -ImmutableDays 90

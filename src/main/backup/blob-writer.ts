@@ -200,7 +200,8 @@ export class BlobWriter {
         }
         // Azure's own refusal of the options is reported without files: an account that never answers them has no
         // version-level protection, one that answered them before leaves it unknown. Other errors are thrown.
-        if (protection && response.status === 400
+        // Only on the first page: a later refusal is about the marker, and the files after it are unknown.
+        if (protection && !protection.datesOnly && !marker && response.status === 400
           && ["InvalidQueryParameterValue", "UnsupportedQueryParameter"].includes(response.headers.get("x-ms-error-code") ?? "")) {
           delete protection.files
           return null

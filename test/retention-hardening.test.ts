@@ -917,15 +917,26 @@ describe("retention of assigned groups in Azure backups", () => {
     describe("a time policy on the whole container", () => {
       const at = (hours: number) => new Date(NOW.getTime() - 60 * 86_400_000 + hours * 3_600_000).toUTCString()
       /** The manifest is written after the payload, so it expires last. Azure refuses files that have not expired. */
-      const policyAzure = (metadataHours: number, options: { days?: number | Error; dates?: boolean; refuseOptions?: boolean } = {}) => {
+      const policyAzure = (metadataHours: number, options: { days?: number | Error; dates?: boolean; refuseOptions?: boolean; breakOff?: boolean } = {}) => {
+        let optionsRefused = false
+        const refused = (url: URL) => {
+          if (url.searchParams.get("prefix") !== old) return false
+          if (url.searchParams.has("include")) optionsRefused = true
+          return optionsRefused && !url.searchParams.has("include")
+        }
         const written = (name: string) => name.startsWith(old) ? at(name.endsWith("metadata.json") ? metadataHours : -5) : NOW.toUTCString()
         const azure = setupAzure({
           container: name => ({ timePolicy: name === BACKUP_CONTAINER }),
           policyDays: async () => { if (options.days instanceof Error) throw options.days; return options.days },
           protection: name => options.dates === false ? "" : `<Creation-Time>${written(name)}</Creation-Time><Last-Modified>${written(name)}</Last-Modified>`,
-          override: (url, request) => options.refuseOptions && url.searchParams.has("include") ? refusal("InvalidQueryParameterValue")
+          override: (url, request) => {
+            const datesListing = refused(url)
+            return options.refuseOptions && (url.searchParams.has("include") || url.searchParams.has("marker")) ? refusal("InvalidQueryParameterValue")
+            // The first listing of the backup without the options after they were refused is the one for the dates.
+            : options.breakOff && datesListing ? new Response(`<EnumerationResults><Blobs><Blob><Name>${old}DeviceConfigurations/Old.json</Name><Properties><Last-Modified>${at(-5)}</Last-Modified><Creation-Time>${at(-5)}</Creation-Time></Properties></Blob></Blobs><NextMarker>page-2</NextMarker></EnumerationResults>`)
             : request.method === "DELETE" && Date.parse(written(decodeURIComponent(url.pathname).slice(BACKUP_CONTAINER.length + 2))) + 60 * 86_400_000 > NOW.getTime()
-            ? refusal("BlobImmutableDueToPolicy", 409) : undefined,
+            ? refusal("BlobImmutableDueToPolicy", 409) : undefined
+          },
         })
         for (const prefix of [old, newer]) {
           azure.folder(prefix)
@@ -968,6 +979,28 @@ describe("retention of assigned groups in Azure backups", () => {
         }
         const job = await runBackup(azure.createEngine())
         expect(asked).toBe(2)
+        expect(deletes(azure), job.log.join("\n")).toEqual([])
+      })
+
+      it("sees a hold on a file that is placed while it looks at the container", async () => {
+        let looks = 0
+        const long = "Wed, 01 Jan 2020 00:00:00 GMT"
+        const azure = setupAzure({
+          override: (url, request) => { if (request.method === "GET" && url.searchParams.get("restype") === "container" && !url.searchParams.has("comp")) looks++; return undefined },
+          protection: name => `<Creation-Time>${long}</Creation-Time><Last-Modified>${long}</Last-Modified>${looks >= 2 && name === `${old}metadata.json` ? "<LegalHold>true</LegalHold>" : ""}`,
+        })
+        for (const prefix of [old, newer]) {
+          azure.folder(prefix)
+          azure.seed(`${prefix}metadata.json`, COMPLETE_MANIFEST)
+        }
+        const job = await runBackup(azure.createEngine())
+        expect(looks).toBe(2)
+        expect(deletes(azure), job.log.join("\n")).toEqual([])
+      })
+
+      it("keeps the backup when the listing of the dates breaks off", async () => {
+        const azure = policyAzure(-1, { days: 60, refuseOptions: true, breakOff: true })
+        const job = await runBackup(azure.createEngine())
         expect(deletes(azure), job.log.join("\n")).toEqual([])
       })
 

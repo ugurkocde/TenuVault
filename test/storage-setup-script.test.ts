@@ -144,9 +144,9 @@ Add-Type "namespace Microsoft.Azure.Commands.Management.Storage.Models { public 
 function Set-AzStorageAccountManagementPolicy { param($ResourceGroupName, $StorageAccountName, $Rule) "WRITTEN" }
 function Out-Null { process { $global:sent = $_ } }
 ${writer}
-try { Set-TenuVaultLifecycleRules @(${names}); "RESULT $global:sent" } catch { "RESULT $($_.Exception.Message)" }`], { encoding: "utf8" }).trim().split("\n").at(-1)
-    expect(write("[pscustomobject]@{ Name = 'tenuvault-previous-versions' }")).toBe("RESULT WRITTEN")
-    expect(write("[pscustomobject]@{ Name = 'mine' }, [pscustomobject]@{ Name = 'tenuvault-previous-versions' }")).toContain(writes ? "RESULT WRITTEN" : "Update-Module Az.Storage")
+try { Set-TenuVaultLifecycleRules @("new rule") @(${names}); "RESULT $global:sent" } catch { "RESULT $($_.Exception.Message)" }`], { encoding: "utf8" }).trim().split("\n").at(-1)
+    expect(write("")).toBe("RESULT WRITTEN")
+    for (const name of ["mine", "tenuvault-previous-versions"]) expect(write(`[pscustomobject]@{ Name = '${name}' }`)).toContain(writes ? "RESULT WRITTEN" : "Update-Module Az.Storage")
   }, 30_000)
 
   it("assigns both roles TenuVault needs to the admin group, not to an individual", () => {
