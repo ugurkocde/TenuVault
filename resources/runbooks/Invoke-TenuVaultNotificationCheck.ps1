@@ -1248,8 +1248,10 @@ function Get-TvMassAuditCount {
         $key = $change.resourceId
         if (-not $key -and $change.resourceName) { $key = "$type|$($change.resourceName)" }
         if (-not $key -or ($null -ne $ExcludedKeys -and $ExcludedKeys.Contains([string]$key))) { continue }
+        if (-not $keys.Add([string]$key)) { continue }
+        # Only the event that stands for the policy, so alerts that show the same policies send one event.
         [void]$ids.Add([string]$change.auditId)
-        if (-not $keys.Add([string]$key) -or $items.Count -ge 5) { continue }
+        if ($items.Count -ge 5) { continue }
         $title = if ($change.resourceName) { $change.resourceName } else { $type }
         $item = @{ title = $title; detail = $change.changeType; at = $change.at }
         if ($IncludeActor) { $item.actor = if ($change.actorUpn) { $change.actorUpn } else { $change.actorAppName } }

@@ -684,7 +684,13 @@ function ConvertFrom-TvBlobListing {
 $script:CopyLimitMinutes = 150
 $script:CopyDeadline = $null
 $script:ReportFirstMinutes = 120
-function Get-TvCopyTimeError { "The run took more than $script:CopyLimitMinutes minutes, so the second copy was stopped." }
+# The change report has a limit of its own, which leaves time to report the backup's result.
+$script:ReportLimitMinutes = 165
+$script:LimitedStep = "copy"
+function Get-TvCopyTimeError {
+    if ($script:LimitedStep -eq "report") { return "The run took more than $script:ReportLimitMinutes minutes, so the change report was stopped." }
+    return "The run took more than $script:CopyLimitMinutes minutes, so the second copy was stopped."
+}
 function Get-TvCopyTimeLeft {
     if (-not $script:CopyDeadline) { return $null }
     $left = ($script:CopyDeadline - [DateTime]::UtcNow).TotalMilliseconds
@@ -3691,6 +3697,8 @@ function Invoke-TvChangeReport {
             Trigger = $RunTrigger
             IncludeValues = $level -eq "full"; IncludeActors = ([string](Get-TvAutomationVariable "TenuVaultChangeReportActors")).Trim().ToLowerInvariant() -ne "false"
         }
+        # Reads that failed because the time was up would look like missing data.
+        [void](Get-TvCopyTimeLeft)
         $report = New-TvChangeReport -Drift $drift -Audit $audit -Options $options
         if ($ComparisonResult) { $ComparisonResult.Value = Get-TvMassChangeComparison $report }
         $fileName = Get-TvReportFileName $report
@@ -4082,12 +4090,18 @@ function Invoke-TvBackup {
         if ($context.SecondaryCopy) { $outcomeArgs.SecondaryCopy = $context.SecondaryCopy }
         # Azure stops a cloud job after three hours. After a long run the result goes first, because a slow
         # report must not cost it. The comparison is then missing from the note.
-        if (([DateTime]::UtcNow - $started).TotalMinutes -ge $script:ReportFirstMinutes) { Send-TvBackupOutcome @outcomeArgs }
+        if (([DateTime]::UtcNow - $started).TotalMinutes -ge $script:ReportFirstMinutes) {
+            Write-Output "The run took more than $script:ReportFirstMinutes minutes, so its result goes out before the change report and mass change alerts skip this backup."
+            Send-TvBackupOutcome @outcomeArgs
+        }
         # Automatic reports run after a successful backup, like scheduled desktop reports.
         # The report is optional: nothing it does may change the backup's result.
         if ($status -eq "Success") {
+            $script:LimitedStep = "report"
+            $script:CopyDeadline = $started.AddMinutes($script:ReportLimitMinutes)
             try { Invoke-TvChangeReport -Context $context -BackupFolder $backupFolder -Metadata $metadata -Types $allTypes -GraphToken $graphToken -RunId $runId -RunTrigger $runTrigger -ComparisonResult ([ref]$comparison) }
             catch { Write-Output "No change report was made: $(Get-TvSafeError $_.Exception.Message)" }
+            finally { $script:CopyDeadline = $null; $script:LimitedStep = "copy" }
         } else {
             try { if ((Get-TvChangeReportLevel) -ne "off") { Write-Output "No change report: the backup completed with warnings." } } catch { }
         }

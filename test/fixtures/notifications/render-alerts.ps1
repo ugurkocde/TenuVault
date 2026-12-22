@@ -111,3 +111,20 @@ Write-Output (ConvertTo-TenuVaultCanonicalJson $unsortedMass)
 # A destination that does not show who made a change.
 Write-Output (ConvertTo-TenuVaultCanonicalJson (Remove-TvAlertActor $mass))
 Write-Output (ConvertTo-TenuVaultCanonicalJson @($overlapping | ForEach-Object { $_.envelope.eventId }))
+
+# Two policies assigned and then updated in one check. One alert also counts assignments, and both show the updates.
+$edits = foreach ($policy in "first", "second") {
+    foreach ($step in @("assigned", $intune[1].at), @("updated", $intune[0].at)) {
+        $edit = $intune[1] | Select-Object *
+        $edit.auditId = "$policy-$($step[0])"
+        $edit.resourceId = "$policy-policy"
+        $edit.changeType = $step[0]
+        $edit.at = $step[1]
+        $edit
+    }
+}
+$auditCounting = foreach ($types in @("updated"), @("updated", "assigned")) {
+    [pscustomobject]@{ id = "edits-$($types.Count)"; eventTypes = @("intune.massChange"); minSeverity = "info"; destinations = @("webhook"); massChange = @{ deleted = $null; changed = 2; changeTypes = $types } }
+}
+$auditOverlap = foreach ($alert in $auditCounting) { @(Get-TvChangeAlertPlan -Service intune -Changes $edits -Alerts @($alert) -TenantId $fixture.tenantId -TenantName $fixture.tenantName -IncludeActor $true)[0].envelope.eventId }
+Write-Output (ConvertTo-TenuVaultCanonicalJson @($auditOverlap))
