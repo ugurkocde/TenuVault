@@ -863,6 +863,7 @@ describe("retention of assigned groups in Azure backups", () => {
     it.each([
       ["an active policy", "<ImmutabilityPolicyUntilDate>Fri, 01 Jan 2100 00:00:00 GMT</ImmutabilityPolicyUntilDate><ImmutabilityPolicyMode>unlocked</ImmutabilityPolicyMode>", "ends on 2100-01-01"],
       ["a legal hold", "<LegalHold>true</LegalHold>", "protected by the storage account's immutability policy or legal hold"],
+      ["an unreadable legal hold", "<LegalHold />", "in a readable form"],
       ["an unreadable policy end", "<ImmutabilityPolicyUntilDate />", "in a readable form"],
       ["a policy without an end", "<ImmutabilityPolicyMode>locked</ImmutabilityPolicyMode>", "in a readable form"],
     ])("keeps the whole backup when one file has %s", async (_name, properties, message) => {
@@ -950,6 +951,24 @@ describe("retention of assigned groups in Azure backups", () => {
         if (outcome === "keeps") expect(deletes(azure)).toEqual([])
         expect(azure.has(`${old}metadata.json`), job.log.join("\n")).toBe(outcome === "keeps")
         expect(azure.has(`${old}DeviceConfigurations/Old.json`)).toBe(outcome === "keeps")
+      })
+
+      it("sees a hold placed while it asks for the length of the policy", async () => {
+        let asked = 0
+        const long = "Wed, 01 Jan 2020 00:00:00 GMT"
+        const azure = setupAzure({
+          container: name => ({ timePolicy: name === BACKUP_CONTAINER, legalHold: name === BACKUP_CONTAINER && asked >= 2 }),
+          // Asked while planning and once more right before deleting.
+          policyDays: async () => { asked++; return 30 },
+          protection: () => `<Creation-Time>${long}</Creation-Time><Last-Modified>${long}</Last-Modified>`,
+        })
+        for (const prefix of [old, newer]) {
+          azure.folder(prefix)
+          azure.seed(`${prefix}metadata.json`, COMPLETE_MANIFEST)
+        }
+        const job = await runBackup(azure.createEngine())
+        expect(asked).toBe(2)
+        expect(deletes(azure), job.log.join("\n")).toEqual([])
       })
 
       it.each([

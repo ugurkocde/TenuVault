@@ -219,7 +219,9 @@ export class BlobWriter {
         const name = logicalBackupName(decode(m[1]!))
         const properties = m[2]!
         if (protection) {
-          if (/<LegalHold>\s*true\s*<\/LegalHold>/i.test(properties)) protection.legalHold = true
+          const hold = /<LegalHold(?:\s*\/>|>([^<]*)<)/i.exec(properties)
+          if (hold && hold[1]?.trim().toLowerCase() === "true") protection.legalHold = true
+          else if (hold && hold[1]?.trim().toLowerCase() !== "false") protection.unknownExpiry = true
           const policy = /<ImmutabilityPolicyUntilDate(?:\s*\/>|>([^<]*)<)/.exec(properties)
           if (policy) {
             const until = Date.parse(policy[1] ?? "")
@@ -273,12 +275,12 @@ export class BlobWriter {
     return protection
   }
 
-  /** When the newest file of a backup was written, for an account that refuses the options of `folderProtection`. NaN when unknown. */
-  async newestFile(prefix: string): Promise<number> {
+  /** How many files a backup has and when the newest was written (NaN when unknown), for an account that refuses the options of `folderProtection`. */
+  async fileDates(prefix: string): Promise<{ count: number; newest: number }> {
     const dates: BlobProtection = { legalHold: false, immutableUntil: 0, unknownExpiry: false, newestFile: 0, files: new Set(), datesOnly: true }
     await this.list(prefix, "", undefined, false, dates)
     if (backupContainer(prefix) === LARGE_BACKUP_CONTAINER) await this.list(prefix, "", LARGE_BACKUP_CONTAINER, true, dates)
-    return dates.files?.size ? dates.newestFile : NaN
+    return { count: dates.files?.size ?? 0, newest: dates.newestFile }
   }
 
   /**

@@ -3093,18 +3093,21 @@ export class BackupEngine {
       }
     }
     const protectionOf = (writer: BlobWriter, prefix: string) => answerOrUnknown(writer.folderProtection(prefix))
-    type ContainerRules = ContainerProtection & { days?: number }
     /** Read answers only, so the next backup asks again after a failed one. */
-    const containerRules = new Map<string, ContainerRules>()
-    const rulesOf = async (writer: BlobWriter, container: string, again: boolean): Promise<ContainerRules | undefined> => {
+    const containerRules = new Map<string, ContainerProtection>()
+    const policyDays = new Map<string, number>()
+    const readPolicyDays = async (container: string): Promise<number | undefined> => {
+      const days = await this.deps.containerPolicyDays?.(job.tenantId, job.storageAccountName, container, signal).catch(() => undefined)
+      signal.throwIfAborted()
+      if (days === undefined) policyDays.delete(container)
+      else policyDays.set(container, days)
+      return days
+    }
+    const rulesOf = async (writer: BlobWriter, container: string, again: boolean): Promise<ContainerProtection | undefined> => {
       const known = again ? undefined : containerRules.get(container)
       if (known) return known
-      const rules: ContainerRules | undefined = await answerOrUnknown(writer.containerProtection(container))
-      if (rules?.timePolicy) {
-        rules.days = await this.deps.containerPolicyDays?.(job.tenantId, job.storageAccountName, container, signal).catch(() => undefined)
-        signal.throwIfAborted()
-      }
-      if (rules && (!rules.timePolicy || rules.days !== undefined)) containerRules.set(container, rules)
+      const rules = await answerOrUnknown(writer.containerProtection(container))
+      if (rules) containerRules.set(container, rules)
       else containerRules.delete(container)
       return rules
     }
@@ -3114,6 +3117,10 @@ export class BackupEngine {
       const protections: BlobProtection[] = []
       let refused = false
       let unknownPolicyLength = false
+      // The slow question first, so that the look at holds and files is the last thing before the first delete.
+      if (beforeDeleting) for (const container of new Set([...unit.prefixes, ...(unit.companion ? [unit.companion] : [])].map(backupContainer))) {
+        if (policyDays.has(container)) await readPolicyDays(container)
+      }
       const look = async (prefix: string, optional = false) => {
         const protection = await protectionOf(checker, prefix)
         if (!protection) refused = true
@@ -3122,14 +3129,21 @@ export class BackupEngine {
           protections.push(protection)
           // Nothing of this half is left, so the rules of its container protect other backups only.
           if (protection.answered && protection.files?.size === 0) return
-          const rules = await rulesOf(checker, backupContainer(prefix), beforeDeleting)
-          if (!rules) refused = true
-          if (rules?.legalHold) protection.legalHold = true
-          if (rules?.timePolicy) {
+          const container = backupContainer(prefix)
+          const rules = await rulesOf(checker, container, beforeDeleting)
+          if (!rules) {
+            refused = true
+            return
+          }
+          if (!rules.legalHold && !rules.timePolicy) return
+          const dates = protection.files ? { count: protection.files.size, newest: protection.newestFile } : await answerOrUnknown(checker.fileDates(prefix))
+          if (dates?.count === 0) return
+          if (rules.legalHold) protection.legalHold = true
+          if (rules.timePolicy) {
             // Files expire one after the other, and the manifest is the last one written.
-            const newest = protection.files ? protection.newestFile : await answerOrUnknown(checker.newestFile(prefix)) ?? NaN
-            if (rules.days === undefined) unknownPolicyLength = true
-            else if (Number.isFinite(newest)) protection.immutableUntil = Math.max(protection.immutableUntil, newest + rules.days * 86_400_000)
+            const days = policyDays.get(container) ?? await readPolicyDays(container)
+            if (days === undefined) unknownPolicyLength = true
+            else if (dates && Number.isFinite(dates.newest)) protection.immutableUntil = Math.max(protection.immutableUntil, dates.newest + days * 86_400_000)
             else protection.unknownExpiry = true
           }
         }

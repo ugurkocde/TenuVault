@@ -29,6 +29,7 @@ describe("New-TenuVaultStorage.ps1", () => {
     ["a rule the admin limited by an index tag", "[pscustomobject]@{ Rules = @([pscustomobject]@{ Name = 'tenuvault-previous-versions'; Enabled = $true; Definition = [pscustomobject]@{ Actions = [pscustomobject]@{ BaseBlob = $null; Version = [pscustomobject]@{ Delete = [pscustomobject]@{ DaysAfterCreationGreaterThan = 90 } } }; Filters = [pscustomobject]@{ BlobTypes = @('blockBlob'); PrefixMatch = @('intune-backups/'); BlobIndexMatch = @('tag') } } }) }", []],
     ["a rule that no longer deletes versions", "[pscustomobject]@{ Rules = @([pscustomobject]@{ Name = 'tenuvault-previous-versions'; Enabled = $true; Definition = [pscustomobject]@{ Actions = [pscustomobject]@{ BaseBlob = $null; Version = [pscustomobject]@{ Delete = $null } }; Filters = [pscustomobject]@{ BlobTypes = @('blockBlob'); PrefixMatch = @('intune-backups/', 'intune-backups-large/') } } }) }", []],
   ])("sets the lifecycle rule for previous versions with %s", (_name, policy, expected) => {
+    const writer = /^function Set-TenuVaultLifecycleRules \{[\s\S]*?^\}/m.exec(storageScript)![0]
     const step = /^if \(\$Immutable -or \$BackupReaderAppId\) \{[\s\S]*?^\}/m.exec(storageScript)![0]
     const output = execFileSync(pwsh!, ["-NoProfile", "-Command", `$ErrorActionPreference = "Stop"
 function Add-AzStorageAccountManagementPolicyAction { param($BlobVersionAction, $DaysAfterCreationGreaterThan) $DaysAfterCreationGreaterThan }
@@ -39,6 +40,7 @@ function Invoke-Step { [CmdletBinding(SupportsShouldProcess)] param()
 $Immutable = $true; $ImmutableDays = 90; $VersionRetentionDays = 30; $BackupReaderAppId = ""; $immutablePolicies = [ordered]@{}
 $ResourceGroupName = "group"; $StorageAccountName = "account"
 function Get-TenuVaultLifecyclePolicy { ${policy} }
+${writer}
 ${step}
 }
 Invoke-Step
@@ -134,6 +136,18 @@ Invoke-Step
       expect(result.changes).toEqual([])
     }, 30_000)
   })
+
+  it.runIf(Boolean(pwsh)).each([["an older", "public object TierToCool { get; set; }", false], ["a current", "public object TierToCold { get; set; }", true]])("sends other lifecycle rules back only with %s Az.Storage that knows all actions: %s", (_name, member, writes) => {
+    const writer = /^function Set-TenuVaultLifecycleRules \{[\s\S]*?^\}/m.exec(storageScript)![0]
+    const write = (names: string) => execFileSync(pwsh!, ["-NoProfile", "-Command", `$ErrorActionPreference = "Stop"
+Add-Type "namespace Microsoft.Azure.Commands.Management.Storage.Models { public class PSManagementPolicyBaseBlob { ${member} } }"
+function Set-AzStorageAccountManagementPolicy { param($ResourceGroupName, $StorageAccountName, $Rule) "WRITTEN" }
+function Out-Null { process { $global:sent = $_ } }
+${writer}
+try { Set-TenuVaultLifecycleRules @(${names}); "RESULT $global:sent" } catch { "RESULT $($_.Exception.Message)" }`], { encoding: "utf8" }).trim().split("\n").at(-1)
+    expect(write("[pscustomobject]@{ Name = 'tenuvault-previous-versions' }")).toBe("RESULT WRITTEN")
+    expect(write("[pscustomobject]@{ Name = 'mine' }, [pscustomobject]@{ Name = 'tenuvault-previous-versions' }")).toContain(writes ? "RESULT WRITTEN" : "Update-Module Az.Storage")
+  }, 30_000)
 
   it("assigns both roles TenuVault needs to the admin group, not to an individual", () => {
     expect(storageScript).toContain("[Parameter(Mandatory)][string]$AdminGroupId")

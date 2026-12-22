@@ -307,6 +307,15 @@ function Get-TenuVaultLifecyclePolicy {
         if (($Immutable -or $BackupReaderAppId) -and "$($_.Exception.Response.StatusCode)" -ne "NotFound") { throw "The lifecycle rules of '$StorageAccountName' could not be read: $($_.Exception.Message) Run this script again." }
     }
 }
+# Every write sends all rules back through the installed Az.Storage. An older one drops actions it does not know.
+function Set-TenuVaultLifecycleRules {
+    param($Rules)
+    $actionType = "Microsoft.Azure.Commands.Management.Storage.Models.PSManagementPolicyBaseBlob" -as [type]
+    if ($actionType -and -not $actionType.GetProperty("TierToCold") -and @($Rules | Where-Object { $_.Name -ne "tenuvault-previous-versions" }).Count) {
+        throw "The storage account has other lifecycle rules, and the installed Az.Storage module could drop parts of them. Run Update-Module Az.Storage, open a new PowerShell window and run this script again."
+    }
+    Set-AzStorageAccountManagementPolicy -ResourceGroupName $ResourceGroupName -StorageAccountName $StorageAccountName -Rule $Rules | Out-Null
+}
 $policy = Get-TenuVaultLifecyclePolicy
 if (Test-TenuVaultBackupArchiveRisk -DefaultTier $account.AccessTier -Rules $policy.Rules) {
     Write-Warning "Archived backups cannot be read until rehydrated, which can take hours. Restore, drift and change reports that need those backups will fail. Use Hot, Cool or Cold and keep backup blobs out of Archive."
@@ -561,7 +570,7 @@ if ($Immutable -or $BackupReaderAppId) {
             $action = Add-AzStorageAccountManagementPolicyAction -BlobVersionAction Delete -DaysAfterCreationGreaterThan $previousVersionDays
             $filter = New-AzStorageAccountManagementPolicyFilter -PrefixMatch @("intune-backups/", "intune-backups-large/") -BlobType blockBlob
             $rules += New-AzStorageAccountManagementPolicyRule -Name $ruleName -Action $action -Filter $filter
-            Set-AzStorageAccountManagementPolicy -ResourceGroupName $ResourceGroupName -StorageAccountName $StorageAccountName -Rule $rules | Out-Null
+            Set-TenuVaultLifecycleRules $rules
         }
     } else {
         # Only a rule exactly as this script writes it is adjusted. Azure applies every action to every prefix, so a
@@ -589,7 +598,7 @@ if ($Immutable -or $BackupReaderAppId) {
                 $PSCmdlet.ShouldProcess($StorageAccountName, "Make previous blob versions eligible for cleanup after $previousVersionDays days")) {
                 $delete.DaysAfterCreationGreaterThan = $previousVersionDays
                 if ($needsLarge) { $filters.PrefixMatch = @("intune-backups/", "intune-backups-large/") }
-                Set-AzStorageAccountManagementPolicy -ResourceGroupName $ResourceGroupName -StorageAccountName $StorageAccountName -Rule $rules | Out-Null
+                Set-TenuVaultLifecycleRules $rules
             }
         }
     }

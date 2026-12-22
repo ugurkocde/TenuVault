@@ -487,7 +487,7 @@ for (const azure of [false, true]) describe(azure ? "Azure emulator mixed runs" 
     const job = await run(new Date("2026-11-17T12:00:01Z"))
     expect(await left(halves[0]), job.log.join("\n")).toEqual([])
   })
-  it.runIf(azure).each(["knows the immutability options", "refuses the immutability options", "has a hold on the container of the other half"])("removes a leftover whose other half is gone from an account that %s", async support => {
+  it.runIf(azure).each(["knows the immutability options", "refuses the immutability options", "has a hold on the container of the other half", "has a hold on the container of the other half and refuses the options"])("removes a leftover whose other half is gone from an account that %s", async support => {
     undo = registerTestTypes([largeType])
     const f = await setup()
     const id = "backup-2026-11-01-000000", gone = "backup-large-2026-11-01-000000"
@@ -500,6 +500,7 @@ for (const azure of [false, true]) describe(azure ? "Azure emulator mixed runs" 
       const url = new URL(String(input)), query = url.searchParams
       if (support.startsWith("has a hold")) {
         const properties = url.pathname.startsWith(`/${LARGE_BACKUP_CONTAINER}`) && containerProperties(url, init?.method, { legalHold: true })
+        if (query.has("include") && support.endsWith("refuses the options")) return new Response(null, { status: 400, headers: { "x-ms-error-code": "InvalidQueryParameterValue" } })
         return properties || original(input, init)
       }
       if (query.has("include") && query.get("prefix")!.includes(gone)) return new Response(null, { status: 404, headers: { "x-ms-error-code": "ContainerNotFound" } })
