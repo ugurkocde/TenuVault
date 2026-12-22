@@ -13,8 +13,6 @@ const width = Number(process.env.SHOT_WIDTH ?? 1024)
 const height = Number(process.env.SHOT_HEIGHT ?? 768)
 const expandedEntra = process.env.SHOT_EXPANDED_ENTRA === "1"
 const baseline = process.env.SHOT_BASELINE === "1"
-// The admin ticked "Then read with app sign-in" on the first setup page.
-const appSignIn = process.env.SHOT_APP_SIGN_IN === "1"
 
 const NOW = Date.parse("2026-11-15T10:00:00Z")
 const DAY = 86400000
@@ -48,7 +46,6 @@ const MAIN_OVERRIDES = `(() => {
   ipcMain.removeAllListeners("storage:getSync")
   ipcMain.on("storage:getSync", (event, key) => {
     if (key === "tenuvault.onboarding.draft") event.returnValue = initialDraft
-    else if (key === "tenuvault.onboarding.appSignIn") event.returnValue = ${appSignIn} ? "on" : null
     else for (const listener of storageReads) listener(event, key)
   })
   const pending = () => new Promise(() => {})
@@ -480,9 +477,8 @@ try {
       writeFileSync(join(shotsDir, `${state}-${theme}.png`), Buffer.from(data, "base64"))
       console.log(`Captured ${state}-${theme} at ${width} by ${height}`)
       if (state === "18-backup-complete") {
-        await click(appSignIn ? "Set up app sign-in" : "Go to dashboard")
-        if (appSignIn) await showing("Backup Reader")
-        else await waitFor(`location.hash === "#/portal/dashboard" && Boolean(document.querySelector('nav[aria-label="Main navigation"]'))`)
+        await click("Go to dashboard")
+        await waitFor(`location.hash === "#/portal/dashboard" && Boolean(document.querySelector('nav[aria-label="Main navigation"]'))`)
       }
     }
   }
