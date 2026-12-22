@@ -1,9 +1,13 @@
 import { execFileSync, spawnSync } from "node:child_process"
+import { createHmac } from "node:crypto"
 import { existsSync, readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 import { intuneChangeDigest, mapAuditEvent, type AuditEventRaw } from "../src/shared/notifications/audit"
-import { canonicalJson, sha256Hex } from "../src/shared/notifications/envelope"
+import { canonicalJson, sha256Hex, type NotificationEnvelope } from "../src/shared/notifications/envelope"
+import { flatJsonBody, toCef, webhookBody } from "../src/shared/notifications/formats"
+import { WEBHOOK_PRESET_INFO } from "../src/shared/notifications/webhook-presets"
+import formatsFixture from "./fixtures/notifications/formats.json"
 import { TEAMS_MESSAGE_BUDGET_BYTES, teamsPayloadBytes, teamsWorkflowsPayload } from "../src/shared/notifications/render"
 import { DEFAULT_CARD_LAYOUT, parseCardStyle } from "../src/shared/notifications/layout"
 import { backupEvent, buildEnvelope, testEvent } from "../src/shared/notifications/envelope"
@@ -20,7 +24,8 @@ import { entraChangeDigest } from "../src/shared/notifications/audit"
 import { mapEntraAuditEvent, type EntraAuditRaw } from "../src/shared/notifications/entra"
 import { WATCHER_ALERTS_SCHEMA, watcherAlertsHash, type WatcherAlerts } from "../src/shared/notifications/alerts"
 
-const runbook = readFileSync(new URL("../resources/runbooks/Invoke-TenuVaultNotificationCheck.ps1", import.meta.url), "utf8")
+const runbookFile = fileURLToPath(new URL("../resources/runbooks/Invoke-TenuVaultNotificationCheck.ps1", import.meta.url))
+const runbook = readFileSync(runbookFile, "utf8")
 const setup = readFileSync(new URL("../resources/New-TenuVaultNotificationWatcher.ps1", import.meta.url), "utf8")
 const desktopApp = readFileSync(new URL("../resources/New-TenuVaultDesktopApp.ps1", import.meta.url), "utf8")
 
@@ -234,6 +239,88 @@ describe("Azure notification watcher scripts", () => {
     expect(conflict.error).toContain("contradict each other")
   }, 120_000)
 
+  it("keeps the positions of the setup parameters that existed before the webhook presets", () => {
+    const text = readFileSync(new URL("../resources/New-TenuVaultNotificationWatcher.ps1", import.meta.url), "utf8")
+    const block = text.slice(text.indexOf("param("), text.indexOf('$ErrorActionPreference = "Stop"'))
+    const names = [...block.matchAll(/\$([A-Z]\w+)(?: = [^,\n]*)?,?$/gm)].map((match) => match[1])
+    expect(names.slice(8, 14)).toEqual(["ScheduleIntervalHours", "ScheduleIntervalMinutes", "WebhookUrl", "WebhookSecret", "TeamsWebhookUrl", "MailSender"])
+    expect(names.slice(-3)).toEqual(["WebhookFormat", "WebhookPreset", "WebhookHeaderName"])
+  })
+
+  it.runIf(Boolean(pwsh))("setup stores the webhook as one encrypted variable and never keeps a secret for another address", () => {
+    const script = fileURLToPath(new URL("./fixtures/notifications/setup-harness.ps1", import.meta.url))
+    const [untouched, first, rerun, ...rest] = execFileSync(pwsh!, ["-NoProfile", "-File", script, "-Scenario", "webhook"], { encoding: "utf8" }).trim().split(/\r?\n/).filter((line) => line.startsWith("{")).map((line) => JSON.parse(line))
+    const legacy = ["TenuVaultWebhookFormat", "TenuVaultWebhookHeaderName", "TenuVaultWebhookPreset", "TenuVaultWebhookSecret", "TenuVaultWebhookUrl"]
+    // An upgrade without webhook parameters keeps the variables of the earlier setup.
+    expect(untouched).toMatchObject({ webhook: null, webhookNames: legacy, actions: [] })
+    const settings = { url: "https://a.example.test/?x=1&y='2'", secret: "one", format: "flat-json", preset: "datadog", headerName: "" }
+    expect(JSON.parse(first.webhook)).toEqual(settings)
+    // One write switches the webhook, then the old address becomes a mark and the rest goes.
+    expect(first.actions).toEqual(["write TenuVaultWebhook encrypted=True", "write TenuVaultWebhookUrl encrypted=True", "remove TenuVaultWebhookSecret", "remove TenuVaultWebhookFormat", "remove TenuVaultWebhookPreset", "remove TenuVaultWebhookHeaderName"])
+    expect(first.webhookNames).toEqual(["TenuVaultWebhook", "TenuVaultWebhookUrl"])
+    expect(rerun).toMatchObject({ webhook: first.webhook, actions: [] })
+    const refused = rest.slice(0, 15)
+    expect(refused.map((run) => run.error)).toEqual([
+      expect.stringContaining("-WebhookUrl needs -WebhookSecret"),
+      ...Array.from({ length: 5 }, () => expect.stringContaining("belong to the address in -WebhookUrl")),
+      expect.stringContaining("datadog needs -WebhookSecret"),
+      expect.stringContaining("sumo takes no -WebhookSecret"),
+      expect.stringContaining("-WebhookHeaderName needs -WebhookSecret"),
+      expect.stringContaining("-WebhookSecret is sent in a header"),
+      expect.stringContaining("-WebhookSecret is sent in a header"),
+      expect.stringContaining("no space at the start or the end"),
+      expect.stringContaining("is not an allowed header name"),
+      expect.stringContaining("is not an allowed header name"),
+      expect.stringContaining("Azure refused"),
+    ])
+    for (const run of refused) expect(run).toMatchObject({ webhook: first.webhook, actions: [] })
+    const [signed, sumo, removed] = rest.slice(15)
+    // Nothing of the previous preset is left, so a signing key is not sent in its header.
+    expect(JSON.parse(signed.webhook)).toEqual({ url: "https://b.example.test/", secret: "signing-k\u00e9y", format: "", preset: "", headerName: "" })
+    expect(JSON.parse(sumo.webhook)).toEqual({ url: "https://c.example.test/", secret: "", format: "", preset: "sumo", headerName: "" })
+    expect(removed.webhookNames).toEqual([])
+  }, 120_000)
+
+  it.runIf(Boolean(pwsh))("the runbook reads the one variable first and the separate ones of earlier setups otherwise", () => {
+    const read = (variables: Record<string, string>) => JSON.parse(execFileSync(pwsh!, ["-NoProfile", "-Command", `. '${runbookFile}' -LibraryOnly; try { Get-TvWebhookSettings | ConvertTo-Json -Compress } catch { @{ error = $_.Exception.Message } | ConvertTo-Json -Compress }`], { encoding: "utf8", env: { ...process.env, ...variables } }).trim())
+    const separate = { TenuVaultWebhookUrl: "https://old.example.test/", TenuVaultWebhookSecret: "old", TenuVaultWebhookPreset: "datadog", TenuVaultWebhookHeaderName: "X-Old" }
+    expect(read(separate)).toEqual({ url: "https://old.example.test/", secret: "old", format: null, preset: "datadog", headerName: "X-Old" })
+    // Nothing of an old destination is mixed in.
+    expect(read({ ...separate, TenuVaultWebhook: JSON.stringify({ url: "https://new.example.test/", secret: "", format: "cef" }) })).toEqual({ url: "https://new.example.test/", secret: "", format: "cef", preset: "", headerName: "" })
+    // The new variable exists but could not be read: nothing older is used instead.
+    expect(read({ ...separate, TenuVaultWebhookUrl: "moved-to-TenuVaultWebhook" }).error).toContain("could not be read")
+    // The setup script moves the webhook while the runbook reads the old variables: never a mix of both.
+    const race = `. '${runbookFile}' -LibraryOnly; $global:v = @{ TenuVaultWebhookUrl = 'https://old.example.test/'; TenuVaultWebhookSecret = 'old'; TenuVaultWebhookPreset = 'datadog' }; $global:left = __N__; function Get-TvAutomationVariable { param($Name) if ($global:left-- -eq 0) { $global:v = @{ TenuVaultWebhook = '{"url":"https://new.example.test/","secret":"new"}'; TenuVaultWebhookUrl = 'moved-to-TenuVaultWebhook' } }; $global:v[$Name] }; $r = Get-TvWebhookSettings; "$($r.url) $($r.secret)"`
+    const outcomes = execFileSync(pwsh!, ["-NoProfile", "-Command", [0, 1, 2, 3, 4, 5, 6].map((n) => `& { ${race.replace("__N__", String(n))} }`).join("; ")], { encoding: "utf8" }).trim().split(/\r?\n/)
+    expect(outcomes).toHaveLength(7)
+    for (const outcome of outcomes) expect(["https://old.example.test/ old", "https://new.example.test/ new"]).toContain(outcome)
+    for (const secret of ["2026-01-02T03:04:05Z", "/Date(1700000000000)/", "00123", "true", "a\"b\\c\u00fc"]) expect(read({ TenuVaultWebhook: JSON.stringify({ url: "https://new.example.test/", secret }) }).secret).toBe(secret)
+    expect(read({ ...separate, TenuVaultWebhook: "{" }).error).toContain("TenuVaultWebhook is not readable")
+  }, 60_000)
+
+  it.runIf(Boolean(pwsh))("keeps the secret out of the error text and the status and Retry-After of an answer", () => {
+    const command = `. '${runbookFile}' -LibraryOnly
+      $envelope = [pscustomobject]@{ eventId = 'e1'; type = 'backup.failed'; severity = 'info'; title = 't'; summary = 's'; occurredAt = '2026-10-17T01:00:00Z'; source = 'azure-watcher'; tenant = [pscustomobject]@{ id = 't'; name = 'n' }; details = @(); items = @(); moreCount = 0 }
+      foreach ($case in @(@(401, 'top-secret', 'denied for top-secret'), @(429, '429', 'HTTP 429'), @(0, 'top-secret', 'The format of value top-secret is invalid.'), @(500, 'top-secret', 'HTTP 500'), @(404, '', 'Not found: /receiver/v1/http/sumo-credential'), @(0, '', 'No route to /receiver/v1/http/sumo-credential'), @(200, "line\`nbreak", ''))) {
+        function Invoke-WebRequest { $e = [InvalidOperationException]::new($case[2]); if ($case[0]) { $e | Add-Member Response ([pscustomobject]@{ StatusCode = $case[0]; Headers = @{ 'Retry-After' = '7' } }) }; throw $e }
+        try { Send-TvWebhook -Envelope $envelope -Url 'https://hooks.example.test/' -Secret $case[1] -Preset '' -HeaderName $(if ($case[1]) { 'X-Key' }) -DeviceVersion '1' } catch { "$(Get-TvHttpStatus $_.Exception)|$(Get-TvRetryAfterSeconds $_.Exception 30)|$($_.Exception.Message)" }
+      }
+      # A signing key is not in a header, so a network error that repeats it is retried like any other.
+      function Invoke-WebRequest { throw [InvalidOperationException]::new('No such host: siem.contoso.invalid') }
+      try { Send-TvWebhook -Envelope $envelope -Url 'https://siem.contoso.invalid/' -Secret 'contoso' -Preset '' -DeviceVersion '1' } catch { "$(Get-TvHttpStatus $_.Exception)|$(Get-TvRetryAfterSeconds $_.Exception 30)|$($_.Exception.Message)" }`
+    expect(execFileSync(pwsh!, ["-NoProfile", "-Command", command], { encoding: "utf8" }).trim().split(/\r?\n/)).toEqual([
+      "401|7|Webhook delivery failed with HTTP 401.",
+      "429|7|Webhook delivery failed with HTTP 429.",
+      expect.stringMatching(/^400\|\d+\|The webhook secret does not fit/),
+      "500|7|Webhook delivery failed with HTTP 500.",
+      // Sumo Logic's address is the credential, so no text of an answer or an exception is kept.
+      "404|7|Webhook delivery failed with HTTP 404.",
+      "0|30|Webhook delivery failed without a usable answer (InvalidOperationException).",
+      expect.stringMatching(/^400\|\d+\|The webhook secret does not fit/),
+      "0|30|Webhook delivery failed without a usable answer (InvalidOperationException).",
+    ])
+  }, 60_000)
+
   it.runIf(Boolean(pwsh))("setup reports a missing runbook when an alerts file is supplied", () => {
     const dir = mkdtempSync(join(tmpdir(), "tv-setup-"))
     try {
@@ -304,7 +391,7 @@ describe("Azure notification watcher scripts", () => {
 
   it.runIf(Boolean(pwsh))("routes v2 with the configured layout, actor visibility and watch filters", () => {
     const result = runWatcher(JSON.stringify(watcherDocument))
-    expect(result.heartbeat).toMatchObject({ alertsSource: "storage", alertsState: "active", alertsHash: watcherAlertsHash(watcherDocument), runbookVersion: "1.6.1", watcherAlertsSchema: WATCHER_ALERTS_SCHEMA, lastError: null, identityPrincipalId: "33333333-3333-4333-8333-333333333333", jobId: "55555555-5555-4555-8555-555555555555" })
+    expect(result.heartbeat).toMatchObject({ alertsSource: "storage", alertsState: "active", alertsHash: watcherAlertsHash(watcherDocument), runbookVersion: "1.7.0", watcherAlertsSchema: WATCHER_ALERTS_SCHEMA, lastError: null, identityPrincipalId: "33333333-3333-4333-8333-333333333333", jobId: "55555555-5555-4555-8555-555555555555" })
     expect(JSON.parse(result.lastGood)).toEqual(watcherDocument)
     expect(result.posts.map((post) => post.host)).toEqual(["hooks.example.test", "contoso.webhook.office.com"])
     const webhook = JSON.parse(result.posts[0]!.body)
@@ -541,6 +628,38 @@ describe("Azure notification watcher scripts", () => {
     expect(run.state.deadEnvelopes).toEqual([])
   }, 60_000)
 
+  it.runIf(Boolean(pwsh))("sends the desktop app's content type with every newer webhook setting and keeps its own without any", () => {
+    const pairs = [
+      ...Object.entries(WEBHOOK_PRESET_INFO).flatMap(([preset, info]) => info.formats.map((format) => ({ preset, format, headerName: "" }))),
+      // A channel set up for an Elastic Agent before there were presets.
+      { preset: "", format: "" as const, headerName: "X-Elastic-Secret" },
+      { preset: "", format: "" as const, headerName: "" },
+    ]
+    const envelope = formatsFixture.cases[0]!.envelope as unknown as NotificationEnvelope
+    const command = `. '${runbookFile}' -LibraryOnly
+      $envelope = '${JSON.stringify(envelope).replace(/'/g, "''")}' | ConvertFrom-Json
+      foreach ($pair in ('${JSON.stringify(pairs)}' | ConvertFrom-Json)) { (Get-TvWebhookBody -Envelope $envelope -Format $pair.format -Preset $pair.preset -DeviceVersion '1' -HeaderName $pair.headerName).contentType }`
+    const sent = execFileSync(pwsh!, ["-NoProfile", "-Command", command], { encoding: "utf8" }).trim().split(/\r?\n/)
+    // Elastic Agent refuses anything but the exact value.
+    expect(sent.slice(0, -1)).toEqual(pairs.slice(0, -1).map(({ preset, format }) => webhookBody(envelope, { format: format || "envelope-v1", deviceVersion: "1", datadog: preset === "datadog" }).contentType))
+    expect(sent.at(-1)).toBe("application/json; charset=utf-8")
+    expect(sent[pairs.findIndex(({ preset }) => preset === "elastic-agent")]).toBe("application/json")
+  }, 60_000)
+
+  it.runIf(Boolean(pwsh))("reports a missing webhook secret on a run without alerts", () => {
+    const [run] = runDeliveryHarness(["-Scenario", "quiet", "-WebhookPreset", "datadog"])
+    expect(run.posts).toEqual([])
+    expect(run.heartbeat.lastError).toContain("The webhook preset datadog needs a secret")
+    // A header without the secret it should carry. Leaving out both stays allowed.
+    for (const preset of ["generic", "elastic-agent"]) {
+      const [header] = runDeliveryHarness(["-Scenario", "quiet", "-WebhookPreset", preset, "-WebhookHeaderName", "X-Key"])
+      expect(header.heartbeat.lastError).toContain("no webhook secret to send in that header")
+    }
+    expect(runDeliveryHarness(["-Scenario", "quiet", "-WebhookPreset", "elastic-agent"])[0].heartbeat.lastError).toBeNull()
+    expect(runDeliveryHarness(["-Scenario", "quiet"])[0].heartbeat.lastError).toBeNull()
+    expect(runDeliveryHarness(["-Scenario", "quiet", "-WebhookUrl", `https://hooks.example.test/${"a".repeat(2_000)}`])[0].heartbeat.lastError).toMatch(/^webhook: /)
+  }, 60_000)
+
   it.runIf(Boolean(pwsh)).each([400, 404])("fails the watcher job and ends delivery retries immediately after HTTP %s", (status) => {
     const [run] = runDeliveryHarness(["-Scenario", "only-webhook", "-WebhookStatus", String(status)], 1)
     expect(run.state.pendingEnvelopes).toEqual([])
@@ -619,6 +738,51 @@ describe("Azure notification watcher scripts", () => {
     expect(html).toContain("&lt;script&gt;")
     expect(runbook).toContain('BodyContentType "HTML"')
     expect(runbook).not.toContain("function Get-TvEmailText")
+  }, 60_000)
+
+  it.runIf(Boolean(pwsh))("PowerShell builds the identical flat JSON, Datadog and CEF bodies as TypeScript", () => {
+    const script = fileURLToPath(new URL("./fixtures/notifications/render-formats.ps1", import.meta.url))
+    const lines = execFileSync(pwsh!, ["-NoProfile", "-File", script], { encoding: "utf8" }).trim().split(/\r?\n/).map((line) => JSON.parse(line) as Record<string, string>)
+    expect(lines.map((line) => line.name)).toEqual(formatsFixture.cases.map((entry) => entry.name))
+    const decode = (value: string) => Buffer.from(value, "base64").toString("utf8")
+    for (const line of lines) {
+      const entry = formatsFixture.cases.find((candidate) => candidate.name === line.name)!
+      const envelope = entry.envelope as unknown as NotificationEnvelope
+      expect(decode(line.flat!)).toBe(entry.expected.flat)
+      expect(decode(line.flat!)).toBe(flatJsonBody(envelope))
+      expect(decode(line.datadog!)).toBe(entry.expected.datadog)
+      expect(decode(line.cef!)).toBe(entry.expected.cef)
+      expect(decode(line.cef!)).toBe(toCef(envelope, { deviceVersion: formatsFixture.deviceVersion, maxBytes: (entry as { maxBytes?: number }).maxBytes }))
+      // Without format variables the watcher sends the canonical envelope as before.
+      expect(decode(line.standard!)).toBe(canonicalJson(envelope))
+    }
+  }, 60_000)
+
+  it.runIf(Boolean(pwsh))("the watcher sends a copied secret header, keeps signing for older setups and sends Sumo no secret", () => {
+    const script = fileURLToPath(new URL("./fixtures/notifications/render-formats.ps1", import.meta.url))
+    const results = Object.fromEntries(execFileSync(pwsh!, ["-NoProfile", "-File", script, "-Headers"], { encoding: "utf8" }).trim().split(/\r?\n/).map((line) => JSON.parse(line) as { name: string; headers?: Record<string, string>; error?: string }).map((entry) => [entry.name, entry.headers ?? { error: entry.error }]))
+    const eventId = formatsFixture.cases[0]!.envelope.eventId
+    const signature = (secret: string) => createHmac("sha256", secret).update("1792198800.BODY").digest("hex")
+    expect(results.legacy).toEqual({ "X-TenuVault-Event-Id": eventId, "X-TenuVault-Timestamp": "1792198800", "X-TenuVault-Signature": signature("s3cret") })
+    expect(results.splunk).toEqual({ "X-TenuVault-Event-Id": eventId, "X-Splunk-Request-Channel": formatsFixture.cases[0]!.envelope.tenant.id, Authorization: "Splunk hec-token" })
+    expect(results.datadog).toEqual({ "X-TenuVault-Event-Id": eventId, "DD-API-KEY": "dd-key" })
+    // A log platform preset without its header never falls back to signing.
+    expect(results.elastic).toEqual({ "X-TenuVault-Event-Id": eventId, "X-Elastic-Secret": "shared" })
+    expect(results.elasticNamed).toEqual({ "X-TenuVault-Event-Id": eventId, "X-Own": "shared" })
+    expect(results.datadogEmpty?.error).toContain("needs a secret")
+    expect(results.datadogBlank?.error).toContain("does not fit the header")
+    // A signing key can be any text.
+    expect(results.blankKey).toHaveProperty("X-TenuVault-Signature")
+    expect(results.headerEmpty?.error).toContain("no webhook secret to send in that header")
+    expect(results.elasticHeaderEmpty?.error).toContain("no webhook secret to send in that header")
+    expect(results.elasticNone).toEqual({ "X-TenuVault-Event-Id": eventId })
+    expect(results.sumo).toEqual({ "X-TenuVault-Event-Id": eventId })
+    expect(results.none).toEqual({ "X-TenuVault-Event-Id": eventId })
+    expect(results.forbidden?.error).toContain("not an allowed header name")
+    expect(results.own?.error).toContain("not an allowed header name")
+    expect(results.ownOther?.error).toContain("not an allowed header name")
+    expect(results.restricted?.error).toContain("not an allowed header name")
+    expect(results.spaces?.error).toContain("not an allowed header name")
   }, 60_000)
 
   it.runIf(Boolean(pwsh))("PowerShell builds the identical Teams card as TypeScript for every severity", () => {

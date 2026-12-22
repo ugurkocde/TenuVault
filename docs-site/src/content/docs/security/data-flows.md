@@ -36,7 +36,7 @@ Each feature below is **off by default**.
 | `github.com`, `codeload.github.com`, `raw.githubusercontent.com` | OpenIntuneBaseline content for the OpenIntuneBaseline section and My baselines | No |
 | `api.github.com` | Release notes for What's new | No |
 | A webhook URL you configure (optional) | Health review notifications | Counts, severities, finding keys and timestamps only |
-| Webhook and Teams Workflows URLs you configure (optional) | [Alerts](#alerts-optional) from the desktop app or Azure watcher | Alert event JSON to your webhook, Adaptive Cards to your Teams workflow |
+| Webhook and Teams Workflows URLs you configure (optional) | [Alerts](#alerts-optional) from the desktop app or Azure watcher | Alert events to your webhook, as Standard JSON, flat JSON or one CEF line (also Splunk, Datadog, Sumo Logic and Elastic), Adaptive Cards to your Teams workflow |
 | `graph.microsoft.com` (optional) | Alerts audit reads, email recipient lookup and mail delivery | Audit events, recipient addresses and alert content |
 | `management.azure.com`, Azure Automation and your Blob storage (optional) | Azure watcher setup and operation | Watcher configuration, alert rules, state, heartbeat and backup result notes |
 

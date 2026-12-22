@@ -25,7 +25,7 @@ Every phase is one pull request. Phase 2 reuses the Phase 1 formatter and adds L
 * The same event format from the Azure watcher while the computer is off, for Intune and Conditional Access changes, cloud backup results and missed backups.
 * Audit log (TenuVault's own history), drift results, JSON and CSV exports, Teams cards and email.
 
-Limits that stay: webhook addresses must be public https, the desktop app only sends while it runs, and the event never carries policy content or setting values. The Azure watcher signs requests with HMAC but cannot send a fixed secret header, so header-based recipes (Splunk, Elastic Agent) work from the desktop only.
+Limits that stay: webhook addresses must be public https, the desktop app only sends while it runs, and the event never carries policy content or setting values. From runbook 1.7.0 the Azure watcher sends the same presets, formats and secret headers as the desktop app.
 
 ## What the vendors need
 
@@ -40,7 +40,7 @@ Effort sizes are estimates.
 | Elastic `_bulk` | S to M | API key, ndjson body | Needs a body format, not planned |
 | QRadar | M | Syslog with LEEF | Typically on the LAN or VPN |
 | ArcSight | M | CEF over syslog to a Syslog SmartConnector | Typically on the LAN or VPN |
-| Sentinel | M | Entra token with a role on the data collection rule | No: use the webhook with a Logic App relay |
+| Sentinel | M | Entra token with a role on the data collection rule | Unverified, see below |
 
 Notes that drive the design:
 

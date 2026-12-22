@@ -9,7 +9,8 @@ import { Button } from "~/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "~/components/ui/dialog"
 import { Input } from "~/components/ui/input"
 import { LOCAL_STORAGE_PREFIX } from "../../../shared/constants"
-import { buildSetupAlerts, DEFAULT_SETUP_CHOICES, deployWatcherToAzureUrl, parseWatcherSetup, setupState, setupWatchNeeds, watcherSetupCommand, WATCHER_GUIDE_URL, type SetupChoices } from "../../../shared/notifications/setup"
+import { buildSetupAlerts, DEFAULT_SETUP_CHOICES, deployWatcherToAzureUrl, parseWatcherSetup, setupState, setupWatchNeeds, usesReservedHeader, watcherSetupCommand, webhookTemplateValues, WATCHER_GUIDE_URL, type SetupChoices } from "../../../shared/notifications/setup"
+import { RESERVED_HEADER_MESSAGE } from "../../../shared/notifications/webhook-presets"
 import { bridge } from "../../lib/bridge"
 import { scriptWithHeader, setupScriptWithHeader } from "../../lib/script-header"
 import { settingsHref } from "../../lib/settings-section"
@@ -206,6 +207,8 @@ export function SetupWizard({ tenant, data, onClose, onChanged }: { tenant: Tena
     return destination === "email" && channel.kind === "email" && channel.recipients.some((recipient) =>
       recipient.type === "address" && recipient.address.toLowerCase() === email.trim().toLowerCase())
   })
+  // The channel the main process copies or asks for: the enabled webhook an alert sends to.
+  const watcherWebhook = data.channels.find((channel) => channel.kind === "webhook" && channel.enabled && data.rules.some((rule) => rule.enabled && rule.channelIds.includes(channel.id)))
   const destKind = destination === "existing" ? reusedChannel?.kind : destination
   const actorChoiceKey = reusedChannel?.id ?? destination
   const includeActor = actorChoices[actorChoiceKey] ?? resolveIncludeActor(reusedChannel ?? { kind: destKind ?? "local" })
@@ -291,8 +294,9 @@ export function SetupWizard({ tenant, data, onClose, onChanged }: { tenant: Tena
       mailRecipient: mailRecipient || undefined,
       includeConditionalAccess: needs.conditionalAccess,
       destination: watcherDestination,
+      webhook: watcherDestination === "webhook" ? reusedChannel : undefined,
     }),
-    [tenantId, storageAccount, tenant.resources, alertEmail, mailRecipient, needs.conditionalAccess, watcherDestination],
+    [tenantId, storageAccount, tenant.resources, alertEmail, mailRecipient, needs.conditionalAccess, watcherDestination, reusedChannel],
   )
 
   const destinationValid =
@@ -434,7 +438,7 @@ export function SetupWizard({ tenant, data, onClose, onChanged }: { tenant: Tena
   const portalDestination =
     watcherDestination === "teams" ? ui("notifications.theSameTeamsWorkflowsUrl")
     : watcherDestination === "email" ? ui("notifications.theSameMailSenderRecipients")
-    : watcherDestination === "webhook" ? ui("notifications.theSameWebhookUrlAs")
+    : watcherDestination === "webhook" ? ui("notifications.theSameWebhookUrlAs", { settings: webhookTemplateValues(reusedChannel) })
     : ui("notifications.theSameDestinationAsHere")
   const portalValues = {
     resourceGroup: tenant.resources?.resourceGroupName && tenant.resources.resourceGroupName !== "local" ? tenant.resources.resourceGroupName : ui("notifications.theStorageAccountsResourceGroup"),
@@ -656,6 +660,9 @@ export function SetupWizard({ tenant, data, onClose, onChanged }: { tenant: Tena
                   <Input className="mt-1" type="email" autoComplete="email" spellCheck={false} placeholder={destination === "email" && email.trim() ? email.trim() : "name@contoso.com"} value={alertEmail} onChange={(event) => setAlertEmail(event.target.value)} />
                   <span className="mt-1 block text-xs text-gray-600">{ui("notifications.azureMonitorMailsThisAddressWhen")}</span>
                 </label>
+                {watcherDestination === "webhook" && usesReservedHeader(reusedChannel) ? (
+                  <p className="text-sm text-red-700" role="alert">{uiKnown(RESERVED_HEADER_MESSAGE)}</p>
+                ) : (<>
                 <div className="space-y-2">
                   <p className="text-sm text-gray-800">
                     <UiText id="notifications.deployItFromTheAzure" components={{ strong: <strong /> }} />{" "}
@@ -695,6 +702,7 @@ export function SetupWizard({ tenant, data, onClose, onChanged }: { tenant: Tena
                     </p>
                   )}
                 </div>
+                </>)}
                 <div className="space-y-2">
                   <p className="text-sm text-gray-800">{ui("notifications.2PasteTheBlockThe")}</p>
                   <textarea className="w-full rounded-lg border border-gray-300 bg-white p-3 font-mono text-xs dark:bg-input/30" rows={6} spellCheck={false} value={pasted} onChange={(event) => setPasted(event.target.value)}
@@ -769,7 +777,7 @@ export function SetupWizard({ tenant, data, onClose, onChanged }: { tenant: Tena
               </ul>
             )}
             {testWarning && <p className="flex gap-2 text-sm text-amber-800 dark:text-amber-200" role="status"><TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" /><span>{testWarning}</span></p>}
-            {deployJob && <WatcherDeployProgress tenant={tenant} job={deployJob} onJob={setDeployJob} onChanged={onChanged} />}
+            {deployJob && <WatcherDeployProgress tenant={tenant} job={deployJob} webhook={watcherWebhook} onJob={setDeployJob} onChanged={onChanged} />}
             {!deployJob && azure === "advanced" && (
               <p className="text-sm text-gray-700">{ui("notifications.theAzurePartIsStill")}</p>
             )}
