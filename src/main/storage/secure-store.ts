@@ -50,6 +50,14 @@ export interface KeyValueStore {
   setMany?: (values: Record<string, string>) => void
 }
 
+/** The credential store refused or did not answer. The saved data may be fine, so starting over is never offered. */
+export class LockedStoreError extends Error {
+  constructor(cause?: unknown) {
+    super("The credential store of the operating system (the Keychain on macOS) did not give TenuVault access. Your saved data was not changed. Allow access, then start TenuVault again.", { cause })
+    this.name = "LockedStoreError"
+  }
+}
+
 /** The store file exists but cannot be decrypted or parsed. */
 export class UnreadableStoreError extends Error {
   constructor(
@@ -64,11 +72,11 @@ export class UnreadableStoreError extends Error {
 /**
  * Small key/value store persisted as a single encrypted file.
  *
- * In the app the cipher is Electron `safeStorage` (DPAPI on Windows, Keychain on macOS),
+ * In the app the cipher is Electron `safeStorage` (os-cipher.ts: DPAPI on Windows, Keychain on macOS),
  * so tenant profiles, license state and MSAL token caches are bound to the signed-in OS user.
  * Values live in memory after the first read, so `get` is synchronous.
  *
- * A file that cannot be decrypted (for example after a denied Keychain prompt) is never
+ * A file that cannot be decrypted (for example because another user saved it) is never
  * overwritten: reads throw UnreadableStoreError until the caller decides, via
  * `moveAside`, to start over.
  */
@@ -147,6 +155,7 @@ export class SecureStore {
       if (!parsed || typeof parsed !== "object") throw new Error("unexpected content")
       this.values = parsed as Record<string, string>
     } catch (error) {
+      if (error instanceof LockedStoreError) throw error
       throw new UnreadableStoreError(this.filePath, error)
     }
     return this.values

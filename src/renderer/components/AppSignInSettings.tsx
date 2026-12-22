@@ -1,15 +1,16 @@
-import { useCallback, useEffect, useState } from "react"
+import { useState } from "react"
 import { Link } from "react-router-dom"
 import { Loader2 } from "lucide-react"
 import { Button } from "~/components/ui/button"
 import { useConfirm } from "~/components/ConfirmDialog"
-import { ADMIN_SESSION_MINUTES, type AppSignInState } from "../../shared/app-sign-in"
+import type { AppSignInState } from "../../shared/app-sign-in"
 import { uiKnown, uiLocale, UiText, useUiText } from "../lib/i18n"
 import { bridge } from "../lib/bridge"
 import { useLicense } from "../lib/license"
 import { showFeaturePlanError } from "../lib/plan-dialog"
 import { settingsHref } from "../lib/settings-section"
 import { toast } from "../lib/toast"
+import { appSignInPrompt, useAppSignIn } from "../lib/use-app-sign-in"
 import { PlanBadge } from "./UpgradeNote"
 
 const time = (iso: string) => new Date(iso).toLocaleTimeString(uiLocale(), { hour: "2-digit", minute: "2-digit" })
@@ -17,17 +18,12 @@ const time = (iso: string) => new Date(iso).toLocaleTimeString(uiLocale(), { hou
 /** App sign-in of one tenant: it reads with the Backup Reader, and an admin signs in only for changes. */
 export function AppSignInSettings({ tenantId, onChanged }: { tenantId: string; onChanged: () => void }) {
   const ui = useUiText()
-  const [state, setState] = useState<AppSignInState | null>(null)
+  const { state, setState } = useAppSignIn(tenantId)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
   const { confirm, confirmDialog } = useConfirm()
   const { status } = useLicense()
   const license = status?.tenants.find((tenant) => tenant.tenantId === tenantId.toLowerCase())
-
-  const load = useCallback(() => bridge.auth.appSignIn(tenantId).then(setState, () => setState(null)), [tenantId])
-  // A new licence status follows every sign-in, sign-out and change of the Backup Reader's plan.
-  useEffect(() => { void load() }, [load, status])
-  useEffect(() => bridge.auth.onAccountsChanged((changed) => { if (changed.toLowerCase() === tenantId.toLowerCase()) void load() }), [load, tenantId])
 
   const run = async (work: () => Promise<AppSignInState>, done: string) => {
     setBusy(true)
@@ -43,12 +39,7 @@ export function AppSignInSettings({ tenantId, onChanged }: { tenantId: string; o
     }
   }
   const turnOn = async () => {
-    const ok = await confirm({
-      title: ui("settings.readThisTenantWithApp"),
-      description: ui("settings.backupsHistoryComparisonDriftAnd", { minutes: ADMIN_SESSION_MINUTES }),
-      confirmLabel: ui("settings.useAppSignIn"),
-    })
-    if (ok) await run(() => bridge.auth.setAppSignIn(tenantId, true), ui("settings.appSignInIsOn"))
+    if (await confirm(appSignInPrompt(ui))) await run(() => bridge.auth.setAppSignIn(tenantId, true), ui("settings.appSignInIsOn"))
   }
 
   if (!state) return null
@@ -70,9 +61,9 @@ export function AppSignInSettings({ tenantId, onChanged }: { tenantId: string; o
       </p>
       {state.administrator && (
         <div className="flex flex-wrap items-center gap-2 text-xs text-gray-600">
-          <p role="status">{ui("settings.usernameIsSignedInFor", { username: state.administrator.username, time: time(state.administrator.until) })}</p>
-          <Button variant="ghost" size="sm" disabled={busy || state.changing} onClick={() => void run(() => bridge.auth.endAdministratorSignIn(tenantId), ui("settings.theAdministratorIsSignedOut"))}>{ui("settings.signOutNow")}</Button>
-          {state.changing && <p>{ui("settings.aChangeIsRunning")}</p>}
+          <p role="status" className="mr-auto break-words">{ui("settings.usernameIsSignedInFor", { username: state.administrator.username, time: time(state.administrator.until) })}</p>
+          <Button variant="outline" size="sm" disabled={busy || state.changing} onClick={() => void run(() => bridge.auth.endAdministratorSignIn(tenantId), ui("settings.theAdministratorIsSignedOut"))}>{ui("settings.signOutNow")}</Button>
+          {state.changing && <p className="basis-full">{ui("settings.aChangeIsRunning")}</p>}
         </div>
       )}
       {state.enabled && (license?.source === "tenant" || license?.source === "trial") && (

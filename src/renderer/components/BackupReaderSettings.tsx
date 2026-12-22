@@ -14,6 +14,7 @@ import { isGuid } from "../../shared/security"
 import { bridge } from "../lib/bridge"
 import { showFeaturePlanError } from "../lib/plan-dialog"
 import { setupScriptWithHeader } from "../lib/script-header"
+import { appSignInPrompt, useAppSignIn } from "../lib/use-app-sign-in"
 import { toast } from "../lib/toast"
 import { PlanBadge, UpgradeNote } from "./UpgradeNote"
 import { ReaderCredentialPicker } from "./ReaderCredentialPicker"
@@ -67,10 +68,11 @@ export function BackupReaderSettings() {
   const [tenantId, setTenantId] = useState(selectedTenant?.credentials?.tenantId ?? tenants[0]?.credentials?.tenantId ?? "")
   const [state, setState] = useState<BackupReaderState | null>(null)
   const [appId, setAppId] = useState("")
-  const [busy, setBusy] = useState<"prepare" | "export" | "script" | "verify" | "test" | "remove" | "audit" | null>(null)
+  const [busy, setBusy] = useState<"prepare" | "export" | "script" | "verify" | "test" | "remove" | "audit" | "appSignIn" | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [copied, setCopied] = useState<string | null>(null)
   const [renewing, setRenewing] = useState(false)
+  const { state: signIn, setState: setSignIn } = useAppSignIn(tenantId)
 
   useEffect(() => {
     if (!tenantId && tenants[0]?.credentials?.tenantId) setTenantId(tenants[0].credentials.tenantId)
@@ -128,10 +130,19 @@ export function BackupReaderSettings() {
     if (ok) await run("remove", () => bridge.backupReader.remove(tenantId))
   }
 
+  const turnOnAppSignIn = async () => {
+    if (await confirm(appSignInPrompt(ui))) await run("appSignIn", async () => {
+      setSignIn(await bridge.auth.setAppSignIn(tenantId, true))
+      toast(ui("settings.appSignInIsOn"), "success")
+    })
+  }
+
   if (!tenants.length) return null
   const { reader, verified, waiting, managed, daysLeft, expiry, command, excluded, roleChange, storageAccountName, canAct } = readerView(state)
   const disabled = !canAct || !!busy
   const configured = state?.services ?? []
+  // App sign-in can also be turned off in the Sign-in section while this card stays open.
+  const readsWithApp = signIn?.active ?? state?.appSignIn
   const names = BACKUP_SERVICES.flatMap(({ id, label }) => {
     if (configured.includes(id)) return [uiKnown(label)]
     return id === "entra" && configured.includes("conditionalAccess") ? [ui("settings.entraIdConditionalAccessOnly")] : []
@@ -193,9 +204,21 @@ export function BackupReaderSettings() {
           </div>
         )}
 
+        {reader && verified && signIn?.ready && !signIn.enabled && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-secondary/60 p-4">
+            <div className="min-w-0 flex-1 basis-80">
+              <p className="font-medium">{ui("settings.appSignIn")}</p>
+              <p className="text-xs">{ui("settings.readThisTenantWithA")}</p>
+            </div>
+            <Button size="sm" disabled={disabled} onClick={() => void turnOnAppSignIn()}>
+              {busy === "appSignIn" && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}{ui("settings.useAppSignIn")}
+            </Button>
+          </div>
+        )}
+
         {reader && verified && (
           <div className="space-y-2 rounded-xl border border-gray-200 p-4">
-            <p className="font-medium">{state?.appSignIn ? ui("settings.thisTenantIsReadWithThe") : ui("settings.scheduledBackupsOfThisTenant")}</p>
+            <p className="font-medium">{readsWithApp ? ui("settings.thisTenantIsReadWithThe") : ui("settings.scheduledBackupsOfThisTenant")}</p>
             <dl className="grid grid-cols-[max-content_1fr] items-center gap-x-4 gap-y-1.5 text-xs">
               <dt className="text-gray-500">{ui("settings.applicationId")}</dt>
               <dd className="flex items-center gap-2"><span className="font-mono">{reader.clientId}</span><CopyButton copied={copied === "appid"} onCopy={() => void copy("appid", reader.clientId)} label={ui("settings.copyApplicationId")} /></dd>
@@ -208,7 +231,7 @@ export function BackupReaderSettings() {
               <dt className="self-start text-gray-500">{ui("settings.permissions")}</dt>
               <dd className="flex flex-wrap gap-1">{reader.verifiedRoles?.map((role) => <span key={role} className="rounded-full bg-secondary px-2 py-0.5 font-mono">{role.replace("DeviceManagement", "").replace(".Read.All", "")}</span>)}</dd>
             </dl>
-            {excluded.length > 0 && <p className="text-xs">{state?.appSignIn ? ui("settings.backupsLeaveOutExcludedAdd", { excluded: excludedSummary(excluded) }) : ui("settings.scheduledBackupsLeaveOutExcluded", { excluded: excludedSummary(excluded) })}</p>}
+            {excluded.length > 0 && <p className="text-xs">{readsWithApp ? ui("settings.backupsLeaveOutExcludedAdd", { excluded: excludedSummary(excluded) }) : ui("settings.scheduledBackupsLeaveOutExcluded", { excluded: excludedSummary(excluded) })}</p>}
             {roleChange && <ReaderGuidance message={roleChange} cause="permissions changed since they were verified" tone="warning" />}
             <div className="space-y-1 border-t border-gray-100 pt-2">
               <p className="text-xs font-medium text-gray-500">{ui("settings.confidenceChecks")}</p>
@@ -235,7 +258,7 @@ export function BackupReaderSettings() {
               {!!state?.auditPending && <p role="status">{ui("settings.auditPendingBackupAuditEvent", { auditPending: state.auditPending })}</p>}
               {reader.lastTest?.storage === false && (
                 <div className="pt-1">
-                  <code className="block break-all rounded-lg bg-secondary px-3 py-2 font-mono text-xs">{readerStorageCommand(storageAccountName, reader.clientId)}</code>
+                  <code className="block break-words rounded-lg bg-secondary px-3 py-2 font-mono text-xs">{readerStorageCommand(storageAccountName, reader.clientId)}</code>
                   <Button className="mt-2" variant="outline" size="sm" onClick={() => void copy("azure-request", readerAzureRequest(readerStorageCommand(storageAccountName, reader.clientId), storageAccountName))}>
                     {copied === "azure-request" ? <Check className="mr-2 h-4 w-4" /> : <Copy className="mr-2 h-4 w-4" />}{copied === "azure-request" ? ui("common.copied") : ui("settings.copyRequestForYourAzure")}
                   </Button>
@@ -278,7 +301,7 @@ export function BackupReaderSettings() {
             <li>
               <p className="font-medium">{ui("settings.yourEntraAdministratorAssignsThe")}</p>
               <p className="mt-1 text-xs">{reader.userAssigned ? ui("settings.tenuvaultFoundTheUserAssigned") : ui("settings.tenuvaultFoundThisComputersIdentity")}</p>
-              <code className="mt-2 block break-all rounded-lg bg-secondary px-3 py-2 font-mono text-xs">{command}</code>
+              <code className="mt-2 block break-words rounded-lg bg-secondary px-3 py-2 font-mono text-xs">{command}</code>
               <div className="mt-2 flex flex-wrap gap-2">
                 <Button variant="outline" size="sm" onClick={() => void copyScript()}>
                   {copied === "script" ? <Check className="mr-2 h-4 w-4" /> : <Copy className="mr-2 h-4 w-4" />}{copied === "script" ? ui("common.copied") : ui("common.copySetupScript")}
@@ -289,7 +312,7 @@ export function BackupReaderSettings() {
               </div>
               {storageAccountName && <>
                 <p className="mt-3 text-xs"><UiText id="settings.backupsGoToAzureStorageAccount" values={{ storageAccountName }} components={{ span: <span className="font-mono" /> }} /></p>
-                <code className="mt-2 block break-all rounded-lg bg-secondary px-3 py-2 font-mono text-xs">{readerStorageCommand(storageAccountName, reader.clientId)}</code>
+                <code className="mt-2 block break-words rounded-lg bg-secondary px-3 py-2 font-mono text-xs">{readerStorageCommand(storageAccountName, reader.clientId)}</code>
               </>}
             </li>
             <li>
@@ -323,7 +346,7 @@ export function BackupReaderSettings() {
             <li>
               <p className="font-medium">{ui("settings.yourEntraAdministratorRunsThe")}</p>
               <p className="mt-1 text-xs">{ui("settings.aGlobalAdministratorOrPrivileged")}</p>
-              <code className="mt-2 block break-all rounded-lg bg-secondary px-3 py-2 font-mono text-xs">{command}</code>
+              <code className="mt-2 block break-words rounded-lg bg-secondary px-3 py-2 font-mono text-xs">{command}</code>
               <div className="mt-2 flex flex-wrap gap-2">
                 <Button variant="outline" size="sm" onClick={() => void copyScript()}>
                   {copied === "script" ? <Check className="mr-2 h-4 w-4" /> : <Copy className="mr-2 h-4 w-4" />}{copied === "script" ? ui("common.copied") : ui("common.copySetupScript")}
@@ -341,7 +364,7 @@ export function BackupReaderSettings() {
               {storageAccountName ? (
                 <div className="mt-3">
                   <p className="text-xs"><UiText id="settings.backupsGoToAzureStorage" values={{ storageAccountName }} components={{ span: <span className="font-mono" /> }} /></p>
-                  <code className="mt-2 block break-all rounded-lg bg-secondary px-3 py-2 font-mono text-xs">{readerStorageCommand(storageAccountName, reader.clientId || appId)}</code>
+                  <code className="mt-2 block break-words rounded-lg bg-secondary px-3 py-2 font-mono text-xs">{readerStorageCommand(storageAccountName, reader.clientId || appId)}</code>
                   <Button className="mt-2" variant="ghost" size="sm" onClick={() => void copy("azure-request", readerAzureRequest(readerStorageCommand(storageAccountName, reader.clientId || appId), storageAccountName))}>
                     {copied === "azure-request" ? <Check className="mr-2 h-4 w-4" /> : <Copy className="mr-2 h-4 w-4" />}{copied === "azure-request" ? ui("common.copied") : ui("settings.copyRequestForYourAzure")}
                   </Button>

@@ -183,7 +183,8 @@ import { internalCisBenchmarksEnabled, isAdmittedAssessStatus, setCisBenchmarksP
 import { setCisContentEnvOverrideAllowed, setCisContentFallbackBaseUrl, setCisContentFetch } from "./frameworks/cis-content"
 import { setNativeFrameworkStore, setNativeFrameworkAuthorization, setNativeFrameworkNotifier } from "./frameworks/native"
 import { allows, effectiveRetentionDays, PlanRequired } from "../shared/plans"
-import { APP_STATE_START_OVER_BUTTON, APP_STATE_START_OVER_DETAIL, SecureStore, UnreadableStoreError, type Cipher } from "./storage/secure-store"
+import { hasEncryptedStores, LateResultError, osCipher } from "./storage/os-cipher"
+import { APP_STATE_START_OVER_BUTTON, APP_STATE_START_OVER_DETAIL, LockedStoreError, SecureStore, UnreadableStoreError, type Cipher } from "./storage/secure-store"
 import { Preferences } from "./preferences"
 import { AppTray } from "./tray"
 import { windowChromeOptions, windowsTitleBarOverlay } from "./window-chrome"
@@ -297,27 +298,32 @@ let tickScheduler: (() => void) | undefined
 let closedAppBackupsActive = false
 let logScheduledRun: ReturnType<typeof scheduledRunLog> | undefined
 
-function canEncrypt(): boolean {
-  return safeStorage.isEncryptionAvailable() && (process.platform !== "linux" || safeStorage.getSelectedStorageBackend() !== "basic_text")
-}
-
-function osCipher(): Cipher {
-  if (canEncrypt()) {
-    return {
-      encrypt: (text) => safeStorage.encryptString(text),
-      decrypt: (data) => safeStorage.decryptString(data),
-    }
+/** The encryption of the stores. Only a development build runs without the operating system's. */
+async function storeCipher(): Promise<{ cipher: Cipher; encrypted: boolean }> {
+  try {
+    // Linux without a credential store, or one that refused: "v10" data uses a key anyone can look up.
+    const linux = process.platform === "linux"
+    if (linux && safeStorage.getSelectedStorageBackend() === "basic_text") throw new LockedStoreError()
+    return { cipher: await osCipher(safeStorage, linux ? "v10" : undefined), encrypted: true }
+  } catch (error) {
+    // Without encryption, an encrypted profile would look unreadable and the app would offer to start over.
+    if (app.isPackaged || error instanceof LateResultError || hasEncryptedStores(app.getPath("userData"))) throw error
+    console.warn("[storage] OS encryption unavailable, storing data unencrypted (development only).", error)
+    return { cipher: { encrypt: (text) => Buffer.from(text, "utf8"), decrypt: (data) => data.toString("utf8") }, encrypted: false }
   }
-  if (app.isPackaged) {
-    throw new Error("OS encryption is not available. Enable the operating system credential store before opening TenuVault.")
-  }
-  console.warn("[storage] OS encryption unavailable, storing data unencrypted (development only).")
-  return { encrypt: (text) => Buffer.from(text, "utf8"), decrypt: (data) => data.toString("utf8") }
 }
 
 /**
- * Opens an encrypted store. If it cannot be decrypted (for example the Keychain prompt
- * was denied), the user chooses between quitting, so nothing is lost, and starting over.
+ * Tells a waiting user why TenuVault closes when the credential store refused access. Not after a start
+ * in the background: the message would keep the app running, and scheduled runs would leave it to that app.
+ */
+function reportLockedStore(error: unknown): void {
+  if (error instanceof LockedStoreError && (!startedHidden || openRequested)) dialog.showErrorBox("TenuVault cannot unlock its saved data.", error.message)
+}
+
+/**
+ * Opens an encrypted store. If it cannot be decrypted (for example because another user saved
+ * it), the user chooses between quitting, so nothing is lost, and starting over.
  * `startOver` says what starting over means for this store; the default fits the stores
  * that hold sign-ins and the license.
  */
@@ -336,7 +342,7 @@ function openStore(filePath: string, cipher: Cipher, startOver = "your saved dat
       message: "TenuVault cannot unlock its saved data.",
       detail:
         process.platform === "darwin"
-          ? `Allow TenuVault to access its Keychain item and start the app again. If that does not help, start over: ${startOver}`
+          ? `The data may have been saved with another Keychain, for example that of another macOS user. Start the app as that user, or start over: ${startOver}`
           : `The data may have been created by another Windows user. Start the app as that user, or start over: ${startOver}`,
       buttons: ["Quit", startOverButton],
       defaultId: 0,
@@ -409,7 +415,7 @@ async function bootstrap(): Promise<void> {
   const useLanguage = (preference?: LanguagePreference) =>
     setMainLanguage(languageOf(preference)).catch((error: unknown) => console.warn("[language]", error))
   await useLanguage()
-  const cipher = osCipher()
+  const { cipher, encrypted } = await storeCipher()
   const userData = app.getPath("userData")
   // Starting over empties the app store, but the install is not new: it is never asked about setup diagnostics.
   let startedOver = false
@@ -438,7 +444,7 @@ async function bootstrap(): Promise<void> {
   })
   proxyAuth = new ProxyAuth({
     store: appStore,
-    persist: canEncrypt(),
+    persist: encrypted,
     prompt: (request) => headless ? Promise.resolve(null) : proxyPrompts.ask(request),
     onChange: () => mainWindow?.webContents.send("proxy:savedChanged"),
   })
@@ -567,7 +573,7 @@ async function bootstrap(): Promise<void> {
   const license = new LicenseService({
     store: appStore,
     // Without OS encryption the key is kept in memory only, never written in plaintext.
-    persist: canEncrypt(),
+    persist: encrypted,
     publicKey: LICENSE_PUBLIC_KEYS,
     apiBase: LICENSE_API_BASE,
     appVersion: app.getVersion(),
@@ -775,8 +781,8 @@ async function bootstrap(): Promise<void> {
     powerMonitor.on("resume", () => diagnostics?.checkExpiry())
   }
   // OpenIntuneBaseline runs keep the IDs they created and what they replaced, so they can be undone after a restart.
-  if (canEncrypt()) setFrameworkStore(appStore)
-  if (canEncrypt()) setNativeFrameworkStore(appStore)
+  if (encrypted) setFrameworkStore(appStore)
+  if (encrypted) setNativeFrameworkStore(appStore)
   // Public OpenIntuneBaseline content by commit, so packs are downloaded once rather than every session.
   setOibCacheDir(join(userData, "oib-cache"))
   // Settings Catalog names, descriptions and categories, published by the settings-catalog workflow.
@@ -787,7 +793,7 @@ async function bootstrap(): Promise<void> {
     : catalogOverride && !/^[a-z][a-z\d+.-]*:\/\//i.test(catalogOverride)
       ? catalogOverride
       : join(app.getAppPath(), "resources", "settings-catalog"))
-  setAuditOutboxStore(canEncrypt() ? appStore : undefined)
+  setAuditOutboxStore(encrypted ? appStore : undefined)
   // Roadmap workflow records.
   const records = new TenantRecords(workspaceStore)
   setOibStore(appStore, records)
@@ -1394,7 +1400,7 @@ async function bootstrap(): Promise<void> {
   const fetchLocalAudit = (tenantId: string, account: string): typeof fetch =>
     (input, init) => withRouteTenant(tenantId, () => handleLocalBlobRequest(getLocalStore(), new Request(input, init)), account)
   const auditSink = new AuditSink({
-    store: canEncrypt() ? appStore : undefined,
+    store: encrypted ? appStore : undefined,
     bind: (tenantId) => {
       const profile = isGuid(tenantId) ? tenantProfile(tenantId) : null
       if (!profile) return undefined
@@ -1947,6 +1953,8 @@ async function bootstrap(): Promise<void> {
     await requireReaderPlan(tenant)
     capabilities.requireInteractive(tenant)
     await backupReader.verify(tenant, typeof clientId === "string" ? clientId.trim() : "", { renewal: renewal === true })
+    // App sign-in can be turned on from now on, which the Sign-in settings show too.
+    pushLicense()
     const { warning } = await testReader(tenant)
     return { ...readerState(tenant), ...(warning ? { warning } : {}) }
   }))
@@ -1991,6 +1999,7 @@ async function bootstrap(): Promise<void> {
     const tenant = readerTenant(tenantId)
     leaveAppSignIn(tenant)
     backupReader.remove(tenant)
+    pushLicense()
     return readerState(tenant)
   })
   handleTrusted("pdfBranding:get", () => ({ branding: pdfBranding.get(), available: pdfBranding.available() }))
@@ -3646,7 +3655,7 @@ async function bootstrap(): Promise<void> {
   })
 
   const prepareInteractive = async () => {
-    if (canEncrypt()) {
+    if (encrypted) {
       const store = openStore(join(userData, "drift-results.bin"), cipher, "saved drift results are kept as a backup copy and start empty; the next drift scan saves new ones. Tenant access and your license are not affected.")
       if (!store) {
         app.quit()
@@ -3699,6 +3708,7 @@ async function bootstrap(): Promise<void> {
       if (open) void health.check(open, "launch").catch(() => undefined)
     }).catch(error => {
       console.error("[app] Failed to open the desktop:", error)
+      reportLockedStore(error)
       quitting = true
       app.quit()
     })
@@ -3971,6 +3981,7 @@ if (shouldStart) void app.whenReady().then(async () => {
 }).catch((error: unknown) => {
   logScheduledRun?.("Run failed during startup; quitting")
   console.error("[app] Failed to start:", error)
+  reportLockedStore(error)
   quitting = true
   app.quit()
 })

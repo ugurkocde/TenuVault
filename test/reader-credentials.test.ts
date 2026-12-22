@@ -94,6 +94,35 @@ describe("Backup Reader credentials", () => {
     expect(saved.get(`backupReader.${TENANT}`)).toBeNull()
   })
 
+  it("asks Windows for one signature, not one per request, and for a new one when it expires or is verified again", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: NOW })
+    try {
+      // Through MSAL itself, which asks for the signed assertion before it looks in its token cache.
+      let issued = 0
+      const fetched = vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input instanceof Request ? input.url : input)
+        if (url.includes("/discovery/instance")) return Response.json({ tenant_discovery_endpoint: `https://login.microsoftonline.com/${TENANT}/v2.0/.well-known/openid-configuration`, metadata: [{ preferred_network: "login.microsoftonline.com", preferred_cache: "login.windows.net", aliases: ["login.microsoftonline.com", "login.windows.net"] }] })
+        if (url.includes("openid-configuration")) return Response.json({ token_endpoint: `https://login.microsoftonline.com/${TENANT}/oauth2/v2.0/token`, authorization_endpoint: `https://login.microsoftonline.com/${TENANT}/oauth2/v2.0/authorize`, issuer: `https://login.microsoftonline.com/${TENANT}/v2.0`, jwks_uri: "https://login.microsoftonline.com/keys" })
+        issued++
+        return Response.json({ token_type: "Bearer", expires_in: 3599, ext_expires_in: 3599, access_token: token("https://graph.microsoft.com/.default") })
+      })
+      const sign = vi.fn(async (_certificate: unknown, data: Buffer, padding: AssertionPadding) => signer()(data, padding))
+      const reader = new BackupReaderService(store(), { fetch: fetched as unknown as typeof fetch, sources: { sign } })
+      reader.prepareWindowsCertificate(TENANT, windows)
+      await reader.verify(TENANT, APP)
+      expect([sign.mock.calls.length, issued]).toEqual([1, 1])
+      const tokens = reader.tokens(request)!
+      for (let read = 0; read < 25; read++) await tokens.graph()
+      expect([sign.mock.calls.length, issued]).toEqual([1, 1])
+      // Shortly before the assertion expires, the requests that arrive together share a new one.
+      vi.setSystemTime(NOW.getTime() + 9 * 60_000)
+      await Promise.all(Array.from({ length: 5 }, () => tokens.graph()))
+      expect([sign.mock.calls.length, issued]).toEqual([2, 1])
+      await reader.verify(TENANT, APP)
+      expect([sign.mock.calls.length, issued]).toEqual([3, 2])
+    } finally { vi.useRealTimers() }
+  })
+
   it("renews a TenuVault certificate with a Windows one on the same app registration, and back", async () => {
     const saved = store()
     const reader = new BackupReaderService(saved, { acquire: acquire() })

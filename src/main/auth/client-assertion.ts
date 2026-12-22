@@ -32,7 +32,7 @@ export async function certificateAssertion(options: {
   /** The padding that worked for this key before, tried first. */
   padding?: AssertionPadding
   now?: () => Date
-}): Promise<{ assertion: string; padding: AssertionPadding }> {
+}): Promise<{ assertion: string; padding: AssertionPadding; expiresAt: number }> {
   const certificate = new X509Certificate(options.certificatePem)
   const issued = Math.floor((options.now?.() ?? new Date()).getTime() / 1000)
   const claims = encode({
@@ -53,7 +53,7 @@ export async function certificateAssertion(options: {
     const data = Buffer.from(`${header}.${claims}`)
     try {
       const signature = await options.sign(data, padding)
-      if (signed(data, signature, certificate, padding)) return { assertion: `${header}.${claims}.${signature.toString("base64url")}`, padding }
+      if (signed(data, signature, certificate, padding)) return { assertion: `${header}.${claims}.${signature.toString("base64url")}`, padding, expiresAt: (issued + LIFETIME_SECONDS) * 1000 }
       failure = undefined
     } catch (error) {
       failure = error
