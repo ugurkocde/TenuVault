@@ -214,6 +214,7 @@ try {
             Invoke-Setup
             Invoke-Failing @{ WebhookUrl = "https://b.example.test/" }
             Invoke-Failing @{ WebhookSecret = "two" }
+            Invoke-Failing @{ WebhookSecret = "" }
             Invoke-Failing @{ WebhookPreset = "generic" }
             Invoke-Failing @{ WebhookFormat = "cef" }
             Invoke-Failing @{ WebhookHeaderName = "Authorization" }
@@ -221,6 +222,7 @@ try {
             Invoke-Failing @{ WebhookUrl = "https://b.example.test/"; WebhookPreset = "sumo"; WebhookSecret = "x" }
             Invoke-Failing @{ WebhookUrl = "https://b.example.test/"; WebhookPreset = "elastic-agent"; WebhookSecret = "to$([char]0x212a)en" }
             Invoke-Failing @{ WebhookUrl = "https://b.example.test/"; WebhookHeaderName = "X-Key"; WebhookSecret = "line`nbreak" }
+            Invoke-Failing @{ WebhookUrl = "https://b.example.test/"; WebhookHeaderName = "X-$([char]0x212a)ey"; WebhookSecret = "two" }
             $global:TvFailVariable = "TenuVaultWebhook"
             Invoke-Failing @{ WebhookUrl = "https://b.example.test/"; WebhookSecret = "two" }
             $global:TvFailVariable = $null

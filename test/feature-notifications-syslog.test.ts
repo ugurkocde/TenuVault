@@ -340,6 +340,50 @@ describe("Azure watcher and syslog channels", () => {
     expect(outboxOf(w.deps, TENANT_A).some((entry) => entry.id === waiting[1] && entry.state === "pending")).toBe(true)
   })
 
+  it("lets go of the backlog of a removed collector in one write", async () => {
+    const w = world()
+    const syslog = (await addSyslog(w)).body.channel
+    const local = (await call(w.routes, PATH, { tenantId: TENANT_A, action: "add-channel", kind: "local" })).body.channel
+    pileUp(w, syslog, 500)
+    await call(w.routes, PATH, { tenantId: TENANT_A, action: "revoke-channel", channelId: syslog.id })
+    let updates = 0
+    const save = (w.deps.records as any).store.set.bind((w.deps.records as any).store)
+    ;(w.deps.records as any).store.set = (...args: unknown[]) => { updates++; return save(...args) }
+    const notified: string[] = []
+    w.deps.notify = (title) => void notified.push(title)
+    await emit(w.deps, TENANT_A, backupFailed("now"), { channelIds: [local.id] })
+    expect(notified).toHaveLength(1)
+    expect(updates).toBeLessThan(10)
+    expect(outboxOf(w.deps, TENANT_A).some((entry) => entry.state === "pending")).toBe(false)
+  })
+
+  it("lets go of the backlog in one write when the collector is removed during a delivery", async () => {
+    const w = world()
+    let release: (result: SyslogSendResult) => void = () => undefined
+    w.deps.syslog!.send = () => new Promise((resolve) => { release = resolve })
+    const syslog = (await addSyslog(w, { caPem: CA })).body.channel
+    pileUp(w, syslog, 500)
+    const flushed = flushOutbox(w.deps, TENANT_A)
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    await call(w.routes, PATH, { tenantId: TENANT_A, action: "revoke-channel", channelId: syslog.id })
+    let writes = 0
+    const store = (w.deps.records as any).store
+    const save = store.set.bind(store)
+    store.set = (...args: unknown[]) => { writes++; return save(...args) }
+    release({ ok: true, address: "198.51.99.7", bytes: 1 })
+    expect(await flushed).toEqual({ sent: 1, failed: 499 })
+    expect(writes).toBeLessThan(10)
+  })
+
+  it("keeps no CA certificate in the history of a channel", async () => {
+    const w = world()
+    const channel = (await addSyslog(w, { caPem: CA })).body.channel
+    await call(w.routes, PATH, { tenantId: TENANT_A, action: "update-channel", channelId: channel.id, clearCa: true })
+    const stored = w.deps.records.list<ChannelRecord>(DOMAINS.notificationChannels, TENANT_A)[0]!
+    expect(stored.syslog!.caPem).toBeNull()
+    expect(JSON.stringify(stored)).not.toContain("BEGIN CERTIFICATE")
+  })
+
   it("counts a manual retry and never sends an event that was given up", async () => {
     const w = world()
     let release: (result: SyslogSendResult) => void = () => undefined

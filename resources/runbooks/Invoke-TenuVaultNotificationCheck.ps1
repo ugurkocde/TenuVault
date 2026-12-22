@@ -4203,6 +4203,8 @@ try {
                 catch {
                     $rejectedDestinations[$target[0]] = $_.Exception.Message
                     Write-Warning "The $($target[0]) notification destination was rejected: $($_.Exception.Message)"
+                    # A quiet run says it too, so a watcher that cannot send never takes over.
+                    if (-not $lastError) { $lastError = "$($target[0]): $($_.Exception.Message)" }
                 }
             }
         }

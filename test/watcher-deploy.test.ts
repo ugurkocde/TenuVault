@@ -560,6 +560,9 @@ describe("watcher deployment engine", () => {
     const waiting = await drive(w)
     expect(waiting).toMatchObject({ state: "running" })
     expect(waiting.steps.find((step: any) => step.id === "verify")!.detail).toContain("datadog needs a secret")
+    w.heartbeat.current = { ...w.heartbeat.current!, lastError: "A notification destination exhausted its retries and its events need attention: webhook: Webhook delivery failed with HTTP 401." }
+    expect((await drive(w)).steps.find((step: any) => step.id === "verify")!.detail).toContain("HTTP 401")
+    w.heartbeat.current = { ...w.heartbeat.current!, lastError: "The webhook preset datadog needs a secret." }
     w.nowState.current = new Date(NOW.getTime() + 3 * 3_600_000)
     expect(await drive(w)).toMatchObject({ state: "blocked", blockedReason: "waiting-heartbeat", error: expect.stringContaining("datadog needs a secret") })
     expect(auditWatchOf(w.deps, TENANT_A)?.externalWatcher).toBe(false)

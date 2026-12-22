@@ -315,7 +315,7 @@ foreach ($pair in @(@("WebhookUrl", $WebhookUrl), @("TeamsWebhookUrl", $TeamsWeb
         catch { throw "-$($pair[0]): $($_.Exception.Message)" }
     }
 }
-if ($WebhookHeaderName -and ($WebhookHeaderName -notmatch '^[A-Za-z0-9-]{1,64}\z' -or
+if ($WebhookHeaderName -and ($WebhookHeaderName -cnotmatch '^[A-Za-z0-9-]{1,64}\z' -or
         @("host", "content-length", "content-type", "connection", "transfer-encoding", "cookie", "origin", "referer", "user-agent", "te", "upgrade", "expect", "x-splunk-request-channel") -contains $WebhookHeaderName.ToLowerInvariant() -or $WebhookHeaderName -like "x-tenuvault-*")) {
     throw "-WebhookHeaderName '$WebhookHeaderName' is not an allowed header name."
 }
@@ -340,7 +340,7 @@ if ($WebhookUrl) {
     }
     # ValidateSet ignores case, so the names are stored as the runbook compares them.
     $webhookSettings = [ordered]@{ url = $WebhookUrl; secret = "$WebhookSecret"; format = "$WebhookFormat".ToLowerInvariant(); preset = "$WebhookPreset".ToLowerInvariant(); headerName = "$WebhookHeaderName" }
-} elseif ($WebhookSecret -or $WebhookFormat -or $WebhookPreset -or $WebhookHeaderName) {
+} elseif (@("WebhookSecret", "WebhookFormat", "WebhookPreset", "WebhookHeaderName") | Where-Object { $PSBoundParameters.ContainsKey($_) }) {
     throw "-WebhookSecret, -WebhookFormat, -WebhookPreset and -WebhookHeaderName belong to the address in -WebhookUrl. Pass it with them."
 }
 if ($MailSender -and $MailSender -notmatch "^[^@\s]+@[^@\s]+$") {
