@@ -7305,6 +7305,7 @@
       "thatWatcherReadsStorageAccount": "Bu izleyici {{1}} depolama hesabını okuyor; bu kiracının depolama hesabı ise {{2}}.",
       "thatWebhookSecretIsNeither": "Bu webhook gizli dizisi burada ne bir üst bilgi ne de bir imzalama anahtarı; bu nedenle güvenle kopyalanabilecek bir şey yok.",
       "theAddressChangedSoEnter": "Adres değişti; gizli değeri yeniden girin veya kaldırın. TenuVault saklanan bir gizli değeri asla yeni bir adrese göndermez.",
+      "theAddressOfTheChannel": "{{1}} kanalının adresi, izleyicinin kabul ettiği 2.000 karakterden uzun. Daha kısa bir adres girin, ardından devam edin.",
       "theAddressOfYourCollector": "Toplayıcınızın /services/collector/raw yolunu içeren adresi. Belgelerin SIEM sayfasında gösterildiği gibi, adreste gövde biçimini okuyan bir kaynak türü belirtin. Bu belirteç için dizinleyici onayını kapatın.",
       "theAlertsAreLargerThan": "Uyarılar 500 KB'tan büyük. Koşullarını kısaltın.",
       "theAlertsChangedSinceThis": "Uyarılar bu kurulum onaylandıktan sonra değişti. Denetimi inceleyin ve yeniden başlatın.",
@@ -9854,7 +9855,7 @@
     "removeNameNotAnIntune": "Kaldır: {{name}}, Intune denetim kategorisi değil",
     "removeRecipientIndex": "Kaldır: alıcı {{index}}",
     "removeTheStoredSecretAlso": "Depolanan gizli diziyi kaldır (istek imzalamayı da kapatır)",
-    "removeThemAndTrustOnly": "Bunları kaldır. Bu bilgisayarın sertifika deposuna ve yerleşik genel sertifika yetkililerine güvenilmeye devam edilir.",
+    "removeTheChannelCertificates": "Bunları kaldır. Bu bilgisayarın sertifika deposuna ve yerleşik genel sertifika yetkililerine güvenilmeye devam edilir.",
     "removedChannel": "Kaldırılmış kanal",
     "removedChannelsAreDroppedFrom": "Kaldırılmış kanallar, kaydettiğinizde bu uyarıdan çıkarılır.",
     "replaceTheCaCertificate": "CA sertifikasını değiştir (isteğe bağlı)",
@@ -10130,7 +10131,8 @@
     "yourSignInDoesNot": "Oturumunuzda henüz şu izin yok: {{missing}}. Bu nedenle, testler dahil bu kanaldan gönderilen e-postalar başarısız olur. İzni Entra'da uygulama kaydına ekleyin, yönetici onayı verin ve yeniden oturum açın.",
     "yourSignInDoesNotCarry": "Oturumunuzda henüz şu izin yok: {{missing}}. Bu nedenle e-posta gönderimi başarısız olur. İzni Entra'da uygulama kaydına ekleyin (yeni bir kayıt için kurulum parametresi: {{setupSwitch}}), yönetici onayı verin ve yeniden oturum açın.",
     "yourSignInDoesNotCarryMissing": "Oturumunuzda henüz şu izin yok: {{missing}}. Bu nedenle e-posta gönderimi başarısız olur. Kurulumu şimdi tamamlayıp bunu daha sonra düzeltebilirsiniz: izni Entra'da uygulama kaydına ekleyin, yönetici onayı verin ve yeniden oturum açın.",
-    "yourSignInDoesNotCarryMissingWhich": "Oturumunuzda Conditional Access izleme için gereken şu izin yok: {{missing}}. İzni Entra'da uygulama kaydına ekleyin, yönetici onayı verin ve yeniden oturum açın."
+    "yourSignInDoesNotCarryMissingWhich": "Oturumunuzda Conditional Access izleme için gereken şu izin yok: {{missing}}. İzni Entra'da uygulama kaydına ekleyin, yönetici onayı verin ve yeniden oturum açın.",
+    "syslogGetsNoChangesFromAzure": "Bir Azure izleyicisi sorumlu olduğu sürece syslog kanalları Intune veya Koşullu Erişim değişikliklerini almaz. Etkilenen uyarılar: {{alerts}}."
   },
   "oib": {
     "aNewerVersionIsIn": "Kiracıda daha yeni bir sürüm var.",

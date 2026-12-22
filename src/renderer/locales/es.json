@@ -7305,6 +7305,7 @@
       "thatWatcherReadsStorageAccount": "Ese watcher lee la cuenta de almacenamiento {{1}}, no la de este inquilino ({{2}}).",
       "thatWebhookSecretIsNeither": "Ese secreto de Webhook no es aquí ni un encabezado ni una clave de firma, por lo que no hay nada que se pueda copiar de forma segura.",
       "theAddressChangedSoEnter": "La dirección cambió, así que escriba el secreto otra vez o quítelo. TenuVault nunca envía un secreto almacenado a una dirección nueva.",
+      "theAddressOfTheChannel": "La dirección del canal {{1}} supera los 2.000 caracteres que admite el monitor. Introduzca una más corta y, a continuación, continúe.",
       "theAddressOfYourCollector": "La dirección de su recopilador con la ruta /services/collector/raw. Indique en la dirección un tipo de origen que lea el formato del cuerpo, como muestra la página SIEM de la documentación. Desactive la confirmación del indexador para este token.",
       "theAlertsAreLargerThan": "Las alertas superan los 500 KB. Acorte sus condiciones.",
       "theAlertsChangedSinceThis": "Las alertas han cambiado desde que se confirmó esta configuración inicial. Revise la comprobación y vuelva a empezar.",
@@ -9854,7 +9855,7 @@
     "removeNameNotAnIntune": "Quitar {{name}}, no es una categoría de auditoría de Intune",
     "removeRecipientIndex": "Quitar destinatario {{index}}",
     "removeTheStoredSecretAlso": "Quitar el secreto almacenado (también desactiva la firma de solicitudes)",
-    "removeThemAndTrustOnly": "Quitarlos. Se sigue confiando en el almacén de certificados de este equipo y en las entidades de certificación públicas integradas.",
+    "removeTheChannelCertificates": "Quitarlos. Se sigue confiando en el almacén de certificados de este equipo y en las entidades de certificación públicas integradas.",
     "removedChannel": "Canal quitado",
     "removedChannelsAreDroppedFrom": "Los canales quitados se eliminan de esta alerta al guardar.",
     "replaceTheCaCertificate": "Reemplazar el certificado de CA (opcional)",
@@ -10130,7 +10131,8 @@
     "yourSignInDoesNot": "Su inicio de sesión aún no incluye {{missing}}, por lo que el correo de este canal, incluidas las pruebas, da error. Agréguelo al registro de aplicación en Entra, conceda el consentimiento del administrador y vuelva a iniciar sesión.",
     "yourSignInDoesNotCarry": "Su inicio de sesión aún no incluye {{missing}}, por lo que el correo daría error. Agréguelo al registro de aplicación en Entra (modificador de configuración inicial {{setupSwitch}} para uno nuevo), conceda el consentimiento del administrador y vuelva a iniciar sesión.",
     "yourSignInDoesNotCarryMissing": "Su inicio de sesión aún no incluye {{missing}}, por lo que el correo daría error. Puede finalizar la configuración inicial ahora y corregir esto después: agregue el permiso al registro de aplicación en Entra, conceda el consentimiento del administrador y vuelva a iniciar sesión.",
-    "yourSignInDoesNotCarryMissingWhich": "Su inicio de sesión no incluye {{missing}}, que la supervisión de Conditional Access necesita. Agréguelo al registro de aplicación en Entra, conceda el consentimiento del administrador y vuelva a iniciar sesión."
+    "yourSignInDoesNotCarryMissingWhich": "Su inicio de sesión no incluye {{missing}}, que la supervisión de Conditional Access necesita. Agréguelo al registro de aplicación en Entra, conceda el consentimiento del administrador y vuelva a iniciar sesión.",
+    "syslogGetsNoChangesFromAzure": "Los canales syslog no reciben cambios de Intune ni de acceso condicional mientras un monitor de Azure se encarga de ellos. Alertas afectadas: {{alerts}}."
   },
   "oib": {
     "aNewerVersionIsIn": "Hay una versión más reciente en el inquilino.",

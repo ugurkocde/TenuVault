@@ -7305,6 +7305,7 @@
       "thatWatcherReadsStorageAccount": "That watcher reads storage account {{1}}, not this tenant's {{2}}.",
       "thatWebhookSecretIsNeither": "That webhook secret is neither a header nor a signing key here, so there is nothing safe to copy.",
       "theAddressChangedSoEnter": "The address changed, so enter the secret again or remove it. TenuVault never sends a stored secret to a new address.",
+      "theAddressOfTheChannel": "The address of the {{1}} channel is longer than the 2,000 characters the watcher takes. Enter a shorter one, then continue.",
       "theAddressOfYourCollector": "The address of your collector with the path /services/collector/raw. Name a source type that reads the body format in the address, as the SIEM page of the documentation shows. Turn indexer acknowledgment off for this token.",
       "theAlertsAreLargerThan": "The alerts are larger than 500 KB. Shorten their conditions.",
       "theAlertsChangedSinceThis": "The alerts changed since this setup was confirmed. Review the check and start again.",
@@ -9854,7 +9855,7 @@
     "removeNameNotAnIntune": "Remove {{name}}, not an Intune audit category",
     "removeRecipientIndex": "Remove recipient {{index}}",
     "removeTheStoredSecretAlso": "Remove the stored secret (also turns request signing off)",
-    "removeThemAndTrustOnly": "Remove them. This computer's certificate store and the built-in public certificate authorities stay trusted.",
+    "removeTheChannelCertificates": "Remove them. This computer's certificate store and the built-in public certificate authorities stay trusted.",
     "removedChannel": "Removed channel",
     "removedChannelsAreDroppedFrom": "Removed channels are dropped from this alert when you save.",
     "replaceTheCaCertificate": "Replace the CA certificate (optional)",
@@ -10130,7 +10131,8 @@
     "yourSignInDoesNot": "Your sign-in does not carry {{missing}} yet, so mail from this channel, including a test, fails. Add it to the app registration in Entra, grant admin consent and sign in again.",
     "yourSignInDoesNotCarry": "Your sign-in does not carry {{missing}} yet, so mail would fail. Add it to the app registration in Entra (setup switch {{setupSwitch}} for a new one), grant admin consent and sign in again.",
     "yourSignInDoesNotCarryMissing": "Your sign-in does not carry {{missing}} yet, so mail would fail. You can finish the setup now and fix this after: add the permission to the app registration in Entra, grant admin consent and sign in again.",
-    "yourSignInDoesNotCarryMissingWhich": "Your sign-in does not carry {{missing}}, which Conditional Access watching needs. Add it to the app registration in Entra, grant admin consent and sign in again."
+    "yourSignInDoesNotCarryMissingWhich": "Your sign-in does not carry {{missing}}, which Conditional Access watching needs. Add it to the app registration in Entra, grant admin consent and sign in again.",
+    "syslogGetsNoChangesFromAzure": "Syslog channels get no Intune or Conditional Access changes while an Azure watcher owns them. This affects: {{alerts}}."
   },
   "oib": {
     "aNewerVersionIsIn": "A newer version is in the tenant.",

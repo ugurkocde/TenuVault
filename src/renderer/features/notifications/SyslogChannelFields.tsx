@@ -93,7 +93,7 @@ export function SyslogChannelFields({ form, channel, confirmPrivate }: { form: S
           </ul>
           <label className="flex items-center gap-2 text-sm">
             <input type="checkbox" className="size-4 accent-coral-600" checked={state.clearCa} disabled={Boolean(state.caPem.trim())} onChange={(event) => update({ clearCa: event.target.checked })} />
-            {ui("notifications.removeThemAndTrustOnly")}
+            {ui("notifications.removeTheChannelCertificates")}
           </label>
         </div>
       )}

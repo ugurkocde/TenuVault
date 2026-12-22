@@ -182,7 +182,7 @@ export function ChannelsTab({ tenant, plan, allowed }: FeatureTabProps) {
 export function WatchingTab({ tenant, plan, allowed }: FeatureTabProps) {
   return (
     <WithStatus tenant={tenant} plan={plan}>
-      {(data, refresh) => !allowed && !hasStored(data) ? null : <AuditWatchTile tenant={tenant} auditWatch={data.auditWatch} licensed={data.licensed} onChanged={refresh} />}
+      {(data, refresh) => !allowed && !hasStored(data) ? null : <AuditWatchTile tenant={tenant} auditWatch={data.auditWatch} licensed={data.licensed} onChanged={refresh} syslogChangeAlerts={syslogChangeAlertTitles(data)} />}
     </WithStatus>
   )
 }
@@ -1593,7 +1593,13 @@ const SKIPPED_POLL = {
   busy: uiSource("notifications.aPollIsAlreadyRunning"),
 } as const
 
-function AuditWatchTile({ tenant, auditWatch, licensed, onChanged }: { tenant: Tenant; auditWatch: AuditWatch | null; licensed: boolean; onChanged: () => void }) {
+/** Change alerts that send to a syslog collector, which only this computer can reach. */
+function syslogChangeAlertTitles(data: NotificationsStatus): string[] {
+  const syslog = new Set(data.channels.filter((channel) => channel.kind === "syslog" && channel.enabled).map((channel) => channel.id))
+  return data.rules.filter((rule) => rule.enabled && rule.eventTypes.some((type) => type === "intune.change" || type === "entra.change") && rule.channelIds.some((id) => syslog.has(id))).map((rule) => rule.title)
+}
+
+function AuditWatchTile({ tenant, auditWatch, licensed, onChanged, syslogChangeAlerts }: { tenant: Tenant; auditWatch: AuditWatch | null; licensed: boolean; onChanged: () => void; syslogChangeAlerts: string[] }) {
   const ui = useUiText()
   const [enabled, setEnabled] = useState(false)
   const [caEnabled, setCaEnabled] = useState(false)
@@ -1707,6 +1713,12 @@ function AuditWatchTile({ tenant, auditWatch, licensed, onChanged }: { tenant: T
             {ui("notifications.anAzureWatcherOwnsChange")}
           </label>
           <p className="text-xs text-gray-500">{ui("notifications.withThisOnDesktopPolling", { hours: WATCHER_STALE_HOURS })}</p>
+          {externalWatcher && syslogChangeAlerts.length > 0 && (
+            <p className="flex gap-2 text-sm text-amber-800 dark:text-amber-200" role="status">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>{ui("notifications.syslogGetsNoChangesFromAzure", { alerts: syslogChangeAlerts.join(", ") })}</span>
+            </p>
+          )}
           {auditWatch?.externalWatcher && (
             <div className="flex flex-wrap items-center gap-2 pt-1 text-sm">
               {!check && <span className="text-gray-500">{ui("notifications.theWatcherHeartbeatHasNot")}</span>}

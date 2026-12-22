@@ -7305,6 +7305,7 @@
       "thatWatcherReadsStorageAccount": "Ce watcher lit le compte de stockage {{1}}, et non celui de ce locataire, {{2}}.",
       "thatWebhookSecretIsNeither": "Ici, ce secret de Webhook n'est ni un en-tête ni une clé de signature ; il n'y a donc rien qui puisse être copié en toute sécurité.",
       "theAddressChangedSoEnter": "L'adresse a changé : saisissez à nouveau le secret ou supprimez-le. TenuVault n'envoie jamais un secret stocké à une nouvelle adresse.",
+      "theAddressOfTheChannel": "L'adresse du canal {{1}} dépasse les 2 000 caractères acceptés par l'observateur. Saisissez une adresse plus courte, puis continuez.",
       "theAddressOfYourCollector": "L'adresse de votre collecteur avec le chemin /services/collector/raw. Indiquez dans l'adresse un type de source qui lit le format du corps, comme le montre la page SIEM de la documentation. Désactivez l'accusé de réception de l'indexeur pour ce jeton.",
       "theAlertsAreLargerThan": "Les alertes dépassent 500 Ko. Raccourcissez leurs conditions.",
       "theAlertsChangedSinceThis": "Les alertes ont changé depuis la confirmation de cette configuration initiale. Examinez la vérification et recommencez.",
@@ -9854,7 +9855,7 @@
     "removeNameNotAnIntune": "Retirer {{name}}, qui n'est pas une catégorie d'audit Intune",
     "removeRecipientIndex": "Retirer le destinataire {{index}}",
     "removeTheStoredSecretAlso": "Retirer le secret stocké (désactive également la signature des requêtes)",
-    "removeThemAndTrustOnly": "Les supprimer. Le magasin de certificats de cet ordinateur et les autorités de certification publiques intégrées restent approuvés.",
+    "removeTheChannelCertificates": "Les supprimer. Le magasin de certificats de cet ordinateur et les autorités de certification publiques intégrées restent approuvés.",
     "removedChannel": "Canal retiré",
     "removedChannelsAreDroppedFrom": "Les canaux retirés sont supprimés de cette alerte lorsque vous enregistrez.",
     "replaceTheCaCertificate": "Remplacer le certificat d'autorité de certification (facultatif)",
@@ -10130,7 +10131,8 @@
     "yourSignInDoesNot": "Votre connexion n'inclut pas encore {{missing}} ; les e-mails de ce canal, y compris les tests, échouent donc. Ajoutez l'autorisation à l'inscription d'application dans Entra, accordez le consentement administrateur et reconnectez-vous.",
     "yourSignInDoesNotCarry": "Votre connexion n'inclut pas encore {{missing}} ; les e-mails échoueraient donc. Ajoutez l'autorisation à l'inscription d'application dans Entra (commutateur de configuration initiale {{setupSwitch}} pour une nouvelle inscription), accordez le consentement administrateur et reconnectez-vous.",
     "yourSignInDoesNotCarryMissing": "Votre connexion n'inclut pas encore {{missing}} ; les e-mails échoueraient donc. Vous pouvez terminer la configuration initiale maintenant et corriger ce point ensuite : ajoutez l'autorisation à l'inscription d'application dans Entra, accordez le consentement administrateur et reconnectez-vous.",
-    "yourSignInDoesNotCarryMissingWhich": "Votre connexion n'inclut pas {{missing}}, nécessaire à la surveillance de Conditional Access. Ajoutez l'autorisation à l'inscription d'application dans Entra, accordez le consentement administrateur et reconnectez-vous."
+    "yourSignInDoesNotCarryMissingWhich": "Votre connexion n'inclut pas {{missing}}, nécessaire à la surveillance de Conditional Access. Ajoutez l'autorisation à l'inscription d'application dans Entra, accordez le consentement administrateur et reconnectez-vous.",
+    "syslogGetsNoChangesFromAzure": "Les canaux syslog ne reçoivent aucune modification Intune ou d'accès conditionnel tant qu'un observateur Azure en est chargé. Alertes concernées : {{alerts}}."
   },
   "oib": {
     "aNewerVersionIsIn": "Une version plus récente est présente dans le locataire.",
