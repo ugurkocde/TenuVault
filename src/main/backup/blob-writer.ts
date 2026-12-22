@@ -205,8 +205,8 @@ export class BlobWriter {
         }
         if (!response.ok) throw await storageFailure(response, this.account)
         const body = await response.text()
-        // A sign-in page of a proxy also arrives with 200. Without a listing nothing is known about the files.
-        if (protection && !/<Blobs(?:\s*\/)?>/.test(body)) throw unreadableProtection()
+        // A sign-in page of a proxy or a cut off answer also arrives with 200. Only a whole listing says that there are no other files.
+        if (protection && !/<Blobs(?:\s*\/>|>[\s\S]*<\/Blobs>)[\s\S]*<\/EnumerationResults>\s*$/.test(body)) throw unreadableProtection()
         if (protection) protection.answered = true
         return body
       })

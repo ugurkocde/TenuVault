@@ -1,6 +1,7 @@
 vi.hoisted(() => vi.stubGlobal("__TV_LAB_EXPANDED_ENTRA__", true))
 
 import { createHash } from "node:crypto"
+import { containerProperties } from "./fixtures/container-properties"
 import { snapshotHash } from "../src/portal/lib/policies/backup-manifest"
 import { backupBlobName, LARGE_BACKUP_CONTAINER } from "../src/shared/backup-storage"
 import { afterEach, describe, expect, it, vi } from "vitest"
@@ -43,6 +44,8 @@ for (const azure of [false, true]) describe(azure ? "Azure blob protocol" : "enc
         }
         const target = new URL(url); target.hostname = `${local}.blob.core.windows.net`
         requests.push(`${init?.method ?? "GET"} ${url.pathname}`)
+        const properties = azure && containerProperties(target, init?.method)
+        if (properties) return withServerDate(properties, new Date())
         return withServerDate(await handleLocalBlobRequest(store, new Request(target, init)), new Date())
       }) as typeof fetch,
       getToken: async () => jwt({ scp: "Policy.Read.All" }),

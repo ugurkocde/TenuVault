@@ -102,7 +102,7 @@ function setupAzure(options: {
             ? `<BlobPrefix><Name>${stored}</Name></BlobPrefix>`
             : `<Blob><Name>${stored}</Name><Properties><Etag>${etagOf(`${container}/${stored}`)}</Etag></Properties></Blob>`)
         : names.map(stored => `<Blob><Name>${stored}</Name><Properties><Content-Length>${saved.get(`${container}/${stored}`)!.byteLength}</Content-Length><Etag>${etagOf(`${container}/${stored}`)}</Etag></Properties></Blob>`)
-      return new Response(`<Blobs>${entries.join("")}</Blobs>`)
+      return new Response(`<EnumerationResults><Blobs>${entries.join("")}</Blobs><NextMarker /></EnumerationResults>`)
     }
     if (sent.method === "PUT") {
       if (!url.search) writeBlob(key, Buffer.from(await sent.arrayBuffer()))

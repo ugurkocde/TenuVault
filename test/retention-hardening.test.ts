@@ -111,7 +111,7 @@ function setupAzure(options: {
             ? `<BlobPrefix><Name>${stored}</Name></BlobPrefix>`
             : `<Blob><Name>${stored}</Name><Properties><Etag>${etagOf(`${container}/${stored}`)}</Etag></Properties></Blob>`)
         : names.map(stored => `<Blob><Name>${stored}</Name><Properties><Content-Length>${saved.get(`${container}/${stored}`)!.byteLength}</Content-Length><Etag>${etagOf(`${container}/${stored}`)}</Etag>${url.searchParams.get("include") === "immutabilitypolicy,legalhold" ? options.protection?.(stored) ?? "" : ""}</Properties></Blob>`)
-      return new Response(`<Blobs>${entries.join("")}</Blobs>`)
+      return new Response(`<EnumerationResults><Blobs>${entries.join("")}</Blobs><NextMarker /></EnumerationResults>`)
     }
     if (sent.method === "PUT") {
       if (!url.search) writeBlob(key, Buffer.from(await sent.arrayBuffer()))
@@ -955,6 +955,22 @@ describe("retention of assigned groups in Azure backups", () => {
       })
     })
 
+    it("asks for the length of a policy again after a failed answer", async () => {
+      const other = "backup-2026-08-02-020000/", long = "Wed, 01 Jan 2020 00:00:00 GMT"
+      let asked = 0
+      const azure = setupAzure({
+        container: name => ({ timePolicy: name === BACKUP_CONTAINER }),
+        policyDays: async () => { if (++asked === 1) throw new Error("Azure did not answer"); return 30 },
+        protection: () => `<Creation-Time>${long}</Creation-Time><Last-Modified>${long}</Last-Modified>`,
+      })
+      for (const prefix of [old, other, newer]) {
+        azure.folder(prefix)
+        azure.seed(`${prefix}metadata.json`, COMPLETE_MANIFEST)
+      }
+      const job = await runBackup(azure.createEngine())
+      expect([old, other].filter(prefix => azure.has(`${prefix}metadata.json`)), job.log.join("\n")).toHaveLength(1)
+    })
+
     it("asks for the container again after a failed answer", async () => {
       const other = "backup-2026-08-02-020000/"
       let asked = 0
@@ -971,7 +987,7 @@ describe("retention of assigned groups in Azure backups", () => {
       ["is refused", () => refusal("AuthorizationPermissionMismatch", 403)],
       ["is a sign-in page", () => new Response("<html>Sign in to the network</html>")],
       ["gets no answer", () => { throw new TypeError("fetch failed") }],
-      ["repeats a page", () => new Response("<Blobs></Blobs><NextMarker>same</NextMarker>")],
+      ["repeats a page", () => new Response("<EnumerationResults><Blobs></Blobs><NextMarker>same</NextMarker></EnumerationResults>")],
     ])("still removes other backups when the lookup of one %s", async (_name, answer) => {
       const other = "backup-2026-08-02-020000/"
       const azure = protectedAzure("", url => url.searchParams.get("prefix") === old ? answer() : undefined)
@@ -994,8 +1010,9 @@ describe("retention of assigned groups in Azure backups", () => {
       ["is refused for the whole account", () => refusal("AuthorizationFailure", 403)],
       ["fails without a reason from Azure", () => refusal()],
       ["is refused on a later page", (url: URL) => url.searchParams.has("marker") ? refusal("InvalidQueryParameterValue")
-        : new Response(`<Blobs><Blob><Name>${old}metadata.json</Name><Properties /></Blob></Blobs><NextMarker>page-2</NextMarker>`)],
-      ["leaves out a file", () => new Response(`<Blobs><Blob><Name>${old}metadata.json</Name><Properties /></Blob></Blobs>`)],
+        : new Response(`<EnumerationResults><Blobs><Blob><Name>${old}metadata.json</Name><Properties /></Blob></Blobs><NextMarker>page-2</NextMarker></EnumerationResults>`)],
+      ["leaves out a file", () => new Response(`<EnumerationResults><Blobs><Blob><Name>${old}metadata.json</Name><Properties /></Blob></Blobs></EnumerationResults>`)],
+      ["is cut off", () => new Response(`<?xml version="1.0"?><EnumerationResults><Blobs><Blob><Name>${old}`)],
       ["is that nothing exists", () => new Response(null, { status: 404 })],
       ["is no listing", () => new Response("<html>Sign in to the network</html>")],
     ])("deletes nothing when the answer about the protection %s", async (_name, listing) => {
@@ -1832,7 +1849,7 @@ describe("deletion journal tampering and binding guards", () => {
           }))].map(stored => stored.endsWith("/")
             ? `<BlobPrefix><Name>${stored}</Name></BlobPrefix>`
             : `<Blob><Name>${stored}</Name><Properties><Etag>${etags.get(`${container}/${stored}`) ?? '"x"'}</Etag></Properties></Blob>`)
-          return new Response(`<Blobs>${entries.join("")}</Blobs>`)
+          return new Response(`<EnumerationResults><Blobs>${entries.join("")}</Blobs><NextMarker /></EnumerationResults>`)
         }
         return undefined
       },

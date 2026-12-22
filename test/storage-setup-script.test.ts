@@ -29,7 +29,8 @@ function New-AzStorageAccountManagementPolicyRule { param($Name, $Action, $Filte
 function Set-AzStorageAccountManagementPolicy { param($ResourceGroupName, $StorageAccountName, [ValidateNotNull()][object[]]$Rule) $global:written = $Rule }
 function Invoke-Step { [CmdletBinding(SupportsShouldProcess)] param()
 $Immutable = $true; $ImmutableDays = 90; $VersionRetentionDays = 30; $BackupReaderAppId = ""; $immutablePolicies = [ordered]@{}
-$ResourceGroupName = "group"; $StorageAccountName = "account"; $policy = ${policy}
+$ResourceGroupName = "group"; $StorageAccountName = "account"
+function Get-TenuVaultLifecyclePolicy { ${policy} }
 ${step}
 }
 Invoke-Step
@@ -67,6 +68,8 @@ Invoke-Step
       expect(failed.error).toContain("could not be read")
       expect(failed.changes.filter((change) => change.startsWith("lifecycle"))).toEqual([])
       expect(run({ lifecycle: [{ Name: "other", Days: 7 }] }).changes).toContain("lifecycle 7 90")
+      // Added by someone else while the script ran.
+      expect(run({ lifecycleAppears: [{ Name: "other", Days: 7 }] }).changes).toContain("lifecycle 7 90")
     }, 60_000)
 
     it("finishes an ordinary setup that may not read lifecycle rules", () => {

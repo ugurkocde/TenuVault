@@ -5,6 +5,7 @@ $global:state = Get-Content -Raw $StatePath | ConvertFrom-Json
 $global:changes = [System.Collections.Generic.List[string]]::new()
 $global:looks = @{}
 $global:created = @()
+$global:lifecycleReads = 0
 function global:Get-Module { [pscustomobject]@{ Name = "Az"; Version = [version]"9.7.2" } }
 function global:Get-AzContext { [pscustomobject]@{ Subscription = [pscustomobject]@{ Name = "Contoso"; Id = "sub" } } }
 function global:Get-AzResourceGroup { [pscustomobject]@{ Location = "westeurope"; ResourceId = "/subscriptions/sub/resourceGroups/group" } }
@@ -17,6 +18,8 @@ function global:New-AzStorageAccount {
 }
 function global:Set-AzStorageAccount { $global:changes.Add("secure account") }
 function global:Get-AzStorageAccountManagementPolicy {
+    $global:lifecycleReads++
+    if ($global:state.lifecycleAppears -and $global:lifecycleReads -ge 2) { return [pscustomobject]@{ Rules = @($global:state.lifecycleAppears) } }
     if (-not $global:state.lifecycle) { return }
     if ($global:state.lifecycle -is [string]) {
         # What Az.Storage threw for an account without rules on 2026-12-22: an exception whose response has the status.

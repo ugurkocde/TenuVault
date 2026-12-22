@@ -3100,7 +3100,7 @@ export class BackupEngine {
         rules.days = await this.deps.containerPolicyDays?.(job.tenantId, job.storageAccountName, container, signal).catch(() => undefined)
         signal.throwIfAborted()
       }
-      if (rules) containerRules.set(container, rules)
+      if (rules && (!rules.timePolicy || rules.days !== undefined)) containerRules.set(container, rules)
       else containerRules.delete(container)
       return rules
     }

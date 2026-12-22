@@ -395,8 +395,8 @@ for (const azure of [false, true]) describe(azure ? "Azure emulator mixed runs" 
     await run(new Date("2026-11-17T12:00:01Z"))
     for (const id of halves) expect(await f.store.list(local, backupContainer(id), backupBlobName(`${id}/`))).toHaveLength(0)
   })
-  it.runIf(azure).each(["complete", "with warnings"].flatMap(state => (["legalHold", "timePolicy", "late 404"] as const).flatMap(rule =>
-    (rule === "late 404" ? ["large"] : ["ordinary", "large"]).map(held => [state, rule, held] as const))))("keeps both halves of a run that is %s during a %s on the %s container", async (state, rule, held) => {
+  it.runIf(azure).each(["complete", "with warnings"].flatMap(state => (["legalHold", "timePolicy", "late 404", "cut off listing"] as const).flatMap(rule =>
+    (rule === "late 404" || rule === "cut off listing" ? ["large"] : ["ordinary", "large"]).map(held => [state, rule, held] as const))))("keeps both halves of a run that is %s during a %s on the %s container", async (state, rule, held) => {
     undo = registerTestTypes([largeType])
     const f = await setup()
     const halves = ["backup-2026-11-01-000000", "backup-large-2026-11-01-000000"] as const
@@ -424,6 +424,13 @@ for (const azure of [false, true]) describe(azure ? "Azure emulator mixed runs" 
           : new Response("<html>Not found</html>", { status: 404, headers: { date: response.headers.get("date")! } })
       }
       const date = { date: new Date("2026-11-17T12:00:00Z").toUTCString() }
+      // Looks like an empty listing, which would say that the other half has no files left.
+      if (rule === "cut off listing") {
+        if (url.searchParams.has("include")) return new Response("<?xml version=\"1.0\"?><EnumerationResults><Blobs><Blob><Name>payload", { headers: date })
+        const held = containerProperties(url, method, { legalHold: true })
+        held?.headers.set("date", date.date)
+        return held ?? original(input, init)
+      }
       if (method === "DELETE") return new Response(null, { status: 409, headers: { ...date, "x-ms-error-code": rule === "legalHold" ? "BlobImmutableDueToLegalHold" : "BlobImmutableDueToPolicy" } })
       const properties = containerProperties(url, method, { [rule]: true })
       if (properties) { properties.headers.set("date", date.date); return properties }
@@ -438,7 +445,7 @@ for (const azure of [false, true]) describe(azure ? "Azure emulator mixed runs" 
     expect(await stored(), job.log.join("\n")).toEqual(before)
     const told = (text: string) => job.log.filter(line => line.includes(text)).length
     expect(told("whose length could not be read")).toBe(rule === "timePolicy" ? 1 : 0)
-    expect(told("did not report the protection of every file")).toBe(rule === "late 404" ? 1 : 0)
+    expect(told("did not report the protection of every file")).toBe(rule === "late 404" || rule === "cut off listing" ? 1 : 0)
     active = false
     await run(new Date("2026-11-17T12:00:01Z"))
     expect(await stored()).toEqual([0, 0])

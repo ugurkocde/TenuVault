@@ -81,6 +81,8 @@
     Enables blob versioning and creates a default time-based policy on intune-backups and
     intune-backups-large.
     Adds a lifecycle rule for previous blob versions based on the immutable policy period.
+    Microsoft documents that lifecycle rules do not delete blobs in an immutable container,
+    so expect to delete previous versions yourself once their protection has ended.
     Use new containers or ones that already support version-level immutability. The
     script creates the policy unlocked for testing. Lock it in Azure after verification.
 
@@ -290,13 +292,15 @@ if (-not $account) {
 }
 
 # Azure replaces all lifecycle rules at once, so rules that could not be read must not count as none.
-$policy = $null
-try {
-    $policy = Get-AzStorageAccountManagementPolicy -ResourceGroupName $ResourceGroupName -StorageAccountName $StorageAccountName -ErrorAction Stop
-} catch {
-    # Without these options the script never writes lifecycle rules, and only the Archive warning needs them.
-    if (($Immutable -or $BackupReaderAppId) -and "$($_.Exception.Response.StatusCode)" -ne "NotFound") { throw "The lifecycle rules of '$StorageAccountName' could not be read: $($_.Exception.Message) Run this script again." }
+function Get-TenuVaultLifecyclePolicy {
+    try {
+        return Get-AzStorageAccountManagementPolicy -ResourceGroupName $ResourceGroupName -StorageAccountName $StorageAccountName -ErrorAction Stop
+    } catch {
+        # Without these options the script never writes lifecycle rules, and only the Archive warning needs them.
+        if (($Immutable -or $BackupReaderAppId) -and "$($_.Exception.Response.StatusCode)" -ne "NotFound") { throw "The lifecycle rules of '$StorageAccountName' could not be read: $($_.Exception.Message) Run this script again." }
+    }
 }
+$policy = Get-TenuVaultLifecyclePolicy
 if (Test-TenuVaultBackupArchiveRisk -DefaultTier $account.AccessTier -Rules $policy.Rules) {
     Write-Warning "Archived backups cannot be read until rehydrated, which can take hours. Restore, drift and change reports that need those backups will fail. Use Hot, Cool or Cold and keep backup blobs out of Archive."
 }
@@ -541,6 +545,8 @@ if ($Immutable -or $BackupReaderAppId) {
     }
     # Only previous versions age out; current backups are never deleted by the lifecycle rule.
     $ruleName = "tenuvault-previous-versions"
+    # Read again right before writing, so a rule added while this script ran is kept.
+    $policy = Get-TenuVaultLifecyclePolicy
     $rules = @($policy.Rules | Where-Object { $_ -and $_.Name -ne $ruleName })
     $current = $policy.Rules | Where-Object { $_ -and $_.Name -eq $ruleName }
     if ($Immutable -and $current) {
@@ -583,7 +589,8 @@ Write-Host "  Region:           $($account.Location)"
 Write-Host "  Firewall:         $firewallText"
 if ($readerText) { Write-Host "  Backup Reader:    $readerText" }
 if (($Immutable -or $BackupReaderAppId) -and -not $WhatIfPreference) {
-    Write-Host "  Blob versioning:   enabled; previous backup versions are eligible for lifecycle cleanup after $previousVersionDays days"
+    Write-Host "  Blob versioning:   enabled; lifecycle rule for previous backup versions older than $previousVersionDays days"
+    if ($Immutable) { Write-Host "                     Azure may not apply it to immutable containers. Review the stored versions after their protection has ended." }
 }
 foreach ($container in $immutablePolicies.Keys) {
     $immutablePolicy = $immutablePolicies[$container]

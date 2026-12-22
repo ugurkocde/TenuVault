@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process"
+import { containerProperties } from "./fixtures/container-properties"
 import { createHash, randomBytes } from "node:crypto"
 import { existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs"
 import * as fsPromises from "node:fs/promises"
@@ -2074,7 +2075,7 @@ describe("round 8 findings", () => {
           }
           return withServerDate(new Response(`<?xml version="1.0" encoding="utf-8"?><EnumerationResults><Blobs>${items.join("")}</Blobs><NextMarker /></EnumerationResults>`, { status: 200, headers: { "content-type": "application/xml" } }), NOW)
         }
-        return withServerDate(new Response(null, { status: 200 }), NOW)
+        return withServerDate(containerProperties(url, method) ?? new Response(null, { status: 200 }), NOW)
       }
       if (method === "PUT" && url.searchParams.get("comp") === "lease") {
         const action = req.headers.get("x-ms-lease-action")
