@@ -3,8 +3,23 @@ import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
 import starlightLinksValidator from 'starlight-links-validator';
 import starlightLlmsTxt from 'starlight-llms-txt';
+import { rehypeHeadingIds } from '@astrojs/markdown-remark';
 import rehypeTableWrap from './src/plugins/rehype-table-wrap.mjs';
+import rehypeWalkthroughs from './src/plugins/rehype-walkthroughs.mjs';
 import remarkFaq from './src/plugins/remark-faq.mjs';
+
+// Remove remarkNightly from remarkPlugins when 0.7.0 is stable. The markers then render as comments.
+function remarkNightly() {
+	return (tree) => {
+		for (const [index, node] of tree.children.entries()) {
+			if (node.type !== 'html' || node.value.trim() !== '<!-- nightly-0.7 -->') continue;
+			tree.children[index] = {
+				type: 'paragraph',
+				children: [{ type: 'text', value: 'Available in TenuVault 0.7.0. Until 0.7.0 is released as stable, it is in nightly builds only.' }],
+			};
+		}
+	};
+}
 
 export default defineConfig({
 	site: 'https://docs.tenuvault.com',
@@ -12,8 +27,9 @@ export default defineConfig({
 	// Vercel redirects / in vercel.json; this keeps local preview and other hosts in sync.
 	redirects: { '/': '/getting-started/', '/sync': '/copy-to-tenants/' },
 	markdown: {
-		remarkPlugins: [remarkFaq],
-		rehypePlugins: [rehypeTableWrap],
+		remarkPlugins: [remarkFaq, remarkNightly],
+		// Heading ids first, so section walkthroughs can find their heading.
+		rehypePlugins: [rehypeHeadingIds, rehypeTableWrap, rehypeWalkthroughs],
 	},
 	integrations: [
 		starlight({
@@ -31,12 +47,9 @@ export default defineConfig({
 				{ tag: 'link', attrs: { rel: 'apple-touch-icon', href: '/apple-touch-icon.png' } },
 				{ tag: 'meta', attrs: { name: 'theme-color', content: '#fdfcfb', media: '(prefers-color-scheme: light)' } },
 				{ tag: 'meta', attrs: { name: 'theme-color', content: '#111010', media: '(prefers-color-scheme: dark)' } },
-				{ tag: 'meta', attrs: { property: 'og:image', content: 'https://docs.tenuvault.com/og-image.png' } },
-				{ tag: 'meta', attrs: { property: 'og:image:width', content: '1200' } },
-				{ tag: 'meta', attrs: { property: 'og:image:height', content: '630' } },
-				{ tag: 'meta', attrs: { property: 'og:image:alt', content: 'TenuVault Desktop: OpenIntuneBaseline, backup, restore and drift detection for Windows and macOS' } },
+				// og:image, twitter:image, twitter:title and twitter:description are set per page in
+				// src/components/Head.astro, pointing at the card from src/pages/og/[...slug].png.ts.
 				{ tag: 'meta', attrs: { name: 'twitter:card', content: 'summary_large_image' } },
-				{ tag: 'meta', attrs: { name: 'twitter:image', content: 'https://docs.tenuvault.com/og-image.png' } },
 				// Plausible, served through the first-party paths rewritten in vercel.json so ad blockers
 				// that block plausible.io do not drop docs visits. The site specific script for tenuvault.com
 				// (subdomains share it) reads the event endpoint from init, so the snippet is two tags.
@@ -102,6 +115,7 @@ export default defineConfig({
 						'- History: the first versions of TenuVault were a free PowerShell script and a hosted web portal. TenuVault Desktop, released in October 2026, is the current product for new users; the web portal remains available for existing users. TenuVault TUI, an earlier terminal app, is no longer developed; TenuVault Desktop is a graphical app, not a command-line tool. This documentation covers TenuVault Desktop only.',
 						'- Sign-in: delegated sign-in with the admin\'s own account through an app registration in the customer\'s tenant (a public client with no secret). MFA and Conditional Access apply, and changes are attributed to the admin in the Intune and Entra audit logs.',
 						'- Storage: backups are kept on the device (a local folder or a network share) on every plan, or in the customer\'s own Azure storage account on Pro and MSP. Backups are never sent to a TenuVault server.',
+						'- Local MCP is optional on Pro, Pro trial and MSP. It starts read-only for selected tenants. Clients using cloud models send tool results outside the Microsoft tenant to their AI providers.',
 						'- Encryption: backups on the device are encrypted with AES-256-GCM, with a key protected by Windows DPAPI or the macOS Keychain; a recovery key lets them be read on another device. Backups in Azure are stored as plain JSON, protected by Azure encryption at rest and the customer\'s Azure role assignments, so every admin with access shares the same backups.',
 						'- Plans: Community is free for one tenant and needs no license key (manual and weekly scheduled backups, backup history up to 30 days, restore one item as a copy). Pro covers 2 tenants and adds daily schedules, Azure storage, history from 7 to 365 days or forever, bulk restore, replace in place and assignment restore. MSP covers the subscribed number of tenants (new subscriptions include 5) and adds the cross tenant dashboard and actions across several tenants. Every newly connected tenant starts a 14 day Pro trial automatically, with no card and no email, and the trial can be extended once; each tenant can be active on up to 5 installations.',
 						'- Product overview: [Intune backup with TenuVault](https://www.tenuvault.com/intune-backup). Plans and prices: [TenuVault pricing](https://www.tenuvault.com/pricing).',
@@ -124,6 +138,7 @@ export default defineConfig({
 						{ label: 'Create a storage account', slug: 'getting-started/create-storage-account' },
 						{ label: 'Run your first backup', slug: 'getting-started/first-backup' },
 						{ label: 'Work with other admins in one tenant', slug: 'getting-started/multiple-admins' },
+						{ label: 'App sign-in without an administrator session', slug: 'getting-started/app-sign-in' },
 					],
 				},
 				{
@@ -146,6 +161,7 @@ export default defineConfig({
 							items: [
 								{ label: 'Overview', slug: 'backups' },
 								{ label: 'What gets backed up', slug: 'backups/coverage' },
+								{ label: 'Intune admin center coverage', slug: 'backups/admin-center-coverage' },
 								{ label: 'Schedule backups', slug: 'backups/schedules' },
 								{ label: 'Cloud backups in Azure', slug: 'backups/cloud' },
 								{ label: 'Backup storage and retention', slug: 'backups/storage' },
@@ -174,17 +190,27 @@ export default defineConfig({
 								{ label: 'Intune', slug: 'restore/intune' },
 								{ label: 'Multi Admin Approval', slug: 'restore/multi-admin-approval' },
 								{ label: 'Disaster recovery', slug: 'restore/disaster-recovery' },
+								{ label: 'Run a recovery drill', slug: 'restore/recovery-drill' },
 							],
 						},
 						{ label: 'Drift detection', slug: 'drift' },
 						{ label: 'Change reports', slug: 'reports' },
 						{ label: 'Audit log', slug: 'audit-log' },
+						{
+							label: 'Local MCP',
+							collapsed: true,
+							items: [
+								{ label: 'Connect an AI client', slug: 'mcp' },
+								{ label: 'Clients and troubleshooting', slug: 'mcp/clients' },
+							],
+						},
 						{ label: 'Governance', slug: 'governance' },
 						{ label: 'Changes', slug: 'changes' },
 						{ label: 'Copy to Tenants', slug: 'copy-to-tenants' },
 						{ label: 'Operations', slug: 'operations' },
 						{ label: 'Alerts', slug: 'notifications' },
 						{ label: 'OpenIntuneBaseline', slug: 'baselines/quick-start' },
+						{ label: 'Settings Explorer', slug: 'baselines/settings-explorer' },
 						{ label: 'My baselines', slug: 'baselines/custom-baselines' },
 						{ label: 'Framework coverage', slug: 'baselines/frameworks' },
 						{ label: 'CIS Benchmarks', slug: 'baselines/cis-benchmarks' },

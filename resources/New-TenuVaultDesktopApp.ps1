@@ -64,6 +64,15 @@
     recipients. Without it, email channels fail with a Graph permission error while
     webhook and Teams channels keep working. Off by default.
 
+.PARAMETER IncludeGroupRestore
+    When set, requests Group.ReadWrite.All to recreate missing Entra groups and
+    Policy.Read.All to check Conditional Access before restoring members. Off by default.
+
+.PARAMETER IncludeUserRestore
+    For TenuVault lab builds only: release builds do not use this permission. When set, also
+    requests the delegated User.DeleteRestore.All permission to restore deleted users from the
+    Entra recycle bin in a lab build. Off by default.
+
 .PARAMETER IncludeAuditLog
     When set, also requests the delegated AuditLog.Read.All permission, so notification
     change watching can read Conditional Access, named location and authentication strength
@@ -111,6 +120,8 @@ param(
     [switch]$IncludeGroupRead,
     [switch]$IncludeNotifications,
     [switch]$IncludeAuditLog,
+    [switch]$IncludeGroupRestore,
+    [switch]$IncludeUserRestore,
     [switch]$IncludeConditionalAccessRestore,
     [switch]$UseDeviceCode
 )
@@ -144,6 +155,7 @@ $permissionTable = @(
     @{ Service = 'Intune'; Area = 'Apps'; OptIn = $false; Backup = @('DeviceManagementApps.Read.All', 'DeviceManagementConfiguration.Read.All'); Restore = @('DeviceManagementApps.ReadWrite.All', 'DeviceManagementConfiguration.ReadWrite.All') }
     @{ Service = 'Intune'; Area = 'Enrollment'; OptIn = $false; Backup = @('DeviceManagementServiceConfig.Read.All'); Restore = @('DeviceManagementServiceConfig.ReadWrite.All') }
     @{ Service = 'Intune'; Area = 'Scripts'; OptIn = $false; Backup = @('DeviceManagementScripts.Read.All'); Restore = @('DeviceManagementScripts.ReadWrite.All') }
+    @{ Service = 'Intune'; Area = 'Connectors'; OptIn = $false; Backup = @('DeviceManagementServiceConfig.Read.All', 'DeviceManagementConfiguration.Read.All'); Restore = @('DeviceManagementServiceConfig.ReadWrite.All', 'DeviceManagementConfiguration.ReadWrite.All') }
     @{ Service = 'Intune'; Area = 'Roles'; OptIn = $false; Backup = @('DeviceManagementRBAC.Read.All'); Restore = @('DeviceManagementRBAC.ReadWrite.All') }
     @{ Service = 'Intune'; Area = 'Devices'; OptIn = $false; Backup = @('DeviceManagementManagedDevices.Read.All'); Restore = @('DeviceManagementManagedDevices.Read.All') }
     @{ Service = 'Entra'; Area = 'TenantSettings'; OptIn = $false; Backup = @('Policy.Read.All'); Restore = @('Policy.Read.All') }
@@ -450,6 +462,13 @@ if ($IncludeNotifications) {
     # Reading other members' mail and userType needs their basic profile properties.
     $optional += "User.Read.All"
 }
+if ($IncludeGroupRestore) {
+    $optional += "Group.ReadWrite.All"
+    $optional += "Policy.Read.All"
+}
+if ($IncludeUserRestore) { Write-Warning "-IncludeUserRestore is for TenuVault lab builds only. Leave this switch off when running a release build." }
+if ($IncludeUserRestore) { $optional += "User.DeleteRestore.All" }
+
 foreach ($name in $optional) { if ($resources[0].Scopes -notcontains $name) { $resources[0].Scopes += $name } }
 
 $requiredResourceAccess = @()
@@ -478,6 +497,7 @@ try {
     $app = Invoke-Graph POST '/applications' @{
         displayName = $DisplayName
         signInAudience = 'AzureADMyOrg'
+        groupMembershipClaims = 'DirectoryRole'
         requiredResourceAccess = $requiredResourceAccess
         notes = 'Used by the TenuVault desktop app. Delegated permissions only, no credentials.'
         publicClient = @{ redirectUris = @('http://localhost') }

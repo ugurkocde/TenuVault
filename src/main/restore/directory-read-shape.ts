@@ -10,7 +10,7 @@ const jsonContent = (response: Response) => /^application\/(?:[\w.+-]+\+)?json(?
 /** Only a structured Graph not-found response on an optional object lookup proves absence. */
 export async function directoryReadAbsent(response: Response, url: URL): Promise<null> {
   const path = url.pathname.replace(/^\/(?:v1\.0|beta)\//, "")
-  const optional = /^(?:(?:users|groups|applications|servicePrincipals|directory\/deletedItems)\/[^/]+|(?:users|groups|applications|servicePrincipals)\/[^/]+\/(?:manager|(?:members|owners)\/[^/]+)(?:\/\$ref)?)$/.test(path)
+  const optional = /^(?:(?:users|groups|applications|servicePrincipals|devices|directory\/deletedItems)\/[^/]+|(?:users|groups|applications|servicePrincipals)\/[^/]+\/(?:manager|(?:members|owners)\/[^/]+)(?:\/\$ref)?)$/.test(path)
   if (!optional || !jsonContent(response) || !isGuid(response.headers.get("request-id"))) throw new DirectoryReadDeferredError()
   let value: unknown
   try { value = await response.json() } catch { throw new DirectoryReadDeferredError() }
@@ -24,8 +24,8 @@ export function directoryReadShape(value: unknown, url: URL): Item {
   const path = url.pathname.replace(/^\/(?:v1\.0|beta)\//, "")
   const selected = (url.searchParams.get("$select") ?? "").split(",").filter(Boolean)
   const appRoles = /\/appRoleAssignments$/.test(path)
-  const relationship = /\/(?:members|owners|memberOf|appRoleAssignments)(?:\/\$ref)?$/.test(path)
-  const collection = relationship || /^(?:users|groups|applications|servicePrincipals|oauth2PermissionGrants|identity\/conditionalAccess\/policies|roleManagement\/directory\/roleAssignments|me\/transitiveMemberOf\/microsoft.graph.group)$/.test(path)
+  const relationship = /\/(?:members|owners|memberOf|transitiveMemberOf|appRoleAssignments)(?:\/\$ref)?$/.test(path)
+  const collection = relationship || /^(?:users|groups|applications|servicePrincipals|oauth2PermissionGrants|identity\/conditionalAccess\/policies|roleManagement\/directory\/(?:roleAssignments|roleEligibilitySchedules)|me\/transitiveMemberOf\/microsoft.graph.group)$/.test(path)
   if (collection) {
     if (path === "identity/conditionalAccess/policies" && Object.hasOwn(value, "@odata.context")) {
       let context: URL
@@ -76,4 +76,16 @@ export function directoryWorkloadOnly(policy: Item): boolean {
   const filter = clients.servicePrincipalFilter
   if (filter != null && (!object(filter) || !["include", "exclude"].includes(String(filter.mode)) || typeof filter.rule !== "string" || !filter.rule.trim())) return false
   return clients.includeServicePrincipals.length > 0 || object(filter)
+}
+
+/** Both directory and assigned-group restores require complete group targeting. */
+export function conditionalAccessGroups(policy: Item) {
+  if (directoryWorkloadOnly(policy)) return { included: [], excluded: [] }
+  const users = (policy.conditions as Item | undefined)?.users as Item | undefined
+  if (!users || !Array.isArray(users.includeGroups) || !Array.isArray(users.excludeGroups)
+    || [...users.includeGroups, ...users.excludeGroups].some(id => !isGuid(id))) throw new DirectoryReadDeferredError()
+  return {
+    included: (users.includeGroups as string[]).map(id => id.toLowerCase()),
+    excluded: (users.excludeGroups as string[]).map(id => id.toLowerCase()),
+  }
 }

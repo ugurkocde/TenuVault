@@ -13,6 +13,10 @@
  * started by a Release run or by hand, counts. Of those, the newest run decides: it must have
  * finished with success and its result artifact must name exactly this commit as verified.
  * Statuses of other workflows, branches, events or accounts are ignored. Any API error fails.
+ *
+ * The app sign-in test runs on the maintainer's own computers (scripts/app-sign-in-e2e), so its
+ * status comes from the repository owner instead of a run. A failure refuses the release. Without a
+ * result the release only gets a warning: those computers may be off.
  */
 import { execFileSync } from "node:child_process"
 import { mkdtempSync, readFileSync, rmSync } from "node:fs"
@@ -20,6 +24,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 export const STATUS_CONTEXT = "Nightly verification"
+export const APP_SIGN_IN_CONTEXT = "App sign-in end to end"
 export const STATUS_CREATOR = "github-actions[bot]"
 export const WORKFLOW_PATH = ".github/workflows/nightly-verification.yml"
 export const RESULT_ARTIFACT = "nightly-verification-result"
@@ -84,6 +89,17 @@ export async function verificationProblems({ statuses, repository, sha, getRun, 
   return [`${short} has no nightly verification from main. Run it for the commit's nightly: gh workflow run nightly-verification.yml -f tag=<nightly tag>.`]
 }
 
+/** What the app sign-in test says about a commit: { problem } refuses the release, { warning } does not. */
+export function appSignInResult(statuses, repository, sha) {
+  const short = sha.slice(0, 7)
+  const owner = repository.split("/")[0].toLowerCase()
+  // GitHub lists the newest status first.
+  const latest = statuses.find((status) => status.context === APP_SIGN_IN_CONTEXT && status.creator?.login?.toLowerCase() === owner)
+  if (latest?.state === "success") return {}
+  if (latest?.state === "failure") return { problem: `${short}: the app sign-in test failed (${latest.description ?? "no details"}). Fix it, or rerun the test (scripts/app-sign-in-e2e/README.md).` }
+  return { warning: `${short} has no result of the app sign-in test${latest ? ` (${latest.state}: ${latest.description ?? "no details"})` : ""}. App sign-in is not verified end to end for this release.` }
+}
+
 async function api(path, token) {
   const response = await fetch(`https://api.github.com/${path}`, {
     headers: { Accept: "application/vnd.github+json", Authorization: `Bearer ${token}`, "X-GitHub-Api-Version": "2022-11-28" },
@@ -124,13 +140,17 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   }
   let problems
   try {
+    const statuses = await commitStatuses(repository, sha, token)
     problems = await verificationProblems({
-      statuses: await commitStatuses(repository, sha, token),
+      statuses,
       repository,
       sha,
       getRun: (id) => api(`repos/${repository}/actions/runs/${id}`, token),
       getResult: async (id) => resultOf(repository, id),
     })
+    const { problem, warning } = appSignInResult(statuses, repository, sha)
+    if (problem) problems.push(problem)
+    if (warning) console.log(`::warning::${warning}`)
   } catch (error) {
     problems = [`The nightly verification of ${sha.slice(0, 7)} could not be checked: ${error instanceof Error ? error.message : String(error)}`]
   }

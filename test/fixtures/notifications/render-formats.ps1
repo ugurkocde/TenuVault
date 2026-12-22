@@ -31,17 +31,17 @@ $fixture = ConvertFrom-TvJson (Get-Content $FixturePath -Raw -Encoding UTF8)
 if ($Headers) {
     $envelope = $fixture.cases[0].envelope
     $setups = @(
-        @{ name = "legacy"; secret = "s3cret"; preset = ""; headerName = ""; sign = $false },
-        @{ name = "splunk"; secret = "hec-token"; preset = "splunk-raw"; headerName = "Authorization"; sign = $false },
-        @{ name = "datadog-signed"; secret = "dd-key"; preset = "datadog"; headerName = "DD-API-KEY"; sign = $true },
-        @{ name = "sumo"; secret = "ignored"; preset = "sumo"; headerName = "X-Key"; sign = $true },
-        @{ name = "none"; secret = ""; preset = ""; headerName = ""; sign = $false },
-        @{ name = "forbidden"; secret = "s"; preset = ""; headerName = "Content-Type"; sign = $false },
-        @{ name = "spaces"; secret = "s"; preset = ""; headerName = "X Key"; sign = $false }
+        @{ name = "legacy"; secret = "s3cret"; preset = ""; headerName = "" },
+        @{ name = "splunk"; secret = "hec-token"; preset = "splunk-raw"; headerName = "Authorization" },
+        @{ name = "datadog"; secret = "dd-key"; preset = "datadog"; headerName = "DD-API-KEY" },
+        @{ name = "sumo"; secret = "ignored"; preset = "sumo"; headerName = "X-Key" },
+        @{ name = "none"; secret = ""; preset = ""; headerName = "" },
+        @{ name = "forbidden"; secret = "s"; preset = ""; headerName = "Content-Type" },
+        @{ name = "spaces"; secret = "s"; preset = ""; headerName = "X Key" }
     )
     foreach ($setup in $setups) {
         try {
-            $result = Get-TvWebhookHeaders -Envelope $envelope -Body "BODY" -Secret $setup.secret -Preset $setup.preset -HeaderName $setup.headerName -SignRequests $setup.sign -Timestamp 1792198800
+            $result = Get-TvWebhookHeaders -Envelope $envelope -Body "BODY" -Secret $setup.secret -Preset $setup.preset -HeaderName $setup.headerName -Timestamp 1792198800
             Write-Output (@{ name = $setup.name; headers = $result } | ConvertTo-Json -Compress)
         } catch {
             Write-Output (@{ name = $setup.name; error = $_.Exception.Message } | ConvertTo-Json -Compress)

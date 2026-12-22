@@ -884,3 +884,8 @@ button.sl-menu-button:has(~ :popover-open),
 	line-height: 1.6;
 	color: var(--sl-color-gray-2);
 }
+
+/* A walkthrough placed under a section heading by src/plugins/rehype-walkthroughs.mjs. */
+.sl-markdown-content .section-walkthrough {
+	margin-block: 1rem 1.5rem;
+}

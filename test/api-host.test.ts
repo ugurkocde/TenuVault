@@ -3,7 +3,8 @@ import { ApiHost, DOWNLOAD_CANCELLED_HEADER, MAX_IPC_BODY_BYTES, routesFromGlob,
 import { NextResponse, type NextRequest } from "../src/main/api/next-server-shim"
 import { saveArchiveResponse } from "../src/main/backup/large-archive"
 import { localRoutesRunning, routeUsesLocalStorage } from "../src/main/storage/blob-emulator"
-import { mkdtemp, readFile, rm } from "node:fs/promises"
+import { labDownloadDestination } from "../src/main/backup/lab-download"
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -41,6 +42,25 @@ describe("ApiHost", () => {
     const response = await host.handleIpc({ method: "GET", path: "/api/echo", headers: {} })
     expect(Array.from(response.body)).toEqual([0x50, 0x4b, 0x03, 0x04])
     expect(response.headers["content-type"]).toBe("application/zip")
+  })
+
+  it("returns new-filename guidance through IPC when a lab TAR already exists", async () => {
+    const folder = await mkdtemp(join(tmpdir(), "tv-lab-save-"))
+    const destination = join(folder, "backup.tar")
+    try {
+      await writeFile(destination, "original")
+      const host = new ApiHost({
+        routes: { "/api/download-backup": { POST: () => new Response("replacement", { headers: { "content-type": "application/x-tar" } }) } },
+        saveDownload: response => saveArchiveResponse(response, async () => ({ canceled: false, filePath: destination }),
+          (path, body) => labDownloadDestination(path, () => {})(body)),
+      })
+      const response = await host.handleIpc({ method: "POST", path: "/api/download-backup", headers: {} })
+      expect(response.status).toBe(409)
+      const message = JSON.parse(new TextDecoder().decode(response.body)).error
+      expect(message).toContain("new filename")
+      expect(message).not.toContain(folder)
+      expect(await readFile(destination, "utf8")).toBe("original")
+    } finally { await rm(folder, { recursive: true, force: true }) }
   })
 
   it.each(["saved", "cancelled", "failed"])("holds the local folder guard through a %s archive save", async outcome => {

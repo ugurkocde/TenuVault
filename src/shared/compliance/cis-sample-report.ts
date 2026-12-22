@@ -4,6 +4,7 @@ import type { CisException } from "../frameworks/cis-exceptions"
 import type { PackRecommendation } from "../frameworks/cis-recommendations"
 import type { Assessment, BaselinePolicy, Finding, Json, RecordJson } from "../frameworks/policies"
 import type { AssignmentEvidence } from "../frameworks/evidence"
+import { say } from "../localize"
 import { generateCisReadinessPDF, type CisReportContext, type CisSamplePresentation } from "./report-pdf"
 
 /**
@@ -22,7 +23,13 @@ export const CIS_SAMPLE_MARKER = "SAMPLE DATA"
 export const CIS_SAMPLE_TITLE = "Sample CIS readiness report"
 export const CIS_SAMPLE_NOTE = "Sample data: a fictional tenant and fictional results, with placeholder recommendation titles and text. This is not a real assessment and not CIS content."
 export const CIS_SAMPLE_FILE_NAME = "TenuVault sample CIS readiness report (sample data).pdf"
-export const CIS_SAMPLE_PRESENTATION: CisSamplePresentation = { title: CIS_SAMPLE_TITLE, marker: CIS_SAMPLE_MARKER, note: CIS_SAMPLE_NOTE }
+
+/** The texts above in the language of the interface. The synthetic content stays English, as CIS content does in a real report. */
+const samplePresentation = (): CisSamplePresentation => ({
+  title: say("Sample CIS readiness report"),
+  marker: say("SAMPLE DATA"),
+  note: say("Sample data: a fictional tenant and fictional results, with placeholder recommendation titles and text. This is not a real assessment and not CIS content."),
+})
 
 // Certified at both Levels, so the sample never shows an uncertified Level.
 const BENCHMARK = "mac-os-26"
@@ -126,5 +133,5 @@ export const CIS_SAMPLE_CONTEXT: CisReportContext = { exportedAt: ASSESSED_AT, t
 
 /** The sample report as PDF bytes, in the default TenuVault design: it describes no tenant, so no branding applies. */
 export function generateCisSampleReportPDF(): Uint8Array<ArrayBuffer> {
-  return generateCisReadinessPDF(cisSampleSummary(), CIS_SAMPLE_CONTEXT, undefined, CIS_SAMPLE_PRESENTATION)
+  return generateCisReadinessPDF(cisSampleSummary(), CIS_SAMPLE_CONTEXT, undefined, samplePresentation())
 }

@@ -29,6 +29,8 @@ const state = vi.hoisted(() => ({
   tenantsLoaded: true,
   tenants: [] as { credentials?: { tenantId?: string } }[],
   storageChoice: null as unknown,
+  hostedOnboarding: vi.fn(),
+  useDifferentSetup: vi.fn(),
   checkNewTenant: vi.fn(async (): Promise<unknown> => undefined),
   addTenant: vi.fn(),
   trialAction: vi.fn(async () => undefined),
@@ -59,6 +61,7 @@ vi.mock("../../src/renderer/lib/bridge", () => ({
     preferences: { get: async () => ({ firstBackupNoteSeen: true }) },
     schedules: { list: async () => [] },
     backups: { settings: async () => ({ recoveryExported: true }) },
+    hostedSettings: { onboarding: state.hostedOnboarding, useDifferentSetup: state.useDifferentSetup },
     app: { openExternal: state.openExternal },
     settingsTransfer: { preview: state.transferPreview, import: state.transferImport },
     diagnostics: { record: state.record, status: async () => state.diagnostics, reminderShown: async () => undefined, consent: async () => state.diagnostics, decline: async () => state.diagnostics },
@@ -123,6 +126,7 @@ beforeEach(() => {
   state.tenants = []
   state.tenantsLoaded = true
   state.storageChoice = null
+  state.hostedOnboarding.mockReset().mockResolvedValue({})
   state.license = null
   state.activeJobs = []
   state.diagnostics = { state: "ineligible", policy: false, reminder: { setup: false, signin: false } }
@@ -229,29 +233,59 @@ describe("setupCommand", () => {
 
 describe("onboarding draft", () => {
   it("keeps progress and drops an empty or broken draft", async () => {
-    saveOnboardingDraft({ step: 1, tenant: TENANT, clientId: CLIENT, displayName: "Contoso", account: null })
+    saveOnboardingDraft({ method: "ownApp", step: 1, tenant: TENANT, clientId: CLIENT, displayName: "Contoso", account: null })
     await flush()
-    expect(loadOnboardingDraft()).toMatchObject({ step: 1, tenant: TENANT, clientId: CLIENT, displayName: "Contoso", account: null })
-    saveOnboardingDraft({ step: -2, tenant: "", clientId: "", displayName: "", account: null })
+    expect(loadOnboardingDraft()).toMatchObject({ method: "ownApp", step: 1, tenant: TENANT, clientId: CLIENT, displayName: "Contoso", account: null })
+    saveOnboardingDraft({ method: "ownApp", step: -2, tenant: "", clientId: "", displayName: "", account: null })
     await flush()
     expect(state.store.has(DRAFT_KEY)).toBe(false)
     state.store.set(DRAFT_KEY, "{not json")
     expect(loadOnboardingDraft()).toBeNull()
     // The storage step needs a sign-in; without one setup resumes at the sign-in.
-    state.store.set(DRAFT_KEY, JSON.stringify({ step: 2, tenant: TENANT }))
+    state.store.set(DRAFT_KEY, JSON.stringify({ method: "ownApp", savedAt: Date.now(), step: 2, tenant: TENANT }))
     expect(loadOnboardingDraft()?.step).toBe(1)
+  })
+
+  it.each(["method", "savedAt"])("keeps only services when the draft is missing %s", missing => {
+    const draft: Record<string, unknown> = {
+      method: "ownApp", savedAt: Date.now(), step: 1, tenant: TENANT, clientId: CLIENT,
+      displayName: "Contoso", services: { entra: { access: "backup" } },
+    }
+    delete draft[missing]
+    state.store.set(DRAFT_KEY, JSON.stringify(draft))
+    expect(loadOnboardingDraft()).toMatchObject({
+      step: -2, tenant: "", clientId: "", displayName: "", account: null, services: { entra: { access: "backup" } },
+    })
+  })
+
+  it.each([-PENDING_SIGN_IN_MAX_AGE_MS - 1, 60_000])("discards drafts with invalid age (offset %s)", offset => {
+    state.store.set(DRAFT_KEY, JSON.stringify({
+      method: "ownApp", savedAt: Date.now() + offset, step: 1, tenant: TENANT, clientId: CLIENT,
+    }))
+    expect(loadOnboardingDraft()).toBeNull()
+  })
+
+  it("round-trips the TenuVault app method without retaining registration or sign-in details", async () => {
+    saveOnboardingDraft({
+      method: "tenuvaultApp", step: 4, tenant: TENANT, clientId: CLIENT, displayName: "Contoso",
+      account: { tenantId: TENANT, clientId: CLIENT, username: "admin" },
+    })
+    await flush()
+    const expected = { method: "tenuvaultApp", step: 1, tenant: "", clientId: "", displayName: "", account: null }
+    expect(JSON.parse(state.store.get(DRAFT_KEY)!)).toMatchObject(expected)
+    expect(loadOnboardingDraft()).toMatchObject(expected)
   })
 
   it("counts a sign-in's age from when it was first saved, and drops it after three days", async () => {
     const account = { tenantId: TENANT, clientId: CLIENT, username: "admin" }
     const signedInAt = () => JSON.parse(state.store.get(DRAFT_KEY)!).signedInAt
     const now = vi.spyOn(Date, "now").mockReturnValue(1_000)
-    saveOnboardingDraft({ step: 2, tenant: TENANT, clientId: CLIENT, displayName: "", account })
+    saveOnboardingDraft({ method: "ownApp", step: 2, tenant: TENANT, clientId: CLIENT, displayName: "", account })
     await flush()
     expect(signedInAt()).toBe(1_000)
     // Opening the setup again saves again; that does not extend the sign-in.
     now.mockReturnValue(2_000)
-    saveOnboardingDraft({ step: 2, tenant: TENANT, clientId: CLIENT, displayName: "Contoso", account })
+    saveOnboardingDraft({ method: "ownApp", step: 2, tenant: TENANT, clientId: CLIENT, displayName: "Contoso", account })
     await flush()
     expect(signedInAt()).toBe(1_000)
     expect(pendingSignInTenant(1_000 + PENDING_SIGN_IN_MAX_AGE_MS - 1)).toBe(TENANT.toLowerCase())
@@ -260,13 +294,13 @@ describe("onboarding draft", () => {
     expect(pendingSignInTenant()).toBeNull()
     expect(loadOnboardingDraft()).toMatchObject({ step: 1, account: null })
     // A sign-in to another tenant starts its own time.
-    saveOnboardingDraft({ step: 2, tenant: "other", clientId: CLIENT, displayName: "", account: { ...account, tenantId: "other" } })
+    saveOnboardingDraft({ method: "ownApp", step: 2, tenant: "other", clientId: CLIENT, displayName: "", account: { ...account, tenantId: "other" } })
     await flush()
     expect(signedInAt()).toBe(1_000 + PENDING_SIGN_IN_MAX_AGE_MS)
     // Setup left open past three days: saving the same sign-in again does not renew it.
     const other = { ...account, tenantId: "other" }
     now.mockReturnValue(1_000 + 2 * PENDING_SIGN_IN_MAX_AGE_MS)
-    saveOnboardingDraft({ step: 1, tenant: "other", clientId: CLIENT, displayName: "", account: other })
+    saveOnboardingDraft({ method: "ownApp", step: 1, tenant: "other", clientId: CLIENT, displayName: "", account: other })
     await flush()
     expect(signedInAt()).toBe(1_000 + PENDING_SIGN_IN_MAX_AGE_MS)
     expect(pendingSignInTenant()).toBeNull()
@@ -279,18 +313,39 @@ describe("onboarding draft", () => {
 
 describe("OnboardingPage", () => {
   it("resumes at the sign-in with the IDs entered before the restart", async () => {
-    state.store.set(DRAFT_KEY, JSON.stringify({ step: 1, tenant: TENANT, clientId: CLIENT, displayName: "", account: null }))
+    state.store.set(DRAFT_KEY, JSON.stringify({ method: "ownApp", savedAt: Date.now(), step: 1, tenant: TENANT, clientId: CLIENT, displayName: "", account: null }))
     const container = await render(createElement(OnboardingPage))
     expect(container.textContent).toContain("Welcome back.")
+    expect(container.textContent).toContain(`Continuing setup for tenant ${TENANT} with app registration ${CLIENT}.`)
+    expect(button(container, "Start over")).toBeTruthy()
     expect(container.querySelector<HTMLInputElement>("#tenant")!.value).toBe(TENANT)
     expect(container.querySelector('[aria-current="step"]')?.textContent).toContain("Connect")
     // No tenant yet: there is no dashboard to go back to.
     expect(container.textContent).not.toContain("Back to dashboard")
   })
 
+  it("clears the resumed draft when starting over", async () => {
+    state.store.set(DRAFT_KEY, JSON.stringify({ method: "ownApp", savedAt: Date.now(), step: 1, tenant: TENANT, clientId: CLIENT }))
+    const container = await render(createElement(OnboardingPage))
+    await act(async () => { button(container, "Start over")!.click() })
+    await flush()
+    expect(container.textContent).toContain("How do you want to connect?")
+    expect(container.textContent).not.toContain("Welcome back.")
+    expect(state.store.has(DRAFT_KEY)).toBe(false)
+  })
+
+  it.each([true, false])("resumes the TenuVault app only when available (%s)", async available => {
+    state.tenuvaultAppAvailable.mockResolvedValue(available)
+    state.store.set(DRAFT_KEY, JSON.stringify({ method: "tenuvaultApp", savedAt: Date.now(), step: 1, tenant: TENANT, clientId: CLIENT }))
+    const container = await render(createElement(OnboardingPage), false)
+    expect(container.querySelector("#clientId")).toBeNull()
+    expect(container.textContent).toContain(available ? "Welcome back." : "How do you want to connect?")
+    if (!available) expect(container.textContent).toContain("Connect with your own app registration to continue.")
+  })
+
   it("resumes at storage while the sign-in is still there, and signs in again when it is gone", async () => {
     const account = { tenantId: TENANT, clientId: CLIENT, username: "admin@contoso.com" }
-    state.store.set(DRAFT_KEY, JSON.stringify({ step: 2, tenant: TENANT, clientId: CLIENT, displayName: "", account, signedInAt: Date.now() }))
+    state.store.set(DRAFT_KEY, JSON.stringify({ method: "ownApp", savedAt: Date.now(), step: 2, tenant: TENANT, clientId: CLIENT, displayName: "", account, signedInAt: Date.now() }))
     state.accounts.mockResolvedValueOnce([account])
     let container = await render(createElement(OnboardingPage))
     expect(container.textContent).toContain("Where should backups go?")
@@ -305,9 +360,56 @@ describe("OnboardingPage", () => {
     expect(container.querySelector<HTMLInputElement>("#clientId")!.value).toBe(CLIENT)
   })
 
+  it("shows a hosted settings role denial and keeps the storage choice available", async () => {
+    const account = { tenantId: TENANT, clientId: CLIENT, username: "admin@example.test" }
+    state.store.set(DRAFT_KEY, JSON.stringify({ method: "ownApp", savedAt: Date.now(), step: 2, tenant: TENANT, clientId: CLIENT, displayName: "", account, signedInAt: Date.now() }))
+    state.accounts.mockResolvedValueOnce([account])
+    state.hostedOnboarding.mockResolvedValue({ notice: "Hosted sync requires an active Global Administrator or Intune Administrator role." })
+    const container = await render(createElement(OnboardingPage))
+    expect(container.textContent).toContain("Hosted sync requires an active Global Administrator or Intune Administrator role.")
+    expect(container.textContent).toContain("Storage chooser")
+  })
+
+  it("allows choosing storage when the shared setup lookup rejects", async () => {
+    const account = { tenantId: TENANT, clientId: CLIENT, username: "admin@example.test" }
+    state.store.set(DRAFT_KEY, JSON.stringify({ method: "ownApp", savedAt: Date.now(), step: 2, tenant: TENANT, clientId: CLIENT, displayName: "", account, signedInAt: Date.now() }))
+    state.accounts.mockResolvedValueOnce([account])
+    let rejectSetup!: (error: Error) => void
+    state.hostedOnboarding.mockReturnValueOnce(new Promise((_resolve, reject) => { rejectSetup = reject }))
+
+    const container = await render(createElement(OnboardingPage))
+    expect(container.textContent).toContain("Checking for a shared backup setup…")
+    expect(button(container, "Start first backup")!.disabled).toBe(true)
+
+    state.storageChoice = { kind: "local" }
+    await act(async () => rejectSetup(new Error("Shared setup unavailable.")))
+    expect(container.textContent).not.toContain("Checking for a shared backup setup…")
+    expect(container.textContent).toContain("Storage chooser")
+    expect(button(container, "Start first backup")!.disabled).toBe(false)
+  })
+
+  it("keeps the shared setup notice visible when checking again fails", async () => {
+    const account = { tenantId: TENANT, clientId: CLIENT, username: "admin@example.test" }
+    state.store.set(DRAFT_KEY, JSON.stringify({ method: "ownApp", savedAt: Date.now(), step: 2, tenant: TENANT, clientId: CLIENT, displayName: "", account, signedInAt: Date.now() }))
+    state.accounts.mockResolvedValueOnce([account])
+    state.hostedOnboarding
+      .mockResolvedValueOnce({ needsAccess: { runbook: { automationAccount: "shared-backup", resourceGroup: "backups", missing: ["Reader"] } } })
+      .mockRejectedValueOnce(new Error("Shared setup unavailable."))
+
+    const container = await render(createElement(OnboardingPage))
+    expect(container.textContent).toContain("Shared setup, waiting for your access")
+    expect(container.textContent).not.toContain("Storage chooser")
+
+    await act(async () => button(container, "Check again")!.click())
+
+    expect(container.textContent).toContain("Shared setup, waiting for your access")
+    expect(container.textContent).toContain("Shared setup unavailable.")
+    expect(container.textContent).not.toContain("Storage chooser")
+  })
+
   it("frees the sign-in of an unsaved tenant before signing in to another one", async () => {
     const account = { tenantId: TENANT, clientId: CLIENT, username: "admin@contoso.com" }
-    state.store.set(DRAFT_KEY, JSON.stringify({ step: 1, tenant: TENANT, clientId: CLIENT, displayName: "", account, signedInAt: Date.now() }))
+    state.store.set(DRAFT_KEY, JSON.stringify({ method: "ownApp", savedAt: Date.now(), step: 1, tenant: TENANT, clientId: CLIENT, displayName: "", account, signedInAt: Date.now() }))
     state.accounts.mockResolvedValueOnce([account])
     const container = await render(createElement(OnboardingPage))
     await act(async () => { button(container, "Use a different tenant or account")!.click() })
@@ -316,9 +418,38 @@ describe("OnboardingPage", () => {
     expect(container.querySelector("#tenant")).not.toBeNull()
   })
 
+  it.each([true, false])("starts a local backup with readable shared storage, Community known upfront: %s", async known => {
+    const account = { tenantId: TENANT, clientId: CLIENT, username: "admin@example.test" }
+    state.store.set(DRAFT_KEY, JSON.stringify({ method: "ownApp", savedAt: Date.now(), step: 2, tenant: TENANT, clientId: CLIENT, displayName: "", account, signedInAt: Date.now() }))
+    state.accounts.mockResolvedValueOnce([account])
+    state.hostedOnboarding.mockResolvedValue({ storage: { kind: "azure", storageAccountName: "sharedstorage" } })
+    state.storageChoice = { kind: "local" }
+    const community = { tenants: [{ tenantId: TENANT, plan: "community" }] }
+    const request = vi.fn(async (url: string, _init?: RequestInit) => Response.json(url === "/api/backup/start" ? { jobId: "first" } : {}))
+    vi.stubGlobal("fetch", request)
+    if (known) state.license = community
+    else state.checkNewTenant.mockResolvedValueOnce(community)
+    state.checkNewTenant.mockResolvedValueOnce(community)
+    const container = await render(createElement(OnboardingPage))
+    if (!known) {
+      expect(container.textContent).toContain("Backups will go to the shared storage account")
+      await act(async () => button(container, "Start first backup")!.click())
+    }
+    expect(container.textContent).toContain("Storage chooser")
+    expect(state.useDifferentSetup).not.toHaveBeenCalled()
+    await act(async () => button(container, "Start first backup")!.click())
+    await flush()
+    expect(state.useDifferentSetup).toHaveBeenCalledWith(TENANT.toLowerCase(), true, true)
+    const start = request.mock.calls.find(([url]) => url === "/api/backup/start")
+    expect(JSON.parse(String(start?.[1]?.body))).toMatchObject({ storageAccountName: expect.stringMatching(/^tvlocal-/) })
+    expect(state.addJob).toHaveBeenCalledWith(expect.objectContaining({ jobId: "first" }))
+    expect(state.addTenant).toHaveBeenCalledWith(expect.objectContaining({ resources: expect.objectContaining({ storageAccountName: expect.stringMatching(/^tvlocal-/) }) }))
+    expect(container.textContent).toContain("Your first backup")
+  })
+
   it("keeps an Azure choice from being saved when the tenant turned out to be on Community", async () => {
     const account = { tenantId: TENANT, clientId: CLIENT, username: "admin@contoso.com" }
-    state.store.set(DRAFT_KEY, JSON.stringify({ step: 2, tenant: TENANT, clientId: CLIENT, displayName: "", account, signedInAt: Date.now() }))
+    state.store.set(DRAFT_KEY, JSON.stringify({ method: "ownApp", savedAt: Date.now(), step: 2, tenant: TENANT, clientId: CLIENT, displayName: "", account, signedInAt: Date.now() }))
     state.accounts.mockResolvedValueOnce([account])
     state.storageChoice = { kind: "azure", storageAccountName: "contosobackups", subscriptionId: "sub", resourceGroupName: "rg", location: "westeurope" }
     state.checkNewTenant.mockResolvedValueOnce({ tenants: [{ tenantId: TENANT, plan: "community" }] })
@@ -332,14 +463,15 @@ describe("OnboardingPage", () => {
   })
 
   it.each([
-    ["a new trial shown on the Storage step", { source: "trial", trial: true, trialAcknowledged: false }, { source: "trial", trial: true, trialAcknowledged: false }, true],
+    ["a trial without an end date", { source: "trial", trial: true }, { source: "trial", trial: true }, false],
+    ["a new trial shown on the Storage step", { source: "trial", trial: true, trialEndsAt: "2027-01-01", trialAcknowledged: false }, { source: "trial", trial: true, trialAcknowledged: false }, true],
     ["a trial already seen", { source: "trial", trial: true, trialAcknowledged: true }, { source: "trial", trial: true, trialAcknowledged: true }, false],
     ["a license key", { source: "key", trial: false }, { source: "key", trial: false }, false],
     // The automatic trial can start only during the check at Continue: it was never shown.
     ["a trial that starts at Continue", { source: null, trial: false, plan: "community" }, { source: "trial", trial: true, trialAcknowledged: false }, false],
   ] as const)("marks %s as seen once the Storage step is done", async (_label, shown, checked, acknowledged) => {
     const account = { tenantId: TENANT, clientId: CLIENT, username: "admin@contoso.com" }
-    state.store.set(DRAFT_KEY, JSON.stringify({ step: 2, tenant: TENANT, clientId: CLIENT, displayName: "", account, signedInAt: Date.now() }))
+    state.store.set(DRAFT_KEY, JSON.stringify({ method: "ownApp", savedAt: Date.now(), step: 2, tenant: TENANT, clientId: CLIENT, displayName: "", account, signedInAt: Date.now() }))
     state.accounts.mockResolvedValueOnce([account])
     state.storageChoice = { kind: "local" }
     state.trialAction.mockClear()
@@ -347,6 +479,7 @@ describe("OnboardingPage", () => {
     state.license = { tenants: [{ tenantId: TENANT, plan: "pro", ...shown }] }
     state.checkNewTenant.mockResolvedValueOnce({ tenants: [{ tenantId: TENANT, plan: "pro", ...checked }] })
     const container = await render(createElement(OnboardingPage))
+    if (acknowledged) expect(button(container, "Start first backup")!.previousElementSibling?.textContent).toBe("Pro trial ends on 2027-01-01")
     await act(async () => { button(container, "Start first backup")!.click() })
     await flush()
     expect(state.addTenant).toHaveBeenCalled()
@@ -356,12 +489,12 @@ describe("OnboardingPage", () => {
 
   it("reaches the first backup step when marking the trial as seen fails", async () => {
     const account = { tenantId: TENANT, clientId: CLIENT, username: "admin@contoso.com" }
-    state.store.set(DRAFT_KEY, JSON.stringify({ step: 2, tenant: TENANT, clientId: CLIENT, displayName: "", account, signedInAt: Date.now() }))
+    state.store.set(DRAFT_KEY, JSON.stringify({ method: "ownApp", savedAt: Date.now(), step: 2, tenant: TENANT, clientId: CLIENT, displayName: "", account, signedInAt: Date.now() }))
     state.accounts.mockResolvedValueOnce([account])
     state.storageChoice = { kind: "local" }
     state.trialAction.mockClear()
     state.trialAction.mockRejectedValueOnce(new Error("offline"))
-    state.license = { tenants: [{ tenantId: TENANT, plan: "pro", source: "trial", trial: true, trialAcknowledged: false }] }
+    state.license = { tenants: [{ tenantId: TENANT, plan: "pro", source: "trial", trial: true, trialEndsAt: "2027-01-01", trialAcknowledged: false }] }
     state.checkNewTenant.mockResolvedValueOnce(state.license)
     const container = await render(createElement(OnboardingPage))
     await act(async () => { button(container, "Start first backup")!.click() })
@@ -372,11 +505,11 @@ describe("OnboardingPage", () => {
 
   it("does not mark the trial as seen when the tenant cannot be saved", async () => {
     const account = { tenantId: TENANT, clientId: CLIENT, username: "admin@contoso.com" }
-    state.store.set(DRAFT_KEY, JSON.stringify({ step: 2, tenant: TENANT, clientId: CLIENT, displayName: "", account, signedInAt: Date.now() }))
+    state.store.set(DRAFT_KEY, JSON.stringify({ method: "ownApp", savedAt: Date.now(), step: 2, tenant: TENANT, clientId: CLIENT, displayName: "", account, signedInAt: Date.now() }))
     state.accounts.mockResolvedValueOnce([account])
     state.storageChoice = { kind: "local" }
     state.trialAction.mockClear()
-    state.license = { tenants: [{ tenantId: TENANT, plan: "pro", source: "trial", trial: true, trialAcknowledged: false }] }
+    state.license = { tenants: [{ tenantId: TENANT, plan: "pro", source: "trial", trial: true, trialEndsAt: "2027-01-01", trialAcknowledged: false }] }
     state.checkNewTenant.mockRejectedValueOnce(new Error("The licensing service could not be reached."))
     const container = await render(createElement(OnboardingPage))
     await act(async () => { button(container, "Start first backup")!.click() })
@@ -398,6 +531,33 @@ describe("OnboardingPage", () => {
     await act(async () => button(container, "Use the setup script instead")!.click())
     expect(button(container, "Save setup script")).toBeDefined()
     expect(button(container, "Create it by hand instead")).toBeDefined()
+  })
+
+  it("shows the own app registration action directly under the primary button without duplicating it in the fallback section", async () => {
+    const container = await render(createElement(OnboardingPage))
+    const ownAppButtons = [...container.querySelectorAll("button")].filter(item => item.textContent?.trim() === "I already have an app registration")
+    expect(ownAppButtons).toHaveLength(1)
+    const ownAppButton = ownAppButtons[0]!
+    expect(ownAppButton.closest("details")).toBeNull()
+    const primaryButton = button(container, "Set up with Microsoft sign-in")!
+    expect(primaryButton.compareDocumentPosition(ownAppButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    const hint = [...container.querySelectorAll("p")].find(item => item.textContent?.includes("Graph Command Line Tools blocked in your tenant?"))
+    expect(hint).toBeDefined()
+    expect(hint!.closest("details")).toBeNull()
+
+    const fallbackDetails = [...container.querySelectorAll("details")].find(item => item.querySelector("summary")?.textContent?.trim() === "Can't sign in as an admin here?")
+    expect(fallbackDetails).toBeDefined()
+    expect(fallbackDetails!.open).toBe(false)
+    expect(button(fallbackDetails!, "I already have an app registration")).toBeUndefined()
+    expect(button(fallbackDetails!, "Copy instructions for my admin")).toBeDefined()
+    expect(button(fallbackDetails!, "Create it by hand")).toBeDefined()
+    expect(button(fallbackDetails!, "Use the setup script instead")).toBeDefined()
+
+    await act(async () => ownAppButton.click())
+    expect(container.textContent).toContain("Sign in to your tenant")
+    expect(container.querySelector("#tenant")).not.toBeNull()
+    expect(container.querySelector("#clientId")).not.toBeNull()
+    expect(state.record).toHaveBeenCalledWith({ name: "setup_route", props: { route: "manual" } })
   })
 })
 
@@ -438,7 +598,7 @@ it.each(["", "The tenant was not added. "])("offers Pro and support when signing
 
 it("offers purchasing help when saving a connected tenant refuses its trial key", async () => {
   const account = { tenantId: TENANT, clientId: CLIENT, username: "admin@contoso.com" }
-  state.store.set(DRAFT_KEY, JSON.stringify({ step: 2, tenant: TENANT, clientId: CLIENT, displayName: "", account, signedInAt: Date.now() }))
+  state.store.set(DRAFT_KEY, JSON.stringify({ method: "ownApp", savedAt: Date.now(), step: 2, tenant: TENANT, clientId: CLIENT, displayName: "", account, signedInAt: Date.now() }))
   state.accounts.mockResolvedValueOnce([account])
   state.storageChoice = { kind: "local" }
   state.checkNewTenant.mockRejectedValueOnce(new Error("This tenant already had a Pro trial. Buy Pro to continue, or write to support@tenuvault.com for a quote or an invoice."))
@@ -693,7 +853,7 @@ describe("in-app tenant setup", () => {
   it("gives up an earlier, unsaved sign-in when the setup runs again, and connects the new tenant", async () => {
     const earlier = "2f9d4a7c-1b6e-4c3d-8a5f-9e0b7c2d4a61"
     // A sign-in to another tenant that was never saved, as after signing in by hand.
-    state.store.set(DRAFT_KEY, JSON.stringify({ step: 2, tenant: earlier, clientId: CLIENT, displayName: "", account: { tenantId: earlier, clientId: CLIENT, username: "alex@fabrikam.test" }, signedInAt: Date.now() }))
+    state.store.set(DRAFT_KEY, JSON.stringify({ method: "ownApp", savedAt: Date.now(), step: 2, tenant: earlier, clientId: CLIENT, displayName: "", account: { tenantId: earlier, clientId: CLIENT, username: "alex@fabrikam.test" }, signedInAt: Date.now() }))
     state.accounts.mockResolvedValueOnce([{ tenantId: earlier, clientId: CLIENT, username: "alex@fabrikam.test" }])
     const container = await render(createElement(OnboardingPage))
     expect(container.textContent).toContain("Signed in as alex@fabrikam.test")
@@ -736,7 +896,7 @@ describe("in-app tenant setup", () => {
 it("cancels a sign-in left behind and ignores its late result", async () => {
   let finish!: (account: SignedInAccount) => void
   state.signIn.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
-  state.store.set(DRAFT_KEY, JSON.stringify({ step: 1, tenant: TENANT, clientId: CLIENT, displayName: "", account: null }))
+  state.store.set(DRAFT_KEY, JSON.stringify({ method: "ownApp", savedAt: Date.now(), step: 1, tenant: TENANT, clientId: CLIENT, displayName: "", account: null }))
   const container = await render(createElement(OnboardingPage))
   await act(async () => button(container, "Sign in with Microsoft")!.click())
   await act(async () => button(container, "Back")!.click())
@@ -755,7 +915,7 @@ it("cancels a sign-in left behind and ignores its late result", async () => {
 it.each([false, true])("refuses a connected tenant without releasing it, resumed: %s", async resumed => {
   const account = { tenantId: TENANT, clientId: CLIENT, username: "admin" }
   state.tenants = [{ credentials: { tenantId: TENANT.toUpperCase() } }]
-  state.store.set(DRAFT_KEY, JSON.stringify({ step: resumed ? 2 : 1, tenant: TENANT, clientId: CLIENT, displayName: "", account: resumed ? account : null, signedInAt: Date.now() }))
+  state.store.set(DRAFT_KEY, JSON.stringify({ method: "ownApp", savedAt: Date.now(), step: resumed ? 2 : 1, tenant: TENANT, clientId: CLIENT, displayName: "", account: resumed ? account : null, signedInAt: Date.now() }))
   state.storageChoice = { kind: "local" }
   state.accounts.mockResolvedValueOnce([account])
   if (!resumed) state.signIn.mockResolvedValueOnce(account)
@@ -778,7 +938,7 @@ it.each([false, true])("refuses a connected tenant without releasing it, resumed
 
 it("does not bring back a resumed account the admin switched away from while it was being checked", async () => {
   const account = { tenantId: TENANT, clientId: CLIENT, username: "saved" }
-  state.store.set(DRAFT_KEY, JSON.stringify({ step: 1, tenant: TENANT, clientId: CLIENT, displayName: "", account, signedInAt: Date.now() }))
+  state.store.set(DRAFT_KEY, JSON.stringify({ method: "ownApp", savedAt: Date.now(), step: 1, tenant: TENANT, clientId: CLIENT, displayName: "", account, signedInAt: Date.now() }))
   let answer!: (accounts: SignedInAccount[]) => void
   state.accounts.mockImplementationOnce(() => new Promise(resolve => { answer = resolve }))
   const container = await render(createElement(OnboardingPage))
@@ -793,7 +953,7 @@ it("does not bring back a resumed account the admin switched away from while it 
 
 it("requires sign-in again when checking the saved session fails", async () => {
   const account = { tenantId: TENANT, clientId: CLIENT, username: "saved" }
-  state.store.set(DRAFT_KEY, JSON.stringify({ step: 2, tenant: TENANT, clientId: CLIENT, displayName: "", account, signedInAt: Date.now() }))
+  state.store.set(DRAFT_KEY, JSON.stringify({ method: "ownApp", savedAt: Date.now(), step: 2, tenant: TENANT, clientId: CLIENT, displayName: "", account, signedInAt: Date.now() }))
   state.accounts.mockRejectedValueOnce(new Error("unavailable"))
   const container = await render(createElement(OnboardingPage))
   expect(container.textContent).toContain("Sign in to your tenant")
@@ -805,7 +965,7 @@ it("requires sign-in again when checking the saved session fails", async () => {
 it("resumes with the current live account instead of the saved admin", async () => {
   const account = { tenantId: TENANT, clientId: CLIENT, username: "saved", name: "Saved" }
   const live = { ...account, username: "current", name: "Current" }
-  state.store.set(DRAFT_KEY, JSON.stringify({ step: 2, tenant: TENANT, clientId: CLIENT, displayName: "", account, signedInAt: Date.now() }))
+  state.store.set(DRAFT_KEY, JSON.stringify({ method: "ownApp", savedAt: Date.now(), step: 2, tenant: TENANT, clientId: CLIENT, displayName: "", account, signedInAt: Date.now() }))
   state.accounts.mockResolvedValueOnce([live])
   const container = await render(createElement(OnboardingPage))
   expect(container.textContent).toContain("Signed in as current")
@@ -815,7 +975,7 @@ it("resumes with the current live account instead of the saved admin", async () 
 
 it("shows the verified tenant on Check and Storage and keeps Check completed during the first backup", async () => {
   const account = { tenantId: TENANT, clientId: CLIENT, username: "guest@fabrikam.test" }
-  state.store.set(DRAFT_KEY, JSON.stringify({ step: 4, tenant: TENANT, clientId: CLIENT, displayName: "My label", account, signedInAt: Date.now() }))
+  state.store.set(DRAFT_KEY, JSON.stringify({ method: "ownApp", savedAt: Date.now(), step: 4, tenant: TENANT, clientId: CLIENT, displayName: "My label", account, signedInAt: Date.now() }))
   state.accounts.mockResolvedValueOnce([account])
   state.storageChoice = { kind: "local" }
   state.checkNewTenant.mockResolvedValueOnce({ tenants: [{ plan: "community" }] })
@@ -835,7 +995,7 @@ it("shows the verified tenant on Check and Storage and keeps Check completed dur
 
 it("releases an unfinished own-app sign-in when the admin chooses a different tenant on Check", async () => {
   const account = { tenantId: TENANT, clientId: CLIENT, username: "guest@fabrikam.test" }
-  state.store.set(DRAFT_KEY, JSON.stringify({ step: 4, tenant: TENANT, clientId: CLIENT, displayName: "", account, signedInAt: Date.now() }))
+  state.store.set(DRAFT_KEY, JSON.stringify({ method: "ownApp", savedAt: Date.now(), step: 4, tenant: TENANT, clientId: CLIENT, displayName: "", account, signedInAt: Date.now() }))
   state.accounts.mockResolvedValueOnce([account])
   const container = await render(createElement(OnboardingPage), false)
   await act(async () => button(container, "Different tenant?")!.click())
@@ -846,7 +1006,7 @@ it("releases an unfinished own-app sign-in when the admin chooses a different te
 
 it("retries an aborted tenant details prefetch when enrolling", async () => {
   const account = { tenantId: TENANT, clientId: CLIENT, username: "admin" }
-  state.store.set(DRAFT_KEY, JSON.stringify({ step: 4, tenant: TENANT, clientId: CLIENT, displayName: "", account, signedInAt: Date.now() }))
+  state.store.set(DRAFT_KEY, JSON.stringify({ method: "ownApp", savedAt: Date.now(), step: 4, tenant: TENANT, clientId: CLIENT, displayName: "", account, signedInAt: Date.now() }))
   state.accounts.mockResolvedValueOnce([account])
   state.storageChoice = { kind: "local" }
   const prefetch = new AbortController()
@@ -870,7 +1030,7 @@ it("retries an aborted tenant details prefetch when enrolling", async () => {
 
 it("keeps permission names in a second disclosure and lists each name once", async () => {
   const account = { tenantId: TENANT, clientId: CLIENT, username: "admin" }
-  state.store.set(DRAFT_KEY, JSON.stringify({ step: 4, tenant: TENANT, clientId: CLIENT, displayName: "", account, signedInAt: Date.now(),
+  state.store.set(DRAFT_KEY, JSON.stringify({ method: "ownApp", savedAt: Date.now(), step: 4, tenant: TENANT, clientId: CLIENT, displayName: "", account, signedInAt: Date.now(),
     services: ALL_SERVICES }))
   state.accounts.mockResolvedValueOnce([account])
   state.checkPermissions.mockResolvedValue({ ...noCoverage(ALL_SERVICES), missing: ["Policy.Read.All", "Policy.Read.All", "Sites.Read.All"] })
@@ -885,7 +1045,7 @@ it("keeps permission names in a second disclosure and lists each name once", asy
 
 it.each([false, true])("reveals only an unfinished first backup when leaving, complete: %s", async complete => {
   const account = { tenantId: TENANT, clientId: CLIENT, username: "admin" }
-  state.store.set(DRAFT_KEY, JSON.stringify({ step: 2, tenant: TENANT, clientId: CLIENT, displayName: "", account, signedInAt: Date.now() }))
+  state.store.set(DRAFT_KEY, JSON.stringify({ method: "ownApp", savedAt: Date.now(), step: 2, tenant: TENANT, clientId: CLIENT, displayName: "", account, signedInAt: Date.now() }))
   state.accounts.mockResolvedValueOnce([account])
   state.storageChoice = { kind: "local" }
   state.checkNewTenant.mockResolvedValueOnce({ tenants: [{ plan: "community" }] })
@@ -901,7 +1061,7 @@ it.each([false, true])("reveals only an unfinished first backup when leaving, co
 
 it("registers a first backup that starts after the admin left as visible", async () => {
   const account = { tenantId: TENANT, clientId: CLIENT, username: "admin" }
-  state.store.set(DRAFT_KEY, JSON.stringify({ step: 2, tenant: TENANT, clientId: CLIENT, displayName: "", account, signedInAt: Date.now() }))
+  state.store.set(DRAFT_KEY, JSON.stringify({ method: "ownApp", savedAt: Date.now(), step: 2, tenant: TENANT, clientId: CLIENT, displayName: "", account, signedInAt: Date.now() }))
   state.accounts.mockResolvedValueOnce([account])
   state.storageChoice = { kind: "local" }
   state.checkNewTenant.mockResolvedValueOnce({ tenants: [{ plan: "community" }] })
@@ -991,7 +1151,7 @@ describe("setup diagnostics hooks", () => {
 
   it("reports the storage kind before the tenant is saved", async () => {
     const account = { tenantId: TENANT, clientId: CLIENT, username: "admin@contoso.com" }
-    state.store.set(DRAFT_KEY, JSON.stringify({ step: 2, tenant: TENANT, clientId: CLIENT, displayName: "", account, signedInAt: Date.now() }))
+    state.store.set(DRAFT_KEY, JSON.stringify({ method: "ownApp", savedAt: Date.now(), step: 2, tenant: TENANT, clientId: CLIENT, displayName: "", account, signedInAt: Date.now() }))
     state.accounts.mockResolvedValueOnce([account])
     state.storageChoice = { kind: "local" }
     state.checkNewTenant.mockResolvedValueOnce({ tenants: [{ tenantId: TENANT, plan: "community" }] })
@@ -1023,12 +1183,12 @@ describe("onboarding service choices", () => {
   })
 
   it("resumes an old service step at Connect with Intune and the Entra switch off", () => {
-    state.store.set(DRAFT_KEY, JSON.stringify({ step: -1, tenant: TENANT, services: { entra: { access: "backup" }, obsolete: { access: "backup" } } }))
+    state.store.set(DRAFT_KEY, JSON.stringify({ method: "ownApp", savedAt: Date.now(), step: -1, tenant: TENANT, services: { entra: { access: "backup" }, obsolete: { access: "backup" } } }))
     expect(loadOnboardingDraft()).toMatchObject({ step: -2, account: null, services: { intune: { access: "backup" } } })
   })
 
   it("preserves the legacy Intune choice with backup access only", () => {
-    state.store.set(DRAFT_KEY, JSON.stringify({ step: 1, tenant: TENANT, clientId: CLIENT }))
+    state.store.set(DRAFT_KEY, JSON.stringify({ method: "ownApp", savedAt: Date.now(), step: 1, tenant: TENANT, clientId: CLIENT }))
     expect(loadOnboardingDraft()).toMatchObject({ step: 1, services: { intune: { access: "backup" } } })
   })
 
@@ -1048,7 +1208,7 @@ describe("onboarding service choices", () => {
 
   it("waits for a deferred missing-permission answer before Continue can save the signed-in tenant", async () => {
     const account = { tenantId: TENANT, clientId: CLIENT, username: "admin" }
-    state.store.set(DRAFT_KEY, JSON.stringify({ step: 1, tenant: TENANT, clientId: CLIENT, account: null }))
+    state.store.set(DRAFT_KEY, JSON.stringify({ method: "ownApp", savedAt: Date.now(), step: 1, tenant: TENANT, clientId: CLIENT, account: null }))
     state.signIn.mockResolvedValueOnce(account)
     let answer!: (result: { missing: string[] }) => void
     state.checkPermissions.mockImplementationOnce(() => new Promise(resolve => { answer = resolve }))
@@ -1075,7 +1235,7 @@ describe("onboarding service choices", () => {
 
   it("releases a stalled permission check after 20 seconds and ignores its late answer", async () => {
     const account = { tenantId: TENANT, clientId: CLIENT, username: "admin" }
-    state.store.set(DRAFT_KEY, JSON.stringify({ step: 1, tenant: TENANT, clientId: CLIENT, account: null }))
+    state.store.set(DRAFT_KEY, JSON.stringify({ method: "ownApp", savedAt: Date.now(), step: 1, tenant: TENANT, clientId: CLIENT, account: null }))
     state.signIn.mockResolvedValueOnce(account)
     let answer!: (result: { missing: string[] }) => void
     state.checkPermissions.mockImplementationOnce(() => new Promise(resolve => { answer = resolve }))
@@ -1105,7 +1265,7 @@ describe("onboarding service choices", () => {
 
   it("clears the 20-second permission timer on unmount", async () => {
     const account = { tenantId: TENANT, clientId: CLIENT, username: "admin" }
-    state.store.set(DRAFT_KEY, JSON.stringify({ step: 1, tenant: TENANT, clientId: CLIENT, account: null }))
+    state.store.set(DRAFT_KEY, JSON.stringify({ method: "ownApp", savedAt: Date.now(), step: 1, tenant: TENANT, clientId: CLIENT, account: null }))
     state.signIn.mockResolvedValueOnce(account)
     state.checkPermissions.mockImplementationOnce(() => new Promise(() => {}))
     const container = await render(createElement(OnboardingPage))
@@ -1126,7 +1286,7 @@ describe("onboarding service choices", () => {
 
   it("clears permission timers when leaving a step and ignores answers after leaving", async () => {
     const account = { tenantId: TENANT, clientId: CLIENT, username: "admin" }
-    state.store.set(DRAFT_KEY, JSON.stringify({ step: 1, tenant: TENANT, clientId: CLIENT, account: null }))
+    state.store.set(DRAFT_KEY, JSON.stringify({ method: "ownApp", savedAt: Date.now(), step: 1, tenant: TENANT, clientId: CLIENT, account: null }))
     state.signIn.mockResolvedValueOnce(account)
     const answers: ((result: { missing: string[] }) => void)[] = []
     state.checkPermissions.mockImplementation(() => new Promise(resolve => { answers.push(resolve) }))
@@ -1165,7 +1325,7 @@ describe("onboarding service choices", () => {
 
   it("checks permissions again from Results without saving before Storage", async () => {
     const account = { tenantId: TENANT, clientId: CLIENT, username: "admin" }
-    state.store.set(DRAFT_KEY, JSON.stringify({ step: 4, tenant: TENANT, clientId: CLIENT, account, signedInAt: Date.now() }))
+    state.store.set(DRAFT_KEY, JSON.stringify({ method: "ownApp", savedAt: Date.now(), step: 4, tenant: TENANT, clientId: CLIENT, account, signedInAt: Date.now() }))
     state.accounts.mockResolvedValueOnce([account])
     state.checkPermissions.mockResolvedValue(noCoverage(ALL_SERVICES))
     state.storageChoice = { kind: "local" }
@@ -1190,7 +1350,7 @@ describe("onboarding service choices", () => {
 
   it("lets the admin continue after the permission check fails", async () => {
     const account = { tenantId: TENANT, clientId: CLIENT, username: "admin" }
-    state.store.set(DRAFT_KEY, JSON.stringify({ step: 4, tenant: TENANT, clientId: CLIENT, account, signedInAt: Date.now() }))
+    state.store.set(DRAFT_KEY, JSON.stringify({ method: "ownApp", savedAt: Date.now(), step: 4, tenant: TENANT, clientId: CLIENT, account, signedInAt: Date.now() }))
     state.accounts.mockResolvedValueOnce([account])
     state.checkPermissions.mockRejectedValue(new Error("Microsoft could not be reached."))
     state.storageChoice = { kind: "local" }
@@ -1246,7 +1406,7 @@ describe("setup from a file", () => {
 
   it("keeps a sign-in to the file's tenant and app registration and goes on to storage", async () => {
     const account = { tenantId: FILE_TENANT, clientId: FILE_CLIENT, username: "admin@fabrikam.com" }
-    state.store.set(DRAFT_KEY, JSON.stringify({ step: 1, tenant: FILE_TENANT, clientId: FILE_CLIENT, displayName: "", account, signedInAt: Date.now() }))
+    state.store.set(DRAFT_KEY, JSON.stringify({ method: "ownApp", savedAt: Date.now(), step: 1, tenant: FILE_TENANT, clientId: FILE_CLIENT, displayName: "", account, signedInAt: Date.now() }))
     state.accounts.mockResolvedValue([account])
     const container = await openWith(filePreview())
     expect(state.releaseTenant).not.toHaveBeenCalled()
@@ -1257,7 +1417,7 @@ describe("setup from a file", () => {
 
   it("gives up a sign-in to another tenant only when the admin chooses to, then fills in the file's IDs", async () => {
     const account = { tenantId: TENANT, clientId: CLIENT, username: "admin@contoso.com" }
-    state.store.set(DRAFT_KEY, JSON.stringify({ step: 1, tenant: TENANT, clientId: CLIENT, displayName: "", account, signedInAt: Date.now() }))
+    state.store.set(DRAFT_KEY, JSON.stringify({ method: "ownApp", savedAt: Date.now(), step: 1, tenant: TENANT, clientId: CLIENT, displayName: "", account, signedInAt: Date.now() }))
     state.accounts.mockResolvedValue([account])
     const container = await openWith(filePreview())
     expect(state.releaseTenant).not.toHaveBeenCalled()
@@ -1292,7 +1452,7 @@ describe("setup from a file", () => {
 
   it("does not sign in by itself when a setup file arrives while an earlier sign-in is being given up", async () => {
     const account = { tenantId: FILE_TENANT, clientId: FILE_CLIENT, username: "admin@fabrikam.com" }
-    state.store.set(DRAFT_KEY, JSON.stringify({ step: 0, tenant: FILE_TENANT, clientId: FILE_CLIENT, displayName: "", account, signedInAt: Date.now() }))
+    state.store.set(DRAFT_KEY, JSON.stringify({ method: "ownApp", savedAt: Date.now(), step: 0, tenant: FILE_TENANT, clientId: FILE_CLIENT, displayName: "", account, signedInAt: Date.now() }))
     state.accounts.mockResolvedValue([account])
     let fileChosen!: (value: unknown) => void
     state.transferImport.mockReturnValueOnce(new Promise((done) => { fileChosen = done }))
@@ -1317,7 +1477,7 @@ describe("setup from a file", () => {
 
   it("waits for the resumed sign-in to be checked, and treats a gone one as no sign-in", async () => {
     const account = { tenantId: FILE_TENANT, clientId: FILE_CLIENT, username: "admin@fabrikam.com" }
-    state.store.set(DRAFT_KEY, JSON.stringify({ step: 1, tenant: FILE_TENANT, clientId: FILE_CLIENT, displayName: "", account, signedInAt: Date.now() }))
+    state.store.set(DRAFT_KEY, JSON.stringify({ method: "ownApp", savedAt: Date.now(), step: 1, tenant: FILE_TENANT, clientId: FILE_CLIENT, displayName: "", account, signedInAt: Date.now() }))
     let accountsDone!: (value: SignedInAccount[]) => void
     state.accounts.mockReturnValue(new Promise((done) => { accountsDone = done }))
     state.transferPreview.mockResolvedValue(filePreview())
@@ -1339,7 +1499,7 @@ describe("setup from a file", () => {
   })
 
   it("shows on the Sign in step that a file handed over could not be opened", async () => {
-    state.store.set(DRAFT_KEY, JSON.stringify({ step: 1, tenant: TENANT, clientId: CLIENT, displayName: "", account: null }))
+    state.store.set(DRAFT_KEY, JSON.stringify({ method: "ownApp", savedAt: Date.now(), step: 1, tenant: TENANT, clientId: CLIENT, displayName: "", account: null }))
     state.transferPreview.mockRejectedValueOnce(new Error("This settings file is no longer open. Import it again."))
     const container = document.createElement("div")
     document.body.appendChild(container)
@@ -1374,7 +1534,7 @@ describe("setup from a file", () => {
   })
 
   it("replaces the IDs of an unfinished sign-in with the file's, in the form and in the notice", async () => {
-    state.store.set(DRAFT_KEY, JSON.stringify({ step: 1, tenant: TENANT, clientId: CLIENT, displayName: "Draft", account: null }))
+    state.store.set(DRAFT_KEY, JSON.stringify({ method: "ownApp", savedAt: Date.now(), step: 1, tenant: TENANT, clientId: CLIENT, displayName: "Draft", account: null }))
     let resolve!: (value: unknown) => void
     state.transferPreview.mockReturnValue(new Promise((done) => { resolve = done }))
     const container = document.createElement("div")
@@ -1417,13 +1577,12 @@ describe("sign-in method wizard", () => {
     expect(container.textContent).not.toContain("Start now")
   })
 
-  it("shows the TenuVault app first and marked recommended when enabled", async () => {
+  it("shows the TenuVault app first when enabled", async () => {
     state.tenuvaultAppAvailable.mockResolvedValue(true)
     const container = await render(createElement(OnboardingPage), false)
     const cards = [...container.querySelectorAll<HTMLButtonElement>("[data-sign-in-method]")]
     expect(cards.map(card => card.getAttribute("aria-label"))).toEqual(["Choose TenuVault app", "Choose Your own app registration"])
     expect(cards.map(card => card.disabled)).toEqual([false, false])
-    expect(cards[0]?.textContent).toContain("Recommended")
   })
 
   it("waits for stored legacy tenants before deciding whether to open the wizard", async () => {
@@ -1466,6 +1625,35 @@ describe("sign-in method wizard", () => {
     await act(async () => button(container, "Choose TenuVault app")!.click())
     return container
   }
+
+  it.each(["tenuvaultApp", "ownApp"])("offers local storage before the Community profile exists with %s", async method => {
+    state.license = { tenants: [], communityTenantId: TENANT.toUpperCase(), tenantTrialsEnabled: true }
+    state.hostedOnboarding.mockResolvedValue({
+      storage: { kind: "azure", storageAccountName: "sharedstorage" },
+      needsAccess: { storage: { missing: [], unconfirmed: ["Reader"] } },
+    })
+    state.storageChoice = { kind: "local" }
+    let container: Awaited<ReturnType<typeof render>>
+    if (method === "tenuvaultApp") {
+      state.wizardStage.mockResolvedValue({ result: { ...stageResult,
+        coverage: [{ service: "intune", folders: ["DeviceConfigurations"], readable: ["DeviceConfigurations"] }],
+      } })
+      container = await publicConnect()
+      await act(async () => button(container, "Sign in with Microsoft")!.click())
+      await continueToStorage(container)
+    } else {
+      const account = { tenantId: TENANT, clientId: CLIENT, username: "admin@example.test" }
+      state.store.set(DRAFT_KEY, JSON.stringify({ method, savedAt: Date.now(), step: 2, tenant: TENANT, clientId: CLIENT, displayName: "", account, signedInAt: Date.now() }))
+      state.accounts.mockResolvedValueOnce([account])
+      container = await render(createElement(OnboardingPage))
+    }
+    expect(container.textContent).toContain("Community keeps backups on this device")
+    expect(container.textContent).not.toContain("waiting for your access")
+    expect(container.textContent).not.toContain("Eligible tenants start")
+    expect(button(container, "Start first backup")!.disabled).toBe(false)
+    await act(async () => button(container, "Start first backup")!.click())
+    expect(state.useDifferentSetup).toHaveBeenCalledWith(TENANT.toLowerCase(), true, true)
+  })
 
   it("enrolls the verified organization name shown during TenuVault app setup", async () => {
     state.wizardStage.mockResolvedValue({ result: {
@@ -1525,7 +1713,7 @@ describe("sign-in method wizard", () => {
     expect(container.querySelector('[data-notice-tone] [role="status"]')?.textContent).toBe("Needs access for 1 backup area.")
   })
 
-  it.each([false, true])("keeps Continue available and respects reduced motion (%s)", async reduce => {
+  it.each([false, true])("respects reduced motion and stays on Check after going back (%s)", async reduce => {
     state.wizardStage.mockResolvedValue({ result: {
       ...stageResult,
       coverage: delegatedBackupCoverage(new Set(graphPermissions(ALL_SERVICES, "delegated")), ALL_SERVICES),
@@ -1543,9 +1731,26 @@ describe("sign-in method wizard", () => {
         await continueToStorage(container)
       }
       expect(container.textContent).toContain("Where should backups go?")
+      await act(async () => button(container, "Back")!.click())
+      await act(async () => vi.advanceTimersByTime(1800))
+      expect(container.querySelector("#setup-step-4")).not.toBeNull()
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it("recovers the held onboarding account and applies the refreshed access result", async () => {
+    state.wizardStage.mockResolvedValue({ result: { ...stageResult, coverage: delegatedBackupCoverage(new Set()), verifiedScopes: [] } })
+    state.wizardPackConsent.mockResolvedValueOnce({ status: "waiting", issue: { code: "sign_in_required", message: "Sign in to continue." } })
+      .mockResolvedValueOnce({ status: "verified", wizard: stageResult })
+    const container = await publicConnect()
+    await act(async () => button(container, "Sign in with Microsoft")!.click())
+    await act(async () => button(container, "Check again")!.click())
+    expect(button(container, "Sign in")).toBeDefined()
+    await act(async () => button(container, "Sign in")!.click())
+    expect(state.wizardStage).toHaveBeenCalledOnce()
+    expect(state.wizardPackConsent.mock.calls.map(args => [args[0], args[3]])).toEqual([[TENANT, "check"], [TENANT, "request"]])
+    expect(container.textContent).toContain("Backup access verified.")
   })
 
   it("adds the stable Entra scopes to the TenuVault app consent request from Check", async () => {
@@ -1559,10 +1764,13 @@ describe("sign-in method wizard", () => {
     await act(async () => entraSwitch(container).click())
     expect(container.textContent).toContain("Agreement.Read.All")
     expect(container.textContent).not.toContain("IdentityProvider.Read.All")
-    state.wizardPackConsent.mockResolvedValue({ status: "received" })
+    let finishConsent!: (result: { status: "received" }) => void
+    state.wizardPackConsent.mockImplementationOnce(() => new Promise(resolve => { finishConsent = resolve }))
     await act(async () => button(container, "Open admin consent")!.click())
     expect(state.wizardPackConsent).toHaveBeenCalledWith(TENANT, ALL_SERVICES, "onboarding-backup", "open")
-    expect(checkAction(container, "Continue with Intune")).toBeDefined()
+    expect(checkAction(container, "Continue with Intune")?.disabled).toBe(true)
+    await act(async () => finishConsent({ status: "received" }))
+    expect(checkAction(container, "Continue with Intune")?.disabled).toBe(false)
   })
 
   it("lists only the selected permissions and copies an admin consent request without an ID", async () => {

@@ -45,6 +45,24 @@ function mount(element: ReturnType<typeof createElement>): HTMLDivElement {
 }
 
 describe("0.6 Start now removal UI", () => {
+  it("renders no recommendation for either sign-in method in onboarding or the paused card", () => {
+    const onboarding = mount(createElement(OnboardingSignIn, {
+      available: { tenuvaultApp: true },
+      choice: { intune: { access: "backup" } },
+      onChoose: vi.fn(),
+    }))
+    const paused = mount(createElement(ChooseSignInMethodCard, {
+      tenantId: TENANT,
+      tenantName: "Contoso",
+      consent: CONSENT_PLAN,
+      tenuvaultAppAvailable: true,
+      onChanged: vi.fn(),
+    }))
+    for (const screen of [onboarding, paused]) {
+      expect.soft(screen.textContent).not.toMatch(/recommended/i)
+    }
+  })
+
   it("renders exactly two sign-in methods in OnboardingSignIn with TenuVault app first and kill-switch fallback copy", () => {
     const onChoose = vi.fn()
     const enabled = mount(createElement(OnboardingSignIn, {
@@ -54,13 +72,7 @@ describe("0.6 Start now removal UI", () => {
     }))
     const cards = [...enabled.querySelectorAll<HTMLButtonElement>("[data-sign-in-method]")]
     expect(cards.map(card => card.getAttribute("data-sign-in-method"))).toEqual(["tenuvaultApp", "ownApp"])
-    expect(cards[0]?.textContent).toContain("Recommended")
-    expect(cards[0]?.disabled).toBe(false)
-    expect(cards[0]?.getAttribute("data-selected")).toBe("true")
-    expect(cards[0]?.className.split(/\s+/)).toContain("border-muted-foreground")
-    expect(cards[1]?.getAttribute("data-selected")).toBeNull()
-    expect(cards[1]?.className.split(/\s+/)).toContain("border-border")
-    expect(cards[1]?.className.split(/\s+/)).not.toContain("border-muted-foreground")
+    expect(cards.map(card => card.disabled)).toEqual([false, false])
     expect(enabled.textContent).not.toContain("Start now")
 
     const disabled = mount(createElement(OnboardingSignIn, {
@@ -71,10 +83,6 @@ describe("0.6 Start now removal UI", () => {
     const disabledCards = [...disabled.querySelectorAll<HTMLButtonElement>("[data-sign-in-method]")]
     expect(disabledCards.map(card => card.disabled)).toEqual([true, false])
     expect(disabledCards[0]?.textContent).toContain(TENUVAULT_APP_UNAVAILABLE)
-    expect(disabledCards[0]?.getAttribute("data-selected")).toBeNull()
-    expect(disabledCards[0]?.className.split(/\s+/)).toContain("border-border")
-    expect(disabledCards[1]?.getAttribute("data-selected")).toBe("true")
-    expect(disabledCards[1]?.className.split(/\s+/)).toContain("border-muted-foreground")
 
     const pending = mount(createElement(OnboardingSignIn, {
       available: { tenuvaultApp: null },
@@ -82,7 +90,32 @@ describe("0.6 Start now removal UI", () => {
       onChoose,
     }))
     const pendingCards = [...pending.querySelectorAll<HTMLButtonElement>("[data-sign-in-method]")]
-    expect(pendingCards.map(card => card.getAttribute("data-selected"))).toEqual([null, null])
+    expect(pendingCards.map(card => card.disabled)).toEqual([true, false])
+  })
+
+  it.each([true, false])("uses identical resting styles when TenuVault app availability is %s", available => {
+    const onboarding = mount(createElement(OnboardingSignIn, {
+      available: { tenuvaultApp: available },
+      choice: { intune: { access: "backup" } },
+      onChoose: vi.fn(),
+    }))
+    const cards = [...onboarding.querySelectorAll<HTMLButtonElement>("[data-sign-in-method]")]
+    expect(cards.map(card => card.hasAttribute("data-selected"))).toEqual([false, false])
+    expect(cards[0]?.className).toBe(cards[1]?.className)
+    expect(cards[0]?.classList.contains("border-border")).toBe(true)
+
+    const paused = mount(createElement(ChooseSignInMethodCard, {
+      tenantId: TENANT,
+      tenantName: "Contoso",
+      consent: available ? CONSENT_PLAN : null,
+      tenuvaultAppAvailable: available,
+      onChanged: vi.fn(),
+    }))
+    const buttons = [...paused.querySelectorAll<HTMLButtonElement>("button")]
+      .filter(button => Object.values(SIGN_IN_METHODS).some(label => label === button.textContent?.trim()))
+    expect(buttons.map(button => button.disabled)).toEqual([!available, false])
+    expect(buttons[0]?.className).toBe(buttons[1]?.className)
+    expect(buttons[0]?.classList.contains("border-gray-200")).toBe(true)
   })
 
   it("renders the compact Choose a sign-in method card with both options and kill-switch fallback", async () => {
@@ -97,7 +130,7 @@ describe("0.6 Start now removal UI", () => {
     expect(card.textContent).toContain("Choose a sign-in method")
     expect(card.textContent).toContain(START_NOW_REMOVED_REASON)
     const buttons = [...card.querySelectorAll<HTMLButtonElement>("button")].map(button => button.textContent?.trim())
-    expect(buttons).toContain(`${SIGN_IN_METHODS.tenuvaultApp} (Recommended)`)
+    expect(buttons).toContain(SIGN_IN_METHODS.tenuvaultApp)
     expect(buttons).toContain(SIGN_IN_METHODS.ownApp)
 
     // Opening Your own app registration offers both manual entry and the setup helper.
@@ -131,7 +164,7 @@ describe("0.6 Start now removal UI", () => {
     }))
     expect(unavailable.textContent).toContain(TENUVAULT_APP_UNAVAILABLE)
     const unavailableButtons = [...unavailable.querySelectorAll("button")].map(button => button.textContent?.trim())
-    expect(unavailableButtons).not.toContain(`${SIGN_IN_METHODS.tenuvaultApp} (Recommended)`)
+    expect(unavailableButtons).toContain(SIGN_IN_METHODS.tenuvaultApp)
     expect(unavailableButtons).toContain(SIGN_IN_METHODS.ownApp)
   })
 })

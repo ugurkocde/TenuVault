@@ -69,7 +69,7 @@ describe("Copies written from the manifest", () => {
     // Outside its table, a script names a permission only where an existing switch adds one.
     const outside = (script: string) => script.slice(0, script.indexOf("# BEGIN PERMISSION TABLE")) + script.slice(script.indexOf("# END PERMISSION TABLE"))
     const quoted = (script: string) => [...outside(script).matchAll(/\$\w+ \+= "([A-Za-z.-]+)"/g)].map((match) => match[1]!)
-    expect(quoted(desktopScript)).toEqual(["Policy.ReadWrite.ConditionalAccess", "Policy.Read.All", "AuditLog.Read.All", "Mail.Send", "User.Read.All"])
+    expect(quoted(desktopScript)).toEqual(["Policy.ReadWrite.ConditionalAccess", "Policy.Read.All", "AuditLog.Read.All", "Mail.Send", "User.Read.All", "Group.ReadWrite.All", "Policy.Read.All", "User.DeleteRestore.All"])
     expect(quoted(readerScript)).toEqual(["DeviceManagementManagedDevices.Read.All", "Policy.Read.All"])
   })
 })
@@ -123,7 +123,8 @@ describe("Optional permissions and restore access", () => {
     // Every permission a switch adds belongs to an optional permission or to Conditional Access restore.
     const switched = [...desktopScript.matchAll(/\$optional \+= "([A-Za-z.]+)"/g)].map((match) => match[1]!)
     const restore = MODULE_BY_ID.get("conditionalAccess")!.restoreAccess!
-    expect(new Set(switched)).toEqual(new Set([...OPTIONAL_PERMISSIONS.flatMap((entry) => entry.setupSwitch ? entry.permissions : []), ...restore.permissions.map((permission) => permission.name), "Policy.Read.All"]))
+    // User.DeleteRestore.All is listed only in the expanded lab scope, which this suite does not build.
+    expect(new Set(switched)).toEqual(new Set([...OPTIONAL_PERMISSIONS.flatMap((entry) => entry.setupSwitch ? entry.permissions : []), ...restore.permissions.map((permission) => permission.name), "Policy.Read.All", "User.DeleteRestore.All"]))
   })
 
   it("names for Conditional Access restore what the manifest adds for it, behind the switch the script has", () => {
@@ -145,7 +146,7 @@ describe("The Backup Reader", () => {
 
   it("shows a command on its card that asks the script for the roles the reader has, for every combination of services and areas", () => {
     const status = (verifiedRoles: string[]): BackupReaderStatus => ({
-      tenantId: "t", clientId: "c", state: "verified", certificatePem: "", thumbprintSha256: "", thumbprint: "", certificateName: "", notAfter: "2099-01-01T00:00:00Z",
+      tenantId: "t", clientId: "c", state: "verified", credential: "generated", certificatePem: "", thumbprintSha256: "", thumbprint: "", certificateName: "", notAfter: "2099-01-01T00:00:00Z",
       verifiedRoles, verifiedAt: null, exportedCertificate: null, lastTest: null, lastRun: null, excludedTypes: [], roleChange: null, renewalPending: false,
     })
     // What the script grants for a command line, by the rules its parameter block and its table implement.
@@ -159,7 +160,7 @@ describe("The Backup Reader", () => {
       return new Set([...base, ...(commandLine.includes("-IncludeDeviceCategories") ? ["DeviceManagementManagedDevices.Read.All"] : []), ...(commandLine.includes("-IncludeConditionalAccess") ? ["Policy.Read.All"] : [])])
     }
     const commandFor = (roles: string[]) => {
-      const command = readerView({ supported: true, available: true, reader: status(roles), services: ["intune"], setupArguments: "" }).command
+      const command = readerView({ supported: true, available: true, windowsCredentials: false, reader: status(roles), services: ["intune"], setupArguments: "" }).command
       expect(command.startsWith("./New-TenuVaultBackupReader.ps1 -CertificatePath <exported .cer> -AppId c")).toBe(true)
       expect(command.slice(command.indexOf("-AppId c") + 8)).toBe(readerScriptArguments(roles))
       return command
@@ -240,7 +241,11 @@ describe("The docs permission tables", () => {
     const optionalRows = rows.filter((row) => optional(row[0]!)).map((row) => named(row[0]!))
     const known = knownPermissions("delegated")[0]!.permissions
     for (const permission of optionalRows) expect(known, permission).toContain(permission)
-    for (const permission of [...OPTIONAL_PERMISSIONS.flatMap((entry) => entry.setupSwitch ? entry.permissions : []), ...MODULE_BY_ID.get("conditionalAccess")!.restoreAccess!.permissions.map((entry) => entry.name)]) expect(optionalRows, permission).toContain(permission)
+    for (const permission of [...OPTIONAL_PERMISSIONS.flatMap((entry) => entry.setupSwitch ? entry.permissions : []), ...MODULE_BY_ID.get("conditionalAccess")!.restoreAccess!.permissions.map((entry) => entry.name)]) {
+      // A setup switch can also need a default permission for a custom service selection.
+      expect(rows.map(row => named(row[0]!)), permission).toContain(permission)
+    }
+    expect(rows.find(row => named(row[0]!) === "Policy.Read.All")?.[1]).toContain("group membership")
     for (const api of ["Azure Service Management", "Azure Storage"]) expect(table(permissionsPage, `### ${api}`).map((row) => named(row[0]!))).toEqual(["user_impersonation"])
   })
 

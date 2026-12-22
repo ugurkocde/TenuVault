@@ -78,9 +78,16 @@ describe("Entra 5a declarations and live fixtures", () => {
     if (folder.startsWith("Mdm") || folder.startsWith("Mam")) expect(result.objects[0]?.includedGroups).toEqual(["a", "z"])
   })
 
+  it("classifies a missing ownerless group policy as not configured", async () => {
+    const type = ENTRA_TYPES.find(type => type.folder === "OwnerlessGroupPolicy")!
+    const data = recorded(type.folder)
+    data.responses[`/${graphVersion(type)}/${type.path}`] = { status: 404, body: { error: { code: "UnknownError", message: "ObjectNotFound. Requested object does not exist in Substrate Directory." } } }
+    expect(await readEntraType(type, replay(data, type))).toEqual({ outcome: "notConfigured", objects: [] })
+  })
+
   for (const type of ENTRA_TYPES) it(`${type.folder}: keeps configuration, removes nested secrets and compares changes`, async () => {
     // Supplement empty live lists and app-only refusals with documented object shapes. This is not a live claim.
-    const object: Item = { id: "example", displayName: "Example", isEnabled: true, settings: { password: "fixture password", nested: [{ privateKey: "fixture key", enabled: true }] }, secretKey: "fixture seed", publicCertificate: "-----BEGIN CERTIFICATE-----\nUFVCTElD\n-----END CERTIFICATE-----" }
+    const object: Item = { id: "example", displayName: "Example", appliesTo: "selected", isEnabled: true, settings: { password: "fixture password", nested: [{ privateKey: "fixture key", enabled: true }] }, secretKey: "fixture seed", publicCertificate: "-----BEGIN CERTIFICATE-----\nUFVCTElD\n-----END CERTIFICATE-----" }
     const graph: GraphReader = {
       get: async () => type.singleton?.collection ? { value: [structuredClone(object)] } : structuredClone(object),
       list: async () => [{ id: "z" }, { id: "a" }, { id: "z" }],
@@ -174,7 +181,10 @@ describe("Entra backup integration", () => {
     const settings = new ModuleSettings({ get: () => null, set: () => undefined, delete: () => undefined })
     const selection = settings.selection("old-tenant")
     const expected = JSON.parse(readFileSync(new URL("./fixtures/entra-5a/legacy-everything.json", import.meta.url), "utf8")) as string[]
-    expect(includedTypes({ excluded: [] }, selection).map(type => type.folder)).toEqual(expected)
+    // Intune types added after 0.6 join the backup on their own (a stored scope lists only what is left out); nothing from Entra does.
+    const added = ["IosProvisioningProfiles", "WindowsInformationProtectionMdm", "DerivedCredentials", "ApplePushCertificate", "VppTokens", "CertificateConnectors", "MobileThreatDefenseConnectors", "DeviceManagementPartners", "ComplianceManagementPartners", "RemoteAssistancePartners", "ManagedGooglePlay"]
+    expect(added.every(folder => moduleForFolder(folder)?.module.id === "intune")).toBe(true)
+    expect(includedTypes({ excluded: [] }, selection).map(type => type.folder)).toEqual(INTUNE_TYPES.map(type => type.folder).filter(folder => expected.includes(folder) || added.includes(folder)))
     expect(LEGACY_FOLDERS.some(folder => ENTRA_TYPES.some(type => type.folder === folder))).toBe(false)
     const setup = fixture(scriptedGraph({}), { services: () => selection })
     await setup.run({ scope: { excluded: [] } })

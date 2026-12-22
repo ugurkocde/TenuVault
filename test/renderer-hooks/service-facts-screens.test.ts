@@ -91,6 +91,7 @@ describe("The Settings card reads switchable", () => {
 describe("The scope picker follows the tenant's selection", () => {
   const picker = (services: Array<"intune" | "conditionalAccess" | "entra">) => mount(createElement(BackupScopePicker, { selection: { services }, value: { excluded: ["DeviceConfigurations"] }, onChange: () => undefined }))
   it("offers only the services that are on", () => {
+    expect(picker(["intune"]).querySelector('a[href="/portal/app-backup"]')?.textContent).toBe("App Backup")
     expect(picker(["intune"]).textContent).not.toContain("Entra ID: Authentication")
     expect(picker(["intune"]).textContent).not.toContain("Entra ID: Conditional Access")
     const text = picker(["entra"]).textContent ?? ""

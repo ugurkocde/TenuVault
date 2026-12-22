@@ -11,11 +11,12 @@ const fixture = vi.hoisted(() => ({
 }))
 vi.mock("../../src/renderer/lib/bridge", () => ({ bridge: {
   license: { open: fixture.licenseOpen }, services: { cancelAddition: vi.fn(async () => undefined) }, health: { check: fixture.check },
-  auth: { connection: fixture.connection, restorePackConsent: fixture.consent, packConsentPlan: fixture.plan },
+  auth: { refreshRestoreAccess: vi.fn(async () => {}), connection: fixture.connection, restorePackConsent: fixture.consent, packConsentPlan: fixture.plan },
 } }))
 vi.mock("@desktop/lib/plan-dialog", () => ({ showFeaturePlanError: vi.fn() }))
 
 import { CONNECTION_WRITE_REFUSED, TENUVAULT_CLIENT_ID } from "../../src/shared/tenant-connection"
+import { typeForFolder } from "../../src/shared/intune/registry"
 import { servicePack } from "../../src/shared/services/permission-packs"
 import { COMPANION_DEADLINE_MS, RestoreWizard } from "../../src/portal/components/backup/restore-wizard"
 
@@ -54,7 +55,7 @@ async function renderItems(community: boolean, appId = "app"): Promise<HTMLDivEl
   return container
 }
 
-const buttonNamed = (container: HTMLElement, text: string) => [...container.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent?.startsWith(text))
+const buttonNamed = (container: HTMLElement, text: string) => [...container.querySelectorAll<HTMLButtonElement>("button:not([role=tab])")].find((button) => button.textContent?.startsWith(text))
 const itemBoxes = (container: HTMLElement) => [...container.querySelectorAll<HTMLButtonElement>('ul [role="checkbox"]')]
 const selectedCount = (container: HTMLElement) => container.textContent?.match(/(\d+) of 2 selected/)?.[1]
 
@@ -80,7 +81,7 @@ it("offers the TenuVault app pack before confirmation and enables restore only a
   })
   expect(itemBoxes(container).every(box => box.disabled)).toBe(true)
   expect(buttonNamed(container, "Next")?.disabled).toBe(true)
-  await act(async () => buttonNamed(container, "Allow restore for Intune")!.click())
+  await act(async () => buttonNamed(container, "Add access")!.click())
   const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!
   expect([...dialog.querySelectorAll("option")].map(option => option.value)).toEqual(["intune-restore"])
   await act(async () => buttonNamed(dialog, "Send to my admin")!.click())
@@ -88,7 +89,7 @@ it("offers the TenuVault app pack before confirmation and enables restore only a
   expect(fixture.consent).toHaveBeenNthCalledWith(1, "tenant", "intune", "handoff")
   await act(async () => buttonNamed(dialog, "Check again")!.click())
   expect(fixture.consent).toHaveBeenNthCalledWith(2, "tenant", "intune", "check")
-  expect(buttonNamed(container, "Allow restore for Intune")).toBeUndefined()
+  expect(buttonNamed(container, "Add access")).toBeUndefined()
   await act(async () => buttonNamed(container, "Select all")!.click())
   expect(buttonNamed(container, "Next")?.disabled).toBe(false)
 })
@@ -105,6 +106,51 @@ it("shows missing permissions and repairs the existing registration before check
   expect(container.querySelector("[data-permission-routes]")).toBeNull()
 })
 
+it("uses the singular for one new copy", async () => {
+  const container = await renderItems(false)
+  await act(async () => itemBoxes(container)[0]!.click())
+  await act(async () => buttonNamed(container, "Next")!.click())
+  await act(async () => buttonNamed(container, "Review")!.click())
+  expect(container.textContent).toContain("1 new copy")
+})
+
+it("names same-tenant copies with the prefix the admin chose", async () => {
+  const container = await renderItems(false)
+  await act(async () => itemBoxes(container)[0]!.click())
+  await act(async () => buttonNamed(container, "Next")!.click())
+  const input = container.querySelector<HTMLInputElement>("#restore-copy-prefix")!
+  expect(input.value).toBe("[Restored]")
+  const type = async (value: string) => act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value)
+    input.dispatchEvent(new Event("input", { bubbles: true }))
+  })
+  await type("  ")
+  expect(buttonNamed(container, "Review")!.disabled).toBe(true)
+  expect(container.textContent).toContain("Enter a prefix")
+  // The list of steps must not lead around the check.
+  const reviewStep = [...container.querySelectorAll<HTMLButtonElement>('ol[aria-label="Restore steps"] button')].find(button => button.textContent?.includes("Review"))!
+  expect(reviewStep.disabled).toBe(true)
+  await type("[Prod restore]")
+  expect(buttonNamed(container, "Review")!.disabled).toBe(false)
+  await act(async () => buttonNamed(container, "Review")!.click())
+  expect(container.textContent).toContain('Copies named "[Prod restore] ..."')
+  const restoreButton = [...container.querySelectorAll("button")].find(button => button.textContent?.trim() === "Restore 1 item")!
+  await act(async () => restoreButton.click())
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+  const restore = vi.mocked(fetch).mock.calls.map(([url, init]) => [String(url), JSON.parse(String(init?.body ?? "{}"))] as const)
+    .find(([url, body]) => url === "/api/restore-backup" && !body.approvalAction)
+  expect(restore?.[1]).toMatchObject({ mode: "copy", prefix: "[Prod restore]" })
+})
+
+it("sends no prefix when replacing in place", async () => {
+  const container = await renderItems(false)
+  await act(async () => itemBoxes(container)[0]!.click())
+  await act(async () => buttonNamed(container, "Next")!.click())
+  const replace = container.querySelector<HTMLInputElement>('input[name="restore-mode"]:not(:checked)')!
+  await act(async () => replace.click())
+  expect(container.querySelector("#restore-copy-prefix")).toBeNull()
+})
+
 it("reads access policies only at the review step", async () => {
   const container = await renderItems(false)
   const requests = () => vi.mocked(fetch).mock.calls.filter(([url, init]) => String(url) === "/api/restore-backup" && JSON.parse(String(init?.body)).approvalAction === "detect")
@@ -113,6 +159,7 @@ it("reads access policies only at the review step", async () => {
   await act(async () => buttonNamed(container, "Next")!.click())
   expect(requests()).toHaveLength(0)
   await act(async () => buttonNamed(container, "Review")!.click())
+  expect(container.textContent).toContain("2 new copies")
   expect(requests()).toHaveLength(1)
   expect(JSON.parse(String(requests()[0]![1]?.body))).toMatchObject({ approvalAction: "detect" })
 })
@@ -154,6 +201,67 @@ it.each([
   expect(container.textContent?.includes("Check and repair it in the Microsoft Entra admin center.")).toBe(uncertain)
   expect(container.textContent?.includes("A write may already have completed.")).toBe(uncertain)
   expect(container.textContent?.includes("Outcome unknown")).toBe(uncertain)
+})
+
+async function renderPartialBackup(
+  service: "intune" | "entra",
+  files: Array<{ folder: string; name: string; error?: true }>,
+) {
+  const policies = files.map(item => ({ ...item, path: `backup-1/${item.folder}/contoso.json` }))
+  const metadata = { Status: "CompletedWithWarnings", FailedTypes: ["MdmEnrollmentPolicies"], Outcomes: [{ Folder: "MdmEnrollmentPolicies", Outcome: "failed" }] }
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input)
+    if (url.endsWith("/api/list-backup-contents")) return Response.json({ content: { metadata, groups: policies.map(item => ({
+      folder: item.folder, label: item.name, area: "Policies", policies: [{ path: item.path, displayName: item.name }],
+    })) } })
+    if (url.endsWith("/api/restore-preview")) return Response.json({ items: policies.map(item => ({
+      path: item.path, name: item.name, ...(item.error && { live: "error", blocker: "The backup file could not be read." }),
+    })) })
+    return Response.json({})
+  }))
+  const container = document.body.appendChild(document.createElement("div"))
+  const root = createRoot(container)
+  roots.push(root)
+  await act(async () => root.render(createElement(MemoryRouter, null, createElement(RestoreWizard, {
+    tenant: { name: "Contoso", credentials: { tenantId: "tenant", appId: "app", clientSecret: "" }, storageAccountName: "tvlocal-tenant" },
+    backups: [{ id: "backup-1", timestamp: "2026-10-16T02:00:00Z", type: "manual", status: metadata.Status, totalPolicies: files.length, scope: null, size: 1, duration: 4, changes: null, comparedWith: null }],
+    initialBackupId: "backup-1", service, community: false, canCopyToTenants: false, copyCandidates: [],
+  }))))
+  return container
+}
+
+it("explains backup-only readiness and why Next is disabled", async () => {
+  const container = await renderPartialBackup("entra", [
+    { folder: "DeviceRegistrationPolicy", name: "Contoso device registration policy" },
+    { folder: "AuthenticationMethodsPolicy", name: "Contoso authentication methods policy" },
+  ])
+  expect(container.textContent).toContain("Backup only. Restore of this item type comes in a later version")
+  expect(container.textContent).not.toContain("Retry loading the backup")
+  expect(container.textContent).toContain("Nothing in this backup can be restored here yet.")
+  expect(buttonNamed(container, "Next")?.disabled).toBe(true)
+})
+
+it("shows the recorded limitation for a metadata-only backup item", async () => {
+  const folder = "ApplePushCertificate"
+  const container = await renderPartialBackup("intune", [{ folder, name: "Apple MDM push certificate" }])
+  expect(container.querySelector("details")?.textContent).toContain(`Backup only. ${typeForFolder(folder)!.limitation}`)
+})
+
+it.each([
+  ["intune", "DeviceConfigurations"],
+  ["entra", "ConditionalAccessPolicies"],
+] as const)("continues with a saved %s item in a backup with a failed type", async (service, folder) => {
+  const container = await renderPartialBackup(service, [
+    { folder, name: "Contoso saved policy" },
+    { folder: service === "intune" ? "CompliancePolicies" : "NamedLocations", name: "Contoso unreadable file", error: true },
+  ])
+  expect(container.textContent).toContain("The backup completed with warnings.")
+  expect(container.textContent).toContain("Readiness unavailable. Retry loading the backup.")
+  await act(async () => buttonNamed(container, "Select all")!.click())
+  expect(container.textContent).toContain("1 of 2 selected")
+  expect(buttonNamed(container, "Next")?.disabled).toBe(false)
+  await act(async () => buttonNamed(container, "Next")!.click())
+  expect(buttonNamed(container, "Review")).toBeDefined()
 })
 
 describe("restore wizard item selection", () => {
@@ -290,11 +398,13 @@ it("limits restore lists and preview reads to the selected service", async () =>
 })
 
 it("lists and previews a mixed backup's verified large companion under its own backup ID", async () => {
-  const companion = { content: { groups: [{ folder: "Groups", label: "group", area: "Entra ID", limitation: "Use the separate directory review.", policies: [{ path: "backup-large-1/Groups/g.json", displayName: "Team" }] }] } }
+  const path = "backup-large-1/Groups/g.json"
+  const limitation = typeForFolder("Groups")!.limitation
+  const companion = { content: { groups: [{ folder: "Groups", label: "group", area: "Entra ID", limitation, policies: [{ path, displayName: "Team" }] }] } }
   const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const body = JSON.parse(String(init?.body ?? "{}"))
     if (String(input).endsWith("/api/list-backup-contents")) return Response.json(body.backupId === "backup-large-1" ? companion : contents)
-    if (String(input).endsWith("/api/restore-preview")) return Response.json(body.backupId === "backup-large-1" ? { items: [{ path: "backup-large-1/Groups/g.json", name: "Team", blocker: "Use the separate directory review." }] } : preview)
+    if (String(input).endsWith("/api/restore-preview")) return Response.json(body.backupId === "backup-large-1" ? { items: [{ path, blocker: limitation }] } : preview)
     return Response.json({})
   })
   vi.stubGlobal("fetch", fetcher)
@@ -309,8 +419,11 @@ it("lists and previews a mixed backup's verified large companion under its own b
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
   const calls = (route: string) => fetcher.mock.calls.filter(([url]) => String(url).endsWith(route)).map(([, init]) => JSON.parse(String(init?.body)))
   expect(calls("/api/list-backup-contents").map(body => body.backupId).sort()).toEqual(["backup-1", "backup-large-1"])
-  expect(calls("/api/restore-preview").find(body => body.paths.includes("backup-large-1/Groups/g.json"))?.backupId).toBe("backup-large-1")
-  expect(container.textContent).toContain("Team")
+  expect(calls("/api/restore-preview").find(body => body.paths.includes(path))?.backupId).toBe("backup-large-1")
+  await act(async () => buttonNamed(container, "Group")!.click())
+  const row = buttonNamed(container, "Review this group")!.closest("li")
+  expect(row?.textContent).toContain("Team")
+  expect(row?.textContent).toContain("Groups are restored one at a time in a review step.")
 })
 
 it("keeps the ordinary items restorable when the linked large backup cannot be read", async () => {
@@ -419,21 +532,23 @@ it("keeps the chosen backup's items and selections when a later page of its link
     initialBackupId: "backup-1", community: false, canCopyToTenants: false, copyCandidates: [],
   }))))
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
-  expect(container.textContent).toContain("Inventory page 1")
+  expect(container.textContent).toContain(`Inventory page 1. Directory inventory in this backup: ${(5000).toLocaleString()} objects. Search and selection apply to the 3 items on this page.`)
+  expect(container.textContent).toContain("Recovery readiness for 3 items on this page")
+  expect(container.textContent).toContain("0 of 3 items on this page selected")
   await act(async () => buttonNamed(container, "Next page")!.click())
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
   // The chosen backup's items show on page 2 while the linked large backup's page loads.
   const group = [...container.querySelectorAll<HTMLButtonElement>("button[aria-expanded]")].find((button) => button.textContent?.includes("Configuration profile"))!
   await act(async () => group.click())
   await act(async () => itemBoxes(container)[0]!.click())
-  expect(container.textContent).toMatch(/1 of \d+ selected/)
+  expect(container.textContent).toContain("1 of 2 items on this page selected")
   // No page can be skipped while page 2 is loading.
   expect(buttonNamed(container, "Next page")!.disabled).toBe(true)
   expect(buttonNamed(container, "Previous page")!.disabled).toBe(true)
   await act(async () => { failSecond(); await new Promise((resolve) => setTimeout(resolve, 0)) })
   expect(container.textContent).toContain("The linked large backup with this run's directory objects could not be read")
   expect(container.textContent).toContain("Inventory page 2")
-  expect(container.textContent).toMatch(/1 of \d+ selected/)
+  expect(container.textContent).toContain("1 of 2 items on this page selected")
   // A page that cannot be read keeps Next page, so a readable later page stays reachable.
   expect(buttonNamed(container, "Next page")!.disabled).toBe(false)
   expect(buttonNamed(container, "Previous page")!.disabled).toBe(false)
@@ -581,10 +696,12 @@ it("keeps later pages of a chosen large backup reachable when its first page can
   const settle = async () => { await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) }) }
   await settle()
   expect(container.textContent).toContain("Inventory shard 0 is missing.")
-  expect(container.textContent).toContain("Inventory page 1.")
+  expect(container.textContent).toContain("Inventory page 1. Search and selection apply to the 0 items on this page.")
   await act(async () => buttonNamed(container, "Next page")!.click())
   await settle()
-  expect(container.textContent).toContain("Inventory page 2")
+  expect(container.textContent).toContain(`Inventory page 2. Directory inventory in this backup: ${(5001).toLocaleString()} objects. Search and selection apply to the 1 item on this page.`)
+  expect(container.textContent).toContain("Recovery readiness for 1 item on this page")
+  expect(container.textContent).toContain("0 of 1 item on this page selected")
   expect(container.textContent).toContain("Later team")
   expect(container.textContent).not.toContain("Inventory shard 0 is missing.")
 })
@@ -673,4 +790,126 @@ it("counts a page of a chosen large backup that never answers as unreadable, so 
   await act(async () => buttonNamed(container, "Next page")!.click())
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
   expect(container.textContent).toContain("Later team")
+})
+
+it.each([false, true])("reviews confirmed group remaps, including after a disclaimer refusal (%s)", async refused => {
+  const container = await renderItems(false)
+  const sourceGroupId = "11111111-0000-0000-0000-000000000001"
+  const targetGroupId = "22222222-0000-0000-0000-000000000002"
+  const snapshot = { assignments: [{ target: { "@odata.type": "#microsoft.graph.groupAssignmentTarget", groupId: sourceGroupId } }] }
+  const run = vi.fn()
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input)
+    const body = JSON.parse(String(init?.body ?? "{}"))
+    if (url.endsWith("/api/restore-preview")) {
+      expect(body).toMatchObject({ live: true, assignments: true })
+      return Response.json({
+        items: preview.items.map(item => ({ ...item, live: "same", snapshot })),
+        groupPreview: {
+          groups: [{ sourceGroupId, status: "remap", displayName: "Pilot Devices", matches: [{ id: targetGroupId, displayName: "Pilot Devices", kind: "security", dynamic: false }], canRecreate: true }],
+          canReadGroups: true, canWriteGroups: true, hasBackupSnapshots: true,
+        },
+      })
+    }
+    if (body.approvalAction === "detect") return Response.json({ enabled: false })
+    if (url.endsWith("/api/restore-backup")) {
+      if (body.approvalAction) return Response.json({ records: [] })
+      run(body)
+      if (refused && run.mock.calls.length === 1) return Response.json({ error: "Not accepted" }, { status: 428 })
+      return Response.json({ details: {
+        results: [{ path: preview.items[0]!.path, success: true, action: "updated" }],
+        groupResults: [{ sourceGroupId, targetGroupId, action: "remapped", displayName: "Pilot Devices" }],
+      } })
+    }
+    return Response.json({})
+  }))
+  await act(async () => buttonNamed(container, "Select all")!.click())
+  await act(async () => buttonNamed(container, "Next")!.click())
+  const replace = [...container.querySelectorAll<HTMLInputElement>('input[name="restore-mode"]')].find(input => input.closest("label")?.textContent?.includes("Replace in place"))!
+  await act(async () => replace.click())
+  const checkbox = (text: string) => [...container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find(input => input.closest("label")?.textContent?.includes(text))!
+  await act(async () => checkbox("Restore assignments").click())
+  await act(async () => buttonNamed(container, "Review")!.click())
+  expect(container.textContent).toContain("Assigned Entra groups")
+  expect(container.textContent).toContain("1 to remap")
+  expect(container.textContent).not.toContain("0 to recreate")
+  expect(container.textContent).toMatch(/assignments for 1 missing Entra group will be remapped/i)
+  const restore = [...container.querySelectorAll("button")].find(button => button.textContent?.trim() === "Restore 2 items")!
+  expect(restore.disabled).toBe(true)
+  expect(run).not.toHaveBeenCalled()
+  await act(async () => checkbox("I understand").click())
+  await act(async () => restore.click())
+  if (refused) {
+    await act(async () => [...container.querySelectorAll("button")].find(b => b.textContent?.trim() === "Retry failed items")!.click())
+    expect(run).toHaveBeenCalledTimes(2)
+  }
+  expect(run).toHaveBeenLastCalledWith(expect.objectContaining({
+    groupResolutions: [{ sourceGroupId, targetGroupId, action: "remap" }], confirmGroupChanges: true,
+  }))
+  expect(container.textContent).toContain("Assigned Entra groups")
+  expect(container.textContent).toContain(targetGroupId)
+})
+
+it("tells the admin what to recover first and shows why each group member is missing", async () => {
+  const container = await renderItems(false)
+  const sourceGroupId = "11111111-0000-0000-0000-000000000001"
+  const member = (n: number, type: string, reason?: string) => ({ id: `33333333-0000-0000-0000-00000000000${n}`, type, ...(reason ? { reason } : {}) })
+  const snapshot = { assignments: [{ target: { "@odata.type": "#microsoft.graph.groupAssignmentTarget", groupId: sourceGroupId } }] }
+  const groupPreview = (withReasons: boolean) => ({
+    groups: [{
+      sourceGroupId, status: "recreate", displayName: "Contoso Sales Devices", canRecreate: true, memberCheckStatus: "checked", existingMemberCount: 2,
+      snapshot: { id: sourceGroupId, displayName: "Contoso Sales Devices", members: [] },
+      missingMembers: withReasons
+        ? [member(1, "user", "recycle"), member(2, "user", "recycle"), member(3, "user", "recreate"), member(4, "device", "device")]
+        : [member(1, "user"), member(4, "device")],
+    }],
+    canReadGroups: true, canWriteGroups: true, hasBackupSnapshots: true,
+    ...(withReasons ? { identityWarning: "Finish or discard the unfinished user and device restores first, so group members come back under their restored IDs." } : {}),
+  })
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+    if (String(input).endsWith("/api/restore-preview")) return Response.json({ items: preview.items.map(item => ({ ...item, live: "same", snapshot })), groupPreview: groupPreview(true) })
+    return Response.json({ enabled: false })
+  }))
+  const open = async () => {
+    await act(async () => buttonNamed(container, "Select all")!.click())
+    await act(async () => buttonNamed(container, "Next")!.click())
+    const replace = [...container.querySelectorAll<HTMLInputElement>('input[name="restore-mode"]')].find(input => input.closest("label")?.textContent?.includes("Replace in place"))!
+    await act(async () => replace.click())
+    const assignments = [...container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find(input => input.closest("label")?.textContent?.includes("Restore assignments"))!
+    await act(async () => assignments.click())
+    await act(async () => buttonNamed(container, "Review")!.click())
+  }
+  await open()
+  expect(container.textContent).toContain("Recover identities first")
+  expect(container.textContent).toContain("2 users to restore from the recycle bin · 1 user to recreate · 1 device to match")
+  expect(container.textContent).toContain("Finish or discard the unfinished user and device restores first")
+  const text = container.textContent ?? ""
+  expect(text.indexOf("Recover identities first")).toBeLessThan(text.indexOf("Contoso Sales Devices"))
+  expect(text).toContain("In the Entra recycle bin. Restore the user first.")
+  expect(text).toContain("Deleted. Recreate the user from this backup first.")
+  expect(text).toContain("Not matched yet. Confirm the re-registered device first.")
+})
+
+it("shows no callout or reasons when the preview carries none", async () => {
+  const container = await renderItems(false)
+  const sourceGroupId = "11111111-0000-0000-0000-000000000001"
+  const snapshot = { assignments: [{ target: { "@odata.type": "#microsoft.graph.groupAssignmentTarget", groupId: sourceGroupId } }] }
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => String(input).endsWith("/api/restore-preview")
+    ? Response.json({ items: preview.items.map(item => ({ ...item, live: "same", snapshot })), groupPreview: {
+      groups: [{ sourceGroupId, status: "recreate", displayName: "Contoso Sales Devices", canRecreate: true, memberCheckStatus: "checked", existingMemberCount: 2,
+        snapshot: { id: sourceGroupId, displayName: "Contoso Sales Devices", members: [] }, missingMembers: [{ id: "33333333-0000-0000-0000-000000000001", type: "user" }] }],
+      canReadGroups: true, canWriteGroups: true, hasBackupSnapshots: true,
+    } })
+    : Response.json({ enabled: false })))
+  await act(async () => buttonNamed(container, "Select all")!.click())
+  await act(async () => buttonNamed(container, "Next")!.click())
+  const replace = [...container.querySelectorAll<HTMLInputElement>('input[name="restore-mode"]')].find(input => input.closest("label")?.textContent?.includes("Replace in place"))!
+  await act(async () => replace.click())
+  const assignments = [...container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find(input => input.closest("label")?.textContent?.includes("Restore assignments"))!
+  await act(async () => assignments.click())
+  await act(async () => buttonNamed(container, "Review")!.click())
+  expect(container.textContent).toContain("Assigned Entra groups")
+  expect(container.textContent).toContain("1 missing member")
+  expect(container.textContent).not.toContain("Recover identities first")
+  expect(container.textContent).not.toContain("Restore the user first")
 })

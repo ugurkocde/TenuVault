@@ -10,8 +10,8 @@ const tenant = (id: number, tenantId: string) => ({
   credentials: { tenantId, appId: "app", clientSecret: "secret" },
   resources: { storageAccountName: `storage${id}` },
 })
-const state = vi.hoisted(() => ({ selected: null as null | ReturnType<typeof tenant> }))
-vi.mock("~/contexts/TenantContext", () => ({ useSelectedTenant: () => ({ selectedTenant: state.selected }) }))
+const state = vi.hoisted(() => ({ tenants: [] as ReturnType<typeof tenant>[], select: vi.fn(), selected: null as null | ReturnType<typeof tenant> }))
+vi.mock("~/contexts/TenantContext", () => ({ useTenants: () => state.tenants, useSelectedTenant: () => ({ setSelectedTenantId: state.select, selectedTenant: state.selected }) }))
 vi.mock("@desktop/lib/license", () => ({ useTenantPlan: () => "pro" }))
 vi.mock("@desktop/lib/toast", () => ({ toast: vi.fn() }))
 vi.mock("@desktop/components/PlanGate", () => ({ canUse: () => true, GatedButton: () => null, LockedPreview: () => null }))
@@ -29,6 +29,7 @@ const roots: Root[] = []
 afterEach(() => {
   for (const root of roots.splice(0)) act(() => root.unmount())
   document.body.replaceChildren()
+  state.tenants = []
   vi.unstubAllGlobals()
 })
 
@@ -44,10 +45,10 @@ function stubApi(count: (call: LogsCall) => number) {
   return calls
 }
 
-async function render() {
+async function render(path = "/") {
   const root = createRoot(document.body.appendChild(document.createElement("div")))
   roots.push(root)
-  await act(async () => root.render(createElement(MemoryRouter, null, createElement(AuditPage))))
+  await act(async () => root.render(createElement(MemoryRouter, { initialEntries: [path] }, createElement(AuditPage))))
   return root
 }
 
@@ -59,6 +60,43 @@ const button = (label: string) => [...document.querySelectorAll("button")].find(
 const RENDER_TIMEOUT = { timeout: 30_000 }
 
 describe("Audit log paging", () => {
+  it("offers setup when empty and lets an admin select a connected tenant", async () => {
+    state.selected = null
+    const root = await render()
+    expect(document.querySelector('a[href="/portal/onboarding"]')?.textContent).toBe("Connect a tenant")
+    expect(button("Export")).toBeUndefined()
+    state.tenants = [tenant(1, "one"), tenant(2, "two")]
+    await act(async () => root.render(createElement(MemoryRouter, null, createElement(AuditPage))))
+    const picker = document.querySelector("select")!
+    await act(async () => {
+      picker.value = "2"
+      picker.dispatchEvent(new Event("change", { bubbles: true }))
+    })
+    expect(state.select).toHaveBeenCalledWith(2)
+  })
+
+  it("shows linked and selected audit filters when the panel reopens", async () => {
+    state.selected = tenant(1, "fixture")
+    stubApi(() => 0)
+    await render("/?event=BACKUP_FAILED")
+    expect(button("Export").disabled).toBe(true)
+    await act(async () => button("Filters").click())
+    const selects = document.querySelectorAll<HTMLSelectElement>("select[multiple]")
+    const severity = selects[1]!
+    const result = selects[2]!
+    expect(selects[0]?.value).toBe("BACKUP_FAILED")
+    for (const select of [severity, result]) {
+      await act(async () => {
+        select.options[1]!.selected = true
+        select.dispatchEvent(new Event("change", { bubbles: true }))
+      })
+    }
+    await act(async () => button("Filters").click())
+    await act(async () => button("Filters").click())
+    expect([...document.querySelectorAll<HTMLSelectElement>("select[multiple]")].map(select => select.value))
+      .toEqual(["BACKUP_FAILED", severity.options[1]!.value, result.options[1]!.value])
+  })
+
   it("shows more available instead of a made-up total while another page exists", RENDER_TIMEOUT, async () => {
     state.selected = tenant(1, "11111111-1111-1111-1111-111111111111")
     const calls = stubApi((call) => Math.min(call.filter.limit, 51 - call.filter.offset))

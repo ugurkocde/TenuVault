@@ -8,7 +8,7 @@ vi.mock("../../src/renderer/components/ServiceBackupNotice", () => ({ ServiceBac
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 const state = vi.hoisted(() => ({ warnings: [] as string[], tenant: 0, damagedFiles: 3, sealed: 0, refresh: (() => Promise.resolve("updated")) as () => Promise<string> }))
-const downloadState = vi.hoisted(() => ({ rows: [] as BackupSummary[], storage: "", search: "" }))
+const downloadState = vi.hoisted(() => ({ rows: [] as BackupSummary[], storage: "", search: "", loading: false }))
 const backups = vi.hoisted(() => ({ importRecoveryKey: vi.fn(), openFolder: vi.fn() }))
 vi.mock("react-router-dom", () => ({ useSearchParams: () => [new URLSearchParams(downloadState.search), vi.fn()], Link: ({ children, to }: { children: string; to: string }) => createElement("a", { href: to }, children) }))
 const tenants = vi.hoisted(() => [
@@ -23,10 +23,10 @@ vi.mock("~/contexts/TenantContext", () => ({
   },
   useTenantOperations: () => ({ updateTenant: vi.fn() }),
 }))
-vi.mock("@desktop/lib/license", () => ({ useTenantPlan: () => null }))
+vi.mock("@desktop/lib/license", () => ({ useTenantPlan: () => null, useLicense: () => ({ status: null, signedInTenantIds: new Set(), error: null, refresh: async () => {} }) }))
 vi.mock("@desktop/lib/bridge", () => ({ bridge: { license: { open: vi.fn() }, backups } }))
 vi.mock("@desktop/lib/backup-list", () => ({
-  useBackupList: () => ({ warnings: state.warnings, backups: downloadState.rows, loading: false, error: "", unresolved: 0, sealed: state.sealed, damagedFiles: state.damagedFiles, damagedFileNames: [], damagedKinds: { counts: { key: state.damagedFiles, os: 0, duplicate: 0, damaged: 0 }, codes: [], names: { key: [], os: [], duplicate: [], damaged: [] } }, refresh: () => state.refresh() }),
+  useBackupList: () => ({ warnings: state.warnings, backups: downloadState.rows, loading: downloadState.loading, error: "", unresolved: 0, sealed: state.sealed, damagedFiles: state.damagedFiles, damagedFileNames: [], damagedKinds: { counts: { key: state.damagedFiles, os: 0, duplicate: 0, damaged: 0 }, codes: [], names: { key: [], os: [], duplicate: [], damaged: [] } }, refresh: () => state.refresh() }),
 }))
 vi.mock("@desktop/components/BackupSchedulePanel", () => ({ BackupSchedulePanel: () => null }))
 vi.mock("@desktop/components/RunBackupDialog", () => ({ RunBackupDialog: () => null }))
@@ -43,6 +43,8 @@ afterEach(() => {
   downloadState.rows = []
   downloadState.storage = ""
   downloadState.search = ""
+  downloadState.loading = false
+  state.damagedFiles = 3
   vi.unstubAllGlobals()
 })
 
@@ -71,7 +73,57 @@ describe("Backup Details", () => {
     expect(selected?.textContent).toContain("Requested run")
   })
 
+  it("reveals cleanup details only after the requested tenant is selected", () => {
+    state.damagedFiles = 1526
+    const { container, render } = renderBackup()
+    const details = () => container.querySelector('button[aria-label*="backup files need attention"]')!
+    const timeline = container.querySelector<HTMLElement>('[aria-label="Backup Timeline"]')!
+    timeline.scrollIntoView = vi.fn()
+    downloadState.search = `tenant=${tenants[1]!.credentials.tenantId}&review=cleanup`
+    render()
+    expect(details().getAttribute("aria-expanded")).toBe("false")
+    state.tenant = 1
+    downloadState.search = ""
+    state.damagedFiles = 0
+    downloadState.loading = true
+    render()
+    expect(timeline.scrollIntoView).not.toHaveBeenCalled()
+    state.damagedFiles = 1526
+    downloadState.loading = false
+    render()
+    expect(document.activeElement).toBe(timeline)
+    expect(timeline.scrollIntoView).toHaveBeenCalledOnce()
+    expect(details().getAttribute("aria-expanded")).toBe("true")
+    expect(container.textContent).toContain("Save full file list (CSV)")
+    state.tenant = 0
+    render()
+    expect(details().getAttribute("aria-expanded")).toBe("false")
+  })
 
+  it("explains an unavailable local backup when the missing file cannot be listed", () => {
+    state.damagedFiles = 0
+    const reason = "1 file listed in its manifest is missing or damaged."
+    const { container, render } = renderBackup({ status: "unavailable", error: reason })
+    const timeline = container.querySelector<HTMLElement>('[aria-label="Backup Timeline"]')!
+    timeline.scrollIntoView = vi.fn()
+    downloadState.search = `tenant=${tenants[0]!.credentials.tenantId}&review=cleanup`
+    render()
+    downloadState.search = ""
+    render()
+    const details = timeline.querySelector<HTMLElement>('[role="region"][aria-label*="1 backup is unavailable"]')!
+    expect(details.hidden).toBe(false)
+    expect(details.textContent).toContain(reason)
+    expect(details.textContent).toContain("Restore them from a copy")
+    expect(timeline.textContent).not.toContain("Save full file list")
+    state.damagedFiles = 1
+    render()
+    expect(timeline.textContent).toContain("1 backup file needs attention.")
+    expect(timeline.textContent).not.toContain("Missing files can keep automatic cleanup paused.")
+    state.damagedFiles = 0
+    downloadState.storage = "azureaccount"
+    render()
+    expect(timeline.textContent).not.toContain("Missing files can keep automatic cleanup paused.")
+  })
 
   it("shows an unread type with its reason even if the backup holds some of its policies", () => {
     const { container } = renderBackup({

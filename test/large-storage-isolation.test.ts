@@ -1,5 +1,11 @@
 vi.hoisted(() => vi.stubGlobal("__TV_LAB_EXPANDED_ENTRA__", true))
 
+import { DatabaseSync } from "node:sqlite"
+import { containerProperties } from "./fixtures/container-properties"
+import { randomBytes, randomUUID } from "node:crypto"
+import { CopyQueue, reviewStoredCopy } from "../src/main/managed-backup/copies"
+import { folderTarget } from "../src/main/managed-backup/targets"
+import { BlobWriter } from "../src/main/backup/blob-writer"
 import { notifiedStatus, scheduledResult } from "../src/main/backup/scheduler"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { mkdtemp, rm } from "node:fs/promises"
@@ -22,7 +28,7 @@ import { POST as drift } from "../src/portal/app/api/detect-drifts/route"
 import { POST as changes } from "../src/portal/app/api/backup-changes/route"
 import { POST as contents } from "../src/portal/app/api/list-backup-contents/route"
 import { POST as validate } from "../src/portal/app/api/restore-validate/route"
-import { exportLargeArchive, importLargeArchive, reviewLargeArchive, saveLargeDownload } from "../src/main/backup/large-archive"
+import { exportLargeArchive, exportMixedArchive, importLargeArchive, reviewLargeArchive, saveLargeDownload } from "../src/main/backup/large-archive"
 import { CLIENT, jwt, registerTestTypes, TENANT, testType } from "./helpers/backup-fixture"
 import { memoryStore, withServerDate } from "./helpers"
 
@@ -51,6 +57,8 @@ for (const azure of [false, true]) describe(azure ? "Azure emulator isolation" :
       }
       requests.push(`${init?.method ?? "GET"} ${url.pathname}${url.search}`)
       if (refused && url.pathname.startsWith(`/${LARGE_BACKUP_CONTAINER}`) && (failAt === "all" || url.pathname.includes(failAt))) return new Response(`<Error><Code>${refusalCode ?? (refused === 403 ? "AuthorizationPermissionMismatch" : "ContainerNotFound")}</Code></Error>`, { status: refused })
+      const properties = azure && containerProperties(url, init?.method)
+      if (properties) return withServerDate(properties, new Date())
       url.hostname = `${local}.blob.core.windows.net`
       return withServerDate(await handleLocalBlobRequest(store, new Request(url, init)), new Date())
     })
@@ -69,6 +77,50 @@ for (const azure of [false, true]) describe(azure ? "Azure emulator isolation" :
     }
     return { root, store, account, fetcher, requests, write, read, request, seed, refuse: (status: number, at = "all", code?: string) => { refused = status; failAt = at; refusalCode = code } }
   }
+  it.each(["mixed", "large", "partial", "reader"])("reopens committed primary storage for a %s secondary copy", async kind => {
+    undo = registerTestTypes([largeType])
+    const f = await setup()
+    if (kind === "partial") f.refuse(403)
+    const db = new DatabaseSync(":memory:")
+    try {
+      const id = randomUUID(), key = randomBytes(32), queue = new CopyQueue(db)
+      const engine = new BackupEngine({
+        fetch: f.fetcher, getToken: async () => jwt({ scp: "Policy.Read.All" }),
+        services: () => ({ services: ["intune", "entra"] }),
+        unattendedTokens: () => ({ mode: "app-only", graph: async () => jwt({ roles: ["Policy.Read.All"] }),
+          storage: async () => "storage", excludedTypes: async () => ["DeviceCleanupRules"] }),
+        prepareCopy: intent => queue.prepare(id, intent, key),
+      })
+      const folders = kind === "large" ? ["AuthorizationPolicy"] : ["DeviceCategories", "AuthorizationPolicy"]
+      if (kind === "reader") {
+        folders.push("DeviceCleanupRules")
+        await f.store.createContainer(local, BACKUP_CONTAINER)
+        await f.store.createContainer(local, LARGE_BACKUP_CONTAINER)
+      }
+      const scope = { excluded: INTUNE_TYPES.filter(type => !folders.includes(type.folder)).map(type => type.folder) }
+      const job = await engine.waitForJob(engine.start({ tenantId: TENANT, clientId: CLIENT, storageAccountName: f.account, scope, trigger: kind === "reader" ? "scheduled" : "manual" }))
+      expect(job.status, job.exception).toBe("Completed")
+      if (kind === "reader") {
+        expect(job).toMatchObject({ coverage: "incomplete", readerExclusionsOnly: true })
+        const ordinary = await f.read(job.backupFolder!)
+        const large = await f.read(ordinary.CompanionBackup)
+        const archive = exportMixedArchive(TENANT, job.backupFolder!, ordinary, ordinary.CompanionBackup, large, vi.fn())
+        await expect(archive.next()).rejects.toThrow("complete mixed run")
+      }
+      expect(queue.waiting(TENANT)).toBe(kind !== "partial")
+      if (kind === "partial") return
+      const token = vi.fn(async () => "storage")
+      const writer = new BlobWriter(f.fetcher, f.account, token)
+      const restarted = new CopyQueue(db)
+      expect(await restarted.materialize(id, TENANT, [key], () => path => writer.readArchiveBytes(path))).toBe(true)
+      if (azure) expect(token.mock.calls.length).toBeGreaterThan(1)
+      const target = folderTarget(id, f.root)
+      const name = await restarted.deliverNext(target, TENANT)
+      const recovered = await reviewStoredCopy(target, name!, [key], TENANT, job.backupFolder!)
+      expect(recovered.count).toBe(kind === "large" ? 1 : 3)
+    } finally { db.close() }
+  })
+
   if (azure) it.each([
     [403, "AuthenticationFailed", "Sign in again to this tenant."],
     [404, "BlobNotFound", "Check the configured container or backup location."],

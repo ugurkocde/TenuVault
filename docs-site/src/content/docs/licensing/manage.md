@@ -84,7 +84,7 @@ Things to know:
 * To share a key with a tenant for the first time, sign in using your own app registration in **Settings > Sign-in**.
 * To turn sharing on, TenuVault needs a recent sign-in to the tenant as proof. If it shows **Sign in to this tenant again to share the license with it.**, sign in to the tenant again and retry.
 * A different app registration does not inherit the share. To control who can use the registration you shared from, restrict sign-in to a group. See [App registration and delegated permissions](/security/permissions/#restrict-sign-in-to-a-group).
-* Each admin's machine counts as one of the tenant's 5 installations.
+* Each admin's machine counts as one of the tenant's 5 installations. If all five are in use and this computer has no license key, you can connect on Community if its one tenant slot is available. Release an unused installation and select **Retry** on the **License** page to activate the shared license.
 
 ### For admins licensed through their organization
 
@@ -134,7 +134,7 @@ When tenant trials are available, connecting an eligible tenant starts a 14-day 
 
 Choose **Need more time? Extend your trial** during the last five days or within fourteen days after expiry. You can extend once. To end the trial early, click **Use Community instead** on the License page. Only the installation that started the trial offers it. TenuVault asks you to confirm first, and the tenant then moves to Community right away. Until the trial's original end date, the same installation can switch back with **Resume Pro trial** on the License page or where a Pro feature is locked. Resuming adds no time. After that date the trial cannot be started again for that tenant.
 
-The optional email field sends nothing until you press **Email me setup tips and a reminder before the trial ends**. You can change or remove the saved address in the app during the trial on the License page of any installation that joined it, or unsubscribe at any time using the link in each email. See the [privacy policy](https://www.tenuvault.com/privacy).
+The optional email field sends nothing until you press **Email me setup tips, trial reminders and how to keep Pro**. You get up to 5 emails, from when you press the button until a week after the trial ends, each with a link to buy Pro. You can unsubscribe in any email. Your address is sent only when you press the button. You can change or remove the saved address in the app during the trial on the License page of any installation that joined it, or unsubscribe at any time using the link in each email. See the [privacy policy](https://www.tenuvault.com/privacy).
 
 At the end, backups and settings are kept. Community keeps thirty days of history, daily schedules run weekly, and Azure backups, alerts, health review and change reports pause. One tenant continues on Community. With several trial tenants, choose which, or decide later. Buy Pro and enter the purchase key to restore paid features and the saved daily schedule. Once a tenant has used its trial, the License page offers **Buy Pro** instead of another trial.
 

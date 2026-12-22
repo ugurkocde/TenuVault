@@ -1,3 +1,5 @@
+import type { GrantedPermissions } from "./services/modules"
+
 export const GROUP_READ_PERMISSION = "GroupMember.Read.All"
 export const GROUP_READ_PERMISSIONS = [
   GROUP_READ_PERMISSION, "GroupMember.ReadWrite.All", "Group.Read.All", "Group.ReadWrite.All", "Directory.Read.All", "Directory.ReadWrite.All",
@@ -27,4 +29,15 @@ export interface GroupCounts {
   users: number
   devices: number
   groups: number
+}
+
+export const GROUP_WRITE_PERMISSION = "Group.ReadWrite.All"
+export const GROUP_WRITE_PERMISSIONS = [GROUP_WRITE_PERMISSION, "Directory.ReadWrite.All"] as const
+
+export function hasGroupReadPermission(granted?: GrantedPermissions): boolean | undefined {
+  return granted && GROUP_READ_PERMISSIONS.some(scope => granted.permissions.has(scope))
+}
+
+export function hasGroupWritePermission(granted?: GrantedPermissions): boolean | undefined {
+  return granted && GROUP_WRITE_PERMISSIONS.some(scope => granted.permissions.has(scope))
 }

@@ -37,7 +37,8 @@ Restore supported configuration from a saved tenant backup. The available action
 | **Replace in place** | No | Yes | Yes |
 | **Restore assignments** | No | Yes | Yes |
 | **Directory restore** (Entra ID groups) | No | Yes | Yes |
-| **Copy to other tenants instead** | No | No | Yes |
+| Copy into the other tenant of your Pro license | No | Yes | Yes |
+| **Copy to other tenants instead**, any number of tenants | No | No | Yes |
 
 Features your plan does not include show a plan badge in the wizard. If you send a request your plan does not cover, TenuVault answers with a message such as "Restoring several items at once: included in TenuVault Pro and MSP. Upgrade on the License page."
 
@@ -55,6 +56,8 @@ The **Service** filter is disabled while a restore runs. Changing the service th
 ## Step 1: Choose a backup
 
 **Choose a backup** lists every backup for the selected tenant that holds at least one item and is not still running. Each entry shows the date and time, the number of items, the size and the backup status (**Complete**, **Completed with warnings**, **Failed**, **Cancelled**, **Incomplete** or **Status unknown**). A backup that left some types out also shows its scope.
+
+A scoped cloud backup shows its profile name in the list and in **Backup History**. Expand **Newest backup per category** to see the date and profile of the latest backup that read each category in full. Select the date to open that backup when it has items to restore.
 
 Backups that stopped early are listed too, because they still hold complete snapshots of the items they saved. When you choose one, step 2 shows: "This backup did not complete fully, so some items may be missing from it." For a backup you cancelled, it shows in grey: "Cancelled: this backup was cancelled before it finished, so some items may be missing from it." For a backup whose status is unknown, step 2 shows why its details could not be read and that some items may be missing.
 
@@ -119,10 +122,10 @@ The standard wizard below handles supported Intune and Conditional Access polici
 
 **How to restore** shows how many items are selected and offers the restore options:
 
-* **Create copies**: "Each item is created next to the current one with a [Restored] name. Nothing existing changes."
+* **Create copies**: "Each item is created next to the current one, with a prefix in front of its name. Nothing existing changes." **Copy name prefix** sets that prefix; it starts as `[Restored]`.
 * **Replace in place**: "Items that still exist are put back to the backed-up version. Deleted items are recreated with their original name. Items that already match are left alone."
 * **Restore assignments**: "Assign restored items to the same groups and filters as in the backup."
-* **Where**: **Copy to other tenants instead** lets MSP tenants send copies to other connected tenants. Leave all tenants unchecked to restore to the selected tenant.
+* **Where**: on Pro, **Copy to** *the other tenant of your license* sends unassigned copies there. On MSP, **Copy to other tenants instead** sends copies to any connected tenants. Leave every tenant unchecked to restore to the selected tenant.
 
 The details of each option, including which types support assignment restore, are in [Restore modes and assignments](/restore/modes/). Copying to other tenants is covered in [Restore to another tenant](/restore/cross-tenant/).
 
@@ -141,7 +144,7 @@ A row of counters summarizes the plan, and the list below shows one label per it
 
 | Label | Meaning |
 | --- | --- |
-| **Create a [Restored] copy** | A new copy is created next to the current item. |
+| **Create a copy** | A new copy is created next to the current item. |
 | **Copy to the chosen tenants** | A copy is created in each selected target tenant. |
 | **Recreate: deleted from the tenant** | The item no longer exists and is recreated under its original name. |
 | **Overwrite the current version** | The item exists but differs from the backup, and is put back to the backed-up version. |
@@ -190,7 +193,7 @@ When the restore ends, the heading changes to **Restore finished** and a summary
 
 | Outcome | Meaning |
 | --- | --- |
-| **Created a [Restored] copy** | A copy was created in this tenant. |
+| **Created a [Restored] copy** | A copy was created in this tenant. The outcome names the prefix you chose. |
 | **Recreated** | A deleted item was created again under its original name. |
 | **Put back to the backed-up version** | An existing item was updated in place. |
 | **Copied** | A copy was created in the target tenant shown before the item name. |

@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
+import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
 import tailwindcss from "@tailwindcss/vite"
 import react from "@vitejs/plugin-react"
@@ -13,7 +14,10 @@ import {
 } from "./scripts/license-public-key"
 
 const desktopRoot = import.meta.dirname
-if (process.platform === "win32") execFileSync(process.execPath, [resolve(desktopRoot, "scripts/build-app-backup-helper.mjs")], { stdio: "inherit" })
+if (process.platform === "win32") {
+  execFileSync(process.execPath, [resolve(desktopRoot, "scripts/build-app-backup-helper.mjs")], { stdio: "inherit" })
+  execFileSync(process.execPath, [resolve(desktopRoot, "scripts/build-certificate-helper.mjs")], { stdio: "inherit" })
+}
 checkFrameworkRights(desktopRoot)
 const webSrc = resolve(desktopRoot, "src/portal")
 const renderer = resolve(desktopRoot, "src/renderer")
@@ -53,8 +57,9 @@ export default defineConfig(({ command, mode }) => {
   }
   const run = labBuild ? process.env.TENUVAULT_LAB_RUN ?? "local" : ""
   if (labBuild && !/^[A-Za-z0-9-]{1,40}$/.test(run)) throw new Error("The lab run name must contain 1 to 40 letters, digits or hyphens.")
+  const packageVersion = labBuild ? JSON.parse(readFileSync(resolve(desktopRoot, "package.json"), "utf8")).version : undefined
   // The trial service accepts a prerelease whose numeric version is above its minimum.
-  const labVersion = labBuild ? `0.6.0-lab.${new Date().toISOString().slice(0, 16).replace(/\D/g, "")}` : undefined
+  const labVersion = labBuild ? `${packageVersion}-lab.${new Date().toISOString().slice(0, 16).replace(/\D/g, "")}` : undefined
   const license = {
     // The canonical host. The apex redirects to it, and CIS content requests refuse redirects so the
     // entitlement bearer never follows one, so the apex would break CIS delivery.
@@ -89,6 +94,15 @@ export default defineConfig(({ command, mode }) => {
     console.warn("Using the placeholder license public key; set TENUVAULT_LICENSE_PUBLIC_KEY.")
   }
 
+  if (process.platform === "win32" && command === "build" && !labBuild) {
+    execFileSync(process.execPath, [resolve(desktopRoot, "scripts/build-managed-service.mjs")], {
+      stdio: "inherit",
+    })
+  }
+
+  /** Rolldown marks every module with a comment that names its source file. The package does not need those paths. */
+  const withoutSourcePaths = { attachDebugInfo: "none" as const }
+
   /** Resolves the `~/` import alias used by the portal UI and API code. */
   const webAlias = { find: /^~\//, replacement: `${webSrc}/` }
 
@@ -120,7 +134,7 @@ export default defineConfig(({ command, mode }) => {
       },
       build: {
         ...(labBuild && { outDir: resolve(desktopRoot, "out-lab/main") }),
-        rollupOptions: { input: resolve(desktopRoot, "src/main/index.ts") },
+        rollupOptions: { input: resolve(desktopRoot, "src/main/index.ts"), experimental: withoutSourcePaths },
       },
     },
     preload: {
@@ -128,6 +142,7 @@ export default defineConfig(({ command, mode }) => {
         ...(labBuild && { outDir: resolve(desktopRoot, "out-lab/preload") }),
         rollupOptions: {
           input: resolve(desktopRoot, "src/preload/index.ts"),
+          experimental: withoutSourcePaths,
           // Sandboxed preload scripts must be CommonJS.
           output: { format: "cjs", entryFileNames: "[name].cjs" },
         },
@@ -168,7 +183,7 @@ export default defineConfig(({ command, mode }) => {
       },
       build: {
         ...(labBuild && { outDir: resolve(desktopRoot, "out-lab/renderer") }),
-        rollupOptions: { input: resolve(renderer, "index.html") },
+        rollupOptions: { input: resolve(renderer, "index.html"), experimental: withoutSourcePaths },
       },
     },
   }

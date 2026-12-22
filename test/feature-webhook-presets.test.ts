@@ -1,4 +1,3 @@
-import { createHmac } from "node:crypto"
 import { describe, expect, it } from "vitest"
 import { routes } from "../src/main/features/notifications"
 import { DOMAINS } from "../src/main/features/domains"
@@ -18,7 +17,7 @@ function world() {
   const deps = fakeDeps({
     plans: { [TENANT_A]: "pro", [TENANT_B]: "community" },
     now: () => NOW,
-    appVersion: "0.6.0",
+    appVersion: () => "0.6.0",
     externalFetch: (async (url: string, init: RequestInit) => {
       posts.push({ url, init })
       return new Response(null, { status: 202 })
@@ -53,7 +52,7 @@ describe("webhook presets and formats", () => {
     const timestamp = Math.floor(NOW.getTime() / 1000)
     const body = canonicalJson(envelope)
     // The request as the code before formats built it, key order included.
-    const before = { "content-type": "application/json", "x-tenuvault-event-id": envelope.eventId, "X-Key": "legacy-secret", "x-tenuvault-timestamp": String(timestamp), "x-tenuvault-signature": signBody("legacy-secret", timestamp, body) }
+    const before = { "content-type": "application/json", "x-tenuvault-event-id": envelope.eventId, "x-tenuvault-timestamp": String(timestamp), "x-tenuvault-signature": signBody("legacy-secret", timestamp, body) }
     const post = w.posts[0]!
     expect(post.url).toBe(SECRET_URL)
     expect(post.init.body).toBe(body)
@@ -82,8 +81,8 @@ describe("webhook presets and formats", () => {
     expect(created.status).toBe(200)
     expect(created.body.channel).toMatchObject({ preset: "splunk-raw", format: "flat-json", headerName: "Authorization", hasSecret: true })
     const { body, headers } = await sendBackupFailure(w, created.body.channel.id)
-    expect(headers).toMatchObject({ "content-type": "application/json", Authorization: "Splunk hec-token" })
-    expect(headers["X-Other"]).toBeUndefined()
+    // Splunk asks for a channel on raw requests; the tenant id is a fixed GUID.
+    expect(headers).toEqual({ "content-type": "application/json", Authorization: "Splunk hec-token", "x-splunk-request-channel": TENANT_A, "x-tenuvault-event-id": expect.any(String) })
     const event = outboxOf(w.deps, TENANT_A)[0]!.envelope
     expect(body).toBe(flatJsonBody(event))
     expect(headers["x-tenuvault-event-id"]).toBe(event.eventId)
@@ -114,17 +113,16 @@ describe("webhook presets and formats", () => {
     expect(body.startsWith("CEF:0|UgurLabs|TenuVault|0.6.0|backup.failed|")).toBe(true)
   })
 
-  it("Elastic Agent: the suggested secret header, and HMAC over the final flat body", async () => {
+  it("Elastic Agent: the suggested secret header, and no signing for a log platform", async () => {
     const w = world()
-    const created = await addChannel(w, { preset: "elastic-agent", headerValue: "shared-secret" })
+    const created = await addChannel(w, { preset: "elastic-agent", headerValue: "shared-secret", signRequests: true })
     expect(created.status).toBe(200)
-    expect(created.body.channel).toMatchObject({ headerName: "X-Elastic-Secret", format: "flat-json" })
+    expect(created.body.channel).toMatchObject({ headerName: "X-Elastic-Secret", format: "flat-json", signRequests: false })
     const signed = await call(w.routes, PATH, { tenantId: TENANT_A, action: "update-channel", channelId: created.body.channel.id, signRequests: true })
-    expect(signed.status).toBe(200)
+    expect(signed.body.channel.signRequests).toBe(false)
     const { body, headers } = await sendBackupFailure(w, created.body.channel.id)
     expect(headers["X-Elastic-Secret"]).toBe("shared-secret")
-    const timestamp = Number(headers["x-tenuvault-timestamp"])
-    expect(headers["x-tenuvault-signature"]).toBe(createHmac("sha256", "shared-secret").update(`${timestamp}.${body}`).digest("hex"))
+    expect(Object.keys(headers).some((name) => name.includes("signature"))).toBe(false)
     expect(JSON.parse(body).schema).toBe("tenuvault.notification.flat/v1")
   })
 
@@ -148,10 +146,13 @@ describe("webhook presets and formats", () => {
     const w = world()
     const created = await addChannel(w, { headerName: "X-Key", headerValue: "generic-secret" })
     const id = created.body.channel.id
+    // The stored secret was entered for another destination, so it never goes to Datadog.
     const needsKey = await call(w.routes, PATH, { tenantId: TENANT_A, action: "update-channel", channelId: id, preset: "datadog", headerValue: "" })
-    expect(needsKey.status).toBe(200)
-    // The stored secret is reused as the API key when no new one is given.
-    expect(needsKey.body.channel).toMatchObject({ preset: "datadog", format: "flat-json", headerName: "DD-API-KEY", hasSecret: true })
+    expect(needsKey.status).toBe(400)
+    const generic = await call(w.routes, PATH, { tenantId: TENANT_A, action: "get-status" })
+    expect(generic.body.channels[0]).toMatchObject({ preset: "generic", headerName: "X-Key", hasSecret: true })
+    const datadog = await call(w.routes, PATH, { tenantId: TENANT_A, action: "update-channel", channelId: id, preset: "datadog", headerValue: "dd-key" })
+    expect(datadog.body.channel).toMatchObject({ preset: "datadog", format: "flat-json", headerName: "DD-API-KEY", hasSecret: true })
     const sumo = await call(w.routes, PATH, { tenantId: TENANT_A, action: "update-channel", channelId: id, preset: "sumo" })
     expect(sumo.status).toBe(200)
     expect(sumo.body.channel).toMatchObject({ preset: "sumo", hasSecret: false, headerName: null })

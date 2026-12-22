@@ -6,7 +6,8 @@ import { catalogPolicies, parseManifest, type Manifest } from "../../shared/oib/
 import { OIB_LICENSE, OIB_MANIFEST_IDS, OIB_PLATFORMS, OIB_REPO, type OibCatalog, type OibChannel, type OibPlatform, type OibPlatformInfo, type OibPlatformStatus, type OibPublishedRelease, type OibVersions } from "../../shared/oib/types"
 import { defaultSelection, isShippedPlatform, oibReference, platformStatus, RELEASE_TAG, selectionLabel, tagPlatform, tagVersion } from "../../shared/oib/versions"
 import { FrameworkError } from "../frameworks/service"
-import { readTextCapped } from "../../shared/capped-body"
+import JSZip from "jszip"
+import { readBytesCapped } from "../../shared/capped-body"
 
 /**
  * OpenIntuneBaseline content from GitHub. The versions a session may load are resolved here: the
@@ -18,13 +19,14 @@ import { readTextCapped } from "../../shared/capped-body"
  * after a restart without contacting GitHub.
  */
 
-const API = `https://api.github.com/repos/${OIB_REPO}`
+const REFS = `https://github.com/${OIB_REPO}.git/info/refs?service=git-upload-pack`
 const RAW = `https://raw.githubusercontent.com/${OIB_REPO}`
 const SHA = /^[0-9a-f]{40}$/
 const MAX_FILES = 200
 const MAX_FILE_BYTES = 5_000_000
 const HEAD_TTL = 10 * 60_000
-const DOWNLOAD_CONCURRENCY = 8
+const MAX_ARCHIVE_BYTES = 16_000_000
+const MAX_PACK_BYTES = 64_000_000
 const CACHE_FORMAT = 1
 const CACHED_PACKS = 24
 /** How long versions read from disk are reused before GitHub is tried again. */
@@ -63,8 +65,8 @@ export interface LoadedPack {
   items: Map<string, PackItem>
 }
 
-/** Commit resolved for each ref (branch or tag), cached for ten minutes. */
-const refCommits = new Map<string, { commit: string; committedAt?: string; expires: number }>()
+/** One Git advertisement covers main, the beta branches and every release tag. */
+let refs: { value: Promise<Map<string, string>>; expires: number } | null = null
 let versions: { value: OibVersions; expires: number } | null = null
 /** Commits main pointed to, plus commits recorded by this app (runs, baseline provenance). */
 const resolved = new Set<string>()
@@ -73,7 +75,7 @@ const tagged = new Set<string>()
 const packs = new Map<string, LoadedPack>()
 /** Pack content by `platform:commit`, shared by every label the pack is loaded as. */
 const contents = new Map<string, Promise<PackContent>>()
-const trees = new Map<string, Promise<string[]>>()
+const archives = new Map<string, Promise<JSZip>>()
 const downloads = new Map<string, { platform: OibPlatform; commit: string; done: number; total: number }>()
 let cacheDir: string | null = null
 
@@ -84,28 +86,32 @@ export function setOibCacheDir(dir: string | null): void {
 
 /** Forgets resolved commits and cached packs held in memory. */
 export function resetOibSource(): void {
-  refCommits.clear()
+  refs = null
   versions = null
   resolved.clear()
   tagged.clear()
   packs.clear()
   contents.clear()
-  trees.clear()
+  archives.clear()
   downloads.clear()
 }
 
-async function download(url: string): Promise<string> {
-  const response = await fetch(url, { headers: { Accept: "application/vnd.github+json" }, signal: AbortSignal.timeout(60_000) })
+async function download(url: string, limit = MAX_FILE_BYTES): Promise<Uint8Array> {
+  const response = await fetch(url, { signal: AbortSignal.timeout(60_000), redirect: "error" })
   if (!response.ok) {
-    // The path (with its commit) goes to the log only; people see the status.
-    console.warn(`[oib] GitHub returned ${response.status} for ${new URL(url).pathname}`)
-    throw new FrameworkError(`GitHub returned ${response.status}.${response.status === 403 || response.status === 429 ? " GitHub limits requests per network; retry later." : ""}`, 502)
+    await response.body?.cancel().catch(() => undefined)
+    if (response.status === 403 || response.status === 429) {
+      const after = Number(response.headers.get("retry-after"))
+      const reset = Number(response.headers.get("x-ratelimit-reset")) - Date.now() / 1000
+      const minutes = Math.ceil((after > 0 ? after : reset) / 60)
+      const when = minutes > 0 && Number.isFinite(minutes) ? `in ${minutes} ${minutes === 1 ? "minute" : "minutes"}` : "later"
+      throw new FrameworkError(`GitHub refused the baseline download (${response.status}). This network may have reached a request limit. Retry ${when}.`, 502)
+    }
+    throw new FrameworkError(`GitHub returned ${response.status}.`, 502)
   }
-  // Capped while reading, so an oversized or endless body is refused without
-  // first buffering it whole.
-  const text = await readTextCapped(response, MAX_FILE_BYTES)
-  if (text === null) throw new FrameworkError("An OIB source file is larger than expected.", 502)
-  return text
+  const bytes = await readBytesCapped(response, limit)
+  if (!bytes) throw new FrameworkError("An OIB source file is larger than expected.", 502)
+  return bytes
 }
 
 /** Parses an OIB file. Some are saved with a UTF-8 byte order mark, which JSON.parse rejects. */
@@ -113,32 +119,42 @@ export function parsePackFile(text: string): unknown {
   return JSON.parse(text.replace(/^\uFEFF/, ""))
 }
 
-async function github(url: string): Promise<unknown> {
-  const text = await download(url)
-  try {
-    return parsePackFile(text)
-  } catch {
-    throw new FrameworkError("GitHub returned an unexpected response.", 502)
+/** Git protocol v0 advertises refs as length-prefixed packets, with a peeled ref for annotated tags. */
+async function readRefs(): Promise<Map<string, string>> {
+  const data = Buffer.from(await download(REFS))
+  const result = new Map<string, string>()
+  const invalid = () => new FrameworkError("GitHub returned an incomplete list of baseline versions. Retry the download.", 502)
+  for (let offset = 0; offset < data.length;) {
+    const header = data.toString("utf8", offset, offset + 4)
+    if (!/^[0-9a-f]{4}$/i.test(header)) throw invalid()
+    const size = parseInt(header, 16)
+    if (size === 0) {
+      offset += 4
+      if (offset === data.length && result.has("heads/main")) return result
+      continue
+    }
+    if (size < 4 || offset + size > data.length) throw invalid()
+    const line = data.toString("utf8", offset + 4, offset + size).trimEnd()
+    const match = /^([0-9a-f]{40}) refs\/(heads|tags)\/([^\s]+)$/.exec(line)
+    if (match) result.set(`${match[2]}/${match[3]}`, match[1]!)
+    offset += size
   }
+  throw invalid()
 }
 
-/** The commit a validated release ref points to now (cached for ten minutes). Dot segments never reach the URL. */
-export async function resolveRef(ref: string): Promise<{ commit: string; committedAt?: string }> {
-  if (ref.split("/").some((segment) => segment === "" || segment === "." || segment === "..")) throw new FrameworkError("GitHub returned an unexpected commit.", 502)
-  const cached = refCommits.get(ref)
-  if (cached && cached.expires > Date.now()) return { commit: cached.commit, committedAt: cached.committedAt }
-  const json = await github(`${API}/commits/${ref.split("/").map(encodeURIComponent).join("/")}`)
-  if (!record(json) || typeof json.sha !== "string" || !SHA.test(json.sha)) throw new FrameworkError("GitHub returned an unexpected commit.", 502)
-  const committedAt = record(json.commit) && record(json.commit.committer) && typeof json.commit.committer.date === "string" ? json.commit.committer.date : undefined
-  refCommits.set(ref, { commit: json.sha, committedAt, expires: Date.now() + HEAD_TTL })
-  return { commit: json.sha, committedAt }
+function repositoryRefs(): Promise<Map<string, string>> {
+  if (!refs || refs.expires <= Date.now()) {
+    const value = readRefs()
+    refs = { value, expires: Date.now() + HEAD_TTL }
+    value.catch(() => { if (refs?.value === value) refs = null })
+  }
+  return refs.value
 }
 
-/** The commit the OIB main branch points to now (cached for ten minutes). Only main commits are loadable untagged. */
 export async function resolveMain(): Promise<{ commit: string; committedAt?: string }> {
-  const main = await resolveRef("main")
-  resolved.add(main.commit)
-  return main
+  const commit = (await repositoryRefs()).get("heads/main")!
+  resolved.add(commit)
+  return { commit }
 }
 
 /** A release the releases.json manifest lists, before its ref is resolved to a commit. */
@@ -203,8 +219,13 @@ export function parseReleaseManifest(value: unknown): ParsedManifest {
 }
 
 /** Reads releases.json from the repository's main branch. */
-async function getReleaseManifest(): Promise<ParsedManifest> {
-  return parseReleaseManifest(await github(`${RAW}/main/releases.json`))
+async function getReleaseManifest(commit: string): Promise<ParsedManifest> {
+  const bytes = await download(`${RAW}/${commit}/releases.json`)
+  try {
+    return parseReleaseManifest(parsePackFile(new TextDecoder().decode(bytes)))
+  } catch {
+    throw new FrameworkError("GitHub returned an unexpected release manifest.", 502)
+  }
 }
 
 function admit(value: OibVersions): void {
@@ -222,7 +243,10 @@ export async function oibVersions(retry = false): Promise<OibVersions> {
   // An explicit retry skips versions read from disk, so it really asks GitHub again.
   if (versions && versions.expires > Date.now() && !(retry && versions.value.warning)) return versions.value
   try {
-    const [manifest, main] = await Promise.all([getReleaseManifest(), resolveMain()])
+    if (retry) refs = null
+    const advertised = await repositoryRefs()
+    const main = { commit: advertised.get("heads/main")! }
+    const manifest = await getReleaseManifest(main.commit)
     const platforms: OibPlatformInfo[] = manifest.platforms.map((entry) => ({ platform: entry.platform, status: entry.status, ...(entry.changelog ? { changelog: entry.changelog } : {}) }))
     // Last known commit per release, so a transient failure to re-resolve one ref keeps its
     // downloaded packs usable instead of dropping the release (and its cache entry) entirely.
@@ -231,23 +255,21 @@ export async function oibVersions(retry = false): Promise<OibVersions> {
     for (const release of versions?.value.releases ?? []) previous.set(`${release.platform}:${release.tag}`, release)
     const unresolved: string[] = [...manifest.dropped]
     const stale: string[] = []
-    const resolvedReleases = await Promise.all(manifest.platforms.flatMap((entry) => entry.releases).map(async (release): Promise<OibPublishedRelease | null> => {
+    const resolvedReleases = manifest.platforms.flatMap((entry) => entry.releases).map((release): OibPublishedRelease | null => {
       const ref = release.tag ?? release.branch
       const published = (commit: string): OibPublishedRelease => ({ platform: release.platform, version: release.version, ...(release.name ? { name: release.name } : {}), channel: release.channel, prerelease: release.prerelease, releaseDate: release.releaseDate, branch: release.branch, tag: ref, commit, ...(release.url ? { url: release.url } : {}) })
-      try {
-        const { commit } = await resolveRef(ref)
-        return published(commit)
-      } catch (error) {
-        console.warn(`[oib] ${release.platform} ${release.version} (${ref}) could not be resolved: ${error instanceof Error ? error.message : String(error)}`)
-        const known = previous.get(`${release.platform}:${ref}`)
-        if (known) {
-          stale.push(`${OIB_PLATFORMS[release.platform].label} v${release.version}`)
-          return published(known.commit)
-        }
-        unresolved.push(`${OIB_PLATFORMS[release.platform].label} v${release.version}`)
-        return null
+      const commit = release.tag
+        ? advertised.get(`tags/${ref}^{}`) ?? advertised.get(`tags/${ref}`)
+        : advertised.get(`heads/${ref}`)
+      if (commit) return published(commit)
+      const known = previous.get(`${release.platform}:${ref}`)
+      if (known) {
+        stale.push(`${OIB_PLATFORMS[release.platform].label} v${release.version}`)
+        return published(known.commit)
       }
-    }))
+      unresolved.push(`${OIB_PLATFORMS[release.platform].label} v${release.version}`)
+      return null
+    })
     const releases = resolvedReleases.filter((release): release is OibPublishedRelease => release !== null).sort((a, b) => Date.parse(b.releaseDate) - Date.parse(a.releaseDate))
     // A release that cannot be resolved must be visible: its platform would otherwise silently fall back to main or an older release.
     const warnings: string[] = []
@@ -394,57 +416,62 @@ interface PackContent {
   manifest: unknown
 }
 
-/** Blob paths of the repository at a commit, listed once for every platform. */
-function treeOf(commit: string): Promise<string[]> {
-  let pending = trees.get(commit)
-  if (!pending) {
-    pending = github(`${API}/git/trees/${commit}?recursive=1`).then((tree) => {
-      if (!record(tree) || tree.truncated || !Array.isArray(tree.tree)) throw new FrameworkError("The OIB source listing is incomplete.", 502)
-      return tree.tree.filter(record).filter((entry) => entry.type === "blob").map((entry) => entry.path).filter((path): path is string => typeof path === "string")
-    })
-    const own = pending
-    own.catch(() => { if (trees.get(commit) === own) trees.delete(commit) })
-    if (trees.size >= 8) trees.delete(trees.keys().next().value!)
-    trees.set(commit, pending)
-  }
+/** A commit archive serves all platforms without the API tree listing or per-policy requests. */
+function archiveOf(commit: string): Promise<JSZip> {
+  const cached = archives.get(commit)
+  if (cached) return cached
+  const pending = download(`https://codeload.github.com/${OIB_REPO}/zip/${commit}`, MAX_ARCHIVE_BYTES)
+    .then(bytes => JSZip.loadAsync(bytes))
+  pending.catch(() => { if (archives.get(commit) === pending) archives.delete(commit) })
+  if (archives.size >= 3) archives.delete(archives.keys().next().value!)
+  archives.set(commit, pending)
   return pending
 }
 
+/** Read only selected JSON entries, in memory, capping both file and pack expansion. */
 async function downloadPack(platform: OibPlatform, commit: string): Promise<PackContent> {
-  const blobs = await treeOf(commit)
-  const paths = blobs.filter((path) => packFolder(platform, path) !== undefined)
-  if (!paths.length) throw new FrameworkError("The selected version contains no policies for this platform.", 502)
-  if (paths.length > MAX_FILES) throw new FrameworkError("Unexpected OIB pack size.", 502)
-  const raw = (path: string) => `${RAW}/${commit}/${path.split("/").map(encodeURIComponent).join("/")}`
-  const manifestPath = `${OIB_PLATFORMS[platform].root}PolicyManifest.json`
-  const hasManifest = blobs.includes(manifestPath)
   const key = `${platform}:${commit}`
-  const progress = { platform, commit, done: 0, total: paths.length + (hasManifest ? 1 : 0) }
+  const progress = { platform, commit, done: 0, total: 1 }
   downloads.set(key, progress)
   try {
-    let manifest: unknown = null
-    if (hasManifest) {
-      try {
-        manifest = parsePackFile(await download(raw(manifestPath)))
-      } catch (error) {
-        if (error instanceof FrameworkError) throw error
-        throw new FrameworkError("PolicyManifest.json could not be read.", 502)
-      }
+    const zip = await archiveOf(commit)
+    const prefix = `${OIB_REPO.split("/")[1]}-${commit}/`
+    const manifestPath = `${OIB_PLATFORMS[platform].root}PolicyManifest.json`
+    const paths = Object.keys(zip.files).filter(name => name.startsWith(prefix)).map(name => name.slice(prefix.length))
+      .filter(path => packFolder(platform, path) !== undefined)
+    if (!paths.length) throw new FrameworkError("The selected version contains no policies for this platform.", 502)
+    if (paths.length > MAX_FILES) throw new FrameworkError("Unexpected OIB pack size.", 502)
+    const hasManifest = !!zip.file(prefix + manifestPath)
+    progress.total = paths.length + Number(hasManifest)
+    let remaining = MAX_PACK_BYTES
+    const read = async (path: string) => {
+      const entry = zip.file(prefix + path)!
+      const chunks: Buffer[] = []
+      let size = 0
+      await new Promise<void>((resolve, reject) => {
+        const stream = entry.nodeStream("nodebuffer")
+        stream.on("data", (chunk: Buffer) => {
+          size += chunk.length
+          remaining -= chunk.length
+          if (size > MAX_FILE_BYTES || remaining < 0) {
+            stream.pause()
+            reject(new FrameworkError("An OIB source file is larger than expected.", 502))
+            return
+          }
+          chunks.push(chunk)
+        }).on("error", reject).on("end", resolve)
+      })
       progress.done++
+      try { return parsePackFile(Buffer.concat(chunks).toString("utf8")) }
+      catch { throw new FrameworkError(`${path} is not valid JSON.`, 502) }
     }
-    const files: Array<{ path: string; json: unknown }> = []
-    for (let i = 0; i < paths.length; i += DOWNLOAD_CONCURRENCY) {
-      files.push(...await Promise.all(paths.slice(i, i + DOWNLOAD_CONCURRENCY).map(async (path) => {
-        const text = await download(raw(path))
-        progress.done++
-        try {
-          return { path, json: parsePackFile(text) }
-        } catch {
-          throw new FrameworkError(`${path} is not valid JSON.`, 502)
-        }
-      })))
-    }
+    const manifest = hasManifest ? await read(manifestPath) : null
+    const files: PackContent["files"] = []
+    for (const path of paths) files.push({ path, json: await read(path) })
     return { files, manifest }
+  } catch (error) {
+    archives.delete(commit)
+    throw error
   } finally {
     if (downloads.get(key) === progress) downloads.delete(key)
   }
@@ -478,7 +505,7 @@ function buildPack(platform: OibPlatform, commit: string, tag: string | undefine
     platform, commit, ...(tag ? { tag } : {}), version: manifest?.version,
     reference: oibReference(platform, commit, tag, manifest?.version),
     source: `https://github.com/${OIB_REPO}/tree/${commit}/${OIB_PLATFORMS[platform].root}`,
-    license: OIB_LICENSE, manifest: !!manifest, policies, deprecated,
+    license: OIB_LICENSE, manifest: !!manifest, manifestListsConflicts: policies.some(policy => policy.conflicts.length > 0), policies, deprecated,
   }
   return { catalog, items: new Map(items.map((item) => [item.source, item])) }
 }
@@ -602,7 +629,7 @@ export async function oibReleases(): Promise<{ releases: OibRelease[]; warning?:
     return {
       releases: (Object.keys(OIB_PLATFORMS) as OibPlatform[]).filter((platform) => platformStatus(value, platform) === "available").map((platform) => {
         const { commit, tag } = defaultSelection(value, platform)
-        const publishedAt = tag ? value.releases.find((release) => release.tag === tag)?.releaseDate : value.main.committedAt
+        const publishedAt = tag ? value.releases.find((release) => release.tag === tag)?.releaseDate : undefined
         return { platform, tag: tag ?? `main @ ${commit.slice(0, 7)}`, commit, reference: oibReference(platform, commit, tag), ...(publishedAt ? { publishedAt } : {}) }
       }),
       ...(value.warning ? { warning: value.warning } : {}),

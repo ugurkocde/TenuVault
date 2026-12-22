@@ -1,13 +1,14 @@
-import { backupBlobName, backupContainer, LARGE_BACKUP_CONTAINER, logicalBackupName } from "../../shared/backup-storage"
+import { backupBlobName, backupContainer, isLargeBackup, LARGE_BACKUP_CONTAINER, logicalBackupName } from "../../shared/backup-storage"
 import { indexPath, largeIndexes } from "../../shared/large-backup"
+import { checkedLargeInventory, largeFiles, LARGE_ENTRY_MAX } from "../backup/large-files"
 import { execFile } from "node:child_process"
-import { createCipheriv, createDecipheriv, createHmac, hkdfSync, randomBytes } from "node:crypto"
+import { createCipheriv, createDecipheriv, createHash, createHmac, hkdfSync, randomBytes } from "node:crypto"
 import type { BigIntStats } from "node:fs"
 import { link, lstat, mkdir, mkdtemp, open, readdir, readFile, rename, rm, rmdir, stat, writeFile } from "node:fs/promises"
 import { hostname } from "node:os"
 import { basename, dirname, join, resolve, win32 } from "node:path"
 import { promisify } from "node:util"
-import { BACKUP_CONTAINER, BACKUP_OWNER_FILE, BACKUP_RUN_RECORD_FILE } from "../../shared/constants"
+import { BACKUP_CONTAINER, BACKUP_OWNER_FILE, BACKUP_RUN_RECORD_FILE, localStorageAccountName } from "../../shared/constants"
 import { DAMAGE_KINDS, type DamageKind, type DamagedFileKinds } from "../../shared/damaged-files"
 import { mapLimit } from "../../shared/map-limit"
 
@@ -35,9 +36,9 @@ import { mapLimit } from "../../shared/map-limit"
  * block the healthy backups. Damage that can be traced to a backup (its folder's manifest or
  * ownership marker, a manifest item, or a duplicate's name) makes only that backup unavailable:
  * its listing and reads fail with IncompleteInventoryError. Damage that cannot be traced makes
- * every backup without a manifest unavailable, since none of them can be checked. While any
- * damage is present nothing in the container is deleted, so retention never removes a copy that
- * may be needed. Damaged files are left in place for recovery. Other containers still fail
+ * every backup without a manifest unavailable, since none of them can be checked. A sharded
+ * manifest must also pass verification of its indexes, snapshots and relationships. Reads of
+ * verified backups do not lift the cleanup pause. Other containers still fail
  * closed: one unreadable file stops every listing and read.
  */
 
@@ -751,7 +752,7 @@ export interface InventoryDamage {
   interruptedRestore?: boolean
 }
 
-const RECOVERY = "Import the recovery key it was made with, or restore the damaged files from a copy. Files that cannot be recovered can be removed from the backup folder."
+const RECOVERY = "Keep a copy of the entire backup folder before making changes. Import the original recovery key or restore the affected files from a known good copy."
 
 /** Thrown by decrypt when no key in the keyring opens the data, damaged data included. */
 const WRONG_KEY = "This backup was encrypted with a key this device does not have. Import its recovery key."
@@ -900,6 +901,8 @@ export class LocalBlobStore {
   private readonly fileNameCache = new Map<string, string[]>()
   /** Stamps of the damaged files of each inventory, so a repaired or removed file is noticed. */
   private readonly damagedStamps = new WeakMap<Map<string, Entry>, Map<string, string>>()
+  /** Reuse a verified manifest only while all referenced encrypted files keep their exact stamps. */
+  private readonly verifiedLarge = new WeakMap<Entry, Entry[]>()
 
   /**
    * @param root   Folder that holds the encrypted backups.
@@ -1047,12 +1050,13 @@ export class LocalBlobStore {
     const { name } = entry
     const folder = backupFolderOf(name)
     const raw = await readFile(join(this.dir(account, container), entry.file))
-    const version = versionOf(raw.subarray(0, MAGIC_LENGTH))
-    if (!version) throw new Error("Invalid backup header")
-    const headerLength = raw.readUInt16BE(MAGIC_LENGTH)
-    const body = raw.subarray(MAGIC_LENGTH + 2 + headerLength)
     const { file: _file, version: _version, stamp: _stamp, ...blob } = entry
     try {
+      // A header damaged in place since it was listed is recorded like a damaged body.
+      const version = versionOf(raw.subarray(0, MAGIC_LENGTH))
+      if (!version) throw new Error("Invalid backup header")
+      const headerLength = raw.readUInt16BE(MAGIC_LENGTH)
+      const body = raw.subarray(MAGIC_LENGTH + 2 + headerLength)
       return { blob, data: this.decrypt(body, bodyAad(version, account, container, name)) }
     } catch (error) {
       // Inventories check headers only, so a damaged body is found when it is read. Retrying cannot
@@ -1227,7 +1231,18 @@ export class LocalBlobStore {
       // read. Direct deletes must also authenticate every body in the candidate before removing one.
       const folder = backupFolderOf(name)
       const candidate = !options.ifMatch && folder ? [...entries.values()].filter(blob => backupFolderOf(blob.name) === folder) : [entry]
-      for (const blob of candidate) await this.readBody(account, container, blob, entries)
+      for (const blob of candidate) {
+        try {
+          await this.readBody(account, container, blob, entries)
+        } catch (error) {
+          if (!isMissing(error)) throw error
+          this.index.delete(dir)
+          if (blob === entry) {
+            throw options.ifMatch !== undefined ? new BlobConditionNotMetError(name) : new BlobNotFoundError(name)
+          }
+          throw error
+        }
+      }
     }
     let renamed = false
     try {
@@ -1243,7 +1258,12 @@ export class LocalBlobStore {
           }
         }
         const path = join(dir, entry.file)
-        const info = await lstat(path, { bigint: true })
+        const info = await lstat(path, { bigint: true }).catch(error => {
+          if (!isMissing(error)) throw error
+          this.index.delete(dir)
+          if (options.ifMatch !== undefined) throw new BlobConditionNotMetError(name)
+          throw new BlobNotFoundError(name)
+        })
         if (!info.isFile() || info.ino === 0n || `"${fileStamp(info)}"` !== (options.ifMatch ?? `"${entry.stamp}"`)) throw new BlobConditionNotMetError(name)
         const quarantine = await mkdtemp(join(dir, RETIRED_PREFIX))
         const held = join(quarantine, entry.file)
@@ -2459,6 +2479,46 @@ export class LocalBlobStore {
     }
   }
 
+  /**
+   * Unknown files might belong to a sharded inventory. Follow its references all the way
+   * through relationship shards before allowing reads. This never authorizes deletion.
+   */
+  private async verifyLargeInventory(account: string, container: string, entries: Map<string, Entry>, folder: string, manifest: Entry, metadata: Record<string, unknown>): Promise<void> {
+    // Assigned-group snapshots belong to the ordinary half. Never clear a large
+    // manifest with an extra reference that the large-file walker cannot verify.
+    if (container !== LARGE_BACKUP_CONTAINER || !isLargeBackup(folder) || metadata.BackupFolder !== folder || typeof metadata.TenantId !== "string"
+      || localStorageAccountName(metadata.TenantId) !== account || metadata.AssignedGroups !== undefined) throw new Error("Unverified large inventory")
+    const previous = this.verifiedLarge.get(manifest)
+    if (previous?.every(entry => entries.get(entry.name) === entry)) return
+
+    checkedLargeInventory(metadata)
+    const importDigest = (metadata.Import as { sha256?: unknown } | undefined)?.sha256
+    const imported = typeof importDigest === "string" && /^[a-f0-9]{64}$/.test(importDigest)
+    const verified: Entry[] = []
+    let last: { name: string; data: Buffer; value: unknown } | undefined
+    const read = async (name: string) => {
+      const entry = entries.get(backupBlobName(`${folder}/${name}`))
+      if (!entry || entry.size > LARGE_ENTRY_MAX) throw new Error("Missing or oversized inventory file")
+      // The public get() waits on this same index build. Authenticate directly instead.
+      const { data } = await this.readBody(account, container, entry, entries)
+      const value = JSON.parse(data.toString())
+      last = { name, data, value }
+      verified.push(entry)
+      return value
+    }
+    const checkHash = (name: string, hash?: string) => {
+      if (hash === undefined) return // Earlier backups have only authenticated data and snapshot fingerprints.
+      if (last?.name === name) {
+        if (createHash("sha256").update(last.data).digest("hex") === hash) return
+        // A reviewed TAR stores compact JSON but retains the original snapshot's digest.
+        if (imported && createHash("sha256").update(JSON.stringify(last.value, null, 2)).digest("hex") === hash) return
+      }
+      throw new Error("Inventory file does not match its manifest")
+    }
+    for await (const _file of largeFiles(metadata, read, undefined, checkHash)) { /* Verify the final relationship hash too. */ }
+    this.verifiedLarge.set(manifest, verified)
+  }
+
   private async readIndex(dir: string, account: string, container: string, previous?: Map<string, Entry> | Promise<Map<string, Entry>>): Promise<Map<string, Entry>> {
     const entries = new Map<string, Entry>()
     const names = await this.names(dir)
@@ -2536,7 +2596,7 @@ export class LocalBlobStore {
     const folders = new Set([...entries.keys(), ...claims.keys()].map(backupFolderOf).filter((folder) => folder !== null))
     const traced = new Map<string, string>()
     for (const folder of folders) traced.set(`${folder}/metadata.json`, folder).set(`${folder}/${BACKUP_OWNER_FILE}`, folder).set(`${folder}/${BACKUP_RUN_RECORD_FILE}`, folder)
-    const withManifest = new Set<string>()
+    const large = new Map<string, { entry: Entry; metadata: Record<string, unknown> }>()
     // Folders whose metadata.json has no item list (backups from versions before the manifest).
     const legacy = new Set<string>()
 
@@ -2545,7 +2605,7 @@ export class LocalBlobStore {
     for (const entry of entries.values()) {
       if (!/^backup-[^/]+\/metadata\.json$/.test(entry.name)) continue
       const folder = backupFolderOf(entry.name)!
-      let metadata: { Items?: unknown; LargeItems?: unknown }
+      let metadata: Record<string, unknown>
       try {
         const raw = await readFile(join(dir, entry.file))
         const body = raw.subarray(MAGIC_LENGTH + 2 + raw.readUInt16BE(MAGIC_LENGTH))
@@ -2579,7 +2639,7 @@ export class LocalBlobStore {
           if (!conflictedBlobNames.has(name)) nonConflictMissing++
         }
       }
-      if (metadata.LargeItems) {
+      if (metadata.LargeItems !== undefined) {
         try {
           for (const [type, index] of Object.entries(largeIndexes(metadata))) {
             for (let shard = 0; shard < index.shards; shard++) {
@@ -2591,9 +2651,6 @@ export class LocalBlobStore {
               }
             }
           }
-          // Unknown damaged headers may belong to a large snapshot outside the inline inventory.
-          // Its index will be checked lazily, so do not exempt it from unattributed damage.
-          legacy.add(folder)
         } catch { valid = false }
       }
       if (!valid) {
@@ -2602,7 +2659,9 @@ export class LocalBlobStore {
       } else if (missing) {
         if (nonConflictMissing > 0) damage.hasNonConflictDamage = true
         unavailable(folder, `${missing} file${missing === 1 ? "" : "s"} listed in its manifest ${missing === 1 ? "is" : "are"} missing or damaged.`)
-      } else withManifest.add(folder)
+      } else if (metadata.LargeItems && (unreadableFiles.length || damage.unattributed)) {
+        large.set(folder, { entry, metadata })
+      }
     }
 
     if (unreadableFiles.length) {
@@ -2645,6 +2704,17 @@ export class LocalBlobStore {
     if (forgotten) await this.writeBodyDamage(dir, remembered).catch(() => undefined)
     await revalidateDamageConflicts(damage)
     this.damageOf.set(entries, damage)
+    if (damage.unattributed > 0) {
+      for (const [folder, { entry, metadata }] of large) {
+        if (damage.unavailable.has(folder)) continue
+        try {
+          await this.verifyLargeInventory(account, container, entries, folder, entry, metadata)
+        } catch {
+          damage.hasNonConflictDamage = true
+          unavailable(folder, "its inventory, snapshots or relationships could not be verified while other files are unreadable.")
+        }
+      }
+    }
     this.damagedStamps.set(entries, new Map(damage.files.map(({ file }) => [file, before.get(file) ?? "missing"])))
     return entries
   }

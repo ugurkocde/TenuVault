@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
+import { containerProperties } from "./fixtures/container-properties"
 import { BackupEngine, JOB_DEADLINE_MS, MANIFEST_COMMIT_GRACE_MS, type BackupJob } from "../src/main/backup/engine"
 import { BackupScheduler } from "../src/main/backup/scheduler"
 import { INTUNE_TYPES } from "../src/shared/intune/registry"
@@ -28,12 +29,14 @@ function setup(options: { count?: number; retention?: number; retentionDays?: ()
             ? Response.json({ value: Array.from({ length: options.count ?? 0 }, (_, index) => ({ id: `p${index}`, displayName: `Policy ${index}` })) })
             : Response.json({ id: url.pathname.split("/").at(-1), assignments: [] })
         }
+        const properties = containerProperties(url, init.method)
+        if (properties) return properties
         if (url.searchParams.get("comp") === "list") {
           const names = [...saved.keys()].filter(name => name.startsWith(url.searchParams.get("prefix") ?? ""))
           const entries = url.searchParams.get("delimiter")
             ? [...new Set(names.map(name => `${name.split("/")[0]}/`))].map(name => `<BlobPrefix><Name>${name}</Name></BlobPrefix>`)
             : names.map(name => `<Blob><Name>${name}</Name></Blob>`)
-          return new Response(`<Blobs>${entries.join("")}</Blobs>`)
+          return new Response(`<EnumerationResults><Blobs>${entries.join("")}</Blobs><NextMarker /></EnumerationResults>`)
         }
         const name = decodeURIComponent(url.pathname.slice(prefix.length))
         if (init.method === "PUT") {
@@ -196,6 +199,7 @@ function nearDeadlineListing(url: URL, page: number, lastPage = 30, lastDelay = 
 describe("storage read retries", () => {
   it.each(["list", "readJson"])("retries transient %s service and transport failures before completing retention", async operation => {
     vi.useFakeTimers()
+    vi.spyOn(Math, "random").mockReturnValue(0.999999999)
     vi.setSystemTime(new Date("2026-10-12T12:00:00Z"))
     const old = "backup-2026-08-01-020000/metadata.json"
     const attempts: number[] = []
@@ -347,6 +351,7 @@ describe("manifest commit and retention interruption", () => {
 
   it.each(["cancel", "deadline"])("stops at once and records the run as failed when %s arrives during back-off after a manifest token timeout", async interrupt => {
     vi.useFakeTimers()
+    vi.spyOn(Math, "random").mockReturnValue(0.999999999)
     let storageTokens = 0
     let release!: (token: string) => void
     let pages = 0

@@ -13,7 +13,7 @@ import {
 import { DELEGATED_CLIENT_SECRET } from "../../shared/constants"
 import type { SecureStore } from "../storage/secure-store"
 import { healthKey, healthWithoutClient } from "../connection-health/store"
-import { parseStoredAccount, publicAccountKey, storedAccountKey, type StoredAccount } from "./stores"
+import { cacheIdentity, ownCacheIdentityKey, parseStoredAccount, publicAccountKey, storedAccountKey, type StoredAccount } from "./stores"
 import { ConnectionSwitchError } from "./switch-failure"
 
 const PREFIX = "auth.connection."
@@ -29,6 +29,8 @@ interface SavedTenant {
 interface StoredConnection extends Omit<TenantConnection, "method"> {
   method: SignInMethod | "graphCli" | null
 }
+
+const RAW_CACHE_HASH = /^[0-9a-f]{64}$/
 
 function savedTenants(raw: string | null): SavedTenant[] | null {
   try {
@@ -178,7 +180,7 @@ export class TenantConnections {
         const account = parseStoredAccount(value)
         return account && normalizeGuid(account.tenantId) === tenant && normalizeGuid(account.clientId) === normalizeGuid(record.clientId)
       }
-      const legacySignInChanged = (record.legacyCacheFingerprint ?? null) !== fingerprint ||
+      const legacySignInChanged = this.legacyCacheChanged(record) ||
         (usesPublicClient && legacy !== null && (shared !== null || !matches(legacy)))
       if (usesPublicClient) {
         if (legacy !== null) removed.push(legacyKey)
@@ -205,10 +207,32 @@ export class TenantConnections {
     else if (next !== undefined) entries[key] = next
   }
 
-  private legacyCacheFingerprint(record: TenantConnection): string | null {
+  /** The 0.5.x token cache of the registration in the tenant's profile, which 0.5.x signs in with. */
+  private legacyCache(record: TenantConnection): string | null {
     const client = legacyClientId(record)
-    const cache = client ? this.host.legacyCache?.get(`msal.${client}`) : null
-    return cache == null ? null : createHash("sha256").update(cache).digest("hex")
+    return (client ? this.host.legacyCache?.get(`msal.${client}`) : null) ?? null
+  }
+
+  private legacyCacheFingerprint(record: TenantConnection): string | null {
+    const cache = this.legacyCache(record)
+    return cache === null ? null : cacheIdentity(cache)
+  }
+
+  /**
+   * Whether the accounts in the 0.5.x token cache changed since 0.6 last saw them, as after a
+   * downgrade that signed in with another account or signed out. Token refreshes keep the accounts.
+   * 0.6 last saw them either at the previous start (the tenant's record) or when it last saved that
+   * cache itself, for any tenant on the same registration (the value saved with the cache).
+   */
+  private legacyCacheChanged(record: TenantConnection): boolean {
+    const stored = record.legacyCacheFingerprint ?? null
+    const cache = this.legacyCache(record)
+    const current = cache === null ? null : cacheIdentity(cache)
+    if (stored === current) return false
+    const client = legacyClientId(record)
+    if (current !== null && client && this.host.legacyCache?.get(ownCacheIdentityKey(client)) === current) return false
+    // Unreleased 0.6 builds hashed the whole cache. That value can only show the cache is unchanged.
+    return !(cache !== null && stored !== null && RAW_CACHE_HASH.test(stored) && stored === createHash("sha256").update(cache).digest("hex"))
   }
 
   private legacyEntries(raw: string | null): Record<string, string> {

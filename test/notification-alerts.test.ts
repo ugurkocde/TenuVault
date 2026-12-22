@@ -1,8 +1,9 @@
+import { DEFAULT_CARD_LAYOUT } from "../src/shared/notifications/layout"
 import { execFileSync } from "node:child_process"
 import { existsSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
-import { changeEvent, mapAuditEvent, type AuditChange, type AuditEventRaw } from "../src/shared/notifications/audit"
+import { changeDigest, changeEvent, mapAuditEvent, type AuditChange, type AuditEventRaw } from "../src/shared/notifications/audit"
 import { mapEntraAuditEvent, type EntraAuditRaw } from "../src/shared/notifications/entra"
 import { canonicalJson, type NotificationSeverity } from "../src/shared/notifications/envelope"
 import { emailHtml, emailText, teamsWorkflowsPayload } from "../src/shared/notifications/render"
@@ -193,6 +194,17 @@ describe("rendering changed settings", () => {
     }
   })
 
+  it("hides the actor in the summary, By row and changes list when the Teams layout turns it off", () => {
+    const actor = envelope.items[0]!.actor!
+    const on = canonicalJson(teamsWorkflowsPayload(envelope))
+    const off = canonicalJson(teamsWorkflowsPayload(envelope, { ...DEFAULT_CARD_STYLE, itemActor: false }))
+    expect(on).toContain('"title":"By"')
+    expect(on).toContain(actor.split("@")[0])
+    expect(off).not.toContain('"title":"By"')
+    expect(off).not.toContain(actor.split("@")[0])
+    expect(off).toContain("Changed settings")
+  })
+
   it("escapes a hostile setting name in every format", () => {
     const hostile = changeEvent("intune", { ...context, change: { ...intune[1]!, settings: ["<img src=x>[link](https://evil.example)"] } })
     expect(emailHtml(hostile)).not.toContain("<img")
@@ -203,7 +215,7 @@ describe("rendering changed settings", () => {
 describe("watcher parity", () => {
   it.runIf(Boolean(pwsh))("PowerShell maps, plans and renders alerts exactly like TypeScript", () => {
     const script = fileURLToPath(new URL("./fixtures/notifications/render-alerts.ps1", import.meta.url))
-    const [mappedIntune, mappedEntra, intunePlan, entraPlan, teams, mail, routing, taking] = execFileSync(pwsh!, ["-NoProfile", "-File", script], { encoding: "utf8" }).trim().split(/\r?\n/)
+    const [mappedIntune, mappedEntra, intunePlan, entraPlan, teams, mail, routing, taking, teamsWithoutActor] = execFileSync(pwsh!, ["-NoProfile", "-File", script], { encoding: "utf8" }).trim().split(/\r?\n/)
     expect(mappedIntune).toBe(canonicalJson(intune))
     expect(mappedEntra).toBe(canonicalJson(entra))
     const planJson = (service: "intune" | "conditionalAccess", changes: AuditChange[]) => canonicalJson(planChangeAlerts(service, changes, matchers, context).map((entry) => ({
@@ -215,6 +227,7 @@ describe("watcher parity", () => {
     expect(entraPlan).toBe(planJson("conditionalAccess", entra))
     const single = planChangeAlerts("intune", intune, matchers, context).find((entry) => entry.alertIds.includes("compliance-each"))!.envelope
     expect(teams).toBe(canonicalJson(teamsWorkflowsPayload(single, DEFAULT_CARD_STYLE)))
+    expect(teamsWithoutActor).toBe(canonicalJson(teamsWorkflowsPayload(single, { ...DEFAULT_CARD_STYLE, itemActor: false })))
     expect(JSON.parse(mail!)).toBe(emailHtml(single))
     expect(JSON.parse(taking!)).toEqual(["all"])
     // Exact names: the full names pick their policies, a part of a name picks nothing.
@@ -223,6 +236,50 @@ describe("watcher parity", () => {
     expect(planned.filter((entry) => entry.alertIds.includes("exact-miss"))).toEqual([])
     // Without alerts everything goes everywhere; with alerts only to set up destinations of alerts that take it.
     expect(JSON.parse(routing!)).toEqual({ legacy: ["webhook", "teams", "mail"], routed: ["teams"], planned: ["webhook"], nobody: [] })
+  }, 60_000)
+
+  it.runIf(Boolean(pwsh))("PowerShell and TypeScript use the same actor fallback for Intune and Entra", () => {
+    const fallbacks = [
+      { spn: "Contoso Automation", appId: "contoso-app-id", expected: "Contoso Automation" },
+      { appId: "contoso-app-id", expected: "contoso-app-id" },
+      { expected: "unknown app" },
+    ]
+    const cases = fallbacks.map(({ spn, appId }) => ({
+      intune: { ...live.intune[0]!, actor: { servicePrincipalName: spn, applicationId: appId } },
+      entra: { ...live.entra[0]!, initiatedBy: { app: { servicePrincipalName: spn, appId } } },
+    }))
+    const path = fileURLToPath(new URL("../resources/runbooks/Invoke-TenuVaultNotificationCheck.ps1", import.meta.url))
+    const command = `
+      . '${path}' -LibraryOnly
+      $cases = [Console]::In.ReadToEnd() | ConvertFrom-Json
+      foreach ($case in $cases.cases) {
+        $intune = ConvertFrom-TenuVaultAuditEvent $case.intune
+        $entra = ConvertFrom-TenuVaultEntraAuditEvent $case.entra
+        foreach ($kind in @("intune", "conditionalAccess")) {
+          $change = if ($kind -eq "intune") { $intune } else { $entra }
+          $single = New-TenuVaultChangeEvent -TenantId $cases.tenantId -TenantName $cases.tenantName -Change $change -IncludeActor $true -Service $kind
+          $digest = New-TenuVaultAuditDigest -TenantId $cases.tenantId -TenantName $cases.tenantName -Changes @($change) -IncludeActor $true -Service $kind
+          ConvertTo-TenuVaultCanonicalJson @($single, $digest)
+        }
+      }
+    `
+    const input = JSON.stringify({ cases, tenantId: context.tenantId, tenantName: context.tenantName })
+    const actual = execFileSync(pwsh!, ["-NoProfile", "-Command", command], { input, encoding: "utf8" }).trim().split(/\r?\n/)
+    const expected = cases.flatMap((entry, index) => {
+      const changes = [
+        ["intune", mapAuditEvent(entry.intune)!],
+        ["conditionalAccess", mapEntraAuditEvent(entry.entra)!],
+      ] as const
+      return changes.map(([service, change]) => {
+        const single = changeEvent(service, { ...context, change })
+        const digest = changeDigest(service, { ...context, changes: [change] })
+        for (const event of [single, digest]) expect(event.items[0]!.actor).toBe(fallbacks[index]!.expected)
+        expect(single.details).toContainEqual({ label: "By", value: fallbacks[index]!.expected })
+        expect(single.summary).toContain(`by ${fallbacks[index]!.expected}.`)
+        return canonicalJson([single, digest])
+      })
+    })
+    expect(actual).toEqual(expected)
   }, 60_000)
 
   it.runIf(Boolean(pwsh))("PowerShell matches policy names exactly like TypeScript", () => {
@@ -239,13 +296,15 @@ describe("watcher parity", () => {
   }, 60_000)
 
   it.runIf(Boolean(pwsh))("PowerShell hashes the saved alerts file exactly like TypeScript hashes the alerts", () => {
-    const document: WatcherAlerts = { schema: WATCHER_ALERTS_SCHEMA, alerts: (live.alerts as unknown as WatcherAlert[]).map((alert) => ({ ...alert, conditions: parseConditions(alert.conditions) })) }
+    const document: WatcherAlerts = { schema: WATCHER_ALERTS_SCHEMA, state: "active", teamsCardLayout: DEFAULT_CARD_LAYOUT, watch: { categories: [], ownAppIds: [], ignoreOwnChanges: true, conditionalAccessEnabled: true }, destinations: { webhook: { kind: "webhook", includeActor: false }, teams: { kind: "teams", includeActor: true }, mail: { kind: "mail", includeActor: true } }, alerts: (live.alerts as unknown as WatcherAlert[]).map((alert) => ({ ...alert, conditions: parseConditions(alert.conditions) })) }
     const script = (text: string) => `. '${fileURLToPath(new URL("../resources/runbooks/Invoke-TenuVaultNotificationCheck.ps1", import.meta.url))}' -LibraryOnly; Get-TvWatcherAlertsHash ([Console]::In.ReadToEnd())${text}`
     const hash = (input: string) => execFileSync(pwsh!, ["-NoProfile", "-Command", script("")], { input, encoding: "utf8" }).trim()
     // The file the user saves is the pretty JSON the app copies; the hash ignores its layout.
     expect(hash(JSON.stringify(document, null, 2))).toBe(watcherAlertsHash(document))
     expect(hash(JSON.stringify(document))).toBe(watcherAlertsHash(document))
-    expect(hash(JSON.stringify({ schema: WATCHER_ALERTS_SCHEMA, alerts: [] }))).toBe("none")
+    const paused: WatcherAlerts = { ...document, state: "paused", alerts: [] }
+    expect(hash(JSON.stringify(paused))).toBe(watcherAlertsHash(paused))
+    expect(hash(JSON.stringify({ ...document, alerts: [] }))).toBe("unreadable")
     expect(hash("not json")).toBe("unreadable")
     // Characters a culture aware comparison treats as ignorable keep their own encoding.
     const ignorable: WatcherAlerts = { ...document, alerts: [{ ...document.alerts[0]!, title: "Soft\u00adhyphen \u200d joiner \ufeff bom \u200b space \u007f del" }] }

@@ -1,3 +1,4 @@
+import { uiText } from "../../src/renderer/lib/i18n"
 import { act, createElement } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { MemoryRouter, Route, Routes } from "react-router-dom"
@@ -368,7 +369,7 @@ describe("CIS Benchmarks route", () => {
     expect(container.textContent).not.toContain("Build Kit import")
     const note = container.querySelector('[aria-label="CIS certification"]')
     expect(note?.textContent).toContain(CIS_CERTIFICATION_HEADLINE)
-    for (const line of certifiedScopeLines()) expect(note?.textContent).toContain(line)
+    for (const line of certifiedScopeLines()) expect(note?.textContent).toContain(uiText(line))
     expect(note?.textContent).toContain("Other CIS Benchmarks, versions and Levels are not certified.")
   })
 
@@ -407,15 +408,15 @@ describe("CIS Benchmarks route", () => {
     expect(preview?.textContent).toContain("TenuVault checks 88 of 90 recommendations automatically; the rest are listed for a manual check.")
     expect(preview?.textContent).toContain("TenuVault checks all 52 recommendations automatically.")
     // What the plans add, then the ways to get them.
-    for (const line of CIS_PLAN_ADDITIONS) expect(preview?.textContent).toContain(line)
+    for (const line of CIS_PLAN_ADDITIONS) expect(preview?.textContent).toContain(uiText(line))
     // The listed recommendations are named as the results page names them: Manual, Not assessed and Not covered.
     expect(preview?.textContent).toContain("Manual recommendations and recommendations marked Not assessed or Not covered by the benchmark pack, listed with their CIS text for a manual check.")
     // Plain words: no dashes used as punctuation anywhere in the preview.
     expect(preview?.textContent).not.toMatch(/[\u2013\u2014]/)
     expect(preview?.textContent).not.toContain(" - ")
-    expect(previewActions(preview!)).toEqual(["Start 30 day free trial", "Add a license key", "View sample report"])
+    expect(previewActions(preview!)).toEqual(["Buy Pro", "Add a license key", "View sample report"])
     // Add a license key is a link to the License page, so it is announced as a destination.
-    expect([...preview!.querySelectorAll('a[href="/license"]')].map((link) => link.textContent)).toEqual(["Start 30 day free trial", "Add a license key"])
+    expect([...preview!.querySelectorAll('a[href="/license"]')].map((link) => link.textContent)).toEqual(["Add a license key"])
     // The certification is stated once on the page: in the preview.
     expect(container.querySelectorAll('[aria-label="CIS certification"]')).toHaveLength(1)
     // CIS Controls is not offered, so the CIS Benchmarks prompt never promises it.
@@ -432,18 +433,16 @@ describe("CIS Benchmarks route", () => {
     vi.unstubAllGlobals()
   })
 
-  it("starts the trial on the License page from the Community preview", async () => {
+  it("offers Pro checkout from the Community preview", async () => {
     const { container } = communityPage()
     await flush()
     const preview = container.querySelector('[aria-label="CIS Benchmarks assessments, remediation and reports preview"]')!
     const button = (label: string) => [...preview.querySelectorAll<HTMLElement>("button, a")].find((item) => item.textContent === label)!
     const { bridge } = await import("../../src/renderer/lib/bridge")
     const open = vi.spyOn(bridge.license, "open")
-    // The no-card trial is started on the License page, without a browser.
-    await act(async () => { button("Start 30 day free trial").click() })
+    await act(async () => { button("Buy Pro").click() })
     await flush()
-    expect(open).not.toHaveBeenCalled()
-    expect(container.querySelector('[aria-label="CIS Benchmarks assessments, remediation and reports preview"]')).toBeNull()
+    expect(open).toHaveBeenCalledWith("checkout", expect.objectContaining({ plan: "pro" }))
     vi.unstubAllGlobals()
   })
 
@@ -525,7 +524,7 @@ describe("CIS Benchmarks route", () => {
     await flush()
     const preview = container.querySelector(PREVIEW)
     expect(preview).not.toBeNull()
-    expect(previewActions(preview!)).toEqual(["Start 30 day free trial", "Add a license key", "View sample report"])
+    expect(previewActions(preview!)).toEqual(["Buy Pro", "Add a license key", "View sample report"])
     expect(container.querySelectorAll('[aria-label="CIS certification"]')).toHaveLength(1)
     expectNoCisContent(container, fetch)
     // The sample names no tenant: the one request carries only the action.
@@ -536,9 +535,8 @@ describe("CIS Benchmarks route", () => {
   })
 
   const SIGN_IN_LINE = "Sign in to Not signed in from the sidebar to load benchmarks and run an assessment."
-  const SELECT_LINE = "Select a tenant in the sidebar and sign in to load benchmarks and run an assessment."
 
-  it("asks a machine with a Pro key and no tenant selected to choose a tenant, never the upsell or the picker", async () => {
+  it("offers tenant setup on a machine with a Pro key and no tenants, without the upsell or benchmark picker", async () => {
     appInfo.mockResolvedValue({ internalCisBenchmarks: false })
     licenseStatus.current = entitledStatus("pro")
     selectedTenantState.current = null
@@ -549,7 +547,7 @@ describe("CIS Benchmarks route", () => {
     expect(container.querySelector(PREVIEW)).toBeNull()
     expect(container.textContent).not.toContain("See plans")
     expect(container.textContent).not.toContain("Add a license key")
-    expect(container.textContent).toContain(SELECT_LINE)
+    expect(container.querySelector('a[href="/portal/onboarding"]')?.textContent).toBe("Connect a tenant")
     expect(container.querySelectorAll('[aria-label="CIS certification"]')).toHaveLength(1)
     expectNoCisContent(container, fetch)
     vi.unstubAllGlobals()
@@ -596,7 +594,7 @@ describe("CIS Benchmarks route", () => {
     vi.stubGlobal("fetch", fetch)
     const container = renderCisRoute()
     await flush()
-    expect(previewActions(container.querySelector(PREVIEW)!)).toEqual(["Start 30 day free trial", "Add a license key", "View sample report"])
+    expect(previewActions(container.querySelector(PREVIEW)!)).toEqual(["Buy Pro", "Add a license key", "View sample report"])
     expect(container.textContent).not.toContain(SIGN_IN_LINE)
     expectNoCisContent(container, fetch)
     vi.unstubAllGlobals()
@@ -706,7 +704,7 @@ describe("CIS Benchmarks route", () => {
     expect(container.textContent).toContain("Refresh available benchmarks")
     const note = container.querySelector('[aria-label="CIS certification"]')
     expect(note?.textContent).toContain(CIS_CERTIFICATION_HEADLINE)
-    for (const line of certifiedScopeLines()) expect(note?.textContent).toContain(line)
+    for (const line of certifiedScopeLines()) expect(note?.textContent).toContain(uiText(line))
     vi.unstubAllGlobals()
   })
 
@@ -934,7 +932,7 @@ describe("CIS Benchmarks route", () => {
     expect(readiness?.querySelector('[aria-label="Limits of remediation"]')?.textContent).toContain(CIS_REMEDIATION_LIMITS[0]!)
     const panel = container.querySelector('section[aria-labelledby="cis-deploy-title"]')
     const limits = panel?.querySelector('[aria-label="Limits of remediation"]')
-    for (const line of CIS_REMEDIATION_LIMITS) expect(limits?.textContent).toContain(line)
+    for (const line of CIS_REMEDIATION_LIMITS) expect(limits?.textContent).toContain(uiText(line))
     vi.unstubAllGlobals()
   })
 

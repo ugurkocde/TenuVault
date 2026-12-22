@@ -17,7 +17,7 @@ import { LEGACY_FOLDERS } from "../src/shared/intune/scope"
 import { disabledFolders } from "../src/shared/services/modules"
 import { fixture, scriptedGraph, refusal } from "./helpers/backup-fixture"
 import { LARGE_BACKUP_CONTAINER, backupBlobName } from "../src/shared/backup-storage"
-import { indexPath, relationPath } from "../src/shared/large-backup"
+import { LARGE_DISPLAY_NAME_MAX, indexPath, relationPath } from "../src/shared/large-backup"
 import { buildRestorePlan, buildUpdatePlan } from "../src/shared/intune/restore-plan"
 
 const id = "00000000-0000-4000-8000-000000000001"
@@ -46,6 +46,9 @@ async function capture(type = TYPES[1]!, options: { relationError?: number; obje
 }
 
 describe("Directory inventory", () => {
+  it.each(["Users", "Groups"])("explains per-object review for %s", folder => {
+    expect(TYPES.find(type => type.folder === folder)?.limitation).toBe(`${folder} are restored one at a time in a review step.`)
+  })
   for (const type of TYPES) {
     it(`${type.folder}: stores a sanitized live shape with a closed allowlist and no generic restore path`, async () => {
       const data = JSON.parse(readFileSync(new URL(`./fixtures/entra-directory/${type.folder}.json`, import.meta.url), "utf8"))
@@ -134,6 +137,13 @@ describe("Directory inventory", () => {
     for (const notes of ["eyJ".repeat(5000), "<RSAKeyValue>".repeat(5000)]) expect(listSnapshot(type, { id, notes }).notes).toBe(notes)
     expect(() => listSnapshot(type, { id, notes: "<RSAKeyValue><D>private</D>" })).toThrow("refused credential")
     expect(() => listSnapshot(type, { id, notes: "Token: eyJhbGci.eyJzdWI.signature" })).toThrow("refused credential")
+  })
+  it("stores bounded display names in the inventory shard", async () => {
+    const name = "A".repeat(LARGE_DISPLAY_NAME_MAX)
+    const { files } = await capture(undefined, { object: { id, displayName: `  ${name} extra  ` } })
+    expect(files.get(indexPath("Groups", 0))).toMatchObject([{ id, displayName: name }, { id: id2, displayName: "Example" }])
+    const blank = await capture(undefined, { object: { id, displayName: "  " } })
+    expect(blank.files.get(indexPath("Groups", 0))[0]).not.toHaveProperty("displayName")
   })
   it("sorts member IDs and marks a complete collection explicitly", async () => {
     const { index, files } = await capture()
@@ -252,16 +262,19 @@ describe("Directory inventory", () => {
     expect(() => assertDirectoryDefinition("federatedIdentityCredentials", { id, subject: "-----BEGIN PRIVATE KEY-----" })).toThrow("refused credential")
     expect(() => assertDirectoryDefinition("unknown", { id })).toThrow("Unknown directory definition")
   })
-  it("records incomplete relationship coverage through the engine without ending the next group", async () => {
+  it.each([false, true])("counts incomplete group relationships once (mixed run: %s)", async mixed => {
     const type = TYPES[1]!
     const routes: Record<string, unknown> = { [`/v1.0/${decodeURIComponent(listPath(type))}`]: { value: [{ id, displayName: "Synthetic private profile" }, { id: id2, displayName: "Synthetic private profile" }] } }
     for (const object of [id, id2]) for (const extra of type.extras!) routes[extra.path(object).startsWith("https:") ? extra.path(object).replace("https://graph.microsoft.com", "") : `/v1.0/${extra.path(object)}`] = { value: [] }
     routes[`/beta/groups/${id}/members?$select=id&$top=999`] = refusal(403, "Authorization_RequestDenied", "Hidden membership")
-    const setup = fixture(scriptedGraph(routes), { services: () => ({ services: ["entra"], areas: { entra: ["groups"] } }) })
-    const job = await setup.run({ scope: only("Groups") })
+    const setup = fixture(scriptedGraph(routes), { services: () => ({ services: mixed ? ["entra", "intune"] : ["entra"], areas: { entra: ["groups"] } }) })
+    const job = await setup.run({ scope: only("Groups", ...(mixed ? ["DeviceCategories"] : [])) })
     expect(job.coverage).toBe("incomplete")
-    expect(job.results?.types[0]).toMatchObject({ folder: "Groups", saved: 2, failed: 1 })
-    const metadata = JSON.parse((await setup.store.get(setup.account, LARGE_BACKUP_CONTAINER, backupBlobName(`${job.backupFolder}/metadata.json`))).data.toString())
+    expect(job.results?.types.find(result => result.folder === "Groups")).toMatchObject({ saved: 2, failed: 1 })
+    const largeFolder = mixed ? (await setup.manifest(job)).CompanionBackup : job.backupFolder
+    const metadata = JSON.parse((await setup.store.get(setup.account, LARGE_BACKUP_CONTAINER, backupBlobName(`${largeFolder}/metadata.json`))).data.toString())
+    expect(job.failures).toBe(1)
+    expect(metadata.Failures).toBe(1)
     expect(metadata.LargeItems.Groups).toMatchObject({ count: 2, complete: false })
     expect(metadata.ItemCounts.TotalPolicies).toBe(0)
     expect(JSON.stringify(job.log)).not.toContain("Synthetic private profile")

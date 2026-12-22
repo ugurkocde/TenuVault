@@ -17,7 +17,11 @@ it("keeps later tenants due while a large run spans scheduler ticks", async () =
   now = new Date(2026, 10, 1, 3)
   await scheduler.tick()
   expect(started).toEqual(["large", "later"])
+  let drained = false
+  const drain = scheduler.drain().then(() => { drained = true })
+  await Promise.resolve()
+  expect(drained).toBe(false)
   finish({ status: "Completed", message: "Done" })
-  await new Promise(resolve => setImmediate(resolve))
+  await drain
   expect(scheduler.list().find(schedule => schedule.tenantId === "large")?.lastStatus).toBe("Completed")
 })

@@ -4,6 +4,8 @@ import { RestoreWriteDeferredError } from "../../shared/intune/restore-guards"
 export class DirectoryReadDeferredError extends RestoreWriteDeferredError {
   constructor() { super("A temporary Microsoft Graph read failure deferred this row. Resume to repeat its safety checks.") }
 }
+/** Graph refused the read (403). Unlike a temporary failure, resuming cannot help until a permission or role changes. */
+export class DirectoryReadRefusedError extends DirectoryReadDeferredError {}
 
 /** The signed-in admin can resume after activating the required Entra role. */
 export class DirectoryRoleDeferredError extends RestoreWriteDeferredError {

@@ -1,5 +1,7 @@
 "use client"
 
+import { UiText, uiKnown, uiLocale, uiPercent, useUiText } from "@desktop/lib/i18n"
+import { durationText } from "@desktop/lib/duration"
 import { useState, useEffect } from "react"
 import {
   Dialog,
@@ -51,6 +53,7 @@ export function RestoreProgressModal({
   tenantName,
   jobId,
 }: RestoreProgressModalProps) {
+  const ui = useUiText()
   const [status, setStatus] = useState<JobStatus>("Running")
   const [progress, setProgress] = useState(0)
   const [logs, setLogs] = useState<RestoreLog[]>([])
@@ -87,12 +90,12 @@ export function RestoreProgressModal({
   const simulateProgress = () => {
     // Simulate progress updates
     const progressSteps = [
-      { progress: 10, log: "Connecting to Azure Storage...", type: "info" as const },
-      { progress: 25, log: "Fetching backup content...", type: "info" as const },
-      { progress: 40, log: "Reading policy configurations...", type: "info" as const },
-      { progress: 60, log: "Connecting to Microsoft Graph API...", type: "info" as const },
-      { progress: 80, log: "Creating policies in Intune...", type: "info" as const },
-      { progress: 95, log: "Finalizing restore operation...", type: "info" as const }
+      { progress: 10, log: ui("restoreProgressModal.connectingToAzureStorage"), type: "info" as const },
+      { progress: 25, log: ui("restoreProgressModal.fetchingBackupContent"), type: "info" as const },
+      { progress: 40, log: ui("restoreProgressModal.readingPolicyConfigurations"), type: "info" as const },
+      { progress: 60, log: ui("restoreProgressModal.connectingToMicrosoftGraphApi"), type: "info" as const },
+      { progress: 80, log: ui("restoreProgressModal.creatingPoliciesInIntune"), type: "info" as const },
+      { progress: 95, log: ui("restoreProgressModal.finalizingRestoreOperation"), type: "info" as const }
     ]
 
     progressSteps.forEach((step, index) => {
@@ -109,7 +112,7 @@ export function RestoreProgressModal({
 
   const addLog = (message: string, type: RestoreLog["type"]) => {
     const log: RestoreLog = {
-      time: new Date().toLocaleTimeString(),
+      time: new Date().toLocaleTimeString(uiLocale()),
       message,
       type
     }
@@ -122,7 +125,7 @@ export function RestoreProgressModal({
     const duration = Math.floor((end.getTime() - startTime.getTime()) / 1000)
     const minutes = Math.floor(duration / 60)
     const seconds = duration % 60
-    return `${minutes}m ${seconds}s`
+    return durationText({ minute: minutes, second: seconds })
   }
 
   const getStatusIcon = () => {
@@ -148,9 +151,9 @@ export function RestoreProgressModal({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-2xl">
         <DialogHeader>
-          <DialogTitle>Restore Progress</DialogTitle>
+          <DialogTitle>{ui("restoreProgressModal.restoreProgress")}</DialogTitle>
           <DialogDescription>
-            Restoring configuration for {tenantName}
+            {ui("restoreProgressModal.restoringConfigurationForTenantName", { tenantName })}
           </DialogDescription>
         </DialogHeader>
 
@@ -160,13 +163,13 @@ export function RestoreProgressModal({
             <div className="flex items-center gap-4">
               {getStatusIcon()}
               <div>
-                <p className="font-medium tracking-tight">Status: <span className={getStatusColor()}>{status}</span></p>
-                {jobId && <p className="text-xs text-gray-500">Job ID: {jobId}</p>}
+                <p className="font-medium tracking-tight"><UiText id="restoreProgressModal.statusStatus" values={{ status: uiKnown(status) }} components={{ span: <span className={getStatusColor()} /> }} /></p>
+                {jobId && <p className="text-xs text-gray-500">{ui("restoreProgressModal.jobIdJobId", { jobId })}</p>}
               </div>
             </div>
             {startTime && (
               <div className="text-right">
-                <p className="text-xs text-gray-500">Duration</p>
+                <p className="text-xs text-gray-500">{ui("common.duration")}</p>
                 <p className="font-mono font-medium">{getDuration()}</p>
               </div>
             )}
@@ -175,8 +178,8 @@ export function RestoreProgressModal({
           {/* Progress Bar */}
           <div>
             <div className="flex justify-between text-sm text-gray-600 mb-2">
-              <span>Progress</span>
-              <span>{progress}%</span>
+              <span>{ui("restoreProgressModal.progress")}</span>
+              <span>{uiPercent(progress)}</span>
             </div>
             <Progress value={progress} className="h-2 bg-gray-100 [&>div]:bg-coral-500" />
           </div>
@@ -184,11 +187,11 @@ export function RestoreProgressModal({
           {/* Activity Logs */}
           <div className="overflow-hidden rounded-2xl bg-gray-50">
             <div className="px-4 pt-3 pb-1">
-              <h4 className="text-xs font-medium text-gray-500">Activity Log</h4>
+              <h4 className="text-xs font-medium text-gray-500">{ui("restoreProgressModal.activityLog")}</h4>
             </div>
             <div className="max-h-[200px] overflow-y-auto px-4 pb-4 pt-2">
               {logs.length === 0 ? (
-                <p className="text-sm text-gray-500">Waiting for restore to start...</p>
+                <p className="text-sm text-gray-500">{ui("restoreProgressModal.waitingForRestoreToStart")}</p>
               ) : (
                 <div className="space-y-2">
                   {logs.map((log, index) => (
@@ -217,7 +220,7 @@ export function RestoreProgressModal({
               <div className="flex">
                 <AlertCircle className="h-5 w-5 text-red-600 mr-2 flex-shrink-0 mt-0.5" />
                 <div>
-                  <h4 className="text-sm font-medium text-red-800">Restore Error</h4>
+                  <h4 className="text-sm font-medium text-red-800">{ui("restoreProgressModal.restoreError")}</h4>
                   <p className="text-sm text-red-700 mt-1"><LinkedMessage text={error} /></p>
                 </div>
               </div>
@@ -230,12 +233,12 @@ export function RestoreProgressModal({
               {status === "Completed" || status === "Failed" || status === "Stopped" ? (
                 <>
                   <Button variant="outline" onClick={() => onOpenChange(false)}>
-                    Close
+                    {ui("common.close")}
                   </Button>
                   {status === "Completed" && (
                     <Button className="bg-coral-600 text-white hover:bg-coral-700">
                       <CheckCircle className="h-4 w-4 mr-2" />
-                      Done
+                      {ui("common.done")}
                     </Button>
                   )}
                 </>
@@ -247,7 +250,7 @@ export function RestoreProgressModal({
                     onOpenChange(false)
                   }}
                 >
-                  Run in Background
+                  {ui("common.runInBackground")}
                 </Button>
               )}
             </div>

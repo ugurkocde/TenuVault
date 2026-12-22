@@ -98,6 +98,19 @@ describe("cloud backup result notes", () => {
     expect(JSON.stringify(second.output)).toContain("No tenuvault-backup-results container")
   }, 60_000)
 
+  it.runIf(Boolean(pwsh))("records a backup with zero saved policies as failed once", () => {
+    const script = fileURLToPath(new URL("./fixtures/cloud-backup/plain-run.ps1", import.meta.url))
+    const run = JSON.parse(execFileSync(pwsh!, ["-NoProfile", "-File", script, "-ZeroSaved"], { encoding: "utf8" }))
+    const writes = run.calls.filter((call: { method: string }) => call.method === "Put") as Array<{ uri: string; body: string }>
+    const metadata = writes.filter((call) => call.uri.endsWith("/metadata.json"))
+    expect(run.error).toContain("The backup saved no policies.")
+    expect(metadata).toHaveLength(1)
+    expect(JSON.parse(metadata[0]!.body)).toMatchObject({ Status: "Failed", ItemCounts: { TotalPolicies: 0 } })
+    expect(writes.filter((call) => call.uri.includes("/cloud-backup-status-"))).toHaveLength(1)
+    expect(writes.filter((call) => call.uri.includes("/cloud-backup-outcomes/"))).toHaveLength(1)
+    expect(run.output.join("\n")).not.toContain("It is listed as incomplete.")
+  }, 60_000)
+
   it.runIf(Boolean(pwsh))("the watcher reads notes across list pages, alerts on valid ones and remembers failed folders", () => {
     const script = fileURLToPath(new URL("./fixtures/notifications/outcome-read.ps1", import.meta.url))
     const [read, failed] = execFileSync(pwsh!, ["-NoProfile", "-File", script], { encoding: "utf8" }).trim().split(/\r?\n/).map((line) => JSON.parse(line))

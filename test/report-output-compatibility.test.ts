@@ -21,8 +21,12 @@ describe.each([false, true])("ordinary report compatibility (cloud: %s)", cloud 
     // output to also prove that incomplete reads retain their original export wording.
     const json = JSON.parse(expected("json"))
     if (unreadable) json.warnings = ["policy.json (older): unreadable"]
-    const markdown = expected("md").trimEnd() + (unreadable ? "\n\n## Not compared\n\n- policy.json \\(older\\): unreadable" : "") + "\n"
-    const html = unreadable ? expected("html").replace('<p class="provenance">', '<section><h2>Not compared</h2><ul class="activity"><li>policy.json (older): unreadable</li></ul></section><p class="provenance">') : expected("html")
+    // An unreadable comparison is never headlined as complete, in any export format.
+    const headline = (text: string) => unreadable ? (empty ? "The ordinary comparison was incomplete." : `${text} The ordinary comparison was incomplete.`) : text
+    const summary = empty ? "No changes between the two backups." : "8 changed, 2 added, 1 deleted; 4 of 11 with matching audit events."
+    const markdown = expected("md").replace(`- Summary: ${summary}`, `- Summary: ${headline(summary)}`).trimEnd() + (unreadable ? "\n\n## Not compared\n\n- policy.json \\(older\\): unreadable" : "") + "\n"
+    const html = (unreadable ? expected("html").replace('<p class="provenance">', '<section><h2>Not compared</h2><ul class="activity"><li>policy.json (older): unreadable</li></ul></section><p class="provenance">') : expected("html"))
+      .replace(`<p class="lead">${summary}</p>`, `<p class="lead">${headline(summary)}</p>`)
     if (unreadable) {
       expect(reportHasNoChanges(report)).toBe(false)
       expect(summaryLine(report)).toContain("ordinary comparison was incomplete")

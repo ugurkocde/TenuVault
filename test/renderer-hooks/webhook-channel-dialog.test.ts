@@ -102,11 +102,11 @@ describe("the webhook channel dialog", () => {
     expect(formatSelect().value).toBe("flat-json")
     setValue(labelled("https URL"), "https://splunk.contoso.example:8088/services/collector/raw")
     expect(button(dialog(), "Add channel").disabled).toBe(true)
-    expect(dialog().textContent).toContain("Splunk HEC (raw) needs the HEC token.")
+    expect(dialog().textContent).toContain("Splunk HEC (raw) needs this value: HEC token.")
     setValue(labelled("HEC token"), "hec-token")
     expect(button(dialog(), "Add channel").disabled).toBe(false)
     await submit()
-    expect(state.added).toEqual([{ kind: "webhook", url: "https://splunk.contoso.example:8088/services/collector/raw", preset: "splunk-raw", format: "flat-json", headerName: "Authorization", headerValue: "hec-token", signRequests: false }])
+    expect(state.added).toEqual([{ kind: "webhook", url: "https://splunk.contoso.example:8088/services/collector/raw", preset: "splunk-raw", format: "flat-json", headerName: "Authorization", headerValue: "hec-token", signRequests: false, includeActor: false }])
   })
 
   it("keeps a picked format and signing when switching presets away and back", async () => {
@@ -135,7 +135,7 @@ describe("the webhook channel dialog", () => {
     setValue(formatSelect(), "cef")
     setValue(labelled("https URL"), "https://endpoint1.collection.sumologic.com/receiver/v1/http/abc")
     await submit()
-    expect(state.added).toEqual([{ kind: "webhook", url: "https://endpoint1.collection.sumologic.com/receiver/v1/http/abc", preset: "sumo", format: "cef" }])
+    expect(state.added).toEqual([{ kind: "webhook", url: "https://endpoint1.collection.sumologic.com/receiver/v1/http/abc", preset: "sumo", format: "cef", includeActor: false }])
   })
 
   it("editing a channel saved before presets sends only what changed", async () => {
@@ -149,6 +149,20 @@ describe("the webhook channel dialog", () => {
     await act(async () => { button(dialog(), "Save channel").click() })
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
     expect(state.updated).toEqual([{ channelId: "w1", body: { format: "cef" } }])
+  })
+
+  it("asks for a new secret when the destination changes, and offers signing only for a generic webhook", async () => {
+    state.status = { ...empty, channels: [legacyWebhook] }
+    const container = await render(ChannelsTab)
+    act(() => button(container, "Edit").click())
+    const sign = () => [...dialog().querySelectorAll('input[type="checkbox"]')].find((input) => input.parentElement?.textContent?.startsWith("Sign requests"))
+    expect(sign()).toBeDefined()
+    act(() => preset("datadog").click())
+    expect(sign()).toBeUndefined()
+    expect(button(dialog(), "Save channel").disabled).toBe(true)
+    expect(dialog().textContent).toContain("Saving removes the secret stored for the previous destination.")
+    setValue(labelled("API key"), "dd-key")
+    expect(button(dialog(), "Save channel").disabled).toBe(false)
   })
 
   it("the delivery view shows the webhook request as sent", async () => {

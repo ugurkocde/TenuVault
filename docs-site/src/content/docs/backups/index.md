@@ -75,7 +75,7 @@ The **Back up** dialog offers three choices:
 | **Everything** | "Also app details and assignments. Installer files are never included." Every supported type of the services and opt-in areas that are on. |
 | **Custom** | "Choose areas and individual types." |
 
-With **Custom**, TenuVault lists the areas under Entra ID and Intune, in that order. Tick an area to include all of its types, or expand it to tick individual types. When the tenant has an earlier backup, each area and type shows how many items it held last time, and the dialog estimates the total number of items.
+With **Custom**, TenuVault lists the areas under Entra ID and Intune, in that order. Custom starts with nothing ticked when you switch to it; a saved custom choice keeps its ticks. Tick an area to include all of its types, or expand it to tick individual types. **Select all** and **Unselect all** change every type that is offered. When the tenant has an earlier backup, each area and type shows how many items it held last time, and the dialog estimates the total number of items.
 
 The line under the choices shows how many of the available types the backup covers, grouped by service and area. **Start backup** is unavailable until at least one type is ticked ("Choose at least one type.").
 
@@ -103,7 +103,8 @@ A backup that leaves out types never ages out the only copy of those types. See 
 The **Backup Progress** dialog shows:
 
 * a progress bar with the current step, for example "Reading configuration..." or "Backing up" a type, and the result when the backup ends
-* **Policies saved** (**Saved so far** while it runs), **Types backed up** and **Duration**
+* **Policies saved** (**Saved so far** while it runs), **Types backed up** and **Duration**. A run that saves only inventory shows the inventory count, such as **Groups saved**. If you expected policies, review the empty types and the types left out by the backup scope.
+* If automatic cleanup pauses, **Review files** opens the affected tenant’s [Backup Timeline](/backups/storage/#damaged-backup-files). New backups can continue.
 * A short notice counts the types that **Need access** separately from read or save failures. Open **Details** to see the affected types and their reasons grouped by service.
 * each type that was backed up, with its count, the types that had nothing to back up, and the types that are not set up in this tenant
 * the error, if the backup fails
@@ -112,7 +113,7 @@ The **Backup Progress** dialog shows:
 Click **Run in Background**, or close the dialog, to keep working. The backup continues and a panel in the lower right corner of the window shows its progress. Expand the panel for a short summary, the first types saved and **Show raw log**, or dismiss it with the close button. The panel shows **Backup in progress**, the result such as **Backup completed successfully** or **Backup completed with 2 warnings**, or **Backup failed**.
 
 :::caution
-Backups run inside TenuVault. If you quit TenuVault while a backup runs, the backup stops and is shown as **Incomplete**. Closing the window is fine when TenuVault keeps running in the menu bar on macOS or the tray on Windows. See [Schedule backups](/backups/schedules/#keep-tenuvault-running).
+Backups run inside TenuVault. If you quit TenuVault while a backup runs, the backup stops and is shown as **Incomplete**. Closing the window is fine when TenuVault keeps running in the menu bar on macOS or the tray on Windows. With background backups enabled, future scheduled backups can run while TenuVault is closed. See [Schedule backups](/backups/schedules/#background-backups).
 :::
 
 ### The backup log
@@ -155,7 +156,7 @@ A backup ends with one of these results:
 | **Completed with warnings** | The run recorded warnings, for example when it could not clean up older backups. See the log and **Backup Details** for details. |
 | **Finished** | The run ended with incomplete coverage or was made before coverage was recorded. Check Backup Details for what was read. |
 | **Failed** | No item could be saved, every selected type was left out so nothing could be read, or the backup stopped after it started saving, for example because the sign-in expired, Microsoft Graph stopped responding or the 30 minute deadline passed. It holds only the policies it saved and is never used as a complete backup. The timeline shows how it started, and retention removes it like any other backup once it is older than the retention period. |
-| **Cancelled** | You cancelled the backup after it started saving. It is shown in a neutral tone, because you stopped it on purpose. Like a failed backup, it holds only the policies it saved, is never used as a complete backup, and retention removes it once it is older than the retention period. On the Dashboard it counts in the backups in storage, but not as successful or failed and not in **Success Rate**, and it does not change **Tenant Health**. Backups cancelled with an earlier version, which recorded them as failed, are shown as cancelled too. |
+| **Cancelled** | You cancelled the backup after it started saving. It is shown in a neutral tone, because you stopped it on purpose. Like a failed backup, it holds only the policies it saved, is never used as a complete backup, and retention removes it once it is older than the retention period. On the Dashboard it counts in the backups in storage, but not as successful or failed and not in **Completed without warnings**, and it does not change **Tenant Health**. Backups cancelled with an earlier version, which recorded them as failed, are shown as cancelled too. |
 | **Incomplete** | The backup stopped and could not record its result, for example because TenuVault was closed or the storage could not be reached. It holds only part of the tenant. |
 | **Status unknown** | The backup's summary could not be read, so whether it finished is not known. **Backup Details** shows why, for example "This backup was encrypted by an earlier TenuVault version. Import the recovery key of the device that made it to open it." for an older encrypted Azure backup, or a damaged file on this device. Import that recovery key, or select **Refresh** when the storage did not answer. Drift detection does not offer it until its summary can be read. |
 | **Running** | The backup has not written its summary yet. A backup without a summary is shown as running while TenuVault runs it, or for six hours after it started, because another device may be running it or TenuVault restarted during it; after that it is shown as incomplete. On the Dashboard, one whose run failed counts as failed. |
@@ -170,7 +171,7 @@ In a storage account that several tenants share, each backup records the tenant 
 
 The dashboard refreshes backup summaries every 30 seconds. It reuses unchanged summary metadata and reads one container inventory, including its continuation pages, instead of listing every backup folder separately. Counts, policy breakdowns and backup results stay the same.
 
-A backup attempt can fail before any backup is saved. It does not appear in the timeline, but the Dashboard counts it as **Failed** and in **Success Rate** for the period. An automatic attempt also appears in the [Schedule status](/backups/schedules/#when-a-scheduled-backup-fails). Click a scheduled or tray failure notification to open the affected tenant's **Schedule** tab.
+A backup attempt can fail before any backup is saved. It does not appear in the timeline, but the Dashboard counts it as **Failed** and in **Completed without warnings** for the period. An automatic attempt also appears in the [Schedule status](/backups/schedules/#when-a-scheduled-backup-fails). Click a scheduled or tray failure notification to open the affected tenant's **Schedule** tab.
 
 ### Coverage
 
@@ -183,7 +184,9 @@ The result says whether the backup finished and can be used. Coverage says wheth
 | Left out | The sign-in could not read the type. The reason names the cause: a permission or its admin consent is missing, your account has no role that can read it, the tenant has no license for the product or never set it up, or only a signed-in admin can read it and the backup ran as the Backup Reader. | Incomplete |
 | Not read | The type, or some of its objects, could not be read, for example because Microsoft Graph returned an error, did not answer, or asked for a longer pause than a backup waits. | Incomplete |
 
-The Dashboard and Backup History show **Coverage incomplete** separately from the run result. **Backup Progress** and **Backup Details** show separate counts for missing access and failures. Open **Details** to see a list grouped by service. **Add access** opens the tenant’s services in Settings when a saved backup records missing access. If the only gaps are types left out for missing access, the backup is **Completed**, counts as successful, and satisfies the scheduled slot without a retry or a failure alert. A refused read on a type with a verified grant, an incomplete capture of a readable type, or a storage failure counts against the success rate. When the backup saved other policies, its result is **Completed with warnings**.
+The Dashboard and Backup History show **Coverage incomplete** separately from the run result. **Backup Progress** and **Backup Details** show separate counts for missing access and failures. Open **Details** to see a list grouped by service. **Add access** opens the tenant’s services in Settings when a saved backup records missing access. If the only gaps are types left out for missing access, the backup is **Completed**, counts as successful, and satisfies the scheduled slot without a retry or a failure alert. A refused read on a type with a verified grant, an incomplete capture of a readable type, or a storage failure does not count as completed without warnings on the Dashboard. When the backup saved other policies, its result is **Completed with warnings**.
+
+A device configuration profile can still be saved when Microsoft requires Intune restore access to read its encrypted OMA-URI value. Backup Details lists the profile under **Encrypted value not saved: needs restore access**. Select **Add access**, then run a new manual backup to capture the value.
 
 One case is different: when every selected type was left out, the backup read nothing and holds nothing. It ends as **Failed** with "Backup failed: nothing could be read" and the cause most of the types share, for example a missing permission or a product the tenant has no license for. Scheduled backups retry it, a failure is notified, and older backups are kept. A backup whose types are all empty or not set up in the tenant did read the tenant and stays **Complete**.
 
@@ -204,7 +207,7 @@ If TenuVault closes before a backup finishes, its next launch shows the interrup
 Each entry shows:
 
 * the date and time
-* what the backup covered: **Everything**, **Everything except apps**, or the number of types, for example "12 of 54 types"
+* what the backup covered: **Everything**, **Everything except apps**, or the number of types, for example "12 of 69 types"
 * how it started: **Manual**, **Scheduled** or **From tray**
 * the result, when it is not **Complete**
 * **Items**, **Size**, **Duration** and **Changes** since the previous backup (see [Compare backups](/backups/compare/))
@@ -232,7 +235,7 @@ Click an entry to open its **Backup Details**:
 
 ## Where to see backups at a glance
 
-* The [Dashboard](/tenants/#the-tenant-dashboard) shows the last backup, success rate, next automatic backup and Tenant Health of the selected tenant.
+* The [Dashboard](/tenants/#the-tenant-dashboard) shows the last backup, the share of backups completed without warnings, the next automatic backup and Tenant Health of the selected tenant.
 * The [All tenants](/tenants/#the-all-tenants-overview) page shows the last backup of every tenant.
 
 ## Plan requirements

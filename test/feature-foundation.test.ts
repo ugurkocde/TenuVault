@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { featureRoute, FeatureError } from "../src/main/features/route"
+import * as reports from "../src/main/features/reports"
 import { MAX_REVISIONS, resolveHistory, SHARED_SCOPE } from "../src/main/features/records"
 import { featureRouteFeatures, FEATURE_ROUTES } from "../src/shared/feature-routes"
 import { planGuard, requiredFeatures } from "../src/main/api/plan-gates"
@@ -13,6 +14,31 @@ describe("feature route gates", () => {
     expect(featureRouteFeatures("/api/standards", "standard-create")).toEqual(["goldenStandards"])
     expect(featureRouteFeatures("/api/health-review", "portfolio-status")).toEqual(["healthReview", "portfolio"])
     expect(requiredFeatures("/api/scores", { action: "compute" })).toEqual(["baselineScores"])
+  })
+
+  it("keeps promotion rollback actions available on Community", async () => {
+    const path = "/api/promotion"
+    const gate = planGuard(async () => "community")
+    const post = (action: string) => gate(new Request(`http://tenuvault.internal${path}`, { method: "POST", body: JSON.stringify({ tenantId: TENANT_A, action }) }))
+    for (const action of ["rollback-preview", "rollback-create", "rollback-review", "rollback-approve", "rollback-reject", "rollback-apply"]) {
+      expect(await post(action), action).toBeNull()
+    }
+    expect((await post("apply"))?.status).toBe(402)
+  })
+
+  it("lets a downgraded tenant remove a stored report but not generate, send or save settings", async () => {
+    const path = "/api/reports"
+    const gate = planGuard(async () => "community")
+    const post = (action: string) => gate(new Request(`http://tenuvault.internal${path}`, { method: "POST", body: JSON.stringify({ tenantId: TENANT_A, action }) }))
+    expect(await post("remove-report")).toBeNull()
+    for (const action of ["generate", "send", "save-settings"]) expect((await post(action))?.status, action).toBe(402)
+
+    const deps = fakeDeps({ plans: { [TENANT_A]: "community" } })
+    const record = deps.records.create("change-reports", TENANT_A, { title: "Old report" }, { actor: null, reason: "test" })
+    const routes = reports.routes(deps)
+    expect((await call(routes, path, { tenantId: TENANT_A, action: "remove-report", reportId: record.id })).status).toBe(200)
+    expect(deps.records.list("change-reports", TENANT_A)).toEqual([])
+    expect((await call(routes, path, { tenantId: TENANT_A, action: "generate" })).status).toBe(402)
   })
 
   it("answers 400 without a tenant and 402 for Community on every roadmap route", async () => {

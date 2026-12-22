@@ -22,7 +22,7 @@ export async function checkAppBackupCompletion({ check, evaluate, waitForConditi
             ...window.tenuvault.appSources,
             apps: async () => ({ apps: [{ id: tenant, name: 'PowerShell', publisher: 'Microsoft', version: '7.5', installContext: 'system' }], fetchedAt: new Date().toISOString() }),
             list: async () => ({ storeName: 'TenuVault App Sources', sources: fixture.completed ? [older, source] : [older], warnings: [] }),
-            assignments: async () => ({ appId: tenant, checkedAt: new Date().toISOString(), status: 'device-targeted', summary: 'A device assignment includes this PC.', steps: [], warnings: [], assignments: [] }),
+            assignments: async () => ({ appId: tenant, checkedAt: new Date().toISOString(), status: 'device-targeted', summary: 'A device assignment includes this PC.', steps: [], notes: [], warnings: [], assignments: [], userContext: null }),
             capture: async () => { fixture.completed = true; return source },
             captureProgress: async () => null,
             restoreReview: async () => ({ settingsHash: 'a'.repeat(64), observedAt: '2026-11-14T13:27:27Z', currentSettings: false, name: 'PowerShell', version: '7.6.0', publisher: 'Microsoft', installCommand: 'setup.exe /quiet', uninstallCommand: 'setup.exe /uninstall', runAs: 'system', detectionRules: 1, requirementRules: 0, blocker: null }),

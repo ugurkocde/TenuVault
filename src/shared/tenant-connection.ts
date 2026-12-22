@@ -35,7 +35,7 @@ export interface TenantConnection {
   graphScopes?: string[]
   /** Keep the tenant's own registration for organization license sharing after a switch. */
   ownClientId?: string
-  /** Detect a 0.5.x sign-in changing token-cache.bin without changing the 0.6 cache. */
+  /** Who the 0.5.x cache in token-cache.bin was signed in as, to detect a 0.5.x sign-in or sign-out after a downgrade. */
   legacyCacheFingerprint?: string | null
   /** Set when a removed 0.6 preview sign-in method requires choosing a replacement method. */
   needsSignInMethod?: true

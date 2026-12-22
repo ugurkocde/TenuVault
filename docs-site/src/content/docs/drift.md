@@ -21,7 +21,7 @@ If there are not enough complete backups, the page says **Two complete backups a
 1. Select the tenant in the tenant switcher.
 2. Open **Drift Detection** in the sidebar.
 
-The first time you open the page for a tenant, TenuVault compares its two newest complete backups in the background. After that, the page shows the last result straight away, without comparing again.
+The first time you open the page for a tenant, TenuVault compares the newest complete backup in the background. Each category uses the newest earlier complete backup that read it. After that, the page shows the last result straight away, without comparing again.
 
 ### Pick the backups to compare
 
@@ -34,7 +34,7 @@ Each list offers only the backups that can be compared, with their date and time
 
 When only two backups can be compared, they are already chosen, and the page says so and offers **Back up now**. A backup started there is added to the lists when it finishes, even if you open another page meanwhile, so you can compare it with an older one.
 
-Click **Compare** to compare the chosen pair, or to compare the shown pair again. When another pair is chosen, **Use the latest two backups** under the lists picks the two newest complete backups, for example after a new backup.
+Click **Compare** to run the comparison. When you select both backups, TenuVault compares the categories both read in full. Choose **Use latest category baselines** to return to the automatic comparison.
 
 ### Scans run in the background
 
@@ -61,6 +61,12 @@ When the two backups hold the same configuration, the page says "No drift betwee
 
 Copies TenuVault made with **Restore as copy** are listed as added and marked **Likely restored copy**; see below.
 
+### See who made a change
+
+Turn on **Show who made each change** above the results to see the latest matching audit event for each changed item. TenuVault shows when the event occurred and the user or application name when available. Names are personal data. The toggle is off by default and TenuVault remembers it separately for each tenant on this device. While it is off, Drift Detection skips the audit lookup.
+
+Your account needs an Intune role that can read the Intune audit log. Conditional Access changes also need the optional delegated `AuditLog.Read.All` permission and a role such as Security Reader. Audit events are kept for a limited time, so older changes may have no match. If an audit log cannot be read, the comparison stays available and a note explains why. See [Permissions](/security/permissions/).
+
 ### Filter the changes
 
 Above the list, narrow it down with:
@@ -75,7 +81,7 @@ While a filter is active, the page shows how many of the changes are shown, for 
 
 Click a change to expand it (or press Enter or Space on it), and click it again to collapse it. The expanded card shows:
 
-* **Changed settings**: for a modified item, every changed setting with its value **Before** and **After**
+* **Changed settings**: for a modified item, every changed setting with its value **Before** and **After**. The value of an encrypted OMA-URI setting is shown as `[redacted]`, also under **Show technical details**
 * For an added or deleted item: its type, name, ID and the backup file it is stored in
 * **Revert History**: earlier reverts of this item, if any
 
@@ -98,13 +104,13 @@ A change marked **Reverted** was already reverted with TenuVault. A change marke
 
 ## What drift detection compares
 
-* Types read in full by both backups. When either backup excluded a type or did not confirm a complete read, the results list it under **Types not compared** and leave it out of added, modified and deleted totals. See [What gets backed up](/backups/coverage/).
+* Categories that the current backup and their baselines both read in full. The results list categories without readable coverage under **Types not compared** and leave them out of added, modified and deleted totals. See [What gets backed up](/backups/coverage/).
 * Policy assignments are compared only when the policy type was read in full. If Microsoft Graph leaves assignments out of a policy response, TenuVault reads them separately where Graph supports it. A failed read or an assignment entry with a missing ID makes the type unread. A valid empty assignment list can show assignments that were removed.
 * Changes to IDs, version numbers, creation and modification times, the description and the reference IDs of encrypted values are ignored.
 * Items whose fingerprint (recorded in each backup) is the same in both backups are unchanged and are not read again, so comparisons of large tenants finish faster. Backups made by earlier versions without fingerprints are compared file by file.
 * Lists of settings are matched by the setting itself, so an added, removed or reordered setting is reported as that setting, not as a change to every setting after it.
 * Earlier TenuVault versions saved Settings Catalog policies (including endpoint security and Settings Catalog compliance policies) without their assignments. When the older backup comes from such a version, the assignments of these policies are not compared, so the first backup that includes them does not show every assigned policy as changed. Their settings are still compared.
-* New policies whose name starts with **[Restored]** are reported as added and marked **Likely restored copy**. TenuVault creates copies with this prefix when you restore, and a policy created in Intune can carry the same prefix, so the result stays visible.
+* New policies whose name starts with **[Restored]** are reported as added and marked **Likely restored copy**. TenuVault creates copies with this prefix when you restore, and a policy created in Intune can carry the same prefix, so the result stays visible. Copies restored with a custom prefix are reported as added without this mark.
 
 ### Examples by service
 
@@ -163,7 +169,7 @@ For restoring several policies, choosing assignments or restoring into another t
 Click **Export** and choose:
 
 * **CSV, one row per changed setting**: the columns Item, Item type, Change, Severity, Previous name, Setting, Setting path, Before and After, plus the policy's ID. Added and deleted policies get one row without a setting.
-* **JSON**: the tenant, when the comparison ran, the two compared backups, the number of added, modified and deleted policies, files that could not be read, and every policy with its changed settings (readable values and the values as stored)
+* **JSON**: the tenant, when the comparison ran, the two compared backups, the number of added, modified and deleted policies, files that could not be read, and every policy with its changed settings (readable values and the values as stored). Values of secret settings, such as passwords and encrypted values, are replaced with a redacted marker in both formats
 
 CSV and JSON include any types left out of the comparison and warn when an older backup could not identify the type of a failed read. You can export those notices even when the compared types show no changes. Drift alerts carry the same notices. Inventory stored in separate companion backups is outside the interactive policy comparison. Change reports show whether that inventory was compared.
 

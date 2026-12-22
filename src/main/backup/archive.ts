@@ -5,7 +5,7 @@ import { typeForFolder } from '../../shared/intune/registry'
 import { comparableSnapshot } from '../../shared/intune/compare'
 const snapshotHash = (value: Record<string, any>) => createHash('sha256').update(JSON.stringify(comparableSnapshot(value))).digest('base64').slice(0, 22)
 import { BlobQuarantinedError, type LocalBlobStore } from '../storage/local-blob-store'
-import { MAX_BACKUP_ARCHIVE_FILES, MAX_BACKUP_ARCHIVE_TOTAL_BYTES } from '../../shared/constants'
+import { BACKUP_ASSIGNED_GROUPS_FILE, MAX_BACKUP_ARCHIVE_BYTES, MAX_BACKUP_ARCHIVE_FILES, MAX_BACKUP_ARCHIVE_TOTAL_BYTES } from '../../shared/constants'
 
 const MAX = MAX_BACKUP_ARCHIVE_TOTAL_BYTES
 const guid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i
@@ -44,11 +44,18 @@ async function bounded(entry: JSZip.JSZipObject, remaining: number): Promise<Buf
     const stream = entry.nodeStream('nodebuffer') as Readable
     stream.on('data', (chunk: Buffer) => {
       size += chunk.length
-      if (size > Math.min(8 * 1024 * 1024, remaining)) { stream.destroy(new Error('Archive expands beyond the import limit')); return }
+      if (size > Math.min(MAX_BACKUP_ARCHIVE_BYTES, remaining)) { stream.destroy(new Error('Archive expands beyond the import limit')); return }
       chunks.push(chunk)
     }).on('error', reject).on('end', () => resolve(Buffer.concat(chunks))).resume()
   })
 }
+/** Export and review measure the exact completion record import will write.
+ * A SHA-256 hex digest and an ISO timestamp have fixed lengths. */
+export function importedZipMetadata(metadata: Record<string, unknown>, tenantId: string, digest = "0".repeat(64)): Buffer {
+  return Buffer.from(JSON.stringify({ ...metadata, TenantId: tenantId, SourceTenantId: tenantId,
+    Import: { sha256: digest, reviewedAt: new Date().toISOString(), provenance: 'User-reviewed ZIP; source identity is not cryptographically verified' } }))
+}
+
 export async function reviewArchive(raw: Buffer): Promise<ReviewedArchive> {
   if (raw.length < 22 || raw.length > MAX) throw new Error('Choose a ZIP archive smaller than 128 MiB')
   inspectDirectory(raw)
@@ -56,13 +63,16 @@ export async function reviewArchive(raw: Buffer): Promise<ReviewedArchive> {
   const files = new Map<string, Buffer>(); let total = 0
   for (const entry of Object.values(zip.files)) {
     if (entry.dir) continue
-    if (entry.name !== 'metadata.json' && entry.name !== 'tenuvault-manifest.json' && !/^[A-Za-z0-9]+\/[^/]+\.json$/.test(entry.name)) throw new Error('Archive contains an unsupported file')
+    if (entry.name !== 'metadata.json' && entry.name !== BACKUP_ASSIGNED_GROUPS_FILE && entry.name !== 'tenuvault-manifest.json' && !/^[A-Za-z0-9]+\/[^/]+\.json$/.test(entry.name)) throw new Error('Archive contains an unsupported file')
     const content = await bounded(entry, MAX - total); total += content.length; files.set(entry.name, content)
   }
   const parse = (name: string): unknown => { try { return JSON.parse(files.get(name)?.toString('utf8') ?? '') } catch { throw new Error(`Missing or invalid ${name}`) } }
   const manifest = parse('tenuvault-manifest.json'), metadata = parse('metadata.json')
-  if (!object(manifest) || manifest.version !== 1 || !guid.test(manifest.sourceTenantId) || !/^backup-\d{4}-\d{2}-\d{2}-\d{6}$/.test(manifest.backupId)) throw new Error('A TenuVault export manifest with source tenant identity is required')
+  if (!object(manifest) || manifest.version !== 1 || !guid.test(manifest.sourceTenantId) || !/^backup-(?:retry-)?\d{4}-\d{2}-\d{2}-\d{6}$/.test(manifest.backupId)) throw new Error('A TenuVault export manifest with source tenant identity is required')
   if (!object(metadata) || metadata.BackupFolder !== manifest.backupId || metadata.Status !== 'Success' || metadata.Failures !== 0 || !object(metadata.Items) || !object(metadata.ItemCounts)) throw new Error('Only complete backups with item metadata can be imported')
+  // Ownership is read from metadata.TenantId first, so it must name the manifest's tenant.
+  if (metadata.TenantId !== undefined && (typeof metadata.TenantId !== 'string' || metadata.TenantId.toLowerCase() !== manifest.sourceTenantId.toLowerCase())) throw new Error('The backup metadata names another tenant than the export manifest')
+  if (importedZipMetadata(metadata, manifest.sourceTenantId).length > MAX_BACKUP_ARCHIVE_BYTES) throw new Error('Backup metadata including import details exceeds 32 MiB')
   const expected = new Set<string>(); const counts: Record<string, number> = {}
   for (const [identity, item] of Object.entries(metadata.Items)) {
     const [folder, id, ...rest] = identity.split('/')
@@ -72,7 +82,15 @@ export async function reviewArchive(raw: Buffer): Promise<ReviewedArchive> {
     if (expected.has(path) || !object(snapshot) || snapshot.id !== id || snapshotHash(snapshot) !== item.hash) throw new Error('Backup contents do not match the export inventory')
     expected.add(path); counts[folder] = (counts[folder] ?? 0) + 1
   }
-  if (files.size !== expected.size + 2 || metadata.ItemCounts.TotalPolicies !== policyTotal(counts) || Object.entries(metadata.ItemCounts).some(([folder, count]) => folder !== 'TotalPolicies' && count !== (counts[folder] ?? 0))) throw new Error('Backup archive is incomplete or contains extra files')
+  const assignedGroups = metadata.AssignedGroups
+  if (assignedGroups !== undefined) {
+    const content = files.get(BACKUP_ASSIGNED_GROUPS_FILE)
+    if (!object(assignedGroups) || assignedGroups.file !== BACKUP_ASSIGNED_GROUPS_FILE || !content
+      || createHash('sha256').update(content).digest('hex') !== assignedGroups.sha256) {
+      throw new Error('Assigned groups do not match the backup manifest')
+    }
+  }
+  if (files.size !== expected.size + 2 + Number(assignedGroups !== undefined) || metadata.ItemCounts.TotalPolicies !== policyTotal(counts) || Object.entries(metadata.ItemCounts).some(([folder, count]) => folder !== 'TotalPolicies' && count !== (counts[folder] ?? 0))) throw new Error('Backup archive is incomplete or contains extra files')
   files.delete('tenuvault-manifest.json')
   return { tenantId: manifest.sourceTenantId.toLowerCase(), backupId: manifest.backupId, digest: createHash('sha256').update(raw).digest('hex'), files, count: expected.size }
 }
@@ -84,7 +102,8 @@ export async function importArchive(store: LocalBlobStore, archive: ReviewedArch
   try {
     // Metadata is the completion marker and must be written last.
     for (const [name, content] of [...archive.files].sort(([a], [b]) => Number(a === 'metadata.json') - Number(b === 'metadata.json'))) {
-      const data = name === 'metadata.json' ? Buffer.from(JSON.stringify({ ...JSON.parse(content.toString()), SourceTenantId: archive.tenantId, Import: { sha256: archive.digest, reviewedAt: new Date().toISOString(), provenance: 'User-reviewed ZIP; source identity is not cryptographically verified' } })) : content
+      const data = name === 'metadata.json' ? importedZipMetadata(JSON.parse(content.toString()), archive.tenantId, archive.digest) : content
+      if (data.length > MAX_BACKUP_ARCHIVE_BYTES) throw new Error('Imported backup file exceeds the 32 MiB read limit')
       const blob = await store.put(account, container, prefix + name, data, 'application/json', true)
       written.set(blob.name, blob.etag!)
     }

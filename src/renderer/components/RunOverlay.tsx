@@ -1,3 +1,4 @@
+import { uiKnown, useUiText } from "@desktop/lib/i18n"
 import { useEffect, useRef, type ReactNode } from "react"
 import { Check } from "lucide-react"
 import { cn } from "~/lib/utils"
@@ -45,6 +46,7 @@ export function RunOverlay({ ariaLabel, title, subtitle, percent, progressLabel,
   /** Slot under the error, for partial results streamed during the run. */
   children?: ReactNode
 }) {
+  const ui = useUiText()
   // Focus moves into the overlay on entry, because the covered page is inert while it shows.
   // On exit it returns to the control that started the run, or to the fallback when that
   // control is gone (a first run replaces setup with results), but only when focus is still in
@@ -83,8 +85,8 @@ export function RunOverlay({ ariaLabel, title, subtitle, percent, progressLabel,
       else document.querySelector<HTMLElement>(fallback)?.focus({ preventScroll: true })
     }
   }, [captureOnMount, fallback])
-  const valueText = progressValueText ?? (percent !== null ? `${percent} percent${detail ? `, ${detail}` : ""}` : title)
-  return <div ref={overlayRef} role="region" tabIndex={-1} aria-label={ariaLabel} className="run-overlay fixed inset-y-0 right-0 left-64 z-30 overflow-y-auto bg-background/90 backdrop-blur-sm outline-none">
+  const valueText = progressValueText ?? (percent !== null ? detail ? ui("runOverlay.percentPercentDetail", { percent, detail }) : ui("runOverlay.percentPercent", { percent }) : title)
+  return <div ref={overlayRef} role="region" tabIndex={-1} aria-label={ariaLabel} className="run-overlay fixed inset-y-0 right-0 left-70 z-30 overflow-y-auto bg-background/90 backdrop-blur-sm outline-none">
     <div className="flex min-h-full items-center justify-center px-6 py-10">
       <div className="run-panel w-full max-w-[36rem] text-center">
         <BrandMark className="mx-auto size-12" />
@@ -106,11 +108,11 @@ export function RunOverlay({ ariaLabel, title, subtitle, percent, progressLabel,
           {steps.map((step, index) => <li key={step.label} {...(step.state === "current" ? { "aria-current": "step" as const } : {})} className="flex min-w-0 flex-1 flex-col items-center gap-1.5">
             <span aria-hidden="true" className={cn("flex size-7 shrink-0 items-center justify-center rounded-full text-xs font-semibold", step.state === "done" ? "bg-green-100 text-green-800" : step.state === "current" ? "bg-primary text-primary-foreground motion-safe:animate-pulse" : "bg-gray-200 text-gray-500")}>{step.state === "done" ? <Check className="h-3.5 w-3.5" /> : index + 1}</span>
             <span className={cn("text-xs font-medium leading-tight", step.state === "waiting" ? "text-gray-500" : "text-gray-900")}>{step.label}</span>
-            <span className="text-[11px] leading-tight text-gray-500">{step.state === "done" ? "Done" : step.state === "current" ? "In progress" : "Waiting"}</span>
+            <span className="text-[11px] leading-tight text-gray-500">{step.state === "done" ? ui("common.done") : step.state === "current" ? ui("runOverlay.inProgress") : ui("common.waiting")}</span>
           </li>)}
         </ol>}
         {summary}
-        {error && <p role="alert" className="mt-4 rounded-2xl bg-red-50 px-4 py-3 text-sm text-red-800">{error}</p>}
+        {error && <p role="alert" className="mt-4 rounded-2xl bg-red-50 px-4 py-3 text-sm text-red-800">{uiKnown(error)}</p>}
         {children}
         {actions && <div className="mt-7 flex flex-wrap items-center justify-center gap-2">{actions}</div>}
       </div>
