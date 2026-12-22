@@ -5,7 +5,8 @@ import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 import { intuneChangeDigest, mapAuditEvent, type AuditEventRaw } from "../src/shared/notifications/audit"
 import { canonicalJson, sha256Hex, type NotificationEnvelope } from "../src/shared/notifications/envelope"
-import { flatJsonBody, toCef } from "../src/shared/notifications/formats"
+import { flatJsonBody, toCef, webhookBody } from "../src/shared/notifications/formats"
+import { WEBHOOK_PRESET_INFO } from "../src/shared/notifications/webhook-presets"
 import formatsFixture from "./fixtures/notifications/formats.json"
 import { TEAMS_MESSAGE_BUDGET_BYTES, teamsPayloadBytes, teamsWorkflowsPayload } from "../src/shared/notifications/render"
 import { DEFAULT_CARD_LAYOUT, parseCardStyle } from "../src/shared/notifications/layout"
@@ -621,6 +622,21 @@ describe("Azure notification watcher scripts", () => {
     expect(run.state.pendingEnvelopes.every((entry: { attempts: number }) => entry.attempts === 0)).toBe(true)
     expect(run.state.destinationCooldowns.webhook).toBeTruthy()
     expect(run.state.deadEnvelopes).toEqual([])
+  }, 60_000)
+
+  it.runIf(Boolean(pwsh))("sends the desktop app's content type for every preset and keeps its own for a generic webhook", () => {
+    const pairs = Object.entries(WEBHOOK_PRESET_INFO).flatMap(([preset, info]) => info.formats.map((format) => ({ preset, format })))
+    const envelope = formatsFixture.cases[0]!.envelope as unknown as NotificationEnvelope
+    const command = `. '${runbookFile}' -LibraryOnly
+      $envelope = '${JSON.stringify(envelope).replace(/'/g, "''")}' | ConvertFrom-Json
+      foreach ($pair in ('${JSON.stringify(pairs)}' | ConvertFrom-Json)) { (Get-TvWebhookBody -Envelope $envelope -Format $pair.format -Preset $pair.preset -DeviceVersion '1').contentType }`
+    const sent = execFileSync(pwsh!, ["-NoProfile", "-Command", command], { encoding: "utf8" }).trim().split(/\r?\n/)
+    expect(sent).toEqual(pairs.map(({ preset, format }) => {
+      const { contentType } = webhookBody(envelope, { format, deviceVersion: "1", datadog: preset === "datadog" })
+      // Elastic Agent refuses anything but this exact value.
+      return preset === "generic" && contentType === "application/json" ? "application/json; charset=utf-8" : contentType
+    }))
+    expect(sent[pairs.findIndex(({ preset }) => preset === "elastic-agent")]).toBe("application/json")
   }, 60_000)
 
   it.runIf(Boolean(pwsh))("reports a missing webhook secret on a run without alerts", () => {

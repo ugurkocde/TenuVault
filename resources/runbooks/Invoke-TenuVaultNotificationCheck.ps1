@@ -2814,18 +2814,20 @@ function ConvertTo-TvCef {
     return & $build $state.Title $state.Summary
 }
 
-# The exact body and content type of one webhook post. Standard JSON keeps the content
-# type this runbook always sent.
+# The exact body and content type of one webhook post. A generic webhook keeps the content
+# type this runbook always sent. Elastic Agent compares the whole value, so the presets send
+# the desktop app's.
 function Get-TvWebhookBody {
     param([Parameter(Mandatory)][object]$Envelope, [string]$Format, [string]$Preset, [string]$DeviceVersion)
     $chosen = Get-TvWebhookFormat -Format $Format -Preset $Preset
+    $json = if ($chosen.preset -eq "generic") { "application/json; charset=utf-8" } else { "application/json" }
     switch ($chosen.format) {
         "cef" { return [pscustomobject]@{ body = ConvertTo-TvCef -Envelope $Envelope -DeviceVersion $DeviceVersion; contentType = "text/plain; charset=utf-8" } }
         "flat-json" {
-            if ($chosen.preset -eq "datadog") { return [pscustomobject]@{ body = "[$(ConvertTo-TenuVaultCanonicalJson (ConvertTo-TvDatadogLog $Envelope))]"; contentType = "application/json; charset=utf-8" } }
-            return [pscustomobject]@{ body = ConvertTo-TenuVaultCanonicalJson (ConvertTo-TvFlatEvent $Envelope); contentType = "application/json; charset=utf-8" }
+            if ($chosen.preset -eq "datadog") { return [pscustomobject]@{ body = "[$(ConvertTo-TenuVaultCanonicalJson (ConvertTo-TvDatadogLog $Envelope))]"; contentType = $json } }
+            return [pscustomobject]@{ body = ConvertTo-TenuVaultCanonicalJson (ConvertTo-TvFlatEvent $Envelope); contentType = $json }
         }
-        default { return [pscustomobject]@{ body = ConvertTo-TenuVaultCanonicalJson $Envelope; contentType = "application/json; charset=utf-8" } }
+        default { return [pscustomobject]@{ body = ConvertTo-TenuVaultCanonicalJson $Envelope; contentType = $json } }
     }
 }
 
@@ -2838,7 +2840,7 @@ function Get-TvSecretHeaderValue {
 
 # The header each preset sends its secret in, as in the desktop app. Splunk and Datadog fix
 # it; Elastic Agent takes another name too.
-$script:TvSecretDoesNotFit = "The webhook secret does not fit the header it is sent in. Run the setup script again with the right -WebhookSecret and header name."
+$script:TvSecretDoesNotFit = "The webhook secret does not fit the header it is sent in. Run the setup script again with -WebhookUrl, the right -WebhookSecret and the header name."
 $script:TvWebhookPresetHeaders = @{ "splunk-raw" = "Authorization"; "datadog" = "DD-API-KEY"; "elastic-agent" = "X-Elastic-Secret" }
 
 # Headers of one webhook post. A generic webhook without a header name signs with the
@@ -2855,7 +2857,7 @@ function Get-TvWebhookHeaders {
         $HeaderName = $script:TvWebhookPresetHeaders[$Preset]
     } elseif ($Preset -ne "sumo" -and $HeaderName -and -not $Secret) {
         # Only the template can save this. Without an error, the receiver would refuse the first alert.
-        throw (New-TvHttpError "TenuVaultWebhookHeaderName is set, but there is no webhook secret to send in that header. Run the setup script again with -WebhookSecret, or without -WebhookHeaderName to send without a secret." 401 $null)
+        throw (New-TvHttpError "TenuVaultWebhookHeaderName is set, but there is no webhook secret to send in that header. Run the setup script again with -WebhookUrl and -WebhookSecret." 401 $null)
     } elseif ($Preset -eq "elastic-agent" -and -not $HeaderName) {
         $HeaderName = $script:TvWebhookPresetHeaders[$Preset]
     }
