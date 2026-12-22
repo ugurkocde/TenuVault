@@ -109,6 +109,7 @@ const bridge: TenuVaultPreloadBridge = {
     managed: (tenant, action) => invoke("backups:managed", tenant, action),
     copies: (tenant, action) => invoke("backups:copies", tenant, action),
     settings: () => invoke("backups:settings"),
+    retention: (tenantId) => invoke("backups:retention", tenantId),
     inventoryProblem: (tenantId) => invoke("backups:inventoryProblem", tenantId),
     exportDamagedFiles: (tenantId) => invoke("backups:exportDamagedFiles", tenantId),
     chooseFolder: () => invoke("backups:chooseFolder"),

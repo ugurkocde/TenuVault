@@ -39,6 +39,9 @@ export interface SharedSetupState {
   alternate?: boolean
 }
 
+/** The app settings that are shared, all about how long backups are kept. */
+export const HOSTED_PREFERENCES = ["retentionDays", "retentionMonths", "retentionYears"] as const
+
 export interface RetentionReview { localDays: number; sharedDays: number }
 
 export interface HostedSettingsState extends SharedSetupState {

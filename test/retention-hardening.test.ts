@@ -702,14 +702,14 @@ describe("candidate-local failures, discovery budget, and newest-backup progress
       const engine = createEngine()
       const written = JSON.parse(saved.get(keyOf(`${currentFolder}/metadata.json`))!.toString("utf8")) as Record<string, unknown>
       const writer = new BlobWriter((engine as unknown as { deps: { fetch: typeof fetch } }).deps.fetch, "contoso", async () => "token")
-      const pending: Array<(beforeDelete: () => void) => Promise<number>> = []
+      const pending: Array<(beforeDelete: () => void, checkRule: () => void) => Promise<number>> = []
       const job = { id: "test-job", tenantId: TENANT, storageAccountName: "contoso", status: "Running", log: [] as string[], results: { notices: [] as Array<{ level: string; message: string }> } }
       const controller = new AbortController()
       const keyFingerprint = (engine as unknown as { deps: { recoveryKeyFingerprint?: () => string } }).deps.recoveryKeyFingerprint?.()
       await (engine as unknown as {
         applyRetention: (...args: unknown[]) => Promise<number>
       }).applyRetention(job, writer, currentFolder, written, pending, controller.signal, NOW.getTime() + 5_000, keyFingerprint, { candidates: 32, requests: 100, bytes: 20_000 })
-      for (const task of pending) await task(() => {})
+      for (const task of pending) await task(() => {}, () => {})
     }
 
     // Subcase A: Run 3 with SAME C finishes via persisted receipts and cleans up state.newest.
