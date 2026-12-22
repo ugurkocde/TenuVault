@@ -29,6 +29,8 @@ async function admitted<T>(fn: () => Promise<T>): Promise<T> {
   for (const value of saved) { value.type.restore = "create"; value.row.directoryRestore!.phase = "enabled"; value.row.directoryRestore!.evidence = Object.fromEntries(["create", "update", "recycle", "invite", "member", "owner", "manager", "license", "owner remove", "account state", "dynamic rule", "role-assignable", "role-assignable creation", "microsoft365", "privileged-links", "nested-links"].map(action => [action, { date: "test-only", result: "round-trip-matched" as const }])) }
   try { return await fn() } finally { for (const value of saved) { value.type.restore = value.restore; value.row.directoryRestore!.phase = value.phase; if (value.evidence) value.row.directoryRestore!.evidence = value.evidence; else delete value.row.directoryRestore!.evidence } }
 }
+const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString()
+const deletedSixDaysAgo = daysAgo(6)
 const refs = async () => ({ complete: true, principals: [], applications: [], remainingAdministrators: { global: [uuid(100)], privilegedRole: [uuid(101)] } })
 
 it("admits only individually evidenced operations and refuses licenses and invitations", async () => {
@@ -58,6 +60,7 @@ it("shows who gets what, blocks unresolved and protected principals, and binds d
   const review = directoryReview(step, { ...group, isAssignableToRole: true }, principal, actor, false)
   expect(review).toMatchObject({ principal: { name: "Member", type: "user" }, resource: { id: group.id, name: group.displayName }, privilege: "member", scope: `${actor.tenantId}/group/${group.id}` })
   expect(review.approvals).toEqual(["directory-item", "privileged-relationship", "security-response"])
+  expect(directoryReview(step, group, principal, actor, false, true).approvals).toContain("ca-referenced-group")
   expect(directoryReview(step, group, principal, actor, true).approvals).toContain("privileged-relationship")
   expect(directoryReview(step, group, null, actor, false).blocker).toContain("no longer resolves")
   for (const id of [actor.userId, actor.servicePrincipalId, ...actor.recoveryAccountIds]) expect(directoryReview(step, group, { ...principal, id }, actor, false).blocker).toContain("protected")
@@ -105,7 +108,7 @@ for (const action of ["create", "update", "recycle", "invite", "member", "owner"
       if (path.endsWith("/memberOf")) return Response.json({ value: [] })
       if (path.startsWith("identity/conditionalAccess/")) return Response.json({ value: [] })
       if (path === `users/${principal.id}`) return Response.json(principal)
-      if (path.startsWith("directory/deletedItems/")) return deleted ? Response.json(base) : graphNotFound()
+      if (path.startsWith("directory/deletedItems/")) return deleted ? Response.json({ ...base, deletedDateTime: deletedSixDaysAgo }) : graphNotFound()
       if (url.searchParams.has("$filter")) return Response.json({ value: live ? [live] : [] })
       if (/\/(members|owners)\//.test(path) || path.endsWith("/manager")) return related ? Response.json(principal) : graphNotFound()
       return live ? Response.json({ ...live, ...(action === "license" ? { assignedLicenses: licensed ? step.desired.assignedLicenses : [] } : {}) }) : graphNotFound()
@@ -124,6 +127,14 @@ for (const action of ["create", "update", "recycle", "invite", "member", "owner"
     const state = result.run.entries[0]!.state
     expect(state).toBe(outcome === "refused" ? "failed" : outcome === "stale" ? "blocked" : outcome === "unapproved" ? "failed-before-send" : "applied")
     expect(writes).toBe(["stale", "unapproved"].includes(outcome) ? 0 : outcome === "throttled" ? 2 : 1)
+    // Confirmed creates, updates, recycle restores, manager writes and membership changes carry acknowledgment timestamps.
+    const entry = result.run.entries[0]!
+    if (state === "applied" && outcome !== "timeout" && ["create", "update", "recycle", "member", "owner", "manager"].includes(action)) {
+      expect(entry).toMatchObject({ acknowledged: true, acknowledgedAt: expect.any(Number) })
+    } else {
+      expect(entry.acknowledged).toBeUndefined()
+      expect(entry.acknowledgedAt).toBeUndefined()
+    }
     if (secret) { expect(secret.length).toBeGreaterThan(60); expect([...saved.values.values()].join()).not.toContain(secret); expect([...saved.values.values()].join()).not.toContain("passwordProfile") }
   }))
 })
@@ -136,7 +147,7 @@ it.each([
   step.desired = { restored: true }
   step.properties = ["restored"]
   const base = folder === "Users" ? user : group
-  const deleted = { ...base, ...(objectType ? { "@odata.type": `#microsoft.graph.${objectType}` } : {}) }
+  const deleted = { ...base, deletedDateTime: deletedSixDaysAgo, ...(objectType ? { "@odata.type": `#microsoft.graph.${objectType}` } : {}) }
   const appActor = { ...actor, clientId: TENUVAULT_CLIENT_ID }
   const pack = servicePack("entra", "restore", ["groups", "usersAndDevices"])
   const accessToken = `header.${Buffer.from(JSON.stringify({
@@ -148,6 +159,7 @@ it.each([
   }), () => [pack], async () => true)
   const network = vi.fn<typeof fetch>(async (input, init) => {
     if (init?.method === "POST") return Response.json({ id: base.id })
+    if (String(input).includes("$filter") || String(input).includes("%24filter")) return Response.json({ value: [] })
     return String(input).includes("/directory/deletedItems/") ? Response.json(deleted) : graphNotFound()
   })
   const fetcher = createBridgedFetch({

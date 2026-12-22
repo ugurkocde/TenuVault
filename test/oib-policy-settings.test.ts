@@ -1,9 +1,13 @@
+import { gitArchive, gitRefs } from "./oib-github"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { rmSync } from "node:fs"
 import { clearSettingNames } from "../src/portal/lib/drift/setting-names"
 import { handleOib, setOibStore } from "../src/main/oib/service"
 import { resetOibSource } from "../src/main/oib/source"
+import { resetSettingsCatalog, setSettingsCatalogSource } from "../src/main/settings-catalog/catalog"
 import { definitionIdsOf, describePolicy, MAX_SETTING_ROWS, policyChanges, type OibPolicyChanges, type OibPolicySettings } from "../src/shared/oib/policy-settings"
 import { memoryStore } from "./helpers"
+import { tempDir, writeCatalog } from "./settings-catalog-fixture"
 
 const simple = (id: string, value: unknown) => ({ id: "0", settingInstance: { "@odata.type": "#microsoft.graph.deviceManagementConfigurationSimpleSettingInstance", settingDefinitionId: id, settingInstanceTemplateReference: null, simpleSettingValue: { "@odata.type": "#microsoft.graph.deviceManagementConfigurationIntegerSettingValue", value } } })
 const choice = (id: string, value: string, children: unknown[] = []) => ({ settingInstance: { "@odata.type": "#microsoft.graph.deviceManagementConfigurationChoiceSettingInstance", settingDefinitionId: id, choiceSettingValue: { value, children } } })
@@ -19,7 +23,8 @@ describe("OIB policy settings", () => {
     const names = { settings: { [CLOUD]: "Allow Cloud Protection", [LEVEL]: "Cloud Block Level" }, options: { [`${CLOUD}_1`]: "Allowed. Turns on Cloud Protection.", [`${LEVEL}_2`]: "High" } }
     const view = describePolicy(policy, names)
     expect(view.total).toBe(2)
-    expect(view.settings[0]).toEqual({ id: CLOUD, label: "Allow Cloud Protection", lines: ["Allowed. Turns on Cloud Protection.", "  Cloud Block Level: High"] })
+    expect(view.settings[0]?.technical).toContain(`${CLOUD}_1`)
+    expect(view.settings[0]).toMatchObject({ id: CLOUD, label: "Allow Cloud Protection", lines: ["Allowed. Turns on Cloud Protection.", "  Cloud Block Level: High"] })
     // Without a name from Graph the label comes from the setting ID.
     expect(view.settings[1]).toMatchObject({ label: "Defender: Submit samples consent", lines: ["3"] })
   })
@@ -34,8 +39,8 @@ describe("OIB policy settings", () => {
       "@odata.type": "#microsoft.graph.windows10CompliancePolicy", id: "x", displayName: "Win - OIB - CP - Password", version: 3, passwordRequired: true, passwordMinimumLength: 12,
       osMinimumVersion: null, validOperatingSystemBuildRanges: [], allowedDataStorageLocations: ["oneDriveForBusiness", "sharePoint"], "passwordRequired@odata.type": "#Boolean",
     } })
-    expect(view.settings).toEqual([
-      { id: "passwordRequired", label: "Password Required", lines: ["true"] },
+    expect(view.settings).toMatchObject([
+      { id: "passwordRequired", label: "Password Required", lines: ["Enabled"] },
       { id: "passwordMinimumLength", label: "Password Minimum Length", lines: ["12"] },
       { id: "allowedDataStorageLocations", label: "Allowed Data Storage Locations", lines: ["oneDriveForBusiness, sharePoint"] },
     ])
@@ -46,7 +51,7 @@ describe("OIB policy settings", () => {
     const view = describePolicy({ source: "a.json", name: "Admx", folder: "GroupPolicyConfigurations", snapshot: { definitionValues: [
       { enabled: true, definition: { id: def, displayName: "Turn on script scanning" }, presentationValues: [{ value: "5", presentation: { id: "p" } }] },
     ] } })
-    expect(view.settings).toEqual([{ id: def, label: "Turn on script scanning", lines: ["Enabled", "  Value: 5"] }])
+    expect(view.settings).toMatchObject([{ id: def, label: "Turn on script scanning", lines: ["Enabled", "  Value: 5"] }])
   })
 
   it("cuts long lists and says how many settings there are", () => {
@@ -69,7 +74,7 @@ describe("OIB policy settings", () => {
 
   it("keeps one row per setting definition, as Policy Validation does", () => {
     const view = describePolicy(catalogPolicy([simple("device_vendor_msft_a", 1), simple("device_vendor_msft_a", 2)]))
-    expect(view.settings).toEqual([{ id: "device_vendor_msft_a", label: "A", lines: ["2"] }])
+    expect(view.settings).toMatchObject([{ id: "device_vendor_msft_a", label: "A", lines: ["2"] }])
   })
 
   it("collects every setting definition, children included", () => {
@@ -83,7 +88,7 @@ describe("OIB policy changes", () => {
     const live = { name: "Win - OIB - SC - Defender - v3.0", settings: [{ ...simple("device_vendor_msft_a", 1), id: "7" }, simple("device_vendor_msft_b", 9), simple("device_vendor_msft_old", 4)] }
     const changes = policyChanges(next, { id: "t1", name: "Win - OIB - SC - Defender - v3.0", policy: live as never })
     expect(changes).toMatchObject({ supported: true, unchanged: 1, removal: "removed", tenantPolicyName: "Win - OIB - SC - Defender - v3.0", counts: { changed: 1, added: 1, removed: 1 } })
-    expect(changes.changed).toEqual([{ id: "device_vendor_msft_b", label: "B", before: ["9"], after: ["2"] }])
+    expect(changes.changed).toMatchObject([{ id: "device_vendor_msft_b", label: "B", before: ["9"], after: ["2"] }])
     expect(changes.added.map(r => r.id)).toEqual(["device_vendor_msft_new"])
     expect(changes.removed.map(r => r.id)).toEqual(["device_vendor_msft_old"])
   })
@@ -117,11 +122,8 @@ function world(requests: string[], options: { batch?: number; failItem?: boolean
   return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
     const method = init?.method ?? "GET"
-    if (url.endsWith("/commits/main")) return Response.json({ sha: commit, commit: { committer: { date: "2026-09-01T00:00:00Z" } } })
-    if (url.includes("/git/trees/")) return Response.json({ truncated: false, tree: [{ type: "blob", path: SC }] })
-    if (url.startsWith("https://raw.githubusercontent.com/")) {
-      return Response.json({ name: "Win - OIB - SC - Defender - v4.0", description: "Tenant %OrganizationId%", settings: [choice(CLOUD, `${CLOUD}_1`), simple("device_vendor_msft_policy_config_defender_tenant", "%OrganizationId%")] })
-    }
+    if (url.includes("/info/refs?")) return gitRefs(commit)
+    if (url.startsWith("https://codeload.github.com/")) return gitArchive(commit, { [SC]: { name: "Win - OIB - SC - Defender - v4.0", description: "Tenant %OrganizationId%", settings: [choice(CLOUD, `${CLOUD}_1`), simple("device_vendor_msft_policy_config_defender_tenant", "%OrganizationId%")] } })
     if (url.includes("oauth2")) return Response.json({ access_token: "test" })
     const path = url.replace("https://graph.microsoft.com/beta/", "")
     requests.push(`${method} ${path}`)
@@ -155,6 +157,34 @@ describe("oib-policy-settings and oib-policy-changes", () => {
     expect(view.settings[0]).toMatchObject({ label: "Allow Cloud Protection", lines: ["Allowed"] })
     expect(view.settings[1]!.lines).toEqual([tenantId])
     expect(requests).toEqual(["POST $batch"])
+  })
+
+  it("names settings from the published Settings Catalog without a token or Graph call", async () => {
+    const source = tempDir()
+    try {
+      writeCatalog(source, {
+        categories: { av: { n: "Microsoft Defender Antivirus" } },
+        settings: {
+          [CLOUD]: { n: "Allow Cloud Protection", d: "Turns on cloud-delivered protection.", c: "av", o: { [`${CLOUD}_0`]: "Not allowed", [`${CLOUD}_1`]: "Allowed" } },
+          device_vendor_msft_policy_config_defender_tenant: { n: "Tenant ID" },
+        },
+      })
+      setSettingsCatalogSource(source)
+      const requests: string[] = []
+      const fetch = world(requests)
+      vi.stubGlobal("fetch", fetch)
+      await handleOib({ action: "oib-source" })
+      const view = await handleOib({ ...base, action: "oib-policy-settings", source: SC }) as OibPolicySettings
+      expect(view.namesMissing).toBeUndefined()
+      expect(view.settings[0]).toMatchObject({ label: "Allow Cloud Protection", lines: ["Allowed"], description: "Turns on cloud-delivered protection.", category: "Microsoft Defender Antivirus" })
+      expect(view.settings[1]).toMatchObject({ label: "Tenant ID", lines: [tenantId] })
+      expect(view.settings[1]).not.toHaveProperty("description")
+      expect(requests).toEqual([])
+      expect(fetch.mock.calls.some(([url]) => String(url).includes("oauth2"))).toBe(false)
+    } finally {
+      resetSettingsCatalog()
+      rmSync(source, { recursive: true, force: true })
+    }
   })
 
   it("still lists the settings when Graph cannot give the names", async () => {

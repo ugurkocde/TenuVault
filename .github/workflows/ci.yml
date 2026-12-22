@@ -1,7 +1,7 @@
 name: CI
 
-# Checks every pull request and push to main. Releases (nightly on every green push to main,
-# stable from a version tag) are built by release.yml.
+# Checks every pull request and push to main. release.yml builds signed nightlies
+# after successful pushes with app changes and stable releases from version tags.
 on:
   pull_request:
   push:
@@ -25,10 +25,10 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  checks:
-    name: Typecheck, test and smoke test
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
+  changes:
+    name: Detect installer changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
     outputs:
       package_required: ${{ steps.changes.outputs.package_required }}
     steps:
@@ -60,11 +60,31 @@ jobs:
       - name: Test the Homebrew cask script
         run: node --test .github/scripts/homebrew-cask.test.mjs
 
+      - name: Test the Settings Catalog script
+        run: node --test .github/scripts/settings-catalog.test.mjs
+
+  linux:
+    name: Linux tests and smoke
+    needs: changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: package-lock.json
+          cache-dependency-path: |
+            package-lock.json
+            scripts/sign-in-e2e/package-lock.json
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: native/mcp-bridge/go.mod
+          cache-dependency-path: native/mcp-bridge/go.mod
 
       - name: Install dependencies
         run: npm ci
@@ -78,10 +98,22 @@ jobs:
       - name: Lint
         run: npm run lint
 
-      - name: Install zsh for the remediation command tests
+      - name: Check interface texts and translations
+        run: npm run translate
+
+      - name: Vet and test the MCP bridge
+        working-directory: native/mcp-bridge
+        run: |
+          go vet ./...
+          go test ./...
+
+      - name: Build the MCP bridge
+        run: node scripts/build-mcp-bridge.mjs --all-arches
+
+      - name: Install Linux test dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends zsh
+          sudo apt-get install -y --no-install-recommends zsh fontconfig xvfb xauth x11-xserver-utils libseccomp2 xz-utils gnome-keyring libsecret-tools dbus-x11 libnss3-tools
 
       - name: Unit tests
         if: github.event_name == 'pull_request'
@@ -107,6 +139,16 @@ jobs:
       - name: Build
         run: npm run build
 
+      - name: Install the sign-in test
+        run: |
+          npm ci --prefix scripts/sign-in-e2e
+          browsers() { node scripts/sign-in-e2e/node_modules/playwright/cli.js install --with-deps chromium firefox webkit; }
+          browsers || { sleep 15; browsers; }
+
+      - name: Verify the Local MCP setup screen with a disposable client profile
+        timeout-minutes: 3
+        run: xvfb-run -a npm run smoke:mcp:setup
+
       - name: Test release bundle guard
         run: |
           npm run build:lab
@@ -115,6 +157,29 @@ jobs:
       - name: Smoke test
         timeout-minutes: 5
         run: xvfb-run -a npm run smoke -- out/smoke
+
+      # The lab build reads license health from a loopback origin; the smoke serves a stand-in there.
+      # It is packaged, so it keeps secrets in the OS credential store: an unlocked keyring in a
+      # session bus, checked with secret-tool, as in the packaged sign-in test.
+      - name: Lab smoke test
+        timeout-minutes: 10
+        env:
+          TENUVAULT_SMOKE_LAB: "1"
+          TENUVAULT_SMOKE_APP: ${{ github.workspace }}/dist-lab/linux-unpacked/tenuvault-desktop
+          XDG_CURRENT_DESKTOP: GNOME
+        run: |
+          npm run dist:lab
+          npm run smoke:mcp
+          # The inner script expands in the session bus shell, not here.
+          # shellcheck disable=SC2016
+          dbus-run-session -- bash -euo pipefail -c '
+            mkdir -p ~/.local/share/keyrings
+            eval "$(printf "\n" | gnome-keyring-daemon --unlock)"
+            eval "$(printf "\n" | gnome-keyring-daemon --start --components=secrets)"
+            printf probe | secret-tool store --label=probe tenuvault-lab-smoke probe
+            test "$(secret-tool lookup tenuvault-lab-smoke probe)" = probe
+            xvfb-run -a node scripts/smoke.mjs out/smoke-lab
+          '
 
       - name: Upload screenshots
         if: always()
@@ -136,13 +201,10 @@ jobs:
       - name: Package the Linux app
         run: npx electron-builder --config electron-builder.config.cjs --linux dir --publish never
 
-      - name: Install the sign-in test
-        run: |
-          npm ci --prefix scripts/sign-in-e2e
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libnss3-tools gnome-keyring libsecret-tools dbus-x11
-          browsers() { node scripts/sign-in-e2e/node_modules/playwright/cli.js install --with-deps chromium firefox webkit; }
-          browsers || { sleep 15; browsers; }
+      - name: Exercise the packaged Linux MCP bridge
+        env:
+          TENUVAULT_SMOKE_APP: ${{ github.workspace }}/dist/linux-unpacked/tenuvault-desktop
+        run: npm run smoke:mcp
 
       # Packaged builds keep secrets in the OS credential store: an unlocked keyring in a session
       # bus, checked with secret-tool before the test starts.
@@ -175,12 +237,28 @@ jobs:
           path: out/sign-in-e2e
           if-no-files-found: ignore
 
+  # Keep the protected check name. A skipped or failed prerequisite must fail it.
+  checks:
+    name: Typecheck, test and smoke test
+    needs: [changes, linux]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require change detection and Linux
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          LINUX: ${{ needs.linux.result }}
+        run: |
+          test "$CHANGES" = success
+          test "$LINUX" = success
+
   # Unsigned installers for pull requests, so contributors see that packaging still works.
   installers:
     name: Build installers (${{ matrix.name }})
-    if: github.event_name != 'push' && needs.checks.outputs.package_required == 'true'
-    needs: checks
-    strategy:
+    if: github.event_name == 'pull_request' && needs.changes.outputs.package_required == 'true'
+    needs: changes
+    strategy: &installer_strategy
       fail-fast: false
       matrix:
         include:
@@ -190,10 +268,12 @@ jobs:
             app: dist/win-unpacked/TenuVault.exe
           - name: macOS
             os: macos-latest
-            target: --mac
+            # One builder process writes the shared feed for both architectures.
+            # Trial concurrent signing here before changing the release workflow.
+            target: --mac -c.concurrency.jobs=2
             app: dist/mac-arm64/TenuVault.app/Contents/MacOS/TenuVault
     runs-on: ${{ matrix.os }}
-    steps:
+    steps: &installer_steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -202,8 +282,29 @@ jobs:
           cache: npm
           cache-dependency-path: package-lock.json
 
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: native/mcp-bridge/go.mod
+          cache-dependency-path: native/mcp-bridge/go.mod
+
       - name: Install dependencies
         run: npm ci
+
+      - name: Vet and test the MCP bridge
+        working-directory: native/mcp-bridge
+        run: |
+          go vet ./...
+          go test ./...
+
+      - name: Build the MCP bridge
+        run: node scripts/build-mcp-bridge.mjs --all-arches
+
+      - name: Exercise the packaged managed worker in Windows Session 0
+        if: runner.os == 'Windows'
+        timeout-minutes: 10
+        run: |
+          ./scripts/test-service-update.ps1
+          node scripts/test-managed-service.mjs
 
       # Manually requested installers can sign in to real licensed tenants. Pull requests
       # (including forks without secrets) keep the inert placeholder key.
@@ -241,6 +342,60 @@ jobs:
           npm run build
           npx electron-builder --config electron-builder.config.cjs ${{ matrix.target }} --publish never
 
+      - name: Smoke test Windows scheduled tasks
+        if: runner.os == 'Windows' && (github.event_name != 'workflow_dispatch' || !inputs.signed_windows)
+        shell: pwsh
+        timeout-minutes: 5
+        run: |
+          node --experimental-transform-types scripts/windows-task-smoke.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'Scheduled task smoke failed for the runner account.' }
+
+          $id = [guid]::NewGuid().ToString('N')
+          $stage = Join-Path $env:PUBLIC "tenuvault-task-smoke-$id"
+          $name = "tvsmoke$($id.Substring(0, 10))"
+          $password = ConvertTo-SecureString ("Aa1!" + [guid]::NewGuid().ToString('N')) -AsPlainText -Force
+          $user = $null
+          try {
+            $user = New-LocalUser -Name $name -Password $password
+            $users = 'S-1-5-32-545'
+            if (-not (Get-LocalGroupMember -SID $users | Where-Object SID -eq $user.SID)) {
+              Add-LocalGroupMember -SID $users -Member $user
+            }
+            New-Item -ItemType Directory -Force -Path "$stage/scripts", "$stage/src/main/backup", "$stage/node_modules/@xmldom" | Out-Null
+            Copy-Item scripts/windows-task-smoke.mjs "$stage/scripts"
+            Copy-Item src/main/backup/background-launch.ts "$stage/src/main/backup"
+            Copy-Item node_modules/@xmldom/xmldom "$stage/node_modules/@xmldom" -Recurse
+            Copy-Item (Get-Command node.exe).Source "$stage/node.exe"
+            Set-Content -LiteralPath "$stage/package.json" -Value '{"type":"module"}'
+            icacls.exe $stage /grant "*$($user.SID):(OI)(CI)M" | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw 'Could not grant the standard user access to the smoke directory.' }
+            $credential = [pscredential]::new(".\$name", $password)
+            try {
+              $child = Start-Process -FilePath "$stage/node.exe" -ArgumentList '--experimental-transform-types', 'scripts/windows-task-smoke.mjs', $user.SID.Value -WorkingDirectory $stage -Credential $credential -LoadUserProfile -Wait -PassThru
+            } catch {
+              $code = $_.Exception.GetBaseException().NativeErrorCode
+              if ($code -notin @(1058, 1314, 1385)) { throw }
+              Write-Warning "Standard-user scheduler smoke skipped: runner could not start a process with alternate credentials (Win32 error $code)."
+              return
+            }
+            $result = Get-Content -LiteralPath "$stage/result.txt" -Raw
+            Write-Output $result
+            if ($child.ExitCode -ne 0) { throw "Standard-user scheduled task smoke failed (exit $($child.ExitCode))." }
+          } finally {
+            try {
+              if ($user) {
+                try {
+                  Get-ScheduledTask -TaskName "TenuVault Background $($user.SID)" -ErrorAction SilentlyContinue |
+                    Unregister-ScheduledTask -Confirm:$false
+                } finally {
+                  Remove-LocalUser -SID $user.SID
+                }
+              }
+            } finally {
+              Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
+            }
+          }
+
       # Signing credentials are never made available to a pull-request build.
       - name: Build signed Windows verification installers
         if: runner.os == 'Windows' && github.event_name == 'workflow_dispatch' && inputs.signed_windows
@@ -262,7 +417,7 @@ jobs:
           npm run build
           npx electron-builder --config electron-builder.config.cjs --win -c.forceCodeSigning=true --publish never
 
-      - name: Verify Windows app and capture helper signatures
+      - name: Verify Windows app, capture helper and MCP bridge signatures
         if: runner.os == 'Windows' && github.event_name == 'workflow_dispatch' && inputs.signed_windows
         shell: pwsh
         env:
@@ -308,7 +463,7 @@ jobs:
           export CSC_NAME="$identity"
           unset CSC_LINK CSC_KEY_PASSWORD
           npm run build
-          TENUVAULT_INSTALLERS_ONLY=1 npx electron-builder --config electron-builder.config.cjs --mac -c.forceCodeSigning=true --publish never
+          npx electron-builder --config electron-builder.config.cjs ${{ matrix.target }} -c.forceCodeSigning=true --publish never
 
       - name: Remove macOS signing key files
         if: always() && runner.os == 'macOS' && github.event_name == 'workflow_dispatch' && inputs.signed_macos
@@ -326,8 +481,25 @@ jobs:
         if: runner.os == 'Windows'
         run: node scripts/test-app-backup-helper.mjs
 
+      - name: Test Windows certificate helper
+        if: runner.os == 'Windows'
+        run: node scripts/test-certificate-helper.mjs
+
+      - name: Exercise the packaged MCP bridge
+        env:
+          TENUVAULT_SMOKE_APP: ${{ github.workspace }}/${{ matrix.app }}
+        run: npm run smoke:mcp
+
       - name: Verify packaged security fuses
         run: node scripts/check-fuses.cjs "${{ matrix.app }}"
+
+      - name: Verify packaged updater configuration
+        shell: bash
+        run: node scripts/check-app-update-config.cjs dist
+
+      - name: Verify the shared macOS update feed
+        if: runner.os == 'macOS'
+        run: node scripts/check-macos-update-feed.mjs
 
       # The runner's real policy store: managed preferences with sudo on macOS, HKCU on Windows.
       - name: Test the smoke run's update policy harness
@@ -423,12 +595,21 @@ jobs:
           path: out/sign-in-e2e
           if-no-files-found: ignore
 
+  # Manual builds can use signing credentials. Keep them behind all checks.
+  manual-installers:
+    name: Build verification installers (${{ matrix.name }})
+    if: github.event_name == 'workflow_dispatch' && needs.changes.outputs.package_required == 'true'
+    needs: [checks, changes]
+    strategy: *installer_strategy
+    runs-on: ${{ matrix.os }}
+    steps: *installer_steps
+
   # Preserve the required check names even when no installer build is needed.
   # These lightweight gates fail if validation or a required installer build fails.
   package:
     name: Package (${{ matrix.name }})
     if: always() && github.event_name != 'push'
-    needs: [checks, installers]
+    needs: [changes, checks, installers, manual-installers]
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -437,8 +618,8 @@ jobs:
       - name: Verify installer requirement
         env:
           CHECKS_RESULT: ${{ needs.checks.result }}
-          PACKAGE_REQUIRED: ${{ needs.checks.outputs.package_required }}
-          INSTALLERS_RESULT: ${{ needs.installers.result }}
+          PACKAGE_REQUIRED: ${{ needs.changes.outputs.package_required }}
+          INSTALLERS_RESULT: ${{ github.event_name == 'workflow_dispatch' && needs.manual-installers.result || needs.installers.result }}
         run: |
           test "$CHECKS_RESULT" = success
           if [ "$PACKAGE_REQUIRED" = false ]; then

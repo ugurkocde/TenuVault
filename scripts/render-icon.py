@@ -5,7 +5,8 @@ tile. The same mark is drawn in the app by src/renderer/components/BrandMark.tsx
 
 Outputs:
   build/icon.png                 1024x1024 on the macOS grid (824px tile, 185px radius); electron-builder
-                                 turns it into .icns and .ico
+                                 turns it into .icns
+  build/windows.ico              Windows app icon with reduced margins at common display scales
   resources/trayTemplate.png     16x16 black on transparent, macOS menu bar template image
   resources/trayTemplate@2x.png  32x32 black on transparent
   resources/tray.png             32x32 all coral, readable on light and dark Windows taskbars
@@ -147,8 +148,15 @@ def render_tray(px: int, color: tuple) -> Image.Image:
 
 
 if __name__ == "__main__":
+    app_icon = render_app_icon()
+    # Leave 20px around the 824px tile so it fills 95% of the Windows icon slot.
+    windows_path = ROOT / "build" / "windows.ico"
+    sizes = [(px, px) for px in (16, 20, 24, 28, 32, 36, 40, 48, 60, 64, 72, 80, 96, 128, 256)]
+    app_icon.crop((80, 80, 944, 944)).save(windows_path, sizes=sizes)
+    print(f"Wrote {windows_path.relative_to(ROOT)} with {len(sizes)} sizes")
+
     outputs = {
-        ROOT / "build" / "icon.png": render_app_icon(),
+        ROOT / "build" / "icon.png": app_icon,
         ROOT / "resources" / "trayTemplate.png": render_tray(16, (0, 0, 0)),
         ROOT / "resources" / "trayTemplate@2x.png": render_tray(32, (0, 0, 0)),
         ROOT / "resources" / "tray.png": render_tray(32, CORAL),

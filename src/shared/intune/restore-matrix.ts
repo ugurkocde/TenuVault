@@ -65,6 +65,12 @@ export const restoreMatrixRow = (folder: string): RestoreMatrixRow | undefined =
 
 export const verifiedWriteContract = (write: WriteContract): boolean => write.index === "matched" || (write.index === "not-matched" && write.liveVerification?.result === "round-trip-matched" && !!write.documentation && !!write.permissionDocumentation?.length)
 
+/** The same evidence directoryAdmission checks for an owner removal step. Without it the preview blocks every removal. */
+export function groupOwnerRemovalAdmitted(): boolean {
+  const restore = restoreMatrixRow("Groups")?.directoryRestore
+  return restore?.phase === "enabled" && restore.evidence?.["owner remove"]?.result === "round-trip-matched"
+}
+
 /** Only admitted directory operations contribute their delegated scopes to consent. */
 export function admittedDirectoryPermissions(folder: string, action: string): string[] {
   const restore = restoreMatrixRow(folder)?.directoryRestore

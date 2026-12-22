@@ -4,13 +4,13 @@ import { MemoryRouter } from "react-router-dom"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { LicenseStatus, TenantLicenseStatus } from "../../src/shared/ipc"
 import { formatDate, licenseChipState, trialReminder } from "../../src/renderer/lib/license"
-const state = vi.hoisted(() => ({ status: null as LicenseStatus | null, action: vi.fn(async () => undefined), start: vi.fn(async () => undefined), emailTrial: vi.fn(async () => undefined), update: vi.fn(), open: vi.fn(async () => undefined), configured: vi.fn(async () => true), usage: vi.fn(async (): Promise<string | null> => null), refresh: vi.fn(async () => undefined) }))
+const state = vi.hoisted(() => ({ retention: vi.fn(async () => ({ retentionDays: 90 })), status: null as LicenseStatus | null, action: vi.fn(async () => undefined), start: vi.fn(async () => undefined), emailTrial: vi.fn(async () => undefined), update: vi.fn(), open: vi.fn(async () => undefined), configured: vi.fn(async () => true), usage: vi.fn(async (): Promise<string | null> => null), refresh: vi.fn(async () => undefined) }))
 vi.mock("../../src/renderer/lib/license", async original => ({ ...(await original<typeof import("../../src/renderer/lib/license")>()), useLicense: () => ({ status: state.status, refresh: state.refresh }) }))
-vi.mock("../../src/renderer/lib/bridge", () => ({ bridge: { app: { openExternal: state.open }, auth: { accounts: async () => [{ tenantId: "tenant", username: "admin@contoso.example" }] }, license: { trialWorkflowsConfigured: state.configured, trialUsage: state.usage, tenantTrialAction: state.action, startTenantTrial: state.start, startTrial: state.emailTrial, open: state.open }, schedules: { list: async () => [{ tenantId: "tenant", enabled: true, frequency: "daily" }] }, preferences: { get: async () => ({ retentionDays: 90 }) } } }))
+vi.mock("../../src/renderer/lib/bridge", () => ({ bridge: { app: { openExternal: state.open }, auth: { accounts: async () => [{ tenantId: "tenant", username: "admin@contoso.example" }] }, license: { trialWorkflowsConfigured: state.configured, trialUsage: state.usage, tenantTrialAction: state.action, startTenantTrial: state.start, startTrial: state.emailTrial, open: state.open }, schedules: { list: async () => [{ tenantId: "tenant", enabled: true, frequency: "daily" }] }, preferences: { get: state.retention } } }))
 vi.mock("~/contexts/TenantContext", () => ({ useTenantOperations: () => ({ updateTenant: state.update }), useTenants: () => [{ id: 1, name: "Contoso", credentials: { tenantId: "tenant" }, resources: { storageAccountName: "contosobackups" } }, { id: 2, name: "Fabrikam", credentials: { tenantId: "ended" } }] }))
-import { TenantTrialCard, TenantTrialLine, TenantTrialNotices, TenantTrialOptions, TrialActions, TrialChanges, TrialResume, TrialShortcuts, TrialStartedRow } from "../../src/renderer/components/TenantTrial"
+import { TenantTrialCard, TenantTrialLine, TenantTrialNotices, TenantTrialOptions, TrialActions, TrialChanges, TrialResume, TrialShortcuts } from "../../src/renderer/components/TenantTrial"
 import { TrialReminderBanner } from "../../src/renderer/components/DesktopLayout"
-import { TrialOrKey } from "../../src/renderer/components/PlanChoice"
+import { PlanContext, TrialOrKey } from "../../src/renderer/components/PlanChoice"
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 let root: Root
 let container: HTMLDivElement
@@ -31,6 +31,13 @@ beforeEach(() => {
 afterEach(() => { act(() => root.unmount()); container.remove(); vi.clearAllMocks() })
 async function render(element: ReturnType<typeof createElement>) { await act(async () => root.render(createElement(MemoryRouter, null, element))) }
 async function click(text: string) { const button = [...container.querySelectorAll("button")].find(b => b.textContent === text); expect(button).toBeTruthy(); await act(async () => button!.click()) }
+async function enterContact(email: string) {
+  const input = container.querySelector<HTMLInputElement>('input[type="email"]')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, email)
+    input.dispatchEvent(new Event("input", { bubbles: true }))
+  })
+}
 describe("tenant trial UI", () => {
   it.each(["Continue on Community", "Buy Pro"])("shows a rejecting %s action and refreshes without losing the error", async label => {
     tenant.entitled = false; tenant.trial = false; tenant.source = null; tenant.trialEndsAt = new Date(Date.now() - day).toISOString()
@@ -72,6 +79,27 @@ describe("tenant trial UI", () => {
       expect(button).toBeTruthy()
       await act(async () => button!.click())
     }
+    it("labels an MSP trial and offers both plans after it ends", async () => {
+      tenant.plan = "msp"
+      expect(licenseChipState(state.status!).label).toBe("Trial")
+      await render(createElement(TenantTrialLine, { tenant }))
+      expect(container.textContent).toContain("Trial · 5 days left")
+      await click("What's included")
+      expect(container.textContent).toContain("golden standards")
+      await render(createElement(TenantTrialCard, { tenant }))
+      expect(container.textContent).not.toContain("Pro trial")
+      await click("Use Community instead")
+      expect(document.body.textContent).toContain("End the trial now?")
+      await inDialog("Keep the trial")
+      Object.assign(tenant, { trialPlan: "msp", plan: "community", entitled: false, trial: false, source: null, trialEndsAt: new Date(Date.now() - day).toISOString() })
+      await render(createElement(TenantTrialNotices))
+      expect(container.textContent).toContain("Trial ended")
+      expect(container.textContent).toContain("Buy Pro")
+      await click("Buy MSP")
+      expect(state.open).toHaveBeenCalledWith("checkout", { source: "trial-end", plan: "msp" })
+    })
+
+
     it("asks first and keeps the trial when the admin backs out", async () => {
       await render(createElement(TenantTrialCard, { tenant }))
       expect(dialog()).toBeNull()
@@ -174,7 +202,8 @@ describe("tenant trial UI", () => {
     state.action.mockRejectedValueOnce(new Error("Contact action failed"))
     state.refresh.mockRejectedValueOnce(new Error("Status refresh failed"))
     await render(createElement(TenantTrialCard, { tenant, allowUnknownContactRemoval: true }))
-    await click(action === "save" ? "Email me setup tips and a reminder before the trial ends" : "Remove the saved email address for this trial")
+    if (action === "save") await enterContact("tips@contoso.example")
+    await click(action === "save" ? "Email me setup tips, trial reminders and how to keep Pro" : "Remove the saved email address for this trial")
     expect(container.querySelector('[role="alert"]')?.textContent).toContain("Contact action failed")
     expect(state.refresh).toHaveBeenCalledTimes(1)
   })
@@ -309,24 +338,33 @@ describe("tenant trial UI", () => {
     await click("Dismiss Pro trial message")
     expect(state.action).toHaveBeenCalledWith("tenant", "acknowledge")
   })
-  it("prefills contact without sending and submits only on click", async () => {
+  it("starts contact empty and sends only the address entered on click", async () => {
     await render(createElement(TenantTrialLine, { tenant }))
     expect(container.querySelector("input")).toBeNull()
     expect(state.action).not.toHaveBeenCalled()
     await click("Get trial reminders")
-    expect(container.querySelector("input")?.value).toBe("admin@contoso.example")
+    expect(container.querySelector("input")?.value).toBe("")
+    expect(container.textContent).toContain("Up to 5 emails, from now until a week after the trial ends, each with a link to buy Pro. You can unsubscribe in any email. Your address is sent only when you press the button.")
+    expect([...container.querySelectorAll("button")].find(b => b.textContent === "Email me setup tips, trial reminders and how to keep Pro")?.disabled).toBe(true)
+    await click("Email me setup tips, trial reminders and how to keep Pro")
+    expect(state.action).not.toHaveBeenCalled()
+    await enterContact("tips@contoso.example")
     expect(state.action).not.toHaveBeenCalled()
     expect(container.textContent).not.toContain("Remove the saved email address for this trial")
-    await click("Email me setup tips and a reminder before the trial ends")
-    expect(state.action).toHaveBeenCalledWith("tenant", "trial_contact", "admin@contoso.example")
+    await click("Email me setup tips, trial reminders and how to keep Pro")
+    expect(state.action).toHaveBeenCalledWith("tenant", "trial_contact", "tips@contoso.example")
     expect(container.textContent).toContain("Email address saved")
     await click("Remove the saved email address for this trial")
     expect(state.action).toHaveBeenLastCalledWith("tenant", "trial_contact", undefined)
     expect(container.textContent).not.toContain("Remove the saved email address for this trial")
   })
-  it("allows removing a saved contact", async () => {
+  it("allows editing and removing a saved contact", async () => {
     tenant.trialEmail = "admin@contoso.example"
     await render(createElement(TenantTrialCard, { tenant }))
+    expect(container.querySelector<HTMLInputElement>('input[type="email"]')?.value).toBe("admin@contoso.example")
+    await enterContact("tips@contoso.example")
+    await click("Email me setup tips, trial reminders and how to keep Pro")
+    expect(state.action).toHaveBeenCalledWith("tenant", "trial_contact", "tips@contoso.example")
     await click("Remove the saved email address for this trial")
     expect(state.action).toHaveBeenCalledWith("tenant", "trial_contact", undefined)
   })
@@ -380,6 +418,18 @@ describe("tenant trial UI", () => {
     await click("Continue on Community")
     expect(state.action).toHaveBeenCalledWith("tenant", "acknowledge")
   })
+  it("shows a refused trial once when the refreshed status repeats the error", async () => {
+    const refusal = "This tenant already had a Pro trial."
+    Object.assign(tenant, { entitled: false, activated: false, source: null, trial: false })
+    state.start.mockRejectedValueOnce(new Error(refusal))
+    state.refresh.mockImplementationOnce(async () => {
+      Object.assign(tenant, { trialRefusal: refusal, trialRefusalPermanent: true })
+    })
+    await render(createElement(TenantTrialOptions))
+    await click("Try Pro free")
+    expect(container.textContent!.split(refusal)).toHaveLength(2)
+    expect(container.textContent).not.toContain("Try Pro free")
+  })
   it("offers opt-in and shows a refusal", async () => {
     tenant.entitled = false
     tenant.activated = false
@@ -392,12 +442,12 @@ describe("tenant trial UI", () => {
     expect(container.textContent).toContain(tenant.trialRefusal)
     expect(container.querySelector("button")).toBeNull()
   })
-  it.each([true, false])("keeps the email form only when trials are off (%s)", async enabled => {
+  it.each([true, false])("never treats the tenant switch as an email offer (%s)", async enabled => {
     state.status!.tenantTrialsEnabled = enabled
     await render(createElement(TrialOrKey, { source: "test" }))
-    expect(container.textContent?.includes("Try Pro free for 30 days")).toBe(!enabled)
+    expect(container.textContent).not.toContain("Try Pro free for 30 days")
     expect(container.textContent).toContain("I have a license key")
-    if (!enabled) { await click("Try Pro free for 30 days, no card"); expect(container.querySelector('input[type="email"]')).toBeTruthy() }
+    expect(container.querySelector('input[type="email"]')).toBeNull()
   })
   it("acknowledges an ended tenant independently of another tenant's welcome", async () => {
     const ended = { ...tenant, tenantId: "ended", entitled: false, activated: false, source: null, trial: false, trialEndsAt: new Date(Date.now() - day).toISOString() }
@@ -523,12 +573,12 @@ describe("shared trial actions", () => {
     expect(container.textContent).toContain("Questions,")
     expect(container.textContent).toContain("You can extend once, from")
   })
-  it("shows the trial in the setup as one row with the email and no decision", async () => {
-    await render(createElement(TrialStartedRow, { tenant, initialEmail: "admin@contoso.example" }))
+  it("leaves the setup contact empty", async () => {
+    await render(createElement(PlanContext, { tenantId: "tenant" }))
     expect(container.textContent).toContain(`Pro trial started: 5 days, until ${formatDate(tenant.trialEndsAt!)}`)
     expect(container.textContent).toContain("Nothing is charged and no card is on file. When the trial ends, this tenant continues on Community Free by itself.")
-    expect((container.querySelector('input[type="email"]') as HTMLInputElement).value).toBe("admin@contoso.example")
-    expect([...container.querySelectorAll("button")].map(b => b.textContent)).toEqual(["Email me setup tips and a reminder before the trial ends"])
+    expect((container.querySelector('input[type="email"]') as HTMLInputElement).value).toBe("")
+    expect([...container.querySelectorAll("button")].map(b => b.textContent)).toEqual(["Email me setup tips, trial reminders and how to keep Pro"])
     expect(container.querySelectorAll("a[href^='/portal']")).toHaveLength(0)
     expect(state.action).not.toHaveBeenCalled()
   })
@@ -612,6 +662,11 @@ it.each([true, false])("shows configured workflow changes with trials enabled %s
   expect(state.configured).toHaveBeenCalledTimes(2)
   expect(state.configured).toHaveBeenLastCalledWith("second")
   expect(container.textContent).not.toContain("Alerts, health review and change reports pause.")
+})
+it("warns that Forever retention returns to 30 days", async () => {
+  state.retention.mockResolvedValueOnce({ retentionDays: 0 })
+  await render(createElement(TrialChanges, { tenantId: tenant.tenantId }))
+  expect(container.textContent).toContain("Backup history returns to 30 days.")
 })
 it("hides unreadable workflow configuration", async () => {
   state.configured.mockRejectedValue(new Error("Store unavailable"))

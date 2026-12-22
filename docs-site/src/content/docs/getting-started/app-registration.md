@@ -58,7 +58,7 @@ If your tenant does not list Azure Service Management or Azure Storage among its
 
 ### If something goes wrong
 
-* If your account cannot approve the setup, Microsoft says so in the browser, for example **Need admin approval**, and nothing comes back to TenuVault. Select **Cancel** on the Connect step and use one of the **Can’t sign in as an admin here?**: **Copy instructions for my admin** for your Entra administrator, or **I already have an app registration**. If you decline Microsoft's request instead, TenuVault says that you declined it and offers **Try again** or **Copy instructions for my admin**. If Microsoft refuses your approval, TenuVault names the roles that can give it. Nothing is created in any of these cases, and TenuVault stops waiting by itself after 15 minutes. After 3 minutes without an answer, TenuVault shows **Still waiting for Microsoft?** with **Try again**, **Copy sign-in link**, **Copy instructions for your admin** and **Book a free setup call**; see [Still waiting for Microsoft?](/getting-started/connect-tenant/#still-waiting-for-microsoft).
+* If your account cannot approve the setup, Microsoft says so in the browser, for example **Need admin approval**, and nothing comes back to TenuVault. Select **Cancel** on the Connect step and either select **I already have an app registration** or open **Can’t sign in as an admin here?** and use **Copy instructions for my admin** for your Entra administrator. If you decline Microsoft's request instead, TenuVault says that you declined it and offers **Try again** or **Copy instructions for my admin**. If Microsoft refuses your approval, TenuVault names the roles that can give it. Nothing is created in any of these cases, and TenuVault stops waiting by itself after 15 minutes. After 3 minutes without an answer, TenuVault shows **Still waiting for Microsoft?** with **Try again**, **Copy sign-in link**, **Copy instructions for your admin** and **Book a free setup call**; see [Still waiting for Microsoft?](/getting-started/connect-tenant/#still-waiting-for-microsoft).
 * If the tenant blocks **Microsoft Graph Command Line Tools** for your account, for example by turning its sign-in off, limiting it to assigned users or with a Conditional Access policy, the setup cannot sign in. The setup script signs in through the same app, so it is blocked too. TenuVault says so and offers **Create it by hand**: [create the app registration manually](#create-the-app-registration-manually), then select **I already have an app registration** and enter its two IDs. When Microsoft shows its own error page instead, nothing comes back to TenuVault; select **Cancel** and take the same route.
 * If your account may sign in but lacks a role that can create app registrations or grant admin consent, the setup stops with a message that names the roles. If it had already created the app registration, it removes it again first.
 * If a step fails after TenuVault created the app registration, TenuVault removes it again and tells you why. If it cannot remove it, it names the app registration to delete in the Microsoft Entra admin center. An app registration that existed before is never deleted.
@@ -77,7 +77,7 @@ Delete **TenuVault Desktop** under **Entra admin center** > **App registrations*
 
 <figure class="docs-screenshot">
   <a href="/images/screenshots/setup-connect.webp" aria-label="Open full-size screenshot: setup connect">
-    <img src="/images/screenshots/setup-connect.webp" alt="The built-in connection screen explains the app registration before you start Microsoft sign-in" width="1440" height="900" loading="lazy" decoding="async" />
+    <img src="/images/screenshots/setup-connect.webp" alt="Create your TenuVault app registration, with Set up with Microsoft sign-in and the collapsed What the setup does section" width="1440" height="900" loading="lazy" decoding="async" />
   </a>
   <figcaption>The built-in connection screen explains the app registration before you start Microsoft sign-in. Example tenant data. Select the image to view it full size.</figcaption>
 </figure>
@@ -90,6 +90,7 @@ Delete **TenuVault Desktop** under **Entra admin center** > **App registrations*
 | Supported account types | Accounts in this organizational directory only (single tenant) |
 | Client type | Public client: no client secret and no certificate |
 | Redirect URIs | `http://localhost` (browser sign-in) |
+| Directory role claims | `groupMembershipClaims` is set to `DirectoryRole` for [hosted settings sync](/settings/#hosted-settings-sync) |
 | Permissions | Delegated permissions only, listed below |
 | Admin consent | Granted tenant-wide for all of the permissions below |
 | Enterprise application | Hidden from users' My Apps portal |
@@ -125,6 +126,16 @@ The table above is the default permission set. For an older registration, follow
 The `-IncludeConditionalAccessRestore` switch adds `Policy.ReadWrite.ConditionalAccess` for [Conditional Access restores](/backups/conditional-access/). Conditional Access backups use the default `Policy.Read.All`.
 
 With `-Services` the script requests the permissions of the services you name in place of the default set, for example Entra ID. [App registration and delegated permissions](/security/permissions/#entra-id-permission-packs) lists them per service and area. With `-RestoreAccess Entra`, Roles and PIM review uses delegated `Application.Read.All` and `User.Read.All` to identify protected apps and resolve principals. Roles and PIM writes are unavailable.
+
+## Enable directory roles for hosted settings
+
+The in-app setup and PowerShell script enable the directory role claim on new registrations. For an existing or manually created registration, make this change only if the tenant will use [hosted settings sync](/settings/#hosted-settings-sync).
+
+1. In the **Microsoft Entra admin center**, open **App registrations** and select the app by the **Application (client) ID** you use in TenuVault.
+2. Open **Manifest** and find `groupMembershipClaims`. If it is unset or `None`, set it to `"DirectoryRole"` and select **Save**. Keep an existing `All` value or a configuration that already includes `DirectoryRole`. If the app already uses other group claims, have the registration owner preserve those claims when enabling directory roles.
+3. If you use Privileged Identity Management, activate **Global Administrator** or **Intune Administrator** first. Use **Settings** > **Sign-in** > **Sign in again** in TenuVault so Microsoft issues a fresh ID token with the `wids` claim. Sign in again after any role assignment or activation change as well.
+
+This setting needs no additional API permissions or admin consent. TenuVault setup leaves existing app registrations unchanged.
 
 ## Use the setup script instead
 
@@ -221,8 +232,10 @@ If an app registration with the same name already exists, the script prints a no
 | `-AllowedGroupId` | No | Object ID of a security group. When set, user assignment is required on the enterprise application and only members of this group can sign in to TenuVault. |
 | `-Services` | No | The services the app registration can back up: `Entra` and `Intune`. Use `ConditionalAccess` to select the independent Conditional Access area of Entra ID. Default: `Intune` and `ConditionalAccess`, which is the permission set in the table above. Each service brings its own read permissions, and a service you leave out brings none. The script refuses an empty list, such as `-Services @()`; leave the parameter out to get the default. |
 | `-RestoreAccess` | No | The services TenuVault may also restore, which adds their write permissions. Default: `Intune`, when Intune is one of the services. When you pass it, name every service that gets write permissions, or `None` to request read permissions only. |
-| `-Areas` | No | Areas of Entra ID that are backed up only on request: `Groups` and `UsersAndDevices`. Groups and device inventory hold personal data. Needs `Entra` in `-Services`. The script refuses an empty list; leave the parameter out to back up none of these areas. |
+| `-Areas` | No | Areas of Entra ID that are backed up only on request: `Groups` and `UsersAndDevices`. `UsersAndDevices` backs up Entra device inventory. Groups and device inventory hold personal data. Needs `Entra` in `-Services`. The script refuses an empty list; leave the parameter out to back up none of these areas. |
 | `-IncludeGroupRead` | No | Deprecated switch accepted for compatibility. New registrations already include delegated `GroupMember.Read.All`. |
+| `-IncludeGroupRestore` | No | Adds delegated `Group.ReadWrite.All` to recreate missing Entra groups and `Policy.Read.All` to check Conditional Access before restoring their memberships. |
+| `-IncludeUserRestore` | No | Adds delegated `User.DeleteRestore.All` to restore deleted users from the Entra recycle bin. Lab builds only. The restore is admitted, confirmed by a Graph round trip through an app-only lab connection, not yet by an app delegated run. |
 | `-UseDeviceCode` | No | Switch. Signs in with a device code instead of opening a browser on this computer, for remote shells without a browser. Conditional Access often blocks device code flow, so only use it when the browser sign-in is not possible. |
 
 ### Execution policy
@@ -250,6 +263,7 @@ If you cannot run PowerShell, or your tenant blocks Microsoft Graph Command Line
 4. Leave **Redirect URI** empty and select **Register**.
 5. On the **Overview** page, copy the **Application (client) ID** and the **Directory (tenant) ID**.
 6. Optional: under **Branding & properties**, set **Internal notes** to `Used by the TenuVault desktop app. Delegated permissions only, no credentials.` The script adds this note; it has no effect on sign-in.
+7. For hosted settings sync, [enable directory roles in the manifest](#enable-directory-roles-for-hosted-settings).
 
 ### 2. Add the redirect URIs
 

@@ -1,7 +1,8 @@
+import { uiLanguage, uiText } from "@desktop/lib/i18n"
 export function listNames(names: readonly string[]): string {
-  return names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0] ?? ""
+  return new Intl.ListFormat(uiLanguage(), { type: "conjunction" }).format(names)
 }
 
 export function needsAccessText(names: readonly string[]): string {
-  return `${listNames(names)} ${names.length === 1 ? "needs" : "need"} more access.`
+  return uiText("backupAccessHelp.namesNeedMoreAccess", { count: names.length, names: listNames(names) })
 }

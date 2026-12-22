@@ -20,6 +20,7 @@ const containers: HTMLDivElement[] = []
 afterEach(() => {
   for (const root of roots.splice(0)) act(() => root.unmount())
   for (const container of containers.splice(0)) container.remove()
+  localStorage.clear()
   vi.resetAllMocks()
 })
 
@@ -47,5 +48,13 @@ describe("first backup next steps", () => {
     expect(container.textContent).toContain("Turn on daily backups")
     expect(container.textContent).not.toContain("recovery key")
     expect(bridge.backups.settings).not.toHaveBeenCalled()
+  })
+
+  it("retires the dashboard first-backup banner when daily backups are turned on", async () => {
+    bridge.schedules.set.mockResolvedValue([{ tenantId: TENANT, enabled: true, frequency: "daily", time: "02:00" }])
+    const container = await render(false)
+    const button = [...container.querySelectorAll("button")].find(b => b.textContent === "Turn on daily backups")!
+    await act(async () => button.click())
+    expect(localStorage.getItem(`tenuvault:dashboard:first-backup:${TENANT}`)).toBe("1")
   })
 })

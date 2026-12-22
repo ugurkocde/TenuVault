@@ -17,7 +17,7 @@ import { LocalBlobStore } from "../src/main/storage/local-blob-store"
 import { localStorageAccountName } from "../src/shared/constants"
 import { manifestCoverage } from "../src/shared/backup-outcomes"
 import { INTUNE_TYPES } from "../src/shared/intune/registry"
-import { memoryStore, withServerDate } from "./helpers"
+import { memoryStore, withServerDate, EMPTY_TENANT_SINGLETONS } from "./helpers"
 
 const TENANT = "11111111-1111-1111-1111-111111111111"
 const CLIENT = "22222222-2222-2222-2222-222222222222"
@@ -49,6 +49,7 @@ function fakeGraph(overrides: Record<string, Response | (() => Response)> = {}) 
     const override = overrides[key]
     if (override) return typeof override === "function" ? override() : override
     if (key in pages) return Response.json(pages[key])
+    if (url.pathname in EMPTY_TENANT_SINGLETONS) return EMPTY_TENANT_SINGLETONS[url.pathname]!()
     if (INTUNE_TYPES.some((type) => url.pathname === `/beta/${type.path}`)) return Response.json({ value: [] })
     if (url.pathname.endsWith("/assignments")) return Response.json({ value: [] })
     const id = url.pathname.split("/").pop()
@@ -157,7 +158,7 @@ describe("BackupEngine", () => {
     const { engine, store, account } = setup(fakeGraph({ "/beta/deviceManagement/deviceConfigurations?page=2": retry }))
     const job = await finished(engine, engine.start({ tenantId: TENANT, clientId: CLIENT, storageAccountName: account }).id)
     const metadata = JSON.parse((await store.get(account, "intune-backups", `${job.backupFolder}/metadata.json`)).data.toString())
-    expect(retry).toHaveBeenCalledTimes(3)
+    expect(retry).toHaveBeenCalledTimes(status === 429 ? 6 : 3)
     expect(metadata).toMatchObject({ Coverage: "Incomplete", FailedTypes: ["DeviceConfigurations"] })
     expect(metadata.Outcomes).toContainEqual(expect.objectContaining({ Folder: "DeviceConfigurations", Outcome: "failed", Saved: 0, Status: status }))
   })
@@ -186,10 +187,10 @@ describe("BackupEngine", () => {
     const masked = "BitLocker ([redacted], [redacted])"
     expect(job.log.join("\n")).toContain(`Could not back up "${masked}"`)
     const errors = job.results?.types.find(type => type.folder === "DeviceConfigurations")?.errors
-    expect(errors).toEqual([expect.stringContaining(`${masked}:`)])
+    expect(errors).toEqual([expect.stringContaining(`Item "${masked}":`)])
     const metadata = JSON.parse((await store.get(account, "intune-backups", `${job.backupFolder}/metadata.json`)).data.toString())
     const { notReadReasons } = manifestCoverage(metadata)
-    expect(notReadReasons?.DeviceConfigurations).toContain(`${masked}:`)
+    expect(notReadReasons?.DeviceConfigurations).toContain(`Item "${masked}":`)
     expect(JSON.stringify({ log: job.log, errors, notReadReasons })).not.toMatch(/admin\+lab@|guest_example\.test#EXT#@/i)
   })
 
@@ -389,7 +390,7 @@ describe("BackupEngine", () => {
     expect(throttled).toBe(2)
     // Progress views read the per type results instead of the log wording.
     const types = job.results!.types
-    expect(types.find((type) => type.folder === "ConfigurationPolicies")).toMatchObject({ state: "saved", found: 1, saved: 0, failed: 1, errors: [expect.stringMatching(/^Settings catalog: Access denied/)] })
+    expect(types.find((type) => type.folder === "ConfigurationPolicies")).toMatchObject({ state: "saved", found: 1, saved: 0, failed: 1, errors: [expect.stringMatching(/^Item "Settings catalog": Access denied/)] })
     expect(types.find((type) => type.folder === "DeviceConfigurations")).toMatchObject({ state: "saved", found: 2, saved: 2, failed: 0 })
     expect(types.find((type) => type.folder === "CompliancePolicies")).toMatchObject({ state: "saved", saved: 1 })
     expect(types.filter((type) => type.state === "reading")).toEqual([])

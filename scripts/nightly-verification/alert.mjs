@@ -10,6 +10,9 @@
  * nothing is emailed and this warns. Best effort either way: the failed run's own GitHub email
  * still arrives. Without the secret nothing is sent.
  */
+import { realpathSync } from "node:fs"
+import { pathToFileURL } from "node:url"
+
 export const ALERT_URL = "https://www.tenuvault.com/api/desktop-license/nightly-verification-alert"
 
 /** The request body: at most 10 lines of at most 500 characters, and the run link. */
@@ -21,7 +24,10 @@ export function alertBody(lines, env = process.env) {
   return { failures: lines.map(clean).filter(Boolean).slice(0, 10).map((line) => line.slice(0, 500)), ...(runUrl ? { runUrl } : {}) }
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+const entry = (() => {
+  try { return process.argv[1] && pathToFileURL(realpathSync(process.argv[1])).href } catch { return null }
+})()
+if (entry && import.meta.url === entry) {
   const secret = process.env.LICENSING_CANARY_ALERT_SECRET?.trim()
   const body = alertBody(process.argv.slice(2))
   if (!secret) {

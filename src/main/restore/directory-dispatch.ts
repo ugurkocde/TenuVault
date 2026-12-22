@@ -18,10 +18,11 @@ export function directoryRestoreOperation<T>(tenant: string, id: string, work: (
   if (!service) throw new Error("A signed-in desktop connection is required.")
   return service.operation(tenant, id, work)
 }
-export async function directoryRestoreRequest(tenant: string, request: IdentityRestoreRequest, body: { action: string; options: DirectoryOptions; fingerprint?: string; approvals?: Record<string, string[]> }, read: (path: string) => Promise<unknown>, signal?: AbortSignal) {
+export async function directoryRestoreRequest(tenant: string, request: IdentityRestoreRequest, body: { action: string; options: DirectoryOptions; fingerprint?: string; approvals?: Record<string, string[]>; candidateId?: string }, read: (path: string) => Promise<unknown>, signal?: AbortSignal) {
   if (!service) throw new Error("A signed-in desktop connection is required.")
   if (body.action === "preview") return service.prepare(tenant, request, body.options, read)
   if (!request.runId) throw new Error("Review this directory object first.")
+  if (body.action === "confirm-device") return service.confirmDevice(tenant, request, body.candidateId, body.approvals ?? {}, body.fingerprint)
   if (body.action === "reconcile" || body.action === "discard") return service.saved(tenant, request.runId, body.action)
   if (body.action === "resume") return service.resume(tenant, request, signal)
   if (body.action === "cancel") return service.cancel(tenant, request.runId)

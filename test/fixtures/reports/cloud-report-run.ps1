@@ -70,6 +70,29 @@ if ($Scenario -eq "nopredecessor") {
     Add-TestBlob "backup-2026-11-05-110000/metadata.json" ([ordered]@{ Status = "Success"; Failures = 2; TenantId = $tenant; Items = [ordered]@{} })
     Add-TestBlob "backup-2026-11-05-115000/metadata.json" ([ordered]@{ Status = "Running"; TenantId = $tenant; Items = [ordered]@{} })
     $folders = [System.Collections.Generic.List[string]]@("backup-2026-11-04-020000", $fixture.older.name, "backup-2026-11-05-110000", "backup-2026-11-05-115000", "backup-2026-11-05-120000", "backup-2026-11-05-180000", "backup-2026-11-05-190000", "backup-2026-11-05-200000", "backup-2026-11-05-210000", $newestSealed, $fixture.newer.name)
+    if ($Scenario -in @("profiles", "frequent-profile")) {
+        $BackupProfile = "weekly"
+        $daily = "backup-2026-11-05-230000"
+        $dailyMetadata = [ordered]@{
+            Status = "Success"; TenantId = $tenant; Profile = "daily"
+            Scope = [ordered]@{ Included = @("CompliancePolicies") }; Items = [ordered]@{}
+        }
+        foreach ($key in $fixture.newer.metadata.Items.Keys) {
+            if ($key -like "CompliancePolicies/*") { $dailyMetadata.Items[$key] = $fixture.newer.metadata.Items[$key] }
+        }
+        Add-TestBlob "$daily/metadata.json" $dailyMetadata
+        foreach ($file in $fixture.newer.files.Keys) {
+            if ($file -like "CompliancePolicies/*") { Add-TestBlob "$daily/$file" $fixture.newer.files[$file] }
+        }
+        $folders.Insert($folders.Count - 1, $daily)
+        if ($Scenario -eq "frequent-profile") {
+            for ($i = 0; $i -lt 35; $i++) {
+                $name = "backup-2026-11-05-22{0:d2}00" -f ($i + 1)
+                Add-TestBlob "$name/metadata.json" $dailyMetadata
+                $folders.Add($name)
+            }
+        }
+    }
     if ($Scenario -eq "succeeded") {
         # The app's status normalizer reads Succeeded as complete, with Failures 0.
         $metadata = ConvertFrom-TvJson (ConvertTo-TvJsJson $fixture.older.metadata)

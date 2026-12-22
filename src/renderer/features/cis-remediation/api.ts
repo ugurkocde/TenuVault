@@ -1,3 +1,4 @@
+import { uiText } from "@desktop/lib/i18n"
 import type { Tenant } from "~/contexts/TenantContext"
 import { featureCall } from "../../lib/feature-api"
 import type { CisRemediationRecord } from "../../../main/features/cis-remediation/engine"
@@ -25,7 +26,7 @@ export function deploymentActions(tenant: Tenant, deployment: Deployment): Chang
 
 export function rollbackActions(tenant: Tenant, deployment: Deployment): ChangeSetActions {
   const base = { id: deployment.id }
-  const none = () => Promise.reject(new Error("A rollback is itself undone by a new reviewed change, not by a rollback of a rollback."))
+  const none = () => Promise.reject(new Error(uiText("cisRemediation.aRollbackIsItselfUndone")))
   return {
     preview: () => featureCall<ChangeSetPreview>(PATH, tenant, "rollback-review", base),
     approve: (input) => featureCall(PATH, tenant, "rollback-approve", { ...base, ...input }),

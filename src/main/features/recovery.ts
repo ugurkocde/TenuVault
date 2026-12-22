@@ -4,6 +4,7 @@ import { graphCaller } from "../../portal/lib/policies/graph-restore"
 import { INTERNAL_API_ORIGIN } from "../../shared/constants"
 import type { Plan } from "../../shared/plans"
 import type { ChangeSetRecord } from "./change-sets/model"
+import { asAdministrator } from "../api/execution-metadata"
 import { apiBody, type FeatureDeps, type RecoveryScope, type TenantProfile } from "./deps"
 import { DOMAINS } from "./domains"
 import type { TenantRecords } from "./records"
@@ -98,8 +99,11 @@ export interface FeatureAccessOptions {
   /** The app registration the tenant is signed in with; throws when it is not signed in. */
   signedInClient: (tenantId: string) => string
   tokenFor: (tenantId: string, clientId: string, scope: string, forceRefresh?: boolean) => Promise<{ accessToken: string }>
+  /** The signed-in person's own token; `tokenFor` when left out. */
+  personToken?: (tenantId: string, clientId: string, scope: string, forceRefresh?: boolean) => Promise<{ accessToken: string }>
   fetch: typeof fetch
   dispatch: (request: Request) => Promise<Response>
+  restoreAccessRecentlyVerified?: (tenantId: string) => boolean
   tenantProfile: (tenantId: string) => Pick<TenantProfile, "clientId" | "storageAccountName"> | null
 }
 
@@ -108,7 +112,7 @@ const GRAPH_SCOPE = "https://graph.microsoft.com/.default"
 /** The Graph and app route dependencies of the roadmap workflows, with recovery authorization. */
 export function featureAccess(options: FeatureAccessOptions): Pick<FeatureDeps, "graph" | "api"> {
   return {
-    graph: async (tenantId, { journal, recovery } = {}): Promise<GraphCall> => {
+    graph: async (tenantId, { journal, recovery, person } = {}): Promise<GraphCall> => {
       if (recovery) {
         if (!recoverable(options.records, tenantId, recovery)) refuse()
         await options.license.requireRecovery(tenantId)
@@ -116,10 +120,15 @@ export function featureAccess(options: FeatureAccessOptions): Pick<FeatureDeps, 
         await options.license.requireEntitlement(tenantId)
       }
       const clientId = options.signedInClient(tenantId)
-      const token = await options.tokenFor(tenantId, clientId, GRAPH_SCOPE)
+      // A caller that journals its writes, or rolls back, changes the tenant, so it never gets the app's token.
+      const source = person && options.personToken ? options.personToken : options.tokenFor
+      const request = (fresh?: true) => fresh ? source(tenantId, clientId, GRAPH_SCOPE, fresh) : source(tenantId, clientId, GRAPH_SCOPE)
+      const tokenOf = (fresh?: true) => journal || recovery ? asAdministrator(tenantId, () => request(fresh)) : request(fresh)
+      const token = await tokenOf()
       return graphCaller(token.accessToken, options.fetch, {
         tenant: journal ? tenantId.toLowerCase() : undefined,
-        refreshToken: async () => (await options.tokenFor(tenantId, clientId, GRAPH_SCOPE, true)).accessToken,
+        retryForbiddenWrite: () => options.restoreAccessRecentlyVerified?.(tenantId) === true,
+        refreshToken: async () => (await tokenOf(true)).accessToken,
       })
     },
     api: async (path, tenantId, body = {}, { recovery } = {}) => {

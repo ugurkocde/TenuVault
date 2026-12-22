@@ -4,7 +4,8 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import { CONSECUTIVE_AUTH_FAILURE_LIMIT, NetworkCircuit } from "../src/main/backup/engine"
 import { GraphSession } from "../src/main/backup/graph-session"
 import { MODULES, type ModuleId, type ServiceModule } from "../src/shared/services/modules"
-import { fixture, refusal, registerTestTypes, scriptedGraph, testType, type GraphRoute } from "./helpers/backup-fixture"
+import { fixture, refusal, registerTestTypes, scriptedGraph, type GraphRoute } from "./helpers/backup-fixture"
+import { administrativeUnits, FAULT_TEST_TYPES, faultTestRoutes } from "./helpers/backup-fault-tenant"
 import { GRAPH_ANSWERS } from "./fixtures/graph-answers"
 
 /**
@@ -14,17 +15,9 @@ import { GRAPH_ANSWERS } from "./fixtures/graph-answers"
  */
 
 const UNITS = 20
-const TYPES = [
-  // Twenty objects, each with a sub-read.
-  testType("AdministrativeUnits", "directory/administrativeUnits", { extras: [{ property: "members", path: (id) => `directory/administrativeUnits/${id}/members?$select=id`, ids: true }] }),
-  testType("TokenLifetimePolicies", "policies/tokenLifetimePolicies", { listOnly: true }),
-  testType("AuthenticationContexts", "identity/conditionalAccess/authenticationContextClassReferences", { listOnly: true }),
-  testType("TermsOfUseAgreements", "identityGovernance/termsOfUse/agreements", { listOnly: true }),
-]
-
 let unregister: () => void
 beforeAll(() => {
-  unregister = registerTestTypes(TYPES)
+  unregister = registerTestTypes(FAULT_TEST_TYPES)
 })
 afterAll(() => unregister())
 
@@ -60,25 +53,10 @@ const noAnswer = () => {
   throw new TypeError("Connection reset")
 }
 
-const units = Array.from({ length: UNITS }, (_, index) => ({ id: `au${index + 1}`, displayName: `Unit ${index + 1}` }))
+const units = administrativeUnits(UNITS)
 
-/** A tenant with Intune, Entra ID objects; `routes` injects the fault. */
 function tenant(routes: Record<string, GraphRoute> = {}) {
-  return scriptedGraph({
-    "/beta/deviceManagement/deviceCompliancePolicies": { value: [{ id: "cp1", displayName: "Compliance" }] },
-    "/beta/deviceManagement/deviceCompliancePolicies/cp1?$expand=scheduledActionsForRule($expand=scheduledActionConfigurations),assignments": { id: "cp1", displayName: "Compliance", scheduledActionsForRule: [], assignments: [] },
-    "/beta/deviceManagement/deviceCategories": { value: [{ id: "cat1", displayName: "Kiosk" }] },
-    "/beta/deviceManagement/deviceCategories/cat1": { id: "cat1", displayName: "Kiosk" },
-    "/beta/directory/administrativeUnits": { value: units },
-    ...Object.fromEntries(units.flatMap((unit) => [
-      [`/beta/directory/administrativeUnits/${unit.id}`, unit],
-      [`/beta/directory/administrativeUnits/${unit.id}/members?$select=id`, { value: [{ id: "m1" }] }],
-    ])),
-    "/beta/policies/tokenLifetimePolicies": { value: [{ id: "tl1", displayName: "Lifetime" }] },
-    "/beta/identity/conditionalAccess/authenticationContextClassReferences": { value: [{ id: "ss1", displayName: "MFA" }] },
-    "/beta/identityGovernance/termsOfUse/agreements": { value: [{ id: "dr1", displayName: "Rule" }] },
-    ...routes,
-  })
+  return scriptedGraph({ ...faultTestRoutes(units), ...routes })
 }
 
 const outcomeOf = (job: { outcomes?: { types: Array<{ folder: string }> } }, folder: string) => job.outcomes!.types.find((type) => type.folder === folder) as Record<string, unknown>

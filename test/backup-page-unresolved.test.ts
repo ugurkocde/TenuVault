@@ -8,14 +8,17 @@ vi.mock("react", async (original) => ({
   ...await original<typeof import("react")>(),
   useEffect: () => undefined,
 }))
-vi.mock("react-router-dom", () => ({ useSearchParams: () => [new URLSearchParams(), vi.fn()] }))
+vi.mock("react-router-dom", () => ({
+  useSearchParams: () => [new URLSearchParams(), vi.fn()],
+  Link: ({ children, to }: { children: string; to: string }) => createElement("a", { href: to }, children),
+}))
 const tenant = { id: 1, name: "Contoso", credentials: { tenantId: "tenant-a", appId: "app" }, resources: { storageAccountName: "tvlocal-tenant-a" } }
 vi.mock("~/contexts/TenantContext", () => ({
   useTenants: () => [tenant],
   useSelectedTenant: () => ({ selectedTenantId: 1, selectedTenant: tenant, setSelectedTenantId: vi.fn() }),
   useTenantOperations: () => ({ updateTenant: vi.fn() }),
 }))
-vi.mock("@desktop/lib/license", () => ({ useTenantPlan: () => null }))
+vi.mock("@desktop/lib/license", () => ({ useTenantPlan: () => null, useLicense: () => ({ status: null, signedInTenantIds: new Set(), error: null, refresh: async () => {} }) }))
 vi.mock("@desktop/lib/bridge", () => ({ bridge: { license: { open: vi.fn() } } }))
 vi.mock("@desktop/lib/backup-list", () => ({ useBackupList: () => ({ backups: state.backups, loading: false, error: "", unresolved: state.unresolved, damagedFiles: state.damagedFiles, damagedFileNames: [], damagedKinds: null, refresh: vi.fn() }) }))
 vi.mock("@desktop/components/BackupSchedulePanel", () => ({ BackupSchedulePanel: () => null }))

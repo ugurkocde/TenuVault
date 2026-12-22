@@ -1,3 +1,5 @@
+import { known, sayLocale } from "../../shared/localize"
+import { escapeHtml } from "../../shared/oib/report-html"
 import { signedInTenant } from "./onboarding-tenant"
 import {
   InteractionRequiredAuthError,
@@ -22,9 +24,11 @@ import { SETUP_HELPER_CLIENT_ID, TENUVAULT_CLIENT_ID } from "../../shared/tenant
 import { accessTokenClaims, sharedTokenScopes, tokenIdentity } from "./token-identity"
 import { AZURE_STORAGE_PACKS, missingPackScopes, resourcePackScopes, resourceScopes, type PermissionPack } from "../../shared/services/permission-packs"
 import { consentIssue } from "./pack-consent"
+import { PermissionsNotActiveError } from "./grant-wait"
 import type { PackConsentCode } from "../../shared/pack-consent"
 import type { StoredAccount } from "./stores"
 import type { StagedSignIn } from "./tenant-connections"
+import type { SilentPackProof } from "./restore-access-refresh"
 import type { AppDeviceCode } from "../../shared/app-sources/types"
 
 export interface AuthHost {
@@ -233,10 +237,11 @@ const MARK_STYLE = `.mark{display:block;margin:0 auto 1.1rem;animation:pop .35s 
 @keyframes pop{50%{transform:scale(1.08)}}
 @media (prefers-reduced-motion:reduce){.mark,.ring,.sign{animation:none}.ring,.sign{stroke-dashoffset:0}.ring{fill:var(--tint)}}`
 
-/** The page the browser shows when a sign-in comes back to this computer. The texts are fixed, never user input. */
-export function page(title: string, message: string, kind: keyof typeof MARKS = "success"): string {
+/** The page the browser shows when a sign-in comes back to this computer. The texts are fixed, never user input, and follow the interface language. */
+export function page(titleText: string, messageText: string, kind: keyof typeof MARKS = "success"): string {
+  const [title, message] = [escapeHtml(known(titleText)), escapeHtml(known(messageText))]
   const mark = MARKS[kind]
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title}</title><style>${MARK_STYLE}</style></head>
+  return `<!doctype html><html lang="${sayLocale("en")}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title}</title><style>${MARK_STYLE}</style></head>
 <body style="font-family:Segoe UI,system-ui,-apple-system,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;background:#f8fafc;color:#0f172a">
 <main style="max-width:34rem;margin:1rem;padding:2.25rem 2.5rem;background:#fff;border-radius:1rem;box-shadow:0 1px 3px rgba(15,23,42,.15);text-align:center">
 <svg class="mark" viewBox="0 0 52 52" width="76" height="76" aria-hidden="true" style="--tint:${mark.tint};--length:${mark.length}"><circle class="ring" cx="26" cy="26" r="24" fill="transparent" stroke="${mark.color}" stroke-width="3"/><path class="sign" d="${mark.path}" fill="none" stroke="${mark.color}" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="${mark.length}"/></svg>
@@ -244,8 +249,8 @@ export function page(title: string, message: string, kind: keyof typeof MARKS = 
 }
 
 // The headline is what the admin has to do next, because the browser is in front at this point.
-const SUCCESS_PAGE = page("Go back to TenuVault", "You are signed in. You can close this tab.")
-export const ERROR_PAGE = page("Sign-in failed", "Go back to TenuVault for details. You can close this tab.", "error")
+const successPage = () => page("Go back to TenuVault", "You are signed in. You can close this tab.")
+export const errorPage = () => page("Sign-in failed", "Go back to TenuVault for details. You can close this tab.", "error")
 
 /**
  * Delegated Microsoft Entra sign-in for the admin using the app.
@@ -375,11 +380,12 @@ export class AuthManager {
   }
 
   /** Check a fresh delegated token for just the selected pack, without saving the account. */
-  async signInForPack(tenant: string, cache: ICachePlugin, pack: PermissionPack, checkOnly: boolean, homeAccountId?: string): Promise<void> {
+  /** `signedIn` receives the verified account before the pack's scopes are checked, so a later silent check can use it. */
+  async signInForPack(tenant: string, cache: ICachePlugin, pack: PermissionPack, checkOnly: boolean, homeAccountId?: string, signedIn?: (account: Pick<StoredAccount, "homeAccountId" | "username">) => void, loginHint?: string): Promise<void> {
     const app = this.createApp(TENUVAULT_CLIENT_ID, cache, true)
     try {
       const result = await this.acquireInteractive(TENUVAULT_CLIENT_ID, tenant, resourceScopes(pack.resource, pack.scopes),
-        checkOnly ? "none" : "select_account", undefined, true, undefined, app)
+        checkOnly ? "none" : "select_account", loginHint, true, undefined, app)
       if (!result.account || normalizeGuid(result.account.tenantId) !== normalizeGuid(tenant)) throw new ConnectionSwitchError("wrong_tenant", "Sign in with an account from this tenant.")
       if (homeAccountId !== undefined && result.account.homeAccountId !== homeAccountId) {
         throw new ConnectionSwitchError("wrong_account", "Microsoft signed in with a different account. Use the account selected in TenuVault to verify Azure storage.")
@@ -388,10 +394,37 @@ export class AuthManager {
       if (identity.decoded && (identity.tenantId !== normalizeGuid(tenant) || identity.clientId !== TENUVAULT_CLIENT_ID)) {
         throw new ConnectionSwitchError("switch_failed", "Microsoft returned an access token that could not be verified for this tenant and app. Sign in again.")
       }
+      signedIn?.(result.account)
       const scopes = sharedTokenScopes(result.accessToken, result.grantedScopes)
       if (missingPackScopes(pack.scopes, scopes).length) throw new ConnectionSwitchError("AADSTS65001", `${pack.label} approval is still needed. (AADSTS65001)`)
     } catch (error) {
       throw sharedSignInFailure(error, checkOnly)
+    }
+  }
+
+  /**
+   * Check a pack again with a fresh silent token for an account already in `cache`, while Microsoft applies a
+   * consent it confirmed. Never opens a browser. Throws AADSTS65001 while the pack's scopes are missing.
+   */
+  async silentPackCheck(stored: Pick<StoredAccount, "tenantId" | "homeAccountId">, cache: ICachePlugin, pack: PermissionPack): Promise<SilentPackProof> {
+    const tenant = normalizeGuid(stored.tenantId)
+    const app = this.createApp(TENUVAULT_CLIENT_ID, cache, true)
+    const cached = await this.findAccount(app, stored.homeAccountId)
+    const account = cached && accountForTenant(cached, tenant)
+    if (!cached || !account) throw new ConnectionSwitchError("sign_in_required", "Microsoft needs you to sign in. Select Sign in to continue.")
+    try {
+      const result = await app.acquireTokenSilent({ account: cached, scopes: resourceScopes(pack.resource, pack.scopes), authority: authority(tenant), forceRefresh: true })
+      const identity = tokenIdentity(result?.accessToken ?? "")
+      if (!result?.accessToken || !matchesSelectedAccount(account, result) || (identity.decoded && (identity.tenantId !== tenant || identity.clientId !== TENUVAULT_CLIENT_ID))) {
+        throw new ConnectionSwitchError("switch_failed", "Microsoft returned an access token that could not be verified for this tenant and app. Sign in again.")
+      }
+      const scopes = sharedTokenScopes(result.accessToken, this.tokenGrants.get(app)?.forResult(result).grantedScopes)
+      if (missingPackScopes(pack.scopes, scopes).length) {
+        throw new ConnectionSwitchError("AADSTS65001", `${pack.label} approval is still needed. (AADSTS65001)`)
+      }
+      return { tenantId: identity.tenantId ?? tenant, clientId: identity.clientId ?? TENUVAULT_CLIENT_ID, homeAccountId: account.homeAccountId, scopes }
+    } catch (error) {
+      throw sharedSignInFailure(error, true)
     }
   }
 
@@ -426,9 +459,11 @@ export class AuthManager {
     const result = await app.acquireTokenSilent({ account, scopes: resourceScopes("graph", scopes), authority: authority(tenant), forceRefresh: true })
     if (!result || this.host.accountStore.get(tenant)?.homeAccountId !== stored.homeAccountId) throw new Error("The signed-in account changed.")
     const acquisition = { ...result, ...this.tokenGrants.get(app)?.forResult(result) }
-    if (missingPackScopes(scopes, sharedTokenScopes(result.accessToken, acquisition.grantedScopes)).length) throw new Error("Microsoft has not issued the temporary permissions.")
+    // The tenant comes first: a wrong tenant is never reported as permissions that are not active yet.
     const cachedAccount = accountForTenant(account, tenant)
     if (!cachedAccount) throw new Error("The signed-in account does not belong to this tenant.")
+    const missing = missingPackScopes(scopes, sharedTokenScopes(result.accessToken, acquisition.grantedScopes))
+    if (missing.length) throw new PermissionsNotActiveError(missing)
     return { ...acquisition, cachedAccount }
   }
 
@@ -642,8 +677,8 @@ export class AuthManager {
         if (cancellable) this.link = { url, owner }
         return this.host.openBrowser(url)
       },
-      successPage: SUCCESS_PAGE,
-      errorPage: ERROR_PAGE,
+      successPage: successPage(),
+      errorPage: prompt === "none" ? page("Return to TenuVault to continue.", "You can close this tab.") : errorPage(),
       signal: controller.signal,
       // The browser answered: the code is redeemed now, and a cancel or timeout no longer applies.
       onAnswer: () => {

@@ -82,9 +82,9 @@ describe("SIEM recipes on the existing webhook channel", () => {
     const timestamp = Number(signed.headers["x-tenuvault-timestamp"])
     expect(signed.headers["x-tenuvault-signature"]).toBe(signBody("shared-secret", timestamp, signed.body))
 
-    // With a header name and signing both on, the static header and the signature travel together.
+    // Signing never puts the secret on the wire, so it wins over a header name (docs: "Do not turn on HMAC").
     const both = await sendTest({ url, headerName: "X-Elastic-Secret", headerValue: "shared-secret", signRequests: true })
-    expect(both.headers["X-Elastic-Secret"]).toBe("shared-secret")
+    expect(Object.values(both.headers)).not.toContain("shared-secret")
     expect(both.headers["x-tenuvault-signature"]).toMatch(/^[0-9a-f]{64}$/)
   })
 

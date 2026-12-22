@@ -4,6 +4,8 @@ Reviewed all 48 published documentation pages on 2026-11-14 against app version 
 
 The 0.6 captures showing the services sidebar, Setup, Settings, tenants and backup contents use the current built Electron app with fictional Contoso data. Services appear in the order Entra ID and Intune. Conditional Access appears under Entra ID. The historical update illustrations show the version named in their captions.
 
+The 0.7 Local MCP guides use `mcp-light.webp`, `mcp-consent-light.webp` and `mcp-confirm-replace-light.webp`. They show the built app with fictional clients, activity and a simulated approval. Run `npm run build` and `node scripts/mcp-shots.mjs --docs` from the repository root with the desktop and docs dependencies installed. This also captures both themes in `pr-assets/mcp/`.
+
 ## Capture provenance and accuracy
 
 - The new captures show the built Electron renderer, not generated artwork or recreated HTML. Tenant names, identities, histories and policy data are fictional fixtures. Captions distinguish initial workspaces, example results and simulated approval states.
@@ -69,6 +71,7 @@ The capture harness uses a disposable profile. Only the OIB catalog reads contac
 | `notifications.md` | Keep the existing three Teams and email delivery screenshots. They show the actual recipient experience. |
 | `operations.md` | Added: `operations`. |
 | `reports.md` | Added: `reports`. |
+| `restore/recovery-drill.md` | Added: `recovery-drill-items`, `recovery-drill-result` (2026-11-30, `docs-shots.mjs` with the harness drill demo: fictional Contoso items and a simulated timed run; no restore or deletion was performed). |
 | `restore/cross-tenant.md` | Needs a dedicated multi-target wizard capture and dependency-mapping example; same-tenant Review must not stand in for it. |
 | `restore/disaster-recovery.md` | Added: `restore-selection`. |
 | `restore/index.md` | Added: `restore-backup`, `restore-selection`, `restore-review`. |

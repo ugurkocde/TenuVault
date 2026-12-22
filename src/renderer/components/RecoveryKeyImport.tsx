@@ -1,3 +1,4 @@
+import { useUiText } from "@desktop/lib/i18n"
 import { useState } from "react"
 import { Loader2 } from "lucide-react"
 import { Button } from "~/components/ui/button"
@@ -14,6 +15,7 @@ interface RecoveryKeyImportProps {
 
 /** Text field and button that import a recovery key into this device's keyring. */
 export function RecoveryKeyImport({ onImported, onError, onBusyChange }: RecoveryKeyImportProps) {
+  const ui = useUiText()
   const [recoveryKey, setRecoveryKey] = useState("")
   const [busy, setBusy] = useState(false)
 
@@ -35,19 +37,20 @@ export function RecoveryKeyImport({ onImported, onError, onBusyChange }: Recover
 
   return (
     <div className="space-y-2">
-      <textarea aria-label="Recovery key"
+      <p className="text-sm">{ui("recoveryKeyImport.pasteOnlyTheKeyValue")}</p>
+      <textarea aria-label={ui("recoveryKeyImport.recoveryKey")}
         className="min-h-16 w-full rounded-2xl border border-gray-300 bg-white px-4 py-3 font-mono text-xs"
-        placeholder="TVK2.... (or a legacy TVK1 key)"
+        placeholder={ui("recoveryKeyImport.tvk2OrALegacyTvk1")}
         value={recoveryKey}
         onChange={(e) => setRecoveryKey(e.target.value)}
         spellCheck={false}
       />
       <p className="text-xs text-gray-500">
-        The imported key encrypts new backups on this device. Backups made with the previous key stay readable.
+        {ui("recoveryKeyImport.theImportedKeyEncryptsNew")}
       </p>
       <Button type="button" size="sm" disabled={!recoveryKey.trim() || busy} onClick={() => void submit()}>
         {busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-        Import
+        {ui("recoveryKeyImport.import")}
       </Button>
     </div>
   )

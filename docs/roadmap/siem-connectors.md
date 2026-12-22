@@ -1,6 +1,6 @@
 # SIEM and vendor connectors: decision and plan
 
-Research and decision record, 2026-11-30. Customers and an enterprise prospect asked for outbound connectors to SIEM and other vendors. This page records what TenuVault already sends, what the vendors need, what Ugur decided and how the work is split.
+Research and decision record, 2026-11-30. Customers asked for outbound connectors to SIEM and other vendors. This page records what TenuVault already sends, what the vendors need, what was decided and how the work is split.
 
 ## Decision
 
@@ -17,7 +17,7 @@ Research and decision record, 2026-11-30. Customers and an enterprise prospect a
 | 1 | SIEM presets on the webhook channel: flat JSON and CEF body formats, header presets | `feat/siem-webhook-presets` |
 | 2 | Native syslog over TLS (RFC 5424 with RFC 5425 framing), CEF and LEEF, for ArcSight and QRadar. Desktop only | `feat/syslog-tls-channel` |
 
-Every phase is one draft pull request against `release/0.6`. Phase 2 reuses the Phase 1 formatter and adds LEEF.
+Every phase is one pull request. Phase 2 reuses the Phase 1 formatter and adds LEEF.
 
 ## What TenuVault already sends
 

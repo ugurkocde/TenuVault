@@ -15,7 +15,7 @@ vi.mock("~/contexts/TenantContext", () => ({
   useSelectedTenant: () => ({ selectedTenantId: tenant.id, selectedTenant: tenant, setSelectedTenantId: vi.fn() }),
   useTenantOperations: () => ({ updateTenant: vi.fn() }),
 }))
-vi.mock("@desktop/lib/license", () => ({ useTenantPlan: () => null }))
+vi.mock("@desktop/lib/license", () => ({ useTenantPlan: () => null, useLicense: () => ({ status: null, signedInTenantIds: new Set(), error: null, refresh: async () => {} }) }))
 vi.mock("@desktop/lib/bridge", () => ({ bridge: { license: { open: vi.fn() }, backups: {} } }))
 vi.mock("@desktop/lib/backup-list", () => ({
   useBackupList: () => ({ backups: state.backups, loading: false, error: "", unresolved: 0, sealed: 0, damagedFiles: 0, damagedFileNames: [], damagedKinds: { counts: { key: 0, os: 0, duplicate: 0, damaged: 0 }, codes: [], names: { key: [], os: [], duplicate: [], damaged: [] } }, refresh: async () => "updated" }),
@@ -52,6 +52,12 @@ function renderBackup(entry: BackupSummary): HTMLDivElement {
 const details = (entry: BackupSummary) => renderBackup(entry).textContent ?? ""
 
 describe("Backup Details and coverage", () => {
+  it.each([["complete", "Complete"], ["incomplete", "Coverage incomplete"], [null, "Coverage unknown"]] as const)("labels changes and restoration for %s coverage", (coverage, label) => {
+    const page = renderBackup(backup({ coverage, changes: { added: 2, modified: 3, removed: 1 }, comparedWith: "older" }))
+    const row = [...page.querySelectorAll("button")].find(button => button.querySelector("h3"))!
+    for (const text of [label, "2 added", "3 modified", "1 removed", "View details and restore"]) expect(row.textContent).toContain(text)
+  })
+
   it("qualifies an empty comparison on the history card when some types could not be compared", () => {
     const page = renderBackup(backup({ changes: { added: 0, modified: 0, removed: 0 }, comparedWith: "older", unknownTypes: ["DeviceConfigurations"] }))
     const text = [...page.querySelectorAll("button")].find(button => button.textContent?.includes("Changes") && button.querySelector("h3"))?.textContent

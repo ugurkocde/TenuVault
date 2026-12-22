@@ -100,11 +100,12 @@ describe('Restore validation dry run', () => {
   })
 
   it('fails the manifest check for a backup recorded with failures', async () => {
-    const metadata: Item = { ...metadataFor([['DeviceConfigurations/policy-1', policy, 'Example.json']]), Status: 'CompletedWithWarnings', Failures: 1 }
+    const metadata: Item = { ...metadataFor([['DeviceConfigurations/policy-1', policy, 'Example.json']]), Status: 'CompletedWithWarnings', Failures: 1, FailedTypes: ['MdmEnrollmentPolicies'], Outcomes: [{ Folder: 'MdmEnrollmentPolicies', Outcome: 'failed' }] }
     const report = await validateBackup({ backupId, metadata, listedPaths: [policyPath], readSnapshot: reader({ [policyPath]: policy }) })
     expect(report.ok).toBe(false)
     expect(report.manifest.ok).toBe(false)
     expect(report.manifest.detail).toContain('incomplete')
+    expect(report.items).toMatchObject([{ path: policyPath, ok: true }])
   })
 })
 

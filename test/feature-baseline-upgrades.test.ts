@@ -153,6 +153,45 @@ async function approveAndApply(context: ReturnType<typeof setup>, id: string, ch
 }
 
 describe("/api/baseline-upgrades", () => {
+  it("splits an upgrade of more than 25 changed policies into several change sets", async () => {
+    const context = setup()
+    context.oldPack.items = [context.oldPack.items[1]!]
+    context.newPack.items = pack(NEW, "v4.0", [{ name: FIREWALL, settings: [setting("f", "f_2")] }, ...Array.from({ length: 26 }, (_, index) => ({ name: `Win - OIB - New ${index}`, settings: [setting("x", "x_1")] }))]).items
+    context.run.created = context.run.created.filter((entry) => entry.id === context.firewall.id)
+    const installed = await install(context)
+    const upgrade = (await context.post({ action: "compare", installId: installed.id, commit: NEW })).body.upgrade
+    expect(upgrade.status).toBe("ready")
+    const first = await context.post({ action: "create-change-set", id: upgrade.id })
+    expect(first.status).toBe(200)
+    expect(first.body.changeSet.operations).toHaveLength(25)
+    const second = await context.post({ action: "create-change-set", id: upgrade.id })
+    expect(second.status).toBe(200)
+    expect(second.body.changeSet.operations).toHaveLength(2)
+  })
+
+  it("settles a policy that needs no write after a full change set instead of leaving an empty batch", async () => {
+    const context = setup()
+    const names = Array.from({ length: 26 }, (_, index) => `Win - OIB - P${String(index).padStart(2, "0")}`)
+    context.oldPack.items = pack(OLD, "v3.8", names.map((name) => ({ name, settings: [setting("f", "f_1")] }))).items
+    // The last policy has no upstream change, so its merged result equals the tenant.
+    context.newPack.items = pack(NEW, "v4.0", names.map((name, index) => ({ name, settings: [setting("f", index < 25 ? "f_2" : "f_1")] }))).items
+    context.newPack.items[25]!.name = context.oldPack.items[25]!.name
+    context.newPack.items[25]!.snapshot.name = context.oldPack.items[25]!.name
+    context.run.created = names.map((name) => {
+      const added = context.tenant.addPolicy(policy(`${name} - v3.8`, [setting("f", "f_1")]) as Item & { name: string })
+      return { folder: "ConfigurationPolicies", id: added.id as string, name: `${name} - v3.8` }
+    })
+    const installed = await install(context)
+    const upgrade = (await context.post({ action: "compare", installId: installed.id, commit: NEW })).body.upgrade
+    const last = upgrade.policies.at(-1)
+    expect(last.name).toContain("P25")
+    const first = await context.post({ action: "create-change-set", id: upgrade.id })
+    expect(first.status).toBe(200)
+    expect(first.body.changeSet.operations).toHaveLength(25)
+    expect(first.body.upgrade.policies.find((entry: { key: string }) => entry.key === last.key).batch).toBe("unchanged")
+    expect(first.body.upgrade.policies.every((entry: { batch?: string }) => entry.batch)).toBe(true)
+  })
+
   it.each(["renamed", "unchanged"])("records resolved deviations for legacy placeholders with %s release names", async (name) => {
     const context = setup()
     context.oldPack.items = [context.oldPack.items[1]!]

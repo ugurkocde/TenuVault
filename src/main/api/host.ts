@@ -6,6 +6,7 @@ import { NextRequest } from "./next-server-shim"
 import { withRouteTenant } from "../storage/blob-emulator"
 import { isFeatureRoute } from "../../shared/feature-routes"
 import { isGuid } from "../../shared/security"
+import { administratorTargets, prefersAdministrator } from "../../shared/app-sign-in"
 
 /** Largest request body accepted over IPC, matching the 8 MB policies limit the routes enforce. */
 export const MAX_IPC_BODY_BYTES = 8 * 1024 * 1024
@@ -24,6 +25,8 @@ export interface ApiHostOptions {
   onHandled?: (request: Request, requestBody: string, response: Response, metadata?: ExecutionMetadata) => void
   /** Streams large downloads to a native save destination before IPC can buffer them. */
   saveDownload?: (response: Response) => Promise<Response>
+  /** Keeps the admin's sign-in of these tenants while a request that changes them runs; returns the release. */
+  holdAdministrator?: (tenantIds: readonly string[]) => () => void
   bindConnections?: (tenantIds: readonly string[]) => ExecutionMetadata["connections"]
   /** Captures who started a request before its route runs, for audits recorded after a long save. */
   beforeRoute?: (request: Request, body: string, metadata: ExecutionMetadata) => void
@@ -40,7 +43,11 @@ export interface ApiHostOptions {
 export class ApiHost {
   constructor(private readonly options: ApiHostOptions) {}
 
-  async dispatch(request: Request): Promise<Response> {
+  async dispatch(
+    request: Request,
+    initialMetadata?: Pick<ExecutionMetadata, "trigger" | "correlationId">,
+    recheck?: () => void,
+  ): Promise<Response> {
     const url = new URL(request.url)
     const path = url.pathname.replace(/\/$/, "")
     const route = this.options.routes[path]
@@ -55,10 +62,14 @@ export class ApiHost {
     // Every portal route shares this boundary, including internal API calls.
     let tenantId: unknown
     let storageAccountName: unknown
-    const metadata: ExecutionMetadata = {}
+    const metadata: ExecutionMetadata = { ...initialMetadata }
     let participants: string[] = []
+    // A request made while an admin changes a tenant, such as the backup before a write, belongs to that change.
+    const administrator = new Set(executionMetadata.getStore()?.administrator)
+    if (prefersAdministrator(path)) metadata.prefersAdministrator = true
     if (request.method !== "GET" && request.method !== "HEAD") {
       const input: unknown = await request.clone().json().catch(() => null)
+      if (input && typeof input === "object" && !Array.isArray(input)) for (const id of administratorTargets(path, input as Record<string, unknown>)) administrator.add(id)
       if (input && typeof input === "object" && "tenantId" in input) tenantId = input.tenantId
       if (isGuid(tenantId) && input && typeof input === "object") {
         const source = tenantId.toLowerCase()
@@ -79,6 +90,7 @@ export class ApiHost {
       }
     }
 
+    if (administrator.size) metadata.administrator = administrator
     const tenants = isGuid(tenantId) ? [...new Set([tenantId.toLowerCase(), ...participants])] : []
     const bind = this.options.bindConnections
     metadata.connections = bind?.(tenants)
@@ -90,10 +102,13 @@ export class ApiHost {
     if (blocked) return blocked
 
     const body = request.method === "GET" || request.method === "HEAD" ? "" : await request.clone().text()
+    // Internal callers can withdraw approval while the asynchronous request guards run.
+    recheck?.()
     // Bound before the route takes its token, so a sign-in that changes meanwhile never moves the audit.
     try { this.options.beforeRoute?.(request, body, metadata) } catch (error) { console.error(`[api] ${request.method} ${url.pathname} could not capture the audit binding:`, error) }
     // The archive stream keeps reading storage during the native save. Hold the route's tenant
     // context and local folder guard until the save settles.
+    const release = this.options.holdAdministrator?.([...administrator].filter(isGuid))
     const response = await withRouteTenant(tenantId, () => executionMetadata.run(metadata, async () => {
       let response: Response
       try {
@@ -112,11 +127,14 @@ export class ApiHost {
           response = await this.options.saveDownload(response)
         } catch (error) {
           console.error(`[api] ${request.method} ${url.pathname} could not save the archive:`, error)
-          response = Response.json({ error: "The archive could not be saved. No file was written." }, { status: 500 })
+          // Keep raw filesystem errors and paths out of the renderer.
+          response = error instanceof Error && "code" in error && error.code === "EEXIST"
+            ? Response.json({ error: "A file already exists at the selected location. Choose a new filename and try again." }, { status: 409 })
+            : Response.json({ error: "The archive could not be saved. No file was written." }, { status: 500 })
         }
       }
       return response
-    }), storageAccountName)
+    }), storageAccountName).finally(() => release?.())
     try {
       this.options.onHandled?.(request, body, response, metadata)
     } catch (error) {

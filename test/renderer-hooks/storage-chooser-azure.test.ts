@@ -100,7 +100,7 @@ describe("storage chooser Azure path", () => {
     backups.inventoryProblem.mockResolvedValue(null)
     backups.discoverAzureStorage.mockResolvedValue([ACCOUNT])
     backups.verifyAzureStorage.mockResolvedValue(undefined)
-    auth.azureStoragePackConsent.mockResolvedValueOnce({ status: "waiting" }).mockResolvedValue({ status: "verified" })
+    auth.azureStoragePackConsent.mockResolvedValueOnce({ status: "waiting", issue: { code: "sign_in_required", message: "Sign in again." } }).mockResolvedValue({ status: "verified" })
     const wizardId = onboarding ? "staged-sign-in" : undefined
     const { container, last } = await renderChooser(undefined, onboarding, true)
 
@@ -112,12 +112,12 @@ describe("storage chooser Azure path", () => {
     expect(document.body.textContent).toContain("Azure Storage")
     await clickText(document.body, "Check again")
     expect(backups.discoverAzureStorage).not.toHaveBeenCalled()
-    await clickText(document.body, "Check again")
+    await clickText(document.body, "Sign in")
     expect(backups.discoverAzureStorage).not.toHaveBeenCalled()
     await clickText(document.body, "Check again")
     expect(auth.azureStoragePackConsent.mock.calls).toEqual([
       [TENANT, "management", "check", wizardId],
-      [TENANT, "management", "check", wizardId],
+      [TENANT, "management", "request", wizardId],
       [TENANT, "storage", "check", wizardId],
     ])
     expect(backups.discoverAzureStorage).toHaveBeenCalledExactlyOnceWith(TENANT, wizardId)

@@ -39,7 +39,7 @@ describe("connection health wiring", () => {
     expect(reader.indexOf("reader.graph({ fresh: true })")).toBeGreaterThan(license)
   })
 
-  it("hands every run's outcomes to connection health, and checks as a backup starts and after it ended", () => {
+  it("hands full backup runs to connection health and checks as they start and finish", () => {
     expect(main).toContain("onOutcomes: (outcomes, request) => health.recordRun(outcomes, request),")
     expect(main).toContain("onToken: (runId, granted) => health.runToken(runId, granted),")
     const started = main.match(/onQueued: \(job, request\) => \{([\s\S]*?)\n    \},/)?.[1] ?? ""
@@ -47,15 +47,16 @@ describe("connection health wiring", () => {
     const finished = main.match(/onFinished: \(job, request, tokens\) => \{([\s\S]*?)\n    \},/)?.[1] ?? ""
     expect(finished).toContain('void health.check(request.tenantId, "afterBackup", { reader: job.authMode === "app-only", failed: job.status === "Failed" }).catch(() => undefined)')
     // Whose sign-in a run reads with is noted as it starts, before anything else, and let go of when its job ended.
-    expect(started.trimStart().startsWith("health.runStarted(job, request)")).toBe(true)
+    expect(started).toMatch(/if \(!job\.retryOf\) \{\s+health\.runStarted\(job, request\)/)
+    expect(finished.indexOf("if (!job.retryOf)")).toBeLessThan(finished.indexOf("health.runEnded(job.id)"))
     expect(finished).toContain("health.runEnded(job.id)")
     // The hooks only start a check: nothing in a backup waits for one.
     expect(main).not.toMatch(/await health\.check\(request/)
   })
 
   it("checks only the tenant the admin has open at launch", () => {
-    const launches = main.split("\n").filter((line) => line.includes('"launch"'))
-    expect(launches).toEqual(['  if (open) void health.check(open, "launch").catch(() => undefined)'])
+    const launches = main.split("\n").filter((line) => line.includes('"launch"')).map(line => line.trim())
+    expect(launches).toEqual(['if (open) void health.check(open, "launch").catch(() => undefined)'])
     expect(main).toContain("const open = selectedTenant(appStore.get(`${RENDERER_STORAGE_PREFIX}tenuvault_tenants`), appStore.get(`${RENDERER_STORAGE_PREFIX}tenuvault_selected_tenant`))")
     // No check runs over every connected tenant.
     expect(main).not.toMatch(/connectedTenantIds\(\)[^\n]*health\.check/)
@@ -78,7 +79,9 @@ describe("connection health wiring", () => {
 
   it("captures identity changes where the account, reader and tenant profile are written", () => {
     const accountMutations = main.match(/const notifyAccountChange = ([\s\S]*?)\n {2}\}/)?.[1] ?? ""
-    expect(accountMutations).toContain("if (!accounts.get(tenantId)) health.signedOut(tenantId)")
+    const signOut = accountMutations.match(/if \(!accounts\.get\(tenantId\)\) \{([^}]+)\}/)?.[1] ?? ""
+    expect(signOut).toContain("health.signedOut(tenantId)")
+    expect(signOut).toContain("onMcpSignOut?.(tenantId)")
     expect(accountMutations).toContain("else health.connectionsChanged(tenantId)")
     expect(main).toContain("connectionChanged: (tenantId) => health.connectionsChanged(tenantId)")
     expect(host).toContain("credential: backupReader.connectionIdentity(tenantId)!")

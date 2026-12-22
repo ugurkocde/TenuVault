@@ -3,11 +3,15 @@ import { NextRequest } from "../src/main/api/next-server-shim"
 import { FetchApplicationError } from "../src/main/api/network-error"
 import { POST as listBackups } from "../src/portal/app/api/list-backups/route"
 import { POST as backupChanges } from "../src/portal/app/api/backup-changes/route"
+import { POST as listContents } from "../src/portal/app/api/list-backup-contents/route"
 import { POST as restorePreview } from "../src/portal/app/api/restore-preview/route"
 import { BACKUP_OWNER_FILE } from "../src/shared/constants"
 import { endlessBody } from "./helpers"
 import { BackupEngine } from "../src/main/backup/engine"
 import { BackupRunHistory } from "../src/main/backup/run-history"
+import { selectBackupPair } from "../src/shared/intune/drift"
+import { parseBackupName } from "../src/shared/intune/backup-names"
+import { MAX_CATEGORY_BASELINE_MANIFESTS } from "../src/shared/intune/category-baselines"
 
 const args = { tenantId: "tenant", appId: "app", clientSecret: "test", storageAccountName: "store", subscriptionId: "local", resourceGroupName: "local" }
 const request = (body: object) => new NextRequest("http://tenuvault.internal/api/test", { method: "POST", body: JSON.stringify({ ...args, ...body }) })
@@ -51,7 +55,94 @@ const blobs = {
   ["backup-2026-09-20-020000/DeviceConfigurations/X.json"]: { id: "x" },
 }
 
+describe("category baseline lookback", () => {
+  const count = MAX_CATEGORY_BASELINE_MANIFESTS + 2
+  const ids = Array.from({ length: count + 1 }, (_, index) => `backup-2026-09-25-0200${String(count - index).padStart(2, "0")}`)
+  const primary = "CompliancePolicies"
+  const missing = "DeviceConfigurations"
+  const neverCovered = "Apps"
+  const manifest = (...included: string[]) => ({
+    TenantId: args.tenantId, Status: "Success", Profile: "scheduled", Scope: { Included: included }, Items: {},
+  })
+  const metadata = ids.map((_, index) => {
+    if (index === 0) return manifest(primary, missing, neverCovered)
+    if (index === count) return manifest(primary, missing)
+    return manifest(primary)
+  })
+  const folders = ids.map(id => parseBackupName(id)!)
+  const expected = { comparedWith: ids[1], baselineByFolder: { [primary]: ids[1] }, unknownTypes: expect.arrayContaining([missing, neverCovered]) }
+
+  it.each([undefined, ids[0]])("bounds drift metadata reads when comparison is %s", async comparison => {
+    const load = vi.fn(async (id: string) => metadata[ids.indexOf(id)]!)
+    const pair = await selectBackupPair({ folders, tenantId: args.tenantId, load, comparison, categoryBaselines: true })
+    expect(pair.categories).toMatchObject({ baselineByFolder: expected.baselineByFolder, unknown: expected.unknownTypes })
+    expect(load.mock.calls.flat()).toEqual(ids.slice(0, 2 + MAX_CATEGORY_BASELINE_MANIFESTS))
+  })
+
+  it("bounds metadata reads for backup changes", async () => {
+    storage(Object.fromEntries(ids.map((id, index) => [`${id}/metadata.json`, metadata[index]])))
+    const detail = await (await backupChanges(request({ backupId: ids[0] }))).json()
+    expect(detail).toMatchObject(expected)
+    const reads = vi.mocked(fetch).mock.calls.map(([url]) => String(url)).filter(url => url.endsWith("/metadata.json"))
+    expect(reads.map(url => url.split("/").at(-2))).toEqual(ids.slice(0, 2 + MAX_CATEGORY_BASELINE_MANIFESTS))
+  })
+
+  it.each([MAX_CATEGORY_BASELINE_MANIFESTS + 1, 300])("bounds shared-container lookback with %i intervening backups", async count => {
+    const foreign = Object.fromEntries(Array.from({ length: count }, (_, index) => {
+      const time = String(Math.floor(index / 60) * 100 + index % 60).padStart(4, "0")
+      return [`backup-2026-09-24-03${time}/metadata.json`, { ...manifest(primary), TenantId: "other" }]
+    }))
+    storage({ ...foreign, [`${older}/metadata.json`]: manifest(primary), [`${newer}/metadata.json`]: manifest(primary) })
+    const detail = await (await backupChanges(request({ backupId: newer }))).json()
+    expect(detail.comparedWith).toBe(count < 300 ? older : null)
+    const reads = vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith("/metadata.json"))
+    expect(reads).toHaveLength(count < 300 ? count + 2 : 301)
+  })
+
+  it("limits history changes to the first baseline and 30 older comparable manifests", async () => {
+    storage(Object.fromEntries(ids.map((id, index) => [`${id}/metadata.json`, metadata[index]])))
+    const { backups } = await (await listBackups(request({ appId: "lookback-fixture" }))).json()
+    expect(backups[0]).toMatchObject({ id: ids[0], ...expected })
+  })
+})
+
 describe("backup history", () => {
+  it.each([false, true])("keeps item-only retries out of the latest backup and comparison chain (summary=%s)", async summary => {
+    const oldRetry = "backup-2026-09-24-030000"
+    const retry = "backup-retry-2026-09-26-020000"
+    const pending = "backup-retry-2026-09-27-020000"
+    const retryManifest = { Status: "CompletedWithWarnings", RetryOf: "desktop-source", Items: fingerprint({ "DeviceConfigurations/1": ["A.json", "other"] }) }
+    storage({
+      ...blobs,
+      [`${oldRetry}/metadata.json`]: retryManifest,
+      [`${retry}/metadata.json`]: retryManifest,
+      [`${retry}/DeviceConfigurations/A.json`]: { id: "1", displayName: "A" },
+      [`${pending}/DeviceConfigurations/A.json`]: { id: "1", displayName: "A" },
+    })
+    const { backups, retryBackups } = await (await listBackups(request({ summary, appId: "contoso-retry-fixture" }))).json()
+    expect(backups.map((backup: { id: string }) => backup.id)).toEqual([newer, older, "backup-2026-09-20-020000"])
+    expect(backups[0]).toMatchObject({ totalPolicies: 2, comparedWith: older, changes: { added: 1, modified: 1, removed: 1 } })
+    expect(retryBackups).toMatchObject([pending, retry, oldRetry].map(id => ({
+      id, comparedWith: null, changes: null, scope: { description: "Failed items only" },
+    })))
+    const detail = await (await backupChanges(request({ backupId: newer }))).json()
+    expect(detail).toMatchObject({ comparedWith: older, changes: [{ change: "removed", id: "2" }, { change: "modified", id: "1" }, { change: "added", id: "3" }] })
+    const contents = await (await listContents(request({ backupId: retry }))).json()
+    expect(contents).toMatchObject({ totalPolicies: 1, content: { groups: [{ policies: [{ path: `${retry}/DeviceConfigurations/A.json` }] }] } })
+  })
+
+  it("passes over item-only snapshots for both drift and scheduled comparison", async () => {
+    const itemOnly = "backup-retry-2026-09-24-040000"
+    const markerOnly = "backup-2026-09-24-030000"
+    const folders = [newer, itemOnly, markerOnly, older].map(name => parseBackupName(name)!)
+    const load = vi.fn(async (id: string) => ({ Status: "Success", ...(id === markerOnly ? { RetryOf: "desktop-source" } : {}) }))
+    const options = { folders, tenantId: args.tenantId, load }
+    await expect(selectBackupPair({ ...options, limit: 2 })).resolves.toMatchObject({ baseline: { name: older }, comparison: { name: newer } })
+    await expect(selectBackupPair({ ...options, comparison: newer })).resolves.toMatchObject({ baseline: { name: older }, comparison: { name: newer } })
+    await expect(selectBackupPair({ ...options, baseline: markerOnly, comparison: newer })).rejects.toMatchObject({ code: "BACKUP_INCOMPLETE" })
+    expect(load).not.toHaveBeenCalledWith(itemOnly)
+  })
+
   it("uses fixed guidance when an Azure response claims backup files are unavailable", async () => {
     storage(blobs)
     const account = "private-admin@example.test"

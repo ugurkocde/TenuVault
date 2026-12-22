@@ -4,7 +4,7 @@
  * Honors the server-provided Retry-After (seconds or HTTP date, plus the Azure
  * x-ms-retry-after-ms header) and never shortens it: a delay beyond the bound
  * fails instead of retrying early. Without a usable server delay the fallback
- * backs off exponentially from the attempt number.
+ * uses full jitter up to the exponential bound for the attempt.
  */
 export const MAX_RETRY_DELAY_MS = 5 * 60_000
 
@@ -17,19 +17,17 @@ export class RetryDelayError extends Error {
 
 export const retryableStatus = (status: number) => status === 429 || status >= 500
 
-export function retryDelay(response: Response | undefined, attempt: number): number {
-  const header = response?.headers.get("retry-after")
-  const seconds = Number(header)
-  const azureDelay = Number(response?.headers.get("x-ms-retry-after-ms"))
-  // Check units before conversion, including positive values that overflow to Infinity.
-  if (seconds > MAX_RETRY_DELAY_MS / 1000 || azureDelay > MAX_RETRY_DELAY_MS) {
-    throw new RetryDelayError()
-  }
-  const retryAfter = Number.isFinite(seconds) ? seconds * 1000 : header ? Date.parse(header) - Date.now() : 0
-  const delay = Math.max(Number.isFinite(retryAfter) ? retryAfter : 0, Number.isFinite(azureDelay) ? azureDelay : 0)
-  // Never shorten a server's pause. A longer interval fails this bounded request instead.
+export function retryDelay(response: Response | undefined, attempt: number, random = Math.random): number {
+  const header = response?.headers.get("retry-after")?.trim()
+  const seconds = header ? Number(header) : NaN
+  const date = header && Number.isNaN(seconds) ? Date.parse(header) : NaN
+  const retryAfter = Number.isFinite(date) ? date - Date.now() : seconds * 1000
+  const azureHeader = response?.headers.get("x-ms-retry-after-ms")?.trim()
+  const azureDelay = azureHeader ? Number(azureHeader) : NaN
+  // Keep the longer valid delay if the server provided both headers.
+  const delay = Math.max(retryAfter > 0 ? retryAfter : 0, azureDelay > 0 ? azureDelay : 0)
   if (delay > MAX_RETRY_DELAY_MS) throw new RetryDelayError()
-  return delay > 0 ? delay : 1000 * 2 ** attempt
+  return delay > 0 ? delay : random() * Math.min(MAX_RETRY_DELAY_MS, 1000 * 2 ** attempt)
 }
 
 export async function sleep(ms: number, signal?: AbortSignal): Promise<void> {
@@ -42,7 +40,7 @@ export async function sleep(ms: number, signal?: AbortSignal): Promise<void> {
     const timer = setTimeout(() => {
       signal?.removeEventListener("abort", onAbort)
       resolve()
-    }, ms)
+    }, Math.ceil(ms))
     signal?.addEventListener("abort", onAbort, { once: true })
   })
 }

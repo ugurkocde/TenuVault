@@ -26,6 +26,7 @@ describe("backup scope", () => {
     expect(DEFAULT_SCOPE.excluded).toEqual(["Apps"])
     expect(presetOf({ excluded: ["Branding"] })).toBe("custom")
     expect(describeScope({ excluded: ["Branding", "Apps"] })).toBe(`${ALL.length - 2} of ${ALL.length} types`)
+    expect(describeScope({ excluded: ["Branding", "Apps", "Unknown", "Branding"] })).toBe(`${ALL.length - 2} of ${ALL.length} types`)
     expect(includedTypes(DEFAULT_SCOPE).some((type) => type.folder === "Apps")).toBe(false)
   })
 

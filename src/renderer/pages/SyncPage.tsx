@@ -1,5 +1,7 @@
+import { uiKnown, uiSource, uiText, useUiText } from "@desktop/lib/i18n"
+import { TenantPrompt } from "../components/TenantPrompt"
 import { RestoreTargetAccess } from "../components/RestoreAccess"
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { AlertTriangle, ArrowRight, CheckCircle2, Clock, Loader2, Undo2, XCircle } from "lucide-react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useSelectedTenant, useTenants, type Tenant } from "~/contexts/TenantContext"
@@ -29,12 +31,17 @@ import {
   type SyncTarget,
   type SyncTargetOption,
 } from "../features/sync/api"
-import { awaitingReview, discardable, excludedReason, needsSecretAck, OUTCOME_CHIP, plural, policyKey, policyStatus, readiness, relativeTime, runOutcome, type ReviewState } from "../features/sync/model"
+import { awaitingReview, discardable, excludedReason, needsSecretAck, OUTCOME_CHIP, policyKey, policyStatus, readiness, relativeTime, runOutcome, type ReviewState, type RunOutcome } from "../features/sync/model"
 import { card, ChooseSettings, ChooseTargets, COPY_TARGET_PLAN_NOTE, ReviewStep, Stepper, type SelectedPolicy } from "../features/sync/SyncSteps"
 import { resultEntries, SyncResult } from "../features/sync/SyncResult"
 
-const LEAD = "Copy settings from one tenant to others, one way, when you start it. Every target is reviewed and can be rolled back."
-const message = (error: unknown, fallback: string) => (error instanceof Error ? error.message : fallback)
+const LEAD = uiSource("sync.copySettingsFromOneTenant")
+const message = (error: unknown, fallback: string) => (error instanceof Error ? uiKnown(error.message) : fallback)
+function runTitle(title: string): string {
+  const shown = copyTitle(title)
+  const match = /^Copy (\d+) polic(?:y|ies) from (.*)$/s.exec(shown)
+  return match ? uiText("sync.copyCountPoliciesFromTenant", { count: Number(match[1]), tenant: match[2] }) : shown
+}
 
 /**
  * Copy to Tenants: copy selected policies from one tenant to others, one way and only when the admin starts
@@ -43,28 +50,29 @@ const message = (error: unknown, fallback: string) => (error instanceof Error ? 
  * target's stored change set. Community sees what Copy to Tenants does and nothing else.
  */
 export default function SyncPage() {
+  const ui = useUiText()
   const { selectedTenant } = useSelectedTenant()
   const plan = useTenantPlan(selectedTenant?.credentials?.tenantId)
   const { status } = useLicense()
   return (
     <div className="mx-auto max-w-[1600px] space-y-6 p-6 lg:p-8">
       <div>
-        <h1 className="text-4xl font-light tracking-tight text-gray-900">Copy to Tenants</h1>
-        <p className="mt-2 max-w-2xl text-sm text-gray-600">{LEAD}</p>
+        <h1 className="text-4xl font-light tracking-tight text-gray-900">{ui("common.copyToTenants")}</h1>
+        <p className="mt-2 max-w-2xl text-sm text-gray-600">{ui(LEAD)}</p>
       </div>
       {!selectedTenant?.credentials?.tenantId ? (
-        <p className="rounded-3xl bg-card p-6 text-sm text-gray-600">Connect or select a tenant to use Copy to Tenants.</p>
+        <TenantPrompt />
       ) : !status ? (
         <div className="h-24 rounded-3xl bg-card motion-safe:animate-pulse" />
       ) : !canUse(plan, "sync") ? (
         <LockedPreview
           feature="sync"
-          summary={LEAD}
+          summary={ui(LEAD)}
           points={[
-            "Pick policies in one tenant and copy them to another, for example from a lab tenant to production.",
-            "Every target is reviewed against its live state before anything is written, with a backup first unless you skip it.",
-            "The next copy updates the policies it created, so nothing is duplicated. Copy to Tenants never runs on its own.",
-            COPY_TARGET_PLAN_NOTE,
+            ui("sync.pickPoliciesInOneTenant"),
+            ui("sync.everyTargetIsReviewedAgainst"),
+            ui("sync.theNextCopyUpdatesThe"),
+            ui(COPY_TARGET_PLAN_NOTE),
           ]}
         />
       ) : (
@@ -75,6 +83,7 @@ export default function SyncPage() {
 }
 
 function SyncWorkspace({ selected }: { selected: Tenant }) {
+  const ui = useUiText()
   const queryClient = useQueryClient()
   const tenants = useTenants().filter((tenant) => tenant.credentials?.tenantId)
   const tenantOf = (tenantId: string) => tenants.find((tenant) => tenant.credentials!.tenantId.toLowerCase() === tenantId.toLowerCase())
@@ -85,6 +94,9 @@ function SyncWorkspace({ selected }: { selected: Tenant }) {
   const [targets, setTargets] = useState<string[]>([])
   const [runId, setRunId] = useState<string | null>(null)
   const [reviews, setReviews] = useState<Record<string, ReviewState>>({})
+  const [blockedTargets, setBlockedTargets] = useState<Record<string, boolean>>({})
+  const reportTargetBlocked = useCallback((tenantId: string, blocked: boolean) =>
+    setBlockedTargets(prev => prev[tenantId] === blocked ? prev : { ...prev, [tenantId]: blocked }), [])
   const [planning, setPlanning] = useState(false)
   const [planError, setPlanError] = useState<string | null>(null)
   const [backup, setBackup] = useState<SyncBackup>("new")
@@ -140,6 +152,10 @@ function SyncWorkspace({ selected }: { selected: Tenant }) {
     refetchInterval: (query) => (pending(runId) || query.state.data?.targets.some((target) => target.changeSet?.status === "applying") ? 1500 : false),
   })
   const runTargets = run.data?.targets ?? []
+  const readyTargets = runTargets.filter(target =>
+    readiness(target, reviews[target.targetTenantId], backup, !!tenantOf(target.targetTenantId)?.resources?.storageAccountName).state === "ready")
+  const restoreAccessBlocked = readyTargets.some(({ targetTenantId }) =>
+    tenantOf(targetTenantId)?.credentials && blockedTargets[targetTenantId] !== false)
   // This screen's requests and their errors for the run shown, by target tenant.
   const requestOf = (target: SyncTarget) => (runId && target.promotionId ? `${runId}:${target.promotionId}` : "")
   const shownActive = new Set(runTargets.filter((target) => active.has(requestOf(target))).map((target) => target.targetTenantId))
@@ -166,9 +182,9 @@ function SyncWorkspace({ selected }: { selected: Tenant }) {
   }, [status.data, tenants.length])
 
   const policyChip = (policy: PolicyOption) => {
-    if (!eligible.length) return options.isLoading ? null : { label: "Not copied yet", tone: "neutral" as const }
+    if (!eligible.length) return options.isLoading ? null : { label: ui("sync.notCopiedYet"), tone: "neutral" as const }
     if (status.isLoading) return null
-    if (status.error) return { label: "Unknown", tone: "neutral" as const, title: message(status.error, "The copy status could not be read.") }
+    if (status.error) return { label: ui("common.unknown"), tone: "neutral" as const, title: message(status.error, ui("sync.theCopyStatusCouldNot")) }
     return policyStatus(statusByPolicy.byPolicy.get(policyKey(policy.folder, policy.id)) ?? [], statusByPolicy.unread, source.name)
   }
 
@@ -209,10 +225,10 @@ function SyncWorkspace({ selected }: { selected: Tenant }) {
       else {
         const tenant = tenantOf(target.targetTenantId)
         try {
-          if (!tenant) throw new Error("This tenant is no longer connected to this app.")
+          if (!tenant) throw new Error(ui("sync.thisTenantIsNoLonger"))
           state = { preview: await previewSyncTarget(tenant, target.promotionId), error: null }
         } catch (error) {
-          state = { preview: null, error: message(error, "This tenant could not be read.") }
+          state = { preview: null, error: message(error, ui("sync.thisTenantCouldNotBeRead")) }
         }
       }
       if (current()) setReviews((shown) => ({ ...shown, [target.targetTenantId]: state }))
@@ -229,11 +245,14 @@ function SyncWorkspace({ selected }: { selected: Tenant }) {
     setPlanError(null)
     setReviews({})
     // A new review starts from its own plan; planning again for the acknowledgement keeps the targets shown.
-    if (!acknowledgeRedacted) setRunId(null)
+    if (!acknowledgeRedacted) {
+      setRunId(null)
+      setBlockedTargets({})
+    }
     setStep(3)
     try {
       const items = Object.values(chosen)
-      const planned = await planSync(source, { title: `Copy ${plural(items.length, "policy", "policies")} from ${source.name}`.slice(0, 200), targets, items: items.map(({ folder: type, sourceId: id }) => ({ folder: type, sourceId: id })), acknowledgeRedacted })
+      const planned = await planSync(source, { title: `Copy ${items.length} ${items.length === 1 ? "policy" : "policies"} from ${source.name}`.slice(0, 200) /* i18n-ignore: stored title */, targets, items: items.map(({ folder: type, sourceId: id }) => ({ folder: type, sourceId: id })), acknowledgeRedacted })
       void runs.refetch()
       if (!current()) return
       setRunId(planned.run.id)
@@ -242,8 +261,9 @@ function SyncWorkspace({ selected }: { selected: Tenant }) {
       await checkTargets(detail, current)
     } catch (error) {
       if (!current()) return
+      if (acknowledgeRedacted) setAck(false)
       showFeaturePlanError(error)
-      setPlanError(message(error, "The copy could not be planned."))
+      setPlanError(message(error, ui("sync.theCopyCouldNotBe")))
     } finally {
       if (current()) setPlanning(false)
     }
@@ -262,6 +282,7 @@ function SyncWorkspace({ selected }: { selected: Tenant }) {
     setNotes({})
     setErrors({})
     setDiscarding({ busy: false, error: null })
+    setBlockedTargets({})
     setStep(3)
     try {
       const detail = await fetchRun(id)
@@ -276,7 +297,7 @@ function SyncWorkspace({ selected }: { selected: Tenant }) {
       setRunId(id)
       await checkTargets(detail, current)
     } catch (error) {
-      if (current()) setPlanError(message(error, "The copy could not be read."))
+      if (current()) setPlanError(message(error, ui("sync.theCopyCouldNotBeRead")))
     } finally {
       if (current()) setPlanning(false)
     }
@@ -291,7 +312,7 @@ function SyncWorkspace({ selected }: { selected: Tenant }) {
       // Only the run still shown is left; another run opened meanwhile stays as it is.
       if (shownRun.current === id) restart()
     } catch (error) {
-      if (shownRun.current === id) setDiscarding({ busy: false, error: message(error, "This copy could not be discarded.") })
+      if (shownRun.current === id) setDiscarding({ busy: false, error: message(error, ui("sync.thisCopyCouldNotBe")) })
     } finally {
       setDiscarding((current) => (current.busy ? { ...current, busy: false } : current))
     }
@@ -314,10 +335,10 @@ function SyncWorkspace({ selected }: { selected: Tenant }) {
     setErrors((current) => { const next = { ...current }; delete next[key]; return next })
     try {
       const tenant = tenantOf(target.targetTenantId)
-      if (!tenant || !target.promotionId) throw new Error("This tenant is no longer connected to this app.")
+      if (!tenant || !target.promotionId) throw new Error(ui("sync.thisTenantIsNoLonger"))
       await request(tenant, target.promotionId)
     } catch (error) {
-      if (shownRun.current === forRun) setErrors((current) => ({ ...current, [key]: message(error, "The request failed.") }))
+      if (shownRun.current === forRun) setErrors((current) => ({ ...current, [key]: error instanceof Error ? error.message : ui("common.theRequestFailed") }))
     } finally {
       // The stored state is read again before the target stops counting as active, so the
       // result never shows the change set as it was before the request finished.
@@ -329,7 +350,7 @@ function SyncWorkspace({ selected }: { selected: Tenant }) {
   }
 
   const approveAndSync = () => {
-    if (!runId) return
+    if (!runId || restoreAccessBlocked) return
     const forRun = runId
     const left: Record<string, string> = {}
     const ready = runTargets.filter((target) => {
@@ -388,7 +409,7 @@ function SyncWorkspace({ selected }: { selected: Tenant }) {
   })
 
   const runSource = run.data ? tenantOf(run.data.run.sourceTenantId) : source
-  const runPolicies = run.data ? run.data.run.items.map((item) => item.sourceName ?? chosen[policyKey(item.folder, item.sourceId)]?.name ?? runTargets.flatMap((target) => target.promotion?.items ?? []).find((entry) => policyKey(entry.folder, entry.sourceId) === policyKey(item.folder, item.sourceId))?.sourceName ?? "Policy") : []
+  const runPolicies = run.data ? run.data.run.items.map((item) => item.sourceName ?? chosen[policyKey(item.folder, item.sourceId)]?.name ?? runTargets.flatMap((target) => target.promotion?.items ?? []).find((entry) => policyKey(entry.folder, entry.sourceId) === policyKey(item.folder, item.sourceId))?.sourceName ?? ui("common.policy")) : []
   const platforms = Object.fromEntries(Object.values(chosen).map((policy) => [policy.sourceId.toLowerCase(), policy.platforms]))
   const sources = tenants
 
@@ -406,7 +427,7 @@ function SyncWorkspace({ selected }: { selected: Tenant }) {
           onFolder={setFolder}
           policies={policies.data?.source ?? []}
           loading={policies.isLoading}
-          error={policies.error ? message(policies.error, "Policies could not be read.") : null}
+          error={policies.error ? message(policies.error, ui("common.policiesCouldNotBeRead")) : null}
           selected={chosen}
           onToggle={toggle}
           status={policyChip}
@@ -419,7 +440,7 @@ function SyncWorkspace({ selected }: { selected: Tenant }) {
           sourceName={source.name}
           options={options.data?.targets ?? []}
           loading={options.isLoading}
-          error={options.error ? message(options.error, "The tenants could not be checked.") : null}
+          error={options.error ? message(options.error, ui("sync.theTenantsCouldNotBe")) : null}
           tenantOf={tenantOf}
           linked={statusByPolicy.linked}
           selected={targets}
@@ -430,10 +451,10 @@ function SyncWorkspace({ selected }: { selected: Tenant }) {
         />
       )}
 
-      {step === 3 && targets.flatMap(id => {
+      {step === 3 && readyTargets.flatMap(({ targetTenantId: id, changeSet }) => {
         const target = tenantOf(id)
-        return target?.credentials ? [<RestoreTargetAccess key={id} credentials={target.credentials} name={target.name}
-          folders={Object.values(chosen).map(policy => policy.folder)} />] : []
+        return target?.credentials && changeSet ? [<RestoreTargetAccess key={id} credentials={target.credentials} name={target.name}
+          folders={changeSet.operations.map(operation => operation.folder)} onBlockedChange={blocked => reportTargetBlocked(id, blocked)} />] : []
       })}
 
       {step === 3 && (
@@ -455,14 +476,15 @@ function SyncWorkspace({ selected }: { selected: Tenant }) {
           }}
           onBack={() => { abandonPlan(); setStep(2) }}
           onApprove={approveAndSync}
+          restoreAccessBlocked={restoreAccessBlocked}
           busy={pending(runId)}
         />
       )}
 
       {step === 4 && (
-        <section aria-label="Copy result" className={`${card} p-6`}>
-          {run.isLoading && <div aria-busy="true" aria-label="Reading the copy" className="sync-skeleton h-40 rounded-2xl bg-gray-100" />}
-          {run.error && <p className="text-sm text-red-700">{message(run.error, "The copy could not be read.")}</p>}
+        <section aria-label={ui("sync.copyResult")} className={`${card} p-6`}>
+          {run.isLoading && <div aria-busy="true" aria-label={ui("sync.readingTheCopy")} className="sync-skeleton h-40 rounded-2xl bg-gray-100" />}
+          {run.error && <p className="text-sm text-red-700">{message(run.error, ui("sync.theCopyCouldNotBeRead"))}</p>}
           {run.data && (
             <SyncResult
               source={{ name: runSource?.name ?? run.data.run.sourceTenantId, domain: runSource?.domain ?? "" }}
@@ -482,37 +504,36 @@ function SyncWorkspace({ selected }: { selected: Tenant }) {
             />
           )}
           <div className="mt-6 flex flex-wrap justify-between gap-3">
-            <Button type="button" variant="ghost" onClick={restart}>Start a new copy</Button>
+            <Button type="button" variant="ghost" onClick={restart}>{ui("sync.startANewCopy")}</Button>
           </div>
         </section>
       )}
       </div>
 
-      <section aria-label="Recent copies" className={`${card} space-y-3 p-6`}>
-        <h2 className="text-lg font-semibold text-gray-900">Recent copies</h2>
-        {runs.isLoading && <div aria-busy="true" aria-label="Loading recent copies" className="sync-skeleton h-12 rounded-2xl bg-gray-100" />}
-        {runs.error && <p className="text-sm text-red-700">{message(runs.error, "Recent copies could not be loaded.")}</p>}
-        {runs.data && !runs.data.runs.length && <p className="text-sm text-gray-600">No copies from {source.name} yet.</p>}
+      <section aria-label={ui("sync.recentCopies")} className={`${card} space-y-3 p-6`}>
+        <h2 className="text-lg font-semibold text-gray-900">{ui("sync.recentCopies")}</h2>
+        {runs.isLoading && <div aria-busy="true" aria-label={ui("sync.loadingRecentCopies")} className="sync-skeleton h-12 rounded-2xl bg-gray-100" />}
+        {runs.error && <p className="text-sm text-red-700">{message(runs.error, ui("sync.recentCopiesCouldNotBe"))}</p>}
+        {runs.data && !runs.data.runs.length && <p className="text-sm text-gray-600">{ui("sync.noCopiesFromSourceName", { sourceName: source.name })}</p>}
         {!!runs.data?.runs.length && (
           <ul className="max-h-80 divide-y divide-gray-100 overflow-y-auto">
             {runs.data.runs.map((entry) => {
-              const chip = OUTCOME_CHIP[runOutcome(entry)]
-              const names = entry.targets.map((target) => tenantOf(target.targetTenantId)?.name ?? target.targetTenantId)
+                            const names = entry.targets.map((target) => tenantOf(target.targetTenantId)?.name ?? target.targetTenantId)
               const from = tenantOf(entry.sourceTenantId)?.name ?? source.name
               return (
                 <li key={entry.id}>
                   <button type="button" aria-pressed={runId === entry.id && step === 4} disabled={planning || discarding.busy} onClick={() => openRun(entry)} className="flex w-full flex-wrap items-center gap-3 rounded-2xl px-2 py-3 text-left transition-colors hover:bg-gray-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-60 aria-pressed:bg-secondary">
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate text-sm font-medium text-gray-900">{copyTitle(entry.title)}</span>
+                      <span className="block truncate text-sm font-medium text-gray-900">{runTitle(entry.title)}</span>
                       <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-gray-500">
                         <span className="truncate">{from}</span>
-                        <ArrowRight className="h-3 w-3 shrink-0" aria-label="to" />
-                        <span className="truncate" title={names.join(", ")}>{names.length === 1 ? names[0] : plural(names.length, "target", "targets")}</span>
+                        <ArrowRight className="h-3 w-3 shrink-0" aria-label={ui("common.to")} />
+                        <span className="truncate" title={names.join(", ")}>{names.length === 1 ? names[0] : ui("sync.countTargets", { count: names.length })}</span>
                         <span aria-hidden="true">·</span>
                         <time dateTime={entry.createdAt} title={formatDate(entry.createdAt)} className="shrink-0">{relativeTime(entry.createdAt)}</time>
                       </span>
                     </span>
-                    <OutcomeChip label={chip.label} tone={chip.tone} />
+                    <OutcomeChip outcome={runOutcome(entry)} />
                   </button>
                 </li>
               )
@@ -527,13 +548,15 @@ function SyncWorkspace({ selected }: { selected: Tenant }) {
 const OUTCOME_ICON = { success: CheckCircle2, warning: AlertTriangle, danger: XCircle, coral: Loader2, neutral: Undo2 } as const
 
 /** A run's outcome as a pill with an icon; Not applied shows a clock instead of the warning sign. */
-function OutcomeChip({ label, tone }: { label: string; tone: keyof typeof OUTCOME_ICON }) {
-  const Icon = label === "Not applied" ? Clock : OUTCOME_ICON[tone]
+function OutcomeChip({ outcome }: { outcome: RunOutcome }) {
+  const ui = useUiText()
+  const { label, tone } = OUTCOME_CHIP[outcome]
+  const Icon = outcome === "not-applied" ? Clock : OUTCOME_ICON[tone]
   const tones = { success: "bg-green-50 text-green-700", warning: "bg-amber-50 text-amber-800", danger: "bg-red-50 text-red-700", coral: "bg-blue-50 text-blue-700", neutral: "bg-secondary text-gray-700" }
   return (
     <span className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-medium ${tones[tone]}`}>
       <Icon className={`h-3.5 w-3.5${tone === "coral" ? " motion-safe:animate-spin" : ""}`} aria-hidden="true" />
-      {label}
+      {ui(label)}
     </span>
   )
 }

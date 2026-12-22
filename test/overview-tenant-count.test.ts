@@ -23,7 +23,7 @@ vi.mock("react", async (original) => ({
   useEffect: () => undefined,
   useState: (initial: unknown) => [typeof initial === "function" ? initial() : initial, vi.fn()],
 }))
-vi.mock("react-router-dom", async (original) => ({ ...await original<typeof import("react-router-dom")>(), useNavigate: () => vi.fn() }))
+vi.mock("react-router-dom", async (original) => ({ ...await original<typeof import("react-router-dom")>(), useNavigate: () => vi.fn(), Link: "a" }))
 vi.mock("~/contexts/TenantContext", () => ({
   useTenants: () => state.tenants,
   useSelectedTenant: () => ({ setSelectedTenantId: vi.fn() }),
@@ -70,4 +70,14 @@ describe("Overview tenant counts", () => {
     expect(markup).not.toContain("covers")
     expect(markup).not.toContain("null")
   })
+})
+
+vi.mock("@desktop/components/SharedSetupNotice", () => ({
+  useHostedSetup: (id: string) => id === state.tenants[0]!.credentials.tenantId ? { retentionReview: { sharedDays: 30, localDays: 90 } } : undefined,
+}))
+
+it("links directly to the affected tenant's retention review", () => {
+  const markup = renderToStaticMarkup(createElement(OverviewPage))
+  expect(markup.match(/Review retention/g)).toHaveLength(1)
+  expect(markup).toContain(`tenant=${state.tenants[0]!.credentials.tenantId}#hosted-settings`)
 })

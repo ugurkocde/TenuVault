@@ -49,7 +49,7 @@
   --color-gray-200: #e4e1dd;
   --color-gray-300: #d2cec9;
   --color-gray-400: #a39e98;
-  --color-gray-500: #76716b;
+  --color-gray-500: #6e6963;
   --color-gray-600: #5c5853;
   --color-gray-700: #45423e;
   --color-gray-800: #2b2927;
@@ -82,7 +82,7 @@
   --secondary: #eeece9;
   --secondary-foreground: #161514;
   --muted: #eeece9;
-  --muted-foreground: #76716b;
+  --muted-foreground: var(--color-gray-500);
   --accent: #eeece9;
   --accent-foreground: #161514;
   --border: #e4e1dd;
@@ -116,6 +116,88 @@
   --border: #3a3734;
   --input: #3a3734;
   --ring: #f1a792;
+}
+
+/* Reserve the canvas gap on macOS and the caption button height on Windows. */
+:root[data-chrome="mac"]:not([data-fullscreen]) {
+  --tv-window-band-height: 12px;
+}
+:root[data-chrome="windows"] {
+  /* Electron supplies the overlay bounds. Keep clearance before those bounds are available. */
+  --tv-window-band-height: max(32px, env(titlebar-area-height, 0px));
+  --tv-caption-width: max(140px, calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw)));
+}
+:root:is([data-chrome="mac"]:not([data-fullscreen]), [data-chrome="windows"]) {
+  scroll-padding-top: var(--tv-window-band-height);
+}
+
+.tv-traffic-light-row,
+.tv-window-drag-band,
+.tv-activation-header { display: none; }
+
+[data-chrome="mac"]:not([data-fullscreen]) .tv-traffic-light-row {
+  display: block;
+  flex: 0 0 40px;
+  -webkit-app-region: drag;
+}
+:is([data-chrome="mac"]:not([data-fullscreen]), [data-chrome="windows"]) .tv-window-drag-band {
+  display: block;
+  position: sticky;
+  top: 0;
+  z-index: 35;
+  height: var(--tv-window-band-height);
+  background: var(--background);
+}
+.tv-window-drag-band::before {
+  content: "";
+  position: absolute;
+  inset: 0 var(--tv-caption-width, 0px) 0 0;
+  -webkit-app-region: drag;
+}
+
+:is([data-chrome="mac"]:not([data-fullscreen]), [data-chrome="windows"]) .tv-focus-header {
+  position: sticky;
+  top: 0;
+  z-index: 35;
+  background: var(--background);
+  -webkit-app-region: drag;
+}
+[data-chrome="mac"]:not([data-fullscreen]) .tv-focus-header {
+  padding-inline-start: 112px;
+  padding-top: 14px;
+}
+[data-chrome="windows"] .tv-focus-header {
+  padding-inline-end: calc(var(--tv-caption-width) + 16px);
+}
+
+[data-chrome="mac"]:not([data-fullscreen]) .tv-activation {
+  --tv-activation-header-height: 52px;
+  --tv-activation-header-left: 96px;
+}
+[data-chrome="windows"] .tv-activation {
+  --tv-activation-header-height: var(--tv-window-band-height);
+}
+:is([data-chrome="mac"]:not([data-fullscreen]), [data-chrome="windows"]) .tv-activation {
+  padding-top: calc(var(--tv-activation-header-height) + 12px);
+}
+:is([data-chrome="mac"]:not([data-fullscreen]), [data-chrome="windows"]) .tv-activation-header {
+  display: block;
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 35;
+  height: var(--tv-activation-header-height);
+  background: var(--background);
+}
+.tv-activation-header::before {
+  content: "";
+  position: absolute;
+  inset: 0 var(--tv-caption-width, 0px) 0 var(--tv-activation-header-left, 0px);
+  -webkit-app-region: drag;
+}
+
+[data-chrome] :is(.tv-focus-header, .tv-activation-header, .tv-traffic-light-row, .tv-window-drag-band)
+  :is(button, a, input, select, textarea, [role="button"], [role="menu"], [role="menuitem"]) {
+  -webkit-app-region: no-drag;
 }
 
 /* Dark mode: warm surfaces, and the coral utilities switch to lighter tints that stay readable. */
@@ -154,13 +236,35 @@
 input[type="checkbox"], input[type="radio"], progress { accent-color: var(--color-coral-600); }
 .dark input[type="checkbox"], .dark input[type="radio"], .dark progress { accent-color: var(--color-coral-400); }
 
-/* Dashboard bento tiles (src/portal/components/dashboard/tiles.tsx). The focal tile is charcoal in
-   light mode; on dark surfaces a deep coral keeps it the brightest accent of the grid. */
 /* Tenant trial card header: a soft coral wash that fades into the card surface. */
 .tv-trial-header { background: linear-gradient(120deg, var(--color-coral-50) 0%, #fff 75%); }
 .dark .tv-trial-header { background: linear-gradient(120deg, #3a2019 0%, #1c1b19 75%); }
-.dark .tv-focal-tile { background: linear-gradient(150deg, #8c3320 0%, #5c2216 100%); color: #fff; }
-.dark .tv-focal-tile .tv-ring-value { stroke: #f7cbbe; }
+/* First-backup completion banner: a calm green wash that fades into the card surface. */
+.tv-first-backup-banner {
+  background: linear-gradient(115deg, #edf9f1 0%, #f7fcf8 34%, #ffffff 74%);
+  border-color: #d6ecdd;
+}
+.dark .tv-first-backup-banner {
+  background: linear-gradient(115deg, #122d22 0%, #17231e 36%, #1c1b19 74%);
+  border-color: #214435;
+}
+.tv-first-backup-icon {
+  background-color: #dcf5e5;
+  color: #15803d;
+  box-shadow: inset 0 0 0 1px rgb(21 128 61 / 0.14);
+}
+.dark .tv-first-backup-icon {
+  background-color: #133a2d;
+  color: #86efac;
+  box-shadow: inset 0 0 0 1px rgb(134 239 172 / 0.18);
+}
+.tv-first-backup-enter { animation: run-rise 0.28s ease-out backwards; }
+@media (prefers-reduced-motion: reduce) {
+  .tv-first-backup-enter { animation: none; }
+}
+.dark .tv-focal-tile { background: #253630; color: #fff; }
+.dark .tv-focal-tile[data-below-target="true"] { background: linear-gradient(150deg, #8c3320 0%, #5c2216 100%); color: #fff; }
+.dark .tv-focal-tile[data-below-target="true"] .tv-ring-value { stroke: #f7cbbe; }
 .dark .tv-bar-track { background-color: #2a2826; }
 .dark .bg-yellow-100 { background-color: #423318; }
 
@@ -193,7 +297,7 @@ html:has([data-flow-shell]) {
   from { transform: translateX(-110%); }
   to { transform: translateX(320%); }
 }
-.run-overlay { animation: run-fade 0.18s ease-out; }
+.run-overlay { top: var(--tv-window-band-height, 0px); animation: run-fade 0.18s ease-out; }
 .run-panel { animation: run-rise 0.3s ease-out; }
 .run-indeterminate { animation: run-indeterminate 1.3s ease-in-out infinite; }
 /* backwards, not both: a transform left after the animation would make each revealed card its own
@@ -220,6 +324,19 @@ html:has([data-flow-shell]) {
    the open page drop their own hover background and sit above it; the open page keeps its fill. */
 .tv-pill { position: absolute; left: 0; top: 0; z-index: 0; width: 0; height: 0; border-radius: 9999px; pointer-events: none; opacity: 0; background: var(--secondary); transition: transform .18s cubic-bezier(0, 0, .2, 1), width .18s cubic-bezier(0, 0, .2, 1), height .18s cubic-bezier(0, 0, .2, 1), opacity .14s ease-out; }
 .tv-pill[data-shown="true"] { opacity: 1; }
+/* Keep the main destinations in view. Expanded submenus can still scroll. */
+@media (max-height: 1090px) {
+  .tv-sidebar :is(a, button).min-h-8 { min-height: 24px; padding-block: 2px; }
+  .tv-nav [id^="nav-group-"] { padding-block: 4px; }
+  .tv-nav section { padding-block: 2px; }
+}
+@media (max-height: 870px) {
+  .tv-sidebar .tv-brand { display: none; }
+  .tv-sidebar .tv-brand + div { padding-block: 6px 0; }
+  .tv-nav [id^="nav-group-"] { padding-block: 2px; }
+  [data-chrome="mac"] .tv-nav, [data-chrome="mac"] .tv-nav section { padding-block: 0; }
+}
+
 .tv-nav[data-pills="on"] [data-nav-row] { position: relative; z-index: 1; }
 .tv-nav[data-pills="on"] [data-nav-row]:not(.bg-primary) { background-color: transparent; }
 /* A row the pill is leaving has its muted label back while the pill still slides out from under it, and
@@ -330,4 +447,24 @@ html:has([data-flow-shell]) {
   .sync-link, .sync-ring, .sync-pop, .sync-check, .sync-node, .sync-step, .sync-fade, .sync-chip, .sync-beat { animation: none; transition: none; }
   .sync-link stop, .sync-fill { transition: none; }
   .sync-pulse, .sync-ring, .sync-skeleton::after { display: none; }
+}
+
+@keyframes schedule-caption-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes schedule-caption-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+.schedule-caption-out {
+  opacity: 0;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .schedule-caption-in { animation: schedule-caption-in 200ms ease-out; }
+  .schedule-caption-out { animation: schedule-caption-out 200ms ease-out; }
 }

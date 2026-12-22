@@ -1,7 +1,7 @@
 /**
  * The result note a cloud backup run leaves for the Azure watcher, and the alert it becomes.
  *
- * The watcher never opens backups or their status: backups from runbooks before 1.2.0 are sealed
+ * The result watcher never opens policy content: backups from runbooks before 1.2.0 are sealed
  * with the recovery key, which the watcher never has, and policy content stays out of its reach.
  * So the cloud backup runbook (Invoke-TenuVaultBackup.ps1) writes, after every run, one small
  * note to its own container `tenuvault-backup-results` under `cloud-backup-outcomes/`.
@@ -25,6 +25,7 @@ export interface CloudBackupOutcome {
   status: CloudOutcomeStatus
   runId: string
   backupFolder: string | null
+  profile?: string
   finishedAt: string
   totalPolicies: number | null
   failures: number
@@ -93,6 +94,7 @@ export function parseCloudOutcome(value: unknown, tenantId: string): CloudBackup
     status: note.status,
     runId: note.runId,
     backupFolder: note.backupFolder,
+    ...(typeof note.profile === "string" && /^[a-z0-9][a-z0-9-]{0,23}$/.test(note.profile) ? { profile: note.profile } : {}),
     finishedAt: new Date(note.finishedAt).toISOString(),
     totalPolicies: count(note.totalPolicies, 1_000_000),
     failures: count(note.failures, 1_000_000) ?? 0,
@@ -108,6 +110,7 @@ export function cloudOutcomeEvent(outcome: CloudBackupOutcome, tenantId: string,
     tenantName,
     status: outcome.status,
     backupFolder: outcome.backupFolder,
+    profile: outcome.profile,
     naturalKey: outcome.backupFolder ?? `run:${outcome.runId}`,
     occurredAt: outcome.finishedAt,
     totalPolicies: outcome.totalPolicies,

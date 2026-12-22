@@ -35,6 +35,7 @@ export class TokenError extends Error {}
 export interface GraphAnswer {
   code?: string
   message?: string
+  detailMessages?: string[]
 }
 
 /**
@@ -60,7 +61,7 @@ export class GraphPauseError extends Error {}
 export class GraphUnansweredError extends Error {}
 
 export class StorageError extends Error {}
-class StorageResponseError extends StorageError {
+export class StorageResponseError extends StorageError {
   constructor(message: string, readonly code: string | undefined) { super(message) }
 }
 /** A write that an immutability policy or legal hold refused, with the provider's error code. */
@@ -81,9 +82,14 @@ export class LargeStorageError extends StorageError {
  */
 export class InventoryDamagedError extends StorageError {
   readonly recoveryConflict?: boolean
-  constructor(message: string, options?: { recoveryConflict?: boolean }) {
+  readonly inventoryIncomplete?: boolean
+  readonly unreadableFiles?: number
+
+  constructor(message: string, options?: { recoveryConflict?: boolean; inventoryIncomplete?: boolean; unreadableFiles?: number }) {
     super(message)
     this.recoveryConflict = options?.recoveryConflict
+    this.inventoryIncomplete = options?.inventoryIncomplete
+    this.unreadableFiles = options?.unreadableFiles
   }
 }
 
@@ -97,10 +103,17 @@ export async function storageFailure(response: Response, account: string): Promi
     const message = /<Message>([^<]+)<\/Message>/.exec(text)?.[1]
     if (message || code === "InventoryIncomplete" || code === "BackupUnavailable" || code === "BlobQuarantined") {
       const decoded = (message ?? "Files in the backup folder could not be read.").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&amp;/g, "&")
-      const recoveryConflict = code === "BackupUnavailable" && response.headers.get("x-tenuvault-recovery-conflict") === "1"
-      return code === "InventoryIncomplete" || code === "BackupUnavailable"
-        ? new InventoryDamagedError(decoded, recoveryConflict ? { recoveryConflict: true } : undefined)
-        : new StorageError(decoded)
+      if (code === "InventoryIncomplete" || code === "BackupUnavailable") {
+        const header = response.headers.get("x-tenuvault-unreadable-files") ?? ""
+        const count = /^\d+$/.test(header) ? Number(header) : 0
+        const recoveryConflict = code === "BackupUnavailable" && response.headers.get("x-tenuvault-recovery-conflict") === "1"
+        return new InventoryDamagedError(decoded, {
+          inventoryIncomplete: code === "InventoryIncomplete",
+          recoveryConflict: recoveryConflict || undefined,
+          unreadableFiles: Number.isSafeInteger(count) && count > 0 ? count : undefined,
+        })
+      }
+      return new StorageError(decoded)
     }
     return storageError(new Response(text, { status: response.status, headers: response.headers }), account)
   }
@@ -177,6 +190,16 @@ function graphErrorMessage(status: number): string {
   return `Microsoft Graph request failed (HTTP ${status}).`
 }
 
+function nestedMessages(source: unknown): string[] {
+  if (!source || typeof source !== "object") return []
+  const { message, details, innerError } = source as Record<string, unknown>
+  return [
+    ...(typeof message === "string" ? [message] : []),
+    ...(Array.isArray(details) ? details.flatMap(nestedMessages) : []),
+    ...nestedMessages(innerError),
+  ]
+}
+
 /**
  * What a refused request's body says. Most of Graph answers `{ error: { code, message } }`; the role
  * management endpoints answer `{ errorCode, message }`; some answer an HTML page or nothing at all,
@@ -192,7 +215,9 @@ export function graphAnswer(text: string): GraphAnswer {
   if (!body || typeof body !== "object") return {}
   const { error, errorCode, message } = body as { error?: unknown; errorCode?: unknown; message?: unknown }
   const source = error && typeof error === "object" ? (error as { code?: unknown; message?: unknown }) : { code: errorCode, message }
+  const detailMessages = nestedMessages({ ...source, message: undefined })
   return {
+    ...(detailMessages.length ? { detailMessages } : {}),
     ...(typeof source.code === "string" && source.code ? { code: source.code } : {}),
     ...(typeof source.message === "string" && source.message ? { message: source.message } : {}),
   }

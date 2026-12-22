@@ -1,5 +1,6 @@
 "use client"
 
+import { UiText, useUiText } from "@desktop/lib/i18n"
 import { useState } from "react"
 import { Button } from "~/components/ui/button"
 import { Input } from "~/components/ui/input"
@@ -42,6 +43,7 @@ export interface TenantCredentials {
 }
 
 export function AddTenantModal({ open, onOpenChange, onTenantAdded }: AddTenantModalProps) {
+  const ui = useUiText()
   const [tenantId, setTenantId] = useState("")
   const [appId, setAppId] = useState("")
   const [clientSecret, setClientSecret] = useState("")
@@ -105,7 +107,7 @@ export function AddTenantModal({ open, onOpenChange, onTenantAdded }: AddTenantM
       
       // Validate the JSON structure
       if (!data.tenantId || !data.appId || !data.clientSecret) {
-        setImportError("Invalid JSON format. Required fields: tenantId, appId, clientSecret")
+        setImportError(ui("tenants.invalidJsonFormatRequiredFields"))
         setUploadedFile(null)
         return
       }
@@ -120,7 +122,7 @@ export function AddTenantModal({ open, onOpenChange, onTenantAdded }: AddTenantM
       setResourceGroupName(data.resourceGroupName || "")
       setSubscriptionId(data.subscriptionId || "")
     } catch (err) {
-      setImportError("Failed to parse JSON file. Please ensure it's a valid JSON format.")
+      setImportError(ui("tenants.failedToParseJsonFile"))
       setUploadedFile(null)
       console.error("Import error:", err)
     }
@@ -134,18 +136,18 @@ export function AddTenantModal({ open, onOpenChange, onTenantAdded }: AddTenantM
   const handleSubmit = async () => {
     // Validate required fields
     if (!tenantId || !appId || !clientSecret) {
-      setError("Please fill in all required fields")
+      setError(ui("tenants.pleaseFillInAllRequired"))
       return
     }
 
     // Validate GUIDs
     if (!validateGuid(tenantId)) {
-      setError("Invalid Tenant ID format")
+      setError(ui("tenants.invalidTenantIdFormat"))
       return
     }
 
     if (!validateGuid(appId)) {
-      setError("Invalid Application ID format")
+      setError(ui("tenants.invalidApplicationIdFormat"))
       return
     }
 
@@ -167,7 +169,7 @@ export function AddTenantModal({ open, onOpenChange, onTenantAdded }: AddTenantM
       
       // The parent will close this modal and open the resource selection modal
     } catch {
-      setError("Failed to add tenant. Please try again.")
+      setError(ui("tenants.failedToAddTenantPlease"))
     } finally {
       setIsSubmitting(false)
     }
@@ -177,9 +179,9 @@ export function AddTenantModal({ open, onOpenChange, onTenantAdded }: AddTenantM
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent className="sm:max-w-[600px] max-h-[90vh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>Add New Tenant</DialogTitle>
+          <DialogTitle>{ui("tenants.addNewTenant")}</DialogTitle>
           <DialogDescription>
-            Connect your Microsoft Intune environment
+            {ui("tenants.connectYourMicrosoftIntuneEnvironment")}
           </DialogDescription>
         </DialogHeader>
 
@@ -199,7 +201,7 @@ export function AddTenantModal({ open, onOpenChange, onTenantAdded }: AddTenantM
               {/* Recommended Badge */}
               <div className="absolute top-3 right-3">
                 <div className="bg-coral-600 text-white text-xs font-medium px-2.5 py-0.5 rounded-full">
-                  Recommended
+                  {ui("tenants.recommended")}
                 </div>
               </div>
               
@@ -209,18 +211,18 @@ export function AddTenantModal({ open, onOpenChange, onTenantAdded }: AddTenantM
                     <FileJson className="h-6 w-6 text-blue-700" />
                   </div>
                   <div>
-                    <h4 className="font-medium tracking-tight text-gray-900">Import from JSON</h4>
-                    <p className="text-xs text-gray-500">Fastest setup</p>
+                    <h4 className="font-medium tracking-tight text-gray-900">{ui("tenants.importFromJson")}</h4>
+                    <p className="text-xs text-gray-500">{ui("tenants.fastestSetup")}</p>
                   </div>
                 </div>
                 
                 <p className="text-sm text-gray-600 leading-relaxed">
-                  Use the credentials file automatically downloaded after onboarding.
+                  {ui("tenants.useTheCredentialsFileAutomatically")}
                 </p>
                 
                 <div className="flex items-center gap-2 text-xs text-blue-700">
                   <Zap className="h-3 w-3" />
-                  <span className="font-medium">Instant setup</span>
+                  <span className="font-medium">{ui("tenants.instantSetup")}</span>
                 </div>
               </div>
             </div>
@@ -241,18 +243,18 @@ export function AddTenantModal({ open, onOpenChange, onTenantAdded }: AddTenantM
                     <Settings className="h-6 w-6 text-gray-600" />
                   </div>
                   <div>
-                    <h4 className="font-medium tracking-tight text-gray-900">Manual Entry</h4>
-                    <p className="text-xs text-gray-500">Advanced setup</p>
+                    <h4 className="font-medium tracking-tight text-gray-900">{ui("tenants.manualEntry")}</h4>
+                    <p className="text-xs text-gray-500">{ui("tenants.advancedSetup")}</p>
                   </div>
                 </div>
                 
                 <p className="text-sm text-gray-600 leading-relaxed">
-                  Enter your Azure application credentials manually.
+                  {ui("tenants.enterYourAzureApplicationCredentials")}
                 </p>
                 
                 <div className="flex items-center gap-2 text-xs text-gray-500">
                   <Clock className="h-3 w-3" />
-                  <span>Manual configuration</span>
+                  <span>{ui("tenants.manualConfiguration")}</span>
                 </div>
               </div>
             </div>
@@ -289,16 +291,16 @@ export function AddTenantModal({ open, onOpenChange, onTenantAdded }: AddTenantM
                     
                     <div className="space-y-2">
                       <h4 className="font-medium tracking-tight text-gray-900">
-                        Drop your credentials file here
+                        {ui("tenants.dropYourCredentialsFileHere")}
                       </h4>
                       <p className="text-sm text-gray-500">
-                        Or click to browse and select your JSON file
+                        {ui("tenants.orClickToBrowseAnd")}
                       </p>
                     </div>
                     
                     <Button className="bg-coral-600 text-white hover:bg-coral-700">
                       <Upload className="mr-2 h-4 w-4" />
-                      Choose File
+                      {ui("tenants.chooseFile")}
                     </Button>
                   </div>
                 </div>
@@ -311,7 +313,7 @@ export function AddTenantModal({ open, onOpenChange, onTenantAdded }: AddTenantM
                         <CheckCircle className="h-5 w-5 text-green-600" />
                       </div>
                       <div className="flex-1">
-                        <p className="font-medium text-green-900">File uploaded successfully</p>
+                        <p className="font-medium text-green-900">{ui("tenants.fileUploadedSuccessfully")}</p>
                         <p className="text-sm text-green-700">{uploadedFile.name}</p>
                       </div>
                       <Button 
@@ -345,9 +347,9 @@ export function AddTenantModal({ open, onOpenChange, onTenantAdded }: AddTenantM
                   <div className="flex items-start gap-3">
                     <Info className="h-5 w-5 text-blue-700 mt-0.5" />
                     <div className="space-y-1">
-                      <p className="text-sm font-medium text-blue-900">Looking for your credentials file?</p>
+                      <p className="text-sm font-medium text-blue-900">{ui("tenants.lookingForYourCredentialsFile")}</p>
                       <p className="text-sm text-blue-700">
-                        This file was automatically downloaded after completing the onboarding wizard.                      </p>
+                        {ui("tenants.thisFileWasAutomaticallyDownloaded")}{" "}</p>
                     </div>
                   </div>
                 </div>
@@ -360,11 +362,11 @@ export function AddTenantModal({ open, onOpenChange, onTenantAdded }: AddTenantM
                 <div className="grid grid-cols-1 gap-4">
                   <div className="space-y-2">
                     <Label htmlFor="displayName" className="text-sm font-medium text-gray-700">
-                      Display Name <span className="text-gray-400">(Optional)</span>
+                      <UiText id="tenants.displayNameOptional" components={{ span: <span className="text-gray-400" /> }} />
                     </Label>
                     <Input 
                       id="displayName" 
-                      placeholder="e.g., Contoso Production"
+                      placeholder={ui("tenants.eGContosoProduction")}
                       value={displayName}
                       onChange={(e) => setDisplayName(e.target.value)}
                       className="h-11"
@@ -373,7 +375,7 @@ export function AddTenantModal({ open, onOpenChange, onTenantAdded }: AddTenantM
 
                   <div className="space-y-2">
                     <Label htmlFor="tenantId" className="text-sm font-medium text-gray-700">
-                      Tenant ID <span className="text-red-600">*</span>
+                      <UiText id="tenants.tenantId" components={{ span: <span className="text-red-600" /> }} />
                     </Label>
                     <Input 
                       id="tenantId" 
@@ -389,7 +391,7 @@ export function AddTenantModal({ open, onOpenChange, onTenantAdded }: AddTenantM
 
                   <div className="space-y-2">
                     <Label htmlFor="appId" className="text-sm font-medium text-gray-700">
-                      Application ID <span className="text-red-600">*</span>
+                      <UiText id="tenants.applicationId" components={{ span: <span className="text-red-600" /> }} />
                     </Label>
                     <Input 
                       id="appId" 
@@ -405,13 +407,13 @@ export function AddTenantModal({ open, onOpenChange, onTenantAdded }: AddTenantM
 
                   <div className="space-y-2">
                     <Label htmlFor="clientSecret" className="text-sm font-medium text-gray-700">
-                      Client Secret <span className="text-red-600">*</span>
+                      <UiText id="tenants.clientSecret" components={{ span: <span className="text-red-600" /> }} />
                     </Label>
                     <div className="relative">
                       <Input 
                         id="clientSecret" 
                         type={showSecret ? "text" : "password"}
-                        placeholder="Enter your client secret"
+                        placeholder={ui("tenants.enterYourClientSecret")}
                         value={clientSecret}
                         onChange={(e) => setClientSecret(e.target.value)}
                         className="h-11 pr-10"
@@ -444,15 +446,14 @@ export function AddTenantModal({ open, onOpenChange, onTenantAdded }: AddTenantM
           <Alert className="rounded-2xl border-transparent bg-green-50">
             <Shield className="h-4 w-4 text-green-600" />
             <AlertDescription className="text-green-800">
-              <span className="font-medium">Enterprise-grade security:</span> All credentials are encrypted 
-              and stored securely. We never access or store your tenant data.
+              <UiText id="tenants.enterpriseGradeSecurityAllCredentials" components={{ span: <span className="font-medium" /> }} />
             </AlertDescription>
           </Alert>
         </div>
 
         <DialogFooter>
           <Button variant="outline" onClick={() => handleOpenChange(false)}>
-            Cancel
+            {ui("common.cancel")}
           </Button>
           <Button 
             onClick={handleSubmit}
@@ -462,12 +463,12 @@ export function AddTenantModal({ open, onOpenChange, onTenantAdded }: AddTenantM
             {isSubmitting ? (
               <>
                 <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                Adding Tenant...
+                {ui("tenants.addingTenant")}
               </>
             ) : (
               <>
                 <Plus className="mr-2 h-4 w-4" />
-                Add Tenant
+                {ui("tenants.addTenant")}
               </>
             )}
           </Button>

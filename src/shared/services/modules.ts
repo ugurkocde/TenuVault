@@ -94,6 +94,8 @@ export interface ServiceModule {
 const intune = (family: string, folders: readonly string[], options: Parameters<typeof part>[4] = {}) =>
   part(folders, [[`${family}.Read.All`, `${family}.ReadWrite.All`]], [[`${family}.Read.All`]], [[`${family}.ReadWrite.All`]], options)
 
+export const OMA_SECRET_RESTORE_SCOPE = "DeviceManagementConfiguration.ReadWrite.All"
+
 export const MODULES: readonly ServiceModule[] = [
   {
     id: "intune",
@@ -113,21 +115,33 @@ export const MODULES: readonly ServiceModule[] = [
           "DeviceConfigurations", "ConfigurationPolicies", "GroupPolicyConfigurations", "ReusablePolicySettings", "HardwareConfigurations",
           "CompliancePolicies", "ComplianceSettingsPolicies", "CompliancePolicySettings", "EndpointSecurityIntents",
           "FeatureUpdateProfiles", "QualityUpdateProfiles", "QualityUpdatePolicies", "DriverUpdateProfiles",
-          "AssignmentFilters", "NotificationTemplates",
+          "AssignmentFilters", "NotificationTemplates", "ImportedAdmxFiles",
         ]),
       ]),
       area({ id: "apps", label: "Apps and app protection" }, [
-        intune("DeviceManagementApps", ["AppCategories", "Apps", "AppConfigurationPolicies", "ManagedAppConfigurations", "AppProtectionIOS", "AppProtectionAndroid", "AppProtectionWindows"]),
+        intune("DeviceManagementApps", [
+          "AppCategories", "Apps", "IosProvisioningProfiles", "AppConfigurationPolicies", "ManagedAppConfigurations",
+          "AppProtectionIOS", "AppProtectionAndroid", "AppProtectionWindows", "WindowsInformationProtectionMdm", "SModeSupplementalPolicies",
+        ]),
         intune("DeviceManagementConfiguration", ["PolicySets"], { backupPrecheck: true, restorePrecheck: true }),
       ]),
       area({ id: "enrollment", label: "Enrollment and branding" }, [
-        intune("DeviceManagementServiceConfig", ["EnrollmentConfigurations", "AutopilotProfiles", "AutopilotDevices", "AppleEnrollmentProfiles", "AppleAutomatedEnrollment", "AndroidEnrollmentProfiles", "TermsAndConditions", "Branding"]),
+        // Derived credential settings share the family: Microsoft documents DeviceManagementServiceConfig for them.
+        intune("DeviceManagementServiceConfig", ["EnrollmentConfigurations", "AutopilotProfiles", "AutopilotDevices", "CorporateDeviceIdentifiers", "AppleEnrollmentProfiles", "AppleAutomatedEnrollment", "AndroidEnrollmentProfiles", "TermsAndConditions", "Branding", "DerivedCredentials"]),
       ]),
       area({ id: "scripts", label: "Scripts and remediations" }, [
         intune("DeviceManagementScripts", ["PowerShellScripts", "ShellScripts", "CustomAttributeScripts", "Remediations", "ComplianceScripts"]),
       ]),
+      // Backed up as a record only and never written. The write permission declared with the family is the one the other
+      // Intune areas already ask for, so these types add no permission to any setup.
+      area({ id: "connectors", label: "Connectors and tokens" }, [
+        intune("DeviceManagementServiceConfig", [
+          "ApplePushCertificate", "VppTokens", "MobileThreatDefenseConnectors", "DeviceManagementPartners", "ComplianceManagementPartners", "RemoteAssistancePartners",
+        ]),
+        intune("DeviceManagementConfiguration", ["CertificateConnectors", "ManagedGooglePlay"]),
+      ]),
       area({ id: "roles", label: "Roles and scope tags" }, [
-        intune("DeviceManagementRBAC", ["ScopeTags", "RoleDefinitions", "MultiAdminApprovalPolicies"]),
+        intune("DeviceManagementRBAC", ["ScopeTags", "RoleDefinitions", "BuiltInRoleAssignments", "MultiAdminApprovalPolicies"]),
       ]),
       // DeviceManagementManagedDevices.ReadWrite.All can also wipe and retire devices, so setup only ever asks to read.
       // The application permission shows the managed device inventory, so the Backup Reader gets it only on request.
@@ -289,8 +303,10 @@ export function checksRestorePermission(folder: string): boolean {
   return restorePermissionEntry(folder) !== undefined
 }
 
+export const PACK_REQUIRED = "This tenant has no restore access for this service yet. Choose Add access in the restore or deployment review, then try again."
+
 export function restoreAccessGuidance(clientId?: string): string {
-  if (isTenuVaultApp(clientId)) return "This tenant has no restore access for this service yet. Choose Add access in the restore or deployment review, then try again."
+  if (isTenuVaultApp(clientId)) return PACK_REQUIRED
   if (!clientId) return `Review the restore permissions for this service. ${SERVICES_PAGE} shows how to add them.`
   return `Add it to your app registration. ${SERVICES_PAGE} shows how to add it.`
 }

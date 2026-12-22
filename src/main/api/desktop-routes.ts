@@ -1,5 +1,6 @@
 import type { BackupEngine, BackupJob } from "../backup/engine"
 import { normalizeScope, type BackupScope } from "../../shared/intune/scope"
+import { executionMetadata } from "./execution-metadata"
 import type { RouteModule } from "./host"
 import type { NextRequest } from "./next-server-shim"
 
@@ -8,6 +9,7 @@ interface BackupBody {
   appId?: string
   storageAccountName?: string
   jobId?: string
+  retryOf?: string
   scope?: BackupScope
   /** Bulk runs name every other tenant they touch; the plan guard checks each one. This route still starts one job. */
   bulk?: boolean
@@ -21,11 +23,27 @@ interface BackupBody {
  *
  * Without a scope, the tenant's saved scope applies.
  */
-export function backupRoutes(engine: BackupEngine, scopeFor: (tenantId: string) => BackupScope = () => ({ excluded: [] })): Record<string, RouteModule> {
+export function backupRoutes(engine: BackupEngine, scopeFor: (tenantId: string) => BackupScope = () => ({ excluded: [] }),
+  blocker?: (tenantId: string, storageAccount: string) => string | undefined): Record<string, RouteModule> {
   return {
     "/api/backup/start": {
       POST: async (request: NextRequest) => {
         const body = (await request.json().catch(() => ({}))) as BackupBody
+        if (typeof body?.tenantId === "string" && typeof body.storageAccountName === "string") {
+          const reason = blocker?.(body.tenantId, body.storageAccountName)
+          if (reason) return Response.json({ error: reason }, { status: 409 })
+        }
+        if (body?.retryOf !== undefined) {
+          const source = typeof body.retryOf === "string" ? engine.get(body.retryOf) : undefined
+          if (!source || typeof body.tenantId !== "string" || typeof body.storageAccountName !== "string"
+            || source.tenantId.toLowerCase() !== body.tenantId.toLowerCase()
+            || source.storageAccountName.toLowerCase() !== body.storageAccountName.toLowerCase()) {
+            return Response.json({ error: "This backup job is no longer available for this destination." }, { status: 404 })
+          }
+          const retry = engine.retryFailed(source)
+          if (!retry) return Response.json({ error: "No retry is available for this backup, or another backup is running for this tenant." }, { status: 409 })
+          return Response.json({ success: true, jobId: retry.id, status: retry.status })
+        }
         if (!body.tenantId || !body.appId || !body.storageAccountName) {
           return Response.json({ error: "Choose where to store backups for this tenant first." }, { status: 400 })
         }
@@ -38,7 +56,14 @@ export function backupRoutes(engine: BackupEngine, scopeFor: (tenantId: string) 
       POST: async (request: NextRequest) => {
         const body = (await request.json().catch(() => ({}))) as BackupBody
         const job = body.jobId ? engine.get(body.jobId) : undefined
-        if (!job) return Response.json({ error: "This backup job is no longer available." }, { status: 404 })
+        const mcp = executionMetadata.getStore()?.trigger === "mcp"
+        if (!job || (mcp && (body.tenantId?.toLowerCase() !== job.tenantId.toLowerCase() ||
+          body.storageAccountName?.toLowerCase() !== job.storageAccountName.toLowerCase()))) return Response.json({ error: "This backup job is no longer available." }, { status: 404 })
+        if (mcp) {
+          // The desktop view also carries diagnostic output, exceptions and per-item data.
+          const { jobId, status, progress, startTime, endTime, isComplete, isSuccessful, canRetryFailed } = jobStatus(job)
+          return Response.json({ jobId, status, progress, startTime, endTime, isComplete, isSuccessful, canRetryFailed })
+        }
         return Response.json(jobStatus(job))
       },
     },
@@ -47,12 +72,16 @@ export function backupRoutes(engine: BackupEngine, scopeFor: (tenantId: string) 
 
 /** Job progress as the backup progress UI expects it. */
 export function jobStatus(job: BackupJob) {
+  const throttleSeconds = job.status === "Running" && job.throttleRetryAt ? Math.ceil((job.throttleRetryAt - Date.now()) / 1000) : 0
   return {
     success: true,
     jobId: job.id,
     status: job.status,
     progress: job.progress,
-    progressMessage: job.progressMessage,
+    progressMessage: throttleSeconds > 0 ? `Throttled by Microsoft, retrying in ${throttleSeconds}s` : job.progressMessage,
+    ...(throttleSeconds > 0 && { throttleRetryInSeconds: throttleSeconds }),
+    canRetryFailed: job.canRetryFailed === true,
+    retryOf: job.retryOf,
     startTime: job.startTime,
     endTime: job.endTime,
     exception: job.exception,
