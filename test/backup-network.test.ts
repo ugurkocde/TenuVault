@@ -1,4 +1,5 @@
 import { emptyIntuneRead, withServerDate } from "./helpers"
+import { containerProperties } from "./fixtures/container-properties"
 import { createHash } from "node:crypto"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { BackupEngine, verifyStorageAccess } from "../src/main/backup/engine"
@@ -544,6 +545,8 @@ describe("backup request recovery", () => {
         signals.push(init!.signal!)
         return new Promise(() => {})
       }
+      const properties = containerProperties(url, init?.method)
+      if (properties) return properties
       if (init?.method === "GET" && url.search) {
         const entries = url.searchParams.get("delimiter") === "/"
           ? `<BlobPrefix><Name>${oldPrefix}</Name></BlobPrefix>`
