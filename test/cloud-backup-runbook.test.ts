@@ -1192,6 +1192,10 @@ describe("Secondary cloud backup copies", () => {
     expect(run("former-primary").output.join("\n")).toContain("Remove-AzRoleAssignment -ObjectId '00000000-0000-0000-0000-00000000aaaa' -RoleDefinitionId 'former-writer-role'")
     expect(run("default").output.join("\n")).not.toContain("Remove-AzRoleAssignment")
     expect(run("saved-is-primary")).toMatchObject({ error: expect.stringContaining("would now be the primary storage account"), actions: [] })
+    // A rerun without the secondary parameters checks the saved container and gives a new identity access.
+    expect(run("saved-public")).toMatchObject({ error: expect.stringContaining("allows anonymous access"), actions: [] })
+    expect(run("saved-new-identity")).toMatchObject({ error: null, secondaryPrincipals: ["00000000-0000-0000-0000-00000000bbbb"] })
+    expect(run("saved-new-identity").writes).not.toContain("TenuVaultSecondaryStorage-11111111")
     // The first listing failed, so setup went on and says so at the end.
     expect(run("saved-is-primary-unread").error).toBeNull()
     expect(run("saved-is-primary-unread").output.join("\n")).toContain("so every second copy will fail")

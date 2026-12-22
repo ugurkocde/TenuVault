@@ -219,6 +219,25 @@ describe("the webhook channel dialog", () => {
     expect(button(dialog(), "Save channel").disabled).toBe(false)
   })
 
+  it("drops a typed signing key when the removal of the stored secret is taken back", async () => {
+    state.status = { ...empty, channels: [{ ...legacyWebhook, headerName: "X-Key", signRequests: false }] }
+    const container = await render(ChannelsTab)
+    act(() => button(container, "Edit").click())
+    const box = (text: string) => [...dialog().querySelectorAll('input[type="checkbox"]')].find((input) => input.parentElement?.textContent?.startsWith(text)) as HTMLInputElement
+    act(() => box("Sign requests").click())
+    // A key typed for signing is never left as a header secret, whichever way signing goes off.
+    setValue(labelled("Secret value"), "signing-key")
+    act(() => box("Sign requests").click())
+    expect(labelled("Secret value").value).toBe("")
+    act(() => box("Sign requests").click())
+    setValue(labelled("Secret value"), "signing-key")
+    act(() => box("Remove the stored secret").click())
+    act(() => box("Remove the stored secret").click())
+    // The channel sends its secret in a header again, so the key typed for signing must not be left.
+    expect(box("Sign requests").checked).toBe(false)
+    expect(labelled("Secret value").value).toBe("")
+  })
+
   it("keeps the own header name of an Elastic channel when coming back to it", async () => {
     state.status = { ...empty, channels: [{ ...legacyWebhook, preset: "elastic-agent", format: "flat-json", headerName: "X-Own" }] }
     const container = await render(ChannelsTab)

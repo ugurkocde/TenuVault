@@ -7,7 +7,8 @@ import type { ChannelRecord } from "../src/main/features/notifications/model"
 import type { SyslogSendResult, SyslogTarget } from "../src/main/features/notifications/syslog"
 import { localFindings, normalizeWatcherDeployPlan } from "../src/main/features/notifications/watcher-deploy/preflight"
 import { backupEvent } from "../src/shared/notifications/envelope"
-import { emit, flushNotificationOutboxes, tick } from "../src/main/features/notifications/service"
+import { TenantRecords } from "../src/main/features/records"
+import { emit, flushNotificationOutboxes, saveAuditWatch, tick } from "../src/main/features/notifications/service"
 import { DOMAINS } from "../src/main/features/domains"
 import { call, fakeDeps, TENANT_A, TENANT_B } from "./feature-helpers"
 
@@ -375,6 +376,35 @@ describe("Azure watcher and syslog channels", () => {
     expect(writes).toBeLessThan(10)
   })
 
+  it("leaves the event being sent to its sender when another flush runs after the collector was removed", async () => {
+    const w = world()
+    let release: (result: SyslogSendResult) => void = () => undefined
+    w.deps.syslog!.send = () => new Promise((resolve) => { release = resolve })
+    const syslog = (await addSyslog(w)).body.channel
+    const ids = pileUp(w, syslog, 3)
+    const flushed = flushOutbox(w.deps, TENANT_A)
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    await call(w.routes, PATH, { tenantId: TENANT_A, action: "revoke-channel", channelId: syslog.id })
+    expect(await flushOutbox(w.deps, TENANT_A, { background: true })).toEqual({ sent: 0, failed: 2 })
+    expect(outboxOf(w.deps, TENANT_A).find((entry) => entry.id === ids[0])!.state).toBe("pending")
+    release({ ok: true, address: "198.51.99.7", bytes: 1 })
+    expect(await flushed).toEqual({ sent: 1, failed: 0 })
+    expect(outboxOf(w.deps, TENANT_A).map((entry) => entry.state).sort()).toEqual(["failed", "failed", "sent"])
+  })
+
+  it("writes nothing when the app starts again with a syslog channel", async () => {
+    const w = world()
+    const channel = (await addSyslog(w, { caPem: CA })).body.channel
+    await call(w.routes, PATH, { tenantId: TENANT_A, action: "update-channel", channelId: channel.id, clearCa: true })
+    const store = (w.deps.records as any).store
+    new TenantRecords(store)
+    let writes = 0
+    const save = store.set.bind(store)
+    store.set = (...args: unknown[]) => { writes++; return save(...args) }
+    new TenantRecords(store)
+    expect(writes).toBe(0)
+  })
+
   it("keeps no CA certificate in the history of a channel", async () => {
     const w = world()
     const channel = (await addSyslog(w, { caPem: CA })).body.channel
@@ -469,6 +499,14 @@ describe("Azure watcher and syslog channels", () => {
     expect(exported.status).toBe(200)
     expect(exported.body.document.alerts).toEqual([])
     expect(exported.body.skipped).toEqual(["Only syslog"])
+  })
+
+  it("tells the watcher setup about syslog after a paused watcher too", async () => {
+    const w = world()
+    const syslog = (await addSyslog(w)).body.channel
+    await call(w.routes, PATH, { tenantId: TENANT_A, action: "add-rule", title: "SIEM", eventTypes: ["intune.change"], minSeverity: "info", channelIds: [syslog.id] })
+    saveAuditWatch(w.deps, TENANT_A, { watcherAlertsSync: { auto: false, paused: true, pushedAt: null, pushedHash: null, error: null, errorAt: null } } as any, { actor: null, reason: "test" })
+    expect(localFindings(w.deps, TENANT_A, normalizeWatcherDeployPlan(w.deps, TENANT_A, {}))).toContainEqual(expect.objectContaining({ code: "syslog-desktop-only" }))
   })
 
   it("tells the watcher setup that syslog stays on this computer", async () => {
