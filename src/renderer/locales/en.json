@@ -3844,7 +3844,7 @@
       "tenuvaultCouldNotVerifyThe": "TenuVault could not verify the time with Microsoft ({{1}}). Old backups were kept.",
       "tenuvaultCouldNotVerifyTheTime": "TenuVault could not verify the time with Microsoft. Old backups were kept.",
       "tenuvaultExecutableSha256": "TenuVault executable SHA-256: ",
-      "tenuvaultKeptBackupsBecauseA": "TenuVault kept backups because a backup container has a time-based retention policy whose length could not be read. Give the admin group the Reader role on the storage account.",
+      "tenuvaultKeptBackupsBecauseA": "TenuVault kept backups because a backup container has a time-based retention policy whose length could not be read. Check that the admin group has the Reader role on the storage account, then run another backup.",
       "tenuvaultKeptBackupsBecauseAzure": "TenuVault kept backups because Azure did not report the protection of every file in a readable form.",
       "theArchiveChangedSinceReview": "The archive changed since review",
       "theArchiveDownloadHasNo": "The archive download has no content",

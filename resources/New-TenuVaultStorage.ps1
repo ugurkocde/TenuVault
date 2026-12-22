@@ -570,7 +570,6 @@ if ($BackupReaderAppId -and -not $Immutable) {
         $prefixes = @($filters.PrefixMatch | Where-Object { $_ })
         $coversFirst = $prefixes -ccontains "intune-backups/"
         $coversLarge = $prefixes -ccontains "intune-backups-large/"
-        # Earlier versions of this script covered only the first container.
         $ownFilters = $coversFirst -and $prefixes.Count -eq $(if ($coversLarge) { 2 } else { 1 }) -and
             ($filters.BlobTypes -join ",") -eq "blockBlob" -and -not @($filters.BlobIndexMatch | Where-Object { $_ }).Count
         if (-not $current.Enabled) {
@@ -583,11 +582,15 @@ if ($BackupReaderAppId -and -not $Immutable) {
             # Someone can have chosen a longer period before. Only an explicit -VersionRetentionDays shortens it.
             if (-not $PSBoundParameters.ContainsKey("VersionRetentionDays")) { $previousVersionDays = [Math]::Max($previousVersionDays, [int]$delete.DaysAfterCreationGreaterThan) }
             $versionRuleText = "lifecycle rule for previous backup versions older than $previousVersionDays days"
-            $needsLarge = -not $coversLarge
-            if (($delete.DaysAfterCreationGreaterThan -ne $previousVersionDays -or $needsLarge) -and
+            # A rule for the first container alone comes from an earlier version of this script or from an administrator who
+            # wants to keep the versions of large backups, so its scope is not widened here.
+            if (-not $coversLarge) {
+                $versionRuleText += ", only in intune-backups"
+                Write-Warning "The lifecycle rule '$ruleName' covers only intune-backups. To remove previous versions of large backups as well, add the prefix intune-backups-large/ to it in Azure."
+            }
+            if ($delete.DaysAfterCreationGreaterThan -ne $previousVersionDays -and
                 $PSCmdlet.ShouldProcess($StorageAccountName, "Make previous blob versions eligible for cleanup after $previousVersionDays days")) {
                 $delete.DaysAfterCreationGreaterThan = $previousVersionDays
-                if ($needsLarge) { $filters.PrefixMatch = @("intune-backups/", "intune-backups-large/") }
                 Set-TenuVaultLifecycleRules $rules $policy.Rules
             }
         }

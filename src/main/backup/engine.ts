@@ -3442,7 +3442,7 @@ export class BackupEngine {
         writeOnce("TenuVault kept backups because Azure did not report the protection of every file in a readable form.")
       }
       if (unknownContainerPolicy) {
-        writeOnce("TenuVault kept backups because a backup container has a time-based retention policy whose length could not be read. Give the admin group the Reader role on the storage account.")
+        writeOnce("TenuVault kept backups because a backup container has a time-based retention policy whose length could not be read. Check that the admin group has the Reader role on the storage account, then run another backup.")
       }
       if (unowned > 0) this.write(job, `Kept ${unowned} older backup${unowned === 1 ? "" : "s"} not recorded as this tenant's (another tenant's, without readable metadata, or from an earlier version in a container another tenant also uses).`, "info")
       return warnings
