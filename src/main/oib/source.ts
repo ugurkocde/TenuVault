@@ -629,7 +629,7 @@ export async function oibReleases(): Promise<{ releases: OibRelease[]; warning?:
     return {
       releases: (Object.keys(OIB_PLATFORMS) as OibPlatform[]).filter((platform) => platformStatus(value, platform) === "available").map((platform) => {
         const { commit, tag } = defaultSelection(value, platform)
-        const publishedAt = tag ? value.releases.find((release) => release.tag === tag)?.releaseDate : value.main.committedAt
+        const publishedAt = tag ? value.releases.find((release) => release.tag === tag)?.releaseDate : undefined
         return { platform, tag: tag ?? `main @ ${commit.slice(0, 7)}`, commit, reference: oibReference(platform, commit, tag), ...(publishedAt ? { publishedAt } : {}) }
       }),
       ...(value.warning ? { warning: value.warning } : {}),
