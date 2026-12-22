@@ -219,10 +219,12 @@ try {
             Invoke-Failing @{ WebhookHeaderName = "Authorization" }
             Invoke-Failing @{ WebhookUrl = "https://b.example.test/"; WebhookPreset = "datadog"; WebhookSecret = "" }
             Invoke-Failing @{ WebhookUrl = "https://b.example.test/"; WebhookPreset = "sumo"; WebhookSecret = "x" }
+            Invoke-Failing @{ WebhookUrl = "https://b.example.test/"; WebhookPreset = "elastic-agent"; WebhookSecret = "to$([char]0x212a)en" }
+            Invoke-Failing @{ WebhookUrl = "https://b.example.test/"; WebhookHeaderName = "X-Key"; WebhookSecret = "line`nbreak" }
             $global:TvFailVariable = "TenuVaultWebhook"
             Invoke-Failing @{ WebhookUrl = "https://b.example.test/"; WebhookSecret = "two" }
             $global:TvFailVariable = $null
-            Invoke-Setup @{ WebhookUrl = "https://b.example.test/"; WebhookSecret = "signing-key" }
+            Invoke-Setup @{ WebhookUrl = "https://b.example.test/"; WebhookSecret = "signing-k$([char]0xe9)y" }
             Invoke-Setup @{ WebhookUrl = "https://c.example.test/"; WebhookPreset = "sumo" }
             Invoke-Setup @{ Remove = $true }
         }

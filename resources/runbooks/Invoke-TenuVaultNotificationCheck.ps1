@@ -2857,7 +2857,7 @@ function Get-TvWebhookHeaders {
         if ($HeaderName -cnotmatch '^[A-Za-z0-9-]{1,64}\z' -or $forbidden -contains $HeaderName.ToLowerInvariant()) {
             throw "TenuVaultWebhookHeaderName '$(Get-TvClean $HeaderName 64)' is not an allowed header name."
         }
-        if ($Secret -match '[^\x20-\x7e]') { throw (New-TvHttpError $script:TvSecretDoesNotFit 400 $null) }
+        if ($Secret -cmatch '[^\x20-\x7e]') { throw (New-TvHttpError $script:TvSecretDoesNotFit 400 $null) }
         $headers[$HeaderName] = Get-TvSecretHeaderValue -Preset $Preset -Secret $Secret
     } else {
         $hmac = [Security.Cryptography.HMACSHA256]::new([Text.Encoding]::UTF8.GetBytes($Secret))
