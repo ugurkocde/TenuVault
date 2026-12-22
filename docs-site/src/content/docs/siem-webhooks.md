@@ -29,7 +29,7 @@ Use the raw endpoint, which takes the whole body as one event. The default JSON 
 
 Turn indexer acknowledgment off for this token. TenuVault does not ask Splunk later whether an event was indexed.
 
-Splunk cuts long events, by default after 10,000 bytes, and a cut event is no longer valid JSON. An alert with twenty changes can be longer. Raise `TRUNCATE` for the source type in `props.conf`, for example to `200000`.
+Splunk cuts long events, by default after 10,000 bytes, and a cut event is no longer valid JSON. An alert with twenty changes can be longer. Raise `TRUNCATE` for the source type in `props.conf`, for example to `1000000`. That covers every event TenuVault can send.
 
 Splunk does not remove duplicates by itself. Delivery from TenuVault is at least once, so search on `eventId` and keep one row per value.
 
@@ -41,6 +41,8 @@ Splunk does not remove duplicates by itself. Delivery from TenuVault is at least
 The URL is the credential. Anyone who has it can write to the source, so keep it out of tickets and chat. TenuVault never shows the URL again after you save the channel. Edit the channel and paste a new URL to replace it.
 
 Remove duplicates by `eventId` in your searches. Unless you have a field extraction rule, read the field first: `| json "eventId" as eventId`.
+
+If you use Sumo Logic Cloud SIEM, turn on **Forward to SIEM** on the source and check that the test event arrives there as well.
 
 ## Elastic Agent
 
@@ -73,17 +75,17 @@ Every post is one JSON object on a single line.
 | `source` | `desktop` or `azure-watcher` |
 | `test` | `true` only on a test delivery |
 
-An event holds at most 20 items and 20 details, with limited text lengths. Twenty changes with a few settings each come to about 10 KB, and the largest possible event stays under 250 KB.
+An event holds at most 20 items and 20 details, with limited text lengths. Twenty changes with a few settings each come to about 10 KB, and no event is larger than 1 MB.
 
 ## If a delivery fails
 
 A failed **Send test** shows its result on the channel under **Channels**. It is tried once. Fix the channel and select **Send test** again.
 
-Alerts from the desktop app are listed under **Deliveries** with their attempts and the last error, which names the HTTP status. TenuVault tries an alert up to five times with growing pauses when the destination does not answer, times out or returns a server error. A `429` answer only delays it and does not count. Other client errors such as `401` or `403` end it at once, because the token or header is wrong. Select **Retry** after you fix the channel.
+Alerts from the desktop app are listed under **Deliveries** with their attempts and the last error, which names the HTTP status. TenuVault tries an alert up to five times with growing pauses when the destination does not answer, times out, or returns `408` or a server error. A `429` answer only delays it and does not count. Any other client error ends it at once. Select **Retry** after you fix the channel.
 
 Alerts from the Azure watcher are not listed there. Its status on the **Alerts** page and the job output in Azure Automation show failed deliveries.
 
-* `400` with `Data channel is missing` from Splunk: add `channel=<GUID>` to the URL.
+* `400` from Splunk: check that the URL has `channel=<GUID>`. Splunk calls this error `Data channel is missing`; TenuVault shows only the status.
 * `401` or `403` from Splunk: the token is wrong, disabled, or the **Secret value** is missing the `Splunk ` prefix.
 * `404` from Splunk: the path is wrong. It must end in `/services/collector/raw`.
 * A certificate error: the receiver's certificate must be valid for the host name you entered and issued by an authority the sender trusts. The desktop app uses the certificates of the operating system. The Azure watcher needs a publicly trusted certificate.

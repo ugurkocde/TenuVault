@@ -28,38 +28,43 @@ function world() {
   return { deps, routes: routes(deps), posts }
 }
 
-/** One request as it leaves the app, with everything a recipe relies on. */
-function request({ url, init }: { url: string; init: RequestInit }) {
-  const body = String(init.body)
-  return {
-    url,
-    method: init.method,
-    redirect: init.redirect,
-    headers: Object.fromEntries(Object.entries(init.headers as Record<string, string>).map(([name, value]) => [name.toLowerCase(), value])),
-    lines: body.split(/\r\n|\r|\n/).length,
-    event: JSON.parse(body),
-  }
-}
+/** One request as it leaves the app: everything a receiver sees, with the raw body. */
+const request = ({ url, init }: { url: string; init: RequestInit }) => ({
+  url,
+  method: init.method,
+  redirect: init.redirect,
+  headers: Object.fromEntries(Object.entries(init.headers as Record<string, string>).map(([name, value]) => [name.toLowerCase(), value])),
+  body: init.body,
+})
+
+// The bytes a receiver gets, written out. A renamed, missing or added field fails here and has to be documented.
+const ALERT_ID = "8cce66c33407a3f5a86abbd266586f01818a0dedb1138f41022ac5be541d1e51"
+const ALERT_BODY = '{"details":[{"label":"Changes","value":"1"}],"eventId":"8cce66c33407a3f5a86abbd266586f01818a0dedb1138f41022ac5be541d1e51","items":[{"at":"2026-11-30T12:00:00.000Z","change":{"auditId":"audit-1","category":"DeviceConfiguration","changeType":"updated","resourceId":"policy-1","resourceName":"Baseline \\"A\\"","resourceType":"DeviceConfiguration","settings":["passwordRequired"]},"detail":"Updated","title":"Baseline \\"A\\""}],"moreCount":0,"occurredAt":"2026-11-30T12:00:00.000Z","schema":"tenuvault.notification/v1","severity":"warning","source":"desktop","summary":"One policy was updated.","tenant":{"id":"11111111-1111-1111-1111-111111111111","name":"Contoso"},"title":"1 Intune change","type":"intune.change"}'
+const TEST_ID = "481d324b7ddcfa58a17df29f36dd5a6a3c9f6a90b5c11157f2afff1913bf6867"
+const TEST_BODY = '{"details":[{"label":"Channel","value":"SIEM"}],"eventId":"481d324b7ddcfa58a17df29f36dd5a6a3c9f6a90b5c11157f2afff1913bf6867","items":[],"moreCount":0,"occurredAt":"2026-11-30T12:00:00.000Z","schema":"tenuvault.notification/v1","severity":"info","source":"desktop","summary":"This is a test of the \\"SIEM\\" notification channel. No backup or policy needs attention.","tenant":{"id":"11111111-1111-1111-1111-111111111111","name":"Tenant 1111"},"test":true,"title":"TenuVault test notification","type":"test"}'
 
 /** The channel of a recipe, its test request and a real alert delivered through the outbox. */
 async function send(extra: Record<string, unknown>) {
   const w = world()
-  const created = await call(w.routes, PATH, { tenantId: TENANT_A, action: "add-channel", kind: "webhook", ...extra })
+  const created = await call(w.routes, PATH, { tenantId: TENANT_A, action: "add-channel", kind: "webhook", title: "SIEM", ...extra })
   expect(created.status).toBe(200)
   const tested = await call(w.routes, PATH, { tenantId: TENANT_A, action: "test-channel", channelId: created.body.channel.id })
   expect(tested.body.delivery.ok).toBe(true)
-  const alert = buildEnvelope({ type: "backup.failed", severity: "critical", tenantId: TENANT_A, tenantName: "Contoso", occurredAt: NOW.toISOString(), naturalKey: "backup-2026-11-30", title: "Backup failed", summary: "The backup stopped.", details: [{ label: "Result", value: "Failed" }], source: "desktop" })
+  const alert = buildEnvelope({
+    type: "intune.change", severity: "warning", tenantId: TENANT_A, tenantName: "Contoso", occurredAt: NOW.toISOString(), naturalKey: "recipes",
+    title: "1 Intune change", summary: "One policy was updated.", details: [{ label: "Changes", value: "1" }],
+    items: [{ title: "Baseline \"A\"", detail: "Updated", at: NOW.toISOString(), change: { auditId: "audit-1", changeType: "updated", category: "DeviceConfiguration", resourceId: "policy-1", resourceName: "Baseline \"A\"", resourceType: "DeviceConfiguration", settings: ["passwordRequired"], settingsMore: 0 } }],
+    source: "desktop",
+  })
   expect(await emit(w.deps, TENANT_A, alert, { channelIds: [created.body.channel.id] })).toBe(1)
   expect(w.posts).toHaveLength(2)
-  return { channel: created.body.channel, test: request(w.posts[0]!), alert: request(w.posts[1]!), body: String(w.posts[1]!.init.body), envelope: alert }
+  return { channel: created.body.channel, test: request(w.posts[0]!), alert: request(w.posts[1]!) }
 }
 
-/** The whole expected request of a recipe. Anything added, dropped or renamed fails here. */
-const expected = (url: string, headers: Record<string, string>, event: { eventId: string }) => ({
-  url, method: "POST", redirect: "error", lines: 1, event,
-  headers: { "content-type": "application/json", "x-tenuvault-event-id": event.eventId, ...headers },
+/** The whole expected request of a recipe. */
+const expected = (url: string, headers: Record<string, string>, id: string, body: string) => ({
+  url, method: "POST", redirect: "error", headers: { "content-type": "application/json", "x-tenuvault-event-id": id, ...headers }, body,
 })
-const TEST_EVENT = { schema: "tenuvault.notification/v1", type: "test", test: true, source: "desktop", tenant: expect.objectContaining({ id: TENANT_A }) }
 
 describe("SIEM recipes on the existing webhook channel", () => {
   it.each([
@@ -69,9 +74,8 @@ describe("SIEM recipes on the existing webhook channel", () => {
   ])("%s: the exact request of a test and of an alert", async (_name, url, headerName, headerValue) => {
     const sent = await send({ url, headerName, headerValue })
     const secret: Record<string, string> = headerName ? { [headerName.toLowerCase()]: headerValue! } : {}
-    expect(sent.alert).toEqual(expected(url, secret, sent.envelope))
-    expect(sent.test).toEqual(expected(url, secret, { ...sent.test.event, eventId: expect.any(String) }))
-    expect(sent.test.event).toMatchObject(TEST_EVENT)
+    expect(sent.alert).toEqual(expected(url, secret, ALERT_ID, ALERT_BODY))
+    expect(sent.test).toEqual(expected(url, secret, TEST_ID, TEST_BODY))
     // The saved channel never shows the token, the path or the query.
     const shown = JSON.stringify(sent.channel)
     expect(shown).not.toContain(new URL(url).pathname)
@@ -82,9 +86,9 @@ describe("SIEM recipes on the existing webhook channel", () => {
     const url = "https://elastic-agent.example.com:8080/tenuvault"
     // Signing never puts the secret on the wire, so it also wins over a header name.
     for (const headerName of [undefined, "X-Elastic-Secret"]) {
-      const { alert, body, envelope } = await send({ url, headerName, headerValue: "shared-secret", signRequests: true })
+      const { alert } = await send({ url, headerName, headerValue: "shared-secret", signRequests: true })
       const timestamp = String(Math.floor(NOW.getTime() / 1000))
-      expect(alert).toEqual(expected(url, { "x-tenuvault-timestamp": timestamp, "x-tenuvault-signature": signBody("shared-secret", Number(timestamp), body) }, envelope))
+      expect(alert).toEqual(expected(url, { "x-tenuvault-timestamp": timestamp, "x-tenuvault-signature": signBody("shared-secret", Number(timestamp), ALERT_BODY) }, ALERT_ID, ALERT_BODY))
     }
   })
 
@@ -119,29 +123,21 @@ describe("SIEM recipes on the existing webhook channel", () => {
     }
   })
 
-  it("keeps a worst-case event under the 250 KB the page names", () => {
-    const long = (n: number) => "語".repeat(n)
+  it("cannot build an event over the 1 MB the page names", () => {
+    // Lone surrogates are the longest a character can get in JSON: six bytes each.
+    const long = (n: number) => "\ud800".repeat(n)
     const envelope = buildEnvelope({
-      type: "intune.change",
-      severity: "warning",
-      tenantId: TENANT_A,
-      tenantName: long(300),
-      occurredAt: NOW.toISOString(),
-      naturalKey: "worst-case",
-      title: long(400),
-      summary: long(2000),
-      details: Array.from({ length: 40 }, (_, index) => ({ label: long(200), value: long(1000) + index })),
-      items: Array.from({ length: 40 }, (_, index) => ({
-        title: long(500),
-        detail: long(500),
-        actor: long(300),
-        at: NOW.toISOString(),
-        change: { auditId: `audit-${index}`, changeType: "updated", category: "DeviceConfiguration", resourceId: TENANT_A, resourceName: long(300), resourceType: long(300), settings: Array.from({ length: 40 }, () => long(300)), settingsMore: 99 },
+      type: "intune.change", severity: "warning", tenantId: TENANT_A, tenantName: long(5000), occurredAt: NOW.toISOString(), naturalKey: "worst-case",
+      title: long(5000), summary: long(5000), source: "desktop",
+      details: Array.from({ length: 40 }, () => ({ label: long(5000), value: long(5000) })),
+      items: Array.from({ length: 40 }, () => ({
+        title: long(5000), detail: long(5000), actor: long(5000), at: NOW.toISOString(),
+        change: { auditId: long(5000), changeType: "updated", category: long(5000), resourceId: long(5000), resourceName: long(5000), resourceType: long(5000), settings: Array.from({ length: 40 }, () => long(5000)), settingsMore: 99 },
       })),
-      source: "desktop",
     })
     const bytes = Buffer.byteLength(canonicalJson(envelope))
-    expect(bytes).toBeLessThan(250_000)
+    expect(bytes).toBeGreaterThan(300_000)
+    expect(bytes).toBeLessThan(1_000_000)
     expect(envelope.items).toHaveLength(20)
     expect(envelope.details).toHaveLength(20)
   })
