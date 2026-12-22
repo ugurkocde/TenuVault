@@ -1,9 +1,10 @@
+import { execFileSync } from "node:child_process"
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import {
-  mcpBackupPathForClientFile, mcpMergeJsonServerEntry, mcpMergeJsoncServerEntry,
+  writeOwnerOnly, mcpBackupPathForClientFile, mcpMergeJsonServerEntry, mcpMergeJsoncServerEntry,
   mcpReadJsonServerEntry, mcpReadJsoncServerEntry, mcpReadTomlServerEntry,
   mcpRemoveJsonServerEntry, mcpRemoveJsoncServerEntry, mcpRemoveTomlServerEntry,
   mcpUpsertTomlServerEntry, type McpClientServerEntry,
@@ -20,6 +21,22 @@ function file(name: string, content?: string): string {
   if (content !== undefined) writeFileSync(path, content)
   return path
 }
+
+it("replaces a recovery export with a private file and leaves no previous key alongside it", () => {
+  const path = file("recovery.txt", "old")
+  writeOwnerOnly(path, Buffer.from("replacement"))
+  expect(readFileSync(path, "utf8")).toBe("replacement")
+  expect(existsSync(mcpBackupPathForClientFile(path))).toBe(false)
+  if (process.platform !== "win32") expect(statSync(path).mode & 0o777).toBe(0o600)
+  else execFileSync("powershell.exe", ["-NoProfile", "-Command", `
+    $acl = Get-Acl -LiteralPath $env:TEST_EXPORT
+    $allowed = @([Security.Principal.WindowsIdentity]::GetCurrent().User.Value,'S-1-5-18')
+    if (!$acl.AreAccessRulesProtected) { throw 'Unexpected inheritance' }
+    foreach ($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])) {
+      if ($rule.IdentityReference.Value -notin $allowed) { throw 'Unexpected file access' }
+    }
+  `], { env: { ...process.env, TEST_EXPORT: path } })
+})
 
 describe("strict JSON client files", () => {
   it("merges our server entry and keeps other servers", () => {

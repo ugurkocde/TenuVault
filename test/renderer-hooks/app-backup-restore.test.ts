@@ -134,7 +134,7 @@ describe("restore into another tenant on the destination's plan", () => {
     api.restore.mockResolvedValue({ appId: "44444444-4444-4444-4444-444444444444", tenantId: tenant, name: "Finance (restored)", contentVersion: "1", sourceId: source.id })
     await mount()
     expect((document.querySelector("select") as HTMLSelectElement).value).toBe(tenant)
-    expect(options()).toEqual(["Choose a connected tenant…", "Source (source tenant)", "Destination (Pro)"])
+    expect(options()).toEqual(["Choose a connected tenant…", "Source (source tenant)", "Destination (requires Pro)"])
     expect(document.body.textContent).not.toContain(note)
     await confirm(); await act(async () => button("Restore unassigned app").click())
     expect(api.restore).toHaveBeenCalledWith(tenant, expect.any(String), source.id, tenant, "Finance (restored)", review.settingsHash)
@@ -147,7 +147,7 @@ describe("restore into another tenant on the destination's plan", () => {
   ] as const)("shows the plan note and blocks a restore into another tenant on %s", async (_label, destination, keyPlan) => {
     license.status = statusWith(destination(), keyPlan)
     await mount(); await selectTarget()
-    expect(options()).toContain("Destination (Pro)")
+    expect(options()).toContain("Destination (requires Pro)")
     expect(document.body.textContent).toContain(note)
     // The existing Pro prompt of plan notes; outside a router it offers the plans or the checkout.
     expect([...document.querySelectorAll("button")].some(b => ["See plans", "Buy Pro"].includes(b.textContent?.trim() ?? ""))).toBe(true)
@@ -171,7 +171,7 @@ describe("restore into another tenant on the destination's plan", () => {
     api.accounts.mockResolvedValue([{ tenantId: upper.toLowerCase() }])
     await mount(upper)
     expect((document.querySelector("select") as HTMLSelectElement).value).toBe(upper.toLowerCase())
-    expect(options()).toEqual(["Choose a connected tenant…", "Source (source tenant)", "Destination (Pro)"])
+    expect(options()).toEqual(["Choose a connected tenant…", "Source (source tenant)", "Destination (requires Pro)"])
     expect(document.body.textContent).not.toContain(note)
     await confirm(); await act(async () => button("Restore unassigned app").click())
     expect(api.restore).toHaveBeenCalledWith(upper.toLowerCase(), expect.any(String), source.id, upper.toLowerCase(), "Finance (restored)", review.settingsHash)

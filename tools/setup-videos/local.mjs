@@ -31,6 +31,9 @@ const MANIFEST = join(REPO, "docs-site/src/data/walkthroughs.json")
 const KEYCHAIN_SERVICE = "tenuvault-setup-videos"
 const AZURE_SECRETS = ["AZURE_RECORDER_CLIENT_ID", "AZURE_RECORDER_CLIENT_SECRET", "AZURE_RECORDER_TENANT_ID", "AZURE_RECORDER_SUBSCRIPTION_ID"]
 const BLOB_SECRET = "BLOB_READ_WRITE_TOKEN"
+// Live desktop scenarios sign the built app in to the lab tenant as a dedicated lab admin.
+const LAB_SECRETS = ["AZURE_RECORDER_CLIENT_ID", "AZURE_RECORDER_CLIENT_SECRET", "AZURE_RECORDER_TENANT_ID", "TV_VIDEO_ADMIN_UPN", "TV_VIDEO_ADMIN_PASSWORD"]
+const LAB_OPTIONAL_SECRETS = ["AZURE_RECORDER_SUBSCRIPTION_ID", "TV_VIDEO_LICENSE_KEY", "TV_VIDEO_CLIENT_ID", "TV_VIDEO_INSTALL_ID"]
 // Landlock is unavailable under Rosetta, so the container always matches the host architecture.
 const PLATFORM = process.arch === "arm64" ? "linux/arm64" : "linux/amd64"
 const DOCKER_CANDIDATES = ["docker", "/Applications/OrbStack.app/Contents/MacOS/xbin/docker", `${process.env.HOME}/.orbstack/bin/docker`, "/usr/local/bin/docker"]
@@ -86,10 +89,26 @@ function runContainer(args, { output, env = {} } = {}) {
   return result.status ?? 1
 }
 
-function record(ids) {
+async function record(ids) {
   if (!ids.length) fail("Name the scenarios to record, for example: local.mjs record FV-04 FV-05")
   for (const id of ids) if (!/^FV-\d{2}$/.test(id)) fail(`Invalid scenario ID: ${id}`)
   const env = {}
+  const { findScenarioEntry } = await import("./scenarios/registry.mjs")
+  if (ids.some(id => findScenarioEntry(id)?.spec.liveAdapter === "tenuvault-lab")) {
+    for (const name of LAB_SECRETS) {
+      const value = keychain(name)
+      if (!value) fail(`Live lab scenarios need ${name} in the keychain service ${KEYCHAIN_SERVICE}.`)
+      env[name] = value
+    }
+    for (const name of LAB_OPTIONAL_SECRETS) {
+      const value = keychain(name)
+      if (value) env[name] = value
+    }
+    // The organization license only verifies in a build that trusts the production license key. It is
+    // public (every installer carries it); development builds use a placeholder without it.
+    const publicKey = keychain("TV_VIDEO_LICENSE_PUBLIC_KEY")
+    if (publicKey) env.TENUVAULT_LICENSE_PUBLIC_KEY = publicKey
+  }
   if (ids.includes("FV-01")) {
     for (const name of AZURE_SECRETS) {
       const value = keychain(name)
@@ -137,7 +156,7 @@ async function publish(dirArg) {
 function secrets() {
   if (process.platform !== "darwin") fail("The keychain helper is macOS only. Set the variables in the environment instead.")
   console.log(`Each value is stored in the login keychain under "${KEYCHAIN_SERVICE}". Leave a prompt empty to keep the stored value.`)
-  for (const name of [...AZURE_SECRETS, BLOB_SECRET]) {
+  for (const name of [...AZURE_SECRETS, BLOB_SECRET, "TV_VIDEO_LICENSE_KEY"]) {
     // security prompts for the password itself (-w as the last argument), so the value never
     // appears in a process list or in this script.
     console.log(`\n${name}${keychain(name) ? " (stored)" : ""}`)
@@ -148,7 +167,7 @@ function secrets() {
 
 const [command, ...args] = process.argv.slice(2)
 switch (command) {
-  case "record": record(args); break
+  case "record": await record(args); break
   case "check": process.exit(runContainer(["check"]))
   case "publish": await publish(args[0]); break
   case "secrets": secrets(); break

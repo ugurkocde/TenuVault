@@ -202,6 +202,7 @@ export async function provisionRegistration(options: ProvisioningOptions): Promi
       }
       created = await graph<Application>("POST", "/applications", {
         displayName: fixtureName || "TenuVault Desktop", signInAudience: "AzureADMyOrg", notes: NOTES,
+        groupMembershipClaims: "DirectoryRole",
         publicClient: { redirectUris: ["http://localhost"] }, requiredResourceAccess,
       })
       app = created

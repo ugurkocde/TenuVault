@@ -1,3 +1,4 @@
+import { UiText, useUiText } from "@desktop/lib/i18n"
 import { createContext, useContext } from "react"
 import { CalendarClock } from "lucide-react"
 import { Button } from "~/components/ui/button"
@@ -5,7 +6,6 @@ import { cn } from "~/lib/utils"
 import { setupCallUrl, type SetupCallSource } from "../../shared/setup-call"
 import { bridge } from "../lib/bridge"
 
-const LABEL = "Book a free setup call"
 const inline = "rounded-sm font-medium underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 
 /**
@@ -34,6 +34,7 @@ export function SetupCallLink({ source, variant, size = "sm", className, onOpene
   /** Called after the click, for a dialog that closes with it. */
   onOpened?: () => void
 }) {
+  const ui = useUiText()
   const hintShown = useContext(SetupCallHintShown)
   const open = () => {
     // A browser that cannot be opened leaves the screen as it is.
@@ -42,14 +43,14 @@ export function SetupCallLink({ source, variant, size = "sm", className, onOpene
   }
 
   if (variant === "nav") {
-    return <button type="button" data-setup-call={source} className={className} onClick={open}>Free setup call</button>
+    return <button type="button" data-setup-call={source} className={className} onClick={open}>{ui("common.freeSetupCall")}</button>
   }
   if (variant === "button") {
     return (
       // Inside an error alert the text colour is red; the button keeps its own.
       <Button type="button" variant="outline" size={size} data-setup-call={source} className={cn("text-foreground", className)} onClick={open}>
         <CalendarClock className="mr-2 h-4 w-4" aria-hidden="true" />
-        {LABEL}
+        {ui("setupCallLink.bookAFreeSetupCall")}
       </Button>
     )
   }
@@ -57,9 +58,7 @@ export function SetupCallLink({ source, variant, size = "sm", className, onOpene
     if (hintShown) return null
     return (
       <p className={cn("text-xs text-gray-600", className)}>
-        Stuck here?{" "}
-        <button type="button" data-setup-call={source} className={cn(inline, "text-gray-900")} onClick={open}>{LABEL}</button>
-        {" "}and we sort it out together.
+        <UiText id="setupCallLink.stuckHereBookAFree" components={{ button: <button type="button" data-setup-call={source} className={cn(inline, "text-gray-900")} onClick={open} /> }} />
       </p>
     )
   }
@@ -68,10 +67,9 @@ export function SetupCallLink({ source, variant, size = "sm", className, onOpene
       <span className="flex size-8 flex-shrink-0 items-center justify-center rounded-full bg-secondary" aria-hidden="true"><CalendarClock className="h-4 w-4" /></span>
       <div className="min-w-0 space-y-0.5">
         <p className="text-sm text-gray-700">
-          Rather do it together?{" "}
-          <button type="button" data-setup-call={source} className={cn(inline, "text-blue-600")} onClick={open}>{LABEL}</button>
+          <UiText id="setupCallLink.ratherDoItTogetherBook" components={{ button: <button type="button" data-setup-call={source} className={cn(inline, "text-blue-600")} onClick={open} /> }} />
         </p>
-        <p className="text-xs text-gray-600">30 minutes, free on every plan. You share your screen and we set it up in your tenant.</p>
+        <p className="text-xs text-gray-600">{ui("setupCallLink.30MinutesFreeOnEvery")}</p>
       </div>
     </div>
   )

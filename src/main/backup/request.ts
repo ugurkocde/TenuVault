@@ -61,7 +61,7 @@ export class GraphPauseError extends Error {}
 export class GraphUnansweredError extends Error {}
 
 export class StorageError extends Error {}
-class StorageResponseError extends StorageError {
+export class StorageResponseError extends StorageError {
   constructor(message: string, readonly code: string | undefined) { super(message) }
 }
 /** A write that an immutability policy or legal hold refused, with the provider's error code. */

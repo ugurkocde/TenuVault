@@ -1,3 +1,5 @@
+import { uiKnown, useUiText } from "@desktop/lib/i18n"
+import { HostedSettingsEvents } from "./components/HostedSettingsEvents"
 import { IntunePageGuard } from "./components/IntunePageGuard"
 import { CommunityTenantPicker } from "./components/CommunityTenantPicker"
 import "./lib/appearance"
@@ -67,6 +69,7 @@ export function Home() {
  * the guided setup once the tenant is known. A setup already in progress skips the welcome.
  */
 export function LicenseGate({ children }: { children: ReactNode }) {
+  const ui = useUiText()
   const { pathname } = useLocation()
   const { status, error, refresh } = useLicense()
   const tenants = useTenants()
@@ -75,8 +78,8 @@ export function LicenseGate({ children }: { children: ReactNode }) {
   if (!status) {
     if (error !== null) {
       return (
-        <ErrorPanel title="Could not load license status" message={error}>
-          <Button type="button" onClick={() => void refresh().catch(() => {})}>Retry</Button>
+        <ErrorPanel title={ui("shell.couldNotLoadLicenseStatus")} message={uiKnown(error)}>
+          <Button type="button" onClick={() => void refresh().catch(() => {})}>{ui("common.retry")}</Button>
         </ErrorPanel>
       )
     }
@@ -104,8 +107,10 @@ export function App() {
   return (
     <QueryClientProvider client={queryClient}>
       {typeof __TV_LAB_BUILD__ !== "undefined" && __TV_LAB_BUILD__ &&
+        // i18n-ignore: lab builds only
         <div className="pointer-events-none fixed bottom-3 right-3 z-[100] rounded-md border bg-card px-3 py-1 text-xs font-medium text-foreground shadow-sm">Lab build</div>}
       <ProxySignInHost />
+      <HostedSettingsEvents />
       <LicenseProvider>
         <WhatsNewProvider>
         <TenantProvider>

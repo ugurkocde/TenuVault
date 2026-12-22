@@ -23,11 +23,16 @@ interface BackupBody {
  *
  * Without a scope, the tenant's saved scope applies.
  */
-export function backupRoutes(engine: BackupEngine, scopeFor: (tenantId: string) => BackupScope = () => ({ excluded: [] })): Record<string, RouteModule> {
+export function backupRoutes(engine: BackupEngine, scopeFor: (tenantId: string) => BackupScope = () => ({ excluded: [] }),
+  blocker?: (tenantId: string, storageAccount: string) => string | undefined): Record<string, RouteModule> {
   return {
     "/api/backup/start": {
       POST: async (request: NextRequest) => {
         const body = (await request.json().catch(() => ({}))) as BackupBody
+        if (typeof body?.tenantId === "string" && typeof body.storageAccountName === "string") {
+          const reason = blocker?.(body.tenantId, body.storageAccountName)
+          if (reason) return Response.json({ error: reason }, { status: 409 })
+        }
         if (body?.retryOf !== undefined) {
           const source = typeof body.retryOf === "string" ? engine.get(body.retryOf) : undefined
           if (!source || typeof body.tenantId !== "string" || typeof body.storageAccountName !== "string"

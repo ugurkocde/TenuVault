@@ -1,5 +1,6 @@
 import { BENCHMARK_ID_PATTERN, MAX_CIS_BENCHMARK_ID_LENGTH, VERSION_PATTERN, validateCisCatalog, validateCisPack, type CisCatalog, type CisLevel, type CisPack } from "../../shared/frameworks/cis-content"
 import { DELIVERED_LIST_LIMITS, validateRecommendationList, type RecommendationList } from "../../shared/frameworks/cis-manual"
+import { networkFailure } from "../api/network-error"
 
 export const CIS_CONTENT_BASE_URL_ENV = "TENUVAULT_CIS_CONTENT_BASE_URL"
 export const CIS_CONTENT_TIMEOUT_MS = 15_000
@@ -29,6 +30,15 @@ let envOverrideAllowed = true
  */
 export function setCisContentEnvOverrideAllowed(allowed: boolean): void { envOverrideAllowed = allowed }
 
+// Read at call time, so the default follows the global fetch tests stub.
+let cisFetch: typeof fetch = (input, init) => fetch(input, init)
+/**
+ * Bootstrap hook: the fetch for delivery requests. The app passes its Chromium fetch, which follows
+ * the system proxy (including PAC and proxy sign-in) and the OS certificate store like licensing does.
+ * Node's fetch uses neither, so behind a corporate proxy or HTTPS inspection every request failed.
+ */
+export function setCisContentFetch(value: typeof fetch): void { cisFetch = value }
+
 export class CisContentError extends Error {
   constructor(message: string, public status = 502) { super(message) }
 }
@@ -57,6 +67,12 @@ export function cisContentBaseUrl(): string | null {
     throw new CisContentError(CIS_CONTENT_INVALID_BASE_URL_MESSAGE, 400)
   }
   return trimmed.replace(/\/+$/, "")
+}
+
+/** A request that got no HTTP response, with the cause code and what to check, as other requests report it. */
+function unreachableError(error: unknown, url: string): CisContentError {
+  const { code, guidance } = networkFailure(error, new URL(url).host)
+  return new CisContentError(`${CIS_CONTENT_UNREACHABLE_MESSAGE} ${guidance}${code ? ` (${code})` : ""}`, 502)
 }
 
 function tooLargeError(maxBytes: number): CisContentError {
@@ -113,9 +129,9 @@ async function readBodyWithCap(response: Response, maxBytes: number): Promise<st
 async function fetchJson(url: string, maxBytes: number, entitlementToken: string): Promise<unknown> {
   let response: Response
   try {
-    response = await fetch(url, { headers: { Accept: "application/json", Authorization: `Bearer ${entitlementToken}` }, redirect: "error", signal: AbortSignal.timeout(CIS_CONTENT_TIMEOUT_MS) })
-  } catch {
-    throw new CisContentError(CIS_CONTENT_UNREACHABLE_MESSAGE, 502)
+    response = await cisFetch(url, { headers: { Accept: "application/json", Authorization: `Bearer ${entitlementToken}` }, redirect: "error", signal: AbortSignal.timeout(CIS_CONTENT_TIMEOUT_MS) })
+  } catch (error) {
+    throw unreachableError(error, url)
   }
   if (response.status >= 300 && response.status < 400) {
     throw new CisContentError(`The CIS content delivery service returned ${response.status}.`, response.status)

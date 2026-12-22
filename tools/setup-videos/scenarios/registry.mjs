@@ -1,11 +1,15 @@
 import * as fv01 from "./fv-01-azure-storage.mjs"
+import * as fv02 from "./fv-02-onboarding.mjs"
 import * as fv03 from "./fv-03-tenant-dashboard.mjs"
 import { loadFixture as loadFv04Fixture, runFv04Steps, scenario as fv04 } from "./fv-04-manual-backup.mjs"
 import * as fv05 from "./fv-05-scheduled-backups.mjs"
+import * as fv06 from "./fv-06-restore-copy.mjs"
+import * as fv07 from "./fv-07-drift-revert.mjs"
 import { loadFixture as loadFv08Fixture, runFv08Steps, scenario as fv08 } from "./fv-08-alert-deliveries.mjs"
 import * as fv11 from "./fv-11-oib-deployment.mjs"
 import * as fv12 from "./fv-12-services-permissions.mjs"
 import * as fv13 from "./fv-13-local-storage.mjs"
+import * as fv19 from "./fv-19-cis-remediation.mjs"
 import * as fv20 from "./fv-20-native-framework.mjs"
 import * as fv21 from "./fv-21-custom-baselines.mjs"
 import * as fv22 from "./fv-22-settings-explorer.mjs"
@@ -21,8 +25,10 @@ import * as fv27 from "./fv-27-settings-transfer.mjs"
 import * as fv28 from "./fv-28-licensing.mjs"
 import * as fv36 from "./fv-36-pdf-branding.mjs"
 import * as fv37 from "./fv-37-update-channels.mjs"
+import * as fv17 from "./fv-17-recovery-drill.mjs"
 import * as fv18 from "./fv-18-change-reports.mjs"
 import * as fv38 from "./fv-38-backup-history.mjs"
+import * as fv39 from "./fv-39-replace-in-place.mjs"
 import * as fv40 from "./fv-40-stored-installers.mjs"
 import * as fv43 from "./fv-43-oib-existing-deployment.mjs"
 import * as fv44 from "./fv-44-oib-assignments.mjs"
@@ -57,6 +63,13 @@ export const SCENARIO_REGISTRY = Object.freeze([
     captureLive: fv01.capture,
   },
   {
+    // Live: the built app signs in to the lab tenant as the lab video admin (lib/live-electron-host.mjs).
+    spec: fv02.scenario,
+    docsSurface: "docs-site/src/content/docs/getting-started/first-launch.md",
+    appRoute: "/portal/onboarding",
+    captureLive: fv02.capture,
+  },
+  {
     spec: fv03.scenario,
     docsSurface: "docs-site/src/content/docs/getting-started/first-backup.md",
     appRoute: "/portal/dashboard",
@@ -76,6 +89,18 @@ export const SCENARIO_REGISTRY = Object.freeze([
     appRoute: "/portal/backup?tab=schedule",
     loadFixture: fv05.loadFixture,
     runSteps: fv05.runSteps,
+  },
+  {
+    spec: fv06.scenario,
+    docsSurface: "docs-site/src/content/docs/restore/index.md",
+    appRoute: "/portal/backup?tab=restore",
+    captureLive: fv06.capture,
+  },
+  {
+    spec: fv07.scenario,
+    docsSurface: "docs-site/src/content/docs/drift.md",
+    appRoute: "/portal/drift",
+    captureLive: fv07.capture,
   },
   {
     spec: fv08,
@@ -106,11 +131,23 @@ export const SCENARIO_REGISTRY = Object.freeze([
     runSteps: fv13.runSteps,
   },
   {
+    spec: fv17.scenario,
+    docsSurface: "docs-site/src/content/docs/restore/recovery-drill.md",
+    appRoute: "/portal/backup?tab=drill",
+    captureLive: fv17.capture,
+  },
+  {
     spec: fv18.scenario,
     docsSurface: "docs-site/src/content/docs/reports.md",
     appRoute: "/portal/reports/changes",
     loadFixture: fv18.loadFixture,
     runSteps: fv18.runSteps,
+  },
+  {
+    spec: fv19.scenario,
+    docsSurface: "docs-site/src/content/docs/baselines/cis-benchmarks.md",
+    appRoute: "/portal/frameworks/cis-benchmarks",
+    captureLive: fv19.capture,
   },
   {
     spec: fv20.scenario,
@@ -223,6 +260,12 @@ export const SCENARIO_REGISTRY = Object.freeze([
     appRoute: "/portal/backup?tab=backup",
     loadFixture: fv38.loadFixture,
     runSteps: fv38.runSteps,
+  },
+  {
+    spec: fv39.scenario,
+    docsSurface: "docs-site/src/content/docs/restore/modes.md",
+    appRoute: "/portal/backup?tab=restore",
+    captureLive: fv39.capture,
   },
   {
     spec: fv40.scenario,

@@ -496,6 +496,7 @@ try {
     $app = Invoke-Graph POST '/applications' @{
         displayName = $DisplayName
         signInAudience = 'AzureADMyOrg'
+        groupMembershipClaims = 'DirectoryRole'
         requiredResourceAccess = $requiredResourceAccess
         notes = 'Used by the TenuVault desktop app. Delegated permissions only, no credentials.'
         publicClient = @{ redirectUris = @('http://localhost') }

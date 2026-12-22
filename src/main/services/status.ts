@@ -49,7 +49,8 @@ export async function servicesStatus(
           .filter(row => needsBackupAccess(row) && !readerServices?.includes(row.service))
           .map(row => row.service)
       }
-      optional = optionalPermissionStatus(granted)
+      // The optional permissions are the admin's. The app's token says nothing about them.
+      if (granted.kind === "delegated") optional = optionalPermissionStatus(granted)
       checkedAt = issuedAt(token.accessToken) ?? new Date().toISOString()
     } else error = "The permissions in the Microsoft Graph token could not be read."
   } catch (cause) {

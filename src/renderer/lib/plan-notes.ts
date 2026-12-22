@@ -1,3 +1,4 @@
+import { uiLocale, uiText } from "@desktop/lib/i18n"
 import { COMMUNITY_RETENTION_DAYS, type Plan } from "../../shared/plans"
 import { driftActionBlockers, type Drift } from "../../shared/intune/drift"
 
@@ -17,16 +18,16 @@ export function retentionNote(plan: Plan | null, backups: readonly { timestamp: 
   const oldest = Math.min(...dates)
   const ageDays = (now.getTime() - oldest) / (24 * 60 * 60 * 1000)
   if (ageDays < COMMUNITY_RETENTION_DAYS - 7) return null
-  const date = new Date(oldest).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })
-  return `Backups older than 30 days are removed on Community after the next complete backup. The oldest here is from ${date}. Pro keeps 7 to 365 days, or forever.`
+  const date = new Date(oldest).toLocaleDateString(uiLocale(), { month: "short", day: "numeric", year: "numeric" })
+  return uiText("planNotes.backupsOlderThan30Days", { date })
 }
 
 export function weeklyScheduleNote(plan: Plan | null, weeklyEnabled: boolean): string | null {
-  return plan === "community" && weeklyEnabled ? "A weekly schedule can leave up to six days of changes unprotected. Daily backups are included in Pro." : null
+  return plan === "community" && weeklyEnabled ? uiText("planNotes.aWeeklyScheduleCanLeave") : null
 }
 
 export function firstBackupNote(plan: Plan | null, firstBackupNoteSeen: boolean | null): string | null {
   return plan === "community" && firstBackupNoteSeen === false
-    ? "Backed up on this device. Pro can also store backups in your own Azure storage account, where every admin with access sees them, and keep them longer."
+    ? uiText("planNotes.backedUpOnThisDevice")
     : null
 }

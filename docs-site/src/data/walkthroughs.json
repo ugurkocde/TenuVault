@@ -14,6 +14,18 @@
       "publishedAt": "2026-12-13T19:22:16.261Z"
     },
     {
+      "id": "FV-02",
+      "title": "Connect your first tenant",
+      "docsFile": "src/content/docs/getting-started/first-launch.md",
+      "aspectRatio": "16:9",
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-02-onboarding/5fbf53f79c1f5fda/fv-02-onboarding.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-02-onboarding/5fbf53f79c1f5fda/fv-02-onboarding-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-02-onboarding/5fbf53f79c1f5fda/fv-02-onboarding.vtt",
+      "transcriptMarkdown": "# Connect your first tenant\n\n**00:00:04.000** On first launch, choose Connect your tenant.\n\n**00:00:09.300** Pick the TenuVault app, where an admin approves read access for backup.\n\n**00:00:20.500** Sign in with Microsoft. The sign-in finishes in your browser.\n\n**00:00:27.733** Keep backups encrypted on this device, or in your own Azure storage account.\n\n**00:00:36.267** Start the first backup. It only reads your tenant.\n\n**00:00:44.833** When the backup is done, set up weekly backups and save your recovery key.\n",
+      "videoSha256": "5fbf53f79c1f5fdaa5da355c0bd79e7a9639a2eccb094d9b5273b3e3ebf0a8a6",
+      "publishedAt": "2026-12-14T19:07:58.830Z"
+    },
+    {
       "id": "FV-03",
       "title": "Tenant Dashboard & First-Backup Next Steps",
       "docsFile": "src/content/docs/getting-started/first-backup.md",
@@ -48,6 +60,30 @@
       "transcriptMarkdown": "# Schedule local backups\n\n**00:00:04.000** In Backup, open Schedule and find On this computer under Automatic backups.\n\n**00:00:13.567** This example runs on Mondays at 9:00. Community supports one weekly run.\n\n**00:00:23.700** On Pro or MSP, choose Daily and Add time. These changes are a draft until you select Save.\n\n**00:00:34.733** Use Next runs to confirm when the draft would run in the selected time zone.\n\n**00:00:44.800** Background backups shows an active Windows runner. The computer must be awake and you must be signed in.\n\n**00:00:55.833** This Pro example keeps 90 days. Cleanup runs after a successful backup and always keeps the newest backup.\n",
       "videoSha256": "15a5545a35b72bca1742bc3280aa27fcb5da98194220f60c14c72e7dfc86c1e2",
       "publishedAt": "2026-12-13T19:22:41.135Z"
+    },
+    {
+      "id": "FV-06",
+      "title": "Restore a policy as a copy",
+      "docsFile": "src/content/docs/restore/index.md",
+      "aspectRatio": "16:9",
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-06-restore-copy/c48746c8d0ad415d/fv-06-restore-copy.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-06-restore-copy/c48746c8d0ad415d/fv-06-restore-copy-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-06-restore-copy/c48746c8d0ad415d/fv-06-restore-copy.vtt",
+      "transcriptMarkdown": "# Restore a policy as a copy\n\n**00:00:04.000** In Backup & Restore, open Restore and choose the backup to restore from.\n\n**00:00:10.800** Search the backup and select the policy. Community restores one item at a time.\n\n**00:00:21.467** Create copies leaves everything that exists untouched and adds a [Restored] copy.\n\n**00:00:30.367** Review the plan: one new copy, created unassigned next to the current policy.\n\n**00:00:39.300** Before TenuVault first changes a tenant, read and accept the disclaimer once.\n\n**00:00:50.233** The copy is created in Intune. Open it there to check it before you assign it.\n",
+      "videoSha256": "c48746c8d0ad415dc75036413047403ce7faf3a4d39ddfb042f9b0b4a5492948",
+      "publishedAt": "2026-12-14T19:08:05.834Z"
+    },
+    {
+      "id": "FV-07",
+      "title": "Find drift and revert a policy",
+      "docsFile": "src/content/docs/drift.md",
+      "aspectRatio": "16:9",
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-07-drift-revert/3539421563dce7e9/fv-07-drift-revert.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-07-drift-revert/3539421563dce7e9/fv-07-drift-revert-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-07-drift-revert/3539421563dce7e9/fv-07-drift-revert.vtt",
+      "transcriptMarkdown": "# Find drift and revert a policy\n\n**00:00:05.000** In Drift Detection, compare the older backup with the newer one.\n\n**00:00:16.867** Open the modified policy to see each changed setting, before and after.\n\n**00:00:32.967** Revert puts the backed-up settings back. Assignments stay as they are.\n\n**00:00:41.633** The policy is reverted in Intune and marked Reverted in the drift results.\n",
+      "videoSha256": "3539421563dce7e998bff3ad6ac9bf2cd46eaebcf5b4136b704a4e3112f98c38",
+      "publishedAt": "2026-12-14T19:08:13.183Z"
     },
     {
       "id": "FV-08",
@@ -98,6 +134,18 @@
       "publishedAt": "2026-12-13T19:23:17.970Z"
     },
     {
+      "id": "FV-17",
+      "title": "Run a recovery drill",
+      "docsFile": "src/content/docs/restore/recovery-drill.md",
+      "aspectRatio": "16:9",
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-17-recovery-drill/b69ece27a0e54b54/fv-17-recovery-drill.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-17-recovery-drill/b69ece27a0e54b54/fv-17-recovery-drill-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-17-recovery-drill/b69ece27a0e54b54/fv-17-recovery-drill.vtt",
+      "transcriptMarkdown": "# Run a recovery drill\n\n**00:00:04.000** In Recovery drill, choose the backup to recover from and where the copies go.\n\n**00:00:12.300** Pick up to 50 Intune items. Each is restored as an unassigned [Drill] copy.\n\n**00:00:28.067** The drill times the restore, reads every copy back and compares it with the backup.\n\n**00:00:39.000** Read what the drill does not prove, and save the PDF log for your recovery plan.\n\n**00:00:47.833** Delete the drill copies. Only the IDs this drill created are removed.\n",
+      "videoSha256": "b69ece27a0e54b54c4a60314ef72fdb735276e67f93003cee43464e4a0dc97ec",
+      "publishedAt": "2026-12-14T19:08:20.265Z"
+    },
+    {
       "id": "FV-18",
       "title": "Create and share change reports",
       "docsFile": "src/content/docs/reports.md",
@@ -108,6 +156,18 @@
       "transcriptMarkdown": "# Create and share change reports\n\n**00:00:04.000** In Reports, Change reports compares two backups. Since the previous backup picks the two newest.\n\n**00:00:20.733** Select Generate report. It runs in the background and opens when it is ready.\n\n**00:00:33.767** Each changed item lists the settings before and after, and who made the change from the audit logs.\n\n**00:00:50.033** Deleted items name the backup that still holds them. Added items list every setting they brought.\n\n**00:01:05.300** Export saves the report as a PDF, as Markdown for a wiki, or as JSON.\n\n**00:01:18.267** Under Email and automation, add recipients and make a report after every scheduled backup.\n",
       "videoSha256": "3a47ea93912458b7b36d2de733e7b324014dde57ff62b19c75bf2ed0ae1fdc8b",
       "publishedAt": "2026-12-14T00:17:47.832Z"
+    },
+    {
+      "id": "FV-19",
+      "title": "Assess and remediate a CIS Benchmark",
+      "docsFile": "src/content/docs/baselines/cis-benchmarks.md",
+      "aspectRatio": "16:9",
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-19-cis-remediation/56c5308e7616f7fa/fv-19-cis-remediation.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-19-cis-remediation/56c5308e7616f7fa/fv-19-cis-remediation-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-19-cis-remediation/56c5308e7616f7fa/fv-19-cis-remediation.vtt",
+      "transcriptMarkdown": "# Assess and remediate a CIS Benchmark\n\n**00:00:05.000** Load a CIS Benchmark and Level from the delivery service, then start the assessment.\n\n**00:00:15.600** Read the pass rate, then filter to the findings whose setting differs from the benchmark.\n\n**00:00:27.000** Select the finding and plan its remediation. It updates the one policy that holds it.\n\n**00:00:38.700** Review the change against the live tenant, then approve it with a note.\n\n**00:00:51.567** Apply backs up first and captures the current state, so a rollback can be planned.\n\n**00:01:01.033** The operation is verified in the tenant. Preview rollback plans the way back.\n",
+      "videoSha256": "56c5308e7616f7fa529ab8f3ba53c9c948e7245092f2fceb1a7f2b0fd15fb3fb",
+      "publishedAt": "2026-12-14T19:08:27.969Z"
     },
     {
       "id": "FV-20",
@@ -303,6 +363,18 @@
       "transcriptMarkdown": "# Inspect backup history and compare contents\n\n**00:00:04.000** In Backup History, read the run dates, triggers, item counts, and changes since the earlier backup.\n\n**00:00:17.167** Open the latest backup and expand Details to see which type it could not read.\n\n**00:00:29.600** Use What’s covered to look up general requirements and features saved for reference.\n\n**00:00:44.733** View Changes compares this run with the previous backup. Expand a changed policy to read its before and after values.\n\n**00:00:58.000** Open the Autopilot inventory group and use Next page to browse saved device names.\n",
       "videoSha256": "f820433f4762ae72cf792dbbef0b68f326d6bab4f69796d00d7d6d0d461c7d0b",
       "publishedAt": "2026-12-13T19:23:26.518Z"
+    },
+    {
+      "id": "FV-39",
+      "title": "Replace a policy and restore its assignments",
+      "docsFile": "src/content/docs/restore/modes.md",
+      "aspectRatio": "16:9",
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-39-replace-in-place/04ba279fc38dfa73/fv-39-replace-in-place.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-39-replace-in-place/04ba279fc38dfa73/fv-39-replace-in-place-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-39-replace-in-place/04ba279fc38dfa73/fv-39-replace-in-place.vtt",
+      "transcriptMarkdown": "# Replace a policy and restore its assignments\n\n**00:00:04.000** The policy was changed and unassigned after the last backup. Select it in that backup.\n\n**00:00:19.733** Choose Replace in place, and separately decide to restore the assignments.\n\n**00:00:33.900** The review checks the tenant as it is now and names what will be overwritten.\n\n**00:00:45.433** The policy is back to its backed-up settings, assigned to the same group again.\n",
+      "videoSha256": "04ba279fc38dfa733bc478a6975e6d926b66954617bb68c81fc5f54335cd9b65",
+      "publishedAt": "2026-12-14T19:08:36.818Z"
     },
     {
       "id": "FV-40",

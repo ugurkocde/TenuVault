@@ -18,7 +18,8 @@ function withoutExpectedPrompts(text, expectedPrompts) {
 
 /** @param {string} text @param {readonly string[]} [expectedPrompts] */
 export function assertExpectedCaptureText(text, expectedPrompts = []) {
-  if (unexpectedState.test(withoutExpectedPrompts(text, expectedPrompts))) throw new Error("Unexpected capture UI: sign-in, trial, or license prompt.")
+  const match = unexpectedState.exec(withoutExpectedPrompts(text, expectedPrompts))
+  if (match) throw new Error("Unexpected capture UI: sign-in, trial, or license prompt (\"" + match[0] + "\").")
 }
 
 /**
@@ -41,7 +42,8 @@ export async function watchCaptureState(page, expectedDialogs, expectedPrompts =
     let failure = ""
     const check = () => {
       if (failure) return failure
-      if (forbidden.test(visibleText())) return failure = "sign-in, trial, or license prompt"
+      const match = forbidden.exec(visibleText())
+      if (match) return failure = "sign-in, trial, or license prompt (\"" + match[0] + "\")"
       for (const modal of document.querySelectorAll('dialog[open], [role="dialog"], [role="alertdialog"]')) {
         if (!modal.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) || !modal.getClientRects().length) continue
         const label = modal.getAttribute("aria-label") ?? (modal.getAttribute("aria-labelledby") ?? "")

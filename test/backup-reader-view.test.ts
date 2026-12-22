@@ -11,6 +11,7 @@ const status = (overrides: Partial<BackupReaderStatus> = {}): BackupReaderStatus
   tenantId: "11111111-1111-1111-1111-111111111111",
   clientId: "44444444-4444-4444-4444-444444444444",
   state: "verified",
+  credential: "generated",
   certificatePem: "-----BEGIN CERTIFICATE-----",
   thumbprintSha256: "AB".repeat(32),
   thumbprint: "CD".repeat(20),
@@ -26,7 +27,7 @@ const status = (overrides: Partial<BackupReaderStatus> = {}): BackupReaderStatus
   renewalPending: false,
   ...overrides,
 })
-const state = (reader: BackupReaderStatus | null, overrides: Partial<BackupReaderState> = {}): BackupReaderState => ({ supported: true, available: true, reader, services: ["intune"], setupArguments: "", ...overrides })
+const state = (reader: BackupReaderStatus | null, overrides: Partial<BackupReaderState> = {}): BackupReaderState => ({ supported: true, available: true, windowsCredentials: false, reader, services: ["intune"], setupArguments: "", ...overrides })
 
 describe("Backup Reader card", () => {
   it("keeps the device inventory permission in the renewal command when the reader has it", () => {

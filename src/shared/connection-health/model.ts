@@ -339,6 +339,8 @@ export interface ConnectionHealthReport {
   changes: HealthChange[]
   /** When the state last agreed with what the changes are compared to; null before the first snapshot. */
   since: string | null
+  /** The tenant reads with its Backup Reader and nobody is signed in, on purpose. */
+  readsAsApp?: true
   /** The permissions in the signed-in admin's last token; null without a recent one. */
   granted: string[] | null
 }

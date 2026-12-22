@@ -1,4 +1,5 @@
 import { app, Menu, nativeImage, Tray, type MenuItemConstructorOptions } from "electron"
+import { nativeText } from "./language"
 import trayIcon from "../../resources/tray.png?asset"
 import trayTemplate from "../../resources/trayTemplate.png?asset"
 
@@ -12,13 +13,13 @@ export interface TrayActions {
 export function trayMenuTemplate(actions: TrayActions, closedAppBackupsActive: boolean): MenuItemConstructorOptions[] {
   const next = actions.nextBackup()
   return [
-    { label: "Open TenuVault", click: () => actions.open() },
-    { label: "Back up all tenants now", click: () => actions.backUpAll() },
+    { label: nativeText("Open TenuVault"), click: () => actions.open() },
+    { label: nativeText("Back up all tenants now"), click: () => actions.backUpAll() },
     { type: "separator" },
-    { label: next ? `Next backup: ${next}` : "No scheduled backups", enabled: false },
+    { label: nativeText(next ? `Next backup: ${next}` : "No scheduled backups"), enabled: false },
     { type: "separator" },
-    ...(closedAppBackupsActive ? [{ label: "Backups also run when TenuVault is closed", enabled: false }] : []),
-    { label: `Quit ${app.getName()}`, click: () => actions.quit() },
+    ...(closedAppBackupsActive ? [{ label: nativeText("Backups also run when TenuVault is closed"), enabled: false }] : []),
+    { label: nativeText(`Quit ${app.getName()}`), click: () => actions.quit() },
   ]
 }
 

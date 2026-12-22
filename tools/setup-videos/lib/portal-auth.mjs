@@ -1,6 +1,7 @@
 import { createHmac } from "node:crypto"
 import { SetupError } from "./azure-env.mjs"
 import { pause } from "./overlay.mjs"
+import { retry } from "./retry.mjs"
 import { redactSignInText } from "./signin-redaction.mjs"
 
 const ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
@@ -59,35 +60,43 @@ async function enterUsername(page, { loginfmt, passwd, ahead, username, tenantId
   const deadline = Date.now() + 180_000
   const names = [username, ...redactNames]
   let lastProblem = "the password field"
-  let attempt = 0
-  while (Date.now() < deadline) {
-    attempt++
-    // After a reload the Portal takes a moment to redirect to the sign-in page.
-    const field = await waitForControl([loginfmt], "the username field")
-    await field.fill(username)
-    await (await waitForControl(ahead(), "the username Next button")).click()
-    const settle = Date.now() + 20_000
-    while (Date.now() < settle) {
-      if (await firstVisible([passwd])) return
-      const usePassword = await firstVisible([page.getByRole("link", { name: USE_PASSWORD }), page.getByRole("button", { name: USE_PASSWORD })])
-      if (usePassword) {
-        await usePassword.click()
-        await pause(700)
-        continue
-      }
-      if (await page.getByText(UNKNOWN_ACCOUNT).first().isVisible().catch(() => false)) {
-        lastProblem = "the new account (the sign-in service did not know it yet)"
-        break
-      }
-      await pause(250)
-    }
-    if (await firstVisible([passwd])) return
-    console.log(`Sign-in attempt ${attempt} saw no password field. ${await describeSignInPage(page, names)}`)
+  let missingPassword
+  const restart = async ms => {
+    missingPassword = undefined
     // Start over from the tenant portal so the next attempt asks for the username again.
-    await pause(15_000)
+    await pause(ms)
     await page.goto(`https://portal.azure.com/${tenantId}`, { waitUntil: "domcontentloaded" })
   }
-  throw new SetupError(`Azure sign-in could not find ${lastProblem} after ${attempt} attempts.`)
+  try {
+    await retry(async attempt => {
+      // After a reload the Portal takes a moment to redirect to the sign-in page.
+      const field = await waitForControl([loginfmt], "the username field")
+      await field.fill(username)
+      await (await waitForControl(ahead(), "the username Next button")).click()
+      const settle = Date.now() + 20_000
+      while (Date.now() < settle) {
+        if (await firstVisible([passwd])) return
+        const usePassword = await firstVisible([page.getByRole("link", { name: USE_PASSWORD }), page.getByRole("button", { name: USE_PASSWORD })])
+        if (usePassword) {
+          await usePassword.click()
+          await pause(700)
+          continue
+        }
+        if (await page.getByText(UNKNOWN_ACCOUNT).first().isVisible().catch(() => false)) {
+          lastProblem = "the new account (the sign-in service did not know it yet)"
+          break
+        }
+        await pause(250)
+      }
+      if (await firstVisible([passwd])) return
+      console.log(`Sign-in attempt ${attempt} saw no password field. ${await describeSignInPage(page, names)}`)
+      missingPassword = new SetupError(`Azure sign-in could not find ${lastProblem} after ${attempt} attempts.`)
+      throw missingPassword
+    }, { deadline, delayMs: 15_000, retryable: error => missingPassword !== undefined && error === missingPassword, pause: restart })
+  } catch (error) {
+    if (missingPassword && error === missingPassword) await restart(15_000)
+    throw error
+  }
 }
 
 /**
