@@ -246,9 +246,9 @@ describe("Azure notification watcher scripts", () => {
     expect(untouched).toMatchObject({ webhook: null, webhookNames: legacy, actions: [] })
     const settings = { url: "https://a.example.test/?x=1&y='2'", secret: "one", format: "flat-json", preset: "datadog", headerName: "" }
     expect(JSON.parse(first.webhook)).toEqual(settings)
-    // One write switches the webhook, then the old variables go, the address first.
-    expect(first.actions).toEqual(["write TenuVaultWebhook encrypted=True", "remove TenuVaultWebhookUrl", "remove TenuVaultWebhookSecret", "remove TenuVaultWebhookFormat", "remove TenuVaultWebhookPreset", "remove TenuVaultWebhookHeaderName"])
-    expect(first.webhookNames).toEqual(["TenuVaultWebhook"])
+    // One write switches the webhook, then the old address becomes a mark and the rest goes.
+    expect(first.actions).toEqual(["write TenuVaultWebhook encrypted=True", "write TenuVaultWebhookUrl encrypted=True", "remove TenuVaultWebhookSecret", "remove TenuVaultWebhookFormat", "remove TenuVaultWebhookPreset", "remove TenuVaultWebhookHeaderName"])
+    expect(first.webhookNames).toEqual(["TenuVaultWebhook", "TenuVaultWebhookUrl"])
     expect(rerun).toMatchObject({ webhook: first.webhook, actions: [] })
     const refused = rest.slice(0, 8)
     expect(refused.map((run) => run.error)).toEqual([
@@ -272,6 +272,8 @@ describe("Azure notification watcher scripts", () => {
     expect(read(separate)).toEqual({ url: "https://old.example.test/", secret: "old", format: null, preset: "datadog", headerName: "X-Old" })
     // Nothing of an old destination is mixed in.
     expect(read({ ...separate, TenuVaultWebhook: JSON.stringify({ url: "https://new.example.test/", secret: "", format: "cef" }) })).toEqual({ url: "https://new.example.test/", secret: "", format: "cef", preset: "", headerName: "" })
+    // The new variable exists but could not be read: nothing older is used instead.
+    expect(read({ ...separate, TenuVaultWebhookUrl: "moved-to-TenuVaultWebhook" }).error).toContain("could not be read")
     for (const secret of ["2026-01-02T03:04:05Z", "/Date(1700000000000)/", "00123", "true", "a\"b\\c\u00fc"]) expect(read({ TenuVaultWebhook: JSON.stringify({ url: "https://new.example.test/", secret }) }).secret).toBe(secret)
     expect(read({ ...separate, TenuVaultWebhook: "{" }).error).toContain("TenuVaultWebhook is not readable")
   }, 60_000)

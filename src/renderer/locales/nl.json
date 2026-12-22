@@ -7242,6 +7242,7 @@
       "tenuvaultCannotTellWhetherA": "{{1}} TenuVault kan niet vaststellen of er al een watcher is en zal daarom geen watcher maken of eraan overdragen.",
       "tenuvaultClosedDuringTheSetup": "TenuVault is tijdens de configuratie gesloten. Er is niets overgedragen.",
       "tenuvaultDesktop": "TenuVault-desktop-app",
+      "tenuvaultUsesThatHeaderItself": "TenuVault gebruikt die header zelf. Kies een andere headernaam.",
       "thatAutomationAccountAlreadyWatches": "Dat Automation account bewaakt al een andere tenant. Kies een andere naam voor het Automation account.",
       "thatIsNotAnAutomation": "Dat is geen naam van een Automation account.",
       "thatResourceGroupWasNot": "Die resourcegroep is niet gevonden in het abonnement.",

@@ -7242,6 +7242,7 @@
       "tenuvaultCannotTellWhetherA": "{{1}} TenuVault cannot tell whether a watcher is already there, so it will not create or hand over to one.",
       "tenuvaultClosedDuringTheSetup": "TenuVault closed during the setup. Nothing was handed over.",
       "tenuvaultDesktop": "TenuVault desktop",
+      "tenuvaultUsesThatHeaderItself": "TenuVault uses that header itself. Pick another header name.",
       "thatAutomationAccountAlreadyWatches": "That Automation account already watches another tenant. Pick another Automation account name.",
       "thatIsNotAnAutomation": "That is not an Automation account name.",
       "thatResourceGroupWasNot": "That resource group was not found in the subscription.",

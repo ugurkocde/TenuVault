@@ -38,7 +38,7 @@ Use the raw endpoint, which takes the whole body as one event. The default JSON 
 
 With the body format **CEF**, use a source type that reads CEF instead.
 
-Splunk does not remove duplicates by itself. TenuVault can send an alert again when it did not get the answer, so search on `eventId` and keep one row per value.
+Splunk does not remove duplicates by itself. TenuVault can send an alert again when it did not get the answer, so search on `eventId` (`externalId` with CEF) and keep one row per value.
 
 ## Datadog
 
@@ -54,7 +54,7 @@ Each alert arrives as one log with `ddsource` and `service` set to `tenuvault`, 
 
 The URL is the credential. Anyone who has it can write to the source, so keep it out of tickets and chat. TenuVault never shows the URL again after you save the channel. Edit the channel and paste a new URL to replace it.
 
-Remove duplicates by `eventId` in your searches. Unless you have a field extraction rule, read the field first: `| json "eventId" as eventId`.
+Remove duplicates by `eventId` in your searches. Unless you have a field extraction rule, read the field first: `| json "eventId" as eventId`. With CEF, the same value is in `externalId`.
 
 This sends the events to Sumo Logic as logs. For records in Cloud SIEM, Sumo Logic also needs forwarding on the source and an [ingest mapping](https://www.sumologic.com/help/docs/cse/ingestion/sumo-logic-ingest-mapping/), which this page does not cover.
 
@@ -72,7 +72,7 @@ Remove duplicates by `eventId` in your queries. With the default settings, Elast
 
 ## What each event contains
 
-With **Flat JSON**, the default for these platforms, every post is one JSON object without nested lists. See [Flat JSON fields](/notifications/#flat-json-fields). **CEF** sends one line, see [CEF fields](/notifications/#cef-fields). With **Standard JSON**, every post is this object on a single line:
+With **Flat JSON**, the default for these platforms, every post is one JSON object without nested lists. Datadog gets that object inside a list, as its intake expects. See [Flat JSON fields](/notifications/#flat-json-fields). **CEF** sends one line, see [CEF fields](/notifications/#cef-fields). With **Standard JSON**, every post is this object on a single line:
 
 | Field | Value |
 | --- | --- |

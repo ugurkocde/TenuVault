@@ -131,7 +131,7 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
       }
       if (kind === "webhook") {
         const settings = webhookSettings({ headerName: optionalText(body, "headerName", 64), headerValue: optionalText(body, "headerValue", 2000), signRequests: bool(body, "signRequests") ?? false }, body, true)
-        checkWebhookHeader(settings)
+        checkWebhookHeader(settings, null)
         ;({ headerName, headerValue, signRequests, format, preset } = settings)
       }
       let recipients: ChannelRecord["recipients"] = []
@@ -214,7 +214,7 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
         const before = channelFormat(channel)
         if (isWebhookPreset(body.preset) && body.preset !== before.preset && !changes.url) throw new FeatureError(`Enter the address of ${WEBHOOK_PRESET_INFO[body.preset].label} too. The stored address belongs to the previous destination.`)
         const settings = webhookSettings({ ...channel, ...changes }, body, false)
-        checkWebhookHeader(settings)
+        checkWebhookHeader(settings, channel.headerName)
         if (channel.headerValue && !settings.headerValue && !clearSecret) notes.push("secret removed")
         Object.assign(changes, settings)
         if (settings.preset !== before.preset) notes.push(`preset ${WEBHOOK_PRESET_INFO[settings.preset].label}`)
@@ -757,7 +757,9 @@ function webhookSettings(current: Pick<ChannelRecord, "headerName" | "headerValu
   return { headerName, headerValue, signRequests, format, preset }
 }
 
-function checkWebhookHeader(settings: WebhookSettings): void {
+function checkWebhookHeader(settings: WebhookSettings, before: string | null): void {
+  // TenuVault sends these itself. A channel saved with one of them before keeps it.
+  if (settings.headerName && settings.headerName !== before && /^(x-tenuvault-.*|x-splunk-request-channel)$/i.test(settings.headerName)) throw new FeatureError("TenuVault uses that header itself. Pick another header name.")
   if (settings.signRequests && !settings.headerValue) throw new FeatureError("Request signing needs a secret value.")
   const header = validateHeader(settings.headerName, settings.headerValue)
   if (!header.ok && !(settings.signRequests && !settings.headerName && settings.headerValue)) throw new FeatureError(header.error)

@@ -315,7 +315,7 @@ foreach ($pair in @(@("WebhookUrl", $WebhookUrl), @("TeamsWebhookUrl", $TeamsWeb
     }
 }
 if ($WebhookHeaderName -and ($WebhookHeaderName -notmatch '^[A-Za-z0-9-]{1,64}$' -or
-        @("host", "content-length", "content-type", "connection", "transfer-encoding", "cookie", "origin", "referer", "user-agent", "te", "upgrade", "expect") -contains $WebhookHeaderName.ToLowerInvariant())) {
+        @("host", "content-length", "content-type", "connection", "transfer-encoding", "cookie", "origin", "referer", "user-agent", "te", "upgrade", "expect", "x-splunk-request-channel") -contains $WebhookHeaderName.ToLowerInvariant() -or $WebhookHeaderName -like "x-tenuvault-*")) {
     throw "-WebhookHeaderName '$WebhookHeaderName' is not an allowed header name."
 }
 # The formats each preset accepts, as in the desktop app.
@@ -533,8 +533,10 @@ function Update-TvWatcherAlerts {
 function Update-TvWatcherWebhook {
     param([System.Collections.IDictionary]$Settings)
     Set-TenuVaultAutomationVariable -Name "TenuVaultWebhook" -Value ($Settings | ConvertTo-Json -Compress) -Encrypted $true -Confirm:$false
-    # The runbook no longer reads the separate variables of earlier setups.
-    foreach ($name in $webhookLegacyNames) {
+    # The old address becomes a mark for the runbook, so the previous destination cannot come back.
+    try { Set-TenuVaultAutomationVariable -Name $webhookLegacyNames[0] -Value "moved-to-TenuVaultWebhook" -Encrypted $true -Confirm:$false }
+    catch { throw "The new webhook is saved, but the variable '$($webhookLegacyNames[0])' of the previous one could not be replaced. Run this setup again with the same webhook parameters. $($_.Exception.Message)" }
+    foreach ($name in $webhookLegacyNames | Select-Object -Skip 1) {
         $common = @{ ResourceGroupName = $ResourceGroupName; AutomationAccountName = $AutomationAccountName; Name = $name }
         if (Get-AzAutomationVariable @common -ErrorAction SilentlyContinue) {
             try { Remove-AzAutomationVariable @common -ErrorAction Stop | Out-Null }

@@ -7242,6 +7242,7 @@
       "tenuvaultCannotTellWhetherA": "{{1}} TenuVault kann nicht feststellen, ob bereits ein Watcher vorhanden ist, und wird daher keinen erstellen und nichts an einen Watcher übergeben.",
       "tenuvaultClosedDuringTheSetup": "TenuVault wurde während der Einrichtung geschlossen. Es wurde nichts übergeben.",
       "tenuvaultDesktop": "TenuVault Desktop",
+      "tenuvaultUsesThatHeaderItself": "TenuVault verwendet diesen Header selbst. Wählen Sie einen anderen Headernamen.",
       "thatAutomationAccountAlreadyWatches": "Dieses Automation account überwacht bereits einen anderen Mandanten. Wählen Sie einen anderen Namen für das Automation account.",
       "thatIsNotAnAutomation": "Das ist kein gültiger Name für ein Automation account.",
       "thatResourceGroupWasNot": "Diese Ressourcengruppe wurde im Abonnement nicht gefunden.",

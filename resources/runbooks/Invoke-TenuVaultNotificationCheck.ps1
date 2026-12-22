@@ -2181,6 +2181,11 @@ function Get-TvWebhookSettings {
         foreach ($name in $names) { $settings[$name] = [string](Get-TvProp $parsed $name) }
         return $settings
     }
+    # The setup script leaves this mark in the old address, so a read that failed for the moment is
+    # never taken for a setup that has no such variable. The run stops and the next one reads again.
+    if ((Get-TvAutomationVariable "TenuVaultWebhookUrl") -ceq "moved-to-TenuVaultWebhook") {
+        throw "TenuVaultWebhook could not be read. Nothing was sent; the next run tries again."
+    }
     foreach ($name in $names) { $settings[$name] = Get-TvAutomationVariable "TenuVaultWebhook$($name.Substring(0, 1).ToUpperInvariant())$($name.Substring(1))" }
     return $settings
 }
@@ -2744,7 +2749,9 @@ function Get-TvCefLine {
     }
     $flags = [System.Collections.Generic.List[string]]::new()
     if ((Get-TvProp $Envelope "test") -eq $true) { $flags.Add("test") }
-    if ($Truncated) { $flags.Add("truncated") }
+    $allLines = @($allItems | ForEach-Object { Get-TvFlatItemLine $_ }) -join "; "
+    $itemsShortened = -not (Get-TvItemsText -Items $allItems -MoreCount $moreCount -Max $script:TvMaxFlatItemsText).StartsWith($allLines, [StringComparison]::Ordinal)
+    if ($Truncated -or $itemsShortened) { $flags.Add("truncated") }
     if ($flags.Count -gt 0) { $extension.Add(@("cs6Label", "Flags")); $extension.Add(@("cs6", ($flags -join ","))) }
     $pairs = foreach ($pair in $extension) { "$($pair[0])=$(ConvertTo-TvCefValue $pair[1])" }
     return "$header|$($script:TvCefSeverity[(Get-TvProp $Envelope 'severity')])|$($pairs -join ' ')"
@@ -2871,8 +2878,9 @@ function Send-TvWebhook {
             -Body ([Text.Encoding]::UTF8.GetBytes($built.body)) -ContentType $built.contentType `
             -UseBasicParsing -TimeoutSec 30
     } catch {
-        # PowerShell 7 quotes a header value it cannot parse. The error text is saved and logged.
-        if ($Secret -and $_.Exception.Message.Contains($Secret)) {
+        # PowerShell 7 quotes a header value it cannot parse, and the error text is saved and logged. An
+        # answer of the destination keeps its status, and a signing key is in no header.
+        if ($Secret -and -not (Get-TvHttpStatus $_.Exception) -and ($headers.Values -join "`n").Contains($Secret) -and $_.Exception.Message.Contains($Secret)) {
             throw (New-TvHttpError "The webhook secret does not fit the header it is sent in. Run the setup script again with the right -WebhookSecret and header name." 400 $null)
         }
         throw
