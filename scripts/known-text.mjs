@@ -21,14 +21,14 @@ const VALUE = "\ue000"
 const LABEL = "\ue001"
 const MESSAGE = "\ue002"
 /** Values that are names of the product: types, services, areas and plan features. Every other value can be a name an admin chose. */
-const productLabel = /\b(type|area|module|pack|read|progress|candidate)\??\.label\b|\btypeForFolder\(.*\)!?\??\.label\b|\b(useT|t)ypeLabel\b|\bfolderLabel\(|\w*TypeName\(|\bFEATURE_NAMES\[|\bsettingsPage\b|\bSERVICES_PAGE\b|^context\.service$|^(types|policyType|because|leftOut|refusedApp)$/
+const productLabel = /\b(type|area|module|pack|read|progress|candidate)\??\.label\b|\btypeForFolder\(.*\)!?\??\.label\b|\b(useT|t)ypeLabel\b|\bfolderLabel\(|\w*TypeName\(|\bFEATURE_NAMES\[|\bsettingsPage\b|\bSERVICES_PAGE\b|^context\.service$|\bKIND_LABEL\[|^(types|kinds|policyType|because|leftOut|refusedApp)$/
 /** Parts of a sentence kept in a variable of this name are collected as they are and count as product labels. */
-const sentencePart = /^(because|leftOut|refusedApp)$/
+const sentencePart = /^(because|leftOut|refusedApp|statusText|referenceText|conditionText|KIND_LABEL|KIND_PLURAL)$/
 /**
  * Values that are another message of the app or of a service it calls, such as an error. A known one is translated too.
  * What an admin wrote, such as a reason or a note, is not one of them.
  */
-const appMessage = /\b(\w*[eE]rror\w*|\w*Message|messageOf|message|brief|refreshIssue|skipReason|\w*Notice|\w*Guidance|\w*Summary|\w*Help)\(|\.(error|errors|message|exception|progressMessage|failure|notice|statusText|roles)\b|^(granted|check|report\.manifest)\.detail\b|^(why|file|problem|older)\.reason\b|^(error|message|failure|refusal|reason|recovery|guidance|hint|saveError|shown|unreadableReason)\b|[bB]lockers\b|_(MESSAGE|REASON|NOTICE|HINT|NOTE|UNAVAILABLE)$/
+const appMessage = /\b(\w*[eE]rror\w*|\w*Message|messageOf|message|brief|refreshIssue|skipReason|describeStatus|describeMissing|\w*Notice|\w*Guidance|\w*Summary|\w*Help)\(|\.(error|errors|message|exception|progressMessage|failure|notice|statusText|roles)\b|^(granted|check|report\.manifest)\.detail\b|^(why|file|problem|older)\.reason\b|^(labels|(absentIncludes|missingReferences)\.join\(", "\))$|^(error|message|failure|refusal|reason|recovery|guidance|hint|saveError|shown|unreadableReason)\b|[bB]lockers\b|_(MESSAGE|REASON|NOTICE|HINT|NOTE|UNAVAILABLE)$/
 let code = ""
 
 /** The literal alternatives of an expression, or null when it is not made of literals only. */
@@ -62,20 +62,22 @@ function variants(node) {
   return texts.map(({ text }) => text)
 }
 
+/** Values are numbered. A product label becomes {{label1}}, a message {{message1}} and anything else {{1}}. */
 function numbered(text) {
   let index = 0
-  const kinds = []
-  const result = text.replace(/[\ue000-\ue002]/g, (mark) => {
-    kinds[++index] = mark === LABEL ? "label" : mark === MESSAGE ? "message" : ""
-    return `{{${index}}}`
-  })
-  // The same text from two places keeps the kind of a value only where both agree.
-  const before = marked.get(result)
-  marked.set(result, before ? kinds.map((kind, position) => kind === before[position] ? kind : "") : kinds)
-  return result
+  return text.replace(/[\ue000-\ue002]/g, (mark) => `{{${mark === LABEL ? "label" : mark === MESSAGE ? "message" : ""}${++index}}}`)
 }
-/** By text, the kind of each value. In the catalog a product label is {{label1}}, a message {{message1}} and anything else {{1}}. */
-const marked = new Map()
+const VALUES = /{{(label|message)?(\d+)}}/g
+const plain = (text) => text.replace(VALUES, "{{$2}}")
+
+/** The same text from two places keeps the kind of a value only where both agree. */
+function collect(found, text, file) {
+  const key = plain(text)
+  const before = found.get(key)
+  if (!before) return found.set(key, { file, kinds: [...text.matchAll(VALUES)].map((value) => value[1] ?? "") })
+  const kinds = [...text.matchAll(VALUES)].map((value) => value[1] ?? "")
+  before.kinds = before.kinds && before.kinds.map((kind, index) => kind === kinds[index] ? kind : "")
+}
 const markOf = (expression) => productLabel.test(expression) ? LABEL : appMessage.test(expression) ? MESSAGE : VALUE
 
 /**
@@ -86,9 +88,12 @@ const isSentence = (text) => (text.match(/\b[a-z]{2,}\b/g)?.length ?? 0) >= 4 &&
 /** The local server answers its own clients, and the log of a run without a window is a file. */
 const internal = /storage\/blob-emulator|backup\/headless-run/
 
-function isText(text, file, kind) {
+function isText(marked, file, kind) {
+  const text = plain(marked)
+  // Too little to tell a type from any other word: "Scheduled backup".
+  if (/^\{\{1\}\} (backup|restore)$/.test(text)) return false
   const letters = text.replace(/{{\d+}}/g, "").replace(/[^A-Za-z]/g, "").length
-  if (!/^(["\u201c']?[A-Z{]|1 |macOS |iOS )/.test(text) || !/[A-Za-z]{3}/.test(text) || letters < (text.includes("{{") ? 8 : 3)) return false
+  if (!/^(["\u201c']?[A-Z{]|1 |macOS |iOS )/.test(text) || !/[A-Za-z]{3}/.test(text) || letters < (!text.includes("{{") ? 3 : marked.includes("{{label") ? 6 : 8)) return false
   if (/[<>\n\u2014]|\$\w|https?:|^[A-Z][\w.]+\.(All|Read|ReadWrite)|^[A-Z]\w*[A-Z.]\w*$|\bLab\b/.test(text)) return false
   if (/^{{1}}[^A-Za-z]*{{2}}|^[A-Z]+_|\w=\w|;\s*$|^{{1}}[:.]/.test(text) && !/^{{1}}: \w+ \w+/.test(text)) return false
   if (kind === "list" && !/[a-z)}]\.$/.test(text)) return false
@@ -96,16 +101,17 @@ function isText(text, file, kind) {
   return kind !== "other" && /^src\/(shared\/(intune|services|plans|oib|frameworks|compliance\/(?!frameworks))|portal\/components)/.test(file) && /^[A-Z][a-z]+$/.test(text)
 }
 
-/** Labels and areas of every backup type in a release build. Helpers build them, so the list is evaluated. */
+/** Labels and areas of every backup type and the permission packs in a release build. Helpers build them, so the lists are evaluated. */
 function typeLabels() {
   const { outputFiles } = buildSync({
-    stdin: { contents: 'export { INTUNE_TYPES } from "./src/shared/intune/registry"', resolveDir: root, loader: "ts" },
+    stdin: { contents: 'export { INTUNE_TYPES } from "./src/shared/intune/registry"; export { MODULES } from "./src/shared/services/modules"', resolveDir: root, loader: "ts" },
     bundle: true, write: false, format: "cjs", platform: "node", logLevel: "error", tsconfig: resolve(root, "tsconfig.json"),
     define: { __TV_LAB_BUILD__: "false", __TV_LAB_EXPANDED_ENTRA__: "false", __TV_LAB_PRIVILEGED_RESTORE__: "false" },
   })
   const module = { exports: {} }
   new Function("module", "exports", "require", outputFiles[0].text)(module, module.exports, createRequire(import.meta.url))
-  return module.exports.INTUNE_TYPES.flatMap((type) => [type.label, type.area]).filter(Boolean)
+  const packs = module.exports.MODULES.flatMap((service) => [`${service.label} backup`, `${service.label} restore`])
+  return [...module.exports.INTUNE_TYPES.flatMap((type) => [type.label, type.area]).filter(Boolean), ...packs]
 }
 
 /** All texts an expression can give. */
@@ -116,7 +122,7 @@ function parts(node) {
   return (alternatives(node) ?? []).filter((text) => /[a-z]{3}/.test(text))
 }
 
-const native = /(^|\.)(dialog\.show\w+|nativeText|noticeText|notifyAndOpen|savePrivateExport)$/
+const native = /(^|\.)(dialog\.show\w+|nativeText|noticeText|notifyAndOpen|savePrivateExport)$|^page$/
 const nativeOption = /^(title|message|detail|body|buttons|buttonLabel|checkboxLabel|filters|name)$/
 
 /** Every text a dialog, notification or the tray shows. nativeText() translates line by line, so lines are collected. */
@@ -135,7 +141,7 @@ function nativeTexts(node) {
   if (node.type === "CallExpression" && /^(map|join|filter)$/.test(node.callee.property?.name ?? "")) return nativeTexts(node.callee.object)
   return []
 }
-const isNativeText = (text) => !/^([a-z]+|Text)$/.test(text) && /[A-Za-z]{2}/.test(text.replace(/{{\d+}}/g, "")) && !/\bLab\b|^\w+:\/\/|^SHA-256/.test(text)
+const isNativeText = (marked, text = plain(marked)) => !/^([a-z]+|Text)$/.test(text) && /[A-Za-z]{2}/.test(text.replace(/{{\d+}}/g, "")) && !/\bLab\b|^\w+:\/\/|^SHA-256/.test(text)
 
 export function knownTexts() {
   const found = new Map()
@@ -148,7 +154,7 @@ export function knownTexts() {
       else if (node.type === "CallExpression") {
         const name = code.slice(node.callee.start, node.callee.end)
         if (file.startsWith("src/main/") && native.test(name)) {
-          for (const text of node.arguments.flatMap(nativeTexts).map(numbered).map((line) => line.trim())) if (isNativeText(text) && !found.has(text)) found.set(text, file)
+          for (const text of node.arguments.flatMap(nativeTexts).map(numbered).map((line) => line.trim())) if (isNativeText(text)) collect(found, text, file)
         }
         if (comparing.test(name) || /^(log\??\.?|\w+Log|logger\.\w+)$/.test(name)) return
         // A line of the technical log, which stays English. With a level it is also a notice in the result.
@@ -156,23 +162,25 @@ export function knownTexts() {
         next = name === "super" || reporting.test(name) ? "call" : null
       } else if (/Property$/.test(node.type) && file.startsWith("src/shared/compliance/frameworks/") && /^(title|name|label|family|theme|id|ref|requirement|statement|version|publisher)$/.test(node.key?.name ?? "")) return
       else if (/Property$/.test(node.type)) return visit(node.value, displayed.test(node.key?.name ?? node.key?.value ?? "") ? "property" : "other")
+      // job.progressMessage = `Backing up ${type.label}`
+      else if (node.type === "AssignmentExpression" && node.left.type === "MemberExpression") return visit(node.right, displayed.test(node.left.property.name ?? "") ? "property" : null)
       else if (node.type === "ReturnStatement" || (node.type === "ArrowFunctionExpression" && node.body.type !== "BlockStatement")) next = "return"
       else if (node.type === "VariableDeclarator") {
         const value = /^TS(As|Satisfies)/.test(node.init?.type ?? "") ? node.init.expression : node.init
-        if (sentencePart.test(node.id.name ?? "") && value) for (const text of parts(value)) if (!found.has(text)) found.set(text, file)
+        if (sentencePart.test(node.id.name ?? "") && value) for (const text of parts(value).map(numbered)) collect(found, text, file)
         const type = value?.type ?? ""
         if (/Literal$|^(Array|Object)Expression$/.test(type)) next = "constant"
         else if (type === "ConditionalExpression") next = "return"
       } else if (node.type === "BinaryExpression" && /^[!=]==?$/.test(node.operator)) return [node.left, node.right].forEach((side) => side.type !== "StringLiteral" && visit(side, null))
       else if (/Function/.test(node.type)) next = null
       if (node.type === "CallExpression" && node.callee.name === "say" && node.arguments[0]?.type === "StringLiteral") {
-        found.set(node.arguments[0].value, found.get(node.arguments[0].value) ?? file)
+        if (!found.has(node.arguments[0].value)) found.set(node.arguments[0].value, { file, kinds: null })
         node.arguments.slice(1).forEach((argument) => visit(argument, null))
         return
       }
       // The words settingValueText() writes itself.
       if (node.type === "CallExpression" && node.callee.name === "own") {
-        for (const text of parts(node.arguments[0]).map(numbered)) if (!found.has(text)) found.set(text, file)
+        for (const text of parts(node.arguments[0]).map(numbered)) collect(found, text, file)
         return
       }
       // Reasons and notes collected in a list are whole sentences.
@@ -182,7 +190,7 @@ export function knownTexts() {
       const texts = node.type === "StringLiteral" ? [node.value] : node.type === "TemplateLiteral" ? variants(node).map(numbered) : []
       // A framework note mixes explanations with attribution lines that stay English, so its sentences are matched one by one.
       if (next && file.startsWith("src/shared/compliance/frameworks/")) texts.push(...texts.flatMap((text) => text.split(/(?<=[.!?]) (?=\p{Lu}|\{\{)/u).filter((part) => part !== text).map((part) => { let index = 0; return part.replace(/{{\d+}}/g, () => `{{${++index}}}`) })))
-      for (const text of texts) if (!found.has(text) && (next || (!excluded.test(file) && !internal.test(file) && isSentence(text))) && isText(text, file, next ?? "sentence")) found.set(text, file)
+      for (const text of texts) if ((next || (!excluded.test(file) && !internal.test(file) && isSentence(text))) && isText(text, file, next ?? "sentence")) collect(found, text, file)
       if (node.type === "StringLiteral") return
       for (const key in node) {
         if (/^(loc|start|end|extra|\w*Comments|key)$/.test(key)) continue
@@ -204,10 +212,10 @@ export function knownTexts() {
   scan("src/portal/components/backup/types.ts")
   for (const file of readdirSync(resolve(root, "resources")).filter((name) => name.endsWith(".ps1")).sort()) {
     const header = /^<#[\s\S]*?#>/.exec(readFileSync(resolve(root, "resources", file), "utf8"))?.[0] ?? ""
-    for (const part of helpParts(header)) if ("text" in part && !found.has(part.text)) found.set(part.text, "resources/scripts")
+    for (const part of helpParts(header)) if ("text" in part) collect(found, part.text, "resources/scripts")
   }
-  for (const text of typeLabels()) if (!found.has(text)) found.set(text, "src/shared/intune/registry.ts")
-  return new Map([...found].map(([text, file]) => [text.replace(/{{(\d+)}}/g, (mark, index) => marked.get(text)?.[index] ? `{{${marked.get(text)[index]}${index}}}` : mark), file]))
+  for (const text of typeLabels()) collect(found, text, "src/shared/intune/registry.ts")
+  return new Map([...found].map(([text, { file, kinds }]) => [kinds ? text.replace(VALUES, (value, _, index) => `{{${kinds[index - 1] ?? ""}${index}}}`) : text, file]))
 }
 
 const words = (text) => text.replace(/{{(label|message)?\d+}}/g, " ").replace(/['’]/g, "").replace(/[^A-Za-z0-9]+/g, " ").trim().toLowerCase().split(" ").filter(Boolean)

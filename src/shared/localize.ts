@@ -54,9 +54,11 @@ type Pattern = {
 function patternOf(key: string, text: string): Pattern {
   const parts = text.split(/{{(\w+)}}/)
   const fixed = parts.filter((_, index) => index % 2 === 0)
+  // Of a label and an ID with only a space between them, the label can have several words.
+  const group = (index: number) => parts[index * 2 - 1]!.startsWith("label") && fixed[index] === " " && index < fixed.length - 1 ? "(.*)" : "(.*?)"
   return {
     key,
-    match: new RegExp(`^${fixed.map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("(.*?)")}$`, "s"),
+    match: new RegExp(`^${fixed.map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).reduce((source, part, index) => source + (index ? group(index) : "") + part, "")}$`, "s"),
     fixed: fixed.reduce((longest, part) => part.length > longest.length ? part : longest, ""),
     weight: fixed.join("").length,
     short: (fixed.join(" ").match(/[A-Za-z]{2,}/g)?.length ?? 0) < SHORT_PATTERN,
@@ -88,20 +90,29 @@ export function knownTranslator(english: Catalog, translate: Translate, locale: 
   patterns.sort((a, b) => b.weight - a.weight)
   const shown = new Map<string, string>()
 
+  /** "a", "a, b", "a, b and c" or "a or b", or null unless every entry can be translated. */
+  const listText = (value: string, entryText: (entry: string) => string | null): string | null => {
+    for (const [separator, type] of [[/, /, "unit"], [/, | and (?=[^,]*$)/, "conjunction"], [/,? or |, (?=.* or )/, "disjunction"]] as const) {
+      const entries = value.split(separator)
+      const shown = entries.length > 1 ? entries.map(entryText) : [null]
+      if (!shown.includes(null)) return new Intl.ListFormat(locale, { type }).format(shown as string[])
+    }
+    return null
+  }
+
   /** One label, or several the code joined with a comma, "and" or "or". */
   const labelText = (value: string, mark?: string): string | null => {
     const key = texts.get(value)
     if (key) return value === mark ? MARKED[0] + translate(key, {}) + MARKED[1] : translate(key, {})
-    const separator = [", ", " or ", " and "].find((entry) => value.includes(entry))
-    const keys = separator ? value.split(separator).map((entry) => texts.get(entry)) : []
-    if (!keys.length || keys.includes(undefined)) return null
-    return new Intl.ListFormat(locale, { type: separator === " or " ? "disjunction" : separator === ", " ? "unit" : "conjunction" }).format(keys.map((entry) => translate(entry!, {})))
+    return listText(value, (entry) => texts.has(entry) ? translate(texts.get(entry)!, {}) : null)
   }
 
   /** A message the code may have inserted without its full stop. */
   const messageText = (value: string, mark?: string): string => {
     const shown = show(value, mark)
     if (shown !== value || /[.!?]$/.test(value)) return shown
+    const list = listText(value, (entry) => { const text = show(entry, mark); return text === entry ? null : text })
+    if (list) return list
     const whole = show(`${value}.`, mark)
     return whole === `${value}.` ? value : whole.replace(/\.$/, "")
   }
@@ -110,10 +121,26 @@ export function knownTranslator(english: Catalog, translate: Translate, locale: 
   const valueFor = (value: string, { kind, detail, leading }: Pattern["values"][number], short: boolean, mark?: string): string | null => {
     const translated = kind === "label" ? labelText(value, mark) : kind === "message" ? messageText(value, mark) : value
     if (translated !== null && translated !== value) return translated
+    // "{{label1}} failed" says too little to be recognised without a label the app knows.
+    if (kind === "label" && short) return null
     if (detail) return value
     if (SENTENCE.test(value) || ARTICLE.test(value) || leading && /[.!?]$/.test(value) || short && PHRASE.test(value)) return null
     // Any other value can be a name an admin chose. It is never translated.
     return value
+  }
+
+  /** Messages the code joined, or null unless every one of them is known. */
+  const joined = (text: string, mark?: string): string | null => {
+    if (text.length > LONGEST_KNOWN) return null
+    const sentences = text.split(/(?<=[.!?]) (?=[a-z"])/i)
+    const [parts, separator] = sentences.length > 1 ? [sentences, " "] : [text.split("; "), "; "]
+    if (parts.length > 1) {
+      const translated = parts.map((part) => show(part, mark))
+      return translated.every((part, index) => part !== parts[index]) ? translated.join(separator) : null
+    }
+    if (!/ .*\w\.$|\)\.$/.test(text)) return null
+    const open = text.slice(0, -1), translated = show(open, mark)
+    return translated === open ? null : `${translated}.`
   }
 
   const show = (text: string, mark?: string): string => {
@@ -133,6 +160,7 @@ export function knownTranslator(english: Catalog, translate: Translate, locale: 
         break
       }
     }
+    if (result === text) result = joined(text, mark) ?? text
     if (shown.size > 5000) shown.clear()
     shown.set(entry, result)
     return result

@@ -165,6 +165,8 @@ describe("Messages that lead to Services and permissions", () => {
       'Restoring needs a permission. <a class="font-medium underline underline-offset-2" href="/portal/settings?section=services" data-discover="true">Services and permissions</a> shows how to add it.',
     )
     expect(render("Created a [Restored] copy")).toBe("Created a [Restored] copy")
+    // An error of Microsoft Graph can name a policy like the card.
+    expect(render("Policy Services and permissions was refused")).toBe("Policy Services and permissions was refused")
   })
 
   it("links the card and not a policy with its name in every language", async () => {

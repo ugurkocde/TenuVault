@@ -6,7 +6,10 @@ vi.mock("electron", () => ({ dialog: electron }))
 import { documentLanguage, nativeText, setMainLanguage, setupScriptFile } from "../src/main/language"
 import { dialog, noticeText } from "../src/main/native-dialog"
 import { nothingReadReason } from "../src/shared/backup-outcomes"
+import { uncheckedReferencesWarning } from "../src/shared/intune/conditional-access"
 import { comparisonReadNotices, comparisonReadNoticesText } from "../src/shared/intune/backup-read-coverage"
+import { errorPage, page } from "../src/main/auth/msal"
+import { backupGaps, describeMissing, describeStatus } from "../src/main/backup/completeness"
 import { helpParts, inEnglish, say } from "../src/shared/localize"
 
 const script = readFileSync("resources/New-TenuVaultDesktopApp.ps1", "utf8")
@@ -60,6 +63,39 @@ describe("messages the app joins", () => {
     const reason = nothingReadReason([{ outcome: "skipped", cause: "license" }, { outcome: "skipped", cause: "license" }] as never, { mode: "delegated", settingsPage: "Services and permissions" })
     expect(reason).toBe("Nothing could be read. Every selected type was left out because the tenant has no license for the product or never set it up.")
     expect(nativeText(reason)).not.toMatch(/left out|license|because/)
+  })
+
+  it.each(["de", "fr", "es", "nl", "tr"] as const)("translates why a pre-change backup stops a write, and what to do, in %s", async (language) => {
+    const metadata = { Status: "CompletedWithWarnings", Failures: 1, Scope: { Excluded: ["Apps"] }, SkippedTypes: ["AppCategories"], FailedTypes: ["CompliancePolicies"] }
+    const gaps = backupGaps(metadata, ["Apps", "AppCategories", "CompliancePolicies"])!
+    const incomplete = `The pre-change backup 2026 did not collect every type this change set writes (${describeMissing(gaps)}), so nothing was written. Include those types in the backup scope, grant the missing permissions and apply again.`
+    await setMainLanguage(language)
+    for (const text of [incomplete, `The backup 2026 is not complete (${describeStatus(gaps)}), so nothing was changed. Check the backup log, fix the cause and try again.`, `The backup is not complete (${describeStatus(gaps)}). ${describeMissing(gaps)}.`])
+      expect(nativeText(text), text).not.toMatch(/\b(left out|skipped|failed|failure\(s\)|missing|nothing|grant|apply|backup scope)\b/)
+  })
+
+  it.each(["de", "fr", "es", "nl", "tr"] as const)("translates the warning about objects a policy depends on in %s", async (language) => {
+    const reference = (kind: string, id: string, exclude = false) => ({ kind, id, exclude }) as never
+    const texts = [
+      uncheckedReferencesWarning("forbidden", [reference("group", "g1", true)])!,
+      uncheckedReferencesWarning("unanswered", [reference("group", "g1"), reference("user", "u1"), reference("servicePrincipal", "s1", true), reference("namedLocation", "n1")])!,
+    ]
+    await setMainLanguage(language)
+    for (const text of texts) {
+      expect(nativeText(text), text).not.toMatch(/\b(still|exists?|excluded|included|group g1|user u1|protects|because|permission)\b/)
+      for (const id of text.match(/\b[gusn]1\b/g)!) expect(nativeText(text)).toContain(id)
+    }
+  })
+
+  it.each(["de", "fr", "es", "nl", "tr"] as const)("shows the browser page after a sign-in in %s", async (language) => {
+    const english = [page("Go back to TenuVault", "You are signed in. You can close this tab."), errorPage(), page("Return to TenuVault to continue.", "You can close this tab.")]
+    await setMainLanguage(language)
+    const pages = [page("Go back to TenuVault", "You are signed in. You can close this tab."), errorPage(), page("Return to TenuVault to continue.", "You can close this tab.")]
+    pages.forEach((html, index) => {
+      expect(html).toContain(`<html lang="${language}">`)
+      const words = (text: string) => [...text.matchAll(/<(title|h1|p)[^>]*>([^<]+)</g)].map((match) => match[2])
+      words(html).forEach((text, place) => expect(text).not.toBe(words(english[index]!)[place]))
+    })
   })
 
   it("names the types that were not compared", async () => {

@@ -5,6 +5,8 @@ import { knownMarked, MARKED } from "../../shared/localize"
 import { SERVICES_HREF, SERVICES_PAGE } from "../../shared/services/modules"
 
 const [OPEN, CLOSE] = MARKED
+// How TenuVault itself points to the card. A name in an error of Microsoft Graph is not followed by this.
+const CARD = new RegExp(`${SERVICES_PAGE}(?= in Settings | shows )`)
 
 /**
  * A backup or restore message with "Services and permissions" linked to that Settings card, so a type
@@ -14,7 +16,7 @@ export function LinkedMessage({ text }: { text: string }) {
   useUiText()
   const shown = knownMarked(text, SERVICES_PAGE)
   // In a translated message only the place where the code named the card is a link. A policy can have the same name.
-  const parts = shown === text ? text.split(SERVICES_PAGE).flatMap((part, index) => index ? [SERVICES_PAGE, part] : [part]) : shown.split(new RegExp(`${OPEN}(.*?)${CLOSE}`, "s"))
+  const parts = shown === text ? text.split(CARD).flatMap((part, index) => index ? [SERVICES_PAGE, part] : [part]) : shown.split(new RegExp(`${OPEN}(.*?)${CLOSE}`, "s"))
   return (
     <>
       {parts.map((part, index) => index % 2

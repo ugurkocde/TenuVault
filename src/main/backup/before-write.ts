@@ -29,8 +29,7 @@ export async function backupBeforeWrite(options: BackupOptions): Promise<string>
     fail(`The ${oib ? "backup" : "pre-change backup"} could not start, so ${oib ? "nothing was changed" : "nothing was written"}.${failure ? ` ${failure}` : ""}`, started.status === 402 ? 402 : 502)
   }
   const jobId = started.json.jobId
-  const types = `${folders.length} policy type${folders.length === 1 ? "" : "s"}`
-  report?.({ stage: `Backing up ${types}`, percent: 0, backupJobId: jobId })
+  report?.({ stage: `Backing up ${folders.length} policy type${folders.length === 1 ? "" : "s"}`, percent: 0, backupJobId: jobId })
   // The timeout bounds the backup's own run; time spent queued behind another backup does not count.
   let deadline = options.now() + polling.timeoutMs
   for (;;) {
@@ -48,16 +47,17 @@ export async function backupBeforeWrite(options: BackupOptions): Promise<string>
       if (!gaps) fail(`The result of the ${oib ? "backup" : "pre-change backup"} ${backupFolder} could not be read, so ${oib ? "nothing was changed" : "nothing was written"}.`)
       if (!gaps.succeeded) fail(`The ${oib ? "backup" : "pre-change backup"} ${backupFolder} is not complete (${describeStatus(gaps)}), so ${oib ? "nothing was changed" : "nothing was written"}. Check the backup log, fix the cause and ${oib ? "try again" : "apply again"}.`)
       if (gaps.missing.length) {
-        const steps = [...(gaps.missing.some((entry) => entry.reason === "uncovered") ? ["turn the service on"] : []), ...(oib ? [] : ["include those types in the backup scope"]), "grant the missing permissions"].join(", ")
-        const retry = `${steps.charAt(0).toUpperCase()}${steps.slice(1)} and ${oib ? "try" : "apply"} again.`
-        fail(`The ${oib ? "backup" : "pre-change backup"} ${backupFolder} did not collect every ${oib ? "policy type this run changes" : "type this change set writes"} (${describeMissing(gaps)}), so ${oib ? "nothing was changed" : "nothing was written"}. ${retry}`)
+        const recovery = gaps.missing.some((entry) => entry.reason === "uncovered")
+          ? oib ? "Turn the service on, grant the missing permissions and try again." : "Turn the service on, include those types in the backup scope, grant the missing permissions and apply again."
+          : oib ? "Grant the missing permissions and try again." : "Include those types in the backup scope, grant the missing permissions and apply again."
+        fail(`The ${oib ? "backup" : "pre-change backup"} ${backupFolder} did not collect every ${oib ? "policy type this run changes" : "type this change set writes"} (${describeMissing(gaps)}), so ${oib ? "nothing was changed" : "nothing was written"}. ${recovery}`)
       }
       return backupFolder
     }
     if (status.json.status === "Queued") deadline = options.now() + polling.timeoutMs
     if (options.now() > deadline) fail(`The ${oib ? "backup" : "pre-change backup"} did not finish within an hour, so ${oib ? "nothing was changed" : "nothing was written"}.`, 504)
     const percent = typeof status.json.progress === "number" && Number.isFinite(status.json.progress) ? Math.min(100, Math.max(0, Math.round(status.json.progress))) : undefined
-    report?.({ stage: `Backing up ${types}: ${typeof status.json.progressMessage === "string" ? status.json.progressMessage : "in progress"}`, ...(percent !== undefined ? { percent } : {}), backupJobId: jobId })
+    report?.({ stage: `Backing up ${folders.length} policy type${folders.length === 1 ? "" : "s"}: ${typeof status.json.progressMessage === "string" ? status.json.progressMessage : "in progress"}`, ...(percent !== undefined ? { percent } : {}), backupJobId: jobId })
     await polling.sleep(polling.intervalMs)
   }
 }
