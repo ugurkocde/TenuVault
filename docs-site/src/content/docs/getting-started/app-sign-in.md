@@ -41,7 +41,7 @@ App sign-in uses the tenant's [Backup Reader](/backups/backup-reader/). It prove
 ## Turn it on
 
 1. Set up and verify the [Backup Reader](/backups/backup-reader/#set-it-up) in **Settings** > **Background backups**. A tenant that already has one needs no new setup.
-2. Open **Settings** > **Sign-in** and select **Use app sign-in** for the tenant.
+2. Select **Use app sign-in** above the verified Backup Reader. The same button is in **Settings** > **Sign-in** under the tenant.
 3. Confirm. TenuVault tests the identity, then signs you out.
 
 When you connect a new tenant, select **Then read with app sign-in** on the first setup page. An administrator still signs in once to connect the tenant.

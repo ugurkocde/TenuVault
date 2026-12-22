@@ -38,6 +38,8 @@ const scenes = {
   "reader-setup": { route: READER_CARD, accounts: [admin], appSignIn: { ...off, ready: false }, reader: null },
   "reader-windows-certificate": { route: READER_CARD, accounts: [admin], appSignIn: { ...off, ready: false }, reader: null, pick: 1 },
   "reader-managed-identity": { route: READER_CARD, accounts: [admin], appSignIn: { ...off, ready: false }, reader: reader({ state: "pending", credential: "managedIdentity", principalId: PRINCIPAL, userAssigned: false, certificatePem: "", thumbprint: "", certificateName: "", notAfter: "9999-12-31T00:00:00.000Z", verifiedRoles: null, verifiedAt: null, lastTest: null, lastRun: null, excludedTypes: [] }) },
+  "reader-verified": { route: READER_CARD, accounts: [admin], appSignIn: off, reader: reader() },
+  "reader-verified-confirm": { route: READER_CARD, accounts: [admin], appSignIn: off, reader: reader(), confirm: true },
   "reader-verified-tpm": { route: READER_CARD, accounts: [appAccount], appSignIn: on, reader: reader({ credential: "windowsStore", store: "CurrentUser", hardware: true, certificateName: "Contoso Intune Backup", thumbprint: certificates[0].thumbprint, notAfter: certificates[0].notAfter }) },
   onboarding: { route: "/portal/onboarding", accounts: [], tenants: [], appSignIn: off, reader: null },
 }
@@ -122,6 +124,7 @@ try {
     if (scene.pick !== undefined) { await page.evaluate(`document.querySelectorAll('fieldset input[type="radio"]')[${scene.pick}]?.click()`); await sleep(600) }
     const anchor = scene.route.includes("#backup-reader") ? `[...document.querySelectorAll("h3, [data-slot=card-title], div")].find((node) => node.textContent.trim().startsWith("Backup Reader"))?.closest("[data-slot=card]") ?? document.getElementById("backup-reader")` : scene.route === SIGN_IN ? `document.getElementById("sign-in-${TENANT}")` : null
     if (anchor) await page.evaluate(`(${anchor})?.scrollIntoView({ block: "center" })`)
+    if (scene.confirm) await page.evaluate(`[...(${anchor}).querySelectorAll("button")].find((button) => button.textContent.trim() === "Use app sign-in").click()`)
     await sleep(300)
     const { data } = await page.send("Page.captureScreenshot", { format: "png" })
     writeFileSync(join(output, `${name}.png`), Buffer.from(data, "base64"))
