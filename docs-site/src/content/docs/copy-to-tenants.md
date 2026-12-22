@@ -81,8 +81,10 @@ The review shows one block per target. Each selected policy shows what happens i
 * **Create**: the policy does not exist in the target yet, or was never copied to it, and is created in the target.
 * **Update**: an earlier copy linked this policy, and the linked policy in the target is updated. It keeps its assignments unless **Include assignments** is on.
 * **Skip: already up to date**: neither the source policy nor its copy in the target changed since the last copy, and this copy uses the same options for that target as the copy that wrote it (whether assignments are included and the confirmed mappings). Nothing is written for it. If TenuVault cannot read the source to check, or the options differ, the policy is planned as an update instead.
-* **No change**: the policy is updated, but no setting differs from the policy in the target, for example when the target was not read back after an earlier copy and a change there cannot be ruled out. It is written again unchanged.
+* **No change**: the policy is updated, but no setting differs from the policy in the target, and with **Include assignments** on no assignment either, for example when the target was not read back after an earlier copy and a change there cannot be ruled out. It is written again unchanged.
 * **Blocked**: the policy cannot be copied to this target. The finding below it says why, and nothing is written to that target.
+
+With **Include assignments** on, each policy also shows its assignments. A new policy lists what it will be assigned to. A linked policy shows **Assignments now** and **Assignments after the copy** when they differ, and a warning when the source policy is unassigned, because the copy then removes every current assignment in that target.
 
 When every selected policy is already up to date in a target, that target shows **Already up to date**. Nothing is planned or written there and no backup is taken. When every target is already up to date, the backup choice is not shown, the review says **Nothing is written.** and the button reads **Continue: nothing to write**.
 
@@ -101,7 +103,7 @@ When a selected policy holds secrets, tick **I understand that secrets in these 
 
 #### Map assignments and scope tags
 
-With **Include assignments** on, review the mapping table for each target. Search for a destination group by name or object ID, then select the named result. Choose target filters and scope tags from the lists. A unique display-name match is offered as a candidate. If TenuVault cannot read a mapped group, the target is blocked until you grant [Group read access](/security/permissions/#group-read-groupmemberreadall) and review the mappings again. Tick **Confirmed** for each mapping, then select **Review updated mappings**. A target with unresolved assignments is left out. The built-in Default scope tag is portable. New policies can use confirmed scope tag mappings and linked policies keep their existing scope tags.
+With **Include assignments** on, review the mapping table for each target. Search for a destination group by name or object ID, then select the named result. Choose target filters and scope tags from the lists. A unique display-name match is offered as a candidate. If TenuVault cannot read a mapped group, the target is blocked until you grant [Group read access](/security/permissions/#group-read-groupmemberreadall) and review the mappings again. A filter, scope tag or reusable setting that cannot be read in the target blocks it as well. Tick **Confirmed** for each mapping, then select **Review updated mappings**. A target with unresolved assignments is left out. The built-in Default scope tag is portable. New policies can use confirmed scope tag mappings and linked policies keep their existing scope tags.
 
 Confirmed mappings are remembered per source and target tenant for the current app session. Include and exclude targeting and filter intent are carried over as reviewed. Only direct assignments are copied.
 

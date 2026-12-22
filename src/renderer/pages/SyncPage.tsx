@@ -306,15 +306,20 @@ function SyncWorkspace({ selected }: { selected: Tenant }) {
       setTargets(detail.run.targets.map((target) => target.targetTenantId))
       setAck(detail.run.options.acknowledgeRedacted)
       setIncludeAssignments(detail.run.options.includeAssignments === true)
+      // A mapping confirmed after this plan was made is not part of it, so the review has to run again.
+      let confirmedSince = false
       setMappings(Object.fromEntries(detail.targets.map((target) => {
         const resolutions = target.promotion?.items.flatMap((item) => item.references ?? []) ?? []
         const remembered = new Map(sessionMappings(sourceId, target.targetTenantId).map((mapping) => [`${mapping.kind}:${mapping.sourceId.toLowerCase()}`, mapping]))
         for (const { kind, sourceId, targetId, state } of resolutions) {
-          if (state === "mapped" && targetId) remembered.set(`${kind}:${sourceId.toLowerCase()}`, { kind, sourceId, targetId, confirmed: true })
+          const key = `${kind}:${sourceId.toLowerCase()}`
+          const mapping = remembered.get(key)
+          if (state === "mapped" && targetId) remembered.set(key, { kind, sourceId, targetId, confirmed: true })
+          else if (state !== "portable" && mapping?.confirmed && mapping.targetId.toLowerCase() !== targetId?.toLowerCase()) confirmedSince = true
         }
         return [target.targetTenantId, [...remembered.values()]]
       })))
-      setMappingsDirty(false)
+      setMappingsDirty(confirmedSince)
       setRunId(id)
       await checkTargets(detail, current)
     } catch (error) {

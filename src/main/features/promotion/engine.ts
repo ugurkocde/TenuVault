@@ -10,7 +10,7 @@ import { applyChangeSet, approveChangeSet, createChangeSet, getChangeSet, previe
 import { createListingMemo, readCurrent } from "../change-sets/graph"
 import { hashOf, sanitizeSnapshot, type ChangeSetRecord } from "../change-sets/model"
 import type { DependencyFinding, Mapping, ReferenceResolution, TargetReads } from "./mapping"
-import { resolveTarget, staleTargets } from "./targets"
+import { assignmentNames, resolveTarget, staleTargets } from "./targets"
 
 /**
  * Dev to Prod promotion (#145): a deliberate, one-way, administrator-started copy of selected
@@ -213,6 +213,8 @@ export interface PromotionPreview {
   changeSet: ChangeSetPreview
   /** Source policies edited after planning. They are promoted as reviewed; later edits are not propagated. */
   sourceChanges: string[]
+  /** Names of the groups and filters in the assignments shown for a copy, by ID. */
+  assignmentNames?: Record<string, string>
 }
 
 /** Reasons the destination objects a promotion's plan relied on, or the caller's check, changed; empty when unchanged. */
@@ -241,7 +243,9 @@ export async function previewPromotion(deps: FeatureDeps, tenantId: string, id: 
   } catch (error) {
     sourceChanges.push(`The source tenant could not be re-read: ${error instanceof Error ? error.message : String(error)}`)
   }
-  return { promotion, changeSet, sourceChanges }
+  if (!promotion.sync || !promotion.includeAssignments) return { promotion, changeSet, sourceChanges }
+  const shown = preview.operations.flatMap((operation) => [...(operation.assignments?.current ?? []), ...(operation.assignments?.proposed ?? [])])
+  return { promotion, changeSet, sourceChanges, assignmentNames: await assignmentNames(await deps.graph(tenantId), shown, promotion.items.flatMap((item) => item.references)) }
 }
 
 /** What a promotion's messages call it: Copy to Tenants plans a copy per target, Dev to Prod a promotion. */

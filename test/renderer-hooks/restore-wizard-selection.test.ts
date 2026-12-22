@@ -862,7 +862,9 @@ it("remaps a missing group without a snapshot to any group the admin finds", asy
     const body = JSON.parse(String(init?.body ?? "{}"))
     if (url.endsWith("/api/restore-preview")) return Response.json({
       items: preview.items.map(item => ({ ...item, live: "same", snapshot })),
-      groupPreview: { groups: [{ sourceGroupId, status: "missing-no-snapshot" }], canReadGroups: true, canWriteGroups: true, hasBackupSnapshots: false },
+      // Another group could not be checked; that takes nothing away from this one.
+      groupPreview: { groups: [{ sourceGroupId, status: "missing-no-snapshot" }], canReadGroups: true, canWriteGroups: true, hasBackupSnapshots: false,
+        readPermissionWarning: "Microsoft Graph could not finish checking some assigned groups. Their original assignment IDs will be kept." },
     })
     if (body.action === "oib-groups") return Response.json({ readable: true, groups: [
       { id: chosen, displayName: "New pilot", kind: "security", dynamic: false },
@@ -892,7 +894,9 @@ it("remaps a missing group without a snapshot to any group the admin finds", asy
   const result = (name: string) => [...container.querySelectorAll<HTMLButtonElement>("li button")].find(button => button.textContent?.includes(name))!
   // Intune cannot assign a distribution list.
   expect(result("New staff list").disabled).toBe(true)
+  expect(container.textContent).toContain("The assignment keeps its original ID.")
   await act(async () => result("New pilot").click())
+  expect(container.textContent).not.toContain("The assignment keeps its original ID.")
   expect(container.querySelector<HTMLSelectElement>('select[aria-label^="Resolution for"]')?.value).toBe(chosen)
   await act(async () => checkbox("I understand").click())
   await act(async () => [...container.querySelectorAll("button")].find(button => /^Restore \d+ items?$/.test(button.textContent?.trim() ?? ""))!.click())

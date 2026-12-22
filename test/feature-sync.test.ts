@@ -1611,6 +1611,60 @@ describe("Copy to Tenants assignment option", () => {
     expect(destination.writeCount((write) => write.path.endsWith("/assign"))).toBe(1)
   })
 
+  it.each(["assignmentFilters", "roleScopeTags"])("blocks a copy whose confirmed mapping cannot be read in the target (%s)", async (list) => {
+    const context = setup()
+    context.policy.assignments = [assignment]
+    context.policy.roleScopeTagIds = ["2"]
+    context.source.groups.set(groupId, { id: groupId, displayName: "Windows pilot" })
+    const destination = context.targets[TENANT_B]!
+    destination.groups.set(newGroup, { id: newGroup, displayName: "Windows pilot", securityEnabled: true, groupTypes: [] })
+    destination.filters = [{ id: newFilter, displayName: "Corporate devices" }]
+    destination.scopeTags.push({ id: "7", displayName: "IT" })
+    let refused = true
+    const graph = context.deps.graph
+    context.deps.graph = async (tenantId) => {
+      const reader = await graph(tenantId)
+      return (method, path, body, options) => refused && tenantId === TENANT_B && path.startsWith(`deviceManagement/${list}`)
+        ? Promise.resolve({ status: 403, body: { error: { message: "Forbidden" } } }) : reader(method, path, body, options)
+    }
+    const planAssignments = async () => (await plan(context, [TENANT_B], { includeAssignments: true, mappings: { [TENANT_B]: entries } })).body.targets[0].promotion
+    const blocked = await planAssignments()
+    expect(blocked).toMatchObject({ status: "blocked", changeSetId: null })
+    expect(blocked.items[0].findings).toContainEqual(expect.objectContaining({ code: "unknown-membership", severity: "blocking" }))
+
+    // Readable for the plan and refused again before the approval.
+    refused = false
+    const ready = await planAssignments()
+    expect(ready.status).toBe("in-review")
+    const preview = await context.post({ tenantId: TENANT_B, action: "preview", id: ready.id })
+    refused = true
+    const approval = await context.post({ tenantId: TENANT_B, action: "approve", id: ready.id, contentHash: preview.body.changeSet.contentHash, targetFingerprint: preview.body.changeSet.targetFingerprint, backup: "none" })
+    expect(approval.status).toBe(409)
+    expect(destination.writeCount()).toBe(0)
+  })
+
+  it("previews the assignments a linked policy has now and after the copy, by name", async () => {
+    const context = setup()
+    await synced(context)
+    const destination = context.targets[TENANT_B]!
+    const target = [...destination.policies.values()][0]!
+    const pilot = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+    destination.groups.set(pilot, { id: pilot, displayName: "Old pilot", securityEnabled: true, groupTypes: [] })
+    const old = { target: { "@odata.type": "#microsoft.graph.groupAssignmentTarget", groupId: pilot } }
+    target.assignments = [old]
+    const previewed = async () => {
+      const promotion = (await plan(context, [TENANT_B], { includeAssignments: true })).body.targets[0].promotion
+      return (await context.post({ tenantId: TENANT_B, action: "preview", id: promotion.id })).body
+    }
+    const removal = await previewed()
+    expect(removal.changeSet.operations[0]).toMatchObject({ action: "update", diff: [], assignments: { current: [old], proposed: [], same: false } })
+    expect(removal.assignmentNames).toEqual({ [pilot]: "Old pilot" })
+
+    context.policy.assignments = [{ target: { "@odata.type": "#microsoft.graph.allDevicesAssignmentTarget" } }]
+    target.assignments = [{ id: "live-id", source: "direct", target: { "@odata.type": "#microsoft.graph.allDevicesAssignmentTarget", deviceAndAppManagementAssignmentFilterId: null, deviceAndAppManagementAssignmentFilterType: "none" } }]
+    expect((await previewed()).changeSet.operations[0].assignments).toMatchObject({ same: true })
+  })
+
   it("uses confirmed mappings independently in each destination and blocks an unconfirmed group", async () => {
     const context = setup({ plans: MSP })
     context.policy.assignments = [assignment]

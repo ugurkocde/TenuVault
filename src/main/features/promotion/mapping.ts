@@ -92,8 +92,11 @@ export function hasSecretValues(snapshot: Item): boolean {
   return found
 }
 
-/** Findings about references: missing, rejected, name-only suggestions and ordering prerequisites. */
-export function referenceFindings(references: ReferenceResolution[]): DependencyFinding[] {
+/**
+ * Findings about references: missing, rejected, name-only suggestions and ordering prerequisites.
+ * With `verify`, a mapping that could not be read in the target blocks, whatever its kind.
+ */
+export function referenceFindings(references: ReferenceResolution[], verify = false): DependencyFinding[] {
   const label: Record<ReferenceKind, string> = { group: "group", filter: "assignment filter", scopeTag: "scope tag", reusableSetting: "reusable setting" }
   const findings: DependencyFinding[] = []
   for (const reference of references) {
@@ -108,7 +111,7 @@ export function referenceFindings(references: ReferenceResolution[]): Dependency
       : `The mapped target of the ${label[reference.kind]} ${name} does not exist in the target tenant.` })
     if (reference.state === "mapped-unverified" && reference.kind === "group") {
       if (!findings.some(finding => finding.message === GROUP_CHECK_REQUIRED)) findings.push({ code: "unknown-membership", severity: "blocking", message: GROUP_CHECK_REQUIRED })
-    } else if (reference.state === "mapped-unverified") findings.push({ code: "unknown-membership", severity: "warning", message: `The mapped ${label[reference.kind]} ${reference.targetName ? `"${reference.targetName}"` : reference.targetId} could not be read in the target tenant; its existence and membership are unknown.` })
+    } else if (reference.state === "mapped-unverified") findings.push({ code: "unknown-membership", severity: verify ? "blocking" : "warning", message: `The mapped ${label[reference.kind]} ${reference.targetName ? `"${reference.targetName}"` : reference.targetId} could not be read in the target tenant; its existence and membership are unknown.` })
   }
   return findings
 }
@@ -119,19 +122,21 @@ export function referenceFindings(references: ReferenceResolution[]): Dependency
  * Returns null for the body when another tenant-specific reference is unresolved, so a source
  * GUID is never written. Assignments are translated only when included; exclusions keep their
  * exclusion target type, and on types that store exclusions as includes they are blocked
- * unless `dropUnsupportedExclusions` explicitly drops them.
+ * unless `dropUnsupportedExclusions` explicitly drops them. With `verifyReferences`, only a
+ * target that was read counts, and a scope tag without one never falls back to Default.
  */
 export function translate(
   type: IntuneType,
   source: Item,
   references: ReferenceResolution[],
-  options: { includeAssignments: boolean; dropUnsupportedExclusions: boolean; destinationSnapshot?: Item | null; acknowledgeRedacted?: boolean; verifyScopeTags?: boolean },
+  options: { includeAssignments: boolean; dropUnsupportedExclusions: boolean; destinationSnapshot?: Item | null; acknowledgeRedacted?: boolean; verifyReferences?: boolean },
 ): { body: Item | null; assignments: Item[] | null; findings: DependencyFinding[] } {
   const findings: DependencyFinding[] = []
   const usable = (kind: ReferenceKind, id: string): string | null => {
     // The built-in Default scope tag has the same ID in every tenant.
     if (kind === "scopeTag" && id === "0") return "0"
     const reference = references.find((entry) => entry.kind === kind && entry.sourceId.toLowerCase() === id.toLowerCase())
+    if (options.verifyReferences && reference?.state === "mapped-unverified") return null
     return reference && usableReference(reference) && reference.targetId && isGraphId(reference.targetId) ? reference.targetId : null
   }
   let unresolved = false
@@ -144,8 +149,8 @@ export function translate(
   } else if (Array.isArray(body.roleScopeTagIds)) {
     body.roleScopeTagIds = [...new Set((body.roleScopeTagIds as Json[]).map((tag) => {
       const mapped = typeof tag === "string" ? usable("scopeTag", tag) : null
-      if (!mapped && options.verifyScopeTags) unresolved = true
-      if (!mapped && !options.verifyScopeTags) {
+      if (!mapped && options.verifyReferences) unresolved = true
+      if (!mapped && !options.verifyReferences) {
         const reference = references.find((entry) => entry.kind === "scopeTag" && entry.sourceId === tag)
         findings.push({ code: "scope-tag-default", severity: "warning", message: `The source scope tag ${reference?.sourceName ? `"${reference.sourceName}"` : String(tag)} has no usable destination mapping. The new policy uses Default (0) for this tag.` })
       }

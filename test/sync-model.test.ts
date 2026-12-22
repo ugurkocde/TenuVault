@@ -119,6 +119,28 @@ describe("Sync review rows", () => {
   })
 })
 
+describe("Sync review of assignments", () => {
+  const devices = { target: { "@odata.type": "#microsoft.graph.allDevicesAssignmentTarget" } }
+  const group = { target: { "@odata.type": "#microsoft.graph.exclusionGroupAssignmentTarget", groupId: "G-1", deviceAndAppManagementAssignmentFilterType: "include", deviceAndAppManagementAssignmentFilterId: "F-1" } }
+  const row = (assignments: unknown, setsAssignments = true) => {
+    const planned = target("in-review")
+    planned.promotion = { id: "pr", status: "in-review", items: [{ folder: "ConfigurationPolicies", sourceId: SOURCE_POLICY, sourceName: "Defender", action: "update", blocked: false, findings: [] }] } as unknown as SyncTarget["promotion"]
+    planned.changeSet!.operations[0]!.setsAssignments = setsAssignments
+    return reviewRows(planned, { assignmentNames: { "g-1": "Pilot", "f-1": "Corporate" }, changeSet: { operations: [{ key: "op-1", diff: [], diffTruncated: false, blockers: [], warnings: [], ...(assignments ? { assignments } : {}) }] } } as never)[0]!
+  }
+
+  it("never calls a copy that changes only the assignments unchanged, and names what it writes", () => {
+    expect(row({ current: [devices], proposed: [group], same: false })).toMatchObject({
+      kind: "update", assignments: { current: ["All devices"], proposed: ["Excluded: Pilot, filter Corporate (include)"], same: false },
+    })
+    expect(row({ current: [devices], proposed: [], same: false })).toMatchObject({ kind: "update", assignments: { proposed: [] } })
+    expect(row({ current: [devices], proposed: [devices], same: true }).kind).toBe("same")
+    // Without a comparison nothing is claimed about the assignments.
+    expect(row(null).kind).toBe("update")
+    expect(row(null, false)).toMatchObject({ kind: "same" })
+  })
+})
+
 describe("Sync apply stages", () => {
   const ops = [{ key: "op-1", folder: "ConfigurationPolicies", name: "A" }, { key: "op-2", folder: "ConfigurationPolicies", name: "B" }, { key: "op-3", folder: "ConfigurationPolicies", name: "C" }]
   const stage = (status: string, extra: Record<string, unknown>, results: Record<string, { status: string }> = {}, backup?: "new" | "none", active = false) => {

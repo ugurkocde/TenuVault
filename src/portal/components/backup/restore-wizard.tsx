@@ -1695,7 +1695,7 @@ function AssignedGroupReview({ tenant, preview, choices, onChoice }: {
   const credentials = { tenantId: tenant.tenantId, appId: tenant.appId }
   const directory: GroupDirectory = {
     tenantKey: `${tenant.tenantId}:${tenant.appId}`,
-    enabled: !searchRefused && !preview.readPermissionWarning,
+    enabled: !searchRefused && preview.canReadGroups,
     search: query => oibRequest<GroupSearchResult>({ ...credentials, action: "oib-groups", query }),
     counts: ids => oibRequest<{ counts: Record<string, GroupCounts> }>({ ...credentials, action: "oib-group-counts", ids }),
     onRefused: () => setSearchRefused(true),
@@ -1746,7 +1746,7 @@ function AssignedGroupReview({ tenant, preview, choices, onChoice }: {
               )}
               {!!entry.missingMembers?.length && <MissingGroupMembers members={entry.missingMembers} />}
               {entry.blocker && <p className="text-amber-900 dark:text-amber-200">{uiKnown(entry.blocker)}</p>}
-              {status === "missing-no-snapshot" && <p className="text-amber-900 dark:text-amber-200">{ui("restoreWizard.thisGroupIsMissingAnd")}</p>}
+              {status === "missing-no-snapshot" && <p className="text-amber-900 dark:text-amber-200">{ui("restoreWizard.thisGroupIsMissingAnd")}{choice?.action !== "remap" && ` ${ui("restoreWizard.theAssignmentKeepsItsOriginal")}`}</p>}
               {(status === "remap" || status === "recreate" || other) && (
                 <select aria-label={ui("restoreWizard.resolutionForName", { name })} className="max-w-full rounded-lg border border-border bg-background px-2 py-1.5 text-foreground"
                   value={choice?.action === "remap" ? choice.targetGroupId : choice?.action ?? "skip"}

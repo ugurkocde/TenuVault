@@ -97,6 +97,23 @@ async function names(graph: GraphCall, kind: Exclude<ReferenceKind, "group">, me
   }
 }
 
+/** Names of the groups and filters these assignments use, by lower-case ID. An ID that cannot be read has none. */
+export async function assignmentNames(graph: GraphCall, assignments: Item[], known: ReferenceResolution[]): Promise<Record<string, string>> {
+  const found = new Map(known.flatMap((reference) => reference.targetId && reference.targetName ? [[reference.targetId.toLowerCase(), reference.targetName] as const] : []))
+  const ids = (field: string) => [...new Set(assignments.flatMap((assignment) => {
+    const id = (assignment.target as Item | undefined)?.[field]
+    return typeof id === "string" && id && !found.has(id.toLowerCase()) ? [id.toLowerCase()] : []
+  }))]
+  const [groups, filters] = [ids("groupId"), ids("deviceAndAppManagementAssignmentFilterId")]
+  const [states, filterNames] = await Promise.all([
+    groups.length ? readGroupStates(graph, groups) : new Map<string, GroupState>(),
+    filters.length ? names(graph, "filter").catch(() => null) : null,
+  ])
+  for (const id of groups) if (states.get(id)?.name) found.set(id, states.get(id)!.name!)
+  for (const id of filters) if (filterNames?.get(id)) found.set(id, filterNames.get(id)!)
+  return Object.fromEntries(found)
+}
+
 /** Whether the tenant can verify the group and whether Intune can assign it. */
 export async function groupState(graph: GraphCall, id: string): Promise<GroupState> {
   try {
@@ -228,13 +245,13 @@ export async function resolveTarget(deps: FeatureDeps, destinationTenantId: stri
       return new Map(groups.flatMap((group) => typeof group.id === "string" ? [[group.id.toLowerCase(), String(group.displayName ?? "")]] : []))
     })
   }
-  findings.push(...referenceFindings(resolutions.filter((reference) => input.verifyAssignments || reference.kind !== "scopeTag" || reference.state === "mapped-unverified")))
+  findings.push(...referenceFindings(resolutions.filter((reference) => input.verifyAssignments || reference.kind !== "scopeTag" || reference.state === "mapped-unverified"), input.verifyAssignments))
   if (input.verifyAssignments) {
     if (assignmentsUnread(type, sourceSnapshot) || !Array.isArray(sourceSnapshot.assignments)) {
       findings.push({ code: "unsupported-target", severity: "blocking", message: "Source assignments could not be read. Check the source policy before copying its assignments." })
     }
   }
-  const translated = translate(type, sourceSnapshot, resolutions, { includeAssignments: input.includeAssignments, dropUnsupportedExclusions: input.dropUnsupportedExclusions, destinationSnapshot: input.targetObjectId ? targetPolicy : undefined, acknowledgeRedacted: input.acknowledgeRedacted, verifyScopeTags: input.verifyAssignments })
+  const translated = translate(type, sourceSnapshot, resolutions, { includeAssignments: input.includeAssignments, dropUnsupportedExclusions: input.dropUnsupportedExclusions, destinationSnapshot: input.targetObjectId ? targetPolicy : undefined, acknowledgeRedacted: input.acknowledgeRedacted, verifyReferences: input.verifyAssignments })
   findings.push(...translated.findings)
 
   if (input.targetObjectId && !targetPolicy) findings.push({ code: "missing-mapping", severity: "blocking", message: "The chosen destination object does not exist in the destination tenant." })

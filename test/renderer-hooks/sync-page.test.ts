@@ -75,6 +75,8 @@ interface Scenario {
   items: Record<string, { action: "create" | "update"; same?: boolean; inSync?: boolean; findings?: (acknowledged: boolean) => Array<{ code: string; severity: string; message: string }>; warnings?: string[] }>
   /** Group references of the source policy, planned when assignments are included. */
   references?: (confirmed: string[]) => Array<Record<string, unknown>>
+  /** Assignments of the linked policy, compared when assignments are included. */
+  assignments?: { current: Array<Record<string, unknown>>; proposed: Array<Record<string, unknown>>; same: boolean }
   /** Targets whose first apply fails after writing nothing. */
   failFirstApply: string[]
   applyFailureMessage?: string
@@ -157,7 +159,7 @@ function server(tenantId: string, action: string, body: Record<string, unknown>)
     case "preview": {
       const target = findTarget()
       const item = scenario.items[tenantId]!
-      return { status: 200, body: { promotion: target.promotion, sourceChanges: [], changeSet: { id: `cs-${tenantId}`, status: "in-review", contentHash: HASH, targetFingerprint: FINGERPRINT, observedAt: "2026-11-09T10:01:00Z", operations: [{ key: "op-1", folder: "ConfigurationPolicies", action: item.action, name: "Windows Defender Antivirus", targetId: null, targetState: "present", fingerprint: FINGERPRINT, diff: item.same ? [] : [{ path: "settings", change: "changed" }], diffTruncated: false, blockers: [], warnings: item.warnings ?? [], irreversible: [], result: { status: "pending" } }], affectedObjects: [], blockers: [], irreversible: [], unsupportedRecovery: [], approval: { valid: false, reason: null }, notice: "" } } }
+      return { status: 200, body: { promotion: target.promotion, sourceChanges: [], changeSet: { id: `cs-${tenantId}`, status: "in-review", contentHash: HASH, targetFingerprint: FINGERPRINT, observedAt: "2026-11-09T10:01:00Z", operations: [{ key: "op-1", folder: "ConfigurationPolicies", action: item.action, name: "Windows Defender Antivirus", targetId: null, targetState: "present", fingerprint: FINGERPRINT, diff: item.same ? [] : [{ path: "settings", change: "changed" }], diffTruncated: false, blockers: [], warnings: item.warnings ?? [], irreversible: [], ...(scenario.assignments ? { assignments: scenario.assignments } : {}), result: { status: "pending" } }], affectedObjects: [], blockers: [], irreversible: [], unsupportedRecovery: [], approval: { valid: false, reason: null }, notice: "" } } }
     }
     case "approve": {
       const target = findTarget()
@@ -321,6 +323,43 @@ describe("Copying assignments", () => {
     await click(button(container, "Review updated mappings"))
     await until(() => plans().length === 2 && button(container, /^Approve and copy/)?.disabled === false, "the second plan")
     expect(plans()[1]!.mappings).toEqual({ [C]: [{ kind: "filter", sourceId: "filter-1", targetId: "filter-2", confirmed: true }] })
+  })
+
+  it("shows what a copy with the same settings does to the assignments", async () => {
+    scenario.assignments = { current: [{ target: { "@odata.type": "#microsoft.graph.allDevicesAssignmentTarget" } }], proposed: [], same: false }
+    const container = await render()
+    await toReview(container, ["Contoso Germany"])
+    expect(container.textContent).toContain("Assignments now: All devices")
+    expect(container.textContent).toContain("Assignments after the copy: none")
+    expect(container.textContent).toContain("removes all assignments of this policy in this tenant")
+  })
+
+  it("asks for a new review when a mapping was confirmed after the plan that is continued", async () => {
+    scenario.references = (confirmed) => [{ kind: "filter", sourceId: "filter-9", sourceName: "Corporate devices", targetId: confirmed[0] ?? null, targetName: null, state: confirmed.length ? "mapped" : "missing", suggestion: null }]
+    let container = await render()
+    await until(() => !!container.querySelector('input[type="checkbox"]'), "policies")
+    await click(container.querySelector<HTMLInputElement>('section[aria-label="Choose settings"] input[type="checkbox"]')!)
+    await click(button(container, "Copy 1 policy"))
+    await until(() => !!container.querySelector('section[aria-label="Choose targets"] button[aria-pressed]'), "target cards")
+    await click(card(container, "Contoso Germany"))
+    await click(card(container, "Contoso France"))
+    await click([...container.querySelectorAll("label")].find((label) => label.textContent?.startsWith("Include assignments"))!.querySelector("input")!)
+    await click(button(container, "Review 2 tenants"))
+    await until(() => !!container.querySelector("select option[value='filter-2']"), "the mapping")
+    const select = container.querySelector<HTMLSelectElement>("fieldset select")!
+    act(() => { select.value = "filter-2"; select.dispatchEvent(new Event("change", { bubbles: true })) })
+    await click(container.querySelector<HTMLInputElement>('input[aria-label^="Confirm mapping"]')!)
+    for (const root of roots.splice(0)) act(() => root.unmount())
+    document.body.replaceChildren()
+
+    container = await render()
+    await until(() => !!container.querySelector('section[aria-label="Recent copies"] li button'), "recent copies")
+    await click(container.querySelector<HTMLButtonElement>('section[aria-label="Recent copies"] li button')!)
+    await until(() => !!button(container, /Continue to review/), "planned run")
+    await click(button(container, /Continue to review/))
+    await until(() => !!button(container, "Review updated mappings"), "review again")
+    expect(button(container, "Review updated mappings")!.disabled).toBe(false)
+    expect(button(container, /^Approve and copy/)!.disabled).toBe(true)
   })
 })
 

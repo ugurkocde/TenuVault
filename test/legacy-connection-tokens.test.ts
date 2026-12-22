@@ -370,6 +370,8 @@ it("passes own-registration bearers through without requiring a known token or r
 it.each([
   ["/api/promotion", { action: "policies", sourceTenantId: DESTINATION, targetTenants: [{ tenantId: DESTINATION }] }],
   ["/api/sync", { action: "target-objects", kind: "scopeTag", targetTenantId: DESTINATION }],
+  ["/api/sync", { action: "target-groups", query: "pilot", targetTenantId: DESTINATION }],
+  ["/api/sync", { action: "target-group-counts", ids: [], targetTenantId: DESTINATION }],
 ] as const)("admits the validated second tenant in %s", async (path, body) => {
   const f = fixture()
   const deps = fakeDeps({ plans: { [TENANT]: "msp", [DESTINATION]: "msp" } })
@@ -394,8 +396,10 @@ it.each([
     method: "POST", body: JSON.stringify({ tenantId: TENANT, ...body }),
   }))
   expect(response.status).toBe(200)
-  expect(await response.json()).toEqual(path === "/api/promotion" ? { source: [], destination: [] } : { objects: [], readable: true })
-  expect(f.network).toHaveBeenCalledTimes(path === "/api/promotion" ? 2 : 1)
+  expect(await response.json()).toEqual(path === "/api/promotion" ? { source: [], destination: [] }
+    : body.action === "target-group-counts" ? { counts: {} }
+    : body.action === "target-groups" ? expect.objectContaining({ groups: [], readable: true }) : { objects: [], readable: true })
+  expect(f.network).toHaveBeenCalledTimes(path === "/api/promotion" ? 2 : body.action === "target-group-counts" ? 0 : 1)
 })
 
 it("checks drift across two tenants and generates a report under each tenant's own sign-in", async () => {

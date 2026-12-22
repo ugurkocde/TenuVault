@@ -3,6 +3,7 @@ import { AuditEventType, AuditResult, AuditSeverity, type CreateAuditLogInput } 
 import type { GraphCall } from "../../../portal/lib/policies/graph-restore"
 import { GROUP_CHECK_GUIDANCE, GROUP_CHECK_REQUIRED } from "../../../shared/group-access"
 import { changeSetTitle } from "../../../shared/sync-wording"
+import { assignmentsUnread } from "../../../shared/intune/read"
 import { typeForFolder, type IntuneType, type Item } from "../../../shared/intune/registry"
 import { isGraphId } from "../../../shared/security"
 import { replaceTenantVariables } from "../../../shared/oib/variables"
@@ -143,6 +144,8 @@ export interface OperationPreview {
   blockers: string[]
   warnings: string[]
   irreversible: string[]
+  /** Direct assignments now and after the write, when the operation sets them. `current` is null when they could not be read. */
+  assignments?: { current: Item[] | null; proposed: Item[]; same: boolean }
   result: OperationResult
 }
 
@@ -461,6 +464,12 @@ async function rollbackGroupBlockers(graph: GraphCall, tenant: string, assignmen
   return blockers
 }
 
+/** What a write does to the direct assignments. A new object has none yet. */
+function previewAssignments(type: IntuneType, live: Item | null, reviewed: Item[]): NonNullable<OperationPreview["assignments"]> {
+  const current = live && (assignmentsUnread(type, live) || !Array.isArray(live.assignments)) ? null : assignmentTargets(live?.assignments)
+  return { current, proposed: assignmentTargets(reviewed), same: current !== null && sameAssignments(reviewed, current) }
+}
+
 /**
  * Reads the target now and explains what applying would do: affected objects, fresh diff,
  * blockers, irreversible steps and unsupported recovery areas, with the content hash and
@@ -507,6 +516,7 @@ export async function previewChangeSet(deps: FeatureDeps, tenantId: string, id: 
       blockers,
       warnings,
       irreversible: irreversibleSteps(operation),
+      ...(operation.setsAssignments ? { assignments: previewAssignments(type, observed.snapshot, entries[operation.key]?.assignments ?? []) } : {}),
       result: record.results[operation.key] ?? emptyResult(),
     })
   }

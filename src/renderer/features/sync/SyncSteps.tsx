@@ -9,7 +9,7 @@ import { cn } from "~/lib/utils"
 import { bridge } from "../../lib/bridge"
 import { settingsHref } from "../../lib/settings-section"
 import { MAX_SYNC_POLICIES, SYNC_TYPES, type PolicyOption, type SyncBackup, type SyncTarget, type SyncTargetOption } from "./api"
-import { initials, readiness, reviewRows, ROW_LABEL, type ReviewState, type Tone } from "./model"
+import { initials, readiness, reviewRows, ROW_LABEL, type ReviewRow, type ReviewState, type Tone } from "./model"
 import { Skeleton, Spinner, stillReading, useElapsed } from "./loading"
 
 export const card = "rounded-3xl bg-card shadow-[0_1px_2px_rgba(22,21,20,0.04)]"
@@ -327,6 +327,7 @@ export function ReviewStep({ targets, reviews, planning, planError, reading, ten
                       <span className="block text-gray-900">{row.name}</span>
                       {row.kind === "same" && <span className="block text-xs text-gray-500">{ui("sync.noSettingDiffersFromThe")}</span>}
                       {row.kind === "skip" && <span className="block text-xs text-gray-500">{ui("sync.neitherThisPolicyNorIts")}</span>}
+                      {row.assignments && <AssignmentChange create={row.kind === "create"} {...row.assignments} />}
                       {row.notes.map((note, noteIndex) => <span key={noteIndex} className={cn("block text-xs", NOTE_TONE[note.tone])}>{uiKnown(note.message)}</span>)}
                     </span>
                     <Chip tone={ROW_LABEL[row.kind].tone}>{ui(ROW_LABEL[row.kind].label)}</Chip>
@@ -374,6 +375,21 @@ export function ReviewStep({ targets, reviews, planning, planError, reading, ten
         </Button>
       </Footer>
     </section>
+  )
+}
+
+/** The targeting a copy writes and, for a linked policy, what it replaces. */
+function AssignmentChange({ create, current, proposed, same }: { create: boolean } & NonNullable<ReviewRow["assignments"]>) {
+  const ui = useUiText()
+  const list = (targets: string[]) => targets.length ? targets.join("; ") : ui("common.noneInline")
+  if (create || same) return <span className="block text-xs text-gray-500">{ui("sync.assignmentsTargets", { targets: list(proposed) })}</span>
+  const removesAll = !proposed.length && current?.length !== 0
+  return (
+    <>
+      <span className="block text-xs text-gray-700">{current ? ui("sync.assignmentsNowTargets", { targets: list(current) }) : ui("sync.assignmentsNowUnread")}</span>
+      <span className="block text-xs text-gray-700">{ui("sync.assignmentsAfterTargets", { targets: list(proposed) })}</span>
+      {removesAll && <span className="block text-xs text-amber-800">{ui("sync.copyRemovesAllAssignments")}</span>}
+    </>
   )
 }
 
