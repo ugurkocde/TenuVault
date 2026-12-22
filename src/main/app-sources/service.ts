@@ -20,7 +20,7 @@ export interface AppSourceHost {
   restorePlan?: (tenant: string) => Promise<Plan | null>
   assignments?: AppSourcesBridge["assignments"]
   capture?: (tenant: string, appId: string, jobId: string, store: AppSourceStore, signal: AbortSignal, progress: (value: AppCaptureProgress) => void) => Promise<CapturedAppSource>
-  ensureKeys?: () => unknown
+  ensureKeys?: () => void
   knownTenant: (tenant: string) => boolean
   folder: (tenant: string) => string
   setFolder: (tenant: string, folder: string) => void
@@ -117,7 +117,7 @@ export class AppSourceService {
       const store = this.store(tenant)
       if ((await store.list(tenant)).unreadableSources) throw new Error("Import the matching recovery key before creating a backup in this folder.")
       signal.throwIfAborted()
-      await this.host.ensureKeys?.()
+      this.host.ensureKeys?.()
       const id = sourceTenant(operation)
       return this.host.capture(tenant, appId, id, store, signal, value => {
         const job = this.jobs.get(id)

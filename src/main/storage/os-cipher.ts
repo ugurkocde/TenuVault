@@ -1,0 +1,78 @@
+import { createContext, Script } from "node:vm"
+import { LockedStoreError, type Cipher } from "./secure-store"
+
+/** The part of Electron's `safeStorage` the stores use. Electron 46 has no synchronous methods. */
+export interface AsyncSafeStorage {
+  encryptStringAsync: (text: string) => Promise<Buffer>
+  decryptStringAsync: (data: Buffer) => Promise<{ result: string }>
+}
+
+type Outcome<T> = { value: T } | { error: unknown } | null
+
+// A context with its own microtask queue, which Node empties before `runInContext` returns
+// (`microtaskMode`, see the Node documentation of `vm`). Nothing else ever runs in it.
+const context = createContext({ promise: null, outcome: null }, { microtaskMode: "afterEvaluate" })
+const settle = new Script("promise.then(value => { outcome = { value } }, error => { outcome = { error } })")
+
+/** What a promise has already settled to, or null while it is still pending. */
+export function settled<T>(promise: Promise<T>): Outcome<T> {
+  context.promise = promise
+  context.outcome = null
+  try {
+    settle.runInContext(context)
+    return context.outcome as Outcome<T>
+  } finally {
+    context.promise = context.outcome = null
+  }
+}
+
+function now<T>(promise: Promise<T>): T {
+  const outcome = settled(promise)
+  if (!outcome) throw new LockedStoreError()
+  if ("error" in outcome) throw outcome.error
+  return outcome.value
+}
+
+/**
+ * The cipher of the app's stores: Electron `safeStorage` (DPAPI on Windows, Keychain on macOS), in the
+ * format every earlier version reads and writes.
+ *
+ * A save must be on disk when it returns, because the restore journals rely on that, so the stores need
+ * a synchronous cipher. The methods Electron 46 keeps return promises, but once the credential store has
+ * answered the first call, they do all their work before they return, and the promise is settled already.
+ * If that ever changes, this function throws at startup and nothing is read or written.
+ *
+ * Throws LockedStoreError when encryption does not work. `isAsyncEncryptionAvailable` cannot tell: it says
+ * yes even after a refused Keychain prompt. `refusedPrefix` marks data encrypted with a key that protects nothing.
+ */
+export async function osCipher(storage: AsyncSafeStorage, refusedPrefix?: string): Promise<Cipher> {
+  const cipher: Cipher = {
+    encrypt: (text) => {
+      try {
+        return now(storage.encryptStringAsync(text))
+      } catch (error) {
+        throw error instanceof LockedStoreError ? error : new LockedStoreError(error)
+      }
+    },
+    decrypt: (data) => {
+      try {
+        return now(storage.decryptStringAsync(data)).result
+      } catch (error) {
+        // The key is there but cannot be used right now, so the data may be fine.
+        if (error instanceof Error && /temporarily unavailable/i.test(error.message)) throw new LockedStoreError(error)
+        throw error
+      }
+    },
+  }
+  const probe = "TenuVault"
+  try {
+    // Waits for the credential store, including a Keychain prompt.
+    await storage.encryptStringAsync(probe)
+    const data = cipher.encrypt(probe)
+    const refused = refusedPrefix !== undefined && data.subarray(0, refusedPrefix.length).toString("latin1") === refusedPrefix
+    if (!refused && cipher.decrypt(data) === probe) return cipher
+  } catch (error) {
+    throw error instanceof LockedStoreError ? error : new LockedStoreError(error)
+  }
+  throw new LockedStoreError()
+}

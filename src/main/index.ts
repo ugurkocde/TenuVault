@@ -183,8 +183,8 @@ import { internalCisBenchmarksEnabled, isAdmittedAssessStatus, setCisBenchmarksP
 import { setCisContentEnvOverrideAllowed, setCisContentFallbackBaseUrl, setCisContentFetch } from "./frameworks/cis-content"
 import { setNativeFrameworkStore, setNativeFrameworkAuthorization, setNativeFrameworkNotifier } from "./frameworks/native"
 import { allows, effectiveRetentionDays, PlanRequired } from "../shared/plans"
-import { DamagedSaveError, LockedStoreError, OsCrypt, OsStore, PLAIN_TEXT } from "./storage/os-store"
-import { APP_STATE_START_OVER_BUTTON, APP_STATE_START_OVER_DETAIL, SecureStore, UnreadableStoreError } from "./storage/secure-store"
+import { osCipher } from "./storage/os-cipher"
+import { APP_STATE_START_OVER_BUTTON, APP_STATE_START_OVER_DETAIL, LockedStoreError, SecureStore, UnreadableStoreError, type Cipher } from "./storage/secure-store"
 import { Preferences } from "./preferences"
 import { AppTray } from "./tray"
 import { windowChromeOptions, windowsTitleBarOverlay } from "./window-chrome"
@@ -298,17 +298,17 @@ let tickScheduler: (() => void) | undefined
 let closedAppBackupsActive = false
 let logScheduledRun: ReturnType<typeof scheduledRunLog> | undefined
 
-/** The operating system's encryption for the stores. Only a development build runs without it. */
-async function osCrypt(): Promise<{ crypt: OsCrypt; encrypted: boolean }> {
+/** The encryption of the stores. Only a development build runs without the operating system's. */
+async function storeCipher(): Promise<{ cipher: Cipher; encrypted: boolean }> {
   try {
     // Linux without a credential store, or one that refused: "v10" data uses a key anyone can look up.
     const linux = process.platform === "linux"
     if (linux && safeStorage.getSelectedStorageBackend() === "basic_text") throw new LockedStoreError()
-    return { crypt: await OsCrypt.create(safeStorage, linux ? "v10" : undefined), encrypted: true }
+    return { cipher: await osCipher(safeStorage, linux ? "v10" : undefined), encrypted: true }
   } catch (error) {
     if (app.isPackaged) throw error
     console.warn("[storage] OS encryption unavailable, storing data unencrypted (development only).", error)
-    return { crypt: await OsCrypt.create(PLAIN_TEXT), encrypted: false }
+    return { cipher: { encrypt: (text) => Buffer.from(text, "utf8"), decrypt: (data) => data.toString("utf8") }, encrypted: false }
   }
 }
 
@@ -323,29 +323,15 @@ function reportLockedStore(error: unknown): void {
  * `startOver` says what starting over means for this store; the default fits the stores
  * that hold sign-ins and the license.
  */
-async function openStore(filePath: string, crypt: OsCrypt, startOver = "your saved data is kept as a backup, and you sign in to your tenants and activate your license again.", startOverButton = "Start over", onStartOver?: () => void): Promise<OsStore | null> {
-  const store = new OsStore(filePath, crypt)
+function openStore(filePath: string, cipher: Cipher, startOver = "your saved data is kept as a backup, and you sign in to your tenants and activate your license again.", startOverButton = "Start over", onStartOver?: () => void): SecureStore | null {
+  const store = new SecureStore(filePath, cipher)
   try {
-    await store.unlock()
+    store.open()
     return store
   } catch (error) {
     if (!(error instanceof UnreadableStoreError)) throw error
     if (headless) throw error
     console.error("[storage]", error)
-    if (error instanceof DamagedSaveError) {
-      const answer = dialog.showMessageBoxSync({
-        type: "error",
-        title: "TenuVault",
-        message: "The last change TenuVault saved is damaged.",
-        detail: "TenuVault can continue with the data it saved before that change. The damaged file is kept. If a restore was running when TenuVault last closed, check its result in Microsoft Intune before you restore again.",
-        buttons: ["Quit", "Use the earlier data"],
-        defaultId: 0,
-        cancelId: 0,
-      })
-      if (answer !== 1) return null
-      console.warn(`[storage] Kept a damaged save as ${await store.unlockOlderSave()}`)
-      return store
-    }
     const choice = dialog.showMessageBoxSync({
       type: "error",
       title: "TenuVault",
@@ -425,22 +411,20 @@ async function bootstrap(): Promise<void> {
   const useLanguage = (preference?: LanguagePreference) =>
     setMainLanguage(languageOf(preference)).catch((error: unknown) => console.warn("[language]", error))
   await useLanguage()
-  const { crypt, encrypted } = await osCrypt()
+  const { cipher, encrypted } = await storeCipher()
   const userData = app.getPath("userData")
   // Starting over empties the app store, but the install is not new: it is never asked about setup diagnostics.
   let startedOver = false
-  const appStore = await openStore(join(userData, "app-state.bin"), crypt, APP_STATE_START_OVER_DETAIL, APP_STATE_START_OVER_BUTTON, () => { startedOver = true })
-  const tokenStore = appStore && await openStore(join(userData, "token-cache.bin"), crypt)
+  const appStore = openStore(join(userData, "app-state.bin"), cipher, APP_STATE_START_OVER_DETAIL, APP_STATE_START_OVER_BUTTON, () => { startedOver = true })
+  const tokenStore = appStore && openStore(join(userData, "token-cache.bin"), cipher)
   // Records of the review, evidence and change workflows, kept apart so the app state stays small.
-  const workspaceStore = tokenStore && await openStore(join(userData, "workspace.bin"), crypt, "your saved review records (baselines, promotions and health reviews) are kept as a backup copy and start empty. Tenant access and your license are not affected.")
+  const workspaceStore = tokenStore && openStore(join(userData, "workspace.bin"), cipher, "your saved review records (baselines, promotions and health reviews) are kept as a backup copy and start empty. Tenant access and your license are not affected.")
   // Drift results are large and rewritten on every scan, so they do not share a file with the records.
   let driftStore: SecureStore | undefined
   if (!appStore || !tokenStore || !workspaceStore) {
     app.quit()
     return
   }
-  // Journals and ID mappings of directory restores, one file per record.
-  const directoryStore = await DirectoryRestoreStore.open(join(userData, "directory-restore"), crypt)
   // Read before anything writes: only an install without any saved state is asked about setup diagnostics.
   const freshInstall = appStore.keys().length === 0 && !startedOver
 
@@ -715,7 +699,6 @@ async function bootstrap(): Promise<void> {
     authorizeResource: (tenant, scope) => capabilities.requireResource(tenant, scope),
     bindOwnClientCredentials: (tenant, client, scope, token, expiresIn) => capabilities.bindOwnClientCredentials(tenant, client, scope, token, expiresIn),
     handleLocalBlob: (request) => handleLocalBlobRequest(getLocalStore(), request),
-    savesPublished: async () => { await Promise.all([appStore, workspaceStore, directoryStore].map(store => store.published())) },
     getDelegatedToken: async (tenant, clientId, scope, forceRefresh) => {
       const result = await tokenFor(tenant, clientId, scope, forceRefresh)
       return { accessToken: result.accessToken, expiresOn: result.expiresOn }
@@ -760,6 +743,7 @@ async function bootstrap(): Promise<void> {
     const plan = await license.requireEntitlement(tenant).catch(() => null)
     if (!plan || !allows(plan, "replaceRestore")) throw new PlanRequired("replaceRestore")
   })
+  const directoryStore = new DirectoryRestoreStore(join(userData, "directory-restore"), cipher)
   setObjectIdMapStore(directoryStore)
   setIdentityRestorePreviews(identityRestore)
   setIdentityRestoreDispatch((tenant, request) => identityRestore.restore(tenant, request))
@@ -3312,7 +3296,7 @@ async function bootstrap(): Promise<void> {
         fetch: bridgedFetch, signal, progress, operationId,
       })) } finally { release() }
     },
-    ensureKeys: () => { backupKeys.keyring(); return appStore.published() },
+    ensureKeys: () => { backupKeys.keyring() },
     capture: async (tenant, appId, jobId, store, signal, progress) => {
       capabilities.requireInteractive(tenant)
       if (process.platform !== "win32") throw new Error("Back up Win32 installers on a Windows PC enrolled in this Intune tenant.")
@@ -3665,7 +3649,7 @@ async function bootstrap(): Promise<void> {
 
   const prepareInteractive = async () => {
     if (encrypted) {
-      const store = await openStore(join(userData, "drift-results.bin"), crypt, "saved drift results are kept as a backup copy and start empty; the next drift scan saves new ones. Tenant access and your license are not affected.")
+      const store = openStore(join(userData, "drift-results.bin"), cipher, "saved drift results are kept as a backup copy and start empty; the next drift scan saves new ones. Tenant access and your license are not affected.")
       if (!store) {
         app.quit()
         return false

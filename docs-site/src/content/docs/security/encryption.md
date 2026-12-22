@@ -145,8 +145,6 @@ If the operating system gives access but the saved data cannot be decrypted, for
 
 To save the key before starting over, choose **Quit**, restore access to the saved data, then use **Settings** > **Storage and recovery** > **Save recovery key**. An unreadable saved-data copy does not replace an exported recovery key. If you already saved the key, use **Import a recovery key** in the same Settings section after starting over. Starting over leaves the backup files in their folder or Azure storage account.
 
-While TenuVault saves, a file ending in `.pending` can appear next to its saved data for a moment. It is encrypted too. If the computer or TenuVault stops at that moment, TenuVault completes the save from this file at the next start, so do not delete it. If this file is damaged, TenuVault shows **The last change TenuVault saved is damaged.** and asks before it continues with the data from before that change. Older TenuVault versions can still open the saved data.
-
 If a stored backup keyring is malformed, TenuVault reports an error and preserves it instead of creating a replacement key or importing over it. Recover the original `app-state.bin` before continuing.
 
 ## What encryption does not protect against

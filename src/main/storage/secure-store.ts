@@ -5,21 +5,16 @@ import { dirname } from "node:path"
 export const APP_STATE_START_OVER_DETAIL = "Your saved data is kept as an unreadable backup copy. Starting over deletes the backup encryption key from TenuVault, along with your sign-ins and license. Backups on this device become unreadable unless you exported their recovery key, and so do Azure backups that an earlier TenuVault version encrypted with it. Azure backups made by this version stay readable. To export it first, choose Quit, restore access to the saved data, then open Settings > Storage and recovery > Save recovery key. If you already exported it, use Import a recovery key in the same Settings section after starting over. Sign in to your tenants and activate your license again."
 export const APP_STATE_START_OVER_BUTTON = "Delete backup key and start over"
 
-/** Syncs a directory so its entries survive a crash, or throws. Windows does not support directory handles here. */
-export function requireDirectorySync(dir: string): void {
-  if (process.platform === "win32") return
-  const directory = openSync(dir, "r")
-  try {
-    fsyncSync(directory)
-  } finally {
-    closeSync(directory)
-  }
-}
-
 /** Syncs a directory so its entries survive a crash; a failure is logged, since the data itself is already written. */
 export function syncDirectorySync(dir: string): void {
+  if (process.platform === "win32") return
   try {
-    requireDirectorySync(dir)
+    const directory = openSync(dir, "r")
+    try {
+      fsyncSync(directory)
+    } finally {
+      closeSync(directory)
+    }
   } catch (error) {
     console.warn(`Failed to sync directory ${dir}: ${(error as NodeJS.ErrnoException).code ?? "UNKNOWN"}`)
   }
@@ -35,27 +30,6 @@ function mkdirDurableSync(path: string): void {
   mkdirSync(path, { recursive: true })
   if (process.platform === "win32") return
   for (const dir of created) syncDirectorySync(dirname(dir))
-}
-
-/** Replaces a file with one encryption's bytes: complete on disk before the rename, and the rename itself synced. */
-export function writeDurableSync(filePath: string, contents: () => Buffer, syncDirectory = syncDirectorySync): void {
-  mkdirDurableSync(dirname(filePath))
-  // A random name opened exclusively, like the local blob store, so a pre-planted
-  // symlink or file at a predictable temp path is never followed or overwritten.
-  const tmp = `${filePath}.${randomBytes(4).toString("hex")}.tmp`
-  try {
-    const handle = openSync(tmp, "wx", 0o600)
-    try {
-      writeFileSync(handle, contents())
-      fsyncSync(handle)
-    } finally {
-      closeSync(handle)
-    }
-    renameSync(tmp, filePath)
-    syncDirectory(dirname(filePath))
-  } finally {
-    rmSync(tmp, { force: true })
-  }
 }
 
 export interface Cipher {
@@ -76,6 +50,14 @@ export interface KeyValueStore {
   setMany?: (values: Record<string, string>) => void
 }
 
+/** The credential store refused or did not answer. The saved data may be fine, so starting over is never offered. */
+export class LockedStoreError extends Error {
+  constructor(cause?: unknown) {
+    super("The credential store of the operating system (the Keychain on macOS) did not give TenuVault access. Your saved data was not changed. Allow access, then start TenuVault again.", { cause })
+    this.name = "LockedStoreError"
+  }
+}
+
 /** The store file exists but cannot be decrypted or parsed. */
 export class UnreadableStoreError extends Error {
   constructor(
@@ -90,20 +72,20 @@ export class UnreadableStoreError extends Error {
 /**
  * Small key/value store persisted as a single encrypted file.
  *
- * The desktop app uses OsStore (os-store.ts), which encrypts with Electron `safeStorage`, so
- * tenant profiles, license state and MSAL token caches are bound to the signed-in OS user.
+ * In the app the cipher is Electron `safeStorage` (os-cipher.ts: DPAPI on Windows, Keychain on macOS),
+ * so tenant profiles, license state and MSAL token caches are bound to the signed-in OS user.
  * Values live in memory after the first read, so `get` is synchronous.
  *
- * A file that cannot be decrypted (for example after a denied Keychain prompt) is never
+ * A file that cannot be decrypted (for example because another user saved it) is never
  * overwritten: reads throw UnreadableStoreError until the caller decides, via
  * `moveAside`, to start over.
  */
 export class SecureStore {
-  protected values: Record<string, string> | null = null
+  private values: Record<string, string> | null = null
   private changeListener?: (keys: readonly string[]) => void
 
   constructor(
-    protected readonly filePath: string,
+    private readonly filePath: string,
     private readonly cipher: Cipher,
   ) {}
 
@@ -153,13 +135,9 @@ export class SecureStore {
   /** Renames an unreadable file to a timestamped backup and starts with an empty store. */
   moveAside(): string {
     const backup = `${this.filePath}.unreadable-${Date.now()}`
-    this.moveFile(backup)
+    if (existsSync(this.filePath)) renameSync(this.filePath, backup)
     this.values = {}
     return backup
-  }
-
-  protected moveFile(backup: string): void {
-    if (existsSync(this.filePath)) renameSync(this.filePath, backup)
   }
 
   private load(): Record<string, string> {
@@ -173,21 +151,33 @@ export class SecureStore {
       return this.values
     }
     try {
-      this.values = parseValues(this.cipher.decrypt(raw))
+      const parsed: unknown = JSON.parse(this.cipher.decrypt(raw))
+      if (!parsed || typeof parsed !== "object") throw new Error("unexpected content")
+      this.values = parsed as Record<string, string>
     } catch (error) {
+      if (error instanceof LockedStoreError) throw error
       throw new UnreadableStoreError(this.filePath, error)
     }
     return this.values
   }
 
-  /** Returns once the values survive a crash, or throws and leaves the saved values as they were. */
-  protected flush(values: Record<string, string>): void {
-    writeDurableSync(this.filePath, () => this.cipher.encrypt(JSON.stringify(values)))
+  private flush(values: Record<string, string> = this.values ?? {}): void {
+    mkdirDurableSync(dirname(this.filePath))
+    // A random name opened exclusively, like the local blob store, so a pre-planted
+    // symlink or file at a predictable temp path is never followed or overwritten.
+    const tmp = `${this.filePath}.${randomBytes(4).toString("hex")}.tmp`
+    try {
+      const handle = openSync(tmp, "wx", 0o600)
+      try {
+        writeFileSync(handle, this.cipher.encrypt(JSON.stringify(values)))
+        fsyncSync(handle)
+      } finally {
+        closeSync(handle)
+      }
+      renameSync(tmp, this.filePath)
+      if (process.platform !== "win32") syncDirectorySync(dirname(this.filePath))
+    } finally {
+      rmSync(tmp, { force: true })
+    }
   }
-}
-
-export function parseValues(text: string): Record<string, string> {
-  const parsed: unknown = JSON.parse(text)
-  if (!parsed || typeof parsed !== "object") throw new Error("unexpected content")
-  return parsed as Record<string, string>
 }
