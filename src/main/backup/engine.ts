@@ -428,6 +428,8 @@ async function tokenOrStop<T>(get: () => Promise<T>, outcome?: RunOutcome): Prom
 
 export class BackupEngine {
   private readonly retentionProgress = new Map<string, string>()
+  /** The latest policy end of kept backups, over both halves of a mixed run. */
+  private readonly latestPolicyEnd = new WeakMap<BackupJob, number>()
   /** Storage accounts that answered a listing with immutability options, so refusing them later means nothing. */
   private readonly reportsProtection = new Set<string>()
   private readonly jobs = new Map<string, BackupJob>()
@@ -1710,6 +1712,8 @@ export class BackupEngine {
         beforeDelete()
         let deletionWarnings = 0
         for (const apply of pending) deletionWarnings += await apply(beforeDelete)
+        const policyEnd = this.latestPolicyEnd.get(job)
+        if (policyEnd) this.write(job, `The latest immutability policy of expired backups ends on ${new Date(policyEnd).toISOString().slice(0, 10)}.`, "info")
         if (unreadableOlder || unreadableLarge || deletionWarnings) retentionWarnings++
       } catch (error) {
         retentionWarnings++
@@ -3413,12 +3417,12 @@ export class BackupEngine {
       }
       // Both halves of a mixed run report here, and a leftover pair concerns both.
       const writeOnce = (text: string) => { if (!job.log.some(line => line.endsWith(text))) this.write(job, text, "info") }
-      if (protectedUntil > 0) writeOnce(`The latest immutability policy of expired backups ends on ${new Date(protectedUntil).toISOString().slice(0, 10)}.`)
+      if (protectedUntil > 0) this.latestPolicyEnd.set(job, Math.max(this.latestPolicyEnd.get(job) ?? 0, protectedUntil))
       if (unknownProtection) {
         writeOnce("TenuVault kept backups because Azure did not report the protection of every file in a readable form.")
       }
       if (unknownContainerPolicy) {
-        writeOnce("TenuVault kept backups because a backup container has a time-based retention policy whose length could not be read. Give the admin group the Reader role on the storage account. If it has that role, choose the storage account again in the sign-in settings of TenuVault.")
+        writeOnce("TenuVault kept backups because a backup container has a time-based retention policy whose length could not be read. Give the admin group the Reader role on the storage account.")
       }
       if (unowned > 0) this.write(job, `Kept ${unowned} older backup${unowned === 1 ? "" : "s"} not recorded as this tenant's (another tenant's, without readable metadata, or from an earlier version in a container another tenant also uses).`, "info")
       return warnings
