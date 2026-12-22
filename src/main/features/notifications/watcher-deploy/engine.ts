@@ -720,6 +720,15 @@ async function advanceTestRun(deps: FeatureDeps, tenant: string, record: Stored<
   return progress(deps, tenant, submitted, actor, { jobStatus: typeof status === "string" ? status : "Running" }, "Watcher test run accepted")
 }
 
+/** Whether a copied webhook needs a runbook that sends a secret header, a preset or another body format. */
+function copiedWebhookSettings(deps: FeatureDeps, tenant: string, record: WatcherDeployRecord): boolean {
+  const channels = channelsOf(deps, tenant)
+  return record.copiedChannels.some((entry) => {
+    const channel = channels.find((candidate) => candidate.id === entry.channelId)
+    return channel?.kind === "webhook" && (Boolean(channel.headerName) || channelFormat(channel).format !== "envelope-v1" || channelFormat(channel).preset !== "generic")
+  })
+}
+
 function gateFor(deps: FeatureDeps, tenant: string, record: WatcherDeployRecord, existing: WatcherDeployRecord["existing"], heartbeat: { runAt: string | null; lastError: string | null; alertsHash: string | null; runbookVersion: string | null; supportsAlertsV2?: boolean; identityPrincipalId?: string | null; jobId?: string | null } | null) {
   const channels = channelsOf(deps, tenant)
   const copiedKinds = new Set(record.copiedChannels
@@ -740,10 +749,7 @@ function gateFor(deps: FeatureDeps, tenant: string, record: WatcherDeployRecord,
     scheduleLinked: existing.scheduleLinked,
     failureAlertOk: existing.failureAlert === true || record.plan.noFailureAlert,
     destinationOk,
-    copiedWebhookSettings: record.copiedChannels.some((entry) => {
-      const channel = channels.find((candidate) => candidate.id === entry.channelId)
-      return channel?.kind === "webhook" && (Boolean(channel.headerName) || channelFormat(channel).format !== "envelope-v1" || channelFormat(channel).preset !== "generic")
-    }),
+    copiedWebhookSettings: copiedWebhookSettings(deps, tenant, record),
     needsConditionalAccess: record.plan.needsConditionalAccess,
     needsMassChange: needsMassChange(rulesOf(deps, tenant)),
     watchConditionalAccess: existing.watchConditionalAccess,
@@ -784,7 +790,7 @@ async function advanceVerify(deps: FeatureDeps, tenant: string, record: Stored<W
     return block(deps, tenant, checked, actor, "needs-destination", "The watcher has not been shown a destination for every kind these alerts send to. Set its Teams or mail variables in Azure, or run the setup script again with -WebhookUrl for a webhook, then confirm here.")
   }
   if (gate.missing.includes("runbook-version") && heartbeat.status === "ok" && heartbeat.runbookVersion) {
-    return block(deps, tenant, checked, actor, "runbook-version", watcherRunbookUpgradeMessage(heartbeat.runbookVersion, needsMassChange(rulesOf(deps, tenant))))
+    return block(deps, tenant, checked, actor, "runbook-version", watcherRunbookUpgradeMessage(heartbeat.runbookVersion, needsMassChange(rulesOf(deps, tenant)), copiedWebhookSettings(deps, tenant, checked)))
   }
   // A destination that refuses its secret answers 401 or 403 too, which says nothing about Graph.
   if (lastError && /\b(401|403)\b|forbidden|unauthorized|insufficient privileges|authorization_requestdenied/i.test(lastError.replace(/\b(webhook|teams): [^;]*/g, ""))) {
