@@ -3169,7 +3169,7 @@ async function bootstrap(): Promise<void> {
     if (!result.canceled && folder) {
       // Work may have started while the dialog was open.
       assertLocalFolderIdle()
-      if (labReadOnly(folder)) {
+      if (__TV_LAB_BUILD__ && labReadOnly(folder)) {
         const choice = await dialog.showMessageBox(mainWindow!, {
           type: "warning", title: "Use a separate backup folder", message: LAB_FOLDER_ERROR,
           buttons: ["Cancel", "Use the TenuVault Lab Backups folder", ...(labCopyKeys().length ? ["Copy verified Lab backups"] : [])],

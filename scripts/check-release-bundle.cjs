@@ -29,10 +29,11 @@ function checkReleaseBundle(root, version = require("../package.json").version) 
   }
   if (process.env.TENUVAULT_RELEASE_BUILD === "1") {
     const { checkLicensePublicKey, ROTATION_LICENSE_PUBLIC_KEYS } = require("./license-public-key.ts")
-    if (!main.includes('const LICENSE_API_BASE = "https://www.tenuvault.com";')) {
+    // The bundler chooses the declaration keyword.
+    if (!/^(?:const|let|var) LICENSE_API_BASE = "https:\/\/www\.tenuvault\.com";$/m.test(main)) {
       throw new Error("The release bundle must contain the production license origin.")
     }
-    const serialized = main.match(/^const LICENSE_PUBLIC_KEYS = JSON\.parse\(("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')\);$/m)?.[1]
+    const serialized = main.match(/^(?:const|let|var) LICENSE_PUBLIC_KEYS = JSON\.parse\(("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')\);$/m)?.[1]
     const keys = serialized ? JSON.parse(runInNewContext(serialized)) : null
     if (!Array.isArray(keys) || keys.length !== ROTATION_LICENSE_PUBLIC_KEYS.length + 1 ||
         ROTATION_LICENSE_PUBLIC_KEYS.some((key, index) => key !== keys[index + 1])) {
