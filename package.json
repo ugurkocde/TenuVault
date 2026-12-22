@@ -67,7 +67,7 @@
     "clsx": "^2.1.1",
     "electron": "^44.7.0",
     "electron-builder": "^26.18.0",
-    "electron-vite": "^5.0.0",
+    "electron-vite": "^6.0.0",
     "esbuild": "0.25.12",
     "i18next": "^27.2.16",
     "jsdom": "^30.1.2",
