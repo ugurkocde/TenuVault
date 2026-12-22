@@ -207,8 +207,11 @@ function errorCode(error: unknown): string | null {
 }
 
 const UNTRUSTED = new Set(["UNABLE_TO_VERIFY_LEAF_SIGNATURE", "UNABLE_TO_GET_ISSUER_CERT", "UNABLE_TO_GET_ISSUER_CERT_LOCALLY", "SELF_SIGNED_CERT_IN_CHAIN", "DEPTH_ZERO_SELF_SIGNED_CERT", "CERT_UNTRUSTED", "CERT_CHAIN_TOO_LONG", "INVALID_CA", "CERT_SIGNATURE_FAILURE", "CERT_REJECTED", "PATH_LENGTH_EXCEEDED"])
-/** Other reasons the certificate check fails, by OpenSSL and BoringSSL. None goes away by waiting. */
-const BAD_CERTIFICATE = /^(INVALID_PURPOSE|HOSTNAME_MISMATCH|UNABLE_TO_(GET_CRL|DECRYPT|DECODE)|CRL_|CERT_|ERROR_IN_|KEYUSAGE_|INVALID_|UNSUPPORTED_|SUBTREE_|EXCLUDED_|PERMITTED_|EE_|CA_)/
+/**
+ * Any other reason the certificate check fails, such as INVALID_PURPOSE. Those codes have neither the
+ * form of a network error (ECONNRESET, EAI_AGAIN) nor of a TLS error (ERR_SSL_...), and none goes away by waiting.
+ */
+const isCertificateError = (code: string) => /^[A-Z][A-Z0-9_]+$/.test(code) && !/^(E[A-Z0-9]+$|EAI_|ERR_|ABORT_)/.test(code)
 const NOT_TLS = new Set(["ERR_SSL_WRONG_VERSION_NUMBER", "ERR_SSL_PACKET_LENGTH_TOO_LONG", "ERR_SSL_HTTP_REQUEST", "ERR_SSL_RECORD_LAYER_FAILURE"])
 // Electron (BoringSSL) and Node (OpenSSL) name the first one differently.
 const CLIENT_REFUSED = new Set(["ERR_SSL_TLSV1_ALERT_CERTIFICATE_REQUIRED", "ERR_SSL_TLSV13_ALERT_CERTIFICATE_REQUIRED", "ERR_SSL_SSLV3_ALERT_BAD_CERTIFICATE", "ERR_SSL_SSLV3_ALERT_HANDSHAKE_FAILURE"])
@@ -233,7 +236,7 @@ export function describeTlsError(error: unknown, context: { host: string; port: 
   if (code === "CERT_HAS_EXPIRED" || code === "CERT_NOT_YET_VALID") {
     return { code, retryable: false, error: `The collector's certificate is ${code === "CERT_HAS_EXPIRED" ? "expired" : "not valid yet"}. Renew it on the collector, or check this computer's clock.` }
   }
-  if (BAD_CERTIFICATE.test(code)) return { code, retryable: false, error: `The collector's certificate cannot be used (${code}): ${reason}. Issue a server certificate for ${context.host}.` }
+  if (isCertificateError(code)) return { code, retryable: false, error: `The collector's certificate cannot be used (${code}): ${reason}. Issue a server certificate for ${context.host}.` }
   if (NOT_TLS.has(code)) {
     return { code, retryable: false, error: `${where} did not answer with TLS (${code}). Use the collector's TLS syslog port (often 6514), not a plain TCP or UDP syslog port such as 514.` }
   }

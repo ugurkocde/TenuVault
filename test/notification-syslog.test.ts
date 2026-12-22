@@ -251,9 +251,15 @@ describe("syslog settings on save", () => {
     expect(trustStore(CA)).toEqual([...trustStore(null), CA])
   })
 
+  it("refuses cloud service addresses and special ranges in every form", () => {
+    for (const address of ["168.63.129.16", "100.100.100.200", "::ffff:100.100.100.200", "::ffff:0:a9fe:a9fe", "::ffff:0:100.100.100.200", "192.0.0.8", "192.0.0.192", "3fff:12::1", "5f00::1"]) expect(classifyAddress(address), address).toMatchObject({ kind: "refused" })
+    expect(classifyAddress("::ffff:0:10.1.2.3")).toMatchObject({ kind: "private" })
+    for (const address of ["168.63.129.17", "192.0.1.1", "3fff:1000::1"]) expect(classifyAddress(address), address).toEqual({ kind: "public" })
+  })
+
   it("does not retry a certificate that cannot serve as a server certificate", () => {
-    for (const code of ["INVALID_PURPOSE", "CERT_REVOKED", "UNABLE_TO_GET_CRL"]) expect(describeTlsError(Object.assign(new Error("bad"), { code }), { host: "siem.example", port: 6514, hasCa: true })).toMatchObject({ retryable: false, code })
-    for (const code of ["ECONNRESET", "ECONNREFUSED", "ENETDOWN"]) expect(describeTlsError(Object.assign(new Error("net"), { code }), { host: "siem.example", port: 6514, hasCa: true }).retryable).toBe(true)
+    for (const code of ["INVALID_PURPOSE", "CERT_REVOKED", "UNABLE_TO_GET_CRL", "UNSPECIFIED", "EE_KEY_TOO_SMALL"]) expect(describeTlsError(Object.assign(new Error("bad"), { code }), { host: "siem.example", port: 6514, hasCa: true })).toMatchObject({ retryable: false, code })
+    for (const code of ["ECONNRESET", "ECONNREFUSED", "ENETDOWN", "EAI_AGAIN"]) expect(describeTlsError(Object.assign(new Error("net"), { code }), { host: "siem.example", port: 6514, hasCa: true }).retryable).toBe(true)
   })
 
   it("explains a missing client certificate with the error names of Electron and of Node", () => {

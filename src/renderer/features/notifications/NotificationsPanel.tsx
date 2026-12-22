@@ -304,7 +304,7 @@ function DeliveryDialog({ tenant, deliveryId, onClose }: { tenant: Tenant; deliv
             )}
             {view === "json" && detail.data?.request && <WebhookRequestPanel request={detail.data.request} />}
             {view === "json" && !detail.data?.request && <pre className="max-h-[520px] overflow-auto rounded-2xl bg-gray-50 p-4 text-xs text-gray-800 dark:bg-gray-900 dark:text-gray-100" tabIndex={0}>{JSON.stringify(envelope, null, 2)}</pre>}
-            <p className="text-xs text-gray-500">{ui("notifications.builtAgainFromTheStored")}</p>
+            {view !== "syslog" && !(view === "json" && detail.data?.request) && <p className="text-xs text-gray-500">{ui("notifications.builtAgainFromTheStored")}</p>}
           </div>
         )}
       </DialogContent>
