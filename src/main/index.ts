@@ -1968,6 +1968,8 @@ async function bootstrap(): Promise<void> {
     await requireReaderPlan(tenant)
     capabilities.requireInteractive(tenant)
     await backupReader.verify(tenant, typeof clientId === "string" ? clientId.trim() : "", { renewal: renewal === true })
+    // App sign-in can be turned on from now on, which the Sign-in settings show too.
+    pushLicense()
     const { warning } = await testReader(tenant)
     return { ...readerState(tenant), ...(warning ? { warning } : {}) }
   }))
@@ -2012,6 +2014,7 @@ async function bootstrap(): Promise<void> {
     const tenant = readerTenant(tenantId)
     leaveAppSignIn(tenant)
     backupReader.remove(tenant)
+    pushLicense()
     return readerState(tenant)
   })
   handleTrusted("pdfBranding:get", () => ({ branding: pdfBranding.get(), available: pdfBranding.available() }))

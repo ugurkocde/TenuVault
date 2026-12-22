@@ -13,7 +13,7 @@ const CARDS = [
 
 export type MethodAvailability = Record<"tenuvaultApp", boolean | null>
 
-export function OnboardingSignIn({ available, choice, onChoose, appSignIn, onAppSignIn }: { available: MethodAvailability; choice: PermissionChoice; onChoose: (method: SignInMethod) => void; appSignIn: boolean; onAppSignIn: (wanted: boolean) => void }) {
+export function OnboardingSignIn({ available, choice, onChoose }: { available: MethodAvailability; choice: PermissionChoice; onChoose: (method: SignInMethod) => void }) {
   const ui = useUiText()
   const permissions = [
     {
@@ -47,13 +47,6 @@ export function OnboardingSignIn({ available, choice, onChoose, appSignIn, onApp
         </button>
       })}
     </div>
-    <label className="flex cursor-pointer items-start gap-3 rounded-2xl border border-border bg-background p-4 text-left text-sm has-[:checked]:border-foreground">
-      <input type="checkbox" className="mt-0.5 h-4 w-4" checked={appSignIn} onChange={(event) => onAppSignIn(event.target.checked)} />
-      <span>
-        <span className="block font-medium text-foreground">{ui("onboarding.thenReadWithAppSign")}</span>
-        <span className="block text-muted-foreground">{ui("onboarding.useACertificateOrManaged")}</span>
-      </span>
-    </label>
     <details data-exact-permissions className="group">
       <summary className={cn("cursor-pointer text-center", onboardingLink)}>{ui("onboarding.showTheExactPermissions")}</summary>
       <div className="mt-2 hidden max-h-56 gap-4 group-open:grid overflow-y-auto text-left rounded-xl border border-border p-3 text-sm text-gray-600 @2xl:grid-cols-2" tabIndex={0} role="region" aria-label={ui("onboarding.backupPermissionsByConnectionMethod")}>
