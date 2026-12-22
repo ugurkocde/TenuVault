@@ -86,11 +86,11 @@ describe("SIEM recipes on the existing webhook channel", () => {
   })
 
   it("Generic webhook: Standard JSON with a static header", async () => {
-    const url = "https://siem.example.com/ingest?token=abc"
+    const url = "https://siem.example.com/ingest?token=url-token"
     const sent = await send({ url, headerName: "X-Api-Key", headerValue: "shared-secret" })
     expect(sent.alert).toEqual(expected(url, { "x-api-key": "shared-secret" }, ALERT_ID, ALERT_BODY))
     expect(sent.test).toEqual(expected(url, { "x-api-key": "shared-secret" }, TEST_ID, TEST_BODY))
-    expect(JSON.stringify(sent.channel)).not.toMatch(/ingest|shared-secret|abc/)
+    expect(JSON.stringify(sent.channel)).not.toMatch(/ingest|shared-secret|url-token/)
   })
 
   it("signing sends the signature instead of the secret, for a generic webhook only", async () => {

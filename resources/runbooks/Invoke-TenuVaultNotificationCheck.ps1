@@ -4411,7 +4411,9 @@ try {
                             throw (New-TvHttpError $rejectedDestinations[$destination] 400 $null)
                         }
                         $deliveryEnvelope = $envelope
-                        if ($configuration -and $configuration.V2 -and $actorByKind[$destination] -ne $true) {
+                        # What counts is the setting now, also for an envelope that waited since before it changed.
+                        $showActor = if ($configuration -and $configuration.V2) { $actorByKind[$destination] -eq $true } else { $includeActor }
+                        if (-not $showActor) {
                             $deliveryEnvelope = Remove-TvAlertActor $envelope
                         }
                         switch ($destination) {
