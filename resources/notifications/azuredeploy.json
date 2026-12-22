@@ -62,7 +62,7 @@
       "defaultValue": "",
       "allowedValues": ["", "envelope-v1", "flat-json", "cef"],
       "metadata": {
-        "description": "Webhook body format: envelope-v1 (Standard JSON, the default), flat-json (one flat object per event) or cef (one ArcSight CEF line)."
+        "description": "Webhook body format: envelope-v1 (Standard JSON), flat-json (one flat object per event) or cef (one ArcSight CEF line). When empty, a generic webhook sends envelope-v1 and every other preset flat-json. Set it to the format of the TenuVault webhook channel."
       }
     },
     "webhookPreset": {
