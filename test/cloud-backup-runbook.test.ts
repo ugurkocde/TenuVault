@@ -1180,6 +1180,10 @@ describe("Secondary cloud backup copies", () => {
     expect(run("unexpected")).toMatchObject({ error: "The TenuVault Copy Writer role could not be created (Azure status 500).", assignment: null })
     expect(run("public-container")).toMatchObject({ error: expect.stringContaining("allows anonymous access"), assignment: null })
     expect(run("public-container").writes).not.toContain("TenuVaultSecondaryStorage-11111111")
+    // An account that was a primary target before keeps the overwriting role until an administrator removes it.
+    expect(run("former-primary")).toMatchObject({ error: null, assignment: { RoleDefinitionId: copyRole.id } })
+    expect(run("former-primary").output.join("\n")).toContain("Remove-AzRoleAssignment -ObjectId '00000000-0000-0000-0000-00000000aaaa' -RoleDefinitionId 'former-writer-role'")
+    expect(run("default").output.join("\n")).not.toContain("Remove-AzRoleAssignment")
     for (const name of ["bad-id", "bad-container", "container-only", "same-account", "different-tenant"]) {
       expect(run(name)).toMatchObject({ error: expect.any(String), assignment: null, actions: [] })
     }

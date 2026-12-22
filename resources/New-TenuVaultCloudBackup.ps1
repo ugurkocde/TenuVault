@@ -912,6 +912,11 @@ function Invoke-TenuVaultSecondaryContext {
 
 function Write-TenuVaultSecondaryDeleteRoleWarning {
     param([object[]]$Assignments, [string]$Scope, [string]$PrincipalId)
+    # The same identity can hold this role here when the account was a primary target before.
+    foreach ($assignment in @($Assignments | Where-Object { $_.RoleDefinitionName -eq $writerRoleName })) {
+        Write-Warning "$writerRoleName still lets the cloud backup identity overwrite blobs in the secondary container. If nothing backs up directly to this container any more, remove it in the secondary subscription with:"
+        Write-Host "Remove-AzRoleAssignment -ObjectId '$PrincipalId' -RoleDefinitionId '$($assignment.RoleDefinitionId)' -Scope '$Scope'"
+    }
     if ($AllowSecondaryDeleteRole -or -not ($Assignments | Where-Object {
         $_.RoleDefinitionId -eq $secondaryDeleteRoleId -or $_.RoleDefinitionName -eq "Storage Blob Data Contributor"
     })) { return }
@@ -967,7 +972,8 @@ function Initialize-TenuVaultSecondaryAccess {
         $container = try { Get-AzRmStorageContainer @containerArgs -ErrorAction Stop } catch {
             if (-not (Test-TenuVaultNotFound $_)) { throw }
         }
-        if ($container -and $container.PublicAccess -and "$($container.PublicAccess)" -ne "None") {
+        # The enum value of full anonymous access is 0, so compare the name.
+        if ($container -and "$($container.PublicAccess)" -notin @("", "None")) {
             throw "The container '$($Target.Container)' in '$($Target.Account)' allows anonymous access, so anyone could read the copies. Turn that off or choose another container, then rerun setup. The secondary target was not saved."
         }
         if (-not $container) {

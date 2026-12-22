@@ -324,6 +324,8 @@ function Write-Scenario {
 }
 
 if ($SecondaryCopyTests) {
+    # The same numbers as Az.Storage: full anonymous access is 0.
+    enum MockedPublicAccess { Container; Blob; None }
     $primarySubscription = "bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee"
     $secondarySubscription = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
     $secondaryId = "/subscriptions/$secondarySubscription/resourceGroups/rg-copy/providers/Microsoft.Storage/storageAccounts/stcontosorecovery"
@@ -350,7 +352,7 @@ if ($SecondaryCopyTests) {
         param($ResourceGroupName, $StorageAccountName, $Name, $ErrorAction)
         if ($script:secondaryScenario -eq "container-forbidden") { throw "Forbidden reading secondary container" }
         if (-not $script:secondaryContainerCreated) { throw [ResourceNotFoundException]::new("Secondary container not found") }
-        return @{ Name = $Name; PublicAccess = $(if ($script:secondaryScenario -eq "public-container") { "Blob" } else { "None" }) }
+        return @{ Name = $Name; PublicAccess = $(if ($script:secondaryScenario -eq "public-container") { [MockedPublicAccess]::Container } else { [MockedPublicAccess]::None }) }
     }
     function New-AzRmStorageContainer {
         param($ResourceGroupName, $StorageAccountName, $Name, $PublicAccess, $ErrorAction)
@@ -361,11 +363,15 @@ if ($SecondaryCopyTests) {
         param($Seconds)
         $script:actions.Add("retry after ${Seconds}s")
     }
-    foreach ($scenario in "default", "custom", "rerun", "omitted", "disable", "denied", "fallback", "fallback-omitted", "fallback-rerun", "propagation", "missing-role-definition-write", "container-forbidden", "unexpected", "bad-id", "bad-container", "container-only", "same-account", "different-tenant", "two-identities", "public-container") {
+    foreach ($scenario in "default", "custom", "rerun", "omitted", "disable", "denied", "fallback", "fallback-omitted", "fallback-rerun", "propagation", "missing-role-definition-write", "container-forbidden", "unexpected", "bad-id", "bad-container", "container-only", "same-account", "different-tenant", "two-identities", "public-container", "former-primary") {
         if ($scenario -notin @("rerun", "omitted", "disable", "fallback-omitted", "fallback-rerun")) {
             Reset-OldSetup
             $script:secondaryAssignment = $null
             $script:copyRole = $null
+            if ($scenario -eq "former-primary") {
+                $script:secondaryAssignment = @{ Scope = "/subscriptions/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/resourceGroups/rg-copy/providers/Microsoft.Storage/storageAccounts/stcontosorecovery/blobServices/default/containers/intune-backups"
+                    RoleDefinitionId = "former-writer-role"; RoleDefinitionName = "TenuVault Backup Writer"; ObjectId = "00000000-0000-0000-0000-00000000aaaa" }
+            }
             $script:secondaryContainerCreated = $scenario -eq "public-container"
         }
         $script:actions.Clear()
