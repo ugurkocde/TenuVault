@@ -7,7 +7,7 @@ import type { ChannelRecord } from "../src/main/features/notifications/model"
 import type { SyslogSendResult, SyslogTarget } from "../src/main/features/notifications/syslog"
 import { localFindings, normalizeWatcherDeployPlan } from "../src/main/features/notifications/watcher-deploy/preflight"
 import { backupEvent } from "../src/shared/notifications/envelope"
-import { emit, tick } from "../src/main/features/notifications/service"
+import { emit, flushNotificationOutboxes, tick } from "../src/main/features/notifications/service"
 import { DOMAINS } from "../src/main/features/domains"
 import { call, fakeDeps, TENANT_A, TENANT_B } from "./feature-helpers"
 
@@ -239,6 +239,23 @@ describe("Azure watcher and syslog channels", () => {
     release({ ok: true, address: "198.51.99.7", bytes: 1 })
     await done
     expect(outboxOf(w.deps, TENANT_A).filter((entry) => entry.channelId === syslog.id && entry.state === "sent")).toHaveLength(1)
+  })
+
+  it("gives every tenant its turn before a headless run waits for a collector", async () => {
+    const w = world()
+    w.deps.plan = async () => "pro"
+    w.deps.syslog!.send = () => new Promise(() => undefined)
+    const posts: string[] = []
+    w.deps.externalFetch = (async (url: string) => { posts.push(url); return new Response(null, { status: 202 }) }) as unknown as typeof fetch
+    const syslog = (await addSyslog(w)).body.channel
+    const webhook = (await call(w.routes, PATH, { tenantId: TENANT_B, action: "add-channel", kind: "webhook", url: "https://hooks.example.test/b" })).body.channel
+    const event = (tenantId: string) => backupEvent({ tenantId, tenantName: "Contoso", status: "Failed", backupFolder: "one", occurredAt: "2026-11-30T12:00:00Z", source: "desktop" })
+    await emit(w.deps, TENANT_A, event(TENANT_A), { channelIds: [syslog.id], deferFlush: true })
+    await emit(w.deps, TENANT_B, event(TENANT_B), { channelIds: [webhook.id], deferFlush: true })
+    const started = Date.now()
+    await flushNotificationOutboxes(w.deps, AbortSignal.timeout(200))
+    expect(posts).toEqual(["https://hooks.example.test/b"])
+    expect(Date.now() - started).toBeLessThan(2_000)
   })
 
   it("does not fail an export with only syslog channels, it just has nothing for the watcher", async () => {

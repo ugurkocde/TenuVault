@@ -274,8 +274,28 @@ describe("Azure notification watcher scripts", () => {
     expect(read({ ...separate, TenuVaultWebhook: JSON.stringify({ url: "https://new.example.test/", secret: "", format: "cef" }) })).toEqual({ url: "https://new.example.test/", secret: "", format: "cef", preset: "", headerName: "" })
     // The new variable exists but could not be read: nothing older is used instead.
     expect(read({ ...separate, TenuVaultWebhookUrl: "moved-to-TenuVaultWebhook" }).error).toContain("could not be read")
+    // The setup script moves the webhook while the runbook reads the old variables: never a mix of both.
+    const race = `. '${runbookFile}' -LibraryOnly; $global:v = @{ TenuVaultWebhookUrl = 'https://old.example.test/'; TenuVaultWebhookSecret = 'old'; TenuVaultWebhookPreset = 'datadog' }; $global:left = __N__; function Get-TvAutomationVariable { param($Name) if ($global:left-- -eq 0) { $global:v = @{ TenuVaultWebhook = '{"url":"https://new.example.test/","secret":"new"}'; TenuVaultWebhookUrl = 'moved-to-TenuVaultWebhook' } }; $global:v[$Name] }; $r = Get-TvWebhookSettings; "$($r.url) $($r.secret)"`
+    const outcomes = execFileSync(pwsh!, ["-NoProfile", "-Command", [0, 1, 2, 3, 4, 5, 6].map((n) => `& { ${race.replace("__N__", String(n))} }`).join("; ")], { encoding: "utf8" }).trim().split(/\r?\n/)
+    expect(outcomes).toHaveLength(7)
+    for (const outcome of outcomes) expect(["https://old.example.test/ old", "https://new.example.test/ new"]).toContain(outcome)
     for (const secret of ["2026-01-02T03:04:05Z", "/Date(1700000000000)/", "00123", "true", "a\"b\\c\u00fc"]) expect(read({ TenuVaultWebhook: JSON.stringify({ url: "https://new.example.test/", secret }) }).secret).toBe(secret)
     expect(read({ ...separate, TenuVaultWebhook: "{" }).error).toContain("TenuVaultWebhook is not readable")
+  }, 60_000)
+
+  it.runIf(Boolean(pwsh))("keeps the secret out of the error text and the status and Retry-After of an answer", () => {
+    const command = `. '${runbookFile}' -LibraryOnly
+      $envelope = [pscustomobject]@{ eventId = 'e1'; type = 'backup.failed'; severity = 'info'; title = 't'; summary = 's'; occurredAt = '2026-10-17T01:00:00Z'; source = 'azure-watcher'; tenant = [pscustomobject]@{ id = 't'; name = 'n' }; details = @(); items = @(); moreCount = 0 }
+      foreach ($case in @(@(401, 'top-secret', 'denied for top-secret'), @(429, '429', 'HTTP 429'), @(0, 'top-secret', 'The format of value top-secret is invalid.'), @(500, 'top-secret', 'HTTP 500'))) {
+        function Invoke-WebRequest { $e = [InvalidOperationException]::new($case[2]); if ($case[0]) { $e | Add-Member Response ([pscustomobject]@{ StatusCode = $case[0]; Headers = @{ 'Retry-After' = '7' } }) }; throw $e }
+        try { Send-TvWebhook -Envelope $envelope -Url 'https://hooks.example.test/' -Secret $case[1] -Preset '' -HeaderName 'X-Key' -DeviceVersion '1' } catch { "$(Get-TvHttpStatus $_.Exception)|$(Get-TvRetryAfterSeconds $_.Exception 30)|$($_.Exception.Message)" }
+      }`
+    expect(execFileSync(pwsh!, ["-NoProfile", "-Command", command], { encoding: "utf8" }).trim().split(/\r?\n/)).toEqual([
+      "401|7|Webhook delivery failed with HTTP 401.",
+      "429|7|Webhook delivery failed with HTTP 429.",
+      expect.stringMatching(/^400\|\d+\|The webhook secret does not fit/),
+      expect.stringMatching(/^500\|7\|HTTP 500/),
+    ])
   }, 60_000)
 
   it.runIf(Boolean(pwsh))("setup reports a missing runbook when an alerts file is supplied", () => {
@@ -698,6 +718,7 @@ describe("Azure notification watcher scripts", () => {
     expect(results.sumo).toEqual({ "X-TenuVault-Event-Id": eventId })
     expect(results.none).toEqual({ "X-TenuVault-Event-Id": eventId })
     expect(results.forbidden?.error).toContain("not an allowed header name")
+    expect(results.own?.error).toContain("not an allowed header name")
     expect(results.spaces?.error).toContain("not an allowed header name")
   }, 60_000)
 

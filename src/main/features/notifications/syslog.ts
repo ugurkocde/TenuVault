@@ -60,7 +60,7 @@ export function syslogHostname(): string | null {
  * private or metadata address is caught where it counts. The caller connects to the checked
  * address, which closes the gap between this check and a second lookup inside connect.
  */
-export async function resolveSyslogTarget(target: Pick<SyslogSettings, "host" | "allowPrivate">, lookup: SyslogLookup = defaultLookup, lookupTimeoutMs = SYSLOG_LOOKUP_TIMEOUT_MS): Promise<{ ok: true; address: string; addresses: string[] } | { ok: false; error: string; code: string; retryable: boolean; needsConfirmation?: boolean }> {
+export async function resolveSyslogTarget(target: Pick<SyslogSettings, "host" | "allowPrivate">, lookup: SyslogLookup = defaultLookup, lookupTimeoutMs = SYSLOG_LOOKUP_TIMEOUT_MS, signal?: AbortSignal): Promise<{ ok: true; address: string; addresses: string[] } | { ok: false; error: string; code: string; retryable: boolean; needsConfirmation?: boolean }> {
   const parsed = parseSyslogHost(target.host)
   if (!parsed.ok) return { ok: false, error: parsed.error, code: "EHOST", retryable: false }
   let addresses: string[]
@@ -70,17 +70,22 @@ export async function resolveSyslogTarget(target: Pick<SyslogSettings, "host" | 
     try {
       // A resolver that never answers (a dead VPN DNS server) must not hold the outbox forever.
       let timer: ReturnType<typeof setTimeout> | undefined
+      let stop: () => void = () => undefined
       const timeout = new Promise<never>((_, reject) => {
         timer = setTimeout(() => reject(Object.assign(new Error("lookup timed out"), { code: "ETIMEDOUT" })), lookupTimeoutMs)
         timer.unref?.()
+        stop = () => reject(Object.assign(new Error("lookup stopped"), { code: "ABORT_ERR" }))
+        signal?.addEventListener("abort", stop, { once: true })
       })
       try {
         addresses = [...new Set((await Promise.race([lookup(parsed.host), timeout])).map((entry) => entry.address))]
       } finally {
         clearTimeout(timer)
+        signal?.removeEventListener("abort", stop)
       }
     } catch (error) {
       const code = errorCode(error) ?? "ENOTFOUND"
+      if (code === "ABORT_ERR") return { ok: false, code, retryable: true, error: "The delivery was stopped." }
       return { ok: false, code, retryable: true, error: `${parsed.host} could not be resolved (${code}). Check the name, and that this computer is on a network that can reach the collector.` }
     }
   }
@@ -112,7 +117,7 @@ class SyslogError extends Error {
 }
 
 export async function sendSyslog(target: SyslogTarget, frame: string, options: SyslogTransportOptions = {}): Promise<SyslogSendResult> {
-  const resolved = await resolveSyslogTarget(target, options.lookup, options.lookupTimeoutMs)
+  const resolved = await resolveSyslogTarget(target, options.lookup, options.lookupTimeoutMs, options.signal)
   if (!resolved.ok) return { ok: false, error: resolved.error, code: resolved.code, retryable: resolved.retryable }
   const parsed = parseSyslogHost(target.host)
   const host = parsed.ok ? parsed.host : target.host
@@ -211,7 +216,7 @@ const UNTRUSTED = new Set(["UNABLE_TO_VERIFY_LEAF_SIGNATURE", "UNABLE_TO_GET_ISS
  * Any other reason the certificate check fails, such as INVALID_PURPOSE. Those codes have neither the
  * form of a network error (ECONNRESET, EAI_AGAIN) nor of a TLS error (ERR_SSL_...), and none goes away by waiting.
  */
-const isCertificateError = (code: string) => /^[A-Z][A-Z0-9_]+$/.test(code) && !/^(E[A-Z0-9]+$|EAI_|ERR_|ABORT_)/.test(code)
+const isCertificateError = (code: string) => /^[A-Z][A-Z0-9_]+$/.test(code) && !/^(E[A-Z0-9]+$|EAI_|ERR_|ABORT_|UNKNOWN$)/.test(code)
 const NOT_TLS = new Set(["ERR_SSL_WRONG_VERSION_NUMBER", "ERR_SSL_PACKET_LENGTH_TOO_LONG", "ERR_SSL_HTTP_REQUEST", "ERR_SSL_RECORD_LAYER_FAILURE"])
 // Electron (BoringSSL) and Node (OpenSSL) name the first one differently.
 const CLIENT_REFUSED = new Set(["ERR_SSL_TLSV1_ALERT_CERTIFICATE_REQUIRED", "ERR_SSL_TLSV13_ALERT_CERTIFICATE_REQUIRED", "ERR_SSL_SSLV3_ALERT_BAD_CERTIFICATE", "ERR_SSL_SSLV3_ALERT_HANDSHAKE_FAILURE"])

@@ -350,8 +350,12 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
       if (channels.length === 0) throw new FeatureError("This alert sends to no channel. Edit it and pick one.")
       const envelope = sampleAlertEnvelope(deps, tenantId, rule)
       const results = []
+      // A collector can take seconds, so its test starts right away and holds up no other channel.
+      const syslogTests = new Map(channels.filter((channel) => channel.kind === "syslog").map((channel) => [channel.id, deliverToChannel(deps, tenantId, channel, envelope)]))
+      const others = new Map<string, Awaited<ReturnType<typeof deliverToChannel>>>()
+      for (const channel of channels) if (!syslogTests.has(channel.id)) others.set(channel.id, await deliverToChannel(deps, tenantId, channel, envelope))
       for (const channel of channels) {
-        const delivery = channelLogEntry(await deliverToChannel(deps, tenantId, channel, envelope))
+        const delivery = channelLogEntry(others.get(channel.id) ?? await syslogTests.get(channel.id)!)
         deps.records.update<ChannelRecord>(DOMAINS.notificationChannels, tenantId, channel.id, (value) => ({ ...value, lastDelivery: delivery, deliveries: [...value.deliveries, delivery].slice(-20) }), { actor, reason: delivery.ok ? `Alert test for ${rule.title} delivered` : `Alert test for ${rule.title} failed: ${delivery.error ?? "unknown error"}` })
         results.push({ channelId: channel.id, channelTitle: channel.title, ok: delivery.ok, error: delivery.error })
       }
