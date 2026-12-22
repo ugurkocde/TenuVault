@@ -34,7 +34,8 @@ const request = ({ url, init }: { url: string; init: RequestInit }) => ({
   url,
   method: init.method,
   redirect: init.redirect,
-  headers: Object.fromEntries(Object.entries(init.headers as Record<string, string>).map(([name, value]) => [name.toLowerCase(), value])),
+  // Headers joins names that differ only in case, as the real request does.
+  headers: Object.fromEntries(new Headers(init.headers)),
   body: init.body,
 })
 

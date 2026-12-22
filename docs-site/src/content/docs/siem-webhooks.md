@@ -41,7 +41,7 @@ Splunk does not remove duplicates by itself. TenuVault can send an alert again w
 
 ## Sumo Logic HTTP source
 
-1. In Sumo Logic, add an HTTP Logs and Metrics source to a hosted collector. Choose **Presigned URL** as the authentication and copy the URL. With **Auth Header**, Sumo Logic refuses requests without the header.
+1. In Sumo Logic, add an HTTP Logs and Metrics source to a hosted collector and save it. In the **HTTP Source Address** dialog, choose **Presigned URL** and copy the URL. With **Auth Header**, Sumo Logic refuses requests without the header.
 2. In TenuVault, paste that URL into **https URL**. Leave **Secret header name** and **Secret value** empty.
 
 The URL is the credential. Anyone who has it can write to the source, so keep it out of tickets and chat. TenuVault never shows the URL again after you save the channel. Edit the channel and paste a new URL to replace it.
