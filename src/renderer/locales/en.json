@@ -9854,7 +9854,7 @@
     "removeNameNotAnIntune": "Remove {{name}}, not an Intune audit category",
     "removeRecipientIndex": "Remove recipient {{index}}",
     "removeTheStoredSecretAlso": "Remove the stored secret (also turns request signing off)",
-    "removeThemAndTrustOnly": "Remove them. This computer's certificate store and the built-in public certificate authorities stay trusted.",
+    "removeTheChannelCertificates": "Remove them. This computer's certificate store and the built-in public certificate authorities stay trusted.",
     "removedChannel": "Removed channel",
     "removedChannelsAreDroppedFrom": "Removed channels are dropped from this alert when you save.",
     "replaceTheCaCertificate": "Replace the CA certificate (optional)",
@@ -10130,7 +10130,8 @@
     "yourSignInDoesNot": "Your sign-in does not carry {{missing}} yet, so mail from this channel, including a test, fails. Add it to the app registration in Entra, grant admin consent and sign in again.",
     "yourSignInDoesNotCarry": "Your sign-in does not carry {{missing}} yet, so mail would fail. Add it to the app registration in Entra (setup switch {{setupSwitch}} for a new one), grant admin consent and sign in again.",
     "yourSignInDoesNotCarryMissing": "Your sign-in does not carry {{missing}} yet, so mail would fail. You can finish the setup now and fix this after: add the permission to the app registration in Entra, grant admin consent and sign in again.",
-    "yourSignInDoesNotCarryMissingWhich": "Your sign-in does not carry {{missing}}, which Conditional Access watching needs. Add it to the app registration in Entra, grant admin consent and sign in again."
+    "yourSignInDoesNotCarryMissingWhich": "Your sign-in does not carry {{missing}}, which Conditional Access watching needs. Add it to the app registration in Entra, grant admin consent and sign in again.",
+    "syslogGetsNoChangesFromAzure": "Syslog channels get no Intune or Conditional Access changes while an Azure watcher owns them. This affects: {{alerts}}."
   },
   "oib": {
     "aNewerVersionIsIn": "A newer version is in the tenant.",

@@ -9854,7 +9854,7 @@
     "removeNameNotAnIntune": "{{name}} entfernen, keine Intune-Überwachungskategorie",
     "removeRecipientIndex": "Empfänger {{index}} entfernen",
     "removeTheStoredSecretAlso": "Gespeichertes Geheimnis entfernen (deaktiviert auch die Anforderungssignierung)",
-    "removeThemAndTrustOnly": "Entfernen. Dem Zertifikatspeicher dieses Computers und den integrierten öffentlichen Zertifizierungsstellen wird weiterhin vertraut.",
+    "removeTheChannelCertificates": "Entfernen. Dem Zertifikatspeicher dieses Computers und den integrierten öffentlichen Zertifizierungsstellen wird weiterhin vertraut.",
     "removedChannel": "Entfernter Kanal",
     "removedChannelsAreDroppedFrom": "Entfernte Kanäle werden beim Speichern aus dieser Warnung gelöscht.",
     "replaceTheCaCertificate": "ZS-Zertifikat ersetzen (optional)",
@@ -10130,7 +10130,8 @@
     "yourSignInDoesNot": "In Ihrer Anmeldung fehlt noch {{missing}}. E-Mails aus diesem Kanal, einschließlich Tests, schlagen daher fehl. Fügen Sie dies der App-Registrierung in Entra hinzu, erteilen Sie die Administratorzustimmung und melden Sie sich erneut an.",
     "yourSignInDoesNotCarry": "In Ihrer Anmeldung fehlt noch {{missing}}. E-Mails würden daher fehlschlagen. Fügen Sie dies der App-Registrierung in Entra hinzu (Einrichtungsschalter {{setupSwitch}} für eine neue), erteilen Sie die Administratorzustimmung und melden Sie sich erneut an.",
     "yourSignInDoesNotCarryMissing": "In Ihrer Anmeldung fehlt noch {{missing}}. E-Mails würden daher fehlschlagen. Sie können die Einrichtung jetzt abschließen und dies danach beheben: Fügen Sie die Berechtigung der App-Registrierung in Entra hinzu, erteilen Sie die Administratorzustimmung und melden Sie sich erneut an.",
-    "yourSignInDoesNotCarryMissingWhich": "In Ihrer Anmeldung fehlt {{missing}}. Dies ist für die Überwachung von Conditional Access erforderlich. Fügen Sie es der App-Registrierung in Entra hinzu, erteilen Sie die Administratorzustimmung und melden Sie sich erneut an."
+    "yourSignInDoesNotCarryMissingWhich": "In Ihrer Anmeldung fehlt {{missing}}. Dies ist für die Überwachung von Conditional Access erforderlich. Fügen Sie es der App-Registrierung in Entra hinzu, erteilen Sie die Administratorzustimmung und melden Sie sich erneut an.",
+    "syslogGetsNoChangesFromAzure": "Syslog-Kanäle erhalten keine Intune- oder Conditional Access-Änderungen, solange ein Azure-Watcher dafür zuständig ist. Betroffen: {{alerts}}."
   },
   "oib": {
     "aNewerVersionIsIn": "Im Mandanten ist eine neuere Version vorhanden.",

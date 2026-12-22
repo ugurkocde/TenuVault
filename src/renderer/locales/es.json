@@ -9854,7 +9854,7 @@
     "removeNameNotAnIntune": "Quitar {{name}}, no es una categoría de auditoría de Intune",
     "removeRecipientIndex": "Quitar destinatario {{index}}",
     "removeTheStoredSecretAlso": "Quitar el secreto almacenado (también desactiva la firma de solicitudes)",
-    "removeThemAndTrustOnly": "Quitarlos. Se sigue confiando en el almacén de certificados de este equipo y en las entidades de certificación públicas integradas.",
+    "removeTheChannelCertificates": "Quitarlos. Se sigue confiando en el almacén de certificados de este equipo y en las entidades de certificación públicas integradas.",
     "removedChannel": "Canal quitado",
     "removedChannelsAreDroppedFrom": "Los canales quitados se eliminan de esta alerta al guardar.",
     "replaceTheCaCertificate": "Reemplazar el certificado de CA (opcional)",
@@ -10130,7 +10130,8 @@
     "yourSignInDoesNot": "Su inicio de sesión aún no incluye {{missing}}, por lo que el correo de este canal, incluidas las pruebas, da error. Agréguelo al registro de aplicación en Entra, conceda el consentimiento del administrador y vuelva a iniciar sesión.",
     "yourSignInDoesNotCarry": "Su inicio de sesión aún no incluye {{missing}}, por lo que el correo daría error. Agréguelo al registro de aplicación en Entra (modificador de configuración inicial {{setupSwitch}} para uno nuevo), conceda el consentimiento del administrador y vuelva a iniciar sesión.",
     "yourSignInDoesNotCarryMissing": "Su inicio de sesión aún no incluye {{missing}}, por lo que el correo daría error. Puede finalizar la configuración inicial ahora y corregir esto después: agregue el permiso al registro de aplicación en Entra, conceda el consentimiento del administrador y vuelva a iniciar sesión.",
-    "yourSignInDoesNotCarryMissingWhich": "Su inicio de sesión no incluye {{missing}}, que la supervisión de Conditional Access necesita. Agréguelo al registro de aplicación en Entra, conceda el consentimiento del administrador y vuelva a iniciar sesión."
+    "yourSignInDoesNotCarryMissingWhich": "Su inicio de sesión no incluye {{missing}}, que la supervisión de Conditional Access necesita. Agréguelo al registro de aplicación en Entra, conceda el consentimiento del administrador y vuelva a iniciar sesión.",
+    "syslogGetsNoChangesFromAzure": "Los canales syslog no reciben cambios de Intune ni de acceso condicional mientras un monitor de Azure se encarga de ellos. Alertas afectadas: {{alerts}}."
   },
   "oib": {
     "aNewerVersionIsIn": "Hay una versión más reciente en el inquilino.",

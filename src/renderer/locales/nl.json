@@ -9854,7 +9854,7 @@
     "removeNameNotAnIntune": "{{name}} verwijderen, geen auditcategorie van Intune",
     "removeRecipientIndex": "Ontvanger {{index}} verwijderen",
     "removeTheStoredSecretAlso": "Het opgeslagen geheim verwijderen (schakelt ook ondertekening van aanvragen uit)",
-    "removeThemAndTrustOnly": "Verwijderen. Het certificaatarchief van deze computer en de ingebouwde openbare certificeringsinstanties blijven vertrouwd.",
+    "removeTheChannelCertificates": "Verwijderen. Het certificaatarchief van deze computer en de ingebouwde openbare certificeringsinstanties blijven vertrouwd.",
     "removedChannel": "Verwijderd kanaal",
     "removedChannelsAreDroppedFrom": "Verwijderde kanalen vervallen uit deze waarschuwing wanneer u opslaat.",
     "replaceTheCaCertificate": "CA-certificaat vervangen (optioneel)",
@@ -10130,7 +10130,8 @@
     "yourSignInDoesNot": "Uw aanmelding bevat {{missing}} nog niet, dus e-mail vanuit dit kanaal, ook een test, mislukt. Voeg dit toe aan de app-registratie in Entra, verleen beheerderstoestemming en meld u opnieuw aan.",
     "yourSignInDoesNotCarry": "Uw aanmelding bevat {{missing}} nog niet, dus e-mail zou mislukken. Voeg dit toe aan de app-registratie in Entra (configuratieoptie {{setupSwitch}} voor een nieuwe), verleen beheerderstoestemming en meld u opnieuw aan.",
     "yourSignInDoesNotCarryMissing": "Uw aanmelding bevat {{missing}} nog niet, dus e-mail zou mislukken. U kunt de configuratie nu voltooien en dit daarna oplossen: voeg de machtiging toe aan de app-registratie in Entra, verleen beheerderstoestemming en meld u opnieuw aan.",
-    "yourSignInDoesNotCarryMissingWhich": "Uw aanmelding bevat {{missing}} niet, terwijl dit nodig is voor de bewaking van Conditional Access. Voeg dit toe aan de app-registratie in Entra, verleen beheerderstoestemming en meld u opnieuw aan."
+    "yourSignInDoesNotCarryMissingWhich": "Uw aanmelding bevat {{missing}} niet, terwijl dit nodig is voor de bewaking van Conditional Access. Voeg dit toe aan de app-registratie in Entra, verleen beheerderstoestemming en meld u opnieuw aan.",
+    "syslogGetsNoChangesFromAzure": "Syslog-kanalen krijgen geen wijzigingen van Intune of voorwaardelijke toegang zolang een Azure-watcher daarvoor zorgt. Dit geldt voor: {{alerts}}."
   },
   "oib": {
     "aNewerVersionIsIn": "Er is een nieuwere versie in de tenant aanwezig.",
