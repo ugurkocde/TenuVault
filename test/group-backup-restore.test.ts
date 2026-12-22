@@ -516,18 +516,44 @@ describe("Group member remapping", () => {
     expect(waits.reduce((sum, ms) => sum + ms, 0)).toBeLessThanOrEqual(15_000)
   })
 
-  it("shares the replication backoff budget across concurrent members", async () => {
-    const graph: GraphCall = async (_method, path, body) => {
-      if (path.startsWith("identity/conditionalAccess/policies")) return respond(200, { value: [] })
-      if (path === "groups") return respond(201, { id: CREATED })
-      return live(USER, DEVICE, NESTED)(path, body) ?? respond(404)
+  const replicating = (ready: () => boolean, ids: string[]): GraphCall => async (_method, path, body) => {
+    if (path.startsWith("identity/conditionalAccess/policies")) return respond(200, { value: [] })
+    if (path === "groups") return respond(201, { id: CREATED })
+    if (path === `groups/${CREATED}/members/$ref` && ready()) return respond(204)
+    return live(...ids)(path, body) ?? respond(404)
+  }
+  const users = Array.from({ length: 10 }, (_, i) => ({ id: `20000000-0000-4000-8000-${String(i).padStart(12, "0")}`, type: "user" as const }))
+  const crowd = { ...file, groups: { ...file.groups, [STATIC]: { ...staticGroup, members: users } } }
+
+  it("gives every member the full 15 seconds while the group replicates", async () => {
+    // Real parallel waits: time only moves when the earliest wait ends.
+    let now = 0
+    const sleepers: Array<{ at: number; wake: () => void }> = []
+    setGroupReplicationWait(ms => new Promise(wake => { sleepers.push({ at: now + ms, wake }) }))
+    let done = false
+    const running = applyGroupResolutions(replicating(() => now >= 10_000, users.map(user => user.id)), [{ sourceGroupId: STATIC, action: "recreate" }], crowd, undefined, TENANT).finally(() => { done = true })
+    while (!done) {
+      await new Promise(resolve => setImmediate(resolve))
+      const next = sleepers.sort((a, b) => a.at - b.at).shift()
+      if (next) { now = Math.max(now, next.at); next.wake() }
     }
-    const applied = await applyGroupResolutions(graph, [{ sourceGroupId: STATIC, action: "recreate" }], file, undefined, TENANT)
-    expect(waits.reduce((sum, ms) => sum + ms, 0)).toBeLessThanOrEqual(15_000)
-    expect(waits.filter(ms => ms === 1000)).toHaveLength(3)
-    expect(applied.results[0]).toMatchObject({
-      addedMembers: 0, missingMembers: staticGroup.members, warnings: [expect.stringContaining("still replicating")],
-    })
+    expect((await running).results[0]).toMatchObject({ addedMembers: users.length, missingMembers: [] })
+    expect(now).toBeLessThanOrEqual(15_000)
+  })
+
+  it("stops waiting for the group after 15 seconds, not after 15 seconds per member", async () => {
+    let now = 0
+    const sleepers: Array<{ at: number; wake: () => void }> = []
+    setGroupReplicationWait(ms => new Promise(wake => { sleepers.push({ at: now + ms, wake }) }))
+    let done = false
+    const running = applyGroupResolutions(replicating(() => false, users.map(user => user.id)), [{ sourceGroupId: STATIC, action: "recreate" }], crowd, undefined, TENANT).finally(() => { done = true })
+    while (!done) {
+      await new Promise(resolve => setImmediate(resolve))
+      const next = sleepers.sort((a, b) => a.at - b.at).shift()
+      if (next) { now = Math.max(now, next.at); next.wake() }
+    }
+    expect((await running).results[0]).toMatchObject({ addedMembers: 0, missingMembers: users, warnings: [expect.stringContaining("still replicating")] })
+    expect(now).toBe(15_000)
   })
 
   it("does not retry other member failures", async () => {
