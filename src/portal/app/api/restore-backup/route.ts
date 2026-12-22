@@ -122,9 +122,14 @@ export async function POST(request: NextRequest) {
     if (!/^[a-zA-Z0-9_-]+$/.test(backupId) || !['full', 'selective'].includes(restoreType ?? 'full') || !['copy', 'replace'].includes(mode) || typeof assignments !== 'boolean') {
       return NextResponse.json({ error: 'Invalid backup or restore type' }, { status: 400 })
     }
-    // A prefix names copies in the backup's tenant. The recovery drill's prefix is kept for unassigned copies.
-    if (prefix !== undefined && (mode !== 'copy' || targetTenants !== undefined || copyPrefixProblem(prefix) || (prefix === DRILL_PREFIX && assignments))) {
-      return NextResponse.json({ error: typeof prefix === 'string' && copyPrefixProblem(prefix) || 'Invalid copy name prefix' }, { status: 400 })
+    // An admin's prefix names copies in the backup's tenant. A recovery drill uses its own prefix for
+    // unassigned copies, also in another tenant.
+    if (prefix !== undefined) {
+      const problem = prefix === DRILL_PREFIX ? null : copyPrefixProblem(prefix)
+      if (problem) return NextResponse.json({ error: problem }, { status: 400 })
+      if (mode !== 'copy' || (prefix === DRILL_PREFIX ? assignments : targetTenants !== undefined)) {
+        return NextResponse.json({ error: 'Invalid copy name prefix' }, { status: 400 })
+      }
     }
     if (progressId !== undefined && (typeof progressId !== 'string' || !PROGRESS_ID.test(progressId))) {
       return NextResponse.json({ error: 'Invalid progress ID' }, { status: 400 })

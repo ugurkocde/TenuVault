@@ -105,7 +105,7 @@ describe('Restore results', () => {
       { path: `${backupId}/DeviceConfigurations/1.json`, policyId: '[Drill] One', policyName: '[Drill] One' },
       { path: `${backupId}/DeviceConfigurations/2.json`, policyId: '[Drill] Two', policyName: '[Drill] Two' },
     ])
-    for (const refused of [{ prefix: '' }, { prefix: '   ' }, { prefix: ' Prod' }, { prefix: 'x'.repeat(41) }, { prefix: 'Pro\nd' }, { prefix: 42 }, { prefix: 'Prod', mode: 'replace' },
+    for (const refused of [{ prefix: '' }, { prefix: '   ' }, { prefix: ' Prod' }, { prefix: 'x'.repeat(41) }, { prefix: 'Pro\nd' }, { prefix: 'Pro\u2028d' }, { prefix: '[Drill] June' }, { prefix: 42 }, { prefix: 'Prod', mode: 'replace' },
       { prefix: 'Prod', targetTenants: [{ tenantId: '00000000-0000-0000-0000-000000000001', appId: '00000000-0000-0000-0000-000000000002' }] }, { prefix: '[Drill]', mode: 'replace' }, { prefix: '[Drill]', assignments: true }]) {
       const response = await POST(request({ ...body, ...refused }))
       expect(response.status).toBe(400)
@@ -196,7 +196,8 @@ describe('Copy to other tenants', () => {
       }
       throw new Error(`Unexpected request ${url}`)
     }))
-    const response = await POST(request({ ...body, restoreType: 'selective', selectedPolicies: [{ path }], mode: 'copy', targetTenants: targets.map(tenantId => ({ tenantId, appId: tenantId })) }))
+    const copyAll = (prefix?: string) => POST(request({ ...body, restoreType: 'selective', selectedPolicies: [{ path }], mode: 'copy', targetTenants: targets.map(tenantId => ({ tenantId, appId: tenantId })), prefix }))
+    const response = await copyAll()
     const data = await response.json()
     expect(data.message).toMatch(/^Copied 2 items to 2 tenants/)
     expect(data.details.results.map((r: any) => r.targetTenantId)).toEqual(targets)
@@ -208,6 +209,11 @@ describe('Copy to other tenants', () => {
       expect(copy).toMatchObject({ displayName: 'Firewall', roleScopeTagIds: ['0'] })
       expect(copy).not.toHaveProperty('assignments')
     }
+    // Only a recovery drill names its copies in another tenant.
+    expect((await copyAll('Prod')).status).toBe(400)
+    created.length = 0
+    expect((await copyAll('[Drill]')).status).toBe(200)
+    expect(created.map(copy => copy.body.displayName)).toEqual(['[Drill] Firewall', '[Drill] Firewall'])
   })
 
   it('refuses to copy to the source tenant or with assignments', async () => {

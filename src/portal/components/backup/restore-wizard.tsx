@@ -192,6 +192,8 @@ interface Outcome {
   targetTenantId?: string
   retryable?: boolean
   retryJobId?: string
+  /** The prefix this run gave its copies, which the admin can change for a later run. */
+  copyPrefix?: string
   partial?: boolean
   policyId?: string
   repairToken?: string
@@ -816,7 +818,7 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
             ? { targetTenants: targets.map((target) => ({ tenantId: target.tenantId, appId: target.appId })) }
             : {}),
         })
-        completed.push(...(data.details?.results ?? []).map(outcome => ({ ...outcome, retryJobId: data.jobId })))
+        completed.push(...(data.details?.results ?? []).map(outcome => ({ ...outcome, retryJobId: data.jobId, ...(!copying && mode === "copy" ? { copyPrefix } : {}) })))
         for (const group of data.details?.groupResults ?? []) {
           if (!retry || group.action === "failed" || resolvedGroups.get(group.sourceGroupId)?.action === "failed" || !resolvedGroups.has(group.sourceGroupId)) resolvedGroups.set(group.sourceGroupId, group)
         }
@@ -1541,7 +1543,7 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
                     : outcome.targetTenantId
                       ? ui("common.copied")
                       : mode === "copy"
-                        ? ui("restoreWizard.createdACopyPrefixCopy", { copyPrefix })
+                        ? outcome.copyPrefix ? ui("restoreWizard.createdACopyPrefixCopy", { copyPrefix: outcome.copyPrefix }) : ui("restoreWizard.createdACopy")
                         : ui("restoreWizard.recreated")
                 : outcome.error ?? ui("common.failed")
               return (

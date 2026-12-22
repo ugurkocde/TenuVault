@@ -1,5 +1,6 @@
 import { cleanAssignment, COMMON_READ_ONLY, itemName, restoreCapability, type IntuneType, type Item, type Json, type Step } from "./registry"
 import { isGraphId } from "../security"
+import { DRILL_PREFIX } from "./drill"
 
 /**
  * Turns a backed-up snapshot into the Graph requests that recreate it.
@@ -34,8 +35,9 @@ export function copyPrefixProblem(prefix: unknown): string | null {
   if (typeof prefix !== "string" || !prefix.trim()) return "Enter a prefix so the copies can be told apart from the current items."
   if (prefix !== prefix.trim()) return "Remove the spaces at the start or end of the prefix."
   if (prefix.length > MAX_COPY_PREFIX_LENGTH) return `Use at most ${MAX_COPY_PREFIX_LENGTH} characters for the prefix.`
-  // eslint-disable-next-line no-control-regex
-  if (/[\u0000-\u001f\u007f]/.test(prefix)) return "The prefix cannot contain line breaks or control characters."
+  // A drill recognises and deletes its own copies by this prefix.
+  if (`${prefix} `.startsWith(`${DRILL_PREFIX} `)) return "This prefix is reserved for recovery drills. Choose another one."
+  if (/[\p{Cc}\u2028\u2029]/u.test(prefix)) return "The prefix cannot contain line breaks or control characters."
   return null
 }
 
