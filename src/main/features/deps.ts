@@ -28,6 +28,9 @@ export interface RecoveryScope {
  * What the roadmap workflows get from the app. Everything is injected, so each workflow is
  * tested with fakes (see test/helpers/feature-deps.ts) and never reaches for globals.
  */
+/** Whether work that only reads the tenant can run now: an admin is signed in, or app sign-in reads it. */
+export const canRead = (deps: Pick<FeatureDeps, "actor" | "reads">, tenantId: string): boolean => deps.actor(tenantId) !== null || deps.reads?.(tenantId) === true
+
 export interface FeatureDeps {
   records: TenantRecords
   /** The tenant's plan; throws when the tenant is not signed in or not licensed. */
@@ -40,14 +43,19 @@ export interface FeatureDeps {
   tenants: () => string[]
   /** The signed-in admin of a tenant, for attributing records; null when unknown. */
   actor: (tenantId: string) => { id: string; name: string } | null
+  /** Whether app sign-in reads the tenant although no admin is signed in. */
+  reads?: (tenantId: string) => boolean
   /**
    * Microsoft Graph (beta) for a tenant with the signed-in admin's delegated token. With
    * `journal`, every non-GET call is recorded in the restore write journal as uncertain until
    * its outcome is known, and a repeated uncertain write is refused until reconciled. With
    * `recovery`, only the change set engine's rollback path: a tenant whose license ended may
    * still be used to roll back the named applied change set (see features/recovery.ts).
+   *
+   * With app sign-in on, reading uses the tenant's app instead, and `journal` and `recovery` still
+   * use the admin. `person` is for what only a signed-in person can do, such as sending mail as them.
    */
-  graph: (tenantId: string, options?: { journal?: boolean; recovery?: RecoveryScope }) => Promise<GraphCall>
+  graph: (tenantId: string, options?: { journal?: boolean; recovery?: RecoveryScope; person?: boolean }) => Promise<GraphCall>
   /**
    * Calls one of the app's own API routes with the tenant's credentials filled in
    * (see apiBody). With `recovery`, only the pre-change backup of a rollback, under the same

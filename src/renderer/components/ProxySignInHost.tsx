@@ -1,3 +1,4 @@
+import { UiText, useUiText } from "@desktop/lib/i18n"
 import { useEffect, useId, useState, type FormEvent } from "react"
 import { Network } from "lucide-react"
 import { Button } from "~/components/ui/button"
@@ -33,6 +34,7 @@ export function ProxySignInHost() {
 }
 
 function ProxySignInForm({ prompt }: { prompt: ProxySignInPrompt }) {
+  const ui = useUiText()
   const id = useId()
   const [username, setUsername] = useState("")
   const [password, setPassword] = useState("")
@@ -60,42 +62,41 @@ function ProxySignInForm({ prompt }: { prompt: ProxySignInPrompt }) {
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Network className="h-5 w-5 text-blue-600" aria-hidden="true" />
-            Proxy sign-in required
+            {ui("proxySignInHost.proxySignInRequired")}
           </DialogTitle>
           <DialogDescription>
-            The proxy <strong className="text-gray-900 dark:text-gray-100">{prompt.proxy}</strong> asks TenuVault to sign in
-            before it connects to Microsoft and the licensing service. Use the account your organization gave you for this proxy.
+            <UiText id="proxySignInHost.theProxyProxyAsksTenuvault" values={{ proxy: prompt.proxy }} components={{ strong: <strong className="text-gray-900 dark:text-gray-100" /> }} />
           </DialogDescription>
         </DialogHeader>
         {prompt.rejected && (
           <p role="alert" className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200">
-            The proxy did not accept the user name or password. Check them and try again.
+            {ui("proxySignInHost.theProxyDidNotAccept")}
           </p>
         )}
         <div className="space-y-3">
           <label className="block space-y-1 text-sm font-medium text-gray-700" htmlFor={`${id}-user`}>
-            <span>User name</span>
+            <span>{ui("proxySignInHost.userName")}</span>
             <Input id={`${id}-user`} autoFocus autoComplete="username" value={username} disabled={sending} onChange={(event) => setUsername(event.target.value)} />
           </label>
           <label className="block space-y-1 text-sm font-medium text-gray-700" htmlFor={`${id}-password`}>
-            <span>Password</span>
+            <span>{ui("proxySignInHost.password")}</span>
             <Input id={`${id}-password`} type="password" autoComplete="current-password" value={password} disabled={sending} onChange={(event) => setPassword(event.target.value)} />
           </label>
           <label className="flex items-start gap-2 text-sm text-gray-700">
             <Checkbox className="mt-0.5" checked={remember} disabled={sending} onCheckedChange={(checked) => setRemember(checked === true)} />
             <span>
-              Remember on this computer
+              {ui("proxySignInHost.rememberOnThisComputer")}
               <span className="block text-xs text-gray-500">
                 {prompt.persistent
-                  ? "Saved encrypted for your Windows or macOS account. Forget it in Settings > Sign-in."
-                  : "Operating system encryption is not available, so it is kept only until TenuVault quits."}
+                  ? ui("proxySignInHost.savedEncryptedForYourWindows")
+                  : ui("proxySignInHost.operatingSystemEncryptionIsNot")}
               </span>
             </span>
           </label>
         </div>
         <DialogFooter className="gap-2">
-          <Button type="button" variant="outline" disabled={sending} onClick={() => answer(null)}>Cancel</Button>
-          <Button type="submit" disabled={sending || !username.trim()}>{sending ? "Signing in" : "Sign in"}</Button>
+          <Button type="button" variant="outline" disabled={sending} onClick={() => answer(null)}>{ui("common.cancel")}</Button>
+          <Button type="submit" disabled={sending || !username.trim()}>{sending ? ui("proxySignInHost.signingIn") : ui("common.signIn")}</Button>
         </DialogFooter>
       </form>
     </DialogContent>

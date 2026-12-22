@@ -1,3 +1,4 @@
+import { uiText } from "../../src/renderer/lib/i18n"
 import { act, createElement } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { renderToStaticMarkup } from "react-dom/server"
@@ -341,7 +342,7 @@ describe("ISO source controls", () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     const container = render(createElement(QueryClientProvider, { client }, createElement(ScoreDetail, { tenant, frameworkId: "iso-27001", onClose: () => undefined })))
     await flush(3)
-    expect(container.textContent).toContain(SOURCE_CONTROLS_NOTE)
+    expect(container.textContent).toContain(uiText(SOURCE_CONTROLS_NOTE))
     const rows = [...container.querySelectorAll("tbody tr")].map(row => row.querySelector("td")!.textContent)
     expect(rows).toEqual(["8.1 Endpoint evidence mapping", "8.5 Endpoint evidence mapping"])
   })
@@ -384,9 +385,9 @@ describe("Health review header", () => {
 
 describe("Plain labels", () => {
   it("shows a change set in review in words and a setting id once when no name was read", () => {
-    expect(statusLabel("in-review")).toBe("in review")
-    expect(statusLabel("applied")).toBe("applied")
-    expect(deploymentState({ status: "in-review", rollbackChangeSetId: null, rollbackStatus: null } as never).label).toBe("in review")
+    expect(uiText(statusLabel("in-review"))).toBe("in review")
+    expect(uiText(statusLabel("applied"))).toBe("applied")
+    expect(uiText(deploymentState({ status: "in-review", rollbackChangeSetId: null, rollbackStatus: null } as never).label)).toBe("in review")
     const id = "com.apple.systempolicy.control_com.apple.systempolicy.control"
     expect(knownSettingName(id, { settings: {}, options: {} })).toBeNull()
     expect(knownSettingName(id, { settings: { [id]: "Enable Assessment" }, options: {} })).toBe("Enable Assessment")

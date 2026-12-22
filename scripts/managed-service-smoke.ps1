@@ -1,6 +1,10 @@
 #Requires -RunAsAdministrator
 param([Parameter(Mandatory)][string]$FixtureRuntime)
 $ErrorActionPreference = 'Stop'
+# Runners put PowerShell 7 modules first on the path. Load this shell's own security module, which provides
+# the certificate drive used to sign the test fixtures, as the installer does.
+$env:PSModulePath = (Join-Path $PSHOME 'Modules') + ';' + [Environment]::GetEnvironmentVariable('PSModulePath', 'Machine')
+Import-Module Microsoft.PowerShell.Security
 $fixtureConfig=Get-Content "$PSScriptRoot\example.json" -Raw | ConvertFrom-Json
 $id=$fixtureConfig.request.policy.schedule.tenantId
 $version=$fixtureConfig.version
@@ -138,6 +142,19 @@ function Show-StartupDiagnostics {
     }
 }
 try {
+    # Give both disposable packages the same test publisher for the SYSTEM task.
+    $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject "CN=ServiceSmoke-$id" -CertStoreLocation Cert:\CurrentUser\My -NotAfter (Get-Date).AddHours(2)
+    try {
+        $public = Export-Certificate -Cert $cert -FilePath "$PSScriptRoot\smoke.cer"
+        Import-Certificate -FilePath $public.FullName -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
+        foreach ($package in @("$PSScriptRoot\older\win-unpacked","$PSScriptRoot\win-unpacked")) {
+            foreach ($image in @("$package\TenuVault.exe","$package\resources\managed\TenuVault.Service.exe")) {
+                if ((Set-AuthenticodeSignature -LiteralPath $image -Certificate $cert -HashAlgorithm SHA256).Status -ne 'Valid') {
+                    throw 'Could not sign service test fixture.'
+                }
+            }
+        }
+    } finally { Remove-Item "Cert:\CurrentUser\My\$($cert.Thumbprint)" -DeleteKey }
     Copy-Item -LiteralPath "$PSScriptRoot\older\win-unpacked" -Destination $install -Recurse
     if (Test-Path "$bin\worker.cjs") { throw 'Unexpected standalone worker' }
     $lockPath = Join-Path $env:ProgramFiles 'TenuVaultBackup.lock'
@@ -145,7 +162,15 @@ try {
     # Removing a partial installation must work without an SCM registration.
     [void](New-Item $serviceBin -ItemType Directory)
     Copy-Item "$bin\TenuVault.Service.exe" $serviceBin
-    & "$bin\Install-TenuVaultService.ps1" -TenantId $id -Remove
+    # Simulate a leftover worker in a partial installation without an SCM entry.
+    [void](New-Item "$serviceBin\app" -ItemType Directory)
+    Copy-Item -LiteralPath $FixtureRuntime "$serviceBin\app\TenuVault.exe"
+    $leftover = Start-Process "$serviceBin\app\TenuVault.exe" -ArgumentList '-e "setInterval(() => {}, 1000)"' -WindowStyle Hidden -PassThru
+    try {
+        if ($leftover.WaitForExit(500)) { throw 'Leftover fixture exited early' }
+        & "$bin\Install-TenuVaultService.ps1" -TenantId $id -Remove
+        if (!$leftover.WaitForExit(5000)) { throw 'Leftover worker survived removal' }
+    } finally { if (!$leftover.HasExited) { $leftover.Kill() }; $leftover.Dispose() }
     Wait-LockRemoved $lockPath 'Stale installer lock survived removal'
     if (Test-Path $serviceBin) { throw 'Partial installation survived removal' }
     if ($env:GITHUB_ACTIONS -eq 'true') {
@@ -341,6 +366,13 @@ process.stdout.write(digest)
         (Test-Path "$serviceBin.old-*") -or (Test-Path "$serviceBin.new-*")) { throw 'Automatic upgrade failed' }
     $other=(Invoke-WorkerCheck '{"request":{"action":"read"}}' $otherId).status
     if ($other.serviceVersion -ne $version -or $other.lastUpdate.result -ne 'updated') { throw 'Second tenant was not updated' }
+    $otherImage = "$env:ProgramFiles\Managed $otherName\app\TenuVault.exe"
+    Stop-Service -Name $otherName
+    for ($retry = 0; $retry -lt 20; $retry++) {
+        if (!(Get-Process -Name TenuVault -ErrorAction SilentlyContinue | Where-Object Path -eq $otherImage)) { break }
+        Start-Sleep -Milliseconds 250
+    }
+    if ($retry -eq 20) { throw 'A worker child survived service shutdown after update' }
     & "$bin\Install-TenuVaultService.ps1" -TenantId $otherId -Remove
     # Neither a repeat nor an older desktop may replace the worker.
     Invoke-UpdateTask $false
@@ -362,6 +394,7 @@ process.stdout.write(digest)
     }
     throw
 } finally {
+    if ($cert) { Remove-Item "Cert:\LocalMachine\Root\$($cert.Thumbprint)" -ErrorAction SilentlyContinue }
     if (Get-Service $otherName -ErrorAction SilentlyContinue) {
         & "$bin\Install-TenuVaultService.ps1" -TenantId $otherId -Remove
     }

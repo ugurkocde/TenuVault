@@ -1626,6 +1626,35 @@ describe("sign-in method wizard", () => {
     return container
   }
 
+  it.each(["tenuvaultApp", "ownApp"])("offers local storage before the Community profile exists with %s", async method => {
+    state.license = { tenants: [], communityTenantId: TENANT.toUpperCase(), tenantTrialsEnabled: true }
+    state.hostedOnboarding.mockResolvedValue({
+      storage: { kind: "azure", storageAccountName: "sharedstorage" },
+      needsAccess: { storage: { missing: [], unconfirmed: ["Reader"] } },
+    })
+    state.storageChoice = { kind: "local" }
+    let container: Awaited<ReturnType<typeof render>>
+    if (method === "tenuvaultApp") {
+      state.wizardStage.mockResolvedValue({ result: { ...stageResult,
+        coverage: [{ service: "intune", folders: ["DeviceConfigurations"], readable: ["DeviceConfigurations"] }],
+      } })
+      container = await publicConnect()
+      await act(async () => button(container, "Sign in with Microsoft")!.click())
+      await continueToStorage(container)
+    } else {
+      const account = { tenantId: TENANT, clientId: CLIENT, username: "admin@example.test" }
+      state.store.set(DRAFT_KEY, JSON.stringify({ method, savedAt: Date.now(), step: 2, tenant: TENANT, clientId: CLIENT, displayName: "", account, signedInAt: Date.now() }))
+      state.accounts.mockResolvedValueOnce([account])
+      container = await render(createElement(OnboardingPage))
+    }
+    expect(container.textContent).toContain("Community keeps backups on this device")
+    expect(container.textContent).not.toContain("waiting for your access")
+    expect(container.textContent).not.toContain("Eligible tenants start")
+    expect(button(container, "Start first backup")!.disabled).toBe(false)
+    await act(async () => button(container, "Start first backup")!.click())
+    expect(state.useDifferentSetup).toHaveBeenCalledWith(TENANT.toLowerCase(), true, true)
+  })
+
   it("enrolls the verified organization name shown during TenuVault app setup", async () => {
     state.wizardStage.mockResolvedValue({ result: {
       ...stageResult,

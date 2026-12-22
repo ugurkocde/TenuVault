@@ -1,3 +1,4 @@
+import { setLanguage, uiText } from "../../src/renderer/lib/i18n"
 import { act, createElement } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { Link, MemoryRouter, Route, Routes } from "react-router-dom"
@@ -99,6 +100,23 @@ describe("background activity panel", () => {
     document.body.innerHTML = ""
     clearFinishedBackgroundTasks()
     vi.unstubAllGlobals()
+  })
+
+  it("shows a running task in the new language after a change", async () => {
+    const container = mount(createElement(MemoryRouter, null, createElement(BackgroundTasksPanel), createElement(Toaster)))
+    let finish = (_value: () => string) => {}
+    try {
+      act(() => { setLanguage("de"); startBackgroundTask("hygiene:language", { title: () => uiText("hygiene.hygieneScan"), detail: () => uiText("hygiene.scanningTheLatestBackupOf", { tenantName: "Contoso" }) }, () => new Promise((resolve) => { finish = resolve })) })
+      const [german, detail] = [uiText("hygiene.hygieneScan"), uiText("hygiene.scanningTheLatestBackupOf", { tenantName: "Contoso" })]
+      await waitFor(() => container.textContent.includes(german) && container.textContent.includes(detail))
+      act(() => setLanguage("fr"))
+      expect(uiText("hygiene.hygieneScan")).not.toBe(german)
+      await waitFor(() => container.textContent.includes(uiText("hygiene.hygieneScan")) && !container.textContent.includes(german))
+      await act(async () => finish(() => uiText("hygiene.hygieneScanOfTenantName", { tenantName: "Contoso" })))
+      await waitFor(() => container.textContent.includes(uiText("hygiene.hygieneScanOfTenantName", { tenantName: "Contoso" })))
+    } finally {
+      act(() => setLanguage("en"))
+    }
   })
 
   it("shows every running job with progress while navigating, and reports cancellation and completion", async () => {

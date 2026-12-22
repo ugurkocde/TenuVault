@@ -14,10 +14,11 @@ it("signs the actual packaged helpers for every architecture before installer cr
     const value = context()
     value.appOutDir = join("build", folder)
     await signCaptureHelper(value)
-    expect(value.packager.signIf).toHaveBeenCalledTimes(5)
+    expect(value.packager.signIf).toHaveBeenCalledTimes(6)
     expect(value.packager.signIf).toHaveBeenCalledWith(join(value.appOutDir, "resources", "managed", "TenuVault.Service.exe"))
     expect(value.packager.signIf).toHaveBeenCalledWith(join(value.appOutDir, "resources", "managed", "Install-TenuVaultService.ps1"))
     expect(value.packager.signIf).toHaveBeenCalledWith(join(value.appOutDir, "resources", "app-backup", "TenuVault.Capture.exe"))
+    expect(value.packager.signIf).toHaveBeenCalledWith(join(value.appOutDir, "resources", "certificates", "TenuVault.Certificates.exe"))
     expect(value.packager.signIf).toHaveBeenCalledWith(join(value.appOutDir, "resources", "mcp", "tenuvault-mcp.exe"))
     expect(value.packager.signIf).toHaveBeenCalledWith(join(value.appOutDir, "resources", "mcp", "tenuvault-verify.exe"))
   }

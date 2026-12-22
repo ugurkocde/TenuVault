@@ -1,3 +1,4 @@
+import { type UiKey, uiKnown, uiSource, uiText, useUiText } from "@desktop/lib/i18n"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { ChevronDown, ChevronRight } from "lucide-react"
 import type { Tenant } from "~/contexts/TenantContext"
@@ -15,13 +16,13 @@ const tone = (status: Deployment["status"]) => (status === "blocked" ? "danger" 
  * The chips of a deployment: rolled back once its rollback is applied, otherwise its own
  * status plus the state of an existing rollback (rejected, failed, or pending review or apply).
  */
-export function deploymentState(deployment: Pick<Deployment, "status" | "rollbackChangeSetId" | "rollbackStatus">): { label: string; tone: ReturnType<typeof tone>; rollback: { label: string; tone: ReturnType<typeof tone> } | null } {
-  if (deployment.rollbackChangeSetId && deployment.rollbackStatus === "applied") return { label: "rolled back", tone: "neutral", rollback: null }
+export function deploymentState(deployment: Pick<Deployment, "status" | "rollbackChangeSetId" | "rollbackStatus">): { label: string | UiKey; tone: ReturnType<typeof tone>; rollback: { label: UiKey; tone: ReturnType<typeof tone> } | null } {
+  if (deployment.rollbackChangeSetId && deployment.rollbackStatus === "applied") return { label: uiSource("cisRemediation.rolledBack"), tone: "neutral", rollback: null }
   const status = deployment.rollbackStatus
   const rollback = !deployment.rollbackChangeSetId ? null
-    : status === "rejected" ? { label: "rollback rejected", tone: "neutral" as const }
-      : status === "failed" || status === "partial" ? { label: "rollback failed", tone: "danger" as const }
-        : { label: "rollback pending", tone: "warning" as const }
+    : status === "rejected" ? { label: uiSource("cisRemediation.rollbackRejected"), tone: "neutral" as const }
+      : status === "failed" || status === "partial" ? { label: uiSource("cisRemediation.rollbackFailed"), tone: "danger" as const }
+        : { label: uiSource("cisRemediation.rollbackPending"), tone: "warning" as const }
   return { label: statusLabel(deployment.status), tone: tone(deployment.status), rollback }
 }
 
@@ -45,7 +46,7 @@ export function remediationTitle(whole: boolean, benchmark: string): string {
 }
 
 /** The titles earlier versions generated before titles named the benchmark. */
-const LEGACY_TITLES = new Set(["Deploy benchmark policies", "Remediate benchmark findings"])
+const LEGACY_TITLES = new Set(["Deploy benchmark policies", "Remediate benchmark findings"]) // i18n-ignore: stored titles, compared
 
 /**
  * The title a deployment is listed with. Only a title TenuVault generated is built again from the
@@ -65,7 +66,9 @@ export function deploymentTitle(deployment: Pick<Deployment, "title" | "referenc
   const id = reference.split(/\s+/)[0] ?? ""
   const candidates = [label, referenceDisplayName(reference, deployment.benchmarkName?.trim() || null), referenceDisplayName(reference, benchmarkTitle(id))]
   const generated = LEGACY_TITLES.has(title) || candidates.some(candidate => remediationTitle(whole, candidate) === title)
-  return generated ? remediationTitle(whole, label) : deployment.title
+  if (!generated) return deployment.title
+  const benchmark = label.trim().slice(0, 200 - remediationTitle(whole, "x").length + 1).trim()
+  return whole ? uiText("cisRemediation.deployBenchmarkPolicies", { benchmark }) : uiText("cisRemediation.remediateBenchmarkFindings", { benchmark })
 }
 
 /** What a planned deployment does to the tenant, from its planned items: new policies stay unassigned, updates keep the assignments of the policy they change. */
@@ -74,14 +77,14 @@ export function deploymentImpactText(items: Deployment["items"]): string {
   const updates = items.filter(item => item.action === "update")
   const assigned = updates.filter(item => item.assignedExposure)
   const parts: string[] = []
-  if (creates) parts.push(`Creates ${creates} new ${creates === 1 ? "policy" : "policies"} with no assignments: ${creates === 1 ? "it takes" : "they take"} no effect until an administrator assigns ${creates === 1 ? "it" : "them"} in Intune.`)
+  if (creates) parts.push(uiText("cisRemediation.createsCountNewPoliciesWith", { count: creates }))
   if (updates.length) {
-    parts.push(`Updates ${updates.length} existing tenant ${updates.length === 1 ? "policy" : "policies"} in place for the Different findings.`)
+    parts.push(uiText("cisRemediation.updatesCountExistingTenantPolicies", { count: updates.length }))
     parts.push(assigned.length
-      ? `${assigned.length} of them ${assigned.length === 1 ? "is" : "are"} assigned and keep${assigned.length === 1 ? "s" : ""} ${assigned.length === 1 ? "its" : "their"} assignments, so the change reaches those devices after apply.`
-      : `${updates.length === 1 ? "It has" : "They have"} no assignments recorded at planning, and assignments are not changed.`)
+      ? uiText("cisRemediation.countOfThemAreAssigned", { count: assigned.length })
+      : uiText("cisRemediation.theyHaveNoAssignmentsRecorded", { count: updates.length }))
   }
-  parts.push("Assignments are never copied or changed by this flow.")
+  parts.push(uiText("cisRemediation.assignmentsAreNeverCopiedOr"))
   return parts.join(" ")
 }
 
@@ -92,6 +95,7 @@ export function deploymentImpactText(items: Deployment["items"]): string {
  * `focus` opens a deployment that was just planned and reloads the list.
  */
 export function CisRemediationHistory({ tenant, focus, onApplied }: { tenant: Tenant; focus: { id: string; at: number } | null; onApplied?: (at: string) => void }) {
+  const ui = useUiText()
   const tenantId = tenant.credentials?.tenantId
   const [deployments, setDeployments] = useState<Deployment[] | null>(null)
   const [error, setError] = useState("")
@@ -111,7 +115,7 @@ export function CisRemediationHistory({ tenant, focus, onApplied }: { tenant: Te
       const result = await listDeployments(tenant)
       if (generation.current === current) { setDeployments(result.deployments); setError("") }
     } catch (e) {
-      if (generation.current === current) setError(e instanceof Error ? e.message : "The remediation history could not be loaded.")
+      if (generation.current === current) setError(e instanceof Error ? uiKnown(e.message) : ui("cisRemediation.theRemediationHistoryCouldNot"))
     }
   }, [tenantId])
   const loadDetail = useCallback(async (id: string) => {
@@ -119,7 +123,7 @@ export function CisRemediationHistory({ tenant, focus, onApplied }: { tenant: Te
       const result = await getDeployment(tenant, id)
       if (opened.current === id) { setDetail(result); setDetailError("") }
     } catch (e) {
-      if (opened.current === id) setDetailError(e instanceof Error ? e.message : "The deployment could not be loaded.")
+      if (opened.current === id) setDetailError(e instanceof Error ? uiKnown(e.message) : ui("cisRemediation.theDeploymentCouldNotBe"))
     }
   }, [tenantId])
 
@@ -154,11 +158,11 @@ export function CisRemediationHistory({ tenant, focus, onApplied }: { tenant: Te
   }
 
   return <section aria-labelledby="cis-remediation-history-title" className="mt-5 rounded-3xl bg-white p-7 shadow-[0_1px_2px_rgba(22,21,20,0.04)]">
-    <h2 id="cis-remediation-history-title" className="text-xl font-medium tracking-tight">Remediation history</h2>
-    <p className="mt-2 text-sm text-gray-600">Benchmark deployments planned for this tenant, newest first. Open one to review, approve and apply it, or to preview, create and apply its rollback. Run the comparison again after an apply or rollback to verify which findings closed or recovered.</p>
+    <h2 id="cis-remediation-history-title" className="text-xl font-medium tracking-tight">{ui("cisRemediation.remediationHistory")}</h2>
+    <p className="mt-2 text-sm text-gray-600">{ui("cisRemediation.benchmarkDeploymentsPlannedForThis")}</p>
     {error && <p role="alert" className="mt-4 rounded-2xl bg-red-50 px-4 py-3 text-sm text-red-800">{error}</p>}
     {!deployments && !error && <div className="mt-4 h-12 animate-pulse rounded-2xl bg-gray-100" />}
-    {deployments && !deployments.length && <p className="mt-4 text-sm text-gray-500">No benchmark deployments yet for this tenant.</p>}
+    {deployments && !deployments.length && <p className="mt-4 text-sm text-gray-500">{ui("cisRemediation.noBenchmarkDeploymentsYetFor")}</p>}
     {deployments && deployments.length > 0 && <ul className="mt-4 divide-y divide-gray-100 rounded-2xl border border-gray-100">
       {deployments.map(deployment => {
         const expanded = open === deployment.id
@@ -169,18 +173,18 @@ export function CisRemediationHistory({ tenant, focus, onApplied }: { tenant: Te
             {expanded ? <ChevronDown className="h-4 w-4 shrink-0" aria-hidden="true" /> : <ChevronRight className="h-4 w-4 shrink-0" aria-hidden="true" />}
             <span className="min-w-0 flex-1">
               <span className="block truncate text-sm font-medium text-gray-900">{deploymentTitle(deployment, tenantId)}</span>
-              <span className="block text-xs text-gray-500">{deploymentReferenceLabel(deployment.reference, tenantId, deployment.benchmarkName)} · {formatDate(deployment.createdAt)} · {deployment.items.length} {deployment.items.length === 1 ? "operation" : "operations"}</span>
+              <span className="block text-xs text-gray-500">{ui("cisRemediation.referenceCreatedAtCountOperations", { count: deployment.items.length, reference: deploymentReferenceLabel(deployment.reference, tenantId, deployment.benchmarkName), createdAt: formatDate(deployment.createdAt) })}</span>
             </span>
-            {state.rollback && <Chip tone={state.rollback.tone}>{state.rollback.label}</Chip>}
-            <Chip tone={state.tone}>{state.label}</Chip>
+            {state.rollback && <Chip tone={state.rollback.tone}>{uiKnown(state.rollback.label)}</Chip>}
+            <Chip tone={state.tone}>{uiKnown(state.label)}</Chip>
           </button>
           {expanded && <div className="mt-4 space-y-5 pl-6">
-            {deployment.status === "blocked" && <p className="text-sm text-gray-600">{deployment.summary}</p>}
+            {deployment.status === "blocked" && <p className="text-sm text-gray-600">{uiKnown(deployment.summary)}</p>}
             {detailError && <p role="alert" className="text-sm text-red-700">{detailError}</p>}
             {!shown && !detailError && deployment.changeSetId && <div className="h-12 animate-pulse rounded-2xl bg-gray-100" />}
-            {shown?.changeSet && <ChangeSetFlow changeSet={shown.changeSet} actions={deploymentActions(tenant, shown.deployment)} tenantName={tenant.name} onChanged={refresh} onApplied={applied} embedded settingNames={names} sourceLabel={deploymentReferenceLabel(shown.deployment.reference, tenantId, shown.deployment.benchmarkName)} intro={<p className="rounded-2xl bg-blue-50 px-4 py-3 text-sm text-gray-800">{deploymentImpactText(shown.deployment.items)}</p>} rollbackHint="Rollback change set created. Review and apply it below, then run the comparison again to verify recovery." />}
+            {shown?.changeSet && <ChangeSetFlow changeSet={shown.changeSet} actions={deploymentActions(tenant, shown.deployment)} tenantName={tenant.name} onChanged={refresh} onApplied={applied} embedded settingNames={names} sourceLabel={deploymentReferenceLabel(shown.deployment.reference, tenantId, shown.deployment.benchmarkName)} intro={<p className="rounded-2xl bg-blue-50 px-4 py-3 text-sm text-gray-800">{deploymentImpactText(shown.deployment.items)}</p>} rollbackHint={ui("cisRemediation.rollbackChangeSetCreatedReview")} />}
             {shown?.rollbackChangeSet && <div className="space-y-2 border-t border-gray-100 pt-5">
-              <p className="text-sm font-medium text-gray-900">Rollback</p>
+              <p className="text-sm font-medium text-gray-900">{ui("common.rollback")}</p>
               <ChangeSetFlow changeSet={shown.rollbackChangeSet} actions={rollbackActions(tenant, shown.deployment)} tenantName={tenant.name} onChanged={refresh} onApplied={applied} settingNames={names} sourceLabel={deploymentReferenceLabel(shown.deployment.reference, tenantId, shown.deployment.benchmarkName)} />
             </div>}
           </div>}

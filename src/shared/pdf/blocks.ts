@@ -1,5 +1,6 @@
 import { PALETTE, TONES, capHeight, centredBaseline, chipWidth, clampLine, drawBrandMark, drawCard, drawChip, drawDonut, drawEyebrow, drawKpiTile, drawMarker, drawPill, drawRule, drawStackedBar, pillMetrics, setFont, textWidth, type BarSegment, type KpiTile, type MarkerKind, type PillOptions, type RgbColor, type Tone } from './kit'
 import { luminance } from './theme'
+import { say, sayLocale } from '../localize'
 import { PAGE, type FlowBlock, type Layout, type Line, type TextItem } from './layout'
 
 /** Report building blocks composed from the kit and the layout engine. */
@@ -7,6 +8,15 @@ import { PAGE, type FlowBlock, type Layout, type Line, type TextItem } from './l
 const { margin, right, contentWidth } = PAGE
 // Body text of the cover ends here; only the cover footer sits below.
 const COVER_BODY_BOTTOM = 283
+
+/** An already rounded percentage, such as 72.6, in the language of the report. */
+export function percentText(percent: number): string {
+  // French writes a narrow no-break space, which the built-in PDF fonts do not have.
+  return new Intl.NumberFormat(sayLocale(), { style: 'percent', maximumFractionDigits: 1 }).format(percent / 100).replace(/\u202f/g, '\u00a0')
+}
+
+/** Capitals by the rules of the report language, such as the dotted capital I of Turkish. */
+export const upperText = (text: string): string => text.toLocaleUpperCase(sayLocale())
 
 export interface GlanceRow {
   label: string
@@ -87,7 +97,7 @@ export function drawCover(layout: Layout, spec: CoverSpec) {
   }
 
   drawRule(doc, margin, 104, right, theme.bandRule, 0.25)
-  drawEyebrow(doc, 'Tenant', margin, 110.5, { color: theme.bandAccent })
+  drawEyebrow(doc, upperText(say("Tenant")), margin, 110.5, { color: theme.bandAccent })
   let tenantSize = 18
   while (tenantSize > 11 && textWidth(doc, spec.tenant, tenantSize, 'bold') > 112) tenantSize -= 0.5
   setFont(doc, tenantSize, 'bold', theme.onBand)
@@ -114,7 +124,9 @@ export function drawCover(layout: Layout, spec: CoverSpec) {
     setFont(doc, valueSize, 'bold', theme.strong)
     doc.text(donut.value, centerX, centerY + capHeight(valueSize) / 2 + (single ? -0.4 : 0), { align: 'center' })
     if (single && spec.donutCount) {
-      setFont(doc, 6.6, 'normal', PALETTE.muted)
+      let countSize = 6.6
+      while (countSize > 4.6 && textWidth(doc, spec.donutCount, countSize) > 28) countSize -= 0.2
+      setFont(doc, countSize, 'normal', PALETTE.muted)
       doc.text(spec.donutCount, centerX, centerY + 6.6, { align: 'center' })
     }
     if (donut.label) {
@@ -132,7 +144,7 @@ export function drawCover(layout: Layout, spec: CoverSpec) {
   for (const line of subLines) { captionY += 3; doc.text(line, margin + 36, captionY, { align: 'center' }) }
 
   const glanceX = margin + 80
-  drawEyebrow(doc, 'At a glance', glanceX, midTop + 2.4, { color: theme.accentText })
+  drawEyebrow(doc, upperText(say("At a glance")), glanceX, midTop + 2.4, { color: theme.accentText })
   drawRule(doc, glanceX, midTop + 5, right, theme.strong, 0.4)
   const rowHeight = spec.glance.length > 5 ? 6.6 : spec.glance.length > 4 ? 7.6 : 9.6
   spec.glance.forEach((row, index) => {
@@ -154,11 +166,11 @@ export function drawCover(layout: Layout, spec: CoverSpec) {
   }
 
   const gridTop = 222
-  drawEyebrow(doc, 'Document control', margin, gridTop + 2.4, { color: theme.accentText })
+  drawEyebrow(doc, upperText(say("Document control")), margin, gridTop + 2.4, { color: theme.accentText })
   drawRule(doc, margin, gridTop + 5, right, theme.strong, 0.4)
   const cellWidth = contentWidth / 4
   const rows: { label: string; value: string; span: number }[][] = []
-  const control = [...spec.control, { label: 'Prepared by', value: theme.preparedBy ?? '' }, { label: 'Classification', value: theme.classification ?? '' }]
+  const control = [...spec.control, { label: say("Prepared by"), value: theme.preparedBy ?? '' }, { label: say("Classification"), value: theme.classification ?? '' }]
   for (const cell of control.filter(item => item.value)) {
     const span = cell.span ?? 1
     const current = rows[rows.length - 1]
@@ -303,7 +315,7 @@ export function introCallout(layout: Layout, spec: CalloutSpec) {
     if (!rest.length) return { height }
     return {
       height,
-      overflow: () => pagedCallout(layout, spec, restack([...calloutLines(layout, { ...spec, body: [] }, `${spec.title} (continued)`), ...rest]), false),
+      overflow: () => pagedCallout(layout, spec, restack([...calloutLines(layout, { ...spec, body: [] }, say("{{title}} (continued)", { title: spec.title })), ...rest]), false),
     }
   }
 }
@@ -324,7 +336,7 @@ export function hero(layout: Layout, spec: { value: string; label: string; lead:
   while (valueSize > 18 && textWidth(doc, spec.value, valueSize, 'bold') > 50) valueSize -= 1
   setFont(doc, valueSize, 'bold', spec.color ?? layout.theme.strong)
   doc.text(spec.value, margin + 6, top + height / 2 + 4)
-  layout.wrap(spec.label.toUpperCase(), 46, 5.8, 'bold', { maxLines: 3 }).forEach((line, index) =>
+  layout.wrap(upperText(spec.label), 46, 5.8, 'bold', { maxLines: 3 }).forEach((line, index) =>
     drawEyebrow(doc, line, margin + 6.3, top + height / 2 + 9.5 + index * 2.8, { color: PALETTE.muted, size: 5.8, charSpace: 0.2 }))
   let textTop = top + (height - textHeight) / 2
   layout.drawLines(lead, textX, textTop)
@@ -335,9 +347,9 @@ export function hero(layout: Layout, spec: { value: string; label: string; lead:
     textTop += 3
     drawStackedBar(doc, textX, textTop, textWidthMm, 3, spec.bar.segments, Math.max(spec.bar.total, 1), { track: PALETTE.track })
     setFont(doc, 6.2, 'normal', PALETTE.muted)
-    doc.text('0%', textX, textTop + 6.6)
-    doc.text('50%', textX + textWidthMm / 2, textTop + 6.6, { align: 'center' })
-    doc.text('100%', textX + textWidthMm, textTop + 6.6, { align: 'right' })
+    doc.text(percentText(0), textX, textTop + 6.6)
+    doc.text(percentText(50), textX + textWidthMm / 2, textTop + 6.6, { align: 'center' })
+    doc.text(percentText(100), textX + textWidthMm, textTop + 6.6, { align: 'right' })
   }
   layout.y = top + height + 4
 }
@@ -348,7 +360,7 @@ export function kpiRow(layout: Layout, tiles: KpiTile[]) {
   const width = (contentWidth - gap * (tiles.length - 1)) / tiles.length
   const height = 28
   layout.ensure(height + 5)
-  tiles.forEach((tile, index) => drawKpiTile(layout.doc, margin + index * (width + gap), layout.y, width, height, tile))
+  tiles.forEach((tile, index) => drawKpiTile(layout.doc, margin + index * (width + gap), layout.y, width, height, { ...tile, label: upperText(tile.label) }))
   layout.y += height + 5
 }
 
@@ -367,7 +379,7 @@ export function distribution(layout: Layout, spec: { title: string; note: string
   let x = margin
   let row = 0
   for (const item of spec.items.filter(entry => entry.count > 0)) {
-    const share = spec.total > 0 ? `, ${Math.round((item.count / spec.total) * 100)}%` : ''
+    const share = spec.total > 0 ? `, ${percentText(Math.round((item.count / spec.total) * 100))}` : ''
     const label = clampLine(doc, `${item.label}${share}`, contentWidth - 12, 7)
     const countWidth = textWidth(doc, String(item.count), 7, 'bold')
     const width = 3.4 + countWidth + 1.2 + textWidth(doc, label, 7) + 6
@@ -398,7 +410,7 @@ export function noteCard(layout: Layout, label: string, paragraphs: string[]) {
     const height = layout.heightOf(part) - (part[0]?.gap ?? 0) + 10
     layout.ensure(height)
     drawCard(doc, margin, layout.y, contentWidth, height, { fill: PALETTE.panel })
-    if (index === 0) drawEyebrow(doc, label, margin + 6, layout.y + 5 + capHeight(6.5), { size: 6.2, charSpace: 0.25, color: layout.theme.accentText })
+    if (index === 0) drawEyebrow(doc, upperText(label), margin + 6, layout.y + 5 + capHeight(6.5), { size: 6.2, charSpace: 0.25, color: layout.theme.accentText })
     layout.drawLines(part, margin + 44, layout.y + 5)
     layout.y += height + 5
   }
@@ -561,7 +573,11 @@ export function tableBlocks(layout: Layout, spec: TableSpec): { header: FlowBloc
     draw: top => {
       spec.columns.forEach((column, index) => {
         const alignRight = column.align === 'right'
-        drawEyebrow(doc, column.header, alignRight ? columnX[index]! + column.width - 1.5 : columnX[index]! + 1.5, top + 3.4, { color: PALETTE.muted, size: 5.6, charSpace: 0.2, align: alignRight ? 'right' : 'left' })
+        const label = upperText(column.header)
+        // A long translated header shrinks instead of running into the next column.
+        let size = 5.6
+        while (size > 4 && textWidth(doc, label, size, 'bold', 0.2) > column.width - 1.5) size -= 0.2
+        drawEyebrow(doc, label, alignRight ? columnX[index]! + column.width - 1.5 : columnX[index]! + 1.5, top + 3.4, { color: PALETTE.muted, size, charSpace: 0.2, align: alignRight ? 'right' : 'left' })
       })
       drawRule(doc, x, top + 5.2, tableRight, theme.strong, 0.4)
     },
@@ -647,7 +663,7 @@ export function tableBlocks(layout: Layout, spec: TableSpec): { header: FlowBloc
         })
       }
       for (const detail of row.details ?? []) {
-        const label = layout.measure([{ text: detail.label.toUpperCase(), size: 5.6, style: 'bold', color: PALETTE.muted, lineHeight: 2.8 }], 22)
+        const label = layout.measure([{ text: upperText(detail.label), size: 5.6, style: 'bold', color: PALETTE.muted, lineHeight: 2.8 }], 22)
         const lines = layout.measure(detail.items, width - 30)
         layout.chunk(lines).forEach((part, index) => {
           const height = Math.max(layout.heightOf(part), index === 0 ? layout.heightOf(label) : 0) + 2
@@ -710,7 +726,7 @@ export function tableSection(layout: Layout, spec: { title: string; note?: strin
   if (!spec.rows.length) {
     layout.heading(spec.title, { note: spec.note, toc: spec.toc, marker: spec.marker, keep: leadHeight + 10 })
     if (lead.length) layout.paragraph(lead, { after: 2 })
-    layout.paragraph([{ text: spec.empty ?? 'Nothing to report.', size: 7.6, style: 'italic', color: PALETTE.muted, lineHeight: 3.5 }], { after: 6 })
+    layout.paragraph([{ text: spec.empty ?? say("Nothing to report."), size: 7.6, style: 'italic', color: PALETTE.muted, lineHeight: 3.5 }], { after: 6 })
     return
   }
   const columns = [...spec.columns, ...(spec.status ? [{ header: spec.status.header, width: spec.status.width ?? 34, align: 'right' as const }] : [])]
