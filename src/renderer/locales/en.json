@@ -9882,7 +9882,7 @@
     "theSameDestinationAsHere": "the same destination as here",
     "theSameMailSenderRecipients": "the same mail sender, recipients and a probe mailbox outside the Exchange restriction as here",
     "theSameTeamsWorkflowsUrl": "the same Teams Workflows URL as here",
-    "theSameWebhookUrlAs": "the same webhook URL as here",
+    "theSameWebhookUrlAs": "the same webhook URL and secret as here, and for a log platform or a secret header also webhookPreset, webhookFormat and webhookHeaderName",
     "theScriptCouldNotBe": "The script could not be loaded.",
     "theSecretIsOnlyUsed": "The secret is only used to sign requests and is never sent.",
     "theSecretValueIsStored": "The secret value is stored on this computer, sent only to your endpoint, and never shown again.",

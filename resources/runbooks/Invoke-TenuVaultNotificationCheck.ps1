@@ -2187,7 +2187,7 @@ function Get-TvWebhookSettings {
         foreach ($name in $names) { $settings[$name] = Get-TvAutomationVariable "TenuVaultWebhook$($name.Substring(0, 1).ToUpperInvariant())$($name.Substring(1))" }
         if ($settings.url -cne "moved-to-TenuVaultWebhook") { return $settings }
     }
-    throw "TenuVaultWebhook could not be read. Nothing was sent; the next run tries again."
+    throw "TenuVaultWebhook could not be read. Nothing was sent; the next run tries again. If you removed the webhook on purpose, delete the variable TenuVaultWebhookUrl as well."
 }
 
 function Invoke-TvStorageRequest {
@@ -2878,9 +2878,11 @@ function Send-TvWebhook {
             -Body ([Text.Encoding]::UTF8.GetBytes($built.body)) -ContentType $built.contentType `
             -UseBasicParsing -TimeoutSec 30
     } catch {
-        # PowerShell 7 quotes a header value it cannot parse, and the error text is saved and logged. An
-        # answer of the destination keeps its status, and a signing key is in no header.
-        if ($Secret -and -not (Get-TvHttpStatus $_.Exception) -and ($headers.Values -join "`n").Contains($Secret) -and $_.Exception.Message.Contains($Secret)) {
+        # The error text is saved and logged. PowerShell 7 quotes a header value it cannot parse, and a
+        # destination can repeat it in its answer. The status and Retry-After of an answer are kept.
+        if ($Secret -and $_.Exception.Message.Contains($Secret)) {
+            $status = Get-TvHttpStatus $_.Exception
+            if ($status) { throw (New-TvHttpError "Webhook delivery failed with HTTP $status." $status $_.Exception.Response) }
             throw (New-TvHttpError "The webhook secret does not fit the header it is sent in. Run the setup script again with the right -WebhookSecret and header name." 400 $null)
         }
         throw

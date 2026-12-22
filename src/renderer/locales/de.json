@@ -9882,7 +9882,7 @@
     "theSameDestinationAsHere": "dasselbe Ziel wie hier",
     "theSameMailSenderRecipients": "denselben E-Mail-Absender und dieselben Empfänger wie hier sowie ein Testpostfach außerhalb der Exchange-Einschränkung",
     "theSameTeamsWorkflowsUrl": "dieselbe Teams-Workflows-URL wie hier",
-    "theSameWebhookUrlAs": "dieselbe Webhook-URL wie hier",
+    "theSameWebhookUrlAs": "dieselbe Webhook-URL und dasselbe Geheimnis wie hier, für eine Protokollplattform oder einen geheimen Header auch webhookPreset, webhookFormat und webhookHeaderName",
     "theScriptCouldNotBe": "Das Skript konnte nicht geladen werden.",
     "theSecretIsOnlyUsed": "Das Geheimnis wird nur zum Signieren von Anforderungen verwendet und niemals gesendet.",
     "theSecretValueIsStored": "Der Geheimniswert wird auf diesem Computer gespeichert, nur an Ihren Endpunkt gesendet und nie wieder angezeigt.",

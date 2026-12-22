@@ -9882,7 +9882,7 @@
     "theSameDestinationAsHere": "dezelfde bestemming als hier",
     "theSameMailSenderRecipients": "dezelfde e-mailafzender en ontvangers als hier, plus een testpostvak buiten de Exchange-beperking",
     "theSameTeamsWorkflowsUrl": "dezelfde Teams Workflows-URL als hier",
-    "theSameWebhookUrlAs": "dezelfde webhook-URL als hier",
+    "theSameWebhookUrlAs": "dezelfde webhook-URL en hetzelfde geheim als hier, en voor een logplatform of een geheime header ook webhookPreset, webhookFormat en webhookHeaderName",
     "theScriptCouldNotBe": "Het script kan niet worden geladen.",
     "theSecretIsOnlyUsed": "Het geheim wordt alleen gebruikt om aanvragen te ondertekenen en wordt nooit verzonden.",
     "theSecretValueIsStored": "De geheime waarde wordt op deze computer opgeslagen, alleen naar uw eindpunt verzonden en nooit meer weergegeven.",
