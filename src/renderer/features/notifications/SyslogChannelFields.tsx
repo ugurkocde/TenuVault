@@ -89,7 +89,7 @@ export function SyslogChannelFields({ form, channel, confirmPrivate }: { form: S
         <div className="space-y-1 text-sm text-gray-700">
           <p className="font-medium">{ui("notifications.trustedCaCertificatesOnThis")}</p>
           <ul className="space-y-0.5 text-xs text-gray-600">
-            {stored.map((certificate) => <li key={certificate.fingerprint}>{ui("notifications.subjectValidUntil", { subject: certificate.subject, date: new Date(certificate.notAfter).toLocaleDateString(uiLocale()) })}</li>)}
+            {stored.map((certificate) => <li key={certificate.fingerprint}>{ui("notifications.subjectValidUntil", { subject: certificate.subject, date: new Date(certificate.notAfter).toLocaleDateString(uiLocale()) })}<span className="block break-all font-mono">{`SHA-256 ${certificate.fingerprint}`}</span></li>)}
           </ul>
           <label className="flex items-center gap-2 text-sm">
             <input type="checkbox" className="size-4 accent-coral-600" checked={state.clearCa} disabled={Boolean(state.caPem.trim())} onChange={(event) => update({ clearCa: event.target.checked })} />

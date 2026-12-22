@@ -196,6 +196,27 @@ describe("Azure watcher and syslog channels", () => {
     expect(exported.body.desktopOnlySyslog).toEqual(["Only syslog", "Both"])
   })
 
+  it("does not let an unreachable collector hold up another channel", async () => {
+    const w = world()
+    let release: (result: SyslogSendResult) => void = () => undefined
+    let attempts = 0
+    w.deps.syslog!.send = () => { attempts++; return new Promise((resolve) => { release = resolve }) }
+    const posts: string[] = []
+    w.deps.externalFetch = (async (url: string) => { posts.push(url); return new Response(null, { status: 202 }) }) as unknown as typeof fetch
+    const syslog = (await addSyslog(w)).body.channel
+    const webhook = (await call(w.routes, PATH, { tenantId: TENANT_A, action: "add-channel", kind: "webhook", url: "https://hooks.example.test/x" })).body.channel
+    for (const id of ["one", "two", "three"]) await emit(w.deps, TENANT_A, { ...backupEvent({ tenantId: TENANT_A, tenantName: "Contoso", status: "Failed", backupFolder: id, occurredAt: "2026-11-30T12:00:00Z", source: "desktop" }) }, { channelIds: [syslog.id, webhook.id], deferFlush: true })
+    const flushed = flushOutbox(w.deps, TENANT_A)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    // The webhook is done while the collector still does not answer.
+    expect(posts).toHaveLength(3)
+    release({ ok: false, retryable: true, code: "ETIMEDOUT", error: "No answer." })
+    expect(await flushed).toEqual({ sent: 3, failed: 1 })
+    // One attempt told enough; the other two wait without using up a try.
+    expect(attempts).toBe(1)
+    expect(outboxOf(w.deps, TENANT_A).filter((entry) => entry.channelId === syslog.id).map((entry) => entry.attempts).sort()).toEqual([0, 0, 1])
+  })
+
   it("does not fail an export with only syslog channels, it just has nothing for the watcher", async () => {
     const w = world()
     const syslog = (await addSyslog(w)).body.channel
@@ -211,6 +232,6 @@ describe("Azure watcher and syslog channels", () => {
     const syslog = (await addSyslog(w)).body.channel
     await call(w.routes, PATH, { tenantId: TENANT_A, action: "add-rule", title: "SIEM", eventTypes: ["backup.failed"], minSeverity: "info", channelIds: [syslog.id] })
     const findings = localFindings(w.deps, TENANT_A, normalizeWatcherDeployPlan(w.deps, TENANT_A, {}))
-    expect(findings).toContainEqual(expect.objectContaining({ severity: "warn", code: "syslog-desktop-only", message: expect.stringMatching(/The alert SIEM sends to syslog only while this computer is on/) }))
+    expect(findings).toContainEqual(expect.objectContaining({ severity: "warn", code: "syslog-desktop-only", message: expect.stringMatching(/syslog channels get none of them\..*Alerts with a syslog channel: SIEM\./) }))
   })
 })

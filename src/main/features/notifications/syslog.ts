@@ -17,8 +17,11 @@ export const SYSLOG_CONNECT_TIMEOUT_MS = 10_000
 export const SYSLOG_WRITE_TIMEOUT_MS = 10_000
 /** How long name resolution may take before the attempt counts as a network failure. */
 export const SYSLOG_LOOKUP_TIMEOUT_MS = 10_000
-/** After the write, how long an error from the collector (a rejected client, a reset) still counts. */
-const SYSLOG_CLOSE_GRACE_MS = 500
+/**
+ * After the write, how long to wait for the collector to close the connection. One that refuses this
+ * client says so within a round trip, or resets. One that keeps its side open without an error has it.
+ */
+const SYSLOG_CLOSE_WAIT_MS = 5_000
 
 export type SyslogLookup = (host: string) => Promise<Array<{ address: string; family: number }>>
 
@@ -27,6 +30,8 @@ export interface SyslogTransportOptions {
   lookupTimeoutMs?: number
   connectTimeoutMs?: number
   writeTimeoutMs?: number
+  closeWaitMs?: number
+  signal?: AbortSignal
 }
 
 export type SyslogSendResult =
@@ -36,7 +41,7 @@ export type SyslogSendResult =
 export type SyslogTarget = Pick<SyslogSettings, "host" | "port" | "allowPrivate" | "caPem">
 
 /** Sends one frame. Retries live in the outbox: this is a single attempt. */
-export type SyslogSend = (target: SyslogTarget, frame: string) => Promise<SyslogSendResult>
+export type SyslogSend = (target: SyslogTarget, frame: string, signal?: AbortSignal) => Promise<SyslogSendResult>
 
 const defaultLookup: SyslogLookup = (host) => dnsLookup(host, { all: true })
 
@@ -113,6 +118,7 @@ export async function sendSyslog(target: SyslogTarget, frame: string, options: S
   const host = parsed.ok ? parsed.host : target.host
   // SNI and the certificate check use the name the admin wrote; an IP literal is checked against the certificate's IP entries.
   const servername = parsed.ok && parsed.ip === null ? host : null
+  if (options.signal?.aborted) return { ok: false, error: "The delivery was stopped.", code: "ABORT_ERR", retryable: true }
   try {
     await writeFrame({ address: resolved.address, port: target.port, servername, identity: servername ?? host, ca: trustStore(target.caPem) }, frame, options)
     return { ok: true, address: resolved.address, bytes: Buffer.byteLength(frame, "utf8") }
@@ -121,6 +127,8 @@ export async function sendSyslog(target: SyslogTarget, frame: string, options: S
     return { ok: false, ...mapped }
   }
 }
+
+const UNSURE = "The connection to the collector failed while closing, so the event may not have arrived."
 
 interface Connection {
   address: string
@@ -158,19 +166,22 @@ function writeFrame(connection: Connection, frame: string, options: SyslogTransp
       if (!socket.destroyed) socket.destroy()
       if (settled) return
       settled = true
+      options.signal?.removeEventListener("abort", stop)
       if (error) reject(error)
       else resolve()
     }
+    const stop = () => finish(new SyslogError("The delivery was stopped.", "ABORT_ERR", true))
+    options.signal?.addEventListener("abort", stop, { once: true })
     arm(connectTimeout, `No TLS connection to ${connection.identity} on port ${connection.port} within ${Math.round(connectTimeout / 1000)} seconds.`)
     socket.on("error", (error) => {
-      // After a complete write, a reset while closing is the collector hanging up: still sent.
-      if (stage === "close" && ["ECONNRESET", "EPIPE"].includes(errorCode(error) ?? "")) return finish()
+      // A reset can be all that arrives when the collector refused this client, so it is not a delivery.
+      if (stage === "close" && ["ECONNRESET", "EPIPE"].includes(errorCode(error) ?? "")) return finish(new SyslogError(UNSURE, "ECLOSED", true))
       finish(error)
     })
     socket.on("close", (hadError) => {
       // A clean close after the write is the delivery; a close caused by a transmission error is not.
       if (stage === "close" && !hadError) return finish()
-      if (stage === "close") return finish(new SyslogError("The connection to the collector failed while closing, so the event may not have arrived.", "ECLOSED", true))
+      if (stage === "close") return finish(new SyslogError(UNSURE, "ECLOSED", true))
       finish(new SyslogError(stage === "connect" ? "The collector closed the connection before TLS was set up." : "The collector closed the connection before the event was written.", "ECLOSED", true))
     })
     // Collectors send nothing back; read and drop anything that arrives so the socket can close.
@@ -183,7 +194,7 @@ function writeFrame(connection: Connection, frame: string, options: SyslogTransp
         // client certificate in TLS 1.3) says so only now, so errors in a short window still count.
         stage = "close"
         if (timer) clearTimeout(timer)
-        timer = setTimeout(() => finish(), SYSLOG_CLOSE_GRACE_MS)
+        timer = setTimeout(() => finish(), options.closeWaitMs ?? SYSLOG_CLOSE_WAIT_MS)
         timer.unref?.()
       })
     })
@@ -195,7 +206,12 @@ function errorCode(error: unknown): string | null {
   return typeof code === "string" ? code : null
 }
 
-const UNTRUSTED = new Set(["UNABLE_TO_VERIFY_LEAF_SIGNATURE", "UNABLE_TO_GET_ISSUER_CERT", "UNABLE_TO_GET_ISSUER_CERT_LOCALLY", "SELF_SIGNED_CERT_IN_CHAIN", "DEPTH_ZERO_SELF_SIGNED_CERT", "CERT_UNTRUSTED", "CERT_CHAIN_TOO_LONG", "INVALID_CA", "CERT_SIGNATURE_FAILURE"])
+const UNTRUSTED = new Set(["UNABLE_TO_VERIFY_LEAF_SIGNATURE", "UNABLE_TO_GET_ISSUER_CERT", "UNABLE_TO_GET_ISSUER_CERT_LOCALLY", "SELF_SIGNED_CERT_IN_CHAIN", "DEPTH_ZERO_SELF_SIGNED_CERT", "CERT_UNTRUSTED", "CERT_CHAIN_TOO_LONG", "INVALID_CA", "CERT_SIGNATURE_FAILURE", "CERT_REJECTED", "PATH_LENGTH_EXCEEDED"])
+/**
+ * Any other reason the certificate check fails, such as INVALID_PURPOSE. Those codes have neither the
+ * form of a network error (ECONNRESET, EAI_AGAIN) nor of a TLS error (ERR_SSL_...), and none goes away by waiting.
+ */
+const isCertificateError = (code: string) => /^[A-Z][A-Z0-9_]+$/.test(code) && !/^(E[A-Z0-9]+$|EAI_|ERR_|ABORT_)/.test(code)
 const NOT_TLS = new Set(["ERR_SSL_WRONG_VERSION_NUMBER", "ERR_SSL_PACKET_LENGTH_TOO_LONG", "ERR_SSL_HTTP_REQUEST", "ERR_SSL_RECORD_LAYER_FAILURE"])
 // Electron (BoringSSL) and Node (OpenSSL) name the first one differently.
 const CLIENT_REFUSED = new Set(["ERR_SSL_TLSV1_ALERT_CERTIFICATE_REQUIRED", "ERR_SSL_TLSV13_ALERT_CERTIFICATE_REQUIRED", "ERR_SSL_SSLV3_ALERT_BAD_CERTIFICATE", "ERR_SSL_SSLV3_ALERT_HANDSHAKE_FAILURE"])
@@ -220,6 +236,7 @@ export function describeTlsError(error: unknown, context: { host: string; port: 
   if (code === "CERT_HAS_EXPIRED" || code === "CERT_NOT_YET_VALID") {
     return { code, retryable: false, error: `The collector's certificate is ${code === "CERT_HAS_EXPIRED" ? "expired" : "not valid yet"}. Renew it on the collector, or check this computer's clock.` }
   }
+  if (isCertificateError(code)) return { code, retryable: false, error: `The collector's certificate cannot be used (${code}): ${reason}. Issue a server certificate for ${context.host}.` }
   if (NOT_TLS.has(code)) {
     return { code, retryable: false, error: `${where} did not answer with TLS (${code}). Use the collector's TLS syslog port (often 6514), not a plain TCP or UDP syslog port such as 514.` }
   }

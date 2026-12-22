@@ -304,7 +304,7 @@ function DeliveryDialog({ tenant, deliveryId, onClose }: { tenant: Tenant; deliv
             )}
             {view === "json" && detail.data?.request && <WebhookRequestPanel request={detail.data.request} />}
             {view === "json" && !detail.data?.request && <pre className="max-h-[520px] overflow-auto rounded-2xl bg-gray-50 p-4 text-xs text-gray-800 dark:bg-gray-900 dark:text-gray-100" tabIndex={0}>{JSON.stringify(envelope, null, 2)}</pre>}
-            <p className="text-xs text-gray-500">{ui("notifications.builtAgainFromTheStored")}</p>
+            {view !== "syslog" && !(view === "json" && detail.data?.request) && <p className="text-xs text-gray-500">{ui("notifications.builtAgainFromTheStored")}</p>}
           </div>
         )}
       </DialogContent>
@@ -633,7 +633,7 @@ function ChannelDialog({ tenant, channel, open, onClose, onSaved }: { tenant: Te
   const fixedHeader = Boolean(presetInfo.headerName) && !presetInfo.headerEditable
   const usesSecret = kind !== "webhook" || presetInfo.usesSecret
   // Log platforms check their own header, so only a generic webhook can be signed.
-  const signs = signRequests && preset === "generic"
+  const signs = kind === "webhook" && signRequests && preset === "generic"
   const clearDrafts = () => { setUrl(""); setHeaderValue("") }
   // Taking back "Remove the stored secret" also restores how the stored secret is used.
   const keepStoredSecret = () => { setClearSecret(false); setSignRequests(channel?.signRequests ?? false) }
@@ -1074,7 +1074,7 @@ function RulesTile({ tenant, data, plan, prefill, onPrefillUsed, onChanged }: { 
       )}
       <ul className="divide-y divide-gray-100 dark:divide-gray-800">
         {rules.map((rule) => (
-          <RuleRow key={rule.id} tenant={tenant} rule={rule} licensed={licensed} blockers={blockersOf(rule)} onChanged={onChanged} onEdit={() => setEditing(rule)} channelTitle={channelTitle} removedChannels={rule.channelIds.filter((id) => !known.has(id)).length} syslogNote={syslogNoteFor(rule, channels)} />
+          <RuleRow key={rule.id} tenant={tenant} rule={rule} licensed={licensed} blockers={blockersOf(rule)} onChanged={onChanged} onEdit={() => setEditing(rule)} channelTitle={channelTitle} removedChannels={rule.channelIds.filter((id) => !known.has(id)).length} syslogNote={syslogNoteFor(rule, channels, Boolean(data.auditWatch?.externalWatcher))} />
         ))}
       </ul>
       {adding && <RuleDialog tenant={tenant} data={data} draft={adding} open onClose={() => setAdding(null)} onSaved={() => { setAdding(null); onChanged() }} onChannelAdded={onChanged} />}

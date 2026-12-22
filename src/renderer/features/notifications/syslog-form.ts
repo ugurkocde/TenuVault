@@ -1,3 +1,4 @@
+import { isChangeEventType } from "../../../shared/notifications/alerts"
 import { uiKnown, uiText } from "@desktop/lib/i18n"
 import { useState } from "react"
 import { classifyAddress, isAppName, isLocalName, parseSyslogHost, SYSLOG_DEFAULT_APP_NAME, SYSLOG_DEFAULT_FACILITY, SYSLOG_DEFAULT_PORT, type SyslogFormat } from "../../../shared/notifications/syslog"
@@ -116,10 +117,12 @@ export type SyslogForm = ReturnType<typeof useSyslogForm>
 /**
  * Syslog channels only send while this computer runs TenuVault. An alert that uses one says so,
  * so it never looks like it fires while the computer is off.
+ * Once the Azure watcher owns the change alerts, this computer no longer watches for them.
  */
-export function syslogNoteFor(rule: Pick<NotificationRule, "channelIds">, channels: Array<Pick<PublicChannel, "id" | "kind" | "enabled">>): string | null {
+export function syslogNoteFor(rule: Pick<NotificationRule, "channelIds"> & Partial<Pick<NotificationRule, "eventTypes">>, channels: Array<Pick<PublicChannel, "id" | "kind" | "enabled">>, externalWatcher = false): string | null {
   const used = channels.filter((channel) => channel.enabled && rule.channelIds.includes(channel.id))
   if (!used.some((channel) => channel.kind === "syslog")) return null
+  if (externalWatcher && rule.eventTypes?.some(isChangeEventType)) return uiText("notifications.theAzureWatcherWatchesThese")
   return used.every((channel) => channel.kind === "syslog" || channel.kind === "local")
     ? uiText("notifications.thisAlertSendsOnlyTo")
     : uiText("notifications.thisAlertAlsoSendsTo")

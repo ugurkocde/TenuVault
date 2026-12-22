@@ -23,7 +23,8 @@ import { entraChangeDigest } from "../src/shared/notifications/audit"
 import { mapEntraAuditEvent, type EntraAuditRaw } from "../src/shared/notifications/entra"
 import { WATCHER_ALERTS_SCHEMA, watcherAlertsHash, type WatcherAlerts } from "../src/shared/notifications/alerts"
 
-const runbook = readFileSync(new URL("../resources/runbooks/Invoke-TenuVaultNotificationCheck.ps1", import.meta.url), "utf8")
+const runbookFile = fileURLToPath(new URL("../resources/runbooks/Invoke-TenuVaultNotificationCheck.ps1", import.meta.url))
+const runbook = readFileSync(runbookFile, "utf8")
 const setup = readFileSync(new URL("../resources/New-TenuVaultNotificationWatcher.ps1", import.meta.url), "utf8")
 const desktopApp = readFileSync(new URL("../resources/New-TenuVaultDesktopApp.ps1", import.meta.url), "utf8")
 
@@ -237,40 +238,43 @@ describe("Azure notification watcher scripts", () => {
     expect(conflict.error).toContain("contradict each other")
   }, 120_000)
 
-  it.runIf(Boolean(pwsh))("setup changes the webhook as one step and never keeps a stored secret for a new address", () => {
+  it.runIf(Boolean(pwsh))("setup stores the webhook as one encrypted variable and never keeps a secret for another address", () => {
     const script = fileURLToPath(new URL("./fixtures/notifications/setup-harness.ps1", import.meta.url))
-    const output = execFileSync(pwsh!, ["-NoProfile", "-File", script, "-Scenario", "webhook"], { encoding: "utf8" })
-    const [first, rerun, format, moved, secret, preset, header, noKey, sumoSecret, signed, sumo, broken, busy] = output.trim().split(/\r?\n/).filter((line) => line.startsWith("{")).map((line) => JSON.parse(line))
-    const writes = (run: { actions: string[] }) => run.actions.filter((action) => action.startsWith("Webhook"))
-    expect(first.webhook).toEqual(["https://a.example.test/", "one", "", "datadog", ""])
-    // The address goes last, after the old one is cleared.
-    expect(writes(first)).toEqual(["WebhookUrl=", "WebhookSecret=one", "WebhookFormat=", "WebhookPreset=datadog", "WebhookHeaderName=", "WebhookUrl=https://a.example.test/"])
-    expect(first.owner).toBe("")
-    expect(rerun.webhook).toEqual(first.webhook)
-    expect(rerun.actions).toEqual([])
-    expect(writes(format)).toEqual(["WebhookFormat=flat-json"])
-    expect(format.webhook).toEqual(["https://a.example.test/", "one", "flat-json", "datadog", ""])
-    // Nothing is changed when the address, its secret or the other settings do not come together.
-    for (const refused of [moved, secret, preset, header, noKey, sumoSecret]) {
-      expect(refused.webhook).toEqual(format.webhook)
-      expect(refused.actions).toEqual([])
-    }
-    expect(moved.error).toContain("-WebhookUrl needs -WebhookSecret")
-    for (const alone of [secret, preset, header]) expect(alone.error).toContain("belong to the address in -WebhookUrl")
-    expect(noKey.error).toContain("datadog needs -WebhookSecret")
-    expect(sumoSecret.error).toContain("sumo takes no -WebhookSecret")
-    // The previous preset is gone, so a signing key is not sent in its header.
-    expect(signed.webhook).toEqual(["https://b.example.test/", "signing-key", "", "", ""])
-    expect(sumo.webhook).toEqual(["https://c.example.test/", "", "", "sumo", ""])
-    // An interrupted change leaves no address, so nothing is sent to the wrong one.
-    expect(broken.error).toContain("Azure refused")
-    expect(broken.webhook[0]).toBe("")
-    expect(broken.owner).toBe("")
-    expect(output).toContain("The webhook change did not finish")
-    expect(busy.error).toContain("The webhook settings were not changed. Retry after it finishes.")
-    // The runbook reads the webhook settings only while it holds the same lease.
-    expect(runbook.indexOf('"x-ms-lease-action" = "acquire"')).toBeLessThan(runbook.indexOf('Get-TvAutomationVariable "TenuVaultWebhookUrl"'))
+    const [untouched, first, rerun, ...rest] = execFileSync(pwsh!, ["-NoProfile", "-File", script, "-Scenario", "webhook"], { encoding: "utf8" }).trim().split(/\r?\n/).filter((line) => line.startsWith("{")).map((line) => JSON.parse(line))
+    const legacy = ["TenuVaultWebhookFormat", "TenuVaultWebhookHeaderName", "TenuVaultWebhookPreset", "TenuVaultWebhookSecret", "TenuVaultWebhookUrl"]
+    // An upgrade without webhook parameters keeps the variables of the earlier setup.
+    expect(untouched).toMatchObject({ webhook: null, webhookNames: legacy, actions: [] })
+    const settings = { url: "https://a.example.test/?x=1&y='2'", secret: "one", format: "flat-json", preset: "datadog", headerName: "" }
+    expect(JSON.parse(first.webhook)).toEqual(settings)
+    // One write switches the webhook, then the old variables go, the address first.
+    expect(first.actions).toEqual(["write TenuVaultWebhook encrypted=True", "remove TenuVaultWebhookUrl", "remove TenuVaultWebhookSecret", "remove TenuVaultWebhookFormat", "remove TenuVaultWebhookPreset", "remove TenuVaultWebhookHeaderName"])
+    expect(first.webhookNames).toEqual(["TenuVaultWebhook"])
+    expect(rerun).toMatchObject({ webhook: first.webhook, actions: [] })
+    const refused = rest.slice(0, 8)
+    expect(refused.map((run) => run.error)).toEqual([
+      expect.stringContaining("-WebhookUrl needs -WebhookSecret"),
+      ...Array.from({ length: 4 }, () => expect.stringContaining("belong to the address in -WebhookUrl")),
+      expect.stringContaining("datadog needs -WebhookSecret"),
+      expect.stringContaining("sumo takes no -WebhookSecret"),
+      expect.stringContaining("Azure refused"),
+    ])
+    for (const run of refused) expect(run).toMatchObject({ webhook: first.webhook, actions: [] })
+    const [signed, sumo, removed] = rest.slice(8)
+    // Nothing of the previous preset is left, so a signing key is not sent in its header.
+    expect(JSON.parse(signed.webhook)).toEqual({ url: "https://b.example.test/", secret: "signing-key", format: "", preset: "", headerName: "" })
+    expect(JSON.parse(sumo.webhook)).toEqual({ url: "https://c.example.test/", secret: "", format: "", preset: "sumo", headerName: "" })
+    expect(removed.webhookNames).toEqual([])
   }, 120_000)
+
+  it.runIf(Boolean(pwsh))("the runbook reads the one variable first and the separate ones of earlier setups otherwise", () => {
+    const read = (variables: Record<string, string>) => JSON.parse(execFileSync(pwsh!, ["-NoProfile", "-Command", `. '${runbookFile}' -LibraryOnly; try { Get-TvWebhookSettings | ConvertTo-Json -Compress } catch { @{ error = $_.Exception.Message } | ConvertTo-Json -Compress }`], { encoding: "utf8", env: { ...process.env, ...variables } }).trim())
+    const separate = { TenuVaultWebhookUrl: "https://old.example.test/", TenuVaultWebhookSecret: "old", TenuVaultWebhookPreset: "datadog", TenuVaultWebhookHeaderName: "X-Old" }
+    expect(read(separate)).toEqual({ url: "https://old.example.test/", secret: "old", format: null, preset: "datadog", headerName: "X-Old" })
+    // Nothing of an old destination is mixed in.
+    expect(read({ ...separate, TenuVaultWebhook: JSON.stringify({ url: "https://new.example.test/", secret: "", format: "cef" }) })).toEqual({ url: "https://new.example.test/", secret: "", format: "cef", preset: "", headerName: "" })
+    for (const secret of ["2026-01-02T03:04:05Z", "/Date(1700000000000)/", "00123", "true", "a\"b\\c\u00fc"]) expect(read({ TenuVaultWebhook: JSON.stringify({ url: "https://new.example.test/", secret }) }).secret).toBe(secret)
+    expect(read({ ...separate, TenuVaultWebhook: "{" }).error).toContain("TenuVaultWebhook is not readable")
+  }, 60_000)
 
   it.runIf(Boolean(pwsh))("setup reports a missing runbook when an alerts file is supplied", () => {
     const dir = mkdtempSync(join(tmpdir(), "tv-setup-"))
@@ -688,7 +692,7 @@ describe("Azure notification watcher scripts", () => {
     // A log platform preset without its header never falls back to signing.
     expect(results.elastic).toEqual({ "X-TenuVault-Event-Id": eventId, "X-Elastic-Secret": "shared" })
     expect(results.elasticNamed).toEqual({ "X-TenuVault-Event-Id": eventId, "X-Own": "shared" })
-    expect(results.datadogEmpty?.error).toContain("needs TenuVaultWebhookSecret")
+    expect(results.datadogEmpty?.error).toContain("needs a secret")
     expect(results.sumo).toEqual({ "X-TenuVault-Event-Id": eventId })
     expect(results.none).toEqual({ "X-TenuVault-Event-Id": eventId })
     expect(results.forbidden?.error).toContain("not an allowed header name")

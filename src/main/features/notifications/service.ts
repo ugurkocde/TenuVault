@@ -284,7 +284,7 @@ export async function flushOutbox(deps: FeatureDeps, tenantId: string, options: 
     for (const [channelKey, until] of cooldown) {
       if (until <= now.getTime()) cooldown.delete(channelKey)
     }
-    for (const entry of due) {
+    const deliver = async (entries: typeof due) => { for (const entry of entries) {
       if (options.signal?.aborted) break
       const channelKey = `${tenant}:${entry.channelId}`
       if (throttled.has(channelKey) || (cooldown.get(channelKey) ?? 0) > now.getTime()) continue
@@ -322,7 +322,18 @@ export async function flushOutbox(deps: FeatureDeps, tenantId: string, options: 
         deps.records.update<OutboxRecord>(DOMAINS.notificationOutbox, tenant, entry.id, (value) => ({ ...value, ...sentAs, attempts, lastError: result.error, lastStatus: result.status, nextAttemptAt: new Date(deps.now().getTime() + backoff).toISOString() }), { actor: null, reason: `Delivery to ${channel.title} will retry: ${result.error ?? "unknown error"}` })
         failed++
       }
+      // A collector that cannot be reached now holds the rest of its queue until the next pass.
+      if (channel.kind === "syslog" && !result.ok && !permanent) break
+    } }
+    // A collector that does not answer must not hold up the other channels: each one has its own queue.
+    const kinds = new Map(channelsOf(deps, tenant).map((channel) => [channel.id, channel.kind]))
+    const queues = new Map<string, typeof due>()
+    for (const entry of due) {
+      const queue = kinds.get(entry.channelId) === "syslog" ? entry.channelId : ""
+      queues.set(queue, [...queues.get(queue) ?? [], entry])
     }
+    const failure = (await Promise.allSettled([...queues.values()].map(deliver))).find((queue) => queue.status === "rejected")
+    if (failure) throw failure.reason
   } finally {
     active.delete(tenant)
   }
@@ -446,7 +457,7 @@ async function attemptChannelDelivery(deps: FeatureDeps, tenantId: string, chann
       return { ...base, ok: true, attempts: 1, status: null, error: null }
     }
     if (channel.kind === "email") return await deliverEmail(deps, tenantId, channel, envelope, base, signal)
-    if (channel.kind === "syslog") return await deliverSyslog(deps, channel, envelope, base)
+    if (channel.kind === "syslog") return await deliverSyslog(deps, channel, envelope, base, signal)
     if (!channel.url || !channel.url.startsWith("https://")) return { ...base, ok: false, attempts: 0, status: null, error: "The channel has no valid https URL." }
     let body: string
     let headers: Record<string, string>
@@ -476,11 +487,11 @@ export function syslogMessageOf(deps: FeatureDeps, channel: ChannelRecord, envel
  * One syslog frame over TLS. There is no HTTP status: a failure the transport calls permanent
  * (certificate, address rule, no TLS) fails the delivery at once instead of using up retries.
  */
-async function deliverSyslog(deps: FeatureDeps, channel: ChannelRecord, envelope: NotificationEnvelope, base: { at: string; test: boolean }): Promise<DeliveryResult> {
+async function deliverSyslog(deps: FeatureDeps, channel: ChannelRecord, envelope: NotificationEnvelope, base: { at: string; test: boolean }, signal?: AbortSignal): Promise<DeliveryResult> {
   const built = syslogMessageOf(deps, channel, envelope)
   if (!built || !channel.syslog) return { ...base, ok: false, attempts: 0, status: null, error: "The channel has no collector settings. Edit it and enter the collector.", permanent: true }
-  const send = deps.syslog?.send ?? ((target, frame) => sendSyslog(target, frame, { lookup: deps.syslog?.lookup }))
-  const result = await send(channel.syslog, built.frame)
+  const send = deps.syslog?.send ?? ((target, frame, stop) => sendSyslog(target, frame, { lookup: deps.syslog?.lookup, signal: stop }))
+  const result = await send(channel.syslog, built.frame, signal)
   const actor = envelope.items.some((item) => item.actor) || envelope.details.some(({ label }) => label === "By")
   const syslogSent = { message: built.message, bytes: built.bytes, ...(actor && { actor }) }
   if (result.ok) return { ...base, ok: true, attempts: 1, status: null, error: null, syslogSent }

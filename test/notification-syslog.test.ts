@@ -50,7 +50,7 @@ describe("RFC 5424 header and RFC 5425 framing", () => {
   })
 
   it("uses the NILVALUE for an unusable host name and drops characters header fields may not hold", () => {
-    expect(syslogHeader({ facility: 16, severity: "info", occurredAt: "not a time", hostname: "Büro PC", appName: "Tenu Vault", msgId: "test" }))
+    expect(syslogHeader({ facility: 16, severity: "info", occurredAt: "+010000-01-01T00:00:00Z", hostname: "Büro PC", appName: "Tenu Vault", msgId: "test" }))
       .toBe("<134>1 - BroPC TenuVault - test - ")
     expect(syslogHeader({ facility: 16, severity: "info", occurredAt: "2026-11-30T10:00:00Z", hostname: null, appName: "TenuVault", msgId: "test" })).toContain(" - TenuVault - test - ")
   })
@@ -249,6 +249,17 @@ describe("syslog settings on save", () => {
     const system = getCACertificates("system")
     expect(trustStore(null)).toEqual(expect.arrayContaining([...rootCertificates.slice(0, 3), ...system]))
     expect(trustStore(CA)).toEqual([...trustStore(null), CA])
+  })
+
+  it("refuses cloud service addresses and special ranges in every form", () => {
+    for (const address of ["168.63.129.16", "100.100.100.200", "::ffff:100.100.100.200", "::ffff:0:a9fe:a9fe", "::ffff:0:100.100.100.200", "192.0.0.8", "192.0.0.192", "3fff:12::1", "5f00::1"]) expect(classifyAddress(address), address).toMatchObject({ kind: "refused" })
+    expect(classifyAddress("::ffff:0:10.1.2.3")).toMatchObject({ kind: "private" })
+    for (const address of ["168.63.129.17", "192.0.1.1", "3fff:1000::1"]) expect(classifyAddress(address), address).toEqual({ kind: "public" })
+  })
+
+  it("does not retry a certificate that cannot serve as a server certificate", () => {
+    for (const code of ["INVALID_PURPOSE", "CERT_REVOKED", "UNABLE_TO_GET_CRL", "UNSPECIFIED", "EE_KEY_TOO_SMALL"]) expect(describeTlsError(Object.assign(new Error("bad"), { code }), { host: "siem.example", port: 6514, hasCa: true })).toMatchObject({ retryable: false, code })
+    for (const code of ["ECONNRESET", "ECONNREFUSED", "ENETDOWN", "EAI_AGAIN"]) expect(describeTlsError(Object.assign(new Error("net"), { code }), { host: "siem.example", port: 6514, hasCa: true }).retryable).toBe(true)
   })
 
   it("explains a missing client certificate with the error names of Electron and of Node", () => {

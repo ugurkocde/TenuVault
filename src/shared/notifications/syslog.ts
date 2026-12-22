@@ -153,6 +153,8 @@ export function classifyAddress(address: string): AddressClass {
   if (v6.slice(0, 5).every((group) => group === 0) && (v6[5] === 0xffff || (v6[5] === 0 && (v6[6]! > 0 || v6[7]! > 1)))) {
     return classifyIpv4([v6[6]! >> 8, v6[6]! & 255, v6[7]! >> 8, v6[7]! & 255])
   }
+  // The IPv4-translated form (::ffff:0:a.b.c.d) reaches the same address through a translator.
+  if (v6.slice(0, 4).every((group) => group === 0) && v6[4] === 0xffff && v6[5] === 0) return classifyIpv4([v6[6]! >> 8, v6[6]! & 255, v6[7]! >> 8, v6[7]! & 255])
   if (v6.every((group) => group === 0)) return { kind: "refused", reason: "The unspecified address (::) is not a collector." }
   if (v6.slice(0, 7).every((group) => group === 0) && v6[7] === 1) return { kind: "private", label: "this computer (loopback)" }
   const first = v6[0]!
@@ -165,22 +167,28 @@ export function classifyAddress(address: string): AddressClass {
     if (first === 0xfd00 && v6[1] === 0x0ec2 && v6.slice(2, 7).every((group) => group === 0) && v6[7] === 0x254) return { kind: "refused", reason: "Cloud metadata addresses are never allowed." }
     return { kind: "private", label: "a private network (unique local IPv6)" }
   }
-  if (first === 0x2001 && v6[1] === 0x0db8) return { kind: "refused", reason: "Documentation addresses (2001:db8::/32) are not collectors." }
+  if ((first === 0x2001 && v6[1] === 0x0db8) || (first === 0x3fff && v6[1]! < 0x1000)) return { kind: "refused", reason: "Documentation addresses are not collectors." }
   // 6to4 (2002::/16) carries an IPv4 address in its second and third groups.
   if (first === 0x2002) return classifyIpv4([v6[1]! >> 8, v6[1]! & 255, v6[2]! >> 8, v6[2]! & 255])
   // Tunnels and special purpose ranges that can reach addresses this rule cannot see: Teredo
   // (2001::/32), benchmarking (2001:2::/48), ORCHID (2001:10::/28, 2001:20::/28), local use
-  // NAT64 (64:ff9b:1::/48), discard (100::/64) and the deprecated site-local range (fec0::/10).
+  // NAT64 (64:ff9b:1::/48), discard (100::/64), segment routing (5f00::/16) and the deprecated
+  // site-local range (fec0::/10).
   const special =
     (first === 0x2001 && (v6[1] === 0 || (v6[1] === 2 && v6[2] === 0) || (v6[1]! & 0xfff0) === 0x10 || (v6[1]! & 0xfff0) === 0x20)) ||
     (first === 0x64 && v6[1] === 0xff9b && v6[2] === 1) ||
     (first === 0x100 && v6.slice(1, 4).every((group) => group === 0)) ||
+    first === 0x5f00 ||
     (first & 0xffc0) === 0xfec0
   if (special) return { kind: "refused", reason: "Tunnel and special purpose IPv6 ranges (Teredo, 6to4 relays, NAT64, ORCHID, benchmarking, discard, site-local) are not allowed. Use the collector's own address or its DNS name." }
   return { kind: "public" }
 }
 
+const CLOUD_SERVICES = new Set(["168.63.129.16", "100.100.100.200", "192.0.0.192"])
+
 function classifyIpv4([a = 0, b = 0, c = 0, d = 0]: number[]): AddressClass {
+  // Services of cloud hosts outside 169.254.0.0/16: Azure, Alibaba Cloud and Oracle Cloud.
+  if (CLOUD_SERVICES.has([a, b, c, d].join("."))) return { kind: "refused", reason: "Cloud metadata addresses are never allowed." }
   if (a === 0) return { kind: "refused", reason: "Addresses in 0.0.0.0/8 (\"this network\") are not collectors." }
   if (a === 169 && b === 254) return { kind: "refused", reason: "Link-local addresses (169.254.0.0/16) are never allowed: they hold cloud metadata services. Use the collector's routable address or its DNS name." }
   if (a >= 224) return { kind: "refused", reason: a === 255 && b === 255 && c === 255 && d === 255 ? "The broadcast address is not a collector." : "Multicast and reserved addresses are not collectors." }
@@ -188,7 +196,7 @@ function classifyIpv4([a = 0, b = 0, c = 0, d = 0]: number[]): AddressClass {
   if (a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)) return { kind: "private", label: "a private network (RFC 1918)" }
   if (a === 100 && b >= 64 && b <= 127) return { kind: "private", label: "a shared address range (100.64.0.0/10)" }
   if (a === 198 && (b === 18 || b === 19)) return { kind: "private", label: "a private test network (198.18.0.0/15)" }
-  if ((a === 192 && b === 0 && c === 2) || (a === 198 && b === 51 && c === 100) || (a === 203 && b === 0 && c === 113)) return { kind: "refused", reason: "Documentation addresses are not collectors." }
+  if ((a === 192 && b === 0 && (c === 0 || c === 2)) || (a === 198 && b === 51 && c === 100) || (a === 203 && b === 0 && c === 113)) return { kind: "refused", reason: "Documentation and special purpose addresses are not collectors." }
   return { kind: "public" }
 }
 
@@ -268,10 +276,11 @@ function headerField(value: string | null | undefined, max: number): string {
   return cleaned || "-"
 }
 
-/** RFC 3339 in UTC with milliseconds, or the NILVALUE for a time that does not parse. */
+/** RFC 3339 in UTC with milliseconds, or the NILVALUE for a time that does not parse or has no four digit year. */
 function timestamp(value: string): string {
   const time = Date.parse(value)
-  return Number.isFinite(time) ? new Date(time).toISOString() : "-"
+  const text = Number.isFinite(time) ? new Date(time).toISOString() : ""
+  return /^\d{4}-/.test(text) ? text : "-"
 }
 
 export interface SyslogHeaderInput {
