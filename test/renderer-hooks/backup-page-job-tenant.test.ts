@@ -27,7 +27,7 @@ vi.mock("~/contexts/TenantContext", () => ({
   useTenantOperations: () => ({ updateTenant: state.updateTenant }),
 }))
 vi.mock("@desktop/lib/license", () => ({ useTenantPlan: () => null, useLicense: () => ({ status: null, signedInTenantIds: new Set(), error: null, refresh: async () => {} }) }))
-vi.mock("@desktop/lib/bridge", () => ({ bridge: { license: { open: vi.fn() } } }))
+vi.mock("@desktop/lib/bridge", () => ({ bridge: { license: { open: vi.fn() }, backups: { retention: async () => ({ days: 30 }) } } }))
 vi.mock("@desktop/lib/backup-list", () => ({ useBackupList: () => ({ backups: [], loading: false, error: "", unresolved: 0, refresh: vi.fn() }) }))
 vi.mock("../../src/renderer/components/ServiceBackupNotice", () => ({ ServiceBackupNotice: () => null }))
 vi.mock("@desktop/components/BackupSchedulePanel", () => ({ BackupSchedulePanel: () => null }))

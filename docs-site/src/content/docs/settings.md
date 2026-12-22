@@ -200,10 +200,11 @@ The menu bar or tray icon menu has **Open TenuVault**, **Back up all tenants now
 
 Sets how long backups are kept: **7 days**, **14 days**, **30 days**, **60 days**, **90 days**, **180 days**, **365 days** or **Forever**. Default: **30 days**. The setting applies to every tenant on this computer.
 
-* Older backups are deleted after each successful backup. The newest backup is always kept.
+* On Pro and MSP, **Monthly copies** and **Yearly copies** keep one complete backup per month or year after this period. **0** turns them off. The copies stay when a plan ends; changing the numbers needs Pro or MSP. See [Monthly and yearly copies](/backups/storage/#monthly-and-yearly-copies).
+* Expired backups are deleted after each successful backup. The newest backup is always kept.
 * If a backup is incomplete, no older backups are deleted.
 * A backup that is the newest copy of a type that later backups left out is kept.
-* Community tenants keep 30 days at most, even if you choose a longer period or **Forever**. Pro and MSP tenants keep what you choose.
+* Community tenants keep all backups for up to 30 days, even if you choose a longer period or **Forever**. Pro and MSP tenants keep what you choose.
 * When every connected tenant is on Community, periods longer than 30 days and **Forever** are marked Pro and cannot be chosen. If a longer period was saved earlier, Settings shows the saved choice and the 30 days that take effect on Community.
 
 See [Backup storage and retention](/backups/storage/) and [Schedule backups](/backups/schedules/).
@@ -260,6 +261,8 @@ Sync shares tenant settings and backup retention. Appearance, PDF branding, auto
 If you quit before an edit uploads, TenuVault tries again at the next sign-in. TenuVault combines changes to different settings and retries once. If another admin changed the same setting, their value stays in place. The sync card names the change that was not shared.
 
 A shorter shared retention period waits for your approval, including a change from keeping everything to a fixed number of days. Select **Review retention** on the tenant card in **All tenants**, or review the periods and affected tenants under **Settings** > **Import and export**. **Apply shorter period** affects every tenant on this computer, including those with sync off. Each tenant loses older backups after its next complete backup. **Keep my period** leaves the shared value unchanged. TenuVault remembers that choice for this tenant until the shared period or the period on this computer changes. Longer periods apply automatically.
+
+Monthly and yearly copies are shared once an admin has set them. A higher number applies automatically. A lower number never applies through sync: change it on each computer that should keep fewer copies. When an older TenuVault version changes a shared setting, it leaves both numbers out. Computers that have them keep them and share them again with their next change.
 
 Before a scheduled backup, TenuVault checks which computer owns the schedule, even when the window is closed. If the check fails, only the last confirmed owner runs the backup. If Azure access cannot be confirmed, TenuVault checks again when a backup is due. The confirmed owner can continue using the same previously verified storage. A denied role or an unverified storage change blocks the backup.
 

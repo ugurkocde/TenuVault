@@ -16,7 +16,7 @@ vi.mock("~/contexts/TenantContext", () => ({
 }))
 vi.mock("@desktop/lib/bridge", () => ({ bridge: {
   services: { status: mocks.status }, health: { onChanged: (listener: typeof mocks.changed) => { mocks.changed = listener; return () => { mocks.changed = undefined } } },
-  license: { open: vi.fn() }, backups: {},
+  license: { open: vi.fn() }, backups: { retention: async () => ({ days: 30 }) },
 } }))
 vi.mock("@desktop/lib/license", () => ({ useTenantPlan: () => "pro", useLicense: () => ({ status: null, signedInTenantIds: new Set(), error: null, refresh: async () => {} }) }))
 vi.mock("@desktop/lib/backup-list", () => ({ useBackupList: () => ({ backups: [{

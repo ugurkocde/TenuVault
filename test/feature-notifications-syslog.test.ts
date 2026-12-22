@@ -237,8 +237,25 @@ describe("Azure watcher and syslog channels", () => {
     expect(outboxOf(w.deps, TENANT_A).filter((entry) => entry.channelId === syslog.id).map((entry) => entry.state)).toEqual(["pending", "pending"])
     const done = flushOutbox(w.deps, TENANT_A)
     release({ ok: true, address: "198.51.99.7", bytes: 1 })
+    // The event queued meanwhile follows in the same run.
+    w.deps.syslog!.send = async () => ({ ok: true, address: "198.51.99.7", bytes: 1 })
     await done
-    expect(outboxOf(w.deps, TENANT_A).filter((entry) => entry.channelId === syslog.id && entry.state === "sent")).toHaveLength(1)
+    expect(outboxOf(w.deps, TENANT_A).filter((entry) => entry.channelId === syslog.id && entry.state === "sent")).toHaveLength(2)
+  })
+
+  it("retries one delivery without waiting for another channel's collector", async () => {
+    const w = world()
+    w.deps.syslog!.send = () => new Promise(() => undefined)
+    let status = 400
+    w.deps.externalFetch = (async () => new Response(null, { status })) as unknown as typeof fetch
+    const syslog = (await addSyslog(w)).body.channel
+    const webhook = (await call(w.routes, PATH, { tenantId: TENANT_A, action: "add-channel", kind: "webhook", url: "https://hooks.example.test/x" })).body.channel
+    await emit(w.deps, TENANT_A, backupEvent({ tenantId: TENANT_A, tenantName: "Contoso", status: "Failed", backupFolder: "one", occurredAt: "2026-11-30T12:00:00Z", source: "desktop" }), { channelIds: [syslog.id, webhook.id] })
+    const failed = outboxOf(w.deps, TENANT_A).find((entry) => entry.channelId === webhook.id)!
+    expect(failed.state).toBe("failed")
+    status = 202
+    const retried = await call(w.routes, PATH, { tenantId: TENANT_A, action: "retry-delivery", deliveryId: failed.id })
+    expect(retried.body).toMatchObject({ state: "sent" })
   })
 
   it("gives every tenant its turn before a headless run waits for a collector", async () => {
@@ -256,6 +273,32 @@ describe("Azure watcher and syslog channels", () => {
     await flushNotificationOutboxes(w.deps, AbortSignal.timeout(200))
     expect(posts).toEqual(["https://hooks.example.test/b"])
     expect(Date.now() - started).toBeLessThan(2_000)
+  })
+
+  it("sends events queued while the collector is busy in the same run", async () => {
+    const w = world()
+    const syslog = (await addSyslog(w)).body.channel
+    const event = (backupFolder: string) => backupEvent({ tenantId: TENANT_A, tenantName: "Contoso", status: "Failed", backupFolder, occurredAt: "2026-11-30T12:00:00Z", source: "desktop" })
+    // A closed-app run: three alerts close together, one last flush, then the app quits.
+    await Promise.all(["one", "two", "three"].map((folder) => emit(w.deps, TENANT_A, event(folder), { channelIds: [syslog.id] })))
+    await flushNotificationOutboxes(w.deps, AbortSignal.timeout(2_000))
+    expect(outboxOf(w.deps, TENANT_A).map((entry) => entry.state)).toEqual(["sent", "sent", "sent"])
+    expect(w.sent).toHaveLength(3)
+  })
+
+  it("leaves events queued meanwhile for the next pass when the collector does not answer", async () => {
+    const w = world({ answers: [{ ok: false, retryable: true, error: "Connection refused", code: "ECONNREFUSED" }] })
+    const syslog = (await addSyslog(w)).body.channel
+    const event = (backupFolder: string) => backupEvent({ tenantId: TENANT_A, tenantName: "Contoso", status: "Failed", backupFolder, occurredAt: "2026-11-30T12:00:00Z", source: "desktop" })
+    const emitted = Promise.all(["one", "two"].map((folder) => emit(w.deps, TENANT_A, event(folder), { channelIds: [syslog.id] })))
+    await emitted
+    while (w.sent.length === 0) await new Promise((resolve) => setTimeout(resolve, 5))
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(w.sent).toHaveLength(1)
+    expect(outboxOf(w.deps, TENANT_A).map((entry) => entry.state)).toEqual(["pending", "pending"])
+    w.advance(10 * 60_000)
+    await flushOutbox(w.deps, TENANT_A)
+    expect(outboxOf(w.deps, TENANT_A).map((entry) => entry.state)).toEqual(["sent", "sent"])
   })
 
   it("does not fail an export with only syslog channels, it just has nothing for the watcher", async () => {

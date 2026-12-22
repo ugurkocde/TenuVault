@@ -131,6 +131,8 @@ describe("Local MCP diagnostics", () => {
     const result = scheduleDetails(tenant, settings)
     expect(result).toMatchObject({ state: "enabled", planFallback: true, frequency: "weekly", weekdays: [3], keepForever: true,
       lastStatus: "failed", recentFailedAttempts: [{ trigger: "manual" }, { trigger: "scheduled", unreachable: true }] })
+    expect(result).not.toHaveProperty("monthlyCopies")
+    expect(scheduleDetails(tenant, { ...settings, retentionDays: 30, retentionMonths: 12 })).toMatchObject({ retentionDays: 30, monthlyCopies: 12, yearlyCopies: 0 })
     const paused = scheduleDetails(tenant, { ...settings, schedule: { ...settings.schedule!, pausedReason: privateText } })
     expect(paused).toMatchObject({ state: "paused", nextRunAt: null })
     expect(scheduleDetails(tenant, { ...settings, schedule: { ...settings.schedule!, enabled: false } }).state).toBe("disabled")
