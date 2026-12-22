@@ -3092,7 +3092,12 @@ export class BackupEngine {
           const checker = metered()
           const protections: BlobProtection[] = []
           // Leftover halves are removed one by one, but one half is of little use without the other.
-          for (const prefix of [...unit.prefixes, ...(unit.companion ? [unit.companion] : [])]) protections.push(await checker.folderProtection(prefix))
+          for (const prefix of unit.prefixes) protections.push(await checker.folderProtection(prefix))
+          if (unit.companion) {
+            const other = await checker.folderProtection(unit.companion)
+            // Without its container the other half is gone and has nothing left to protect.
+            if (!other.absent) protections.push(other)
+          }
           if (protections.some(protection => protection.answered)) this.reportsProtection.add(job.storageAccountName)
           // Only an account that refused the options every time has no version-level protection. Otherwise a
           // file that no answer names is not known to be unprotected.

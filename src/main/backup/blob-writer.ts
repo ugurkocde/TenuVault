@@ -74,6 +74,8 @@ export interface BlobProtection {
   files?: Set<string>
   /** At least one listing with the options was answered, so the account knows them. */
   answered?: boolean
+  /** The container does not exist. */
+  absent?: boolean
 }
 
 /** Writes blobs to Azure or, for local accounts, to the encrypted store via the fetch bridge. */
@@ -174,7 +176,10 @@ export class BlobWriter {
       if (seen.size >= MAX_LIST_PAGES) throw new Error(`Storage listing did not finish after ${MAX_LIST_PAGES} pages`)
       const query = new URLSearchParams({ restype: "container", comp: "list", prefix: physicalPrefix ? prefix : backupBlobName(prefix), ...(delimiter ? { delimiter } : {}), ...(protection ? { include: "immutabilitypolicy,legalhold" } : {}), ...(marker ? { marker } : {}) })
       const xml = await this.request(`${container}?${query.toString()}`, { method: "GET" }, async (response) => {
-        if (response.status === 404) return null
+        if (response.status === 404) {
+          if (protection) protection.absent = true
+          return null
+        }
         // Azure's own refusal of the options is reported without files: an account that never answers them has no
         // version-level protection, one that answered them before leaves it unknown. Other errors are thrown.
         if (protection && response.status === 400

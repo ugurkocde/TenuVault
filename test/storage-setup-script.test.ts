@@ -1,5 +1,8 @@
 import { execFileSync } from "node:child_process"
-import { existsSync, readFileSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 
 const storageScript = readFileSync(new URL("../resources/New-TenuVaultStorage.ps1", import.meta.url), "utf8")
@@ -33,6 +36,40 @@ Invoke-Step
 ($written | ForEach-Object { "$($_.Name):$($_.Days)" }) -join ","`], { encoding: "utf8" })
     expect(output.trim().split("\n").at(-1)!.split(",")).toEqual(expected)
   }, 30_000)
+
+  describe.runIf(Boolean(pwsh))("run against stand-ins for the Az commands", () => {
+    const account = { Id: "/account", Kind: "StorageV2", Location: "westeurope", Sku: { Name: "Standard_LRS" }, AccessTier: "Hot", MinimumTlsVersion: "TLS1_0", AllowBlobPublicAccess: false, AllowSharedKeyAccess: true, EnableHttpsTrafficOnly: true, EnableHierarchicalNamespace: false }
+    const container = (Name: string, more = {}) => ({ Name, ImmutableStorageWithVersioning: { Enabled: true }, HasImmutabilityPolicy: true, Days: 90, ...more })
+    const run = (state: object, args: object = {}): { changes: string[]; error: string | null } => {
+      const directory = mkdtempSync(join(tmpdir(), "storage-setup-"))
+      try {
+        writeFileSync(join(directory, "state.json"), JSON.stringify({ account: null, containers: [], containersFail: false, ...state }))
+        writeFileSync(join(directory, "arguments.json"), JSON.stringify({ Immutable: true, ImmutableDays: 90, ...args }))
+        const path = (name: string) => fileURLToPath(new URL(name, import.meta.url))
+        const output = execFileSync(pwsh!, ["-NoProfile", "-File", path("./fixtures/cloud-backup/storage-setup.ps1"), "-ScriptPath", path("../resources/New-TenuVaultStorage.ps1"), "-StatePath", join(directory, "state.json"), "-ArgumentsPath", join(directory, "arguments.json")], { encoding: "utf8" })
+        return JSON.parse(output.trim().split("\n").at(-1)!)
+      } finally { rmSync(directory, { recursive: true, force: true }) }
+    }
+
+    it("protects both containers of a new account and finishes", () => {
+      expect(run({})).toEqual({ error: null, changes: ["create account", "versioning", "create intune-backups immutable", "policy intune-backups 90", "create intune-backups-large immutable", "policy intune-backups-large 90", "lifecycle 90", "create audit-logs"] })
+    }, 30_000)
+
+    it("changes nothing with -WhatIf", () => {
+      expect(run({ account }, { WhatIf: true })).toEqual({ error: null, changes: [] })
+    }, 30_000)
+
+    it.each([
+      ["whose containers cannot be read", { containersFail: true }, "AuthorizationFailed"],
+      ["whose large container needs a migration", { containers: [container("intune-backups"), container("intune-backups-large", { ImmutableStorageWithVersioning: null })] }, "needs a version-level immutability migration"],
+      ["with a shorter policy", { containers: [container("intune-backups", { Days: 30 })] }, "shorter than 90 days"],
+      ["with a hierarchical namespace", { account: { ...account, EnableHierarchicalNamespace: true } }, "without hierarchical namespace"],
+    ])("leaves an existing account alone %s", (_name, state, error) => {
+      const result = run({ account, ...state })
+      expect(result.error).toContain(error)
+      expect(result.changes).toEqual([])
+    }, 30_000)
+  })
 
   it("assigns both roles TenuVault needs to the admin group, not to an individual", () => {
     expect(storageScript).toContain("[Parameter(Mandatory)][string]$AdminGroupId")

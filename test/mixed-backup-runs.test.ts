@@ -392,6 +392,25 @@ for (const azure of [false, true]) describe(azure ? "Azure emulator mixed runs" 
     await run(new Date("2026-11-17T12:00:01Z"))
     for (const id of halves) expect(await f.store.list(local, backupContainer(id), backupBlobName(`${id}/`))).toHaveLength(0)
   })
+  it.runIf(azure).each(["knows", "refuses"])("removes a leftover whose other half is gone from an account that %s the immutability options", async support => {
+    undo = registerTestTypes([largeType])
+    const f = await setup()
+    const id = "backup-2026-11-01-000000", gone = "backup-large-2026-11-01-000000"
+    await f.seed(id)
+    await f.write(id, "metadata.json", { ...await f.read(id), RunId: "same-run", CompanionBackup: gone, LargeBackupOutcomes: [], Status: "Cancelled", Coverage: "Incomplete" })
+    await f.write(id, ".tenuvault-owner.json", { Source: "TenuVault Desktop", TenantId: TENANT, RunId: "same-run", CompanionBackup: gone })
+    const original = f.fetcher.getMockImplementation()!
+    f.fetcher.mockImplementation(async (input, init) => {
+      const query = new URL(String(input)).searchParams
+      if (query.has("include") && query.get("prefix")!.includes(gone)) return new Response(null, { status: 404, headers: { "x-ms-error-code": "ContainerNotFound" } })
+      if (query.has("include") && support === "refuses") return new Response(null, { status: 400, headers: { "x-ms-error-code": "InvalidQueryParameterValue" } })
+      return original(input, init)
+    })
+    const at = new Date("2026-11-17T12:00:00Z")
+    const engine = new BackupEngine({ now: () => at, fetch: f.fetcher, getToken: async () => jwt({ scp: "Policy.Read.All" }), services: () => ({ services: ["intune"] }), retentionDays: () => 1 })
+    const job = await engine.waitForJob(engine.start({ tenantId: TENANT, clientId: CLIENT, storageAccountName: f.account, scope: { excluded: INTUNE_TYPES.filter(type => type.folder !== "DeviceCategories").map(type => type.folder) } }))
+    expect(await f.store.list(local, BACKUP_CONTAINER, `${id}/`), job.log.join("\n")).toHaveLength(0)
+  })
   it("keeps a complete ordinary half whose companion is missing while it holds the newest complete copy of a type", async () => {
     undo = registerTestTypes([largeType])
     const f = await setup()

@@ -223,6 +223,8 @@ $secureSettings = @{
     EnableHttpsTrafficOnly = $true
 }
 
+$backupContainers = @("intune-backups", "intune-backups-large")
+$existingContainers = @{}
 $account = Get-AzStorageAccount -ResourceGroupName $ResourceGroupName -Name $StorageAccountName -ErrorAction SilentlyContinue
 if (-not $account) {
     $availability = Get-AzStorageAccountNameAvailability -Name $StorageAccountName
@@ -242,6 +244,32 @@ if (-not $account) {
     if ($account.Sku.Name -ne $Sku) {
         Write-Warning "Existing redundancy is $($account.Sku.Name); the requested $Sku is not applied to an existing account and was left unchanged."
     }
+    if ($Immutable) {
+        if ($account.Kind -ne "StorageV2" -or $account.EnableHierarchicalNamespace -or $account.EnableNfsV3 -or $account.EnableSftp) {
+            throw "Immutable backups need a StorageV2 account without hierarchical namespace, NFS or SFTP."
+        }
+        # Checked before the first change, so an account or container that does not fit is left as it is.
+        # The list tells a missing container from one that could not be read.
+        $containerNames = @(Get-AzRmStorageContainer -ResourceGroupName $ResourceGroupName -StorageAccountName $StorageAccountName | ForEach-Object { $_.Name })
+        foreach ($container in $backupContainers) {
+            if ($containerNames -notcontains $container) { continue }
+            $backupContainer = Get-AzRmStorageContainer -ResourceGroupName $ResourceGroupName -StorageAccountName $StorageAccountName -Name $container
+            $versioning = $backupContainer.ImmutableStorageWithVersioning
+            if ($versioning -and $versioning.MigrationState -eq "InProgress") {
+                throw "A version-level immutability migration for '$container' is in progress. Wait for Azure to complete it, then run this script again."
+            }
+            if (-not $versioning -or -not $versioning.Enabled) {
+                throw "The existing '$container' container needs a version-level immutability migration. Follow Microsoft's migration steps in Azure or choose a new storage account. The script does not migrate containers."
+            }
+            if ($backupContainer.HasImmutabilityPolicy) {
+                $existingPolicy = Get-AzRmStorageContainerImmutabilityPolicy -Container $backupContainer
+                if ($existingPolicy.ImmutabilityPeriodSinceCreationInDays -lt $ImmutableDays) {
+                    throw "The existing Azure policy for '$container' is shorter than $ImmutableDays days. Review and extend it in Azure before rerunning this script."
+                }
+            }
+            $existingContainers[$container] = $backupContainer
+        }
+    }
     $needsSecureSettings = $account.MinimumTlsVersion -ne "TLS1_2" -or $account.AllowBlobPublicAccess -ne $false -or `
         $account.AllowSharedKeyAccess -ne $false -or $account.EnableHttpsTrafficOnly -ne $true
     if ($needsSecureSettings -and $PSCmdlet.ShouldProcess($StorageAccountName, "Apply required storage settings")) {
@@ -258,35 +286,6 @@ if (-not $account) {
 $policy = Get-AzStorageAccountManagementPolicy -ResourceGroupName $ResourceGroupName -StorageAccountName $StorageAccountName -ErrorAction SilentlyContinue
 if (Test-TenuVaultBackupArchiveRisk -DefaultTier $account.AccessTier -Rules $policy.Rules) {
     Write-Warning "Archived backups cannot be read until rehydrated, which can take hours. Restore, drift and change reports that need those backups will fail. Use Hot, Cool or Cold and keep backup blobs out of Archive."
-}
-
-$backupContainers = @("intune-backups", "intune-backups-large")
-$existingContainers = @{}
-if ($Immutable) {
-    if ($account.Kind -ne "StorageV2" -or $account.EnableHierarchicalNamespace -or $account.EnableNfsV3 -or $account.EnableSftp) {
-        throw "Immutable backups need a StorageV2 account without hierarchical namespace, NFS or SFTP."
-    }
-    # Both containers are checked before the first change, so one that needs a migration stops the script early.
-    # The list tells a missing container from one that could not be read.
-    $containerNames = @(Get-AzRmStorageContainer -ResourceGroupName $ResourceGroupName -StorageAccountName $StorageAccountName | ForEach-Object { $_.Name })
-    foreach ($container in $backupContainers) {
-        if ($containerNames -notcontains $container) { continue }
-        $backupContainer = Get-AzRmStorageContainer -ResourceGroupName $ResourceGroupName -StorageAccountName $StorageAccountName -Name $container
-        $versioning = $backupContainer.ImmutableStorageWithVersioning
-        if ($versioning -and $versioning.MigrationState -eq "InProgress") {
-            throw "A version-level immutability migration for '$container' is in progress. Wait for Azure to complete it, then run this script again."
-        }
-        if (-not $versioning -or -not $versioning.Enabled) {
-            throw "The existing '$container' container needs a version-level immutability migration. Follow Microsoft's migration steps in Azure or choose a new storage account. The script does not migrate containers."
-        }
-        if ($backupContainer.HasImmutabilityPolicy) {
-            $existingPolicy = Get-AzRmStorageContainerImmutabilityPolicy -Container $backupContainer
-            if ($existingPolicy.ImmutabilityPeriodSinceCreationInDays -lt $ImmutableDays) {
-                throw "The existing Azure policy for '$container' is shorter than $ImmutableDays days. Review and extend it in Azure before rerunning this script."
-            }
-        }
-        $existingContainers[$container] = $backupContainer
-    }
 }
 
 $blobService = Get-AzStorageBlobServiceProperty -ResourceGroupName $ResourceGroupName -StorageAccountName $StorageAccountName
