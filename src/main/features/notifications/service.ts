@@ -227,12 +227,13 @@ export async function emitDetailed(deps: FeatureDeps, tenantId: string, envelope
   }
   if (toQueue.length) {
     deps.records.batch(() => {
-      const given = makeSyslogRoom(deps, tenant, existing, toQueue.filter((channel) => channel.kind === "syslog").length)
+      const { given, waiting } = makeSyslogRoom(deps, tenant, existing, toQueue.filter((channel) => channel.kind === "syslog").length)
       if (existing.filter((entry) => entry.state === "pending").length - given + toQueue.length > MAX_RECORDS) {
         throw new Error("The notification queue is full. Check pending deliveries and retry after they clear.")
       }
       // Free completed slots before create checks capacity. Never discard other pending deliveries.
-      const keep = Math.max(0, MAX_OUTBOX_KEPT - toQueue.length)
+      // Waiting syslog events do not count against the history of the other channels.
+      const keep = Math.max(0, Math.min(MAX_OUTBOX_KEPT + waiting, MAX_RECORDS) - toQueue.length)
       if (existing.length > keep) deps.records.prune<OutboxRecord>(DOMAINS.notificationOutbox, tenant, keep, (entry) => entry.state !== "pending", "createdAt")
       for (const channel of toQueue) {
         deps.records.create<OutboxRecord>(DOMAINS.notificationOutbox, tenant, {
@@ -259,14 +260,14 @@ export async function emitDetailed(deps: FeatureDeps, tenantId: string, envelope
  * Events for a collector that cannot be reached, such as from outside the network, may wait long, but
  * all syslog channels together never take the room of the others. The event being sent now is left alone.
  */
-function makeSyslogRoom(deps: FeatureDeps, tenant: string, existing: Stored<OutboxRecord>[], incoming: number): number {
+function makeSyslogRoom(deps: FeatureDeps, tenant: string, existing: Stored<OutboxRecord>[], incoming: number): { given: number; waiting: number } {
   const syslogIds = new Set(channelsOf(deps, tenant).filter((channel) => channel.kind === "syslog").map((channel) => channel.id))
   const waiting = existing.filter((entry) => entry.state === "pending" && syslogIds.has(entry.channelId))
   const excess = incoming ? waiting.length + incoming - MAX_SYSLOG_WAITING : 0
-  if (excess <= 0) return 0
+  if (excess <= 0) return { given: 0, waiting: waiting.length }
   const oldest = waiting.filter((entry) => !sending.get(deps)?.has(entry.id)).sort((a, b) => a.createdAt.localeCompare(b.createdAt)).slice(0, excess)
   for (const entry of oldest) deps.records.update<OutboxRecord>(DOMAINS.notificationOutbox, tenant, entry.id, (value) => ({ ...value, state: "failed", lastError: "Too many events are waiting for syslog collectors, so the oldest were given up." }), { actor: null, reason: `Delivery to ${entry.channelTitle} gave up: too many events wait for syslog collectors` })
-  return oldest.length
+  return { given: oldest.length, waiting: waiting.length - oldest.length }
 }
 
 type FlushResult = { sent: number; failed: number }
