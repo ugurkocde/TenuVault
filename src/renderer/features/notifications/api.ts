@@ -293,7 +293,7 @@ export const notificationsApi = {
   /** Turning change watching off stays free on every plan. */
   revokeAuditWatch: (tenant: Tenant) => featureCall<{ auditWatch: AuditWatch }>(PATH, tenant, "revoke-audit-watch"),
   /** Writes the alerts to the watcher's alerts.json; auto turns updating on every change on or off. */
-  pushWatcherAlerts: (tenant: Tenant, body: { auto?: boolean; write?: boolean } = {}) => featureCall<{ watcherAlerts: WatcherAlertsStatus; alerts?: number; skipped?: string[]; uncovered?: NotificationEventType[] }>(PATH, tenant, "push-watcher-alerts", body),
+  pushWatcherAlerts: (tenant: Tenant, body: { auto?: boolean; write?: boolean } = {}) => featureCall<{ watcherAlerts: WatcherAlertsStatus; alerts?: number; skipped?: string[]; uncovered?: NotificationEventType[]; desktopOnlySyslog?: string[]; needsNewerRunbook?: string[] }>(PATH, tenant, "push-watcher-alerts", body),
   pauseWatcher: (tenant: Tenant) => featureCall<{ watcherAlerts: WatcherAlertsStatus }>(PATH, tenant, "revoke-pause-watcher"),
   /** Read-only Azure check before an in-app watcher setup. */
   watcherPreflight: (tenant: Tenant, body: WatcherDeployPlanInput) => featureCall<WatcherPreflight>(PATH, tenant, "watcher-preflight", { ...body }),

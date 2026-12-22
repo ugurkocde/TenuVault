@@ -78,7 +78,7 @@ function Invoke-TvHttp {
                 $length = $script:backupBlobs[$Headers["x-ms-copy-source"]]
                 if ($script:copyScenario -eq "wrong-size" -and $targetUri.AbsolutePath -like "*/Baseline*") { $length++ }
                 $script:backupBlobs[$Uri] = $length
-                if (($script:copyScenario -eq "data-retry" -and $targetUri.AbsolutePath -like "*/Baseline*") -or
+                if (($script:copyScenario -in @("data-retry", "slow-retry") -and $targetUri.AbsolutePath -like "*/Baseline*") -or
                     ($script:copyScenario -eq "manifest-retry" -and $targetUri.AbsolutePath -like "*/metadata.json") -or
                     ($script:copyScenario -eq "owner-retry" -and $targetUri.AbsolutePath -like "*/.tenuvault-owner.json")) {
                     # The service committed the blob before reporting a retryable error. Run the
@@ -189,6 +189,7 @@ if ($SecondaryCopyTests) {
         $exists = switch ($script:copyScenario) { "manifest-retry" { 409, "BlobAlreadyExists" } "owner-retry" { 403, "UnauthorizedBlobOverwrite" } default { 412, "ConditionNotMet" } }
         $status = if ($this.Attempts -eq 1) { 503 } else { $exists[0] }
         $response = [System.Net.Http.HttpResponseMessage]::new([System.Net.HttpStatusCode]$status)
+        if ($script:copyScenario -eq "slow-retry") { $response.Headers.RetryAfter = [System.Net.Http.Headers.RetryConditionHeaderValue]::new([TimeSpan]::FromSeconds(60)) }
         if ($status -ne 503) {
             $response.Content = [System.Net.Http.StringContent]::new("<Error><Code>$($exists[1])</Code></Error>")
         }
@@ -196,8 +197,11 @@ if ($SecondaryCopyTests) {
         $task.SetResult($response)
         return $task.Task
     }
-    foreach ($scenario in "verified", "denied", "wrong-size", "primary-warnings", "data-retry", "manifest-retry", "owner-retry", "manifest-denied", "malformed", "no-time", "off") {
-        $script:CopyLimitMinutes = if ($scenario -eq "no-time") { -1 } else { 150 }
+    [Environment]::SetEnvironmentVariable("TenuVaultProfileFolders-daily", "DeviceConfigurations")
+    foreach ($scenario in "verified", "denied", "wrong-size", "primary-warnings", "data-retry", "manifest-retry", "owner-retry", "manifest-denied", "malformed", "no-time", "slow-retry", "profile", "off") {
+        # The answer of the slow retry asks for 60 seconds, more than the copy has left.
+        $script:CopyLimitMinutes = if ($scenario -eq "no-time") { -1 } elseif ($scenario -eq "slow-retry") { 0.75 } else { 150 }
+        $BackupProfile = if ($scenario -eq "profile") { "daily" } else { "" }
         $target = switch ($scenario) {
             "malformed" { $secondaryId.Replace("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", ("-" * 36)) }
             "off" { "off" }
@@ -386,5 +390,13 @@ $script:OutcomeSent = $false
 $script:policyNumbers = 6..15
 $script:policyRevision = "after"
 [Environment]::SetEnvironmentVariable("TenuVaultChangeReport", "names")
+$output = @(Invoke-TvBackup)
+Write-Output (@{ calls = @($script:calls.ToArray()); output = $output } | ConvertTo-Json -Compress -Depth 5)
+
+# After a long run the result goes out before the report, so a slow report cannot cost it.
+$script:calls.Clear()
+$script:OutcomeSent = $false
+$script:ReportFirstMinutes = 0
+$script:policyRevision = "before"
 $output = @(Invoke-TvBackup)
 Write-Output (@{ calls = @($script:calls.ToArray()); output = $output } | ConvertTo-Json -Compress -Depth 5)

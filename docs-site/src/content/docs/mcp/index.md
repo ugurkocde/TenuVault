@@ -20,7 +20,7 @@ For a backup check, turn off those other tools in your client and start a fresh 
 ## Make the first connection
 
 1. [Sign in to a covered tenant](/getting-started/connect-tenant/), choose storage and [run a backup](/getting-started/first-backup/).
-2. Open **Local MCP** above **Settings** in the sidebar. Under **Choose tenants to share**, check the names and IDs. If only one tenant is eligible it is selected for you. Sharing starts only after you confirm.
+2. Open **More** > **Local MCP** in the sidebar. Under **Choose tenants to share**, check the names and IDs. If only one tenant is eligible it is selected for you. Sharing starts only after you confirm.
 3. Under **Connect an AI client**, choose **Install** beside the client you use. Review the tenant list and disclosure, then select **Turn on and install**. Finish any prompt in the client. You start in **Read-only** mode. For manual setup, turn on the **Local server** switch, confirm **Turn on Local MCP** and follow the [client instructions](/mcp/clients/).
 4. Select **Test local server**. TenuVault runs the bundled bridge and calls `list_tenants` without contacting an AI provider. A response time verifies the local server. It cannot verify the client's sign-in, permissions or model.
 5. Restart or refresh your client. Under **Try it in your client**, choose **Copy prompt** and paste it into your approved session. Check the tenant ID and look for the client's call in **Recent activity**.
@@ -36,7 +36,7 @@ Signing out of a shared tenant pauses its Local MCP access and cancels its pendi
   <figcaption>The Local MCP screen with example clients and fictional tenant data.</figcaption>
 </figure>
 
-The sidebar dot turns green while the server is running. An amber count shows how many requests need your decision. **Configured** means TenuVault found its entry in a client configuration. A successful tool call confirms the client has connected.
+The dot beside **Local MCP** turns green while the server is running. An amber count shows how many requests need your decision. **Configured** means TenuVault found its entry in a client configuration. A successful tool call confirms the client has connected.
 
 ## Ask about a backup
 

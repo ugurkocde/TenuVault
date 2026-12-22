@@ -140,5 +140,7 @@ export function backupMassChangeEnvelope(
     items: types.flatMap((type) => comparison[type].items),
   }
   if (!reachesMassChangeThreshold(thresholds, deleted.count, changed.count)) return null
-  return massChangeEnvelope(context, `backup:${backup}:${deleted.count}:${types.join(",")}`, "backup", deleted, changed)
+  // Only the kinds that contributed, so alerts that count the same policies send one event.
+  const counted = types.filter((type) => comparison[type].count > 0)
+  return massChangeEnvelope(context, `backup:${backup}:${deleted.count}:${counted.join(",")}`, "backup", deleted, changed)
 }

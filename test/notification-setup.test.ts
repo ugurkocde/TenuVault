@@ -123,14 +123,14 @@ describe("the Azure watcher setup command", () => {
 
   it("carries the watcher's own destination as a quoted placeholder, never a secret", () => {
     expect(watcherSetupCommand({ tenantId: TENANT, storageAccount: "tvbkp1234567890ab", includeConditionalAccess: false, destination: "teams" })).toContain("-TeamsWebhookUrl '<teams-workflows-url>'")
-    expect(watcherSetupCommand({ tenantId: TENANT, storageAccount: "tvbkp1234567890ab", includeConditionalAccess: false, destination: "webhook" })).toContain("-WebhookUrl '<webhook-url>' -WebhookSecret '<webhook-secret>'")
+    expect(watcherSetupCommand({ tenantId: TENANT, storageAccount: "tvbkp1234567890ab", includeConditionalAccess: false, destination: "webhook" })).toContain("-WebhookUrl ([Net.NetworkCredential]::new('', (Read-Host 'Webhook URL' -AsSecureString)).Password) -WebhookSecret ([Net.NetworkCredential]::new('', (Read-Host 'Webhook secret' -AsSecureString)).Password)")
     // The watcher sends like the chosen channel, whose secret is never on the command.
     const webhook = (channel: Parameters<typeof watcherSetupCommand>[0]["webhook"]) => /-WebhookUrl.*(?= -GrantGraphRoles)/.exec(watcherSetupCommand({ tenantId: TENANT, storageAccount: "tvbkp1234567890ab", includeConditionalAccess: false, destination: "webhook", webhook: channel }))![0]
-    expect(webhook({ preset: "splunk-raw", format: "cef", headerName: "Authorization", hasSecret: true })).toBe("-WebhookUrl '<webhook-url>' -WebhookSecret '<webhook-secret>' -WebhookPreset splunk-raw -WebhookFormat cef")
-    expect(webhook({ preset: "sumo", format: "flat-json", hasSecret: false })).toBe("-WebhookUrl '<webhook-url>' -WebhookPreset sumo -WebhookFormat flat-json")
-    expect(webhook({ headerName: "X-Key", hasSecret: true })).toBe("-WebhookUrl '<webhook-url>' -WebhookSecret '<webhook-secret>' -WebhookHeaderName X-Key")
-    expect(webhook({ headerName: "X-Key", hasSecret: true, signRequests: true })).toBe("-WebhookUrl '<webhook-url>' -WebhookSecret '<webhook-secret>'")
-    expect(webhook({ hasSecret: false })).toBe("-WebhookUrl '<webhook-url>' -WebhookSecret ''")
+    expect(webhook({ preset: "splunk-raw", format: "cef", headerName: "Authorization", hasSecret: true })).toBe("-WebhookUrl ([Net.NetworkCredential]::new('', (Read-Host 'Webhook URL' -AsSecureString)).Password) -WebhookSecret ([Net.NetworkCredential]::new('', (Read-Host 'Webhook secret' -AsSecureString)).Password) -WebhookPreset splunk-raw -WebhookFormat cef")
+    expect(webhook({ preset: "sumo", format: "flat-json", hasSecret: false })).toBe("-WebhookUrl ([Net.NetworkCredential]::new('', (Read-Host 'Webhook URL' -AsSecureString)).Password) -WebhookPreset sumo -WebhookFormat flat-json")
+    expect(webhook({ headerName: "X-Key", hasSecret: true })).toBe("-WebhookUrl ([Net.NetworkCredential]::new('', (Read-Host 'Webhook URL' -AsSecureString)).Password) -WebhookSecret ([Net.NetworkCredential]::new('', (Read-Host 'Webhook secret' -AsSecureString)).Password) -WebhookHeaderName 'X-Key'")
+    expect(webhook({ headerName: "X-Key", hasSecret: true, signRequests: true })).toBe("-WebhookUrl ([Net.NetworkCredential]::new('', (Read-Host 'Webhook URL' -AsSecureString)).Password) -WebhookSecret ([Net.NetworkCredential]::new('', (Read-Host 'Webhook secret' -AsSecureString)).Password)")
+    expect(webhook({ hasSecret: false })).toBe("-WebhookUrl ([Net.NetworkCredential]::new('', (Read-Host 'Webhook URL' -AsSecureString)).Password) -WebhookSecret ''")
     // The portal gets every value spelled out, because an empty format means Flat JSON for a log platform.
     expect(webhookTemplateValues({ preset: "splunk-raw", format: "envelope-v1", headerName: "Authorization", hasSecret: true })).toBe("webhookPreset = splunk-raw, webhookFormat = envelope-v1")
     expect(webhookTemplateValues({ format: "cef", headerName: "X-Key", hasSecret: true, signRequests: true })).toBe("webhookPreset = generic, webhookFormat = cef")
@@ -150,6 +150,15 @@ describe("the Azure watcher setup command", () => {
     writeFileSync(file, command)
     const out = execFileSync(pwsh!, ["-NoProfile", "-Command", `$t=$null;$e=$null;$a=[System.Management.Automation.Language.Parser]::ParseFile('${file}',[ref]$t,[ref]$e);Write-Output "$($a.EndBlock.Statements.Count) $($e.Count)"`], { encoding: "utf8" }).trim()
     expect(out).toBe("1 0")
+  })
+
+  it.runIf(Boolean(pwsh))("passes a webhook address and secret with quotes to the setup script unchanged", () => {
+    const command = watcherSetupCommand({ tenantId: TENANT, storageAccount: "tvbkp1234567890ab", includeConditionalAccess: false, destination: "webhook", webhook: { hasSecret: true, headerName: "-Verbose" } })
+    const args = command.slice(command.indexOf("-WebhookUrl"), command.indexOf(" -GrantGraphRoles"))
+    const script = `function Read-Host { param($Prompt, [switch]$AsSecureString) if (-not $AsSecureString) { throw 'shown while typed' }; $s = [Security.SecureString]::new(); foreach ($c in $(if ($Prompt -eq 'Webhook URL') { "https://example.test/hooks/a''b" } else { "it''s \`$x" }).ToCharArray()) { $s.AppendChar($c) }; $s }
+      function Setup { param($WebhookUrl, $WebhookSecret, $WebhookHeaderName) "$WebhookUrl|$WebhookSecret|$WebhookHeaderName" }
+      Setup ${args}`
+    expect(execFileSync(pwsh!, ["-NoProfile", "-Command", script], { encoding: "utf8" }).trim()).toBe("https://example.test/hooks/a''b|it''s $x|-Verbose")
   })
 })
 

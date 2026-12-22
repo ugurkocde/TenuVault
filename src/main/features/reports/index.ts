@@ -9,6 +9,7 @@ import { resolveIncludeActor } from "../../../shared/notifications/actors"
 import { isIntunePolicyType, type BackupMassChange } from "../../../shared/notifications/mass-change"
 import { emailHtml, emailSubject } from "../../../shared/notifications/render"
 import type { DriftResult } from "../../../shared/intune/drift"
+import { ENTRA_TYPES } from "../../../shared/intune/entra"
 import { isBackupName } from "../../../shared/intune/backup-names"
 import {
   buildChangeReport,
@@ -349,6 +350,9 @@ async function compareBackups(deps: FeatureDeps, tenant: string, baseline: strin
   return body
 }
 
+/** Entra ID types, some of which are named policies too. They are not Intune policies. */
+const ENTRA_LABELS = new Set(ENTRA_TYPES.map((type) => type.label))
+
 /** Evaluate a successful backup even if no automatic change report was configured. */
 export async function alertOnBackupComparison(deps: FeatureDeps, tenantId: string, backup: string): Promise<void> {
   const tenant = tenantId.toLowerCase()
@@ -361,7 +365,7 @@ export async function alertOnBackupComparison(deps: FeatureDeps, tenantId: strin
     if (error instanceof FeatureError && (error.status === 404 || error.status === 409)) return
     throw error
   }
-  const drifts = drift.drifts.filter((item) => isIntunePolicyType(item.type))
+  const drifts = drift.drifts.filter((item) => isIntunePolicyType(item.type) && !ENTRA_LABELS.has(item.type))
   if (!drifts.length) return
   // Names are read when a channel of these alerts shows them, and taken out for the others when sent.
   const legacy = auditWatchOf(deps, tenant)?.includeActor

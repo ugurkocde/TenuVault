@@ -220,8 +220,10 @@ try {
             Invoke-Failing @{ WebhookHeaderName = "Authorization" }
             Invoke-Failing @{ WebhookUrl = "https://b.example.test/"; WebhookPreset = "datadog"; WebhookSecret = "" }
             Invoke-Failing @{ WebhookUrl = "https://b.example.test/"; WebhookPreset = "sumo"; WebhookSecret = "x" }
+            Invoke-Failing @{ WebhookUrl = "https://b.example.test/"; WebhookHeaderName = "X-Key"; WebhookSecret = "" }
             Invoke-Failing @{ WebhookUrl = "https://b.example.test/"; WebhookPreset = "elastic-agent"; WebhookSecret = "to$([char]0x212a)en" }
             Invoke-Failing @{ WebhookUrl = "https://b.example.test/"; WebhookHeaderName = "X-Key"; WebhookSecret = "line`nbreak" }
+            Invoke-Failing @{ WebhookUrl = "https://b.example.test/"; WebhookPreset = "datadog"; WebhookSecret = "  " }
             Invoke-Failing @{ WebhookUrl = "https://b.example.test/"; WebhookHeaderName = "X-$([char]0x212a)ey"; WebhookSecret = "two" }
             Invoke-Failing @{ WebhookUrl = "https://b.example.test/"; WebhookHeaderName = "Range"; WebhookSecret = "two" }
             $global:TvFailVariable = "TenuVaultWebhook"

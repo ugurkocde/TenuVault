@@ -204,7 +204,7 @@ describe("the Alerts page", () => {
       for (const root of roots.splice(0)) act(() => root.unmount())
       return shown
     }
-    expect(await open(webhook)).toContain("-WebhookHeaderName X-Api-Key")
+    expect(await open(webhook)).toContain("-WebhookHeaderName 'X-Api-Key'")
     const refused = await open({ ...webhook, headerName: "X-TenuVault-Event-Id" })
     expect(refused).toContain("Give that header another name")
     expect(refused).not.toContain("New-TenuVaultNotificationWatcher.ps1")
@@ -279,9 +279,9 @@ describe("the Alerts page", () => {
     const needsWebhook = job({ blockedReason: "needs-destination", plan: { ...plan, destinationKinds: ["webhook"] } })
     const webhook = renderDeploy(needsWebhook, { headerName: "X-Api-Key", format: "cef", hasSecret: true })
     // Every parameter of this channel, because the script replaces the webhook as a whole.
-    expect(webhook.querySelector("pre")!.textContent).toBe("-WebhookUrl '<webhook-url>' -WebhookSecret '<webhook-secret>' -WebhookFormat cef -WebhookHeaderName X-Api-Key")
-    expect(renderDeploy(needsWebhook, { hasSecret: true, signRequests: true }).querySelector("pre")!.textContent).toBe("-WebhookUrl '<webhook-url>' -WebhookSecret '<webhook-secret>'")
-    expect(renderDeploy(needsWebhook, { preset: "sumo", format: "flat-json", hasSecret: false }).querySelector("pre")!.textContent).toBe("-WebhookUrl '<webhook-url>' -WebhookPreset sumo -WebhookFormat flat-json")
+    expect(webhook.querySelector("pre")!.textContent).toBe("-WebhookUrl ([Net.NetworkCredential]::new('', (Read-Host 'Webhook URL' -AsSecureString)).Password) -WebhookSecret ([Net.NetworkCredential]::new('', (Read-Host 'Webhook secret' -AsSecureString)).Password) -WebhookFormat cef -WebhookHeaderName 'X-Api-Key'")
+    expect(renderDeploy(needsWebhook, { hasSecret: true, signRequests: true }).querySelector("pre")!.textContent).toBe("-WebhookUrl ([Net.NetworkCredential]::new('', (Read-Host 'Webhook URL' -AsSecureString)).Password) -WebhookSecret ([Net.NetworkCredential]::new('', (Read-Host 'Webhook secret' -AsSecureString)).Password)")
+    expect(renderDeploy(needsWebhook, { preset: "sumo", format: "flat-json", hasSecret: false }).querySelector("pre")!.textContent).toBe("-WebhookUrl ([Net.NetworkCredential]::new('', (Read-Host 'Webhook URL' -AsSecureString)).Password) -WebhookPreset sumo -WebhookFormat flat-json")
     expect(webhook.textContent).not.toMatch(/TenuVaultWebhook|on the Automation account then confirm/)
     const reserved = renderDeploy(needsWebhook, { headerName: "X-TenuVault-Event-Id", hasSecret: true })
     expect(reserved.querySelector("pre")).toBeNull()

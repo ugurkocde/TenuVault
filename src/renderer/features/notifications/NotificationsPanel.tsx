@@ -768,7 +768,8 @@ function ChannelDialog({ tenant, channel, open, onClose, onSaved }: { tenant: Te
           {(kind === "webhook" || kind === "teams") && (
             <label className="block text-sm text-gray-700">
               {kind === "teams" ? ui("notifications.workflowsUrl") : ui("common.httpsUrl")}
-              <Input className="mt-1" type="url" required={needsUrl} maxLength={2000} placeholder={!needsUrl ? ui("notifications.leaveEmptyToKeepThe", { host: channel?.urlHost ?? ui("notifications.stored") }) : kind === "webhook" ? presetInfo.urlPlaceholder : "https://"} value={url} aria-describedby={kind === "webhook" ? "webhook-url-hint" : undefined} onChange={(event) => setUrl(event.target.value)} />
+              {/* Sumo Logic's address is its credential, so it is hidden like a secret. */}
+              <Input className="mt-1" type={kind === "webhook" && preset === "sumo" ? "password" : "url"} autoComplete="off" required={needsUrl} maxLength={2000} placeholder={!needsUrl ? ui("notifications.leaveEmptyToKeepThe", { host: channel?.urlHost ?? ui("notifications.stored") }) : kind === "webhook" ? presetInfo.urlPlaceholder : "https://"} value={url} aria-describedby={kind === "webhook" ? "webhook-url-hint" : undefined} onChange={(event) => setUrl(event.target.value)} />
               {editing && kind === "teams" && <span className="mt-1 block text-xs text-gray-500">{ui("notifications.pasteANewWorkflowsUrl")}</span>}
               {kind === "webhook" && <span id="webhook-url-hint" className="mt-1 block text-xs text-gray-500">{uiKnown(presetInfo.hint)}</span>}
             </label>
@@ -909,9 +910,10 @@ function BlockerList({ blockers }: { blockers: AlertBlocker[] }) {
 }
 
 /** What the Azure watcher will not send, as whole sentences after the success message. */
-function watcherNotes({ skipped = [], uncovered = [], desktopOnlySyslog = [] }: { skipped?: string[]; uncovered?: NotificationEventType[]; desktopOnlySyslog?: string[] }): string[] {
+function watcherNotes({ skipped = [], uncovered = [], desktopOnlySyslog = [], needsNewerRunbook = [] }: { skipped?: string[]; uncovered?: NotificationEventType[]; desktopOnlySyslog?: string[]; needsNewerRunbook?: string[] }): string[] {
   return [
     ...(desktopOnlySyslog.length ? [uiText("notifications.syslogChannelsStayOnThis")] : []),
+    ...(needsNewerRunbook.length ? [uiText("notifications.leftOutUntilTheWatcher", { alerts: needsNewerRunbook.join(", "), minimum: MASS_CHANGE_RUNBOOK_VERSION })] : []),
     ...(skipped.length ? [uiText("notifications.leftOutInWholeOr", { skipped: skipped.join(", ") })] : []),
     ...(uncovered.length ? [uiText("notifications.theWatcherWillNotSend", { uncovered: uncovered.map((type) => uiText(EVENT_TYPE_LABELS[type] ?? type)).join(", ") })] : []),
   ]

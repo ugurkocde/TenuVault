@@ -296,7 +296,9 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
       if (layout && styleIssues(layout.base).length) throw new FeatureError(styleIssues(layout.base)[0]!.message)
       const delivery = channelLogEntry(await deliverToChannel(deps, tenantId, channel, envelope, layout))
       const updated = deps.records.update<ChannelRecord>(DOMAINS.notificationChannels, tenantId, channel.id, (value) => ({ ...value, lastDelivery: delivery, deliveries: [...value.deliveries, delivery].slice(-20) }), { actor, reason: delivery.ok ? "Test delivery succeeded" : `Test delivery failed: ${delivery.error ?? "unknown error"}` })
-      return { delivery, channel: publicChannel(updated!, auditWatchOf(deps, tenantId)?.includeActor) }
+      // A collector can take its time, and the channel can be removed meanwhile.
+      if (!updated) throw new FeatureError("Channel not found", 404)
+      return { delivery, channel: publicChannel(updated, auditWatchOf(deps, tenantId)?.includeActor) }
     },
 
     "preview-event": ({ tenantId, body, deps }) => {
@@ -444,7 +446,8 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
 
     // The alerts and channel bindings as the Azure watcher reads them (setup -AlertRulesPath).
     "export-watcher-alerts": ({ tenantId, deps }) => {
-      const { document, skipped, desktopOnlySyslog } = watcherAlertsDocument(deps, tenantId)
+      // For a run of the setup script, which brings the current runbook.
+      const { document, skipped, desktopOnlySyslog } = watcherAlertsDocument(deps, tenantId, { requireOwnership: false })
       // Events the watcher produces that no copied alert takes stop reaching any destination.
       const uncovered = uncoveredWatcherEvents(document)
       return { document, json: JSON.stringify(document, null, 2), skipped, uncovered, desktopOnlySyslog }
@@ -813,7 +816,7 @@ function webhookSettings(current: Pick<ChannelRecord, "headerName" | "headerValu
 
 function checkWebhookHeader(settings: WebhookSettings, before: Pick<ChannelRecord, "headerName" | "headerValue" | "signRequests"> | null): void {
   // TenuVault sends these itself. A channel saved with one of them before keeps it.
-  if (settings.headerName !== (before?.headerName ?? null) && isReservedHeader(settings.headerName)) throw new FeatureError("TenuVault uses that header itself. Pick another header name.")
+  if (settings.headerName !== (before?.headerName ?? null) && isReservedHeader(settings.headerName)) throw new FeatureError("This header name cannot carry a secret: TenuVault or HTTP itself uses it. Pick another header name.")
   if (!settings.signRequests && settings.headerName && settings.headerValue && (settings.headerValue !== before?.headerValue || before?.signRequests) && !fitsHeader(settings.headerValue)) throw new FeatureError("A secret that is sent in a header can only have letters without accents, digits and common symbols. Check that it was copied completely.")
   if (settings.signRequests && !settings.headerValue) throw new FeatureError("Request signing needs a secret value.")
   const header = validateHeader(settings.headerName, settings.headerValue)

@@ -45,7 +45,7 @@ function orderKinds(kinds: Iterable<WatcherDestination>): WatcherDestination[] {
 /** The plan as confirmed, filled from the tenant's saved Azure placement. Storage always comes from the tenant profile. */
 export function normalizeWatcherDeployPlan(deps: FeatureDeps, tenantId: string, input: WatcherDeployPlanInput): WatcherDeployPlan {
   const profile = deps.tenant(tenantId)
-  const { document } = watcherAlertsDocument(deps, tenantId)
+  const { document } = watcherAlertsDocument(deps, tenantId, { requireOwnership: false })
   const documentKinds = Object.values(document.destinations).map((destination) => destination.kind)
   const documentCa = document.alerts.some((alert) => alert.eventTypes.includes("entra.change"))
   return {
@@ -74,9 +74,9 @@ export function localFindings(deps: FeatureDeps, tenantId: string, plan: Watcher
   if (!/^[-\w._()]{1,90}$/.test(plan.resourceGroupName) || plan.resourceGroupName.endsWith(".")) findings.push({ severity: "block", code: "missing-resource-group", message: "The resource group of the watcher is not known. Add it above." })
   if (!/^[A-Za-z0-9][A-Za-z0-9-]{2,79}$/.test(plan.automationAccountName)) findings.push({ severity: "block", code: "automation-name", message: "That is not an Automation account name." })
 
-  const { document } = watcherAlertsDocument(deps, tenantId)
+  const { document } = watcherAlertsDocument(deps, tenantId, { requireOwnership: false })
   // A new setup starts the watcher again, so a pause left from before must not hide what it takes away.
-  const { desktopOnlySyslog } = watcherAlertsDocument(deps, tenantId, { paused: false })
+  const { desktopOnlySyslog } = watcherAlertsDocument(deps, tenantId, { paused: false, requireOwnership: false })
   if (desktopOnlySyslog.length) {
     findings.push({ severity: "warn", code: "syslog-desktop-only", message: `A watcher in Azure cannot reach a syslog collector inside your network. Once it takes over, it alone watches Intune and Conditional Access changes, so syslog channels get none of them. Other events still go there while TenuVault runs on this computer. Alerts with a syslog channel: ${desktopOnlySyslog.join(", ")}.` })
   }
@@ -94,7 +94,7 @@ export function localFindings(deps: FeatureDeps, tenantId: string, plan: Watcher
     findings.push({ severity: "warn", code: "webhook-header", message: "A webhook channel here sends a secret header or a body format other than Standard JSON. A watcher created here copies both. A watcher set up earlier needs watcher runbook 1.7.0 and the setup script run again with -WebhookUrl, -WebhookSecret, -WebhookPreset, -WebhookFormat and -WebhookHeaderName to do the same." })
   }
   if (channels.some((channel) => channel.kind === "webhook" && used.has(channel.id) && channel.headerValue && !channel.signRequests && isReservedHeader(channel.headerName))) {
-    findings.push({ severity: "warn", code: "webhook-reserved-header", message: "A webhook channel here sends its secret in a header name that TenuVault keeps for itself, so that channel cannot be copied into a watcher. Give the header another name in the channel and in the receiving system first." })
+    findings.push({ severity: "warn", code: "webhook-reserved-header", message: "A webhook channel here sends its secret in a header name that TenuVault or HTTP itself uses, so that channel cannot be copied into a watcher. Give the header another name in the channel and in the receiving system first." })
   }
   return findings
 }
@@ -305,7 +305,7 @@ export async function watcherPreflight(deps: FeatureDeps, tenantId: string, inpu
   const plan = normalizeWatcherDeployPlan(deps, tenant, input)
   const findings = localFindings(deps, tenant, plan)
   const graphRoles = graphRolesFor({ conditionalAccess: plan.needsConditionalAccess, mail: plan.destinationKinds.includes("mail") })
-  const alertsHash = watcherAlertsHash(watcherAlertsDocument(deps, tenant).document)
+  const alertsHash = watcherAlertsHash(watcherAlertsDocument(deps, tenant, { requireOwnership: false }).document)
   const finish = (existing: ExistingWatcher, capabilities: WatcherDeployCapabilities, graphRoleStatus: WatcherPreflight["graphRoleStatus"], missingGraphRoles: string[]): WatcherPreflight => ({
     plan,
     planHash: watcherDeployPlanHash(plan),

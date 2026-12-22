@@ -1285,7 +1285,8 @@ function Get-TvBackupMassChangePlan {
             if (-not $settings.changed -or $settings.changeTypes -cnotcontains $type) { continue }
             $changed.count += $comparison[$type].count
             $changed.items += $comparison[$type].items
-            $type
+            # Only the kinds that contributed, so alerts that count the same policies send one event.
+            if ($comparison[$type].count -gt 0) { $type }
         })
         if (-not (Test-TvMassThreshold $settings $deleted.count $changed.count)) { continue }
         if (-not $IncludeActor) {
@@ -2975,6 +2976,9 @@ function Get-TvWebhookHeaders {
     if ($Preset -in @("splunk-raw", "datadog")) {
         if (-not $Secret) { throw (New-TvHttpError "The webhook preset $Preset needs a secret. Run the setup script again with -WebhookUrl and -WebhookSecret." 401 $null) }
         $HeaderName = $script:TvWebhookPresetHeaders[$Preset]
+    } elseif ($Preset -ne "sumo" -and $HeaderName -and -not $Secret) {
+        # Only the template can save this. Without an error, the receiver would refuse the first alert.
+        throw (New-TvHttpError "TenuVaultWebhookHeaderName is set, but there is no webhook secret to send in that header. Run the setup script again with -WebhookSecret, or without -WebhookHeaderName to send without a secret." 401 $null)
     } elseif ($Preset -eq "elastic-agent" -and -not $HeaderName) {
         $HeaderName = $script:TvWebhookPresetHeaders[$Preset]
     }
@@ -2988,7 +2992,8 @@ function Get-TvWebhookHeaders {
         if ($HeaderName -cnotmatch '^[A-Za-z0-9-]{1,64}\z' -or $forbidden -contains $HeaderName.ToLowerInvariant() -or $HeaderName -like "x-tenuvault-*") {
             throw "TenuVaultWebhookHeaderName '$(Get-TvClean $HeaderName 64)' is not an allowed header name."
         }
-        if ($Secret -cmatch '[^\x20-\x7e]') { throw (New-TvHttpError $script:TvSecretDoesNotFit 400 $null) }
+        # HTTP drops spaces around a header value, so a blank secret would arrive as none.
+        if ($Secret -cmatch '[^\x20-\x7e]|^ | \z') { throw (New-TvHttpError $script:TvSecretDoesNotFit 400 $null) }
         $headers[$HeaderName] = Get-TvSecretHeaderValue -Preset $Preset -Secret $Secret
     } else {
         $hmac = [Security.Cryptography.HMACSHA256]::new([Text.Encoding]::UTF8.GetBytes($Secret))

@@ -97,6 +97,18 @@ describe("syslog over TLS channel", () => {
     expect(frame).toContain("cs6=test")
   })
 
+  it("says that the channel is gone when it is removed while a test is on its way", async () => {
+    const w = world()
+    const channel = (await addSyslog(w)).body.channel
+    const send = w.deps.syslog!.send!
+    w.deps.syslog!.send = async (...args) => {
+      await call(w.routes, PATH, { tenantId: TENANT_A, action: "revoke-channel", channelId: channel.id })
+      return send(...args)
+    }
+    const tested = await call(w.routes, PATH, { tenantId: TENANT_A, action: "test-channel", channelId: channel.id })
+    expect(tested).toMatchObject({ status: 404, body: { error: "Channel not found" } })
+  })
+
   it("shows the exact message in the preview and in the delivery view", async () => {
     const w = world()
     const channel = (await addSyslog(w, { format: "leef-2.0" })).body.channel
@@ -320,7 +332,7 @@ describe("Azure watcher and syslog channels", () => {
   function pileUp(w: ReturnType<typeof world>, channel: { id: string }, count: number, state: "pending" | "failed" = "pending"): string[] {
     const envelope = backupEvent({ tenantId: TENANT_A, tenantName: "Contoso", status: "Failed", backupFolder: "one", occurredAt: "2026-11-30T12:00:00Z", source: "desktop" })
     w.advance(1_000)
-    return w.deps.records.batch(() => Array.from({ length: count }, (_, index) => w.deps.records.create<any>(DOMAINS.notificationOutbox, TENANT_A, { channelId: channel.id, channelTitle: "SIEM", eventId: `${channel.id}-${index}`, envelope, state, attempts: 0, nextAttemptAt: w.deps.now().toISOString(), lastError: null, lastStatus: null, sentAt: null }, { actor: null, reason: "test" }).id))
+    return w.deps.records.batch(() => Array.from({ length: count }, (_, index) => w.deps.records.create<any>(DOMAINS.notificationOutbox, TENANT_A, { channelId: channel.id, channelTitle: "SIEM", eventId: `${channel.id}-${index}`, envelope, state, attempts: 0, nextAttemptAt: w.deps.now().toISOString(), lastError: null, lastStatus: null, sentAt: null, syslog: true }, { actor: null, reason: "test" }).id))
   }
   const pendingOf = (w: ReturnType<typeof world>, ...channels: Array<{ id: string }>) => outboxOf(w.deps, TENANT_A).filter((entry) => entry.state === "pending" && channels.some((channel) => channel.id === entry.channelId)).length
   const backupFailed = (backupFolder: string) => backupEvent({ tenantId: TENANT_A, tenantName: "Contoso", status: "Failed", backupFolder, occurredAt: "2026-11-30T12:00:00Z", source: "desktop" })
@@ -401,6 +413,10 @@ describe("Azure watcher and syslog channels", () => {
     let writes = 0
     const save = store.set.bind(store)
     store.set = (...args: unknown[]) => { writes++; return save(...args) }
+    if (store.setMany) {
+      const saveMany = store.setMany.bind(store)
+      store.setMany = (values: Record<string, unknown>) => { writes += Object.keys(values).length; return saveMany(values) }
+    }
     new TenantRecords(store)
     expect(writes).toBe(0)
   })
@@ -489,6 +505,38 @@ describe("Azure watcher and syslog channels", () => {
     for (const folder of ["a", "b", "a"]) await emit(w.deps, TENANT_A, backupFailed(folder), { channelIds: [local.id] })
     expect(notified).toHaveLength(2)
     expect(outboxOf(w.deps, TENANT_A).filter((entry) => entry.channelId === local.id)).toHaveLength(2)
+  })
+
+  it("keeps the history of other channels after the collector is removed or has caught up", async () => {
+    for (const end of ["removed", "caught up"] as const) {
+      const w = world()
+      const syslog = (await addSyslog(w)).body.channel
+      const local = (await call(w.routes, PATH, { tenantId: TENANT_A, action: "add-channel", kind: "local" })).body.channel
+      const notified: string[] = []
+      w.deps.notify = (title) => void notified.push(title)
+      await emit(w.deps, TENANT_A, backupFailed("a"), { channelIds: [local.id] })
+      const ids = pileUp(w, syslog, 400)
+      if (end === "removed") await call(w.routes, PATH, { tenantId: TENANT_A, action: "revoke-channel", channelId: syslog.id })
+      else w.deps.records.batch(() => { for (const id of ids) w.deps.records.update<any>(DOMAINS.notificationOutbox, TENANT_A, id, (value) => ({ ...value, state: "sent" }), { actor: null, reason: "test" }) })
+      await emit(w.deps, TENANT_A, backupFailed("b"), { channelIds: [local.id] })
+      await emit(w.deps, TENANT_A, backupFailed("c"), { channelIds: [local.id] })
+      // The same event again is still known, so nobody is notified twice.
+      await emit(w.deps, TENANT_A, backupFailed("a"), { channelIds: [local.id] })
+      expect(notified, end).toHaveLength(3)
+      expect(outboxOf(w.deps, TENANT_A).filter((entry) => entry.syslog).length, end).toBeLessThanOrEqual(400)
+    }
+  })
+
+  it("keeps a full history of other channels when a syslog event is added", async () => {
+    const w = world()
+    const syslog = (await addSyslog(w)).body.channel
+    const local = (await call(w.routes, PATH, { tenantId: TENANT_A, action: "add-channel", kind: "local" })).body.channel
+    const [first] = pileUp(w, local, 300, "failed")
+    w.deps.records.batch(() => { for (const entry of outboxOf(w.deps, TENANT_A)) w.deps.records.update<any>(DOMAINS.notificationOutbox, TENANT_A, entry.id, (value) => { const { syslog: _syslog, ...rest } = value; return { ...rest, state: "sent" } }, { actor: null, reason: "test" }) })
+    await emit(w.deps, TENANT_A, backupFailed("only syslog"), { channelIds: [syslog.id], deferFlush: true })
+    const others = outboxOf(w.deps, TENANT_A).filter((entry) => !entry.syslog)
+    expect(others).toHaveLength(300)
+    expect(others.some((entry) => entry.id === first)).toBe(true)
   })
 
   it("does not fail an export with only syslog channels, it just has nothing for the watcher", async () => {

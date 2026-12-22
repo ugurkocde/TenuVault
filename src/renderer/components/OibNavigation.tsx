@@ -9,7 +9,7 @@ import { OIB_CUSTOMISE_ROUTE, OIB_ROOT, OIB_ROUTES } from "./oib/routes"
 
 const MANAGE_ROOT = `${OIB_ROOT}/manage`
 
-const CHILDREN = [
+export const OIB_CHILDREN = [
   { name: uiSource("common.deploy"), to: OIB_ROUTES.new },
   { name: uiSource("shell.manage"), to: OIB_ROUTES.existing, holds: MANAGE_ROOT },
   { name: uiSource("common.validate"), to: OIB_ROUTES.validate },
@@ -45,7 +45,7 @@ export function OibNavigation() {
       </button>
     </div>
     <Fold id="oib-navigation" open={open}><div className="ml-6 mt-1 space-y-0.5 border-l border-gray-200 pl-2" aria-label={ui("shell.openintunebaselineScreens")}>
-      {CHILDREN.map(child => <NavLink key={child.to} to={child.to} data-nav-row="" className={({ isActive }) => entry(isActive || ("holds" in child && pathname.startsWith(child.holds)))}>
+      {OIB_CHILDREN.map(child => <NavLink key={child.to} to={child.to} data-nav-row="" className={({ isActive }) => entry(isActive || ("holds" in child && pathname.startsWith(child.holds)))}>
         <span className="flex items-center gap-2">{ui(child.name)}{"badge" in child && <NavPlanBadge features={["customBaselines"]} />}</span>
       </NavLink>)}
     </div></Fold>

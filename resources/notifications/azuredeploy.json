@@ -78,7 +78,7 @@
       "defaultValue": "",
       "maxLength": 64,
       "metadata": {
-        "description": "Optional header that carries webhookSecret for a generic webhook or an Elastic Agent. splunk-raw and datadog always use their own header, and Elastic Agent uses X-Elastic-Secret when this is empty. Only a generic webhook without a header name signs with the secret instead of sending it. Names that start with X-TenuVault-, X-Splunk-Request-Channel and standard names such as Range or Date are refused."
+        "description": "Optional header that carries webhookSecret for a generic webhook or an Elastic Agent. It needs webhookSecret. splunk-raw and datadog always use their own header, and Elastic Agent uses X-Elastic-Secret when this is empty. Only a generic webhook without a header name signs with the secret instead of sending it. Names that start with X-TenuVault-, X-Splunk-Request-Channel and standard names such as Range or Date are refused."
       }
     },
     "mailSender": {
@@ -177,7 +177,7 @@
     },
     "runbookUri": {
       "type": "string",
-      "defaultValue": "https://raw.githubusercontent.com/ugurkocde/TenuVault/0a22fe11815a6e90aa4fcc0725a53574264a8d07/resources/runbooks/Invoke-TenuVaultNotificationCheck.ps1",
+      "defaultValue": "https://raw.githubusercontent.com/ugurkocde/TenuVault/60033fd1ae86f54947f5fa382df629a67b8b9909/resources/runbooks/Invoke-TenuVaultNotificationCheck.ps1",
       "metadata": {
         "description": "The default URL pins the same runbook as the desktop installer to a GitHub commit. You can supply your own copy."
       }

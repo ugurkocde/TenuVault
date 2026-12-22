@@ -258,7 +258,7 @@ function Invoke-AzRestMethod {
     if ($Method -eq "Get") { return @{ StatusCode = 200; Content = '{"value":[{"actions":["*"],"notActions":[]}]}' } }
     if ($SecondaryCopyTests -and $Method -eq "Put" -and $Path -match '/rg-copy/.*/roleDefinitions/([0-9a-f-]{36})') {
         $id = $Matches[1]
-        if ($script:secondaryScenario -in @("denied", "fallback")) { return @{ StatusCode = 403 } }
+        if ($script:secondaryScenario -in @("denied", "fallback", "move-denied")) { return @{ StatusCode = 403 } }
         if ($script:secondaryScenario -eq "unexpected") { return @{ StatusCode = 500 } }
         $script:copyRole = ($Payload | ConvertFrom-Json).properties
         $script:copyRole | Add-Member id $id
@@ -345,7 +345,8 @@ if ($SecondaryCopyTests) {
     function Get-AzResourceGroup { param($Name, $ErrorAction) @{ ResourceGroupName = $ResourceGroupName; Location = "westus" } }
     function Get-AzStorageAccount {
         param($ResourceGroupName, $Name, $ErrorAction)
-        @{ Id = "/subscriptions/$script:activeSubscription/resourceGroups/$ResourceGroupName/providers/Microsoft.Storage/storageAccounts/$Name"; EnableHierarchicalNamespace = $script:secondaryScenario -eq "data-lake" }
+        if ($script:secondaryScenario -eq "saved-account-forbidden" -and $Name -eq "stcontosorecovery") { throw "Forbidden reading secondary account" }
+        @{ Id = "/subscriptions/$script:activeSubscription/resourceGroups/$ResourceGroupName/providers/Microsoft.Storage/storageAccounts/$Name"; EnableHierarchicalNamespace = ($script:secondaryScenario -in @("data-lake", "saved-copy-data-lake") -and $Name -eq "stcontosorecovery") -or ($script:secondaryScenario -in @("saved-data-lake", "off-data-lake") -and $Name -eq $StorageAccountName) }
     }
     function Get-AzStorageAccountManagementPolicy { return $null }
     function New-AzStorageContext { param($StorageAccountName, [switch]$UseConnectedAccount) @{ Account = $StorageAccountName } }
@@ -353,7 +354,7 @@ if ($SecondaryCopyTests) {
         param($ResourceGroupName, $StorageAccountName, $Name, $ErrorAction)
         if ($script:secondaryScenario -eq "container-forbidden") { throw "Forbidden reading secondary container" }
         if (-not $script:secondaryContainerCreated) { throw [ResourceNotFoundException]::new("Secondary container not found") }
-        return @{ Name = $Name; PublicAccess = $(if ($script:secondaryScenario -in @("public-container", "saved-public")) { [MockedPublicAccess]::Container } else { [MockedPublicAccess]::None }) }
+        return @{ Name = $Name; PublicAccess = $(if ($script:secondaryScenario -in @("public-container", "saved-public", "remove-profile-public", "saved-account-forbidden")) { [MockedPublicAccess]::Container } else { [MockedPublicAccess]::None }) }
     }
     function New-AzRmStorageContainer {
         param($ResourceGroupName, $StorageAccountName, $Name, $PublicAccess, $ErrorAction)
@@ -364,7 +365,7 @@ if ($SecondaryCopyTests) {
         param($Seconds)
         $script:actions.Add("retry after ${Seconds}s")
     }
-    foreach ($scenario in "default", "custom", "rerun", "omitted", "disable", "denied", "fallback", "fallback-omitted", "fallback-rerun", "propagation", "missing-role-definition-write", "container-forbidden", "unexpected", "bad-id", "bad-container", "container-only", "same-account", "different-tenant", "two-identities", "public-container", "former-primary", "saved-is-primary", "saved-is-primary-unread", "data-lake", "saved-public", "saved-new-identity") {
+    foreach ($scenario in "default", "custom", "rerun", "omitted", "disable", "denied", "fallback", "fallback-omitted", "fallback-rerun", "propagation", "missing-role-definition-write", "container-forbidden", "unexpected", "bad-id", "bad-container", "container-only", "same-account", "different-tenant", "two-identities", "public-container", "former-primary", "saved-is-primary", "saved-is-primary-unread", "data-lake", "saved-public", "saved-new-identity", "saved-data-lake", "off-data-lake", "profile-target", "profile-off", "remove-profile-public", "move", "move-denied", "move-off", "saved-copy-data-lake", "saved-account-forbidden") {
         if ($scenario -notin @("rerun", "omitted", "disable", "fallback-omitted", "fallback-rerun")) {
             Reset-OldSetup
             $script:secondaryAssignment = $null
@@ -373,7 +374,7 @@ if ($SecondaryCopyTests) {
                 $script:secondaryAssignment = @{ Scope = "/subscriptions/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/resourceGroups/rg-copy/providers/Microsoft.Storage/storageAccounts/stcontosorecovery/blobServices/default/containers/intune-backups"
                     RoleDefinitionId = "former-writer-role"; RoleDefinitionName = "TenuVault Backup Writer"; ObjectId = "00000000-0000-0000-0000-00000000aaaa" }
             }
-            $script:secondaryContainerCreated = $scenario -in @("public-container", "saved-public", "saved-new-identity")
+            $script:secondaryContainerCreated = $scenario -in @("public-container", "saved-public", "saved-new-identity", "saved-data-lake", "remove-profile-public", "saved-copy-data-lake", "saved-account-forbidden")
         }
         $script:actions.Clear()
         $script:variableWrites.Clear()
@@ -386,7 +387,15 @@ if ($SecondaryCopyTests) {
         $arguments = @{ TenantId = $TenantId; StorageAccountName = $StorageAccountName; GraphRolesGranted = $true; NoFailureAlert = $true; SecondaryStorageAccountId = $secondaryId }
         switch ($scenario) {
             { $_ -in @("custom", "rerun") } { $arguments.SecondaryContainerName = "backup-copies" }
-            { $_ -in @("saved-public", "saved-new-identity") } {
+            { $_ -in @("profile-target", "profile-off") } { $arguments.BackupProfile = "daily"; $arguments.ProfileFolders = @("CompliancePolicies") }
+            { $_ -in @("off-data-lake", "profile-off", "move-off") } { $arguments.SecondaryStorageAccountId = "" }
+            # The former second account becomes the primary one, and another account the second one.
+            { $_ -like "move*" } {
+                $script:variables["TenuVaultStorageAccount-$tenantKey"] = "stcontosoold"
+                $script:variables["TenuVaultSecondaryStorage-$tenantKey"] = "$($secondaryId.Replace("stcontosorecovery", $StorageAccountName))/blobServices/default/containers/intune-backups"
+            }
+            "remove-profile-public" { $arguments.RemoveProfile = "daily"; $arguments.Remove("NoFailureAlert"); $arguments.Remove("GraphRolesGranted") }
+            { $_ -in @("saved-public", "saved-new-identity", "saved-data-lake", "remove-profile-public", "saved-copy-data-lake", "saved-account-forbidden") } {
                 $arguments.Remove("SecondaryStorageAccountId")
                 $script:variables["TenuVaultSecondaryStorage-$tenantKey"] = "$secondaryId/blobServices/default/containers/intune-backups"
             }
@@ -412,6 +421,7 @@ if ($SecondaryCopyTests) {
         try { $output = @(. $SetupPath @arguments 3>&1 6>&1) } catch { $errorText = $_.Exception.Message }
         @{ scenario = $scenario; error = $errorText; assignment = $script:secondaryAssignment; secondaryPrincipals = @($script:secondaryPrincipals); copyRole = $script:copyRole
            actions = @($script:actions); subscriptionAfter = $script:activeSubscription; assignmentAttempts = $script:secondaryAssignmentAttempts
+           primary = $script:variables["TenuVaultStorageAccount-$tenantKey"]
            saved = $script:variables["TenuVaultSecondaryStorage-$tenantKey"]; writes = @($script:variableWrites)
            output = @($output | ForEach-Object { [string]$_ }) } | ConvertTo-Json -Compress -Depth 5
     }

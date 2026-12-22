@@ -346,8 +346,8 @@ if ($StorageAccountName -notmatch '^[a-z0-9]{3,24}$') {
 if ($secondaryContainerPassed -and -not $SecondaryStorageAccountId) {
     throw "Pass -SecondaryStorageAccountId when choosing -SecondaryContainerName."
 }
-if ($secondaryPassed -and ($Remove -or $AuditRoleOnly)) {
-    throw "Set the secondary target in a normal setup run."
+if ($secondaryPassed -and ($removing -or $AuditRoleOnly -or $BackupProfile)) {
+    throw "Set the secondary target in a normal setup run, without -Profile. It applies to every backup of the tenant."
 }
 if (-not $secondaryContainerPassed) { $SecondaryContainerName = $backupContainer }
 $storageIdPattern = '^(/subscriptions/([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})/resourceGroups/([\w.()-]+))/providers/Microsoft\.Storage/storageAccounts/([a-z0-9]{3,24})'
@@ -1071,7 +1071,6 @@ if (-not $removing) {
 }
 
 if ($secondaryTarget) {
-    if ($storageAccount.EnableHierarchicalNamespace) { throw "The primary storage account has a hierarchical namespace (Data Lake Storage), which the second copy does not support. Nothing was written." }
     $subscription = Get-AzSubscription -SubscriptionId $secondaryTarget.Subscription -TenantId $contextTenantId -ErrorAction Stop
     if (-not $subscription -or $subscription.TenantId -ne $contextTenantId) {
         throw "The secondary subscription must be accessible in the Automation account's Entra tenant. Nothing was written."
@@ -1086,7 +1085,7 @@ if ($secondaryTarget) {
         }
         Assert-TenuVaultAuthorizationActions -Scope $secondaryTarget.GroupScope -RequiredActions $requiredSecondaryActions -RoleName "TenuVault Copy Writer"
     }
-} elseif (-not $secondaryPassed -and -not $Remove -and -not $AuditRoleOnly) {
+} elseif (-not $secondaryPassed -and -not $removing -and -not $AuditRoleOnly) {
     # The former secondary account can become the primary one after a loss. It cannot be its own second copy.
     # When the variables cannot be listed now, the check at the end of setup finds it.
     $listed = Get-TenuVaultAutomationVariables
@@ -1097,13 +1096,21 @@ if ($secondaryTarget) {
             throw "The saved second copy goes to '$StorageAccountName', which would now be the primary storage account. Pass -SecondaryStorageAccountId with another account, or -SecondaryStorageAccountId '' to turn the second copy off. Nothing was written."
         }
         # The person who runs setup again may have no access to the other subscription. That is no reason to stop.
+        # Each read stands alone, so one that is refused does not hide what the other one finds.
         $savedContainer = try {
             Invoke-TenuVaultSecondaryContext $savedTarget { Get-AzRmStorageContainer -ResourceGroupName $savedTarget.Group -StorageAccountName $savedTarget.Account -Name $savedTarget.Container -ErrorAction Stop }
         } catch { Write-Warning "The container of the saved second copy could not be checked: $($_.Exception.Message)" }
+        $savedAccount = try {
+            Invoke-TenuVaultSecondaryContext $savedTarget { Get-AzStorageAccount -ResourceGroupName $savedTarget.Group -Name $savedTarget.Account -ErrorAction Stop }
+        } catch { Write-Warning "The storage account of the saved second copy could not be checked: $($_.Exception.Message)" }
         if (Test-TenuVaultPublicContainer $savedContainer) {
             throw "The container '$($savedTarget.Container)' of the second copy in '$($savedTarget.Account)' allows anonymous access, so anyone could read the copies. Turn that off, or pass -SecondaryStorageAccountId with another account or '' to turn the second copy off. Nothing was written."
         }
+        if ($savedAccount.EnableHierarchicalNamespace) { throw "The storage account of the second copy has a hierarchical namespace (Data Lake Storage), which the second copy does not support. Pass -SecondaryStorageAccountId with a standard account, or '' to turn the second copy off. Nothing was written." }
     }
+}
+if (($secondaryTarget -or $savedTarget) -and $storageAccount.EnableHierarchicalNamespace) {
+    throw "The primary storage account has a hierarchical namespace (Data Lake Storage), which the second copy does not support. Use a standard account, or pass -SecondaryStorageAccountId '' to turn the second copy off. Nothing was written."
 }
 
 # ---------------------------------------------------------------------------
@@ -1337,13 +1344,17 @@ $runbook = Publish-TenuVaultRunbook
 
 Write-Host "Writing Automation variables for this tenant (suffix -$tenantKey)..."
 Set-TenuVaultAutomationVariable -Name "TenuVaultTenantId-$tenantKey" -Value $TenantId
-Set-TenuVaultAutomationVariable -Name "TenuVaultStorageAccount-$tenantKey" -Value $StorageAccountName
 # The copy runs as whichever identity supplies the token, so each one gets access.
 $secondaryReady = $false
 if ($secondaryTarget) {
     $granted = @($backupPrincipalIds | Where-Object { $_ } | ForEach-Object { [bool](Initialize-TenuVaultSecondaryAccess $secondaryTarget $_) })
     $secondaryReady = $granted.Count -gt 0 -and $granted -notcontains $false
-    if (-not $secondaryReady -and -not $WhatIfPreference) { Write-Warning "The second copy was not saved, because not every backup identity got access to its container. Run setup again to finish it." }
+    if (-not $secondaryReady -and -not $WhatIfPreference) {
+        if ((Get-TenuVaultAutomationVariables).Variables[$secondaryVariable] -match "/storageAccounts/$StorageAccountName/") {
+            throw "Not every backup identity got access to the container of the second copy, and the saved second copy goes to '$StorageAccountName', the new primary storage account. Neither was changed. Run setup again to finish it."
+        }
+        Write-Warning "The second copy was not saved, because not every backup identity got access to its container. Run setup again to finish it."
+    }
 }
 if ($savedTarget) { foreach ($targetPrincipal in @($backupPrincipalIds | Where-Object { $_ })) { Add-TenuVaultSavedSecondaryAccess $savedTarget $targetPrincipal } }
 if ($secondaryPassed -and (-not $secondaryTarget -or $secondaryReady)) {
@@ -1352,6 +1363,9 @@ if ($secondaryPassed -and (-not $secondaryTarget -or $secondaryReady)) {
     }
     Set-TenuVaultAutomationVariable -Name $secondaryVariable -Value $(if ($secondaryTarget) { $secondaryTarget.Scope } else { "off" })
 }
+# After the second copy, which can stop setup: a former secondary account must not become the primary one
+# while it is still the saved target of the second copy.
+Set-TenuVaultAutomationVariable -Name "TenuVaultStorageAccount-$tenantKey" -Value $StorageAccountName
 if (-not $BackupProfile -or $PSBoundParameters.ContainsKey("Scope")) { Set-TenuVaultAutomationVariable -Name "TenuVaultScope-$tenantKey" -Value $Scope }
 if (-not $BackupProfile -or $PSBoundParameters.ContainsKey("ExcludedFolders")) { Set-TenuVaultAutomationVariable -Name "TenuVaultExcludedFolders-$tenantKey" -Value $ExcludedFolders }
 if (-not $BackupProfile -or $IncludeDeviceCategories -or -not (Get-AzAutomationVariable -ResourceGroupName $ResourceGroupName -AutomationAccountName $AutomationAccountName -Name "TenuVaultAppOnlyExcluded-$tenantKey" -ErrorAction SilentlyContinue)) {

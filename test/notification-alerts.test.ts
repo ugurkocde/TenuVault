@@ -217,7 +217,7 @@ describe("rendering changed settings", () => {
 describe("watcher parity", () => {
   it.runIf(Boolean(pwsh))("PowerShell maps, plans and renders alerts exactly like TypeScript", () => {
     const script = fileURLToPath(new URL("./fixtures/notifications/render-alerts.ps1", import.meta.url))
-    const [mappedIntune, mappedEntra, intunePlan, entraPlan, teams, mail, routing, taking, teamsWithoutActor, massTeams, massMail, backupPlan, unsortedMass, massWithoutActor] = execFileSync(pwsh!, ["-NoProfile", "-File", script], { encoding: "utf8" }).trim().split(/\r?\n/)
+    const [mappedIntune, mappedEntra, intunePlan, entraPlan, teams, mail, routing, taking, teamsWithoutActor, massTeams, massMail, backupPlan, unsortedMass, massWithoutActor, overlapping] = execFileSync(pwsh!, ["-NoProfile", "-File", script], { encoding: "utf8" }).trim().split(/\r?\n/)
     expect(mappedIntune).toBe(canonicalJson(intune))
     expect(mappedEntra).toBe(canonicalJson(entra))
     const planJson = (service: "intune" | "conditionalAccess", changes: AuditChange[]) => canonicalJson(planChangeAlerts(service, changes, matchers, context).map((entry) => ({
@@ -246,6 +246,10 @@ describe("watcher parity", () => {
     expect(mass.envelope.items.some((item) => item.actor)).toBe(true)
     expect(redactAuditActor(mass.envelope).items.some((item) => item.actor)).toBe(false)
     expect(massWithoutActor).toBe(canonicalJson(redactAuditActor(mass.envelope)))
+    // Alerts that count the same policies send one event, not one each.
+    const eventIds = JSON.parse(overlapping!) as string[]
+    expect(eventIds).toHaveLength(2)
+    expect(eventIds[0]).toBe(eventIds[1])
     const backupEnvelope = backupMassChangeEnvelope({
       deleted: { count: 1, items: [{ title: "Contoso removed profile", detail: "deleted" }] },
       updated: { count: 2, items: [{ title: "Contoso encryption", detail: "updated", actor: "Contoso automation" }] },
@@ -406,5 +410,9 @@ describe("mass Intune policy changes", () => {
     const envelope = backupMassChangeEnvelope(comparison, thresholds, snapshot, backup)!
     expect(envelope.summary).toBe("One backup comparison found 1 deleted and 3 changed policies.")
     expect(envelope.moreCount).toBe(1)
+    const noCreations = { ...comparison, created: { count: 0, items: [] } }
+    const eventId = (changeTypes: MassChangeType[]) => backupMassChangeEnvelope(noCreations, { deleted: null, changed: 1, changeTypes }, snapshot, backup)!.eventId
+    expect(eventId(["updated", "created"])).toBe(eventId(["updated"]))
+    expect(backupMassChangeEnvelope(comparison, { deleted: null, changed: 1, changeTypes: ["updated", "created"] }, snapshot, backup)!.eventId).not.toBe(eventId(["updated"]))
   })
 })
