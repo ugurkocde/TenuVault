@@ -780,7 +780,7 @@ function ChannelDialog({ tenant, channel, open, onClose, onSaved }: { tenant: Te
               {presetInfo.secret.help && <p className="text-xs text-gray-500">{uiKnown(presetInfo.secret.help)}</p>}
               {channel?.hasSecret && preset === stored.preset && (
                 <label className="flex items-center gap-2 text-sm text-gray-700">
-                  <input type="checkbox" className="size-4 accent-coral-600" checked={clearSecret} onChange={(event) => { if (!event.target.checked) return keepStoredSecret(); setClearSecret(true); setSignRequests(false) }} />
+                  <input type="checkbox" className="size-4 accent-coral-600" checked={clearSecret} onChange={(event) => { if (!event.target.checked) return keepStoredSecret(); setClearSecret(true); setSignRequests(false); setHeaderValue("") }} />
                   {ui("notifications.removeTheStoredSecretAlso")}
                 </label>
               )}

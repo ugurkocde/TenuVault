@@ -734,6 +734,7 @@ describe("Azure notification watcher scripts", () => {
     expect(results.none).toEqual({ "X-TenuVault-Event-Id": eventId })
     expect(results.forbidden?.error).toContain("not an allowed header name")
     expect(results.own?.error).toContain("not an allowed header name")
+    expect(results.ownOther?.error).toContain("not an allowed header name")
     expect(results.spaces?.error).toContain("not an allowed header name")
   }, 60_000)
 
