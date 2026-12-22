@@ -14,8 +14,8 @@ These recipes were checked against each product's documentation and against the 
 ## Before you start
 
 * Webhooks are part of [Alerts](/notifications/), which is a Pro feature.
-* The address must be a public https address. Localhost and private network addresses are refused, so a SIEM that only listens inside your network is not reachable by this channel. Only the address as written is checked; a public name that resolves to a private address is not detected. Put a receiver on a public address in front of your SIEM, or use a SIEM service that is reachable from the internet.
-* The desktop app sends alerts only while TenuVault runs. The [Azure watcher](/notifications/#alerts-while-this-computer-is-off-the-azure-watcher) sends alerts while the computer is off, but it cannot send a fixed secret header: with `-WebhookSecret` it only signs requests (HMAC). So only the Sumo Logic recipe, which needs no header, works from the watcher. The Splunk and Elastic recipes below send alerts only while TenuVault runs.
+* The address must start with `https://`. TenuVault refuses localhost and private network addresses such as `10.0.0.5`. It checks the address as you write it and does not look up host names. The sender must be able to reach it: the computer TenuVault runs on, or Azure Automation for the watcher.
+* The desktop app sends alerts only while TenuVault runs. The [Azure watcher](/notifications/#alerts-while-this-computer-is-off-the-azure-watcher) sends Intune and Conditional Access changes, cloud backup results and missed backups while the computer is off, not restore or drift alerts. It has one webhook of its own, set up in Azure: a test from the desktop app says nothing about it. It cannot send a fixed secret header, because `-WebhookSecret` only signs requests (HMAC). So only the Sumo Logic recipe, which needs no header, works from the watcher.
 * In TenuVault, open **Alerts** > **Channels** > **Add channel** and choose **Webhook (https POST)**. The three fields used below are **https URL**, **Secret header name (optional)** and **Secret value**. Select **Send test**, then choose the channel on the alerts you want to route.
 
 ## Splunk HTTP Event Collector
@@ -23,34 +23,36 @@ These recipes were checked against each product's documentation and against the 
 Use the raw endpoint, which takes the whole body as one event. The default JSON endpoint expects a different wrapper and does not fit this body.
 
 1. In Splunk, create an HTTP Event Collector token. Note the URL Splunk shows for your deployment.
-2. In TenuVault, set **https URL** to the collector URL, ending in `/services/collector/raw`. To have Splunk extract the JSON fields at search time, add `?sourcetype=_json` to the end.
+2. In TenuVault, set **https URL** to the collector URL with the path `/services/collector/raw`, a channel and a source type, for example `https://splunk.example.com:8088/services/collector/raw?channel=<GUID>&sourcetype=_json`. Splunk asks for a channel on raw requests: use any GUID you generate once and keep. `sourcetype=_json` makes Splunk extract the JSON fields at search time.
 3. Set **Secret header name** to `Authorization` and **Secret value** to `Splunk ` followed by the token, for example `Splunk 12345678-1234-1234-1234-123456789012`.
 4. Leave **Sign requests with the secret value (HMAC)** off. Splunk checks the token, not a signature.
 
-If you turned on indexer acknowledgment for the token, Splunk also wants a channel identifier on every request, and TenuVault does not send one. Turn acknowledgment off for this token.
+Turn indexer acknowledgment off for this token. TenuVault does not ask Splunk later whether an event was indexed.
+
+Splunk cuts long events, by default after 10,000 bytes, and a cut event is no longer valid JSON. An alert with twenty changes can be longer. Raise `TRUNCATE` for the source type in `props.conf`, for example to `200000`.
 
 Splunk does not remove duplicates by itself. Delivery from TenuVault is at least once, so search on `eventId` and keep one row per value.
 
 ## Sumo Logic HTTP source
 
-1. In Sumo Logic, add an HTTP Logs and Metrics source to a hosted collector and copy its URL.
+1. In Sumo Logic, add an HTTP Logs and Metrics source to a hosted collector. Choose **Presigned URL** as the authentication and copy the URL. With **Auth Header**, Sumo Logic refuses requests without the header.
 2. In TenuVault, paste that URL into **https URL**. Leave **Secret header name** and **Secret value** empty.
 
 The URL is the credential. Anyone who has it can write to the source, so keep it out of tickets and chat. TenuVault never shows the URL again after you save the channel. Edit the channel and paste a new URL to replace it.
 
-Remove duplicates by `eventId` in your searches.
+Remove duplicates by `eventId` in your searches. Unless you have a field extraction rule, read the field first: `| json "eventId" as eventId`.
 
 ## Elastic Agent
 
-The Elastic Agent **Custom HTTP Endpoint Log** integration accepts a JSON post and stores it as a document.
+The Elastic Agent **Custom HTTP Endpoint Logs** integration accepts a JSON post and stores it as a document.
 
-1. Add the integration to an agent policy. Choose a listen address and port that the internet can reach, and turn on TLS with a certificate that publicly trusted authorities issued, so TenuVault can verify it.
+1. Add the integration to an agent policy. By default it listens on `localhost`, port `8080` and path `/` without TLS. Choose a listen address and port that the computer with TenuVault can reach, and turn on TLS with a certificate that this computer trusts.
 2. Set the integration's secret header and secret value, for example `X-Elastic-Secret` and a long random value.
-3. In TenuVault, set **https URL** to the integration's address. Set **Secret header name** and **Secret value** to the same two values.
+3. In TenuVault, set **https URL** to the integration's address with port and path, for example `https://elastic-agent.example.com:8080/tenuvault`. Set **Secret header name** and **Secret value** to the same two values.
 
 Do not turn on the integration's own HMAC option. TenuVault signs the timestamp and the body together into fixed header names, so the signature does not match what the integration checks.
 
-Remove duplicates by `eventId` in your queries.
+Remove duplicates by `eventId` in your queries. With the default settings, Elastic stores the event under `json`, so the field is `json.eventId`.
 
 ## What each event contains
 
@@ -66,21 +68,26 @@ Every post is one JSON object on a single line.
 | `occurredAt` | ISO 8601 time of the event |
 | `title`, `summary` | Short text |
 | `details` | List of `{ label, value }` pairs |
-| `items` | List of changed items with `title` and optional `detail`, `actor`, `at` and `change` |
+| `items` | List of changed items with `title` and optional `detail`, `actor`, `at` and `change`. `actor` is only there if the channel includes who made a change, which is off for new webhooks |
 | `moreCount` | How many more items there were than the list holds |
 | `source` | `desktop` or `azure-watcher` |
 | `test` | `true` only on a test delivery |
 
-An event holds at most 20 items and 20 details, with limited text lengths, so one request stays well under 1 MB.
+An event holds at most 20 items and 20 details, with limited text lengths. Twenty changes with a few settings each come to about 10 KB, and the largest possible event stays under 250 KB.
 
 ## If a delivery fails
 
-Open the **Deliveries** tab. It shows the HTTP status the destination answered with and, after a retry, the number of attempts. TenuVault tries up to five times in total with growing pauses, and gives up at once on a client error such as `401` or `403`, which means the token or header is wrong. Select **Retry** after you fix the channel.
+A failed **Send test** shows its result on the channel under **Channels**. It is tried once. Fix the channel and select **Send test** again.
 
+Alerts from the desktop app are listed under **Deliveries** with their attempts and the last error, which names the HTTP status. TenuVault tries an alert up to five times with growing pauses when the destination does not answer, times out or returns a server error. A `429` answer only delays it and does not count. Other client errors such as `401` or `403` end it at once, because the token or header is wrong. Select **Retry** after you fix the channel.
+
+Alerts from the Azure watcher are not listed there. Its status on the **Alerts** page and the job output in Azure Automation show failed deliveries.
+
+* `400` with `Data channel is missing` from Splunk: add `channel=<GUID>` to the URL.
 * `401` or `403` from Splunk: the token is wrong, disabled, or the **Secret value** is missing the `Splunk ` prefix.
 * `404` from Splunk: the path is wrong. It must end in `/services/collector/raw`.
-* A certificate error: the receiver's certificate must be valid for the host name you entered and issued by a publicly trusted authority.
+* A certificate error: the receiver's certificate must be valid for the host name you entered and issued by an authority the sender trusts. The desktop app uses the certificates of the operating system. The Azure watcher needs a publicly trusted certificate.
 
 ## Other SIEMs
 
-For a SIEM that accepts an HTTPS post with a static header, the same fields apply: public address, header name and value. If it expects another body format, such as CEF or LEEF over syslog, put a receiver in front that maps the event and keeps `eventId` and `occurredAt`. Return a success status only after the event was accepted.
+For a SIEM that accepts an HTTPS post with a static header, the same fields apply: address, header name and value. If it expects another body format, such as CEF or LEEF over syslog, put a receiver in front that maps the event and keeps `eventId` and `occurredAt`. Return a success status only after the event was accepted.

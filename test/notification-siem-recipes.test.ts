@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 import { routes } from "../src/main/features/notifications"
 import { buildEnvelope, canonicalJson } from "../src/shared/notifications/envelope"
 import { validateHeader, validateWebhookUrl } from "../src/main/features/health-review/rules"
-import { signBody } from "../src/main/features/notifications/service"
+import { emit, signBody } from "../src/main/features/notifications/service"
 import { call, fakeDeps, TENANT_A } from "./feature-helpers"
 
 /**
@@ -28,73 +28,71 @@ function world() {
   return { deps, routes: routes(deps), posts }
 }
 
-async function sendTest(extra: Record<string, unknown>) {
+/** One request as it leaves the app, with everything a recipe relies on. */
+function request({ url, init }: { url: string; init: RequestInit }) {
+  const body = String(init.body)
+  return {
+    url,
+    method: init.method,
+    redirect: init.redirect,
+    headers: Object.fromEntries(Object.entries(init.headers as Record<string, string>).map(([name, value]) => [name.toLowerCase(), value])),
+    lines: body.split(/\r\n|\r|\n/).length,
+    event: JSON.parse(body),
+  }
+}
+
+/** The channel of a recipe, its test request and a real alert delivered through the outbox. */
+async function send(extra: Record<string, unknown>) {
   const w = world()
   const created = await call(w.routes, PATH, { tenantId: TENANT_A, action: "add-channel", kind: "webhook", ...extra })
   expect(created.status).toBe(200)
   const tested = await call(w.routes, PATH, { tenantId: TENANT_A, action: "test-channel", channelId: created.body.channel.id })
-  expect(tested.status).toBe(200)
   expect(tested.body.delivery.ok).toBe(true)
-  expect(w.posts).toHaveLength(1)
-  const post = w.posts[0]!
-  return { post, channel: created.body.channel, headers: post.init.headers as Record<string, string>, body: String(post.init.body) }
+  const alert = buildEnvelope({ type: "backup.failed", severity: "critical", tenantId: TENANT_A, tenantName: "Contoso", occurredAt: NOW.toISOString(), naturalKey: "backup-2026-11-30", title: "Backup failed", summary: "The backup stopped.", details: [{ label: "Result", value: "Failed" }], source: "desktop" })
+  expect(await emit(w.deps, TENANT_A, alert, { channelIds: [created.body.channel.id] })).toBe(1)
+  expect(w.posts).toHaveLength(2)
+  return { channel: created.body.channel, test: request(w.posts[0]!), alert: request(w.posts[1]!), body: String(w.posts[1]!.init.body), envelope: alert }
 }
 
+/** The whole expected request of a recipe. Anything added, dropped or renamed fails here. */
+const expected = (url: string, headers: Record<string, string>, event: { eventId: string }) => ({
+  url, method: "POST", redirect: "error", lines: 1, event,
+  headers: { "content-type": "application/json", "x-tenuvault-event-id": event.eventId, ...headers },
+})
+const TEST_EVENT = { schema: "tenuvault.notification/v1", type: "test", test: true, source: "desktop", tenant: expect.objectContaining({ id: TENANT_A }) }
+
 describe("SIEM recipes on the existing webhook channel", () => {
-  it("Splunk HEC raw endpoint: Authorization header, one-line JSON body, token and query string kept", async () => {
-    const url = "https://http-inputs-example.splunkcloud.com/services/collector/raw?sourcetype=_json"
-    const { post, headers, body, channel } = await sendTest({ url, headerName: "Authorization", headerValue: "Splunk 00000000-0000-4000-8000-000000000000" })
-    expect(post.url).toBe(url)
-    expect(post.init.method).toBe("POST")
-    expect(post.init.redirect).toBe("error")
-    expect(headers.Authorization).toBe("Splunk 00000000-0000-4000-8000-000000000000")
-    expect(headers["content-type"]).toBe("application/json")
-    // /services/collector/raw takes the body as the event; one line keeps it one event.
-    expect(body).not.toMatch(/[\r\n]/)
-    expect(JSON.parse(body)).toMatchObject({ schema: "tenuvault.notification/v1", type: "test", test: true, source: "desktop" })
-    expect(JSON.stringify(channel)).not.toContain("00000000-0000-4000-8000-000000000000")
-    expect(JSON.stringify(channel)).not.toContain("sourcetype")
-    // The recipe says to leave signing off: Splunk gets the token header and no signature headers.
-    expect(headers["x-tenuvault-signature"]).toBeUndefined()
-    expect(headers["x-tenuvault-timestamp"]).toBeUndefined()
+  it.each([
+    ["Splunk HEC raw endpoint", "https://splunk.example.com:8088/services/collector/raw?channel=11111111-2222-4333-8444-555555555555&sourcetype=_json", "Authorization", "Splunk 00000000-0000-4000-8000-000000000000"],
+    ["Sumo Logic presigned URL", "https://collectors.us2.sumologic.com/receiver/v1/http/EXAMPLETOKENEXAMPLETOKEN", undefined, undefined],
+    ["Elastic Agent custom HTTP endpoint", "https://elastic-agent.example.com:8080/tenuvault", "X-Elastic-Secret", "shared-secret"],
+  ])("%s: the exact request of a test and of an alert", async (_name, url, headerName, headerValue) => {
+    const sent = await send({ url, headerName, headerValue })
+    const secret: Record<string, string> = headerName ? { [headerName.toLowerCase()]: headerValue! } : {}
+    expect(sent.alert).toEqual(expected(url, secret, sent.envelope))
+    expect(sent.test).toEqual(expected(url, secret, { ...sent.test.event, eventId: expect.any(String) }))
+    expect(sent.test.event).toMatchObject(TEST_EVENT)
+    // The saved channel never shows the token, the path or the query.
+    const shown = JSON.stringify(sent.channel)
+    expect(shown).not.toContain(new URL(url).pathname)
+    if (headerValue) expect(shown).not.toContain(headerValue)
   })
 
-  it("Sumo Logic HTTP source: the URL is the credential and no header is needed", async () => {
-    const url = "https://collectors.us2.sumologic.com/receiver/v1/http/EXAMPLETOKENEXAMPLETOKEN"
-    const { post, headers, body, channel } = await sendTest({ url })
-    expect(post.url).toBe(url)
-    expect(Object.keys(headers).filter((name) => !name.startsWith("x-tenuvault-") && name !== "content-type")).toEqual([])
-    expect(JSON.parse(body).schema).toBe("tenuvault.notification/v1")
-    // The saved channel view never shows the secret path.
-    expect(JSON.stringify(channel)).not.toContain("EXAMPLETOKEN")
-    expect(channel.urlHost).toBe("collectors.us2.sumologic.com")
-  })
-
-  it("Elastic Agent custom HTTP endpoint: a static secret header, signing off the wire", async () => {
-    const url = "https://agent.example.test:8080/tenuvault"
-    const secretHeader = await sendTest({ url, headerName: "X-Elastic-Secret", headerValue: "shared-secret" })
-    expect(secretHeader.headers["X-Elastic-Secret"]).toBe("shared-secret")
-    expect(secretHeader.headers["x-tenuvault-signature"]).toBeUndefined()
-
-    // Signing with no header name keeps the shared secret off the wire (docs: "Sign requests").
-    const signed = await sendTest({ url, headerValue: "shared-secret", signRequests: true })
-    expect(Object.values(signed.headers)).not.toContain("shared-secret")
-    const timestamp = Number(signed.headers["x-tenuvault-timestamp"])
-    expect(signed.headers["x-tenuvault-signature"]).toBe(signBody("shared-secret", timestamp, signed.body))
-
-    // Signing never puts the secret on the wire, so it wins over a header name (docs: "Do not turn on HMAC").
-    const both = await sendTest({ url, headerName: "X-Elastic-Secret", headerValue: "shared-secret", signRequests: true })
-    expect(Object.values(both.headers)).not.toContain("shared-secret")
-    expect(both.headers["x-tenuvault-signature"]).toMatch(/^[0-9a-f]{64}$/)
+  it("signing sends the signature instead of the secret, so the recipes leave it off", async () => {
+    const url = "https://elastic-agent.example.com:8080/tenuvault"
+    // Signing never puts the secret on the wire, so it also wins over a header name.
+    for (const headerName of [undefined, "X-Elastic-Secret"]) {
+      const { alert, body, envelope } = await send({ url, headerName, headerValue: "shared-secret", signRequests: true })
+      const timestamp = String(Math.floor(NOW.getTime() / 1000))
+      expect(alert).toEqual(expected(url, { "x-tenuvault-timestamp": timestamp, "x-tenuvault-signature": signBody("shared-secret", Number(timestamp), body) }, envelope))
+    }
   })
 
   it("signs the timestamp, a dot and the raw body with HMAC-SHA256 (known vector)", () => {
     expect(signBody("shared-secret", 1796000000, '{"a":1}')).toBe("592f26f069439c3b57d5d60b766aad889ddfa6d3830f19f8bc1039968c1a7cb5")
   })
 
-  it("sends the event id header matching the body, and the id is stable for the same event", async () => {
-    const one = await sendTest({ url: "https://hooks.example.test/a", headerName: "Authorization", headerValue: "Splunk x" })
-    expect(one.headers["x-tenuvault-event-id"]).toBe(JSON.parse(one.body).eventId)
+  it("keeps the event id for the same event", () => {
     const make = () => buildEnvelope({ type: "backup.failed", severity: "critical", tenantId: TENANT_A, occurredAt: NOW.toISOString(), naturalKey: "backup-2026-11-30", title: "t", summary: "s", source: "desktop" })
     expect(make().eventId).toBe(make().eventId)
   })
@@ -121,8 +119,8 @@ describe("SIEM recipes on the existing webhook channel", () => {
     }
   })
 
-  it("keeps a worst-case event under 1 MB", () => {
-    const long = (n: number) => "é".repeat(n)
+  it("keeps a worst-case event under the 250 KB the page names", () => {
+    const long = (n: number) => "語".repeat(n)
     const envelope = buildEnvelope({
       type: "intune.change",
       severity: "warning",
@@ -143,9 +141,7 @@ describe("SIEM recipes on the existing webhook channel", () => {
       source: "desktop",
     })
     const bytes = Buffer.byteLength(canonicalJson(envelope))
-    // Splunk Cloud publishes no limit (keep batches under 1 MB); Sumo recommends 100 KB to 1 MB per request.
-    // The caps in envelope.ts count characters, so 3-byte characters could add about half again; still far below 1 MB.
-    expect(bytes).toBeLessThan(1_000_000)
+    expect(bytes).toBeLessThan(250_000)
     expect(envelope.items).toHaveLength(20)
     expect(envelope.details).toHaveLength(20)
   })

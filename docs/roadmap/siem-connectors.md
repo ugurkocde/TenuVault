@@ -6,7 +6,7 @@ Research and decision record, 2026-11-30. Customers asked for outbound connector
 
 * Go, kept small. One event model, delivered through the existing webhook channel and a native syslog channel. No per-vendor native connectors.
 * Tier: Pro, the same gate as alerts (`notifications`). MSP already has "Copy to other tenants".
-* Microsoft Sentinel: out of the build. The existing webhook plus Logic App recipe (PR #384) is the supported path. A lab spike answers whether a direct desktop path is possible (result below). Nothing is built for it.
+* Microsoft Sentinel: out of the build. A recipe with the existing webhook and a Logic App was drafted (PR #384) but not published, so there is no supported path today. A lab spike answers whether a direct desktop path is possible (result below). Nothing is built for it.
 * "HP" in the request is read as HPE ArcSight, now OpenText, which is a SIEM. HP Connect and HP Sure Admin are Intune content to back up, not connector targets.
 
 ## Phases
@@ -22,7 +22,7 @@ Every phase is one pull request. Phase 2 reuses the Phase 1 formatter and adds L
 ## What TenuVault already sends
 
 * Webhook channel with the `tenuvault.notification/v1` event, optional static header, optional HMAC signing, at least once delivery with retries and a stable `eventId`. Code: `src/shared/notifications/envelope.ts`, `src/main/features/notifications/service.ts`.
-* The same event from the Azure watcher while the computer is off.
+* The same event format from the Azure watcher while the computer is off, for Intune and Conditional Access changes, cloud backup results and missed backups.
 * Audit log (TenuVault's own history), drift results, JSON and CSV exports, Teams cards and email.
 
 Limits that stay: webhook addresses must be public https, the desktop app only sends while it runs, and the event never carries policy content or setting values. The Azure watcher signs requests with HMAC but cannot send a fixed secret header, so header-based recipes (Splunk, Elastic Agent) work from the desktop only.
@@ -61,7 +61,7 @@ What the lab tenant shows (Microsoft Graph, read only):
 
 What this means: a token for the audience with the `AMA.Ingest` scope is the only delegated option an app registration can ask for. Its description points at agents, not at third party apps. Whether the ingestion endpoint accepts it for a signed-in admin who holds the role is not documented.
 
-Not done: the end to end token test. It needs a data collection rule and a role assignment in a lab subscription and an interactive admin sign-in through a public client, which cannot run unattended. The lab has a Log Analytics workspace but no data collection rule. Until that test passes, treat direct desktop delivery to Sentinel as unproven and keep the relay recipe as the supported path.
+Not done: the end to end token test. It needs a data collection rule and a role assignment in a lab subscription and an interactive admin sign-in through a public client, which cannot run unattended. The lab has a Log Analytics workspace but no data collection rule. Until that test passes, treat direct desktop delivery to Sentinel as unproven. A relay such as a Logic App is the likely path.
 
 ## Open items
 
