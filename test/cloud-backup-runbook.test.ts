@@ -1129,10 +1129,17 @@ describe("Secondary cloud backup copies", () => {
 
   it.runIf(Boolean(pwsh))("validates the target and assigns the same managed identity to the secondary container across subscriptions", () => {
     const script = fileURLToPath(new URL("./fixtures/cloud-backup/setup-upgrade.ps1", import.meta.url))
-    type Setup = { scenario: string; error: string | null; actions: string[]; assignment: object | null; subscriptionAfter: string; saved: string; writes: string[]; output: string[]; assignmentAttempts: number; secondaryPrincipals: string[] }
+    type Setup = { scenario: string; error: string | null; actions: string[]; assignment: object | null; subscriptionAfter: string; saved: string; writes: string[]; output: string[]; assignmentAttempts: number; secondaryPrincipals: string[]; copyRole: { id: string; roleName: string; assignableScopes: string[]; permissions: Array<{ actions: string[]; dataActions: string[] }> } | null }
     const rows = execFileSync(pwsh!, ["-NoProfile", "-File", script, "-SecondaryCopyTests"], { encoding: "utf8", timeout: 60_000 })
       .trim().split(/\r?\n/).map((line) => JSON.parse(line) as Setup)
     const run = (name: string) => rows.find((row) => row.scenario === name)!
+    const copyRole = run("default").copyRole!
+    // Create and read only: the backup identity can neither overwrite nor delete the copies.
+    expect(copyRole.permissions).toEqual([{ actions: [], notActions: [], notDataActions: [], dataActions: [
+      "Microsoft.Storage/storageAccounts/blobServices/containers/blobs/read",
+      "Microsoft.Storage/storageAccounts/blobServices/containers/blobs/add/action",
+    ] }])
+    expect(copyRole.assignableScopes).toEqual(["/subscriptions/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/resourceGroups/rg-copy"])
     for (const [name, container] of [["default", "intune-backups"], ["custom", "backup-copies"]] as const) {
       const row = run(name)
       expect(row.error).toBeNull()
@@ -1140,10 +1147,10 @@ describe("Secondary cloud backup copies", () => {
         Subscription: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
         ObjectId: "00000000-0000-0000-0000-00000000aaaa", ObjectType: "ServicePrincipal",
         Scope: `/subscriptions/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/resourceGroups/rg-copy/providers/Microsoft.Storage/storageAccounts/stcontosorecovery/blobServices/default/containers/${container}`,
-        RoleDefinitionId: "existing-writer-role",
+        RoleDefinitionId: copyRole.id,
       })
       expect(row.actions).toContain(`create ${container} with access None`)
-      expect(row.actions).toContain("extend writer")
+      expect(row.actions).toContain("create copy role")
       expect(row.saved).toBe((row.assignment as { Scope: string }).Scope)
       expect(parseCloudSetup(row.output.join("\n"))).toMatchObject({ secondaryStorageAccount: "stcontosorecovery", secondaryContainer: container })
     }
@@ -1156,12 +1163,12 @@ describe("Secondary cloud backup copies", () => {
     expect(run("denied")).toMatchObject({ error: expect.stringContaining("-AllowSecondaryDeleteRole"), assignment: null })
     expect(run("denied").writes).not.toContain("TenuVaultSecondaryStorage-11111111")
     expect(run("fallback").assignment).toMatchObject({ RoleDefinitionId: "ba92f5b4-2d11-453d-a403-e96b0029c9fe" })
-    expect(run("fallback").output.join("\n")).toContain("This role can delete blobs")
+    expect(run("fallback").output.join("\n")).toContain("This role can overwrite and delete blobs")
     for (const name of ["fallback-omitted", "fallback-rerun"]) {
       expect(run(name).error).toBeNull()
       expect(run(name).output.join("\n")).toContain("Remove-AzRoleAssignment -ObjectId '00000000-0000-0000-0000-00000000aaaa' -RoleDefinitionId 'ba92f5b4-2d11-453d-a403-e96b0029c9fe'")
     }
-    expect(run("fallback-rerun").assignment).toMatchObject({ RoleDefinitionId: "existing-writer-role" })
+    expect(run("fallback-rerun").assignment).toMatchObject({ RoleDefinitionId: copyRole.id })
     // A hybrid worker can supply the token of another identity, so both get access.
     expect(run("two-identities")).toMatchObject({ error: null, secondaryPrincipals: ["00000000-0000-0000-0000-00000000aaaa", "00000000-0000-0000-0000-00000000bbbb"] })
     expect(run("propagation")).toMatchObject({ error: null, assignmentAttempts: 3 })
@@ -1169,7 +1176,9 @@ describe("Secondary cloud backup copies", () => {
     expect(run("missing-role-definition-write")).toMatchObject({ error: expect.stringContaining("Missing: Microsoft.Authorization/roleDefinitions/write"), assignment: null, actions: [] })
     expect(run("container-forbidden")).toMatchObject({ error: "Forbidden reading secondary container", assignment: null })
     expect(run("container-forbidden").actions).not.toContain("create intune-backups with access None")
-    expect(run("unexpected")).toMatchObject({ error: "Temporary network error", assignment: null })
+    expect(run("unexpected")).toMatchObject({ error: "The TenuVault Copy Writer role could not be created (Azure status 500).", assignment: null })
+    expect(run("public-container")).toMatchObject({ error: expect.stringContaining("allows anonymous access"), assignment: null })
+    expect(run("public-container").writes).not.toContain("TenuVaultSecondaryStorage-11111111")
     for (const name of ["bad-id", "bad-container", "container-only", "same-account", "different-tenant"]) {
       expect(run(name)).toMatchObject({ error: expect.any(String), assignment: null, actions: [] })
     }

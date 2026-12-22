@@ -214,12 +214,14 @@ function Get-AzRoleDefinition {
     if ($Name -eq $writerRoleName) {
         $assignableScopes = [System.Collections.Generic.List[string]]::new()
         $assignableScopes.Add($storageGroupScope)
-        if ($script:secondaryRoleScope) { $assignableScopes.Add($script:secondaryRoleScope) }
         return @{ Id = "existing-writer-role"; AssignableScopes = $assignableScopes; Actions = @(); DataActions = @(
             "Microsoft.Storage/storageAccounts/blobServices/containers/blobs/read",
             "Microsoft.Storage/storageAccounts/blobServices/containers/blobs/write",
             "Microsoft.Storage/storageAccounts/blobServices/containers/blobs/add/action"
         ) }
+    }
+    if ($script:copyRole -and $Name -eq $script:copyRole.roleName) {
+        return @{ Id = $script:copyRole.id; Name = $Name; Actions = @(); DataActions = @($script:copyRole.permissions[0].dataActions) }
     }
 }
 function Get-AzRoleAssignment {
@@ -253,6 +255,15 @@ function Invoke-AzRestMethod {
         return @{ StatusCode = 200; Content = '{"value":[{"actions":["*"],"notActions":["Microsoft.Authorization/roleDefinitions/write"]}]}' }
     }
     if ($Method -eq "Get") { return @{ StatusCode = 200; Content = '{"value":[{"actions":["*"],"notActions":[]}]}' } }
+    if ($SecondaryCopyTests -and $Method -eq "Put" -and $Path -match '/rg-copy/.*/roleDefinitions/([0-9a-f-]{36})') {
+        $id = $Matches[1]
+        if ($script:secondaryScenario -in @("denied", "fallback")) { return @{ StatusCode = 403 } }
+        if ($script:secondaryScenario -eq "unexpected") { return @{ StatusCode = 500 } }
+        $script:copyRole = ($Payload | ConvertFrom-Json).properties
+        $script:copyRole | Add-Member id $id
+        $script:actions.Add("create copy role")
+        return @{ StatusCode = 201 }
+    }
     if ($Path -match '/roleDefinitions/' -and $script:auditFailure -eq "role-definition") { return @{ StatusCode = 403 } }
     if ($Path -match '/roleAssignments/' -and $script:auditFailure -eq "role-assignment") { return @{ StatusCode = 403 } }
     if ($RbacQuota -and $Path -match '/audit-logs/.*/roleAssignments/') { Add-MockedRoleAssignment "audit-logs" }
@@ -339,7 +350,7 @@ if ($SecondaryCopyTests) {
         param($ResourceGroupName, $StorageAccountName, $Name, $ErrorAction)
         if ($script:secondaryScenario -eq "container-forbidden") { throw "Forbidden reading secondary container" }
         if (-not $script:secondaryContainerCreated) { throw [ResourceNotFoundException]::new("Secondary container not found") }
-        return @{ Name = $Name }
+        return @{ Name = $Name; PublicAccess = $(if ($script:secondaryScenario -eq "public-container") { "Blob" } else { "None" }) }
     }
     function New-AzRmStorageContainer {
         param($ResourceGroupName, $StorageAccountName, $Name, $PublicAccess, $ErrorAction)
@@ -350,20 +361,12 @@ if ($SecondaryCopyTests) {
         param($Seconds)
         $script:actions.Add("retry after ${Seconds}s")
     }
-    function Set-AzRoleDefinition {
-        [CmdletBinding()]
-        param($Role)
-        if ($script:secondaryScenario -in @("denied", "fallback")) { throw "AuthorizationFailed" }
-        if ($script:secondaryScenario -eq "unexpected") { throw "Temporary network error" }
-        $script:secondaryRoleScope = $Role.AssignableScopes[-1]
-        $script:actions.Add("extend writer")
-    }
-    foreach ($scenario in "default", "custom", "rerun", "omitted", "disable", "denied", "fallback", "fallback-omitted", "fallback-rerun", "propagation", "missing-role-definition-write", "container-forbidden", "unexpected", "bad-id", "bad-container", "container-only", "same-account", "different-tenant", "two-identities") {
+    foreach ($scenario in "default", "custom", "rerun", "omitted", "disable", "denied", "fallback", "fallback-omitted", "fallback-rerun", "propagation", "missing-role-definition-write", "container-forbidden", "unexpected", "bad-id", "bad-container", "container-only", "same-account", "different-tenant", "two-identities", "public-container") {
         if ($scenario -notin @("rerun", "omitted", "disable", "fallback-omitted", "fallback-rerun")) {
             Reset-OldSetup
             $script:secondaryAssignment = $null
-            $script:secondaryRoleScope = $null
-            $script:secondaryContainerCreated = $false
+            $script:copyRole = $null
+            $script:secondaryContainerCreated = $scenario -eq "public-container"
         }
         $script:actions.Clear()
         $script:variableWrites.Clear()
@@ -377,7 +380,6 @@ if ($SecondaryCopyTests) {
             { $_ -in @("custom", "rerun") } { $arguments.SecondaryContainerName = "backup-copies" }
             { $_ -in @("omitted", "fallback-omitted") } { $arguments.Remove("SecondaryStorageAccountId") }
             "fallback" { $arguments.AllowSecondaryDeleteRole = $true }
-            "missing-role-definition-write" { $arguments.AllowSecondaryDeleteRole = $true }
             "disable" { $arguments.SecondaryStorageAccountId = "" }
             "bad-id" { $arguments.SecondaryStorageAccountId += "/blobServices/default" }
             "bad-container" { $arguments.SecondaryContainerName = "bad--container" }
@@ -388,7 +390,7 @@ if ($SecondaryCopyTests) {
         $output = @()
         $errorText = $null
         try { $output = @(. $SetupPath @arguments 3>&1 6>&1) } catch { $errorText = $_.Exception.Message }
-        @{ scenario = $scenario; error = $errorText; assignment = $script:secondaryAssignment; secondaryPrincipals = @($script:secondaryPrincipals)
+        @{ scenario = $scenario; error = $errorText; assignment = $script:secondaryAssignment; secondaryPrincipals = @($script:secondaryPrincipals); copyRole = $script:copyRole
            actions = @($script:actions); subscriptionAfter = $script:activeSubscription; assignmentAttempts = $script:secondaryAssignmentAttempts
            saved = $script:variables["TenuVaultSecondaryStorage-$tenantKey"]; writes = @($script:variableWrites)
            output = @($output | ForEach-Object { [string]$_ }) } | ConvertTo-Json -Compress -Depth 5

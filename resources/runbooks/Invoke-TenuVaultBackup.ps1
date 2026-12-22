@@ -706,8 +706,9 @@ function Copy-TvBackupBlob {
         $response = Invoke-TvHttp -Uri $destination.Uri -Token $Context.StorageToken -Method Put -Headers $headers -BodyBytes ([byte[]]@())
     } catch [TvHttpError] {
         # A prior HTTP attempt can commit a data blob before its response is lost. The
-        # destination listing checks that the create-only write left a blob of the right size.
-        if ($VerifyExisting -and $_.Exception.Status -eq 412 -and $_.Exception.Message -ceq "HTTP 412 ConditionNotMet") { return }
+        # destination listing checks that the create-only write left a blob of the right size. An
+        # identity that may only create blobs gets 403 for one that is already there.
+        if ($VerifyExisting -and $_.Exception.Message -cin @("HTTP 412 ConditionNotMet", "HTTP 403 UnauthorizedBlobOverwrite")) { return }
         throw
     }
     if ($response.Status -ne 201) { throw "Azure did not confirm the synchronous blob copy." }
