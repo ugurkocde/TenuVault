@@ -167,7 +167,7 @@ It only works from this computer. TenuVault sends while it runs here, and only t
 
 To add one, open **Channels**, choose **Add channel** and pick **Syslog over TLS (SIEM collector)**:
 
-* **Host** and **Port**: the collector's DNS name or IP address, and its TLS syslog port, 6514 by default. Use the name in the collector's certificate.
+* **Host** and **Port**: the collector's DNS name or IP address, and its TLS syslog port, 6514 by default. Use the name in the collector's certificate. If the name has several addresses, TenuVault connects to the first one it gets, IPv4 before IPv6, and does not try the others.
 * **Format**: CEF (ArcSight and most SIEMs), LEEF 1.0 or LEEF 2.0 (QRadar).
 * **Facility**: local0 (16) by default. The syslog severity follows the event: info is 6, warning is 4, critical is 2.
 * **App name**: `TenuVault` by default, sent as the APP-NAME of every message so the collector can filter on it.
