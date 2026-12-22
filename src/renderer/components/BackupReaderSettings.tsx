@@ -235,7 +235,7 @@ export function BackupReaderSettings() {
               {!!state?.auditPending && <p role="status">{ui("settings.auditPendingBackupAuditEvent", { auditPending: state.auditPending })}</p>}
               {reader.lastTest?.storage === false && (
                 <div className="pt-1">
-                  <code className="block break-all rounded-lg bg-secondary px-3 py-2 font-mono text-xs">{readerStorageCommand(storageAccountName, reader.clientId)}</code>
+                  <code className="block break-words rounded-lg bg-secondary px-3 py-2 font-mono text-xs">{readerStorageCommand(storageAccountName, reader.clientId)}</code>
                   <Button className="mt-2" variant="outline" size="sm" onClick={() => void copy("azure-request", readerAzureRequest(readerStorageCommand(storageAccountName, reader.clientId), storageAccountName))}>
                     {copied === "azure-request" ? <Check className="mr-2 h-4 w-4" /> : <Copy className="mr-2 h-4 w-4" />}{copied === "azure-request" ? ui("common.copied") : ui("settings.copyRequestForYourAzure")}
                   </Button>
@@ -278,7 +278,7 @@ export function BackupReaderSettings() {
             <li>
               <p className="font-medium">{ui("settings.yourEntraAdministratorAssignsThe")}</p>
               <p className="mt-1 text-xs">{reader.userAssigned ? ui("settings.tenuvaultFoundTheUserAssigned") : ui("settings.tenuvaultFoundThisComputersIdentity")}</p>
-              <code className="mt-2 block break-all rounded-lg bg-secondary px-3 py-2 font-mono text-xs">{command}</code>
+              <code className="mt-2 block break-words rounded-lg bg-secondary px-3 py-2 font-mono text-xs">{command}</code>
               <div className="mt-2 flex flex-wrap gap-2">
                 <Button variant="outline" size="sm" onClick={() => void copyScript()}>
                   {copied === "script" ? <Check className="mr-2 h-4 w-4" /> : <Copy className="mr-2 h-4 w-4" />}{copied === "script" ? ui("common.copied") : ui("common.copySetupScript")}
@@ -289,7 +289,7 @@ export function BackupReaderSettings() {
               </div>
               {storageAccountName && <>
                 <p className="mt-3 text-xs"><UiText id="settings.backupsGoToAzureStorageAccount" values={{ storageAccountName }} components={{ span: <span className="font-mono" /> }} /></p>
-                <code className="mt-2 block break-all rounded-lg bg-secondary px-3 py-2 font-mono text-xs">{readerStorageCommand(storageAccountName, reader.clientId)}</code>
+                <code className="mt-2 block break-words rounded-lg bg-secondary px-3 py-2 font-mono text-xs">{readerStorageCommand(storageAccountName, reader.clientId)}</code>
               </>}
             </li>
             <li>
@@ -323,7 +323,7 @@ export function BackupReaderSettings() {
             <li>
               <p className="font-medium">{ui("settings.yourEntraAdministratorRunsThe")}</p>
               <p className="mt-1 text-xs">{ui("settings.aGlobalAdministratorOrPrivileged")}</p>
-              <code className="mt-2 block break-all rounded-lg bg-secondary px-3 py-2 font-mono text-xs">{command}</code>
+              <code className="mt-2 block break-words rounded-lg bg-secondary px-3 py-2 font-mono text-xs">{command}</code>
               <div className="mt-2 flex flex-wrap gap-2">
                 <Button variant="outline" size="sm" onClick={() => void copyScript()}>
                   {copied === "script" ? <Check className="mr-2 h-4 w-4" /> : <Copy className="mr-2 h-4 w-4" />}{copied === "script" ? ui("common.copied") : ui("common.copySetupScript")}
@@ -341,7 +341,7 @@ export function BackupReaderSettings() {
               {storageAccountName ? (
                 <div className="mt-3">
                   <p className="text-xs"><UiText id="settings.backupsGoToAzureStorage" values={{ storageAccountName }} components={{ span: <span className="font-mono" /> }} /></p>
-                  <code className="mt-2 block break-all rounded-lg bg-secondary px-3 py-2 font-mono text-xs">{readerStorageCommand(storageAccountName, reader.clientId || appId)}</code>
+                  <code className="mt-2 block break-words rounded-lg bg-secondary px-3 py-2 font-mono text-xs">{readerStorageCommand(storageAccountName, reader.clientId || appId)}</code>
                   <Button className="mt-2" variant="ghost" size="sm" onClick={() => void copy("azure-request", readerAzureRequest(readerStorageCommand(storageAccountName, reader.clientId || appId), storageAccountName))}>
                     {copied === "azure-request" ? <Check className="mr-2 h-4 w-4" /> : <Copy className="mr-2 h-4 w-4" />}{copied === "azure-request" ? ui("common.copied") : ui("settings.copyRequestForYourAzure")}
                   </Button>
