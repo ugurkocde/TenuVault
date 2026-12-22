@@ -1,0 +1,279 @@
+import * as fs from "node:fs"
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { LockedStoreError, OsCrypt, OsFile, OsStore, type AsyncSafeStorage } from "../src/main/storage/os-store"
+import { SecureStore, UnreadableStoreError } from "../src/main/storage/secure-store"
+
+vi.mock("node:fs", { spy: true })
+
+/** What `encryptString` and `decryptString` did in earlier versions, on the same file format as the asynchronous methods. */
+const earlier = {
+  encrypt: (text: string) => Buffer.concat([Buffer.from("v10"), Buffer.from(text).map((byte) => byte ^ 7)]),
+  decrypt: (data: Buffer) => {
+    if (data.subarray(0, 3).toString() !== "v10") throw new Error("Ciphertext does not appear to be encrypted.")
+    return Buffer.from(data.subarray(3).map((byte) => byte ^ 7)).toString()
+  },
+}
+const safeStorage = {
+  encryptStringAsync: async (text) => earlier.encrypt(text),
+  decryptStringAsync: async (data) => ({ result: earlier.decrypt(data), shouldReEncrypt: false }),
+} satisfies AsyncSafeStorage
+
+let root: string, file: string
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), "tv-os-store-"))
+  file = join(root, "app-state.bin")
+})
+afterEach(() => {
+  vi.restoreAllMocks()
+  rmSync(root, { recursive: true, force: true })
+})
+
+/** A new start of the app: another key, nothing in memory. */
+async function start(storage: AsyncSafeStorage = safeStorage): Promise<OsStore> {
+  const store = new OsStore(file, await OsCrypt.create(storage))
+  await store.unlock()
+  return store
+}
+const settled = () => vi.waitFor(() => expect(existsSync(`${file}.pending`)).toBe(false))
+const earlierVersion = () => new SecureStore(file, earlier)
+
+describe("OsStore", () => {
+  it("reads what earlier versions saved and saves what they can read", async () => {
+    earlierVersion().set("backup.keyring", "key")
+    const store = await start()
+    expect(store.get("backup.keyring")).toBe("key")
+    store.set("license.key", "TV1.abc")
+    await settled()
+    expect(readdirSync(root)).toEqual(["app-state.bin"])
+    expect(earlierVersion().get("backup.keyring")).toBe("key")
+    expect(earlierVersion().get("license.key")).toBe("TV1.abc")
+  })
+
+  it("replaces the store file within the same turn of the event loop", async () => {
+    const store = await start()
+    store.set("a", "1")
+    await new Promise(setImmediate)
+    expect(earlierVersion().get("a")).toBe("1")
+    expect(readdirSync(root)).toEqual(["app-state.bin"])
+  })
+
+  it("has a value on disk when set returns, without readable text", async () => {
+    earlierVersion().set("backup.keyring", "key")
+    const before = readFileSync(file)
+    const store = await start()
+    store.set("restore.journal", "group-was-created")
+    // The app ends here: safeStorage never answered.
+    expect(readFileSync(file)).toEqual(before)
+    const pending = readFileSync(`${file}.pending`)
+    expect(pending.toString("latin1")).not.toContain("group-was-created")
+    const crash = mkdtempSync(join(tmpdir(), "tv-os-store-crash-"))
+    writeFileSync(join(crash, "app-state.bin"), before)
+    writeFileSync(join(crash, "app-state.bin.pending"), pending)
+    await settled()
+    const other = file
+    file = join(crash, "app-state.bin")
+    try {
+      const recovered = await start()
+      expect(recovered.get("restore.journal")).toBe("group-was-created")
+      expect(recovered.get("backup.keyring")).toBe("key")
+      expect(readdirSync(crash)).toEqual(["app-state.bin"])
+      expect(earlierVersion().get("restore.journal")).toBe("group-was-created")
+    } finally {
+      file = other
+      rmSync(crash, { recursive: true, force: true })
+    }
+  })
+
+  it("recovers the first save of a new install", async () => {
+    const store = await start({ ...safeStorage, encryptStringAsync: neverAfter(1) })
+    store.set("a", "1")
+    expect(readdirSync(root)).toEqual(["app-state.bin.pending"])
+    expect((await start()).get("a")).toBe("1")
+  })
+
+  it("keeps the newest of several saves made before safeStorage answers", async () => {
+    earlierVersion().set("a", "0")
+    const store = await start({ ...safeStorage, encryptStringAsync: neverAfter(1) })
+    store.set("a", "1")
+    store.set("a", "2")
+    store.set("b", "3")
+    const recovered = await start()
+    expect([recovered.get("a"), recovered.get("b")]).toEqual(["2", "3"])
+  })
+
+  it("saves again when a value changes while safeStorage encrypts", async () => {
+    const store = await start()
+    store.set("a", "1")
+    await Promise.resolve()
+    store.set("a", "2")
+    await settled()
+    expect(earlierVersion().get("a")).toBe("2")
+    store.set("a", "3")
+    await settled()
+    expect(earlierVersion().get("a")).toBe("3")
+  })
+
+  it("drops a leftover save when an earlier version saved after it", async () => {
+    earlierVersion().set("a", "0")
+    const store = await start({ ...safeStorage, encryptStringAsync: neverAfter(1) })
+    store.set("a", "from the new version")
+    earlierVersion().set("a", "from the earlier version")
+    expect((await start()).get("a")).toBe("from the earlier version")
+    expect(readdirSync(root)).toEqual(["app-state.bin"])
+  })
+
+  it("drops a leftover save that already reached the store file", async () => {
+    const store = await start()
+    store.set("a", "1")
+    const pending = readFileSync(`${file}.pending`)
+    await settled()
+    store.set("a", "2")
+    await settled()
+    writeFileSync(`${file}.pending`, pending)
+    expect((await start()).get("a")).toBe("2")
+  })
+
+  it("keeps saving, and catches up later, while the store file cannot be replaced", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    earlierVersion().set("a", "0")
+    const store = await start()
+    const { renameSync } = await vi.importActual<typeof fs>("node:fs")
+    let locked = true
+    vi.mocked(fs.renameSync).mockImplementation((from, to) => {
+      if (locked && to === file) throw Object.assign(new Error("in use"), { code: "EPERM" })
+      renameSync(from, to)
+    })
+    store.set("a", "1")
+    await vi.waitFor(() => expect(warn).toHaveBeenCalledTimes(1))
+    expect(store.get("a")).toBe("1")
+    expect(earlierVersion().get("a")).toBe("0")
+    store.set("a", "2")
+    await vi.waitFor(() => expect(warn).toHaveBeenCalledTimes(2))
+    locked = false
+    store.set("b", "3")
+    await settled()
+    expect([earlierVersion().get("a"), earlierVersion().get("b")]).toEqual(["2", "3"])
+  })
+
+  it.skipIf(process.platform === "win32")("refers to the replaced file when only syncing its directory failed", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {})
+    earlierVersion().set("a", "0")
+    const store = await start()
+    const { fsyncSync, fstatSync } = await vi.importActual<typeof fs>("node:fs")
+    let directories = 0
+    vi.mocked(fs.fsyncSync).mockImplementation((handle) => {
+      // The first directory sync belongs to `.pending`, the second to the store file.
+      if (fstatSync(handle).isDirectory() && ++directories === 2) throw Object.assign(new Error("sync failed"), { code: "EIO" })
+      fsyncSync(handle)
+    })
+    store.set("a", "1")
+    await new Promise(setImmediate)
+    expect(earlierVersion().get("a")).toBe("1")
+    expect(existsSync(`${file}.pending`)).toBe(true)
+    store.set("a", "2")
+    const saved = [readFileSync(file), readFileSync(`${file}.pending`)] as const
+    await settled()
+    writeFileSync(file, saved[0])
+    writeFileSync(`${file}.pending`, saved[1])
+    expect((await start()).get("a")).toBe("2")
+  })
+
+  it("leaves everything as it was when a save cannot be written", async () => {
+    const store = await start()
+    store.set("a", "1")
+    await settled()
+    vi.mocked(fs.fsyncSync).mockImplementationOnce(() => { throw new Error("disk full") })
+    expect(() => store.set("a", "2")).toThrow("disk full")
+    expect(store.get("a")).toBe("1")
+    expect(readdirSync(root)).toEqual(["app-state.bin"])
+    expect((await start()).get("a")).toBe("1")
+  })
+
+  it("never changes a store it cannot decrypt, and moves it aside with its last save", async () => {
+    writeFileSync(file, "garbage")
+    const store = new OsStore(file, await OsCrypt.create(safeStorage))
+    await expect(store.unlock()).rejects.toThrow(UnreadableStoreError)
+    expect(() => store.set("a", "1")).toThrow(UnreadableStoreError)
+    expect(readdirSync(root)).toEqual(["app-state.bin"])
+    writeFileSync(`${file}.pending`, "last save")
+    const backup = store.moveAside()
+    expect(readFileSync(backup, "utf8")).toBe("garbage")
+    expect(readFileSync(`${backup}.pending`, "utf8")).toBe("last save")
+    store.set("a", "1")
+    await settled()
+    expect((await start()).get("a")).toBe("1")
+  })
+
+  it("does not offer to start over while the credential store refuses", async () => {
+    earlierVersion().set("a", "1")
+    let refused = false
+    const store = new OsStore(file, await OsCrypt.create({
+      ...safeStorage,
+      decryptStringAsync: async (data) => {
+        if (refused) throw new Error("safeStorage.decryptStringAsync is temporarily unavailable. Please try again.")
+        return safeStorage.decryptStringAsync(data)
+      },
+    }))
+    refused = true
+    const error: unknown = await store.unlock().catch((reason: unknown) => reason)
+    expect(error).toBeInstanceOf(LockedStoreError)
+    expect(error).not.toBeInstanceOf(UnreadableStoreError)
+    expect(earlierVersion().get("a")).toBe("1")
+  })
+
+  it("uses the save before a damaged last one and keeps the damaged file", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    earlierVersion().set("a", "1")
+    const store = await start({ ...safeStorage, encryptStringAsync: neverAfter(1) })
+    store.set("a", "2")
+    const damaged = readFileSync(`${file}.pending`)
+    damaged[damaged.length - 1]! ^= 1
+    writeFileSync(`${file}.pending`, damaged)
+    expect((await start()).get("a")).toBe("1")
+    expect(warn).toHaveBeenCalledTimes(1)
+    expect(readdirSync(root).filter((name) => name.includes(".pending.unreadable-"))).toHaveLength(1)
+  })
+
+  it("encrypts again when safeStorage asks for it", async () => {
+    earlierVersion().set("a", "1")
+    const encryptStringAsync = vi.fn(safeStorage.encryptStringAsync)
+    await start({ encryptStringAsync, decryptStringAsync: async (data) => ({ ...(await safeStorage.decryptStringAsync(data)), shouldReEncrypt: true }) })
+    // Once for the key of this run and once for the store.
+    expect(encryptStringAsync).toHaveBeenCalledTimes(2)
+    expect(earlierVersion().get("a")).toBe("1")
+  })
+
+  it("reports encryption that does not work before anything is opened", async () => {
+    await expect(OsCrypt.create({ ...safeStorage, encryptStringAsync: async () => { throw new Error("refused") } })).rejects.toThrow(LockedStoreError)
+    await expect(OsCrypt.create({ ...safeStorage, decryptStringAsync: async () => ({ result: "other", shouldReEncrypt: false }) })).rejects.toThrow(LockedStoreError)
+  })
+})
+
+it("does not bring back an earlier state when the app ends while a file is removed", async () => {
+  const record = new OsFile(file, await OsCrypt.create(safeStorage))
+  record.save("first")
+  await settled()
+  const crypt = await OsCrypt.create({ ...safeStorage, encryptStringAsync: neverAfter(1) })
+  const stopped = new OsFile(file, crypt)
+  expect(await stopped.read()).toBe("first")
+  stopped.save("second")
+  const { rmSync: remove } = await vi.importActual<typeof fs>("node:fs")
+  let removals = 0
+  vi.mocked(fs.rmSync).mockImplementation((path, options) => {
+    if (removals++) throw new Error("the app ended")
+    remove(path, options)
+  })
+  expect(() => stopped.remove()).toThrow("the app ended")
+  vi.mocked(fs.rmSync).mockImplementation(remove)
+  expect(await new OsFile(file, await OsCrypt.create(safeStorage)).read()).toBeNull()
+  expect(readdirSync(root)).toEqual([])
+})
+
+/** Encrypts `count` times, then never answers again, like an app that ends right after a save. */
+function neverAfter(count: number): AsyncSafeStorage["encryptStringAsync"] {
+  let left = count
+  return (text) => left-- > 0 ? safeStorage.encryptStringAsync(text) : new Promise<never>(() => {})
+}

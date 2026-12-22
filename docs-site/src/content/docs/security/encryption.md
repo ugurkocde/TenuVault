@@ -136,12 +136,16 @@ The **Download** button on a backup creates a ZIP file with the backup's content
 
 ## If TenuVault cannot unlock its data
 
-If the operating system refuses access to TenuVault's encrypted store, for example because a macOS Keychain prompt was denied or the data was created by another Windows user, TenuVault shows **TenuVault cannot unlock its saved data.** with two choices:
+If the operating system refuses access, for example because a macOS Keychain prompt was denied, TenuVault shows **TenuVault cannot unlock its saved data.** and closes. Nothing is changed. Allow access, then start TenuVault again.
 
-* **Quit:** nothing is changed. Fix the cause (allow Keychain access, or start TenuVault as the user who created the data) and start again.
+If the operating system gives access but the saved data cannot be decrypted, for example because another Windows user created it, the same message offers two choices:
+
+* **Quit:** nothing is changed. Fix the cause, for example by starting TenuVault as the user who created the data, and start again.
 * **Delete backup key and start over:** the unreadable data is kept aside as a backup file and TenuVault starts empty. This deletes the backup encryption key from the active app state, along with your sign-ins and license. Backups on this device become unreadable unless you exported their recovery key, and so do Azure backups that an earlier TenuVault version encrypted with it. Azure backups made by this version stay readable. You sign in to your tenants and activate your license again.
 
 To save the key before starting over, choose **Quit**, restore access to the saved data, then use **Settings** > **Storage and recovery** > **Save recovery key**. An unreadable saved-data copy does not replace an exported recovery key. If you already saved the key, use **Import a recovery key** in the same Settings section after starting over. Starting over leaves the backup files in their folder or Azure storage account.
+
+While TenuVault saves, a file ending in `.pending` can appear next to its saved data for a moment. It is encrypted too. If the computer or TenuVault stops at that moment, TenuVault completes the save from this file at the next start, so do not delete it. Older TenuVault versions can still open the saved data.
 
 If a stored backup keyring is malformed, TenuVault reports an error and preserves it instead of creating a replacement key or importing over it. Recover the original `app-state.bin` before continuing.
 

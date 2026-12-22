@@ -15,10 +15,11 @@ import { INTUNE_TYPES } from "../src/shared/intune/registry"
 import { backupNeed } from "../src/shared/services/modules"
 import { ApiHost } from "../src/main/api/host"
 import { createAuditRecorder } from "../src/main/api/audit"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdtempSync, readdirSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DirectoryRestoreStore } from "../src/main/storage/directory-restore-store"
+import { OsCrypt, PLAIN_TEXT } from "../src/main/storage/os-store"
 import { createHash } from "node:crypto"
 import { describe, expect, it, vi } from "vitest"
 import { DirectoryRestoreService, directoryExistingObjectBlocker } from "../src/main/restore/directory-service"
@@ -2408,17 +2409,21 @@ it.each(["decrypt", "record binding", "record JSON"])("preserves the encrypted %
   await service.execute(tenant, { ...env.request, runId: first.runId }, first.fingerprint, Object.fromEntries(first.rows.map(row => [row.key, row.review.approvals])))
   const directory = mkdtempSync(join(tmpdir(), "tv-r24-verification-")), cursor = directoryPagePrefix(tenant, first.runId) + "cursor"
   let corrupt = false, reads = 0
-  const disk = new DirectoryRestoreStore(directory, { encrypt: text => Buffer.from(text), decrypt: bytes => {
-    if (!corrupt) return bytes.toString()
+  const crypt = await OsCrypt.create({ ...PLAIN_TEXT, decryptStringAsync: async bytes => {
+    if (!corrupt) return { result: bytes.toString(), shouldReEncrypt: false }
     if (failurePoint === "decrypt") throw new Error("Authentication tag mismatch")
-    return failurePoint === "record binding" ? JSON.stringify({ key: "another record", value: "{}" }) : "{"
+    return { result: failurePoint === "record binding" ? JSON.stringify({ key: "another record", value: "{}" }) : "{", shouldReEncrypt: false }
   } })
+  const disk = await DirectoryRestoreStore.open(directory, crypt)
   disk.set(cursor, env.data.get(cursor)!)
+  await vi.waitFor(() => expect(readdirSync(directory).some(name => name.endsWith(".pending"))).toBe(false))
+  corrupt = true
+  const damaged = await DirectoryRestoreStore.open(directory, crypt)
   const get = env.store.get
   const read = vi.spyOn(env.store, "get").mockImplementation(key => {
     if (key !== cursor) return get(key)
-    corrupt = ++reads > 2
-    return restorePersistence(() => disk.get(key))
+    const store = ++reads > 2 ? damaged : disk
+    return restorePersistence(() => store.get(key))
   })
   try {
     await expect(service.prepare(tenant, env.request, { ...relationshipOptions, previousRunId: first.runId }, env.read)).rejects.toMatchObject({ constructor: RestoreSafetyError, message: "Directory restore history could not be verified. No write was sent." })

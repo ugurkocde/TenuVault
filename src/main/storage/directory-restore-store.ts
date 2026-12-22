@@ -1,53 +1,80 @@
-import { createHash, randomUUID } from "node:crypto"
-import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { createHash } from "node:crypto"
+import { mkdirSync, readdirSync } from "node:fs"
 import { dirname, join } from "node:path"
-import type { Cipher, KeyValueStore } from "./secure-store"
+import { OsFile, type OsCrypt } from "./os-store"
+import { requireDirectorySync, type KeyValueStore } from "./secure-store"
 import { RestoreSafetyError } from "../../shared/intune/restore-guards"
 
-/** Directory restore send barriers must fail closed. Windows does not support directory handles here. */
-function syncDirectorySync(directory: string): void {
-  if (process.platform === "win32") return
-  const handle = openSync(directory, "r")
-  try { fsyncSync(handle) } finally { closeSync(handle) }
-}
-
 export interface PartitionedRestoreStore extends KeyValueStore { readonly partitioned: true }
-/** Uses the app's cipher, but never reads or rewrites the full directory history for a batch save. */
+
+const RECORD_FILE = /^([\da-f]{64}\.bin)(?:\.pending)?$/
+/** How many records are read at the same time at startup. */
+const READERS = 32
+
+/** `text` is undefined for a record that could not be decrypted. */
+interface StoredRecord { file: OsFile; text: string | undefined }
+
+/**
+ * One encrypted file per record, so saving a batch never rewrites the full directory history.
+ * Records are decrypted once in `open`, because `safeStorage` has no synchronous decryption.
+ * Send barriers must fail closed, so a failed directory sync fails the save.
+ */
 export class DirectoryRestoreStore implements PartitionedRestoreStore {
   readonly partitioned = true as const
-  constructor(private readonly directory: string, private readonly cipher: Cipher) {
+  private readonly records = new Map<string, StoredRecord>()
+
+  private constructor(private readonly directory: string, private readonly crypt: OsCrypt) {
     const first = mkdirSync(directory, { recursive: true, mode: 0o700 })
     if (first) for (let current = directory; ; current = dirname(current)) {
-      syncDirectorySync(current)
+      requireDirectorySync(current)
       if (current === dirname(first) || current === dirname(current)) break
     }
   }
-  private file(key: string): string {
+
+  static async open(directory: string, crypt: OsCrypt): Promise<DirectoryRestoreStore> {
+    const store = new DirectoryRestoreStore(directory, crypt)
+    const names = [...new Set(readdirSync(directory).flatMap(name => RECORD_FILE.exec(name)?.[1] ?? []))].values()
+    await Promise.all(Array.from({ length: READERS }, async () => {
+      for (const name of names) await store.load(name)
+    }))
+    return store
+  }
+
+  private async load(name: string): Promise<void> {
+    const file = new OsFile(join(this.directory, name), this.crypt)
+    let text: string | null | undefined
+    try { text = await file.read() } catch (error) { console.warn(`[storage] Could not read directory restore record ${name}:`, error) }
+    if (text !== null) this.records.set(name, { file, text })
+  }
+
+  private name(key: string): string {
     if (!key.startsWith("restore.directory.")) throw new RestoreSafetyError("This store accepts directory restore records only.")
-    return join(this.directory, createHash("sha256").update(key).digest("hex") + ".bin")
+    return createHash("sha256").update(key).digest("hex") + ".bin"
   }
-  private syncDirectory(): void {
-    syncDirectorySync(this.directory)
-  }
+
   get(key: string): string | null {
-    let encrypted: Buffer
-    try { encrypted = readFileSync(this.file(key)) } catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return null; throw error }
+    const saved = this.records.get(this.name(key))
+    if (!saved) return null
     try {
-      const record = JSON.parse(this.cipher.decrypt(encrypted))
+      const record = JSON.parse(saved.text ?? "")
       if (record.key !== key || typeof record.value !== "string") throw new Error("Invalid record")
       return record.value
     } catch { throw new RestoreSafetyError("Directory restore history could not be verified. No write was sent.") }
   }
+
   set(key: string, value: string): void {
-    const file = this.file(key), temporary = file + "." + randomUUID() + ".tmp"
-    const encrypted = this.cipher.encrypt(JSON.stringify({ key, value }))
-    const handle = openSync(temporary, "wx", 0o600)
-    try {
-      try { writeFileSync(handle, encrypted); fsyncSync(handle) } finally { closeSync(handle) }
-      renameSync(temporary, file); this.syncDirectory()
-    } finally { rmSync(temporary, { force: true }) }
+    const name = this.name(key), text = JSON.stringify({ key, value })
+    const file = this.records.get(name)?.file ?? new OsFile(join(this.directory, name), this.crypt)
+    file.save(text, () => {})
+    // The record is on disk from here on, so it is what `get` reports even if the sync below fails.
+    this.records.set(name, { file, text })
+    requireDirectorySync(this.directory)
   }
+
   delete(key: string): void {
-    rmSync(this.file(key), { force: true }); this.syncDirectory()
+    const name = this.name(key)
+    this.records.get(name)?.file.remove()
+    requireDirectorySync(this.directory)
+    this.records.delete(name)
   }
 }

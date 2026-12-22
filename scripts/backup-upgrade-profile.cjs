@@ -7,20 +7,26 @@ const { TV_SMOKE_UPGRADE_MODE: mode, TV_SMOKE_UPGRADE_PROFILE: profile, TV_SMOKE
 app.setName("TenuVault")
 app.setPath("userData", profile)
 
-app.whenReady().then(() => {
-  const encrypted = safeStorage.isEncryptionAvailable() && (process.platform !== "linux" || safeStorage.getSelectedStorageBackend() !== "basic_text")
-  if (!encrypted && process.platform !== "linux") throw new Error("The runner's credential store is unavailable")
+app.whenReady().then(async () => {
+  // Without a working credential store the first encryption below fails on Windows and macOS.
+  const encrypted = process.platform !== "linux" || (safeStorage.getSelectedStorageBackend() !== "basic_text" && await safeStorage.isAsyncEncryptionAvailable())
   const frozen = JSON.parse(readFileSync(join(fixture, "app-state.bin"), "utf8"))
   const state = join(profile, "app-state.bin")
   if (mode === "seed") {
     const local = join(profile, "historical-backups")
     cpSync(join(fixture, "local"), local, { recursive: true })
     const contents = JSON.stringify({ ...frozen, "backup.localFolder": local })
-    writeFileSync(state, encrypted ? safeStorage.encryptString(contents) : contents, { mode: 0o600 })
+    // Released versions up to 0.6 saved with the synchronous method. Electron 46 removes it.
+    const encrypt = safeStorage.encryptString ? async text => safeStorage.encryptString(text) : text => safeStorage.encryptStringAsync(text)
+    writeFileSync(state, encrypted ? await encrypt(contents) : contents, { mode: 0o600 })
   } else if (mode === "verify") {
     const contents = readFileSync(state)
-    const upgraded = JSON.parse(encrypted ? safeStorage.decryptString(contents) : contents.toString("utf8"))
-    if (upgraded["backup.keyring"] !== frozen["backup.keyring"]) throw new Error("Upgrade changed the historical keyring")
+    const readings = [encrypted ? (await safeStorage.decryptStringAsync(contents)).result : contents.toString("utf8")]
+    // A released version that is installed again reads the same file with the synchronous method.
+    if (encrypted && safeStorage.decryptString) readings.push(safeStorage.decryptString(contents))
+    for (const text of readings) {
+      if (JSON.parse(text)["backup.keyring"] !== frozen["backup.keyring"]) throw new Error("Upgrade changed the historical keyring")
+    }
   } else {
     throw new Error("Expected seed or verify")
   }
