@@ -1,3 +1,4 @@
+import { uiSource, uiText } from "@desktop/lib/i18n"
 import type { Tenant } from "~/contexts/TenantContext"
 import { featureCall } from "../../lib/feature-api"
 import type { SyncRunRecord, SyncSkip } from "../../../main/features/sync/engine"
@@ -19,15 +20,15 @@ export type SyncRun = SyncRunRecord & { id: string; createdAt: string; updatedAt
 /** One target of a run with its stored records; promotion and change set are null when it could not be planned. */
 export type SyncTarget = SyncRunRecord["targets"][number] & { promotion: Promotion | null; changeSet: ChangeSet | null; rollbackChangeSet: ChangeSet | null }
 export type SyncBackup = "new" | "none"
-export interface SyncTargetOption { tenantId: string; eligible: boolean; multiple: boolean; reason: "msp" | "plan" | "unavailable" | null }
+export interface SyncTargetOption { tenantId: string; eligible: boolean; multiple: boolean; reason: "plan" | "unavailable" | null }
 export type SyncPreview = Omit<PromotionPreview, "promotion"> & { promotion: Promotion }
 
 /** The four policy types Sync writes, by the folder the engine uses. */
 export const SYNC_TYPES = [
-  { folder: "ConfigurationPolicies", label: "Settings Catalog" },
-  { folder: "CompliancePolicies", label: "Compliance" },
-  { folder: "EndpointSecurityIntents", label: "Endpoint security" },
-  { folder: "DeviceConfigurations", label: "Device configuration" },
+  { folder: "ConfigurationPolicies", label: uiSource("sync.settingsCatalog") },
+  { folder: "CompliancePolicies", label: uiSource("common.compliance") },
+  { folder: "EndpointSecurityIntents", label: uiSource("sync.endpointSecurity") },
+  { folder: "DeviceConfigurations", label: uiSource("sync.deviceConfiguration") },
 ] as const
 
 export const MAX_SYNC_POLICIES = 25
@@ -89,7 +90,7 @@ export function syncTargetActions(target: Tenant, id: string, backup: SyncBackup
 /** Review and apply calls of a Sync target's rollback. A rollback always backs up first. */
 export function syncRollbackActions(target: Tenant, id: string): ChangeSetActions {
   const base = { id }
-  const none = () => Promise.reject(new Error("A rollback is itself undone by a new reviewed copy, not by a rollback of a rollback."))
+  const none = () => Promise.reject(new Error(uiText("sync.aRollbackIsItselfUndone")))
   return {
     preview: () => featureCall<ChangeSetPreview>(PATH, target, "rollback-review", base),
     approve: (input) => featureCall(PATH, target, "rollback-approve", { ...base, contentHash: input.contentHash, targetFingerprint: input.targetFingerprint }),

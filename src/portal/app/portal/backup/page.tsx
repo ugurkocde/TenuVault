@@ -1,8 +1,18 @@
 "use client"
 
+import { toast } from "@desktop/lib/toast"
+import { uiKnown, useUiText } from "@desktop/lib/i18n"
+import { TenantPrompt } from "@desktop/components/TenantPrompt"
+import { LEGACY_COMPARISON_NOTICE } from "../../../../shared/intune/backup-read-coverage"
+
+import { BackupCoverage, BackupTypeDetails } from "@desktop/components/BackupCoverage"
+import { COVERAGE_ISSUE_TEXT, groupBackupCoverage } from "../../../../shared/services/backup-coverage"
+import { LargeContents } from "~/components/backup/large-inventory"
+import { ServiceBackupNotice } from "../../../../renderer/components/ServiceBackupNotice"
+
 import { useEffect, useMemo, useRef, useState } from "react"
-import { useSearchParams } from "react-router-dom"
-import { AlertCircle, AlertTriangle, Calendar, CheckCircle, Download, GitBranch, Loader2, Play, RefreshCw, Upload } from "lucide-react"
+import { Link, useSearchParams } from "react-router-dom"
+import { AlertCircle, AlertTriangle, Calendar, CheckCircle, Download, GitBranch, ListChecks, Loader2, Play, RefreshCw, Timer, Upload } from "lucide-react"
 import { useSelectedTenant, useTenantOperations, useTenants, type Tenant } from "~/contexts/TenantContext"
 import { cn } from "~/lib/utils"
 import { Button } from "~/components/ui/button"
@@ -10,11 +20,19 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "~
 import { Alert, AlertDescription } from "~/components/ui/alert"
 import { BackupProgressModal } from "~/components/tenants/backup-progress-modal"
 import { BackupChangesDialog } from "~/components/backup/backup-changes-dialog"
+import { CoverageDialog } from "~/components/backup/coverage-dialog"
+import { NO_CHANGES_IN_COMPARED_TYPES, typesNotCompared } from "~/components/backup/unknown-comparison-types"
+import { PendingDirectoryRestores } from "~/components/backup/directory-restore"
 import { RestoreWizard } from "~/components/backup/restore-wizard"
-import { formatDate, formatDuration, formatSize, statusKind, statusLabel, TRIGGER_LABEL, unresolvedNotice, type BackupSummary, type BackupTenant, type StatusKind } from "~/components/backup/types"
+import { RecoveryDrill } from "~/components/backup/recovery-drill"
+import { sizeText } from "@desktop/lib/duration"
+import { backupDate, backupDuration } from "~/lib/backup-job-display"
+import { statusKind, statusLabel, TRIGGER_LABEL, type BackupSummary, type BackupTenant, type StatusKind } from "~/components/backup/types"
+import { SharedSetupNotice, useHostedSetup, waitingForSharedAccess } from "@desktop/components/SharedSetupNotice"
 import { BackupSchedulePanel } from "@desktop/components/BackupSchedulePanel"
 import { RunBackupDialog } from "@desktop/components/RunBackupDialog"
-import { useTenantPlan } from "@desktop/lib/license"
+import { useLicense, useTenantPlan } from "@desktop/lib/license"
+import { otherTenantOfLicense } from "../../../../shared/other-tenant-restore"
 import { useBackupList } from "@desktop/lib/backup-list"
 import { bridge } from "@desktop/lib/bridge"
 import { backupTypeTrends } from "~/lib/backup-trends"
@@ -22,16 +40,29 @@ import { retentionNote } from "@desktop/lib/plan-notes"
 import { FirstBackupNote } from "@desktop/components/FirstBackupNote"
 import { LegacySealedBackupsNotice } from "@desktop/components/LegacySealedBackupsNotice"
 import { DamagedBackupFilesNotice } from "@desktop/components/DamagedBackupFilesNotice"
+import type { BackupRetention } from "../../../../shared/ipc"
+import { retentionBackupTime, selectRetentionTiers } from "../../../../shared/backup-retention"
 import { allows } from "../../../../shared/plans"
-import { AREAS } from "../../../../shared/intune/scope"
+import { compareBackupServices } from "../../../../shared/services/presentation"
 import { typeForFolder, type Item } from "../../../../shared/intune/registry"
 import { autopilotDevicesCsv } from "../../../../shared/intune/autopilot-devices"
 import { storageLabel } from "~/lib/storage-label"
 import { changeTenantStorage, type StorageChoice } from "@desktop/lib/storage"
 import { LinkedMessage } from "~/components/linked-message"
-import { SERVICES_PAGE } from "../../../../shared/services/modules"
+import { NoticeCard, noticeActionClass } from "@desktop/components/NoticeCard"
+import { settingsHref } from "@desktop/lib/settings-section"
 
-type Tab = "backup" | "restore" | "schedule"
+import { BACKUP_SERVICES, BACKUP_SERVICE_AREAS, matchesBackupService, parseBackupService, type BackupServiceFilter } from "@desktop/lib/backup-service"
+import { LEGACY_FOLDERS } from "../../../../shared/intune/scope"
+
+import { TENUVAULT_CLIENT_ID } from "../../../../shared/tenant-connection"
+import { LOCAL_STORAGE_PREFIX } from "../../../../shared/constants"
+import { servicePack } from "../../../../shared/services/permission-packs"
+import { TenuVaultConsent } from "@desktop/components/TenuVaultConsent"
+
+const intuneRestorePack = servicePack("intune", "restore")
+
+type Tab = "backup" | "restore" | "drill" | "schedule"
 
 const NO_BACKUPS: BackupSummary[] = []
 
@@ -47,23 +78,53 @@ const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1
 
 /** Changes since the previous backup; `first` when no older backup exists. */
 function ChangesText({ backup, first }: { backup: BackupSummary; first: boolean }) {
-  if (!backup.changes) return <span className="text-gray-500" title={first ? undefined : "Made by an older version, or the backup before it did not finish"}>{first ? "First backup" : "Not compared"}</span>
-  const { added, modified, removed } = backup.changes
-  if (added + modified + removed === 0) return <span>None</span>
-  return (
-    <span className="flex flex-wrap gap-x-2">
-      {added > 0 && <span className="text-green-700">+{added}</span>}
-      {modified > 0 && <span className="text-amber-800">~{modified}</span>}
-      {removed > 0 && <span className="text-red-700">-{removed}</span>}
+  const ui = useUiText()
+  if (backup.failedItemsOnly) return <span className="text-gray-500">{ui("common.notCompared")}</span>
+  const unknown = backup.unknownTypes?.length ?? 0
+  const gap = unknown || backup.legacyReadFailure
+  const { added, modified, removed } = backup.changes ?? { added: 0, modified: 0, removed: 0 }
+  const hasChanges = added + modified + removed > 0
+  const qualification = unknown ? typesNotCompared(unknown) : ui("backup.comparisonCoverageUncertain")
+  if (backup.largeInventory) return (
+    <span className="block text-sm leading-5 text-gray-600" title={ui("backup.compareLargeInventoryOnThe")}>
+      {backup.changes ? (gap && !hasChanges ? ui(NO_CHANGES_IN_COMPARED_TYPES) : ui("backup.policiesAddedAddedModifiedModified", { added, modified, removed })) : ui("backup.policiesNotCompared")}
+      {gap && <span className="block">{qualification}</span>}
+      <br />{ui("backup.inventoryOnDemand")}
     </span>
+  )
+  if (!backup.changes) return <span className="text-gray-500" title={first ? undefined : ui("backup.madeByAnOlderVersion")}>{first ? ui("common.firstBackup") : ui("common.notCompared")}</span>
+  if (!hasChanges && !gap) return <span>{ui("common.none")}</span>
+  return (
+    <>
+      {hasChanges ? (
+        <span className="flex flex-wrap gap-x-2">
+          {added > 0 && <span className="text-green-700">{ui("common.addedAdded", { added })}</span>}
+          {modified > 0 && <span className="text-amber-800">{ui("backup.modifiedModified", { modified })}</span>}
+          {removed > 0 && <span className="text-red-700">{ui("backup.removedRemoved", { removed })}</span>}
+        </span>
+      ) : <span>{ui(NO_CHANGES_IN_COMPARED_TYPES)}</span>}
+      {gap && <span className="block text-xs font-normal text-gray-600">{qualification}</span>}
+    </>
   )
 }
 
 export default function BackupRestorePage() {
+  const ui = useUiText()
   const [searchParams, setSearchParams] = useSearchParams()
   const requested = searchParams.get("tab")
-  const activeTab: Tab = requested === "restore" || requested === "schedule" ? requested : "backup"
-  const setActiveTab = (tab: Tab) => setSearchParams({ tab })
+  const activeTab: Tab = requested === "restore" || requested === "drill" || requested === "schedule" ? requested : "backup"
+  const service = parseBackupService(searchParams.get("service"))
+  const [restoreRunning, setRestoreRunning] = useState(false)
+  const setActiveTab = (tab: Tab) => setSearchParams(current => { const next = new URLSearchParams(current); next.set("tab", tab); return next })
+  const setService = (value: string) => {
+    if (restoreRunning) return
+    setSearchParams(current => {
+      const next = new URLSearchParams(current)
+      if (value === "all") next.delete("service")
+      else next.set("service", value)
+      return next
+    })
+  }
 
   const tenants = useTenants()
   const { selectedTenantId, selectedTenant, setSelectedTenantId } = useSelectedTenant()
@@ -71,25 +132,56 @@ export default function BackupRestorePage() {
   const changeStorage = (tenant: Tenant, choice: StorageChoice) => {
     updateTenant(tenant.id, changeTenantStorage(tenant, choice))
   }
+  const requestedBackup = searchParams.get("backup")
   const requestedTenant = searchParams.get("tenant")?.toLowerCase()
+  const [reviewTenant, setReviewTenant] = useState<string>()
+  const timelineRef = useRef<HTMLDivElement>(null)
   // Notification links select the affected tenant and keep the requested tab.
   useEffect(() => {
     if (!requestedTenant || !tenants.length) return
     const match = tenants.find(t => t.credentials?.tenantId.toLowerCase() === requestedTenant)
     if (match && match.id !== selectedTenantId) setSelectedTenantId(match.id)
+    if (match && searchParams.get("review") === "cleanup") setReviewTenant(requestedTenant)
     const next = new URLSearchParams(searchParams)
     next.delete("tenant")
+    next.delete("review")
     setSearchParams(next, { replace: true })
   }, [requestedTenant, tenants, selectedTenantId, setSelectedTenantId, searchParams, setSearchParams])
-  const plan = useTenantPlan(selectedTenant?.credentials?.tenantId)
+  const sharedTenant = selectedTenant?.credentials?.tenantId
+  const sharedSetup = useHostedSetup(sharedTenant)
+  const plan = useTenantPlan(sharedTenant)
   const community = plan === "community"
   // Copying to other tenants is an MSP action; the main process also checks every target.
   const canCopyToTenants = plan !== null && allows(plan, "bulkActions")
 
   // Shared with the drift page and kept between visits: shown at once, refreshed in the background.
   const backupList = useBackupList(selectedTenant)
-  const backups = backupList.backups ?? NO_BACKUPS
-  const retentionMessage = retentionNote(plan, backups, new Date())
+  const captures = backupList.backups ?? NO_BACKUPS
+  const backups = useMemo(() => backupList.retryBackups?.length
+    ? [...captures, ...backupList.retryBackups].sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp))
+    : captures, [captures, backupList.retryBackups])
+  const unavailableBackups = backups.filter(backup => backup.status.toLowerCase() === "unavailable")
+  const [retention, setRetention] = useState<{ storage: string; rule: BackupRetention } | null>(null)
+  // A tenant can move to another account, whose Windows service may keep backups for longer.
+  const storage = `${sharedTenant}/${selectedTenant?.resources?.storageAccountName ?? ""}`
+  useEffect(() => {
+    if (activeTab !== "backup" || !sharedTenant) return
+    let active = true
+    void bridge.backups.retention(sharedTenant).then((rule) => { if (active) setRetention({ storage, rule }) }).catch(() => {})
+    return () => { active = false }
+  }, [activeTab, sharedTenant, storage, plan, backupList.loading])
+  const rule = retention?.storage === storage ? retention.rule : undefined
+  const keepsCopies = !!(rule?.retentionMonths || rule?.retentionYears)
+  const tiers = useMemo(() => {
+    if (!rule || !keepsCopies || rule.days === 0) return null
+    const unread = (backupList.unread ?? []).map((id) => ({ id, retentionQuality: "unknown" as const }))
+    const candidates = [...captures, ...unread].flatMap(({ id, retentionQuality }) => {
+      const time = retentionBackupTime(id)
+      return time === null || !retentionQuality ? [] : [{ id, time, quality: retentionQuality }]
+    })
+    return selectRetentionTiers(candidates, new Date(), rule.days, rule).tiers
+  }, [backupList.unread, captures, keepsCopies, rule])
+  const retentionMessage = keepsCopies ? null : retentionNote(plan, captures, new Date())
   const isLoading = backupList.loading && backupList.backups === null
   // The tenant and storage the list is for. Notices are keyed by it, so their state, such as a check
   // after a key import, never carries over to another tenant's list.
@@ -101,12 +193,18 @@ export default function BackupRestorePage() {
   // A failed refresh leaves the kept list (and its Refresh button) shown below the error.
   const blockingError = setupError || (backupList.backups === null ? backupList.error : "")
   const [runOpen, setRunOpen] = useState(false)
+  const [coverageOpen, setCoverageOpen] = useState(false)
   // The running job keeps the tenant it started on, so switching tenants never moves its progress or completion.
   const [job, setJob] = useState<{ id: string; tenant: Tenant } | null>(null)
   const [showProgress, setShowProgress] = useState(false)
   const [completedBackup, setCompletedBackup] = useState<{ jobId: string; tenantId: string } | null>(null)
   const [changesOpen, setChangesOpen] = useState(false)
   const [isDownloading, setIsDownloading] = useState(false)
+  // An ordinary-only option offered by the download route belongs to the list and scope the download started from.
+  const [ordinaryOnly, setOrdinaryOnly] = useState<{ list: unknown; id: string; scope: string } | null>(null)
+  // The tenant and storage on screen, and how often they changed, so an answer that arrives after a
+  // switch, even one back to the same tenant, never applies.
+  const scopeRef = useRef({ scope: "", generation: 0 })
   const [exportingDevices, setExportingDevices] = useState(false)
   const detailRef = useRef<HTMLDivElement | null>(null)
 
@@ -120,9 +218,21 @@ export default function BackupRestorePage() {
   const copyCandidates = tenants
     .filter((entry) => entry.id !== selectedTenantId && entry.credentials?.tenantId && entry.credentials.appId)
     .map((entry) => ({ tenantId: entry.credentials!.tenantId, appId: entry.credentials!.appId, name: entry.name, domain: entry.domain }))
-  const trends = useMemo(() => backupTypeTrends(backups), [backups])
-  const selected = backups.find((backup) => backup.id === selectedId) ?? null
-  const latest = backups.find((backup) => backup.counts && statusKind(backup.status) === "success")
+  // Pro restores into the other tenant of its license, by the rule the main process enforces.
+  const licenseStatus = useLicense().status
+  const sourceTenantId = selectedTenant?.credentials?.tenantId
+  const otherTenant = plan !== "pro" ? undefined : sourceTenantId && licenseStatus
+    ? copyCandidates.find((candidate) => otherTenantOfLicense(licenseStatus.tenants, sourceTenantId, candidate.tenantId)) ?? null
+    : null
+  const trends = useMemo(() => backupTypeTrends(captures).filter(type => matchesBackupService(type.folder, service)).sort((a, b) => compareBackupServices(a.folder, b.folder)), [captures, service])
+  const listed = backups.find((backup) => backup.id === selectedId) ?? null
+  const scope = tenant ? `${tenant.credentials.tenantId}:${tenant.storageAccountName}` : ""
+  if (scopeRef.current.scope !== scope) scopeRef.current = { scope, generation: scopeRef.current.generation + 1 }
+  // Leaving a tenant ends its fallback, so coming back offers only the full download again.
+  useEffect(() => { setOrdinaryOnly(null) }, [scope])
+  const selected = listed
+  const offerOrdinary = Boolean(listed && !listed.ordinaryOnlyExport && (listed.ordinaryOnlyAvailable || (ordinaryOnly?.list === backups && ordinaryOnly.id === listed.id && ordinaryOnly.scope === scope)))
+  const latest = captures.find((backup) => backup.counts && statusKind(backup.status) === "success")
 
   useEffect(() => {
     if (!requestedTenant && !selectedTenantId && tenants[0]) setSelectedTenantId(tenants[0].id)
@@ -130,17 +240,43 @@ export default function BackupRestorePage() {
 
   // A refresh keeps the selected backup while it is still listed.
   useEffect(() => {
-    setSelectedId((current) => (current && backups.some((backup) => backup.id === current) ? current : backups[0]?.id ?? null))
-  }, [backups])
+    setSelectedId((current) => (current && backups.some((backup) => backup.id === current) ? current : captures[0]?.id ?? backups[0]?.id ?? null))
+  }, [backups, captures])
+
+  // A Dashboard link selects its exact backup once the tenant's list has loaded.
+  useEffect(() => {
+    if (!requestedBackup || requestedTenant || backupList.backups === null) return
+    if (backups.some(backup => backup.id === requestedBackup)) {
+      setSelectedId(requestedBackup)
+      requestAnimationFrame(() => detailRef.current?.scrollIntoView({ block: "start" }))
+    }
+    setSearchParams(current => {
+      const next = new URLSearchParams(current)
+      next.delete("backup")
+      return next
+    }, { replace: true })
+  }, [requestedBackup, requestedTenant, backupList.backups, backups, setSearchParams])
 
   const fetchBackups = () => backupList.refresh({ force: true })
+
+  const reviewingFiles = Boolean(reviewTenant && reviewTenant === selectedTenant?.credentials?.tenantId.toLowerCase())
+  useEffect(() => {
+    // A cached list can predate the backup that opened this link. Wait for its fresh
+    // file counts before consuming the request to expand the notice.
+    if (!reviewTenant || requestedTenant || backupList.loading || (reviewingFiles && backupList.backups === null && !blockingError)) return
+    if (reviewingFiles) {
+      timelineRef.current?.focus({ preventScroll: true })
+      timelineRef.current?.scrollIntoView({ block: "start" })
+    }
+    setReviewTenant(undefined)
+  }, [reviewTenant, requestedTenant, backupList.loading, backupList.backups, blockingError, reviewingFiles])
 
   useEffect(() => {
     setRestoreFrom(null)
     setSetupError("")
     if (!selectedTenant) return
     if (!selectedTenant.credentials || !selectedTenant.resources?.storageAccountName) {
-      setSetupError(!selectedTenant.credentials ? "Tenant credentials are missing. Please reconfigure the tenant." : "Backup storage is not configured for this tenant. Choose local or Azure storage in Settings.")
+      setSetupError(!selectedTenant.credentials ? ui("backup.tenantCredentialsAreMissingPlease") : ui("backup.backupStorageIsNotConfigured"))
     }
   }, [selectedTenant?.id, !!selectedTenant?.credentials, selectedTenant?.resources?.storageAccountName])
 
@@ -151,9 +287,9 @@ export default function BackupRestorePage() {
     setShowProgress(true)
   }
 
-  const backupFinished = (success: boolean) => {
-    // Keep failures and cancellations open so their reason can be read.
-    if (success) {
+  const backupFinished = (success: boolean, needsAttention = false) => {
+    // Keep unread types and other problems visible until the admin closes the result.
+    if (success && !needsAttention) {
       setShowProgress(false)
       setJob(null)
     }
@@ -162,30 +298,38 @@ export default function BackupRestorePage() {
       if (job.tenant.credentials) setCompletedBackup({ jobId: job.id, tenantId: job.tenant.credentials.tenantId.toLowerCase() })
       // Show the new backup, the newest in the list.
       setSelectedId(null)
-      void fetchBackups()
     }
   }
 
-  const download = async (backup: BackupSummary) => {
+  const download = async (backup: BackupSummary, chooseOrdinary = false) => {
     if (!tenant) return
+    const startedFrom = backups, startedIn = `${tenant.credentials.tenantId}:${tenant.storageAccountName}`, generation = scopeRef.current.generation
+    const ordinaryOnlyCopy = backup.ordinaryOnlyExport === true || chooseOrdinary
     setIsDownloading(true)
     try {
       const response = await fetch("/api/download-backup", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...tenant.credentials, storageAccountName: tenant.storageAccountName, backupId: backup.id }),
+        body: JSON.stringify({ ...tenant.credentials, storageAccountName: tenant.storageAccountName, backupId: backup.id, largeInventory: backup.largeInventory === true || Boolean(backup.companionId) || backup.ordinaryOnlyAvailable === true || ordinaryOnlyCopy, ordinaryOnly: ordinaryOnlyCopy }),
       })
-      if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || "Failed to download backup")
+      if (!response.ok) {
+        const problem = await response.json().catch(() => ({}))
+        if (problem.ordinaryOnlyAvailable && response.status === 503) { if (scopeRef.current.generation === generation) setOrdinaryOnly({ list: startedFrom, id: backup.id, scope: startedIn }) }
+        else if (problem.ordinaryOnlyAvailable) void fetchBackups()
+        throw new Error(problem.error || ui("backup.failedToDownloadBackup"))
+      }
+      if (response.headers.get("content-type")?.includes("application/json")) return
+      if (response.headers.get("content-type")?.includes("application/json")) { await response.json(); return }
       const url = URL.createObjectURL(await response.blob())
       const link = document.createElement("a")
       link.href = url
-      link.download = `${backup.id}.zip`
+      link.download = `${backup.id}${ordinaryOnlyCopy ? "-ordinary-only" : ""}.${response.headers.get("content-type") === "application/x-tar" ? "tar" : "zip"}`
       document.body.appendChild(link)
       link.click()
       link.remove()
       URL.revokeObjectURL(url)
     } catch (failure) {
-      alert(`Failed to download backup: ${failure instanceof Error ? failure.message : "Unknown error"}`)
+      toast(ui("backup.failedToDownloadBackupError", { error: failure instanceof Error ? uiKnown(failure.message) : ui("backup.unknownError") }), "error")
     } finally {
       setIsDownloading(false)
     }
@@ -200,7 +344,7 @@ export default function BackupRestorePage() {
       const call = async <T,>(path: string, body: unknown): Promise<T> => {
         const response = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
         const json = await response.json().catch(() => ({}))
-        if (!response.ok) throw new Error((json as { error?: string }).error || "The backup could not be read")
+        if (!response.ok) throw new Error((json as { error?: string }).error || ui("backup.theBackupCouldNotBe"))
         return json as T
       }
       const contents = await call<{ content?: { groups?: Array<{ folder: string; policies: Array<{ path: string }> }> } }>("/api/list-backup-contents", credentials)
@@ -210,7 +354,7 @@ export default function BackupRestorePage() {
         const preview = await call<{ items: Array<{ snapshot?: Item; error?: string }> }>("/api/restore-preview", { ...credentials, paths: paths.slice(start, start + 2000) })
         for (const item of preview.items) if (item.snapshot && !item.error) devices.push(item.snapshot)
       }
-      if (devices.length < paths.length) throw new Error(`${paths.length - devices.length} of ${paths.length} device files could not be read`)
+      if (devices.length < paths.length) throw new Error(ui("backup.missingOfTotalDeviceFiles", { missing: paths.length - devices.length, total: paths.length }))
       const url = URL.createObjectURL(new Blob([autopilotDevicesCsv(devices)], { type: "text/csv;charset=utf-8" }))
       const link = document.createElement("a")
       link.href = url
@@ -220,14 +364,14 @@ export default function BackupRestorePage() {
       link.remove()
       URL.revokeObjectURL(url)
     } catch (failure) {
-      alert(`Failed to export the Autopilot devices: ${failure instanceof Error ? failure.message : "Unknown error"}`)
+      toast(ui("backup.failedToExportTheAutopilot", { error: failure instanceof Error ? uiKnown(failure.message) : ui("backup.unknownError") }), "error")
     } finally {
       setExportingDevices(false)
     }
   }
 
   const restore = (backup: BackupSummary) => {
-    setRestoreFrom(backup.id)
+    if (!restoreRunning) setRestoreFrom(backup.id)
     setActiveTab("restore")
   }
 
@@ -235,14 +379,20 @@ export default function BackupRestorePage() {
     <div className="space-y-8 p-8">
       <div className="flex flex-col gap-6 lg:flex-row lg:items-end lg:justify-between">
         <div>
-          <h1 className="text-4xl font-medium tracking-tight text-gray-900">Backup & Restore</h1>
-          <p className="mt-2 text-base text-gray-500">Back up Intune, see what changed, and restore items from any backup</p>
+          <h1 className="text-4xl font-medium tracking-tight text-gray-900">{ui("common.backupRestore")}</h1>
+          <p className="mt-2 text-base text-gray-500">
+            {ui("backup.backUpYourServicesSee")}{" "}
+            <button type="button" className="inline-flex items-center gap-1 text-blue-800 underline underline-offset-2 hover:text-blue-900" onClick={() => setCoverageOpen(true)}>
+              <ListChecks className="h-4 w-4" aria-hidden="true" />
+              {ui("backup.whatsCovered")}
+            </button>
+          </p>
         </div>
         <div className="flex flex-wrap items-center gap-3">
           {tenants.length > 0 && (
             <Select value={selectedTenantId?.toString()} onValueChange={(value) => setSelectedTenantId(Number(value))}>
-              <SelectTrigger aria-label="Select tenant" className="h-11 w-[240px]">
-                <SelectValue placeholder="Select a tenant" />
+              <SelectTrigger aria-label={ui("common.selectTenant")} className="h-11 w-[240px]">
+                <SelectValue placeholder={ui("backup.selectATenant")} />
               </SelectTrigger>
               <SelectContent>
                 {tenants.map((entry) => (
@@ -256,23 +406,26 @@ export default function BackupRestorePage() {
               </SelectContent>
             </Select>
           )}
-          <Button size="lg" className="cursor-pointer bg-coral-600 text-white hover:bg-coral-700" disabled={!tenant} onClick={() => setRunOpen(true)}>
+          <Button size="lg" className="cursor-pointer bg-coral-600 text-white hover:bg-coral-700" disabled={!tenant || (waitingForSharedAccess(sharedSetup) && !tenant.storageAccountName.startsWith(LOCAL_STORAGE_PREFIX))} onClick={() => setRunOpen(true)}>
             <Play className="h-4 w-4" />
-            Run Backup
+            {ui("common.runBackup")}
           </Button>
         </div>
       </div>
 
+      {sharedTenant && waitingForSharedAccess(sharedSetup) && <SharedSetupNotice compact state={sharedSetup} tenantId={sharedTenant} />}
+
       <nav className="inline-flex flex-wrap gap-1 rounded-full bg-white p-1.5 shadow-[0_1px_2px_rgba(22,21,20,0.04)]">
         {[
-          { id: "backup" as const, label: "Backup History", icon: Download },
-          { id: "restore" as const, label: "Restore", icon: Upload },
-          { id: "schedule" as const, label: "Schedule", icon: Calendar },
+          { id: "backup" as const, label: ui("backup.backupHistory"), icon: Download },
+          { id: "restore" as const, label: ui("common.restore"), icon: Upload },
+          { id: "drill" as const, label: ui("common.recoveryDrill"), icon: Timer },
+          { id: "schedule" as const, label: ui("common.schedule"), icon: Calendar },
         ].map((tab) => (
           <button
             key={tab.id}
             onClick={() => {
-              if (tab.id === "restore") setRestoreFrom(null)
+              if (tab.id === "restore" && !restoreRunning) setRestoreFrom(null)
               setActiveTab(tab.id)
             }}
             className={cn(
@@ -286,37 +439,41 @@ export default function BackupRestorePage() {
         ))}
       </nav>
 
-      {tenants.length === 0 && (
-        <div className="flex gap-3 rounded-3xl bg-amber-50 p-5">
-          <AlertCircle className="mt-0.5 h-5 w-5 flex-shrink-0 text-amber-700" />
-          <div>
-            <h3 className="text-sm font-medium text-amber-900">No tenants configured</h3>
-            <p className="mt-1 text-sm text-amber-800">Please add a tenant first to view backup history.</p>
-          </div>
-        </div>
-      )}
+      {activeTab !== "schedule" && <div className="flex flex-wrap items-center gap-3">
+        <label htmlFor="backup-service" className="text-sm font-medium text-gray-700">{ui("backup.service")}</label>
+        <select id="backup-service" value={service} disabled={restoreRunning} aria-describedby={restoreRunning ? "backup-service-locked" : undefined} onChange={event => setService(event.target.value)} className="h-10 rounded-full border border-border bg-card px-4 text-sm text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring">
+          <option value="all">{ui("common.all")}</option>
+          {BACKUP_SERVICES.map(entry => <option key={entry.id} value={entry.id}>{uiKnown(entry.label)}</option>)}
+        </select>
+        {restoreRunning && <p id="backup-service-locked" className="text-sm text-gray-500">{ui("backup.serviceCannotBeChangedWhile")}</p>}
+        <p className="text-sm text-gray-500">{ui("backup.filtersContentsAndTypeLists")}</p>
+      </div>}
+
+      {activeTab !== "schedule" && selectedTenant?.credentials && <ServiceBackupNotice tenantId={selectedTenant.credentials.tenantId} />}
+
+      {tenants.length === 0 && <TenantPrompt />}
 
       {activeTab !== "schedule" && selectedTenant && isLoading && (
         <div className="flex items-center justify-center py-12">
           <Loader2 className="h-8 w-8 animate-spin text-gray-400" />
-          <span className="ml-2 text-gray-600">Loading backups...</span>
+          <span className="ml-2 text-gray-600">{ui("common.loadingBackups")}</span>
         </div>
       )}
       {activeTab !== "schedule" && selectedTenant && error && !isLoading && (
         <Alert variant="destructive">
           <AlertCircle className="h-4 w-4" />
-          <AlertDescription>{error}</AlertDescription>
+          <AlertDescription>{uiKnown(error)}</AlertDescription>
         </Alert>
       )}
 
       {activeTab === "backup" && selectedTenant && !isLoading && !blockingError && (
         <div className="space-y-6">
-          <div className="rounded-3xl bg-white p-6 sm:p-8">
+          <div ref={timelineRef} tabIndex={-1} aria-label={ui("backup.backupTimeline")} role="region" className="scroll-mt-4 rounded-3xl bg-white p-6 sm:p-8">
             <div className="mb-6 flex items-center justify-between">
-              <h2 className="text-xl font-medium tracking-tight text-gray-900">Backup Timeline</h2>
+              <h2 className="text-xl font-medium tracking-tight text-gray-900">{ui("backup.backupTimeline")}</h2>
               <Button variant="outline" size="sm" onClick={() => void fetchBackups()} disabled={backupList.loading}>
                 <RefreshCw className={cn("mr-2 h-4 w-4", backupList.loading && "animate-spin")} />
-                Refresh
+                {ui("common.refresh")}
               </Button>
             </div>
 
@@ -325,42 +482,55 @@ export default function BackupRestorePage() {
             )}
             <DamagedBackupFilesNotice
               key={`damaged:${listIdentity}`}
+              revealDetails={reviewingFiles}
               count={backupList.damagedFiles}
               kinds={backupList.damagedKinds}
               names={backupList.damagedFileNames}
-              unavailable={backups.filter((backup) => backup.status.toLowerCase() === "unavailable").length}
+              unavailable={unavailableBackups.length}
               tenantId={selectedTenant.credentials?.tenantId}
               onImported={() => backupList.refresh({ force: true })}
               listLoading={backupList.loading}
               listError={backupList.error}
             />
-            {backupList.unresolved > 0 && (
-              <p className="mb-4 flex items-start gap-2 text-sm text-amber-800">
-                <AlertCircle className="mt-0.5 h-4 w-4 flex-shrink-0" />
-                {unresolvedNotice(backupList.unresolved)}
-              </p>
+            {/* A missing file can block cleanup even when every file still on disk opens. */}
+            {backupList.damagedFiles === 0 && unavailableBackups.length > 0 && tenant?.storageAccountName.startsWith(LOCAL_STORAGE_PREFIX) && (
+              <NoticeCard key={`unavailable:${listIdentity}`} className="mb-4" tone="warning" revealDetails={reviewingFiles}
+                summary={ui("backup.countBackupsAreUnavailableNew", { count: unavailableBackups.length })}
+                details={<>
+                  <p>{ui("backup.missingFilesCanKeepAutomatic")}</p>
+                  <ul className="space-y-2">{unavailableBackups.map(backup => (
+                    <li key={backup.id}><span className="font-medium">{backupDate(backup.timestamp)}</span> {uiKnown(backup.error) || ui("backup.thisBackupCouldNotBe")}</li>
+                  ))}</ul>
+                </>} />
             )}
+            {(backupList.unresolved > 0 || Boolean(backupList.warnings?.length)) && <NoticeCard className="mb-4"
+              tone={backupList.unresolved > 0 ? "error" : "warning"}
+              summary={backupList.unresolved > 0 ? ui("common.countBackupsCouldNotBe", { count: backupList.unresolved })
+                : ui("backup.countBackupListWarnings", { count: new Set(backupList.warnings).size })}
+              details={backupList.warnings?.length ? <ul className="list-disc pl-4">
+                {[...new Set(backupList.warnings)].map(warning => <li key={warning}>{uiKnown(warning)}</li>)}
+              </ul> : undefined} />}
             <LegacySealedBackupsNotice key={`sealed:${listIdentity}`} count={backupList.sealed} onImported={async () => { await backupList.refresh({ force: true }) }} />
-            {retentionMessage && (
-              <p className="mb-4 text-sm text-gray-500">
-                {retentionMessage}{" "}
-                <button type="button" className="font-medium underline" onClick={() => void bridge.license.open("buy", { source: "note-retention" })}>See plans</button>
-              </p>
-            )}
+            {retentionMessage && selectedTenant.credentials && <NoticeCard className="mb-4"
+              summary={ui("backup.backupHistoryIsLimitedBy")}
+              details={retentionMessage}
+              dismiss={{ kind: "tip", tenantId: selectedTenant.credentials.tenantId, id: "backup-retention" }}
+              action={<button type="button" className={noticeActionClass} onClick={() => void bridge.license.open("buy", { source: "note-retention" })}>{ui("common.seePlans")}</button>} />}
 
             {backups.length === 0 ? (
               <div className="flex flex-col items-center py-12 text-center">
                 <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-gray-100">
                   <Download className="h-6 w-6 text-gray-500" />
                 </div>
-                <p className="font-medium text-gray-900">{backupList.damagedFiles > 0 ? "No readable backups found for this tenant" : "No backups found for this tenant"}</p>
-                <p className="mt-1 text-sm text-gray-500">{backupList.damagedFiles > 0 ? "Some backups may be missing because of the files described above." : "Restores need a backup from before the change; a change made before your first backup cannot be restored. Run a backup now, then set up automatic backups in Schedule. Only items captured in a backup can be restored."}</p>
+                <p className="font-medium text-gray-900">{backupList.damagedFiles > 0 ? ui("backup.noReadableBackupsFoundFor") : ui("backup.noBackupsFoundForThis")}</p>
+                <p className="mt-1 text-sm text-gray-500">{backupList.damagedFiles > 0 ? ui("backup.someBackupsMayBeMissing") : ui("backup.restoresNeedABackupFrom")}</p>
               </div>
             ) : (
               <div className="-mx-2 space-y-1">
                 {backups.map((backup) => {
                   const kind = statusKind(backup.status)
                   const style = STATUS_STYLE[kind]
+                  const tier = tiers?.get(backup.id)
                   return (
                     <div key={backup.id} className="flex gap-4">
                       <div className={cn("ml-2 mt-4 flex h-11 w-11 shrink-0 items-center justify-center rounded-full", style.iconBg)}>
@@ -376,34 +546,42 @@ export default function BackupRestorePage() {
                       >
                         <div className="mb-2 flex items-start justify-between gap-2">
                           <div>
-                            <h3 className="font-medium text-gray-900">{formatDate(backup.timestamp)}</h3>
-                            <p className="text-sm text-gray-500">{backup.scope ? backup.scope.description : "Everything (made before backup choices existed)"}</p>
+                            <h3 className="font-medium text-gray-900">{backupDate(backup.timestamp)}</h3>
+                            <p className="text-sm text-gray-500">{backup.scope ? uiKnown(backup.scope.description) : ui("backup.everythingMadeBeforeBackupChoices")}</p>
                           </div>
                           <div className="flex flex-wrap justify-end gap-2">
-                            {backup.type && <span className={cn("rounded-full px-2.5 py-1 text-xs font-medium", backup.type === "scheduled" ? "bg-blue-50 text-blue-700" : "bg-muted text-gray-700")}>{TRIGGER_LABEL[backup.type]}</span>}
-                            {kind !== "success" && <span className={cn("rounded-full px-2.5 py-1 text-xs font-medium", style.badge)}>{statusLabel(backup.status)}</span>}
+                            {tier && <span title={ui("backup.keptByTheMonthlyOr")} className="rounded-full bg-secondary px-2.5 py-1 text-xs font-medium text-gray-700">{tier === "Monthly" ? ui("backup.monthlyCopy") : tier === "Yearly" ? ui("backup.yearlyCopy") : ui("backup.monthlyAndYearlyCopy")}</span>}
+                            {backup.profile && <span className="rounded-full bg-muted px-2.5 py-1 text-xs font-medium text-gray-700">{backup.profile}</span>}
+                            {backup.type && <span className={cn("rounded-full px-2.5 py-1 text-xs font-medium", backup.type === "scheduled" ? "bg-blue-50 text-blue-700" : "bg-muted text-gray-700")}>{uiKnown(TRIGGER_LABEL[backup.type])}</span>}
+                            <span className={cn("rounded-full px-2.5 py-1 text-xs font-medium", style.badge)}>{uiKnown(statusLabel(backup.status, backup.coverage))}</span>
+                            {kind === "success" && !backup.coverage && <span className="rounded-full bg-muted px-2.5 py-1 text-xs font-medium text-gray-700">{ui("backup.coverageUnknown")}</span>}
+                            {backup.untrustedDate && <span className={cn("rounded-full px-2.5 py-1 text-xs font-medium", STATUS_STYLE.warning.badge)} title={ui("backup.thisBackupHasAFuture")}>{ui("backup.untrustedDate")}</span>}
+                            {backup.coverage === "incomplete" && <span className="rounded-full bg-muted px-2.5 py-1 text-xs font-medium text-gray-700">{ui("common.coverageIncomplete")}</span>}
                           </div>
                         </div>
-                        <div className="mt-3 grid grid-cols-2 gap-4 text-sm xl:grid-cols-4">
+                        <div className="mt-3 grid grid-cols-2 gap-4 text-sm xl:grid-cols-[1fr_1fr_1fr_2fr]">
                           <div>
-                            <span className="text-xs text-gray-500">Items</span>
+                            <span className="text-xs text-gray-500">{ui("common.items")}</span>
                             <p className="mt-0.5 font-medium text-gray-900">{backup.totalPolicies}</p>
                           </div>
                           <div>
-                            <span className="text-xs text-gray-500">Size</span>
-                            <p className="mt-0.5 font-medium text-gray-900">{formatSize(backup.size)}</p>
+                            <span className="text-xs text-gray-500">{ui("backup.size")}</span>
+                            <p className="mt-0.5 font-medium text-gray-900">{sizeText(backup.size)}</p>
                           </div>
                           <div>
-                            <span className="text-xs text-gray-500">Duration</span>
-                            <p className="mt-0.5 font-medium text-gray-900">{formatDuration(backup.duration)}</p>
+                            <span className="text-xs text-gray-500">{ui("common.duration")}</span>
+                            <p className="mt-0.5 font-medium text-gray-900">{backupDuration(backup.duration)}</p>
                           </div>
                           <div>
-                            <span className="text-xs text-gray-500">Changes</span>
+                            <span className="text-xs text-gray-500">{ui("common.changes")}</span>
                             <div className="mt-0.5 font-medium text-gray-900">
-                              <ChangesText backup={backup} first={backup.id === backups[backups.length - 1]?.id} />
+                              <ChangesText backup={backup} first={backup.id === captures[captures.length - 1]?.id} />
                             </div>
                           </div>
                         </div>
+                        <span className="mt-3 inline-block text-sm font-medium text-blue-800 underline underline-offset-4">
+                          {kind === "running" || backup.status === "unavailable" || !backup.totalPolicies ? ui("backup.viewDetails") : ui("backup.viewDetailsAndRestore")}
+                        </span>
                       </button>
                     </div>
                   )
@@ -412,18 +590,21 @@ export default function BackupRestorePage() {
             )}
           </div>
 
-          {backups.length > 0 && <BackupTrends trends={trends} backupCount={backups.length} />}
+          {captures.length > 0 && <BackupTrends trends={trends} backupCount={captures.length} />}
 
           {selected && tenant && (
             <BackupDetails
               ref={detailRef}
               backup={selected}
-              first={selected.id === backups[backups.length - 1]?.id}
+              service={service}
+              credentials={{ ...tenant.credentials, storageAccountName: tenant.storageAccountName }}
+              first={selected.id === captures[captures.length - 1]?.id}
               storageAccountName={tenant.storageAccountName}
               downloading={isDownloading}
               exportingDevices={exportingDevices}
               onChanges={() => setChangesOpen(true)}
               onDownload={() => void download(selected)}
+              onDownloadOrdinary={offerOrdinary ? () => void download(selected, true) : undefined}
               onExportDevices={() => void exportDevices(selected)}
               onRestore={() => restore(selected)}
             />
@@ -431,20 +612,34 @@ export default function BackupRestorePage() {
         </div>
       )}
 
-      {activeTab === "restore" && tenant && !isLoading && !blockingError && (
-        <RestoreWizard
-          key={`${selectedTenant?.id}:${restoreFrom ?? ""}`}
-          tenant={tenant}
-          backups={backups}
-          initialBackupId={restoreFrom}
-          community={community}
-          canCopyToTenants={canCopyToTenants}
-          copyCandidates={copyCandidates}
-        />
+      {/* Sidebar filters can also change the tab. Keep restore progress and results mounted. */}
+      {tenant && (
+        <div hidden={activeTab !== "restore"} className="space-y-6">
+          <PendingDirectoryRestores key={`${tenant.credentials.tenantId}:${tenant.credentials.appId}`} tenant={tenant} active={activeTab === "restore"} />
+          {!isLoading && !blockingError && <RestoreWizard
+            key={`${selectedTenant?.id}:${restoreFrom ?? ""}`}
+            service={service}
+            active={activeTab === "restore"}
+            onRunningChange={setRestoreRunning}
+            tenant={tenant}
+            backups={backups}
+            initialBackupId={restoreFrom}
+            plan={plan}
+            community={community}
+            canCopyToTenants={canCopyToTenants}
+            copyCandidates={copyCandidates}
+            otherTenant={otherTenant}
+          />}
+        </div>
       )}
 
-      {activeTab === "schedule" && selectedTenant?.credentials && <BackupSchedulePanel tenantId={selectedTenant.credentials.tenantId} tenantName={selectedTenant.name} tenant={selectedTenant} onStorageChange={changeStorage} />}
+      {tenant && !isLoading && !blockingError && activeTab === "drill" && (
+        <RecoveryDrill key={tenant.credentials.tenantId} tenant={tenant} backups={backups} plan={plan} active={activeTab === "drill"} copyTargets={copyCandidates.map(({ tenantId, appId, name }) => ({ tenantId, appId, name }))} />
+      )}
 
+      {activeTab === "schedule" && selectedTenant?.credentials && <BackupSchedulePanel tenantId={selectedTenant.credentials.tenantId} tenantName={selectedTenant.name} tenant={selectedTenant} onStorageChange={changeStorage} openCloudSetup={searchParams.get("runner") === "azure"} />}
+
+      <CoverageDialog open={coverageOpen} onOpenChange={setCoverageOpen} />
       <RunBackupDialog open={runOpen} onOpenChange={setRunOpen} tenant={tenant} counts={latest?.counts} uncounted={latest ? [...(latest.scope?.excluded ?? []), ...(latest.skippedTypes ?? [])] : undefined} onStarted={backupStarted} />
 
       {job && (
@@ -478,44 +673,45 @@ export default function BackupRestorePage() {
 
 /** Duration and size per policy type, from the listed backups. No extra reads happen for this. */
 function BackupTrends({ trends, backupCount }: { trends: ReturnType<typeof backupTypeTrends>; backupCount: number }) {
-  const sizeChange = (value: number | null, points: number) => (value === null ? (points < 2 ? "Only one backup" : "Not recorded") : `${value > 0 ? "+" : value < 0 ? "-" : ""}${formatSize(Math.abs(value))}`)
-  const durationChange = (value: number | null, points: number) => (value === null ? (points < 2 ? "Only one backup" : "Not recorded") : `${value > 0 ? "+" : value < 0 ? "-" : ""}${formatDuration(Math.abs(value))}`)
+  const ui = useUiText()
+  const sizeChange = (value: number | null, points: number) => (value === null ? (points < 2 ? ui("backup.onlyOneBackup") : ui("backup.notRecorded")) : `${value > 0 ? "+" : value < 0 ? "-" : ""}${sizeText(Math.abs(value))}`)
+  const durationChange = (value: number | null, points: number) => (value === null ? (points < 2 ? ui("backup.onlyOneBackup") : ui("backup.notRecorded")) : `${value > 0 ? "+" : value < 0 ? "-" : ""}${backupDuration(Math.abs(value))}`)
   return (
     <div className="rounded-3xl bg-white p-6 sm:p-8">
-      <h2 className="text-xl font-medium tracking-tight text-gray-900">Trends by policy type</h2>
+      <h2 className="text-xl font-medium tracking-tight text-gray-900">{ui("backup.trendsByPolicyType")}</h2>
       <p className="mt-1 text-sm text-gray-500">
-        Size is the stored size of each type. Duration is the whole backup that held the type, because each backup records one duration. Oldest to newest backups are compared for the change columns.
+        {ui("backup.sizeIsTheStoredSize")}
       </p>
-      {backupCount < 2 && <p className="mt-3 text-sm text-gray-500">Only one backup is recorded, so every type below is a single point. Run another backup to see a trend.</p>}
+      {backupCount < 2 && <p className="mt-3 text-sm text-gray-500">{ui("backup.onlyOneBackupIsRecorded")}</p>}
       {trends.length === 0 ? (
-        <p className="mt-4 text-sm text-gray-500">No policy counts were recorded for these backups, so there are no trends to show.</p>
+        <p className="mt-4 text-sm text-gray-500">{ui("backup.noPolicyCountsWereRecorded")}</p>
       ) : (
         <div className="mt-5 overflow-x-auto">
           <table className="w-full min-w-[760px] text-left text-sm">
             <thead>
               <tr className="border-b border-gray-100 text-xs text-gray-500">
-                <th className="py-2 pr-4 font-medium">Type</th>
-                <th className="py-2 pr-4 font-medium">Backups</th>
-                <th className="py-2 pr-4 font-medium">Items, latest</th>
-                <th className="py-2 pr-4 font-medium">Size, latest</th>
-                <th className="py-2 pr-4 font-medium">Size, average</th>
-                <th className="py-2 pr-4 font-medium">Size change</th>
-                <th className="py-2 pr-4 font-medium">Backup duration, latest</th>
-                <th className="py-2 pr-4 font-medium">Backup duration, average</th>
-                <th className="py-2 font-medium">Duration change</th>
+                <th className="py-2 pr-4 font-medium">{ui("common.type")}</th>
+                <th className="py-2 pr-4 font-medium">{ui("common.backups")}</th>
+                <th className="py-2 pr-4 font-medium">{ui("backup.itemsLatest")}</th>
+                <th className="py-2 pr-4 font-medium">{ui("backup.sizeLatest")}</th>
+                <th className="py-2 pr-4 font-medium">{ui("backup.sizeAverage")}</th>
+                <th className="py-2 pr-4 font-medium">{ui("backup.sizeChange")}</th>
+                <th className="py-2 pr-4 font-medium">{ui("backup.backupDurationLatest")}</th>
+                <th className="py-2 pr-4 font-medium">{ui("backup.backupDurationAverage")}</th>
+                <th className="py-2 font-medium">{ui("backup.durationChange")}</th>
               </tr>
             </thead>
             <tbody>
               {trends.map((trend) => (
                 <tr key={trend.folder} className="border-b border-gray-50">
-                  <td className="py-2.5 pr-4 text-gray-900">{capitalize(typeForFolder(trend.folder)?.label ?? trend.folder)}</td>
+                  <td className="py-2.5 pr-4 text-gray-900">{capitalize(uiKnown(typeForFolder(trend.folder)?.label ?? trend.folder))}</td>
                   <td className="py-2.5 pr-4 text-gray-600">{trend.points.length}</td>
                   <td className="py-2.5 pr-4 text-gray-600">{trend.latestCount}</td>
-                  <td className="py-2.5 pr-4 text-gray-600">{trend.latestSizeBytes === null ? "Not recorded" : formatSize(trend.latestSizeBytes)}</td>
-                  <td className="py-2.5 pr-4 text-gray-600">{trend.averageSizeBytes === null ? "Not recorded" : formatSize(Math.round(trend.averageSizeBytes))}</td>
+                  <td className="py-2.5 pr-4 text-gray-600">{trend.latestSizeBytes === null ? ui("backup.notRecorded") : sizeText(trend.latestSizeBytes)}</td>
+                  <td className="py-2.5 pr-4 text-gray-600">{trend.averageSizeBytes === null ? ui("backup.notRecorded") : sizeText(Math.round(trend.averageSizeBytes))}</td>
                   <td className="py-2.5 pr-4 text-gray-600">{sizeChange(trend.sizeChangeBytes, trend.points.length)}</td>
-                  <td className="py-2.5 pr-4 text-gray-600">{formatDuration(trend.latestDurationSeconds)}</td>
-                  <td className="py-2.5 pr-4 text-gray-600">{trend.averageDurationSeconds === null ? "Not recorded" : formatDuration(Math.round(trend.averageDurationSeconds))}</td>
+                  <td className="py-2.5 pr-4 text-gray-600">{backupDuration(trend.latestDurationSeconds)}</td>
+                  <td className="py-2.5 pr-4 text-gray-600">{trend.averageDurationSeconds === null ? ui("backup.notRecorded") : backupDuration(Math.round(trend.averageDurationSeconds))}</td>
                   <td className="py-2.5 text-gray-600">{durationChange(trend.durationChangeSeconds, trend.points.length)}</td>
                 </tr>
               ))}
@@ -528,6 +724,8 @@ function BackupTrends({ trends, backupCount }: { trends: ReturnType<typeof backu
 }
 
 interface BackupDetailsProps {
+  credentials: Record<string, unknown>
+  service: BackupServiceFilter
   backup: BackupSummary
   first: boolean
   storageAccountName: string
@@ -535,71 +733,157 @@ interface BackupDetailsProps {
   exportingDevices: boolean
   onChanges: () => void
   onDownload: () => void
+  /** Offered after the full download was refused while the ordinary items can still be exported. */
+  onDownloadOrdinary?: () => void
   onExportDevices: () => void
   onRestore: () => void
   ref: React.Ref<HTMLDivElement>
 }
 
 /** Everything known about one backup, from its metadata and file listing. */
-function BackupDetails({ backup, first, storageAccountName, downloading, exportingDevices, onChanges, onDownload, onExportDevices, onRestore, ref }: BackupDetailsProps) {
+function BackupDetails({ credentials, service, backup, first, storageAccountName, downloading, exportingDevices, onChanges, onDownload, onDownloadOrdinary, onExportDevices, onRestore, ref }: BackupDetailsProps) {
+  const ui = useUiText()
   const kind = statusKind(backup.status)
   // Damaged or unreadable files of this backup on this device: nothing can be read from it.
   const unavailable = backup.status === "unavailable"
   const counts = backup.counts ?? {}
   const excluded = new Set(backup.scope?.excluded ?? [])
-  const areas = AREAS.map(({ area, types }) => ({
-    area,
-    count: types.reduce((sum, type) => sum + (counts[type.folder] ?? 0), 0),
-    types: types.filter((type) => !excluded.has(type.folder) && (counts[type.folder] ?? 0) > 0),
-    left: types.filter((type) => excluded.has(type.folder)).length,
-    all: types.length,
+  const included = new Set(backup.scope?.included ?? [...LEGACY_FOLDERS, ...Object.keys(counts)])
+  const empty = new Set(backup.emptyTypes ?? [])
+  const unread = new Set([...(backup.notRead ?? []), ...(backup.skippedTypes ?? []), ...(backup.failedTypes ?? []), ...Object.keys(backup.notReadCauses ?? {}), ...(backup.largeProblems ?? []).map(problem => problem.folder)])
+  const largeReasons = new Map(backup.largeProblems?.map(problem => [problem.folder, problem.reason]))
+  const readable = backup.readableTypes && new Set(backup.readableTypes)
+  const isReadable = (folder: string) => !unavailable && !largeReasons.has(folder) && !unread.has(folder)
+    && (readable?.has(folder) ?? (empty.has(folder) || backup.coverage === "complete" || (backup.scope != null && !backup.scope.included && kind === "success" && backup.coverage == null)))
+  const selected = [...included].filter(folder => !excluded.has(folder))
+  const coverage = groupBackupCoverage(selected, folder => isReadable(folder) ? "readable" : backup.notReadCauses?.[folder] ?? "unknown")
+  const leftOut = (folder: string) => excluded.has(folder) || Boolean(backup.scope && !included.has(folder))
+  const statusFor = (folder: string, count: number) => {
+    if (leftOut(folder)) return ui("backup.notIncludedInThisBackup")
+    if (isReadable(folder)) return count > 0 ? null : ui("backup.noneInTheTenant")
+    const reason = largeReasons.get(folder) ?? backup.notReadReasons?.[folder]
+    const cause = backup.notReadCauses?.[folder] ?? "unknown"
+    return reason || unread.has(folder) ? ui("backup.issueNotReadReason", { issue: uiKnown(COVERAGE_ISSUE_TEXT[cause]), reason: uiKnown(reason) ?? ui("backup.seeTheBackupLogFor") }) : ui("backup.coverageUnknown")
+  }
+  const groups = BACKUP_SERVICE_AREAS.filter(group => service === "all" || service === group.id).map(group => ({
+    ...group,
+    areas: group.areas.map(({ area, types }) => {
+      const rows = types.map(type => {
+        const count = counts[type.folder] ?? 0
+        return { ...type, count, status: statusFor(type.folder, count) }
+      })
+      return {
+        area,
+        count: rows.reduce((sum, row) => sum + row.count, 0),
+        excluded: rows.every(row => leftOut(row.folder)),
+        rows,
+      }
+    }),
   }))
-  const typeLabel = (folder: string) => capitalize(typeForFolder(folder)?.label ?? folder)
+  const failed = new Set(backup.failedTypes ?? [])
+  const skipped = new Set(backup.skippedTypes ?? [])
+  const recordedCoverage = !unavailable && backup.scope?.included !== undefined && backup.readableTypes !== undefined
+  const omitted = [...new Set([...unread, ...(recordedCoverage ? selected.filter(folder => !isReadable(folder)) : [])])]
+    .filter(folder => !excluded.has(folder) && (service === "all" || matchesBackupService(folder, service)))
+    .map(folder => {
+      const cause = backup.notReadCauses?.[folder]
+      const category = cause && cause !== "unknown" ? "access"
+        : failed.has(folder) || largeReasons.has(folder) ? "failure"
+        : skipped.has(folder) ? "access" : "unknown"
+      const reason = cause && cause !== "unknown" ? uiKnown(COVERAGE_ISSUE_TEXT[cause])
+        : category === "failure" ? ui("backup.couldNotBeRead")
+        : category === "access" ? ui("common.needsAccess") : ui("backup.causeUnknown")
+      const recorded = largeReasons.get(folder) ?? backup.notReadReasons?.[folder]
+      return { folder, category, detail: recorded ? `${reason}. ${uiKnown(recorded)}` : reason }
+    })
+  const maskedItems = (backup.maskedItems ?? []).filter(item => service === "all" || matchesBackupService(item.Folder, service))
+  const access = omitted.filter(entry => entry.category === "access").length
+  const unknown = omitted.filter(entry => entry.category === "unknown").length
+  const failedTypes = omitted.filter(entry => entry.category === "failure").length
+  const failures = service === "all" ? backup.failures ?? 0 : 0
+  // A real failure leads, so the warning tone never reads as if missing access were the error.
+  const coverageSummary = [
+    failures > 0 ? ui("backup.countItemsOrTypesCould", { count: failures })
+      : failedTypes > 0 && ui("common.countTypesCouldNotBe", { count: failedTypes }),
+    access > 0 && ui("common.needsAccessForCountBackup", { count: access }),
+    unknown > 0 && ui("backup.coverageUnknownForCountTypes", { count: unknown }),
+  ].filter(Boolean).join(" ")
+  const statusSummary = unavailable ? ui("backup.thisBackupCouldNotBe")
+    : backup.status === "incomplete" && !backup.ordinaryOnlyAvailable ? ui("backup.thisBackupStoppedBeforeIt")
+    : kind === "failed" && backup.status !== "incomplete" ? ui("backup.thisBackupFailed")
+    : kind === "cancelled" ? ui("backup.thisBackupWasCancelled")
+    : backup.status === "unknown" ? ui("backup.theStatusOfThisBackup")
+    : backup.warning || kind === "warning" && (!coverageSummary || failures > 0 || failedTypes > 0) ? ui("backup.thisBackupCompletedWithWarnings") : ""
+  const statusDetail = unavailable ? ui("backup.thisBackupCannotBeDownloaded")
+    : kind === "cancelled" || kind === "failed" && backup.totalPolicies > 0 && !backup.ordinaryOnlyAvailable
+      ? ui("backup.onlyThePoliciesSavedBefore")
+      : backup.status === "unknown" ? ui("backup.driftDetectionDoesNotOffer") : ""
 
   return (
     <div ref={ref} className="rounded-3xl bg-white p-6 sm:p-8">
       <div className="mb-5 flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
         <div>
-          <h2 className="text-xl font-medium tracking-tight text-gray-900">Backup Details</h2>
-          <p className="text-sm text-gray-500">{formatDate(backup.timestamp)}</p>
+          <h2 className="text-xl font-medium tracking-tight text-gray-900">{ui("backup.backupDetails")}</h2>
+          <p className="text-sm text-gray-500">{backupDate(backup.timestamp)}</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button variant="outline" size="sm" onClick={onChanges} disabled={!backup.changes || unavailable} title={backup.changes ? undefined : "There is no earlier backup to compare this one with, or it was made by an older version."}>
+          <Button variant="outline" size="sm" onClick={onChanges} disabled={!backup.changes || unavailable} title={backup.changes ? undefined : ui("backup.thereIsNoEarlierBackup")}>
             <GitBranch className="mr-1 h-4 w-4" />
-            View Changes
+            {ui("backup.viewChanges")}
           </Button>
           <Button variant="outline" size="sm" onClick={onDownload} disabled={downloading || unavailable}>
             {downloading ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : <Download className="mr-1 h-4 w-4" />}
-            Download
+            {backup.ordinaryOnlyExport ? ui("backup.downloadOrdinaryOnly") : ui("common.download")}
           </Button>
+          {onDownloadOrdinary && (
+            <Button variant="outline" size="sm" onClick={onDownloadOrdinary} disabled={downloading || unavailable}>
+              <Download className="mr-1 h-4 w-4" />
+              {ui("backup.downloadOrdinaryOnly")}
+            </Button>
+          )}
           <Button size="sm" className="bg-coral-600 text-white hover:bg-coral-700" onClick={onRestore} disabled={kind === "running" || backup.totalPolicies === 0 || unavailable}>
             <RefreshCw className="mr-1 h-4 w-4" />
-            Restore from this backup
+            {ui("backup.restoreFromThisBackup")}
           </Button>
         </div>
       </div>
 
-      {(kind === "warning" || kind === "failed" || kind === "cancelled" || (backup.skippedTypes?.length ?? 0) > 0) && (
-        <div className={cn("mb-6 flex gap-3 rounded-2xl px-4 py-3 text-sm", kind === "failed" ? "bg-red-50 text-red-800" : kind === "cancelled" ? "bg-gray-100 text-gray-800" : "bg-amber-50 text-amber-900")}>
-          <AlertTriangle className="mt-0.5 h-4 w-4 flex-shrink-0" />
-          <div className="space-y-1">
-            {unavailable && <p>{backup.error ?? "Files of this backup could not be read."} Until then it cannot be downloaded, compared or restored, and older backups are kept.</p>}
-            {backup.status === "incomplete" && <p>This backup stopped before it finished, for example because TenuVault was closed. It holds only part of the tenant.</p>}
-            {backup.status !== "incomplete" && !unavailable && kind === "failed" && backup.totalPolicies > 0 && <p>This backup failed before it finished. It holds only the policies it saved and is never used as a complete backup.</p>}
-            {kind === "cancelled" && <p>This backup was cancelled before it finished. It holds only the policies it saved and is never used as a complete backup.</p>}
-            {backup.status === "unknown" && <p>{backup.error ?? "This backup does not record whether it finished."} Until its details can be read, whether it finished is not known and drift detection does not offer it.</p>}
-            {(backup.failures ?? 0) > 0 && <p>{backup.failures} item{backup.failures === 1 ? "" : "s"} or type{backup.failures === 1 ? "" : "s"} could not be read. The backup log lists them.</p>}
-            {(backup.failedTypes?.length ?? 0) > 0 && <p>Not read: {backup.failedTypes!.map(typeLabel).join(", ")}.</p>}
-            {(backup.skippedTypes?.length ?? 0) > 0 && <p>Left out because the app registration or your role does not allow reading them: {backup.skippedTypes!.map(typeLabel).join(", ")}. <LinkedMessage text={`${SERVICES_PAGE} in Settings shows which permission is missing and how to add it.`} /> Also check that your Intune or Entra role covers these items.</p>}
-          </div>
-        </div>
-      )}
+      <div className="mb-6 space-y-2">
+        {maskedItems.length > 0 && <NoticeCard
+          summary={ui("backup.encryptedValueNotSavedNeeds")}
+          action={String(credentials.appId).toLowerCase() === TENUVAULT_CLIENT_ID
+            ? <TenuVaultConsent tenantId={String(credentials.tenantId)} plan={{ packs: [intuneRestorePack] }}
+                active label={ui("common.addAccess")} restore={{ id: "intune", label: "Intune" }} />
+            : <Link className={noticeActionClass} to={`${settingsHref("services")}&tenant=${encodeURIComponent(String(credentials.tenantId))}#service-intune`}>{ui("common.addAccess")}</Link>}
+          details={<ul>{maskedItems.map(item => <li key={`${item.Folder}/${item.Id}`}>{item.Name}</li>)}</ul>}
+        />}
+
+        {(statusSummary || backup.legacyReadFailure) && <NoticeCard
+          summary={statusSummary || ui("common.someOlderBackupFilesCould")}
+          tone={kind === "failed" ? "error" : kind === "warning" ? "warning" : "neutral"}
+          details={statusDetail || backup.error || backup.warning || backup.legacyReadFailure ? <>
+            {statusDetail && <p>{statusDetail}</p>}
+            {backup.error && <p>{uiKnown(backup.error)}</p>}
+            {backup.warning && <p><LinkedMessage text={backup.warning} /></p>}
+            {backup.legacyReadFailure && <p>{uiKnown(LEGACY_COMPARISON_NOTICE)}</p>}
+          </> : undefined}
+        />}
+        {(coverageSummary || (service === "all" && backup.coverage === "incomplete")) && <NoticeCard
+          summary={coverageSummary || ui("backup.backupCoverageIsIncomplete")}
+          tone={failures || failedTypes ? "error" : "neutral"}
+          action={access > 0 && <Link className={noticeActionClass} to={`${settingsHref("services")}&tenant=${encodeURIComponent(String(credentials.tenantId))}`}>{ui("common.addAccess")}</Link>}
+          details={omitted.length > 0 || failures > 0 ? <>
+            <BackupTypeDetails entries={omitted} />
+            {failures > 0 && <p>{ui("backup.seeTheBackupLogForIndividual")}</p>}
+          </> : undefined}
+        />}
+      </div>
 
       <div className="mb-6 grid grid-cols-2 gap-4 text-sm lg:grid-cols-4">
         {[
-          ["Items", String(backup.totalPolicies)],
-          ["Size", formatSize(backup.size)],
-          ["Duration", formatDuration(backup.duration)],
+          [ui("common.items"), String(backup.totalPolicies)],
+          [ui("backup.size"), sizeText(backup.size)],
+          [ui("common.duration"), backupDuration(backup.duration)],
         ].map(([label, value]) => (
           <div key={label} className="flex flex-col rounded-2xl bg-gray-50 p-4">
             <span className="text-xs text-gray-500">{label}</span>
@@ -607,67 +891,78 @@ function BackupDetails({ backup, first, storageAccountName, downloading, exporti
           </div>
         ))}
         <div className="flex flex-col rounded-2xl bg-gray-50 p-4">
-          <span className="text-xs text-gray-500">Changes since the previous backup</span>
+          <span className="text-xs text-gray-500">{ui("backup.changesSinceThePreviousBackup")}</span>
           <div className="mt-auto pt-1 text-2xl font-medium tracking-tight text-gray-900">
             <ChangesText backup={backup} first={first} />
           </div>
         </div>
       </div>
 
+      {backup.scope && <div className="mb-6">
+        <BackupCoverage coverage={coverage.filter(row => service === "all" || service === row.service)} emptyLabel={ui("backup.notIncluded")} countsOnly />
+      </div>}
+
+      {(backup.largeInventory || backup.companionId) && <LargeContents key={`${String(credentials.tenantId)}/${String(credentials.storageAccountName)}/${backup.companionId ?? backup.id}`} credentials={credentials} backupId={backup.companionId ?? backup.id} service={service} />}
       <div className="grid grid-cols-1 gap-8 md:grid-cols-2">
         <div>
-          <h3 className="mb-3 text-xs font-medium text-gray-500">Contents</h3>
-          <div className="space-y-2">
-            {areas
-              .filter((entry) => entry.count > 0 || entry.left < entry.all)
-              .map((entry) => (
-                <details key={entry.area} className="group rounded-xl bg-gray-50 px-3 py-2.5 text-sm">
-                  <summary className="flex cursor-pointer list-none items-center justify-between">
-                    <span className="text-gray-700">{entry.area}</span>
-                    <span className="font-medium text-gray-900">{entry.count}</span>
-                  </summary>
-                  <ul className="mt-2 space-y-1 border-t border-gray-100 pt-2 text-xs">
-                    {entry.types.map((type) => (
-                      <li key={type.folder} className="flex items-center justify-between gap-2 text-gray-600">
-                        <span>{capitalize(type.label)}</span>
-                        <span className="flex items-center gap-2">
-                          {type.folder === "AutopilotDevices" && !unavailable && (
-                            <button type="button" className="font-medium text-coral-700 underline disabled:text-gray-400" disabled={exportingDevices} onClick={onExportDevices}>
-                              {exportingDevices ? "Exporting..." : "Export CSV"}
-                            </button>
-                          )}
-                          <span>{counts[type.folder]}</span>
-                        </span>
-                      </li>
-                    ))}
-                    {entry.types.length === 0 && <li className="text-gray-500">No items of these types in the tenant.</li>}
-                    {entry.left > 0 && <li className="text-gray-500">{entry.left} type{entry.left === 1 ? "" : "s"} not included in this backup</li>}
-                  </ul>
-                </details>
-              ))}
-            {areas
-              .filter((entry) => entry.left === entry.all)
-              .map((entry) => (
-                <div key={entry.area} className="flex justify-between rounded-xl px-3 py-2 text-sm text-gray-500">
-                  <span>{entry.area}</span>
-                  <span>Not included</span>
-                </div>
-              ))}
+          <h3 className="mb-3 text-xs font-medium text-gray-500">{ui("backup.contents")}</h3>
+          <div className="space-y-4">
+            {groups.map(group => (
+              <section key={group.id} aria-label={uiKnown(group.label)}>
+                <h4 className="mb-2 text-sm font-medium text-gray-900">{uiKnown(group.label)}</h4>
+              <div className="space-y-2">
+                {group.areas
+                  .filter((entry) => !entry.excluded)
+                  .map((entry) => (
+                    <details key={entry.area} className="group rounded-xl bg-gray-50 px-3 py-2.5 text-sm">
+                      <summary className="flex cursor-pointer list-none items-center justify-between">
+                        <span className="text-gray-700">{uiKnown(entry.area)}</span>
+                        {entry.count > 0 && <span className="font-medium text-gray-900">{entry.count}</span>}
+                      </summary>
+                      <ul className="mt-2 space-y-1 border-t border-gray-100 pt-2 text-xs">
+                        {entry.rows.map((type) => (
+                          <li key={type.folder} className="flex items-start justify-between gap-2 text-gray-600">
+                            <span>{capitalize(uiKnown(type.label))}</span>
+                            <span className="min-w-0 text-right">
+                              {type.folder === "AutopilotDevices" && type.count > 0 && !unavailable && (
+                                <button type="button" className="font-medium text-coral-700 underline disabled:text-gray-400" disabled={exportingDevices} onClick={onExportDevices}>
+                                  {exportingDevices ? ui("backup.exporting") : ui("common.exportCsv")}
+                                </button>
+                              )}
+                              {type.count > 0 && <span className="ml-2">{type.count}</span>}
+                              {type.status && <span className="block break-words text-gray-500">{type.status}</span>}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    </details>
+                  ))}
+                {group.areas
+                  .filter((entry) => entry.excluded)
+                  .map((entry) => (
+                    <div key={entry.area} className="flex justify-between gap-2 rounded-xl px-3 py-2 text-sm text-gray-500">
+                      <span>{uiKnown(entry.area)}</span>
+                      <span className="text-right">{ui("backup.notIncludedInThisBackup")}</span>
+                    </div>
+                  ))}
+              </div>
+              </section>
+            ))}
           </div>
         </div>
         <div>
-          <h3 className="mb-3 text-xs font-medium text-gray-500">About this backup</h3>
+          <h3 className="mb-3 text-xs font-medium text-gray-500">{ui("backup.aboutThisBackup")}</h3>
           <dl className="divide-y divide-gray-100 text-sm">
             {[
-              ["Status", statusLabel(backup.status)],
-              ["Started", backup.type ? TRIGGER_LABEL[backup.type] : "Not recorded"],
-              ["Included", backup.scope ? backup.scope.description : "Everything"],
-              ["Stored", storageLabel(storageAccountName)],
-              ["Backup ID", backup.id],
+              [ui("backup.runStatus"), uiKnown(statusLabel(backup.status, backup.coverage))],
+              [ui("backup.started"), backup.type ? uiKnown(TRIGGER_LABEL[backup.type]) : ui("backup.notRecorded")],
+              [ui("common.included"), backup.scope?.included ? ui("backup.totalTypes", { total: backup.scope.included.length }) : uiKnown(backup.scope?.description) ?? ui("backup.notRecorded")],
+              [ui("backup.stored"), storageLabel(storageAccountName)],
+              [ui("backup.backupId"), backup.id],
             ].map(([label, value]) => (
               <div key={label} className="flex items-baseline justify-between gap-4 py-2.5 first:pt-0">
                 <dt className="text-gray-500">{label}</dt>
-                <dd className={cn("text-right font-medium text-gray-900", label === "Backup ID" && "font-mono text-xs")}>{value}</dd>
+                <dd className={cn("text-right font-medium text-gray-900", value === backup.id && "font-mono text-xs")}>{value}</dd>
               </div>
             ))}
           </dl>

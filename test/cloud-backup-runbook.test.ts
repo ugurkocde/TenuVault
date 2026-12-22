@@ -6,9 +6,18 @@ import { describe, expect, it, vi } from "vitest"
 import { AuditStorageService } from "../src/portal/lib/audit/storage"
 import { auditExportJSON } from "../src/portal/lib/audit/export"
 import { createHash } from "node:crypto"
+import { fixture, scriptedGraph, type GraphRoute } from "./helpers/backup-fixture"
+import listPages from "./fixtures/cloud-backup/list-pages.json"
+import expandedAssignments from "./fixtures/cloud-backup/expanded-assignments.json"
+import roleDetails from "./fixtures/cloud-backup/role-details.json"
+import { compareObjects } from "../src/portal/app/api/detect-drifts/route"
+import { moduleForFolder } from "../src/shared/services/modules"
 import { INTUNE_TYPES, typeForFolder } from "../src/shared/intune/registry"
 import { listSnapshot } from "../src/shared/intune/read"
+import { compareBackups } from "../src/shared/intune/backup-changes"
+import { comparisonCoverage } from "../src/shared/intune/backup-read-coverage"
 import { comparableSnapshot } from "../src/shared/intune/compare"
+import { snapshotHash } from "../src/portal/lib/policies/backup-manifest"
 import { COMPLIANCE_SETTING_KEYS, COMPLIANCE_SETTINGS_ID } from "../src/shared/intune/compliance-settings"
 import { PLAIN_CLOUD_RUNBOOK, cloudRunbookNeedsUpgrade, cloudStatusBlobName, parseCloudSetup, parseCloudStatus } from "../src/shared/cloud-backup"
 import { cloudOutcomeEvent, parseCloudOutcome } from "../src/shared/notifications/cloud-outcome"
@@ -27,12 +36,13 @@ function runAuditSetup(shell: (file: string, args: string[], options: { encoding
   return shell(pwsh!, ["-NoProfile", "-File", script], { encoding: "utf8", timeout: auditSetupTimeout })
 }
 type RunCall = { condition?: string; uri: string; method: string; contentType: string | null; ifNoneMatch: string | null; body: string | null }
-type Run = { calls: RunCall[]; error?: string | null; output?: string[] }
+type DriftRow = { field: string; oldValue?: { id?: string } | null; newValue?: { id?: string } | null }
+type Run = { scenario?: string | null; calls: RunCall[]; error?: string | null; output?: string[]; compared?: { Drifts: Array<{ configId: string; changes?: DriftRow[] }>; UnknownTypes: string[] } }
 let plainRuns: Run[] | undefined
-/** The scenarios of the plain-run fixture: a full run, an early failure, a failed manifest, and two runs with change reports on. */
+/** The scenarios of the plain-run fixture, in the order printed by the PowerShell harness. */
 function runPlainFixture(): Run[] {
   const script = fileURLToPath(new URL("./fixtures/cloud-backup/plain-run.ps1", import.meta.url))
-  plainRuns ??= execFileSync(pwsh!, ["-NoProfile", "-File", script], { encoding: "utf8" }).trim().split(/\r?\n/).map((line) => JSON.parse(line) as Run)
+  plainRuns ??= execFileSync(pwsh!, ["-NoProfile", "-File", script], { encoding: "utf8", maxBuffer: 4 * 1024 * 1024 }).trim().split(/\r?\n/).map((line) => JSON.parse(line) as Run)
   return plainRuns
 }
 const TENANT = "11111111-2222-3333-4444-555555555555"
@@ -48,9 +58,43 @@ const folderOf = (blobs: Map<string, string>) => [...blobs.keys()].find((name) =
 const template = JSON.parse(readFileSync(new URL("../resources/cloud-backup/azuredeploy.json", import.meta.url), "utf8")) as {
   parameters: Record<string, unknown>
   resources: Array<{ type: string }>
-  variables: Record<string, string>
+  variables: Record<string, unknown> & { variableValues: Array<{ name: string }> }
   outputs: Record<string, unknown>
 }
+
+describe("Runbook Automation variables", () => {
+  it.runIf(Boolean(pwsh))("explains unreadable Linux worker assets and keeps Windows and sandbox lookups", () => {
+    const script = fileURLToPath(new URL("./fixtures/cloud-backup/automation-variables.ps1", import.meta.url))
+    const result = JSON.parse(execFileSync(pwsh!, ["-NoProfile", "-File", script], { encoding: "utf8", timeout: 50_000 }))
+    const message = "This runbook could not read its Automation variables on this Linux Hybrid Runbook Worker. Use a Windows Hybrid Runbook Worker for TenuVault cloud backups."
+    expect(result).toEqual({
+      missingCommand: message,
+      failedLookup: `${message} Automation variable lookup failed: Automation asset service is unavailable.`,
+      local: "local-tenant",
+      windowsMissing: "Automation variable TenuVaultTenantId is not set. Run New-TenuVaultCloudBackup.ps1 again.",
+      windows: "worker-tenant",
+      sandbox: "sandbox-tenant",
+    })
+  }, 60_000)
+})
+
+describe("Runbook storage errors", () => {
+  it.runIf(Boolean(pwsh))("distinguishes a blocked network from a missing data-plane role", () => {
+    const script = fileURLToPath(new URL("./fixtures/cloud-backup/storage-errors.ps1", import.meta.url))
+    const [header, xml, role, unknown] = execFileSync(pwsh!, ["-NoProfile", "-File", script], { encoding: "utf8" })
+      .trim().split(/\r?\n/).map(line => JSON.parse(line) as { error: string; output: string })
+    const network = "The storage account refused this job's network location. If the account uses a firewall or private endpoint, run the backup on a Windows Hybrid Runbook Worker with access (New-TenuVaultCloudBackup.ps1 -HybridWorkerGroup), or allow the network. (HTTP 403, AuthorizationFailure)"
+    expect(header).toEqual({ error: network, output: `No backup alert is sent. ${network}` })
+    expect(xml).toEqual(header)
+    expect(role!.error).toContain("Run the cloud backup setup again to grant it. (HTTP 403, AuthorizationPermissionMismatch)")
+    expect(role!.output).toContain("cannot write to tenuvault-backup-results")
+    expect(role!.output).toContain("Run the cloud backup setup again to grant it. (HTTP 403, AuthorizationPermissionMismatch)")
+    expect(unknown).toEqual({ error: "HTTP 403", output: "Could not leave the result for the notification watcher: HTTP 403" })
+    expect(parseCloudStatus({
+      TenantId: TENANT, Source: "TenuVault Cloud Backup", LastStatus: "Failed", LastMessage: xml!.error,
+    }, TENANT)).toMatchObject({ lastStatus: "Failed", lastMessage: network })
+  })
+})
 
 describe("Cloud audit contract", () => {
   it.runIf(Boolean(pwsh))("round trips runbook audit files through the TypeScript reader once, including early failure", async () => {
@@ -123,6 +167,10 @@ describe("Cloud audit contract", () => {
     startDenied: RestartRun
     resultsDenied: RestartRun
     graph401: RestartRun
+    page429: RestartRun
+    page503: RestartRun
+    pageCancelled: RestartRun
+    privateList: RestartRun
     auditWriteDenied: RestartRun
     identity: { token: string; calls: number }
     transport: { budgeted: number; unbudgeted: number }
@@ -379,6 +427,28 @@ describe("Cloud audit contract", () => {
     expect(run.calls.some(call => call.uri.includes(".tenuvault-owner.json"))).toBe(false)
   }, 60_000)
 
+  it.runIf(Boolean(pwsh))("keeps personal identifiers out of cloud list failure output and outcomes", () => {
+    const run = restartCases().privateList
+    const manifest = JSON.parse(manifestFiles(run)[0]![1])
+    const outcome = manifest.Outcomes.find((entry: { Folder: string }) => entry.Folder === "DeviceCategories")
+    expect.soft(outcome).toMatchObject({ Outcome: "failed", Status: 400, Error: "HTTP 400" })
+    expect.soft(run.output).toContain("Could not read device categories: HTTP 400")
+    expect(JSON.stringify({ output: run.output, outcome })).not.toContain("Private Ada")
+  }, 60_000)
+
+  it.runIf(Boolean(pwsh)).each([["page429", 429], ["page503", 503], ["pageCancelled", 0]] as const)(
+    "keeps coverage incomplete when the runbook exhausts retries for %s",
+    (scenario, status) => {
+      const run = restartCases()[scenario]
+      expect(run.calls.filter(call => call.uri.endsWith("/deviceManagement/deviceCategories?page=2"))).toHaveLength(3)
+      const manifest = JSON.parse(Object.entries(run.blobs).find(([url]) => url.endsWith("/metadata.json"))![1])
+      expect(manifest).toMatchObject({
+        Status: "Failed", Coverage: "Incomplete", FailedTypes: ["DeviceCategories"],
+        Outcomes: [expect.objectContaining({ Folder: "DeviceCategories", Outcome: "failed", Saved: 0, Status: status })],
+      })
+    }, 60_000,
+  )
+
   it("offers an ARM upgrade that leaves a PowerShell setup's backup writer, variables and schedule in place", () => {
     const resources = template.resources as Array<{ type: string; name: string; condition?: string; dependsOn?: string[] }>
     const audit = resources.filter(resource => resource.name.includes("audit"))
@@ -394,23 +464,54 @@ describe("Cloud audit contract", () => {
       "[extensionResourceId(resourceId('Microsoft.Storage/storageAccounts/blobServices/containers', parameters('storageAccountName'), 'default', variables('container')), 'Microsoft.Authorization/roleAssignments', guid(variables('containerScope'), parameters('automationAccountName'), variables('writerRoleName')))]",
       "[extensionResourceId(resourceId('Microsoft.Storage/storageAccounts/blobServices/containers', parameters('storageAccountName'), 'default', variables('outcomeContainer')), 'Microsoft.Authorization/roleAssignments', guid(variables('outcomeContainerScope'), parameters('automationAccountName'), variables('writerRoleName')))]",
     ]
-    const jobSchedule = "[resourceId('Microsoft.Automation/automationAccounts/jobSchedules', parameters('automationAccountName'), guid(variables('scheduleName'), variables('runbookName')))]"
+    const jobSchedule = "[resourceId('Microsoft.Automation/automationAccounts/jobSchedules', parameters('automationAccountName'), variables('jobScheduleId'))]"
     for (const resource of audit) {
       expect(resource.dependsOn).toEqual(expect.arrayContaining([...requiredGrants, jobSchedule]))
       if (resource.type !== "Microsoft.Authorization/roleAssignments") expect(resource.dependsOn).toContain("automationVariables")
     }
     expect(resources.filter(resource => !audit.includes(resource)).every(resource => resource.condition?.includes("not(parameters('auditOnly'))"))).toBe(true)
-    expect(template.outputs.pasteIntoTenuVault).toMatchObject({ condition: "[not(parameters('auditOnly'))]" })
+    expect(template.outputs.pasteIntoTenuVault).toMatchObject({ condition: "[and(not(parameters('auditOnly')), parameters('linkSchedule'), empty(parameters('profileName')))]" })
     expect(template.parameters.auditOnly).toMatchObject({ type: "bool", defaultValue: false })
     expect(template.parameters.scheduleStartTime).not.toHaveProperty("defaultValue")
+    expect(template.parameters.frequency).toMatchObject({ allowedValues: ["Hour", "Day", "Week", "Month"] })
+    expect(template.parameters.intervalHours).toMatchObject({ defaultValue: 1 })
+    expect(template.parameters.weekDays).toMatchObject({ defaultValue: [] })
+    expect(template.parameters.monthDay).toMatchObject({
+      type: "int", defaultValue: 1, allowedValues: [-1, ...Array.from({ length: 28 }, (_, i) => i + 1)],
+    })
+    expect(template.resources.find(resource => resource.type === "Microsoft.Automation/automationAccounts/schedules"))
+      .toMatchObject({ properties: { advancedSchedule: expect.stringContaining("createObject('monthDays', createArray(parameters('monthDay')))") } })
+    expect(template.outputs.pasteIntoTenuVault).toMatchObject({ value: expect.stringContaining("concat('\nmonthDay=', string(parameters('monthDay')))") })
+    for (const field of ["intervalHours=", "monthDay="]) {
+      expect(template.outputs.pasteIntoTenuVault).toMatchObject({ value: expect.stringContaining(field) })
+    }
     expect(template.parameters).not.toHaveProperty("deploySchedule")
     expect(template.parameters).not.toHaveProperty("publishRunbook")
     const main = process.env.TENUVAULT_TEST_MAIN_WORKTREE
     if (main) {
       const base = JSON.parse(readFileSync(join(main, "resources/cloud-backup/azuredeploy.json"), "utf8")) as typeof template
-      expect(template.parameters.scheduleStartTime).toEqual(base.parameters.scheduleStartTime)
-      const existing = resources.filter(resource => !audit.includes(resource))
-      expect(existing.map(({ condition: _condition, ...definition }) => definition)).toEqual(base.resources)
+      // Compare the non-audit resources, allowing the explicit changes to the schedule and its link.
+      const strip = (list: typeof resources) => list
+        .filter(resource => !resource.name.includes("audit"))
+        .map(({ condition: _condition, dependsOn, ...definition }) => ({
+          ...definition,
+          ...(dependsOn ? { dependsOn: dependsOn.map(dependency => dependency.replace("guid(variables('scheduleName'), variables('runbookName'))", "variables('jobScheduleId')")) } : {}),
+        }))
+      const expected = strip(base.resources as typeof resources).map(resource => {
+        if (resource.type === "Microsoft.Automation/automationAccounts/jobSchedules") {
+          return { ...resource, name: "[concat(parameters('automationAccountName'), '/', variables('jobScheduleId'))]" }
+        }
+        if (resource.type === "Microsoft.Automation/automationAccounts/schedules") {
+          const schedule = resource as unknown as { properties: Record<string, unknown> }
+          return { ...resource, properties: { ...schedule.properties,
+            startTime: "[variables('scheduleStart')]",
+            interval: "[if(equals(parameters('frequency'), 'Hour'), parameters('intervalHours'), 1)]",
+            advancedSchedule: "[if(equals(parameters('frequency'), 'Week'), createObject('weekDays', variables('selectedWeekDays')), if(equals(parameters('frequency'), 'Month'), createObject('monthDays', createArray(parameters('monthDay'))), json('null')))]",
+          } }
+        }
+        return resource
+      })
+      expect(strip(resources)).toEqual(expected)
     }
   })
 
@@ -429,7 +530,7 @@ describe("Cloud audit contract", () => {
       expect(output).toContain("Done. In TenuVault")
       expect(setupCalls).toEqual([
         "blob soft delete", "container soft delete", "assign Reader", "assign Storage Blob Data Contributor",
-        ...(denial === "Container" ? [] : ["create intune-backups", "assign backup writer", "versioning", "lifecycle"]),
+        ...(denial === "Container" ? [] : ["create intune-backups", "create intune-backups-large", "assign backup writer", "assign backup writer", "versioning", "lifecycle"]),
         "final firewall read",
       ])
       if (denial !== "Container") expect(output).toContain("Assign it to the Backup Reader service principal")
@@ -513,11 +614,12 @@ describe("Cloud audit contract", () => {
 
 describe("Invoke-TenuVaultBackup.ps1 type table", () => {
   it("covers every desktop registry type with the same folder, path and read shape", () => {
-    for (const type of INTUNE_TYPES) {
+    for (const type of INTUNE_TYPES.filter(type => ["intune", "conditionalAccess"].includes(moduleForFolder(type.folder)!.module.id))) {
       const row = runbook.split("\n").find((line) => line.includes(`Folder = '${type.folder}'`))
       expect(row, type.folder).toBeTruthy()
       expect(row).toContain(`Path = '${type.path}'`)
       expect(row).toContain(`NameKey = '${type.nameKey}'`)
+      expect(row?.includes("DetailValueObject = $true"), type.folder).toBe(type.detailEnvelope?.beta === "valueObject")
       expect(row).toContain(type.expand ? `Expand = '${type.expand}'` : "Expand = $null")
       expect(row).toContain(type.select ? `Select = '${type.select}'` : "Select = $null")
       expect(row).toContain(type.listQuery ? `ListQuery = '${type.listQuery}'` : "ListQuery = $null")
@@ -534,7 +636,7 @@ describe("Invoke-TenuVaultBackup.ps1 type table", () => {
         if (extra.each) expect(row).toContain(`Template = '${extra.each.path("{id}", "{entryId}")}'`)
       }
     }
-    expect([...runbook.matchAll(/Folder = '/g)]).toHaveLength(INTUNE_TYPES.length)
+    expect([...runbook.matchAll(/Folder = '/g)]).toHaveLength(INTUNE_TYPES.filter(type => ["intune", "conditionalAccess"].includes(moduleForFolder(type.folder)!.module.id)).length)
   })
 
   it("mirrors the singleton, the built-in skips and the masked OMA-URI rule", () => {
@@ -567,15 +669,18 @@ describe("Invoke-TenuVaultBackup.ps1 format", () => {
     expect(runbook).toContain('headers["If-None-Match"] = "*"')
   })
 
-  it("carries a plain runbook version, which the app does not flag for upgrade", () => {
+  it("flags deployed runbooks that predate support for the latest Intune types", () => {
     const version = RUNBOOK_VERSION
-    expect(version).toBe("1.6.0")
+    expect.soft(version).toBe("1.12.0")
+    expect.soft(cloudRunbookNeedsUpgrade("1.6.1")).toBe(true)
+    expect.soft(cloudRunbookNeedsUpgrade("1.5.0")).toBe(true)
     expect(PLAIN_CLOUD_RUNBOOK).toBe("1.2.0")
     expect(cloudRunbookNeedsUpgrade(version!)).toBe(false)
     expect(cloudRunbookNeedsUpgrade("1.1.0")).toBe(true)
     expect(cloudRunbookNeedsUpgrade("1.0.0")).toBe(true)
     expect(cloudRunbookNeedsUpgrade("0.9.9")).toBe(true)
-    expect(cloudRunbookNeedsUpgrade("1.10.0")).toBe(false)
+    expect(cloudRunbookNeedsUpgrade("1.10.0")).toBe(true)
+    expect(cloudRunbookNeedsUpgrade("1.11.0")).toBe(false)
     expect(cloudRunbookNeedsUpgrade("2.0.0")).toBe(false)
     expect(cloudRunbookNeedsUpgrade("")).toBe(false)
     expect(cloudRunbookNeedsUpgrade("desktop")).toBe(false)
@@ -675,6 +780,219 @@ describe("Invoke-TenuVaultBackup.ps1 format", () => {
     expect(parseCloudStatus(JSON.parse(failedStatus!.body!), "11111111-2222-3333-4444-555555555555")).toMatchObject({ lastStatus: "Failed" })
     expect(failed!.calls.some((call) => call.method === "Put" && call.uri.includes("/tenuvault-backup-results/cloud-backup-outcomes/run-"))).toBe(true)
     expect(failed!.calls.some((call) => call.uri.includes("/intune-backups/backup-"))).toBe(false)
+  }, 60_000)
+
+  it.runIf(Boolean(pwsh))("captures a timed out detail read and excludes that type from both comparators", () => {
+    const runs = runPlainFixture()
+    const baseline = runs[0]!
+    const timedOut = runs[9]!
+    const manifest = (run: Run) => JSON.parse(run.calls.find(call => call.method === "Put" && call.uri.endsWith("/metadata.json"))!.body!)
+    const older = manifest(baseline)
+    const newer = manifest(timedOut)
+    expect(older.Items["DeviceConfigurations/cfg-1"]).toBeDefined()
+    expect(timedOut.calls.filter(call => call.uri.includes("/deviceManagement/deviceConfigurations")).map(call => call.uri))
+      .toEqual([expect.stringMatching(/deviceConfigurations$/), expect.stringMatching(/deviceConfigurations\/cfg-1/)])
+    expect(timedOut.compared).toMatchObject({ Drifts: [], UnknownTypes: ["DeviceConfigurations"], LegacyReadFailure: false })
+    expect(compareBackups(older, newer)).toEqual([])
+    expect(comparisonCoverage(older, newer)).toMatchObject({ unknown: ["DeviceConfigurations"], legacyReadFailure: false })
+    expect(newer).toMatchObject({ Status: "CompletedWithWarnings", Failures: 1, FailedTypes: ["DeviceConfigurations"], Coverage: "Incomplete" })
+    expect(newer.Outcomes).toEqual(expect.arrayContaining([
+      { Folder: "DeviceConfigurations", Outcome: "failed", Saved: 0, Error: "Detail call timed out for [redacted]" },
+      { Folder: "AutopilotDevices", Outcome: "saved", Saved: 1 },
+      { Folder: "CompliancePolicies", Outcome: "saved", Saved: 0 },
+    ]))
+  }, 60_000)
+
+  it.runIf(Boolean(pwsh)).each([
+    [10, "missing value", "Graph returned an invalid policy collection"],
+    [11, "null value", "Graph returned an invalid policy collection"],
+    [12, "object value", "Graph returned an invalid policy collection"],
+    [13, "invalid continuation", "Graph returned an invalid continuation link"],
+  ])("marks the type unread when a later page in scenario %i has %s", (index, _case, error) => {
+    const run = runPlainFixture()[index]!
+    const blobs = writtenBlobs(run)
+    const manifest = JSON.parse(blobs.get(`${folderOf(blobs)}/metadata.json`)!)
+    expect(run.calls.filter(call => call.uri.includes("/deviceManagement/deviceConfigurations")).map(call => call.uri))
+      .toEqual([expect.stringMatching(/deviceConfigurations$/), expect.stringMatching(/deviceConfigurations\?page=2$/)])
+    expect(manifest).toMatchObject({ Status: "CompletedWithWarnings", Coverage: "Incomplete", FailedTypes: ["DeviceConfigurations"] })
+    expect(manifest.Outcomes).toEqual(expect.arrayContaining([
+      { Folder: "DeviceConfigurations", Outcome: "failed", Saved: 0, Error: error },
+      { Folder: "CompliancePolicies", Outcome: "saved", Saved: 0 },
+    ]))
+  }, 60_000)
+
+  it.runIf(Boolean(pwsh))("omits deletions for an unread list but keeps deletions for a valid empty list", () => {
+    const runs = runPlainFixture()
+    const manifest = (run: Run) => {
+      const blobs = writtenBlobs(run)
+      return JSON.parse(blobs.get(`${folderOf(blobs)}/metadata.json`)!)
+    }
+    const baseline = manifest(runs[0]!)
+    const malformed = runs[10]!
+    const empty = runs[14]!
+    const emptyManifest = manifest(empty)
+    expect(emptyManifest).toMatchObject({ Status: "Success", Coverage: "Complete" })
+    expect(emptyManifest.Outcomes).toContainEqual({ Folder: "DeviceConfigurations", Outcome: "saved", Saved: 0 })
+    expect(compareBackups(baseline, emptyManifest)).toHaveLength(1)
+    expect(empty.compared?.Drifts).toHaveLength(1)
+    expect(compareBackups(baseline, manifest(malformed))).toEqual([])
+    expect(malformed.compared).toMatchObject({ Drifts: [], UnknownTypes: ["DeviceConfigurations"], LegacyReadFailure: false })
+  }, 60_000)
+
+  it.each(listPages.map((scenario, index) => ({ ...scenario, index })))("validates $name before recording complete coverage on desktop and in PowerShell", async ({ responses, failed, changes, index }) => {
+    const configs = "/beta/deviceManagement/deviceConfigurations"
+    const autopilot = "/beta/deviceManagement/windowsAutopilotDeviceIdentities"
+    const baseline = {
+      [configs]: { value: [{ id: "cfg-1", displayName: "Baseline Wi-Fi" }] },
+      [autopilot]: { value: [{ id: "ap-1", serialNumber: "SN-0001" }] },
+      [`${configs}/cfg-1?$expand=assignments`]: { id: "cfg-1", displayName: "Baseline Wi-Fi", assignments: expandedAssignments.assignments },
+      [`${configs}/cfg-2?$expand=assignments`]: { id: "cfg-2", displayName: "Second policy", assignments: [] },
+    }
+    const folders = ["DeviceConfigurations", "AutopilotDevices", "CompliancePolicySettings"]
+    const scope = { excluded: INTUNE_TYPES.filter(type => !folders.includes(type.folder)).map(type => type.folder) }
+    const capture = async (routes: Record<string, unknown>) => {
+      const desktop = fixture(scriptedGraph(routes))
+      const job = await desktop.run({ scope })
+      return desktop.manifest(job)
+    }
+    const before = await capture(baseline)
+    const desktop = await capture({ ...baseline, ...responses })
+    const differences = compareBackups(before, desktop).map(({ change, id }) => ({ change, id }))
+    expect(differences).toEqual(changes)
+    expect(desktop.Coverage).toBe(failed ? "Incomplete" : "Complete")
+    expect(comparisonCoverage(before, desktop).unknown).toEqual(failed ? [failed] : [])
+
+    if (!pwsh) return
+    const runs = runPlainFixture()
+    const cloudRun = runs[15 + index]!
+    const manifest = (run: Run) => JSON.parse(run.calls.find(call => call.method === "Put" && call.uri.endsWith("/metadata.json"))!.body!)
+    const cloud = manifest(cloudRun)
+    const cloudBefore = manifest(runs[0]!)
+    expect(cloud.Coverage).toBe(desktop.Coverage)
+    const unread = (outcomes: Array<{ Folder: string; Outcome: string }>) =>
+      outcomes.filter(entry => entry.Outcome === "failed").map(entry => entry.Folder)
+    expect(unread(desktop.Outcomes)).toEqual(failed ? [failed] : [])
+    expect(unread(cloud.Outcomes)).toEqual(unread(desktop.Outcomes))
+    expect(compareBackups(cloudBefore, cloud).map(({ change, id }) => ({ change, id }))).toEqual(differences)
+    expect(cloudRun.compared).toMatchObject({ UnknownTypes: failed ? [failed] : [], LegacyReadFailure: false })
+    expect(cloudRun.compared?.Drifts.map(drift => drift.configId)).toEqual(differences.map(({ id }) => id))
+    if (changes.some(({ change }) => change === "added")) {
+      for (const result of [desktop, cloud]) {
+        expect(result.Outcomes).toContainEqual({ Folder: "DeviceConfigurations", Outcome: "saved", Saved: 2 })
+        expect(Object.keys(result.Items)).toEqual(expect.arrayContaining(["DeviceConfigurations/cfg-1", "DeviceConfigurations/cfg-2"]))
+      }
+    }
+  }, 60_000)
+
+  it.each(["desktop", ...(pwsh ? ["runbook"] : [])])("keeps assignments out of drift when the %s backup cannot validate the policy", async engine => {
+    const configs = "/beta/deviceManagement/deviceConfigurations"
+    const detail = `${configs}/cfg-1?$expand=assignments`
+    const relationship = `${configs}/cfg-1/assignments`
+    const snapshot = { id: "cfg-1", displayName: "Baseline Wi-Fi", assignments: expandedAssignments.assignments }
+    const file = "DeviceConfigurations/Baseline Wi-Fi.json"
+    const folders = ["DeviceConfigurations", "CompliancePolicySettings"]
+    const scope = { excluded: INTUNE_TYPES.filter(type => !folders.includes(type.folder)).map(type => type.folder) }
+    const capture = async (scenario?: typeof expandedAssignments.cases[number]) => {
+      const { list, detail: response, assignments, relationshipPages, relationshipStatus } = scenario ?? {}
+      const omitted = relationshipPages || relationshipStatus
+      const routes: Record<string, GraphRoute> = {
+        [configs]: { value: list ?? [snapshot] },
+        [detail]: response ?? (omitted ? { id: snapshot.id, displayName: snapshot.displayName } : { ...snapshot, assignments: assignments ?? snapshot.assignments }),
+      }
+      for (const [index, entries] of (relationshipPages ?? []).entries()) {
+        const path = index === 0 ? relationship : `${relationship}?page=${index + 1}`
+        routes[path] = {
+          value: entries.map(entry => entry === null ? null : snapshot.assignments[entry]),
+          ...(index + 1 < relationshipPages!.length && { "@odata.nextLink": `https://graph.microsoft.com${relationship}?page=${index + 2}` }),
+        }
+      }
+      if (relationshipStatus) routes[relationship] = () => new Response(null, { status: relationshipStatus })
+      const desktop = fixture(scriptedGraph(routes))
+      const job = await desktop.run({ scope })
+      return { manifest: await desktop.manifest(job), policy: await desktop.file(job, file), paths: desktop.requests.map(call => call.path) }
+    }
+    const cloud = (index: number) => {
+      const run = runPlainFixture()[index]!
+      const blobs = writtenBlobs(run)
+      const folder = folderOf(blobs)
+      const policy = blobs.get(`${folder}/${file}`)
+      return { manifest: JSON.parse(blobs.get(`${folder}/metadata.json`)!), policy: policy ? JSON.parse(policy) : undefined, compared: run.compared,
+        paths: run.calls.filter(call => call.method === "Get" && call.uri.startsWith("https://graph.microsoft.com")).map(call => new URL(call.uri).pathname + new URL(call.uri).search) }
+    }
+    const before = engine === "desktop" ? await capture() : cloud(0)
+    for (const [index, scenario] of expandedAssignments.cases.entries()) {
+      const after = engine === "desktop"
+        ? await capture(scenario)
+        : cloud(16 + listPages.length + index)
+      const removed = scenario.removed ?? []
+      const unknown = scenario.unread ? ["DeviceConfigurations"] : []
+      const changes = compareBackups(before.manifest, after.manifest)
+      expect.soft(after.manifest.Coverage, scenario.name).toBe(scenario.unread ? "Incomplete" : "Complete")
+      expect.soft(comparisonCoverage(before.manifest, after.manifest).unknown, scenario.name).toEqual(unknown)
+      expect.soft(changes.map(change => change.change), scenario.name).toEqual(removed.length ? ["modified"] : [])
+      expect.soft(after.policy?.id, scenario.name).toBe(scenario.unread ? undefined : snapshot.id)
+      expect.soft(after.policy?.assignments, scenario.name).toEqual(scenario.unread ? undefined : scenario.assignments ?? snapshot.assignments.filter(assignment => !removed.includes(assignment.id)))
+      const pages = scenario.relationshipPages?.length ?? (scenario.relationshipStatus ? 1 : 0)
+      expect.soft(after.paths.filter(path => path.startsWith(relationship)), scenario.name).toEqual(Array.from({ length: pages }, (_, index) => index === 0 ? relationship : `${relationship}?page=${index + 1}`))
+      let rows: DriftRow[]
+      if ("compared" in after) {
+        expect.soft(after.compared, scenario.name).toMatchObject({ UnknownTypes: unknown })
+        expect.soft(after.compared?.Drifts.map(drift => drift.configId), scenario.name).toEqual(removed.length ? ["cfg-1"] : [])
+        rows = after.compared?.Drifts.flatMap(drift => drift.changes ?? []) ?? []
+      } else {
+        rows = changes.length && after.policy ? compareObjects(before.policy, after.policy) : []
+      }
+      expect.soft(rows.filter(row => row.field.startsWith("assignments[") && row.oldValue?.id && !row.newValue?.id).map(row => row.oldValue?.id), scenario.name).toEqual(removed)
+    }
+  }, 60_000)
+
+  it.each(["desktop", ...(pwsh ? ["runbook"] : [])])("saves wrapped role assignments and bare role values in the %s backup", async engine => {
+    const desktop = engine === "desktop" ? fixture(scriptedGraph(roleDetails)) : undefined
+    const job = await desktop?.run({ scope: { excluded: INTUNE_TYPES.filter(type => type.folder !== "RoleDefinitions").map(type => type.folder) } })
+    const run = engine === "runbook" ? runPlainFixture().find(result => result.scenario === "role-details") : undefined
+    if (engine === "runbook" && !run) throw new Error("The plain runbook fixture did not emit the role details scenario")
+    const blobs = run ? writtenBlobs(run) : undefined
+    const root = blobs ? folderOf(blobs) : undefined
+    const readFile = async (file: string) => {
+      if (!blobs) return desktop!.file(job!, file)
+      const body = blobs.get(`${root}/${file}`)
+      return body ? JSON.parse(body) : undefined
+    }
+    expect.soft(await readFile("RoleDefinitions/Help desk.json")).toEqual({
+      ...roleDetails["/beta/deviceManagement/roleDefinitions/role-1"],
+      roleAssignments: [roleDetails["/beta/deviceManagement/roleAssignments/assignment-1"].value],
+    })
+    expect.soft(await readFile("RoleDefinitions/Object value.json")).toEqual({ ...roleDetails["/beta/deviceManagement/roleDefinitions/role-2"], roleAssignments: [] })
+    expect(await readFile("RoleDefinitions/Array value.json")).toEqual({ ...roleDetails["/beta/deviceManagement/roleDefinitions/role-3"], roleAssignments: [] })
+
+    const file = "Help desk.json"
+    const key = "RoleDefinitions/role-1"
+    const detail = roleDetails["/beta/deviceManagement/roleAssignments/assignment-1"].value
+    const snapshot = { ...roleDetails["/beta/deviceManagement/roleDefinitions/role-1"], roleAssignments: [detail] }
+    const historical = (member: string) => ({
+      Scope: { Included: ["RoleDefinitions"], Excluded: [] },
+      Items: { [key]: { file, hash: snapshotHash({ ...snapshot, roleAssignments: [
+        { ...detail, members: member, resourceScopes: null, scopeMembers: "scope-member-1", roleScopeTagIds: null },
+      ] }) } },
+    })
+    const manifest = await readFile("metadata.json")
+    expect(manifest.Items[key].hash).toBe(snapshotHash(snapshot))
+    expect(historical("member-1").Items[key].hash).toBe("nqJCtL/UMTIVAlR3MX8WAX")
+    const current = { ...manifest, Items: { [key]: manifest.Items[key] } }
+    expect.soft(compareBackups(historical("member-1"), current)).toEqual([])
+    expect.soft(compareBackups(current, historical("member-1"))).toEqual([])
+    expect(compareBackups(historical("different-member"), current)).toMatchObject([{ id: "role-1", change: "modified" }])
+  }, 60_000)
+
+  it.runIf(Boolean(pwsh))("keeps personal identifiers out of cloud detail failure output and outcomes", () => {
+    const runs = runPlainFixture()
+    const run = runs[15 + listPages.length]!
+    const metadata = JSON.parse(run.calls.find(call => call.method === "Put" && call.uri.endsWith("/metadata.json"))!.body!)
+    const outcome = metadata.Outcomes.find((entry: { Folder: string }) => entry.Folder === "DeviceConfigurations")
+    expect(outcome).toMatchObject({ Outcome: "failed", Status: 400, Error: "HTTP 400" })
+    expect(run.output).toContain("Could not back up device configuration profiles: HTTP 400")
+    expect(runs[9]!.output).toContain("Could not back up device configuration profiles: Detail call timed out for [redacted]")
+    expect(JSON.stringify({ output: run.output, outcome })).not.toMatch(/Private Ada|admin\+lab@|guest_example\.test#EXT#@/i)
   }, 60_000)
 
   it.runIf(Boolean(pwsh))("saves a list-only type from its list entry, with the desktop snapshot and fingerprint", () => {
@@ -811,10 +1129,17 @@ describe("Secondary cloud backup copies", () => {
 
   it.runIf(Boolean(pwsh))("validates the target and assigns the same managed identity to the secondary container across subscriptions", () => {
     const script = fileURLToPath(new URL("./fixtures/cloud-backup/setup-upgrade.ps1", import.meta.url))
-    type Setup = { scenario: string; error: string | null; actions: string[]; assignment: object | null; subscriptionAfter: string; saved: string; writes: string[]; output: string[]; assignmentAttempts: number }
+    type Setup = { scenario: string; error: string | null; actions: string[]; assignment: object | null; subscriptionAfter: string; saved: string; writes: string[]; output: string[]; assignmentAttempts: number; secondaryPrincipals: string[]; copyRole: { id: string; roleName: string; assignableScopes: string[]; permissions: Array<{ actions: string[]; dataActions: string[] }> } | null }
     const rows = execFileSync(pwsh!, ["-NoProfile", "-File", script, "-SecondaryCopyTests"], { encoding: "utf8", timeout: 60_000 })
       .trim().split(/\r?\n/).map((line) => JSON.parse(line) as Setup)
     const run = (name: string) => rows.find((row) => row.scenario === name)!
+    const copyRole = run("default").copyRole!
+    // Create and read only: the backup identity can neither overwrite nor delete the copies.
+    expect(copyRole.permissions).toEqual([{ actions: [], notActions: [], notDataActions: [], dataActions: [
+      "Microsoft.Storage/storageAccounts/blobServices/containers/blobs/read",
+      "Microsoft.Storage/storageAccounts/blobServices/containers/blobs/add/action",
+    ] }])
+    expect(copyRole.assignableScopes).toEqual(["/subscriptions/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/resourceGroups/rg-copy"])
     for (const [name, container] of [["default", "intune-backups"], ["custom", "backup-copies"]] as const) {
       const row = run(name)
       expect(row.error).toBeNull()
@@ -822,10 +1147,10 @@ describe("Secondary cloud backup copies", () => {
         Subscription: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
         ObjectId: "00000000-0000-0000-0000-00000000aaaa", ObjectType: "ServicePrincipal",
         Scope: `/subscriptions/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/resourceGroups/rg-copy/providers/Microsoft.Storage/storageAccounts/stcontosorecovery/blobServices/default/containers/${container}`,
-        RoleDefinitionId: "existing-writer-role",
+        RoleDefinitionId: copyRole.id,
       })
       expect(row.actions).toContain(`create ${container} with access None`)
-      expect(row.actions).toContain("extend writer")
+      expect(row.actions).toContain("create copy role")
       expect(row.saved).toBe((row.assignment as { Scope: string }).Scope)
       expect(parseCloudSetup(row.output.join("\n"))).toMatchObject({ secondaryStorageAccount: "stcontosorecovery", secondaryContainer: container })
     }
@@ -838,18 +1163,27 @@ describe("Secondary cloud backup copies", () => {
     expect(run("denied")).toMatchObject({ error: expect.stringContaining("-AllowSecondaryDeleteRole"), assignment: null })
     expect(run("denied").writes).not.toContain("TenuVaultSecondaryStorage-11111111")
     expect(run("fallback").assignment).toMatchObject({ RoleDefinitionId: "ba92f5b4-2d11-453d-a403-e96b0029c9fe" })
-    expect(run("fallback").output.join("\n")).toContain("This role can delete blobs")
+    expect(run("fallback").output.join("\n")).toContain("This role can overwrite and delete blobs")
     for (const name of ["fallback-omitted", "fallback-rerun"]) {
       expect(run(name).error).toBeNull()
       expect(run(name).output.join("\n")).toContain("Remove-AzRoleAssignment -ObjectId '00000000-0000-0000-0000-00000000aaaa' -RoleDefinitionId 'ba92f5b4-2d11-453d-a403-e96b0029c9fe'")
     }
-    expect(run("fallback-rerun").assignment).toMatchObject({ RoleDefinitionId: "existing-writer-role" })
+    expect(run("fallback-rerun").assignment).toMatchObject({ RoleDefinitionId: copyRole.id })
+    // A hybrid worker can supply the token of another identity, so both get access.
+    expect(run("two-identities")).toMatchObject({ error: null, secondaryPrincipals: ["00000000-0000-0000-0000-00000000aaaa", "00000000-0000-0000-0000-00000000bbbb"] })
     expect(run("propagation")).toMatchObject({ error: null, assignmentAttempts: 3 })
     expect(run("propagation").actions.filter((action) => action.startsWith("retry"))).toEqual(["retry after 2s", "retry after 4s"])
     expect(run("missing-role-definition-write")).toMatchObject({ error: expect.stringContaining("Missing: Microsoft.Authorization/roleDefinitions/write"), assignment: null, actions: [] })
+    expect(run("missing-role-definition-write").error).toContain("TenuVault Copy Writer role")
     expect(run("container-forbidden")).toMatchObject({ error: "Forbidden reading secondary container", assignment: null })
     expect(run("container-forbidden").actions).not.toContain("create intune-backups with access None")
-    expect(run("unexpected")).toMatchObject({ error: "Temporary network error", assignment: null })
+    expect(run("unexpected")).toMatchObject({ error: "The TenuVault Copy Writer role could not be created (Azure status 500).", assignment: null })
+    expect(run("public-container")).toMatchObject({ error: expect.stringContaining("allows anonymous access"), assignment: null })
+    expect(run("public-container").writes).not.toContain("TenuVaultSecondaryStorage-11111111")
+    // An account that was a primary target before keeps the overwriting role until an administrator removes it.
+    expect(run("former-primary")).toMatchObject({ error: null, assignment: { RoleDefinitionId: copyRole.id } })
+    expect(run("former-primary").output.join("\n")).toContain("Remove-AzRoleAssignment -ObjectId '00000000-0000-0000-0000-00000000aaaa' -RoleDefinitionId 'former-writer-role'")
+    expect(run("default").output.join("\n")).not.toContain("Remove-AzRoleAssignment")
     for (const name of ["bad-id", "bad-container", "container-only", "same-account", "different-tenant"]) {
       expect(run(name)).toMatchObject({ error: expect.any(String), assignment: null, actions: [] })
     }
@@ -857,6 +1191,73 @@ describe("Secondary cloud backup copies", () => {
 })
 
 describe("New-TenuVaultCloudBackup.ps1", () => {
+  const setupLookup = (scenario: string) => {
+    const script = fileURLToPath(new URL("./fixtures/cloud-backup/setup-lookup.ps1", import.meta.url))
+    const output = execFileSync(pwsh!, ["-NoProfile", "-File", script, "-Scenario", scenario], { encoding: "utf8" })
+    return JSON.parse(output.split(/\r?\n/).find((line) => line.startsWith("{"))!) as {
+      error: string | null; lookups: string[]; writes: string[]; warnings: string[]
+    }
+  }
+
+  it.runIf(Boolean(pwsh))("reports Azure lookup errors before any setup writes", () => {
+    for (const [scenario, lookup, detail] of [
+      ["StorageAuth", "storage account 'stbackupfixture'", "Your Azure credentials have not been set up or have expired"],
+      ["StorageListDenied", "storage accounts in the subscription", "AuthorizationFailed"],
+      ["RoleAuth", "role definition", "SharedTokenCacheCredential authentication unavailable"],
+      ["AutomationAuth", "Automation account", "SharedTokenCacheCredential authentication unavailable"],
+      ["GroupAuth", "resource group", "AuthorizationFailed"],
+      ["PolicyAuth", "the management policy", "Forbidden"],
+      ["IdentityAuth", "the managed identity", "AuthorizationFailed"],
+    ] as const) {
+      const result = setupLookup(scenario)
+      expect(result.error).toContain(`Could not read ${lookup}`)
+      expect(result.error).toContain(detail)
+      expect(result.error).toContain("Run Connect-AzAccount -Tenant 11111111-2222-3333-4444-555555555555")
+      expect(result.error).toContain("Nothing was written.")
+      expect(result.writes).toEqual([])
+      if (scenario === "StorageAuth") expect(result.lookups).toEqual(["storage by name"])
+    }
+  }, 60_000)
+
+  it.runIf(Boolean(pwsh))("preserves create-first guidance when storage is missing from the subscription", () => {
+    expect(setupLookup("Missing")).toEqual({
+      error: "Storage account 'stbackupfixture' was not found in this subscription. Create it first, for example with New-TenuVaultStorage.ps1. Nothing was written.",
+      lookups: ["storage by name", "storage list"],
+      writes: [],
+      warnings: [],
+    })
+  })
+
+  it.runIf(Boolean(pwsh))("checks storage role permissions in the group found by subscription-wide lookup", () => {
+    expect(setupLookup("OtherGroup")).toEqual({
+      error: null,
+      lookups: [
+        "storage by name", "storage list",
+        "/subscriptions/demo/resourceGroups/rg-storage/providers/Microsoft.Authorization/permissions?api-version=2015-07-01",
+      ],
+      writes: [],
+      warnings: [],
+    })
+  })
+
+  it.runIf(Boolean(pwsh)).each(["GroupMissing", "PolicyMissing", "PolicyCodeOnly"])(
+    "continues setup without warnings when a resource is absent (%s)",
+    (scenario) => {
+      expect(setupLookup(scenario)).toMatchObject({
+        error: null,
+        writes: ["create resource group", "create Automation account"],
+        warnings: [],
+      })
+    },
+  )
+
+  it.runIf(Boolean(pwsh))("continues to identity assignment when the ARM resource lookup returns 404", () => {
+    expect(setupLookup("IdentityMissing")).toMatchObject({
+      error: "Stopped after identity assignment was requested",
+      writes: ["assign system identity"],
+    })
+  })
+
   it("grants only the read roles, behind the same device inventory decision", () => {
     for (const role of ["DeviceManagementConfiguration.Read.All", "DeviceManagementApps.Read.All", "DeviceManagementServiceConfig.Read.All", "DeviceManagementScripts.Read.All", "DeviceManagementRBAC.Read.All"]) {
       expect(setup).toContain(`"${role}"`)
@@ -868,9 +1269,80 @@ describe("New-TenuVaultCloudBackup.ps1", () => {
     expect(setup).toContain("DeviceCategories,DeviceCleanupRules")
   })
 
-  it("links the schedule with TENANTKEY only and grants no role on the Automation account", () => {
-    // The link is registered as on main: only TENANTKEY, which every runbook version accepts.
-    expect(setup).toContain("-ScheduleName $scheduleName -Parameters @{ TenantKey = $tenantKey } | Out-Null")
+  it.runIf(Boolean(pwsh))("links each weekly time and removes extra links on monthly and hourly reruns", () => {
+    const script = fileURLToPath(new URL("./fixtures/cloud-backup/setup-upgrade.ps1", import.meta.url))
+    type Setup = { schedules: Record<string, unknown>; links: Record<string, unknown>; output: string[] }
+    const [weekly, monthly, hourly] = execFileSync(pwsh!, ["-NoProfile", "-File", script, "-FlexibleSchedules"], { encoding: "utf8" })
+      .trim().split(/\r?\n/).map(line => JSON.parse(line) as Setup)
+    const base = "TenuVaultBackup-11111111"
+    const names = [base, `${base}-2`, `${base}-3`, `${base}-4`]
+    expect(Object.keys(weekly!.links).sort()).toEqual(names)
+    expect(names.map(name => weekly!.schedules[name])).toEqual(["02:00", "08:00", "14:00", "20:00"]
+      .map(time => expect.objectContaining({ time, weekInterval: 1, weekdays: ["Monday", "Friday"] })))
+    expect(parseCloudSetup(weekly!.output.join("\n"))).toMatchObject({ times: ["02:00", "08:00", "14:00", "20:00"], weekdays: [1, 5], linked: true })
+    expect(weekly!.output).toContain(`  Schedule:            Weekly on Monday, Friday at 02:00, 08:00, 14:00, 20:00 UTC ('${base}')`)
+    expect(Object.keys(monthly!.links)).toEqual([base])
+    expect(Object.keys(monthly!.schedules)).toEqual([base])
+    expect(monthly!.schedules[base]).toMatchObject({ time: "03:00", monthInterval: 1, monthDays: ["LastDay"] })
+    expect(parseCloudSetup(monthly!.output.join("\n"))).toMatchObject({ frequency: "monthly", monthDay: -1 })
+    expect(monthly!.output).toContain(`  Schedule:            Monthly on the last day at 03:00 UTC ('${base}')`)
+    expect(Object.keys(hourly!.links)).toEqual([base])
+    expect(hourly!.schedules[base]).toMatchObject({ hourInterval: 6, time: expect.stringMatching(/^(01|07|13|19):20$/) })
+    expect(parseCloudSetup(hourly!.output.join("\n"))).toMatchObject({ frequency: "interval", intervalHours: 6, time: "07:20" })
+    expect(hourly!.output).toContain(`  Schedule:            Every 6 hours from 07:20 UTC ('${base}')`)
+  })
+
+  it.runIf(Boolean(pwsh))("isolates profile links and removes all numbered schedules for the selected scope", () => {
+    const script = fileURLToPath(new URL("./fixtures/cloud-backup/setup-upgrade.ps1", import.meta.url))
+    type Setup = {
+      schedules: Record<string, unknown>; links: Record<string, unknown>; variables: Record<string, string>
+      statusDeletes: string[]; output: string[]
+    }
+    const [normal, hourly, weekly, monthly, returnedToSandbox, removed, tenantRemoved] = execFileSync(
+      pwsh!, ["-NoProfile", "-File", script, "-ProfileSchedules"], { encoding: "utf8", timeout: 30_000 },
+    ).trim().split(/\r?\n/).map(line => JSON.parse(line) as Setup)
+    const base = "TenuVaultBackup-11111111"
+    const profile = `${base}-scoped`
+    const profileNames = [profile, `${profile}-2`, `${profile}-3`, `${profile}-4`]
+    const profileGap = "TenuVaultProfileMaxGapHours-11111111-scoped"
+    const profileFolders = "TenuVaultProfileFolders-11111111-scoped"
+    const preservedLinks = { ...normal!.links, [`${base}-hourly`]: { TenantKey: "11111111", BackupProfile: "hourly", RunOn: "test-worker" } }
+    expect(hourly!.links).toEqual(preservedLinks)
+    expect(hourly!.variables["TenuVaultProfileMaxGapHours-11111111-hourly"]).toBe("6")
+    expect(weekly!.links).toEqual({
+      ...preservedLinks,
+      ...Object.fromEntries(profileNames.map(name => [name, { TenantKey: "11111111", BackupProfile: "scoped" }])),
+    })
+    expect(weekly!.variables[profileGap]).toBe("78")
+    expect(monthly!.links).toEqual({ ...preservedLinks, [profile]: { TenantKey: "11111111", BackupProfile: "scoped", RunOn: "test-worker" } })
+    expect(returnedToSandbox!.links).toEqual(weekly!.links)
+    expect(monthly!.schedules[profile]).toMatchObject({ monthInterval: 1, monthDays: ["LastDay"] })
+    expect(monthly!.variables[profileGap]).toBe("744")
+    for (const [result, name] of [[hourly!, "hourly"], [weekly!, "scoped"], [monthly!, "scoped"]] as const) {
+      expect(result.output).toContain(`Backup profile '${name}' runs in Azure; nothing to paste into TenuVault.`)
+      expect(parseCloudSetup(result.output.join("\n"))).toBeNull()
+    }
+    expect(removed!.links).toEqual(preservedLinks)
+    expect(Object.keys(removed!.schedules).sort()).toEqual(Object.keys(preservedLinks).sort())
+    expect(removed!.variables).not.toHaveProperty(profileGap)
+    expect(removed!.variables).not.toHaveProperty(profileFolders)
+    expect(removed!.statusDeletes).toEqual(["cloud-backup-status-11111111-scoped.json"])
+    expect(Object.keys(tenantRemoved!.links)).toEqual(["TenuVaultBackup-22222222-other"])
+    expect(Object.keys(tenantRemoved!.schedules)).toEqual(["TenuVaultBackup-22222222-other"])
+    expect(tenantRemoved!.variables).toEqual({ "TenuVaultProfileFolders-22222222-other": "CompliancePolicies" })
+    expect(tenantRemoved!.output).toContain("All backup profile schedules, links and variables for this tenant were also removed.")
+  })
+
+  it.runIf(Boolean(pwsh))("rounds up the longest profile schedule gap including the wraparound", () => {
+    const script = fileURLToPath(new URL("./fixtures/cloud-backup/setup-upgrade.ps1", import.meta.url))
+    const result = execFileSync(pwsh!, ["-NoProfile", "-File", script, "-ProfileGaps"], { encoding: "utf8" })
+    expect(JSON.parse(result)).toEqual([6, 24, 17, 7, 168, 89, 744])
+  })
+
+  it("adds profile parameters only for profile links and grants no Automation account role", () => {
+    expect(setup).toContain("$linkParameters = @{ TenantKey = $tenantKey }")
+    expect(setup).toContain("-ScheduleName $name -Parameters $linkParameters | Out-Null")
+    expect(setup).toContain("$linkParameters.BackupProfile = $BackupProfile")
     expect(setup.match(/Register-AzAutomationScheduledRunbook/g)).toHaveLength(1)
     expect(setup).not.toMatch(/Trigger\s*=|TenuVaultScheduleSetsTrigger|TenuVaultAutomationAccountId|acdd72a7-3385-48ef-bd42-f606fba81ae7|RoleName "Reader"|automationAccountId/)
     // The test run it prints is started by hand; the hint depends on the published runbook (tested below).
@@ -897,8 +1369,8 @@ describe("New-TenuVaultCloudBackup.ps1", () => {
     expect(removal).toBeGreaterThan(setup.indexOf("$runbook = Publish-TenuVaultRunbook"))
     expect(setup).toContain("Publish-AzAutomationRunbook")
     // -Remove deletes it too and, like a rerun, names the old vault before it is gone.
-    expect(setup).toContain("foreach ($name in @($variableNames) + $legacyKeyVaultVariable)")
-    expect(setup).toContain("if ($Remove) {\n    Remove-TenuVaultCloudBackupSetup\n    return\n}")
+    expect(setup).toContain("foreach ($name in (Get-TenuVaultRemovalVariables $listed))")
+    expect(setup).toContain("if ($removing) {\n    Remove-TenuVaultCloudBackupSetup\n    return\n}")
     const removeMode = setup.slice(setup.indexOf("function Remove-TenuVaultCloudBackupSetup"), setup.indexOf("function Assert-TenuVaultAuthorizationActions"))
     expect(removeMode.indexOf("$legacyKeyVaults = Get-TenuVaultLegacyKeyVaults")).toBeLessThan(removeMode.indexOf("Remove-AzAutomationVariable"))
     expect(removeMode).toContain("Write-TenuVaultLegacyKeyVaultNote $legacyKeyVaults")
@@ -1087,7 +1559,7 @@ describe("New-TenuVaultCloudBackup.ps1", () => {
     const run = setupRun("remove-whatif-lookups-fail")
     expect(run).toMatchObject({ schedule: true, link: true, legacyVariableKept: true })
     const text = run.output.join(" ")
-    expect(text).toContain("The removal could not be verified. Could not check: the link of 'Invoke-TenuVaultBackup' to 'TenuVaultBackup-11111111' (The SSL connection could not be established.); schedule 'TenuVaultBackup-11111111'")
+    expect(text).toContain("The removal could not be verified. Could not check: profile schedules (The SSL connection could not be established.); the link of 'Invoke-TenuVaultBackup' to 'TenuVaultBackup-11111111' (The SSL connection could not be established.); schedule 'TenuVaultBackup-11111111'")
     expect(text).toContain("variable 'TenuVaultKeyVault-11111111' (The SSL connection could not be established.)")
     expect(text).toContain("Keep Key Vault kv-tenuvault-abc123: the removal of this tenant's cloud backup setup could not be verified")
     expect(text).not.toContain("removed.")
@@ -1171,6 +1643,51 @@ describe("New-TenuVaultCloudBackup.ps1", () => {
 })
 
 describe("azuredeploy.json", () => {
+  it("keeps only the tenant ID and storage account from tenant variables in profile deployments", () => {
+    expect(template.variables.allVariableValues).toBe("[concat(if(empty(parameters('profileName')), variables('variableValues'), take(variables('variableValues'), 2)), if(empty(parameters('profileName')), json('[]'), variables('profileVariables')), if(empty(parameters('hybridWorkerGroup')), json('[]'), variables('workerVariables')))]")
+    expect(template.variables.variableValues.slice(0, 2).map(({ name }) => name)).toEqual([
+      "[concat('TenuVaultTenantId-', variables('tenantKey'))]",
+      "[concat('TenuVaultStorageAccount-', variables('tenantKey'))]",
+    ])
+  })
+
+  it("uses an optional deployment specific schedule link and a calculated start time", () => {
+    expect(template.parameters.baseTime).toMatchObject({ type: "string", defaultValue: "[utcNow()]" })
+    expect(template.parameters.linkSchedule).toMatchObject({ type: "bool", defaultValue: true })
+    expect(template.parameters.scheduleStartTime).toMatchObject({ type: "string" })
+    expect(template.variables.jobScheduleId).toBe("[guid(resourceId('Microsoft.Automation/automationAccounts', parameters('automationAccountName')), variables('scheduleName'), variables('runbookName'), parameters('baseTime'), parameters('profileName'), toLower(parameters('hybridWorkerGroup')))]")
+    expect(template.resources.find(resource => resource.type === "Microsoft.Automation/automationAccounts/jobSchedules")).toMatchObject({
+      name: "[concat(parameters('automationAccountName'), '/', variables('jobScheduleId'))]",
+      condition: "[and(not(parameters('auditOnly')), parameters('linkSchedule'))]",
+    })
+    expect(template.outputs.pasteIntoTenuVault).toMatchObject({ condition: "[and(not(parameters('auditOnly')), parameters('linkSchedule'), empty(parameters('profileName')))]" })
+    expect(template.resources.find(resource => resource.type === "Microsoft.Automation/automationAccounts/schedules")).toMatchObject({
+      properties: { startTime: "[variables('scheduleStart')]" },
+    })
+    expect(template.variables.requestedStartEpoch).toBe("[dateTimeToEpoch(parameters('scheduleStartTime'))]")
+    expect(template.variables.earliestStartEpoch).toBe("[dateTimeToEpoch(dateTimeAdd(parameters('baseTime'), 'PT15M'))]")
+    expect(template.variables.rollDays).toBe("[max(0, div(add(sub(variables('earliestStartEpoch'), variables('requestedStartEpoch')), 86399), 86400))]")
+    expect(template.variables.scheduleStart).toBe("[if(less(variables('requestedStartEpoch'), variables('earliestStartEpoch')), dateTimeFromEpoch(add(variables('requestedStartEpoch'), mul(variables('rollDays'), 86400))), parameters('scheduleStartTime'))]")
+    // The tenant-only link id collided across deployments and accounts; it must not come back.
+    expect(JSON.stringify(template)).not.toContain("guid(variables('scheduleName'), variables('runbookName'))")
+  })
+
+  it("moves a past first run forward by whole days and leaves a future one alone", () => {
+    // Mirrors the scheduleStart, rollDays and earliestStartEpoch expressions with ARM integer math.
+    const rollDays = (requested: number, base: number) => {
+      const earliest = base + 15 * 60
+      return requested < earliest ? Math.max(0, Math.floor((earliest - requested + 86399) / 86400)) : 0
+    }
+    const base = Date.parse("2026-11-23T10:00:00Z") / 1000
+    const at = (iso: string) => Date.parse(iso) / 1000
+    expect(rollDays(at("2026-11-23T10:00:01Z"), base)).toBe(1)
+    expect(rollDays(at("2026-11-23T10:14:59Z"), base)).toBe(1)
+    expect(rollDays(at("2026-11-23T10:15:00Z"), base)).toBe(0)
+    expect(rollDays(at("2026-11-22T10:15:00Z"), base)).toBe(1)
+    expect(rollDays(at("2026-11-20T02:00:00+01:00"), base)).toBe(4)
+    expect(rollDays(at("2026-12-01T02:00:00+01:00"), base)).toBe(0)
+  })
+
   it("creates the same pieces and hands the paste block back, without pretending to grant Graph roles", () => {
     const types = template.resources.map((resource) => resource.type)
     for (const type of [
@@ -1206,7 +1723,17 @@ describe("azuredeploy.json", () => {
   it("links the schedule with TENANTKEY only, writes no account id and grants nothing on the Automation account", () => {
     const resources = template.resources as unknown as Array<{ type: string; scope?: string; properties: Record<string, unknown> }>
     const jobSchedule = resources.find((resource) => resource.type === "Microsoft.Automation/automationAccounts/jobSchedules")!
-    expect(jobSchedule.properties.parameters).toEqual({ TenantKey: "[variables('tenantKey')]" })
+    expect(jobSchedule.properties.parameters).toBe("[if(empty(parameters('profileName')), createObject('TenantKey', variables('tenantKey')), createObject('TenantKey', variables('tenantKey'), 'BackupProfile', parameters('profileName')))]")
+    expect(jobSchedule.properties.runOn).toContain("parameters('hybridWorkerGroup')")
+    expect(template.parameters).toMatchObject({
+      profileName: { defaultValue: "" }, profileFolders: { defaultValue: [] }, hybridWorkerGroup: { defaultValue: "" },
+    })
+    expect(template.variables.scheduleName).toContain("variables('profileSuffix')")
+    expect(template.variables.profileVariables).toContainEqual({
+      name: expect.stringContaining("TenuVaultProfileMaxGapHours-"),
+      value: "[if(equals(parameters('frequency'), 'Hour'), string(parameters('intervalHours')), if(equals(parameters('frequency'), 'Week'), '168', if(equals(parameters('frequency'), 'Month'), '744', '24')))]",
+    })
+    expect(template.outputs.pasteIntoTenuVault).toMatchObject({ condition: expect.stringContaining("empty(parameters('profileName'))") })
     expect(resources.filter((resource) => resource.type === "Microsoft.Authorization/roleAssignments").every((resource) => resource.scope?.startsWith("[concat('Microsoft.Storage/storageAccounts/"))).toBe(true)
     const text = JSON.stringify(template)
     for (const absent of ["TenuVaultAutomationAccountId", "TenuVaultScheduleSetsTrigger", "acdd72a7-3385-48ef-bd42-f606fba81ae7", "readerRoleId", "Trigger"]) expect(text, absent).not.toContain(absent)
@@ -1224,5 +1751,74 @@ describe("azuredeploy.json", () => {
     expect(String(assignments[0]!.properties.roleDefinitionId)).toContain("variables('writerRoleName')")
     const role = resources.find((resource) => resource.type === "Microsoft.Authorization/roleDefinitions")!
     expect(JSON.stringify((role.properties as { permissions: unknown }).permissions)).not.toContain("delete")
+  })
+})
+
+it.runIf(Boolean(pwsh))("documents added and deleted role assignments with the same rows for legacy and current snapshots", () => {
+  const script = fileURLToPath(new URL("./fixtures/cloud-backup/documented-role-rows.ps1", import.meta.url))
+  const results = JSON.parse(execFileSync(pwsh!, ["-NoProfile", "-File", script], { encoding: "utf8" }))
+  expect(results.map((result: { change: string }) => result.change)).toEqual(["added", "deleted"])
+  for (const { legacy, current } of results) {
+    expect(legacy.length).toBeGreaterThan(0)
+    expect(legacy).toEqual(current)
+  }
+})
+
+it.runIf(Boolean(pwsh))("fails closed when the profile scope is missing and records only the profile status", () => {
+  const script = fileURLToPath(new URL("./fixtures/cloud-backup/profile.ps1", import.meta.url))
+  const result = JSON.parse(execFileSync(pwsh!, ["-NoProfile", "-File", script], { encoding: "utf8" }))
+  expect(result.reason).toContain("requires a non-empty TenuVaultProfileFolders-11111111-daily variable")
+  expect(result.blobs[cloudStatusBlobName(TENANT)]).toBeUndefined()
+  expect(parseCloudStatus(result.blobs[cloudStatusBlobName(TENANT, "daily")], TENANT)).toMatchObject({
+    profile: "daily", expectedEveryHours: 24, lastStatus: "Failed",
+  })
+})
+
+it.runIf(Boolean(pwsh))("ignores TenuVaultExcludedFolders when running a backup profile", () => {
+  const script = fileURLToPath(new URL("./fixtures/cloud-backup/profile.ps1", import.meta.url))
+  const result = JSON.parse(execFileSync(pwsh!, ["-NoProfile", "-File", script, "-Scenario", "excluded-overlap"], { encoding: "utf8" }))
+  expect(result.reason).not.toContain("The configured scope leaves nothing to back up.")
+  expect(result.graphTokenResource).toBe("https://graph.microsoft.com/")
+})
+
+describe("cloud backup profile setup", () => {
+  function run(scenario: string) {
+    const script = fileURLToPath(new URL("./fixtures/cloud-backup/profile-setup.ps1", import.meta.url))
+    const output = execFileSync(pwsh!, ["-NoProfile", "-File", script, "-Scenario", scenario], { encoding: "utf8", timeout: 15_000 })
+    return JSON.parse(output.trim().split("\n").at(-1)!) as {
+      error: string | null; contextReads: number; deletes: string[]; warnings: string[]
+    }
+  }
+
+  it.runIf(Boolean(pwsh))("rejects unknown and incorrectly cased folders before contacting Azure", () => {
+    const result = run("unknown")
+    expect(result.contextReads).toBe(0)
+    expect(result.error).toContain("Unknown -ProfileFolders value(s): compliancepolicies, UnknownFolder")
+    expect(result.error).toMatch(/Valid folders: .*CompliancePolicies/)
+  })
+
+  it.runIf(Boolean(pwsh))("accepts valid folders and silently removes duplicates", () => {
+    expect(run("duplicates")).toMatchObject({
+      error: "Reached Azure context with folders: CompliancePolicies,DeviceConfigurations",
+      contextReads: 1,
+      warnings: [],
+    })
+  })
+
+  it.runIf(Boolean(pwsh)).each([
+    ["hourly-times", "Choose one starting time for an hourly schedule"],
+    ["month-day", "MonthDay"],
+    ["reserved-name", "These suffixes are used for additional schedule times"],
+  ])("rejects invalid %s profile inputs before contacting Azure", (scenario, error) => {
+    expect(run(scenario)).toMatchObject({ contextReads: 0, error: expect.stringContaining(error) })
+  })
+
+  it.runIf(Boolean(pwsh)).each(["remove", "whatif", "missing", "denied"])("handles profile status removal in the %s scenario", scenario => {
+    const blob = "cloud-backup-status-11111111-daily.json"
+    expect(run(scenario)).toMatchObject({
+      error: null,
+      deletes: scenario === "whatif" ? [] : [`teststorage/intune-backups/${blob}`],
+      warnings: scenario === "denied" ? [expect.stringContaining(`Could not remove '${blob}'`)] : [],
+    })
   })
 })

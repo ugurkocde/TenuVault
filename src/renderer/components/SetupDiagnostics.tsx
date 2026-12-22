@@ -1,6 +1,8 @@
+import { UiText, uiKnown, useUiText } from "@desktop/lib/i18n"
 import { useEffect, useState } from "react"
 import { Activity, CheckCircle2 } from "lucide-react"
 import { Button } from "~/components/ui/button"
+import { onboardingLink } from "./OnboardingCard"
 import type { RendererSetupEvent, SetupDiagnosticsStatus } from "../../shared/ipc"
 import { bridge } from "../lib/bridge"
 
@@ -32,13 +34,18 @@ function useDiagnosticsStatus(): [SetupDiagnosticsStatus | null, (status: SetupD
 
 const openDocs = () => void bridge.app.openExternal(SETUP_DIAGNOSTICS_DOCS_URL).catch(() => undefined)
 
+export function WhatTenuVaultSends() {
+  const ui = useUiText()
+  return <button type="button" className="text-xs text-gray-600 underline underline-offset-2" onClick={() => void bridge.app.openExternal(SETUP_DIAGNOSTICS_DOCS_URL.split("#")[0]!)}>{ui("settings.whatTenuvaultSends")}</button>
+}
+
 const linkClass = "rounded-sm font-medium text-blue-600 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 
 /**
- * The question on the welcome screen, below "Connect your tenant". It never blocks the setup:
- * Connect works without an answer, and nothing is preselected.
+ * An optional question after the first backup. The dashboard is available without an answer.
  */
 export function SetupDiagnosticsCard() {
+  const ui = useUiText()
   const [status, setStatus] = useDiagnosticsStatus()
   const [answered, setAnswered] = useState<"granted" | "declined" | null>(null)
   const [busy, setBusy] = useState(false)
@@ -48,7 +55,7 @@ export function SetupDiagnosticsCard() {
     return (
       <p role="status" className="flex items-start gap-2 text-xs text-gray-600">
         <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 flex-shrink-0 text-green-700" aria-hidden="true" />
-        {answered === "granted" ? "Thank you. Setup diagnostics are on for 30 days." : "Setup diagnostics stay off."} Change it anytime in Settings.
+        {answered === "granted" ? ui("settings.thankYouSetupDiagnosticsAre") : ui("settings.setupDiagnosticsStayOff")}{" "}{ui("settings.changeItAnytimeInSettings")}
       </p>
     )
   }
@@ -58,6 +65,7 @@ export function SetupDiagnosticsCard() {
     setBusy(true)
     setError("")
     try {
+      // Keep the existing onboarding consent source for the diagnostics service.
       setStatus(share ? await bridge.diagnostics.consent("welcome") : await bridge.diagnostics.decline())
       setAnswered(share ? "granted" : "declined")
     } catch (caught) {
@@ -68,27 +76,23 @@ export function SetupDiagnosticsCard() {
   }
 
   return (
-    <section aria-labelledby="setup-diagnostics-title" className="space-y-3 rounded-2xl border border-gray-200 p-4">
+    <section aria-labelledby="setup-diagnostics-title" className="space-y-3 rounded-2xl border border-border bg-card p-4">
       <div className="flex items-start gap-3">
         <span className="flex size-8 flex-shrink-0 items-center justify-center rounded-full bg-secondary" aria-hidden="true"><Activity className="h-4 w-4" /></span>
         <div className="min-w-0 space-y-1">
-          <h2 id="setup-diagnostics-title" className="text-sm font-medium text-gray-900">Help us make setup work in your environment</h2>
+          <h2 id="setup-diagnostics-title" className="text-sm font-medium text-gray-900">{ui("settings.shareAnonymousSetupResultsTo")}</h2>
           <p className="text-xs text-gray-600">
-            TenuVault can tell us which setup steps worked and which Microsoft error codes stopped them, for 30 days after
-            you agree. Never sent: tenant names or IDs, account names, policies or backups. A random ID links the steps. It is
-            deleted from this computer after 30 days, and we delete the events after 180 days.
+            {ui("settings.afterYouAgreeTenuvaultCan")}
           </p>
         </div>
       </div>
       <div className="grid grid-cols-2 gap-2">
-        <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void answer(true)}>Share setup diagnostics</Button>
-        <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void answer(false)}>Don&apos;t share</Button>
+        <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void answer(true)}>{ui("settings.share")}</Button>
+        <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void answer(false)}>{ui("settings.noThanks")}</Button>
       </div>
-      {error && <p role="alert" className="text-xs text-red-700">{error}</p>}
+      {error && <p role="alert" className="text-xs text-red-700">{uiKnown(error)}</p>}
       <p className="text-xs text-gray-600">
-        <button type="button" className={linkClass} onClick={openDocs}>See exactly what is sent</button>
-        <span aria-hidden="true"> · </span>
-        Change it anytime in Settings
+        <UiText id="settings.seeExactlyWhatIsSent" components={{ button: <button type="button" className={`${onboardingLink} text-xs`} onClick={openDocs} />, span: <span aria-hidden="true" /> }} />
       </p>
     </section>
   )
@@ -99,6 +103,7 @@ export function SetupDiagnosticsCard() {
  * agreeing shares this error and the steps after it, nothing from before.
  */
 export function SetupDiagnosticsReminder({ step }: { step: "setup" | "signin" }) {
+  const ui = useUiText()
   const [status] = useDiagnosticsStatus()
   const [answered, setAnswered] = useState<"granted" | "declined" | null>(null)
   const [busy, setBusy] = useState(false)
@@ -110,7 +115,7 @@ export function SetupDiagnosticsReminder({ step }: { step: "setup" | "signin" })
   if (answered) {
     return (
       <p role="status" className="text-xs text-gray-600">
-        {answered === "granted" ? "Thank you. This error and the next setup steps are shared." : "Nothing is shared."} Change it anytime in Settings.
+        {answered === "granted" ? ui("settings.thankYouThisErrorAnd") : ui("settings.nothingIsShared")}{" "}{ui("settings.changeItAnytimeInSettings")}
       </p>
     )
   }
@@ -132,12 +137,11 @@ export function SetupDiagnosticsReminder({ step }: { step: "setup" | "signin" })
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-2xl bg-gray-50 px-4 py-3 text-xs text-gray-700">
       <p className="min-w-0 flex-1 basis-64">
-        Share this error and the next setup steps with TenuVault so we can fix setups like yours?{" "}
-        <button type="button" className={linkClass} onClick={openDocs}>What is sent</button>
+        <UiText id="settings.shareThisErrorAndThe" components={{ button: <button type="button" className={linkClass} onClick={openDocs} /> }} />
       </p>
       <div className="flex gap-2">
-        <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void answer(true)}>Share</Button>
-        <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void answer(false)}>Don&apos;t share</Button>
+        <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void answer(true)}>{ui("settings.share")}</Button>
+        <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void answer(false)}>{ui("settings.dontShare")}</Button>
       </div>
     </div>
   )
@@ -145,6 +149,7 @@ export function SetupDiagnosticsReminder({ step }: { step: "setup" | "signin" })
 
 /** The toggle in Settings > About. Installs from before this feature are never asked and see none. */
 export function SetupDiagnosticsSetting() {
+  const ui = useUiText()
   const [status, setStatus] = useDiagnosticsStatus()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
@@ -171,17 +176,17 @@ export function SetupDiagnosticsSetting() {
           disabled={busy || locked}
           onChange={(event) => void set(event.target.checked)}
         />
-        Share setup diagnostics
+        {ui("settings.shareSetupDiagnostics")}
       </label>
       <p className="text-xs text-gray-600">
         {status.policy
-          ? "Turned off by your organization."
+          ? ui("settings.turnedOffByYourOrganization")
           : status.state === "ended"
-            ? "Ended 30 days after you agreed. Nothing more is sent."
-            : "Which setup steps worked and which Microsoft error codes stopped them, for 30 days after you agree. No tenant names or IDs, account names, policies or backups. Turning it off also deletes the events already sent."}{" "}
-        <button type="button" className={linkClass} onClick={openDocs}>See exactly what is sent</button>
+            ? ui("settings.ended30DaysAfterYou")
+            : ui("settings.whichSetupStepsWorkedAnd")}{" "}
+        <button type="button" className={linkClass} onClick={openDocs}>{ui("settings.seeExactlyWhatIsSent2")}</button>
       </p>
-      {error && <p role="alert" className="text-xs text-red-700">{error}</p>}
+      {error && <p role="alert" className="text-xs text-red-700">{uiKnown(error)}</p>}
     </div>
   )
 }

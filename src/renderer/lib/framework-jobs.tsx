@@ -1,3 +1,4 @@
+import { uiKnown, uiText, useUiText } from "@desktop/lib/i18n"
 import { useEffect, useSyncExternalStore } from "react"
 import { useLocation } from "react-router-dom"
 import type { NativeJobSummary } from "../../main/frameworks/native"
@@ -27,7 +28,7 @@ function emit() {
 async function request<T>(body: object): Promise<T> {
   const response = await fetch("/api/frameworks", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
   const value = (await response.json()) as T & { error?: string }
-  if (!response.ok) throw new Error(value.error ?? "Framework request failed.")
+  if (!response.ok) throw new Error(value.error ?? uiText("common.frameworkRequestFailed"))
   return value
 }
 
@@ -100,6 +101,7 @@ export function onFrameworkJobFinished(listener: (job: FrameworkJob) => void): (
 
 /** Mounted once in the layout: announces finished comparisons on whichever page is open. */
 export function FrameworkJobNotifier() {
+  const ui = useUiText()
   const { pathname } = useLocation()
   const { selectedTenant } = useSelectedTenant()
   const selected = selectedTenant?.credentials?.tenantId.toLowerCase()
@@ -109,8 +111,8 @@ export function FrameworkJobNotifier() {
     const route = `/portal/frameworks/${job.frameworkId}?tenant=${job.tenantId}`
     // The framework page of that tenant shows its own result, so a toast there would only repeat it.
     if (pathname === `/portal/frameworks/${job.frameworkId}` && selected === job.tenantId && document.hasFocus()) return
-    if (job.status === "completed") toast(`${job.frameworkName} comparison is ready.`, "success", { label: "View results", href: route })
-    else if (job.status === "failed") toast(`${job.frameworkName} comparison failed. ${job.error ?? ""}`.trim(), "error", { label: "Open", href: route })
+    if (job.status === "completed") toast(ui("frameworkJobs.frameworkNameComparisonIsReady", { frameworkName: job.frameworkName }), "success", { label: ui("common.viewResults"), href: route })
+    else if (job.status === "failed") toast(job.error ? ui("frameworkJobs.frameworkNameComparisonFailedError", { frameworkName: job.frameworkName, error: uiKnown(job.error) }).trim() : ui("frameworkJobs.frameworkNameComparisonFailed", { frameworkName: job.frameworkName }), "error", { label: ui("common.open"), href: route })
   }), [pathname, selected])
   return null
 }

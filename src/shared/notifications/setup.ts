@@ -6,6 +6,8 @@
  * creates Azure resources: like cloud backups, an Azure administrator runs the command
  * and the app records the result.
  */
+import type { WebhookFormat } from "./formats"
+import { channelFormat, WEBHOOK_PRESET_INFO, type WebhookPreset } from "./webhook-presets"
 import type { AlertConditions, AlertDelivery } from "./alerts"
 import { EMPTY_CONDITIONS } from "./alerts"
 import type { NotificationEventType, NotificationSeverity } from "./envelope"
@@ -36,7 +38,7 @@ export interface SetupAlert {
  * find them noise within a week. Titles are stable, so re-running the setup recognizes
  * the alerts it already made instead of adding them again.
  */
-export function buildSetupAlerts(choices: SetupChoices): SetupAlert[] {
+export function buildSetupAlerts(choices: SetupChoices, deployAzureWatcher = false): SetupAlert[] {
   const alerts: SetupAlert[] = []
   if (choices.backups) {
     alerts.push({
@@ -64,6 +66,10 @@ export function buildSetupAlerts(choices: SetupChoices): SetupAlert[] {
       delivery: "each",
       conditions: null,
     })
+  }
+  alerts.push({ title: "Expiring credentials", eventTypes: ["credential.expiring"], minSeverity: "info", delivery: "digest", conditions: null })
+  if (deployAzureWatcher) {
+    alerts.push({ title: "Azure watcher stopped checking in", eventTypes: ["watcher.stale"], minSeverity: "info", delivery: "digest", conditions: null })
   }
   return alerts
 }
@@ -152,8 +158,28 @@ function psValue(value: string): string {
   return `'${cleaned}'`
 }
 
+export interface WatcherSetupWebhook { preset?: WebhookPreset; format?: WebhookFormat; headerName?: string | null; hasSecret?: boolean; signRequests?: boolean }
+
 /** The kind of destination the Azure watcher must be given to send where the desktop sends. */
 export type WatcherSetupDestination = "teams" | "email" | "webhook"
+
+/** The template parameters that make a new watcher send like this webhook channel, besides its address and secret. */
+export function webhookTemplateValues(webhook: WatcherSetupWebhook = {}): string {
+  const { preset, format } = channelFormat(webhook)
+  const header = webhook.hasSecret && !webhook.signRequests && WEBHOOK_PRESET_INFO[preset].headerEditable ? webhook.headerName : null
+  return [`webhookPreset = ${preset}`, `webhookFormat = ${format}`, ...(header ? [`webhookHeaderName = ${header}`] : [])].join(", ")
+}
+
+/** The setup script's parameters for this webhook channel. They replace the watcher's webhook as a whole, so none may be left out. */
+export function webhookSetupArguments(webhook: WatcherSetupWebhook = {}): string {
+  const { preset, format } = channelFormat(webhook)
+  const parts = ["-WebhookUrl '<webhook-url>'"]
+  if (WEBHOOK_PRESET_INFO[preset].usesSecret) parts.push(webhook.hasSecret === false ? "-WebhookSecret ''" : "-WebhookSecret '<webhook-secret>'")
+  if (preset !== "generic") parts.push(`-WebhookPreset ${psValue(preset)}`)
+  if (preset !== "generic" || format !== "envelope-v1") parts.push(`-WebhookFormat ${psValue(format)}`)
+  if (webhook.hasSecret && webhook.headerName && !webhook.signRequests && WEBHOOK_PRESET_INFO[preset].headerEditable) parts.push(`-WebhookHeaderName ${psValue(webhook.headerName)}`)
+  return parts.join(" ")
+}
 
 /**
  * The watcher setup command with everything the app already knows filled in, for whoever
@@ -176,6 +202,8 @@ export function watcherSetupCommand(options: {
   mailRecipient?: string
   includeConditionalAccess: boolean
   destination?: WatcherSetupDestination
+  /** The webhook channel the watcher sends like: its settings go on the command, its address and secret never. */
+  webhook?: WatcherSetupWebhook
 }): string {
   const parts = [
     "./New-TenuVaultNotificationWatcher.ps1",
@@ -191,7 +219,7 @@ export function watcherSetupCommand(options: {
   // in its query, say) stays one literal instead of starting a second command.
   parts.push(`-AlertEmail ${COMMAND_EMAIL.test(alertEmail) ? psValue(alertEmail) : "'<failure-alert-email>'"}`)
   if (options.destination === "teams") parts.push("-TeamsWebhookUrl '<teams-workflows-url>'")
-  if (options.destination === "webhook") parts.push("-WebhookUrl '<webhook-url>'")
+  if (options.destination === "webhook") parts.push(webhookSetupArguments(options.webhook))
   if (options.destination === "email") parts.push("-IncludeMailSend", "-MailSender '<sender-mailbox>'", `-MailRecipients ${COMMAND_EMAIL.test(mailRecipient) ? psValue(mailRecipient) : "'<recipient-email>'"}`)
   parts.push("-GrantGraphRoles")
   if (options.includeConditionalAccess) parts.push("-IncludeConditionalAccess")

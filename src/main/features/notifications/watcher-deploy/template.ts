@@ -9,6 +9,10 @@ export interface WatcherDeploymentValues {
   teamsWebhookUrl: string
   webhookUrl: string
   webhookSecret: string
+  /** Body format, preset and secret header of the copied webhook channel; empty for Standard JSON. */
+  webhookFormat: string
+  webhookPreset: string
+  webhookHeaderName: string
   teamsCardLayout: string
 }
 
@@ -29,9 +33,13 @@ export function watcherDeploymentBody(plan: WatcherDeployPlan, values: WatcherDe
         storageAccountName: parameter(plan.storageAccountName),
         location: parameter(plan.location),
         automationAccountName: parameter(plan.automationAccountName),
+        hybridWorkerGroup: parameter(plan.hybridWorkerGroup ?? ""),
         teamsWebhookUrl: parameter(values.teamsWebhookUrl),
         webhookUrl: parameter(values.webhookUrl),
         webhookSecret: parameter(values.webhookSecret),
+        webhookFormat: parameter(values.webhookFormat),
+        webhookPreset: parameter(values.webhookPreset),
+        webhookHeaderName: parameter(values.webhookHeaderName),
         mailSender: parameter(""),
         mailRecipients: parameter(""),
         reportRecipients: parameter(""),

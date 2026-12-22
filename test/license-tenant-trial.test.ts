@@ -1,5 +1,7 @@
+import { allows } from "../src/shared/plans"
 import { generateKeyPairSync, sign } from "node:crypto"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { TENUVAULT_CLIENT_ID } from "../src/shared/tenant-connection"
 import { LicenseService } from "../src/main/license/service"
 import { memoryStore } from "./helpers"
 const { publicKey, privateKey } = generateKeyPairSync("ed25519")
@@ -15,13 +17,13 @@ let enabled: boolean
 let canEnd: boolean
 let end: number
 let response: ((body: Record<string, unknown>) => Response) | undefined
-function entitlement(source = "trial", tenantId = tenant) {
-  const payload = { v: 2, sub: source === "trial" ? "trial:0123456789abcdef" : "paid", act: source === "trial" ? "trial-0123456789abcdef0123456789abcdef" : "paid-1", plan: "pro", tenants: 2, tenantId, installId: install, status: "granted", iat: Date.now() / 1000, exp: end / 1000, ...(source === "trial" ? { trial: true, keyExp: end / 1000 } : {}) }
+function entitlement(source = "trial", tenantId = tenant, plan = "pro") {
+  const payload = { v: 2, sub: source === "trial" ? "trial:0123456789abcdef" : "paid", act: source === "trial" ? "trial-0123456789abcdef0123456789abcdef" : "paid-1", plan, tenants: 2, tenantId, installId: install, status: "granted", iat: Date.now() / 1000, exp: end / 1000, ...(source === "trial" ? { trial: true, keyExp: end / 1000 } : {}) }
   const body = Buffer.from(JSON.stringify(payload)).toString("base64url")
   return Response.json({ token: `${body}.${sign(null, Buffer.from(body), privateKey).toString("base64url")}`, activationId: payload.act, source, trial: source === "trial", keyExp: end / 1000, canEnd })
 }
-function service(existing: string[] = []) {
-  return new LicenseService({ store, persist: true, publicKey: publicKey.export({ type: "spki", format: "pem" }).toString(), apiBase: "https://www.tenuvault.com", appVersion: "0.5.0", initialTenantIds: store.get("license.tenantTrials") ? [...new Set([tenant, ...existing])] : existing, connectedTenantIds: () => [tenant], idToken: async () => "signed.id.token", fetch: (async (_url, init) => {
+function service(existing: string[] = [], clientId?: string) {
+  return new LicenseService({ store, persist: true, publicKey: publicKey.export({ type: "spki", format: "pem" }).toString(), apiBase: "https://www.tenuvault.com", appVersion: "0.5.0", initialTenantIds: store.get("license.tenantTrials") ? [...new Set([tenant, ...existing])] : existing, connectedTenantIds: () => [tenant], clientId: () => clientId ?? null, idToken: async () => "signed.id.token", fetch: (async (_url, init) => {
     requests++
     if (!init?.body) return Response.json({ tenantTrials: { enabled, ok: true, ...healthFields } })
     const body = JSON.parse(String(init.body)) as Record<string, unknown>
@@ -39,6 +41,83 @@ async function connect(license: LicenseService) {
 beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(start); store = memoryStore(); store.set("license.installId", install); calls = []; requests = 0; healthFields = {}; enabled = true; canEnd = true; end = start + 14 * day; response = undefined; vi.spyOn(console, "warn").mockImplementation(() => {}) })
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 describe("tenant trials", () => {
+  it.each(["pro", "msp"] as const)("uses the signed %s plan through refresh, restart and expiry", async plan => {
+    response = body => body.action === "activate"
+      ? Response.json({ reason: "tenant_not_licensed" }, { status: 403 })
+      : entitlement("trial", tenant, plan)
+    const license = service()
+    await expect(connect(license)).resolves.toBe(plan)
+    await license.refreshAll()
+    const restarted = service()
+    await restarted.checkTrialHealth()
+    expect(restarted.status([tenant]).tenants[0]).toMatchObject({ trial: true, source: "trial", plan })
+    expect(allows(await restarted.requireEntitlement(tenant), "goldenStandards")).toBe(plan === "msp")
+    vi.setSystemTime(end)
+    const notify = vi.fn(() => true)
+    restarted.notifyTrials(notify)
+    expect(notify).toHaveBeenCalledWith(tenant, true, end, expect.any(Boolean), plan)
+    const status = restarted.status([tenant])
+    expect(status.trialEndedPlan).toBe(plan)
+    expect(status.tenants[0]).toMatchObject({ entitled: false, trialPlan: plan, trialRefusal: plan === "msp" ? "This tenant already had a trial." : "This tenant already had a Pro trial." })
+  })
+
+  it("keeps the MSP trial label on Community without granting MSP until resume", async () => {
+    response = body => {
+      if (body.action === "activate") return Response.json({ reason: "tenant_not_licensed" }, { status: 403 })
+      if (body.action === "end_trial") return Response.json({ success: true })
+      return entitlement("trial", tenant, "msp")
+    }
+    const license = service()
+    await connect(license)
+    await license.tenantTrialAction(tenant, "end_trial")
+    const restarted = service()
+    await restarted.checkTrialHealth()
+    expect(restarted.status([tenant]).tenants[0]).toMatchObject({
+      entitled: false, plan: "community", trialPlan: "msp", trialCanResume: true, trialRefusal: "This tenant already had a trial.",
+    })
+    expect(restarted.plan(tenant)).toBe("community")
+    await restarted.tenantTrialAction(tenant, "resume_trial")
+    expect(restarted.plan(tenant)).toBe("msp")
+    vi.setSystemTime(end - day)
+    end += 7 * day
+    await restarted.tenantTrialAction(tenant, "extend_trial")
+    expect(service().status([tenant]).tenants[0]).toMatchObject({ trial: true, plan: "msp", trialEndsAt: new Date(end).toISOString() })
+  })
+
+  it("refuses a signed trial with an unknown plan", async () => {
+    response = body => body.action === "activate"
+      ? Response.json({ reason: "tenant_not_licensed" }, { status: 403 })
+      : entitlement("trial", tenant, "unknown")
+    const license = service()
+    await license.checkTrialHealth()
+    await expect(license.startTenantTrial(tenant)).rejects.toThrow("A trial is unavailable")
+    expect(service().status([tenant]).tenants[0]).toMatchObject({ entitled: false, trial: false })
+  })
+
+  it("starts and refreshes a TenuVault app trial with the existing trial proof contract", async () => {
+    const license = service([], TENUVAULT_CLIENT_ID)
+    await expect(connect(license)).resolves.toBe("pro")
+    await license.refreshAll()
+    for (const action of ["start_trial", "refresh"]) {
+      const call = calls.find(body => body.action === action)
+      expect(call).toMatchObject({ idToken: "signed.id.token" })
+      expect(call).not.toHaveProperty("publicClientProof")
+    }
+    expect(calls.map(body => body.action)).toEqual(["activate", "start_trial", "activate", "refresh"])
+  })
+
+  it.each([false, true])("checks for a wizard trial without claiming an organization slot (licensed: %s)", async licensed => {
+    if (licensed) response = body => body.action === "start_trial"
+      ? Response.json({ reason: "licensed" }, { status: 403 })
+      : entitlement("tenant")
+    const license = service()
+    await license.startOnboardingTrial(tenant)
+    expect(calls.map(call => call.action)).toEqual(["start_trial"])
+    expect(license.status([tenant]).tenants[0]?.activated).toBe(!licensed)
+    expect(await connect(license)).toBe("pro")
+    expect(calls.map(call => call.action)).toEqual(licensed ? ["start_trial", "activate"] : ["start_trial"])
+  })
+
   it.each([true, false])("starts or joins and keeps canEnd %s", async starter => {
     canEnd = starter
     const license = service()
@@ -147,7 +226,19 @@ describe("tenant trials", () => {
     await connect(license)
     response = body => Response.json({ reason: body.action === "activate" ? "tenant_not_licensed" : "expired" }, { status: 403 })
     await license.refreshAll()
-    expect(license.status([tenant]).tenants[0]).toMatchObject({ activated: false, coverageEnded: true, entitled: false })
+    expect(license.status([tenant]).tenants[0]).toMatchObject({ activated: false, coverageEnded: true, entitled: false, message: "The trial for this tenant has ended." })
+  })
+  it("keeps confirmed expiry across Community fallback and restart before the cached end", async () => {
+    const license = service()
+    await connect(license)
+    response = body => Response.json({ reason: body.action === "activate" ? "tenant_not_licensed" : "expired" }, { status: 403 })
+    await license.refreshAll()
+    expect(await license.requireEntitlement(tenant)).toBe("community")
+    for (const current of [license, service()]) {
+      expect(current.status([tenant]).tenants[0]).toMatchObject({
+        plan: "community", trialCanResume: false, trialRefusalPermanent: true, trialRefusal: "The trial for this tenant has ended.",
+      })
+    }
   })
   it.each([10, 16])("extends during or after the trial (%s days)", async days => {
     const license = service()
@@ -157,6 +248,7 @@ describe("tenant trials", () => {
     end = Math.max(end, Date.now()) + 14 * day
     await license.tenantTrialAction(tenant, "extend_trial")
     expect(license.status([tenant]).trialEndsAt).toBe(new Date(end).toISOString())
+    expect(license.status([tenant]).tenants[0]?.trialRefusal).toBeUndefined()
     expect(license.status([tenant]).tenants[0]?.trialCanExtend).toBe(false)
     await expect(license.tenantTrialAction(tenant, "extend_trial")).rejects.toThrow("cannot be extended")
   })
@@ -341,7 +433,8 @@ describe("tenant trials", () => {
     const license = service()
     await connect(license)
     expect(calls.some(c => c.email)).toBe(false)
-    await license.tenantTrialAction(tenant, "trial_contact", "admin@contoso.example")
+    await license.tenantTrialAction(tenant, "trial_contact", "admin@contoso.example", "staged-proof")
+    expect(calls.at(-1)).toMatchObject({ action: "trial_contact", idToken: "staged-proof", email: "admin@contoso.example" })
     expect(license.status([tenant]).tenants[0]?.trialEmail).toBe("admin@contoso.example")
     await license.tenantTrialAction(tenant, "trial_contact")
     expect(calls.at(-1)).not.toHaveProperty("email")
@@ -486,7 +579,7 @@ describe("trial policy and tray reminders", () => {
     vi.setSystemTime(end - day)
     license.notifyTrials(notify)
     license.notifyTrials(notify)
-    expect(notify).toHaveBeenCalledExactlyOnceWith(tenant, false, end, expect.any(Boolean))
+    expect(notify).toHaveBeenCalledExactlyOnceWith(tenant, false, end, expect.any(Boolean), "pro")
     const restarted = service()
     await restarted.checkTrialHealth()
     restarted.notifyTrials(notify)
@@ -494,7 +587,7 @@ describe("trial policy and tray reminders", () => {
     vi.setSystemTime(end)
     restarted.notifyTrials(notify)
     restarted.notifyTrials(notify)
-    expect(notify).toHaveBeenLastCalledWith(tenant, true, end, expect.any(Boolean))
+    expect(notify).toHaveBeenLastCalledWith(tenant, true, end, expect.any(Boolean), "pro")
     const again = service()
     await again.checkTrialHealth()
     again.notifyTrials(notify)
@@ -567,7 +660,7 @@ it.each([
   const notify = vi.fn(() => true)
   license.notifyTrials(notify)
   expect(notify).toHaveBeenCalledTimes(expected ? 1 : 0)
-  if (expected) expect(notify).toHaveBeenCalledWith(tenant, true, end, expect.any(Boolean))
+  if (expected) expect(notify).toHaveBeenCalledWith(tenant, true, end, expect.any(Boolean), "pro")
 })
 
 it.each([false, true])("keeps the first-seen usage boundary through refresh and extension (grace %s)", async grace => {
@@ -634,7 +727,7 @@ it("notifies two tenants in one pass", async () => {
   const notify = vi.fn(() => true)
   restarted.notifyTrials(notify)
   expect(notify).toHaveBeenCalledTimes(2)
-  expect(notify).toHaveBeenCalledWith(other, false, end, expect.any(Boolean))
+  expect(notify).toHaveBeenCalledWith(other, false, end, expect.any(Boolean), "pro")
 })
 it("tallies Pro actions only during an enabled tenant trial, then deletes them", async () => {
   const license = service()
@@ -644,10 +737,10 @@ it("tallies Pro actions only during an enabled tenant trial, then deletes them",
   const beforeRequests = requests
   const network = vi.fn(() => { throw new Error("Network forbidden") })
   vi.stubGlobal("fetch", network)
-  for (const feature of ["dailySchedule", "azureStorage", "fullRestore", "replaceRestore", "restoreAssignments", "driftRevert"] as const) license.recordTrialUsage(tenant, feature)
+  for (const feature of ["dailySchedule", "azureStorage", "fullRestore", "replaceRestore", "restoreAssignments", "directoryRestore", "driftRevert"] as const) license.recordTrialUsage(tenant, feature)
   license.recordTrialUsage(tenant, "bulkActions")
   license.recordTrialUsage(tenant, "notifications")
-  expect(license.trialUsageTally(tenant)).toEqual({ dailyBackups: 1, azureBackups: 1, fullRestores: 3, driftReverts: 1 })
+  expect(license.trialUsageTally(tenant)).toEqual({ dailyBackups: 1, azureBackups: 1, fullRestores: 4, driftReverts: 1 })
   expect(service().status([tenant]).tenants[0]?.trial).toBe(true)
   expect(network).not.toHaveBeenCalled()
   expect(requests).toBe(beforeRequests)

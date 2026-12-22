@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest'
+import { compareObjects } from '../src/portal/app/api/detect-drifts/route'
 import type { Drift, DriftResult, SettingNames } from '../src/shared/intune/drift'
 import { definitionIdsIn, formatValue, settingLabel } from '../src/shared/intune/drift-format'
 import { driftCsv, driftExportName, driftJson } from '../src/shared/intune/drift-export'
@@ -97,6 +98,69 @@ describe('Drift export', () => {
     expect(lines[2]).toBe("Baseline,Configuration Policy,modified,info,,Description,description,'=cmd,-1,id-1")
     expect(lines[3]).toBe('"Old, removed",Configuration Policy,deleted,info,,,,,,id-2')
     expect(lines).toHaveLength(4)
+  })
+
+  it('retains coverage notices in CSV and JSON alongside a legacy deletion', () => {
+    const incomplete = { ...result(drifts, NAMES), legacyReadFailure: true, unknownTypes: ['DeviceConfigurations'], largeFolders: ['Users'] }
+    const notice = 'An older backup recorded a read failure without identifying the type.'
+    const csv = driftCsv(incomplete)
+    expect(csv).toContain(notice)
+    expect(csv).toContain('Device Configurations,Not compared')
+    expect(csv).toContain('Users,Not compared')
+    expect(csv).toContain('"Old, removed",Configuration Policy,deleted')
+    expect(JSON.parse(driftJson(incomplete, 'Contoso'))).toMatchObject({
+      legacyReadFailure: true, unknownTypes: ['DeviceConfigurations', 'Users'],
+      coverageNotices: expect.arrayContaining([expect.stringContaining(notice)]),
+      counts: { deleted: 1 },
+    })
+  })
+
+  it('redacts a leaf OMA-URI value whose parent setting is encrypted, and keeps plain OMA values', () => {
+    const oma = (secretValue: string, plainValue: string, flags: { secretFlag?: boolean } = {}) => ({
+      omaSettings: [
+        { displayName: 'Lab Key', omaUri: './Lab/Key', ...(flags.secretFlag === false ? {} : { isEncrypted: true }), value: secretValue },
+        { displayName: 'Lab Mode', omaUri: './Lab/Mode', isEncrypted: false, value: plainValue },
+      ],
+    })
+    const changes = compareObjects(oma('old-leaf-secret', 'plain-before'), oma('new-leaf-secret', 'plain-after'))
+    // The shape the export receives: a leaf change, with the flag only on the parent setting.
+    expect(changes.map((change) => change.field)).toEqual(['omaSettings[Lab Key].value', 'omaSettings[Lab Mode].value'])
+    const exported = result([drift({ configName: 'Lab OMA', changes })], NAMES)
+    const csv = driftCsv(exported)
+    const json = driftJson(exported, 'Lab Tenant')
+    for (const text of [csv, json]) {
+      expect(text).not.toMatch(/old-leaf-secret|new-leaf-secret/)
+      expect(text).toContain('[redacted]')
+      expect(text).toContain('plain-before')
+      expect(text).toContain('plain-after')
+    }
+    const [secret, plain] = JSON.parse(json).items[0].settings
+    expect(secret).toMatchObject({ before: '[redacted]', after: '[redacted]', beforeRaw: '[redacted]', afterRaw: '[redacted]' })
+    expect(plain).toMatchObject({ before: 'plain-before', after: 'plain-after', beforeRaw: 'plain-before', afterRaw: 'plain-after' })
+
+    // A backup that read back without the flag on one side is still secret.
+    const oneSided = compareObjects(oma('old-leaf-secret', 'same', { secretFlag: false }), oma('new-leaf-secret', 'same'))
+    const text = driftCsv(result([drift({ changes: oneSided })], NAMES)) + driftJson(result([drift({ changes: oneSided })], NAMES), 'Lab Tenant')
+    expect(text).not.toMatch(/old-leaf-secret|new-leaf-secret/)
+  })
+
+  it('keeps secret values out of the CSV and JSON files', () => {
+    const secret = drift({ configName: 'Lab Wi-Fi', changes: [
+      { field: 'wifiPassword', oldValue: 'old-hunter2-value', newValue: 'new-hunter2-value' },
+      { field: 'omaSettings[0]', oldValue: { omaUri: './Lab/Key', isEncrypted: true, value: 'old-oma-secret' }, newValue: { omaUri: './Lab/Key', isEncrypted: true, value: 'new-oma-secret' } },
+      { field: 'description', oldValue: 'Bearer abcdefghijklmnop', newValue: 'Plain text' },
+      { field: 'passwordMinimumLength', oldValue: 8, newValue: 12 },
+    ] })
+    const exported = result([secret], NAMES)
+    const csv = driftCsv(exported)
+    const json = driftJson(exported, 'Lab Tenant')
+    for (const text of [csv, json]) {
+      expect(text).not.toMatch(/hunter2|oma-secret|abcdefghijklmnop/)
+      expect(text).toContain('[redacted]')
+    }
+    // Settings that only describe a password policy keep their values.
+    expect(csv).toContain('passwordMinimumLength,8,12')
+    expect(JSON.parse(json).items[0].settings[0]).toMatchObject({ before: '[redacted]', after: '[redacted]', beforeRaw: '[redacted]', afterRaw: '[redacted]' })
   })
 
   it('nests the same settings under their items in JSON', () => {

@@ -50,9 +50,9 @@ function mount(element: ReturnType<typeof createElement>) {
   return { container, root }
 }
 
-async function renderChooser() {
+async function renderChooser(onboarding = false) {
   const onChange = vi.fn()
-  const { container } = mount(createElement(StorageChooser, { tenantId: TENANT.toUpperCase(), clientId: "client", onChange }))
+  const { container } = mount(createElement(StorageChooser, { tenantId: TENANT.toUpperCase(), clientId: "client", onChange, onboarding }))
   await flush()
   return { container, onChange, last: () => onChange.mock.calls.at(-1)?.[0] }
 }
@@ -79,6 +79,21 @@ async function importKey(container: HTMLElement, key: string) {
 }
 
 describe("storage step with a folder this device cannot read", () => {
+  it("holds setup until Retry confirms the folder is readable", async () => {
+    backups.settings.mockResolvedValue(affected)
+    const check = deferred<string | null>()
+    backups.inventoryProblem.mockReturnValueOnce(check.promise).mockRejectedValueOnce(new Error("offline")).mockResolvedValue(null)
+    const { container, last } = await renderChooser(true)
+    expect(last()).toBeNull()
+    await check.resolve(PROBLEM)
+    expect(last()).toBeNull()
+    expect(container.querySelector('[aria-label^="Details"]')?.getAttribute("aria-expanded")).toBe("true")
+    await click(container, "Retry")
+    expect(last()).toBeNull()
+    await click(container, "Retry")
+    expect(last()).toEqual({ kind: "local" })
+  })
+
   it("warns about the tenant's folder but never holds back the local choice", async () => {
     backups.settings.mockResolvedValue(affected)
     const check = deferred<string | null>()
@@ -319,6 +334,17 @@ describe("useLocalInventoryProblems", () => {
     backups.inventoryProblem.mockResolvedValue(null)
     await picked.resolve(readable("/b"))
     expect(container.textContent).toContain("/b")
+  })
+
+  it("aligns the unreadable backups notice inside the onboarding card instead of indenting it", async () => {
+    backups.settings.mockResolvedValue(affected)
+    backups.inventoryProblem.mockResolvedValue(PROBLEM)
+    const onChange = vi.fn()
+    const { container } = mount(createElement(StorageChooser, { tenantId: TENANT, clientId: "client", onboarding: true, onChange }))
+    await flush()
+    const notice = container.querySelector('[data-notice-tone="neutral"]')!
+    expect(notice.parentElement?.className).toBe("px-4 pb-4")
+    expect(notice.parentElement?.className).not.toContain("ml-14")
   })
 })
 

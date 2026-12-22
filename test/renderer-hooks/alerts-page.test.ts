@@ -5,10 +5,12 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type { Tenant } from "../../src/portal/contexts/TenantContext"
 import type { NotificationRule, NotificationsStatus, PublicChannel, WatcherDeployView } from "../../src/renderer/features/notifications/api"
+import { optionalPermissionStatus, type OptionalPermissionId } from "../../src/shared/services/optional-permissions"
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 const opened = vi.hoisted(() => [] as string[])
+const permissionState = vi.hoisted(() => ({ scopes: null as string[] | null }))
 const state = vi.hoisted(() => ({ status: null as unknown as NotificationsStatus, watchUpdates: [] as unknown[], pushes: [] as unknown[], added: [] as unknown[], channelsAdded: [] as unknown[], tested: [] as unknown[], updatedRules: [] as unknown[], updatedChannels: [] as unknown[], deployStarts: [] as unknown[], afterTest: null as null | (() => void), pushFails: false }))
 
 vi.mock("../../src/renderer/features/notifications/api", async (original) => ({
@@ -55,10 +57,16 @@ vi.mock("../../src/renderer/features/notifications/api", async (original) => ({
 }))
 vi.mock("../../src/portal/contexts/TenantContext", () => ({ useTenants: () => [] }))
 vi.mock("../../src/renderer/lib/toast", () => ({ toast: () => undefined }))
-vi.mock("../../src/renderer/lib/bridge", () => ({ bridge: { license: { open: vi.fn() }, app: { openExternal: async (url: string) => { opened.push(url) } } } }))
-vi.mock("../../src/renderer/features/notifications/optional-permissions", () => ({ useOptionalPermission: () => null }))
+vi.mock("../../src/renderer/lib/bridge", () => ({ bridge: { auth: { packConsentPlan: async () => ({ packs: [] }) }, license: { open: vi.fn() }, app: { openExternal: async (url: string) => { opened.push(url) } } } }))
+vi.mock("../../src/renderer/features/notifications/optional-permissions", async (original) => ({
+  ...(await original<typeof import("../../src/renderer/features/notifications/optional-permissions")>()),
+  useOptionalPermission: (_tenant: Tenant, id: OptionalPermissionId) => permissionState.scopes
+    ? optionalPermissionStatus({ kind: "delegated", permissions: new Set(permissionState.scopes) }).find((entry) => entry.id === id)
+    : null,
+}))
 
 import { AlertsTab, ChannelsTab, DeliveriesTab, WatchingTab } from "../../src/renderer/features/notifications/NotificationsPanel"
+import type { WatcherSetupWebhook } from "../../src/shared/notifications/setup"
 import { WatcherDeployProgress } from "../../src/renderer/features/notifications/WatcherDeployProgress"
 import { HUBS } from "../../src/renderer/features/hubs"
 
@@ -66,6 +74,7 @@ const roots: Root[] = []
 afterEach(() => {
   for (const root of roots.splice(0)) act(() => root.unmount())
   document.body.innerHTML = ""
+  permissionState.scopes = null
 })
 
 const empty: NotificationsStatus = { channels: [], rules: [], auditWatch: null, deliveries: [], licensed: true, runtimeNote: "Runs while TenuVault runs." }
@@ -111,6 +120,10 @@ describe("the Alerts page", () => {
     const open = [...container.querySelectorAll("button")].find((button) => button.textContent?.includes("Set up alerts"))!
     act(() => open.click())
     const dialogButton = (label: string) => [...document.body.querySelectorAll('[role="dialog"] button')].find((button) => button.textContent === label) as HTMLButtonElement
+    const actorToggle = [...document.body.querySelectorAll('[role="dialog"] label')]
+      .find((label) => label.textContent?.includes("Include who made each change"))!.querySelector("input")!
+    expect(actorToggle.checked).toBe(true)
+    act(() => actorToggle.click())
     // Step 1 defaults to This computer, step 2 to the recommended set, step 3 to this computer only.
     act(() => dialogButton("Continue").click())
     expect(document.body.querySelector('[role="dialog"]')!.textContent).toContain("Backup and restore problems")
@@ -119,8 +132,11 @@ describe("the Alerts page", () => {
     expect(document.body.querySelector('[role="dialog"]')!.textContent).toContain("Turning alerts on will")
     await act(async () => { dialogButton("Turn on alerts").click() })
     for (let attempt = 0; attempt < 20 && !document.body.textContent?.includes("Alerts are on"); attempt++) await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
-    expect(state.channelsAdded).toEqual([{ kind: "local" }])
-    expect((state.added as Array<{ title: string }>).map((rule) => rule.title)).toEqual(["Backup and restore problems", "Deletions and removed assignments", "Conditional Access changes"])
+    expect(state.channelsAdded).toEqual([{ kind: "local", includeActor: false }])
+    expect((state.added as NotificationRule[]).flatMap((rule) => rule.eventTypes)).toEqual([
+      "backup.failed", "backup.warning", "backup.missed", "restore.failed", "restore.partial",
+      "intune.change", "entra.change", "entra.change", "credential.expiring",
+    ])
     expect(state.watchUpdates).toEqual([{ enabled: true, conditionalAccessEnabled: true, intervalMinutes: 15 }])
     expect(state.tested).toEqual(["new-channel"])
     expect(document.body.querySelector('[role="dialog"]')!.textContent).toContain("Test delivered")
@@ -154,7 +170,7 @@ describe("the Alerts page", () => {
   })
 
   it("repairs a disabled destination and a disabled alert instead of calling them set up", async () => {
-    const offLocal: PublicChannel = { id: "c9", kind: "local", title: "This computer", enabled: false, urlHost: null, headerName: null, hasSecret: false, signRequests: false, recipients: [], lastDelivery: null }
+    const offLocal: PublicChannel = { id: "c9", kind: "local", includeActor: false, title: "This computer", enabled: false, urlHost: null, headerName: null, hasSecret: false, signRequests: false, recipients: [], lastDelivery: null }
     const offRule: NotificationRule = { id: "r9", title: "Backup and restore problems", enabled: false, eventTypes: ["backup.failed"], minSeverity: "info", channelIds: [], mode: "immediate", conditions: null, delivery: "digest" }
     state.status = { ...empty, channels: [offLocal], rules: [offRule], signedIn: true }
     state.added = []
@@ -168,9 +184,9 @@ describe("the Alerts page", () => {
     act(() => dialogButton("Continue").click())
     await act(async () => { dialogButton("Turn on alerts").click() })
     expect(state.channelsAdded).toEqual([])
-    expect(state.updatedChannels).toEqual([{ channelId: "c9", body: { enabled: true } }])
+    expect(state.updatedChannels).toEqual([{ channelId: "c9", body: { enabled: true, includeActor: false } }])
     expect(state.updatedRules).toEqual([{ ruleId: "r9", body: { enabled: true, channelIds: ["c9"] } }])
-    expect((state.added as Array<{ title: string }>).map((rule) => rule.title)).toEqual(["Deletions and removed assignments", "Conditional Access changes"])
+    expect((state.added as Array<{ title: string }>).map((rule) => rule.title)).toEqual(["Deletions and removed assignments", "Conditional Access changes", "Expiring credentials"])
   })
 
   it("never hands over from a pasted setup block: it only fills the verified Azure setup", async () => {
@@ -206,6 +222,7 @@ describe("the Alerts page", () => {
     for (let attempt = 0; attempt < 20 && !dialog().textContent?.includes("Azure is finishing"); attempt++) await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
     expect(dialog().textContent).toContain("needs DeviceManagementApps.Read.All")
     expect(state.deployStarts).toHaveLength(1)
+    expect((state.added as NotificationRule[]).flatMap((rule) => rule.eventTypes)).toEqual(expect.arrayContaining(["credential.expiring", "watcher.stale"]))
     // The paste and the mocked role boundary never flip ownership or push alerts from the renderer.
     expect((state.watchUpdates as Array<{ externalWatcher?: boolean }>).some((body) => body.externalWatcher !== undefined)).toBe(false)
     expect(state.pushes).toEqual([])
@@ -220,12 +237,12 @@ describe("the Alerts page", () => {
       steps: [], graphRoles: ["DeviceManagementApps.Read.All"], graphRoleStatus: "unknown", principalId: "33333333-3333-4333-8333-333333333333", grantSnippet: "Connect-MgGraph", blockedReason: "needs-admin", error: "A Global Administrator still has to assign the roles.", alertsHash: null, automationJobId: null, createdAt: "2026-11-06T09:00:00Z", updatedAt: "2026-11-06T09:00:00Z",
       ...overrides,
     })
-    const renderDeploy = (deploy: WatcherDeployView) => {
+    const renderDeploy = (deploy: WatcherDeployView, webhookChannel?: WatcherSetupWebhook) => {
       const container = document.createElement("div")
       document.body.appendChild(container)
       const root = createRoot(container)
       roots.push(root)
-      act(() => root.render(createElement(WatcherDeployProgress, { tenant, job: deploy, onJob: () => undefined, onChanged: () => undefined })))
+      act(() => root.render(createElement(WatcherDeployProgress, { tenant, job: deploy, webhook: webhookChannel, onJob: () => undefined, onChanged: () => undefined })))
       return container
     }
 
@@ -235,6 +252,21 @@ describe("the Alerts page", () => {
 
     const missing = renderDeploy(job({ graphRoleStatus: "missing" }))
     expect([...missing.querySelectorAll("button")].some((button) => button.textContent === "Assign them from this sign-in")).toBe(true)
+
+    // The setup script owns the webhook, so nobody is told to edit variables the runbook may not read.
+    const plan = job().plan
+    const needsWebhook = job({ blockedReason: "needs-destination", plan: { ...plan, destinationKinds: ["webhook"] } })
+    const webhook = renderDeploy(needsWebhook, { headerName: "X-Api-Key", format: "cef", hasSecret: true })
+    // Every parameter of this channel, because the script replaces the webhook as a whole.
+    expect(webhook.querySelector("pre")!.textContent).toBe("-WebhookUrl '<webhook-url>' -WebhookSecret '<webhook-secret>' -WebhookFormat cef -WebhookHeaderName X-Api-Key")
+    expect(renderDeploy(needsWebhook, { hasSecret: true, signRequests: true }).querySelector("pre")!.textContent).toBe("-WebhookUrl '<webhook-url>' -WebhookSecret '<webhook-secret>'")
+    expect(renderDeploy(needsWebhook, { preset: "sumo", format: "flat-json", hasSecret: false }).querySelector("pre")!.textContent).toBe("-WebhookUrl '<webhook-url>' -WebhookPreset sumo -WebhookFormat flat-json")
+    expect(webhook.textContent).not.toMatch(/TenuVaultWebhook|on the Automation account then confirm/)
+    const reserved = renderDeploy(needsWebhook, { headerName: "X-TenuVault-Event-Id", hasSecret: true })
+    expect(reserved.querySelector("pre")).toBeNull()
+    expect(reserved.textContent).toContain("Give that header another name")
+    const both = renderDeploy(job({ blockedReason: "needs-destination", plan: { ...plan, destinationKinds: ["teams", "webhook"] } }))
+    expect(both.textContent).toContain("Set TenuVaultTeamsWebhookUrl on the Automation account then confirm.")
 
     const changed = renderDeploy(job({ blockedReason: "plan-changed", error: "The alerts changed since this setup was confirmed." }))
     expect(changed.textContent).toContain("To use the changed plan, stop this setup below, then open Set up alerts again and check Azure.")
@@ -253,6 +285,20 @@ describe("the Alerts page", () => {
     state.status = { ...empty, channels: [teams] }
     const container = await render(ChannelsTab, true)
     expect(container.querySelector('a[href="/portal/alerts/alerts"]')?.textContent).toBe("Add an alert")
+  })
+
+  it.each([
+    ["User.Read.All", "GroupMember.Read.All"],
+    ["GroupMember.Read.All", "User.Read.All"],
+  ])("shows the missing group recipient scope when only %s is granted", async (granted, missing) => {
+    permissionState.scopes = ["Mail.Send", granted]
+    const email: PublicChannel = { ...teams, kind: "email", urlHost: null, recipients: [{ type: "group", groupId: "44444444-4444-4444-8444-444444444444", displayName: "Operations" }] }
+    state.status = { ...empty, channels: [email] }
+    const container = await render(ChannelsTab, true)
+    const warning = `Group recipients need ${missing} to resolve member email addresses.`
+    expect(container.textContent).toContain(warning)
+    act(() => [...container.querySelectorAll("button")].find((button) => button.textContent === "Edit")!.click())
+    expect(document.body.querySelector('[role="dialog"]')?.textContent).toContain(warning)
   })
 
   it("shows nothing below the locked preview when nothing was set up on an earlier plan", async () => {
@@ -320,6 +366,13 @@ describe("the Alerts page", () => {
     act(() => radio("Exact name").click())
     expect(radio("Exact name").getAttribute("aria-checked")).toBe("true")
     expect(dialog.textContent).toContain("Renaming the policy stops its alerts")
+  })
+
+  it("shows a queue warning even when only the most recent deliveries are listed", async () => {
+    state.status = { ...empty, deliveryQueueFull: true }
+    const container = await render(DeliveriesTab, true)
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("The notification queue is full")
+    expect(container.textContent).toContain("Check again")
   })
 
   it("filters deliveries and offers Retry on failed ones", async () => {

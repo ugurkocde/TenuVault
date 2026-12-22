@@ -1,3 +1,8 @@
+import { UiText, uiKnown, uiLanguage, useUiText } from "@desktop/lib/i18n"
+import { onboardingLink, onboardingPrimary } from "./OnboardingCard"
+import { BrowserSignInWait } from "./OnboardingConnection"
+import { DEFAULT_SETUP_CHOICE, requestedPermissions, setupScriptArguments, type PermissionChoice } from "../../shared/services/manifest"
+import { localizedScript } from "../../shared/localize"
 import { trialKeyRefusalText } from "../../shared/trial-notices"
 import { showCommunityLimitError } from "../lib/plan-dialog"
 import { TrialKeyRefusalActions } from "./TenantTrial"
@@ -11,21 +16,24 @@ import setupScript from "../../../resources/New-TenuVaultDesktopApp.ps1?raw"
 import type { SignedInAccount } from "../../shared/ipc"
 import {
   APP_REGISTRATION_GUIDE_URL,
-  CONSENT_ROLES_TEXT,
-  DESKTOP_APP_PERMISSIONS,
   MANUAL_APP_REGISTRATION_URL,
   parseSetupOutput,
   SETUP_SCRIPT_FILE_NAME,
   setupHandoffText,
 } from "../../shared/app-registration"
 import { bridge } from "../lib/bridge"
+import { CONSENT_ROLES } from "../../shared/sign-in-words"
 import { SetupCallLink } from "./SetupCallLink"
 import { SetupDiagnosticsReminder } from "./SetupDiagnostics"
 import { SignInErrorActions, SignInRecoveryPanel, useWaitedLong } from "./SignInRecovery"
 
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const DOMAIN = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/i
+// i18n-ignore: compared with the message of the main process
 const CANCELLED = "Sign-in cancelled."
+
+/** The roles in a sentence: "A, B or C". */
+export const consentRoles = () => new Intl.ListFormat(uiLanguage(), { type: "disjunction" }).format(CONSENT_ROLES)
 
 /** A PowerShell single-quoted string. PowerShell also ends one at a typographic single quote, so each one inside is doubled too. */
 const psQuote = (value: string) => `'${value.replace(/['\u2018\u2019\u201A\u201B]/g, (quote) => quote + quote)}'`
@@ -79,29 +87,28 @@ function CommandLine({ command, label, copied, onCopy }: { command: string; labe
 }
 
 /** The permissions the setup script grants, so the admin who consents sees them first. */
-export function PermissionList() {
+export function PermissionList({ choice = DEFAULT_SETUP_CHOICE }: { choice?: PermissionChoice }) {
+  const ui = useUiText()
   return (
     <details className="group rounded-2xl bg-card px-4 py-3">
       <summary className="flex cursor-pointer list-none items-center justify-between gap-2 font-medium text-gray-900">
-        Permissions the app registration gets
+        {ui("onboarding.permissionsTheAppRegistrationGets")}
         <ChevronDown className="h-4 w-4 transition-transform group-open:rotate-180" aria-hidden="true" />
       </summary>
       <div className="mt-3 space-y-3 text-sm text-gray-700">
         <p>
-          The setup grants tenant-wide admin consent for these delegated permissions. Every call still runs as the admin
-          who signs in, so it is limited by their own Intune role, MFA and Conditional Access.
+          {ui("onboarding.theSetupGrantsTenantWide")}
         </p>
         <ul className="space-y-2">
-          {DESKTOP_APP_PERMISSIONS.map((entry) => (
+          {requestedPermissions(choice, "delegated").map((entry) => (
             <li key={entry.api}>
               <span className="font-medium text-gray-900">{entry.api}:</span> <span className="font-mono text-xs">{entry.permissions.join(", ")}</span>
-              <span className="block text-xs text-gray-600">{entry.purpose}</span>
+              <span className="block text-xs text-gray-600">{entry.api === "Microsoft Graph" ? ui("onboarding.accessForYourChosenServices") : ui("onboarding.usedOnlyForBackupsIn")}</span>
             </li>
           ))}
         </ul>
         <p className="text-xs text-gray-600">
-          By default any user of the tenant can sign in to the app registration, but gets no more than their own roles
-          allow. To limit sign-in, assign an admin group to the enterprise application in Entra and turn on Assignment required (needs Entra ID P1 or P2). The script also supports <code className="font-mono">-AllowedGroupId</code>.
+          <UiText id="onboarding.byDefaultAnyUserOf" components={{ code: <code className="font-mono" /> }} />
         </p>
       </div>
     </details>
@@ -112,7 +119,8 @@ export function PermissionList() {
  * Creating the app registration, step by step: save the script, run it, sign in, bring back the
  * two values it prints. Offers the handoff to another administrator and the manual route.
  */
-export function SetupScriptCard() {
+export function SetupScriptCard({ choice = DEFAULT_SETUP_CHOICE }: { choice?: PermissionChoice }) {
+  const ui = useUiText()
   const [saved, setSaved] = useState<{ folder?: string; fileName?: string } | null>(null)
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState("")
@@ -131,7 +139,7 @@ export function SetupScriptCard() {
     }
   }
 
-  const runCommand = setupCommand(saved?.folder, saved?.fileName)
+  const runCommand = setupCommand(saved?.folder, saved?.fileName) + setupScriptArguments(choice)
 
   return (
     <div className="space-y-4 rounded-3xl bg-blue-50/60 p-5 text-sm text-gray-700">
@@ -140,82 +148,75 @@ export function SetupScriptCard() {
           <ShieldCheck className="h-4 w-4" />
         </span>
         <div>
-          <h2 className="text-base font-medium text-gray-900">Create the app registration</h2>
-          <p className="text-gray-600">Once per tenant, in a few minutes. Skip this if it already exists.</p>
+          <h2 className="text-base font-medium text-gray-900">{ui("onboarding.createTheAppRegistration")}</h2>
+          <p className="text-gray-600">{ui("onboarding.oncePerTenantInA")}</p>
         </div>
       </div>
       <p>
-        TenuVault signs in through an app registration in your own tenant: a public client with no secret and delegated
-        permissions only. A setup script creates it. Run it as a {CONSENT_ROLES_TEXT}, who can create it and grant admin
-        consent.
+        {ui("onboarding.tenuvaultSignsInThroughAn", { roles: consentRoles() })}
       </p>
 
       <ol className="space-y-4">
-        <Step number={1} title="Save the setup script">
+        <Step number={1} title={ui("onboarding.saveTheSetupScript")}>
           <div className="flex flex-wrap items-center gap-2">
             <Button type="button" size="sm" onClick={() => void save()} disabled={saving}>
               {saving ? <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden="true" /> : <Download className="mr-2 h-4 w-4" aria-hidden="true" />}
-              Save setup script
+              {ui("common.saveSetupScript")}
             </Button>
-            <Button type="button" size="sm" variant="ghost" onClick={() => void copy("script", setupScript)}>
+            <Button type="button" size="sm" variant="ghost" onClick={() => void copy("script", localizedScript(setupScript))}>
               {copied === "script" ? <Check className="mr-2 h-4 w-4" aria-hidden="true" /> : <Copy className="mr-2 h-4 w-4" aria-hidden="true" />}
-              {copied === "script" ? "Copied" : "Copy script"}
+              {copied === "script" ? ui("common.copied") : ui("onboarding.copyScript")}
             </Button>
           </div>
           {saved?.folder && (
             <p role="status" className="text-xs text-gray-600">
-              Saved to <span className="break-all font-mono text-gray-800">{saved.folder}</span>
+              <UiText id="onboarding.savedToFolder" values={{ folder: saved.folder }} components={{ span: <span className="break-all font-mono text-gray-800" /> }} />
             </p>
           )}
-          {copied === "script" && <p role="status" className="text-xs text-gray-600">Paste it into a text editor and save it as {SETUP_SCRIPT_FILE_NAME}.</p>}
-          {saveError && <p role="alert" className="text-xs text-red-700">{saveError}</p>}
+          {copied === "script" && <p role="status" className="text-xs text-gray-600">{ui("onboarding.pasteItIntoAText", { fileName: SETUP_SCRIPT_FILE_NAME })}</p>}
+          {saveError && <p role="alert" className="text-xs text-red-700">{uiKnown(saveError)}</p>}
         </Step>
-        <Step number={2} title="Run it in PowerShell">
-          <p className="text-gray-600">Open PowerShell, PowerShell 7 (pwsh) on macOS, and run the command. The script installs nothing.</p>
-          <CommandLine command={runCommand} label="Copy the command" copied={copied === "command"} onCopy={() => void copy("command", runCommand)} />
+        <Step number={2} title={ui("onboarding.runItInPowershell")}>
+          <p className="text-gray-600">{ui("onboarding.openPowershellPowershell7Pwsh")}</p>
+          <CommandLine command={runCommand} label={ui("onboarding.copyTheCommand")} copied={copied === "command"} onCopy={() => void copy("command", runCommand)} />
           <p className="text-xs text-gray-600">
-            If PowerShell refuses to run the script, run{" "}
-            <code className="whitespace-nowrap font-mono text-gray-800">Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass</code> first. It
-            applies to this window only.
+            <UiText id="onboarding.ifPowershellRefusesToRun" components={{ code: <code className="whitespace-nowrap font-mono text-gray-800" /> }} />
           </p>
         </Step>
-        <Step number={3} title="Sign in in your browser">
+        <Step number={3} title={ui("onboarding.signInInYourBrowser")}>
           <p className="text-gray-600">
-            The script opens your browser. Choose your admin account. Microsoft may first ask you to consent to Microsoft
-            Graph Command Line Tools, which the script signs in through to create the app registration.
+            {ui("onboarding.theScriptOpensYourBrowser")}
           </p>
         </Step>
-        <Step number={4} title="Return to TenuVault">
+        <Step number={4} title={ui("onboarding.returnToTenuvault")}>
           <p className="text-gray-600">
-            The script prints the Tenant id and the Application (client) id and copies them to your clipboard. TenuVault
-            fills them in on the next step.
+            {ui("onboarding.theScriptPrintsTheTenant")}
           </p>
         </Step>
       </ol>
 
-      <PermissionList />
+      <PermissionList choice={choice} />
 
       <div className="flex flex-wrap gap-2 border-t border-blue-100 pt-4">
-        <Button type="button" variant="outline" size="sm" onClick={() => void copy("handoff", setupHandoffText())}>
+        <Button type="button" variant="outline" size="sm" onClick={() => void copy("handoff", setupHandoffText(choice))}>
           {copied === "handoff" ? <Check className="mr-2 h-4 w-4" aria-hidden="true" /> : <Send className="mr-2 h-4 w-4" aria-hidden="true" />}
-          {copied === "handoff" ? "Copied" : "Someone else is the admin? Copy instructions"}
+          {copied === "handoff" ? ui("common.copied") : ui("onboarding.someoneElseIsTheAdmin")}
         </Button>
         <Button type="button" variant="ghost" size="sm" onClick={() => void bridge.app.openExternal(MANUAL_APP_REGISTRATION_URL)}>
           <ExternalLink className="mr-2 h-4 w-4" aria-hidden="true" />
-          Create it by hand instead
+          {ui("onboarding.createItByHandInstead")}
         </Button>
         <Button type="button" variant="ghost" size="sm" onClick={() => void bridge.app.openExternal(APP_REGISTRATION_GUIDE_URL)}>
           <ExternalLink className="mr-2 h-4 w-4" aria-hidden="true" />
-          Setup guide
+          {ui("common.setupGuide")}
         </Button>
       </div>
       {copied === "handoff" && (
         <p role="status" className="text-xs text-gray-600">
-          Send the instructions to your Entra administrator by email or chat. TenuVault keeps your place here, so you can
-          close it and continue when they send back the two values.
+          {ui("onboarding.sendTheInstructionsToYour")}
         </p>
       )}
-      {copyError && <p role="alert" className="text-xs text-red-700">Could not copy: {copyError}</p>}
+      {copyError && <p role="alert" className="text-xs text-red-700">{ui("common.couldNotCopyError", { error: uiKnown(copyError) })}</p>}
     </div>
   )
 }
@@ -227,6 +228,9 @@ export interface SignInFields {
 }
 
 interface TenantSignInFormProps {
+  expectedTenant?: string
+  wizard?: boolean
+  choice?: PermissionChoice
   onSignedIn: (account: SignedInAccount, displayName: string) => void
   /** Called with every change to the fields, so a caller can keep them. */
   onFieldsChange?: (fields: SignInFields) => void
@@ -242,7 +246,8 @@ interface TenantSignInFormProps {
 }
 
 /** Tenant, client id and optional display name, then interactive Microsoft sign-in. */
-export function TenantSignInForm({ onSignedIn, onFieldsChange, submitLabel = "Sign in with Microsoft", initial, autoSignIn, hidePaste = false }: TenantSignInFormProps) {
+export function TenantSignInForm({ onSignedIn, onFieldsChange, submitLabel, initial, autoSignIn, hidePaste = false, choice, wizard, expectedTenant }: TenantSignInFormProps) {
+  const ui = useUiText()
   const [tenant, setTenant] = useState(initial?.tenant ?? "")
   const [clientId, setClientId] = useState(initial?.clientId ?? "")
   const [displayName, setDisplayName] = useState(initial?.displayName ?? "")
@@ -299,7 +304,7 @@ export function TenantSignInForm({ onSignedIn, onFieldsChange, submitLabel = "Si
         latestFields.current = { ...current, tenant: ids.tenantId, clientId: ids.clientId }
         setTenant(ids.tenantId)
         setClientId(ids.clientId)
-        setPasteNote({ ok: true, text: "Filled in the tenant ID and the client ID from your clipboard." })
+        setPasteNote({ ok: true, text: ui("onboarding.filledInTheTenantId") })
       } catch { /* Older bridges and unavailable clipboards are harmless. */ }
     }
     void check()
@@ -317,8 +322,8 @@ export function TenantSignInForm({ onSignedIn, onFieldsChange, submitLabel = "Si
     setPasteNote({
       ok: true,
       text: found.tenantId && found.clientId
-        ? "Filled in the tenant ID and the client ID."
-        : found.tenantId ? "Filled in the tenant ID. The client ID was not in the pasted text." : "Filled in the client ID. The tenant ID was not in the pasted text.",
+        ? ui("onboarding.filledInTheTenantIdAnd")
+        : found.tenantId ? ui("onboarding.filledInTheTenantIdThe") : ui("onboarding.filledInTheClientId"),
     })
     return true
   }
@@ -327,7 +332,7 @@ export function TenantSignInForm({ onSignedIn, onFieldsChange, submitLabel = "Si
     setPasted(value)
     if (!value.trim()) { setPasteNote(null); return }
     if (!applyOutput(value)) {
-      setPasteNote({ ok: false, text: "No IDs found. Paste the lines that start with Tenant id and Application (client) id." })
+      setPasteNote({ ok: false, text: ui("onboarding.noIdsFoundPasteThe") })
     }
   }
 
@@ -342,8 +347,8 @@ export function TenantSignInForm({ onSignedIn, onFieldsChange, submitLabel = "Si
     // Enter can fire while a sign-in window is already open.
     if (signingIn.current) return
     const next: typeof errors = {}
-    if (!GUID.test(tenant.trim()) && !DOMAIN.test(tenant.trim())) next.tenant = "Enter a tenant id or a domain such as contoso.onmicrosoft.com."
-    if (!GUID.test(clientId.trim())) next.clientId = "The client id is a GUID, printed by the setup script."
+    if (!GUID.test(tenant.trim()) && !DOMAIN.test(tenant.trim())) next.tenant = ui("onboarding.enterATenantIdOr")
+    if (!GUID.test(clientId.trim())) next.clientId = ui("onboarding.theClientIdIsA")
     setErrors(next)
     if (next.tenant || next.clientId) { document.getElementById(next.tenant ? "tenant" : "clientId")?.focus(); return }
 
@@ -355,11 +360,12 @@ export function TenantSignInForm({ onSignedIn, onFieldsChange, submitLabel = "Si
     setAttempt((value) => value + 1)
     let again = false
     try {
-      const account = await (loginHint ? bridge.auth.signIn(tenant.trim(), clientId.trim(), { loginHint }) : bridge.auth.signIn(tenant.trim(), clientId.trim()))
+      const options = { ...(loginHint ? { loginHint } : {}), ...(wizard ? { wizard, expectedTenant } : {}) }
+      const account = await (loginHint || wizard ? bridge.auth.signIn(tenant.trim(), clientId.trim(), options) : bridge.auth.signIn(tenant.trim(), clientId.trim()))
       if (active.current) onSignedIn(account, displayName.trim())
     } catch (error) {
       if (!active.current) return
-      const message = error instanceof Error ? error.message : "Sign-in failed."
+      const message = error instanceof Error ? error.message : ui("common.signInFailed")
       again = message === CANCELLED && restart.current
       // `attempt` marks the error a sign-in ended with, which offers the setup call. A cancel that
       // failed does not.
@@ -397,7 +403,7 @@ export function TenantSignInForm({ onSignedIn, onFieldsChange, submitLabel = "Si
     } catch (error) {
       if (!active.current) return
       setCancelling(false)
-      setErrors({ form: error instanceof Error ? error.message : "Could not cancel the sign-in." })
+      setErrors({ form: error instanceof Error ? error.message : ui("onboarding.couldNotCancelTheSign") })
     }
   }
 
@@ -414,7 +420,7 @@ export function TenantSignInForm({ onSignedIn, onFieldsChange, submitLabel = "Si
       restart.current = false
       if (!active.current) return
       setRetrying(false)
-      setErrors({ form: error instanceof Error ? error.message : "Could not cancel the sign-in." })
+      setErrors({ form: error instanceof Error ? error.message : ui("onboarding.couldNotCancelTheSign") })
     }
   }
 
@@ -432,81 +438,105 @@ export function TenantSignInForm({ onSignedIn, onFieldsChange, submitLabel = "Si
         autoComplete="off"
         disabled={busy}
         aria-invalid={Boolean(error)}
-        aria-describedby={error ? `${id}-error` : undefined}
+        aria-describedby={[wizard && id === "tenant" ? "tenant-id-help" : "", error ? `${id}-error` : ""].filter(Boolean).join(" ") || undefined}
         className={error ? "border-red-400 focus-visible:ring-red-400" : undefined}
         onKeyDown={(e) => e.key === "Enter" && void submit()}
       />
-      {error && <p id={`${id}-error`} role="alert" className="text-xs text-red-700">{error}</p>}
+      {wizard && id === "tenant" && <p id="tenant-id-help" className="text-xs text-gray-600">{ui("onboarding.findTenantIdOnThe")}</p>}
+      {error && <p id={`${id}-error`} role="alert" className="text-xs text-red-700">{uiKnown(error)}</p>}
     </div>
   )
 
   // What to do while the browser is open. The automatic sign-in after the in-app setup shows it
   // first, because there the admin did not press a button on this step.
-  const status = busy && (
+  const waiting = wizard && !afterBrowser
+  const status = busy && (waiting ? <div className="space-y-2">
+    <BrowserSignInWait kind="signin" cancel={() => void cancel()} cancelling={cancelling} />
+    {waitedLong && <SignInRecoveryPanel choice={choice} kind="signin" onTryAgain={() => void tryAgain()} retrying={retrying} />}
+  </div> : (
     <div role="status" className="space-y-3 rounded-2xl bg-gray-50 px-4 py-3 text-sm text-gray-700">
       {afterBrowser === "completing"
-        ? <p className="flex items-center gap-2"><Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />Completing sign-in...</p>
+        ? <p className="flex items-center gap-2"><Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />{ui("onboarding.completingSignIn")}</p>
         : automatic
         ? <>
-            <p>Your browser opens once more to sign you in through the new app registration. There is nothing to enter this time. TenuVault then checks the license for this tenant.</p>
-            <p className="text-xs text-gray-600">If Microsoft says it cannot find the application, it has not finished publishing the new app registration. Wait a minute, select Cancel sign-in and sign in again.</p>
+            <p>{ui("onboarding.yourBrowserOpensOnceMore")}{!wizard && <>{" "}{ui("onboarding.tenuvaultThenChecksTheLicense")}</>}</p>
+            <p className="text-xs text-gray-600">{ui("onboarding.ifMicrosoftSaysItCannot")}</p>
           </>
-        : <p>Complete the sign-in in your browser. TenuVault then checks the license for this tenant.</p>}
+        : <p>{ui("onboarding.completeTheSignInIn")}{!wizard && <>{" "}{ui("onboarding.tenuvaultThenChecksTheLicense")}</>}</p>}
       <p className="text-xs text-gray-600">
-        If Microsoft reports a device or compliance problem, Conditional Access needs a browser that passes the device
-        identity, such as Microsoft Edge signed in to your work profile. Make it your default browser, cancel and sign in
-        again.
+        {ui("onboarding.ifMicrosoftReportsADevice")}
       </p>
       <Button type="button" variant="outline" size="sm" onClick={() => void cancel()} disabled={cancelling}>
         <X className="mr-2 h-4 w-4" aria-hidden="true" />
-        {cancelling ? "Cancelling..." : "Cancel sign-in"}
+        {cancelling ? ui("onboarding.cancelling") : ui("onboarding.cancelSignIn")}
       </Button>
-      {waitedLong && <SignInRecoveryPanel kind="signin" onTryAgain={() => void tryAgain()} retrying={retrying} />}
+      {waitedLong && <SignInRecoveryPanel choice={choice} kind="signin" onTryAgain={() => void tryAgain()} retrying={retrying} />}
+    </div>
+  ))
+
+  const fields = <>
+      {field("tenant", ui("onboarding.tenantIdOrDomain2"), tenant, setTenant, "contoso.onmicrosoft.com", errors.tenant, true)}
+      {field("clientId", ui("onboarding.applicationClientId"), clientId, setClientId, "00000000-0000-0000-0000-000000000000", errors.clientId, true)}
+      {field("displayName", ui("onboarding.displayNameOptional"), displayName, setDisplayName, ui("onboarding.contosoProduction"))}
+  </>
+
+  if (wizard && busy) return status
+
+  const pasteMessage = <p id="setup-output-note" role="status" className={pasteNote && !pasteNote.ok ? "text-xs text-red-700" : "text-xs text-muted-foreground"}>
+    {pasteNote?.text ?? ui("onboarding.orTypeTheValuesBelow")}
+  </p>
+  const pasteOutput = !hidePaste && (
+    <div className="space-y-1.5 text-left">
+      <Label htmlFor="setup-output" className={wizard ? "sr-only" : "flex items-center gap-2"}>
+        <ClipboardPaste className="h-4 w-4" aria-hidden="true" /> {ui("onboarding.pasteTheScriptOutput")}
+      </Label>
+      <textarea
+        id="setup-output"
+        rows={4}
+        value={pasted}
+        onChange={(e) => onPasteOutput(e.target.value)}
+        disabled={busy}
+        spellCheck={false}
+        placeholder={ui("onboarding.tenantId0000000000000000")}
+        aria-describedby={!wizard || pasteNote ? "setup-output-note" : undefined}
+        className="flex w-full rounded-2xl border border-input bg-background px-3 py-2 font-mono text-xs ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+      />
+      {!wizard && pasteMessage}
     </div>
   )
 
   return (
     <div className="space-y-4">
       {automatic && status}
-      {!hidePaste && (
-        <div className="space-y-1.5">
-          <Label htmlFor="setup-output" className="flex items-center gap-2">
-            <ClipboardPaste className="h-4 w-4" aria-hidden="true" /> Paste the script output
-          </Label>
-          <textarea
-            id="setup-output"
-            rows={4}
-            value={pasted}
-            onChange={(e) => onPasteOutput(e.target.value)}
-            disabled={busy}
-            spellCheck={false}
-            placeholder={"Tenant id:                00000000-0000-0000-0000-000000000000\nApplication (client) id:  00000000-0000-0000-0000-000000000000"}
-            aria-describedby="setup-output-note"
-            className="flex w-full rounded-2xl border border-input bg-background px-3 py-2 font-mono text-xs ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
-          />
-          <p id="setup-output-note" role="status" className={pasteNote && !pasteNote.ok ? "text-xs text-red-700" : "text-xs text-gray-600"}>
-            {pasteNote?.text ?? "Or type the values below."}
-          </p>
-        </div>
-      )}
-      {field("tenant", "Tenant id or domain", tenant, setTenant, "contoso.onmicrosoft.com", errors.tenant, true)}
-      {field("clientId", "Application (client) id", clientId, setClientId, "00000000-0000-0000-0000-000000000000", errors.clientId, true)}
-      {field("displayName", "Display name (optional)", displayName, setDisplayName, "Contoso Production")}
+      {!wizard && pasteOutput}
+      {wizard && initial?.tenant && initial.clientId
+        ? <details open={Boolean(errors.tenant || errors.clientId) || undefined} className="space-y-3 text-sm">
+            <summary className="cursor-pointer underline underline-offset-2">{ui("onboarding.connectionDetails")}</summary>
+            {fields}
+          </details>
+        : fields}
       {errors.form && (
         <Alert variant="destructive" role="alert">
           <AlertCircle className="h-4 w-4" />
-          <AlertDescription>{trialKeyRefusalText(errors.form)}
+          <AlertDescription>{uiKnown(trialKeyRefusalText(errors.form))}
             <TrialKeyRefusalActions message={errors.form} source="sign-in-trial-key-refused" />
-            <SignInErrorActions message={errors.form} onTryAgain={() => void submit()} />
+            <SignInErrorActions choice={choice} message={errors.form} onTryAgain={() => void submit()} />
             {errors.attempt && <SetupCallLink source="signin-error" variant="hint" className="mt-3" />}
           </AlertDescription>
         </Alert>
       )}
-      {errors.form && <SetupDiagnosticsReminder step="signin" />}
-      <Button onClick={() => void submit()} disabled={busy || !tenant || !clientId} className="w-full bg-blue-600 hover:bg-blue-700">
+      {!wizard && errors.form && <SetupDiagnosticsReminder step="signin" />}
+      <Button onClick={() => void submit()} disabled={busy || !tenant || !clientId} className={wizard ? `mx-auto flex ${onboardingPrimary}` : "w-full bg-blue-600 hover:bg-blue-700"}>
         {busy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <KeyRound className="mr-2 h-4 w-4" />}
-        {busy ? "Waiting for sign-in..." : submitLabel}
+        {busy ? ui("onboarding.waitingForSignIn") : submitLabel ?? ui("onboarding.signInWithMicrosoft")}
       </Button>
+      {wizard && pasteOutput && <div className="space-y-2 text-center">
+        <details className="space-y-3">
+          <summary className={`cursor-pointer ${onboardingLink}`}>{ui("onboarding.pasteTheScriptOutput")}</summary>
+          {pasteOutput}
+        </details>
+        {pasteNote && pasteMessage}
+      </div>}
       {!automatic && status}
     </div>
   )

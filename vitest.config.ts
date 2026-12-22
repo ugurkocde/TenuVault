@@ -12,9 +12,17 @@ export default defineConfig(({ mode }) => {
     { find: /^@desktop\//, replacement: `${resolve(import.meta.dirname, "src/renderer")}/` },
     { find: /^~\//, replacement: `${resolve(import.meta.dirname, "src/portal")}/` },
   ]
+  // Runs the compiled native helper, including from the actual packaged app on CI.
+  if (mode === "mcp-bridge") {
+    return { resolve: { alias }, test: { include: ["test/mcp/*.smoke.ts"], environment: "node", testTimeout: 45_000 } }
+  }
+  if (mode === "mcp-clients") {
+    return { resolve: { alias }, test: { include: ["test/mcp/*.external.ts"], environment: "node", testTimeout: 90_000 } }
+  }
   if (e2e) {
     return {
       resolve: { alias },
+      define: { __TV_LAB_EXPANDED_ENTRA__: JSON.stringify(process.env.TENUVAULT_LAB_EXPANDED_ENTRA === "1"), __TV_LAB_PRIVILEGED_RESTORE__: JSON.stringify(process.env.TENUVAULT_LAB_PRIVILEGED_RESTORE === "1") },
       test: {
         include: ["test/**/*.e2e.test.ts"],
         testTimeout: 120_000,

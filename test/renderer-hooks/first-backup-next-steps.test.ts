@@ -20,6 +20,7 @@ const containers: HTMLDivElement[] = []
 afterEach(() => {
   for (const root of roots.splice(0)) act(() => root.unmount())
   for (const container of containers.splice(0)) container.remove()
+  localStorage.clear()
   vi.resetAllMocks()
 })
 
@@ -40,14 +41,20 @@ describe("first backup next steps", () => {
   it("asks to save the recovery key for backups on this device", async () => {
     const container = await render(true)
     expect(container.textContent).toContain("Save your recovery key")
-    expect(container.textContent).toContain("Backups on this device are encrypted")
   })
 
   it("leaves the recovery key out for Azure storage, which does not depend on it", async () => {
     const container = await render(false)
-    expect(container.textContent).toContain("Turn on automatic backups")
-    expect(container.textContent).toContain("Set up a scheduled backup to keep restore points for future losses. Only items captured in a backup can be restored.")
+    expect(container.textContent).toContain("Turn on daily backups")
     expect(container.textContent).not.toContain("recovery key")
     expect(bridge.backups.settings).not.toHaveBeenCalled()
+  })
+
+  it("retires the dashboard first-backup banner when daily backups are turned on", async () => {
+    bridge.schedules.set.mockResolvedValue([{ tenantId: TENANT, enabled: true, frequency: "daily", time: "02:00" }])
+    const container = await render(false)
+    const button = [...container.querySelectorAll("button")].find(b => b.textContent === "Turn on daily backups")!
+    await act(async () => button.click())
+    expect(localStorage.getItem(`tenuvault:dashboard:first-backup:${TENANT}`)).toBe("1")
   })
 })

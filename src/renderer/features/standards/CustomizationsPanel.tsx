@@ -1,3 +1,4 @@
+import { uiKnown, useUiText } from "@desktop/lib/i18n"
 import { showFeaturePlanError } from "../../lib/plan-dialog"
 import { useMemo, useState } from "react"
 import { useSearchParams } from "react-router-dom"
@@ -19,6 +20,7 @@ const EMPTY = { title: "", settingKey: "", policyName: "", value: "", reason: ""
  * are documented here. Without the plan the stored records stay readable.
  */
 export function CustomizationsPanel({ tenant, allowed }: { tenant: Tenant; allowed: boolean }) {
+  const ui = useUiText()
   const tenantId = tenant.credentials?.tenantId
   // Links from a score gap or a hygiene finding prefill the setting and policy, so
   // documenting a deviation found elsewhere never means retyping a definition ID.
@@ -49,7 +51,7 @@ export function CustomizationsPanel({ tenant, allowed }: { tenant: Tenant; allow
       toast(success, "success")
     } catch (error) {
       showFeaturePlanError(error)
-      toast(error instanceof Error ? error.message : "The request failed.", "error")
+      toast(error instanceof Error ? uiKnown(error.message) : ui("common.theRequestFailed"), "error")
     } finally {
       setBusy(false)
       void list.refetch()
@@ -63,41 +65,41 @@ export function CustomizationsPanel({ tenant, allowed }: { tenant: Tenant; allow
   )
 
   return (
-    <section aria-label="Organization customizations" className={card}>
+    <section aria-label={ui("standards.organizationCustomizations")} className={card}>
       <div>
-        <h3 className="text-lg font-medium text-gray-900 dark:text-gray-100">{allowed ? "Organization customizations" : "Stored customizations (read-only)"}</h3>
-        <p className="max-w-3xl text-sm text-gray-500">Document where this tenant deliberately differs from its installed baseline. Records are versioned; nothing here changes the tenant.</p>
+        <h3 className="text-lg font-medium text-gray-900 dark:text-gray-100">{allowed ? ui("standards.organizationCustomizations") : ui("standards.storedCustomizationsReadOnly")}</h3>
+        <p className="max-w-3xl text-sm text-gray-500">{ui("standards.documentWhereThisTenantDeliberately")}</p>
       </div>
       {allowed && (
-        <form className="grid gap-3 md:grid-cols-3" onSubmit={(event) => { event.preventDefault(); void run(async () => { await createCustomization(tenant, { ...form, expiresAt: form.expiresAt || undefined }); setForm(EMPTY) }, "Customization documented.") }}>
-          {field("title", "Title", "Camera allowed on kiosks")}
-          {field("settingKey", "Setting definition ID", "Pick from hygiene evidence or type it", "customization-settings")}
-          {field("policyName", "Policy name (optional)", "", "customization-policies")}
-          {field("value", "Organization value (optional)")}
-          {field("reason", "Reason")}
-          {field("owner", "Owner")}
+        <form className="grid gap-3 md:grid-cols-3" onSubmit={(event) => { event.preventDefault(); void run(async () => { await createCustomization(tenant, { ...form, expiresAt: form.expiresAt || undefined }); setForm(EMPTY) }, ui("standards.customizationDocumented")) }}>
+          {field("title", ui("common.title"), ui("standards.cameraAllowedOnKiosks"))}
+          {field("settingKey", ui("standards.settingDefinitionId"), ui("standards.pickFromHygieneEvidenceOr"), "customization-settings")}
+          {field("policyName", ui("standards.policyNameOptional"), "", "customization-policies")}
+          {field("value", ui("standards.organizationValueOptional"))}
+          {field("reason", ui("common.reason"))}
+          {field("owner", ui("common.owner"))}
           <label className="space-y-1 text-xs text-gray-600 dark:text-gray-400">
-            <span>Re-review by (optional)</span>
+            <span>{ui("standards.reReviewByOptional")}</span>
             <input type="date" className={input} value={form.expiresAt} onChange={(event) => setForm({ ...form, expiresAt: event.target.value })} />
           </label>
           <datalist id="customization-settings">{suggestions.settings.map((value) => <option key={value} value={value} />)}</datalist>
           <datalist id="customization-policies">{suggestions.policies.map((value) => <option key={value} value={value} />)}</datalist>
-          <div className="md:col-span-3"><Button type="submit" disabled={busy || !form.title || !form.settingKey || !form.reason || !form.owner}>Document customization</Button></div>
+          <div className="md:col-span-3"><Button type="submit" disabled={busy || !form.title || !form.settingKey || !form.reason || !form.owner}>{ui("standards.documentCustomization")}</Button></div>
         </form>
       )}
-      {list.data && !records.length && <p className="text-sm text-gray-600">No customizations documented yet.</p>}
+      {list.data && !records.length && <p className="text-sm text-gray-600">{ui("standards.noCustomizationsDocumentedYet")}</p>}
       <ul className="divide-y divide-gray-100 dark:divide-gray-800">
         {records.map((record) => (
           <li key={record.id} className="flex flex-wrap items-center gap-3 py-3 text-sm">
             <span className="min-w-0 flex-1">
               <span className="block text-gray-900 dark:text-gray-100">{record.title}</span>
-              <span className="block break-all text-xs text-gray-500">{record.settingKey}{record.value ? ` = ${record.value}` : ""}. {record.reason} Owner: {record.owner}. Version {record.version}.{record.expiresAt ? ` Re-review by ${record.expiresAt.slice(0, 10)}.` : ""}</span>
+              <span className="block break-all text-xs text-gray-500">{record.settingKey}{record.value ? ` = ${record.value}` : ""}. {record.reason} {ui("standards.ownerOwnerVersionVersion", { owner: record.owner, version: record.version })}{record.expiresAt ? ` ${ui("standards.reReviewByDate", { date: record.expiresAt.slice(0, 10) })}` : ""}</span>
             </span>
-            <Chip tone={record.status === "active" ? "coral" : "neutral"}>{record.status}</Chip>
+            <Chip tone={record.status === "active" ? "coral" : "neutral"}>{uiKnown(record.status)}</Chip>
             {allowed && record.status === "active" && editing?.id !== record.id && (
               <>
-                <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => setEditing({ id: record.id, mode: "owner", text: record.owner })}>Change owner</Button>
-                <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => setEditing({ id: record.id, mode: "retire", text: "" })}>Retire</Button>
+                <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => setEditing({ id: record.id, mode: "owner", text: record.owner })}>{ui("standards.changeOwner")}</Button>
+                <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => setEditing({ id: record.id, mode: "retire", text: "" })}>{ui("standards.retire")}</Button>
               </>
             )}
             {allowed && editing?.id === record.id && (
@@ -105,11 +107,15 @@ export function CustomizationsPanel({ tenant, allowed }: { tenant: Tenant; allow
                 event.preventDefault()
                 const text = editing.text.trim()
                 if (!text) return
-                void run(() => (editing.mode === "owner" ? reviseCustomization(tenant, record.id, { owner: text, why: "Owner changed" }) : retireCustomization(tenant, record.id, text)), editing.mode === "owner" ? "New version saved." : "Customization retired.").then(() => setEditing(null))
+                void run(async () => {
+                  if (editing.mode === "owner") await reviseCustomization(tenant, record.id, { owner: text, why: "Owner changed" /* i18n-ignore: stored reason */ })
+                  else await retireCustomization(tenant, record.id, text)
+                  setEditing(null)
+                }, editing.mode === "owner" ? ui("standards.newVersionSaved") : ui("standards.customizationRetired"))
               }}>
-                <input aria-label={editing.mode === "owner" ? "New owner" : "Why it is retired"} className={`${input} max-w-sm`} value={editing.text} placeholder={editing.mode === "owner" ? "New owner" : "Why it is retired"} onChange={(event) => setEditing({ ...editing, text: event.target.value })} />
-                <Button type="submit" size="sm" disabled={busy || !editing.text.trim()}>Save</Button>
-                <Button type="button" size="sm" variant="outline" onClick={() => setEditing(null)}>Cancel</Button>
+                <input aria-label={editing.mode === "owner" ? ui("standards.newOwner") : ui("standards.whyItIsRetired")} className={`${input} max-w-sm`} value={editing.text} placeholder={editing.mode === "owner" ? ui("standards.newOwner") : ui("standards.whyItIsRetired")} onChange={(event) => setEditing({ ...editing, text: event.target.value })} />
+                <Button type="submit" size="sm" disabled={busy || !editing.text.trim()}>{ui("common.save")}</Button>
+                <Button type="button" size="sm" variant="outline" onClick={() => setEditing(null)}>{ui("common.cancel")}</Button>
               </form>
             )}
           </li>

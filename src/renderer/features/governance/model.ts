@@ -1,3 +1,4 @@
+import { type UiKey, uiEnglish, uiSource, uiText } from "@desktop/lib/i18n"
 import type { FrameworkScore } from "../scores/api"
 import type { Finding, Scan } from "../hygiene/api"
 import type { Adoption, AdoptionState, Customization } from "../standards/api"
@@ -86,8 +87,16 @@ export interface DeviationEntry {
   link: string
 }
 
-const KIND_LABELS: Record<DeviationKind, string> = { customization: "Customization", "hygiene-review": "Hygiene review", "standard-exception": "Standard exception" }
-export const deviationKindLabel = (kind: DeviationKind): string => KIND_LABELS[kind]
+const FALSE_POSITIVE = "governance.markedAsFalsePositive"
+const ACKNOWLEDGED = "common.acknowledged"
+/** Reviews without a note get an English reason for exports. Text an admin wrote is never translated. */
+export function shownReason(reason: string): string {
+  const key = [FALSE_POSITIVE, ACKNOWLEDGED].find((entry) => reason === uiEnglish(entry))
+  return key ? uiText(key) : reason
+}
+
+const KIND_LABELS: Record<DeviationKind, UiKey> = { customization: uiSource("governance.customization"), "hygiene-review": uiSource("governance.hygieneReview"), "standard-exception": uiSource("governance.standardException") }
+export const deviationKindLabel = (kind: DeviationKind): UiKey => KIND_LABELS[kind]
 
 /**
  * Every accepted deviation of the tenant in one register: documented customizations,
@@ -108,11 +117,12 @@ export function buildDeviations(input: {
   for (const record of input.customizations) {
     if (record.status !== "active") continue
     const expiresAt = record.expiresAt ?? null
-    entries.push({ id: `customization:${record.id}`, kind: "customization", title: record.title, settingKey: record.settingKey, policyName: record.policyName, owner: record.owner, reason: record.reason, status: record.status, decidedAt: record.updatedAt, evidenceAt: null, expiresAt, expired: expired(expiresAt), link: "/portal/governance/customizations" })
+    const link = record.source === "oib" ? `/portal/oib/${record.kind === "policy-version" ? "existing" : "validate"}` : "/portal/governance/customizations"
+    entries.push({ id: `customization:${record.id}`, kind: "customization", title: record.title, settingKey: record.settingKey, policyName: record.policyName, owner: record.owner, reason: record.reason, status: record.status, decidedAt: record.updatedAt, evidenceAt: null, expiresAt, expired: expired(expiresAt), link })
   }
   for (const finding of input.findings) {
     if (finding.status !== "acknowledged" && finding.status !== "false-positive") continue
-    entries.push({ id: `hygiene:${finding.id}`, kind: "hygiene-review", title: finding.title, settingKey: finding.settings[0]?.definitionId ?? null, policyName: finding.policies[0]?.name ?? null, owner: finding.review?.by ?? null, reason: finding.review?.note || (finding.status === "false-positive" ? "Marked as false positive" : "Acknowledged"), status: finding.status, decidedAt: finding.review?.at ?? null, evidenceAt: finding.collectedAt, expiresAt: null, expired: false, link: "/portal/governance/hygiene" })
+    entries.push({ id: `hygiene:${finding.id}`, kind: "hygiene-review", title: finding.title, settingKey: finding.settings[0]?.definitionId ?? null, policyName: finding.policies[0]?.name ?? null, owner: finding.review?.by ?? null, reason: finding.review?.note || (finding.status === "false-positive" ? uiEnglish(FALSE_POSITIVE) : uiEnglish(ACKNOWLEDGED)), status: finding.status, decidedAt: finding.review?.at ?? null, evidenceAt: finding.collectedAt, expiresAt: null, expired: false, link: "/portal/governance/hygiene" })
   }
   for (const adoption of input.adoptions) {
     for (const exception of adoption.overlay?.exceptions ?? []) {

@@ -27,6 +27,7 @@ async function unreachableFailure(): Promise<unknown> {
 
 afterEach(() => {
   vi.useRealTimers()
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
 
@@ -148,7 +149,7 @@ describe("unreachable backup jobs", () => {
       const items = Array.from({ length: 30 }, (_, index) => ({ id: `item-${index}`, displayName: `Item ${index}` }))
       const job = await run({ ...request, scope: { excluded: [] } }, (url) => url.pathname.endsWith("/deviceConfigurations")
         ? Response.json({ value: items })
-        : url.pathname.endsWith("/deviceConfigurations/item-0") ? Response.json({ id: "item-0" })
+        : url.pathname.endsWith("/deviceConfigurations/item-0") ? Response.json({ id: "item-0", assignments: [] })
           : url.pathname.includes("/deviceConfigurations/") ? null : Response.json({ value: [] }))
       expect(job).toMatchObject({ status: "Failed" })
       expect(job.exception).toContain("Microsoft Graph did not respond for 24 consecutive requests")
@@ -171,6 +172,7 @@ describe("unreachable backup jobs", () => {
     })
 
     it("counts a 401 whose body was still arriving when the circuit stopped the job", async () => {
+      vi.spyOn(Math, "random").mockReturnValue(0.999999999)
       // Two readers trip the circuit after six failures. Compliance policies get a 401 on their third
       // request, at 3 s, and its body takes 500 ms. Other requests fail 1 ms late, so the third listing's
       // first failure, the sixth, trips the circuit while that body is still arriving.
@@ -273,7 +275,7 @@ describe("unreachable backup jobs", () => {
     it("counts a partial backup that saved some policies", async () => {
       const job = await run(twoTypes, (url) => url.pathname.includes("/deviceCompliancePolicies")
         ? null
-        : url.pathname.endsWith("/deviceConfigurations") ? Response.json({ value: [{ id: "saved", displayName: "Saved" }] }) : Response.json({ id: "saved" }))
+        : url.pathname.endsWith("/deviceConfigurations") ? Response.json({ value: [{ id: "saved", displayName: "Saved" }] }) : Response.json({ id: "saved", assignments: [] }))
       expect(job).toMatchObject({ status: "Completed", failures: 1 })
       expect(job.unreachable).toBeUndefined()
       expect(scheduledResult(job)).toEqual({ status: "Failed", message: job.progressMessage })
@@ -285,7 +287,7 @@ describe("unreachable backup jobs", () => {
     const refused = await signIn.waitForJob(signIn.start(request))
     expect(refused.status).toBe("Failed")
     expect(refused.unreachable).toBeUndefined()
-    expect(scheduledResult(refused)).toEqual({ status: "Failed", message: "Sign in again to continue." })
+    expect(scheduledResult(refused)).toEqual({ status: "Failed", message: "Microsoft Graph (sign_in_required). Sign in again to this tenant." })
     expect("unreachable" in scheduledResult(refused)).toBe(false)
 
     const denied = engineWith(async () => "token", async (input) => new URL(String(input)).hostname === "graph.microsoft.com"

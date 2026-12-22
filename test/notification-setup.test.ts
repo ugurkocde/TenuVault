@@ -5,7 +5,7 @@ import { join } from "node:path"
 import { describe, expect, it } from "vitest"
 
 const pwsh = ["/usr/local/bin/pwsh", "/opt/homebrew/bin/pwsh", "/usr/bin/pwsh", ...(process.env.HOME ? [`${process.env.HOME}/.local/bin/pwsh`] : [])].find((candidate) => existsSync(candidate))
-import { buildSetupAlerts, parseWatcherSetup, setupState, setupWatchNeeds, watcherSetupCommand } from "../src/shared/notifications/setup"
+import { buildSetupAlerts, parseWatcherSetup, setupState, setupWatchNeeds, watcherSetupCommand, webhookTemplateValues } from "../src/shared/notifications/setup"
 
 const TENANT = "11111111-1111-4111-8111-111111111111"
 
@@ -16,6 +16,7 @@ describe("the recommended setup alerts", () => {
       "Backup and restore problems",
       "Deletions and removed assignments",
       "Conditional Access changes",
+      "Expiring credentials",
     ])
     expect(alerts[0]).toMatchObject({
       eventTypes: ["backup.failed", "backup.warning", "backup.missed", "restore.failed", "restore.partial"],
@@ -33,9 +34,11 @@ describe("the recommended setup alerts", () => {
     expect(alerts[2]).toMatchObject({ eventTypes: ["entra.change"], delivery: "each", conditions: null })
   })
 
-  it("builds only what was picked, and nothing when nothing was picked", () => {
-    expect(buildSetupAlerts({ backups: true, riskyChanges: false, conditionalAccess: false }).map((alert) => alert.title)).toEqual(["Backup and restore problems"])
-    expect(buildSetupAlerts({ backups: false, riskyChanges: false, conditionalAccess: false })).toEqual([])
+  it("always adds expiring credentials and adds a stale watcher alert for Azure deployment", () => {
+    expect(buildSetupAlerts({ backups: true, riskyChanges: false, conditionalAccess: false }).map((alert) => alert.title)).toEqual(["Backup and restore problems", "Expiring credentials"])
+    const noOptionalGroups = { backups: false, riskyChanges: false, conditionalAccess: false }
+    expect(buildSetupAlerts(noOptionalGroups).flatMap((alert) => alert.eventTypes)).toEqual(["credential.expiring"])
+    expect(buildSetupAlerts(noOptionalGroups, true).flatMap((alert) => alert.eventTypes)).toEqual(["credential.expiring", "watcher.stale"])
     expect(setupWatchNeeds({ backups: true, riskyChanges: false, conditionalAccess: false })).toEqual({ intune: false, conditionalAccess: false })
     expect(setupWatchNeeds({ backups: false, riskyChanges: true, conditionalAccess: false })).toEqual({ intune: true, conditionalAccess: true })
     expect(setupWatchNeeds({ backups: false, riskyChanges: false, conditionalAccess: true })).toEqual({ intune: false, conditionalAccess: true })
@@ -120,7 +123,18 @@ describe("the Azure watcher setup command", () => {
 
   it("carries the watcher's own destination as a quoted placeholder, never a secret", () => {
     expect(watcherSetupCommand({ tenantId: TENANT, storageAccount: "tvbkp1234567890ab", includeConditionalAccess: false, destination: "teams" })).toContain("-TeamsWebhookUrl '<teams-workflows-url>'")
-    expect(watcherSetupCommand({ tenantId: TENANT, storageAccount: "tvbkp1234567890ab", includeConditionalAccess: false, destination: "webhook" })).toContain("-WebhookUrl '<webhook-url>'")
+    expect(watcherSetupCommand({ tenantId: TENANT, storageAccount: "tvbkp1234567890ab", includeConditionalAccess: false, destination: "webhook" })).toContain("-WebhookUrl '<webhook-url>' -WebhookSecret '<webhook-secret>'")
+    // The watcher sends like the chosen channel, whose secret is never on the command.
+    const webhook = (channel: Parameters<typeof watcherSetupCommand>[0]["webhook"]) => /-WebhookUrl.*(?= -GrantGraphRoles)/.exec(watcherSetupCommand({ tenantId: TENANT, storageAccount: "tvbkp1234567890ab", includeConditionalAccess: false, destination: "webhook", webhook: channel }))![0]
+    expect(webhook({ preset: "splunk-raw", format: "cef", headerName: "Authorization", hasSecret: true })).toBe("-WebhookUrl '<webhook-url>' -WebhookSecret '<webhook-secret>' -WebhookPreset splunk-raw -WebhookFormat cef")
+    expect(webhook({ preset: "sumo", format: "flat-json", hasSecret: false })).toBe("-WebhookUrl '<webhook-url>' -WebhookPreset sumo -WebhookFormat flat-json")
+    expect(webhook({ headerName: "X-Key", hasSecret: true })).toBe("-WebhookUrl '<webhook-url>' -WebhookSecret '<webhook-secret>' -WebhookHeaderName X-Key")
+    expect(webhook({ headerName: "X-Key", hasSecret: true, signRequests: true })).toBe("-WebhookUrl '<webhook-url>' -WebhookSecret '<webhook-secret>'")
+    expect(webhook({ hasSecret: false })).toBe("-WebhookUrl '<webhook-url>' -WebhookSecret ''")
+    // The portal gets every value spelled out, because an empty format means Flat JSON for a log platform.
+    expect(webhookTemplateValues({ preset: "splunk-raw", format: "envelope-v1", headerName: "Authorization", hasSecret: true })).toBe("webhookPreset = splunk-raw, webhookFormat = envelope-v1")
+    expect(webhookTemplateValues({ format: "cef", headerName: "X-Key", hasSecret: true, signRequests: true })).toBe("webhookPreset = generic, webhookFormat = cef")
+    expect(webhookTemplateValues({ headerName: "X-Key", hasSecret: true })).toBe("webhookPreset = generic, webhookFormat = envelope-v1, webhookHeaderName = X-Key")
     // The failure-alert address and where watcher mail goes are different addresses.
     const mail = watcherSetupCommand({ tenantId: TENANT, storageAccount: "tvbkp1234567890ab", alertEmail: "azure-admin@contoso.com", mailRecipient: "ops@contoso.com", includeConditionalAccess: false, destination: "email" })
     expect(mail).toContain("-AlertEmail azure-admin@contoso.com")

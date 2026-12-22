@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto"
 import { comparableSnapshot } from "../../../shared/intune/compare"
-import { buildRestorePlan } from "../../../shared/intune/restore-plan"
+import { buildRestorePlan, writeBlocker } from "../../../shared/intune/restore-plan"
 import { cleanAssignment, typeForFolder, type IntuneType, type Item, type Json } from "../../../shared/intune/registry"
 import { MAX_SETTING_LEAVES, settingValues, type SettingLeaf } from "../../../shared/frameworks/setting-summary"
 import type { ListedRecord } from "../contracts"
@@ -97,7 +97,7 @@ export interface DependencyRef {
   sourceId: string | null
   targetId: string | null
   name: string | null
-  /** "verified" read in the target; "unknown" could not be read (for example groups without Group.Read.All). */
+  /** "verified" read in the target; "unknown" could not be read (for example groups without group read access). */
   state: "verified" | "unknown"
 }
 
@@ -305,6 +305,9 @@ export function writableBody(type: IntuneType, snapshot: Item): Item {
   return buildRestorePlan(type, rest as Item, { includeAssignments: false }).create.body
 }
 
+/** Settings arrays turned into objects by keyed(): read-back needs the same settings, none extra. */
+const keyedSettings = new WeakSet<object>()
+
 /** Arrays of settings are compared by their definition, not by position. */
 function keyed(value: Json): Json {
   if (Array.isArray(value) && value.length && value.every((entry) => entry && typeof entry === "object" && !Array.isArray(entry) && typeof (entry as Item).settingInstance === "object")) {
@@ -314,6 +317,7 @@ function keyed(value: Json): Json {
       const id = typeof instance?.settingDefinitionId === "string" ? instance.settingDefinitionId : `#${Object.keys(result).length}`
       result[id in result ? `${id}#${Object.keys(result).length}` : id] = keyed(entry)
     }
+    keyedSettings.add(result)
     return result
   }
   if (Array.isArray(value)) return value.map(keyed)
@@ -386,6 +390,7 @@ export function containsExpected(expected: Json | undefined, actual: Json | unde
   if (Array.isArray(expected)) return Array.isArray(actual) && expected.length === actual.length && expected.every((entry, index) => containsExpected(entry, actual[index]))
   if (typeof expected === "object") {
     if (!actual || typeof actual !== "object" || Array.isArray(actual)) return false
+    if (keyedSettings.has(expected) && Object.keys(actual).length !== Object.keys(expected).length) return false
     return Object.entries(expected).every(([key, value]) => containsExpected(value, actual[key]))
   }
   return expected === actual
@@ -426,6 +431,9 @@ export function sameAssignments(expected: Item[], actual: Json | undefined): boo
 export function unsupportedReason(folder: string, action: OperationAction): string | undefined {
   const type = typeForFolder(folder)
   if (!type) return `${folder} is not an Intune type TenuVault knows.`
+  // The type's own restore capability comes first: listing a folder below never makes it writable.
+  const blocked = writeBlocker(type, action)
+  if (blocked) return blocked
   const actions = SUPPORTED_OPERATIONS[type.folder]
   if (!actions) return `Change sets do not support ${type.label} yet. Supported: ${Object.keys(SUPPORTED_OPERATIONS).map((folder) => typeForFolder(folder)?.label ?? folder).join(", ")}.`
   if (!actions.includes(action)) return `Change sets do not support ${action} for ${type.label}.`
