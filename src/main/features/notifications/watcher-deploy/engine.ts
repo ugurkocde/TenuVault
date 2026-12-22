@@ -606,7 +606,7 @@ async function advanceGraphRoles(deps: FeatureDeps, tenant: string, record: Stor
 }
 
 function deploymentAlertOptions(deps: FeatureDeps, tenant: string, record: WatcherDeployRecord) {
-  return { requireOwnership: false, paused: false, bindings: watcherBindings(deps, tenant, record), conditionalAccessEnabled: record.plan.needsConditionalAccess }
+  return { requireOwnership: false, paused: false, bindings: watcherBindings(deps, tenant, { deployment: record }), conditionalAccessEnabled: record.plan.needsConditionalAccess }
 }
 
 async function advanceAlerts(deps: FeatureDeps, tenant: string, record: Stored<WatcherDeployRecord>, actor: string | null): Promise<WatcherDeployView> {

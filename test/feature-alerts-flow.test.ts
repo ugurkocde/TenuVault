@@ -405,6 +405,11 @@ describe("updating the Azure watcher's alerts from the app", () => {
     const check = (runbookVersion: string) => saveAuditWatch(w.deps, TENANT_A, { externalWatcher: true, watcherCheck: { checkedAt: NOW.toISOString(), lastRunAt: NOW.toISOString(), stale: false, error: null, runbookVersion } }, { actor: null, reason: "test" })
     check("1.8.0")
     expect(watcherAlertsDocument(w.deps, TENANT_A)).toMatchObject({ document: { state: "active", alerts: [{ title: "Compliance", destinations: [first] }] }, needsNewerRunbook: ["Mass"] })
+    // The export for an upgrade is made for the new runbook, also when only the mass change alert uses a webhook.
+    const compliance = (await call(w.api, PATH, { tenantId: TENANT_A, action: "get-status" })).body.rules.find((entry: { title: string }) => entry.title === "Compliance")
+    await call(w.api, PATH, { tenantId: TENANT_A, action: "update-rule", ruleId: compliance.id, enabled: false })
+    expect(watcherAlertsDocument(w.deps, TENANT_A, { requireOwnership: false }).document.alerts).toEqual([expect.objectContaining({ title: "Mass", destinations: [second] })])
+    await call(w.api, PATH, { tenantId: TENANT_A, action: "update-rule", ruleId: compliance.id, enabled: true })
     // The watcher has one webhook. After an upgrade it stays the one of the other alerts, and the app says what is left out.
     check("1.9.0")
     expect(watcherAlertsDocument(w.deps, TENANT_A)).toMatchObject({ document: { state: "active", alerts: [{ title: "Compliance", destinations: [first] }] }, skipped: ["Mass"] })
