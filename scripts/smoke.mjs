@@ -224,8 +224,8 @@ const send = (method, params = {}) =>
 
 async function evaluate(expression) {
   const { result, error } = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true })
-  // Chromium answers without a result when the page reloads during the evaluation.
-  if (error) throw Object.assign(new Error(error.message), { protocol: true })
+  // Chromium answers without a result when the page reloads during the evaluation, or when it crashed.
+  if (error) throw Object.assign(new Error(error.message), { reloading: /navigated or closed|context was destroyed|cannot find (default execution )?context/i.test(error.message) })
   if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description ?? "evaluation failed")
   return result.result.value
 }
@@ -237,7 +237,7 @@ async function waitForCondition(expression, timeout = 20000) {
       if (await evaluate(expression)) return true
     } catch (error) {
       // A page that is reloading gets asked again.
-      if (!error.protocol) throw error
+      if (!error.reloading) throw error
     }
     await sleep(250)
   }
