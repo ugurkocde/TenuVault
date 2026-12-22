@@ -7,7 +7,7 @@
  * and the app records the result.
  */
 import type { WebhookFormat } from "./formats"
-import { channelFormat, WEBHOOK_PRESET_INFO, type WebhookPreset } from "./webhook-presets"
+import { channelFormat, isReservedHeader, WEBHOOK_PRESET_INFO, type WebhookPreset } from "./webhook-presets"
 import type { AlertConditions, AlertDelivery } from "./alerts"
 import { EMPTY_CONDITIONS } from "./alerts"
 import type { NotificationEventType, NotificationSeverity } from "./envelope"
@@ -168,6 +168,11 @@ export function webhookTemplateValues(webhook: WatcherSetupWebhook = {}): string
   const { preset, format } = channelFormat(webhook)
   const header = webhook.hasSecret && !webhook.signRequests && WEBHOOK_PRESET_INFO[preset].headerEditable ? webhook.headerName : null
   return [`webhookPreset = ${preset}`, `webhookFormat = ${format}`, ...(header ? [`webhookHeaderName = ${header}`] : [])].join(", ")
+}
+
+/** Whether the channel sends its secret in a header name the watcher refuses. Only channels saved before the names were reserved can. */
+export function usesReservedHeader(webhook: WatcherSetupWebhook | undefined): boolean {
+  return Boolean(webhook?.hasSecret && !webhook.signRequests && isReservedHeader(webhook.headerName))
 }
 
 /** The setup script's parameters for this webhook channel. They replace the watcher's webhook as a whole, so none may be left out. */

@@ -226,15 +226,14 @@ export async function emitDetailed(deps: FeatureDeps, tenantId: string, envelope
     }
   }
   if (toQueue.length) {
-    const crowdedOut = syslogOverflow(channelsOf(deps, tenant), existing, toQueue)
-    if (existing.filter((entry) => entry.state === "pending").length - crowdedOut.length + toQueue.length > MAX_RECORDS) {
-      throw new Error("The notification queue is full. Check pending deliveries and retry after they clear.")
-    }
     deps.records.batch(() => {
+      const given = makeSyslogRoom(deps, tenant, existing, toQueue.filter((channel) => channel.kind === "syslog").length)
+      if (existing.filter((entry) => entry.state === "pending").length - given + toQueue.length > MAX_RECORDS) {
+        throw new Error("The notification queue is full. Check pending deliveries and retry after they clear.")
+      }
       // Free completed slots before create checks capacity. Never discard other pending deliveries.
       const keep = Math.max(0, MAX_OUTBOX_KEPT - toQueue.length)
       if (existing.length > keep) deps.records.prune<OutboxRecord>(DOMAINS.notificationOutbox, tenant, keep, (entry) => entry.state !== "pending", "createdAt")
-      for (const entry of crowdedOut) deps.records.update<OutboxRecord>(DOMAINS.notificationOutbox, tenant, entry.id, (value) => ({ ...value, state: "failed", lastError: "Too many events are waiting for this collector, so the oldest were given up." }), { actor: null, reason: `Delivery to ${entry.channelTitle} gave up: too many events wait for the collector` })
       for (const channel of toQueue) {
         deps.records.create<OutboxRecord>(DOMAINS.notificationOutbox, tenant, {
           channelId: channel.id,
@@ -256,20 +255,25 @@ export async function emitDetailed(deps: FeatureDeps, tenantId: string, envelope
 }
 
 /**
- * The oldest waiting syslog events that make room for new ones. Events for a collector that cannot be
- * reached, such as from outside the network, may wait long, but never take the room of other channels.
+ * Gives up the oldest waiting syslog events when `incoming` more would pass the limit of the tenant.
+ * Events for a collector that cannot be reached, such as from outside the network, may wait long, but
+ * all syslog channels together never take the room of the others. The event being sent now is left alone.
  */
-function syslogOverflow(channels: Stored<ChannelRecord>[], existing: Stored<OutboxRecord>[], toQueue: Stored<ChannelRecord>[]): Stored<OutboxRecord>[] {
-  const limit = Math.floor(MAX_SYSLOG_WAITING / Math.max(1, channels.filter((channel) => channel.kind === "syslog").length))
-  return toQueue.filter((channel) => channel.kind === "syslog").flatMap((channel) => {
-    const waiting = existing.filter((entry) => entry.state === "pending" && entry.channelId === channel.id).sort((a, b) => a.createdAt.localeCompare(b.createdAt))
-    return waiting.slice(0, Math.max(0, waiting.length + 1 - limit))
-  })
+function makeSyslogRoom(deps: FeatureDeps, tenant: string, existing: Stored<OutboxRecord>[], incoming: number): number {
+  const syslogIds = new Set(channelsOf(deps, tenant).filter((channel) => channel.kind === "syslog").map((channel) => channel.id))
+  const waiting = existing.filter((entry) => entry.state === "pending" && syslogIds.has(entry.channelId))
+  const excess = incoming ? waiting.length + incoming - MAX_SYSLOG_WAITING : 0
+  if (excess <= 0) return 0
+  const oldest = waiting.filter((entry) => !sending.get(deps)?.has(entry.id)).sort((a, b) => a.createdAt.localeCompare(b.createdAt)).slice(0, excess)
+  for (const entry of oldest) deps.records.update<OutboxRecord>(DOMAINS.notificationOutbox, tenant, entry.id, (value) => ({ ...value, state: "failed", lastError: "Too many events are waiting for syslog collectors, so the oldest were given up." }), { actor: null, reason: `Delivery to ${entry.channelTitle} gave up: too many events wait for syslog collectors` })
+  return oldest.length
 }
 
 type FlushResult = { sent: number; failed: number }
 /** The queues being sent now: one per tenant for all channels but syslog, and one per syslog channel. */
 const flushing = new WeakMap<FeatureDeps, Map<string, Promise<FlushResult>>>()
+/** The outbox entries whose request is under way. */
+const sending = new WeakMap<FeatureDeps, Set<string>>()
 const cooldowns = new WeakMap<FeatureDeps, Map<string, number>>()
 
 function cooldownMs(header: string | null | undefined, now: number): number {
@@ -300,6 +304,8 @@ export async function flushOutbox(deps: FeatureDeps, tenantId: string, options: 
   flushing.set(deps, active)
   const cooldown = cooldowns.get(deps) ?? new Map<string, number>()
   cooldowns.set(deps, cooldown)
+  const inFlight = sending.get(deps) ?? new Set<string>()
+  sending.set(deps, inFlight)
   const throttled = new Set<string>()
   const now = deps.now()
   const dueNow = () => outboxOf(deps, tenant).filter((entry) => entry.state === "pending" && Date.parse(entry.nextAttemptAt) <= deps.now().getTime())
@@ -324,9 +330,13 @@ export async function flushOutbox(deps: FeatureDeps, tenantId: string, options: 
       if (!channel.enabled) continue
       // Graph backed channels pause while signed out instead of burning their attempts.
       if (channel.kind === "email" && !deps.actor(tenant)) continue
+      // Another event may have taken the place of this one while the queue was busy.
+      if (channel.kind === "syslog" && outboxOf(deps, tenant).find((candidate) => candidate.id === entry.id)?.state !== "pending") continue
       // The request of this attempt, so the Deliveries view shows what went out even if settings change meanwhile.
       const webhookSentAs = channel.kind === "webhook" ? { sentAs: sentAsFor(deps, tenant, channel) } : {}
+      inFlight.add(entry.id)
       const { retryAfter, permanent, ...result } = await attemptChannelDelivery(deps, tenant, channel, entry.envelope, undefined, options.signal)
+      inFlight.delete(entry.id)
       if (options.signal?.aborted) break
       recordChannelDelivery(deps, tenant, channel.id, result)
       const sentAs = result.syslogSent ? { syslogSent: result.syslogSent } : webhookSentAs
@@ -1191,16 +1201,21 @@ export async function retryDelivery(deps: FeatureDeps, tenantId: string, outboxI
   const tenant = tenantId.toLowerCase()
   const entry = outboxOf(deps, tenant).find((candidate) => candidate.id === outboxId)
   if (!entry || entry.state !== "failed") return null
-  deps.records.update<OutboxRecord>(DOMAINS.notificationOutbox, tenant, entry.id, (value) => ({ ...value, state: "pending", attempts: 0, nextAttemptAt: deps.now().toISOString(), lastError: null }), { actor, reason: `Retry of ${entry.envelope.type} to ${entry.channelTitle}` })
+  const syslog = channelsOf(deps, tenant).find((channel) => channel.id === entry.channelId)?.kind === "syslog"
+  deps.records.batch(() => {
+    makeSyslogRoom(deps, tenant, outboxOf(deps, tenant), syslog ? 1 : 0)
+    deps.records.update<OutboxRecord>(DOMAINS.notificationOutbox, tenant, entry.id, (value) => ({ ...value, state: "pending", attempts: 0, nextAttemptAt: deps.now().toISOString(), lastError: null }), { actor, reason: `Retry of ${entry.envelope.type} to ${entry.channelTitle}` })
+  })
   // Only this delivery's own queue is waited for. One that was already running did not know this entry yet.
-  const queue = `${tenant}:${channelsOf(deps, tenant).find((channel) => channel.id === entry.channelId)?.kind === "syslog" ? entry.channelId : ""}`
+  // A long backlog goes on without the person who pressed Retry; the delivery then still says it is queued.
+  const queue = `${tenant}:${syslog ? entry.channelId : ""}`
+  const deadline = AbortSignal.timeout(RETRY_WAIT_MS)
   for (let pass = 0; pass < 2; pass++) {
     const busy = flushing.get(deps)?.has(queue)
     await flushOutbox(deps, tenant, { background: true, onlyQueue: queue })
     const run = flushing.get(deps)?.get(queue)
-    // A long backlog goes on without the person who pressed Retry; the delivery then still says it is queued.
-    if (run) await untilAborted(run.catch(() => undefined), AbortSignal.timeout(RETRY_WAIT_MS))
-    if (!busy) break
+    if (run) await untilAborted(run.catch(() => undefined), deadline)
+    if (!busy || deadline.aborted) break
   }
   return outboxOf(deps, tenant).find((candidate) => candidate.id === outboxId) ?? null
 }
