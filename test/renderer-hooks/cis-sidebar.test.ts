@@ -1,3 +1,4 @@
+import { uiText } from "../../src/renderer/lib/i18n"
 import { act, createElement } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { MemoryRouter, Route, Routes } from "react-router-dom"
@@ -368,7 +369,7 @@ describe("CIS Benchmarks route", () => {
     expect(container.textContent).not.toContain("Build Kit import")
     const note = container.querySelector('[aria-label="CIS certification"]')
     expect(note?.textContent).toContain(CIS_CERTIFICATION_HEADLINE)
-    for (const line of certifiedScopeLines()) expect(note?.textContent).toContain(line)
+    for (const line of certifiedScopeLines()) expect(note?.textContent).toContain(uiText(line))
     expect(note?.textContent).toContain("Other CIS Benchmarks, versions and Levels are not certified.")
   })
 
@@ -407,7 +408,7 @@ describe("CIS Benchmarks route", () => {
     expect(preview?.textContent).toContain("TenuVault checks 88 of 90 recommendations automatically; the rest are listed for a manual check.")
     expect(preview?.textContent).toContain("TenuVault checks all 52 recommendations automatically.")
     // What the plans add, then the ways to get them.
-    for (const line of CIS_PLAN_ADDITIONS) expect(preview?.textContent).toContain(line)
+    for (const line of CIS_PLAN_ADDITIONS) expect(preview?.textContent).toContain(uiText(line))
     // The listed recommendations are named as the results page names them: Manual, Not assessed and Not covered.
     expect(preview?.textContent).toContain("Manual recommendations and recommendations marked Not assessed or Not covered by the benchmark pack, listed with their CIS text for a manual check.")
     // Plain words: no dashes used as punctuation anywhere in the preview.
@@ -703,7 +704,7 @@ describe("CIS Benchmarks route", () => {
     expect(container.textContent).toContain("Refresh available benchmarks")
     const note = container.querySelector('[aria-label="CIS certification"]')
     expect(note?.textContent).toContain(CIS_CERTIFICATION_HEADLINE)
-    for (const line of certifiedScopeLines()) expect(note?.textContent).toContain(line)
+    for (const line of certifiedScopeLines()) expect(note?.textContent).toContain(uiText(line))
     vi.unstubAllGlobals()
   })
 
@@ -931,7 +932,7 @@ describe("CIS Benchmarks route", () => {
     expect(readiness?.querySelector('[aria-label="Limits of remediation"]')?.textContent).toContain(CIS_REMEDIATION_LIMITS[0]!)
     const panel = container.querySelector('section[aria-labelledby="cis-deploy-title"]')
     const limits = panel?.querySelector('[aria-label="Limits of remediation"]')
-    for (const line of CIS_REMEDIATION_LIMITS) expect(limits?.textContent).toContain(line)
+    for (const line of CIS_REMEDIATION_LIMITS) expect(limits?.textContent).toContain(uiText(line))
     vi.unstubAllGlobals()
   })
 

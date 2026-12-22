@@ -1,3 +1,4 @@
+import { uiKnown, useUiText } from "@desktop/lib/i18n"
 import { useMutation } from "@tanstack/react-query"
 import { Building2 } from "lucide-react"
 import type { Tenant } from "~/contexts/TenantContext"
@@ -12,6 +13,7 @@ import { usePortfolioTargets } from "./portfolio-targets"
  * with owners of open findings. A tenant never reviewed is shown as unknown.
  */
 export function PortfolioHealth({ tenant, plan }: { tenant: Tenant; plan: Plan | null }) {
+  const ui = useUiText()
   const { excluded, ids } = usePortfolioTargets(tenant)
   const load = useMutation({ mutationFn: () => healthApi.portfolio(tenant, ids) })
   return (
@@ -20,27 +22,27 @@ export function PortfolioHealth({ tenant, plan }: { tenant: Tenant; plan: Plan |
         <div>
           <h3 id="health-portfolio-heading" className="flex items-center gap-2 text-lg font-medium text-gray-900">
             <Building2 className="h-4 w-4 text-gray-500" aria-hidden="true" />
-            Customer triage
+            {ui("healthReview.customerTriage")}
           </h3>
-          <p className="text-sm text-gray-500">Last review, outcome and owners per customer tenant, from each tenant's own stored reviews.</p>
+          <p className="text-sm text-gray-500">{ui("healthReview.lastReviewOutcomeAndOwners")}</p>
         </div>
         <GatedButton feature="portfolio" plan={plan} variant="outline" size="sm" disabled={load.isPending} onClick={() => load.mutate()}>
-          {load.isPending ? "Loading" : load.data ? "Refresh" : "Load customers"}
+          {load.isPending ? ui("common.loading") : load.data ? ui("common.refresh") : ui("healthReview.loadCustomers")}
         </GatedButton>
       </div>
-      {excluded.length > 0 && <p className="text-xs text-gray-500">Not included (no MSP license or not signed in): {excluded.map((candidate) => candidate.name).join(", ")}.</p>}
-      {load.error && <p className="text-sm text-red-700" role="alert">{load.error instanceof Error ? load.error.message : "Could not load customers."}</p>}
+      {excluded.length > 0 && <p className="text-xs text-gray-500">{ui("common.notIncludedNoMspLicense", { tenants: excluded.map((candidate) => candidate.name).join(", ") })}</p>}
+      {load.error && <p className="text-sm text-red-700" role="alert">{load.error instanceof Error ? uiKnown(load.error.message) : ui("healthReview.couldNotLoadCustomers")}</p>}
       {load.data && (
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">
-            <caption className="sr-only">Health review status per customer tenant</caption>
+            <caption className="sr-only">{ui("healthReview.healthReviewStatusPerCustomer")}</caption>
             <thead className="text-xs text-gray-500">
               <tr>
-                <th scope="col" className="py-2 pr-4 font-medium">Customer</th>
-                <th scope="col" className="py-2 pr-4 font-medium">Last review</th>
-                <th scope="col" className="py-2 pr-4 font-medium">Open findings</th>
-                <th scope="col" className="py-2 pr-4 font-medium">Schedule</th>
-                <th scope="col" className="py-2 font-medium">Owners</th>
+                <th scope="col" className="py-2 pr-4 font-medium">{ui("healthReview.customer")}</th>
+                <th scope="col" className="py-2 pr-4 font-medium">{ui("healthReview.lastReview")}</th>
+                <th scope="col" className="py-2 pr-4 font-medium">{ui("healthReview.openFindings")}</th>
+                <th scope="col" className="py-2 pr-4 font-medium">{ui("common.schedule")}</th>
+                <th scope="col" className="py-2 font-medium">{ui("healthReview.owners")}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100 dark:divide-gray-800">
@@ -50,19 +52,19 @@ export function PortfolioHealth({ tenant, plan }: { tenant: Tenant; plan: Plan |
                   <tr key={row.tenantId}>
                     <th scope="row" className="py-2 pr-4 font-normal text-gray-800">{row.name ?? row.tenantId}</th>
                     <td className="py-2 pr-4 text-gray-700">
-                      {row.lastReviewAt ? formatTime(row.lastReviewAt) : <Chip tone="warning">Never reviewed: unknown</Chip>}
-                      {row.lastOutcome && <span className="block text-xs text-gray-500">{OUTCOME_LABELS[row.lastOutcome] ?? row.lastOutcome}</span>}
+                      {row.lastReviewAt ? formatTime(row.lastReviewAt) : <Chip tone="warning">{ui("healthReview.neverReviewedUnknown")}</Chip>}
+                      {row.lastOutcome && <span className="block text-xs text-gray-500">{uiKnown(OUTCOME_LABELS[row.lastOutcome] ?? row.lastOutcome)}</span>}
                     </td>
                     <td className="py-2 pr-4 tabular-nums text-gray-700">
-                      {row.lastReviewAt ? open : "Unknown"}
-                      {row.counts.critical > 0 && <span className="ml-2"><Chip tone="danger">{row.counts.critical} critical</Chip></span>}
-                      {row.counts.unknown > 0 && <span className="block text-xs text-gray-500">{row.counts.unknown} with unknown evidence</span>}
+                      {row.lastReviewAt ? open : ui("common.unknown")}
+                      {row.counts.critical > 0 && <span className="ml-2"><Chip tone="danger">{ui("healthReview.criticalCritical", { critical: row.counts.critical })}</Chip></span>}
+                      {row.counts.unknown > 0 && <span className="block text-xs text-gray-500">{ui("healthReview.unknownWithUnknownEvidence", { unknown: row.counts.unknown })}</span>}
                     </td>
                     <td className="py-2 pr-4 text-gray-700">
-                      {row.scheduleEnabled ? `Next ${formatTime(row.nextDueAt, "now")}` : "Off"}
-                      {!row.signedIn && <span className="block text-xs text-amber-800">Not signed in</span>}
+                      {row.scheduleEnabled ? ui("healthReview.nextNextDueAt", { nextDueAt: formatTime(row.nextDueAt, ui("healthReview.nowInline")) }) : ui("common.off")}
+                      {!row.signedIn && <span className="block text-xs text-amber-800">{ui("common.notSignedIn")}</span>}
                     </td>
-                    <td className="py-2 text-gray-700">{row.owners.length ? row.owners.join(", ") : "Unassigned"}</td>
+                    <td className="py-2 text-gray-700">{row.owners.length ? row.owners.join(", ") : ui("common.unassigned")}</td>
                   </tr>
                 )
               })}

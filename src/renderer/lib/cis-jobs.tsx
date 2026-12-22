@@ -1,3 +1,4 @@
+import { uiKnown, uiText, useUiText } from "@desktop/lib/i18n"
 import { useEffect, useSyncExternalStore } from "react"
 import { useLocation } from "react-router-dom"
 import type { AssessJobSummary } from "../../main/frameworks/service"
@@ -28,7 +29,7 @@ function emit() {
 async function request<T>(body: object): Promise<T> {
   const response = await fetch("/api/frameworks", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
   const value = (await response.json().catch(() => ({}))) as T & { error?: string }
-  if (!response.ok) throw new Error(value.error ?? "Framework request failed.")
+  if (!response.ok) throw new Error(value.error ?? uiText("common.frameworkRequestFailed"))
   return value
 }
 
@@ -63,7 +64,7 @@ export async function refreshCisJobs(): Promise<void> {
   const sent = revision
   try {
     const { jobs: next } = await request<{ jobs: CisJob[] }>({ action: "assess-jobs" })
-    if (!Array.isArray(next)) throw new Error("Framework request failed.")
+    if (!Array.isArray(next)) throw new Error(uiText("common.frameworkRequestFailed"))
     if (sent === revision) apply(next)
     else {
       // A newer answer landed while this read was in flight, so this one is discarded. Read
@@ -98,6 +99,7 @@ export function onCisJobFinished(listener: (job: CisJob) => void): () => void {
 
 /** Mounted once in the layout: announces finished pack assessments on whichever page is open. */
 export function CisJobNotifier() {
+  const ui = useUiText()
   const { pathname } = useLocation()
   const { selectedTenant } = useSelectedTenant()
   const selected = selectedTenant?.credentials?.tenantId.toLowerCase()
@@ -107,8 +109,8 @@ export function CisJobNotifier() {
     const route = `/portal/frameworks/${job.frameworkId}?tenant=${job.tenantId}`
     // The framework page of that tenant shows its own result, so a toast there would only repeat it.
     if (pathname === `/portal/frameworks/${job.frameworkId}` && selected === job.tenantId && document.hasFocus()) return
-    if (job.status === "done") toast(`Assessment of ${job.reference} is ready.`, "success", { label: "View results", href: route })
-    else if (job.status === "failed") toast(`Assessment of ${job.reference} failed. ${job.error ?? ""}`.trim(), "error", { label: "Open", href: route })
+    if (job.status === "done") toast(ui("frameworks.assessmentOfReferenceIsReady", { reference: job.reference }), "success", { label: ui("common.viewResults"), href: route })
+    else if (job.status === "failed") toast(job.error ? ui("frameworks.assessmentOfReferenceFailedError", { reference: job.reference, error: uiKnown(job.error) }).trim() : ui("frameworks.assessmentOfReferenceFailed", { reference: job.reference }), "error", { label: ui("common.open"), href: route })
   }), [pathname, selected])
   return null
 }

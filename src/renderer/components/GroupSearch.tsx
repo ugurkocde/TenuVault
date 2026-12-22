@@ -1,12 +1,14 @@
+import { type UiKey, uiKnown, uiSource, uiText, useUiText } from "@desktop/lib/i18n"
 import { useEffect, useId, useRef, useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { cn } from "~/lib/utils"
 import { GROUP_SEARCH_LIMIT, type GroupCounts, type GroupSearchResult, type TenantGroup } from "../../shared/group-access"
 
-const KIND_LABEL: Record<TenantGroup["kind"], string> = { security: "Security", microsoft365: "Microsoft 365", other: "Distribution" }
+const KIND_LABEL: Record<TenantGroup["kind"], UiKey> = { security: uiSource("groupSearch.security"), microsoft365: uiSource("groupSearch.microsoft365"), other: uiSource("groupSearch.distribution") }
+const DYNAMIC_KIND_LABEL: Record<TenantGroup["kind"], UiKey> = { security: uiSource("groupSearch.securityDynamic"), microsoft365: uiSource("groupSearch.microsoft365Dynamic"), other: uiSource("groupSearch.distributionDynamic") }
 
 export function groupKindLabel(group: TenantGroup) {
-  return `${KIND_LABEL[group.kind]}${group.dynamic ? ", dynamic" : ""}`
+  return group.dynamic ? uiText(DYNAMIC_KIND_LABEL[group.kind]) : uiText(KIND_LABEL[group.kind])
 }
 
 export interface GroupDirectory {
@@ -30,17 +32,18 @@ export function useGroupCounts(directory: GroupDirectory, ids: string[]) {
 }
 
 export function GroupCountLabel({ counts, scope }: { counts?: GroupCounts; scope?: "device" | "user" }) {
+  const ui = useUiText()
   if (!counts) return null
   const { devices, users, groups } = counts
   const labels = [
-    devices && `${devices} ${devices === 1 ? "device" : "devices"}`,
-    users && `${users} ${users === 1 ? "user" : "users"}`,
-    groups && `${groups} nested ${groups === 1 ? "group" : "groups"}`,
+    devices && ui("groupSearch.countDevices", { count: devices }),
+    users && ui("groupSearch.countUsers", { count: users }),
+    groups && ui("groupSearch.countNestedGroups", { count: groups }),
   ].filter(Boolean)
-  const mismatch = scope === "device" && users > 0 && !devices && !groups ? "Has only users"
-    : scope === "user" && devices > 0 && !users && !groups ? "Has only devices" : ""
+  const mismatch = scope === "device" && users > 0 && !devices && !groups ? ui("groupSearch.hasOnlyUsers")
+    : scope === "user" && devices > 0 && !users && !groups ? ui("groupSearch.hasOnlyDevices") : ""
   return <span className={cn("text-xs", labels.length && !mismatch ? "text-gray-500" : "text-amber-800 dark:text-amber-300")}>
-    {labels.join(", ") || "No members"}{mismatch && <> · {mismatch}</>}
+    {labels.join(", ") || ui("groupSearch.noMembers")}{mismatch && <> · {mismatch}</>}
   </span>
 }
 
@@ -52,6 +55,7 @@ export function GroupSearch({ directory, label, scope, disabled, unavailable, on
   unavailable?: ReadonlyMap<string, string>
   onPick: (group: TenantGroup) => void
 }) {
+  const ui = useUiText()
   const id = useId()
   const [text, setText] = useState("")
   const [answer, setAnswer] = useState<{ key: string; groups: TenantGroup[]; error?: string } | null>(null)
@@ -76,15 +80,16 @@ export function GroupSearch({ directory, label, scope, disabled, unavailable, on
         if (!result.readable) handlers.current.onRefused()
         else setAnswer({ key, groups: result.groups })
       }).catch(error => {
-        if (live) setAnswer({ key, groups: [], error: error instanceof Error ? error.message : "Groups could not be searched." })
+        if (live) setAnswer({ key, groups: [], error: error instanceof Error ? error.message : ui("groupSearch.groupsCouldNotBeSearched") })
       })
     }, 300)
     return () => { live = false; clearTimeout(timer) }
   }, [key, query, searching])
 
-  const reason = (group: TenantGroup) => group.kind === "other" ? "Distribution list. Cannot be assigned." : unavailable?.get(group.id)
+  const blocked = (group: TenantGroup) => group.kind === "other" || !!unavailable?.has(group.id)
+  const reason = (group: TenantGroup) => group.kind === "other" ? ui("groupSearch.distributionListCannotBeAssigned") : unavailable?.get(group.id)
   const pick = (group: TenantGroup) => {
-    if (reason(group)) return
+    if (blocked(group)) return
     onPick(group)
     setText("")
     setAnswer(null)
@@ -98,17 +103,17 @@ export function GroupSearch({ directory, label, scope, disabled, unavailable, on
         event.preventDefault()
         if (results.length === 1) pick(results[0]!)
       }}
-      placeholder="Search by the start of a group name, or paste an object ID"
+      placeholder={ui("groupSearch.searchByTheStartOf")}
       className="h-10 w-full rounded-full border border-gray-300 bg-white px-4 text-sm dark:border-gray-700 dark:bg-gray-900" aria-describedby={id} />
     <p id={id} role="status" className="mt-1 text-xs text-gray-500">
-      {searching && (current?.error ? <span className="text-red-700">{current.error}</span>
-        : !current ? "Searching…" : !results.length ? "No matching groups." : results.length >= GROUP_SEARCH_LIMIT ? "Showing the first 15 matches. Type more to narrow." : "")}
+      {searching && (current?.error ? <span className="text-red-700">{uiKnown(current.error)}</span>
+        : !current ? ui("groupSearch.searching") : !results.length ? ui("groupSearch.noMatchingGroups") : results.length >= GROUP_SEARCH_LIMIT ? ui("groupSearch.showingTheFirst15Matches") : "")}
     </p>
-    {results.length > 0 && <ul className="mt-1 max-h-56 overflow-auto rounded-2xl border border-gray-200 bg-white p-1 shadow-sm dark:border-gray-700 dark:bg-gray-900" aria-label={`Groups matching ${query}`}>
+    {results.length > 0 && <ul className="mt-1 max-h-56 overflow-auto rounded-2xl border border-gray-200 bg-white p-1 shadow-sm dark:border-gray-700 dark:bg-gray-900" aria-label={ui("groupSearch.groupsMatchingQuery", { query })}>
       {results.map(group => <li key={group.id}>
-        <button type="button" disabled={!!reason(group)} onClick={() => pick(group)} className="flex w-full flex-wrap items-center justify-between gap-x-3 gap-y-0.5 rounded-xl px-3 py-2 text-left text-sm hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-60 dark:hover:bg-gray-800">
+        <button type="button" disabled={blocked(group)} onClick={() => pick(group)} className="flex w-full flex-wrap items-center justify-between gap-x-3 gap-y-0.5 rounded-xl px-3 py-2 text-left text-sm hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-60 dark:hover:bg-gray-800">
           <span className="min-w-0 truncate" title={group.id}>{group.displayName}</span>
-          <span className="text-xs text-gray-500">{reason(group) ?? groupKindLabel(group)}</span>
+          <span className="text-xs text-gray-500">{uiKnown(reason(group)) ?? groupKindLabel(group)}</span>
           <GroupCountLabel counts={counts?.[group.id]} scope={scope} />
         </button>
       </li>)}

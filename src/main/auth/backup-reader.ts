@@ -10,13 +10,19 @@ import { READER_ALLOWED_ROLES, readerExcludedFolders, readerRequiredRoles, SCRIP
 import { namedSignInCode, signInLogCode, signInErrorRow } from "../../shared/sign-in-errors"
 import { certificateIdentity, createSelfSignedCertificate, type GeneratedCertificate } from "./certificate"
 import { fetchNetworkClient } from "./network-client"
+import { certificateAssertion, type AssertionPadding } from "./client-assertion"
+import { ManagedIdentityUnavailable, type AcquireManagedIdentity } from "./managed-identity"
+import type { ReaderCredentialKind, WindowsCertificate, WindowsCertificateStore } from "../../shared/app-sign-in"
 
 /**
  * The Backup Reader: an optional, read-only app-only identity a tenant can add so scheduled backups
  * keep running when Conditional Access session controls (such as sign-in frequency) end the admin's
- * session. It is a separate single-tenant app registration with a certificate credential whose
- * private key never leaves this device's encrypted store. Only scheduled backups use it; every
- * manual backup, restore and other change uses the admin's own sign-in.
+ * session. Scheduled backups use it, and with app sign-in turned on (see app-sign-in.ts) every other
+ * read does too. A restore or any other change always uses the admin's own sign-in.
+ *
+ * It proves itself in one of three ways: a certificate TenuVault created, whose private key never
+ * leaves this device's encrypted store; a certificate of the Windows certificate store, whose key
+ * Windows or the TPM keeps; or the managed identity of an Azure VM or Azure Arc server.
  */
 
 /*
@@ -28,6 +34,9 @@ import { fetchNetworkClient } from "./network-client"
  */
 
 const CERTIFICATE_DAYS = 365
+
+/** The resource identifiers a managed identity endpoint takes, instead of scopes. */
+const RESOURCES = { graph: "https://graph.microsoft.com", storage: "https://storage.azure.com" }
 
 const AUDIENCES = {
   graph: new Set(["https://graph.microsoft.com", "https://graph.microsoft.com/", "00000003-0000-0000-c000-000000000000"]),
@@ -45,16 +54,48 @@ export class BackupReaderError extends Error {
   }
 }
 
-type Certificate = GeneratedCertificate
+/** A certificate of the Windows certificate store. Windows signs with its key; TenuVault never has it. */
+interface StoreCertificate {
+  kind: "windowsStore"
+  store: WindowsCertificateStore
+  certificatePem: string
+  /** SHA-1, which Windows finds the certificate by. */
+  thumbprint: string
+  thumbprintSha256: string
+  notBefore: string
+  notAfter: string
+  hardware: boolean
+}
+
+/** This computer's managed identity. Azure keeps and renews its credential. */
+interface ManagedIdentity {
+  kind: "managedIdentity"
+  /** Set for a user-assigned identity; without it, the computer's own. */
+  userAssignedClientId?: string
+  /** The identity's object ID, which its permissions are assigned to. */
+  principalId: string
+  certificatePem: ""
+  /** Names the identity where a certificate is named by its thumbprint. */
+  thumbprintSha256: string
+  notBefore: string
+  notAfter: string
+}
+
+export type ReaderKey = (GeneratedCertificate & { kind?: undefined }) | StoreCertificate | ManagedIdentity
+
+const kindOf = (key: ReaderKey): ReaderCredentialKind => key.kind ?? "generated"
+
+/** A managed identity has no expiry of its own. */
+const NEVER = "9999-12-31T00:00:00.000Z"
 
 export interface BackupReaderCredential {
   tenantId: string
   /** The Backup Reader app registration's application (client) ID; empty until linked. */
   clientId: string
   /** The certificate Microsoft accepted at the last verification; null before the first one. */
-  active: Certificate | null
+  active: ReaderKey | null
   /** A new certificate waiting to be uploaded and verified, for setup or renewal. */
-  pending: Certificate | null
+  pending: ReaderKey | null
   /** The exact Graph roles seen at the last verification. Scheduled backups use no role beyond them. */
   verifiedRoles: string[] | null
   verifiedAt?: string
@@ -76,15 +117,28 @@ export interface AcquiredToken {
  * Requests an app-only token for `scope` with the certificate; replaced in tests. `fresh` skips the
  * token cache, so a verification sees permission changes made since the last token.
  */
-export type AcquireToken = (credential: { tenantId: string; clientId: string; certificate: Certificate }, scope: string, options?: { fresh?: boolean }) => Promise<AcquiredToken>
+export type AcquireToken = (credential: { tenantId: string; clientId: string; certificate: ReaderKey }, scope: string, options?: { fresh?: boolean }) => Promise<AcquiredToken>
 
 const KEY = "backupReader."
+/**
+ * Readers whose credential is not a certificate TenuVault created. Versions before app sign-in
+ * would set such a record aside as unreadable, so it has its own key and they see no reader.
+ */
+const EXTERNAL_KEY = "appReader."
+
+/** What the credentials outside this process need; left out where they are not available. */
+export interface ReaderCredentialSources {
+  /** Signs with a certificate of the Windows certificate store. */
+  sign?: (certificate: { store: WindowsCertificateStore; thumbprint: string }, data: Buffer, padding: AssertionPadding) => Promise<Buffer>
+  managedIdentity?: AcquireManagedIdentity
+}
 
 export class BackupReaderService {
   private readonly bindToken?: (tenantId: string, clientId: string, scope: string, token: string, expiresOn?: Date | null) => void
   private readonly connectionChanged?: (tenantId: string) => void
   private readonly now: () => Date
   private readonly acquire: AcquireToken
+  private readonly sources: ReaderCredentialSources
   private readonly services: (tenantId: string) => ServiceSelection
 
   constructor(
@@ -93,12 +147,13 @@ export class BackupReaderService {
     // requests through the bridge are also license-checked there, so this must stay the bridge.
     // services: what the tenant backs up, which decides the roles its reader needs. When left out,
     // the services that are on by default.
-    options: { now?: () => Date; acquire?: AcquireToken; fetch?: typeof fetch; services?: (tenantId: string) => ServiceSelection; connectionChanged?: (tenantId: string) => void; bindToken?: BackupReaderService["bindToken"] } = {},
+    options: { now?: () => Date; acquire?: AcquireToken; fetch?: typeof fetch; services?: (tenantId: string) => ServiceSelection; connectionChanged?: (tenantId: string) => void; bindToken?: BackupReaderService["bindToken"]; sources?: ReaderCredentialSources } = {},
   ) {
     this.bindToken = options.bindToken
     this.connectionChanged = options.connectionChanged
     this.now = options.now ?? (() => new Date())
-    this.acquire = options.acquire ?? msalAcquire(options.fetch)
+    this.sources = options.sources ?? {}
+    this.acquire = options.acquire ?? msalAcquire(options.fetch, this.sources)
     this.services = options.services ?? (() => DEFAULT_SELECTION)
   }
 
@@ -118,6 +173,9 @@ export class BackupReaderService {
       tenantId: credential.tenantId,
       clientId: credential.clientId,
       state: credential.active && credential.verifiedRoles ? "verified" : "pending",
+      credential: kindOf(shown),
+      ...(shown.kind === "windowsStore" ? { store: shown.store, hardware: shown.hardware } : {}),
+      ...(shown.kind === "managedIdentity" ? { principalId: shown.principalId, userAssigned: !!shown.userAssignedClientId } : {}),
       certificatePem: shown.certificatePem,
       thumbprintSha256: shown.thumbprintSha256,
       thumbprint: identity.thumbprint,
@@ -142,14 +200,67 @@ export class BackupReaderService {
    */
   prepare(tenantId: string, deviceName: string): BackupReaderStatus {
     const tenant = normalizeGuid(tenantId)
-    const credential = this.read(tenant) ?? { tenantId: tenant, clientId: "", active: null, pending: null, verifiedRoles: null }
-    if (!credential.pending) {
+    const credential = this.read(tenant) ?? newCredential(tenant)
+    this.requireSameIdentity(credential, "generated")
+    // One waiting certificate at a time: choosing a new one replaces a Windows certificate that was not verified.
+    if (!credential.pending || kindOf(credential.pending) !== "generated") {
       const subject = `TenuVault Backup Reader (${deviceName.replace(/[^\w .-]/g, "").slice(0, 48) || "device"})`
       credential.pending = createSelfSignedCertificate(subject, CERTIFICATE_DAYS, this.now())
       delete credential.exportedCertificate
     }
     this.write(credential)
     return this.status(tenant)!
+  }
+
+  /** Uses a certificate of the Windows certificate store, for setup or as the renewal of the one in use. */
+  prepareWindowsCertificate(tenantId: string, certificate: WindowsCertificate): BackupReaderStatus {
+    const tenant = normalizeGuid(tenantId)
+    const credential = this.read(tenant) ?? newCredential(tenant)
+    this.requireSameIdentity(credential, "windowsStore")
+    if (credential.active?.thumbprintSha256 === certificate.thumbprintSha256) throw new BackupReaderError("The Backup Reader already uses this certificate. Choose another one.")
+    if (credential.pending?.thumbprintSha256 !== certificate.thumbprintSha256) delete credential.exportedCertificate
+    const { store, certificatePem, thumbprint, thumbprintSha256, notBefore, notAfter, hardware } = certificate
+    credential.pending = { kind: "windowsStore", store, certificatePem, thumbprint, thumbprintSha256, notBefore, notAfter, hardware }
+    this.write(credential)
+    return this.status(tenant)!
+  }
+
+  /**
+   * Uses this computer's managed identity. It is identified with an Azure Storage token: Azure
+   * keeps a managed identity's tokens for up to a day, so a Microsoft Graph token asked for before
+   * its permissions are assigned would make the verification fail long after they are.
+   */
+  async prepareManagedIdentity(tenantId: string, clientId?: string): Promise<BackupReaderStatus> {
+    const tenant = normalizeGuid(tenantId)
+    if (clientId && !isGuid(clientId)) throw new BackupReaderError("Enter the client ID of the user-assigned identity, or leave it empty for the computer's own.")
+    if (!this.sources.managedIdentity) throw new BackupReaderError("Managed identities are not available on this computer.")
+    this.requireSameIdentity(this.read(tenant) ?? newCredential(tenant), "managedIdentity")
+    const userAssignedClientId = clientId ? normalizeGuid(clientId) : undefined
+    const token = await this.sources.managedIdentity(RESOURCES.storage, { clientId: userAssignedClientId })
+    const claims = accessTokenClaims(token.accessToken)
+    const appId = claims?.appid ?? claims?.azp
+    if (!isGuid(appId) || !isGuid(claims?.oid) || !isGuid(claims?.tid)) throw new BackupReaderError("Azure returned a token that does not name this computer's managed identity.")
+    if (normalizeGuid(claims.tid) !== tenant) throw new BackupReaderError("This computer's managed identity belongs to a different tenant. A managed identity can only read the tenant of its Azure subscription.")
+    // Read again: the tenant's reader may have changed while Azure answered.
+    const credential = this.read(tenant) ?? newCredential(tenant)
+    this.requireSameIdentity(credential, "managedIdentity")
+    if (credential.active && normalizeGuid(credential.clientId) !== normalizeGuid(appId)) throw new BackupReaderError(DIFFERENT_IDENTITY)
+    if (!credential.active) {
+      credential.clientId = normalizeGuid(appId)
+      credential.pending = {
+        kind: "managedIdentity", ...(userAssignedClientId ? { userAssignedClientId } : {}), principalId: normalizeGuid(claims.oid),
+        certificatePem: "", thumbprintSha256: `managed-identity:${normalizeGuid(appId)}`, notBefore: this.now().toISOString(), notAfter: NEVER,
+      }
+      this.write(credential)
+    }
+    return this.status(tenant)!
+  }
+
+  /** A managed identity and an app registration are different identities; one never renews the other. */
+  private requireSameIdentity(credential: BackupReaderCredential, kind: ReaderCredentialKind): void {
+    if (credential.active && (kindOf(credential.active) === "managedIdentity") !== (kind === "managedIdentity")) throw new BackupReaderError(DIFFERENT_IDENTITY)
+    // A waiting managed identity named the client ID; a certificate gets it from the setup script.
+    if (!credential.active && credential.pending && kindOf(credential.pending) === "managedIdentity" && kind !== "managedIdentity") credential.clientId = ""
   }
 
   /**
@@ -172,7 +283,7 @@ export class BackupReaderService {
       throw refused(error) ?? error
     })
     const selection = this.services(credential.tenantId)
-    const roles = checkReaderToken(token.accessToken, app, "graph", selection)
+    const roles = verifiedRolesOf(token.accessToken, app, selection)
     requireSomethingToRead(roles, selection)
     credential.clientId = app.clientId
     if (certificate === credential.pending) {
@@ -229,6 +340,7 @@ export class BackupReaderService {
 
   remove(tenantId: string): void {
     this.store.delete(KEY + normalizeGuid(tenantId))
+    this.store.delete(EXTERNAL_KEY + normalizeGuid(tenantId))
     this.connectionChanged?.(tenantId)
   }
 
@@ -318,7 +430,8 @@ export class BackupReaderService {
 
   private read(tenantId: string): BackupReaderCredential | null {
     const tenant = normalizeGuid(tenantId)
-    const raw = this.store.get(KEY + tenant)
+    const key = this.store.get(EXTERNAL_KEY + tenant) !== null ? EXTERNAL_KEY : KEY
+    const raw = this.store.get(key + tenant)
     if (!raw) return null
     let parsed: unknown
     try { parsed = JSON.parse(raw) } catch { parsed = null }
@@ -327,22 +440,34 @@ export class BackupReaderService {
     // as "no Backup Reader", so backups fall back to the admin's sign-in as documented. The
     // raw value (which holds the private key) is set aside in the same encrypted store, not
     // deleted, so it can still be recovered.
-    this.store.set(`${KEY}${tenant}.unreadable.${this.now().getTime()}`, raw)
-    this.store.delete(KEY + tenant)
+    this.store.set(`${key}${tenant}.unreadable.${this.now().getTime()}`, raw)
+    this.store.delete(key + tenant)
     console.warn(`[backup-reader] Set aside an unreadable stored credential for tenant ${tenant}.`)
     return null
   }
 
   private write(credential: BackupReaderCredential): void {
-    this.store.set(KEY + normalizeGuid(credential.tenantId), JSON.stringify(credential))
+    const tenant = normalizeGuid(credential.tenantId)
+    const external = [credential.active, credential.pending].some(key => key && kindOf(key) !== "generated")
+    this.store.set((external ? EXTERNAL_KEY : KEY) + tenant, JSON.stringify(credential))
+    const other = (external ? KEY : EXTERNAL_KEY) + tenant
+    if (this.store.get(other) !== null) this.store.delete(other)
     this.connectionChanged?.(credential.tenantId)
   }
 }
 
-function isCertificate(value: unknown): value is Certificate {
+const DIFFERENT_IDENTITY = "This tenant already has a Backup Reader with a different identity. Remove it first to switch."
+
+const newCredential = (tenantId: string): BackupReaderCredential => ({ tenantId, clientId: "", active: null, pending: null, verifiedRoles: null })
+
+function isReaderKey(value: unknown): value is ReaderKey {
   if (!value || typeof value !== "object") return false
-  const certificate = value as Partial<Certificate>
-  return ["certificatePem", "privateKeyPem", "thumbprintSha256", "notBefore", "notAfter"].every((field) => typeof certificate[field as keyof Certificate] === "string" && certificate[field as keyof Certificate] !== "")
+  const key = value as Record<string, unknown>
+  const filled = (...fields: string[]) => fields.every((field) => typeof key[field] === "string" && key[field] !== "")
+  if (!filled("thumbprintSha256", "notBefore", "notAfter")) return false
+  if (key.kind === undefined) return filled("certificatePem", "privateKeyPem")
+  if (key.kind === "windowsStore") return filled("certificatePem", "thumbprint") && (key.store === "CurrentUser" || key.store === "LocalMachine")
+  return key.kind === "managedIdentity" && filled("principalId") && (key.userAssignedClientId === undefined || isGuid(key.userAssignedClientId))
 }
 
 /** Whether a stored value has the credential shape every reader of it dereferences. */
@@ -351,8 +476,8 @@ function isCredential(value: unknown, tenant: string): value is BackupReaderCred
   const credential = value as Partial<BackupReaderCredential>
   if (typeof credential.tenantId !== "string" || normalizeGuid(credential.tenantId) !== tenant) return false
   if (typeof credential.clientId !== "string") return false
-  if (credential.active !== null && !isCertificate(credential.active)) return false
-  if (credential.pending !== null && !isCertificate(credential.pending)) return false
+  if (credential.active !== null && !isReaderKey(credential.active)) return false
+  if (credential.pending !== null && !isReaderKey(credential.pending)) return false
   if (!credential.active && !credential.pending) return false
   if (credential.verifiedRoles !== undefined && credential.verifiedRoles !== null && (!Array.isArray(credential.verifiedRoles) || credential.verifiedRoles.some((role) => typeof role !== "string"))) return false
   return true
@@ -369,6 +494,16 @@ function requireSomethingToRead(roles: readonly string[], selection: ServiceSele
   throw new BackupReaderError(
     `The Backup Reader has no permission to read ${services.map((module) => module.label).join(" or ")}, which is all this tenant backs up. Have your Entra administrator run the setup script with -Services ${services.map((module) => SCRIPT_SERVICE[module.id]).join(",")}, then verify again.`,
   )
+}
+
+/** The roles of a token a verification asked for. Azure keeps a managed identity's tokens, so its missing roles may only be late. */
+function verifiedRolesOf(token: string, app: { tenantId: string; clientId: string; certificate: ReaderKey }, selection: ServiceSelection): string[] {
+  try {
+    return checkReaderToken(token, app, "graph", selection)
+  } catch (error) {
+    if (app.certificate.kind !== "managedIdentity" || !(error instanceof BackupReaderError) || !error.message.includes("is missing permissions")) throw error
+    throw new BackupReaderError(`${error.message} New permissions of a managed identity can take up to a day to appear.`, { cause: error })
+  }
 }
 
 /**
@@ -426,6 +561,9 @@ function checkReaderClaims(claims: Record<string, unknown> | undefined, app: { t
  * that may pass on a retry is also null, so a scheduled backup retries it like a network failure.
  */
 function refused(error: unknown, options: { permanentOnly?: boolean } = {}): BackupReaderError | null {
+  if (error instanceof BackupReaderError) return error
+  // Azure may only be restarting its identity endpoint, so a scheduled backup tries again.
+  if (error instanceof ManagedIdentityUnavailable) return options.permanentOnly ? null : new BackupReaderError(error.message, { cause: error })
   const message = error instanceof Error ? error.message : String(error)
   const code = namedSignInCode(message)
   if (!code) return null
@@ -437,10 +575,16 @@ function refused(error: unknown, options: { permanentOnly?: boolean } = {}): Bac
   return new BackupReaderError(`Microsoft refused the Backup Reader (${code}). ${hint ?? "Try again in a few minutes, then check the app registration and its certificate."}`, { cause: error })
 }
 
-/** MSAL confidential clients per certificate, with MSAL's in-memory token cache only. */
-function msalAcquire(fetchImpl?: typeof fetch): AcquireToken {
+/** Tokens for every kind of credential, with MSAL's in-memory token cache only. */
+function msalAcquire(fetchImpl: typeof fetch | undefined, sources: ReaderCredentialSources): AcquireToken {
   const apps = new Map<string, ConfidentialClientApplication>()
   return async ({ tenantId, clientId, certificate }, scope, options) => {
+    if (certificate.kind === "managedIdentity") {
+      if (!sources.managedIdentity) throw new BackupReaderError("Managed identities are not available on this computer.")
+      const resource = Object.values(RESOURCES).find(candidate => scope.startsWith(candidate))
+      if (!resource) throw new BackupReaderError("The Backup Reader cannot use this resource.")
+      return sources.managedIdentity(resource, { clientId: certificate.userAssignedClientId, fresh: options?.fresh === true })
+    }
     const key = `${tenantId}|${clientId}|${certificate.thumbprintSha256}`
     let app = apps.get(key)
     if (!app) {
@@ -448,7 +592,9 @@ function msalAcquire(fetchImpl?: typeof fetch): AcquireToken {
         auth: {
           clientId,
           authority: `https://login.microsoftonline.com/${tenantId}`,
-          clientCertificate: { thumbprintSha256: certificate.thumbprintSha256, privateKey: certificate.privateKeyPem },
+          ...(certificate.kind === "windowsStore"
+            ? { clientAssertion: storeAssertion(tenantId, clientId, certificate, sources) }
+            : { clientCertificate: { thumbprintSha256: certificate.thumbprintSha256, privateKey: certificate.privateKeyPem } }),
         },
         system: {
           ...(fetchImpl ? { networkClient: fetchNetworkClient(fetchImpl) } : {}),
@@ -460,5 +606,23 @@ function msalAcquire(fetchImpl?: typeof fetch): AcquireToken {
     const result = await app.acquireTokenByClientCredential({ scopes: [scope], skipCache: options?.fresh === true })
     if (!result?.accessToken) throw new Error("Microsoft returned no token for the Backup Reader.")
     return { accessToken: result.accessToken, expiresOn: result.expiresOn }
+  }
+}
+
+/** A new assertion for every token request, signed by Windows. The padding a key supports is remembered. */
+function storeAssertion(tenantId: string, clientId: string, certificate: StoreCertificate, sources: ReaderCredentialSources): () => Promise<string> {
+  let padding: AssertionPadding | undefined
+  return async () => {
+    if (!sources.sign) throw new BackupReaderError("Certificates from the Windows certificate store are available on Windows.")
+    const { sign } = sources
+    const signed = await certificateAssertion({
+      tenantId, clientId, certificatePem: certificate.certificatePem, padding,
+      sign: (data, wanted) => sign(certificate, data, wanted),
+    }).catch((error: unknown) => {
+      // Windows refused the key, which neither a retry nor Microsoft can fix.
+      throw new BackupReaderError(error instanceof Error ? error.message : "Windows could not sign with the Backup Reader's certificate.", { cause: error })
+    })
+    padding = signed.padding
+    return signed.assertion
   }
 }

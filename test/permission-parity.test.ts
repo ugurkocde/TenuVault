@@ -146,7 +146,7 @@ describe("The Backup Reader", () => {
 
   it("shows a command on its card that asks the script for the roles the reader has, for every combination of services and areas", () => {
     const status = (verifiedRoles: string[]): BackupReaderStatus => ({
-      tenantId: "t", clientId: "c", state: "verified", certificatePem: "", thumbprintSha256: "", thumbprint: "", certificateName: "", notAfter: "2099-01-01T00:00:00Z",
+      tenantId: "t", clientId: "c", state: "verified", credential: "generated", certificatePem: "", thumbprintSha256: "", thumbprint: "", certificateName: "", notAfter: "2099-01-01T00:00:00Z",
       verifiedRoles, verifiedAt: null, exportedCertificate: null, lastTest: null, lastRun: null, excludedTypes: [], roleChange: null, renewalPending: false,
     })
     // What the script grants for a command line, by the rules its parameter block and its table implement.
@@ -160,7 +160,7 @@ describe("The Backup Reader", () => {
       return new Set([...base, ...(commandLine.includes("-IncludeDeviceCategories") ? ["DeviceManagementManagedDevices.Read.All"] : []), ...(commandLine.includes("-IncludeConditionalAccess") ? ["Policy.Read.All"] : [])])
     }
     const commandFor = (roles: string[]) => {
-      const command = readerView({ supported: true, available: true, reader: status(roles), services: ["intune"], setupArguments: "" }).command
+      const command = readerView({ supported: true, available: true, windowsCredentials: false, reader: status(roles), services: ["intune"], setupArguments: "" }).command
       expect(command.startsWith("./New-TenuVaultBackupReader.ps1 -CertificatePath <exported .cer> -AppId c")).toBe(true)
       expect(command.slice(command.indexOf("-AppId c") + 8)).toBe(readerScriptArguments(roles))
       return command

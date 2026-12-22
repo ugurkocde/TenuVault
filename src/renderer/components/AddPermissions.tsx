@@ -1,3 +1,4 @@
+import { uiKnown, useUiText } from "@desktop/lib/i18n"
 import { useEffect, useRef, useState } from "react"
 import { Button } from "~/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "~/components/ui/dialog"
@@ -5,11 +6,13 @@ import { ADD_PERMISSION_ROLES, type PermissionAdditionPreview, type PermissionAd
 import { bridge } from "../lib/bridge"
 
 function Names({ title, names }: { title: string; names: string[] }) {
-  return <div><h4 className="font-medium">{title}</h4><p className="mt-1 break-words text-xs">{names.join(", ") || "None"}</p></div>
+  const ui = useUiText()
+  return <div><h4 className="font-medium">{title}</h4><p className="mt-1 break-words text-xs">{names.join(", ") || ui("common.none")}</p></div>
 }
 
 /** This dialog owns a single tenant's preview, and discards late answers when it is closed. */
 export function AddPermissions({ tenantId, clientId, missing, restoring = false, onComplete }: { tenantId: string; clientId: string; missing: readonly string[]; restoring?: boolean; onComplete?: () => void }) {
+  const ui = useUiText()
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState<"signingIn" | "applying" | "waiting" | "checking" | null>(null)
   const [preview, setPreview] = useState<PermissionAdditionPreview | null>(null)
@@ -52,45 +55,45 @@ export function AddPermissions({ tenantId, clientId, missing, restoring = false,
     finally { if (sent === generation.current) setBusy(null) }
   }
   return <div data-no-select className="space-y-2 border-t border-blue-200 pt-3">
-    <Button variant="outline" size="sm" onClick={() => setOpen(true)}>Add in the app</Button>
-    <p className="text-xs">Sign in to review the exact changes before approving them.</p>
+    <Button variant="outline" size="sm" onClick={() => setOpen(true)}>{ui("addPermissions.addInTheApp")}</Button>
+    <p className="text-xs">{ui("addPermissions.signInToReviewThe")}</p>
     <Dialog open={open} onOpenChange={value => { if (!value) close() }}>
       <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto" hideClose={locked} onEscapeKeyDown={event => { if (locked) event.preventDefault() }} onInteractOutside={event => event.preventDefault()}>
-        <DialogHeader><DialogTitle>{busy === "waiting" ? "Waiting for Microsoft to apply the change" : error && result?.notActive?.length ? "Could not check access" : result?.state === "changed" ? "Changed since the preview" : result?.notActive?.length ? "Permissions added, not active yet" : result?.state === "partial" ? "Permissions partly added" : result ? "Permission result" : preview ? "Review permission additions" : "Add permissions in the app"}</DialogTitle>
-          <DialogDescription>Change only the app registration this tenant is connected with. Adds only the permissions you approve. The Backup Reader has its own permissions.</DialogDescription>
+        <DialogHeader><DialogTitle>{busy === "waiting" ? ui("addPermissions.waitingForMicrosoftToApply") : error && result?.notActive?.length ? ui("addPermissions.couldNotCheckAccess") : result?.state === "changed" ? ui("addPermissions.changedSinceThePreview") : result?.notActive?.length ? ui("common.permissionsAddedNotActiveYet") : result?.state === "partial" ? ui("addPermissions.permissionsPartlyAdded") : result ? ui("addPermissions.permissionResult") : preview ? ui("addPermissions.reviewPermissionAdditions") : ui("addPermissions.addPermissionsInTheApp")}</DialogTitle>
+          <DialogDescription>{ui("addPermissions.changeOnlyTheAppRegistration")}</DialogDescription>
         </DialogHeader>
         <div className="space-y-4 text-sm text-gray-700">
           {!preview && <>
-            <p>Use an {ADD_PERMISSION_ROLES}. Activate an eligible role before continuing. Microsoft may require a higher role under your tenant's consent policy.</p>
-            <p>This sign-in uses Microsoft Graph Command Line Tools with Application.ReadWrite.All and DelegatedPermissionGrant.ReadWrite.All, the same broader, setup-only access as quick setup. It must be the same tenant and account you connected. This access is held only for this flow.</p>
-            <Names title="Permissions to review" names={[...missing]} />
-            <p className="break-all text-xs">Client ID: {clientId}<br />Tenant: {tenantId}</p>
-            {!busy && !error && <Button onClick={() => void run(false)}>Sign in to preview</Button>}
+            <p>{ui("addPermissions.useAnRolesActivateAn", { roles: uiKnown(ADD_PERMISSION_ROLES) })}</p>
+            <p>{ui("addPermissions.thisSignInUsesMicrosoft")}</p>
+            <Names title={ui("addPermissions.permissionsToReview")} names={[...missing]} />
+            <p className="break-all text-xs">{ui("addPermissions.clientIdClientId", { clientId })}<br />{ui("addPermissions.tenantTenantId", { tenantId })}</p>
+            {!busy && !error && <Button onClick={() => void run(false)}>{ui("addPermissions.signInToPreview")}</Button>}
           </>}
           {preview && <>
-            <div className="rounded-xl bg-blue-50 p-3 text-blue-900"><p className="font-medium">{preview.displayName}</p><p className="break-all text-xs">Client ID: {preview.clientId}<br />Tenant: {preview.tenantId}</p></div>
-            <Names title="Permissions to declare" names={preview.declare} />
-            <Names title="Scopes to add to tenant-wide consent" names={preview.consent} />
-            <p className="text-xs">Only these additions are approved. Other pending permissions will not be consented. The registration and consent are read again before writing.</p>
-            <p className="text-xs">Microsoft Graph replaces these values as a whole and offers no documented conditional update. A change by someone else in the same second can be lost. TenuVault reads again right before writing to make this unlikely.</p>
-            {!result && !error && <Button disabled={!!busy} onClick={() => void run(true)}>Add approved permissions</Button>}
+            <div className="rounded-xl bg-blue-50 p-3 text-blue-900"><p className="font-medium">{preview.displayName}</p><p className="break-all text-xs">{ui("addPermissions.clientIdClientId", { clientId: preview.clientId })}<br />{ui("addPermissions.tenantTenantId", { tenantId: preview.tenantId })}</p></div>
+            <Names title={ui("addPermissions.permissionsToDeclare")} names={preview.declare} />
+            <Names title={ui("addPermissions.scopesToAddToTenant")} names={preview.consent} />
+            <p className="text-xs">{ui("addPermissions.onlyTheseAdditionsAreApproved")}</p>
+            <p className="text-xs">{ui("addPermissions.microsoftGraphReplacesTheseValues")}</p>
+            {!result && !error && <Button disabled={!!busy} onClick={() => void run(true)}>{ui("addPermissions.addApprovedPermissions")}</Button>}
           </>}
-          {busy && <p role="status">{busy === "signingIn" ? "Finish the Microsoft sign-in in your browser. Reading the registration for your preview..." : busy === "waiting" ? "Both changes were saved. Waiting for Microsoft to apply the change, which can take up to a minute. TenuVault requests a new sign-in token to verify access... Closing this dialog stops only this check. The change stays saved." : busy === "checking" ? "Requesting a new sign-in token to verify access..." : "Checking for changes, adding approved permissions and verifying access..."}</p>}
+          {busy && <p role="status">{busy === "signingIn" ? ui("addPermissions.finishTheMicrosoftSignIn") : busy === "waiting" ? ui("addPermissions.bothChangesWereSavedWaiting") : busy === "checking" ? ui("addPermissions.requestingANewSignIn") : ui("addPermissions.checkingForChangesAddingApproved")}</p>}
           {result && <section role="status" className="space-y-3 rounded-xl bg-muted p-3">
-            <p>{result.message}</p>
-            {result.state === "changed" ? <><Names title="Verified declaration additions" names={result.declared} /><details open><summary>Current registration and consent</summary><Names title="Current declarations (API / type / permission ID)" names={result.preview.declared} /><Names title="Current tenant-wide Graph consent" names={result.preview.consented} /></details></> : <>
-              <Names title="Verified declaration additions" names={result.declared} />
-              <Names title="Verified consent additions" names={result.consented} />
-              <Names title="Declarations still missing or unverified" names={result.missingDeclarations} />
-              <Names title="Consent still missing or unverified" names={result.missingConsent} />
-              {!!result.notActive?.length && <Names title="Saved, not in a new sign-in token yet" names={result.notActive} />}
+            <p>{uiKnown(result.message)}</p>
+            {result.state === "changed" ? <><Names title={ui("addPermissions.verifiedDeclarationAdditions")} names={result.declared} /><details open><summary>{ui("addPermissions.currentRegistrationAndConsent")}</summary><Names title={ui("addPermissions.currentDeclarationsApiTypePermission")} names={result.preview.declared} /><Names title={ui("addPermissions.currentTenantWideGraphConsent")} names={result.preview.consented} /></details></> : <>
+              <Names title={ui("addPermissions.verifiedDeclarationAdditions")} names={result.declared} />
+              <Names title={ui("addPermissions.verifiedConsentAdditions")} names={result.consented} />
+              <Names title={ui("addPermissions.declarationsStillMissingOrUnverified")} names={result.missingDeclarations} />
+              <Names title={ui("addPermissions.consentStillMissingOrUnverified")} names={result.missingConsent} />
+              {!!result.notActive?.length && <Names title={ui("addPermissions.savedNotInANew")} names={result.notActive} />}
             </>}
           </section>}
-          {error && <p role="alert" className="rounded-xl bg-muted p-3">{error}</p>}
-          {result?.notActive?.length && !error ? <p>You do not need to add these permissions again. Select Check again in a minute, or close this dialog and select Check again on the page later.</p> : (error || result) && <p>Close this result to use Azure CLI commands, open the registration in Entra or copy the text for your administrator. Select Check again to see current access. Start Add in the app again for a fresh preview.</p>}
+          {error && <p role="alert" className="rounded-xl bg-muted p-3">{uiKnown(error)}</p>}
+          {result?.notActive?.length && !error ? <p>{ui("addPermissions.youDoNotNeedTo")}</p> : (error || result) && <p>{ui("addPermissions.closeThisResultToUse")}</p>}
           <div className="flex flex-wrap gap-2">
-            {!!result?.notActive?.length && <Button disabled={!!busy} onClick={() => void checkAgain()}>Check again</Button>}
-            <Button variant="outline" disabled={locked} onClick={close}>{busy === "signingIn" ? "Cancel" : "Close"}</Button>
+            {!!result?.notActive?.length && <Button disabled={!!busy} onClick={() => void checkAgain()}>{ui("common.checkAgain")}</Button>}
+            <Button variant="outline" disabled={locked} onClick={close}>{busy === "signingIn" ? ui("common.cancel") : ui("common.close")}</Button>
           </div>
         </div>
       </DialogContent>

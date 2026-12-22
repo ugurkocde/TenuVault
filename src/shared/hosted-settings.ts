@@ -66,7 +66,7 @@ export interface HostedSettingsBridge {
   retry: (tenantId: string) => Promise<void>
   useDifferentSetup: (tenantId: string, confirm: boolean, onboarding?: boolean) => Promise<void>
   useSharedSetup: (tenantId: string) => Promise<void>
-  onboarding: (tenantId: string, wizardId?: string) => Promise<SharedSetupState & { storage?: SharedStorage; notice?: string }>
+  onboarding: (tenantId: string, wizardId?: string) => Promise<SharedSetupState & { storage?: SharedStorage; notice?: string; community?: boolean }>
   resolveRetention: (tenantId: string, review: RetentionReview, decision: "apply" | "keep") => Promise<void>
   refreshOwner: (tenantId: string) => Promise<void>
   claimSchedule: (tenantId: string) => Promise<void>

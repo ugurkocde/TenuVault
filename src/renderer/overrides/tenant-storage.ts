@@ -1,3 +1,4 @@
+import { uiText } from "@desktop/lib/i18n"
 import { pendingSignInTenant } from "../lib/onboarding-draft"
 import { bridge } from "../lib/bridge"
 
@@ -27,7 +28,7 @@ function tenantIds(serialized: string | null): Set<string> | null {
         !tenant.credentials || typeof tenant.credentials !== "object" || Array.isArray(tenant.credentials) ||
         typeof tenant.credentials.tenantId !== "string" || !tenant.credentials.tenantId.trim()
       ))
-    )) throw new Error("Stored tenant list has an invalid shape")
+    )) throw new Error(uiText("tenantStorage.storedTenantListHasAn"))
     return new Set(tenants.map((t) => t.credentials?.tenantId?.toLowerCase()).filter((id): id is string => Boolean(id)))
   } catch (error) {
     console.error("Could not read the stored tenant list. Tenant activations were kept:", error)

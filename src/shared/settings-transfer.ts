@@ -70,6 +70,8 @@ export interface TransferItem {
   warning?: string
   /** Something to know that does not keep the item from applying, such as what a plan applies. */
   note?: string
+  /** Those of current and next that contain a name an admin chose, so they are never translated. */
+  named?: string[]
   /** Whether the item starts selected. Items with a warning start unselected. */
   selected: boolean
 }

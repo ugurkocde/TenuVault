@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs"
 import { describe, expect, it, vi } from "vitest"
 import { CommunityChoicePendingError } from "../src/shared/plan-errors"
 import { MAX_REFUSALS, RefusalLog, refuseUnlicensedBackup } from "../src/main/backup/refusals"
@@ -100,4 +101,13 @@ it("does not record or notify a background refusal while Community choice is pen
   await expect(refuseUnlicensedBackup({ log, notify, requireEntitlement: async () => { throw new CommunityChoicePendingError() } }, { tenantId: "contoso", name: "Contoso" }, "scheduled")).rejects.toBeInstanceOf(CommunityChoicePendingError)
   expect(log.list()).toEqual([])
   expect(notify).not.toHaveBeenCalled()
+})
+
+it("keeps text for people out of records and events of the main process", () => {
+  // A refusal is stored and an event can be sent, so neither may follow the language of this computer.
+  const index = readFileSync(new URL("../src/main/index.ts", import.meta.url), "utf8")
+  const calls = index.split("\n").filter((line) => /\b(refusals\.record|\w*[aA]udit\w*\.record|appStore\.set|emit[A-Z]\w*)\(/.test(line))
+  expect(calls.length).toBeGreaterThan(5)
+  expect(calls.filter((line) => /\b(say|known|nativeText|sayLocale)\(/.test(line))).toEqual([])
+  expect(calls.join("\n")).toContain('?? "This tenant", trigger: "scheduled"')
 })

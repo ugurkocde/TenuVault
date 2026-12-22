@@ -1,3 +1,4 @@
+import { useUiText } from "@desktop/lib/i18n"
 import { useRef } from "react"
 import { organizationLicenseRefusal } from "../../shared/trial-notices"
 import { useSelectedTenant } from "~/contexts/TenantContext"
@@ -39,6 +40,7 @@ export function PlanPromptButton({
   variant?: "default" | "outline"
   size?: "default" | "sm"
 }) {
+  const ui = useUiText()
   const status = useStatusIfProvided()
   const selectedTenantId = useTenantIfProvided()
   const tenantId = contextTenantId === undefined ? selectedTenantId : contextTenantId?.toLowerCase()
@@ -58,12 +60,12 @@ export function PlanPromptButton({
   const purchase = action === "checkout" ? (
     <Button type="button" variant={variant} size={size} onClick={() => void openCheckout(source, { plan })}>
       <ExternalLink className="h-4 w-4" aria-hidden="true" />
-      {plan === "msp" ? "Buy MSP" : "Buy Pro"}
+      {plan === "msp" ? ui("plans.buyMsp") : ui("common.buyPro")}
     </Button>
   ) : (
     <Button type="button" variant={variant} size={size} onClick={() => void bridge.license.open("buy", { source })}>
       <ExternalLink className="h-4 w-4" aria-hidden="true" />
-      See plans
+      {ui("common.seePlans")}
     </Button>
   )
   if (!shown && prompted?.trialHealthUnavailable && !prompted.tenants.some(t => t.activated)) return <span className="inline-flex flex-wrap items-center gap-3">{purchase}<TrialHealthNotice /></span>
