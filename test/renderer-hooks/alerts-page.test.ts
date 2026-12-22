@@ -262,6 +262,9 @@ describe("the Alerts page", () => {
     expect(renderDeploy(needsWebhook, { hasSecret: true, signRequests: true }).querySelector("pre")!.textContent).toBe("-WebhookUrl '<webhook-url>' -WebhookSecret '<webhook-secret>'")
     expect(renderDeploy(needsWebhook, { preset: "sumo", format: "flat-json", hasSecret: false }).querySelector("pre")!.textContent).toBe("-WebhookUrl '<webhook-url>' -WebhookPreset sumo -WebhookFormat flat-json")
     expect(webhook.textContent).not.toMatch(/TenuVaultWebhook|on the Automation account then confirm/)
+    const reserved = renderDeploy(needsWebhook, { headerName: "X-TenuVault-Event-Id", hasSecret: true })
+    expect(reserved.querySelector("pre")).toBeNull()
+    expect(reserved.textContent).toContain("Give that header another name")
     const both = renderDeploy(job({ blockedReason: "needs-destination", plan: { ...plan, destinationKinds: ["teams", "webhook"] } }))
     expect(both.textContent).toContain("Set TenuVaultTeamsWebhookUrl on the Automation account then confirm.")
 

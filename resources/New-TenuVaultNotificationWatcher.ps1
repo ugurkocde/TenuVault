@@ -315,7 +315,7 @@ foreach ($pair in @(@("WebhookUrl", $WebhookUrl), @("TeamsWebhookUrl", $TeamsWeb
         catch { throw "-$($pair[0]): $($_.Exception.Message)" }
     }
 }
-if ($WebhookHeaderName -and ($WebhookHeaderName -notmatch '^[A-Za-z0-9-]{1,64}$' -or
+if ($WebhookHeaderName -and ($WebhookHeaderName -notmatch '^[A-Za-z0-9-]{1,64}\z' -or
         @("host", "content-length", "content-type", "connection", "transfer-encoding", "cookie", "origin", "referer", "user-agent", "te", "upgrade", "expect", "x-splunk-request-channel") -contains $WebhookHeaderName.ToLowerInvariant() -or $WebhookHeaderName -like "x-tenuvault-*")) {
     throw "-WebhookHeaderName '$WebhookHeaderName' is not an allowed header name."
 }

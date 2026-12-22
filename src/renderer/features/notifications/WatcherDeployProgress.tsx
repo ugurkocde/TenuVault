@@ -4,6 +4,7 @@ import { Check, CheckCircle2, Copy, Loader2, TriangleAlert } from "lucide-react"
 import type { Tenant } from "~/contexts/TenantContext"
 import { Button } from "~/components/ui/button"
 import { toast } from "../../lib/toast"
+import { isReservedHeader, RESERVED_HEADER_MESSAGE } from "../../../shared/notifications/webhook-presets"
 import { webhookSetupArguments, type WatcherSetupWebhook } from "../../../shared/notifications/setup"
 import { notificationsApi, type WatcherDeployView } from "./api"
 
@@ -126,12 +127,14 @@ export function WatcherDeployProgress({ tenant, job, webhook, onJob, onChanged }
 
       {job.blockedReason === "needs-destination" && (
         <div className="space-y-2">
-          {byHand.length < job.plan.destinationKinds.length && (
+          {byHand.length < job.plan.destinationKinds.length && (webhook?.hasSecret && !webhook.signRequests && isReservedHeader(webhook.headerName) ? (
+            <p className="text-sm text-red-700" role="alert">{uiKnown(RESERVED_HEADER_MESSAGE)}</p>
+          ) : (
             <>
               <p className="text-sm text-gray-800">{ui("notifications.setTheWebhookWithTheScript")}</p>
               <pre className="overflow-auto whitespace-pre-wrap break-all rounded-lg bg-secondary px-3 py-2 font-mono text-xs">{webhookSetupArguments(webhook)}</pre>
             </>
-          )}
+          ))}
           <p className="text-sm text-gray-800">
             {byHand.length > 0 && <>{byHand.includes("mail")
               ? ui("notifications.setVariablesOnTheAutomationAccount", { variables })
