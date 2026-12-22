@@ -73,6 +73,8 @@ interface Scenario {
   targets: Array<{ tenantId: string; eligible: boolean; multiple: boolean; reason: string | null }>
   /** Per target: the item action, and findings by acknowledgement. */
   items: Record<string, { action: "create" | "update"; same?: boolean; inSync?: boolean; findings?: (acknowledged: boolean) => Array<{ code: string; severity: string; message: string }>; warnings?: string[] }>
+  /** Group references of the source policy, planned when assignments are included. */
+  references?: (confirmed: string[]) => Array<Record<string, unknown>>
   /** Targets whose first apply fails after writing nothing. */
   failFirstApply: string[]
   applyFailureMessage?: string
@@ -131,11 +133,13 @@ function server(tenantId: string, action: string, body: Record<string, unknown>)
         const item = scenario.items[target]!
         // The engine leaves a policy out of a target where it is already in sync; with nothing left, no promotion.
         if (item.inSync) return { targetTenantId: target, promotionId: null, error: null, skipped: [{ folder: "ConfigurationPolicies", sourceId: P1, sourceName: "Windows Defender Antivirus", reason: "already in sync" }], promotion: null, changeSet: null, rollbackChangeSet: null }
-        const findings = item.findings?.(acknowledged) ?? []
+        const confirmed = ((body.mappings as Record<string, Array<{ targetId: string }>> | undefined)?.[target] ?? []).map((mapping) => mapping.targetId)
+        const references = body.includeAssignments ? scenario.references?.(confirmed) ?? [] : []
+        const findings = [...(item.findings?.(acknowledged) ?? []), ...(references.some((reference) => reference.state === "missing") ? [{ code: "missing-mapping", severity: "blocking", message: "A group has no mapping." }] : [])]
         const blocked = findings.some((finding) => finding.severity === "blocking")
         return {
           targetTenantId: target, promotionId: pr(target), error: null,
-          promotion: { id: pr(target), status: blocked ? "blocked" : "in-review", sourceTenantId: A, items: [{ folder: "ConfigurationPolicies", sourceId: P1, sourceName: "Windows Defender Antivirus", action: item.action, blocked, findings, destinationId: item.action === "update" ? "linked-1" : null }] },
+          promotion: { id: pr(target), status: blocked ? "blocked" : "in-review", sourceTenantId: A, items: [{ folder: "ConfigurationPolicies", sourceId: P1, sourceName: "Windows Defender Antivirus", action: item.action, blocked, findings, references, destinationId: item.action === "update" ? "linked-1" : null }] },
           changeSet: blocked ? null : changeSetOf(target, item.action, "in-review"),
           rollbackChangeSet: null,
           skipped: [],
@@ -145,6 +149,7 @@ function server(tenantId: string, action: string, body: Record<string, unknown>)
       runs.set(id, { run, targets })
       return { status: 200, body: { run, targets } }
     }
+    case "target-objects": return { status: 200, body: { readable: true, objects: [{ id: "filter-2", name: "Corporate devices" }] } }
     case "get-run": {
       const entry = runs.get(body.id as string)!
       return { status: 200, body: { run: entry.run, targets: entry.targets } }
@@ -289,6 +294,35 @@ async function toReview(container: HTMLElement, names: string[]) {
   await click(button(container, /^Review \d tenants?$/))
   await until(() => !!button(container, /^(Approve and copy|Continue: nothing to write)/) && !container.textContent?.includes("Checking"), "review")
 }
+
+describe("Copying assignments", () => {
+  it("stays off until chosen, asks for a mapping per target and plans again with the confirmed one", async () => {
+    scenario.references = (confirmed) => [{ kind: "filter", sourceId: "filter-1", sourceName: "Corporate devices", targetId: confirmed[0] ?? null, targetName: null, state: confirmed.length ? "mapped" : "missing", suggestion: null }]
+    const container = await render()
+    await until(() => !!container.querySelector('input[type="checkbox"]'), "policies")
+    await click(container.querySelector<HTMLInputElement>('section[aria-label="Choose settings"] input[type="checkbox"]')!)
+    await click(button(container, "Copy 1 policy"))
+    await until(() => !!container.querySelector('section[aria-label="Choose targets"] button[aria-pressed]'), "target cards")
+    await click(card(container, "Contoso France"))
+    const include = [...container.querySelectorAll("label")].find((label) => label.textContent?.startsWith("Include assignments"))!.querySelector("input")!
+    expect(include.checked).toBe(false)
+    await click(include)
+    await click(button(container, "Review 1 tenant"))
+    await until(() => !!container.querySelector("select option[value='filter-2']"), "the mapping")
+    const plans = () => calls.filter((call) => call.action === "plan").map((call) => call.body)
+    expect(plans()).toEqual([expect.objectContaining({ includeAssignments: true, mappings: { [C]: [] } })])
+    expect(button(container, /^Approve and copy/)?.disabled).toBe(true)
+
+    const select = container.querySelector<HTMLSelectElement>("fieldset select")!
+    act(() => { select.value = "filter-2"; select.dispatchEvent(new Event("change", { bubbles: true })) })
+    await click(container.querySelector<HTMLInputElement>('input[aria-label^="Confirm mapping"]')!)
+    // A mapping changed since the plan has to be reviewed first.
+    expect(button(container, /^Approve and copy/)?.disabled).toBe(true)
+    await click(button(container, "Review updated mappings"))
+    await until(() => plans().length === 2 && button(container, /^Approve and copy/)?.disabled === false, "the second plan")
+    expect(plans()[1]!.mappings).toEqual({ [C]: [{ kind: "filter", sourceId: "filter-1", targetId: "filter-2", confirmed: true }] })
+  })
+})
 
 describe("Sync page plans", () => {
   it("B2: shows Community only the locked preview", async () => {

@@ -1,6 +1,7 @@
 import { act, createElement } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { MemoryRouter } from "react-router-dom"
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -43,11 +44,11 @@ async function renderItems(community: boolean, appId = "app"): Promise<HTMLDivEl
   const container = document.body.appendChild(document.createElement("div"))
   const root = createRoot(container)
   roots.push(root)
-  await act(async () => root.render(createElement(MemoryRouter, null, createElement(RestoreWizard, {
+  await act(async () => root.render(createElement(QueryClientProvider, { client: new QueryClient({ defaultOptions: { queries: { retry: false } } }) }, createElement(MemoryRouter, null, createElement(RestoreWizard, {
     tenant: { name: "Contoso", credentials: { tenantId: "tenant", appId, clientSecret: "" }, storageAccountName: "tvlocal-tenant" },
     backups: [{ id: "backup-1", timestamp: "2026-10-16T02:00:00Z", type: "manual", status: "Completed", totalPolicies: 2, scope: null, size: 1, duration: 4, changes: null, comparedWith: null }],
     initialBackupId: "backup-1", community, canCopyToTenants: false, copyCandidates: [],
-  }))))
+  })))))
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
   // Open the group so each item's checkbox shows.
   const group = [...container.querySelectorAll<HTMLButtonElement>("button[aria-expanded]")].find((button) => button.textContent?.includes("Configuration profile"))!
@@ -848,6 +849,54 @@ it.each([false, true])("reviews confirmed group remaps, including after a discla
   }))
   expect(container.textContent).toContain("Assigned Entra groups")
   expect(container.textContent).toContain(targetGroupId)
+})
+
+it("remaps a missing group without a snapshot to any group the admin finds", async () => {
+  const container = await renderItems(false)
+  const sourceGroupId = "11111111-0000-0000-0000-000000000001"
+  const chosen = "22222222-0000-0000-0000-000000000009"
+  const snapshot = { assignments: [{ target: { "@odata.type": "#microsoft.graph.groupAssignmentTarget", groupId: sourceGroupId } }] }
+  const run = vi.fn()
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input)
+    const body = JSON.parse(String(init?.body ?? "{}"))
+    if (url.endsWith("/api/restore-preview")) return Response.json({
+      items: preview.items.map(item => ({ ...item, live: "same", snapshot })),
+      groupPreview: { groups: [{ sourceGroupId, status: "missing-no-snapshot" }], canReadGroups: true, canWriteGroups: true, hasBackupSnapshots: false },
+    })
+    if (body.action === "oib-groups") return Response.json({ readable: true, groups: [
+      { id: chosen, displayName: "New pilot", kind: "security", dynamic: false },
+      { id: "22222222-0000-0000-0000-000000000008", displayName: "New staff list", kind: "other", dynamic: false },
+    ] })
+    if (body.action === "oib-group-counts") return Response.json({ counts: {} })
+    if (body.approvalAction === "detect") return Response.json({ enabled: false })
+    if (url.endsWith("/api/restore-backup")) {
+      if (body.approvalAction) return Response.json({ records: [] })
+      run(body)
+      return Response.json({ details: { results: [{ path: preview.items[0]!.path, success: true, action: "updated" }], groupResults: [] } })
+    }
+    return Response.json({})
+  }))
+  await act(async () => buttonNamed(container, "Select all")!.click())
+  await act(async () => buttonNamed(container, "Next")!.click())
+  await act(async () => [...container.querySelectorAll<HTMLInputElement>('input[name="restore-mode"]')].find(input => input.closest("label")?.textContent?.includes("Replace in place"))!.click())
+  const checkbox = (text: string) => [...container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find(input => input.closest("label")?.textContent?.includes(text))!
+  await act(async () => checkbox("Restore assignments").click())
+  await act(async () => buttonNamed(container, "Review")!.click())
+  const search = container.querySelector<HTMLInputElement>('input[aria-label^="Use another group for"]')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(search, "New")
+    search.dispatchEvent(new Event("input", { bubbles: true }))
+    await new Promise(resolve => setTimeout(resolve, 350))
+  })
+  const result = (name: string) => [...container.querySelectorAll<HTMLButtonElement>("li button")].find(button => button.textContent?.includes(name))!
+  // Intune cannot assign a distribution list.
+  expect(result("New staff list").disabled).toBe(true)
+  await act(async () => result("New pilot").click())
+  expect(container.querySelector<HTMLSelectElement>('select[aria-label^="Resolution for"]')?.value).toBe(chosen)
+  await act(async () => checkbox("I understand").click())
+  await act(async () => [...container.querySelectorAll("button")].find(button => /^Restore \d+ items?$/.test(button.textContent?.trim() ?? ""))!.click())
+  expect(run).toHaveBeenLastCalledWith(expect.objectContaining({ groupResolutions: [{ sourceGroupId, targetGroupId: chosen, action: "remap" }], confirmGroupChanges: true }))
 })
 
 it("tells the admin what to recover first and shows why each group member is missing", async () => {

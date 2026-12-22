@@ -10,12 +10,30 @@ import { KIND_LABEL, STATE_TONE, targetGroupCounts, targetGroups, targetObjects,
 
 const fieldClass = "h-9 w-full rounded-full border border-gray-200 bg-white px-3 text-sm text-gray-800 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100"
 
+type TargetObjects = { readable: boolean; objects: Array<{ id: string; name: string }>; reason?: string }
+type MappingsProps = { tenant: Tenant; references: ReferenceResolution[]; mappings: Mapping[]; onChange: (mappings: Mapping[]) => void }
+
+/** The mappings of Dev to Prod, where the selected tenant is the destination. */
+export function MappingEditor(props: MappingsProps) {
+  const ui = useUiText()
+  return <ReferenceMappings {...props} source="promotion" help={ui("promotion.onlyConfirmedMappingsAreUsed")}
+    loadObjects={kind => targetObjects(props.tenant, kind)} search={query => targetGroups(props.tenant, query)} counts={ids => targetGroupCounts(props.tenant, ids)} />
+}
+
 /**
  * Maps each tenant-specific reference to a target-tenant object. A same-name candidate can be
  * copied in, but a mapping only counts once "Confirmed" is ticked: a name match is never
  * proof. Group choices come from the destination directory.
  */
-export function MappingEditor({ tenant, references, mappings, onChange }: { tenant: Tenant; references: ReferenceResolution[]; mappings: Mapping[]; onChange: (mappings: Mapping[]) => void }) {
+export function ReferenceMappings({ tenant, references, mappings, onChange, source, help, loadObjects, search, counts, onRecheck }: MappingsProps & {
+  /** Names the workflow in the query cache. */
+  source: string
+  help: string
+  loadObjects: (kind: Exclude<ReferenceKind, "group">) => Promise<TargetObjects>
+  search: GroupDirectory["search"]
+  counts: GroupDirectory["counts"]
+  onRecheck?: () => void
+}) {
   const ui = useUiText()
   const kinds = new Set(references.map((reference) => reference.kind))
   const credentials = tenant.credentials
@@ -29,11 +47,11 @@ export function MappingEditor({ tenant, references, mappings, onChange }: { tena
   const directory: GroupDirectory = {
     tenantKey,
     enabled: Boolean(credentials && !accessMissing),
-    search: query => targetGroups(tenant, query),
-    counts: ids => targetGroupCounts(tenant, ids),
+    search,
+    counts,
     onRefused: () => setLastRead({ tenantKey, refused: true, reviewed: references }),
   }
-  const useTargetList = (kind: Exclude<ReferenceKind, "group">) => useQuery({ queryKey: ["promotion", "objects", tenantId, kind], queryFn: () => targetObjects(tenant, kind), enabled: kinds.has(kind) })
+  const useTargetList = (kind: Exclude<ReferenceKind, "group">) => useQuery({ queryKey: [source, "objects", tenantId, kind], queryFn: () => loadObjects(kind), enabled: kinds.has(kind) })
   const lists = { filter: useTargetList("filter"), scopeTag: useTargetList("scopeTag"), reusableSetting: useTargetList("reusableSetting") }
   const unique = references.filter((reference, index) => reference.state !== "portable" && references.findIndex((entry) => entry.kind === reference.kind && entry.sourceId.toLowerCase() === reference.sourceId.toLowerCase()) === index)
   if (!unique.length) return <p className="text-sm text-gray-600">{ui("promotion.noTenantSpecificReferencesNeed")}</p>
@@ -51,7 +69,10 @@ export function MappingEditor({ tenant, references, mappings, onChange }: { tena
     <div className="space-y-2">
       {credentials && kinds.has("group") && accessMissing && <GroupAccessCard tenant={{ ...credentials, name: tenant.name }}
         context={ui("promotion.groupMappingsAreUnavailableUntil")}
-        onRecheck={() => setLastRead({ tenantKey, refused: false, reviewed: references })} />}
+        onRecheck={() => {
+          setLastRead({ tenantKey, refused: false, reviewed: references })
+          onRecheck?.()
+        }} />}
       <div className="overflow-x-auto">
         <table className="w-full min-w-[720px] text-left text-sm">
           <thead className="text-xs text-gray-500">
@@ -70,7 +91,7 @@ export function MappingEditor({ tenant, references, mappings, onChange }: { tena
                   </td>
                   <td className="py-2 pr-3 align-top">
                     <Chip tone={STATE_TONE[reference.state]}>{uiKnown(reference.state)}</Chip>
-                    {reference.suggestion && !mapping && (
+                    {reference.suggestion && reference.kind !== "group" && !mapping && (
                       <button type="button" className="mt-1 block text-xs text-blue-700 underline dark:text-blue-300" onClick={() => set(reference, { targetId: reference.suggestion!.targetId })}>
                         {ui("promotion.sameNameInTargetTarget", { targetName: reference.suggestion.targetName })}
                       </button>
@@ -80,6 +101,7 @@ export function MappingEditor({ tenant, references, mappings, onChange }: { tena
                     {reference.kind === "group" ? (
                       <div hidden={accessMissing}>
                         <TargetGroupPicker directory={directory} label={ui("promotion.targetGroupForSourceName", { sourceName: reference.sourceName ?? reference.sourceId })}
+                          candidate={reference.suggestion?.targetId !== mapping?.targetId ? reference.suggestion : null}
                           clearLabel={ui("promotion.clearTargetGroupForSource", { sourceName: (reference.sourceName ?? reference.sourceId).toLowerCase() })}
                           selectedId={mapping?.targetId} selectedName={selectedGroup?.displayName ?? (mapping?.targetId === reference.targetId ? reference.targetName : null)}
                           selectedKind={selectedGroup && groupKindLabel(selectedGroup)}
@@ -107,14 +129,15 @@ export function MappingEditor({ tenant, references, mappings, onChange }: { tena
           </tbody>
         </table>
       </div>
-      <p className="mt-2 text-xs text-gray-500">{ui("promotion.onlyConfirmedMappingsAreUsed")}</p>
+      <p className="mt-2 text-xs text-gray-500">{help}</p>
     </div>
   )
 }
 
-function TargetGroupPicker({ directory, label, clearLabel, selectedId, selectedName, selectedKind, onPick, onClear }: {
+function TargetGroupPicker({ directory, label, candidate, clearLabel, selectedId, selectedName, selectedKind, onPick, onClear }: {
   directory: GroupDirectory
   label: string
+  candidate?: ReferenceResolution["suggestion"]
   clearLabel: string
   selectedId?: string
   selectedName?: string | null
@@ -131,6 +154,6 @@ function TargetGroupPicker({ directory, label, clearLabel, selectedId, selectedN
       <GroupCountLabel counts={counts?.[selectedId]} />
       <button type="button" className="underline" aria-label={clearLabel} onClick={onClear}>{ui("common.clear")}</button>
     </div>}
-    <GroupSearch directory={directory} label={label} onPick={onPick} />
+    <GroupSearch directory={directory} label={label} candidate={candidate} onPick={onPick} />
   </div>
 }
