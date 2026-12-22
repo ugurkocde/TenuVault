@@ -2877,6 +2877,7 @@
     "app": {
       "aBackupOfThisTenant": "Se está ejecutando una copia de seguridad de este inquilino con su inicio de sesión. Espere a que finalice e inténtelo de nuevo.",
       "aBackupRestoreDownloadOr": "Una copia de seguridad, una restauración, una descarga o la importación de un archivo comprimido está usando la carpeta de copias de seguridad. Espere a que finalice y después cambie la carpeta.",
+      "aChangeIsRunningWith": "Hay un cambio en curso con el inicio de sesión de este administrador. La sesión se cerrará cuando termine el cambio, {{1}} minutos después del último uso.",
       "aRenewalCertificateIsWaiting": "Hay un certificado de renovación pendiente: cárguelo con el script de configuración inicial y verifíquelo después en Configuración > Copias de seguridad en segundo plano.",
       "aSettingsFileIsAlready": "Ya se está abriendo un archivo de configuración.",
       "activateALicenseBeforeReturning": "Active una licencia antes de volver al almacenamiento compartido de Azure.",
@@ -11983,6 +11984,7 @@
     "1BackupStorage": "1 · Almacenamiento de copias de seguridad",
     "2WhatToBackUp": "2 · Qué incluir en la copia de seguridad",
     "3AutomaticBackups": "3 · Copias de seguridad automáticas",
+    "aChangeIsRunning": "Hay un cambio en curso. Podrá cerrar sesión cuando termine.",
     "aGlobalAdministratorMustAssign": "Un Administrador global debe asignar los roles que faltan a la identidad administrada. Después, vuelva a ejecutar la configuración inicial para vincular la programación. La guía de copias de seguridad en la nube contiene el texto de la solicitud.",
     "aGlobalAdministratorOrPrivileged": "Un Administrador global o un Administrador de roles con privilegios lo ejecuta en PowerShell. Envíele el certificado guardado y el script (o la solicitud copiada y el script):",
     "aLicenseSharedByYour": "Una licencia compartida por su organización se renueva con el inicio de sesión de un administrador. TenuVault lo solicita cuando llega el momento.",

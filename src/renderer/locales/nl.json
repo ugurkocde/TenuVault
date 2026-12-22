@@ -2877,6 +2877,7 @@
     "app": {
       "aBackupOfThisTenant": "Er wordt een back-up van deze tenant uitgevoerd met uw aanmelding. Wacht tot deze is voltooid en probeer het opnieuw.",
       "aBackupRestoreDownloadOr": "De back-upmap wordt gebruikt door een back-up, herstelactie, download of archiefimport. Wacht tot deze is voltooid en wijzig daarna de map.",
+      "aChangeIsRunningWith": "Er wordt een wijziging uitgevoerd met de aanmelding van deze beheerder. De beheerder wordt na de wijziging afgemeld, {{1}} minuten na het laatste gebruik.",
       "aRenewalCertificateIsWaiting": "Er staat een vernieuwingscertificaat klaar: upload het met het configuratiescript en verifieer het daarna in Instellingen > Achtergrondback-ups.",
       "aSettingsFileIsAlready": "Er wordt al een instellingenbestand geopend.",
       "activateALicenseBeforeReturning": "Activeer een licentie voordat u terugkeert naar gedeelde Azure-opslag.",
@@ -11983,6 +11984,7 @@
     "1BackupStorage": "1 · Back-upopslag",
     "2WhatToBackUp": "2 · Waarvan een back-up maken",
     "3AutomaticBackups": "3 · Automatische back-ups",
+    "aChangeIsRunning": "Er wordt een wijziging uitgevoerd. U kunt zich afmelden zodra deze is voltooid.",
     "aGlobalAdministratorMustAssign": "Een Globale beheerder moet de ontbrekende rollen aan de beheerde identiteit toewijzen. Voer daarna de configuratie opnieuw uit om de planning te koppelen. De tekst voor de aanvraag staat in de handleiding voor cloudback-ups.",
     "aGlobalAdministratorOrPrivileged": "Een Globale beheerder of Beheerder voor bevoorrechte rollen voert het uit in PowerShell. Stuur deze persoon het opgeslagen certificaat en het script (of de gekopieerde aanvraag en het script):",
     "aLicenseSharedByYour": "Een licentie die door uw organisatie wordt gedeeld, wordt verlengd met de aanmelding van een beheerder. TenuVault vraagt hierom wanneer het nodig is.",

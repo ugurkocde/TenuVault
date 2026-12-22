@@ -17,8 +17,8 @@ import { AppSignInSettings } from "../../src/renderer/components/AppSignInSettin
 import { ReaderCredentialPicker } from "../../src/renderer/components/ReaderCredentialPicker"
 
 const TENANT = "11111111-1111-1111-1111-111111111111"
-const OFF: AppSignInState = { enabled: false, active: false, ready: true, administrator: null }
-const ON: AppSignInState = { enabled: true, active: true, ready: true, administrator: null }
+const OFF: AppSignInState = { enabled: false, active: false, ready: true, changing: false, administrator: null }
+const ON: AppSignInState = { enabled: true, active: true, ready: true, changing: false, administrator: null }
 let root: Root
 let container: HTMLElement
 const render = (element: React.ReactElement) => act(async () => root.render(createElement(MemoryRouter, null, element)))
@@ -64,6 +64,13 @@ it("shows the admin who signed in for a change and can end that sign-in", async 
   await act(async () => button("Sign out now")!.click())
   expect(state.end).toHaveBeenCalledExactlyOnceWith(TENANT)
   expect(container.textContent).not.toContain("admin@contoso.test")
+})
+
+it("does not let the administrator be signed out while a change runs", async () => {
+  state.appSignIn.mockResolvedValue({ ...ON, changing: true, administrator: { username: "admin@contoso.test", until: "2026-12-22T10:15:00Z" } })
+  await render(createElement(AppSignInSettings, { tenantId: TENANT, onChanged: vi.fn() }))
+  expect(button("Sign out now")?.disabled).toBe(true)
+  expect(container.textContent).toContain("A change is running. You can sign out when it finishes.")
 })
 
 const certificate: WindowsCertificate = { store: "LocalMachine", thumbprint: "AB".repeat(20), thumbprintSha256: "CD".repeat(32), subject: "Contoso backup", issuer: "Contoso CA", notBefore: "2026-01-01T00:00:00Z", notAfter: "2027-01-01T00:00:00Z", certificatePem: "", provider: "Microsoft Platform Crypto Provider", hardware: true }

@@ -2877,6 +2877,7 @@
     "app": {
       "aBackupOfThisTenant": "A backup of this tenant is running with your sign-in. Wait for it to finish, then try again.",
       "aBackupRestoreDownloadOr": "A backup, restore, download or archive import is using the backup folder. Wait for it to finish, then change the folder.",
+      "aChangeIsRunningWith": "A change is running with this administrator's sign-in. It is signed out after the change finishes, {{1}} minutes after its last use.",
       "aRenewalCertificateIsWaiting": "A renewal certificate is waiting: upload it with the setup script, then verify it in Settings > Background backups.",
       "aSettingsFileIsAlready": "A settings file is already being opened.",
       "activateALicenseBeforeReturning": "Activate a license before returning to shared Azure storage.",
@@ -11983,6 +11984,7 @@
     "1BackupStorage": "1 · Backup storage",
     "2WhatToBackUp": "2 · What to back up",
     "3AutomaticBackups": "3 · Automatic backups",
+    "aChangeIsRunning": "A change is running. You can sign out when it finishes.",
     "aGlobalAdministratorMustAssign": "A Global Administrator must assign the missing roles to the managed identity. Then run setup again to link the schedule. The cloud backup guide has the request text.",
     "aGlobalAdministratorOrPrivileged": "A Global Administrator or Privileged Role Administrator runs it in PowerShell. Send them the saved certificate and the script (or the copied request and the script):",
     "aLicenseSharedByYour": "A license shared by your organization is renewed with an administrator's sign-in. TenuVault asks for one when it is due.",

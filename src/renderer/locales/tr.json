@@ -2877,6 +2877,7 @@
     "app": {
       "aBackupOfThisTenant": "Bu kiracı için oturumunuzu kullanan bir yedekleme çalışıyor. Tamamlanmasını bekleyip yeniden deneyin.",
       "aBackupRestoreDownloadOr": "Bir yedekleme, geri yükleme, indirme veya arşiv içeri aktarma işlemi yedekleme klasörünü kullanıyor. Tamamlanmasını bekleyin, ardından klasörü değiştirin.",
+      "aChangeIsRunningWith": "Bu yöneticinin oturumuyla bir değişiklik sürüyor. Oturum, değişiklik tamamlandıktan sonra, son kullanımdan {{1}} dakika sonra kapatılır.",
       "aRenewalCertificateIsWaiting": "Bekleyen bir yenileme sertifikası var: kurulum betiğiyle karşıya yükleyin, ardından Ayarlar > Arka planda yedekleme bölümünde doğrulayın.",
       "aSettingsFileIsAlready": "Bir ayar dosyası zaten açılıyor.",
       "activateALicenseBeforeReturning": "Paylaşılan Azure depolamasına dönmeden önce bir lisans etkinleştirin.",
@@ -11983,6 +11984,7 @@
     "1BackupStorage": "1 · Yedek depolaması",
     "2WhatToBackUp": "2 · Yedeklenecekler",
     "3AutomaticBackups": "3 · Otomatik yedekleme",
+    "aChangeIsRunning": "Bir değişiklik sürüyor. Tamamlandığında oturumu kapatabilirsiniz.",
     "aGlobalAdministratorMustAssign": "Bir Genel Yönetici, eksik rolleri yönetilen kimliğe atamalıdır. Ardından zamanlamayı bağlamak için kurulumu yeniden çalıştırın. İstek metni bulut yedekleme kılavuzundadır.",
     "aGlobalAdministratorOrPrivileged": "Bunu bir Genel Yönetici veya Ayrıcalıklı Rol Yöneticisi PowerShell'de çalıştırır. Kaydedilen sertifikayı ve betiği (veya kopyalanan isteği ve betiği) kendisine gönderin:",
     "aLicenseSharedByYour": "Kuruluşunuzun paylaştığı lisans, bir yöneticinin oturum açmasıyla yenilenir. Yenileme zamanı geldiğinde TenuVault bunu ister.",

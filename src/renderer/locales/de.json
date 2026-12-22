@@ -2877,6 +2877,7 @@
     "app": {
       "aBackupOfThisTenant": "Eine Sicherung dieses Mandanten wird gerade mit Ihrer Anmeldung ausgeführt. Warten Sie, bis sie abgeschlossen ist, und versuchen Sie es dann erneut.",
       "aBackupRestoreDownloadOr": "Der Sicherungsordner wird gerade von einer Sicherung, einer Wiederherstellung, einem Download oder einem Archivimport verwendet. Warten Sie, bis der Vorgang abgeschlossen ist, und ändern Sie dann den Ordner.",
+      "aChangeIsRunningWith": "Mit der Anmeldung dieses Administrators läuft eine Änderung. Er wird nach Abschluss der Änderung abgemeldet, {{1}} Minuten nach der letzten Verwendung.",
       "aRenewalCertificateIsWaiting": "Ein Erneuerungszertifikat wartet: Laden Sie es mit dem Setupskript hoch, und überprüfen Sie es dann unter Einstellungen > Hintergrundsicherungen.",
       "aSettingsFileIsAlready": "Es wird bereits eine Einstellungsdatei geöffnet.",
       "activateALicenseBeforeReturning": "Aktivieren Sie eine Lizenz, bevor Sie zum gemeinsamen Azure-Speicher zurückkehren.",
@@ -11983,6 +11984,7 @@
     "1BackupStorage": "1 · Sicherungsspeicher",
     "2WhatToBackUp": "2 · Was gesichert wird",
     "3AutomaticBackups": "3 · Automatische Sicherungen",
+    "aChangeIsRunning": "Eine Änderung läuft. Sie können sich abmelden, sobald sie abgeschlossen ist.",
     "aGlobalAdministratorMustAssign": "Ein globaler Administrator muss der verwalteten Identität die fehlenden Rollen zuweisen. Führen Sie die Einrichtung danach erneut aus, um den Zeitplan zu verknüpfen. Den Text für die Anfrage finden Sie in der Anleitung zur Cloudsicherung.",
     "aGlobalAdministratorOrPrivileged": "Ein globaler Administrator oder ein Administrator für privilegierte Rollen führt es in PowerShell aus. Senden Sie ihm das gespeicherte Zertifikat und das Skript (oder die kopierte Anfrage und das Skript):",
     "aLicenseSharedByYour": "Eine von Ihrer Organisation freigegebene Lizenz wird mit der Anmeldung eines Administrators erneuert. TenuVault fordert Sie dazu auf, wenn die Erneuerung fällig ist.",
